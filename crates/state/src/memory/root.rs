@@ -68,6 +68,33 @@ impl Root {
         })
     }
 
+    pub(crate) fn private_child_root(&self, path: &str) -> Result<Self, Error> {
+        #[allow(unused_mut)]
+        let mut builder = DirBuilder::new();
+        #[cfg(unix)]
+        builder.mode(0o700);
+        match self.dir.create_dir_with(Path::new(path), &builder) {
+            Ok(()) => {}
+            Err(source) if source.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(source) => return Err(Error::io("create memory subdirectory", path, source)),
+        }
+        let info = self
+            .dir
+            .symlink_metadata(path)
+            .map_err(|source| Error::io("stat memory subdirectory", path, source))?;
+        if info.file_type().is_symlink() || !info.is_dir() {
+            return Err(Error::io(
+                "open memory subdirectory",
+                path,
+                io::Error::from(io::ErrorKind::InvalidInput),
+            ));
+        }
+        self.dir
+            .open_dir_nofollow(path)
+            .map(|dir| Self { dir })
+            .map_err(|source| Error::io("open memory subdirectory", path, source))
+    }
+
     pub(crate) fn read_regular(&self, path: &str, absolute: &Path) -> Result<Vec<u8>, Error> {
         let mut options = OpenOptions::new();
         options.read(true).follow(cap_fs_ext::FollowSymlinks::No);

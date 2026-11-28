@@ -38,6 +38,14 @@ impl fmt::Display for DirectoryReadError {
     }
 }
 
+#[derive(Debug, Error)]
+#[error("memory.migration_backup: preserve {}: {source}", path.display())]
+pub struct MigrationBackupError {
+    pub path: PathBuf,
+    #[source]
+    pub source: io::Error,
+}
+
 #[derive(Debug)]
 pub enum RollbackContext {
     SavedWithdrawal { name: String },
@@ -168,6 +176,14 @@ pub enum Error {
     ActiveNameRace { name: String },
     #[error("memory {id:?} revision {revision} not found")]
     RevisionNotFound { id: String, revision: i64 },
+    #[error("{source}")]
+    Migration {
+        report: Box<super::migration::MigrationReport>,
+        #[source]
+        source: Box<Error>,
+    },
+    #[error("{0}")]
+    MigrationBackup(#[from] MigrationBackupError),
     #[error(transparent)]
     FactRead(#[from] FactReadError),
     #[error(transparent)]
@@ -232,6 +248,8 @@ impl Error {
             Self::ActiveName { .. } => "memory.active_name",
             Self::ActiveNameRace { .. } => "memory.active_name",
             Self::RevisionNotFound { .. } => "memory.revision_not_found",
+            Self::Migration { source, .. } => source.code(),
+            Self::MigrationBackup(_) => "memory.migration_backup",
             Self::FactRead(_) => "memory.fact_read",
             Self::DirectoryRead(_) => "memory.directory_read",
             Self::Io { .. } => "memory.io",
@@ -257,12 +275,31 @@ impl Error {
         }
     }
 
+    pub(crate) fn migration(report: super::migration::MigrationReport, source: Error) -> Self {
+        Self::Migration {
+            report: Box::new(report),
+            source: Box::new(source),
+        }
+    }
+
+    pub fn migration_report(&self) -> Option<&super::migration::MigrationReport> {
+        match self {
+            Self::Migration { report, .. } => Some(report),
+            _ => None,
+        }
+    }
+
     pub(crate) fn io_kind(&self) -> Option<io::ErrorKind> {
         match self {
             Self::Io { source, .. } => Some(source.kind()),
-            Self::Rollback { operation, .. } | Self::RollbackRetry { operation, .. } => {
-                operation.io_kind()
+            Self::MigrationBackup(error) => Some(error.source.kind()),
+            Self::Migration { source, .. }
+            | Self::Rollback {
+                operation: source, ..
             }
+            | Self::RollbackRetry {
+                operation: source, ..
+            } => source.io_kind(),
             _ => None,
         }
     }
@@ -270,6 +307,8 @@ impl Error {
     pub(crate) fn into_io(self) -> io::Error {
         match self {
             Self::Io { source, .. } => source,
+            Self::Migration { source, .. } => source.into_io(),
+            Self::MigrationBackup(error) => error.source,
             other => io::Error::other(other.to_string()),
         }
     }

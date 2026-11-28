@@ -5,6 +5,8 @@ mod freshness;
 mod frontmatter;
 mod index;
 mod lock;
+mod migration;
+mod migration_backup;
 mod model;
 mod paths;
 mod read;
@@ -20,6 +22,8 @@ mod index_rebuild_tests;
 #[cfg(test)]
 mod lock_tests;
 #[cfg(test)]
+mod migration_tests;
+#[cfg(test)]
 mod recovery_tests;
 #[cfg(test)]
 mod restore_staging_tests;
@@ -29,9 +33,10 @@ mod tests;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-pub use error::{DirectoryReadError, Error, FactReadError};
+pub use error::{DirectoryReadError, Error, FactReadError, MigrationBackupError};
 pub use freshness::{Freshness, freshness_for};
 pub use index::repair_index;
+pub use migration::MigrationReport;
 pub use model::{
     Activation, ArchivedMemory, FactScope, FactType, ListFilter, ListReport, Memory, MemoryBody,
     SaveOptions, SaveResult, Volatility, default_importance, html_escape, legacy_memory_id,
@@ -173,6 +178,14 @@ impl Store {
         options: SaveOptions,
     ) -> Result<SaveResult, Error> {
         save::save_with_options(self, memory, options)
+    }
+
+    pub fn migrate_v2(&self) -> Result<MigrationReport, Error> {
+        migration::migrate_v2(self)
+    }
+
+    pub fn migrate_v2_with_version(&self, version: &str) -> Result<MigrationReport, Error> {
+        migration::migrate_v2_with_version(self, version)
     }
 
     pub fn restore(&self, reference: &str, revision: i64) -> Result<SaveResult, Error> {
