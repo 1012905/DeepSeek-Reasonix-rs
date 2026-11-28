@@ -10,6 +10,7 @@ mod migration_backup;
 mod model;
 mod neighbors;
 mod paths;
+mod quickadd;
 mod read;
 mod recall;
 mod recall_block;
@@ -17,11 +18,13 @@ mod recall_index;
 mod recall_types;
 mod recall_weights;
 mod recovery;
+mod remember_policy;
 mod render;
 mod retention;
 mod retrieval;
 mod root;
 mod save;
+mod search;
 mod usage;
 
 #[cfg(test)]
@@ -33,13 +36,19 @@ mod lock_tests;
 #[cfg(test)]
 mod migration_tests;
 #[cfg(test)]
+mod quickadd_tests;
+#[cfg(test)]
 mod recall_tests;
 #[cfg(test)]
 mod recovery_tests;
 #[cfg(test)]
+mod remember_policy_tests;
+#[cfg(test)]
 mod restore_staging_tests;
 #[cfg(test)]
 mod retrieval_tests;
+#[cfg(test)]
+mod search_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -60,6 +69,7 @@ pub use model::{
 };
 pub use neighbors::{GALAXY_SEEDS, LINK_WEIGHT_MIN, MAX_NEIGHBORS, NeighborHit, neighbors_of};
 pub use paths::{slug, workspace_slug};
+pub use quickadd::append_doc;
 pub use read::parse_memory;
 pub use recall::{FindOverrides, auto_recall, auto_recall_indexed};
 pub use recall_index::{RecallIndex, build_recall_index};
@@ -67,10 +77,19 @@ pub use recall_types::{
     Override, RecallHit, RecallOptions, RecallResult, ShadowHit, SuppressReason, SuppressionCode,
     UnknownSuppressionCode,
 };
+pub use remember_policy::{
+    MAX_AUTO_REMEMBER_BODY_RUNES, RememberAssessment, RememberReason, RememberRequest,
+    assess_remember_write, parse_remember_request, remember_request_name,
+};
 pub use render::{previous_release_routing_type, render, render_index_line};
 pub use retention::{
     FADED_WEIGHT_FLOOR, NEW_FACT_WINDOW, RETENTION_CLEAR_MIN, RETENTION_FADED_MAX, RetentionState,
     retention_state, retention_weight,
+};
+pub use search::{
+    DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT, MAX_SEARCH_SNIPPET_RUNES, MemoryHit,
+    SEARCH_SCORE_FLOOR, SearchError, SearchOptions, SearchReport, format_memory_hits,
+    parse_search_scope, parse_search_type, search_memories,
 };
 pub use usage::{UsageData, UsageRecord};
 
