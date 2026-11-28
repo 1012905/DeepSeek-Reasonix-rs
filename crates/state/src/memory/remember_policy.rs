@@ -56,7 +56,18 @@ enum RememberField {
 
 impl RememberField {
     fn from_key(key: &str) -> Option<Self> {
-        match key.to_ascii_lowercase().as_str() {
+        // Go's JSON field matching uses Unicode simple folding; these two
+        // non-ASCII folds are the ones that reach ASCII field names.
+        let folded: String = key
+            .chars()
+            .map(|ch| match ch {
+                'ſ' => 's',
+                'K' => 'k',
+                ch if ch.is_ascii() => ch.to_ascii_lowercase(),
+                ch => ch,
+            })
+            .collect();
+        match folded.as_str() {
             "id" => Some(Self::Id),
             "expected_revision" => Some(Self::ExpectedRevision),
             "name" => Some(Self::Name),
@@ -356,16 +367,16 @@ struct SensitivePatterns {
 fn sensitive_patterns() -> &'static SensitivePatterns {
     static PATTERNS: OnceLock<SensitivePatterns> = OnceLock::new();
     PATTERNS.get_or_init(|| SensitivePatterns {
-        url_userinfo: Regex::new(r"(?i)\b([a-z][a-z0-9+.-]*://)([^/\s]+)@").expect("valid URL userinfo pattern"),
-        cookie_header: Regex::new(r"(?i)\b((?:set-)?cookie)(\s*[:=]\s*)([^=;\s]+=[^;\s]*(?:;\s*[^=;\s]+(?:=[^;\s]*)?)*)").expect("valid cookie pattern"),
-        cookie_pair: Regex::new(r"([^=;\s]+)=([^;\s]*)").expect("valid cookie pair pattern"),
-        bearer: Regex::new(r"(?i)\bBearer\s+([A-Za-z0-9._~+/=-]{16,})").expect("valid bearer pattern"),
-        openai: Regex::new(r"\b((?:sk|rk)-(?:proj-)?[A-Za-z0-9_-]{12,})\b").expect("valid OpenAI key pattern"),
-        github: Regex::new(r"\b(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b").expect("valid GitHub token pattern"),
-        slack: Regex::new(r"\b(xox[baprs]-[A-Za-z0-9-]{16,})\b").expect("valid Slack token pattern"),
-        aws: Regex::new(r"\b(AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16})\b").expect("valid AWS key pattern"),
-        jwt: Regex::new(r"\b(eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b").expect("valid JWT pattern"),
-        email: Regex::new(r#"(?i)\b[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+\b"#).expect("valid email pattern"),
+        url_userinfo: Regex::new(r"(?i)(?-u:\b)([a-z][a-z0-9+.-]*://)([^/\t\n\f\r ]+)@").expect("valid URL userinfo pattern"),
+        cookie_header: Regex::new(r"(?i)(?-u:\b)((?:set-)?cookie)([\t\n\f\r ]*[:=][\t\n\f\r ]*)([^=;\t\n\f\r ]+=[^;\t\n\f\r ]*(?:;[\t\n\f\r ]*[^=;\t\n\f\r ]+(?:=[^;\t\n\f\r ]*)?)*)").expect("valid cookie pattern"),
+        cookie_pair: Regex::new(r"([^=;\t\n\f\r ]+)=([^;\t\n\f\r ]*)").expect("valid cookie pair pattern"),
+        bearer: Regex::new(r"(?i)(?-u:\b)Bearer[\t\n\f\r ]+([A-Za-z0-9._~+/=-]{16,})").expect("valid bearer pattern"),
+        openai: Regex::new(r"(?-u:\b)((?:sk|rk)-(?:proj-)?[A-Za-z0-9_-]{12,})(?-u:\b)").expect("valid OpenAI key pattern"),
+        github: Regex::new(r"(?-u:\b)(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})(?-u:\b)").expect("valid GitHub token pattern"),
+        slack: Regex::new(r"(?-u:\b)(xox[baprs]-[A-Za-z0-9-]{16,})(?-u:\b)").expect("valid Slack token pattern"),
+        aws: Regex::new(r"(?-u:\b)(AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16})(?-u:\b)").expect("valid AWS key pattern"),
+        jwt: Regex::new(r"(?-u:\b)(eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)(?-u:\b)").expect("valid JWT pattern"),
+        email: Regex::new(r#"(?i)(?-u:\b)[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+(?-u:\b)"#).expect("valid email pattern"),
     })
 }
 

@@ -308,6 +308,43 @@ fn remember_policy_sensitive_screening_covers_go_redaction_email_and_private_key
 }
 
 #[test]
+fn remember_policy_sensitive_screening_uses_go_ascii_regex_semantics() {
+    let tmp = tempdir();
+    let store = store_at(tmp.path());
+    for body in [
+        "界Bearer abcdefghijklmnopqrstuvwxyz",
+        "界Cookie: session=abcdefghijklmnop",
+        "ghp_abcdefghijklmnopqrstuvwxyz界",
+        "https://user\u{a0}pass@example.test/path",
+    ] {
+        let mut input = request();
+        input["body"] = json!(body);
+        let assessment = assess(&store, &input);
+        assert_eq!(
+            assessment.reason,
+            RememberReason::SensitiveContent,
+            "{body}"
+        );
+    }
+    let mut input = request();
+    input["body"] = json!("Bearer\u{a0}abcdefghijklmnopqrstuvwxyz");
+    assert!(assess(&store, &input).auto_allow);
+}
+
+#[test]
+fn remember_policy_json_keys_follow_go_unicode_simple_folding() {
+    let tmp = tempdir();
+    let store = store_at(tmp.path());
+    let args = r#"{"NAME":"release-target","deſcription":"Release target","TYPE":"project","BODY":"Use main-v2.","keywordſ":"alias","subject_Key":"release"}"#;
+    let parsed = parse_remember_request(args.as_bytes()).expect("parse folded keys");
+    assert_eq!(parsed.description, "Release target");
+    assert_eq!(parsed.keywords, "alias");
+    assert_eq!(parsed.subject_key, "release");
+    let assessment = assess_remember_write(&store, args.as_bytes());
+    assert!(assessment.auto_allow, "{assessment:?}");
+}
+
+#[test]
 fn remember_policy_duplicate_checks_cover_slug_title_and_description() {
     let tmp = tempdir();
     let store = store_at(tmp.path());
