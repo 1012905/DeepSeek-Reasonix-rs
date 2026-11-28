@@ -16,6 +16,7 @@ pub mod controller;
 pub mod fanout;
 pub mod hub;
 pub mod listing;
+pub mod memory;
 pub mod model;
 pub mod paths;
 pub mod title;

@@ -17,6 +17,9 @@ use reasonix_session::hub::{
     Hub, HubOptions, HubPaths, RuntimeKit, RuntimeKitFactory, RuntimeSpec,
 };
 use reasonix_session::model::{HubRefusal, OpenRuntimeRequest, RuntimeId};
+use reasonix_state::memory::Store;
+use reasonix_tools::abi::CallContext;
+use serde_json::json;
 
 /// HTTP/1.1 chunked SSE response around the given data frames.
 fn chunked_sse(frames: &[&str]) -> Vec<u8> {
@@ -619,4 +622,37 @@ async fn an_opened_runtime_advertises_the_ask_tool() {
     let names: Vec<String> = ctrl.agent().registry().names();
     assert!(names.contains(&"ask".to_owned()), "registry: {names:?}");
     assert!(names.contains(&"write_file".to_owned()));
+}
+
+#[tokio::test]
+async fn an_opened_runtime_injects_the_real_filesystem_memory_adapter() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let pane = PaneKit::shared();
+    let hub = hub_opening(tmp.path(), spec("http://127.0.0.1:9", &workspace), pane);
+    hub.open_runtime(OpenRuntimeRequest {
+        root: workspace.to_string_lossy().into_owned(),
+        ..OpenRuntimeRequest::default()
+    })
+    .expect("runtime opened");
+    let ctrl = hub.turn_controller(RuntimeId("r1".into())).unwrap();
+    let remember = ctrl.agent().registry().get("remember").unwrap();
+    let output = remember
+        .execute(
+            &CallContext::new(),
+            &json!({
+                "name": "project/hub-memory.md",
+                "description": "written through the opened registry",
+                "body": "hub body"
+            }),
+        )
+        .expect("remember executes");
+    assert!(output.contains("as project/hub-memory.md"));
+
+    let store = Store::store_for(tmp.path(), &workspace);
+    let saved = store.read("project/hub-memory.md").unwrap().unwrap();
+    assert_eq!(saved.body.as_bytes(), b"hub body");
+    assert!(ctrl.agent().registry().get("memory").is_some());
+    assert!(ctrl.agent().registry().get("forget").is_some());
 }

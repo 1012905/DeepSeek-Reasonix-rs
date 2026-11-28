@@ -17,7 +17,8 @@ use reasonix_agent::approval::ApprovalConfig;
 use reasonix_agent::config::AgentConfig;
 use reasonix_agent::sink::Sink;
 use reasonix_provider::config::{ClientConfig, build_client};
-use reasonix_tools::Registry;
+use reasonix_state::memory::Store;
+use reasonix_tools::{Registry, wiring::WireEnv};
 
 use crate::controller::BroadcasterHandle;
 use crate::model::{HubRefusal, OpenRuntimeRequest, RuntimeId, RuntimeSummary};
@@ -126,7 +127,7 @@ impl Hub {
                 ..AgentConfig::default()
             },
             client,
-            registry: open_registry(&root),
+            registry: open_registry(&self.paths.state_root, &root),
             sink: kit.sink,
             workspace_root: root.clone(),
             session_dir,
@@ -217,8 +218,14 @@ fn first_non_empty<'a>(values: &[&'a str]) -> Option<&'a str> {
 /// Steps whose tools need a process, provider or config source (extension
 /// loading, the capability proxy, the catalog gate) stay empty here and land
 /// with the slices that own those hosts.
-fn open_registry(root: &str) -> Arc<Registry> {
-    Arc::new(reasonix_tools::wiring::assemble_registry(root))
+fn open_registry(state_root: &std::path::Path, root: &str) -> Arc<Registry> {
+    let store = Store::store_for(state_root, root);
+    let env = WireEnv {
+        workspace_root: root.to_owned(),
+        memory_store: Some(Arc::new(crate::memory::FilesystemMemoryStore::new(store))),
+        ..WireEnv::default()
+    };
+    Arc::new(reasonix_tools::wiring::assemble_registry_with_env(&env))
 }
 
 #[cfg(test)]

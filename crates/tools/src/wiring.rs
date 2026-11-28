@@ -14,19 +14,47 @@ use std::sync::Arc;
 use crate::abi::Tool;
 use crate::assembly;
 use crate::builtin;
+use crate::builtin::memory::MemoryStore;
 use crate::registry::Registry;
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum MemoryMode {
+    #[default]
+    On,
+    Off,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct MemoryToolPolicy {
+    pub retrieval: MemoryMode,
+    pub proactive: MemoryMode,
+}
+
 /// The construction inputs the assembly needs beyond the frozen table.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct WireEnv {
     /// Workspace root the confined writers map onto. Empty keeps writers out.
     pub workspace_root: String,
+    pub memory_store: Option<Arc<dyn MemoryStore>>,
+    pub memory_policy: MemoryToolPolicy,
+}
+
+impl std::fmt::Debug for WireEnv {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("WireEnv")
+            .field("workspace_root", &self.workspace_root)
+            .field("memory_store", &self.memory_store.is_some())
+            .field("memory_policy", &self.memory_policy)
+            .finish()
+    }
 }
 
 impl WireEnv {
     pub fn new(workspace_root: impl Into<String>) -> Self {
         Self {
             workspace_root: workspace_root.into(),
+            ..Self::default()
         }
     }
 }
@@ -85,6 +113,21 @@ pub fn step_tools(id: &str, env: &WireEnv) -> Vec<Arc<dyn Tool>> {
         "session_tools" => {
             let mut tools = builtin::plan_tools();
             tools.push(builtin::docs_tool(None));
+            let memory_store = env.memory_store.clone().unwrap_or_else(|| {
+                Arc::new(builtin::memory::UnavailableMemoryStore)
+                    as Arc<dyn builtin::memory::MemoryStore>
+            });
+            if env.memory_policy.retrieval == MemoryMode::On {
+                tools.push(Arc::new(builtin::memory::MemoryTool::new(
+                    memory_store.clone(),
+                )));
+            }
+            if env.memory_policy.proactive == MemoryMode::On {
+                tools.push(Arc::new(builtin::memory::RememberTool::new(
+                    memory_store.clone(),
+                )));
+            }
+            tools.push(Arc::new(builtin::memory::ForgetTool::new(memory_store)));
             tools.push(Arc::new(builtin::agentstate::AwaitUserTool::new(None)));
             tools.extend(builtin::turn_exit_tools());
             tools
@@ -122,12 +165,16 @@ pub fn assembled_tools(env: &WireEnv) -> Vec<Arc<dyn Tool>> {
 }
 
 /// Builds the registry a runtime drives: the frozen order, one pass.
-pub fn assemble_registry(workspace_root: &str) -> Registry {
+pub fn assemble_registry_with_env(env: &WireEnv) -> Registry {
     let registry = Registry::new();
-    for tool in assembled_tools(&WireEnv::new(workspace_root)) {
+    for tool in assembled_tools(env) {
         registry.add(tool);
     }
     registry
+}
+
+pub fn assemble_registry(workspace_root: &str) -> Registry {
+    assemble_registry_with_env(&WireEnv::new(workspace_root))
 }
 
 /// The step a tool name lands in, read off the assembled walk. Used by the

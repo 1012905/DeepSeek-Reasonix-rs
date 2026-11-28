@@ -65,7 +65,8 @@ pub use model::{
     Activation, ArchivedMemory, FactScope, FactType, ListFilter, ListReport, Memory, MemoryBody,
     SaveOptions, SaveResult, Volatility, default_importance, html_escape, legacy_memory_id,
     normalize_activation, normalize_fact_scope, normalize_galaxy, normalize_importance,
-    normalize_subject_key, normalize_type, normalize_volatility, one_line, resolve_activation,
+    normalize_subject_key, normalize_type, normalize_volatility, one_line, parse_memory_expiry,
+    resolve_activation,
 };
 pub use neighbors::{GALAXY_SEEDS, LINK_WEIGHT_MIN, MAX_NEIGHBORS, NeighborHit, neighbors_of};
 pub use paths::{slug, workspace_slug};
@@ -328,6 +329,11 @@ impl Store {
         } else {
             vec![self.dir.clone()]
         }
+    }
+
+    pub fn scope_for_path(&self, path: &Path) -> FactScope {
+        path.parent()
+            .map_or(FactScope::Project, |parent| self.scope_for_dir(parent))
     }
 
     pub(crate) fn scope_for_dir(&self, dir: &Path) -> FactScope {

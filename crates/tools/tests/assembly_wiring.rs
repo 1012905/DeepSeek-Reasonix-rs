@@ -2,9 +2,21 @@
 //! frozen sixteen-step order, so each domain's tools must appear at their
 //! insertion point, exactly once.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use reasonix_tools::abi::CallContext;
 use reasonix_tools::assembly;
 use reasonix_tools::builtin;
-use reasonix_tools::wiring::{WireEnv, assemble_registry, assembled_tools, step_of};
+use reasonix_tools::builtin::memory::{
+    MemoryArchiveOutcome, MemoryListRequest, MemoryListResponse, MemorySaveRequest,
+    MemorySaveResult, MemorySearchRequest, MemorySearchResponse, MemoryStore, MemoryToolError,
+};
+use reasonix_tools::wiring::{
+    MemoryMode, MemoryToolPolicy, WireEnv, assemble_registry, assemble_registry_with_env,
+    assembled_tools, step_of,
+};
+use serde_json::json;
 
 fn env() -> WireEnv {
     WireEnv::new("C:/work/space")
@@ -102,6 +114,160 @@ fn the_runtime_registry_resolves_the_domains_and_the_new_tools() {
             "{name} must be resolvable from the assembled registry"
         );
     }
+}
+
+#[test]
+fn default_session_step_registers_all_memory_tools_at_the_go_position() {
+    let env = env();
+    for name in ["memory", "remember", "forget"] {
+        assert_eq!(step_of(name, &env), Some(9), "{name} belongs to step 9");
+    }
+    let names: Vec<String> = assembled_tools(&env)
+        .iter()
+        .map(|tool| tool.name().to_owned())
+        .collect();
+    let docs = names.iter().position(|name| name == "docs").unwrap();
+    let memory = names.iter().position(|name| name == "memory").unwrap();
+    let remember = names.iter().position(|name| name == "remember").unwrap();
+    let forget = names.iter().position(|name| name == "forget").unwrap();
+    let ask = names.iter().position(|name| name == "ask").unwrap();
+    assert!(docs < memory && memory < remember && remember < forget && forget < ask);
+}
+
+#[test]
+fn memory_policy_gates_retrieval_and_proactive_write_but_never_forget() {
+    let env = WireEnv {
+        memory_policy: MemoryToolPolicy {
+            retrieval: MemoryMode::Off,
+            proactive: MemoryMode::Off,
+        },
+        ..env()
+    };
+    assert_eq!(step_of("memory", &env), None);
+    assert_eq!(step_of("remember", &env), None);
+    assert_eq!(step_of("forget", &env), Some(9));
+}
+
+#[test]
+fn default_registry_carries_memory_cards_even_without_an_adapter() {
+    let registry = assemble_registry("C:/work/space");
+    for name in ["memory", "remember", "forget"] {
+        assert!(registry.get(name).is_some(), "{name} is a default card");
+    }
+    let output = registry
+        .get("memory")
+        .unwrap()
+        .execute(&CallContext::new(), &json!({"operation": "list"}))
+        .unwrap();
+    assert_eq!(output, "Memory store is unavailable.");
+    for (name, args) in [
+        (
+            "remember",
+            json!({"description": "disabled", "body": "body"}),
+        ),
+        ("forget", json!({"name": "disabled.md"})),
+    ] {
+        let error = registry
+            .get(name)
+            .unwrap()
+            .execute(&CallContext::new(), &args)
+            .unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<MemoryToolError>(),
+            Some(&MemoryToolError::StoreUnavailable)
+        );
+    }
+}
+
+struct CountingStore {
+    searches: AtomicUsize,
+}
+
+impl MemoryStore for CountingStore {
+    fn project_store_available(&self) -> bool {
+        true
+    }
+
+    fn slug(&self, value: &str) -> String {
+        value.to_owned()
+    }
+
+    fn search(
+        &self,
+        _request: MemorySearchRequest,
+    ) -> Result<MemorySearchResponse, Box<dyn std::error::Error + Send + Sync>> {
+        self.searches.fetch_add(1, Ordering::SeqCst);
+        Ok(MemorySearchResponse {
+            text: "injected store".to_owned(),
+            unreadable: Vec::new(),
+        })
+    }
+
+    fn read_and_record_use(
+        &self,
+        _name: &str,
+    ) -> Result<
+        Option<reasonix_tools::builtin::memory::MemoryRecord>,
+        Box<dyn std::error::Error + Send + Sync>,
+    > {
+        Ok(None)
+    }
+
+    fn read(
+        &self,
+        _name: &str,
+    ) -> Result<
+        Option<reasonix_tools::builtin::memory::MemoryRecord>,
+        Box<dyn std::error::Error + Send + Sync>,
+    > {
+        Ok(None)
+    }
+
+    fn list(
+        &self,
+        _request: MemoryListRequest,
+    ) -> Result<MemoryListResponse, Box<dyn std::error::Error + Send + Sync>> {
+        Ok(MemoryListResponse::default())
+    }
+
+    fn save(
+        &self,
+        _request: MemorySaveRequest,
+    ) -> Result<MemorySaveResult, Box<dyn std::error::Error + Send + Sync>> {
+        Err(Box::new(std::io::Error::other("not used")))
+    }
+
+    fn archive(
+        &self,
+        _name: &str,
+    ) -> Result<MemoryArchiveOutcome, Box<dyn std::error::Error + Send + Sync>> {
+        Ok(MemoryArchiveOutcome {
+            archived: false,
+            archived_path: None,
+        })
+    }
+}
+
+#[test]
+fn registry_assembly_accepts_the_injected_memory_port() {
+    let store = Arc::new(CountingStore {
+        searches: AtomicUsize::new(0),
+    });
+    let env = WireEnv {
+        memory_store: Some(store.clone()),
+        ..env()
+    };
+    let registry = assemble_registry_with_env(&env);
+    let output = registry
+        .get("memory")
+        .unwrap()
+        .execute(
+            &CallContext::new(),
+            &json!({"operation": "search", "query": "fact"}),
+        )
+        .unwrap();
+    assert_eq!(output, "injected store");
+    assert_eq!(store.searches.load(Ordering::SeqCst), 1);
 }
 
 #[test]

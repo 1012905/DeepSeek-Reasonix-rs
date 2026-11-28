@@ -524,6 +524,30 @@ pub(crate) fn parse_memory_time_including_zero(value: &str) -> Option<DateTime<U
     parse_memory_time_value(value)
 }
 
+pub fn parse_memory_expiry(value: &str) -> Option<DateTime<Utc>> {
+    let value = value.trim();
+    if let Some(value) = parse_memory_time_value(value) {
+        return Some(value);
+    }
+    let bytes = value.as_bytes();
+    if bytes.len() != 10
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || !bytes
+            .iter()
+            .enumerate()
+            .all(|(index, byte)| matches!(index, 4 | 7) || byte.is_ascii_digit())
+    {
+        return None;
+    }
+    let date = chrono::NaiveDate::from_ymd_opt(
+        decimal(&bytes[0..4])? as i32,
+        decimal(&bytes[5..7])?,
+        decimal(&bytes[8..10])?,
+    )?;
+    Some(date.and_hms_opt(0, 0, 0)?.and_utc())
+}
+
 fn parse_memory_time_value(value: &str) -> Option<DateTime<Utc>> {
     let value = value.trim();
     let bytes = value.as_bytes();
