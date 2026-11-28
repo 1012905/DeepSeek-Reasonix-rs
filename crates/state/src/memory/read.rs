@@ -325,6 +325,7 @@ pub(crate) fn list_active(store: &super::Store, filter: &ListFilter) -> Result<L
     report
         .unreadable
         .sort_by(|left, right| left.path.cmp(&right.path));
+    super::usage::with_usage(store, &mut report.facts);
     Ok(report)
 }
 
@@ -367,6 +368,7 @@ pub(crate) fn legacy_list(store: &super::Store) -> Result<Vec<Memory>, Error> {
         }
     }
     out.sort_by(|left, right| left.name.cmp(&right.name));
+    super::usage::with_usage(store, &mut out);
     Ok(out)
 }
 

@@ -15,12 +15,28 @@ const WAIT: Duration = Duration::from_secs(2);
 
 pub(crate) struct MutationGuard {
     _process: MutexGuard<'static, ()>,
-    files: Vec<FileLockGuard>,
+    files: FileMutationGuard,
 }
 
 impl Drop for MutationGuard {
     fn drop(&mut self) {
+        self.files.release();
+    }
+}
+
+pub(crate) struct FileMutationGuard {
+    files: Vec<FileLockGuard>,
+}
+
+impl FileMutationGuard {
+    fn release(&mut self) {
         while self.files.pop().is_some() {}
+    }
+}
+
+impl Drop for FileMutationGuard {
+    fn drop(&mut self) {
+        self.release();
     }
 }
 
@@ -32,12 +48,17 @@ pub(crate) fn lock_mutations(store: &Store) -> Result<MutationGuard, Error> {
             std::io::Error::other("mutation mutex poisoned"),
         )
     })?;
+    let files = lock_files(store)?;
+    Ok(MutationGuard {
+        _process: process,
+        files,
+    })
+}
+
+pub(crate) fn lock_files(store: &Store) -> Result<FileMutationGuard, Error> {
     let keys = mutation_lock_keys(store);
     if keys.is_empty() {
-        return Ok(MutationGuard {
-            _process: process,
-            files: Vec::new(),
-        });
+        return Ok(FileMutationGuard { files: Vec::new() });
     }
     if blank_directory(&store.lock_dir) {
         return Err(Error::StoreLockUnavailable);
@@ -59,10 +80,7 @@ pub(crate) fn lock_mutations(store: &Store) -> Result<MutationGuard, Error> {
             Err(source) => return Err(Error::StoreLock { source }),
         }
     }
-    Ok(MutationGuard {
-        _process: process,
-        files,
-    })
+    Ok(FileMutationGuard { files })
 }
 
 pub(crate) fn mutation_lock_keys(store: &Store) -> Vec<String> {

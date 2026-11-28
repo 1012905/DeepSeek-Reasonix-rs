@@ -8,12 +8,15 @@ mod lock;
 mod migration;
 mod migration_backup;
 mod model;
+mod neighbors;
 mod paths;
 mod read;
 mod recovery;
 mod render;
+mod retention;
 mod root;
 mod save;
+mod usage;
 
 #[cfg(test)]
 mod freshness_tests;
@@ -29,6 +32,8 @@ mod recovery_tests;
 mod restore_staging_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod usage_tests;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -43,9 +48,15 @@ pub use model::{
     normalize_activation, normalize_fact_scope, normalize_galaxy, normalize_importance,
     normalize_subject_key, normalize_type, normalize_volatility, one_line, resolve_activation,
 };
+pub use neighbors::{GALAXY_SEEDS, LINK_WEIGHT_MIN, MAX_NEIGHBORS, NeighborHit, neighbors_of};
 pub use paths::{slug, workspace_slug};
 pub use read::parse_memory;
 pub use render::{previous_release_routing_type, render, render_index_line};
+pub use retention::{
+    FADED_WEIGHT_FLOOR, NEW_FACT_WINDOW, RETENTION_CLEAR_MIN, RETENTION_FADED_MAX, RetentionState,
+    retention_state, retention_weight,
+};
+pub use usage::{UsageData, UsageRecord};
 
 pub(crate) static MUTATIONS: Mutex<()> = Mutex::new(());
 
@@ -137,8 +148,44 @@ impl Store {
     }
 
     pub fn read(&self, reference: &str) -> Result<Option<Memory>, Error> {
-        let (memory, _, found) = read::find_active(self, reference)?;
+        let (mut memory, _, found) = read::find_active(self, reference)?;
+        if found {
+            usage::with_usage(self, std::slice::from_mut(&mut memory));
+        }
         Ok(found.then_some(memory))
+    }
+
+    pub fn read_and_record_use(
+        &self,
+        reference: &str,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Result<Option<Memory>, Error> {
+        let Some(memory) = self.read(reference)? else {
+            return Ok(None);
+        };
+        let _ = self.record_use(std::slice::from_ref(&memory), false, now);
+        Ok(Some(memory))
+    }
+
+    pub fn record_use(
+        &self,
+        facts: &[Memory],
+        weak: bool,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Result<(), Error> {
+        usage::record_use(self, facts, weak, now)
+    }
+
+    pub fn mark_reviewed(
+        &self,
+        fact: &Memory,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Result<(), Error> {
+        usage::mark_reviewed(self, fact, now)
+    }
+
+    pub fn co_use_links(&self) -> std::collections::BTreeMap<String, f64> {
+        usage::links(self)
     }
 
     pub fn list(&self) -> Result<Vec<Memory>, Error> {

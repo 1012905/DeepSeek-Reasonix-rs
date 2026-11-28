@@ -517,6 +517,14 @@ pub(crate) fn parse_positive_int(value: &str) -> i64 {
 }
 
 pub(crate) fn parse_memory_time(value: &str) -> Option<DateTime<Utc>> {
+    parse_memory_time_value(value).filter(present_memory_time)
+}
+
+pub(crate) fn parse_memory_time_including_zero(value: &str) -> Option<DateTime<Utc>> {
+    parse_memory_time_value(value)
+}
+
+fn parse_memory_time_value(value: &str) -> Option<DateTime<Utc>> {
     let value = value.trim();
     let bytes = value.as_bytes();
     if bytes.len() < 20
@@ -572,7 +580,7 @@ pub(crate) fn parse_memory_time(value: &str) -> Option<DateTime<Utc>> {
         .and_hms_opt(hour, minute, second)?
         .with_nanosecond(nanos)?;
     let utc = local.checked_sub_signed(Duration::minutes(offset))?;
-    Some(DateTime::from_naive_utc_and_offset(utc, Utc)).filter(present_memory_time)
+    Some(DateTime::from_naive_utc_and_offset(utc, Utc))
 }
 
 const GO_ZERO_TIME: i64 = -62_135_596_800;
