@@ -44,7 +44,10 @@ pub(crate) fn save_with_options(
     } else {
         input_id.as_str()
     };
-    let (existing, existing_path, exists) = find_active(store, reference)?;
+    let (mut existing, mut existing_path, mut exists) = find_active(store, reference)?;
+    if !input_id.is_empty() && !exists {
+        (existing, existing_path, exists) = super::recovery::recover(store, &input_id)?;
+    }
     if !input_id.is_empty() && !exists {
         return Err(Error::IdNotFound { id: input_id });
     }
@@ -431,7 +434,7 @@ pub(crate) fn write_create(path: &Path, bytes: &[u8], mode: u32) -> Result<(), E
     result.map_err(|source| Error::io("publish new fact", path, source))
 }
 
-fn rename(from: &Path, to: &Path) -> Result<(), Error> {
+pub(crate) fn rename(from: &Path, to: &Path) -> Result<(), Error> {
     if from == to {
         return Ok(());
     }

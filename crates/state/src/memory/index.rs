@@ -1,14 +1,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use reasonix_core::fileencoding;
 use regex::bytes::Regex;
 
+use super::Store;
 use super::error::Error;
 use super::model::Memory;
-use super::paths::safe_join;
+use super::paths::{safe_join, slug};
+use super::read::load_memory_nofollow;
 use super::render::render_index_line;
 
 pub(crate) const INDEX_FILE: &str = "MEMORY.md";
@@ -136,4 +139,67 @@ pub(crate) fn remove_index_line(dir: &Path, name: &str) -> Result<bool, Error> {
         flush_index(dir, &lines)?;
     }
     Ok(contains)
+}
+
+pub fn repair_index(
+    store: &Store,
+    dir: &Path,
+    entries: &[(String, bool)],
+    cause: Error,
+) -> Result<(), Error> {
+    if !matches!(cause, Error::IndexNotRegular { .. })
+        && cause.io_kind() != Some(std::io::ErrorKind::PermissionDenied)
+    {
+        return Err(cause);
+    }
+    let mut facts = Vec::new();
+    for (name, is_dir) in entries {
+        if *is_dir || name == INDEX_FILE || !name.ends_with(".md") {
+            continue;
+        }
+        facts.push(snapshot_fact_path(dir, name)?);
+    }
+    if move_index_aside(dir).is_err() {
+        return Err(cause);
+    }
+    let mut lines = IndexLines::new();
+    for path in facts {
+        let Ok(Some(mut memory)) = load_memory_nofollow(&path) else {
+            continue;
+        };
+        memory.name = slug(&memory.name);
+        if memory.scope.is_none() {
+            memory.scope = Some(store.scope_for_dir(dir));
+        }
+        lines.insert(
+            memory.name.as_bytes().to_vec(),
+            render_index_line(&memory.name, &memory).into_bytes(),
+        );
+    }
+    flush_index_from(dir, &[], &lines)
+}
+
+fn snapshot_fact_path(dir: &Path, name: &str) -> Result<PathBuf, Error> {
+    let relative = Path::new(name);
+    let mut components = relative.components();
+    if !matches!(components.next(), Some(Component::Normal(_))) || components.next().is_some() {
+        return Err(Error::PathEscapesStore {
+            path: relative.to_path_buf(),
+        });
+    }
+    safe_join(dir, name)
+}
+
+fn move_index_aside(dir: &Path) -> Result<(), Error> {
+    let path = safe_join(dir, INDEX_FILE)?;
+    if let Err(source) = super::fault::fault("rename", &path) {
+        return Err(Error::io("rename index aside", path, source));
+    }
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let aside = safe_join(dir, &format!("{INDEX_FILE}.unreadable-{stamp}"))?;
+    let name = aside.file_name().ok_or(Error::ArchiveIdInvalid)?;
+    super::root::Root::open(dir)?.rename_within(INDEX_FILE, name)
 }

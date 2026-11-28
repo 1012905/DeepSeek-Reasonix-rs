@@ -1,4 +1,5 @@
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
@@ -10,9 +11,10 @@ use super::model::{Memory, SaveResult};
 use super::paths::{absolute, blank_directory, parse_memory_reference, safe_join, slug};
 use super::read::{
     archive_stem, archive_time_from_name, fact_entries, find_active, find_archived_by_path,
-    load_memory, max_known_revision, snapshot_revision,
+    load_memory, max_known_revision, parse_memory, snapshot_revision,
 };
 use super::render::render;
+use super::root::Root;
 use super::save::{create_directory, validate_save, write_create};
 
 pub(crate) fn archive(store: &Store, reference: &str) -> Result<PathBuf, Error> {
@@ -174,6 +176,7 @@ pub(crate) fn restore_archived(store: &Store, archive_path: &Path) -> Result<Sav
     if store.disabled() {
         return Err(Error::StoreUnavailable);
     }
+    sweep_restore_staging(store)?;
     let archive_path = archive_path.to_str().map_or_else(
         || archive_path.to_path_buf(),
         |path| PathBuf::from(path.trim()),
@@ -218,6 +221,118 @@ pub(crate) fn restore_archived(store: &Store, archive_path: &Path) -> Result<Sav
     })
 }
 
+fn sweep_restore_staging(store: &Store) -> Result<(), Error> {
+    for base in store.dirs() {
+        if base.as_os_str().is_empty() || base.to_str().is_some_and(|value| value.trim().is_empty())
+        {
+            continue;
+        }
+        let base_root = match Root::open(&base) {
+            Ok(root) => root,
+            Err(error) if error.io_kind() == Some(io::ErrorKind::NotFound) => continue,
+            Err(error) => return Err(error),
+        };
+        let archive_root = match base_root.child_root(".archive", false) {
+            Ok(root) => root,
+            Err(error) if error.io_kind() == Some(io::ErrorKind::NotFound) => continue,
+            Err(error) => return Err(error),
+        };
+        let archive_dir = base.join(".archive");
+        for entry in archive_root.entries()? {
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                continue;
+            }
+            let Some(staging) = entry.file_name().into_string().ok() else {
+                continue;
+            };
+            let Some((id, when)) = parse_restore_staging_name(&staging) else {
+                continue;
+            };
+            let held = archive_dir.join(&staging);
+            if find_active(store, &id)?.2 {
+                if let Err(source) = super::fault::fault("remove", &held) {
+                    return Err(Error::io("remove restore staging", &held, source));
+                }
+                match archive_root.remove(&staging, &held) {
+                    Ok(()) => {}
+                    Err(error) if error.io_kind() == Some(io::ErrorKind::NotFound) => {}
+                    Err(error) => return Err(error),
+                }
+                continue;
+            }
+            ensure_regular_leaf(&entry, &held)?;
+            if let Err(source) = super::fault::fault("read-fact", &held) {
+                return Err(Error::RestoreStagingUnreadable {
+                    path: held.clone(),
+                    source: Box::new(Error::io("read restore staging", &held, source)),
+                });
+            }
+            let bytes = match archive_root.read_regular(&staging, &held) {
+                Ok(bytes) => bytes,
+                Err(Error::ArtifactNotRegular { .. }) => {
+                    return Err(Error::ArtifactNotRegular { path: held });
+                }
+                Err(source) => {
+                    return Err(Error::RestoreStagingUnreadable {
+                        path: held,
+                        source: Box::new(source),
+                    });
+                }
+            };
+            let memory = parse_memory(&staging, &bytes);
+            let destination = unused_archive_path(
+                &archive_dir,
+                &slug(&memory.name),
+                when,
+                archive_root.as_dir(),
+            )?;
+            let destination_name = destination.file_name().ok_or(Error::ArchiveIdInvalid)?;
+            if let Err(source) = super::fault::fault("rename", &held) {
+                return Err(Error::io("rename restore staging", &held, source));
+            }
+            if let Err(error) = archive_root.rename_within(&staging, destination_name) {
+                if error.io_kind() == Some(io::ErrorKind::NotFound) {
+                    return Err(Error::RestoreStagingUnreadable {
+                        path: held,
+                        source: Box::new(error),
+                    });
+                }
+                return Err(error);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn ensure_regular_leaf(entry: &cap_std::fs::DirEntry, path: &Path) -> Result<(), Error> {
+    match entry.file_type() {
+        Ok(kind) if kind.is_file() => Ok(()),
+        Ok(_) => Err(Error::ArtifactNotRegular {
+            path: path.to_path_buf(),
+        }),
+        Err(source) => Err(Error::io("stat memory artifact", path, source)),
+    }
+}
+
+pub(crate) fn parse_restore_staging_name(name: &str) -> Option<(String, chrono::DateTime<Utc>)> {
+    let rest = name.strip_prefix(".restoring-")?;
+    if rest.ends_with(".md") || rest.len() < 21 {
+        return None;
+    }
+    let cut = rest.len() - 20;
+    if rest.as_bytes().get(cut) != Some(&b'-') {
+        return None;
+    }
+    let id = rest.get(..cut)?;
+    if id.is_empty() {
+        return None;
+    }
+    let when = chrono::NaiveDateTime::parse_from_str(&rest[cut + 1..], "%Y%m%d-%H%M%S%.3f")
+        .ok()?
+        .and_utc();
+    Some((id.to_owned(), when))
+}
+
 fn stage_archive(base: &Path, archive_path: &Path, id: &str) -> Result<PathBuf, Error> {
     if id.is_empty() || id == "." || id == ".." || id.contains(['/', '\\']) {
         return Err(Error::ArchiveIdInvalid);
@@ -232,7 +347,14 @@ fn stage_archive(base: &Path, archive_path: &Path, id: &str) -> Result<PathBuf, 
         super::model::format_archive_time(when)
     );
     let staging = safe_join(base, &format!(".archive/{name}"))?;
-    rename(archive_path, &staging)?;
+    let info = fs::symlink_metadata(archive_path)
+        .map_err(|source| Error::io("stat archive source", archive_path, source))?;
+    if info.file_type().is_symlink() || !info.is_file() {
+        return Err(Error::ArtifactNotRegular {
+            path: archive_path.to_path_buf(),
+        });
+    }
+    rename_strict(archive_path, &staging)?;
     Ok(staging)
 }
 
@@ -307,6 +429,13 @@ fn publish_restored(
         return undo(cause);
     }
     Ok(())
+}
+
+fn rename_strict(from: &Path, to: &Path) -> Result<(), Error> {
+    if let Err(source) = super::fault::fault("rename", from) {
+        return Err(Error::io("rename memory file", from, source));
+    }
+    super::root::rename_nofollow(from, to)
 }
 
 fn rename(from: &Path, to: &Path) -> Result<(), Error> {

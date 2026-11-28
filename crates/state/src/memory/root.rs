@@ -1,11 +1,11 @@
-use std::io;
+use std::io::{self, Read};
 use std::path::Path;
 
-use cap_fs_ext::DirExt;
+use cap_fs_ext::{DirExt, OpenOptionsFollowExt, OpenOptionsSyncExt};
 use cap_std::ambient_authority;
 #[cfg(unix)]
 use cap_std::fs::DirBuilderExt as _;
-use cap_std::fs::{Dir, DirBuilder};
+use cap_std::fs::{Dir, DirBuilder, OpenOptions};
 
 use super::error::Error;
 
@@ -22,6 +22,21 @@ impl Root {
         let dir = Dir::open_ambient_dir(path, ambient_authority())
             .map_err(|source| Error::io("open memory root", path, source))?;
         Ok(Self { dir })
+    }
+
+    pub(crate) fn as_dir(&self) -> &Dir {
+        &self.dir
+    }
+
+    pub(crate) fn entries(&self) -> Result<Vec<cap_std::fs::DirEntry>, Error> {
+        let mut entries = self
+            .dir
+            .entries()
+            .map_err(|source| Error::io("read memory directory", ".", source))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|source| Error::io("read memory directory", ".", source))?;
+        entries.sort_by_key(|entry| entry.file_name());
+        Ok(entries)
     }
 
     pub(crate) fn child_dir(&self, path: &str, create: bool) -> Result<Dir, Error> {
@@ -47,10 +62,69 @@ impl Root {
         }
     }
 
-    pub(crate) fn read(&self, path: &str, absolute: &Path) -> Result<Vec<u8>, Error> {
-        self.dir
-            .read(path)
-            .map_err(|source| Error::io("read memory file", absolute, source))
+    pub(crate) fn child_root(&self, path: &str, create: bool) -> Result<Self, Error> {
+        Ok(Self {
+            dir: self.child_dir(path, create)?,
+        })
+    }
+
+    pub(crate) fn read_regular(&self, path: &str, absolute: &Path) -> Result<Vec<u8>, Error> {
+        let mut options = OpenOptions::new();
+        options.read(true).follow(cap_fs_ext::FollowSymlinks::No);
+        options.nonblock(true);
+        let mut file = match self.dir.open_with(path, &options) {
+            Ok(file) => file,
+            Err(source) => {
+                if self.nonregular(path)? {
+                    return Err(Error::ArtifactNotRegular {
+                        path: absolute.to_path_buf(),
+                    });
+                }
+                return Err(Error::io("read memory file", absolute, source));
+            }
+        };
+        let info = file
+            .metadata()
+            .map_err(|source| Error::io("stat memory file", absolute, source))?;
+        if !info.is_file() {
+            return Err(Error::ArtifactNotRegular {
+                path: absolute.to_path_buf(),
+            });
+        }
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)
+            .map_err(|source| Error::io("read memory file", absolute, source))?;
+        Ok(bytes)
+    }
+
+    pub(crate) fn mode_nofollow(&self, path: &str, absolute: &Path) -> Result<u32, Error> {
+        let info = self
+            .dir
+            .symlink_metadata(path)
+            .map_err(|source| Error::io("stat memory file", absolute, source))?;
+        if info.file_type().is_symlink() || !info.is_file() {
+            return Err(Error::ArtifactNotRegular {
+                path: absolute.to_path_buf(),
+            });
+        }
+        #[cfg(unix)]
+        {
+            use cap_std::fs::PermissionsExt;
+            Ok(info.permissions().mode() & 0o777)
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = absolute;
+            Ok(0o644)
+        }
+    }
+
+    fn nonregular(&self, path: &str) -> Result<bool, Error> {
+        match self.dir.symlink_metadata(path) {
+            Ok(info) => Ok(info.file_type().is_symlink() || !info.is_file()),
+            Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(source) => Err(Error::io("stat memory file", path, source)),
+        }
     }
 
     pub(crate) fn stat(&self, path: &str, absolute: &Path) -> Result<cap_fs_ext::Metadata, Error> {
@@ -87,6 +161,14 @@ impl Root {
         } else {
             result.map_err(|source| Error::io("rename memory file", from.to_path_buf(), source))
         }
+    }
+
+    pub(crate) fn rename_within(
+        &self,
+        from: impl AsRef<Path>,
+        to: impl AsRef<Path>,
+    ) -> Result<(), Error> {
+        self.rename(from, &self.dir, to)
     }
 
     fn repair_owner_write(dir: &Dir, path: &Path, directory: bool) {
@@ -131,7 +213,7 @@ pub(crate) fn read_nofollow(path: &Path) -> Result<Vec<u8>, Error> {
         .ok_or_else(|| Error::PathEscapesStore {
             path: path.to_path_buf(),
         })?;
-    Root::open(parent)?.read(name, path)
+    Root::open(parent)?.read_regular(name, path)
 }
 
 pub(crate) fn rename_nofollow(from: &Path, to: &Path) -> Result<(), Error> {

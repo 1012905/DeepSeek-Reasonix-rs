@@ -125,6 +125,35 @@ pub enum Error {
     PinnedBudget { total: usize, budget: i64 },
     #[error("memory index is not a regular file: {}", path.display())]
     IndexNotRegular { path: PathBuf },
+    #[error("memory store lock directory is unavailable")]
+    StoreLockUnavailable,
+    #[error("memory store {dir} is locked by another process (waited {waited:?})")]
+    StoreLocked {
+        dir: String,
+        waited: std::time::Duration,
+    },
+    #[error("memory store lock: {source}")]
+    StoreLock {
+        #[source]
+        source: reasonix_core::filelock::FileLockError,
+    },
+    #[error("memory artifact is not a regular file: {}", path.display())]
+    ArtifactNotRegular { path: PathBuf },
+    #[error(
+        "interrupted rename for memory id {id:?}: name {name:?} is now active{}",
+        recovery_active_suffix(active_id)
+    )]
+    RecoveryNameCollision {
+        id: String,
+        name: String,
+        active_id: Option<String>,
+    },
+    #[error("interrupted restore left an unreadable archive copy at {}", path.display())]
+    RestoreStagingUnreadable {
+        path: PathBuf,
+        #[source]
+        source: Box<Error>,
+    },
     #[error("memory path escapes store: {}", path.display())]
     PathEscapesStore { path: PathBuf },
     #[error("archived memory not found")]
@@ -167,6 +196,13 @@ pub enum Error {
     },
 }
 
+fn recovery_active_suffix(active_id: &Option<String>) -> String {
+    active_id
+        .as_ref()
+        .map(|active| format!(" as id {active:?}"))
+        .unwrap_or_default()
+}
+
 impl Error {
     pub const fn code(&self) -> &'static str {
         match self {
@@ -183,6 +219,12 @@ impl Error {
             Self::SubjectConflict { .. } => "memory.subject_conflict",
             Self::PinnedBudget { .. } => "memory.pinned_budget_chars",
             Self::IndexNotRegular { .. } => "memory.index_not_regular",
+            Self::StoreLockUnavailable => "memory.store_lock_unavailable",
+            Self::StoreLocked { .. } => "memory.store_locked",
+            Self::StoreLock { .. } => "memory.store_lock",
+            Self::ArtifactNotRegular { .. } => "memory.artifact_not_regular",
+            Self::RecoveryNameCollision { .. } => "memory.recovery_name_collision",
+            Self::RestoreStagingUnreadable { .. } => "memory.restore_staging_unreadable",
             Self::PathEscapesStore { .. } => "memory.path_escapes_store",
             Self::ArchiveNotFound => "memory.archive_not_found",
             Self::ArchiveIdInvalid => "memory.archive_id_invalid",

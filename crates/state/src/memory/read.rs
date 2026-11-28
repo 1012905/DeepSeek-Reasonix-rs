@@ -109,15 +109,55 @@ pub(crate) fn load_memory(path: &Path) -> Result<Option<Memory>, Error> {
             }));
         }
     };
+    let modified = fs::metadata(path)
+        .ok()
+        .and_then(|info| info.modified().ok());
+    Ok(Some(parse_loaded_memory(path, &bytes, modified)))
+}
+
+pub(crate) fn load_memory_nofollow(path: &Path) -> Result<Option<Memory>, Error> {
+    if let Err(source) = super::fault::fault("read-fact", path) {
+        if source.kind() == std::io::ErrorKind::NotFound {
+            return Ok(None);
+        }
+        return Err(Error::FactRead(FactReadError {
+            path: path.to_path_buf(),
+            source,
+        }));
+    }
+    let bytes = match root::read_nofollow(path) {
+        Ok(bytes) => bytes,
+        Err(Error::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(None);
+        }
+        Err(Error::Io { source, .. }) => {
+            return Err(Error::FactRead(FactReadError {
+                path: path.to_path_buf(),
+                source,
+            }));
+        }
+        Err(source) => return Err(source),
+    };
+    let modified = fs::symlink_metadata(path)
+        .ok()
+        .filter(|info| info.is_file())
+        .and_then(|info| info.modified().ok());
+    Ok(Some(parse_loaded_memory(path, &bytes, modified)))
+}
+
+fn parse_loaded_memory(
+    path: &Path,
+    bytes: &[u8],
+    modified: Option<std::time::SystemTime>,
+) -> Memory {
     let mut memory = parse_memory(
         path.file_name()
             .and_then(|name| name.to_str())
             .unwrap_or(""),
-        &bytes,
+        bytes,
     );
     if (memory.created_at.is_none() || memory.updated_at.is_none())
-        && let Ok(info) = fs::metadata(path)
-        && let Ok(modified) = info.modified()
+        && let Some(modified) = modified
     {
         let modified = DateTime::<Utc>::from(modified);
         if memory.created_at.is_none() {
@@ -127,7 +167,7 @@ pub(crate) fn load_memory(path: &Path) -> Result<Option<Memory>, Error> {
             memory.updated_at = Some(modified);
         }
     }
-    Ok(Some(memory))
+    memory
 }
 
 pub(crate) fn read_directory(path: &Path) -> Result<Vec<fs::DirEntry>, Error> {
@@ -401,8 +441,8 @@ pub(crate) fn list_archived(store: &super::Store) -> Result<Vec<ArchivedMemory>,
 }
 
 pub(crate) fn archive_time_from_name(name: &str) -> Option<DateTime<Utc>> {
-    let stamp = name.get(..18)?;
-    if name.as_bytes().get(18) != Some(&b'-') {
+    let stamp = name.get(..19)?;
+    if name.as_bytes().get(19) != Some(&b'-') {
         return None;
     }
     chrono::NaiveDateTime::parse_from_str(stamp, "%Y%m%d-%H%M%S%.3f")

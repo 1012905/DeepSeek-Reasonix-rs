@@ -1,22 +1,37 @@
 mod archive;
 mod error;
 mod fault;
+mod freshness;
 mod frontmatter;
 mod index;
+mod lock;
 mod model;
 mod paths;
 mod read;
+mod recovery;
 mod render;
 mod root;
 mod save;
 
 #[cfg(test)]
+mod freshness_tests;
+#[cfg(test)]
+mod index_rebuild_tests;
+#[cfg(test)]
+mod lock_tests;
+#[cfg(test)]
+mod recovery_tests;
+#[cfg(test)]
+mod restore_staging_tests;
+#[cfg(test)]
 mod tests;
 
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::Mutex;
 
 pub use error::{DirectoryReadError, Error, FactReadError};
+pub use freshness::{Freshness, freshness_for};
+pub use index::repair_index;
 pub use model::{
     Activation, ArchivedMemory, FactScope, FactType, ListFilter, ListReport, Memory, MemoryBody,
     SaveOptions, SaveResult, Volatility, default_importance, html_escape, legacy_memory_id,
@@ -34,6 +49,7 @@ pub struct Store {
     pub dir: PathBuf,
     pub global_dir: PathBuf,
     pub pinned_budget_chars: i64,
+    lock_dir: PathBuf,
 }
 
 impl Default for Store {
@@ -42,16 +58,25 @@ impl Default for Store {
             dir: PathBuf::new(),
             global_dir: PathBuf::new(),
             pinned_budget_chars: 0,
+            lock_dir: PathBuf::new(),
         }
     }
 }
 
 impl Store {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
+        let dir = dir.into();
+        let lock_dir = default_lock_dir(&dir);
         Self {
-            dir: dir.into(),
+            dir,
+            lock_dir,
             ..Self::default()
         }
+    }
+
+    pub fn with_lock_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.lock_dir = dir.into();
+        self
     }
 
     pub fn store_for(user_dir: impl AsRef<Path>, cwd: impl AsRef<Path>) -> Self {
@@ -60,13 +85,16 @@ impl Store {
             return Self::default();
         }
         let cwd = std::path::absolute(cwd.as_ref()).unwrap_or_else(|_| cwd.as_ref().to_path_buf());
+        let dir = user_dir
+            .join("projects")
+            .join(workspace_slug(&cwd.to_string_lossy()))
+            .join("memory");
+        let lock_dir = default_lock_dir(&dir);
         Self {
-            dir: user_dir
-                .join("projects")
-                .join(workspace_slug(&cwd.to_string_lossy()))
-                .join("memory"),
+            dir,
             global_dir: user_dir.join("memory/global"),
             pinned_budget_chars: 0,
+            lock_dir,
         }
     }
 
@@ -213,13 +241,15 @@ impl Store {
         }
     }
 
-    pub(crate) fn lock_mutations(&self) -> Result<MutexGuard<'static, ()>, Error> {
-        MUTATIONS.lock().map_err(|_| {
-            Error::io(
-                "lock memory mutations",
-                &self.dir,
-                std::io::Error::other("mutation mutex poisoned"),
-            )
-        })
+    pub(crate) fn lock_mutations(&self) -> Result<lock::MutationGuard, Error> {
+        lock::lock_mutations(self)
+    }
+}
+
+fn default_lock_dir(dir: &Path) -> PathBuf {
+    if dir.as_os_str().is_empty() {
+        PathBuf::new()
+    } else {
+        dir.join(".locks")
     }
 }
