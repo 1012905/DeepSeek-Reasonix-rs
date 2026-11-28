@@ -1,0 +1,225 @@
+mod archive;
+mod error;
+mod fault;
+mod frontmatter;
+mod index;
+mod model;
+mod paths;
+mod read;
+mod render;
+mod root;
+mod save;
+
+#[cfg(test)]
+mod tests;
+
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+
+pub use error::{DirectoryReadError, Error, FactReadError};
+pub use model::{
+    Activation, ArchivedMemory, FactScope, FactType, ListFilter, ListReport, Memory, MemoryBody,
+    SaveOptions, SaveResult, Volatility, default_importance, html_escape, legacy_memory_id,
+    normalize_activation, normalize_fact_scope, normalize_galaxy, normalize_importance,
+    normalize_subject_key, normalize_type, normalize_volatility, one_line, resolve_activation,
+};
+pub use paths::{slug, workspace_slug};
+pub use read::parse_memory;
+pub use render::{previous_release_routing_type, render, render_index_line};
+
+pub(crate) static MUTATIONS: Mutex<()> = Mutex::new(());
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Store {
+    pub dir: PathBuf,
+    pub global_dir: PathBuf,
+    pub pinned_budget_chars: i64,
+}
+
+impl Default for Store {
+    fn default() -> Self {
+        Self {
+            dir: PathBuf::new(),
+            global_dir: PathBuf::new(),
+            pinned_budget_chars: 0,
+        }
+    }
+}
+
+impl Store {
+    pub fn new(dir: impl Into<PathBuf>) -> Self {
+        Self {
+            dir: dir.into(),
+            ..Self::default()
+        }
+    }
+
+    pub fn store_for(user_dir: impl AsRef<Path>, cwd: impl AsRef<Path>) -> Self {
+        let user_dir = user_dir.as_ref();
+        if user_dir.as_os_str().is_empty() {
+            return Self::default();
+        }
+        let cwd = std::path::absolute(cwd.as_ref()).unwrap_or_else(|_| cwd.as_ref().to_path_buf());
+        Self {
+            dir: user_dir
+                .join("projects")
+                .join(workspace_slug(&cwd.to_string_lossy()))
+                .join("memory"),
+            global_dir: user_dir.join("memory/global"),
+            pinned_budget_chars: 0,
+        }
+    }
+
+    pub fn dir_for(&self, scope: FactScope) -> PathBuf {
+        if !self.global_dir.as_os_str().is_empty()
+            && normalize_fact_scope(scope.as_str()) == FactScope::Global
+        {
+            self.global_dir.clone()
+        } else {
+            self.dir.clone()
+        }
+    }
+
+    pub fn path(&self, reference: &str) -> Result<PathBuf, Error> {
+        let (_, active, found) = read::find_active(self, reference)?;
+        if found {
+            return Ok(active);
+        }
+        let parsed = paths::parse_memory_reference(reference);
+        let stem = format!("{}.md", parsed.name);
+        if parsed.qualified {
+            return paths::safe_join(&self.dir_for(parsed.scope), &stem);
+        }
+        for dir in self.dirs() {
+            if dir.as_os_str().is_empty() {
+                continue;
+            }
+            if let Ok(path) = paths::safe_join(&dir, &stem)
+                && path.exists()
+            {
+                return Ok(path);
+            }
+        }
+        paths::safe_join(&self.dir, &stem)
+    }
+
+    pub fn read(&self, reference: &str) -> Result<Option<Memory>, Error> {
+        let (memory, _, found) = read::find_active(self, reference)?;
+        Ok(found.then_some(memory))
+    }
+
+    pub fn list(&self) -> Result<Vec<Memory>, Error> {
+        if self.disabled() {
+            return Ok(Vec::new());
+        }
+        read::legacy_list(self)
+    }
+
+    pub fn list_all(&self) -> Result<Vec<Memory>, Error> {
+        Ok(self.list_active()?.facts)
+    }
+
+    pub fn list_active(&self) -> Result<ListReport, Error> {
+        self.list_filtered(&ListFilter::default())
+    }
+
+    pub fn list_filtered(&self, filter: &ListFilter) -> Result<ListReport, Error> {
+        read::list_active(self, filter)
+    }
+
+    pub fn revisions(&self, reference: &str) -> Result<Vec<Memory>, Error> {
+        read::revisions(self, reference)
+    }
+
+    pub fn list_archived(&self) -> Result<Vec<ArchivedMemory>, Error> {
+        read::list_archived(self)
+    }
+
+    pub fn save(&self, memory: Memory) -> Result<SaveResult, Error> {
+        self.save_with_options(memory, SaveOptions::default())
+    }
+
+    pub fn save_with_options(
+        &self,
+        memory: Memory,
+        options: SaveOptions,
+    ) -> Result<SaveResult, Error> {
+        save::save_with_options(self, memory, options)
+    }
+
+    pub fn restore(&self, reference: &str, revision: i64) -> Result<SaveResult, Error> {
+        let (active, path, found) = read::find_active(self, reference)?;
+        if !found {
+            return Err(Error::NotFound {
+                reference: reference.to_owned(),
+            });
+        }
+        if revision == active.revision {
+            return Ok(SaveResult {
+                path,
+                memory: active,
+                previous: None,
+            });
+        }
+        let target = read::revisions(self, &active.id)?
+            .into_iter()
+            .find(|memory| memory.revision == revision)
+            .ok_or_else(|| Error::RevisionNotFound {
+                id: active.id.clone(),
+                revision,
+            })?;
+        let revision = active.revision;
+        self.save_with_options(
+            target,
+            SaveOptions {
+                expected_revision: revision,
+                require_expected_revision: true,
+                ..SaveOptions::default()
+            },
+        )
+    }
+
+    pub fn archive(&self, reference: &str) -> Result<PathBuf, Error> {
+        archive::archive(self, reference)
+    }
+
+    pub fn delete(&self, reference: &str) -> Result<(), Error> {
+        self.archive(reference).map(|_| ())
+    }
+
+    pub fn restore_archived(&self, archive_path: &Path) -> Result<SaveResult, Error> {
+        archive::restore_archived(self, archive_path)
+    }
+
+    pub(crate) fn disabled(&self) -> bool {
+        self.dir.as_os_str().is_empty() && self.global_dir.as_os_str().is_empty()
+    }
+
+    pub(crate) fn dirs(&self) -> Vec<PathBuf> {
+        if !self.global_dir.as_os_str().is_empty()
+            && self.global_dir.as_os_str() != self.dir.as_os_str()
+        {
+            vec![self.global_dir.clone(), self.dir.clone()]
+        } else {
+            vec![self.dir.clone()]
+        }
+    }
+
+    pub(crate) fn scope_for_dir(&self, dir: &Path) -> FactScope {
+        if !self.global_dir.as_os_str().is_empty() && paths::same_dir(dir, &self.global_dir) {
+            FactScope::Global
+        } else {
+            FactScope::Project
+        }
+    }
+
+    pub(crate) fn lock_mutations(&self) -> Result<MutexGuard<'static, ()>, Error> {
+        MUTATIONS.lock().map_err(|_| {
+            Error::io(
+                "lock memory mutations",
+                &self.dir,
+                std::io::Error::other("mutation mutex poisoned"),
+            )
+        })
+    }
+}

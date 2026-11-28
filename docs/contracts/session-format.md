@@ -1732,26 +1732,70 @@ store_test (26): TestEnqueueSnapshotAndRead, TestIdempotentEnqueue, TestIdempote
 
 ## 18. Memory (internal/state/memory; 32 product files, 51 test files)
 
-Two-layer model: (1) standing instructions resolved by internal/state/instruction, exposed here as compatibility aliases; (2) the auto-memory store — per-project Markdown fact files with YAML frontmatter plus a `MEMORY.md` index. Everything folds into the durable system-prompt prefix exactly once at boot (Compose); mid-session changes never mutate that prefix — they ride the controller's transient tail injection and fold into the prefix next session.
+Two-layer model:
+
+1. Standing instructions resolved by `internal/state/instruction`, exposed here as compatibility aliases.
+2. The auto-memory store: per-project Markdown fact files with YAML frontmatter plus a `MEMORY.md` index.
+
+The persisted store is the source for the next boot; it does not mutate a running session's cache-stable prefix. Mid-session changes ride the controller's transient tail injection, and a later boot reloads the persisted state. Pinned fact bodies are the declared prefix exception and load at boot; the fact index is excluded from PrefixCost.
 
 ### 18.1 Store layout and resolution
 
-- `StoreFor(userDir, cwd)` → `Dir = <userDir>/projects/<config.WorkspaceSlug(absOf(cwd))>/memory`, `GlobalDir = <userDir>/memory/global`. Empty userDir → zero Store, every method a no-op. `dirs() = [GlobalDir, Dir]`; active lookups iterate backward so Dir (project) wins over GlobalDir for an unqualified name.
+- `StoreFor(userDir, cwd)` → `Dir = <userDir>/projects/<config.WorkspaceSlug(absOf(cwd))>/memory`, `GlobalDir = <userDir>/memory/global`.
+  - Empty userDir → zero Store: reads and archives list empty or missing results, but mutations such as Save and Archive report `memory.store_unavailable`.
+  - `dirs() = [GlobalDir, Dir]` when both are configured and distinct. Active fact lookup iterates backward, so an unqualified active reference resolves project-first.
+  - `Store.Path` first uses active lookup, then its missing-file fallback iterates `dirs()` forward and uses `os.Stat`, so an existing fallback file resolves global-first.
+  - Neither rule changes legacy List's global-first name deduplication.
 - `DirFor(scope)`: global → GlobalDir when configured, else Dir. `scopeForDir`/`scopeForPath` invert via sameDir (abs-path equality).
-- One fact per file `<slug>.md`; the file stem is the fact Name. Per-directory artifacts: `MEMORY.md` index; `.archive/<20060102-150405.000>-<name>.md` (suffix `-N.md` on collision; archive dir 0755); `.revisions/<id>/%09d.md` revision snapshots; `.usage.json` sidecar (§18.10); `.migration-backup/` (0700, os.Root-confined) holding `manifest.json {migrated_at, app_version}` plus the raw bytes of each migrated legacy fact.
-- Hidden artifacts (dot-prefixed or without `.md` suffix, so never listed as facts): staged `.staged-<name>-<UnixNano>` (in destination dir), retired `.retired-<name>-<UnixNano>` (in source dir), restore staging `.restoring-<id>-<stamp>` (stamp layout `20060102-150405.000`), atomic temps `.atomic-<nanos36>.tmp`, moved-aside index `MEMORY.md.unreadable-<UnixNano>`.
+- One fact per file `<slug>.md`; the file stem is the fact Name. Per-directory artifacts:
+  - `MEMORY.md` index.
+  - `.archive/<20060102-150405.000>-<name>.md` (suffix `-N.md` on collision; archive dir 0755).
+  - `.revisions/<id>/%09d.md` revision snapshots and `.usage.json` sidecar (§18.10).
+  - `.migration-backup/` (0700, os.Root-confined) holding `manifest.json {migrated_at, app_version}` plus the raw bytes of each migrated legacy fact.
+- Hidden artifacts (dot-prefixed or without `.md` suffix, so never listed as facts):
+  - Staged `.staged-<name>-<UnixNano>` in the destination dir and retired `.retired-<name>-<UnixNano>` in the source dir.
+  - Restore staging `.restoring-<id>-<stamp>` (stamp layout `20060102-150405.000`).
+  - Atomic temps `.atomic-<nanos36>.tmp` and moved-aside index `MEMORY.md.unreadable-<UnixNano>`.
 - `safeJoin`: filepath.IsLocal + Rel-based escape checks → error `memory path escapes store: %s`.
 
 ### 18.2 Fact file format (render/parse)
 
-`render(m, name)` emits YAML frontmatter via yaml.v3 (SetIndent 2): a value containing `: `, `#` or quotes is escaped by the marshaller instead of corrupting the block; plain values render byte-identically to the legacy hand-built form. Field order (omitempty except name/description/metadata):
+`render(m, name)` emits YAML frontmatter via yaml.v3 (SetIndent 2). The marshaller chooses plain, single-quoted, or double-quoted scalar style from YAML syntax and the scalar resolver:
 
-id, revision, created_at, updated_at, name, title, description, keywords, galaxy, importance, activation, volatility, subject_key, expires_at, last_verified_at, then `metadata: {type, fact_type (only when it differs from type), scope}`. Timestamps are RFC3339Nano UTC. Structure: `---\n` + YAML + `---\n\n` + TrimSpace(body) + single trailing newline.
+- Ordinary values stay plain; syntactically unsafe values are single-quoted with apostrophes doubled.
+- Strings resolving as non-strings are double-quoted, including booleans, nulls, numbers, old YAML 1.1 booleans, base-60 numbers, timestamps, and generated RFC3339Nano timestamps.
+- Plain values render byte-identically to the legacy hand-built form. Field order (omitempty except name/description/metadata):
 
-- `previousReleaseRoutingType` keeps `metadata.type` a routing hint older binaries understand: global scope → user/feedback unchanged, anything else → user; project scope → project/reference unchanged, anything else → project. `metadata.fact_type` carries the actual category whenever it differs (constraint in either scope; user/feedback in project scope).
-- `parseMemory` accepts both `type` and `fact_type` (`persistedFactType` prefers a valid fact_type); `body = TrimSpace(rest)`; Name falls back to the file stem; ID falls back to `legacy-<12hex>` = `sha256('reasonix-memory-v2\0'+scope+'\0'+slug)[:12]` with legacyIdentityScope (user/feedback → global, else project); Revision <= 0 → 1; zero CreatedAt/UpdatedAt are filled from file ModTime. parseMemoryTime = RFC3339Nano.
+id, revision, created_at, updated_at, name, title, description, keywords, galaxy, importance, activation, volatility, subject_key, expires_at, last_verified_at, then `metadata: {type, fact_type (only when it differs from type), scope}`.
+
+Timestamps are RFC3339Nano UTC. Structure: `---\n` + YAML + `---\n\n` + TrimSpace(body) + single trailing newline. The body is byte-preserving rather than a UTF-8 `String`: valid runes use Unicode whitespace, every invalid byte counts as one non-whitespace rune, and rendering republishes those bytes unchanged.
+
+- `previousReleaseRoutingType` keeps `metadata.type` a routing hint older binaries understand:
+  - Global scope → user/feedback unchanged, anything else → user.
+  - Project scope → project/reference unchanged, anything else → project.
+  - `metadata.fact_type` carries the actual category whenever it differs (constraint in either scope; user/feedback in project scope).
+- `splitRaw` normalizes CRLF throughout the document, trims fence lines with Unicode `TrimSpace`, and removes only the separator newline before the closing fence.
+  - Invalid UTF-8 in the YAML block makes parsing return no fields while preserving the body.
+  - YAML nodes retain lexical scalar text. Nested mappings flatten onto leaf keys; non-empty scalar sequence items join with `, ` (`argument-hint` wraps the result in brackets).
+  - Duplicate keys are last-write-wins. An alias remains an alias whose Value is its anchor name.
+- `parseMemory` accepts both `type` and `fact_type` (`persistedFactType` prefers a valid fact_type); `body = TrimSpace(rest)`.
+  - Name falls back to `TrimSuffix(Base(name), ".md")`, including non-`.md` filenames and an empty stem for `.md`.
+  - ID falls back to `legacy-<12hex>` = `sha256('reasonix-memory-v2\0'+scope+'\0'+slug)[:12]`; legacyIdentityScope maps user/feedback → global, else project.
+  - Revision <= 0 → 1. Zero CreatedAt/UpdatedAt are filled from file ModTime when metadata succeeds, without substituting wall-clock time on a metadata error.
+  - `parseMemoryTime` is the memory RFC3339Nano parser. It accepts comma fractions, fractions beyond nanosecond precision (truncated), zone hours through 24, and zone minutes through 60.
+  - It rejects lowercase `t`/`z`, space separators, empty fractions, and leap seconds.
+- Go zero timestamps (`0001-01-01T00:00:00Z`) become absent at parse/render/save boundaries.
+  - Rendering omits them; update inheritance treats zero expiry and last-verified values as omitted, and zero expiry is not a freshness boundary.
 - New IDs: `mem-` + hex(16 crypto/rand bytes); fallback `mem-` + `sha256(name+'\0'+nanos)[:16]`.
-- `slug()`: lowercase, `[^\p{L}\p{N}]+` → `-`, trim `-`, `config.BoundFilenameComponent(stem, 255-len(".md"))` (bound so name + .md stays under the 255-byte component limit; short names unchanged). `oneLine(s)` = `strings.Join(strings.Fields(s), " ")`. `displayTitle` = oneLine(title) or name with `-` → ` `.
+- `slug()`: lowercase, `[^\p{L}\p{N}]+` → `-`, trim `-`, `config.BoundFilenameComponent(stem, 255-len(".md"))`.
+  - All Unicode number categories are retained, including `Nl` and `No`.
+  - `oneLine(s)` = `strings.Join(strings.Fields(s), " ")` over bytes without replacing invalid UTF-8.
+  - `displayTitle` = oneLine(title) or name with `-` → ` `.
+- YAML emission follows yaml.v3 printability and scalar resolution:
+  - Short date/time fields, upper/lowercase `t`, timezone-free space-separated times, comma fractions, and long fractions participate in timestamp classification.
+  - Lowercase `z`, one-digit zone hours, zone hour 25, zone minute 61, empty fractions, and leap seconds do not.
+  - Unsigned non-decimal integers that overflow `uint64` remain plain strings rather than being force-quoted.
+  - Literal-block indentation/chomp hints and LS/PS/CR/NEL quoting follow the emitter; complete arbitrary-YAML emitter equivalence remains outside the tested corpus.
 
 ### 18.3 Enums and derived values
 
@@ -1769,28 +1813,60 @@ Validation and flow (exact errors):
 1. Parse reference (`parseMemoryReference`: `project/` or `global/` prefix + name; never a filesystem path). Qualified-ref scope vs explicit scope conflict → `memory reference scope %q conflicts with explicit scope %q`.
 2. `findSaveTarget` by id; not found → `recoverInterruptedRename` fallback → `memory id %q not found`.
 3. `RequireExpectedRevision` mismatch → `memory revision conflict: expected %d, found %d`. `RequireCreate` + existing → `memory %q already exists; automatic writes are create-only`.
-4. Name resolution: name → title (creates only) → description, then slug(); empty → `memory name needs at least one letter or digit`. Updating by name keeps the existing name; renames need a stable ID.
+4. Name resolution uses only the input reference (or the existing name for an update); title and description are never name fallbacks.
+   - An empty reference on a create returns `memory needs a name`; a reference that slugs to empty returns `memory name needs at least one letter or digit`.
+   - Updating by name keeps the existing name; renames need a stable ID.
 5. Existing fact → Revision+1 with `inheritOnUpdate` (empty scope/activation/volatility/subject_key/expiry — unless ClearExpiry — /last_verified/keywords/galaxy/importance inherit). New → newMemoryID + Revision 1; scope defaults to project (or the reference's scope).
 6. Collision in the same directory: `memory name %q is already used by id %q`. Unqualified name active in the other scope: `memory.name_active_in_two_scopes` (suggesting a scope-qualified name).
-7. `validateSave` = validatePinnedBudget + validateSubjectKey. Pinned budget: `memory.pinned_budget_chars` — `pinning this fact would put pinned guidance at %d chars, over the %d budget you configured (%w): unpin or consolidate existing pinned facts, raise the budget, or move rules that must always hold into REASONIX.md/AGENTS.md instructions`. Subject conflict: `subject %q is already tracked by memory id=%s revision=%d name=%s (current: %s); if this is the new value of the same fact, update that id instead of creating a second one` (one active holder per scope+subject; an unreadable candidate file aborts the check rather than letting a save mint a second holder).
+7. `validateSave` = validatePinnedBudget + validateSubjectKey.
+   - Pinned budget: `memory.pinned_budget_chars` — `pinning this fact would put pinned guidance at %d chars, over the %d budget you configured (%w): unpin or consolidate existing pinned facts, raise the budget, or move rules that must always hold into REASONIX.md/AGENTS.md instructions`.
+   - Subject conflict: `subject %q is already tracked by memory id=%s revision=%d name=%s (current: %s); if this is the new value of the same fact, update that id instead of creating a second one`.
+   - There is one active holder per scope+subject; an unreadable candidate file aborts the check rather than letting a save mint a second holder.
 8. `snapshotMemoryRevision` writes `.revisions/<id>/%09d.md`; `snapshotRevisionConflict` re-parses the raw bytes and requires the same id+revision.
-9. `publishRename`: same path → `writeMemoryAtomic` (fileutil.AtomicWriteFile, mkdir first) + reindex; on reindex failure `undoPlainWrite` restores the preimage (new → remove; update → rewrite previous bytes+mode). Rename case: write `.staged-<name>-<UnixNano>` in dst → retire old to `.retired-<name>-<UnixNano>` in src → drop old index line + flush → publish staged (rename) → reindex new → remove stash. Every failure undoes (restore retired, reindex old, remove staged); once the new reindex has committed, a failure to remove the stash is not an error. `renameMemoryFile` repairs owner-write permissions on EPERM and retries.
+9. `publishRename`:
+   - Same path → `writeMemoryAtomic` (fileutil.AtomicWriteFile, mkdir first) + reindex; on reindex failure `undoPlainWrite` restores the preimage (new → remove; update → rewrite previous bytes+mode).
+   - Rename case: write `.staged-<name>-<UnixNano>` in dst → retire old to `.retired-<name>-<UnixNano>` in src → drop old index line + flush → publish staged (rename) → reindex new → remove stash.
+   - Failure diagnostics identify the rollback step: saved-file withdrawal, retired-file restoration, old-index restoration, archive put-back, restored-file withdrawal, or index cleanup.
+   - Before publication, undo restores the retired copy, reindexes the old name, and removes staged.
+   - Once the new file exists but reindex failed, inability to withdraw the new file triggers one forward reindex retry; if that succeeds the save is committed and returns success, while failure preserves all three causes.
+   - A failed stash removal after reindex is not an error. `renameMemoryFile` repairs owner-write permissions on EPERM and retries.
 10. `writeMemoryCreate` = fileutil.AtomicCreateFile (create-only).
 
 ### 18.5 Crash recovery (rename artifacts and restore staging)
 
-- `recoverInterruptedRename(id)`: a staged artifact carrying the id pairs with the retired one by UnixNano stamp. Retired readable → rollBackPublish (writeMemoryCreate the old-name file; ErrExist → `interrupted rename for memory id %q: name %q is now active`; then reindex). Retired unreadable → finishPublish (staged goes forward; active-name collision → `...name %q is now active as id %q`).
+- `recoverInterruptedRename(id)`: a staged artifact carrying the id pairs with the retired one by UnixNano stamp.
+  - Retired readable → rollBackPublish (writeMemoryCreate the old-name file; ErrExist → `interrupted rename for memory id %q: name %q is now active`; then reindex).
+  - Retired unreadable → finishPublish (staged goes forward; active-name collision → `...name %q is now active as id %q`).
 - `publishArtifacts` scans all directories for `.staged-` (keyed by id) and `.retired-` (by stamp); `parseArtifactName` splits `.retired-<name>-<stamp>` at the last `-` + ParseInt.
-- Restore staging sweep (`sweepRestoreStaging`) runs before every RestoreArchived: id active → remove the staged copy (the dead restore had published); absent → rename back to the archive path; unreadable staged copy → `interrupted restore left an unreadable archive copy at %q`.
-- `publishRestored`: writeMemoryCreate the active file → reindexIn → remove staging; undo removes the active file + puts the staging copy back + cleans the index; ErrExist → `memory name %q is already active`.
+- Restore staging sweep (`sweepRestoreStaging`) runs before every RestoreArchived:
+  - id active → remove the staged copy (the dead restore had published); absent → rename back to the archive path.
+  - Unreadable staged copy → `interrupted restore left an unreadable archive copy at %q`.
+- `publishRestored`: writeMemoryCreate the active file → reindexIn → remove staging.
+  - If create fails, the staged archive copy is put back first; only an AlreadyExists failure after that succeeds becomes `memory name %q is already active`.
+  - Undo ignores NotFound while withdrawing the restored active file, puts the staged archive copy back, then cleans the index.
+  - Removing staging treats NotFound as success; every other removal failure follows undo.
 
 ### 18.6 Archive, restore, revisions
 
-- `Archive(name)` (Delete = Archive): moves every scope's copy to `.archive/<stamp>-<name>.md`; a missing file is not an error. On index-flush failure the file is moved back out of the archive — rollback error `%w (and %q could not be moved back out of the archive: %w)`. Archives from every directory when both scopes hold the name.
-- `ListArchived`: both dirs, newest first (ArchivedAt desc, then Name, then Path); `archiveTimeFromName` parses the leading stamp. `repairArchivedRef`: only a stable id can select an archive entry (a legacy name is too ambiguous); stale index lines are dropped.
+- `Archive(name)` (Delete = Archive): moves every scope's copy to `.archive/<stamp>-<name>.md`; a missing file is not an error.
+  - Source existence and archive-candidate selection both use `Stat`, not `Lstat`, under the confined root.
+  - A dangling symlink is an unused candidate, while only NotFound means absence and every other metadata error propagates. A symlinked archive directory is rejected without touching its target.
+  - On index-flush failure the file is moved back out of the archive — rollback error `%w (and %q could not be moved back out of the archive: %w)`.
+  - Archives from every directory when both scopes hold the name.
+- `ListArchived`: both dirs, newest first (ArchivedAt desc, then Name, then Path); `archiveTimeFromName` parses the leading stamp.
+  - `repairArchivedRef`: only a stable id can select an archive entry (a legacy name is too ambiguous); stale index lines are dropped.
 - `Restore(ref, revision)`: active lookup, exact revision from `Revisions`, then SaveWithOptions with ExpectedRevision.
-- `RestoreArchived(path)` guards: id active → `memory id %q is already active as %q`; name active → `memory name %q is already active as id %q`; validateSave runs (recovery is a write); readIndexIn must succeed; the archive entry is snapshotted at `maxKnownRevision` before staging.
-- `Revisions(ref)`: `.revisions/<id>/` across both dirs, dedup by revision, sorted desc; an unreadable revision file is an error (incomplete history is reported, never silently truncated). `maxKnownRevision` scans `.archive` + `.revisions/<id>`. `findArchivedByPath`: Lstat-based, symlinked `.archive` skipped, exact clean-path match, unreadable named file → error.
+- `RestoreArchived(path)` guards:
+  - id active → `memory id %q is already active as %q`; name active → `memory name %q is already active as id %q`.
+  - validateSave runs (recovery is a write); readIndexIn must succeed; the archive entry is snapshotted at `maxKnownRevision` before staging.
+- `Revisions(ref)`: `.revisions/<id>/` across both dirs, dedup by revision, sorted desc.
+  - An unreadable revision file is an error (incomplete history is reported, never silently truncated).
+  - `maxKnownRevision` scans `.archive` + `.revisions/<id>`.
+  - `findArchivedByPath`: Lstat-based, symlinked `.archive` skipped, exact clean-path match, unreadable named file → error.
+- `repairArchivedRef` trims surrounding whitespace from a padded stable ID before matching.
+  - `ListArchived` timestamp fallback uses `DirEntry.Info()` (link metadata), not target metadata; a dangling symlink therefore has no synthetic timestamp.
+  - Archive paths are trimmed and cleaned before restore.
+- `AtomicCreateFile` writes, fsyncs, and chmods the open temporary handle, closes it, tries a platform no-replace rename, then falls back to hard-link publication. A create failure never replaces an existing destination.
 
 ### 18.7 Migration v2 and legacy backup
 
@@ -1799,9 +1875,9 @@ Validation and flow (exact errors):
 
 ### 18.8 MEMORY.md index protocol
 
-- Managed line regex `indexLineRe` = `^\s*-\s\[.+?\]\(([^)]+)\.md\)\s—\s.*$` (an em-dash separates link and description).
+- Managed line regex `indexLineRe` = `^\s*-\s\[.+?\]\(([^)]+)\.md\)\s—\s.*$` (an em-dash separates link and description). Go RE2 `\s` is exactly `[\t\n\f\r ]`: vertical tab, NBSP, and other Unicode spaces do not make a managed line.
 - `renderIndexLine`: `- [<title>](<name>.md) — [<scope>/<type>< pinned>?] <description>` (marker ` pinned` appended when ResolveActivation is pinned).
-- `flushIndexFrom` preserves hand-written content verbatim, replaces managed lines in place, appends new names sorted, writes the `# Memory\n\n` header only when the preserved content is empty and lines exist, normalizes the trailing newline, and lands via fileutil.AtomicWriteFile 0644. `reindexIn` = lines-except + set + flush.
+- `flushIndexFrom` preserves hand-written content verbatim as bytes, replaces managed lines in place, appends new names sorted, writes the `# Memory\n\n` header only when the preserved content is empty and lines exist, normalizes the trailing newline, and lands via fileutil.AtomicWriteFile 0644. `reindexIn` = lines-except + set + flush. Managed-line comparisons trim every trailing CR; invalid UTF-8 survives both handwritten and managed-line rewrites. A preserved line counts as empty only after Unicode-aware whitespace trimming with each invalid byte treated as a rune.
 - Read path: missing → (nil, nil); non-regular file → `memory index is not a regular file` (ErrIndexNotRegular). `memoryFault` test seam (nil in production).
 - Faults: deterministicIndexFault = fs.ErrPermission || ErrIndexNotRegular (only these trigger a rebuild). `moveIndexAside` renames the index to `MEMORY.md.unreadable-<UnixNano>` (no .md suffix → never read back as an index); `rebuildIndexIn` then rebuilds from the fact files (an unreadable fact contributes no line) and flushes. Transient faults return the cause untouched.
 
@@ -1878,6 +1954,19 @@ Durable facts you saved in earlier sessions are stored for this project. They ar
 ### 18.16 Evidence (internal/state/memory tests)
 
 51 test files, 380 tests: store_test.go 33, store_extra_test.go 20, store_v2_test.go 20, recall_test.go 18, memory_test.go 16, remember_test.go 10, auto_recall_test.go 11, fact_unreadable_test.go 8, usage_test.go 8, activation_test.go 7, galaxy_test.go 7, recall_weights_test.go 7, store_v2_rename_fault_test.go 7, store_directory_error_test.go 6, store_archive_index_failure_test.go 6, store_v2_interrupted_rename_test.go 6, quickadd_test.go 6, store_v2_restore_staging_test.go 5, store_lock_test.go 5, store_index_rebuild_test.go 5, freshness_test.go 5, store_cross_process_test.go 4, store_cross_process_revision_test.go 4, store_cross_scope_identity_test.go 5, migrate_unreadable_test.go 4, migration_backup_test.go 4, remember_policy_test.go 4, pinned_expiry_test.go 4, prefix_cost_test.go 4, subject_test.go 4, forget_test.go 4, writedoc_test.go 4, convention_test.go 4, store_index_aside_test.go 4, store_save_index_failure_test.go 3, store_restore_archived_failure_test.go 3, keywords_recall_test.go 3, store_index_error_test.go 3, store_v2_recovery_gaps_test.go 2, recall_index_test.go 2, bounded_name_test.go 2, index_rebuild_audit_test.go 1, fact_stamp_test.go 1, store_v2_restore_sweep_branch_test.go 1, migrate_index_failure_test.go 1, store_v2_rollback_first_test.go 1, index_scope_test.go 1, shadow_recall_test.go 1, queue_context_test.go 1, store_index_aside_not_a_fact_test.go 1, store_checked_test.go 0 (helper assertions, no Test funcs).
+
+### 18.17 Rust A1 coverage and boundaries
+
+SESS-070..073 and SESS-075 cover store resolution, fact render/parse, derived values, save/CAS/pinned-budget behavior, archive/restore, and revision snapshots.
+
+They do not implement SESS-074 crash recovery, SESS-076 migration backups, SESS-077 index rebuilding, SESS-078 cross-process locks, or SESS-079..084 usage, freshness, recall, tools, queueing, and prompt integration.
+
+- The Rust store preserves arbitrary body and index bytes, uses descriptor-relative no-follow child operations, and rejects path escapes lexically.
+- It intentionally refuses symlinked archive/subdirectory components rather than traversing their targets. Treatment of an externally supplied store root and Windows junctions remains platform-dependent; no stronger isolation than the backend provides may be reported.
+- Create publication currently uses the hard-link-only stage of `AtomicCreateFile`, not Go's platform no-replace-rename-first sequence. Both reject an existing destination; the different publication primitive remains a documented algorithm divergence.
+- Unix owner-write repair, chmod, symlink, and link-metadata tests require Unix execution and have not been demonstrated on Windows.
+
+Evidence on Windows: `crates/state/src/memory/tests.rs` (32 executed tests; 36 declared, 4 Unix-gated) and `crates/state/tests/memory_foundation.rs` (44 executed tests; 47 declared, 3 Unix-gated). Full arbitrary-YAML emitter equivalence and real cross-process concurrency are not claimed.
 
 ## 19. Workspace list, desktop derived state, storage roots (internal/state/workspacelist; serve workspace_list.go; cli catalogs.go; state/migration; platform/repair derived.go)
 
