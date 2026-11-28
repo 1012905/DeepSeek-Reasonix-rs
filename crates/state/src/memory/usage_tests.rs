@@ -72,23 +72,52 @@ fn usage_missing_or_corrupt_sidecar_is_empty() {
     save_fact(&store, "alpha", "body");
     let sidecar = store.dir.join(".usage.json");
 
-    let missing = store.read("alpha").unwrap().unwrap();
+    let missing = store.list_active().unwrap().facts.remove(0);
     assert_eq!(missing.strength, 0.0);
     assert_eq!(missing.uses, 0);
     assert_eq!(missing.last_used_at, None);
 
     fs::write(&sidecar, b"{not json").unwrap();
-    let corrupt = store.read("alpha").unwrap().unwrap();
+    let corrupt = store.list_active().unwrap().facts.remove(0);
     assert_eq!(corrupt.strength, 0.0);
     assert_eq!(corrupt.uses, 0);
     assert_eq!(corrupt.last_used_at, None);
 
     fs::remove_file(&sidecar).unwrap();
     fs::create_dir(&sidecar).unwrap();
-    let unreadable = store.read("alpha").unwrap().unwrap();
+    let unreadable = store.list_active().unwrap().facts.remove(0);
     assert_eq!(unreadable.strength, 0.0);
     assert_eq!(unreadable.uses, 0);
     assert_eq!(read_usage(&store.dir), UsageData::default());
+}
+
+#[test]
+fn plain_store_read_does_not_load_or_reinforce_usage() {
+    let tmp = tempdir();
+    let store = store_at(tmp.path());
+    save_fact(&store, "alpha", "body");
+    let fact = store.read("alpha").unwrap().unwrap();
+    store.record_use(&[fact], false, now()).unwrap();
+    let sidecar = store.dir.join(".usage.json");
+    let before = fs::read(&sidecar).unwrap();
+    let reads = std::rc::Rc::new(std::cell::Cell::new(0));
+    let seen = std::rc::Rc::clone(&reads);
+    let fault_sidecar = sidecar.clone();
+    {
+        let _fault = super::fault::with_fault(Box::new(move |op, path| {
+            if op == "read-usage" && path == fault_sidecar {
+                seen.set(seen.get() + 1);
+            }
+            None
+        }));
+        let plain = store.read("alpha").unwrap().unwrap();
+        assert_eq!(plain.strength, 0.0);
+        assert_eq!(plain.uses, 0);
+        assert_eq!(plain.last_used_at, None);
+        assert_eq!(reads.get(), 0);
+    }
+    assert_eq!(fs::read(&sidecar).unwrap(), before);
+    assert_eq!(store.list_active().unwrap().facts[0].uses, 1);
 }
 
 #[test]
@@ -106,8 +135,8 @@ fn record_use_reinforces_without_rewriting_fact_or_revision() {
         .unwrap();
 
     assert_eq!(fs::read(&path).unwrap(), before);
-    assert_eq!(store.read("alpha").unwrap().unwrap().revision, 1);
-    let enriched = store.read("alpha").unwrap().unwrap();
+    assert_eq!(store.list_active().unwrap().facts[0].revision, 1);
+    let enriched = store.list_active().unwrap().facts.remove(0);
     assert_eq!(enriched.strength, 54.0);
     assert_eq!(enriched.uses, 1);
     assert_eq!(enriched.last_used_at, Some(used_at));
@@ -186,6 +215,25 @@ fn no_decay_counts_uses_without_strength_gain() {
     let record = read_usage(&store.dir).facts["rule"].clone();
     assert_eq!(record.strength, 10.0);
     assert_eq!(record.uses, 2);
+    assert_eq!(record.last_used_at, Some(now()));
+}
+
+#[test]
+fn new_no_decay_usage_counts_without_creating_strength() {
+    let tmp = tempdir();
+    let store = store_at(tmp.path());
+    let fact = Memory {
+        fact_type: FactType::Constraint,
+        ..memory("rule", FactScope::Project)
+    };
+
+    store
+        .record_use(std::slice::from_ref(&fact), false, now())
+        .unwrap();
+
+    let record = read_usage(&store.dir).facts["rule"].clone();
+    assert_eq!(record.strength, 0.0);
+    assert_eq!(record.uses, 1);
     assert_eq!(record.last_used_at, Some(now()));
 }
 
@@ -401,7 +449,7 @@ fn fact_read_reinforces_without_breaking_revision_cas() {
     let read = store.read_and_record_use("alpha", now()).unwrap().unwrap();
     assert_eq!(read.revision, 1);
     assert_eq!(fs::read(&path).unwrap(), before);
-    let enriched = store.read("alpha").unwrap().unwrap();
+    let enriched = store.list_active().unwrap().facts.remove(0);
     assert_eq!(enriched.revision, 1);
     assert_eq!(enriched.uses, 1);
     assert_eq!(enriched.strength, 54.0);
@@ -472,7 +520,13 @@ fn read_and_list_enrichment_is_scope_local() {
     let reviewed_at = used_at + chrono::Duration::hours(1);
     store.mark_reviewed(&global.memory, reviewed_at).unwrap();
 
-    let read = store.read("global").unwrap().unwrap();
+    let read = store
+        .list_active()
+        .unwrap()
+        .facts
+        .into_iter()
+        .find(|fact| fact.name == "global")
+        .unwrap();
     assert_eq!(read.scope, Some(FactScope::Global));
     assert_eq!(read.strength, 54.0);
     assert_eq!(read.uses, 1);
@@ -590,6 +644,38 @@ fn usage_json_matches_go_zero_fields_order_and_escaping() {
         .as_bytes()
     );
     assert_eq!(encode_usage(&UsageData::default()).unwrap(), b"{}\n");
+}
+
+#[test]
+fn usage_timestamp_parser_matches_go_relaxed_hour_and_rejects_space() {
+    let tmp = tempdir();
+    let store = store_at(tmp.path());
+    fs::create_dir_all(&store.dir).unwrap();
+    let sidecar = store.dir.join(".usage.json");
+    fs::write(
+        &sidecar,
+        br#"{"facts":{"fact":{"strength":1,"last_used_at":"2026-01-02T3:04:05,123Z","uses":1,"reviewed_at":"0001-01-01T00:00:00Z"}}}"#,
+    )
+    .unwrap();
+    let accepted = read_usage(&store.dir);
+    assert_eq!(accepted.facts["fact"].uses, 1);
+    assert_eq!(
+        accepted.facts["fact"].last_used_at,
+        Some(
+            Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5)
+                .single()
+                .unwrap()
+                .with_nanosecond(123_000_000)
+                .unwrap()
+        )
+    );
+
+    fs::write(
+        &sidecar,
+        br#"{"facts":{"fact":{"last_used_at":" 2026-01-02T03:04:05Z ","uses":1}}}"#,
+    )
+    .unwrap();
+    assert_eq!(read_usage(&store.dir), UsageData::default());
 }
 
 #[test]

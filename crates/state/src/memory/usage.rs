@@ -95,10 +95,30 @@ where
     let value = Option::<String>::deserialize(de)?;
     value
         .map(|text| {
-            parse_memory_time_including_zero(&text)
-                .ok_or_else(|| D::Error::custom("invalid usage timestamp"))
+            parse_usage_time(&text).ok_or_else(|| D::Error::custom("invalid usage timestamp"))
         })
         .transpose()
+}
+
+fn parse_usage_time(value: &str) -> Option<DateTime<Utc>> {
+    if value != value.trim() {
+        return None;
+    }
+    let bytes = value.as_bytes();
+    // Go's RFC3339 fallback accepts a one-digit hour.
+    if bytes.len() >= 19
+        && bytes[10] == b'T'
+        && bytes[11].is_ascii_digit()
+        && bytes[12] == b':'
+        && bytes[15] == b':'
+    {
+        let mut normalized = String::with_capacity(value.len() + 1);
+        normalized.push_str(&value[..11]);
+        normalized.push('0');
+        normalized.push_str(&value[11..]);
+        return parse_memory_time_including_zero(&normalized);
+    }
+    parse_memory_time_including_zero(value)
 }
 
 fn null_default_map<'de, D, T>(de: D) -> Result<BTreeMap<String, T>, D::Error>

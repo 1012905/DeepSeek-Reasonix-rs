@@ -148,10 +148,7 @@ impl Store {
     }
 
     pub fn read(&self, reference: &str) -> Result<Option<Memory>, Error> {
-        let (mut memory, _, found) = read::find_active(self, reference)?;
-        if found {
-            usage::with_usage(self, std::slice::from_mut(&mut memory));
-        }
+        let (memory, _, found) = read::find_active(self, reference)?;
         Ok(found.then_some(memory))
     }
 
@@ -160,9 +157,10 @@ impl Store {
         reference: &str,
         now: chrono::DateTime<chrono::Utc>,
     ) -> Result<Option<Memory>, Error> {
-        let Some(memory) = self.read(reference)? else {
+        let Some(mut memory) = self.read(reference)? else {
             return Ok(None);
         };
+        usage::with_usage(self, std::slice::from_mut(&mut memory));
         let _ = self.record_use(std::slice::from_ref(&memory), false, now);
         Ok(Some(memory))
     }
