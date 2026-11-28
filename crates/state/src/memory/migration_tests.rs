@@ -304,6 +304,66 @@ fn migration_backup_survives_crash_before_rewrite_and_keeps_first_source() {
 }
 
 #[test]
+fn migration_second_read_failure_skips_without_backup_or_rewrite() {
+    let tmp = tempdir();
+    let store = store_at(tmp.path());
+    let fact = super::paths::safe_join(&store.dir, "original-name.md").unwrap();
+    write_fact(&store.dir, "original-name.md", LEGACY);
+    let reads = std::rc::Rc::new(std::cell::Cell::new(0));
+    let seen = std::rc::Rc::clone(&reads);
+    let fault_fact = fact.clone();
+    let _fault = with_fault(Box::new(move |op, path| {
+        if op == "read-fact" && path == fault_fact {
+            seen.set(seen.get() + 1);
+            (seen.get() == 2).then(denied)
+        } else {
+            None
+        }
+    }));
+
+    let report = store.migrate_v2().unwrap();
+
+    assert_eq!(reads.get(), 2);
+    assert_eq!(report.migrated, 0);
+    assert!(report.unreadable.is_empty());
+    assert_eq!(fs::read(&fact).unwrap(), LEGACY);
+    assert!(!store.dir.join(".migration-backup").exists());
+}
+
+#[test]
+fn migration_second_read_uses_current_bytes_and_backup_keeps_first_read() {
+    let tmp = tempdir();
+    let store = store_at(tmp.path());
+    let fact = super::paths::safe_join(&store.dir, "original-name.md").unwrap();
+    write_fact(&store.dir, "original-name.md", LEGACY);
+    let edited = b"---\nname: Edited Source\n---\n\nnew source\n";
+    let reads = std::rc::Rc::new(std::cell::Cell::new(0));
+    let seen = std::rc::Rc::clone(&reads);
+    let fault_fact = fact.clone();
+    let _fault = with_fault(Box::new(move |op, path| {
+        if op == "read-fact" && path == fault_fact {
+            seen.set(seen.get() + 1);
+            if seen.get() == 2 {
+                fs::write(&fault_fact, edited).unwrap();
+            }
+        }
+        None
+    }));
+
+    let report = store.migrate_v2().unwrap();
+
+    assert_eq!(reads.get(), 2);
+    assert_eq!(report.migrated, 1);
+    assert_eq!(
+        fs::read(backup(&store.dir, "original-name.md")).unwrap(),
+        LEGACY
+    );
+    let active = active_memory(&fact);
+    assert_eq!(active.name, "edited-source");
+    assert_eq!(active.body, "new source");
+}
+
+#[test]
 fn migration_backup_link_failure_removes_temporary_file() {
     let tmp = tempdir();
     let store = store_at(tmp.path());

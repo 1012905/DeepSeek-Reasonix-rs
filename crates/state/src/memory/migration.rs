@@ -7,7 +7,7 @@ use super::index::{INDEX_FILE, read_index, reindex, repair_index};
 use super::migration_backup::backup_legacy_memory;
 use super::model::parse_positive_int;
 use super::paths::{safe_join, slug};
-use super::read::{load_memory_from_raw, read_directory};
+use super::read::{load_memory_nofollow, read_directory};
 use super::render::render;
 use super::root;
 
@@ -86,12 +86,17 @@ fn migrate_directory(
             .get("id")
             .is_some_and(|value| !value.trim().is_empty())
             && parse_positive_int(fields.get("revision").map(String::as_str).unwrap_or("")) > 0;
-        let mut memory = load_memory_from_raw(&path, &raw);
-        memory.name = slug(&memory.name);
         if already_migrated {
-            reindex(dir, &memory.name, &memory)?;
+            if let Ok(Some(mut migrated)) = load_memory_nofollow(&path) {
+                migrated.name = slug(&migrated.name);
+                reindex(dir, &migrated.name, &migrated)?;
+            }
             continue;
         }
+        let Ok(Some(mut memory)) = load_memory_nofollow(&path) else {
+            continue;
+        };
+        memory.name = slug(&memory.name);
         if memory.scope.is_none() {
             memory.scope = Some(store.scope_for_dir(dir));
         }

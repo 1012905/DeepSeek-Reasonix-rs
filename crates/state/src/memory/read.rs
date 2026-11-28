@@ -138,15 +138,11 @@ pub(crate) fn load_memory_nofollow(path: &Path) -> Result<Option<Memory>, Error>
         }
         Err(source) => return Err(source),
     };
-    Ok(Some(load_memory_from_raw(path, &bytes)))
-}
-
-pub(crate) fn load_memory_from_raw(path: &Path, bytes: &[u8]) -> Memory {
     let modified = fs::symlink_metadata(path)
         .ok()
         .filter(|info| info.is_file())
         .and_then(|info| info.modified().ok());
-    parse_loaded_memory(path, bytes, modified)
+    Ok(Some(parse_loaded_memory(path, &bytes, modified)))
 }
 
 fn parse_loaded_memory(
