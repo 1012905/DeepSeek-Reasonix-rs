@@ -11,9 +11,15 @@ mod model;
 mod neighbors;
 mod paths;
 mod read;
+mod recall;
+mod recall_block;
+mod recall_index;
+mod recall_types;
+mod recall_weights;
 mod recovery;
 mod render;
 mod retention;
+mod retrieval;
 mod root;
 mod save;
 mod usage;
@@ -27,9 +33,13 @@ mod lock_tests;
 #[cfg(test)]
 mod migration_tests;
 #[cfg(test)]
+mod recall_tests;
+#[cfg(test)]
 mod recovery_tests;
 #[cfg(test)]
 mod restore_staging_tests;
+#[cfg(test)]
+mod retrieval_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -51,6 +61,12 @@ pub use model::{
 pub use neighbors::{GALAXY_SEEDS, LINK_WEIGHT_MIN, MAX_NEIGHBORS, NeighborHit, neighbors_of};
 pub use paths::{slug, workspace_slug};
 pub use read::parse_memory;
+pub use recall::{FindOverrides, auto_recall, auto_recall_indexed};
+pub use recall_index::{RecallIndex, build_recall_index};
+pub use recall_types::{
+    Override, RecallHit, RecallOptions, RecallResult, ShadowHit, SuppressReason, SuppressionCode,
+    UnknownSuppressionCode,
+};
 pub use render::{previous_release_routing_type, render, render_index_line};
 pub use retention::{
     FADED_WEIGHT_FLOOR, NEW_FACT_WINDOW, RETENTION_CLEAR_MIN, RETENTION_FADED_MAX, RetentionState,
@@ -184,6 +200,10 @@ impl Store {
 
     pub fn co_use_links(&self) -> std::collections::BTreeMap<String, f64> {
         usage::links(self)
+    }
+
+    pub fn auto_recall(&self, query: &str, options: RecallOptions) -> RecallResult {
+        recall::auto_recall(self, query, options)
     }
 
     pub fn list(&self) -> Result<Vec<Memory>, Error> {

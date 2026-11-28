@@ -13,6 +13,19 @@ pub struct FactReadError {
     pub source: io::Error,
 }
 
+impl Clone for FactReadError {
+    fn clone(&self) -> Self {
+        let source = self.source.raw_os_error().map_or_else(
+            || io::Error::new(self.source.kind(), self.source.to_string()),
+            io::Error::from_raw_os_error,
+        );
+        Self {
+            path: self.path.clone(),
+            source,
+        }
+    }
+}
+
 impl FactReadError {
     pub fn name(&self) -> String {
         super::paths::slug(super::paths::fact_name(&self.path))
