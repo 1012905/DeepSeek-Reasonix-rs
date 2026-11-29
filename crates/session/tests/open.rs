@@ -193,6 +193,7 @@ fn spec(endpoint: &str, workspace: &std::path::Path) -> RuntimeSpec {
         model: "m".to_owned(),
         system_prompt: "You are the hub kernel.".to_owned(),
         workspace_root: workspace.to_string_lossy().into_owned(),
+        ..RuntimeSpec::default()
     }
 }
 
@@ -259,6 +260,68 @@ async fn open_builds_a_runtime_whose_submit_runs_end_to_end_through_the_hub() {
         Arc::ptr_eq(&handed, &kit.broadcaster),
         "the hub publishes the kit's broadcaster"
     );
+}
+
+#[tokio::test]
+async fn the_hub_carries_configured_deny_rules_into_a_yolo_runtime() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let target = workspace.join("denied.txt");
+    let pane = PaneKit::answerable(reasonix_agent::approval::ApprovalConfig {
+        mode: reasonix_agent::approval::mode::YOLO,
+        timeout: std::time::Duration::from_millis(50),
+    });
+    let base = serve_responses(vec![
+        chunked_sse(&[
+            &tool_call_frame(
+                0,
+                "call_1",
+                "write_file",
+                &format!(
+                    r#"{{"path":"{}","content":"denied"}}"#,
+                    target.to_string_lossy().replace('\\', "/")
+                ),
+            ),
+            &usage_frame(10, 8, "tool_calls"),
+            "[DONE]",
+        ]),
+        chunked_sse(&[
+            &text_frame("Denied."),
+            &usage_frame(20, 5, "stop"),
+            "[DONE]",
+        ]),
+    ])
+    .await;
+    let mut runtime_spec = spec(&base, &workspace);
+    runtime_spec.policy = reasonix_agent::approval::Policy::new("ask", &[], &[], &["write_file"]);
+    let hub = hub_opening(tmp.path(), runtime_spec, pane.clone());
+    hub.open_runtime(OpenRuntimeRequest {
+        root: workspace.to_string_lossy().into_owned(),
+        ..OpenRuntimeRequest::default()
+    })
+    .expect("runtime opened");
+    let ctrl = hub
+        .turn_controller(RuntimeId("r1".into()))
+        .expect("turn controller");
+
+    let receipt = ctrl.submit("write it").await.expect("admitted");
+    assert!(receipt.error.is_none(), "{receipt:?}");
+    assert!(
+        !target.exists(),
+        "the configured deny reached the opened runtime"
+    );
+    let result = pane
+        .sink
+        .events_of("tool_result")
+        .into_iter()
+        .find_map(|event| event.tool)
+        .expect("tool result");
+    assert_eq!(
+        result.refusal_code,
+        reasonix_safety::permission::REFUSAL_DENY_RULE
+    );
+    assert!(pane.sink.events_of("approval_request").is_empty());
 }
 
 #[tokio::test]

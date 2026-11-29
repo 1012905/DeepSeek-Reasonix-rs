@@ -238,16 +238,9 @@ impl MemoryStore for FilesystemMemoryStore {
         &self,
         reference: &str,
     ) -> Result<MemoryArchiveOutcome, Box<dyn std::error::Error + Send + Sync>> {
-        let memory = self.store.read(reference)?;
         let path = self.store.archive(reference)?;
-        let archived = !path.as_os_str().is_empty();
         Ok(MemoryArchiveOutcome {
-            archived,
-            archived_path: if archived {
-                memory.as_ref().map(provider_reference)
-            } else {
-                None
-            },
+            archived: !path.as_os_str().is_empty(),
         })
     }
 }

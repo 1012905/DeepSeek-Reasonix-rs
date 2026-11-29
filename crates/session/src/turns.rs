@@ -13,7 +13,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use reasonix_agent::approval::{
-    ApprovalBroker, ApprovalConfig, BrokerAsker, InteractiveGate, PendingPrompts,
+    ApprovalBroker, ApprovalConfig, BrokerAsker, HeadlessGate, InteractiveGate, PendingPrompts,
 };
 use reasonix_agent::config::AgentConfig;
 use reasonix_agent::seams::{SteerInbox, TranscriptSaver};
@@ -41,12 +41,15 @@ pub struct TurnControllerParts {
     pub session_dir: String,
     /// The name new transcript files carry (Go `Label` — the model name).
     pub label: String,
-    /// Interactive approval posture. `None` keeps the Go-nil seams: no
-    /// gate, no asker, the headless behaviour the turn-group had. A host
-    /// that installs one gets Gate + Asker bound onto its agent and an
+    /// Interactive approval posture. `None` keeps the headless Asker absent
+    /// while installing the gate that refuses fresh-human memory writes.
+    /// A host that installs one gets Gate + Asker bound onto its agent and an
     /// `approve`/`answer` surface on this controller (Go:
     /// `EnableInteractiveApproval`).
     pub approval: Option<ApprovalConfig>,
+    /// The configured permission rules every gate for this runtime starts
+    /// from. Approval posture reshapes the fallback, never erases deny rules.
+    pub policy: reasonix_safety::permission::Policy,
 }
 
 /// Why a submission was dropped without starting a turn (Go: the refused
@@ -117,6 +120,7 @@ impl TurnController {
             session_dir,
             label,
             approval,
+            policy,
         } = parts;
         // The transcript opens with the cache-stable prompt (Go:
         // sessionstore.NewSession(b.prompt.prompt)); the composer leaves a
@@ -131,14 +135,17 @@ impl TurnController {
         ));
         let steer = Arc::new(MemorySteerInbox::default());
         agent.set_steer_inbox(steer.clone());
-        let approval_policy = reasonix_safety::permission::Policy::new("ask", &[], &[], &[]);
-        let broker = approval.map(|config| {
+        let approval_policy = policy;
+        let broker = if let Some(config) = approval {
             let broker = ApprovalBroker::new(config, session.clone(), sink.clone());
             let gate = InteractiveGate::new(&broker, &approval_policy, &config);
             agent.set_gate(Arc::new(gate));
             agent.set_asker(Arc::new(BrokerAsker(broker.clone())));
-            broker
-        });
+            Some(broker)
+        } else {
+            agent.set_gate(Arc::new(HeadlessGate::new(&approval_policy)));
+            None
+        };
         let ctrl = Arc::new(Self {
             agent,
             session,
@@ -294,6 +301,9 @@ impl TurnController {
             return false;
         }
         admission.cancel_requested = false;
+        if let Some(broker) = &self.broker {
+            broker.reset_for_turn();
+        }
         self.agent.reset_cancellation();
         admission.phase = TurnPhase::Running;
         true
@@ -332,6 +342,9 @@ impl TurnController {
             return;
         }
         admission.cancel_requested = true;
+        if let Some(broker) = &self.broker {
+            broker.cancel_pending();
+        }
         self.agent.cancel();
     }
 

@@ -130,6 +130,7 @@ fn the_tool_routes_the_parsed_questions_to_the_asker() {
                 value: None,
             }],
             timed_out: None,
+            cancelled: false,
         },
     });
     let bound: Arc<Arc<dyn Asker>> = Arc::new(asker.clone() as Arc<dyn Asker>);
@@ -161,6 +162,7 @@ fn a_timeout_is_rendered_as_a_skip_not_as_an_empty_answer() {
         outcome: AskOutcome {
             answers: Vec::new(),
             timed_out: Some(std::time::Duration::from_secs(30)),
+            cancelled: false,
         },
     });
     let bound: Arc<Arc<dyn Asker>> = Arc::new(asker.clone() as Arc<dyn Asker>);
@@ -176,6 +178,24 @@ fn a_timeout_is_rendered_as_a_skip_not_as_an_empty_answer() {
         !out.contains("The user answered"),
         "a timeout is not an answer: {out}"
     );
+}
+
+#[test]
+fn a_cancelled_ask_is_not_rendered_as_a_user_dismissal() {
+    let asker = Arc::new(RecordingAsker {
+        seen: std::sync::Mutex::new(Vec::new()),
+        outcome: AskOutcome {
+            cancelled: true,
+            ..AskOutcome::default()
+        },
+    });
+    let bound: Arc<Arc<dyn Asker>> = Arc::new(asker.clone() as Arc<dyn Asker>);
+    let out = AskTool
+        .execute(&ctx_with(bound), &args())
+        .expect("the host reports cancellation");
+    assert!(out.starts_with("cancelled:"), "{out}");
+    assert!(out.contains("host cancelled"), "{out}");
+    assert!(!out.contains("The user dismissed"), "{out}");
 }
 
 #[test]

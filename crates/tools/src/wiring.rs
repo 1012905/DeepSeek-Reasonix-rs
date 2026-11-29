@@ -108,8 +108,8 @@ pub fn step_tools(id: &str, env: &WireEnv) -> Vec<Arc<dyn Tool>> {
                 env.workspace_root.clone(),
             )),
         ],
-        // Step 9 registerSessionTools: planning, product docs, the turn-exit
-        // decision, and the user-facing ask that every turn carries.
+        // Step 9 registerSessionTools: planning, product docs, memory, the
+        // turn-exit decision, then the user-facing ask every turn carries.
         "session_tools" => {
             let mut tools = builtin::plan_tools();
             tools.push(builtin::docs_tool(None));
@@ -128,8 +128,8 @@ pub fn step_tools(id: &str, env: &WireEnv) -> Vec<Arc<dyn Tool>> {
                 )));
             }
             tools.push(Arc::new(builtin::memory::ForgetTool::new(memory_store)));
-            tools.push(Arc::new(builtin::agentstate::AwaitUserTool::new(None)));
             tools.extend(builtin::turn_exit_tools());
+            tools.push(Arc::new(builtin::agentstate::AwaitUserTool::new(None)));
             tools
         }
         // Step 11 addInstallSourceTool: the model-facing card, so an

@@ -45,17 +45,19 @@ impl Tool for ForgetTool {
         if name.is_empty() {
             return Err(Box::new(MemoryToolError::NameRequired));
         }
-        let found = self.store.read(&name)?.is_some();
+        let memory = self.store.read(&name)?;
+        let found = memory.is_some();
         let outcome: MemoryArchiveOutcome = self.store.archive(&name)?;
         let quoted_name = go_quote(&name);
-        let text = match (found, outcome.archived, outcome.archived_path) {
-            (true, true, Some(path)) => format!(
-                "Forgot memory {quoted_name} (it no longer applies and will not load in future sessions; archived from {path})."
+        let text = match (found, outcome.archived) {
+            (true, true) => format!(
+                "Forgot memory {quoted_name} (it no longer applies and will not load in future sessions; archived from {}).",
+                memory.expect("found memory").reference
             ),
-            (true, _, _) | (false, true, _) => format!(
+            (true, _) | (false, true) => format!(
                 "Forgot memory {quoted_name} (it no longer applies and will not load in future sessions; archived)."
             ),
-            (false, false, _) => format!(
+            (false, false) => format!(
                 "Forgot memory {quoted_name} (it no longer applies and will not load in future sessions)."
             ),
         };

@@ -41,10 +41,7 @@ impl FakeStore {
                 scope: "project".to_owned(),
                 reference: "project/saved.md".to_owned(),
             },
-            archive_result: MemoryArchiveOutcome {
-                archived: true,
-                archived_path: None,
-            },
+            archive_result: MemoryArchiveOutcome { archived: true },
             ..Self::default()
         }
     }
@@ -750,10 +747,7 @@ fn forget_reads_before_archiving_and_renders_all_three_results() {
         let store = Arc::new(FakeStore {
             read_result: found
                 .then(|| record("alpha", "project", "project", "Alpha", "First fact")),
-            archive_result: MemoryArchiveOutcome {
-                archived,
-                archived_path: found.then(|| "project/alpha.md".to_owned()),
-            },
+            archive_result: MemoryArchiveOutcome { archived },
             ..FakeStore::new()
         });
         let tool = forget_tool(store.clone());
@@ -772,12 +766,23 @@ fn forget_reads_before_archiving_and_renders_all_three_results() {
 }
 
 #[test]
+fn forget_renders_the_preliminary_read_reference_after_archive() {
+    let store = Arc::new(FakeStore {
+        read_result: Some(record("first", "project", "project", "First", "First fact")),
+        archive_result: MemoryArchiveOutcome { archived: true },
+        ..FakeStore::new()
+    });
+    let output = execute(&forget_tool(store), json!({"name": "project/first.md"})).unwrap();
+    assert!(
+        output.ends_with("archived from project/first.md)."),
+        "{output}"
+    );
+}
+
+#[test]
 fn memory_string_rendering_uses_go_quote_escapes() {
     let store = Arc::new(FakeStore {
-        archive_result: MemoryArchiveOutcome {
-            archived: false,
-            archived_path: None,
-        },
+        archive_result: MemoryArchiveOutcome { archived: false },
         ..FakeStore::new()
     });
     let forget = forget_tool(store.clone());

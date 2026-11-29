@@ -10,13 +10,16 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-use reasonix_agent::approval::{ApprovalConfig, DecisionInput, mode};
+use reasonix_agent::approval::{ApprovalConfig, DecisionInput, Policy, mode};
 use reasonix_agent::config::AgentConfig;
 use reasonix_agent::sink::Sink;
 use reasonix_contract::eventwire::event::Event;
 use reasonix_provider::config::{ClientConfig, build_client};
+use reasonix_session::memory::FilesystemMemoryStore;
 use reasonix_session::turns::{TurnController, TurnControllerParts};
+use reasonix_state::memory::Store;
 use reasonix_tools::Registry;
+use reasonix_tools::wiring::{WireEnv, assemble_registry_with_env};
 
 fn chunked_sse(frames: &[&str]) -> Vec<u8> {
     let mut out = Vec::new();
@@ -114,6 +117,25 @@ fn controller(
     sink: Arc<dyn Sink>,
     approval: Option<ApprovalConfig>,
 ) -> Arc<TurnController> {
+    controller_with_registry(base, sink, approval, write_registry())
+}
+
+fn controller_with_registry(
+    base: &str,
+    sink: Arc<dyn Sink>,
+    approval: Option<ApprovalConfig>,
+    registry: Arc<Registry>,
+) -> Arc<TurnController> {
+    controller_with_policy(base, sink, approval, registry, Policy::default())
+}
+
+fn controller_with_policy(
+    base: &str,
+    sink: Arc<dyn Sink>,
+    approval: Option<ApprovalConfig>,
+    registry: Arc<Registry>,
+    policy: Policy,
+) -> Arc<TurnController> {
     let mut cfg = ClientConfig::new("relay", base, "m");
     cfg.api_key = "k".to_owned();
     let client = build_client(&cfg).expect("build client");
@@ -125,12 +147,13 @@ fn controller(
             ..AgentConfig::default()
         },
         client,
-        registry: write_registry(),
+        registry,
         sink,
         workspace_root: ".".to_owned(),
         session_dir: String::new(),
         label: "m".to_owned(),
         approval,
+        policy,
     })
 }
 
@@ -265,4 +288,196 @@ async fn unanswered_gate_expires_into_a_typed_refusal() {
         }),
         "a timed-out prompt is recorded as a host denial: {notices:?}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancellation_invalidates_the_prompt_and_its_late_session_answer() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let target = dir.path().join("cancelled-grant.txt");
+    let base = serve_responses(vec![
+        chunked_sse(&[
+            &tool_call_frame(0, "call_1", "write_file", &write_args(&target)),
+            &usage_frame(10, 8, "tool_calls"),
+            "[DONE]",
+        ]),
+        chunked_sse(&[
+            &tool_call_frame(0, "call_2", "write_file", &write_args(&target)),
+            &usage_frame(10, 8, "tool_calls"),
+            "[DONE]",
+        ]),
+        chunked_sse(&[
+            &text_frame("Blocked."),
+            &usage_frame(20, 5, "stop"),
+            "[DONE]",
+        ]),
+    ])
+    .await;
+    let rec = Recorder::shared();
+    let ctrl = controller(
+        &base,
+        rec.clone(),
+        Some(ApprovalConfig {
+            mode: mode::ASK,
+            timeout: Duration::from_millis(200),
+        }),
+    );
+    let submit_ctrl = ctrl.clone();
+    let first = tokio::spawn(async move { submit_ctrl.submit("write it").await });
+    let id = loop {
+        let reqs = rec.events_of("approval_request");
+        if let Some(a) = reqs.first().and_then(|e| e.approval.as_ref()) {
+            break a.id.clone();
+        }
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    };
+
+    ctrl.cancel();
+    assert!(
+        !ctrl.approve(
+            &id,
+            DecisionInput {
+                allow: true,
+                session: true,
+                persist: true
+            }
+        ),
+        "a cancelled prompt no longer owns a decision"
+    );
+    let receipt = first.await.expect("turn task").expect("admitted");
+    assert!(
+        receipt.cancelled,
+        "the first turn was cancelled: {receipt:?}"
+    );
+    assert!(!target.exists(), "cancellation prevented the first write");
+    assert!(
+        rec.events_of("notice").iter().any(|event| {
+            event
+                .decision_receipt
+                .as_ref()
+                .is_some_and(|r| r.id == id && r.kind == "tool" && r.outcome == "cancelled")
+        }),
+        "the cancelled prompt carries its host cause: {:?}",
+        rec.events_of("notice")
+    );
+
+    let receipt = ctrl.submit("try again").await.expect("admitted");
+    assert!(
+        receipt.error.is_none(),
+        "the second turn completed: {receipt:?}"
+    );
+    assert!(
+        !target.exists(),
+        "the late answer did not authorize the second call"
+    );
+    assert_eq!(
+        rec.events_of("approval_request").len(),
+        2,
+        "the second call needed its own live prompt"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn configured_deny_rules_survive_yolo_and_headless_postures() {
+    for approval in [
+        None,
+        Some(ApprovalConfig {
+            mode: mode::YOLO,
+            timeout: Duration::from_millis(50),
+        }),
+    ] {
+        let dir = tempfile::tempdir().expect("tmp");
+        let target = dir.path().join("denied.txt");
+        let base = serve_responses(vec![
+            chunked_sse(&[
+                &tool_call_frame(0, "call_1", "write_file", &write_args(&target)),
+                &usage_frame(10, 8, "tool_calls"),
+                "[DONE]",
+            ]),
+            chunked_sse(&[
+                &text_frame("Denied."),
+                &usage_frame(20, 5, "stop"),
+                "[DONE]",
+            ]),
+        ])
+        .await;
+        let rec = Recorder::shared();
+        let ctrl = controller_with_policy(
+            &base,
+            rec.clone(),
+            approval,
+            write_registry(),
+            Policy::new("allow", &[], &[], &["write_file"]),
+        );
+
+        let receipt = ctrl.submit("write it").await.expect("admitted");
+        assert!(receipt.error.is_none(), "the turn completed: {receipt:?}");
+        assert!(!target.exists(), "configured deny prevented the write");
+        let result = rec
+            .events_of("tool_result")
+            .into_iter()
+            .find_map(|event| event.tool)
+            .expect("tool result");
+        assert_eq!(
+            result.refusal_code,
+            reasonix_safety::permission::REFUSAL_DENY_RULE,
+            "the refusal names the configured rule: {result:?}"
+        );
+        assert!(rec.events_of("approval_request").is_empty());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn headless_memory_writes_are_refused_without_blocking_ordinary_writers() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let workspace = dir.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let target = workspace.join("ordinary.txt");
+    let store = Store::store_for(dir.path(), &workspace);
+    let registry = Arc::new(assemble_registry_with_env(&WireEnv {
+        workspace_root: workspace.to_string_lossy().into_owned(),
+        memory_store: Some(Arc::new(FilesystemMemoryStore::new(store.clone()))),
+        ..WireEnv::default()
+    }));
+    let base = serve_responses(vec![
+        chunked_sse(&[
+            &tool_call_frame(0, "write_1", "write_file", &write_args(&target)),
+            &tool_call_frame(
+                1,
+                "remember_1",
+                "remember",
+                r#"{"name":"project/headless.md","description":"headless","body":"must not save"}"#,
+            ),
+            &usage_frame(10, 12, "tool_calls"),
+            "[DONE]",
+        ]),
+        chunked_sse(&[&text_frame("Done."), &usage_frame(20, 5, "stop"), "[DONE]"]),
+    ])
+    .await;
+    let rec = Recorder::shared();
+    let ctrl = controller_with_registry(&base, rec.clone(), None, registry);
+    let receipt = ctrl.submit("write and remember").await.expect("admitted");
+    assert!(receipt.error.is_none(), "the turn completed: {receipt:?}");
+    assert_eq!(
+        std::fs::read_to_string(&target).expect("ordinary write"),
+        "approved"
+    );
+    assert!(
+        store
+            .list_active()
+            .expect("memory listing")
+            .facts
+            .is_empty(),
+        "an unattended model cannot write memory"
+    );
+    let results = rec.events_of("tool_result");
+    let memory = results
+        .iter()
+        .filter_map(|event| event.tool.as_ref())
+        .find(|tool| tool.id == "remember_1")
+        .expect("remember result");
+    assert_eq!(
+        memory.refusal_code,
+        reasonix_safety::permission::REFUSAL_UNATTENDED
+    );
+    assert!(rec.events_of("approval_request").is_empty());
 }

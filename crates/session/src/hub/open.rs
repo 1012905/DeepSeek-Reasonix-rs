@@ -42,6 +42,9 @@ pub struct RuntimeSpec {
     pub system_prompt: String,
     /// The workspace a request without a root falls back to.
     pub workspace_root: String,
+    /// Configured permission rules carried across the config→hub boundary
+    /// without making Session depend on Config.
+    pub policy: reasonix_safety::permission::Policy,
 }
 
 /// What one open needs from the host beside the spec: the runtime's event
@@ -51,11 +54,9 @@ pub struct RuntimeSpec {
 pub struct RuntimeKit {
     pub broadcaster: Arc<dyn BroadcasterHandle>,
     pub sink: Arc<dyn Sink>,
-    /// The interactive approval surface the host's resolved configuration
-    /// named for this runtime, or `None` for the headless posture (Go: the
-    /// publish-time `EnableInteractiveApproval`, which the host completes
-    /// because only it holds the posture). A kit that never resolved one
-    /// leaves `None` — approval is never invented here.
+    /// The interactive approval surface the desktop host resolved for this
+    /// runtime (Go: publish-time `EnableInteractiveApproval`). Non-desktop
+    /// callers may deliberately leave it `None` for the headless bootstrap.
     pub approval: Option<ApprovalConfig>,
 }
 
@@ -133,6 +134,7 @@ impl Hub {
             session_dir,
             label: model,
             approval: kit.approval,
+            policy: machine.spec.policy.clone(),
         });
         // Go resumes into the named transcript; resume is a later wave, so
         // the fresh-pin half (Go `SetSessionPath`) pins the file the next

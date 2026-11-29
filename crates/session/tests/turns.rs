@@ -167,6 +167,7 @@ async fn controller(base: &str, sink: Arc<dyn Sink>) -> Arc<TurnController> {
         session_dir: String::new(),
         label: "m".to_owned(),
         approval: None,
+        policy: reasonix_agent::approval::Policy::default(),
     })
 }
 

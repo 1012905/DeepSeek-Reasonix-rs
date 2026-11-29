@@ -705,7 +705,7 @@ mod tests {
             .unwrap();
         assert!(!allow && !reason.is_empty(), "declined call");
 
-        let err = crate::permission::GateError::aborted("ctx cancelled");
+        let err = crate::permission::GateError::cancelled();
         let ap3 = Arc::new(StubApprover {
             allow: false,
             remember: false,

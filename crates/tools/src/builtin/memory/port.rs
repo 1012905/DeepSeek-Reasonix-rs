@@ -78,7 +78,6 @@ pub struct MemorySaveResult {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MemoryArchiveOutcome {
     pub archived: bool,
-    pub archived_path: Option<String>,
 }
 
 pub trait MemoryStore: Send + Sync {

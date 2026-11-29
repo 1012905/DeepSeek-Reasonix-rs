@@ -289,6 +289,7 @@ mod tests {
             session_dir: String::new(),
             label: "t".to_owned(),
             approval: None,
+            policy: reasonix_agent::approval::Policy::default(),
         })
     }
 

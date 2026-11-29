@@ -131,7 +131,9 @@ fn default_session_step_registers_all_memory_tools_at_the_go_position() {
     let remember = names.iter().position(|name| name == "remember").unwrap();
     let forget = names.iter().position(|name| name == "forget").unwrap();
     let ask = names.iter().position(|name| name == "ask").unwrap();
-    assert!(docs < memory && memory < remember && remember < forget && forget < ask);
+    let await_user = names.iter().position(|name| name == "await_user").unwrap();
+    assert!(docs < memory && memory < remember && remember < forget);
+    assert!(forget < ask && ask < await_user);
 }
 
 #[test]
@@ -241,10 +243,7 @@ impl MemoryStore for CountingStore {
         &self,
         _name: &str,
     ) -> Result<MemoryArchiveOutcome, Box<dyn std::error::Error + Send + Sync>> {
-        Ok(MemoryArchiveOutcome {
-            archived: false,
-            archived_path: None,
-        })
+        Ok(MemoryArchiveOutcome { archived: false })
     }
 }
 
