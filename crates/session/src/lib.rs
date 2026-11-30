@@ -12,8 +12,12 @@
 
 #![forbid(unsafe_code)]
 
+pub mod adjudication;
+pub mod conflict_diagnostic;
 pub mod controller;
+pub mod execution;
 pub mod fanout;
+pub mod goal;
 pub mod hub;
 pub mod listing;
 pub mod memory;
