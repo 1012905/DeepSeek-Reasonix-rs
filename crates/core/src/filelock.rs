@@ -176,14 +176,23 @@ fn try_lock_file(canonical: &Path) -> FileTry {
     }
     let file = match options.open(canonical) {
         Ok(file) => file,
+        #[cfg(windows)]
+        Err(err) if windows_lock_conflict(&err) => return FileTry::Conflict,
         Err(err) => return FileTry::Other(err),
     };
     use fs4::fs_std::FileExt;
     match FileExt::try_lock_exclusive(&file) {
         Ok(true) => FileTry::Locked(file),
         Ok(false) => FileTry::Conflict,
+        #[cfg(windows)]
+        Err(err) if windows_lock_conflict(&err) => FileTry::Conflict,
         Err(err) => FileTry::Other(err),
     }
+}
+
+#[cfg(windows)]
+fn windows_lock_conflict(error: &std::io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(32 | 33))
 }
 
 /// An owned cross-process file lock. Dropping it releases the filesystem lock
@@ -308,6 +317,20 @@ mod tests {
         assert!(!waiter.is_finished());
         drop(held);
         waiter.join().unwrap().unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_sharing_and_lock_violations_are_contention() {
+        assert!(windows_lock_conflict(&std::io::Error::from_raw_os_error(
+            32
+        )));
+        assert!(windows_lock_conflict(&std::io::Error::from_raw_os_error(
+            33
+        )));
+        assert!(!windows_lock_conflict(&std::io::Error::from_raw_os_error(
+            5
+        )));
     }
 
     #[cfg(windows)]

@@ -18,5 +18,6 @@ pub mod provider;
 pub mod agentgraph;
 pub mod delivery;
 pub mod eventwire;
+pub mod memory_recall;
 pub mod pricing;
 pub mod surfacespec;

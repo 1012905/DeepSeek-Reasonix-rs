@@ -9,7 +9,7 @@ mod file_revert;
 mod observer;
 mod ownership;
 mod path_capture;
-mod path_clean;
+pub(crate) mod path_clean;
 mod rewind;
 mod secure_path;
 mod store;

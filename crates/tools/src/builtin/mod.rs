@@ -31,6 +31,7 @@ pub mod globengine;
 pub mod goalreport;
 pub mod grep;
 pub mod listdir;
+pub mod memory;
 pub mod movefile;
 pub mod multiedit;
 pub mod network;
@@ -103,6 +104,12 @@ pub use grep::{
     format_grep, grep_glob_matches, resolve_search, timeout as tool_timeout,
 };
 pub use listdir::ListDirTool;
+pub use memory::{
+    FORGET_DESCRIPTION, ForgetTool, MEMORY_DESCRIPTION, MemoryArchiveOutcome, MemoryExpiry,
+    MemoryListRequest, MemoryListResponse, MemoryRecord, MemorySaveRequest, MemorySaveResult,
+    MemorySearchRequest, MemorySearchResponse, MemoryStore, MemoryTool, MemoryToolError,
+    REMEMBER_DESCRIPTION, RememberTool,
+};
 pub use movefile::{MoveFileTool, RenameFn, is_cross_device, std_rename};
 pub use multiedit::{EditStep, MultiEditTool};
 pub use network::{

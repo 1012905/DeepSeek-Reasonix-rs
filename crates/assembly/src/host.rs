@@ -7,6 +7,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use reasonix_agent::approval::Policy;
 use reasonix_serve as serve;
 use reasonix_session::hub::{Hub, HubPaths};
 use sha2::{Digest, Sha256};
@@ -48,6 +49,42 @@ pub enum BootError {
     Bind(String),
     #[error("{0}")]
     Serve(String),
+}
+
+fn runtime_policy(config: &serve::boot::Config) -> Policy {
+    let permissions = &config.permissions;
+    let allow = permissions
+        .allow
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    let ask = permissions
+        .ask
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    let deny = permissions
+        .deny
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    // No OS sandbox backend is wired into this host yet, so media decoding
+    // remains unbounded until that execution seam lands.
+    Policy::new(permissions.mode(), &allow, &ask, &deny)
+        .with_unsandboxed_media_ask(false)
+        .with_allow_dynamic_bash_fallback(permissions.allow_dynamic_bash)
+        .with_ask_on_origin(permissions.ask_on_external_origin)
+}
+
+fn memory_runtime_options(
+    config: &serve::boot::Config,
+) -> reasonix_session::hub::MemoryRuntimeOptions {
+    reasonix_session::hub::MemoryRuntimeOptions {
+        pinned_budget_chars: config.memory.pinned_budget_chars,
+        recall_limit: config.memory.recall_limit,
+        recall_max_chars: config.memory.recall_max_chars,
+        instructions_unverified: true,
+    }
 }
 
 /// Phases whose machines land with later slices still emit their line: the
@@ -95,9 +132,8 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     );
     on_phase("workspace");
 
-    // The approval posture the configuration named, or the headless default.
-    // A named posture is what makes a published runtime answerable; an
-    // unnamed one keeps the Go-nil seams rather than inventing a prompt.
+    // The desktop always publishes an answerable approval surface. An unnamed
+    // posture resolves to Ask; a named one keeps its configured mode.
     let approval = serve::boot::runtime_approval(&config);
     on_phase("runtime");
 
@@ -108,13 +144,23 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     // refuses with the typed missing field rather than a faked runtime.
     let spec = reasonix_session::hub::RuntimeSpec {
         workspace_root: root.to_string_lossy().into_owned(),
+        policy: runtime_policy(&config),
+        memory_options: memory_runtime_options(&config),
+        memory_policy: reasonix_session::hub::MemoryToolPolicy {
+            proactive: match config.memory_proactive() {
+                "off" => reasonix_session::hub::MemoryProactiveMode::Off,
+                "auto" => reasonix_session::hub::MemoryProactiveMode::Auto,
+                _ => reasonix_session::hub::MemoryProactiveMode::Ask,
+            },
+            ..reasonix_session::hub::MemoryToolPolicy::default()
+        },
         ..reasonix_session::hub::RuntimeSpec::default()
     };
     let hub = Arc::new(Hub::with_options(
         hub_paths,
         reasonix_session::hub::HubOptions {
             spec,
-            kit: Arc::new(crate::emit::PaneKit::with_approval(false, approval)),
+            kit: Arc::new(crate::emit::PaneKit::with_approval(false, Some(approval))),
         },
     ));
     on_phase("hub");
@@ -307,6 +353,69 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn configured_permission_rules_and_flags_reach_the_runtime_policy() {
+        let mut config = serve::boot::Config::default();
+        config.permissions.mode = "allow".to_owned();
+        config.permissions.allow = vec!["read_file".to_owned()];
+        config.permissions.ask = vec!["Bash(git *)".to_owned()];
+        config.permissions.deny = vec!["remember".to_owned()];
+        config.permissions.allow_dynamic_bash = true;
+        config.permissions.ask_on_external_origin = true;
+
+        let policy = runtime_policy(&config);
+        assert_eq!(policy.allow[0].tool, "read_file");
+        assert_eq!(policy.ask[0].tool, "Bash");
+        assert_eq!(policy.ask[0].subject, "git *");
+        assert_eq!(policy.deny[0].tool, "remember");
+        assert!(policy.allow_dynamic_bash);
+        assert!(policy.ask_on_origin);
+    }
+
+    #[test]
+    fn configured_memory_budgets_reach_the_runtime_with_unverified_instructions() {
+        let mut config = serve::boot::Config::default();
+        config.memory.pinned_budget_chars = 1800;
+        config.memory.recall_limit = 9;
+        config.memory.recall_max_chars = 3600;
+
+        let options = memory_runtime_options(&config);
+        assert_eq!(options.pinned_budget_chars, 1800);
+        assert_eq!(options.recall_limit, 9);
+        assert_eq!(options.recall_max_chars, 3600);
+        assert!(options.instructions_unverified);
+    }
+
+    #[test]
+    fn unsandboxed_media_is_asked_unless_a_user_rule_already_names_it() {
+        let mut config = serve::boot::Config::default();
+        let policy = runtime_policy(&config);
+        assert!(
+            policy.ask.iter().any(|rule| rule.tool == "read_video"),
+            "this build wires no OS sandbox backend: {policy:?}"
+        );
+
+        for rules in [
+            (&["read_video".to_owned()][..], &[][..], &[][..]),
+            (&[][..], &["read_video".to_owned()][..], &[][..]),
+            (&[][..], &[][..], &["read_video".to_owned()][..]),
+        ] {
+            config.permissions.allow = rules.0.to_vec();
+            config.permissions.ask = rules.1.to_vec();
+            config.permissions.deny = rules.2.to_vec();
+            let policy = runtime_policy(&config);
+            assert_eq!(
+                policy
+                    .ask
+                    .iter()
+                    .filter(|rule| rule.tool == "read_video")
+                    .count(),
+                usize::from(!rules.1.is_empty()),
+                "a user rule owns the decision: {policy:?}"
+            );
+        }
     }
 
     #[test]

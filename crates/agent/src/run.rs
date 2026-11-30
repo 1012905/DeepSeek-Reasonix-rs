@@ -79,6 +79,7 @@ struct Seams {
     composer: Option<Arc<dyn RequestComposer>>,
     gate: Option<Arc<dyn Gate>>,
     asker: Option<Arc<dyn Asker>>,
+    memory: Option<Arc<dyn reasonix_tools::builtin::memory::MemoryRuntime>>,
     compactor: Option<Arc<dyn Compactor>>,
     saver: Option<Arc<dyn TranscriptSaver>>,
     steer: Option<Arc<dyn SteerInbox>>,
@@ -155,6 +156,11 @@ impl Agent {
     /// Installs the structured-question seam (Go: `SetAsker`).
     pub fn set_asker(&self, asker: Arc<dyn Asker>) {
         self.seams.lock().expect("seams lock").asker = Some(asker);
+    }
+
+    /// Installs the session-owned memory collaborators for tool calls.
+    pub fn set_memory(&self, memory: Arc<dyn reasonix_tools::builtin::memory::MemoryRuntime>) {
+        self.seams.lock().expect("seams lock").memory = Some(memory);
     }
 
     /// Installs the compaction seam (Go: the compact hooks).
@@ -722,15 +728,20 @@ impl Agent {
             return ToolRound::Err(TurnError::ContextToolLoop { tools: unavailable });
         }
 
-        let (gate, asker) = {
+        let (gate, asker, memory) = {
             let seams = self.seams.lock().expect("seams lock");
-            (seams.gate.clone(), seams.asker.clone())
+            (
+                seams.gate.clone(),
+                seams.asker.clone(),
+                seams.memory.clone(),
+            )
         };
         let inputs = BatchInputs {
             registry: &self.registry,
             sink: self.sink.as_ref(),
             gate: gate.as_deref(),
             asker,
+            memory,
             stops: &self.stops,
             cancel: Some(&self.cancel),
         };

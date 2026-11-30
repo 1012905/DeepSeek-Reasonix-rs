@@ -2,7 +2,7 @@
 //! note, kept next to the pipeline it wraps): the boot-composed emit
 //! pipeline is a [`Sink`](crate::sink::Sink) carrying the frontend
 //! capability channels, and the agent loop's
-//! [`reasonix_agent::sink::Sink`] is the bare `emit` every emitter shares.
+//! [`reasonix_agent::sink::Sink`] carries the shared subset the kernel can emit.
 //! Boot wraps the broadcaster once, and this adapter is what lets the turn
 //! machine — and any other kernel emitter — capture that wrapped chain
 //! without the agent crate reaching a frontend.
@@ -11,13 +11,13 @@ use std::sync::Arc;
 
 use reasonix_agent::sink::Sink as AgentSink;
 use reasonix_contract::eventwire::event::Event;
+use reasonix_contract::memory_recall::MemoryRecallAudit;
 
 use crate::sink::Sink;
 
 /// An agent-side sink over the composed emit pipeline (Go build.go:239 —
 /// the broadcaster sits at the pipeline's end and every emitter shares the
-/// chain). The capability channels stay on the serve side; the agent emits
-/// plain events only.
+/// chain). Memory recall audits use the same chain without becoming wire events.
 pub struct PipelineSink {
     pipeline: Arc<dyn Sink>,
 }
@@ -38,6 +38,10 @@ impl AgentSink for PipelineSink {
     fn emit(&self, e: Event) {
         self.pipeline.emit(e);
     }
+
+    fn record_memory_recall(&self, audit: MemoryRecallAudit) {
+        self.pipeline.record_memory_recall(audit);
+    }
 }
 
 #[cfg(test)]
@@ -55,6 +59,7 @@ mod tests {
     #[derive(Default)]
     struct Recorder {
         events: std::sync::Mutex<Vec<Event>>,
+        recalls: std::sync::Mutex<Vec<MemoryRecallAudit>>,
     }
 
     impl Recorder {
@@ -86,6 +91,26 @@ mod tests {
         fn emit(&self, e: Event) {
             self.events.lock().expect("recorder lock").push(e);
         }
+
+        fn record_memory_recall(&self, audit: MemoryRecallAudit) {
+            self.recalls.lock().expect("recorder lock").push(audit);
+        }
+    }
+
+    #[test]
+    fn forwards_memory_recall_without_emitting_a_wire_event() {
+        let recorder = Recorder::shared();
+        let adapter = PipelineSink::new(recorder.clone());
+        let audit = MemoryRecallAudit {
+            suppression_code: "carried-note".to_owned(),
+            ..MemoryRecallAudit::default()
+        };
+        AgentSink::record_memory_recall(&adapter, audit.clone());
+        assert_eq!(
+            *recorder.recalls.lock().expect("recorder lock"),
+            vec![audit]
+        );
+        assert!(recorder.kinds().is_empty());
     }
 
     fn turn_started() -> Event {

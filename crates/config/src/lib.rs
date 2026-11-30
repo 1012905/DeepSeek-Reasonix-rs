@@ -25,6 +25,7 @@ pub mod desktop;
 pub mod language;
 pub mod load;
 pub mod mcp;
+pub mod memory;
 pub mod merge;
 pub mod model;
 pub mod mutator;
@@ -61,6 +62,7 @@ pub use mcp::{
     MCP_JSON_FILE, McpJsonError, apply_entry_to_server, merge_mcp_json, parse_mcp_servers_json,
     read_mcp_json_raw, remove_mcp_json_server, upsert_mcp_json_server, validate_plugin,
 };
+pub use memory::{MemoryConfigError, MemorySection, load_memory_proactive, save_memory_proactive};
 pub use merge::{
     DeclaredLists, EntrySource, MergedProviders, decode_declared_lists, isolate_providers,
     merge_plugins, merge_providers,

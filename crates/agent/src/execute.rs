@@ -69,30 +69,29 @@ pub struct BatchExecution {
 }
 
 /// What a dispatcher needs to run one batch. The gate seam rules before
-/// every execution; `None` means no gating (Go: a nil gate). The asker rides
-/// along because the `ask` tool reaches it through the call context, the way
-/// Go carried it in `context.Context`.
+/// every execution; `None` means no gating (Go: a nil gate). The asker and
+/// memory runtime ride in one composite call binding so neither displaces the
+/// other (Go: independent `context.Context` values).
 pub struct BatchInputs<'a> {
     pub registry: &'a reasonix_tools::Registry,
     pub sink: &'a dyn Sink,
     pub gate: Option<&'a dyn crate::seams::Gate>,
     pub asker: Option<Arc<dyn crate::seams::Asker>>,
+    pub memory: Option<Arc<dyn reasonix_tools::builtin::memory::MemoryRuntime>>,
     pub stops: &'a CallStops,
     pub cancel: Option<&'a crate::cancel::CancelToken>,
 }
 
-/// The per-call context: the asker when the host installed one, nothing
-/// otherwise (a headless run's tool that asks gets the Go-nil semantics). The
-/// binding is the `Arc<dyn Asker>` itself, which is what
-/// [`reasonix_tools::asker_from`] downcasts back to.
-fn call_context(asker: Option<&Arc<dyn crate::seams::Asker>>) -> CallContext {
-    match asker {
-        Some(asker) => {
-            let bound: Arc<dyn crate::seams::Asker> = asker.clone();
-            CallContext::new().with_value(Arc::new(bound))
-        }
-        None => CallContext::new(),
+/// The per-call context: the host's asker and memory runtime when installed.
+fn call_context(
+    asker: Option<&Arc<dyn crate::seams::Asker>>,
+    memory: Option<&Arc<dyn reasonix_tools::builtin::memory::MemoryRuntime>>,
+) -> CallContext {
+    reasonix_tools::CallBindings {
+        asker: asker.cloned(),
+        memory: memory.cloned(),
     }
+    .into_context()
 }
 
 /// Records the schema-proven envelope unwrap on each call before anything
@@ -153,7 +152,12 @@ pub fn execute_batch(calls: &mut [ToolCall], inputs: &BatchInputs<'_>) -> BatchE
                 let prepared: Vec<PreparedCall> = (start..end)
                     .filter_map(|i| prepare(calls, inputs, &outcomes, i))
                     .collect();
-                run_parallel(prepared, &outcomes, inputs.asker.as_ref());
+                run_parallel(
+                    prepared,
+                    &outcomes,
+                    inputs.asker.as_ref(),
+                    inputs.memory.as_ref(),
+                );
             }
             Segment::Serial { index } => {
                 if prepare(calls, inputs, &outcomes, index).is_none() {
@@ -325,12 +329,13 @@ fn run_parallel(
     prepared: Vec<PreparedCall>,
     outcomes: &Mutex<Vec<Option<ToolOutcome>>>,
     asker: Option<&Arc<dyn crate::seams::Asker>>,
+    memory: Option<&Arc<dyn reasonix_tools::builtin::memory::MemoryRuntime>>,
 ) {
     let handles: Vec<thread::JoinHandle<(usize, ToolOutcome)>> = prepared
         .into_iter()
         .take(MAX_PARALLEL)
         .map(|p| {
-            let ctx = call_context(asker);
+            let ctx = call_context(asker, memory);
             thread::spawn(move || {
                 let outcome = match p.tool.execute(&ctx, &p.args) {
                     Ok(output) => {
@@ -436,7 +441,7 @@ fn execute_one(call: &ToolCall, inputs: &BatchInputs<'_>, already_gated: bool) -
             );
         }
     }
-    let ctx = call_context(inputs.asker.as_ref());
+    let ctx = call_context(inputs.asker.as_ref(), inputs.memory.as_ref());
     match tool.execute(&ctx, &args) {
         Ok(output) => {
             let (body, raw, diff, added, removed) = bound_tool_output(&tool, &ctx, &args, &output);

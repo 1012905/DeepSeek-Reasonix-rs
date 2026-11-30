@@ -219,11 +219,28 @@ fn newer_message_sidecar_wins_and_uses_event_log_mtime() {
 #[test]
 fn newer_event_log_wins_over_message_sidecar() {
     let (_root, src, global, _workspace, _project) = fixture();
-    write(&src.join("chat.jsonl"), MESSAGES);
+    let sidecar = src.join("chat.jsonl");
+    write(&sidecar, MESSAGES);
+    set_mtime(&sidecar, SystemTime::now() - Duration::from_secs(100));
     write(&src.join("chat.events.jsonl"), EVENTS);
 
     assert_eq!(migrate_legacy_sessions(&src, &global, None).unwrap(), 1);
     assert!(read(&global.join("chat.jsonl")).contains("list the files"));
+}
+
+#[test]
+fn equal_mtime_prefers_the_message_sidecar() {
+    let (_root, src, global, _workspace, _project) = fixture();
+    let sidecar = src.join("chat.jsonl");
+    write(&sidecar, MESSAGES);
+    let events = src.join("chat.events.jsonl");
+    write(&events, EVENTS);
+    let at = SystemTime::now() - Duration::from_secs(100);
+    set_mtime(&sidecar, at);
+    set_mtime(&events, at);
+
+    assert_eq!(migrate_legacy_sessions(&src, &global, None).unwrap(), 1);
+    assert!(read(&global.join("chat.jsonl")).contains("hello from v0.x"));
 }
 
 #[test]

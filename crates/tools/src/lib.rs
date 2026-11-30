@@ -19,6 +19,7 @@ pub mod abi;
 pub mod arguments;
 pub mod ask;
 pub mod assembly;
+pub mod bindings;
 pub mod builtin;
 pub mod invoke;
 pub mod provenance;
@@ -40,6 +41,7 @@ pub use abi::{
 };
 pub use arguments::{UniqueJsonError, parse_unique, unwrap_arguments};
 pub use ask::{AskAnswer, AskOutcome, Asker, asker_from};
+pub use bindings::CallBindings;
 pub use invoke::{Invoker, NESTED_CALL_FAILED, NestedCallError, is_nested_call_of, nested_call_id};
 pub use provenance::{
     Provenance, ProvenanceDeclarer, ProvenanceKind, ProvenanceSink, host_of, provenance_header,

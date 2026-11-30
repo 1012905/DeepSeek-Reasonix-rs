@@ -50,31 +50,21 @@ pub fn arm_secrets(config: &Config) {
     reasonix_tools::builtin::set_protect_sensitive_files(config.secrets.protect_sensitive_files);
 }
 
-/// How long an approval or ask prompt blocks when the configuration names a
-/// posture. The reference leaves the value to each frontend's `boot.Options`
-/// (`ApprovalTimeout`), and this build has no interactive frontend of its
-/// own; the desktop's window is the one that would set it, so a resolved
-/// posture here waits a day rather than forever — a walked-away user must
-/// not wedge the runtime. A configuration that named no posture keeps the
-/// headless posture, where nothing waits at all.
+/// How long a desktop approval or ask prompt blocks. The reference leaves the
+/// value to each frontend's `boot.Options`; until the desktop transport supplies
+/// one, a day bounds a walked-away user without wedging the runtime.
 pub const APPROVAL_PROMPT_TIMEOUT: std::time::Duration =
     std::time::Duration::from_secs(24 * 60 * 60);
 
-/// The runtime approval surface the resolved configuration asks for, or
-/// `None` when it asks for none (Go: `withWindowPosture` + the publish-time
-/// `EnableInteractiveApproval`).
-///
-/// The posture is read through [Config]'s own accessor, which already
-/// normalizes aliases and keeps an unrecognized value at ask. Absent means
-/// absent: this function never invents an approval the user did not
-/// configure, and it never widens one they did.
-pub fn runtime_approval(config: &Config) -> Option<reasonix_agent::approval::ApprovalConfig> {
-    config.desktop_default_tool_approval_mode().map(|mode| {
-        reasonix_agent::approval::ApprovalConfig {
-            mode,
-            timeout: APPROVAL_PROMPT_TIMEOUT,
-        }
-    })
+/// The desktop runtime always exposes an interactive approval surface (Go:
+/// publish-time `EnableInteractiveApproval`). An unnamed posture defaults to
+/// Ask because this build has no confining OS sandbox to justify Auto.
+pub fn runtime_approval(config: &Config) -> reasonix_agent::approval::ApprovalConfig {
+    let mode = config.desktop_default_tool_approval_mode().unwrap_or("ask");
+    reasonix_agent::approval::ApprovalConfig {
+        mode,
+        timeout: APPROVAL_PROMPT_TIMEOUT,
+    }
 }
 
 /// Go `config.ReasonixHomeDir()`, re-exported for the host's `-instance-id`
@@ -147,6 +137,23 @@ mod tests {
         .unwrap();
         let config = load_config(cwd.path()).unwrap();
         assert_eq!(config.language, "nested-marker");
+    }
+
+    #[test]
+    fn desktop_runtime_keeps_an_interactive_approval_posture() {
+        for (raw, want) in [
+            ("", "ask"),
+            ("workspace-write", "ask"),
+            ("ask", "ask"),
+            ("auto", "auto"),
+            ("danger-full-access", "yolo"),
+            ("future-mode", "ask"),
+        ] {
+            let mut config = Config::default();
+            config.desktop.default_tool_approval_mode = raw.to_owned();
+            let approval = runtime_approval(&config);
+            assert_eq!(approval.mode, want, "posture = {raw:?}");
+        }
     }
 
     #[test]
