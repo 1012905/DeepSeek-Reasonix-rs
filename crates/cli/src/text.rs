@@ -7,6 +7,23 @@
 /// `i18n.M.ErrorPrefix` — prefix for every command-line usage diagnostic.
 pub const ERROR_PREFIX: &str = "error:";
 
+/// Fills one template's `%s` slots left to right; a template with fewer slots
+/// keeps its remainder verbatim.
+pub fn fill_slots(template: &str, values: &[&str]) -> String {
+    let mut out = String::new();
+    let mut rest = template;
+    for value in values {
+        let Some((head, tail)) = rest.split_once("%s") else {
+            break;
+        };
+        out.push_str(head);
+        out.push_str(value);
+        rest = tail;
+    }
+    out.push_str(rest);
+    out
+}
+
 /// `i18n.M.UnknownCommandFmt` — `%q` is filled with the unknown verb.
 pub const UNKNOWN_COMMAND_FMT: &str = "unknown command %q";
 
@@ -79,6 +96,9 @@ pub const PRESET_MENU_PIPE: &str = "balanced|delivery";
 /// `--profile` deprecation warning (preset_flags.go:25), stderr.
 pub const PROFILE_DEPRECATED_WARNING: &str =
     "warning: --profile is deprecated; use --preset balanced|delivery";
+
+/// `--resume` ambiguity hint printed after the match listing (messages_en.go).
+pub const AMBIGUOUS_RESUME_HINT: &str = "rerun with `--resume <id>` using one of the ids above";
 
 // ---------------------------------------------------------------------------
 // ACP (acp.go:38-107).
@@ -226,6 +246,12 @@ Usage:
 pub const DOCTOR_REPAIR_USAGE: &str =
     "usage: reasonix doctor repair [--root PATH] [--apply] [--project] [--json]";
 pub const DOCTOR_CATALOGS_USAGE: &str = "usage: reasonix doctor catalogs [--json]";
+pub const DOCTOR_SESSION_HELP: &str =
+    "usage: reasonix doctor session <branch-id-or-path> [--zip] [--out PATH]
+
+Bundles the session transcript, persistence sidecars, conflict diagnostics,
+and the recovery parent chain into a zip for support. Unlike `reasonix doctor`,
+bundled transcripts are NOT redacted; share only with a trusted support channel.";
 
 // ---------------------------------------------------------------------------
 // config (cli.go:1345-1770).
@@ -261,6 +287,14 @@ pub const CONFIG_COMPACT_RATIO_USAGE: &str = "Usage:
 // report (report.go:20-160, messages_en.go:733-738).
 // ---------------------------------------------------------------------------
 
+pub const REPORT_NO_PENDING: &str = "No pending CLI crash reports.";
+pub const REPORT_HEADER_FMT: &str = "CLI crash report %s";
+pub const REPORT_CAPTURED_FMT: &str = "Captured: %s";
+pub const REPORT_PREVIEW_ONLY_FMT: &str =
+    "Preview only. Run `reasonix report send %s` to send this report.";
+pub const REPORT_SEND_PROMPT: &str = "Send this sanitized report to crash.reasonix.io?";
+pub const REPORT_KEPT: &str = "Report kept locally.";
+pub const REPORT_DELETED_FMT: &str = "Deleted CLI crash report %s.";
 pub const REPORT_USAGE_BODY: &str = "Usage:
   reasonix report                 preview the newest local report and confirm sending
   reasonix report list            list local CLI crash reports
@@ -296,6 +330,8 @@ pub const UPGRADE_ONE_POSITIONAL: &str =
 pub const UPGRADE_CHANNEL_VALUE: &str = "--channel requires a legacy channel value";
 pub const UPGRADE_CHANNEL_UNSUPPORTED: &str =
     "release channel %q is unsupported; Reasonix now uses the official release";
+pub const UPGRADE_CHECKSUM_MISMATCH_FMT: &str = "SHA256 mismatch: got %s, want %s";
+pub const UPGRADE_CHECKSUM_NOT_FOUND_FMT: &str = "%s not found in SHA256SUMS";
 pub const UPGRADE_CHANNEL_CONFLICT: &str =
     "conflicting release channels: positional %q and --channel %q";
 
@@ -310,6 +346,7 @@ pub const REVIEW_EMPTY_DIFF: &str = "No changes to review.";
 // ---------------------------------------------------------------------------
 
 pub const SETUP_UNKNOWN_FLAG: &str = "unknown setup flag %q";
+pub const NOT_OVERWRITING_FMT: &str = "%s already exists; not overwriting";
 pub const SETUP_USAGE: &str = "usage: reasonix setup [--local|-l] [path]
 Interactive configuration wizard. Writes a reasonix config and stores the
 provider API key in Reasonix's credential file, never in the config itself.
@@ -336,6 +373,11 @@ pub const TRUST_NON_INTERACTIVE: &str =
 pub const TRUST_PROVIDER_HELD_BACK: &str = "Not approved: [%s] %s receives your API key at its own address; approve it by name with --allow-providers.";
 pub const TRUST_APPROVED: &str = "Approved. Any change to a program it names needs approval again.";
 pub const TRUST_REVOKED: &str = "Revoked the folder trust and every program approval for %s.";
+pub const TRUST_SCOPE: &str =
+    "The OS sandbox limits their writes to this folder, your allow_write and --add-dir directories,
+temp, and toolchain caches (~/go, ~/.cargo, ~/.cache and the like) — and what lands in a
+cache such as ~/.cargo/bin or ~/go/bin runs later outside the sandbox. Network access
+follows [sandbox] network; deny rules still apply.";
 
 // ---------------------------------------------------------------------------
 // task (task.go:62-150, task_machine.go).
