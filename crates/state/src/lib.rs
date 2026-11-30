@@ -15,6 +15,7 @@
 pub mod checkpoint;
 pub mod instruction;
 pub mod memory;
+pub mod projectiondb;
 pub mod sessioninbox;
 pub mod sessionstore;
 pub mod store;

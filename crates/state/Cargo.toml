@@ -18,6 +18,7 @@ hostname = { workspace = true }
 reasonix-contract = { workspace = true }
 reasonix-core = { workspace = true }
 regex = { workspace = true }
+rusqlite = { workspace = true }
 ruzstd = { workspace = true }
 serde = { workspace = true }
 serde_ignored = { workspace = true }
