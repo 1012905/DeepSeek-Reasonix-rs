@@ -42,6 +42,19 @@ fn gated(page: Option<PathBuf>) -> (Arc<DeviceRegistry>, Router) {
     (registry, router)
 }
 
+/// One request as it reaches the gate. `host`, `origin` and `cookie` are what
+/// the gate judges; the two header fields exist because `/pair` reads them.
+struct Sent<'a> {
+    method: Method,
+    path: &'a str,
+    host: &'a str,
+    origin: &'a str,
+    cookie: &'a str,
+    content_type: &'a str,
+    user_agent: &'a str,
+    body: &'a [u8],
+}
+
 /// A state change names `application/json`, the way Go's rig sets it: `/pair`
 /// refuses any other content type, so a helper that sent none would never reach
 /// the body rules it is there to exercise.
@@ -55,45 +68,44 @@ async fn drive(
     body: &[u8],
 ) -> (StatusCode, Value, HeaderMap) {
     let read = method == Method::GET || method == Method::HEAD;
-    let content_type = if read { "" } else { "application/json" };
-    drive_with(
-        router, method, path, host, origin, cookie, content_type, "", body,
+    send(
+        router,
+        Sent {
+            method,
+            path,
+            host,
+            origin,
+            cookie,
+            content_type: if read { "" } else { "application/json" },
+            user_agent: "",
+            body,
+        },
     )
     .await
 }
 
-async fn drive_with(
-    router: &Router,
-    method: Method,
-    path: &str,
-    host: &str,
-    origin: &str,
-    cookie: &str,
-    content_type: &str,
-    user_agent: &str,
-    body: &[u8],
-) -> (StatusCode, Value, HeaderMap) {
+async fn send(router: &Router, sent: Sent<'_>) -> (StatusCode, Value, HeaderMap) {
     let mut builder = axum::extract::Request::builder()
-        .method(method)
-        .uri(path)
-        .header(HOST, host);
-    if !content_type.is_empty() {
-        builder = builder.header(CONTENT_TYPE, content_type);
+        .method(sent.method)
+        .uri(sent.path)
+        .header(HOST, sent.host);
+    if !sent.content_type.is_empty() {
+        builder = builder.header(CONTENT_TYPE, sent.content_type);
     }
-    if !user_agent.is_empty() {
-        builder = builder.header(USER_AGENT, user_agent);
+    if !sent.user_agent.is_empty() {
+        builder = builder.header(USER_AGENT, sent.user_agent);
     }
-    if !origin.is_empty() {
-        builder = builder.header(axum::http::header::ORIGIN, origin);
+    if !sent.origin.is_empty() {
+        builder = builder.header(axum::http::header::ORIGIN, sent.origin);
     }
-    if !cookie.is_empty() {
-        builder = builder.header(axum::http::header::COOKIE, cookie);
+    if !sent.cookie.is_empty() {
+        builder = builder.header(axum::http::header::COOKIE, sent.cookie);
     }
     let response = router
         .clone()
         .oneshot(
             builder
-                .body(Body::from(body.to_vec()))
+                .body(Body::from(sent.body.to_vec()))
                 .expect("test request builds"),
         )
         .await
@@ -108,6 +120,21 @@ async fn drive_with(
         serde_json::from_slice(&raw).unwrap_or(Value::Null),
         headers,
     )
+}
+
+/// The `POST /pair` every pairing case starts from: this listener's own host and
+/// origin, and the JSON body a phone sends. A case varies only what it judges.
+fn pair_request(body: &[u8]) -> Sent<'_> {
+    Sent {
+        method: Method::POST,
+        path: PAIR_PATH,
+        host: AUTHORITY,
+        origin: ORIGIN,
+        cookie: "",
+        content_type: "application/json",
+        user_agent: "",
+        body,
+    }
 }
 
 fn credential_of(headers: &HeaderMap) -> String {
@@ -244,7 +271,12 @@ async fn an_unpaired_device_loads_the_shell_and_is_refused_the_kernel() {
     }
     // A path naming nothing, a directory, and an escaped page name are each
     // refused rather than served.
-    for path in ["/nope.js", "/assets", "/assets/app.js/../secret", "/..%2Fsecret"] {
+    for path in [
+        "/nope.js",
+        "/assets",
+        "/assets/app.js/../secret",
+        "/..%2Fsecret",
+    ] {
         let (status, _, _) = drive(&router, Method::GET, path, AUTHORITY, "", "", b"").await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{path} is not public");
     }
@@ -270,16 +302,12 @@ async fn pairing_spends_the_code_once_and_sets_the_credential() {
     let (status, json, _) = drive(&router, Method::GET, PAIR_PATH, AUTHORITY, "", "", b"").await;
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
     assert_eq!(json["code"], crate::refuse::METHOD_NOT_ALLOWED);
-    let (status, json, headers) = drive_with(
+    let (status, json, headers) = send(
         &router,
-        Method::POST,
-        PAIR_PATH,
-        AUTHORITY,
-        ORIGIN,
-        "",
-        "application/x-www-form-urlencoded",
-        "",
-        b"code=x",
+        Sent {
+            content_type: "application/x-www-form-urlencoded",
+            ..pair_request(b"code=x")
+        },
     )
     .await;
     assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
@@ -310,29 +338,34 @@ async fn pairing_spends_the_code_once_and_sets_the_credential() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(json["code"], DEVICE_PAIRING_INVALID);
-    assert_eq!(json["error"], "that pairing code is not valid; show a new one and scan again");
+    assert_eq!(
+        json["error"],
+        "that pairing code is not valid; show a new one and scan again"
+    );
     assert_eq!(headers.get(CACHE_CONTROL).unwrap(), "no-store");
     assert!(headers.get(SET_COOKIE).is_none(), "nothing was paired");
     // The live code pairs: the label is the User-Agent Go reads (display text,
     // whitespace collapsed), the credential rides the cookie, and body fields
     // the gate never reads pass as Go's plain decoder does.
-    let (status, view, headers) = drive_with(
+    let body = format!(r#"{{"code":"{code}","name":"ignored","extra":1}}"#);
+    let (status, view, headers) = send(
         &router,
-        Method::POST,
-        PAIR_PATH,
-        AUTHORITY,
-        ORIGIN,
-        "",
-        "application/json",
-        "Mozilla/5.0  (Pixel 9) ",
-        format!(r#"{{"code":"{code}","name":"ignored","extra":1}}"#).as_bytes(),
+        Sent {
+            user_agent: "Mozilla/5.0  (Pixel 9) ",
+            body: body.as_bytes(),
+            ..pair_request(b"")
+        },
     )
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(view["name"], "Mozilla/5.0 (Pixel 9)");
     assert_eq!(view["online"].as_bool(), Some(false));
     assert_eq!(view["id"].as_str().map(str::len), Some(12));
-    assert!(view["pairedAt"].as_str().is_some_and(|at| at.ends_with('Z')));
+    assert!(
+        view["pairedAt"]
+            .as_str()
+            .is_some_and(|at| at.ends_with('Z'))
+    );
     let cookies: Vec<&str> = headers
         .get_all(SET_COOKIE)
         .iter()
@@ -356,7 +389,10 @@ async fn pairing_spends_the_code_once_and_sets_the_credential() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "a code pairs once");
-    assert_eq!(registry.authenticate(&credential), Some(view["id"].as_str().unwrap().to_owned()));
+    assert_eq!(
+        registry.authenticate(&credential),
+        Some(view["id"].as_str().unwrap().to_owned())
+    );
     assert_eq!(registry.authenticate("other"), None);
     assert_eq!(registry.authenticate(""), None);
 }
@@ -404,8 +440,16 @@ async fn a_paired_device_gets_its_own_routes_and_device_reach() {
     let (registry, router) = gated(None);
     let (credential, view) = pair(&registry);
     let cookie = format!("{DEVICE_COOKIE}={credential}");
-    let (status, self_view, headers) =
-        drive(&router, Method::GET, DEVICE_PATH, AUTHORITY, ORIGIN, &cookie, b"").await;
+    let (status, self_view, headers) = drive(
+        &router,
+        Method::GET,
+        DEVICE_PATH,
+        AUTHORITY,
+        ORIGIN,
+        &cookie,
+        b"",
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(self_view["id"], view.id);
     assert_eq!(self_view["ordinal"], 1);
@@ -417,7 +461,16 @@ async fn a_paired_device_gets_its_own_routes_and_device_reach() {
     );
     assert_eq!(headers.get(CACHE_CONTROL).unwrap(), "no-store");
     // An ordinary kernel route answers for a paired device.
-    let (status, _, _) = drive(&router, Method::GET, "/status", AUTHORITY, ORIGIN, &cookie, b"").await;
+    let (status, _, _) = drive(
+        &router,
+        Method::GET,
+        "/status",
+        AUTHORITY,
+        ORIGIN,
+        &cookie,
+        b"",
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     // A window-only route is a 404 carrying the frozen code, before the handler.
     let (status, json, _) = drive(
@@ -462,11 +515,23 @@ async fn a_paired_device_gets_its_own_routes_and_device_reach() {
         headers.get(SET_COOKIE).and_then(|v| v.to_str().ok()),
         Some("reasonix_device=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict")
     );
-    let (status, json, _) =
-        drive(&router, Method::GET, DEVICE_PATH, AUTHORITY, ORIGIN, &cookie, b"").await;
+    let (status, json, _) = drive(
+        &router,
+        Method::GET,
+        DEVICE_PATH,
+        AUTHORITY,
+        ORIGIN,
+        &cookie,
+        b"",
+    )
+    .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(json["code"], DEVICE_UNAUTHORIZED);
 }
+
+/// What a downstream handler was told about who reached it: no pairing, or a
+/// device's id and the ordinal the gate read off the registry for it.
+type ReachLog = Arc<Mutex<Vec<Option<(String, i64)>>>>;
 
 #[tokio::test]
 async fn a_request_through_the_gate_carries_the_pairing_it_was_authenticated_with() {
@@ -475,16 +540,16 @@ async fn a_request_through_the_gate_carries_the_pairing_it_was_authenticated_wit
     let registry = Arc::new(DeviceRegistry::new());
     let (credential, view) = pair(&registry);
     let cookie = format!("{DEVICE_COOKIE}={credential}");
-    let seen: Arc<Mutex<Vec<Option<(String, i64)>>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen: ReachLog = Arc::new(Mutex::new(Vec::new()));
     let recorder = {
         let seen = seen.clone();
         axum::middleware::from_fn(move |request: Request, next: axum::middleware::Next| {
             let seen = seen.clone();
             async move {
                 let reach = crate::reach::device_of(&request).cloned();
-                seen.lock().unwrap().push(
-                    reach.map(|reach| (reach.id, reach.ordinal)),
-                );
+                seen.lock()
+                    .unwrap()
+                    .push(reach.map(|reach| (reach.id, reach.ordinal)));
                 next.run(request).await
             }
         })
@@ -498,11 +563,23 @@ async fn a_request_through_the_gate_carries_the_pairing_it_was_authenticated_wit
             machine: "studio-box".to_owned(),
         },
     );
-    let (status, _, _) =
-        drive(&router, Method::GET, "/status", AUTHORITY, ORIGIN, &cookie, b"").await;
+    let (status, _, _) = drive(
+        &router,
+        Method::GET,
+        "/status",
+        AUTHORITY,
+        ORIGIN,
+        &cookie,
+        b"",
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     let (status, _, _) = drive(&router, Method::GET, "/", AUTHORITY, "", "", b"").await;
-    assert_eq!(status, StatusCode::OK, "the shell is public, still device reach");
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the shell is public, still device reach"
+    );
     let (status, _, _) = drive(&router, Method::GET, "/nope", AUTHORITY, "", "", b"").await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(
@@ -612,12 +689,19 @@ fn the_ordinal_the_host_draws_and_the_self_answer_agree() {
     assert_eq!(registry.self_view("nope"), None);
     registry.revoke_all();
     assert!(registry.devices().is_empty());
-    assert_eq!(registry.offer_expires(), None, "revoke_all withdraws the code");
+    assert_eq!(
+        registry.offer_expires(),
+        None,
+        "revoke_all withdraws the code"
+    );
 }
 
 #[test]
 fn a_label_is_display_text_capped_and_nothing_decides_on_it() {
     assert_eq!(device_label("  Pixel   9 \n"), "Pixel 9");
-    assert_eq!(device_label(&"日".repeat(100)).chars().count(), DEVICE_NAME_MAX);
+    assert_eq!(
+        device_label(&"日".repeat(100)).chars().count(),
+        DEVICE_NAME_MAX
+    );
     assert_eq!(device_label(""), "");
 }

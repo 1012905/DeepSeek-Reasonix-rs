@@ -9,13 +9,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, SystemTime};
 
+use axum::Router;
 use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::http::header::{ACCEPT, CACHE_CONTROL, CONTENT_TYPE, HOST, SET_COOKIE, USER_AGENT};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use axum::Router;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -460,8 +460,11 @@ async fn gate_middleware(
     )
 }
 
-fn header<'a>(headers: &'a HeaderMap, name: axum::http::HeaderName) -> &'a str {
-    headers.get(name).and_then(|v| v.to_str().ok()).unwrap_or("")
+fn header(headers: &HeaderMap, name: axum::http::HeaderName) -> &str {
+    headers
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
 }
 
 /// The path Go's `r.URL.Path` matches on: percent-decoded, so an encoded
@@ -569,7 +572,12 @@ async fn pair_device(request: Request, policy: &GatePolicy) -> Response {
         ));
     };
     let mut response = with_no_store(crate::router::write_json(&view));
-    set_device_cookie(&mut response, &credential, DEVICE_COOKIE_MAX_AGE, policy.secure);
+    set_device_cookie(
+        &mut response,
+        &credential,
+        DEVICE_COOKIE_MAX_AGE,
+        policy.secure,
+    );
     response
 }
 
@@ -616,8 +624,9 @@ fn set_device_cookie(response: &mut Response, value: &str, max_age: i64, secure:
         format!("Max-Age={max_age}")
     };
     let secure_attr = if secure { "; Secure" } else { "" };
-    let rendered =
-        format!("{DEVICE_COOKIE}={value}; Path=/; {max_age_attr}; HttpOnly{secure_attr}; SameSite=Strict");
+    let rendered = format!(
+        "{DEVICE_COOKIE}={value}; Path=/; {max_age_attr}; HttpOnly{secure_attr}; SameSite=Strict"
+    );
     if let Ok(header) = HeaderValue::from_str(&rendered) {
         response.headers_mut().append(SET_COOKIE, header);
     }

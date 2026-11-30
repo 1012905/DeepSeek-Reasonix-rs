@@ -56,11 +56,26 @@ mod tests {
         // the four ways this stays silent.
         assert_eq!(open_bind_refusal(AuthMode::None, "0.0.0.0:1", true), None);
         assert_eq!(open_bind_refusal(AuthMode::Token, "0.0.0.0:1", false), None);
-        assert_eq!(open_bind_refusal(AuthMode::Password, "0.0.0.0:1", false), None);
-        assert_eq!(open_bind_refusal(AuthMode::Invalid, "0.0.0.0:1", false), None);
-        assert_eq!(open_bind_refusal(AuthMode::None, "127.0.0.1:41234", false), None);
-        assert_eq!(open_bind_refusal(AuthMode::None, "localhost:41234", false), None);
-        assert_eq!(open_bind_refusal(AuthMode::None, "[::1]:41234", false), None);
+        assert_eq!(
+            open_bind_refusal(AuthMode::Password, "0.0.0.0:1", false),
+            None
+        );
+        assert_eq!(
+            open_bind_refusal(AuthMode::Invalid, "0.0.0.0:1", false),
+            None
+        );
+        assert_eq!(
+            open_bind_refusal(AuthMode::None, "127.0.0.1:41234", false),
+            None
+        );
+        assert_eq!(
+            open_bind_refusal(AuthMode::None, "localhost:41234", false),
+            None
+        );
+        assert_eq!(
+            open_bind_refusal(AuthMode::None, "[::1]:41234", false),
+            None
+        );
     }
 
     #[test]
@@ -85,6 +100,9 @@ mod tests {
         // listener that will refuse every request.
         assert_eq!(plain_http_auth_warning(AuthMode::Token, "127.0.0.1:1"), "");
         assert_eq!(plain_http_auth_warning(AuthMode::None, "localhost:1"), "");
-        assert_eq!(plain_http_auth_warning(AuthMode::Invalid, "192.168.1.20:1"), "");
+        assert_eq!(
+            plain_http_auth_warning(AuthMode::Invalid, "192.168.1.20:1"),
+            ""
+        );
     }
 }

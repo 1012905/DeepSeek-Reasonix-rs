@@ -21,9 +21,10 @@ pub struct DeviceReach {
 
 /// Go `withDeviceReach`.
 pub fn mark_device_reach(request: &mut Request, id: impl Into<String>, ordinal: i64) {
-    request
-        .extensions_mut()
-        .insert(DeviceReach { id: id.into(), ordinal });
+    request.extensions_mut().insert(DeviceReach {
+        id: id.into(),
+        ordinal,
+    });
 }
 
 /// Go `DeviceOf`.
@@ -47,85 +48,307 @@ pub struct RoutePattern {
 /// Go `hostOnlyRoutes` (host_routes.go:16-44): routes that send data off this
 /// machine, destroy it, or act for the account the window is signed in as.
 pub const HOST_ONLY_ROUTES: &[RoutePattern] = &[
-    RoutePattern { method: "GET", path: "/git/push" },
-    RoutePattern { method: "POST", path: "/git/push" },
-    RoutePattern { method: "POST", path: "/changes/discard" },
-    RoutePattern { method: "GET", path: "/feedback/board/me" },
-    RoutePattern { method: "POST", path: "/feedback/board/join" },
-    RoutePattern { method: "POST", path: "/feedback/board/leave" },
-    RoutePattern { method: "POST", path: "/plugins/install" },
-    RoutePattern { method: "POST", path: "/plugins/enabled" },
-    RoutePattern { method: "DELETE", path: "/plugins/{name}" },
-    RoutePattern { method: "POST", path: "/mcp/install" },
-    RoutePattern { method: "POST", path: "/mcp/trust" },
-    RoutePattern { method: "POST", path: "/mcp/enabled" },
-    RoutePattern { method: "POST", path: "/mcp/load" },
-    RoutePattern { method: "POST", path: "/mcp/follow" },
-    RoutePattern { method: "POST", path: "/mcp/upgrade" },
-    RoutePattern { method: "POST", path: "/hooks" },
-    RoutePattern { method: "POST", path: "/market/install" },
-    RoutePattern { method: "POST", path: "/market/mine/install" },
-    RoutePattern { method: "POST", path: "/workspace-trust" },
-    RoutePattern { method: "GET", path: "/terminals/shells" },
-    RoutePattern { method: "GET", path: "/terminals" },
-    RoutePattern { method: "POST", path: "/terminals" },
-    RoutePattern { method: "DELETE", path: "/terminals/{id}" },
-    RoutePattern { method: "POST", path: "/terminals/{id}/restart" },
-    RoutePattern { method: "POST", path: "/terminals/{id}/resize" },
-    RoutePattern { method: "POST", path: "/terminals/{id}/input" },
-    RoutePattern { method: "GET", path: "/terminals/{id}/stream" },
+    RoutePattern {
+        method: "GET",
+        path: "/git/push",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/git/push",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/changes/discard",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/feedback/board/me",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/feedback/board/join",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/feedback/board/leave",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/plugins/install",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/plugins/enabled",
+    },
+    RoutePattern {
+        method: "DELETE",
+        path: "/plugins/{name}",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/mcp/install",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/mcp/trust",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/mcp/enabled",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/mcp/load",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/mcp/follow",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/mcp/upgrade",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/hooks",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/market/install",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/market/mine/install",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/workspace-trust",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/terminals/shells",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/terminals",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/terminals",
+    },
+    RoutePattern {
+        method: "DELETE",
+        path: "/terminals/{id}",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/terminals/{id}/restart",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/terminals/{id}/resize",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/terminals/{id}/input",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/terminals/{id}/stream",
+    },
 ];
 
 /// Go `hostMux` (hub.go:556-580 and the eight families registered there):
 /// what acts on the machine behind the window, or dials onward from it.
 pub const WINDOW_ROUTES: &[RoutePattern] = &[
-    RoutePattern { method: "GET", path: "/host/capabilities" },
-    RoutePattern { method: "POST", path: "/host/pick-folder" },
-    RoutePattern { method: "GET", path: "/host/workspaces/locate" },
-    RoutePattern { method: "GET", path: "/remotes" },
-    RoutePattern { method: "POST", path: "/remotes" },
-    RoutePattern { method: "GET", path: "/remotes/candidates" },
-    RoutePattern { method: "GET", path: "/remotes/wsl" },
-    RoutePattern { method: "GET", path: "/remotes/{host}/tree" },
-    RoutePattern { method: "GET", path: "/remotes/{host}/dirs" },
-    RoutePattern { method: "GET", path: "/remotes/{host}/probe" },
-    RoutePattern { method: "POST", path: "/remotes/{host}/workspaces" },
-    RoutePattern { method: "POST", path: "/remotes/{host}/workspaces/remove" },
-    RoutePattern { method: "POST", path: "/remotes/{host}/place" },
-    RoutePattern { method: "POST", path: "/remotes/{host}/sessions/archive" },
-    RoutePattern { method: "POST", path: "/remotes/{host}/sessions/pin" },
-    RoutePattern { method: "POST", path: "/remotes/{host}/sessions/remove" },
-    RoutePattern { method: "POST", path: "/remotes/{host}/sessions/viewed" },
-    RoutePattern { method: "POST", path: "/remotes/remove" },
-    RoutePattern { method: "POST", path: "/remotes/open" },
-    RoutePattern { method: "GET", path: "/tray/running" },
-    RoutePattern { method: "GET", path: "/tray/state" },
-    RoutePattern { method: "GET", path: "/tray/prefs" },
-    RoutePattern { method: "PUT", path: "/tray/prefs" },
-    RoutePattern { method: "GET", path: "/notifications" },
-    RoutePattern { method: "PUT", path: "/notifications" },
-    RoutePattern { method: "POST", path: "/notifications/feedback-reply" },
-    RoutePattern { method: "GET", path: "/browser-host/stream" },
-    RoutePattern { method: "POST", path: "/browser-host/frames" },
-    RoutePattern { method: "GET", path: "/update/install" },
-    RoutePattern { method: "POST", path: "/update/install" },
-    RoutePattern { method: "POST", path: "/update/cancel" },
-    RoutePattern { method: "POST", path: "/update/health" },
-    RoutePattern { method: "POST", path: "/update/restart" },
-    RoutePattern { method: "GET", path: "/asks" },
-    RoutePattern { method: "POST", path: "/asks/{id}/answer" },
-    RoutePattern { method: "GET", path: "/share" },
-    RoutePattern { method: "GET", path: "/share/remember" },
-    RoutePattern { method: "POST", path: "/share/remember" },
-    RoutePattern { method: "POST", path: "/share/close" },
-    RoutePattern { method: "POST", path: "/share/cloud-offer" },
-    RoutePattern { method: "POST", path: "/share/offer" },
-    RoutePattern { method: "POST", path: "/share/open" },
-    RoutePattern { method: "POST", path: "/share/port" },
-    RoutePattern { method: "POST", path: "/share/revoke" },
-    RoutePattern { method: "GET", path: "/host/open-with" },
-    RoutePattern { method: "POST", path: "/host/open-with" },
-    RoutePattern { method: "GET", path: "/studio/logs" },
+    RoutePattern {
+        method: "GET",
+        path: "/host/capabilities",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/host/pick-folder",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/host/workspaces/locate",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/remotes",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/remotes",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/remotes/candidates",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/remotes/wsl",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/remotes/{host}/tree",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/remotes/{host}/dirs",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/remotes/{host}/probe",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/remotes/{host}/workspaces",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/remotes/{host}/workspaces/remove",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/remotes/{host}/place",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/remotes/{host}/sessions/archive",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/remotes/{host}/sessions/pin",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/remotes/{host}/sessions/remove",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/remotes/{host}/sessions/viewed",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/remotes/remove",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/remotes/open",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/tray/running",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/tray/state",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/tray/prefs",
+    },
+    RoutePattern {
+        method: "PUT",
+        path: "/tray/prefs",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/notifications",
+    },
+    RoutePattern {
+        method: "PUT",
+        path: "/notifications",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/notifications/feedback-reply",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/browser-host/stream",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/browser-host/frames",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/update/install",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/update/install",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/update/cancel",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/update/health",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/update/restart",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/asks",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/asks/{id}/answer",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/share",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/share/remember",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/share/remember",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/share/close",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/share/cloud-offer",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/share/offer",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/share/open",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/share/port",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/share/revoke",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/host/open-with",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/host/open-with",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/studio/logs",
+    },
 ];
 
 /// Go `refuseDevice`'s sentence.
@@ -147,9 +370,9 @@ fn route_matches(pattern: &str, path: &str) -> bool {
     if want.len() != got.len() {
         return false;
     }
-    want.into_iter().zip(got).all(|(w, g)| {
-        w == g || (w.starts_with('{') && !g.is_empty())
-    })
+    want.into_iter()
+        .zip(got)
+        .all(|(w, g)| w == g || (w.starts_with('{') && !g.is_empty()))
 }
 
 /// Go `path.Clean("/" + p)`: empty segments and `.` collapse, `..` pops.
@@ -184,7 +407,11 @@ fn without_runtime_prefix(path: &str) -> String {
 
 /// One table read, as Go reads it: HEAD judged as the GET it stands for.
 fn table_matches(table: &[RoutePattern], method: &Method, path: &str) -> bool {
-    let method = if method == Method::HEAD { "GET" } else { method.as_str() };
+    let method = if method == Method::HEAD {
+        "GET"
+    } else {
+        method.as_str()
+    };
     let path = without_runtime_prefix(&clean_path(path));
     table
         .iter()

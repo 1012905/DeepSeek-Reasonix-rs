@@ -418,10 +418,10 @@ async fn serve_mounted(router: Router, request: Request) -> Response {
 async fn route_default(State(state): State<RouterState>, request: Request) -> Response {
     if let Some(runtime) = state.hub.runtimes().into_iter().next() {
         let router = runtime_routes(
-        state.hub.clone(),
-        &runtime,
-        state.wire_logs.for_runtime(&runtime.id),
-    );
+            state.hub.clone(),
+            &runtime,
+            state.wire_logs.for_runtime(&runtime.id),
+        );
         return serve_mounted(router, request).await;
     }
     let page = (request.method() == Method::GET

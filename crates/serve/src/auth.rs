@@ -695,7 +695,10 @@ fn percent_decode_path(path: &str) -> Vec<u8> {
 /// cannot claim any of them.
 pub(crate) fn proven_operator(request: &Request) -> bool {
     request.extensions().get::<HostGated>().is_some()
-        || request.extensions().get::<crate::inprocess::InProcess>().is_some()
+        || request
+            .extensions()
+            .get::<crate::inprocess::InProcess>()
+            .is_some()
         || crate::reach::device_of(request).is_some()
 }
 

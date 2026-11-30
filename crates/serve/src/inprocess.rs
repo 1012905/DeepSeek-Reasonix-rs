@@ -3,11 +3,11 @@
 //! network to authenticate against. The mark it leaves is a request extension,
 //! which no header can forge, and it is what admits the unconfined `!` shell.
 
+use axum::Router;
 use axum::body::Body;
 use axum::extract::Request;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::Response;
-use axum::Router;
 use tower::ServiceExt as _;
 
 /// Marks a request that arrived through [`InProcessClient`] (Go
@@ -44,12 +44,17 @@ impl InProcessClient {
                     .insert(axum::http::header::HOST, value);
             }
         }
-        self.router.clone().oneshot(request).await.ok().unwrap_or_else(|| {
-            Response::builder()
-                .status(StatusCode::INTERNAL_SERVER_ERROR)
-                .body(Body::from("Internal Server Error\n"))
-                .expect("static response cannot fail to build")
-        })
+        self.router
+            .clone()
+            .oneshot(request)
+            .await
+            .ok()
+            .unwrap_or_else(|| {
+                Response::builder()
+                    .status(StatusCode::INTERNAL_SERVER_ERROR)
+                    .body(Body::from("Internal Server Error\n"))
+                    .expect("static response cannot fail to build")
+            })
     }
 
     /// The shape a host actually calls: method, path, headers, body.
@@ -90,9 +95,7 @@ mod tests {
                 state_root: tmp.path().to_path_buf(),
             })),
             RouterConfig::default(),
-            Arc::new(
-                AuthGate::token_mode("tkn".into()).expect("a configured token is usable"),
-            ),
+            Arc::new(AuthGate::token_mode("tkn").expect("a configured token is usable")),
         )
     }
 
