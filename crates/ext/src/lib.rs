@@ -15,6 +15,7 @@
 extern crate alloc;
 
 pub mod content;
+pub mod dispatch;
 pub mod enums;
 pub mod error;
 pub mod framing;
@@ -23,8 +24,15 @@ pub mod lifecycle;
 pub mod limits;
 pub mod mcp;
 pub mod provider;
+pub mod providerconv;
+pub mod providerext;
 pub mod rawjson;
 pub mod redact;
 pub mod rpcwire;
+pub mod runtime;
+pub mod session;
 pub mod sidecar;
+pub mod stability;
+pub mod tools;
 pub mod ui;
+pub mod uihub;

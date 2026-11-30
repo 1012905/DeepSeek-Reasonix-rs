@@ -108,6 +108,7 @@ struct Modes {
     modern_only: bool,
     server_request: bool,
     stall_intercept: bool,
+    tool_malformed: bool,
 }
 
 impl Modes {
@@ -130,6 +131,7 @@ impl Modes {
                 "modern_only" => modes.modern_only = true,
                 "server_request" => modes.server_request = true,
                 "stall_intercept" => modes.stall_intercept = true,
+                "tool_malformed" => modes.tool_malformed = true,
                 other => panic!("unknown helper mode {other:?}"),
             }
         }
@@ -214,6 +216,22 @@ fn run_sidecar(peer: &mut Peer, init: &str, modes: &Modes) {
                 }
             }
             "extension/event" | "extension/resources/changed" => {}
+            "extension/tool/call" => {
+                if modes.tool_malformed {
+                    peer.respond(&id, json!({"content": "half", "extra": 1}));
+                    continue;
+                }
+                let name = frame["params"]["name"].as_str().unwrap_or_default();
+                let arguments = frame["params"]["arguments"].clone();
+                if name == "fail" {
+                    peer.respond(&id, json!({"content": "the tool refused", "isError": true}));
+                    continue;
+                }
+                peer.respond(
+                    &id,
+                    json!({"content": format!("{name}:{}", serde_json::to_string(&arguments).unwrap_or_default())}),
+                );
+            }
             "extension/shutdown" => {
                 if modes.ignore_shutdown {
                     continue;
