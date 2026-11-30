@@ -35,6 +35,8 @@ pub const SESSION_ACTIVE: &str = "busy.session_active";
 pub const SWITCH_MODEL: &str = "busy.switch_model";
 pub const SESSION_OPEN_FAILED: &str = "session.open_failed";
 pub const SESSION_TITLE_SAVE_FAILED: &str = "session.title_save_failed";
+/// The remembered project list reached `desktop.max_workspaces`.
+pub const WORKSPACE_LIMIT_REACHED: &str = "workspace.limit_reached";
 
 /// Codes this slice's routes and gates answer with; each is contract-stable
 /// like the block above.

@@ -28,7 +28,7 @@ pub mod paths;
 pub mod title;
 pub mod tree;
 pub mod turns;
-pub mod workspacelist;
+pub use reasonix_state::workspacelist;
 
 /// Shared scratch space for tests. The workspace target directory is used
 /// instead of `env::temp_dir()` because some test environments deny

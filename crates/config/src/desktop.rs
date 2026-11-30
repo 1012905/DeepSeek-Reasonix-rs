@@ -75,6 +75,8 @@ pub struct DesktopSection {
     pub update_channel: String,
     /// manual (default) | notify | download.
     pub update_mode: String,
+    /// Caps the projects the sidebar remembers; 0 is no cap.
+    pub max_workspaces: i64,
     /// The desktop-only access list for Settings > Model > Access; nil means
     /// undeclared (allow all), an explicit empty list means none.
     pub provider_access: Option<Vec<String>>,
@@ -88,6 +90,11 @@ pub struct DesktopSection {
 }
 
 impl DesktopSection {
+    /// The project-list cap; 0 is no cap (desktop_config.go WorkspaceLimit).
+    pub fn workspace_limit(&self) -> usize {
+        usize::try_from(self.max_workspaces.max(0)).unwrap_or(0)
+    }
+
     /// The resolved desktop theme: dark|light|auto (config.go DesktopTheme).
     pub fn theme(&self) -> &'static str {
         match self.theme.trim().to_lowercase().as_str() {
