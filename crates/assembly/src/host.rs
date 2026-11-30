@@ -76,6 +76,17 @@ fn runtime_policy(config: &serve::boot::Config) -> Policy {
         .with_ask_on_origin(permissions.ask_on_external_origin)
 }
 
+fn memory_runtime_options(
+    config: &serve::boot::Config,
+) -> reasonix_session::hub::MemoryRuntimeOptions {
+    reasonix_session::hub::MemoryRuntimeOptions {
+        pinned_budget_chars: config.memory.pinned_budget_chars,
+        recall_limit: config.memory.recall_limit,
+        recall_max_chars: config.memory.recall_max_chars,
+        instructions_unverified: true,
+    }
+}
+
 /// Phases whose machines land with later slices still emit their line: the
 /// startup log is the observable boot sequence, and a missing line would
 /// desync a reader watching for the frozen order.
@@ -134,6 +145,15 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     let spec = reasonix_session::hub::RuntimeSpec {
         workspace_root: root.to_string_lossy().into_owned(),
         policy: runtime_policy(&config),
+        memory_options: memory_runtime_options(&config),
+        memory_policy: reasonix_session::hub::MemoryToolPolicy {
+            proactive: match config.memory_proactive() {
+                "off" => reasonix_session::hub::MemoryProactiveMode::Off,
+                "auto" => reasonix_session::hub::MemoryProactiveMode::Auto,
+                _ => reasonix_session::hub::MemoryProactiveMode::Ask,
+            },
+            ..reasonix_session::hub::MemoryToolPolicy::default()
+        },
         ..reasonix_session::hub::RuntimeSpec::default()
     };
     let hub = Arc::new(Hub::with_options(
@@ -352,6 +372,20 @@ mod tests {
         assert_eq!(policy.deny[0].tool, "remember");
         assert!(policy.allow_dynamic_bash);
         assert!(policy.ask_on_origin);
+    }
+
+    #[test]
+    fn configured_memory_budgets_reach_the_runtime_with_unverified_instructions() {
+        let mut config = serve::boot::Config::default();
+        config.memory.pinned_budget_chars = 1800;
+        config.memory.recall_limit = 9;
+        config.memory.recall_max_chars = 3600;
+
+        let options = memory_runtime_options(&config);
+        assert_eq!(options.pinned_budget_chars, 1800);
+        assert_eq!(options.recall_limit, 9);
+        assert_eq!(options.recall_max_chars, 3600);
+        assert!(options.instructions_unverified);
     }
 
     #[test]

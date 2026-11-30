@@ -290,6 +290,7 @@ mod tests {
             label: "t".to_owned(),
             approval: None,
             policy: reasonix_agent::approval::Policy::default(),
+            memory: None,
         })
     }
 

@@ -325,8 +325,15 @@ pub(crate) fn runtime_routes(
     let runtime_id = reasonix_session::model::RuntimeId(runtime.id.clone());
     let ctrl = hub.turn_controller(runtime_id.clone());
     let bc = hub.broadcaster(runtime_id);
+    let memory = ctrl
+        .as_ref()
+        .and_then(|controller| controller.memory().cloned());
     crate::eventstream::events_routes(bc, ctrl.clone())
         .merge(sessions_routes(hub, runtime.root.clone()))
+        .merge(crate::memory::memory_routes(
+            memory,
+            reasonix_config::user_config_path(),
+        ))
         .merge(crate::commands::command_routes(ctrl))
 }
 
