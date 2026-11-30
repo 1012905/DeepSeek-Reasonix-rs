@@ -487,11 +487,13 @@ pub fn open_read_only(path: &str) -> Result<Connection, ProjectionError> {
 /// `file:///C:/...`; a bare `file:C:\...` URI does not open.
 pub fn file_uri(path: &str) -> String {
     let absolute = fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path));
-    let mut slash = absolute.to_string_lossy().replace('\\', "/");
+    let slash = absolute.to_string_lossy().replace('\\', "/");
     #[cfg(windows)]
-    if slash.len() >= 2 && slash.as_bytes()[1] == b':' {
-        slash.insert(0, '/');
-    }
+    let slash = if slash.len() >= 2 && slash.as_bytes()[1] == b':' {
+        format!("/{slash}")
+    } else {
+        slash
+    };
     format!("file://{slash}")
 }
 
