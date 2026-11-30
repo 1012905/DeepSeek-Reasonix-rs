@@ -679,3 +679,16 @@ Protocol sources: MCP Authorization (2025-11-25), RFC 9728 protected resources, 
 | MCP-036 | MCP | composition guards | reasonix-ext | todo | M1: docs/contracts/mcp.md §31 |
 | MCP-037 | MCP | credential projection | reasonix-ext | todo | M1: docs/contracts/mcp.md §32 |
 | MCP-038 | MCP | divergences §33 | reasonix-ext | todo | M1: docs/contracts/mcp.md §33 |
+
+## 35. Rust port divergences (MCP-016..026)
+
+The Rust client is `crates/ext/src/mcp`. The table records where the port differs from the frozen Go contract above; the rest of §11..§21 is reproduced as written. The live ledger is `docs/parity/LEDGER.md`.
+
+| Row | What the Rust port does | Where it differs from the Go contract |
+|---|---|---|
+| MCP-016 | `lazy.rs` keeps the pinning invariant, the spawn state machine and the safety reconciliation; the registry is a seam trait, so `execute_outcome` kicks an idle server and waits for the cache-hit case. | The cached schema is passed through as stored (Go canonicalizes it), and a tool the live server no longer exposes is a plain failure rather than the Go held-tool refusal. |
+| MCP-018 | `oauth/flow.rs` ports the decisions: the transport gate, the discovery candidates, the resource and issuer check, the PKCE gate, the DCR body, the authorization URL, the callback validation, the token application and the guarded persistence. | No function runs them in sequence. The protected-resource probe, the DCR and token requests, the loopback callback listener and the browser call are absent, so no authorization completes end to end. |
+| MCP-019 | `oauth/refresh.rs` and `oauth/state.rs` port the refresh steps, the supersede rule and the state file's guards. | The gate order is absent: no in-process refresh gate and no cross-process state lock, so two processes refreshing one server at once can race. |
+| MCP-024 | `toolpin.rs` ports the digest, the record layout, the judgment, the follow choice and the acceptance, which is bound to the held set's digest; the user-owned routing rides `PluginSource::is_user_owned`. | The held and followed announcements are not emitted: the status sink carries one `mcp_surface_ready` kind, and the module reports a judgment instead. |
+| MCP-025 | `registration_scope.rs` ports the scope states, the journal, the commit and the rollback; `register_in_scope` ports the Go ordering, so a refused registration leaves no client behind. | The claim revalidation ("client %q changed while being claimed") and the host-side detach of the server proxy ride the host assembly. |
+| MCP-026 | `oauth/scope_challenge.rs` ports the token list, the merge, the exhaustion rule, the per-operation counts and the two refusal codes. | The challenge is not announced once per asked-scope-set: the module reports the pending request and the refusal instead. |

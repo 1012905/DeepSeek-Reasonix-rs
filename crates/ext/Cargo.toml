@@ -10,7 +10,9 @@ publish.workspace = true
 [dependencies]
 reasonix-contract = { workspace = true }
 reasonix-core = { workspace = true }
+base64 = { workspace = true }
 bytes = { workspace = true }
+getrandom = { workspace = true }
 chrono = { workspace = true }
 http-body = { workspace = true }
 hyper = { workspace = true }

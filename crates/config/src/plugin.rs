@@ -35,6 +35,19 @@ impl PluginSource {
     pub fn is_project_scoped(self) -> bool {
         matches!(self, Self::ProjectConfig | Self::ProjectMcpJson)
     }
+
+    /// True when the entry comes from a file the user keeps in their own home
+    /// (config.go `MCPConfigSource.UserOwned`).
+    ///
+    /// A project's config, its `.mcp.json` and an installed package are
+    /// someone else's, and none of them may relax a check for whoever opens
+    /// or installs them.
+    pub fn is_user_owned(self) -> bool {
+        matches!(
+            self,
+            Self::UserConfig | Self::LegacyUserConfig | Self::ClaudeUser | Self::ClaudeLocal
+        )
+    }
 }
 
 /// One external MCP server (plugin_entry.go). The fields mirror Claude Code's
@@ -337,6 +350,18 @@ mod tests {
         assert!(!PluginSource::UserConfig.is_project_scoped());
         assert!(!PluginSource::LegacyUserConfig.is_project_scoped());
         assert!(!PluginSource::ClaudeUser.is_project_scoped());
+    }
+
+    #[test]
+    fn only_the_users_own_files_are_user_owned() {
+        assert!(PluginSource::UserConfig.is_user_owned());
+        assert!(PluginSource::LegacyUserConfig.is_user_owned());
+        assert!(PluginSource::ClaudeUser.is_user_owned());
+        assert!(PluginSource::ClaudeLocal.is_user_owned());
+        assert!(!PluginSource::ProjectConfig.is_user_owned());
+        assert!(!PluginSource::ProjectMcpJson.is_user_owned());
+        assert!(!PluginSource::PluginPackage.is_user_owned());
+        assert!(!PluginSource::Unknown.is_user_owned());
     }
 
     #[test]

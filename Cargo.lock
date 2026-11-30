@@ -1194,8 +1194,10 @@ dependencies = [
 name = "reasonix-ext"
 version = "0.3.0"
 dependencies = [
+ "base64",
  "bytes",
  "chrono",
+ "getrandom 0.3.4",
  "http-body",
  "hyper",
  "hyper-util",

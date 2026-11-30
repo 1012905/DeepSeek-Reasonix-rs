@@ -4,26 +4,42 @@
 //! the JSON-RPC wire, era negotiation, tool naming, and lifecycle state;
 //! subprocess and network transports arrive as a later slice.
 
+pub mod auth_required;
 pub mod cache;
+pub mod deferred;
+pub mod host_meta;
 pub mod http;
 mod http_connector;
 pub mod http_headers;
 pub mod http_transport;
+pub mod install;
+pub mod lazy;
 pub mod lifecycle;
 pub mod naming;
+pub mod oauth;
 pub mod reconnect;
+pub mod registration_scope;
 pub mod seam;
 pub mod session;
 pub mod sse;
+pub mod startup;
+pub mod status;
 pub mod stdio;
 pub mod stdio_resolve;
+pub mod toolpin;
 pub mod types;
 pub mod version;
 pub mod wire;
 
+pub use auth_required::{AuthenticationRequiredError, HttpStatusError, InsufficientScopeError};
 pub use cache::{
     CachedSchema, CachedTool, legacy_schema_cache_key, load_cached_schema, load_cached_schema_any,
     load_cached_schema_for_spec, save_cached_schema, schema_cache_key, slug,
+};
+pub use deferred::{CancelToken, DeferredSpawns, SpawnAttempt, SpawnOutcome};
+pub use host_meta::{
+    MAX_META_WRITABLE_ROOTS, META_CWD_KEY, META_READ_ONLY_KEY, META_WRITABLE_ROOTS_KEY,
+    meta_writable_roots, with_host_context,
 };
 pub use http::{
     EventStream, HttpClient, HttpClientConfig, HttpError, HttpReply, SseEvent, same_origin,
@@ -33,6 +49,14 @@ pub use http_headers::{
     param_headers_for_args, tool_param_headers,
 };
 pub use http_transport::{StreamableHttpConfig, StreamableHttpTransport};
+pub use install::{
+    InstallAction, InstallProbeError, InstallResult, InstallState, install_and_connect,
+    install_result_for_error, ready_install_result,
+};
+pub use lazy::{
+    ExecuteOutcome, LazySpawn, Placeholder, RealTool, SpawnState, SwapDecision, ToolRegistry,
+    execute_outcome, lazy_toolset, reconcile_live_safety, swap_decision,
+};
 pub use lifecycle::{
     DEFAULT_CALL_TIMEOUT_MS, DEFAULT_START_CONCURRENCY, DEFAULT_START_TIMEOUT_MS, Host,
     LifecycleError, McpProcessMode, Removal, START_PHASES, Spec, StartPhase, StartPlan,
@@ -45,7 +69,14 @@ pub use naming::{
     mcp_roots_from_absolute, model_tool_name, normalize_name, short_name_hash, tool_name,
     tool_prefix, validate_mcp_tool_names,
 };
+pub use oauth::{
+    AuthorizationRequest, BearerChallenge, OAuthError, OAuthState, OAuthUrl,
+    ProtectedResourceMetadata, TokenResponse,
+};
 pub use reconnect::{CLOSE_WAIT_BUDGET_MS, DEFAULT_DIAL_BUDGET_MS, ReconnectingTransport};
+pub use registration_scope::{
+    ClientRegistry, HostClientRef, RecordState, RegistrationScope, RegistrationScopeAborted,
+};
 pub use seam::{Dialer, OwnedTransport, Transport, TransportError};
 pub use session::{
     CODE_SESSION_EXPIRED, FreshSessionProbe, ProgressSink, ProgressTransport, ProtocolVersioned,
@@ -53,6 +84,19 @@ pub use session::{
     format_timeout, raw_tool_name, resolve_call_timeout,
 };
 pub use sse::{LegacySseConfig, LegacySseTransport, SSE_REPLY_QUEUE_BOUND};
+pub use startup::{
+    DEFAULT_BACKGROUND_STARTUP_TIMEOUT_MS, DEFAULT_STARTUP_WAIT_BUDGET_MS, format_elapsed,
+    startup_failure, startup_timeout_ms, startup_wait_budget_ms,
+};
+pub use status::{
+    Failure, LaunchApprovalError, NullStatusSink, ServerSnapshot, ServerStatus, StatusLedger,
+    StatusSink, ToolInfo, launch_declaration_changed, requires_launch_approval,
+    summarize_failure_error,
+};
+pub use toolpin::{
+    AcceptError, HeldClass, HeldTool, PinJudgment, ToolPins, accept_held_tools, held_digest,
+    judge_tool_pins, mcp_tool_digest, tool_pins_follow, tool_pins_path,
+};
 pub use types::{ContentBlock, McpRoot, McpTool, ToolCallResult};
 pub use version::{
     CODE_HEADER_MISMATCH, CODE_MISSING_CLIENT_CAPABILITY, CODE_UNSUPPORTED_PROTOCOL_VERSION,
