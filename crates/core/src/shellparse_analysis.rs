@@ -38,6 +38,11 @@ pub struct Leaf {
     pub stdin_heredoc: bool,
     pub argv: Vec<String>,
     pub parts: Vec<Vec<WordPart>>,
+    /// Every word of the statement, including those after a dynamic command
+    /// name. `argv` and `parts` stop short of them because the classifier must
+    /// not name a command it cannot read; a caller that has to see the whole
+    /// command (Go: `shellparse.AnalyzeDeleteCalls`) reads this instead.
+    pub words: Vec<Vec<WordPart>>,
 }
 
 impl Leaf {
@@ -79,6 +84,7 @@ pub fn lift(source: &str) -> Result<Lifted, String> {
                 stdin_heredoc: raw.stdin_heredoc,
                 argv: Vec::new(),
                 parts: Vec::new(),
+                words: Vec::new(),
             });
             continue;
         }
@@ -117,6 +123,7 @@ pub fn lift(source: &str) -> Result<Lifted, String> {
             } else {
                 raw.words.clone()
             },
+            words: raw.words.clone(),
         });
     }
     Ok(Lifted {
