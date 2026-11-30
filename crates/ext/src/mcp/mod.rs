@@ -8,6 +8,7 @@ pub mod auth_required;
 pub mod cache;
 pub mod catalog;
 pub mod deferred;
+pub mod elicit;
 pub mod host_meta;
 pub mod http;
 mod http_connector;
@@ -47,6 +48,13 @@ pub use catalog::{
     tool_catalog_payload_json, tool_list_refresh_timeout_ms,
 };
 pub use deferred::{CancelToken, DeferredSpawns, SpawnAttempt, SpawnOutcome};
+pub use elicit::{
+    BOOL_NO, BOOL_YES, BadElicitation, ELICIT_ATTEMPTS, ELICIT_MAX_CHOICES, ELICIT_MAX_FIELDS,
+    ELICIT_MAX_LABEL, ELICIT_MAX_MESSAGE, ELICIT_METHOD, Elicit, ElicitClaim, ElicitFailure,
+    ElicitField, ElicitProp, ElicitRegistration, ElicitReply, ElicitRequest, ElicitRouter,
+    ElicitStop, MAX_EXACT_INTEGER, elicit, elicit_content, elicit_url, elicitation_reply,
+    format_holds, parse_elicitation, parse_elicitation_properties, valid_elicit_url,
+};
 pub use host_meta::{
     MAX_META_WRITABLE_ROOTS, META_CWD_KEY, META_READ_ONLY_KEY, META_WRITABLE_ROOTS_KEY,
     meta_writable_roots, with_host_context,
