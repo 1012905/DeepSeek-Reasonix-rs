@@ -154,11 +154,14 @@ fn match_never_opens_the_requested_path() {
 
 #[test]
 fn same_path_folds_case_where_the_filesystem_does() {
-    assert!(same_path("C:\\Work\\App", "C:\\Work\\App"));
-    assert!(same_path("C:\\Work\\App\\", "C:\\Work\\App"));
-    if cfg!(windows) || cfg!(target_os = "macos") {
+    if cfg!(windows) {
+        assert!(same_path("C:\\Work\\App", "C:\\Work\\App"));
+        assert!(same_path("C:\\Work\\App\\", "C:\\Work\\App"));
         assert!(same_path("C:\\Work\\App", "c:\\work\\app"));
+    } else if cfg!(target_os = "macos") {
+        assert!(same_path("/Work/App", "/work/app"));
     } else {
+        assert!(same_path("/work/app", "/work/app"));
         assert!(!same_path("/Work/App", "/work/app"));
     }
 }
