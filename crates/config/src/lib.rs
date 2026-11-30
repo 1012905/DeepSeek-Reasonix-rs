@@ -27,6 +27,7 @@ pub mod credentials;
 pub mod delta;
 pub mod desktop;
 pub mod dotenv;
+pub mod edit_lock;
 pub mod language;
 pub mod load;
 pub mod mcp;
@@ -80,6 +81,12 @@ pub use desktop::{
 pub use dotenv::{
     DotEnvError, DotEnvFile, detect_duplicate_keys, is_project_dot_env_control_key,
     marshal_dot_env, parse_dot_env, project_dot_env_values, read_dot_env_file,
+};
+pub use edit_lock::{
+    CONFIG_EDIT_LOCK_TIMEOUT, ConfigEditLocks, ConfigEditTarget, EditLockError,
+    acquire_config_edit_lock, config_edit_lock_identity, config_edit_lock_path,
+    config_edit_lock_registry_dir, config_edit_lock_registry_dir_for, config_edit_path_key,
+    lock_config_files_edits,
 };
 pub use language::normalize_language;
 pub use load::ConfigError;
