@@ -111,7 +111,10 @@ fn future_schema_keeps_the_file_and_reads_degraded_in_memory() {
     assert_eq!(handle.status.state, State::Degraded);
     assert_eq!(handle.status.mode, Mode::Memory);
     assert!(handle.status.last_error.contains("newer than supported"));
-    assert!(handle.status.quarantined_path.is_empty(), "a future schema is never quarantined");
+    assert!(
+        handle.status.quarantined_path.is_empty(),
+        "a future schema is never quarantined"
+    );
     assert!(path.exists(), "the newer file is kept intact");
     assert_eq!(inspect(&path_text).schema, 99);
 }
@@ -154,11 +157,16 @@ fn a_migration_gap_is_refused() {
         },
     ];
     let err = apply_migrations(&mut conn, &migrations).expect_err("gap");
-    assert!(err.to_string().contains("projection migration gap after version 1"));
+    assert!(
+        err.to_string()
+            .contains("projection migration gap after version 1")
+    );
     let applied: i32 = conn
-        .query_row("SELECT COALESCE(MAX(version),0) FROM schema_migrations", [], |row| {
-            row.get(0)
-        })
+        .query_row(
+            "SELECT COALESCE(MAX(version),0) FROM schema_migrations",
+            [],
+            |row| row.get(0),
+        )
         .expect("schema");
     assert_eq!(applied, 1);
 }
@@ -178,9 +186,11 @@ fn corruption_is_quarantined_and_the_projection_reopened() {
     assert!(Path::new(&quarantined).exists());
     let version: i32 = handle
         .conn
-        .query_row("SELECT COALESCE(MAX(version),0) FROM schema_migrations", [], |row| {
-            row.get(0)
-        })
+        .query_row(
+            "SELECT COALESCE(MAX(version),0) FROM schema_migrations",
+            [],
+            |row| row.get(0),
+        )
         .expect("schema");
     assert_eq!(version, 1);
 }
@@ -194,7 +204,10 @@ fn an_undeletable_target_is_never_quarantined() {
     assert_eq!(handle.status.mode, Mode::Memory);
     assert_eq!(handle.status.state, State::Degraded);
     assert!(handle.status.quarantined_path.is_empty());
-    assert!(path.is_dir(), "a busy or permission failure renames nothing");
+    assert!(
+        path.is_dir(),
+        "a busy or permission failure renames nothing"
+    );
 }
 
 #[test]
@@ -220,7 +233,10 @@ fn inspect_reports_a_missing_projection_without_creating_it() {
     assert!(!inspection.exists);
     assert!(!path.exists());
     assert!(open_read_only(&path_text).is_err());
-    assert!(!path.exists(), "a read-only open never creates the database");
+    assert!(
+        !path.exists(),
+        "a read-only open never creates the database"
+    );
 }
 
 #[test]
@@ -237,7 +253,7 @@ fn rebuild_populates_and_swaps_the_replacement_in() {
     }
     rebuild(&options(&path_text), |conn| {
         conn.execute("UPDATE probe SET value='new'", [])?;
-        Ok(())
+        Ok(conn)
     })
     .expect("rebuild");
     let handle = open(&options(&path_text)).expect("reopen");
@@ -288,7 +304,7 @@ fn rebuild_requires_a_disk_path() {
             path: "  ".to_string(),
             ..OpenOptions::default()
         },
-        |_| Ok(()),
+        Ok,
     )
     .expect_err("memory rebuild");
     assert!(err.to_string().contains("requires a disk path"));

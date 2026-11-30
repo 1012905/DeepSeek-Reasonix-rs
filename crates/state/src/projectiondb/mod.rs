@@ -24,9 +24,10 @@ pub const WAL_SIZE_LIMIT: i64 = 4 << 20;
 /// Busy timeout the reference sets on every connection.
 pub const BUSY_TIMEOUT_MS: i64 = 150;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
+    #[default]
     Disk,
     Memory,
 }
@@ -73,12 +74,6 @@ pub struct Status {
     pub last_error: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub quarantined_path: String,
-}
-
-impl Default for Mode {
-    fn default() -> Self {
-        Self::Disk
-    }
 }
 
 pub type MigrationApply = fn(&Transaction<'_>) -> rusqlite::Result<()>;
@@ -262,7 +257,6 @@ pub fn open(options: &OpenOptions) -> Result<Handle, ProjectionError> {
     Ok(Handle { conn, status })
 }
 
-
 fn open_triaged(
     options: &OpenOptions,
     mode: &mut Mode,
@@ -388,10 +382,11 @@ pub fn apply_migrations(
             applied_at INTEGER NOT NULL
         )",
     )?;
-    let mut current: i32 =
-        conn.query_row("SELECT COALESCE(MAX(version), 0) FROM schema_migrations", [], |row| {
-            row.get(0)
-        })?;
+    let mut current: i32 = conn.query_row(
+        "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+        [],
+        |row| row.get(0),
+    )?;
     let supported = supported_version(migrations);
     if current > supported {
         return Err(FutureSchemaError {
@@ -563,7 +558,7 @@ pub fn quarantine(path: &str, now_millis: i64) -> String {
 /// authoritative files are never touched.
 pub fn rebuild(
     options: &OpenOptions,
-    populate: impl FnOnce(&mut Connection) -> Result<(), ProjectionError>,
+    populate: impl FnOnce(Connection) -> Result<Connection, ProjectionError>,
 ) -> Result<(), ProjectionError> {
     if options.path.trim().is_empty() || options.in_memory {
         return Err(ProjectionError::message(
@@ -580,9 +575,8 @@ pub fn rebuild(
         .truncate(false)
         .write(true)
         .open(&lock_path)?;
-    lock.lock_exclusive().map_err(|err| {
-        ProjectionError::message(format!("lock projection rebuild: {err}"))
-    })?;
+    lock.lock_exclusive()
+        .map_err(|err| ProjectionError::message(format!("lock projection rebuild: {err}")))?;
     let temporary = format!("{}.rebuild-{}", options.path, unix_nanos());
     let replacement = OpenOptions {
         path: temporary.clone(),
@@ -593,7 +587,7 @@ pub fn rebuild(
         secure_delete: options.secure_delete,
         auto_vacuum: options.auto_vacuum,
     };
-    let mut handle = open(&replacement)
+    let handle = open(&replacement)
         .map_err(|err| ProjectionError::message(format!("open projection replacement: {err}")))?;
     let cleanup_temporary = || {
         for suffix in ["", "-wal", "-shm"] {
@@ -612,34 +606,36 @@ pub fn rebuild(
             "projection replacement could not use disk storage: {detail}"
         )));
     }
-    if let Err(err) = populate(&mut handle.conn) {
-        drop(handle);
-        cleanup_temporary();
-        return Err(ProjectionError::message(format!(
-            "populate projection replacement: {err}"
-        )));
-    }
+    let conn = match populate(handle.conn) {
+        Ok(conn) => conn,
+        Err(err) => {
+            cleanup_temporary();
+            return Err(ProjectionError::message(format!(
+                "populate projection replacement: {err}"
+            )));
+        }
+    };
     let integrity: Result<String, _> =
-        handle.conn.query_row("PRAGMA integrity_check", [], |row| row.get(0));
+        conn.query_row("PRAGMA integrity_check", [], |row| row.get(0));
     match integrity {
         Ok(value) if value == "ok" => {}
         Ok(value) => {
-            drop(handle);
+            drop(conn);
             cleanup_temporary();
             return Err(ProjectionError::message(format!(
                 "validate projection replacement: {value}"
             )));
         }
         Err(err) => {
-            drop(handle);
+            drop(conn);
             cleanup_temporary();
             return Err(ProjectionError::message(format!(
                 "validate projection replacement: {err}"
             )));
         }
     }
-    let _ = handle.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)");
-    drop(handle);
+    let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)");
+    drop(conn);
 
     let backup = format!("{}.replaced-{}", options.path, unix_nanos());
     let had_old = match fs::metadata(&options.path) {
@@ -651,21 +647,22 @@ pub fn rebuild(
                 )));
             }
             for suffix in ["-wal", "-shm"] {
-                if let Err(err) = fs::rename(format!("{}{suffix}", options.path), format!("{backup}{suffix}"))
+                if let Err(err) = fs::rename(
+                    format!("{}{suffix}", options.path),
+                    format!("{backup}{suffix}"),
+                ) && err.kind() != std::io::ErrorKind::NotFound
                 {
-                    if err.kind() != std::io::ErrorKind::NotFound {
-                        let _ = fs::rename(&backup, &options.path);
-                        for restored in ["-wal", "-shm"] {
-                            let _ = fs::rename(
-                                format!("{backup}{restored}"),
-                                format!("{}{restored}", options.path),
-                            );
-                        }
-                        cleanup_temporary();
-                        return Err(ProjectionError::message(format!(
-                            "projection database is busy: {err}"
-                        )));
+                    let _ = fs::rename(&backup, &options.path);
+                    for restored in ["-wal", "-shm"] {
+                        let _ = fs::rename(
+                            format!("{backup}{restored}"),
+                            format!("{}{restored}", options.path),
+                        );
                     }
+                    cleanup_temporary();
+                    return Err(ProjectionError::message(format!(
+                        "projection database is busy: {err}"
+                    )));
                 }
             }
             true
