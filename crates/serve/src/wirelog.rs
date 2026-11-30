@@ -269,18 +269,10 @@ fn read_wire_log_meta(path: &Path) -> Result<WireLogMeta, std::io::Error> {
     }
 }
 
-/// Go `fileutil.AtomicWriteFile`: write beside, rename over, 0600.
+/// Go `fileutil.AtomicWriteFile(path, body, 0o600)` — the same writer the state
+/// store publishes with, since a plain rename does not replace on Windows.
 fn atomic_write(path: &Path, body: &[u8]) -> std::io::Result<()> {
-    let mut temp = path.as_os_str().to_os_string();
-    temp.push(".tmp");
-    let temp = Path::new(&temp);
-    std::fs::write(temp, body)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let _ = std::fs::set_permissions(temp, std::fs::Permissions::from_mode(0o600));
-    }
-    std::fs::rename(temp, path)
+    reasonix_core::fileutil::atomic_write_file(path, body, 0o600)
 }
 
 /// Go `s.recordedSession`: the session whose frames are being recorded, and
