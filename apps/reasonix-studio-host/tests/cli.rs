@@ -39,6 +39,39 @@ fn a_schedule_child_is_recognized_by_its_arguments() {
 }
 
 #[test]
+fn an_update_handoff_never_reaches_the_flag_parser() {
+    // A handoff child's argv belongs to the update machinery; parsed as host
+    // flags it would die as an undefined flag and the parent would read EOF.
+    let handoffs: [&[&str]; 2] = [
+        &["--reasonix-mac-update-handoff", "-to-version", "1.2.3"],
+        &["--reasonix-tree-handoff", "C:/stage.handoff.json"],
+    ];
+    for args in handoffs {
+        let out = Command::new(bin()).args(args).output().expect("spawn");
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !err.contains("flag provided but not defined"),
+            "the handoff argv reached the flag parser: {err}"
+        );
+    }
+}
+
+#[test]
+fn an_ordinary_launch_is_not_taken_over_by_a_handoff() {
+    let out = Command::new(bin())
+        .arg("-instance-id")
+        .output()
+        .expect("spawn");
+    assert_eq!(out.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.starts_with("io.reasonix.studio"),
+        "the instance id should be answered: {stdout}"
+    );
+}
+
+#[test]
 fn the_strip_mode_refuses_by_name_in_this_build() {
     assert_eq!(run(&["-strip-package-grants"]), 1);
 }

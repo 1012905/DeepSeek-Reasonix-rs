@@ -16,9 +16,10 @@ mod handshake;
 mod lastline;
 mod lease;
 mod phases;
+mod precedence;
 
 use lastline::LastLine;
-use std::io::{IsTerminal, Write};
+use std::io::Write;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 use tokio_util::sync::CancellationToken;
@@ -31,11 +32,24 @@ fn main() -> ExitCode {
     // Before flag parsing: re-entry modes whose argv belongs to an update or a
     // schedule, never to this host's flag set (docs/contracts/host.md §1.1).
     let argv: Vec<String> = std::env::args().skip(1).collect();
-    if schedule_child_args(&argv) {
-        // The schedulerun machine lands with the platform slice; a recognized
-        // child must not fall through to serving (OPEN_QUESTIONS.md §4).
-        eprintln!("{BIN}: schedule exec child reached a build without the scheduler");
-        return ExitCode::from(1);
+    match precedence::classify(&argv) {
+        precedence::Precedence::MacHandoff => {
+            // The bundle swap lands with the update slice; a child that reached
+            // the flag parser would die on an undefined flag instead.
+            eprintln!("{BIN}: the macOS update handoff is not available in this build");
+            return ExitCode::from(2);
+        }
+        precedence::Precedence::TreeHandoff => {
+            eprintln!("{BIN}: the tree update handoff is not available in this build");
+            return ExitCode::from(2);
+        }
+        precedence::Precedence::ScheduleExec => {
+            // The schedulerun machine lands with the platform slice; a
+            // recognized child must not fall through to serving.
+            eprintln!("{BIN}: schedule exec child reached a build without the scheduler");
+            return ExitCode::from(1);
+        }
+        precedence::Precedence::Host => {}
     }
     let parsed = match args::parse(argv) {
         Ok(a) => a,
@@ -56,10 +70,6 @@ fn main() -> ExitCode {
         return ExitCode::from(0);
     }
     run(parsed)
-}
-
-fn schedule_child_args(args: &[String]) -> bool {
-    args.len() >= 2 && args[0] == "schedule" && args[1] == "exec"
 }
 
 fn log_line(log: &Log, msg: &str) {
@@ -133,7 +143,7 @@ async fn host_run(parsed: args::Args, log: Log) -> ExitCode {
             }
         });
     }
-    if lease::parent_lease(std::io::stdin().is_terminal()) == lease::Lease::Supervised {
+    if lease::parent_lease() == lease::Lease::Supervised {
         tokio::spawn(lease::watch_lease(cancel.clone()));
     }
 
