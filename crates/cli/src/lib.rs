@@ -25,6 +25,7 @@ pub mod session_copy;
 pub mod session_query;
 pub mod text;
 pub mod trust;
+pub mod upgrade;
 
 pub use build_info::{BuildInfo, DEFAULT_VERSION};
 pub use route::{CliEnv, CliOutcome, Route, dispatch};
