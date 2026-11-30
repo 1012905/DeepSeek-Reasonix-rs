@@ -319,7 +319,9 @@ async fn cancellation_invalidates_the_prompt_and_its_late_session_answer() {
         rec.clone(),
         Some(ApprovalConfig {
             mode: mode::ASK,
-            timeout: Duration::from_millis(200),
+            // A loaded runner can stall the test past a short expiry between
+            // the prompt and its cancel; this test resolves both prompts.
+            timeout: Duration::from_secs(30),
         }),
     );
     let submit_ctrl = ctrl.clone();
@@ -361,7 +363,31 @@ async fn cancellation_invalidates_the_prompt_and_its_late_session_answer() {
         rec.events_of("notice")
     );
 
-    let receipt = ctrl.submit("try again").await.expect("admitted");
+    let submit_ctrl = ctrl.clone();
+    let second = tokio::spawn(async move { submit_ctrl.submit("try again").await });
+    let second_id = loop {
+        let reqs = rec.events_of("approval_request");
+        if let Some(ask) = reqs.get(1).and_then(|event| event.approval.as_ref()) {
+            break ask.id.clone();
+        }
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    };
+    assert!(
+        !target.exists(),
+        "the second call waits for its own live prompt"
+    );
+    assert!(
+        ctrl.approve(
+            &second_id,
+            DecisionInput {
+                allow: false,
+                session: false,
+                persist: false
+            }
+        ),
+        "the second prompt is live"
+    );
+    let receipt = second.await.expect("turn task").expect("admitted");
     assert!(
         receipt.error.is_none(),
         "the second turn completed: {receipt:?}"
