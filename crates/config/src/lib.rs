@@ -22,6 +22,7 @@
 pub mod agent;
 pub mod apikey_env;
 pub mod ccswitch;
+pub mod claude_json;
 pub mod credential_source;
 pub mod credentials;
 pub mod delta;
@@ -33,6 +34,7 @@ pub mod load;
 pub mod mcp;
 pub mod memory;
 pub mod merge;
+pub mod migration;
 pub mod model;
 pub mod mutator;
 pub mod paths;
@@ -63,6 +65,7 @@ pub use apikey_env::{
     CredentialSlotError, PRIVATE_SLOT_PREFIX, PRIVATE_SLOT_SUFFIX, api_key_env_for,
     free_api_key_env_for, is_private_credential_slot,
 };
+pub use claude_json::{CLAUDE_JSON_FILE, ClaudeMcpError, load_claude_mcp, load_claude_mcp_strict};
 pub use credential_source::{
     CredentialResolution, CredentialSource, CredentialSourceKind, credential_source_candidates,
     env_file_value, infer_credential_source, same_credential_source, shadowed_credential_sources,
@@ -99,6 +102,7 @@ pub use merge::{
     DeclaredLists, EntrySource, MergedProviders, decode_declared_lists, isolate_providers,
     merge_plugins, merge_providers,
 };
+pub use migration::{McpGlobalMigrationResult, MigrationResult};
 pub use model::{BillingSection, Config, FRESH_CONFIG_VERSION};
 pub use mutator::MutatorError;
 pub use paths::{

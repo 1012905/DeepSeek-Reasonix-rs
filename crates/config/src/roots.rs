@@ -428,6 +428,43 @@ impl RootEnv {
         path
     }
 
+    /// `~/.reasonix/config.json`, the v0.x (TypeScript line) config this import
+    /// reads (`Roots.legacyConfigPath`). Empty under a pinned home: a test or a
+    /// sandbox that redirected Reasonix's own root must not reach the real one.
+    pub fn legacy_config_path(&self) -> PathBuf {
+        if !self.pinned_home_dir().as_os_str().is_empty() {
+            return PathBuf::new();
+        }
+        match user_home_dir_in(&self.env) {
+            Some(home) => crate::paths::clean_path(&home.join(".reasonix").join("config.json")),
+            None => PathBuf::new(),
+        }
+    }
+
+    /// Where Claude Code keeps its own server maps (`Roots.claudeConfigPath`):
+    /// `CLAUDE_CONFIG_DIR` moves it, else `~/.claude.json`, and nothing at all
+    /// under a pinned Reasonix home.
+    pub fn claude_config_path(&self) -> PathBuf {
+        if !self.pinned_home_dir().as_os_str().is_empty() {
+            return PathBuf::new();
+        }
+        if let Some(dir) = self.env.var_clean("CLAUDE_CONFIG_DIR") {
+            return PathBuf::from(dir).join(crate::claude_json::CLAUDE_JSON_FILE);
+        }
+        match user_home_dir_in(&self.env) {
+            Some(home) => {
+                crate::paths::clean_path(&home.join(crate::claude_json::CLAUDE_JSON_FILE))
+            }
+            None => PathBuf::new(),
+        }
+    }
+
+    /// The one-time marker of the v1.9.1 MCP backfill
+    /// (`Roots.mcpGlobalMigrationMarkerPath`): the state root, never the home.
+    pub fn mcp_global_migration_marker_path(&self) -> PathBuf {
+        join_root(self.dir(RootId::State), "mcp-global-migration-v1")
+    }
+
     /// Every candidate a load might read, deduplicated: primary, the legacy
     /// OS-support copy, then the legacy XDG paths.
     pub fn user_config_candidate_paths(&self) -> Vec<PathBuf> {
@@ -602,7 +639,7 @@ pub fn join_root(base: PathBuf, sub: &str) -> PathBuf {
 }
 
 /// `filepath.Abs` + `filepath.Clean` comparison (paths.go samePath).
-fn same_path(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
     if a.as_os_str().is_empty() || b.as_os_str().is_empty() {
         return false;
     }
