@@ -20,6 +20,7 @@
 #![forbid(unsafe_code)]
 
 pub mod agent;
+pub mod apikey_env;
 pub mod ccswitch;
 pub mod delta;
 pub mod desktop;
@@ -53,6 +54,10 @@ pub mod write;
 pub use agent::{
     AgentSection, DEFAULT_SYSTEM_PROMPT, default_plan_mode, default_system_prompt,
     normalize_reasoning_language,
+};
+pub use apikey_env::{
+    PRIVATE_SLOT_PREFIX, PRIVATE_SLOT_SUFFIX, CredentialSlotError, api_key_env_for,
+    free_api_key_env_for, is_private_credential_slot,
 };
 pub use desktop::{
     DesktopSection, TelemetrySection, default_status_bar_items, normalize_cli_update_channel,
