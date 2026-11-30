@@ -11,7 +11,7 @@
 #![forbid(unsafe_code)]
 
 use reasonix_core::shellparse::WordPart;
-use reasonix_core::shellparse_analysis::{DYNAMIC_ARG, lift};
+use reasonix_core::shellparse_analysis::lift;
 use reasonix_safety::sandbox::shell::ShellKind;
 
 use super::bash_tool::{
@@ -114,7 +114,7 @@ fn analyze_at(command: &str, depth: usize) -> Result<DeleteAnalysis, String> {
 fn read_leaf(leaf: &reasonix_core::shellparse_analysis::Leaf) -> Option<DeleteCall> {
     let mut assignment = false;
     let mut name_index = None;
-    for index in 0..leaf.argv.len() {
+    for index in 0..leaf.words.len() {
         if is_assignment_word(leaf, index) {
             assignment = true;
             continue;
@@ -123,15 +123,11 @@ fn read_leaf(leaf: &reasonix_core::shellparse_analysis::Leaf) -> Option<DeleteCa
         break;
     }
     let name_index = name_index?;
-    let name = literal(
-        leaf.argv
-            .get(name_index)
-            .map(String::as_str)
-            .unwrap_or_default(),
-    );
+    let name =
+        reasonix_core::shellparse::static_word(leaf.words.get(name_index)?).unwrap_or_default();
     let mut args = Vec::new();
-    for word in leaf.argv.iter().skip(name_index + 1) {
-        args.push(literal(word));
+    for word in leaf.words.iter().skip(name_index + 1) {
+        args.push(reasonix_core::shellparse::static_word(word).unwrap_or_default());
     }
     Some(DeleteCall {
         name,
@@ -148,18 +144,9 @@ fn unsafe_call() -> DeleteCall {
     }
 }
 
-/// A word only known at run time reads empty (Go's `StaticWord` failure).
-fn literal(word: &str) -> String {
-    if word == DYNAMIC_ARG {
-        String::new()
-    } else {
-        word.to_owned()
-    }
-}
-
 /// Whether the statement's word at `index` is a leading assignment.
 fn is_assignment_word(leaf: &reasonix_core::shellparse_analysis::Leaf, index: usize) -> bool {
-    let Some(parts) = leaf.parts.get(index) else {
+    let Some(parts) = leaf.words.get(index) else {
         return false;
     };
     let [WordPart::Lit(text)] = &parts[..] else {
@@ -177,7 +164,7 @@ fn is_assignment_word(leaf: &reasonix_core::shellparse_analysis::Leaf, index: us
 /// statements of their own.
 fn substitutions(leaf: &reasonix_core::shellparse_analysis::Leaf) -> Vec<String> {
     let mut out = Vec::new();
-    for word in &leaf.parts {
+    for word in &leaf.words {
         collect_substitutions(word, &mut out);
     }
     out

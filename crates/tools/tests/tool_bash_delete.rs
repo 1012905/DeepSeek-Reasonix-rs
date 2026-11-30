@@ -12,7 +12,8 @@ use reasonix_tools::abi::CallContext;
 use reasonix_tools::builtin::bash::BashTool;
 use reasonix_tools::builtin::bash_delete::{DeleteGuard, refuse_destructive_delete};
 use reasonix_tools::builtin::bash_tool::{
-    CODE_DELETE_NONLITERAL, CODE_DELETE_SEQUENCE, CODE_DESTRUCTIVE_TARGET, CODE_SYNTAX_ERROR,
+    CODE_ANALYSIS_UNKNOWN, CODE_DELETE_NONLITERAL, CODE_DELETE_OPTION, CODE_DELETE_SEQUENCE,
+    CODE_DESTRUCTIVE_TARGET, CODE_SYNTAX_ERROR,
 };
 use reasonix_tools::refusal::Refusal;
 use reasonix_tools::shell::DetailedExecutor;
@@ -101,6 +102,56 @@ fn an_unreadable_command_is_refused() {
 }
 
 #[test]
+fn an_unknown_delete_option_is_refused() {
+    let dir = workspace();
+    let root = dir.path().to_string_lossy().replace('\\', "/");
+    assert_eq!(
+        refusal_code(refuse_destructive_delete(&guard_for(&root), "rm -rz child")),
+        CODE_DELETE_OPTION
+    );
+}
+
+#[test]
+fn a_granted_write_root_outside_the_workspace_is_deletable() {
+    let dir = workspace();
+    let extra = workspace();
+    let root = dir.path().to_string_lossy().replace('\\', "/");
+    let granted = extra.path().to_string_lossy().replace('\\', "/");
+    let target = format!("{granted}/tree");
+    let roots = [granted.clone()];
+    let guard = DeleteGuard {
+        work_dir: &root,
+        write_roots: &roots,
+        session_temp: None,
+        shell_kind: ShellKind::Bash,
+    };
+    assert!(refuse_destructive_delete(&guard, &format!("rm -rf {target}")).is_ok());
+    assert_eq!(
+        refusal_code(refuse_destructive_delete(&guard, "rm -rf outside")),
+        CODE_DESTRUCTIVE_TARGET,
+        "a grant widens reach, it does not license the workspace-relative spelling"
+    );
+}
+
+#[test]
+fn the_session_temp_directory_is_deletable() {
+    let dir = workspace();
+    let temp = workspace();
+    let root = dir.path().to_string_lossy().replace('\\', "/");
+    let temp_root = temp.path().to_string_lossy().replace('\\', "/");
+    let guard = DeleteGuard {
+        work_dir: &root,
+        write_roots: &[],
+        session_temp: Some(temp_root.as_str()),
+        shell_kind: ShellKind::Bash,
+    };
+    assert!(
+        refuse_destructive_delete(&guard, &format!("rm -rf {temp_root}/spill")).is_ok(),
+        "the guard binds what the run spilled"
+    );
+}
+
+#[test]
 fn the_bash_tool_refuses_before_the_process_starts() {
     let dir = workspace();
     let root = dir.path().to_string_lossy().into_owned();
@@ -125,5 +176,23 @@ fn the_bash_tool_refuses_before_the_process_starts() {
         execution.state,
         Some(reasonix_tools::shell::ShellState::NotRun),
         "the call must be recorded as not run"
+    );
+}
+
+#[test]
+fn a_dynamic_executable_carrying_delete_arguments_is_refused() {
+    let dir = workspace();
+    let root = dir.path().to_string_lossy().replace('\\', "/");
+    assert_eq!(
+        refusal_code(refuse_destructive_delete(
+            &guard_for(&root),
+            "\"$exe\" -rf child"
+        )),
+        CODE_ANALYSIS_UNKNOWN,
+        "the guard reads the arguments a dynamic command name still carries"
+    );
+    assert!(
+        refuse_destructive_delete(&guard_for(&root), "\"$exe\" --help").is_ok(),
+        "a dynamic command that names no recursive delete is not a delete"
     );
 }
