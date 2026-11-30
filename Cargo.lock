@@ -1156,6 +1156,7 @@ version = "0.3.0"
 dependencies = [
  "criterion",
  "reasonix-core",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2",

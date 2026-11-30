@@ -563,6 +563,34 @@ fn a_rebuild_replaces_the_projection_with_a_fresh_one() {
 }
 
 #[test]
+fn a_warm_query_over_ten_years_reads_every_day() {
+    let dir = temps();
+    let catalog = catalog_at(dir.path());
+    catalog
+        .with_conn_mut(|conn| {
+            let tx = conn.transaction()?;
+            let mut day = chrono::NaiveDate::from_ymd_opt(2016, 1, 1).expect("date");
+            for _ in 0..3_650 {
+                for model in 0..8 {
+                    tx.execute(
+                        "INSERT INTO usage_rollups(day,source,model_ref,provider,prompt,completion,reasoning,cache_hit,cache_miss,total,requests,turns)
+                         VALUES(?1,'desktop',?2,'provider',1,1,0,0,1,2,1,1)",
+                        rusqlite::params![day.format("%Y-%m-%d").to_string(), format!("provider/model-{model}")],
+                    )?;
+                }
+                day += chrono::Duration::days(1);
+            }
+            tx.commit()?;
+            Ok(())
+        })
+        .expect("seed");
+    let rollups = catalog
+        .query("2016-01-01", "2025-12-28", "all", "")
+        .expect("query");
+    assert_eq!(rollups.len(), 29_200);
+}
+
+#[test]
 fn the_queue_records_a_full_one_as_a_dirty_file() {
     let dir = temps();
     let mut options = Options {
