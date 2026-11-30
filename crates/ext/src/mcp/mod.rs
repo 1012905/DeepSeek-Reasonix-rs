@@ -20,6 +20,7 @@ pub mod oauth;
 pub mod reconnect;
 pub mod registration_scope;
 pub mod seam;
+pub mod security;
 pub mod session;
 pub mod sse;
 pub mod startup;
@@ -78,6 +79,14 @@ pub use registration_scope::{
     ClientRegistry, HostClientRef, RecordState, RegistrationScope, RegistrationScopeAborted,
 };
 pub use seam::{Dialer, OwnedTransport, Transport, TransportError};
+pub use security::{
+    CachedToolSafety, IDENTITY_URL_REDACTED, IdentityError, LiveTarget, ProjectLaunchIdentity,
+    SafetyDrift, build_project_launch_identity, canonical_path, credential_url_query_key,
+    file_sha256, identity_transport, launch_identity_digest, launch_identity_payload_json,
+    legacy_normalize_identity_url, mcp_state_dir, normalize_identity_url,
+    normalize_launch_identity, project_launch_identity_digest, reconcile_cached_tool_safety,
+    safety_drift_message, workspace_fingerprint,
+};
 pub use session::{
     CODE_SESSION_EXPIRED, FreshSessionProbe, ProgressSink, ProgressTransport, ProtocolVersioned,
     RedialGate, Session, SessionError, SessionExpiredProbe, declares_tool_list_changed,

@@ -15,13 +15,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Utc};
 use reasonix_core::fileutil::atomic_write_file;
-use reasonix_core::secrets::credential_key;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::lifecycle::Spec;
 use super::naming::validate_mcp_tool_names;
+use super::security::{legacy_normalize_identity_url, normalize_identity_url};
 
 /// Bumped whenever the persisted schema shape changes incompatibly; files
 /// with another version are treated as a miss.
@@ -30,9 +30,6 @@ const CACHE_VERSION: i32 = 2;
 /// Per-name bound on retained per-spec entries; oldest entries are pruned
 /// past it, and the entry just written is never pruned.
 const MAX_SPEC_CACHES_PER_NAME: usize = 8;
-
-/// Fixed placeholder replacing credential material inside identity URLs.
-const IDENTITY_REDACTED: &str = "__redacted__";
 
 /// Windows-reserved DOS device stems, matched case-insensitively; naming a
 /// file after one would address a device instead of a file.
@@ -397,138 +394,6 @@ fn hex_encode(bytes: &[u8]) -> String {
     for byte in bytes {
         out.push(HEX[(byte >> 4) as usize] as char);
         out.push(HEX[(byte & 0x0f) as usize] as char);
-    }
-    out
-}
-
-/// Canonicalizes an endpoint for identity and cache keys: scheme/host case
-/// and default ports fold, the fragment drops, query keys sort stably, and
-/// credential material (userinfo, credential query values) becomes a fixed
-/// placeholder so rotation never invalidates the digest. Network requests
-/// always use the raw configured URL, never this form.
-///
-/// Known overlap: the workspace has no shared identity-URL normalizer yet
-/// (MCP-034 / §22); this minimal equivalent lives here until that slice
-/// converges. Query values are not percent-re-encoded, which only affects
-/// non-ASCII or escaped resource values, never the ASCII test corpus.
-fn normalize_identity_url(raw: &str) -> String {
-    normalize_url(raw, true)
-}
-
-/// Pre-credential-aware normalization kept only to read legacy cache keys.
-fn legacy_normalize_identity_url(raw: &str) -> String {
-    normalize_url(raw, false)
-}
-
-fn normalize_url(raw: &str, redact: bool) -> String {
-    let trimmed = raw.trim();
-    let Some((scheme, rest)) = trimmed.split_once("://") else {
-        return trimmed.to_string();
-    };
-    let scheme = scheme.to_ascii_lowercase();
-    let authority_end = rest
-        .bytes()
-        .position(|b| matches!(b, b'/' | b'?' | b'#'))
-        .unwrap_or(rest.len());
-    let authority = &rest[..authority_end];
-    let tail = &rest[authority_end..];
-
-    let (userinfo, hostport) = match authority.rfind('@') {
-        Some(i) => (Some(&authority[..i]), &authority[i + 1..]),
-        None => (None, authority),
-    };
-    let (host, port) = split_host_port(hostport);
-    let host = host.to_ascii_lowercase();
-    let port = strip_default_port(&scheme, port);
-
-    let mut out = scheme;
-    out.push_str("://");
-    if let Some(userinfo) = userinfo {
-        if redact {
-            if userinfo.contains(':') {
-                out.push_str(IDENTITY_REDACTED);
-                out.push(':');
-                out.push_str(IDENTITY_REDACTED);
-            } else {
-                out.push_str(IDENTITY_REDACTED);
-            }
-        } else {
-            out.push_str(userinfo);
-        }
-        out.push('@');
-    }
-    out.push_str(&host);
-    if let Some(port) = port {
-        out.push(':');
-        out.push_str(&port);
-    }
-
-    let path_end = tail.find('?').unwrap_or(tail.len());
-    out.push_str(&tail[..path_end]);
-    let query = tail[path_end..].strip_prefix('?').unwrap_or("");
-    let query = query.split('#').next().unwrap_or("");
-    if !query.is_empty() {
-        out.push('?');
-        out.push_str(&normalize_query(query, redact));
-    }
-    out
-}
-
-fn split_host_port(hostport: &str) -> (String, Option<String>) {
-    if let Some(rest) = hostport.strip_prefix('[') {
-        let Some(close) = rest.find(']') else {
-            return (hostport.to_string(), None);
-        };
-        let host = &rest[..close];
-        let after = &rest[close + 1..];
-        let port = after.strip_prefix(':').filter(|p| !p.is_empty());
-        return (format!("[{host}]"), port.map(str::to_string));
-    }
-    match hostport.rfind(':') {
-        Some(i) => (
-            hostport[..i].to_string(),
-            Some(hostport[i + 1..].to_string()),
-        ),
-        None => (hostport.to_string(), None),
-    }
-}
-
-fn strip_default_port(scheme: &str, port: Option<String>) -> Option<String> {
-    match (scheme, port.as_deref()) {
-        ("https", Some("443")) | ("http", Some("80")) => None,
-        _ => port,
-    }
-}
-
-fn normalize_query(raw: &str, redact: bool) -> String {
-    let mut map: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for pair in raw.split('&') {
-        if pair.is_empty() {
-            continue;
-        }
-        let (key, value) = match pair.find('=') {
-            Some(i) => (&pair[..i], &pair[i + 1..]),
-            None => (pair, ""),
-        };
-        map.entry(key.to_string())
-            .or_default()
-            .push(value.to_string());
-    }
-    let mut out = String::new();
-    for (key, mut values) in map {
-        if redact && credential_key(&key) {
-            values = vec![IDENTITY_REDACTED.to_string()];
-        } else {
-            values.sort();
-        }
-        for value in values {
-            if !out.is_empty() {
-                out.push('&');
-            }
-            out.push_str(&key);
-            out.push('=');
-            out.push_str(&value);
-        }
     }
     out
 }
