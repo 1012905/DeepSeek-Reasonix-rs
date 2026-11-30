@@ -470,29 +470,6 @@ pub fn percent_encode(value: &str) -> String {
     out
 }
 
-/// The scope an authorization request asks for.
-pub fn authorization_scope(
-    challenged_scope: &str,
-    resource_scopes_supported: &[String],
-    pending_upgrade: &[String],
-    scope_upgrade: bool,
-) -> Result<String, OAuthError> {
-    let scope = if challenged_scope.trim().is_empty() {
-        resource_scopes_supported.join(" ")
-    } else {
-        challenged_scope.trim().to_owned()
-    };
-    if !scope_upgrade {
-        return Ok(scope);
-    }
-    if pending_upgrade.is_empty() {
-        return Err(OAuthError::Token(
-            "no MCP server asked for more access".to_owned(),
-        ));
-    }
-    Ok(scope)
-}
-
 /// Reads the callback's query and validates it against what the flow expects.
 pub fn read_callback(
     query: &BTreeMap<String, String>,

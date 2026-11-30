@@ -13,10 +13,12 @@ mod http_connector;
 pub mod http_headers;
 pub mod http_transport;
 pub mod install;
+pub mod lazy;
 pub mod lifecycle;
 pub mod naming;
 pub mod oauth;
 pub mod reconnect;
+pub mod registration_scope;
 pub mod seam;
 pub mod session;
 pub mod sse;
@@ -24,6 +26,7 @@ pub mod startup;
 pub mod status;
 pub mod stdio;
 pub mod stdio_resolve;
+pub mod toolpin;
 pub mod types;
 pub mod version;
 pub mod wire;
@@ -50,6 +53,10 @@ pub use install::{
     InstallAction, InstallProbeError, InstallResult, InstallState, install_and_connect,
     install_result_for_error, ready_install_result,
 };
+pub use lazy::{
+    ExecuteOutcome, LazySpawn, Placeholder, RealTool, SpawnState, SwapDecision, ToolRegistry,
+    execute_outcome, lazy_toolset, reconcile_live_safety, swap_decision,
+};
 pub use lifecycle::{
     DEFAULT_CALL_TIMEOUT_MS, DEFAULT_START_CONCURRENCY, DEFAULT_START_TIMEOUT_MS, Host,
     LifecycleError, McpProcessMode, Removal, START_PHASES, Spec, StartPhase, StartPlan,
@@ -67,6 +74,9 @@ pub use oauth::{
     ProtectedResourceMetadata, TokenResponse,
 };
 pub use reconnect::{CLOSE_WAIT_BUDGET_MS, DEFAULT_DIAL_BUDGET_MS, ReconnectingTransport};
+pub use registration_scope::{
+    ClientRegistry, HostClientRef, RecordState, RegistrationScope, RegistrationScopeAborted,
+};
 pub use seam::{Dialer, OwnedTransport, Transport, TransportError};
 pub use session::{
     CODE_SESSION_EXPIRED, FreshSessionProbe, ProgressSink, ProgressTransport, ProtocolVersioned,
@@ -82,6 +92,10 @@ pub use status::{
     Failure, LaunchApprovalError, NullStatusSink, ServerSnapshot, ServerStatus, StatusLedger,
     StatusSink, ToolInfo, launch_declaration_changed, requires_launch_approval,
     summarize_failure_error,
+};
+pub use toolpin::{
+    AcceptError, HeldClass, HeldTool, PinJudgment, ToolPins, accept_held_tools, held_digest,
+    judge_tool_pins, mcp_tool_digest, tool_pins_follow, tool_pins_path,
 };
 pub use types::{ContentBlock, McpRoot, McpTool, ToolCallResult};
 pub use version::{

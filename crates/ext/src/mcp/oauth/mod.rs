@@ -12,11 +12,12 @@ pub mod state;
 pub mod url;
 
 pub use flow::{
-    AuthorizationOutcome, AuthorizationRequest, BrowserOpener, DynamicClientRegistration,
-    OAuthError, OAuthHttp, OAuthRequest, ProtectedResourceMetadata, ScriptedHttp, TokenResponse,
-    apply_token_response, authorization_scope, build_authorization_url, check_authorization_server,
-    choose_token_endpoint_auth_method, dynamic_registration_body, has_auth_config, parse_query,
-    persist_authorization, pkce_challenge, random_base64url, read_callback, validate_authorization,
+    AuthorizationOutcome, AuthorizationRequest, AuthorizationServerMetadata, BrowserOpener,
+    DynamicClientRegistration, OAuthError, OAuthHttp, OAuthRequest, ProtectedResourceMetadata,
+    ScriptedHttp, TokenResponse, apply_token_response, build_authorization_url,
+    check_authorization_server, choose_token_endpoint_auth_method, dynamic_registration_body,
+    has_auth_config, oauth_resource_and_issuer, parse_query, persist_authorization, pkce_challenge,
+    random_base64url, read_callback, validate_authorization,
 };
 pub use helpers::{
     BearerChallenge, CallbackExpectation, IssuerMismatchError, PkceUnadvertisedError,
@@ -29,9 +30,9 @@ pub use refresh::{
 };
 pub use scope_challenge::{
     CODE_INSUFFICIENT_SCOPE, CODE_SCOPE_UPGRADE_EXHAUSTED, ScopeChallenge, all_granted,
-    authorization_scope as scope_authorization_scope, clear_scope_upgrade, granted_scope_for,
-    insufficient_scope_refusal, load_scope_challenge, merge_scopes, pending_scope_upgrade,
-    record_insufficient_scope, save_scope_challenge, scope_challenge_path, scope_tokens,
+    authorization_scope, clear_scope_upgrade, granted_scope_for, insufficient_scope_refusal,
+    load_scope_challenge, merge_scopes, pending_scope_upgrade, record_insufficient_scope,
+    save_scope_challenge, scope_challenge_path, scope_tokens,
 };
 pub use state::{
     OAUTH_EXPIRY_MARGIN_SECONDS, OAuthState, OAuthStateError, can_refresh, latest_supersedes,
