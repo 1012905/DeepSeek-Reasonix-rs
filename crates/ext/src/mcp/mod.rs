@@ -6,6 +6,7 @@
 
 pub mod auth_required;
 pub mod cache;
+pub mod catalog;
 pub mod deferred;
 pub mod host_meta;
 pub mod http;
@@ -16,6 +17,7 @@ pub mod install;
 pub mod lazy;
 pub mod lifecycle;
 pub mod naming;
+pub mod notifications;
 pub mod oauth;
 pub mod reconnect;
 pub mod registration_scope;
@@ -36,6 +38,13 @@ pub use auth_required::{AuthenticationRequiredError, HttpStatusError, Insufficie
 pub use cache::{
     CachedSchema, CachedTool, legacy_schema_cache_key, load_cached_schema, load_cached_schema_any,
     load_cached_schema_for_spec, save_cached_schema, schema_cache_key, slug,
+};
+pub use catalog::{
+    CatalogFailure, CatalogTool, CycleDecision, MAX_LIST_PAGES, MAX_TOOL_LIST_TTL_MS,
+    MIN_TOOL_LIST_TTL_MS, PageFailure, PageRead, RefreshCycle, TOOL_LIST_CHANGED_METHOD,
+    TOOL_LIST_REFRESH_ATTEMPTS, ToolCatalog, TtlRefresh, build_tool_catalog, clamp_tool_list_ttl,
+    next_tool_refresh_delay_ms, read_all_pages, read_tool_catalog, tool_catalog_fingerprint,
+    tool_catalog_payload_json, tool_list_refresh_timeout_ms,
 };
 pub use deferred::{CancelToken, DeferredSpawns, SpawnAttempt, SpawnOutcome};
 pub use host_meta::{
@@ -69,6 +78,9 @@ pub use naming::{
     MAX_MODEL_TOOL_NAME, NamingError, bounded_tool_name, mcp_connect_permission_name, mcp_roots,
     mcp_roots_from_absolute, model_tool_name, normalize_name, short_name_hash, tool_name,
     tool_prefix, validate_mcp_tool_names,
+};
+pub use notifications::{
+    NotificationHandler, SharedRouter, Subscription, watches_tool_list_changes,
 };
 pub use oauth::{
     AuthorizationRequest, BearerChallenge, OAuthError, OAuthState, OAuthUrl,

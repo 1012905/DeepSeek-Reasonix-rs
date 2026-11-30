@@ -446,7 +446,7 @@ fn push_string_array(out: &mut String, values: Option<&[String]>) {
 
 /// `encoding/json.Marshal` escapes `<`, `>` and `&` so one payload can be
 /// embedded in HTML; a plain JSON writer would not, and the digest would move.
-fn go_escape_json_string(value: &str) -> String {
+pub(crate) fn go_escape_json_string(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for ch in value.chars() {
         match ch {

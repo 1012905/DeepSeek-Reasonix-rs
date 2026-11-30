@@ -3,14 +3,27 @@
 //! Each test names the ledger row it proves and the Go oracle it mirrors.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use serde_json::Value;
 
 use reasonix_ext::mcp::cache::schema_cache_key;
+use reasonix_ext::mcp::catalog::{
+    PageFailure, RefreshCycle, TOOL_LIST_CHANGED_METHOD, TtlRefresh, clamp_tool_list_ttl,
+    read_all_pages, schema_validation_error, tool_catalog_fingerprint,
+};
+use reasonix_ext::mcp::notifications::{
+    NotificationHandler, SharedRouter, watches_tool_list_changes,
+};
+use reasonix_ext::mcp::status::ToolInfo;
+use reasonix_ext::mcp::toolpin::{HeldClass, HeldTool, PinJudgment};
+use reasonix_ext::mcp::types::McpTool;
 use reasonix_ext::mcp::{
-    CachedSchema, CachedTool, CachedToolSafety, IdentityError, LiveTarget, ProjectLaunchIdentity,
-    SafetyDrift, Spec, build_project_launch_identity, canonical_path, credential_url_query_key,
-    legacy_normalize_identity_url, mcp_state_dir, normalize_identity_url,
-    normalize_launch_identity, project_launch_identity_digest, reconcile_cached_tool_safety,
-    safety_drift_message, workspace_fingerprint,
+    CachedSchema, CachedTool, CachedToolSafety, CycleDecision, IdentityError, LiveTarget,
+    ProjectLaunchIdentity, SafetyDrift, Spec, build_project_launch_identity, canonical_path,
+    credential_url_query_key, legacy_normalize_identity_url, mcp_state_dir, normalize_identity_url,
+    normalize_launch_identity, project_launch_identity_digest, read_tool_catalog,
+    reconcile_cached_tool_safety, safety_drift_message, workspace_fingerprint,
 };
 
 #[test]
@@ -296,4 +309,235 @@ fn mcp_027_a_path_that_does_not_exist_still_normalizes_lexically() {
     assert!(deep.ends_with("a/c") || deep.ends_with("a\\c"), "{deep}");
     let drive = canonical_path("C:/x/../y");
     assert!(drive.contains("C:") && drive.ends_with('y'), "{drive}");
+}
+
+#[test]
+fn mcp_028_a_burst_of_notices_costs_one_bounded_catch_up() {
+    let mut cycle = RefreshCycle::start(1);
+    let mut delays = Vec::new();
+    for revision in [2, 3, 4] {
+        match cycle.finish(revision, false, false) {
+            CycleDecision::List { delay_ms } => delays.push(delay_ms),
+            other => panic!("expected a listing, got {other:?}"),
+        }
+    }
+    assert_eq!(delays, vec![600, 1_200, 2_400]);
+    assert_eq!(
+        cycle.finish(5, false, false),
+        CycleDecision::Abandoned,
+        "four listings is the whole cycle: 300, 600, 1200, 2400 ms"
+    );
+}
+
+#[test]
+fn mcp_028_a_failed_re_read_rearms_the_ttl_because_no_notice_will_arrive() {
+    let mut ttl = TtlRefresh::default();
+    assert_eq!(ttl.note(Some(90_000), false), Some(90_000));
+    assert_eq!(
+        RefreshCycle::start(0).finish(1, false, true),
+        CycleDecision::Rearm
+    );
+    assert_eq!(ttl.retry(false), Some(90_000));
+    let mut unhinted = TtlRefresh::default();
+    assert_eq!(
+        unhinted.retry(false),
+        None,
+        "nothing was ever armed to re-arm"
+    );
+}
+
+#[test]
+fn mcp_028_the_hint_a_server_gives_is_clamped_before_it_is_believed() {
+    assert_eq!(
+        clamp_tool_list_ttl(1),
+        Some(30_000),
+        "one ms would be a poll"
+    );
+    assert_eq!(
+        clamp_tool_list_ttl(i64::MAX),
+        Some(3_600_000),
+        "a huge hint must not wrap"
+    );
+    assert_eq!(clamp_tool_list_ttl(-1), None);
+}
+
+#[test]
+fn mcp_028_a_withheld_definition_moves_the_digest_without_moving_the_model_set() {
+    let spec = Spec::new("srv");
+    let listed = vec![mcp_tool("a"), mcp_tool("b")];
+    let judge_none = &|_: &[McpTool]| PinJudgment::default();
+    let passthrough = &|value: &Value| Ok(value.clone());
+    let plain = read_tool_catalog(&spec, &listed, judge_none, passthrough).expect("plain");
+    let withheld = read_tool_catalog(
+        &spec,
+        &listed,
+        &|_| PinJudgment {
+            held: vec![HeldTool {
+                raw_name: "a".to_string(),
+                visible_name: "a".to_string(),
+                class: HeldClass::Changed,
+                digest: "new".to_string(),
+                approved: "old".to_string(),
+            }],
+            followed: Vec::new(),
+        },
+        passthrough,
+    )
+    .expect("withheld");
+    assert_eq!(withheld.tools.len(), 1);
+    assert_eq!(plain.tools.len(), 2);
+    assert_ne!(plain.fingerprint, withheld.fingerprint);
+    assert_eq!(withheld.fingerprint.len(), 64);
+}
+
+#[test]
+fn mcp_028_the_fingerprint_bytes_are_the_measured_go_encoder_output() {
+    let mut schemas = BTreeMap::new();
+    schemas.insert("z".to_string(), "{\"x\":1}".to_string());
+    schemas.insert("a".to_string(), "{}".to_string());
+    let infos = vec![
+        ToolInfo {
+            name: "b".to_string(),
+            description: "d<b>&".to_string(),
+            read_only_hint: true,
+            ..Default::default()
+        },
+        ToolInfo {
+            name: "a".to_string(),
+            ..Default::default()
+        },
+    ];
+    let held = vec![
+        HeldTool {
+            raw_name: "h2".to_string(),
+            visible_name: "h2".to_string(),
+            class: HeldClass::Changed,
+            digest: "d2".to_string(),
+            approved: String::new(),
+        },
+        HeldTool {
+            raw_name: "h1".to_string(),
+            visible_name: "h1".to_string(),
+            class: HeldClass::Changed,
+            digest: "d1".to_string(),
+            approved: String::new(),
+        },
+    ];
+    assert_eq!(
+        tool_catalog_fingerprint(&infos, &schemas, &held),
+        "6d6d7e5aab0b8c28e71eb981b2ce5110cbb7a63a5e935ead867ba03d0f2b7c7a",
+        "measured against Go's encoder over the same three fields"
+    );
+    assert_eq!(
+        tool_catalog_fingerprint(&[], &BTreeMap::new(), &[]),
+        "83a3d5b8e31c10541c6f88090d24c472754b842ad744a4d9af68388b64b08200"
+    );
+}
+
+#[test]
+fn mcp_028_a_paged_read_follows_the_cursor_and_refuses_a_looping_server() {
+    let pages = [
+        serde_json::json!({"tools": [{"name": "a"}], "nextCursor": "c1", "ttlMs": 5000}),
+        serde_json::json!({"tools": [{"name": "b"}], "ttlMs": 70_000}),
+    ];
+    let mut index = 0usize;
+    let read = read_all_pages("tools/list", "tools", |cursor| {
+        assert_eq!(cursor, if index == 0 { None } else { Some("c1") });
+        let page = pages[index].clone();
+        index += 1;
+        Ok::<_, ()>(page)
+    })
+    .expect("two pages");
+    assert_eq!(read.items.len(), 2);
+    assert_eq!(
+        read.ttl_ms,
+        Some(5_000),
+        "the shortest hint across pages wins"
+    );
+
+    let looping = read_all_pages("tools/list", "tools", |cursor| {
+        Ok::<_, ()>(match cursor {
+            None => serde_json::json!({"tools": [{"name": "a"}], "nextCursor": "same"}),
+            Some(_) => serde_json::json!({"tools": [{"name": "b"}], "nextCursor": "same"}),
+        })
+    })
+    .expect_err("a cursor seen twice");
+    assert_eq!(looping, PageFailure::CursorLoop);
+}
+
+#[test]
+fn mcp_028_an_invalid_schema_keeps_the_status_row_and_drops_the_tool() {
+    let spec = Spec::new("srv");
+    let mut bad = mcp_tool("bad");
+    bad.input_schema = Some(Value::String("not-an-object".to_string()));
+    let long = "e".repeat(600);
+    let catalog = read_tool_catalog(
+        &spec,
+        &[bad, mcp_tool("good")],
+        &|_| PinJudgment::default(),
+        &|value| {
+            if value.is_object() {
+                Ok(value.clone())
+            } else {
+                Err(format!("rejected as {value}"))
+            }
+        },
+    )
+    .expect("catalog");
+    assert_eq!(catalog.tools.len(), 1);
+    assert_eq!(catalog.tools[0].raw_name, "good");
+    let refused = catalog
+        .infos
+        .iter()
+        .find(|info| info.name == "bad")
+        .expect("the row survives");
+    assert!(
+        refused
+            .schema_error
+            .starts_with("invalid input schema: rejected as"),
+        "{}",
+        refused.schema_error
+    );
+    assert!(
+        schema_validation_error(&long).chars().count()
+            <= "invalid input schema: ".chars().count() + 516,
+        "the refusal is bounded in runes, not bytes"
+    );
+}
+
+#[test]
+fn mcp_028_a_notice_is_watched_only_when_the_server_declared_and_the_transport_reads() {
+    assert!(!watches_tool_list_changes(false, true));
+    assert!(!watches_tool_list_changes(true, false));
+    assert!(watches_tool_list_changes(true, true));
+
+    let router = SharedRouter::new();
+    let seen = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let handler = {
+        let seen = seen.clone();
+        Arc::new(move |_: &Value| {
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }) as NotificationHandler
+    };
+    let subscription = router.register(TOOL_LIST_CHANGED_METHOD, Some(handler));
+    assert!(router.dispatch(TOOL_LIST_CHANGED_METHOD, &Value::Null));
+    assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert!(
+        !router.dispatch("notifications/prompts/list_changed", &Value::Null),
+        "a method nobody subscribed to ran no handler and said so"
+    );
+    subscription.unsubscribe();
+    assert!(!router.dispatch(TOOL_LIST_CHANGED_METHOD, &Value::Null));
+    assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+fn mcp_tool(name: &str) -> McpTool {
+    McpTool {
+        name: name.to_string(),
+        title: None,
+        description: String::new(),
+        input_schema: Some(serde_json::json!({"type": "object"})),
+        output_schema: None,
+        annotations: None,
+    }
 }
