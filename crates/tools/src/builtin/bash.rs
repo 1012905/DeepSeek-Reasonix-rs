@@ -479,6 +479,27 @@ impl BashTool {
             ));
         }
 
+        // The destructive-delete guard runs after the launch ceiling: both
+        // refuse before the process starts, and the delete guard reads the
+        // command as written, not the wrapped argv.
+        let delete_guard = super::bash_delete::DeleteGuard {
+            work_dir: &self.work_dir,
+            write_roots: &spec.write_roots,
+            session_temp: (!prepared.session_temp.is_empty())
+                .then_some(prepared.session_temp.as_str()),
+            shell_kind: sh.kind,
+        };
+        if let Err(refusal) =
+            super::bash_delete::refuse_destructive_delete(&delete_guard, &p.command)
+        {
+            return Err(not_run(
+                ex,
+                refusal.to_string(),
+                ShellPhase::Preflight,
+                Some(refusal),
+            ));
+        }
+
         if p.run_in_background {
             // Background jobs own the lease and the streaming buffer; this
             // slice carries no job manager, so the call refuses exactly as
