@@ -122,9 +122,145 @@ pub fn default_timeout_ms(event: InterceptEvent) -> u64 {
     }
 }
 
+/// The point a chain is keyed by: a contribution ID naming one of the 17
+/// frozen events.
+pub type InterceptorPoint = str;
+
+/// The bounds an interceptor priority must fall inside; an unbounded priority
+/// would let one contributor squeeze ahead of every future interceptor.
+pub const MIN_INTERCEPTOR_PRIORITY: i32 = -1000;
+/// The upper bound of the same window.
+pub const MAX_INTERCEPTOR_PRIORITY: i32 = 1000;
+
+/// Whether an interceptor ID names a declared point. A misspelled point would
+/// sit unused and its author would never notice.
+pub fn known_interceptor_point(id: &str) -> bool {
+    InterceptEvent::ALL.iter().any(|(name, _)| *name == id)
+}
+
+/// Why a priority is unusable as chain order.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("extension: interceptor priority {priority} out of range [{min}, {max}]")]
+pub struct PriorityRange {
+    pub priority: i32,
+    pub min: i32,
+    pub max: i32,
+}
+
+/// Checks a priority against the frozen window.
+pub fn validate_priority(priority: i32) -> Result<(), PriorityRange> {
+    if !(MIN_INTERCEPTOR_PRIORITY..=MAX_INTERCEPTOR_PRIORITY).contains(&priority) {
+        return Err(PriorityRange {
+            priority,
+            min: MIN_INTERCEPTOR_PRIORITY,
+            max: MAX_INTERCEPTOR_PRIORITY,
+        });
+    }
+    Ok(())
+}
+
+/// Orders one chain for execution: ascending priority, then plugin ID so a
+/// package's entries stay contiguous, then registration order. The trailing
+/// ID and origin tiebreaks only fire when every specified key ties.
+pub fn sort_interceptors(
+    contribs: &[crate::catalog::Contribution],
+) -> Vec<crate::catalog::Contribution> {
+    let mut out = contribs.to_vec();
+    out.sort_by(|a, b| {
+        a.priority
+            .cmp(&b.priority)
+            .then_with(|| a.source.plugin_id.cmp(&b.source.plugin_id))
+            .then_with(|| a.order.cmp(&b.order))
+            .then_with(|| a.id.cmp(&b.id))
+            .then_with(|| a.source.origin.cmp(&b.source.origin))
+    });
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalog::Payload;
+    use crate::source::{ContributionSource, Scope};
+
+    fn interceptor(
+        id: &str,
+        priority: i32,
+        plugin: &str,
+        order: usize,
+    ) -> crate::catalog::Contribution {
+        crate::catalog::Contribution {
+            kind: crate::catalog::ContributionKind::new("interceptor"),
+            id: id.into(),
+            source: ContributionSource {
+                plugin_id: plugin.into(),
+                origin: "unit".into(),
+                scope: Scope::new("project"),
+                ..Default::default()
+            },
+            priority,
+            payload: Payload::Value(serde_json::Value::Null),
+            order,
+        }
+    }
+
+    #[test]
+    fn the_seventeen_points_are_the_frozen_set() {
+        assert_eq!(InterceptEvent::ALL.len(), 17);
+        for (name, _) in InterceptEvent::ALL {
+            assert!(known_interceptor_point(name), "{name}");
+        }
+        assert!(!known_interceptor_point("tool.pre"));
+        assert!(!known_interceptor_point("Tool.Before"));
+    }
+
+    #[test]
+    fn a_priority_outside_the_window_is_named_by_its_value() {
+        assert_eq!(validate_priority(-1000), Ok(()));
+        assert_eq!(validate_priority(1000), Ok(()));
+        assert_eq!(validate_priority(0), Ok(()));
+        assert_eq!(
+            validate_priority(1001).unwrap_err(),
+            PriorityRange {
+                priority: 1001,
+                min: -1000,
+                max: 1000
+            }
+        );
+        assert_eq!(
+            validate_priority(-1001).unwrap_err().to_string(),
+            "extension: interceptor priority -1001 out of range [-1000, 1000]"
+        );
+    }
+
+    #[test]
+    fn the_chain_orders_by_priority_then_package_then_registration() {
+        let chain = vec![
+            interceptor("tool.after", 5, "beta", 0),
+            interceptor("tool.before", 10, "acme", 1),
+            interceptor("tool.before", 10, "acme", 0),
+            interceptor("tool.before", -5, "zeta", 0),
+        ];
+        let sorted = sort_interceptors(&chain);
+        assert_eq!(
+            sorted
+                .iter()
+                .map(|ct| (
+                    ct.id.as_str(),
+                    ct.priority,
+                    ct.source.plugin_id.as_str(),
+                    ct.order
+                ))
+                .collect::<Vec<_>>(),
+            vec![
+                ("tool.before", -5, "zeta", 0),
+                ("tool.after", 5, "beta", 0),
+                ("tool.before", 10, "acme", 0),
+                ("tool.before", 10, "acme", 1),
+            ]
+        );
+        assert_eq!(chain[0].priority, 5, "the input keeps its order");
+    }
 
     fn raw(s: &str) -> RawJson {
         RawJson::parse(s).unwrap()
