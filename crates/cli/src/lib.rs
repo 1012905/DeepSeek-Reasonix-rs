@@ -19,6 +19,7 @@ pub mod exit_codes;
 pub mod flags;
 pub mod permission;
 pub mod preset;
+pub mod report_review_setup;
 pub mod route;
 pub mod session_copy;
 pub mod session_query;
