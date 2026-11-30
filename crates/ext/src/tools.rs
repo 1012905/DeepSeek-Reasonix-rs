@@ -102,6 +102,73 @@ pub fn model_tool_name_fits(plugin_id: &str, tool: &str) -> bool {
     model_tool_name(plugin_id, tool).len() <= MAX_MODEL_TOOL_NAME
 }
 
+/// Longest name a declared tool may carry (Go `runtimeToolName`).
+pub const MAX_RUNTIME_TOOL_NAME_LEN: usize = 48;
+/// Ceiling on one declared tool's input schema.
+pub const MAX_RUNTIME_TOOL_SCHEMA_BYTES: usize = 64 << 10;
+
+/// Why a declaration is not a tool a provider could be shown.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct ToolDeclarationError(String);
+
+impl ToolDeclarationError {
+    fn new(detail: impl Into<String>) -> Self {
+        Self(detail.into())
+    }
+
+    /// The constraint the declaration broke.
+    pub fn detail(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Holds one manifest-declared or handshake-described tool to the rules a
+/// provider's tool definition obeys (Go `pluginpkg.ValidateRuntimeTool`).
+///
+/// A name the model could not read, an undocumented tool, or a schema that is
+/// not an object would otherwise reach the model as a definition it cannot
+/// call correctly.
+pub fn validate_tool_declaration(
+    name: &str,
+    description: &str,
+    input_schema: &RawJson,
+) -> Result<(), ToolDeclarationError> {
+    let valid_name = !name.is_empty()
+        && name.len() <= MAX_RUNTIME_TOOL_NAME_LEN
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if !valid_name {
+        return Err(ToolDeclarationError::new(format!(
+            "tool name {name:?} must be 1-{MAX_RUNTIME_TOOL_NAME_LEN} letters, digits, _ or -"
+        )));
+    }
+    if description.trim().is_empty() {
+        return Err(ToolDeclarationError::new(format!(
+            "tool {name:?} needs a description"
+        )));
+    }
+    let text = input_schema.get();
+    if text.len() > MAX_RUNTIME_TOOL_SCHEMA_BYTES {
+        return Err(ToolDeclarationError::new(format!(
+            "tool {name:?} inputSchema is over {MAX_RUNTIME_TOOL_SCHEMA_BYTES} bytes"
+        )));
+    }
+    let schema: serde_json::Value = serde_json::from_str(text)
+        .map_err(|_| ToolDeclarationError::new(format!("tool {name:?} inputSchema is not JSON")))?;
+    if !schema
+        .get("type")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|kind| kind == "object")
+    {
+        return Err(ToolDeclarationError::new(format!(
+            "tool {name:?} inputSchema must be a JSON schema with \"type\": \"object\""
+        )));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,5 +250,33 @@ mod tests {
         );
         assert!(model_tool_name_fits("acme", "search"));
         assert!(!model_tool_name_fits("acme", &"x".repeat(60)));
+    }
+
+    #[test]
+    fn declarations_obey_provider_tool_rules() {
+        let object = raw("{\"type\":\"object\"}");
+        assert!(validate_tool_declaration("lookup", "look a thing up", &object).is_ok());
+        assert!(validate_tool_declaration("lookup_2-x", "d", &object).is_ok());
+
+        let long = "x".repeat(MAX_RUNTIME_TOOL_NAME_LEN + 1);
+        for name in ["", "has space", "has.dot", long.as_str()] {
+            assert!(
+                validate_tool_declaration(name, "d", &object).is_err(),
+                "tool name {name:?} was accepted"
+            );
+        }
+        assert!(validate_tool_declaration("lookup", "  ", &object).is_err());
+        assert!(validate_tool_declaration("lookup", "d", &raw("{\"type\":\"string\"}")).is_err());
+        assert!(validate_tool_declaration("lookup", "d", &raw("[]")).is_err());
+    }
+
+    #[test]
+    fn oversized_schemas_are_refused() {
+        let big = format!(
+            "{{\"type\":\"object\",\"pad\":\"{}\"}}",
+            "x".repeat(MAX_RUNTIME_TOOL_SCHEMA_BYTES)
+        );
+        let err = validate_tool_declaration("lookup", "d", &raw(&big)).unwrap_err();
+        assert!(err.detail().contains("inputSchema"), "{err}");
     }
 }

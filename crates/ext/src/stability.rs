@@ -91,6 +91,163 @@ pub const FROZEN_ENUMS: &[FrozenEnum] = &[
     },
 ];
 
+/// One frozen registry entry: a method, its direction, its operation class,
+/// and the params/result documents it carries.
+pub struct FrozenMethod {
+    pub name: &'static str,
+    pub direction: Direction,
+    pub class: OperationClass,
+    pub params: &'static str,
+    pub result: &'static str,
+}
+
+/// Every method Extension Protocol v2 registers, sorted by name (Go
+/// `protocol.Registry`). Adding a method is additive; an existing entry's
+/// name, direction, class, or document pair never moves.
+pub const FROZEN_METHODS: &[FrozenMethod] = &[
+    FrozenMethod {
+        name: "extension/event",
+        direction: Direction::HostToExtensionNotification,
+        class: OperationClass::Observation,
+        params: "EventParams",
+        result: "NoResult",
+    },
+    FrozenMethod {
+        name: "extension/initialize",
+        direction: Direction::HostToExtensionRequest,
+        class: OperationClass::Lifecycle,
+        params: "InitializeParams",
+        result: "InitializeResult",
+    },
+    FrozenMethod {
+        name: "extension/initialized",
+        direction: Direction::HostToExtensionNotification,
+        class: OperationClass::Lifecycle,
+        params: "InitializedParams",
+        result: "NoResult",
+    },
+    FrozenMethod {
+        name: "extension/intercept",
+        direction: Direction::HostToExtensionRequest,
+        class: OperationClass::Intercept,
+        params: "InterceptParams",
+        result: "InterceptResult",
+    },
+    FrozenMethod {
+        name: "extension/provider/catalog",
+        direction: Direction::HostToExtensionRequest,
+        class: OperationClass::Provider,
+        params: "ProviderCatalogParams",
+        result: "ProviderCatalogResult",
+    },
+    FrozenMethod {
+        name: "extension/provider/stream/cancel",
+        direction: Direction::HostToExtensionRequest,
+        class: OperationClass::Provider,
+        params: "StreamCancelParams",
+        result: "StreamCancelResult",
+    },
+    FrozenMethod {
+        name: "extension/provider/stream/chunk",
+        direction: Direction::ExtensionToHostNotification,
+        class: OperationClass::Provider,
+        params: "StreamChunkParams",
+        result: "NoResult",
+    },
+    FrozenMethod {
+        name: "extension/provider/stream/end",
+        direction: Direction::ExtensionToHostNotification,
+        class: OperationClass::Provider,
+        params: "StreamEndParams",
+        result: "NoResult",
+    },
+    FrozenMethod {
+        name: "extension/provider/stream/open",
+        direction: Direction::HostToExtensionRequest,
+        class: OperationClass::Provider,
+        params: "StreamOpenParams",
+        result: "StreamOpenResult",
+    },
+    FrozenMethod {
+        name: "extension/resources/changed",
+        direction: Direction::HostToExtensionNotification,
+        class: OperationClass::Observation,
+        params: "ResourcesChangedParams",
+        result: "NoResult",
+    },
+    FrozenMethod {
+        name: "extension/shutdown",
+        direction: Direction::HostToExtensionRequest,
+        class: OperationClass::Lifecycle,
+        params: "ShutdownParams",
+        result: "ShutdownResult",
+    },
+    FrozenMethod {
+        name: "extension/tool/call",
+        direction: Direction::HostToExtensionRequest,
+        class: OperationClass::Tool,
+        params: "ToolCallParams",
+        result: "ToolCallResult",
+    },
+    FrozenMethod {
+        name: "extension/ui/action",
+        direction: Direction::HostToExtensionRequest,
+        class: OperationClass::Ui,
+        params: "UIActionParams",
+        result: "UIActionResult",
+    },
+    FrozenMethod {
+        name: "extension/ui/submit",
+        direction: Direction::HostToExtensionRequest,
+        class: OperationClass::Ui,
+        params: "UISubmitParams",
+        result: "UISubmitResult",
+    },
+    FrozenMethod {
+        name: "host/content/read",
+        direction: Direction::ExtensionToHostRequest,
+        class: OperationClass::Content,
+        params: "ContentReadParams",
+        result: "ContentReadResult",
+    },
+    FrozenMethod {
+        name: "host/prompt/submit",
+        direction: Direction::ExtensionToHostRequest,
+        class: OperationClass::Session,
+        params: "PromptSubmitParams",
+        result: "PromptSubmitResult",
+    },
+    FrozenMethod {
+        name: "host/session/read",
+        direction: Direction::ExtensionToHostRequest,
+        class: OperationClass::Session,
+        params: "SessionReadParams",
+        result: "SessionReadResult",
+    },
+    FrozenMethod {
+        name: "host/ui/publish",
+        direction: Direction::ExtensionToHostRequest,
+        class: OperationClass::Ui,
+        params: "UIPublishParams",
+        result: "UIPublishResult",
+    },
+    FrozenMethod {
+        name: "host/ui/request",
+        direction: Direction::ExtensionToHostRequest,
+        class: OperationClass::Ui,
+        params: "UIRequestParams",
+        result: "UIRequestResult",
+    },
+];
+
+/// One registered method by name.
+pub fn method(name: &str) -> Option<&'static FrozenMethod> {
+    FROZEN_METHODS
+        .binary_search_by(|entry| entry.name.cmp(name))
+        .ok()
+        .map(|index| &FROZEN_METHODS[index])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -301,5 +458,120 @@ unsupported_version|-32000|false|The peer's extension protocol version is not su
             serde_json::from_str::<crate::ui::UIStatusPayload>(r#"{"label":"x","html":"<b>"}"#)
                 .is_err()
         );
+    }
+
+    const FROZEN_METHOD_NAMES: &str = "\
+extension/event
+extension/initialize
+extension/initialized
+extension/intercept
+extension/provider/catalog
+extension/provider/stream/cancel
+extension/provider/stream/chunk
+extension/provider/stream/end
+extension/provider/stream/open
+extension/resources/changed
+extension/shutdown
+extension/tool/call
+extension/ui/action
+extension/ui/submit
+host/content/read
+host/prompt/submit
+host/session/read
+host/ui/publish
+host/ui/request";
+
+    #[test]
+    fn frozen_methods_are_pinned_sorted_and_unique() {
+        assert_eq!(FROZEN_METHODS.len(), 19);
+        let names: Vec<&str> = FROZEN_METHODS.iter().map(|m| m.name).collect();
+        assert_eq!(names.join("\n"), FROZEN_METHOD_NAMES);
+        let mut sorted = names.clone();
+        sorted.sort_unstable();
+        assert_eq!(names, sorted, "the registry must stay sorted by name");
+        let unique: std::collections::BTreeSet<&str> = names.iter().copied().collect();
+        assert_eq!(unique.len(), names.len(), "duplicate frozen method");
+    }
+
+    #[test]
+    fn every_frozen_method_carries_its_direction_and_class() {
+        let expected: &[(&str, Direction, OperationClass, &str)] = &[
+            (
+                "extension/initialize",
+                Direction::HostToExtensionRequest,
+                OperationClass::Lifecycle,
+                "InitializeParams",
+            ),
+            (
+                "extension/intercept",
+                Direction::HostToExtensionRequest,
+                OperationClass::Intercept,
+                "InterceptParams",
+            ),
+            (
+                "extension/provider/stream/chunk",
+                Direction::ExtensionToHostNotification,
+                OperationClass::Provider,
+                "StreamChunkParams",
+            ),
+            (
+                "extension/tool/call",
+                Direction::HostToExtensionRequest,
+                OperationClass::Tool,
+                "ToolCallParams",
+            ),
+            (
+                "host/ui/publish",
+                Direction::ExtensionToHostRequest,
+                OperationClass::Ui,
+                "UIPublishParams",
+            ),
+            (
+                "host/content/read",
+                Direction::ExtensionToHostRequest,
+                OperationClass::Content,
+                "ContentReadParams",
+            ),
+            (
+                "host/session/read",
+                Direction::ExtensionToHostRequest,
+                OperationClass::Session,
+                "SessionReadParams",
+            ),
+            (
+                "extension/event",
+                Direction::HostToExtensionNotification,
+                OperationClass::Observation,
+                "EventParams",
+            ),
+        ];
+        for (name, direction, class, params) in expected {
+            let entry = method(name).unwrap_or_else(|| panic!("{name} is not registered"));
+            assert_eq!(entry.direction, *direction, "{name} direction drifted");
+            assert_eq!(entry.class, *class, "{name} class drifted");
+            assert_eq!(entry.params, *params, "{name} params drifted");
+        }
+    }
+
+    #[test]
+    fn notification_methods_carry_no_result() {
+        let notifications: Vec<&FrozenMethod> = FROZEN_METHODS
+            .iter()
+            .filter(|m| m.direction.is_notification())
+            .collect();
+        assert_eq!(notifications.len(), 5);
+        for entry in &notifications {
+            assert_eq!(entry.result, "NoResult", "{} answers nothing", entry.name);
+        }
+        for entry in FROZEN_METHODS
+            .iter()
+            .filter(|m| !m.direction.is_notification())
+        {
+            assert_ne!(
+                entry.result, "NoResult",
+                "{} is a request and needs a result",
+                entry.name
+            );
+        }
     }
 }
