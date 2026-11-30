@@ -33,6 +33,20 @@ pub enum StartError {
     Malformed(String),
 }
 
+impl StartError {
+    /// The frozen code a caller may branch on: `timeout`, `exited`, `spawn`,
+    /// `overflow` or `malformed` (host.md §2.3).
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Spawn(_) => "spawn",
+            Self::Exited(_) => "exited",
+            Self::Timeout => "timeout",
+            Self::Overflow => "overflow",
+            Self::Malformed(_) => "malformed",
+        }
+    }
+}
+
 impl std::fmt::Display for StartError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -52,31 +66,32 @@ impl std::fmt::Display for StartError {
     }
 }
 
-#[derive(Deserialize)]
-struct Wire {
-    version: Option<u32>,
-    origin: Option<String>,
-    token: Option<String>,
-}
-
-/// Refuses anything it cannot account for. No message carries the line: the
-/// credential is in it.
+/// Refuses anything it cannot account for, in the frozen order: version,
+/// credential, origin, protocol, host, port (host.md §2.2). Each rule reads
+/// the field's own type, so a token that is not a string is a missing
+/// credential rather than a line that is not JSON.
 pub fn parse(line: &str) -> Result<Handshake, String> {
-    let wire: Wire =
+    let body: serde_json::Value =
         serde_json::from_str(line.trim()).map_err(|_| "the handshake was not JSON".to_string())?;
-    if wire.version != Some(PROTOCOL_VERSION) {
+    let version = body.get("version");
+    if version.and_then(serde_json::Value::as_u64) != Some(u64::from(PROTOCOL_VERSION)) {
         return Err(format!(
             "unsupported handshake version {}",
-            wire.version.map_or("(none)".into(), |v| v.to_string())
+            version.map_or_else(|| "(none)".to_string(), ToString::to_string)
         ));
     }
-    let token = wire.token.unwrap_or_default();
+    let token = body
+        .get("token")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
     if token.len() < MIN_TOKEN_LEN {
         return Err("the handshake carried no usable credential".into());
     }
-    let url: tauri::Url = wire
-        .origin
-        .unwrap_or_default()
+    let origin = body
+        .get("origin")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    let url: tauri::Url = origin
         .parse()
         .map_err(|_| "the handshake carried no usable origin".to_string())?;
     if url.scheme() != "http" {
@@ -94,7 +109,7 @@ pub fn parse(line: &str) -> Result<Handshake, String> {
     let port = url.port().ok_or("the handshake named no port")?;
     Ok(Handshake {
         origin: format!("http://127.0.0.1:{port}"),
-        token,
+        token: token.to_string(),
     })
 }
 
@@ -160,16 +175,21 @@ fn spawn(launch: &Launch<'_>) -> Result<Child, StartError> {
         .map_err(|e| StartError::Spawn(e.to_string()))
 }
 
-fn first_line(
-    stdout: ChildStdout,
+/// Reads the handshake line: the first newline-terminated line, bounded by
+/// the limit. A line that does not end within the limit is an overflow, and a
+/// reader that stays silent is a timeout.
+fn first_line<R: Read + Send + 'static>(
+    reader: R,
     timeout: Duration,
-) -> Result<(String, BufReader<ChildStdout>), StartError> {
+) -> Result<(String, BufReader<R>), StartError> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let mut reader = BufReader::new(stdout);
+        let mut reader = BufReader::new(reader);
         let mut line = Vec::new();
+        // One byte past the limit: a line of exactly the limit is still
+        // within it, and only what exceeds it is an overflow.
         let read = (&mut reader)
-            .take(HANDSHAKE_LIMIT)
+            .take(HANDSHAKE_LIMIT + 1)
             .read_until(b'\n', &mut line);
         let _ = tx.send((read, line, reader));
     });
@@ -178,7 +198,7 @@ fn first_line(
         Ok((Err(e), _, _)) => Err(StartError::Malformed(format!("reading the handshake: {e}"))),
         Ok((Ok(0), _, _)) => Err(StartError::Exited(None)),
         Ok((Ok(_), line, reader)) => {
-            if line.last() != Some(&b'\n') && line.len() as u64 >= HANDSHAKE_LIMIT {
+            if line.last() != Some(&b'\n') && line.len() as u64 > HANDSHAKE_LIMIT {
                 return Err(StartError::Overflow);
             }
             Ok((String::from_utf8_lossy(&line).into_owned(), reader))
@@ -297,8 +317,21 @@ fn discard_to_newline(mut reader: &mut BufReader<ChildStdout>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Cursor;
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+
+    /// A reader that blocks instead of answering, like a kernel that starts
+    /// and never speaks.
+    #[derive(Debug)]
+    struct Silent;
+
+    impl Read for Silent {
+        fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+            std::thread::sleep(Duration::from_secs(5));
+            Ok(0)
+        }
+    }
 
     fn line(version: u32, origin: &str, token: &str) -> String {
         format!("{{\"version\":{version},\"origin\":\"{origin}\",\"token\":\"{token}\"}}\n")
@@ -334,6 +367,73 @@ mod tests {
     }
 
     #[test]
+    fn a_credential_of_exactly_thirty_two_characters_is_accepted() {
+        let short = "a".repeat(31);
+        let exact = "a".repeat(32);
+        assert!(parse(&line(1, "http://127.0.0.1:5281", &short)).is_err());
+        assert!(parse(&line(1, "http://127.0.0.1:5281", &exact)).is_ok());
+    }
+
+    #[test]
+    fn a_field_of_the_wrong_type_is_refused_by_its_own_rule() {
+        // A version that is not the number one, a token that is not a string
+        // and an origin that is not a string are each their own refusal.
+        assert!(parse(r#"{"version":"1","origin":"http://127.0.0.1:5281","token":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#).is_err());
+        assert!(
+            parse(r#"{"version":1,"origin":"http://127.0.0.1:5281","token":12345678901234567890}"#)
+                .is_err()
+        );
+        assert!(
+            parse(r#"{"version":1,"origin":12345,"token":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn the_limit_and_the_timeout_are_the_frozen_ones() {
+        assert_eq!(HANDSHAKE_LIMIT, 4096);
+        assert_eq!(HANDSHAKE_TIMEOUT, Duration::from_secs(60));
+        assert_eq!(PROTOCOL_VERSION, 1);
+    }
+
+    #[test]
+    fn a_line_past_the_limit_is_an_overflow() {
+        let long = vec![b'x'; HANDSHAKE_LIMIT as usize + 16];
+        let err = first_line(Cursor::new(long), Duration::from_secs(5)).unwrap_err();
+        assert_eq!(err.code(), "overflow");
+    }
+
+    #[test]
+    fn a_line_within_the_limit_is_read() {
+        let short = vec![b'x'; HANDSHAKE_LIMIT as usize - 1];
+        let (line, _) = first_line(Cursor::new(short), Duration::from_secs(5)).expect("reads");
+        assert_eq!(line.len(), HANDSHAKE_LIMIT as usize - 1);
+    }
+
+    #[test]
+    fn a_silent_kernel_is_a_timeout() {
+        // A reader that never delivers is what a kernel that starts but never
+        // speaks looks like.
+        let err = first_line(Silent, Duration::from_millis(50)).unwrap_err();
+        assert_eq!(err.code(), "timeout");
+    }
+
+    #[test]
+    fn an_empty_stream_is_an_early_exit() {
+        let err = first_line(&b""[..], Duration::from_secs(5)).unwrap_err();
+        assert_eq!(err.code(), "exited");
+    }
+
+    #[test]
+    fn the_codes_are_the_frozen_five() {
+        assert_eq!(StartError::Timeout.code(), "timeout");
+        assert_eq!(StartError::Exited(Some(1)).code(), "exited");
+        assert_eq!(StartError::Spawn("busy".into()).code(), "spawn");
+        assert_eq!(StartError::Overflow.code(), "overflow");
+        assert_eq!(StartError::Malformed("bad".into()).code(), "malformed");
+    }
+
+    #[test]
     fn parse_never_repeats_the_credential() {
         let err = parse(&line(2, "http://127.0.0.1:5281", TOKEN)).unwrap_err();
         assert!(!err.contains(TOKEN));
@@ -357,6 +457,27 @@ mod tests {
             &StartError::Exited(Some(1)),
             1,
             Duration::from_secs(30)
+        ));
+    }
+
+    #[test]
+    fn a_malformed_or_overflowing_handshake_is_never_retried() {
+        let soon = Duration::from_secs(1);
+        assert!(!should_retry(&StartError::Malformed("bad".into()), 1, soon));
+        assert!(!should_retry(&StartError::Overflow, 1, soon));
+    }
+
+    #[test]
+    fn the_retry_window_is_ten_seconds() {
+        assert!(should_retry(
+            &StartError::Exited(Some(1)),
+            1,
+            Duration::from_millis(10_000)
+        ));
+        assert!(!should_retry(
+            &StartError::Exited(Some(1)),
+            1,
+            Duration::from_millis(10_001)
         ));
     }
 }

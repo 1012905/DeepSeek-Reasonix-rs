@@ -2,7 +2,8 @@
 // shell's verbs, and only then open the window on it. The credential cookie is
 // set before the first navigation — a page that loads without it opens on a
 // refusal — and the window may only ever be that origin.
-use crate::client::{KernelClient, TOKEN_COOKIE};
+use crate::client::KernelClient;
+use crate::credential;
 use crate::logs::Logs;
 use crate::{bridge, commands, graphics, host, layout, prefs, theme};
 use std::process::{Child, ChildStdin};
@@ -96,7 +97,8 @@ fn run(app: &AppHandle) {
     }
     let running = match launch(app, &layout, &logs) {
         Ok(running) => running,
-        Err(err) => return fail(app, Some(&logs), &err.to_string()),
+        // The code is what a caller branches on, so it is what the dialog says.
+        Err(err) => return fail(app, Some(&logs), &format!("{} ({})", err, err.code())),
     };
     let host::Running {
         child,
@@ -112,15 +114,34 @@ fn run(app: &AppHandle) {
     watch(app.clone(), child, lease.ended.clone(), logs.clone());
     let acts = app.clone();
     host::read_acts(stdout, move |act| perform(&acts, &act));
+    let refusal = app.clone();
+    let refused = logs.clone();
+    let refused_origin = handshake.origin.clone();
+    let refused_token = handshake.token.clone();
     app.manage(commands::Shell {
-        client: KernelClient::new(handshake.origin.clone(), handshake.token.clone()),
+        client: KernelClient::new(handshake.origin.clone(), handshake.token.clone()).on_refusal(
+            move || {
+                let Some(window) = refusal.get_webview_window(MAIN) else {
+                    return;
+                };
+                credential::restore(&window, &refused_origin, &refused_token, &|line| {
+                    refused.line(line)
+                });
+            },
+        ),
         logs_dir: layout.logs.clone(),
         prefs_file: prefs::file(&layout.config),
         painted: Mutex::new(None),
     });
     if let Err(err) = open_window(app, &handshake, &layout) {
-        fail(app, Some(&logs), &format!("opening the window: {err}"));
+        return fail(app, Some(&logs), &format!("opening the window: {err}"));
     }
+    credential::watch(
+        app.clone(),
+        handshake.origin.clone(),
+        handshake.token.clone(),
+        logs.clone(),
+    );
 }
 
 fn launch(
@@ -207,18 +228,6 @@ fn perform(app: &AppHandle, act: &str) {
         }
         _ => {}
     }
-}
-
-fn credential(token: &str) -> cookie::Cookie<'static> {
-    // HttpOnly because nothing in the page reads it, Strict because no
-    // cross-site navigation needs it, no expiry so it dies with this launch.
-    cookie::Cookie::build((TOKEN_COOKIE, token.to_string()))
-        .domain("127.0.0.1")
-        .path("/")
-        .http_only(true)
-        .secure(false)
-        .same_site(cookie::SameSite::Strict)
-        .build()
 }
 
 fn grant(app: &AppHandle, origin: &str) -> tauri::Result<()> {
@@ -313,6 +322,19 @@ fn open_window(
     })
     .on_new_window(|_, _| NewWindowResponse::Deny)
     .disable_drag_drop_handler();
+    // A page that cleared the credential's cookie leaves the gate refusing
+    // every request; the shell puts it back once the page has loaded.
+    {
+        let token = handshake.token.clone();
+        let origin = origin.to_string();
+        let logs = Arc::clone(app.state::<Arc<Logs>>().inner());
+        builder = builder.on_page_load(move |window, payload| {
+            if payload.event() != tauri::webview::PageLoadEvent::Finished {
+                return;
+            }
+            credential::restore(&window, &origin, &token, &|line| logs.line(line));
+        });
+    }
     #[cfg(windows)]
     {
         builder = builder.decorations(false);
@@ -336,7 +358,9 @@ fn open_window(
     });
     grant(app, origin)?;
     let window = builder.build()?;
-    window.set_cookie(credential(&handshake.token))?;
+    // The cookie is armed before the first load: a page that opens on a
+    // refusal has nothing to show.
+    window.set_cookie(credential::cookie(&handshake.token))?;
     window.navigate(
         format!("{origin}/")
             .parse()
@@ -397,18 +421,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_credential_cookie_is_host_bound_and_never_readable() {
-        let cookie = credential("t3");
-        assert_eq!(cookie.name(), TOKEN_COOKIE);
-        assert_eq!(cookie.value(), "t3");
-        assert_eq!(cookie.domain(), Some("127.0.0.1"));
-        assert_eq!(cookie.path(), Some("/"));
-        assert_eq!(cookie.http_only(), Some(true));
-        assert_eq!(cookie.same_site(), Some(cookie::SameSite::Strict));
-        assert!(cookie.expires().is_none() && cookie.max_age().is_none());
-    }
-
-    #[test]
     fn the_capability_names_only_the_main_webview() {
         use tauri::ipc::RuntimeCapability;
         let tauri::utils::acl::capability::CapabilityFile::Capability(cap) =
@@ -459,5 +471,47 @@ mod tests {
         lease.release();
         assert!(began.elapsed() < DRAIN);
         assert!(lease.quitting.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn releasing_the_lease_ends_the_childs_stdin() {
+        let dir = crate::scratch("lease-drain");
+        let out = dir.join("read.txt");
+        let mut child = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "--exact",
+                "boot::tests::the_lease_child_reads_to_its_end",
+                "--nocapture",
+            ])
+            .env("REASONIX_LEASE_CHILD", out.to_string_lossy().to_string())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("child");
+        let stdin = child.stdin.take().expect("stdin is piped");
+        let lease = Lease::default();
+        {
+            let (lock, cv) = &*lease.ended;
+            *lock.lock().expect("lock") = true;
+            cv.notify_all();
+        }
+        *lease.stdin.lock().expect("lock") = Some(stdin);
+        lease.release();
+        assert!(child.wait().expect("wait").success());
+        assert_eq!(std::fs::read_to_string(&out).expect("read"), "");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The child of the test above: it reads its stdin to the end, so it only
+    /// finishes when the lease closes that end.
+    #[test]
+    fn the_lease_child_reads_to_its_end() {
+        let Ok(out) = std::env::var("REASONIX_LEASE_CHILD") else {
+            return;
+        };
+        use std::io::Read;
+        let mut buf = String::new();
+        std::io::stdin().read_to_string(&mut buf).expect("reads");
+        std::fs::write(out, buf).expect("writes");
     }
 }

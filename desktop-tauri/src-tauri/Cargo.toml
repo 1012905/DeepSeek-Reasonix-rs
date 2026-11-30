@@ -52,3 +52,7 @@ windows-core = "0.62"
 
 [profile.release]
 strip = true
+
+# Its own workspace: the crate keeps its own lock file and its own
+# dependency graph, and the kernel workspace excludes it.
+[workspace]
