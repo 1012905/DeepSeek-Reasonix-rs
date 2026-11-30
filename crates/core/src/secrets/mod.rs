@@ -6,6 +6,7 @@ mod credpaths;
 mod diagnostic;
 mod endpoint;
 mod hostsecrets;
+mod subprocenv;
 mod url;
 
 pub use credpaths::{
@@ -22,3 +23,9 @@ pub use endpoint::{
     redact_config_value, redact_endpoint,
 };
 pub use hostsecrets::{host_secret_paths, register_host_secret_path};
+pub use subprocenv::{
+    AGENT_CHILD_ENV, env_key_sensitive, environ, filter_env, filter_subprocess_env,
+    mark_agent_child, process_env, process_env_from, protect_sensitive_files,
+    register_credential_env_keys, registered_credential_env_key, set_filter_subprocess_env,
+    set_protect_sensitive_files,
+};
