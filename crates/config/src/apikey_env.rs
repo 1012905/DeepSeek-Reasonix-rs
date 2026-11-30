@@ -92,7 +92,8 @@ pub fn is_private_credential_slot(key: &str) -> bool {
         return false;
     };
     id.len() == PRIVATE_SLOT_ID_HEX
-        && id.bytes()
+        && id
+            .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'A'..=b'F').contains(&byte))
 }
 
@@ -120,8 +121,16 @@ fn uppercase_rune(ch: char) -> char {
 fn hex_upper(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
-        out.push(char::from_digit(u32::from(byte >> 4), 16).unwrap_or('0').to_ascii_uppercase());
-        out.push(char::from_digit(u32::from(byte & 0x0f), 16).unwrap_or('0').to_ascii_uppercase());
+        out.push(
+            char::from_digit(u32::from(byte >> 4), 16)
+                .unwrap_or('0')
+                .to_ascii_uppercase(),
+        );
+        out.push(
+            char::from_digit(u32::from(byte & 0x0f), 16)
+                .unwrap_or('0')
+                .to_ascii_uppercase(),
+        );
     }
     out
 }
@@ -225,7 +234,10 @@ mod tests {
             "my relay",
         ] {
             let slot = api_key_env_for(name);
-            assert!(is_valid_credential_key(&slot), "name = {name:?}, slot = {slot:?}");
+            assert!(
+                is_valid_credential_key(&slot),
+                "name = {name:?}, slot = {slot:?}"
+            );
         }
     }
 
