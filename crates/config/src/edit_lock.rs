@@ -304,9 +304,7 @@ pub fn lock_config_files_edits(
 fn foreign_owner(metadata: &std::fs::Metadata, expected_owner: Option<u32>) -> Option<String> {
     use std::os::unix::fs::MetadataExt;
     let owner = metadata.uid();
-    let Some(current) = expected_owner else {
-        return None;
-    };
+    let current = expected_owner?;
     if owner == current {
         return None;
     }
