@@ -5,6 +5,7 @@
 //! one.
 
 use std::io::Write as _;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
@@ -21,7 +22,7 @@ use reasonix_contract::eventwire::vocab::extension_surface;
 use reasonix_session::controller::Controller as _;
 use reasonix_session::turns::TurnController;
 
-use crate::refuse::{TRAJECTORY_UNREADABLE, Reason, refuse_response};
+use crate::refuse::{Reason, TRAJECTORY_UNREADABLE, refuse_response};
 use crate::router::write_json;
 
 /// A runaway turn must not fill the disk (Go `wireLogMaxBytes`).
@@ -121,8 +122,8 @@ struct WireLogMeta {
 /// and `/new` move the writer to another log.
 #[derive(Debug, Default)]
 struct Witness {
-    log: String,
-    surface: String,
+    log: PathBuf,
+    surface: PathBuf,
 }
 
 /// Mirrors qualifying frames to the current session's wire log.
@@ -141,7 +142,7 @@ impl WireLog {
     /// `nonPersistable`, is not kept at all.
     pub fn write(&self, session_path: &str, frame: &[u8]) {
         let path = session_wire_log(session_path);
-        if path.is_empty() {
+        if path.as_os_str().is_empty() {
             return;
         }
         let Ok(head) = serde_json::from_slice::<FrameHead>(frame) else {
@@ -163,11 +164,15 @@ impl WireLog {
         let mut state = self.lock();
         // Reopened per write rather than held: a retained handle blocks the
         // session file's directory from being removed on Windows.
-        let Ok(mut file) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)
-        else {
+        let mut options = std::fs::OpenOptions::new();
+        options.create(true).append(true);
+        // Go passes 0o600 to OpenFile: the log holds the session's frames.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        let Ok(mut file) = options.open(&path) else {
             return;
         };
         let Ok(meta) = file.metadata() else {
@@ -184,8 +189,7 @@ impl WireLog {
 
     fn witness_locked(state: &mut Witness, session_path: &str, surface: bool) {
         let path = session_wire_log_meta(session_path);
-        if path.is_empty()
-            || (state.log == path && (!surface || state.surface == path))
+        if path.as_os_str().is_empty() || (state.log == path && (!surface || state.surface == path))
         {
             return;
         }
@@ -244,27 +248,19 @@ fn surface_marker(raw: &[u8]) -> Option<Vec<u8>> {
     serde_json::to_vec(&marker).ok()
 }
 
-/// Go `store.SessionWireLog`: the `<id>.wire.jsonl` sidecar.
-fn session_wire_log(session_path: &str) -> String {
-    if session_path.is_empty() {
-        return String::new();
-    }
-    let stem = session_path.strip_suffix(".jsonl").unwrap_or(session_path);
-    format!("{stem}.wire.jsonl")
+/// The sidecar names belong to the store that defines the session's file layout
+/// (Go `store.SessionWireLog`); this writer only converts to its own path type.
+fn session_wire_log(session_path: &str) -> PathBuf {
+    reasonix_state::store::naming::session_wire_log(Path::new(session_path))
 }
 
-/// Go `store.SessionWireLogMeta`: the `<id>.wire.meta.json` sidecar.
-fn session_wire_log_meta(session_path: &str) -> String {
-    if session_path.is_empty() {
-        return String::new();
-    }
-    let stem = session_path.strip_suffix(".jsonl").unwrap_or(session_path);
-    format!("{stem}.wire.meta.json")
+fn session_wire_log_meta(session_path: &str) -> PathBuf {
+    reasonix_state::store::naming::session_wire_log_meta(Path::new(session_path))
 }
 
 /// Go `readWireLogMeta`: missing is the ordinary answer and means no frame was
 /// refused; anything else is an error the caller must not read as intact.
-fn read_wire_log_meta(path: &str) -> Result<WireLogMeta, std::io::Error> {
+fn read_wire_log_meta(path: &Path) -> Result<WireLogMeta, std::io::Error> {
     match std::fs::read(path) {
         Ok(data) => serde_json::from_slice(&data)
             .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err.to_string())),
@@ -274,15 +270,17 @@ fn read_wire_log_meta(path: &str) -> Result<WireLogMeta, std::io::Error> {
 }
 
 /// Go `fileutil.AtomicWriteFile`: write beside, rename over, 0600.
-fn atomic_write(path: &str, body: &[u8]) -> std::io::Result<()> {
-    let temp = format!("{path}.tmp");
-    std::fs::write(&temp, body)?;
+fn atomic_write(path: &Path, body: &[u8]) -> std::io::Result<()> {
+    let mut temp = path.as_os_str().to_os_string();
+    temp.push(".tmp");
+    let temp = Path::new(&temp);
+    std::fs::write(temp, body)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        let _ = std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600));
+        let _ = std::fs::set_permissions(temp, std::fs::Permissions::from_mode(0o600));
     }
-    std::fs::rename(&temp, path)
+    std::fs::rename(temp, path)
 }
 
 /// Go `s.recordedSession`: the session whose frames are being recorded, and
@@ -344,7 +342,10 @@ pub fn trajectory_view(wire: &WireLog, session_path: &str) -> Response {
     } else {
         TrajectoryAvailability::Complete
     };
-    write_json(&TrajectoryView { availability, events })
+    write_json(&TrajectoryView {
+        availability,
+        events,
+    })
 }
 
 fn unreadable(detail: &str) -> Response {
@@ -361,10 +362,7 @@ pub(crate) fn trajectory_routes(
     ctrl: Option<Arc<TurnController>>,
 ) -> axum::Router {
     axum::Router::new()
-        .route(
-            "/trajectory",
-            get(read_trajectory).fallback(wrong_method),
-        )
+        .route("/trajectory", get(read_trajectory).fallback(wrong_method))
         .with_state((wire, ctrl))
 }
 
@@ -389,16 +387,12 @@ mod tests {
         // the other; the taxonomy is the wire manifest, so a new kind fails
         // here rather than going unrecorded.
         let manifest: Value =
-            serde_json::from_str(reasonix_contract::eventwire::MANIFEST)
-                .expect("manifest parses");
+            serde_json::from_str(reasonix_contract::eventwire::MANIFEST).expect("manifest parses");
         let kinds: Vec<&str> = manifest["kinds"]
             .as_array()
             .expect("the manifest lists its kinds")
             .iter()
-            .map(|kind| {
-                kind.as_str()
-                    .expect("each manifest entry is its wire name")
-            })
+            .map(|kind| kind.as_str().expect("each manifest entry is its wire name"))
             .collect();
         assert!(kinds.len() >= 36, "manifest listed {}", kinds.len());
         for kind in &kinds {
@@ -426,7 +420,9 @@ mod tests {
     }
 
     fn temp_session(dir: &std::path::Path, id: &str) -> String {
-        dir.join(format!("{id}.jsonl")).to_string_lossy().into_owned()
+        dir.join(format!("{id}.jsonl"))
+            .to_string_lossy()
+            .into_owned()
     }
 
     #[test]
@@ -451,7 +447,10 @@ mod tests {
         // An unparseable frame and an unknown session write nothing.
         wire.write(&session, b"not json");
         wire.write("", b"{\"kind\":\"message\"}");
-        assert_eq!(std::fs::read_to_string(&session_wire_log(&session)).unwrap(), kept);
+        assert_eq!(
+            std::fs::read_to_string(session_wire_log(&session)).unwrap(),
+            kept
+        );
     }
 
     #[test]
@@ -481,7 +480,10 @@ mod tests {
         assert_eq!(value["kind"], "extension_surface");
         assert_eq!(value["extension"]["code"], "surface.expired");
         assert_eq!(value["extension"]["generation"], 3);
-        assert!(value["extension"].get("card").is_none(), "the payload is gone");
+        assert!(
+            value["extension"].get("card").is_none(),
+            "the payload is gone"
+        );
     }
 
     #[test]
@@ -492,7 +494,10 @@ mod tests {
         // Fill past the cap in one write, then let the next frame be refused.
         let big = format!(
             "{}\n",
-            serde_json::to_string(&json!({"kind": "message", "text": "t".repeat(WIRE_LOG_MAX_BYTES as usize + 1)})).unwrap()
+            serde_json::to_string(
+                &json!({"kind": "message", "text": "t".repeat(WIRE_LOG_MAX_BYTES as usize + 1)})
+            )
+            .unwrap()
         );
         std::fs::write(session_wire_log(&session), &big).unwrap();
         wire.write(&session, &frame("tool_result"));
@@ -517,7 +522,10 @@ mod tests {
         let session = temp_session(dir.path(), "s4");
         std::fs::write(
             session_wire_log(&session),
-            format!("{}\n", serde_json::to_string(&json!({"kind": "message"})).unwrap()),
+            format!(
+                "{}\n",
+                serde_json::to_string(&json!({"kind": "message"})).unwrap()
+            ),
         )
         .unwrap();
         let response = trajectory_view(&wire, &session);
@@ -559,12 +567,14 @@ mod tests {
     }
 
     #[test]
-    fn sidecar_names_follow_the_go_stem_rule() {
-        assert_eq!(session_wire_log("/w/s.jsonl"), "/w/s.wire.jsonl");
-        assert_eq!(session_wire_log("/w/s"), "/w/s.wire.jsonl");
-        assert_eq!(session_wire_log_meta("/w/s.jsonl"), "/w/s.wire.meta.json");
-        assert_eq!(session_wire_log(""), "");
-        assert_eq!(session_wire_log_meta(""), "");
+    fn an_unrecorded_session_names_no_sidecar() {
+        // The stem rule is the store's to own (crates/state/src/store/naming.rs);
+        // what this writer depends on is that an empty session yields no path at
+        // all, so a frame with nothing to record is dropped before any open.
+        assert!(session_wire_log("").as_os_str().is_empty());
+        assert!(session_wire_log_meta("").as_os_str().is_empty());
+        let wire = WireLog::new();
+        wire.write("", &frame("message"));
     }
 
     #[tokio::test]
