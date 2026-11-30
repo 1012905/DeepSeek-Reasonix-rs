@@ -1184,6 +1184,7 @@ dependencies = [
  "caseless",
  "encoding_rs",
  "fs4",
+ "regex",
  "serde_json",
  "tempfile",
  "thiserror",
