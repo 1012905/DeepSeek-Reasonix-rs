@@ -103,8 +103,8 @@ pub fn migrate_legacy_if_needed_for_root(
         return Ok(None);
     };
     let display = path_text(&src);
-    let legacy = crate::legacy::parse_legacy_config(&body)
-        .map_err(|error| MigrationError::Parse {
+    let legacy =
+        crate::legacy::parse_legacy_config(&body).map_err(|error| MigrationError::Parse {
             path: display.clone(),
             message: error.to_string(),
         })?;
@@ -204,8 +204,7 @@ fn lock_config_edit(
     };
     let identity = config_edit_lock_identity(uid.as_deref(), None, Some(&path_text(&home)))
         .map_err(lock_error)?;
-    let registry =
-        config_edit_lock_registry_dir_for(&identity, Some(&home)).map_err(lock_error)?;
+    let registry = config_edit_lock_registry_dir_for(&identity, Some(&home)).map_err(lock_error)?;
     lock_config_files_edits(
         &[dest.to_path_buf()],
         &registry,
@@ -289,11 +288,12 @@ pub fn migrate_legacy_toml_if_needed(
 /// not parse rather than merging a half-read one.
 fn merge_toml_layer(cfg: &mut Config, path: &Path) -> Result<(), MigrationError> {
     let display = path_text(path);
-    let body = reasonix_core::fileencoding::read_file_utf8(path)
-        .map_err(|error| MigrationError::Parse {
+    let body = reasonix_core::fileencoding::read_file_utf8(path).map_err(|error| {
+        MigrationError::Parse {
             path: display.clone(),
             message: error.to_string(),
-        })?;
+        }
+    })?;
     let text = String::from_utf8_lossy(&body).into_owned();
     let delta: crate::delta::LayerDelta =
         toml::from_str(&text).map_err(|error| MigrationError::Parse {
@@ -311,19 +311,24 @@ fn path_text(path: &Path) -> String {
 /// Writes the config the way a full save does: the user scope, atomically, at
 /// the mode a file holding credential slots gets.
 fn write_config(cfg: &Config, dest: &Path) -> Result<(), MigrationError> {
-    if let Some(parent) = dest.parent() {
-        if !parent.as_os_str().is_empty() && !parent.exists() {
-            std::fs::create_dir_all(parent).map_err(|error| MigrationError::CreateDir {
-                message: error.to_string(),
-            })?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o755));
-            }
+    if let Some(parent) = dest.parent()
+        && !parent.as_os_str().is_empty()
+        && !parent.exists()
+    {
+        std::fs::create_dir_all(parent).map_err(|error| MigrationError::CreateDir {
+            message: error.to_string(),
+        })?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o755));
         }
     }
-    let body = crate::render_scope::render_toml_for_scope(cfg, crate::render_scope::RenderScope::User, &path_text(dest));
+    let body = crate::render_scope::render_toml_for_scope(
+        cfg,
+        crate::render_scope::RenderScope::User,
+        &path_text(dest),
+    );
     crate::write::write_config_file(dest, body.as_bytes(), true).map_err(|error| {
         MigrationError::Write {
             path: path_text(dest),

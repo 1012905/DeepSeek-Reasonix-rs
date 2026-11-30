@@ -187,7 +187,10 @@ mod tests {
         std::fs::write(legacy.join("settings.json"), b"legacy").unwrap();
         std::fs::write(new.join("settings.json"), b"written since").unwrap();
         let warnings = migrate_support_data(&legacy, &new);
-        assert_eq!(warnings, vec!["kept existing file settings.json".to_owned()]);
+        assert_eq!(
+            warnings,
+            vec!["kept existing file settings.json".to_owned()]
+        );
         assert_eq!(
             std::fs::read_to_string(new.join("settings.json")).unwrap(),
             "written since"

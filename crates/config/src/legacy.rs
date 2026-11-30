@@ -298,7 +298,8 @@ mod tests {
 
     #[test]
     fn the_document_reads_the_shape_the_old_line_wrote() {
-        let body = br#"{"apiKey":"sk-1","baseUrl":"https://api.deepseek.com","model":"deepseek-chat",
+        let body =
+            br#"{"apiKey":"sk-1","baseUrl":"https://api.deepseek.com","model":"deepseek-chat",
             "lang":"zh","mcp":["npx -y a"],"mcpServers":{"fs":{"command":"mcp-server-filesystem"}},
             "mcpEnv":{"fs":{"K":"V"}},"mcpDisabled":["gone"]}"#;
         let legacy = parse_legacy_config(body).unwrap();
@@ -456,16 +457,36 @@ mod tests {
 
     #[test]
     fn the_official_endpoint_is_the_root_or_v1_and_nothing_else() {
-        assert!(is_official_deepseek_openai_endpoint("https://api.deepseek.com"));
-        assert!(is_official_deepseek_openai_endpoint("https://api.deepseek.com/"));
-        assert!(is_official_deepseek_openai_endpoint("https://API.DeepSeek.COM/v1"));
-        assert!(!is_official_deepseek_openai_endpoint("http://api.deepseek.com/v1"));
-        assert!(!is_official_deepseek_openai_endpoint("https://api.deepseek.com/anthropic"));
-        assert!(!is_official_deepseek_openai_endpoint("https://api.deepseek.com:8443/v1"));
-        assert!(!is_official_deepseek_openai_endpoint("https://user@api.deepseek.com/v1"));
-        assert!(!is_official_deepseek_openai_endpoint("https://api.deepseek.com/v1?key=1"));
-        assert!(!is_official_deepseek_openai_endpoint("https://api.deepseek.com/v1#x"));
-        assert!(!is_official_deepseek_openai_endpoint("https://deepseek.com/v1"));
+        assert!(is_official_deepseek_openai_endpoint(
+            "https://api.deepseek.com"
+        ));
+        assert!(is_official_deepseek_openai_endpoint(
+            "https://api.deepseek.com/"
+        ));
+        assert!(is_official_deepseek_openai_endpoint(
+            "https://API.DeepSeek.COM/v1"
+        ));
+        assert!(!is_official_deepseek_openai_endpoint(
+            "http://api.deepseek.com/v1"
+        ));
+        assert!(!is_official_deepseek_openai_endpoint(
+            "https://api.deepseek.com/anthropic"
+        ));
+        assert!(!is_official_deepseek_openai_endpoint(
+            "https://api.deepseek.com:8443/v1"
+        ));
+        assert!(!is_official_deepseek_openai_endpoint(
+            "https://user@api.deepseek.com/v1"
+        ));
+        assert!(!is_official_deepseek_openai_endpoint(
+            "https://api.deepseek.com/v1?key=1"
+        ));
+        assert!(!is_official_deepseek_openai_endpoint(
+            "https://api.deepseek.com/v1#x"
+        ));
+        assert!(!is_official_deepseek_openai_endpoint(
+            "https://deepseek.com/v1"
+        ));
         assert!(!is_official_deepseek_openai_endpoint("api.deepseek.com/v1"));
     }
 
