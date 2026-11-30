@@ -9,3 +9,4 @@ publish.workspace = true
 
 [dependencies]
 reasonix-assembly.workspace = true
+reasonix-cli.workspace = true
