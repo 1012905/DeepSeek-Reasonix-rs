@@ -1982,7 +1982,9 @@ Windows evidence includes `crates/state/src/memory/fact_stamp_tests.rs`, `crates
 
 `MergeOnce(ctx, current, old)`: old missing → (0, nil); unreadable old → `workspace list %s: %w`; under Update on current, appends incoming paths not already present (samePath: Windows EqualFold, otherwise equality) and fills Launch when empty; current keeps its order and launch project; returns the added count after `fileutil.RenameAside(old, .adopted)` — the rename is what makes the merge exactly once, so a project the user later forgets is not brought back.
 
-Rust (`crates/state/src/workspacelist.rs`; the session crate re-exports it so the hub keeps one path): `update` uses the 5s default and `update_with_wait` lets a caller own its bound. A parse failure of any class is repairable, because serde_json makes no distinction between the syntax and type errors Go narrows to; no other decode failure class is reachable through this file. The list was moved out of `crates/session` so the write half could reach the cross-process lock and the atomic publisher.
+Rust (`crates/state/src/workspacelist.rs`; the session crate re-exports it so the hub keeps one path): `update` uses the 5s default and `update_with_wait` lets a caller own its bound. A parse failure of any class is repairable, because serde_json makes no distinction between the syntax and type errors Go narrows to;
+
+no other decode failure class is reachable through this file. The list was moved out of `crates/session` so the write half could reach the cross-process lock and the atomic publisher.
 
 ### 19.2 Serve workspace-list surface (internal/frontend/serve/workspace_list.go)
 
@@ -1997,7 +1999,9 @@ Errors: `workspace is not remembered`; `the project list is at the limit you set
 - `placeWorkspace(ctx, dir, before)`: drop where a drag left it — before the project named by `before`, at the end when empty; either name not remembered, or `dir == before` → no-op / error per above; Launch stays.
 - `ensureAutoWorkspace()`: makes `AutoWorkspaceDir` on demand (MkdirAll 0755), `''` when the state root will not take it.
 
-Rust (`crates/serve/src/workspace_list.rs`): the context carries the state root, the auto workspace, the managed-worktree root and the user's limit, so a test supplies them instead of the process environment. Every operation above and the 409 `workspace.limit_reached` refusal are ported; the three tree handlers that call them (`POST /tree/workspaces`, `/remove`, `/move`) are not registered — the hub has no tree-mutation routes yet.
+Rust (`crates/serve/src/workspace_list.rs`): the context carries the state root, the auto workspace, the managed-worktree root and the user's limit, so a test supplies them instead of the process environment. Every operation above and the 409 `workspace.limit_reached` refusal are ported;
+
+the three tree handlers that call them (`POST /tree/workspaces`, `/remove`, `/move`) are not registered — the hub has no tree-mutation routes yet.
 
 ### 19.3 desktop-projects.json (derived state of the retired desktop shell)
 
@@ -2027,13 +2031,19 @@ Rust: `crates/session/src/paths.rs::default_session_catalog_targets`. reasonix-c
 
 Accessors: `RootIDs()`, `RootOwns(id)`, `RootRelocatable(id)`, `RootPinnedBy(id)`, `RootConfiguredDir(id)`, `RootDir(id)`; `Config.Roots()` carries the binding the configuration was loaded against.
 
-Rust: `root_ids`, `root_owns`, `root_relocatable`, `root_dir`, `root_pinned_by`, and on a binding `RootEnv::pinned_by`/`configured_root_dir`/`dir`; `Config::root_env` is `Config.Roots()`. There is no process-level `root_configured_dir` because this crate holds no process configuration cache — the caller passes the binding. The Go AST guard is not ported: a Rust source scan would be a phrase table. What stands in its place is the inventory, the `root_owns(State)` link, and a test that every entry is one bare path component.
+Rust: `root_ids`, `root_owns`, `root_relocatable`, `root_dir`, `root_pinned_by`, and on a binding `RootEnv::pinned_by`/`configured_root_dir`/`dir`;
+
+`Config::root_env` is `Config.Roots()`. There is no process-level `root_configured_dir` because this crate holds no process configuration cache — the caller passes the binding. The Go AST guard is not ported: a Rust source scan would be a phrase table.
+
+What stands in its place is the inventory, the `root_owns(State)` link, and a test that every entry is one bare path component.
 
 ### 19.5 Relocation adoption (internal/state/migration/relocated_state.go)
 
 `AdoptRelocatedStateEntries(sink)`: skipped entirely when `IsolatedHomeDir()`/`IsolatedStateDir()` is set (a run that redirected its roots did not ask for the production install to move) or when state == home. Iterates `StateRootEntriesEarlyMovesLeft` from the home root into the state root; symlinks and irregular files are skipped (a link points at data this run does not own); per-entry failure emits a warn event `could not bring %s across from the previous storage location: %v` and continues; `serve-workspaces.json` adopts via `workspacelist.MergeOnce` (merge, then rename `.adopted`); every other entry copies missing files, leaves a file the new root already has in place (nothing overwritten), and sets the source aside as `<name>.adopted` only once its contents are accounted for. Adopted names produce the info event `brought %v across from the previous storage location`.
 
-Rust (`crates/state/src/relocation.rs`) takes the entry list and the redirected-roots report from the caller: reasonix-state cannot reach the inventory owner (reasonix-platform) or the config environment without a new dependency edge, and the caller already resolved both. Notices are `AdoptionNotice::Brought`/`Failed`, whose `text()` produces the Go event strings.
+Rust (`crates/state/src/relocation.rs`) takes the entry list and the redirected-roots report from the caller: reasonix-state cannot reach the inventory owner (reasonix-platform) or the config environment without a new dependency edge, and the caller already resolved both.
+
+Notices are `AdoptionNotice::Brought`/`Failed`, whose `text()` produces the Go event strings.
 
 ### 19.6 Repair derived-state reset (internal/platform/repair/derived.go)
 
@@ -2041,19 +2051,39 @@ Rust (`crates/state/src/relocation.rs`) takes the entry list and the redirected-
 
 Runs under the repair transaction lock plus per-path mutation locks with expected file-state verification. Per entry: Lstat (missing → skip); quarantine path `<path>.reasonix-rebuild-<UTC stamp 20060102T150405Z>`; the prepared change `derived:<name>` is persisted BEFORE the rename; `renameRepairNodeNoReplace`; state-ID re-verified against the quarantine (restore on mismatch); the undo journal commits, with explicit restore paths when the commit is not durable; a target that reappears after commit fails with `repair plan preview changed since confirmation; target was recreated during quarantine; confirmed state remains at %s`.
 
-Rust (`crates/platform/src/repair/derived.rs`) carries the paths, target validation, quarantine naming, the write-ahead `pending-repair.json`, the committed `last-repair.json`, the best-effort `repair-log.jsonl`, the restore when the quarantine no longer holds the confirmed node (a change before the rename or inside the quarantine), the restore when the commit itself cannot be written, and the recreation refusal. Cross-run reconciliation of a prepared journal and undo replay are not ported: a run that dies between the rename and its commit leaves the pending record for a later slice. No-replace publication is a hard link on a same-volume node (directories fall back to a checked rename). The state identity is a sha256 over the node's kind, read-only bit and bytes, compared only within the call that computed it: this slice has no cross-request preview, so the Go descriptor's target binding has nothing to bind against yet.
+Rust (`crates/platform/src/repair/derived.rs`) carries the paths, target validation, quarantine naming, the write-ahead `pending-repair.json`, the committed `last-repair.json`, the best-effort `repair-log.jsonl`,
+
+the restore when the quarantine no longer holds the confirmed node (a change before the rename or inside the quarantine), the restore when the commit itself cannot be written, and the recreation refusal.
+
+Cross-run reconciliation of a prepared journal and undo replay are not ported: a run that dies between the rename and its commit leaves the pending record for a later slice. No-replace publication is a hard link on a same-volume node (directories fall back to a checked rename).
+
+The state identity is a sha256 over the node's kind, read-only bit and bytes, compared only within the call that computed it: this slice has no cross-request preview, so the Go descriptor's target binding has nothing to bind against yet.
 
 ### 19.7 Scheduler folder source (internal/runtime/scheduler/folders.go)
 
 `Folders(current)`: candidates = `workspacelist.Read(<MemoryUserDir>/serve-workspaces.json)` Paths + current; each must be `config.WorkspaceTrusted` via `config.NewProjectGrantStore(roots.Home()).Trust(p)` and must exist as a directory; samePath de-duplication (Windows/darwin EqualFold). `Match(folders, requested)`: requested is trimmed and must be absolute; comparison is textual via samePath — the requested path is never followed or opened, so a parent directory, a relative path, a `..` path, a missing folder and an untrusted project are all simply not in the list.
 
-Rust (`crates/agent/src/folders.rs`): trust is a predicate because reasonix-agent may not depend on reasonix-config (ADR-0001); the persisted answer is `ProjectGrantStore::workspace_trust` in reasonix-config (`crates/config/src/project_grants.rs`), keyed by the folder's path fingerprint. Matching is the same textual comparison.
+Rust (`crates/agent/src/folders.rs`): trust is a predicate because reasonix-agent may not depend on reasonix-config (ADR-0001);
+
+the persisted answer is `ProjectGrantStore::workspace_trust` in reasonix-config (`crates/config/src/project_grants.rs`), keyed by the folder's path fingerprint. Matching is the same textual comparison.
 
 ### 19.8 Evidence
 
 workspacelist `list_test.go` 7 tests. Relocation adoption `relocated_state_test.go` 9; storage relocation package: adopt_test.go 8, leftbehind_test.go 4, move_live_test.go 5, move_test.go 11, preflight_test.go 3, state_entries_guard_test.go 2, survey_test.go 11. Repair package (23 test files; derived-state reset exercised through): plan_test.go 40, transaction_test.go 12, config_test.go 31, diagnose_test.go 4, startup_test.go 4. Serve workspace list: workspace_capacity_test.go 4, workspace_auto_test.go 2, schedules_test.go 3, hub_settings_workspace_test.go 1. CLI catalogs reader: doctor_catalogs_test.go 7, doctor_test.go 8. Scheduler folders_test.go 4.
 
-Rust evidence (Windows, 2026-11-30): `crates/state/tests/workspace_list.rs` 13 tests (`update_repairs_an_unparsable_list_by_setting_it_aside_as_a_backup`, `merge_once_appends_missing_paths_keeps_order_and_fills_launch`, `update_without_a_longer_bound_gives_up_while_the_lock_is_held`, `a_bounded_wait_lets_queued_writers_finish`); `crates/state/tests/relocation_adoption.rs` 8 on Windows / 9 on Unix (`adoption_brings_across_what_the_first_move_left`, `the_project_list_merges_once_and_a_forgotten_project_does_not_return`, `notices_carry_the_go_event_texts`; the symlink case is Unix-only); `crates/serve/tests/workspace_list_surface.rs` 12 (`a_full_list_refuses_a_new_project_with_the_limit_reason`, `moving_swaps_project_roots_and_refuses_an_unknown_one`, `placing_drops_a_project_before_a_named_one_or_at_the_end`); `crates/session/tests/catalog_targets.rs` 6 (`the_reader_never_writes_the_retired_projects_file`); `crates/config/tests/project_grants.rs` 8 (`update_records_the_grant_under_its_fingerprint_and_round_trips`, `an_unreadable_record_is_unavailable_and_grants_nothing`); `crates/config/src/roots.rs` module tests (`the_state_root_entry_list_is_the_frozen_one`, `every_state_root_entry_is_one_bare_component`, `the_process_accessors_read_the_declared_table`); `crates/platform/tests/repair_derived.rs` 11 (`the_pending_journal_holds_the_prepared_change_while_the_rename_runs`, `a_target_changed_before_the_rename_is_refused_and_left_in_place`, `a_recreated_target_keeps_the_confirmed_state_in_quarantine`, `a_quarantined_node_that_changed_is_refused_and_put_back`, `a_commit_that_cannot_be_written_puts_the_target_back`); `crates/agent/tests/folders.rs` 8 (`folders_are_the_trusted_remembered_projects_that_exist`, `match_never_opens_the_requested_path`).
+Rust evidence (Windows, 2026-11-30): `crates/state/tests/workspace_list.rs` 13 tests (`update_repairs_an_unparsable_list_by_setting_it_aside_as_a_backup`, `merge_once_appends_missing_paths_keeps_order_and_fills_launch`, `update_without_a_longer_bound_gives_up_while_the_lock_is_held`,
+
+`a_bounded_wait_lets_queued_writers_finish`); `crates/state/tests/relocation_adoption.rs` 8 on Windows / 9 on Unix (`adoption_brings_across_what_the_first_move_left`, `the_project_list_merges_once_and_a_forgotten_project_does_not_return`, `notices_carry_the_go_event_texts`; the symlink case is Unix-only);
+
+`crates/serve/tests/workspace_list_surface.rs` 12 (`a_full_list_refuses_a_new_project_with_the_limit_reason`, `moving_swaps_project_roots_and_refuses_an_unknown_one`, `placing_drops_a_project_before_a_named_one_or_at_the_end`);
+
+`crates/session/tests/catalog_targets.rs` 6 (`the_reader_never_writes_the_retired_projects_file`); `crates/config/tests/project_grants.rs` 8 (`update_records_the_grant_under_its_fingerprint_and_round_trips`, `an_unreadable_record_is_unavailable_and_grants_nothing`);
+
+`crates/config/src/roots.rs` module tests (`the_state_root_entry_list_is_the_frozen_one`, `every_state_root_entry_is_one_bare_component`, `the_process_accessors_read_the_declared_table`);
+
+`crates/platform/tests/repair_derived.rs` 11 (`the_pending_journal_holds_the_prepared_change_while_the_rename_runs`, `a_target_changed_before_the_rename_is_refused_and_left_in_place`, `a_recreated_target_keeps_the_confirmed_state_in_quarantine`, `a_quarantined_node_that_changed_is_refused_and_put_back`,
+
+`a_commit_that_cannot_be_written_puts_the_target_back`); `crates/agent/tests/folders.rs` 8 (`folders_are_the_trusted_remembered_projects_that_exist`, `match_never_opens_the_requested_path`).
 
 ## 20. Control-owned sidecars: wire log, journals, goal state (internal/frontend/serve/wirelog.go + surface_history.go, internal/session/control, internal/state/execjournal, internal/state/store/session.go, internal/state/sessionstore misc)
 
