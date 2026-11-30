@@ -563,6 +563,37 @@ fn a_rebuild_replaces_the_projection_with_a_fresh_one() {
 }
 
 #[test]
+fn a_rebuild_reads_a_month_of_daily_files() {
+    let dir = temps();
+    let stats = temps();
+    for day in 0..30 {
+        let name = format!("2026-11-{:02}", day + 1);
+        let lines: Vec<String> = (0..600)
+            .map(|index| PRICED.replace(r#""source":"cli""#, &format!(r#""source":"cli-{index}""#)))
+            .collect();
+        let path = stats.path().join(format!("{name}.jsonl"));
+        let body: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        fs::write(&path, body).expect("write day");
+    }
+    let db = dir.path().join("usage-catalog").join("v8.sqlite");
+    let options = Options {
+        path: db.to_string_lossy().to_string(),
+        ..Options::default()
+    };
+    let status = super::rebuild(&options, &stats.path().to_string_lossy()).expect("rebuild");
+    assert_eq!(status.indexed_files, 30);
+    let catalog = Catalog::open(options).expect("reopen");
+    let records = catalog
+        .with_conn(|conn| {
+            conn.query_row("SELECT COUNT(*) FROM usage_records", [], |row| {
+                row.get::<_, i64>(0)
+            })
+        })
+        .expect("records");
+    assert_eq!(records, 18_000);
+}
+
+#[test]
 fn a_warm_query_over_ten_years_reads_every_day() {
     let dir = temps();
     let catalog = catalog_at(dir.path());
