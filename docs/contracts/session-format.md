@@ -1958,16 +1958,17 @@ Durable facts you saved in earlier sessions are stored for this project. They ar
 
 ### 18.17 Rust A1 coverage and boundaries
 
-SESS-070..073 and SESS-075 cover store resolution, fact render/parse, derived values, save/CAS/pinned-budget behavior, archive/restore, and revision snapshots.
+SESS-070..084 cover store resolution, fact render/parse, derived values, save/CAS and pinned budgets, crash recovery, migration backups, index rebuilding, cross-process locks, usage and content stamps, automatic and tool-driven recall, queue/suggestion/claim state, and instruction/prompt projection.
 
-They do not implement SESS-074 crash recovery, SESS-076 migration backups, SESS-077 index rebuilding, SESS-078 cross-process locks, or SESS-079..084 usage, freshness, recall, tools, queueing, and prompt integration.
+The runtime integration is Session-owned: one shared filesystem Store feeds the Agent, tool registry, approval gate, and Serve memory routes. Projections replay over model-visible history, so failed or cancelled turns do not lose already composed standing instructions or recall, and replay does not increment usage or emit a second recall audit. Recall audits are content-free host telemetry; Rust names the fact-type field `kind`, while Go's equivalent wire field is `Type`.
 
 - The Rust store preserves arbitrary body and index bytes, uses descriptor-relative no-follow child operations, and rejects path escapes lexically.
+- Fact stamps deliberately tighten the Go boundary: Go's `os.Stat` plus `os.ReadFile` follows a symlink, while Rust rejects a symlinked fact file and reads it no-follow. A fact whose canonical path changes from a regular file to a link is therefore unreadable instead of being delivered through the link.
 - It intentionally refuses symlinked archive/subdirectory components rather than traversing their targets. Treatment of an externally supplied store root and Windows junctions remains platform-dependent; no stronger isolation than the backend provides may be reported.
 - Create publication currently uses the hard-link-only stage of `AtomicCreateFile`, not Go's platform no-replace-rename-first sequence. Both reject an existing destination; the different publication primitive remains a documented algorithm divergence.
 - Unix owner-write repair, chmod, symlink, and link-metadata tests require Unix execution and have not been demonstrated on Windows.
 
-Evidence on Windows: `crates/state/src/memory/tests.rs` (32 executed tests; 36 declared, 4 Unix-gated) and `crates/state/tests/memory_foundation.rs` (44 executed tests; 47 declared, 3 Unix-gated). Full arbitrary-YAML emitter equivalence and real cross-process concurrency are not claimed.
+Windows evidence includes `crates/state/src/memory/fact_stamp_tests.rs`, `crates/state/src/memory/prompt_tests.rs`, `crates/session/src/memory_prompt_tests.rs` (18 projection tests, including `a_recall_decision_is_retained_audited_once_and_contains_no_fact_content`), `crates/session/tests/turns.rs` (`a_failed_provider_turn_keeps_its_projection_in_later_history`, `a_cancelled_provider_turn_keeps_its_projection_without_repeating_the_audit`), `crates/serve/src/memory_tests.rs`, and `crates/config/src/memory.rs`. Full arbitrary-YAML emitter equivalence and real cross-process concurrency are not claimed.
 
 ## 19. Workspace list, desktop derived state, storage roots (internal/state/workspacelist; serve workspace_list.go; cli catalogs.go; state/migration; platform/repair derived.go)
 
