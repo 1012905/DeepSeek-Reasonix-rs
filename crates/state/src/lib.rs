@@ -20,3 +20,4 @@ pub mod projectiondb;
 pub mod sessioninbox;
 pub mod sessionstore;
 pub mod store;
+pub mod usagecatalog;
