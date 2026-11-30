@@ -18,6 +18,8 @@ reasonix-agent = { workspace = true }
 # [secrets] arms the read-tool denylists at boot (Go build.go:230).
 reasonix-tools = { workspace = true }
 reasonix-session = { workspace = true }
+# The remembered project list and its locked store (Go state/workspacelist).
+reasonix-state = { workspace = true }
 axum = { workspace = true }
 bcrypt = { workspace = true }
 bytes = { workspace = true }
@@ -46,7 +48,6 @@ criterion = { workspace = true }
 tempfile = { workspace = true }
 # The pipeline-adapter tests drive a real turn over the canned provider.
 reasonix-provider = { workspace = true }
-reasonix-state = { workspace = true }
 ruzstd = { workspace = true }
 # start_paused drives the coalesce window deterministically in tests.
 tokio = { version = "1", features = ["test-util"] }
