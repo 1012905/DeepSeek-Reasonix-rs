@@ -690,8 +690,10 @@ fn percent_decode_path(path: &str) -> Vec<u8> {
 // ---------------------------------------------------------------------------
 
 /// Go `provenOperator`: a request some boundary already authenticated — the
-/// loopback gate's mark, the in-process transport, or a paired device that came
-/// through the device gate. None of the three is a header, so a socket client
+/// loopback gate's mark, the in-process transport, or a **paired** device. An
+/// unpaired device loading the shell is marked with an empty id, and that is not
+/// an operator: it holds no credential, which is why Go reads `id != ""` rather
+/// than the mark's presence. None of the three is a header, so a socket client
 /// cannot claim any of them.
 pub(crate) fn proven_operator(request: &Request) -> bool {
     request.extensions().get::<HostGated>().is_some()
@@ -699,7 +701,7 @@ pub(crate) fn proven_operator(request: &Request) -> bool {
             .extensions()
             .get::<crate::inprocess::InProcess>()
             .is_some()
-        || crate::reach::device_of(request).is_some()
+        || crate::reach::device_of(request).is_some_and(|reach| !reach.id.is_empty())
 }
 
 /// Go `authGate.hostGuard`: while authentication is off, the Host header must

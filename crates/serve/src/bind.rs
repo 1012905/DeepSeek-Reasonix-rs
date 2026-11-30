@@ -76,6 +76,14 @@ mod tests {
             open_bind_refusal(AuthMode::None, "[::1]:41234", false),
             None
         );
+        // A hostless bind is the wildcard, so it is not the loopback one Go
+        // stays silent about: OpenBindRefusal answers it, and only --allow
+        // silences that.
+        assert!(open_bind_refusal(AuthMode::None, ":8787", false).is_some());
+        assert!(
+            plain_http_auth_warning(AuthMode::Token, ":8787").contains("non-loopback HTTP"),
+            "a wildcard bind is not loopback"
+        );
     }
 
     #[test]

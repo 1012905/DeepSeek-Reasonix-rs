@@ -589,6 +589,47 @@ async fn a_request_through_the_gate_carries_the_pairing_it_was_authenticated_wit
     );
 }
 
+/// An unpaired device loading the shell is marked, so the split downstream sees
+/// device reach; that mark must not read as the host's operator, or a stranger
+/// who fetched one public file would hold the mutation gate's exemption.
+#[test]
+fn the_strangers_mark_is_reach_but_never_operator_authority() {
+    let mut stranger = axum::extract::Request::builder()
+        .method(Method::GET)
+        .uri("/")
+        .body(Body::empty())
+        .expect("static request");
+    mark_device_reach(&mut stranger, "", 0);
+    assert!(!crate::auth::proven_operator(&stranger));
+    assert!(!crate::reach::host_reach(&stranger));
+
+    let mut paired = axum::extract::Request::builder()
+        .method(Method::GET)
+        .uri("/tree")
+        .body(Body::empty())
+        .expect("static request");
+    mark_device_reach(&mut paired, "d1", 1);
+    assert!(crate::auth::proven_operator(&paired));
+
+    // The window and the in-process transport are the other two authorities.
+    let window = axum::extract::Request::builder()
+        .method(Method::GET)
+        .uri("/tree")
+        .body(Body::empty())
+        .expect("static request");
+    assert!(!crate::auth::proven_operator(&window));
+    let mut host = window;
+    host.extensions_mut().insert(crate::auth::HostGated);
+    assert!(crate::auth::proven_operator(&host));
+    let mut local = axum::extract::Request::builder()
+        .method(Method::GET)
+        .uri("/tree")
+        .body(Body::empty())
+        .expect("static request");
+    local.extensions_mut().insert(crate::inprocess::InProcess);
+    assert!(crate::auth::proven_operator(&local));
+}
+
 #[tokio::test]
 async fn https_origin_marks_the_credential_secure() {
     let registry = Arc::new(DeviceRegistry::new());
