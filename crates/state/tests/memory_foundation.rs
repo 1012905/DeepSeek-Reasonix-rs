@@ -1424,7 +1424,7 @@ fn archive_rejects_symlinked_directory_and_leaf() {
         store.restore_archived(&archived).unwrap_err().code(),
         "memory.archive_not_found"
     );
-    fs::remove_dir(store.dir.join(".archive")).unwrap();
+    fs::remove_file(store.dir.join(".archive")).unwrap();
     fs::create_dir(store.dir.join(".archive")).unwrap();
     symlink(
         external.join("entry.md"),
@@ -1433,7 +1433,7 @@ fn archive_rejects_symlinked_directory_and_leaf() {
     .unwrap();
     let listed = store.list_archived().unwrap();
     assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].memory.name, "entry");
+    assert_eq!(listed[0].memory.name, "link");
     assert_eq!(
         store
             .restore_archived(&store.dir.join(".archive/link.md"))
