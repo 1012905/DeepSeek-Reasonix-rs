@@ -351,11 +351,13 @@ pub fn current_uid() -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::{
-        CONFIG_EDIT_LOCK_TIMEOUT, EditLockError, config_edit_lock_identity, config_edit_lock_path,
-        config_edit_lock_registry_dir, config_edit_lock_registry_dir_for, config_edit_path_key,
-        current_uid, home_holds, lock_config_files_edits, path_within,
+        CONFIG_EDIT_LOCK_TIMEOUT, EditLockError, acquire_config_edit_lock,
+        config_edit_lock_identity, config_edit_lock_path, config_edit_lock_registry_dir,
+        config_edit_lock_registry_dir_for, config_edit_path_key, current_uid, home_holds,
+        lock_config_files_edits, path_within,
     };
     use std::path::{Path, PathBuf};
+    use std::time::Duration;
 
     /// The path separator character, as the assertions below spell it.
     const BACKSLASH: char = '\\';
@@ -510,5 +512,85 @@ mod tests {
             lock_config_files_edits(&[], &registry, CONFIG_EDIT_LOCK_TIMEOUT, current_uid()),
             Err(EditLockError::EmptyPath)
         ));
+    }
+
+    #[test]
+    fn a_held_lock_bounds_its_waiter_by_the_caller_s_deadline() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock_path = dir.path().join("config.lock");
+        let held = acquire_config_edit_lock(&lock_path, CONFIG_EDIT_LOCK_TIMEOUT, None).unwrap();
+        let start = std::time::Instant::now();
+        assert!(matches!(
+            acquire_config_edit_lock(&lock_path, Duration::from_millis(120), None),
+            Err(EditLockError::Acquire(_))
+        ));
+        assert!(start.elapsed() >= Duration::from_millis(100));
+        drop(held);
+        acquire_config_edit_lock(&lock_path, CONFIG_EDIT_LOCK_TIMEOUT, None)
+            .expect("the lock is free once its holder drops");
+    }
+
+    #[test]
+    fn the_timeout_is_the_five_seconds_the_reference_uses() {
+        assert_eq!(CONFIG_EDIT_LOCK_TIMEOUT, Duration::from_secs(5));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_lock_directory_is_created_private() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config.toml");
+        std::fs::write(&file, "").unwrap();
+        let registry = dir.path().join("locks");
+        let locks =
+            lock_config_files_edits(&[file], &registry, CONFIG_EDIT_LOCK_TIMEOUT, current_uid())
+                .unwrap();
+        let lock_dir = locks.paths()[0].parent().unwrap();
+        assert_eq!(
+            std::fs::metadata(lock_dir).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_lock_directory_is_refused_and_its_target_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config.toml");
+        std::fs::write(&file, "").unwrap();
+        let outside = dir.path().join("outside");
+        std::fs::create_dir(&outside).unwrap();
+        let registry = dir.path().join("locks");
+        std::os::unix::fs::symlink(&outside, &registry).unwrap();
+        assert!(matches!(
+            lock_config_files_edits(&[file], &registry, CONFIG_EDIT_LOCK_TIMEOUT, current_uid()),
+            Err(EditLockError::UnsafeLockDirectory)
+        ));
+        assert_eq!(
+            std::fs::read_dir(&outside).unwrap().count(),
+            0,
+            "no lock written through the alias"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_owned_by_another_uid_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config.toml");
+        std::fs::write(&file, "").unwrap();
+        let registry = dir.path().join("locks");
+        let other = current_uid().unwrap_or(0) + 1;
+        assert!(matches!(
+            lock_config_files_edits(&[file], &registry, CONFIG_EDIT_LOCK_TIMEOUT, Some(other)),
+            Err(EditLockError::ForeignOwner { .. })
+        ));
+        assert_eq!(
+            std::fs::read_dir(&registry).unwrap().count(),
+            0,
+            "a refused owner check writes no lock file"
+        );
     }
 }

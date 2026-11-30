@@ -543,4 +543,26 @@ mod tests {
         assert_eq!(parsed.get("A").unwrap(), "1");
         assert!(!parsed.contains_key("C"));
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_store_and_the_directory_holding_it_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = store(dir.path());
+        set_credential(&path, "DEEPSEEK_API_KEY", "sk-1", None).unwrap();
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            std::fs::metadata(path.parent().unwrap())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
+        );
+    }
 }
