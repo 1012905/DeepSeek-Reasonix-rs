@@ -232,12 +232,17 @@ fn sweep_restore_staging(store: &Store) -> Result<(), Error> {
             Err(error) if error.io_kind() == Some(io::ErrorKind::NotFound) => continue,
             Err(error) => return Err(error),
         };
+        let archive_dir = base.join(".archive");
+        // Go lists through the link and finds nothing staging; refusing it here
+        // must read as "no staging entries", not as an unreadable store.
+        if fs::symlink_metadata(&archive_dir).is_ok_and(|info| info.file_type().is_symlink()) {
+            continue;
+        }
         let archive_root = match base_root.child_root(".archive", false) {
             Ok(root) => root,
             Err(error) if error.io_kind() == Some(io::ErrorKind::NotFound) => continue,
             Err(error) => return Err(error),
         };
-        let archive_dir = base.join(".archive");
         for entry in archive_root.entries()? {
             if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                 continue;

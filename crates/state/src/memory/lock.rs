@@ -63,6 +63,12 @@ pub(crate) fn lock_files(store: &Store) -> Result<FileMutationGuard, Error> {
     if blank_directory(&store.lock_dir) {
         return Err(Error::StoreLockUnavailable);
     }
+    // A default lock directory nests inside the store; creating it must not
+    // decide the store directory's own mode, which save publishes at 0755.
+    if !store.dir.as_os_str().is_empty() && store.lock_dir.starts_with(&store.dir) {
+        reasonix_core::fileutil::mkdir_all_mode(&store.dir, 0o755)
+            .map_err(|source| Error::io("create memory directory", &store.dir, source))?;
+    }
     reasonix_core::fileutil::mkdir_all_mode(&store.lock_dir, 0o700)
         .map_err(|source| Error::io("create memory lock directory", &store.lock_dir, source))?;
     let deadline = Instant::now() + WAIT;
