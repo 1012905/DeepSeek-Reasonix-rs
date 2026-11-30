@@ -105,6 +105,8 @@ fn serial_and_parallel_tool_calls_receive_the_same_memory_runtime() {
             gate: None,
             asker: None,
             memory: Some(runtime.clone()),
+            conversation: None,
+            progress: None,
             stops: &stops,
             cancel: None,
         },
