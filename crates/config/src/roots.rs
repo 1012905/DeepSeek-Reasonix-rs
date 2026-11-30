@@ -165,6 +165,18 @@ pub fn root_owns(id: RootId) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// One root's directory under the process binding (Go `RootDir`): the variable
+/// pin, then the configuration, then the default. Empty when it cannot resolve.
+pub fn root_dir(id: RootId) -> PathBuf {
+    RootEnv::process().dir(id)
+}
+
+/// The variable holding a root in place under the process binding, "" when
+/// none does (Go `RootPinnedBy`).
+pub fn root_pinned_by(id: RootId) -> &'static str {
+    RootEnv::process().pinned_by(id)
+}
+
 /// What a move made by an earlier version left in the previous root: every
 /// state entry the first relocation did not own.
 pub fn state_root_entries_early_moves_left() -> Vec<String> {
@@ -940,6 +952,50 @@ mod tests {
         config.set_storage_dir("state", "").expect("clear");
         assert_eq!(config.storage_dir(RootId::State), None);
         assert!(config.storage.is_empty());
+    }
+
+    #[test]
+    fn every_state_root_entry_is_one_bare_component() {
+        for name in STATE_ROOT_ENTRIES {
+            assert!(!name.is_empty());
+            assert!(
+                !name.contains(['/', '\\']),
+                "{name} is not a top-level name"
+            );
+            assert_ne!(name, ".");
+            assert_ne!(name, "..");
+        }
+        let left = state_root_entries_early_moves_left();
+        assert!(!left.is_empty());
+        assert!(
+            left.iter()
+                .all(|name| STATE_ROOT_ENTRIES.contains(&name.as_str()))
+        );
+    }
+
+    #[test]
+    fn the_process_accessors_read_the_declared_table() {
+        assert_eq!(
+            super::root_ids(),
+            vec![
+                RootId::Home,
+                RootId::State,
+                RootId::Cache,
+                RootId::Worktrees,
+                RootId::Locks
+            ]
+        );
+        assert_eq!(
+            super::root_dir(RootId::State),
+            RootEnv::process().dir(RootId::State)
+        );
+        assert_eq!(
+            super::root_pinned_by(RootId::Home),
+            RootEnv::process().pinned_by(RootId::Home)
+        );
+        assert_eq!(super::root_pinned_by(RootId::Locks), "");
+        assert!(!super::root_relocatable(RootId::Locks));
+        assert!(super::root_relocatable(RootId::State));
     }
 
     #[test]

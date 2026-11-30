@@ -33,6 +33,7 @@ pub mod mutator;
 pub mod paths;
 pub mod plugin;
 pub mod programs;
+pub mod project_grants;
 pub mod provider;
 pub mod render_scope;
 pub mod resolve;
