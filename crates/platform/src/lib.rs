@@ -9,6 +9,7 @@
 
 pub mod locks;
 pub mod project_config;
+pub mod repair;
 pub mod state_entries;
 pub mod studio_logs;
 pub mod user_config;

@@ -1217,7 +1217,13 @@ dependencies = [
 name = "reasonix-platform"
 version = "0.3.0"
 dependencies = [
+ "chrono",
+ "reasonix-core",
+ "serde",
+ "serde_json",
+ "sha2",
  "tempfile",
+ "thiserror",
 ]
 
 [[package]]
