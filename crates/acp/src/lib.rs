@@ -86,4 +86,5 @@ pub mod authority;
 pub mod drift;
 pub mod mcp_spec;
 pub mod reload_extensions;
+pub mod replay;
 pub mod warnings;
