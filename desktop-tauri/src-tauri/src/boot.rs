@@ -5,11 +5,12 @@
 use crate::client::KernelClient;
 use crate::credential;
 use crate::logs::Logs;
-use crate::{bridge, commands, graphics, host, layout, prefs, theme};
+use crate::{bridge, commands, graphics, host, hostexit, instance, layout, prefs, theme};
+use std::path::PathBuf;
 use std::process::{Child, ChildStdin};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use tauri::ipc::CapabilityBuilder;
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, LogicalSize, Manager, WebviewUrl, WebviewWindowBuilder};
@@ -37,6 +38,9 @@ pub struct Lease {
     ended: Arc<(Mutex<bool>, Condvar)>,
     quitting: AtomicBool,
     relaunch: AtomicBool,
+    /// Whether the kernel has spoken. Before that the window is not the
+    /// kernel's, so closing it does not end the launch (host.md §7.5).
+    pub handshaken: AtomicBool,
 }
 
 impl Lease {
@@ -50,6 +54,21 @@ impl Lease {
             let _ = ended.wait_timeout_while(guard, DRAIN, |done| !*done);
         }
     }
+}
+
+/// Whether closing the last window ends the launch. Before the handshake the
+/// window is not the kernel's, so the launch decides for itself.
+pub fn quits_on_window_close(handshaken: bool) -> bool {
+    handshaken
+}
+
+/// The kernel's page is the only window, so closing it ends the launch and
+/// the lease is what lets the kernel drain (host.md §7.5).
+pub fn window_closed(app: &AppHandle, label: &str) -> bool {
+    if label != MAIN {
+        return false;
+    }
+    quits_on_window_close(app.state::<Lease>().handshaken.load(Ordering::SeqCst))
 }
 
 pub fn start(app: AppHandle) {
@@ -67,17 +86,43 @@ pub fn show_main(app: &AppHandle) {
 }
 
 fn run(app: &AppHandle) {
-    let layout = match layout::resolve(app) {
+    let mut layout = match layout::resolve(app) {
         Ok(layout) => layout,
         Err(err) => return fail(app, None, &format!("locating the shell's files: {err}")),
     };
+    // The profile and the lock that guards it are scoped by the kernel's
+    // identity: two homes are two Studios and must share neither.
+    let identity = instance::identity(&layout.host);
+    layout.logs = instance::profile_for(&layout.logs, &identity);
+    layout.config = instance::profile_for(&layout.config, &identity);
+    let held = match instance::acquire(&layout.config) {
+        Ok(held) => {
+            instance::install(held);
+            None
+        }
+        Err(held) => Some(held),
+    };
+    if let Some(held) = held {
+        // Another launch owns this profile: it raises its own window, and
+        // this one leaves without spawning a kernel of its own.
+        instance::ask_to_show(held.port);
+        app.exit(0);
+        return;
+    }
+    let shown = app.clone();
+    instance::serve(move || show_main(&shown));
     let logs = Arc::new(Logs::open(layout.logs.clone()));
     app.manage(logs.clone());
     logs.line(&format!(
-        "shell: start version={} dev={} platform={} pid={}",
+        "shell: start version={} dev={} platform={} instance={} pid={}",
         app.package_info().version,
         tauri::is_dev(),
         bridge::platform(),
+        if identity.is_empty() {
+            "(unknown)"
+        } else {
+            &identity
+        },
         std::process::id()
     ));
     if !layout.host.exists() {
@@ -95,6 +140,7 @@ fn run(app: &AppHandle) {
             ),
         );
     }
+    let started_at = SystemTime::now();
     let running = match launch(app, &layout, &logs) {
         Ok(running) => running,
         // The code is what a caller branches on, so it is what the dialog says.
@@ -108,10 +154,21 @@ fn run(app: &AppHandle) {
     } = running;
     logs.line(&format!("host: handshake from {}", handshake.origin));
     let lease = app.state::<Lease>();
+    lease.handshaken.store(true, Ordering::SeqCst);
     if let Ok(mut held) = lease.stdin.lock() {
         *held = Some(stdin);
     }
-    watch(app.clone(), child, lease.ended.clone(), logs.clone());
+    watch(
+        app.clone(),
+        child,
+        lease.ended.clone(),
+        logs.clone(),
+        Death {
+            config: layout.config.clone(),
+            logs: layout.logs.clone(),
+            started_at,
+        },
+    );
     let acts = app.clone();
     host::read_acts(stdout, move |act| perform(&acts, &act));
     let refusal = app.clone();
@@ -142,6 +199,35 @@ fn run(app: &AppHandle) {
         handshake.token.clone(),
         logs.clone(),
     );
+    announce_host_exit(app, &logs, &layout);
+}
+
+/// What a death after the handshake is recorded against.
+struct Death {
+    config: PathBuf,
+    logs: PathBuf,
+    started_at: SystemTime,
+}
+
+/// The death the person has not been told about yet is told once.
+fn announce_host_exit(app: &AppHandle, logs: &Logs, layout: &layout::Layout) {
+    let Some(marker) = hostexit::pending(&layout.config) else {
+        return;
+    };
+    let notice = hostexit::notice(chinese(), &marker, &layout.logs);
+    app.dialog()
+        .message(notice.detail)
+        .title(notice.message)
+        .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCustom(
+            notice.ok,
+        ))
+        .kind(MessageDialogKind::Warning)
+        .blocking_show();
+    hostexit::clear(&layout.config);
+    logs.line(&format!(
+        "host exit notice: code={:?} signal={:?}",
+        marker.code, marker.signal
+    ));
 }
 
 fn launch(
@@ -184,7 +270,13 @@ fn launch(
     })
 }
 
-fn watch(app: AppHandle, mut child: Child, ended: Arc<(Mutex<bool>, Condvar)>, logs: Arc<Logs>) {
+fn watch(
+    app: AppHandle,
+    mut child: Child,
+    ended: Arc<(Mutex<bool>, Condvar)>,
+    logs: Arc<Logs>,
+    death: Death,
+) {
     std::thread::spawn(move || {
         let code = child.wait().ok().and_then(|status| status.code());
         let (lock, cv) = &*ended;
@@ -202,6 +294,25 @@ fn watch(app: AppHandle, mut child: Child, ended: Arc<(Mutex<bool>, Condvar)>, l
         std::thread::sleep(QUIT_BEAT);
         if app.state::<Lease>().quitting.load(Ordering::SeqCst) {
             return;
+        }
+        // A death the shell did not ask for leaves a marker for the next
+        // launch, and the crash file's last words go to the shell log now.
+        let marker = hostexit::record(&death.config, &death.logs, code, None, death.started_at);
+        let crash = if marker.crash_file.is_empty() {
+            "(none)".to_string()
+        } else {
+            marker.crash_file.clone()
+        };
+        logs.line(&format!("host: died code={code:?} crash={crash}"));
+        if !marker.crash_file.is_empty() {
+            let tail =
+                hostexit::tail_of(&hostexit::crash_dir(&death.logs).join(&marker.crash_file));
+            if !tail.is_empty() {
+                logs.line(&format!(
+                    "host: last output of {}:\n{tail}",
+                    marker.crash_file
+                ));
+            }
         }
         app.exit(1);
     });
@@ -471,6 +582,12 @@ mod tests {
         lease.release();
         assert!(began.elapsed() < DRAIN);
         assert!(lease.quitting.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn the_window_ends_the_launch_only_after_the_handshake() {
+        assert!(!quits_on_window_close(false));
+        assert!(quits_on_window_close(true));
     }
 
     #[test]
