@@ -127,6 +127,10 @@ pub fn is_project_dot_env_control_key(key: &str) -> bool {
 }
 
 /// The values of a project `.env` a scoped expansion may read.
+///
+/// The control keys are dropped unconditionally: a project file cannot
+/// redirect the host's own paths, whatever the caller's filter allows. The
+/// caller's filter narrows the rest (Go: `loadProjectDotEnvForExpansion`).
 pub fn project_dot_env_values(
     file: &DotEnvFile,
     allow: impl Fn(&str) -> bool,
@@ -134,7 +138,7 @@ pub fn project_dot_env_values(
     let mut out = BTreeMap::new();
     for (key, value) in &file.values {
         let key = key.trim();
-        if key.is_empty() || !allow(key) {
+        if key.is_empty() || is_project_dot_env_control_key(key) || !allow(key) {
             continue;
         }
         out.insert(key.to_owned(), value.clone());
@@ -447,6 +451,22 @@ mod tests {
                 duplicates: Vec::new(),
             });
         let kept = project_dot_env_values(&file, |key| !is_project_dot_env_control_key(key));
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept.get("TOKEN").unwrap(), "t");
+    }
+
+    #[test]
+    fn a_control_key_is_dropped_whatever_the_caller_allows() {
+        let file = super::DotEnvFile {
+            path: "p".into(),
+            values: BTreeMap::from([
+                ("HOME".to_owned(), "/tmp".to_owned()),
+                ("XDG_CONFIG_HOME".to_owned(), "/tmp".to_owned()),
+                ("TOKEN".to_owned(), "t".to_owned()),
+            ]),
+            duplicates: Vec::new(),
+        };
+        let kept = project_dot_env_values(&file, |_| true);
         assert_eq!(kept.len(), 1);
         assert_eq!(kept.get("TOKEN").unwrap(), "t");
     }
