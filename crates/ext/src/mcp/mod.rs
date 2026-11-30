@@ -15,6 +15,7 @@ pub mod http_transport;
 pub mod install;
 pub mod lifecycle;
 pub mod naming;
+pub mod oauth;
 pub mod reconnect;
 pub mod seam;
 pub mod session;
@@ -60,6 +61,10 @@ pub use naming::{
     MAX_MODEL_TOOL_NAME, NamingError, bounded_tool_name, mcp_connect_permission_name, mcp_roots,
     mcp_roots_from_absolute, model_tool_name, normalize_name, short_name_hash, tool_name,
     tool_prefix, validate_mcp_tool_names,
+};
+pub use oauth::{
+    AuthorizationRequest, BearerChallenge, OAuthError, OAuthState, OAuthUrl,
+    ProtectedResourceMetadata, TokenResponse,
 };
 pub use reconnect::{CLOSE_WAIT_BUDGET_MS, DEFAULT_DIAL_BUDGET_MS, ReconnectingTransport};
 pub use seam::{Dialer, OwnedTransport, Transport, TransportError};
