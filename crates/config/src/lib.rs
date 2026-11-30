@@ -54,6 +54,7 @@ pub mod toml_doc;
 pub mod toml_lex;
 pub mod tools;
 pub mod ui;
+pub mod unparsed;
 pub mod workspace_grants;
 pub mod write;
 
@@ -132,6 +133,10 @@ pub use serve::{AuthMode, ServeSection, host_serve_section};
 pub use toml_doc::parse_toml_doc;
 pub use tools::ToolsSection;
 pub use ui::UiSection;
+pub use unparsed::{
+    RECOVERED_DEFAULTS, RECOVERED_SNAPSHOT, UnparsedFile, as_unparsed_file, as_unparsed_json,
+    last_key_at, line_at, line_of_offset, position_at, read_config_text, repair_escapes,
+};
 pub use workspace_grants::{
     GrantError, GrantStore, ProjectGrant, Rule, WorkspaceTrust, append_missing, parse_rule,
     validate_allow_rules,
