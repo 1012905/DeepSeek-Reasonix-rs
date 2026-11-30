@@ -180,6 +180,27 @@ fn file_exists(path: &Path) -> bool {
     fs::metadata(path).is_ok()
 }
 
+/// Renames path aside as `<path><suffix>`, adding `.1`, `.2`, ... until the
+/// target is free. A source that is already gone is a success (Go:
+/// RenameAside).
+pub fn rename_aside(path: &Path, suffix: &str) -> io::Result<()> {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    let mut target = PathBuf::from(name.clone());
+    let mut n = 1u32;
+    while fs::symlink_metadata(&target).is_ok() {
+        let mut candidate = name.clone();
+        candidate.push(format!(".{n}"));
+        target = PathBuf::from(candidate);
+        n += 1;
+    }
+    match fs::rename(path, &target) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err),
+    }
+}
+
 /// The non-atomic last resort for hosts whose filesystem cannot rename tmp
 /// onto dest at all. It truncates dest in place, so a concurrent reader can
 /// observe an empty or half-written file — it must never run for failures a
@@ -473,6 +494,28 @@ mod tests {
     fn remove_treats_missing_as_success() {
         let dir = tempdir();
         remove(&dir.path().join("missing.txt")).expect("missing remove is ok");
+    }
+
+    #[test]
+    fn rename_aside_picks_the_first_free_suffix_and_tolerates_a_missing_source() {
+        let dir = tempdir();
+        let path = dir.path().join("list.json");
+        fs::write(&path, b"one").unwrap();
+        rename_aside(&path, ".adopted").expect("first aside");
+        assert!(!path.exists());
+        assert_eq!(
+            fs::read(dir.path().join("list.json.adopted")).unwrap(),
+            b"one"
+        );
+
+        fs::write(&path, b"two").unwrap();
+        rename_aside(&path, ".adopted").expect("second aside");
+        assert_eq!(
+            fs::read(dir.path().join("list.json.adopted.1")).unwrap(),
+            b"two"
+        );
+
+        rename_aside(&path, ".adopted").expect("a missing source is a success");
     }
 
     #[test]
