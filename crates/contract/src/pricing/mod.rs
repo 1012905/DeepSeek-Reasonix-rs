@@ -1,5 +1,7 @@
 //! Mirrors the `internal/contract/pricing` wire types the event projection carries.
 
+pub mod amount;
+
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 

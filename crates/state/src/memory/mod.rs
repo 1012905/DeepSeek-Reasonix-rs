@@ -24,7 +24,7 @@ mod recovery;
 mod remember_policy;
 mod render;
 mod retention;
-mod retrieval;
+pub(crate) mod retrieval;
 mod root;
 mod save;
 mod search;

@@ -8,7 +8,7 @@ use regex::Regex;
 use unicode_general_category::{GeneralCategory, get_general_category};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct NoSearchableTerms;
+pub(crate) struct NoSearchableTerms;
 
 impl fmt::Display for NoSearchableTerms {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -64,7 +64,7 @@ pub(super) fn is_cjk(ch: char) -> bool {
     cjk().is_match(&ch.to_string())
 }
 
-pub(super) fn Tokens(value: &str) -> Vec<String> {
+pub(crate) fn Tokens(value: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut word = String::new();
     let mut previous = '\0';
@@ -184,7 +184,7 @@ pub(super) fn KeepTopRelativeScore<T>(
     out
 }
 
-pub(super) fn QueryTerms(query: &str) -> Result<Vec<String>, NoSearchableTerms> {
+pub(crate) fn QueryTerms(query: &str) -> Result<Vec<String>, NoSearchableTerms> {
     let terms = Unique(&Tokens(query.trim()));
     if terms.is_empty() {
         Err(NoSearchableTerms)

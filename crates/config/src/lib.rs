@@ -20,6 +20,7 @@
 #![forbid(unsafe_code)]
 
 pub mod agent;
+pub mod ccswitch;
 pub mod delta;
 pub mod desktop;
 pub mod language;
