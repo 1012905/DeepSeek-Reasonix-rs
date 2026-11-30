@@ -21,6 +21,8 @@ pub struct HostBoot {
     pub token: String,
     pub router: axum::Router,
     pub page: Option<PathBuf>,
+    /// The tag the kernel catalogue speaks for this launch (host.md §6.2).
+    pub language: String,
 }
 
 pub struct HostBootOptions {
@@ -109,6 +111,10 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         serve::boot::load_config(&opts.cwd).map_err(|e| BootError::Config(e.to_string()))?;
     on_phase("config");
 
+    // Every entry point points the catalogue before anything renders; a host
+    // that skips it answers in the machine's language instead of the setting's.
+    let language = kernel_language(&config);
+
     // Per-runtime sink wrappers land with the agent slice: emit::turn_emit_pipeline
     // composes the chain once per runtime and hands the turn machine its side.
     on_phase("sinks");
@@ -196,6 +202,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         token: opts.token,
         router,
         page,
+        language,
     })
 }
 
@@ -219,6 +226,26 @@ pub use reasonix_platform::fatallog::FatalLog;
 /// by the exit code the host returns.
 pub fn install_fatal_log(crash_dir: &Path, version: &str) -> FatalLog {
     reasonix_platform::fatallog::install(crash_dir, version)
+}
+
+/// The language the kernel speaks (host.md §6.2): the top-level setting, then
+/// the environment the shell armed, then the machine. The desktop setting dresses
+/// the shell and never reaches this answer.
+pub fn kernel_language(config: &serve::boot::Config) -> String {
+    kernel_language_from(config, &|key| std::env::var(key).unwrap_or_default())
+}
+
+pub fn kernel_language_from(config: &serve::boot::Config, env: &dyn Fn(&str) -> String) -> String {
+    serve::boot::i18n::detect_language_with(&config.language, env, String::new)
+}
+
+/// Whether the tray icon is up, read from the user's own file at call time
+/// (host.md §6.4). A project config cannot raise or drop the icon, and a file
+/// that will not parse keeps the documented default rather than hiding it.
+pub fn tray_icon_live(user_config: &Path) -> bool {
+    serve::boot::Config::load(&[user_config.to_path_buf()])
+        .map(|config| config.desktop_tray() != "off")
+        .unwrap_or(true)
 }
 
 pub fn instance_id_for(home: &str) -> String {
@@ -570,5 +597,155 @@ mod tests {
         let auto = blocker.join("not-a-dir").join("deep");
         let got = pick_launch_workspace(cwd, exe, &[], &auto);
         assert_eq!(got, cwd);
+    }
+
+    #[test]
+    fn a_first_launch_opens_the_auto_workspace_not_the_inherited_home() {
+        // A Start-menu launch inherits the install directory and remembers
+        // nothing: the auto workspace is created and opened, and the home the
+        // launcher handed over never becomes a project in the sidebar.
+        let base = tmp_dir("first-launch");
+        let install = base.join("apps").join("studio").join("bin");
+        std::fs::create_dir_all(&install).unwrap();
+        let auto = base.join("data").join("auto");
+        let got = pick_launch_workspace(
+            &install,
+            &install.join(if cfg!(windows) { "host.exe" } else { "host" }),
+            &[],
+            &auto,
+        );
+        assert_eq!(got, auto);
+        assert!(auto.is_dir(), "the auto workspace is created when it wins");
+    }
+
+    #[test]
+    fn the_launch_project_wins_over_the_remembered_order() {
+        // serve-workspaces.json keeps the sidebar order and the launch project
+        // apart: the launch opens first without the stored order being rewritten.
+        let base = tmp_dir("launch-project");
+        let state = base.join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        let first = base.join("first");
+        let launch = base.join("launch");
+        for dir in [&first, &launch] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let list = state.join("serve-workspaces.json");
+        std::fs::write(
+            &list,
+            serde_json::json!({
+                "paths": [first.to_string_lossy(), launch.to_string_lossy()],
+                "launch": launch.to_string_lossy(),
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let remembered: Vec<PathBuf> = reasonix_session::workspacelist::launch_workspaces(&list)
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
+        assert_eq!(remembered[0], launch);
+        let install = base.join("bin");
+        std::fs::create_dir_all(&install).unwrap();
+        let got = pick_launch_workspace(
+            &install,
+            &install.join(if cfg!(windows) { "host.exe" } else { "host" }),
+            &remembered,
+            &base.join("auto"),
+        );
+        assert_eq!(got, launch);
+        assert_eq!(
+            reasonix_session::workspacelist::workspaces(&list),
+            vec![
+                first.to_string_lossy().into_owned(),
+                launch.to_string_lossy().into_owned()
+            ],
+            "a launch is a read, never a reorder"
+        );
+    }
+
+    #[test]
+    fn the_kernel_language_follows_the_setting_then_the_shell_environment() {
+        // host.md §6.2 with REASONIX_SYSTEM_LANG armed by the shell: the
+        // top-level setting wins, and only an unset one falls to the environment.
+        let system = |setting: &str, lang: &str| {
+            let config = serve::boot::Config {
+                language: setting.to_string(),
+                ..Default::default()
+            };
+            let env = |k: &str| -> String {
+                match k {
+                    "REASONIX_SYSTEM_LANG" => "zh-CN".to_string(),
+                    "REASONIX_LANG" => lang.to_string(),
+                    _ => String::new(),
+                }
+            };
+            kernel_language_from(&config, &env)
+        };
+        assert_eq!(system("auto", ""), "zh");
+        assert_eq!(system("en", ""), "en");
+        assert_eq!(system("auto", "en"), "en");
+        assert_eq!(system("zh-TW", "en"), "zh-TW");
+    }
+
+    #[test]
+    fn the_icon_answer_comes_from_the_users_own_file() {
+        let base = tmp_dir("tray");
+        let user = base.join("config.toml");
+        std::fs::write(
+            &user,
+            "[desktop]
+tray = \"off\"
+",
+        )
+        .unwrap();
+        assert!(!tray_icon_live(&user));
+        std::fs::write(
+            &user,
+            "[desktop]
+tray = \"auto\"
+",
+        )
+        .unwrap();
+        assert!(tray_icon_live(&user));
+    }
+
+    #[test]
+    fn a_missing_or_unparsable_user_file_keeps_the_icon_up() {
+        let base = tmp_dir("tray-default");
+        assert!(tray_icon_live(&base.join("absent.toml")));
+        let broken = base.join("broken.toml");
+        std::fs::write(
+            &broken,
+            "this is not = = toml
+",
+        )
+        .unwrap();
+        assert!(
+            tray_icon_live(&broken),
+            "a file that will not parse is not a request to hide the icon"
+        );
+    }
+
+    #[test]
+    fn a_project_file_cannot_drop_the_tray_icon() {
+        // Only the user's file is asked: a repository could otherwise decide
+        // that nobody sees the status icon.
+        let base = tmp_dir("tray-project");
+        let user = base.join("user.toml");
+        std::fs::write(
+            &user,
+            "language = \"en\"
+",
+        )
+        .unwrap();
+        std::fs::write(
+            base.join("project.toml"),
+            "[desktop]
+tray = \"off\"
+",
+        )
+        .unwrap();
+        assert!(tray_icon_live(&user));
     }
 }

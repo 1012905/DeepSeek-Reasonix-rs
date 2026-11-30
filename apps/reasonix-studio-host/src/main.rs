@@ -18,6 +18,8 @@ mod lastline;
 mod lease;
 mod phases;
 mod precedence;
+#[allow(dead_code)] // the install routes land with the hub capability slice
+mod shell;
 
 use lastline::LastLine;
 use std::io::Write;
@@ -92,10 +94,11 @@ fn main() -> ExitCode {
     }
     // From here the launch is recorded: a clean exit removes the crash file,
     // any other leaves it with the code and the last line this host reported.
+    let shell = crate::shell::ShellIdentity::from_args(&parsed);
     let log: Log = Arc::new(LastLine::new());
     let fatal = reasonix_assembly::host::install_fatal_log(
         &parsed.crash_dir,
-        default_version(&parsed.studio_version),
+        default_version(&shell.version),
     );
     let code = run(parsed, log.clone());
     if code == 0 {
