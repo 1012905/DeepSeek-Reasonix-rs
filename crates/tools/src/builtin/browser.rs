@@ -18,6 +18,8 @@ use serde_json::Value;
 use crate::abi::{
     CallContext, Capability, CapabilitySet, PlanModeClassifier, SequentialTool, Tool, ToolResult,
 };
+use crate::builtin::host_subject::host_subject_args;
+use crate::permission::PermissionProjector;
 use crate::refusal::Refusal;
 
 /// `browser_open`, the tool name the model calls.
@@ -569,6 +571,10 @@ impl Tool for BrowserOpenTool {
                 "plan_mode_safe",
                 Arc::new(BrowserUnsafe) as Arc<dyn PlanModeClassifier>,
             )
+            .with(
+                "permission_args",
+                Arc::new(OpenPermission) as Arc<dyn PermissionProjector>,
+            )
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -656,10 +662,15 @@ impl Tool for BrowserReadTool {
     }
 
     fn capabilities(&self) -> CapabilitySet {
-        CapabilitySet::default().with(
-            "sequential",
-            Arc::new(BrowserSequential) as Arc<dyn SequentialTool>,
-        )
+        CapabilitySet::default()
+            .with(
+                "sequential",
+                Arc::new(BrowserSequential) as Arc<dyn SequentialTool>,
+            )
+            .with(
+                "permission_args",
+                Arc::new(ReadPermission) as Arc<dyn PermissionProjector>,
+            )
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -744,10 +755,15 @@ impl Tool for BrowserActTool {
     }
 
     fn capabilities(&self) -> CapabilitySet {
-        CapabilitySet::default().with(
-            "sequential",
-            Arc::new(BrowserSequential) as Arc<dyn SequentialTool>,
-        )
+        CapabilitySet::default()
+            .with(
+                "sequential",
+                Arc::new(BrowserSequential) as Arc<dyn SequentialTool>,
+            )
+            .with(
+                "permission_args",
+                Arc::new(ActPermission) as Arc<dyn PermissionProjector>,
+            )
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -768,6 +784,94 @@ impl Capability for BrowserUnsafe {}
 impl PlanModeClassifier for BrowserUnsafe {
     fn plan_mode_safe(&self) -> bool {
         false
+    }
+}
+
+/// The origin a page address names: scheme and host, lowercased, nothing
+/// else. A page with no network origin (about:, a bare path) names none.
+pub fn origin_of(raw: &str) -> String {
+    let lowered = raw.trim().to_ascii_lowercase();
+    for scheme in ["https://", "http://"] {
+        if let Some(rest) = lowered.strip_prefix(scheme) {
+            let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+            if host.is_empty() {
+                return String::new();
+            }
+            return format!("{scheme}{host}");
+        }
+    }
+    if lowered.starts_with("file:") {
+        return "file://".to_owned();
+    }
+    String::new()
+}
+
+/// The origin the named tab shows; the empty id means the active tab.
+fn tab_origin(ctx: &CallContext, tab: &str) -> String {
+    let Some(host) = browser_host_from(ctx) else {
+        return String::new();
+    };
+    let tabs = host.tabs();
+    let found = if tab.is_empty() {
+        tabs.iter().find(|t| t.active)
+    } else {
+        tabs.iter().find(|t| t.id == tab)
+    };
+    found.map_or_else(String::new, |t| origin_of(&t.url))
+}
+
+struct OpenPermission;
+impl Capability for OpenPermission {}
+impl PermissionProjector for OpenPermission {
+    fn permission_args(&self, ctx: &CallContext, args: &Value) -> Value {
+        let url = args.get("url").and_then(Value::as_str).unwrap_or_default();
+        let tab = args.get("tab").and_then(Value::as_str).unwrap_or_default();
+        let origin = if url.is_empty() {
+            tab_origin(ctx, tab)
+        } else {
+            origin_of(url)
+        };
+        host_subject_args(&BrowserOpenTool.schema(), args, "origin", &origin)
+    }
+}
+
+struct ReadPermission;
+impl Capability for ReadPermission {}
+impl PermissionProjector for ReadPermission {
+    fn permission_args(&self, ctx: &CallContext, args: &Value) -> Value {
+        let tab = args.get("tab").and_then(Value::as_str).unwrap_or_default();
+        host_subject_args(
+            &BrowserReadTool.schema(),
+            args,
+            "origin",
+            &tab_origin(ctx, tab),
+        )
+    }
+}
+
+struct ActPermission;
+impl Capability for ActPermission {}
+impl PermissionProjector for ActPermission {
+    fn permission_args(&self, ctx: &CallContext, args: &Value) -> Value {
+        let tab = args.get("tab").and_then(Value::as_str).unwrap_or_default();
+        let mut origin = tab_origin(ctx, tab);
+        let script = args
+            .get("steps")
+            .and_then(Value::as_array)
+            .is_some_and(|steps| {
+                steps.iter().any(|step| {
+                    step.get("action")
+                        .and_then(Value::as_str)
+                        .is_some_and(|action| action.trim().eq_ignore_ascii_case("eval"))
+                })
+            });
+        if script && !origin.is_empty() {
+            origin = format!(
+                "{}{origin}",
+                reasonix_safety::permission::BROWSER_SCRIPT_PREFIX
+            );
+        }
+        host_subject_args(&BrowserActTool.schema(), args, "origin", &origin)
     }
 }
 

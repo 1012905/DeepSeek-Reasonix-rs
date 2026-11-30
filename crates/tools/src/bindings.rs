@@ -2,7 +2,12 @@ use std::sync::Arc;
 
 use crate::abi::CallContext;
 use crate::ask::Asker;
+use crate::background::BackgroundStarter;
+use crate::builtin::bgjobs::JobManager;
 use crate::builtin::memory::MemoryRuntime;
+use crate::progress::ProgressSink;
+use crate::transcript::TranscriptReader;
+use crate::video::{NativeVideoSource, UserAddresses};
 
 /// The replaceable call bindings composed by the agent loop.
 ///
@@ -11,12 +16,26 @@ use crate::builtin::memory::MemoryRuntime;
 #[derive(Clone, Default)]
 pub struct CallBindings {
     pub asker: Option<Arc<dyn Asker>>,
+    pub jobs: Option<Arc<dyn JobManager>>,
     pub memory: Option<Arc<dyn MemoryRuntime>>,
+    pub transcript: Option<Arc<dyn TranscriptReader>>,
+    pub background: Option<Arc<dyn BackgroundStarter>>,
+    pub progress: Option<ProgressSink>,
+    pub native_video: Option<Arc<dyn NativeVideoSource>>,
+    pub user_addresses: Option<Arc<dyn UserAddresses>>,
 }
 
 impl CallBindings {
     pub fn into_context(self) -> CallContext {
-        if self.asker.is_none() && self.memory.is_none() {
+        if self.asker.is_none()
+            && self.jobs.is_none()
+            && self.memory.is_none()
+            && self.transcript.is_none()
+            && self.background.is_none()
+            && self.progress.is_none()
+            && self.native_video.is_none()
+            && self.user_addresses.is_none()
+        {
             return CallContext::new();
         }
         CallContext::new().with_value(Arc::new(self))

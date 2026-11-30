@@ -48,6 +48,7 @@ pub mod kind {
     pub const MESSAGE: &str = "message";
     pub const TOOL_DISPATCH: &str = "tool_dispatch";
     pub const TOOL_RESULT: &str = "tool_result";
+    pub const TOOL_PROGRESS: &str = "tool_progress";
     pub const USAGE: &str = "usage";
     pub const NOTICE: &str = "notice";
     pub const APPROVAL_REQUEST: &str = "approval_request";

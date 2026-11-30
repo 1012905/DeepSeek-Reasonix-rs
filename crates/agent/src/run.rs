@@ -183,6 +183,23 @@ impl Agent {
         &self.session
     }
 
+    /// Emits one tool's output chunk as it is produced (Go: the per-call
+    /// `tool.WithProgress` sink in `toolCallContext`).
+    fn progress_emitter(&self) -> crate::execute::ProgressEmitter {
+        let sink = self.sink.clone();
+        Arc::new(move |call_id: &str, chunk: &str| {
+            sink.emit(Event {
+                kind: kind::TOOL_PROGRESS.to_owned(),
+                tool: Some(reasonix_contract::eventwire::tool::Tool {
+                    id: call_id.to_owned(),
+                    output: chunk.to_owned(),
+                    ..reasonix_contract::eventwire::tool::Tool::default()
+                }),
+                ..Event::default()
+            });
+        })
+    }
+
     /// The tools this agent's turns may call (Go: `a.svc.tools`' registry,
     /// read by hosts that report the surface a session offers).
     pub fn registry(&self) -> &Arc<Registry> {
@@ -742,6 +759,8 @@ impl Agent {
             gate: gate.as_deref(),
             asker,
             memory,
+            conversation: Some(self.session.clone()),
+            progress: Some(self.progress_emitter()),
             stops: &self.stops,
             cancel: Some(&self.cancel),
         };

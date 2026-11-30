@@ -924,6 +924,7 @@ fn call_bindings_keep_ask_and_memory_and_without_queue_only_shadows_memory() {
     let ctx = CallBindings {
         asker: Some(asker.clone()),
         memory: Some(runtime.clone()),
+        ..CallBindings::default()
     }
     .into_context();
     assert!(
