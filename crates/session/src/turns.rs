@@ -25,6 +25,7 @@ use reasonix_state::sessionstore::{Session, new_session_path};
 use reasonix_tools::Registry;
 
 use crate::controller::Controller;
+use crate::memory_prompt::MemoryComposer;
 
 /// The parts one controller is built from (Go `control.Options` — the
 /// turn-group subset this build ports). The sink is the boot-composed emit
@@ -50,6 +51,8 @@ pub struct TurnControllerParts {
     /// The configured permission rules every gate for this runtime starts
     /// from. Approval posture reshapes the fallback, never erases deny rules.
     pub policy: reasonix_safety::permission::Policy,
+    /// The same memory adapter the registry executes against.
+    pub memory: Option<Arc<crate::memory::FilesystemMemoryStore>>,
 }
 
 /// Why a submission was dropped without starting a turn (Go: the refused
@@ -103,6 +106,7 @@ pub struct TurnController {
     broker: Option<Arc<ApprovalBroker>>,
     /// The base policy the interactive gate is shaped from.
     approval_policy: reasonix_safety::permission::Policy,
+    memory: Option<Arc<crate::memory::FilesystemMemoryStore>>,
 }
 
 impl TurnController {
@@ -112,7 +116,7 @@ impl TurnController {
     /// the binding the agent spine's [`TranscriptSaver`] docs name.
     pub fn new(parts: TurnControllerParts) -> Arc<Self> {
         let TurnControllerParts {
-            config,
+            mut config,
             client,
             registry,
             sink,
@@ -121,10 +125,14 @@ impl TurnController {
             label,
             approval,
             policy,
+            memory,
         } = parts;
         // The transcript opens with the cache-stable prompt (Go:
         // sessionstore.NewSession(b.prompt.prompt)); the composer leaves a
         // leading system message alone, so the wire carries it once.
+        if let Some(memory) = &memory {
+            config.system_prompt = memory.system_prompt(&config.system_prompt);
+        }
         let session = Arc::new(Session::new(&config.system_prompt));
         let agent = Arc::new(Agent::new(
             config,
@@ -136,14 +144,35 @@ impl TurnController {
         let steer = Arc::new(MemorySteerInbox::default());
         agent.set_steer_inbox(steer.clone());
         let approval_policy = policy;
+        if let Some(memory) = &memory {
+            agent.set_composer(Arc::new(MemoryComposer::with_sink(
+                memory.clone(),
+                sink.clone(),
+            )));
+            agent.set_memory(memory.clone());
+        }
         let broker = if let Some(config) = approval {
+            if config.mode == reasonix_agent::approval::mode::YOLO
+                && let Some(memory) = &memory
+            {
+                memory.set_ask_before_remember(false);
+            }
             let broker = ApprovalBroker::new(config, session.clone(), sink.clone());
             let gate = InteractiveGate::new(&broker, &approval_policy, &config);
+            let gate = match memory.clone() {
+                Some(memory) => gate.with_memory(memory),
+                None => gate,
+            };
             agent.set_gate(Arc::new(gate));
             agent.set_asker(Arc::new(BrokerAsker(broker.clone())));
             Some(broker)
         } else {
-            agent.set_gate(Arc::new(HeadlessGate::new(&approval_policy)));
+            let gate = HeadlessGate::new(&approval_policy);
+            let gate = match memory.clone() {
+                Some(memory) => gate.with_memory(memory),
+                None => gate,
+            };
+            agent.set_gate(Arc::new(gate));
             None
         };
         let ctrl = Arc::new(Self {
@@ -161,6 +190,7 @@ impl TurnController {
             }),
             broker,
             approval_policy,
+            memory,
         });
         ctrl.agent
             .set_transcript_saver(Arc::new(AdmissionSave(ctrl.clone())));
@@ -170,6 +200,17 @@ impl TurnController {
     /// The agent machine this controller drives (Go `c.executor`).
     pub fn agent(&self) -> &Arc<Agent> {
         &self.agent
+    }
+
+    /// The memory runtime shared with the registry and both approval gates.
+    pub fn memory(&self) -> Option<&Arc<crate::memory::FilesystemMemoryStore>> {
+        self.memory.as_ref()
+    }
+
+    pub fn last_memory_recall(&self) -> Option<Arc<reasonix_state::memory::RecallResult>> {
+        self.memory
+            .as_ref()
+            .and_then(|memory| memory.last_memory_recall())
     }
 
     /// Answers a pending tool approval by id (Go `Controller.Approve`).
@@ -321,6 +362,9 @@ impl TurnController {
         self.ensure_session_path();
         let result = self.agent.run(input).await;
         let cancelled = self.begin_finish();
+        if let Some(memory) = &self.memory {
+            memory.clear_auto_memory_writes();
+        }
         let receipt = self.finish_turn(result, cancelled);
         self.end_turn();
         receipt
@@ -342,6 +386,9 @@ impl TurnController {
             return;
         }
         admission.cancel_requested = true;
+        if let Some(memory) = &self.memory {
+            memory.clear_auto_memory_writes();
+        }
         if let Some(broker) = &self.broker {
             broker.cancel_pending();
         }

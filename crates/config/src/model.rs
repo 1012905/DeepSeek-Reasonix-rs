@@ -10,6 +10,7 @@ use serde::Deserialize;
 
 use crate::agent::AgentSection;
 use crate::desktop::{DesktopSection, TelemetrySection};
+use crate::memory::MemorySection;
 use crate::plugin::PluginEntry;
 use crate::provider::ProviderEntry;
 use crate::sandbox::{PermissionsSection, SandboxSection};
@@ -63,6 +64,7 @@ pub struct Config {
     /// [secrets]: the read-tool denylist toggles. User-global — a workspace
     /// file never gets to arm them.
     pub secrets: SecretsSection,
+    pub memory: MemorySection,
     /// [storage]: relocation targets keyed by root id. User-global — a
     /// workspace file never gets to set it (load_project.go userGlobals).
     pub storage: BTreeMap<String, String>,
@@ -100,8 +102,17 @@ impl Config {
             billing: BillingSection::default(),
             serve: ServeSection::default(),
             secrets: SecretsSection::default(),
+            memory: MemorySection::default(),
             storage: BTreeMap::new(),
             load_warnings: Vec::new(),
+        }
+    }
+
+    pub fn memory_proactive(&self) -> &'static str {
+        match self.memory.proactive.trim().to_ascii_lowercase().as_str() {
+            "auto" => "auto",
+            "off" => "off",
+            _ => "ask",
         }
     }
 }
@@ -151,6 +162,10 @@ mod tests {
         assert!(defaults.providers.is_empty());
         assert!(defaults.plugins.is_empty());
         assert!(defaults.billing.display_currency.is_empty());
+        assert_eq!(defaults.memory.pinned_budget_chars, 0);
+        assert_eq!(defaults.memory.recall_limit, 0);
+        assert_eq!(defaults.memory.recall_max_chars, 0);
+        assert_eq!(defaults.memory_proactive(), "ask");
     }
 
     #[test]
@@ -205,6 +220,12 @@ display_currency = "USD"
 
 [secrets]
 protect_sensitive_files = true
+
+[memory]
+pinned_budget_chars = 1200
+recall_limit = 6
+recall_max_chars = 3000
+proactive = "auto"
 "#,
         )
         .expect("document decodes");
@@ -224,6 +245,25 @@ protect_sensitive_files = true
         assert_eq!(config.sandbox.host_authorities.len(), 2);
         assert_eq!(config.billing.display_currency, "USD");
         assert!(config.secrets.protect_sensitive_files);
+        assert_eq!(config.memory.pinned_budget_chars, 1200);
+        assert_eq!(config.memory.recall_limit, 6);
+        assert_eq!(config.memory.recall_max_chars, 3000);
+        assert_eq!(config.memory_proactive(), "auto");
+    }
+
+    #[test]
+    fn memory_proactive_normalizes_unknown_values_to_ask() {
+        for (raw, expected) in [
+            ("", "ask"),
+            (" ASK ", "ask"),
+            ("Auto", "auto"),
+            ("off", "off"),
+            ("unknown", "ask"),
+        ] {
+            let config: Config = toml::from_str(&format!("[memory]\nproactive = {raw:?}\n"))
+                .expect("memory document decodes");
+            assert_eq!(config.memory_proactive(), expected);
+        }
     }
 
     #[test]

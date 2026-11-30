@@ -13,6 +13,7 @@ use tokio::net::TcpListener;
 use reasonix_agent::config::AgentConfig;
 use reasonix_agent::sink::{Sink, kind};
 use reasonix_contract::eventwire::event::Event;
+use reasonix_contract::memory_recall::MemoryRecallAudit;
 use reasonix_provider::config::{ClientConfig, build_client};
 use reasonix_session::controller::Controller;
 use reasonix_session::turns::{SubmitRefusal, TurnController, TurnControllerParts};
@@ -49,20 +50,30 @@ fn usage_frame(prompt: i64, completion: i64, finish: &str) -> String {
 /// One-shot HTTP server answering each accepted connection with the next
 /// canned response, then closing.
 async fn serve_responses(responses: Vec<Vec<u8>>) -> String {
+    serve_responses_capturing(responses).await.0
+}
+
+async fn serve_responses_capturing(responses: Vec<Vec<u8>>) -> (String, Arc<Mutex<Vec<Vec<u8>>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().unwrap();
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let captured = requests.clone();
     tokio::spawn(async move {
         for response in responses {
             let Ok((mut sock, _)) = listener.accept().await else {
                 break;
             };
             let mut buf = vec![0u8; 65536];
-            let _ = sock.read(&mut buf).await;
+            let read = sock.read(&mut buf).await.unwrap_or(0);
+            captured
+                .lock()
+                .expect("requests")
+                .push(buf[..read].to_vec());
             sock.write_all(&response).await.ok();
             sock.shutdown().await.ok();
         }
     });
-    format!("http://{addr}")
+    (format!("http://{addr}"), requests)
 }
 
 /// A server whose response headers arrive so the stream starts, but whose
@@ -89,6 +100,7 @@ async fn serve_hanging_stream() -> String {
 #[derive(Default)]
 struct Recorder {
     events: Mutex<Vec<Event>>,
+    recalls: Mutex<Vec<MemoryRecallAudit>>,
 }
 
 impl Recorder {
@@ -111,6 +123,10 @@ impl Recorder {
 impl Sink for Recorder {
     fn emit(&self, e: Event) {
         self.events.lock().expect("recorder lock").push(e);
+    }
+
+    fn record_memory_recall(&self, audit: MemoryRecallAudit) {
+        self.recalls.lock().expect("recorder lock").push(audit);
     }
 }
 
@@ -150,6 +166,14 @@ impl Sink for CancelAtDone {
 
 /// One controller over the canned endpoint with the standard fixtures.
 async fn controller(base: &str, sink: Arc<dyn Sink>) -> Arc<TurnController> {
+    controller_with_memory(base, sink, None).await
+}
+
+async fn controller_with_memory(
+    base: &str,
+    sink: Arc<dyn Sink>,
+    memory: Option<Arc<reasonix_session::memory::FilesystemMemoryStore>>,
+) -> Arc<TurnController> {
     let mut cfg = ClientConfig::new("relay", base, "m");
     cfg.api_key = "k".to_owned();
     let client = build_client(&cfg).expect("build client");
@@ -168,7 +192,93 @@ async fn controller(base: &str, sink: Arc<dyn Sink>) -> Arc<TurnController> {
         label: "m".to_owned(),
         approval: None,
         policy: reasonix_agent::approval::Policy::default(),
+        memory,
     })
+}
+
+fn memory_store() -> (
+    tempfile::TempDir,
+    Arc<reasonix_session::memory::FilesystemMemoryStore>,
+) {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("workspace");
+    let user_dir = tmp.path().join("user");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    std::fs::create_dir_all(&user_dir).expect("user memory");
+    std::fs::write(workspace.join("AGENTS.md"), "Standing rule.").expect("instructions");
+    let store = reasonix_state::memory::Store::store_for(&user_dir, &workspace);
+    store
+        .save(reasonix_state::memory::Memory {
+            name: "quartz-cache".into(),
+            description: "quartz cache description".into(),
+            body: "quartz cache body".into(),
+            ..reasonix_state::memory::Memory::default()
+        })
+        .expect("memory");
+    let adapter = Arc::new(reasonix_session::memory::FilesystemMemoryStore::loaded(
+        reasonix_state::memory::Options {
+            cwd: workspace,
+            user_dir,
+            ..reasonix_state::memory::Options::default()
+        },
+    ));
+    (tmp, adapter)
+}
+
+#[tokio::test]
+async fn a_failed_provider_turn_keeps_its_projection_in_later_history() {
+    let (_tmp, memory) = memory_store();
+    let recorder = Recorder::shared();
+    let (base, requests) = serve_responses_capturing(vec![
+        b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n".to_vec(),
+        chunked_sse(&[
+            &text_frame("recovered"),
+            &usage_frame(1, 1, "stop"),
+            "[DONE]",
+        ]),
+    ])
+    .await;
+    let ctrl = controller_with_memory(&base, recorder.clone(), Some(memory)).await;
+    assert!(
+        ctrl.submit("Explain the quartz cache")
+            .await
+            .expect("first")
+            .error
+            .is_some()
+    );
+    let receipt = ctrl
+        .submit("Explain the quartz cache")
+        .await
+        .expect("retry");
+    assert!(receipt.error.is_none(), "{:?}", receipt.error);
+    assert_eq!(recorder.recalls.lock().expect("recalls").len(), 2);
+    assert_eq!(ctrl.last_memory_recall().expect("retained").hits.len(), 1);
+    let requests = requests.lock().expect("requests");
+    assert_eq!(requests.len(), 2);
+    let retry = String::from_utf8_lossy(&requests[1]);
+    assert_eq!(retry.matches("Standing rule.").count(), 1, "{retry}");
+    assert_eq!(retry.matches("quartz cache body").count(), 2, "{retry}");
+}
+
+#[tokio::test]
+async fn a_cancelled_provider_turn_keeps_its_projection_without_repeating_the_audit() {
+    let (_tmp, memory) = memory_store();
+    let recorder = Recorder::shared();
+    let base = serve_hanging_stream().await;
+    let ctrl = controller_with_memory(&base, recorder.clone(), Some(memory)).await;
+    let first = tokio::spawn({
+        let ctrl = ctrl.clone();
+        async move { ctrl.submit("Explain the quartz cache").await }
+    });
+    while recorder.recalls.lock().expect("recalls").is_empty() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    ctrl.cancel();
+    assert!(first.await.expect("join").expect("turn").cancelled);
+    assert_eq!(recorder.recalls.lock().expect("recalls").len(), 1);
+    let retained = ctrl.last_memory_recall().expect("retained");
+    assert_eq!(retained.hits.len(), 1);
+    assert_eq!(retained.query, "Explain the quartz cache");
 }
 
 #[tokio::test]

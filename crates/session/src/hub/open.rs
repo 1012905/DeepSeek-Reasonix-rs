@@ -17,7 +17,7 @@ use reasonix_agent::approval::ApprovalConfig;
 use reasonix_agent::config::AgentConfig;
 use reasonix_agent::sink::Sink;
 use reasonix_provider::config::{ClientConfig, build_client};
-use reasonix_state::memory::Store;
+use reasonix_state::memory::Options;
 use reasonix_tools::{Registry, wiring::WireEnv};
 
 use crate::controller::BroadcasterHandle;
@@ -26,6 +26,14 @@ use crate::paths::session_dir_for;
 use crate::turns::{TurnController, TurnControllerParts};
 
 use super::{Hub, RuntimeSlot, runtime_summary};
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MemoryRuntimeOptions {
+    pub pinned_budget_chars: i64,
+    pub recall_limit: i64,
+    pub recall_max_chars: i64,
+    pub instructions_unverified: bool,
+}
 
 /// The resolved construction inputs one runtime is built from (Go
 /// `boot.Options`' provider/prompt/workspace subset, handed over typed).
@@ -45,6 +53,8 @@ pub struct RuntimeSpec {
     /// Configured permission rules carried across the config→hub boundary
     /// without making Session depend on Config.
     pub policy: reasonix_safety::permission::Policy,
+    pub memory_policy: reasonix_tools::wiring::MemoryToolPolicy,
+    pub memory_options: MemoryRuntimeOptions,
 }
 
 /// What one open needs from the host beside the spec: the runtime's event
@@ -121,6 +131,30 @@ impl Hub {
                 .to_string_lossy()
                 .into_owned()
         };
+        let memory_options = machine.spec.memory_options;
+        let memory_policy = machine.spec.memory_policy;
+        let memory = Arc::new(crate::memory::FilesystemMemoryStore::loaded_with_policy(
+            Options {
+                cwd: root.clone().into(),
+                user_dir: self.paths.state_root.clone(),
+                pinned_budget_chars: memory_options.pinned_budget_chars,
+                recall_limit: memory_options.recall_limit,
+                recall_max_chars: memory_options.recall_max_chars,
+                proactive: match memory_policy.proactive {
+                    reasonix_tools::wiring::MemoryProactiveMode::Off => "off",
+                    reasonix_tools::wiring::MemoryProactiveMode::Auto => "auto",
+                    reasonix_tools::wiring::MemoryProactiveMode::Ask => "ask",
+                }
+                .to_owned(),
+            },
+            crate::memory_prompt::MemoryProjectionPolicy {
+                instructions_unverified: memory_options.instructions_unverified,
+                retrieval: memory_policy.retrieval == reasonix_tools::wiring::MemoryMode::On,
+            },
+        ));
+        memory.set_ask_before_remember(
+            memory_policy.proactive == reasonix_tools::wiring::MemoryProactiveMode::Ask,
+        );
         let ctrl = TurnController::new(TurnControllerParts {
             config: AgentConfig {
                 model_ref: model.clone(),
@@ -128,13 +162,14 @@ impl Hub {
                 ..AgentConfig::default()
             },
             client,
-            registry: open_registry(&self.paths.state_root, &root),
+            registry: open_registry(memory.clone(), &root, memory_policy),
             sink: kit.sink,
             workspace_root: root.clone(),
             session_dir,
             label: model,
             approval: kit.approval,
             policy: machine.spec.policy.clone(),
+            memory: Some(memory),
         });
         // Go resumes into the named transcript; resume is a later wave, so
         // the fresh-pin half (Go `SetSessionPath`) pins the file the next
@@ -220,12 +255,15 @@ fn first_non_empty<'a>(values: &[&'a str]) -> Option<&'a str> {
 /// Steps whose tools need a process, provider or config source (extension
 /// loading, the capability proxy, the catalog gate) stay empty here and land
 /// with the slices that own those hosts.
-fn open_registry(state_root: &std::path::Path, root: &str) -> Arc<Registry> {
-    let store = Store::store_for(state_root, root);
+fn open_registry(
+    memory: Arc<crate::memory::FilesystemMemoryStore>,
+    root: &str,
+    memory_policy: reasonix_tools::wiring::MemoryToolPolicy,
+) -> Arc<Registry> {
     let env = WireEnv {
         workspace_root: root.to_owned(),
-        memory_store: Some(Arc::new(crate::memory::FilesystemMemoryStore::new(store))),
-        ..WireEnv::default()
+        memory_store: Some(memory),
+        memory_policy,
     };
     Arc::new(reasonix_tools::wiring::assemble_registry_with_env(&env))
 }

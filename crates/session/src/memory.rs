@@ -1,8 +1,10 @@
+use std::sync::Arc;
+
 use reasonix_state::memory::{
-    self, Activation, FactType, Memory, MemoryBody, RememberRequest, SaveOptions, Store,
-    Volatility, format_memory_hits, normalize_activation, normalize_fact_scope, normalize_galaxy,
-    normalize_importance, normalize_subject_key, normalize_type, normalize_volatility,
-    parse_memory_expiry, parse_search_scope, parse_search_type, remember_request_name,
+    self, Memory, MemoryBody, RememberRequest, SaveOptions, Store, format_memory_hits,
+    normalize_activation, normalize_fact_scope, normalize_galaxy, normalize_importance,
+    normalize_subject_key, normalize_type, normalize_volatility, parse_memory_expiry,
+    parse_search_scope, parse_search_type, remember_request_name, resolve_activation,
     search_memories, slug,
 };
 use reasonix_tools::builtin::memory::{
@@ -11,14 +13,53 @@ use reasonix_tools::builtin::memory::{
     MemoryToolError,
 };
 
+use super::memory_prompt::MemoryProjectionPolicy;
+use super::memory_runtime::MemoryRuntimeState;
+pub use super::memory_runtime::{MemorySuggestion, MemorySuggestionError};
+
 #[derive(Clone, Debug)]
 pub struct FilesystemMemoryStore {
-    store: Store,
+    pub(crate) store: Store,
+    pub(crate) runtime: Arc<MemoryRuntimeState>,
 }
 
 impl FilesystemMemoryStore {
     pub fn new(store: Store) -> Self {
-        Self { store }
+        Self {
+            store: store.clone(),
+            runtime: Arc::new(MemoryRuntimeState::with_prompt(memory::Set::with_store(
+                store,
+            ))),
+        }
+    }
+
+    pub fn loaded(options: memory::Options) -> Self {
+        Self::loaded_with_policy(options, MemoryProjectionPolicy::default())
+    }
+
+    pub fn loaded_with_policy(options: memory::Options, policy: MemoryProjectionPolicy) -> Self {
+        let set = memory::load(options);
+        Self {
+            store: set.store.clone(),
+            runtime: Arc::new(MemoryRuntimeState::with_prompt_and_policy(set, policy)),
+        }
+    }
+
+    pub fn system_prompt(&self, base: &str) -> String {
+        memory::compose(
+            base,
+            &self.runtime.prompt.lock().expect("memory prompt lock").set,
+        )
+    }
+
+    pub fn queue_memory_note(&self, note: &str) {
+        self.runtime.queue_note(note);
+    }
+
+    pub(crate) fn reload_prompt(&self) {
+        let mut prompt = self.runtime.prompt.lock().expect("memory prompt lock");
+        let set = memory::load(prompt.set.load_options());
+        prompt.set = Arc::new(set);
     }
 
     pub fn state_store(&self) -> &Store {
@@ -31,23 +72,39 @@ impl FilesystemMemoryStore {
         let fact_type = memory.fact_type.as_str().to_owned();
         let importance = memory.resolved_importance();
         let retention_state = memory.retention_state(now).as_str().to_owned();
+        let activation = resolve_activation(&memory).as_str().to_owned();
         MemoryRecord {
             id: memory.id,
             revision: memory.revision,
+            created_at: memory_time(memory.created_at),
+            updated_at: memory_time(memory.updated_at),
             reference,
             name: memory.name,
             title: memory.title,
             description: memory.description,
             fact_type,
             scope,
+            activation,
+            volatility: memory
+                .volatility
+                .map(|value| value.as_str().to_owned())
+                .unwrap_or_default(),
+            subject_key: memory.subject_key,
+            expires_at: memory_time(memory.expires_at),
+            last_verified_at: memory_time(memory.last_verified_at),
+            keywords: memory.keywords,
             galaxy: memory.galaxy,
             importance,
+            strength: memory.strength,
+            last_used_at: memory_time(memory.last_used_at),
+            uses: memory.uses,
+            reviewed_at: memory_time(memory.reviewed_at),
             retention_state,
             body: memory.body.as_bytes().to_vec(),
         }
     }
 
-    fn request_name(&self, request: &MemorySaveRequest) -> String {
+    pub(crate) fn request_name(&self, request: &MemorySaveRequest) -> String {
         remember_request_name(&RememberRequest {
             id: request.id.clone(),
             expected_revision: request.expected_revision,
@@ -69,6 +126,50 @@ impl FilesystemMemoryStore {
             importance: request.importance,
             body: request.body.clone(),
         })
+    }
+
+    pub(crate) fn candidate(
+        &self,
+        request: MemorySaveRequest,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Result<(Memory, SaveOptions), MemoryToolError> {
+        let name = self.request_name(&request);
+        let expires_at = match &request.expires_at {
+            MemoryExpiry::Preserve | MemoryExpiry::Clear => None,
+            MemoryExpiry::At(value) => {
+                Some(parse_memory_expiry(value).ok_or(MemoryToolError::InvalidExpiry)?)
+            }
+        };
+        let scope = if request.scope.trim().is_empty() {
+            None
+        } else {
+            Some(normalize_fact_scope(&request.scope))
+        };
+        let options = SaveOptions {
+            expected_revision: request.expected_revision,
+            require_expected_revision: request.expected_revision > 0,
+            require_create: request.require_create,
+            clear_expiry: request.expires_at == MemoryExpiry::Clear,
+        };
+        let memory = Memory {
+            id: request.id,
+            name,
+            title: request.title,
+            description: request.description,
+            fact_type: normalize_type(&request.fact_type),
+            scope,
+            activation: normalize_activation(&request.activation),
+            volatility: normalize_volatility(&request.volatility),
+            subject_key: normalize_subject_key(&request.subject_key),
+            expires_at,
+            last_verified_at: request.verified.then_some(now),
+            keywords: request.keywords,
+            galaxy: normalize_galaxy(&request.galaxy),
+            importance: normalize_importance(request.importance),
+            body: MemoryBody::from(request.body.into_bytes()),
+            ..Memory::default()
+        };
+        Ok((memory, options))
     }
 }
 
@@ -179,58 +280,21 @@ impl MemoryStore for FilesystemMemoryStore {
         &self,
         request: MemorySaveRequest,
     ) -> Result<MemorySaveResult, Box<dyn std::error::Error + Send + Sync>> {
-        let name = self.request_name(&request);
-        let expires_at = match &request.expires_at {
-            MemoryExpiry::Preserve | MemoryExpiry::Clear => None,
-            MemoryExpiry::At(value) => Some(parse_memory_expiry(value).ok_or_else(|| {
-                Box::new(MemoryToolError::InvalidExpiry) as Box<dyn std::error::Error + Send + Sync>
-            })?),
-        };
         let now = chrono::Utc::now();
-        let scope = if request.scope.trim().is_empty() {
-            None
-        } else {
-            Some(normalize_fact_scope(&request.scope))
-        };
-        let fact_type: FactType = normalize_type(&request.fact_type);
-        let activation: Option<Activation> = normalize_activation(&request.activation);
-        let volatility: Option<Volatility> = normalize_volatility(&request.volatility);
-        let result = self.store.save_with_options(
-            Memory {
-                id: request.id,
-                name,
-                title: request.title,
-                description: request.description,
-                fact_type,
-                scope,
-                activation,
-                volatility,
-                subject_key: normalize_subject_key(&request.subject_key),
-                expires_at,
-                last_verified_at: request.verified.then_some(now),
-                keywords: request.keywords,
-                galaxy: normalize_galaxy(&request.galaxy),
-                importance: normalize_importance(request.importance),
-                body: MemoryBody::from(request.body.into_bytes()),
-                ..Memory::default()
-            },
-            SaveOptions {
-                expected_revision: request.expected_revision,
-                require_expected_revision: request.expected_revision > 0,
-                require_create: false,
-                clear_expiry: request.expires_at == MemoryExpiry::Clear,
-            },
-        )?;
+        let (candidate, options) = self.candidate(request, now)?;
+        let result = self.store.save_with_options(candidate, options)?;
         let saved_scope = result
             .memory
             .scope
             .unwrap_or_else(|| self.store.scope_for_path(&result.path));
         let reference = provider_reference(&result.memory);
+        let memory = self.record(result.memory, now);
         Ok(MemorySaveResult {
-            id: result.memory.id,
-            revision: result.memory.revision,
+            id: memory.id.clone(),
+            revision: memory.revision,
             scope: saved_scope.as_str().to_owned(),
             reference,
+            memory,
         })
     }
 
@@ -243,6 +307,10 @@ impl MemoryStore for FilesystemMemoryStore {
             archived: !path.as_os_str().is_empty(),
         })
     }
+}
+
+pub(crate) fn memory_time(value: Option<chrono::DateTime<chrono::Utc>>) -> Option<String> {
+    value.map(|time| time.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true))
 }
 
 fn provider_reference(memory: &Memory) -> String {

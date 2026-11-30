@@ -21,6 +21,7 @@ pub use reasonix_safety::permission::Policy;
 use reasonix_safety::permission::gate::{Checker, Verdict as SafetyVerdict};
 use reasonix_safety::permission::{Approver, Decision, GateError, Rule, subject};
 use reasonix_state::sessionstore::Session;
+use reasonix_tools::builtin::memory::MemoryRuntime;
 use serde_json::value::RawValue;
 
 use crate::sink::{Sink, kind, level, notice_code};
@@ -803,6 +804,7 @@ impl Approver for ApprovalBroker {
 /// The agent's per-call Gate seam backed by the composed safety gate.
 pub struct InteractiveGate {
     safety: Arc<reasonix_safety::permission::Gate>,
+    memory: Option<Arc<dyn MemoryRuntime>>,
 }
 
 impl InteractiveGate {
@@ -818,13 +820,50 @@ impl InteractiveGate {
                 policy_for_mode(base, config.mode),
                 approver,
             )),
+            memory: None,
         }
+    }
+
+    pub fn with_memory(mut self, memory: Arc<dyn MemoryRuntime>) -> Self {
+        self.memory = Some(memory);
+        self
     }
 
     /// The safety verdict with its refusal code (Go: `permission.VerdictOf`).
     pub fn verdict(&self, tool: &str, args: &serde_json::Value, read_only: bool) -> SafetyVerdict {
+        if low_risk_remember_allowed(&self.safety, self.memory.as_ref(), tool, args, read_only) {
+            return SafetyVerdict {
+                allow: true,
+                ..SafetyVerdict::default()
+            };
+        }
         composed_verdict(&self.safety, tool, args, read_only)
     }
+}
+
+fn low_risk_remember_allowed(
+    safety: &reasonix_safety::permission::Gate,
+    memory: Option<&Arc<dyn MemoryRuntime>>,
+    tool: &str,
+    args: &serde_json::Value,
+    read_only: bool,
+) -> bool {
+    if tool != "remember" || read_only {
+        return false;
+    }
+    let Some(memory) = memory else {
+        return false;
+    };
+    let Some(raw) = raw_args(args) else {
+        return false;
+    };
+    let asks = {
+        let policy = safety.policy.lock().expect("permission policy lock");
+        policy.mode != Decision::Deny
+            && !policy.read_only
+            && policy.decide(tool, read_only, &raw) == Decision::Ask
+    };
+    asks && memory.allow_low_risk_remember(args)
 }
 
 fn raw_args(args: &serde_json::Value) -> Option<Box<RawValue>> {
@@ -862,6 +901,7 @@ fn composed_verdict(
 
 pub struct HeadlessGate {
     safety: Arc<reasonix_safety::permission::Gate>,
+    memory: Option<Arc<dyn MemoryRuntime>>,
 }
 
 impl HeadlessGate {
@@ -872,7 +912,13 @@ impl HeadlessGate {
         policy.mode = base.mode;
         Self {
             safety: Arc::new(reasonix_safety::permission::Gate::new(policy, None)),
+            memory: None,
         }
+    }
+
+    pub fn with_memory(mut self, memory: Arc<dyn MemoryRuntime>) -> Self {
+        self.memory = Some(memory);
+        self
     }
 
     fn verdict(
@@ -881,6 +927,12 @@ impl HeadlessGate {
         args: &serde_json::Value,
         read_only: bool,
     ) -> crate::seams::GateVerdict {
+        if low_risk_remember_allowed(&self.safety, self.memory.as_ref(), tool, args, read_only) {
+            return crate::seams::GateVerdict {
+                allow: true,
+                ..crate::seams::GateVerdict::default()
+            };
+        }
         let Some(raw) = raw_args(args) else {
             return crate::seams::GateVerdict::default();
         };

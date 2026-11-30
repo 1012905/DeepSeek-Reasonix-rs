@@ -154,6 +154,7 @@ fn controller_with_policy(
         label: "m".to_owned(),
         approval,
         policy,
+        memory: None,
     })
 }
 

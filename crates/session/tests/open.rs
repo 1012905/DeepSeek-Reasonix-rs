@@ -17,7 +17,7 @@ use reasonix_session::hub::{
     Hub, HubOptions, HubPaths, RuntimeKit, RuntimeKitFactory, RuntimeSpec,
 };
 use reasonix_session::model::{HubRefusal, OpenRuntimeRequest, RuntimeId};
-use reasonix_state::memory::Store;
+use reasonix_state::memory::{Activation, Memory, Store};
 use reasonix_tools::abi::CallContext;
 use serde_json::json;
 
@@ -195,6 +195,46 @@ fn spec(endpoint: &str, workspace: &std::path::Path) -> RuntimeSpec {
         workspace_root: workspace.to_string_lossy().into_owned(),
         ..RuntimeSpec::default()
     }
+}
+
+#[tokio::test]
+async fn open_loads_project_memory_and_its_configured_prefix_budget() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let store = Store::store_for(tmp.path(), &workspace);
+    store
+        .save(Memory {
+            name: "pinned-runtime".into(),
+            description: "loaded at publish".into(),
+            activation: Some(Activation::Pinned),
+            body: "the pinned runtime body".into(),
+            ..Memory::default()
+        })
+        .expect("save memory");
+    let base = serve_responses(vec![chunked_sse(&[
+        &text_frame("done"),
+        r#"{"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}}"#,
+        "[DONE]",
+    ])])
+    .await;
+    let mut spec = spec(&base, &workspace);
+    spec.memory_options.pinned_budget_chars = 1800;
+    spec.memory_options.recall_limit = 9;
+    spec.memory_options.recall_max_chars = 3600;
+    let hub = hub_opening(tmp.path(), spec, PaneKit::shared());
+    let summary = hub
+        .open_runtime(OpenRuntimeRequest::default())
+        .expect("open");
+    let ctrl = hub
+        .turn_controller(RuntimeId(summary.id))
+        .expect("controller");
+
+    let transcript = ctrl.session().snapshot_with_version().0;
+    assert!(transcript[0].content.contains("the pinned runtime body"));
+    let memory = ctrl.memory().expect("memory runtime");
+    assert_eq!(memory.state_store().pinned_budget_chars, 1800);
+    assert!(!memory.state_store().dir.as_os_str().is_empty());
 }
 
 #[tokio::test]
@@ -717,5 +757,120 @@ async fn an_opened_runtime_injects_the_real_filesystem_memory_adapter() {
     let saved = store.read("project/hub-memory.md").unwrap().unwrap();
     assert_eq!(saved.body.as_bytes(), b"hub body");
     assert!(ctrl.agent().registry().get("memory").is_some());
+    assert!(ctrl.agent().registry().get("forget").is_some());
+}
+
+#[tokio::test]
+async fn an_opened_runtime_shares_one_memory_runtime_across_agent_gate_and_registry() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let pane = PaneKit::answerable(reasonix_agent::approval::ApprovalConfig {
+        mode: reasonix_agent::approval::mode::ASK,
+        timeout: std::time::Duration::from_millis(10),
+    });
+    let base = serve_responses(vec![
+        chunked_sse(&[
+            &tool_call_frame(
+                0,
+                "remember_1",
+                "remember",
+                r#"{"name":"project/shared.md","description":"shared","body":"held"}"#,
+            ),
+            &usage_frame(5, 5, "tool_calls"),
+            "[DONE]",
+        ]),
+        chunked_sse(&[&text_frame("done"), &usage_frame(8, 1, "stop"), "[DONE]"]),
+    ])
+    .await;
+    let hub = hub_opening(tmp.path(), spec(&base, &workspace), pane.clone());
+    hub.open_runtime(OpenRuntimeRequest {
+        root: workspace.to_string_lossy().into_owned(),
+        ..OpenRuntimeRequest::default()
+    })
+    .expect("runtime opened");
+    let ctrl = hub.turn_controller(RuntimeId("r1".into())).unwrap();
+    let receipt = ctrl.submit("remember this").await.expect("admitted");
+    assert!(receipt.error.is_none(), "{receipt:?}");
+
+    let memory = ctrl.memory().expect("shared memory runtime");
+    let suggestions = memory.memory_suggestions();
+    assert_eq!(suggestions.len(), 1);
+    assert_eq!(suggestions[0].id, "s1");
+    assert_eq!(suggestions[0].memory.name, "project/shared.md");
+    assert!(ctrl.pending_prompts().is_empty());
+    assert!(pane.sink.events_of("approval_request").is_empty());
+    assert!(pane.sink.events_of("tool_result").iter().any(|event| {
+        event
+            .tool
+            .as_ref()
+            .is_some_and(|tool| tool.output.starts_with("Held as suggestion s1:"))
+    }));
+    let store = Store::store_for(tmp.path(), &workspace);
+    assert!(store.read("project/shared.md").unwrap().is_none());
+}
+
+#[tokio::test]
+async fn auto_memory_policy_writes_without_holding_a_suggestion() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let pane = PaneKit::shared();
+    let base = serve_responses(vec![
+        chunked_sse(&[
+            &tool_call_frame(
+                0,
+                "remember_1",
+                "remember",
+                r#"{"name":"project/auto.md","description":"auto","body":"saved","type":"project"}"#,
+            ),
+            &usage_frame(5, 5, "tool_calls"),
+            "[DONE]",
+        ]),
+        chunked_sse(&[&text_frame("done"), &usage_frame(8, 1, "stop"), "[DONE]"]),
+    ])
+    .await;
+    let mut spec = spec(&base, &workspace);
+    spec.memory_policy.proactive = reasonix_tools::wiring::MemoryProactiveMode::Auto;
+    let hub = hub_opening(tmp.path(), spec, pane.clone());
+    hub.open_runtime(OpenRuntimeRequest {
+        root: workspace.to_string_lossy().into_owned(),
+        ..OpenRuntimeRequest::default()
+    })
+    .expect("runtime opened");
+    let ctrl = hub.turn_controller(RuntimeId("r1".into())).unwrap();
+    let receipt = ctrl.submit("remember this").await.expect("admitted");
+    assert!(receipt.error.is_none(), "{receipt:?}");
+    assert!(ctrl.memory().unwrap().memory_suggestions().is_empty());
+    let result = pane
+        .sink
+        .events_of("tool_result")
+        .into_iter()
+        .find_map(|event| event.tool)
+        .expect("tool result");
+    assert!(result.output.starts_with("Saved memory "), "{result:?}");
+    let store = Store::store_for(tmp.path(), &workspace);
+    let saved = store.read("project/auto.md").unwrap().expect("saved");
+    assert_eq!(
+        String::from_utf8_lossy(saved.body.as_bytes()).trim_end(),
+        "saved"
+    );
+}
+
+#[test]
+fn off_memory_policy_keeps_forget_but_omits_remember() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let mut spec = spec("http://127.0.0.1:9", &workspace);
+    spec.memory_policy.proactive = reasonix_tools::wiring::MemoryProactiveMode::Off;
+    let hub = hub_opening(tmp.path(), spec, PaneKit::shared());
+    hub.open_runtime(OpenRuntimeRequest {
+        root: workspace.to_string_lossy().into_owned(),
+        ..OpenRuntimeRequest::default()
+    })
+    .expect("runtime opened");
+    let ctrl = hub.turn_controller(RuntimeId("r1".into())).unwrap();
+    assert!(ctrl.agent().registry().get("remember").is_none());
     assert!(ctrl.agent().registry().get("forget").is_some());
 }

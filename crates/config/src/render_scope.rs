@@ -8,7 +8,7 @@
 //!
 //! The Rust `Config` models a subset of the reference sections. Sections the
 //! schema has not carried yet (`[network]`, `[environment]`, `[cli]`,
-//! `[tools.shell]`, `[lsp]`, `[browser]`, `[skills]`, `[memory]`,
+//! `[tools.shell]`, `[lsp]`, `[browser]`, `[skills]`,
 //! `[tools.background_jobs]`, `[remote]`, OTLP remote etc.) are gated here by
 //! scope decision only; their template bodies are a documented wip until the
 //! section lands in `model.rs`.
@@ -16,6 +16,7 @@
 use std::collections::BTreeMap;
 
 use crate::agent::AgentSection;
+use crate::memory::MemorySection;
 use crate::model::Config;
 use crate::plugin::PluginEntry;
 use crate::provider::ProviderEntry;
@@ -156,6 +157,44 @@ pub fn render_rule_list(rules: &[String]) -> String {
 /// (`render.go:814-820`).
 pub fn format_float(value: f64) -> String {
     format!("{value}")
+}
+
+fn render_memory_config(out: &mut String, memory: &MemorySection) {
+    out.push_str("[memory]\n");
+    if memory.pinned_budget_chars > 0 {
+        out.push_str(&format!(
+            "pinned_budget_chars = {}   # ceiling on total pinned-body characters in the cached prefix\n",
+            memory.pinned_budget_chars
+        ));
+    } else {
+        out.push_str("# pinned_budget_chars = 1500   # cap pinned guidance; unset = no ceiling, /memory reports the cost\n");
+    }
+    if memory.recall_limit > 0 {
+        out.push_str(&format!(
+            "recall_limit = {}   # facts automatic recall may inject per turn\n",
+            memory.recall_limit
+        ));
+    } else {
+        out.push_str("# recall_limit = 4   # facts automatic recall may inject per turn\n");
+    }
+    if !memory.proactive.trim().is_empty() {
+        out.push_str(&format!(
+            "proactive = {}   # ask|auto|off; whether the model asks before remembering, writes on its own, or is not offered the remember tool\n",
+            quote_toml_string(&memory.proactive)
+        ));
+    } else {
+        out.push_str(
+            "# proactive = \"ask\"   # ask|auto|off; whether the model asks before remembering\n",
+        );
+    }
+    if memory.recall_max_chars > 0 {
+        out.push_str(&format!(
+            "recall_max_chars = {}   # total size of that injection\n\n",
+            memory.recall_max_chars
+        ));
+    } else {
+        out.push_str("# recall_max_chars = 2400   # total size of that injection\n\n");
+    }
 }
 
 /// Writes `s` as a `"""` basic string that decodes back to `s`
@@ -654,6 +693,8 @@ pub fn render_toml_for_scope(
         }
     }
 
+    render_memory_config(&mut out, &c.memory);
+
     let delta = render_toml_project_delta(c);
     if !delta.is_empty() && scope == RenderScope::Project {
         out.push_str(&delta);
@@ -724,6 +765,31 @@ mod tests {
             &defaults,
             RenderScope::Full
         ));
+    }
+
+    #[test]
+    fn memory_template_renders_declared_axes_and_project_delta_omits_them() {
+        let defaults = Config::default();
+        let full = render_toml_for_scope(&defaults, RenderScope::User, "/u/config.toml");
+        assert!(full.contains("[memory]\n"));
+        assert!(full.contains("# pinned_budget_chars = 1500"));
+        assert!(full.contains("# recall_limit = 4"));
+        assert!(full.contains("# proactive = \"ask\""));
+        assert!(full.contains("# recall_max_chars = 2400"));
+        assert!(!full.lines().any(|line| line.starts_with("proactive =")));
+
+        let mut changed = Config::default();
+        changed.memory.pinned_budget_chars = 1200;
+        changed.memory.proactive = "auto".to_owned();
+        changed.memory.recall_limit = 6;
+        changed.memory.recall_max_chars = 3000;
+        let full = render_toml_for_scope(&changed, RenderScope::User, "/u/config.toml");
+        assert!(full.contains("pinned_budget_chars = 1200"));
+        assert!(full.contains("proactive = \"auto\""));
+        assert!(full.contains("recall_limit = 6"));
+        assert!(full.contains("recall_max_chars = 3000"));
+        assert!(!full.contains("# proactive = \"ask\""));
+        assert!(render_toml_project_delta(&changed).trim().is_empty());
     }
 
     #[test]

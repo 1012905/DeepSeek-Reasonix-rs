@@ -8,10 +8,13 @@
 //! agent never depends on a frontend.
 
 use reasonix_contract::eventwire::event::Event;
+use reasonix_contract::memory_recall::MemoryRecallAudit;
 
 /// Consumes a turn's events. `emit` must not block indefinitely.
 pub trait Sink: Send + Sync {
     fn emit(&self, e: Event);
+
+    fn record_memory_recall(&self, _a: MemoryRecallAudit) {}
 }
 
 /// Adapts a plain function (Go `FuncSink`).
