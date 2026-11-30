@@ -178,12 +178,9 @@ fn remove_env(key: &str) {
 mod tests {
     use super::*;
 
-    // The environment is process-wide, so the cases take turns.
-    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     #[test]
     fn the_isolation_redirects_the_user_scoped_paths() {
-        let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = testscope::serialise_home();
         let isolation = isolate_user_state().unwrap();
         let home = isolation.home().to_path_buf();
         assert!(home.is_dir());
@@ -220,7 +217,7 @@ mod tests {
 
     #[test]
     fn the_isolation_clears_the_inherited_root_overrides() {
-        let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = testscope::serialise_home();
         set_env("REASONIX_HOME", OsStr::new("/inherited/home"));
         set_env("REASONIX_STATE_HOME", OsStr::new("/inherited/state"));
         set_env("REASONIX_CACHE_HOME", OsStr::new("/inherited/cache"));
@@ -245,7 +242,7 @@ mod tests {
 
     #[test]
     fn the_isolation_installs_the_test_scope_home() {
-        let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = testscope::serialise_home();
         let isolation = isolate_user_state().unwrap();
         assert_eq!(
             testscope::home(),
@@ -255,7 +252,7 @@ mod tests {
 
     #[test]
     fn releasing_the_isolation_removes_the_home() {
-        let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = testscope::serialise_home();
         let home = {
             let isolation = isolate_user_state().unwrap();
             isolation.home().to_path_buf()

@@ -20,9 +20,14 @@
 #![forbid(unsafe_code)]
 
 pub mod agent;
+pub mod apikey_env;
 pub mod ccswitch;
+pub mod credential_source;
+pub mod credentials;
 pub mod delta;
 pub mod desktop;
+pub mod dotenv;
+pub mod edit_lock;
 pub mod language;
 pub mod load;
 pub mod mcp;
@@ -54,9 +59,34 @@ pub use agent::{
     AgentSection, DEFAULT_SYSTEM_PROMPT, default_plan_mode, default_system_prompt,
     normalize_reasoning_language,
 };
+pub use apikey_env::{
+    CredentialSlotError, PRIVATE_SLOT_PREFIX, PRIVATE_SLOT_SUFFIX, api_key_env_for,
+    free_api_key_env_for, is_private_credential_slot,
+};
+pub use credential_source::{
+    CredentialResolution, CredentialSource, CredentialSourceKind, credential_source_candidates,
+    env_file_value, infer_credential_source, same_credential_source, shadowed_credential_sources,
+};
+pub use credentials::{
+    CREDENTIAL_CLEARED_PREFIX, CredentialError, CredentialStoreMode, credential_cleared_line_key,
+    credential_line_key, credential_store_revision, env_file_has_cleared_key, env_file_has_value,
+    format_credential_line, is_credential_key, normalize_credential_store_mode,
+    parse_credential_lines, read_credential_file_lines, remove_credential_from_file,
+    set_credential, store_credentials_in_file, write_credential_file_lines,
+};
 pub use desktop::{
     DesktopSection, TelemetrySection, default_status_bar_items, normalize_cli_update_channel,
     normalize_desktop_update_channel, normalize_tool_approval_mode,
+};
+pub use dotenv::{
+    DotEnvError, DotEnvFile, detect_duplicate_keys, is_project_dot_env_control_key,
+    marshal_dot_env, parse_dot_env, project_dot_env_values, read_dot_env_file,
+};
+pub use edit_lock::{
+    CONFIG_EDIT_LOCK_TIMEOUT, ConfigEditLocks, ConfigEditTarget, EditLockError,
+    acquire_config_edit_lock, config_edit_lock_identity, config_edit_lock_path,
+    config_edit_lock_registry_dir, config_edit_lock_registry_dir_for, config_edit_path_key,
+    lock_config_files_edits,
 };
 pub use language::normalize_language;
 pub use load::ConfigError;
