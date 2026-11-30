@@ -1,14 +1,11 @@
 //! Environment probes and the `## Environment` prompt section (paths.md §10).
 //!
-//! Parity target: `internal/platform/environment`. A probe answers what a
-//! machine has installed, and its rendering sits inside the cache-stable system
-//! prompt, so the same facts must produce the same bytes across a boot, a
-//! rebuild, and the process that wrote the last snapshot.
+//! Parity target: `internal/platform/environment`. The rendering sits inside the
+//! cache-stable system prompt, so the same facts must produce the same bytes
+//! across a boot, a rebuild, and the process that wrote the last snapshot.
 //!
-//! The process facts a probe reads — the child environment, PATH, the clock and
-//! the timeout — arrive through [`ProbeHost`] rather than being read from the
-//! process: the credential filter belongs to PATHS-022, and a probe test has to
-//! be able to say what PATH was.
+//! The process facts arrive through [`ProbeHost`]: the credential filter over
+//! the child environment is PATHS-022's, and a probe test must say what PATH was.
 
 mod cache;
 mod format;
