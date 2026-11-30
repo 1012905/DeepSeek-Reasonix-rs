@@ -160,14 +160,16 @@ fn append_doc_surfaces_parent_creation_errors() {
     let blocker = tmp.path().join("blocker");
     fs::write(&blocker, b"not a directory").expect("write blocker");
     let error = append_doc(&blocker.join("REASONIX.md"), "new").expect_err("mkdir must fail");
+    // Go's Lstat answers ENOTDIR on Unix and IsNotExist on Windows, so the
+    // failing step is the destination inspect on one platform and the mkdir on
+    // the other; both leave the blocker untouched.
+    let expected_op = if cfg!(windows) {
+        "create memory doc directory"
+    } else {
+        "inspect memory doc destination"
+    };
     assert!(
-        matches!(
-            error,
-            Error::Io {
-                op: "create memory doc directory",
-                ..
-            }
-        ),
+        matches!(error, Error::Io { op, .. } if op == expected_op),
         "{error}"
     );
     assert_eq!(
@@ -242,6 +244,7 @@ fn append_doc_preserves_an_unreadable_file_and_writes_mode_0644() {
 
     let outside = tmp.path().join("outside.md");
     fs::write(&outside, b"keep me").expect("write symlink target");
+    fs::remove_file(&path).expect("remove mode fixture");
     symlink(&outside, &path).expect("replace fixture with symlink");
     assert!(append_doc(&path, "new").is_err());
     assert_eq!(fs::read(&outside).expect("read target"), b"keep me");

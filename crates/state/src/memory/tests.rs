@@ -904,7 +904,7 @@ fn legacy_frontmatter_yaml_nodes_match_go() {
 
 #[cfg(unix)]
 #[test]
-fn archive_reports_source_metadata_errors() {
+fn archive_reports_a_symlink_loop_as_a_fact_read_error() {
     use std::os::unix::fs::symlink;
 
     let tmp = tempdir();
@@ -915,7 +915,7 @@ fn archive_reports_source_metadata_errors() {
     let error = store
         .archive("alpha")
         .expect_err("a symlink loop is not absence");
-    assert_eq!(error.code(), "memory.io");
+    assert_eq!(error.code(), "memory.fact_read");
 }
 
 #[cfg(unix)]

@@ -575,7 +575,8 @@ pub(super) fn absolute_path(path: &Path) -> PathBuf {
     if path.as_os_str().is_empty() {
         return PathBuf::new();
     }
-    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    crate::checkpoint::path_clean::lexical_clean(&absolute)
 }
 
 fn real_directory(path: &Path) -> PathBuf {
