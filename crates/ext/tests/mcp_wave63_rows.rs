@@ -5,12 +5,16 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 
 use reasonix_ext::mcp::cache::schema_cache_key;
 use reasonix_ext::mcp::catalog::{
     PageFailure, RefreshCycle, TOOL_LIST_CHANGED_METHOD, TtlRefresh, clamp_tool_list_ttl,
     read_all_pages, schema_validation_error, tool_catalog_fingerprint,
+};
+use reasonix_ext::mcp::elicit::{
+    BadElicitation, ELICIT_ATTEMPTS, Elicit, ElicitFailure, ElicitReply, ElicitRequest,
+    ElicitRouter, ElicitStop, elicit, elicitation_reply, parse_elicitation,
 };
 use reasonix_ext::mcp::notifications::{
     NotificationHandler, SharedRouter, watches_tool_list_changes,
@@ -539,5 +543,148 @@ fn mcp_tool(name: &str) -> McpTool {
         input_schema: Some(serde_json::json!({"type": "object"})),
         output_schema: None,
         annotations: None,
+    }
+}
+
+#[test]
+fn mcp_029_a_form_is_refused_whole_rather_than_shown_short() {
+    let over_long = "m".repeat(2_001);
+    assert_eq!(
+        parse_elicitation(&json!({"message": over_long})).err(),
+        Some(BadElicitation::MessageTooLong),
+        "a message past the cap is not trimmed onto the card"
+    );
+    let mut properties = Map::new();
+    for index in 0..33 {
+        properties.insert(format!("f{index}"), json!({"type": "string"}));
+    }
+    assert_eq!(
+        parse_elicitation(&json!({"requestedSchema": {"properties": properties}})).err(),
+        Some(BadElicitation::Properties)
+    );
+}
+
+#[test]
+fn mcp_029_a_server_cannot_ask_through_a_mode_it_never_declared() {
+    assert_eq!(
+        parse_elicitation(&json!({"mode": "terminal"})).err(),
+        Some(BadElicitation::Mode {
+            mode: "terminal".to_string()
+        })
+    );
+    assert!(parse_elicitation(&json!({"mode": "form", "message": "ok"})).is_ok());
+}
+
+#[test]
+fn mcp_029_an_answer_is_put_back_three_times_with_the_reason_as_the_note() {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    struct Asking {
+        notes: Arc<std::sync::Mutex<Vec<String>>>,
+    }
+    impl Elicit for Asking {
+        fn elicit(&self, request: &ElicitRequest) -> Result<ElicitReply, ElicitStop> {
+            self.notes
+                .lock()
+                .expect("notes mutex")
+                .push(request.note.clone());
+            let mut values = BTreeMap::new();
+            values.insert("pick".to_string(), vec!["not a label".to_string()]);
+            Ok(ElicitReply {
+                declined: false,
+                action: "accept".to_string(),
+                values,
+            })
+        }
+    }
+    let asking = Asking {
+        notes: seen.clone(),
+    };
+    let params = json!({"message": "choose", "requestedSchema": {
+        "properties": {"pick": {"type": "string", "enum": ["a"], "enumNames": ["Alpha"]}}
+    }});
+    assert_eq!(
+        elicit(Some(&asking), "srv", &params).expect("cancel"),
+        json!({"action": "cancel"})
+    );
+    let notes = seen.lock().expect("notes mutex").clone();
+    assert_eq!(notes.len(), ELICIT_ATTEMPTS, "{notes:?}");
+    assert!(notes[0].is_empty(), "the first card carries no note");
+    assert!(
+        notes[1].contains("is not one of the choices"),
+        "the reason the last answer was refused reaches the next card: {:?}",
+        notes[1]
+    );
+}
+
+#[test]
+fn mcp_029_the_accepted_values_are_the_typed_ones_the_schema_asked_for() {
+    let params = json!({"requestedSchema": {
+        "properties": {
+            "pick": {"type": "string", "enum": ["a","b"], "enumNames": ["Alpha","Beta"]},
+            "count": {"type": "integer"},
+            "flag": {"type": "boolean"}
+        }
+    }});
+    struct Picking;
+    impl Elicit for Picking {
+        fn elicit(&self, _r: &ElicitRequest) -> Result<ElicitReply, ElicitStop> {
+            let mut values = BTreeMap::new();
+            values.insert("pick".to_string(), vec!["Beta".to_string()]);
+            values.insert("count".to_string(), vec!["42".to_string()]);
+            values.insert("flag".to_string(), vec!["No".to_string()]);
+            Ok(ElicitReply {
+                declined: false,
+                action: "accept".to_string(),
+                values,
+            })
+        }
+    }
+    assert_eq!(
+        elicit(Some(&Picking), "srv", &params).expect("accept"),
+        json!({"action": "accept", "content": {"pick": "b", "count": 42, "flag": false}}),
+        "the label is what the person saw, the value is what the server asked for"
+    );
+}
+
+#[test]
+fn mcp_029_one_form_is_open_at_a_time_on_a_router_that_sees_no_call() {
+    let router = ElicitRouter::new_arc();
+    let holding: Arc<dyn Elicit> = Arc::new(AnsweringOnce);
+    let _call = router.register(Some(holding));
+    let (elicitor, release) = router.claim().expect("a call is in flight");
+    assert!(
+        router.claim().is_none(),
+        "a second form gets nobody, which is a decline"
+    );
+    drop(release);
+    assert!(elicitor.elicit(&ElicitRequest::default()).is_ok());
+    assert!(router.claim().is_some());
+}
+
+#[test]
+fn mcp_029_the_reply_carries_who_caused_the_failure() {
+    let server_side = elicitation_reply(
+        Value::from(9),
+        elicit(None, "srv", &json!({"mode": "nope"})),
+    );
+    assert_eq!(
+        server_side["error"]["code"], -32602,
+        "the server wrote it wrong"
+    );
+    let client_side = elicitation_reply(Value::from(10), Err(ElicitFailure::Other("gone".into())));
+    assert_eq!(client_side["error"]["code"], -32603, "this client stopped");
+    assert_eq!(client_side["error"]["message"], "elicitation failed");
+}
+
+#[derive(Default)]
+struct AnsweringOnce;
+
+impl Elicit for AnsweringOnce {
+    fn elicit(&self, _request: &ElicitRequest) -> Result<ElicitReply, ElicitStop> {
+        Ok(ElicitReply {
+            declined: false,
+            action: "accept".to_string(),
+            values: BTreeMap::new(),
+        })
     }
 }
