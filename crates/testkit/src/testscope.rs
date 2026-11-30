@@ -7,6 +7,14 @@
 use std::sync::Mutex;
 
 static HOMES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static HOME_SERIAL: Mutex<()> = Mutex::new(());
+
+/// The turn-taking lock for the process-wide home and the environment that
+/// points at it. It is one global, so it has one serialiser: a lock declared
+/// beside each module's cases lets two modules mutate it at once.
+pub fn serialise_home() -> std::sync::MutexGuard<'static, ()> {
+    HOME_SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// The installed user-state home, or an empty string outside a test scope.
 pub fn home() -> String {
@@ -43,18 +51,15 @@ impl Drop for HomeScope {
 mod tests {
     use super::*;
 
-    // The installed home is process-wide, so the cases take turns.
-    static SERIAL: Mutex<()> = Mutex::new(());
-
     #[test]
     fn no_scope_has_no_home() {
-        let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = serialise_home();
         assert_eq!(home(), "");
     }
 
     #[test]
     fn an_installed_home_is_the_effective_one() {
-        let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = serialise_home();
         let scope = install_home("/tmp/one");
         assert_eq!(home(), "/tmp/one");
         drop(scope);
@@ -63,7 +68,7 @@ mod tests {
 
     #[test]
     fn nested_scopes_restore_in_reverse_order() {
-        let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = serialise_home();
         let outer = install_home("/tmp/outer");
         assert_eq!(home(), "/tmp/outer");
         let inner = install_home("/tmp/inner");
