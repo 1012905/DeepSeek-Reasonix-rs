@@ -13,6 +13,8 @@
 #![forbid(unsafe_code)]
 
 pub mod checkpoint;
+pub mod execgraph;
+pub mod execjournal;
 pub mod historycatalog;
 pub mod instruction;
 pub mod memory;

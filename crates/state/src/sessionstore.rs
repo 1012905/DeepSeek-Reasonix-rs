@@ -29,6 +29,7 @@ pub mod session_range;
 pub mod session_removal;
 pub mod sessionpreview;
 pub mod sessionv4;
+pub mod subagent_records;
 pub mod turn;
 pub mod v4_import;
 pub mod versions;
