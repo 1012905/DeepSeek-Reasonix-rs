@@ -30,6 +30,7 @@ pub mod desktop;
 pub mod dotenv;
 pub mod edit_lock;
 pub mod language;
+pub mod legacy;
 pub mod load;
 pub mod mcp;
 pub mod memory;
@@ -48,6 +49,7 @@ pub mod retired;
 pub mod roots;
 pub mod sandbox;
 pub mod secrets;
+pub mod support;
 pub mod serve;
 pub mod surgery;
 pub mod toml_doc;
@@ -93,6 +95,11 @@ pub use edit_lock::{
     lock_config_files_edits,
 };
 pub use language::normalize_language;
+pub use legacy::{
+    LegacyConfig, LegacyMcpServer, anonymous_mcp_name, is_official_deepseek_openai_endpoint,
+    legacy_plugins, migrate_legacy_base_url, normalize_transport, parse_legacy_config,
+    parse_legacy_mcp_spec, read_legacy_config,
+};
 pub use load::ConfigError;
 pub use mcp::{
     MCP_JSON_FILE, McpJsonError, apply_entry_to_server, merge_mcp_json, parse_mcp_servers_json,
@@ -129,6 +136,7 @@ pub use roots::{
 };
 pub use sandbox::{PermissionsSection, SandboxSection};
 pub use secrets::SecretsSection;
+pub use support::{SUPPORT_ITEMS, migrate_support_data};
 pub use serve::{AuthMode, ServeSection, host_serve_section};
 pub use toml_doc::parse_toml_doc;
 pub use tools::ToolsSection;

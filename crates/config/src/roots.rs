@@ -380,7 +380,7 @@ impl RootEnv {
         home.join(".env")
     }
 
-    fn legacy_os_support_dir(&self) -> PathBuf {
+    pub(crate) fn legacy_os_support_dir(&self) -> PathBuf {
         if !self.pinned_home_dir().as_os_str().is_empty() {
             return PathBuf::new();
         }
@@ -395,7 +395,7 @@ impl RootEnv {
         path
     }
 
-    fn legacy_xdg_config_paths(&self) -> Vec<PathBuf> {
+    pub(crate) fn legacy_xdg_config_paths(&self) -> Vec<PathBuf> {
         if !self.pinned_home_dir().as_os_str().is_empty() || cfg!(windows) {
             return Vec::new();
         }
@@ -415,7 +415,7 @@ impl RootEnv {
         paths
     }
 
-    fn legacy_user_config_path(&self) -> PathBuf {
+    pub(crate) fn legacy_user_config_path(&self) -> PathBuf {
         let dir = self.legacy_os_support_dir();
         if dir.as_os_str().is_empty() {
             return PathBuf::new();

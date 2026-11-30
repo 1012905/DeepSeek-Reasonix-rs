@@ -120,7 +120,7 @@ pub fn normalize_plugin_command_line(entry: &PluginEntry) -> (PluginEntry, bool)
     (entry, true)
 }
 
-fn should_split_plugin_command(original: &str, first: &str) -> bool {
+pub(crate) fn should_split_plugin_command(original: &str, first: &str) -> bool {
     let trimmed = original.trim_start();
     if trimmed.starts_with('"') || trimmed.starts_with('\'') {
         return true;
@@ -161,7 +161,7 @@ fn known_mcp_command_runner(command: &str) -> bool {
 
 /// Splits a static command line, refusing an unquoted Windows path that
 /// happens to carry spaces (mcp_command.go splitPluginCommandLine).
-fn split_plugin_command_line(command: &str) -> Option<Vec<String>> {
+pub(crate) fn split_plugin_command_line(command: &str) -> Option<Vec<String>> {
     if preserves_unquoted_windows_path(command) {
         return None;
     }
