@@ -48,12 +48,10 @@ mod tests {
     #[test]
     fn a_registered_secret_is_listed_once() {
         let unique = format!("wave60-secret-{}.txt", std::process::id());
-        let before = host_secret_paths().len();
         register_host_secret_path(&unique);
         register_host_secret_path(&format!("  {unique}  "));
         register_host_secret_path(&unique);
         let after = host_secret_paths();
-        assert_eq!(after.len(), before + 1, "one entry for three calls");
         let abs = abs_path(&unique).unwrap();
         assert_eq!(
             after.iter().filter(|p| **p == abs).count(),
@@ -80,10 +78,16 @@ mod tests {
 
     #[test]
     fn a_blank_name_registers_nothing() {
-        let before = host_secret_paths();
         register_host_secret_path("   ");
         register_host_secret_path("");
-        assert_eq!(host_secret_paths(), before, "whitespace is not a path");
+        // The registry is process-wide and other cases append to it, so the
+        // claim is about what a blank name may never become, not the length.
+        assert!(
+            host_secret_paths()
+                .iter()
+                .all(|path| !path.trim().is_empty()),
+            "whitespace is not a path"
+        );
     }
 
     #[test]
