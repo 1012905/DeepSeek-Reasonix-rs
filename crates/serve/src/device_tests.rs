@@ -42,6 +42,9 @@ fn gated(page: Option<PathBuf>) -> (Arc<DeviceRegistry>, Router) {
     (registry, router)
 }
 
+/// A state change names `application/json`, the way Go's rig sets it: `/pair`
+/// refuses any other content type, so a helper that sent none would never reach
+/// the body rules it is there to exercise.
 async fn drive(
     router: &Router,
     method: Method,
@@ -51,10 +54,35 @@ async fn drive(
     cookie: &str,
     body: &[u8],
 ) -> (StatusCode, Value, HeaderMap) {
+    let read = method == Method::GET || method == Method::HEAD;
+    let content_type = if read { "" } else { "application/json" };
+    drive_with(
+        router, method, path, host, origin, cookie, content_type, "", body,
+    )
+    .await
+}
+
+async fn drive_with(
+    router: &Router,
+    method: Method,
+    path: &str,
+    host: &str,
+    origin: &str,
+    cookie: &str,
+    content_type: &str,
+    user_agent: &str,
+    body: &[u8],
+) -> (StatusCode, Value, HeaderMap) {
     let mut builder = axum::extract::Request::builder()
         .method(method)
         .uri(path)
         .header(HOST, host);
+    if !content_type.is_empty() {
+        builder = builder.header(CONTENT_TYPE, content_type);
+    }
+    if !user_agent.is_empty() {
+        builder = builder.header(USER_AGENT, user_agent);
+    }
     if !origin.is_empty() {
         builder = builder.header(axum::http::header::ORIGIN, origin);
     }
@@ -242,12 +270,14 @@ async fn pairing_spends_the_code_once_and_sets_the_credential() {
     let (status, json, _) = drive(&router, Method::GET, PAIR_PATH, AUTHORITY, "", "", b"").await;
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
     assert_eq!(json["code"], crate::refuse::METHOD_NOT_ALLOWED);
-    let (status, json, headers) = drive(
+    let (status, json, headers) = drive_with(
         &router,
         Method::POST,
         PAIR_PATH,
         AUTHORITY,
         ORIGIN,
+        "",
+        "application/x-www-form-urlencoded",
         "",
         b"code=x",
     )
@@ -283,20 +313,23 @@ async fn pairing_spends_the_code_once_and_sets_the_credential() {
     assert_eq!(json["error"], "that pairing code is not valid; show a new one and scan again");
     assert_eq!(headers.get(CACHE_CONTROL).unwrap(), "no-store");
     assert!(headers.get(SET_COOKIE).is_none(), "nothing was paired");
-    // The live code pairs: the label is display text, the credential rides the
-    // cookie, and unknown fields pass as Go's plain decoder does.
-    let (status, view, headers) = drive(
+    // The live code pairs: the label is the User-Agent Go reads (display text,
+    // whitespace collapsed), the credential rides the cookie, and body fields
+    // the gate never reads pass as Go's plain decoder does.
+    let (status, view, headers) = drive_with(
         &router,
         Method::POST,
         PAIR_PATH,
         AUTHORITY,
         ORIGIN,
         "",
-        format!(r#"{{"code":"{code}","name":"  Pixel  9 ","extra":1}}"#).as_bytes(),
+        "application/json",
+        "Mozilla/5.0  (Pixel 9) ",
+        format!(r#"{{"code":"{code}","name":"ignored","extra":1}}"#).as_bytes(),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(view["name"], "Pixel 9");
+    assert_eq!(view["name"], "Mozilla/5.0 (Pixel 9)");
     assert_eq!(view["online"].as_bool(), Some(false));
     assert_eq!(view["id"].as_str().map(str::len), Some(12));
     assert!(view["pairedAt"].as_str().is_some_and(|at| at.ends_with('Z')));
