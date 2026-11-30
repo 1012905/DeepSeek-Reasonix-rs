@@ -126,6 +126,7 @@ pub(crate) async fn runtime_submit(
     // Go reads the first JSON value straight off the stream; the bounded
     // read stands in for that (the composer's lines are small — the strict
     // decode's cap bounds this route too).
+    let in_process = crate::inprocess::from_in_process(&request);
     let raw = match axum::body::to_bytes(request.into_body(), crate::refuse::BODY_LIMIT).await {
         Ok(raw) => raw,
         Err(_) => return crate::refuse::missing_field("input"),
@@ -154,10 +155,11 @@ pub(crate) async fn runtime_submit(
         return not_in_this_build("chip submission is not part of this build");
     }
     let trimmed = body.input.trim_start();
-    if trimmed.starts_with('!') {
-        // Every request this build serves arrives off a socket — the
-        // in-process mark does not exist (Go `refuseNetworkShell`), so a `!`
-        // line is refused whatever localShell says.
+    if trimmed.starts_with('!') && !in_process {
+        // A `!` command runs unconfined, which is a grant only a frontend in
+        // the kernel's own process holds (Go `refuseNetworkShell`). The mark is
+        // a transport extension, so localShell and every header a socket client
+        // can send say nothing here.
         return refuse_response(
             StatusCode::FORBIDDEN,
             &Reason::new(
@@ -165,6 +167,9 @@ pub(crate) async fn runtime_submit(
                 "shell commands are unavailable over HTTP",
             ),
         );
+    }
+    if trimmed.starts_with('!') {
+        return not_in_this_build("shell execution is not part of this build");
     }
     if trimmed.starts_with('/') {
         // Go intercepts three settings verbs at this handler and hands the

@@ -62,9 +62,9 @@ const TOKEN_BYTE_LEN: usize = 32;
 /// `POST /auth/token` bodies are capped at 8KiB (auth.go handleTokenBootstrap).
 const TOKEN_BOOTSTRAP_BODY_LIMIT: usize = 8 << 10;
 
-/// Request extension marking a caller some boundary already authenticated
-/// (Go `withHostGated`): the loopback gate, or — later waves — the in-process
-/// transport or a paired device. `proven_operator` reads it.
+/// Request extension marking a caller the loopback gate authenticated (Go
+/// `withHostGated`); `proven_operator` reads it beside the in-process transport
+/// and a paired device.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct HostGated;
 
@@ -689,11 +689,14 @@ fn percent_decode_path(path: &str) -> Vec<u8> {
 // hostGuard, csrfGuard, mutationGate.
 // ---------------------------------------------------------------------------
 
-/// Go `provenOperator`: a request some boundary already authenticated — here,
-/// the loopback gate's mark (the in-process transport and paired devices are
-/// later-wave machines).
+/// Go `provenOperator`: a request some boundary already authenticated — the
+/// loopback gate's mark, the in-process transport, or a paired device that came
+/// through the device gate. None of the three is a header, so a socket client
+/// cannot claim any of them.
 pub(crate) fn proven_operator(request: &Request) -> bool {
     request.extensions().get::<HostGated>().is_some()
+        || request.extensions().get::<crate::inprocess::InProcess>().is_some()
+        || crate::reach::device_of(request).is_some()
 }
 
 /// Go `authGate.hostGuard`: while authentication is off, the Host header must
