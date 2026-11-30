@@ -25,6 +25,7 @@ use super::bashrun::{CancelToken, RunError, go_duration_text, run_foreground};
 use super::confine::SessionTempSource;
 use super::grep::timeout as tool_timeout;
 use crate::abi::{CallContext, Tool, ToolResult};
+use crate::progress::progress_from;
 use crate::refusal::Refusal;
 use crate::shell::DetailedExecutor;
 use crate::shell::{
@@ -340,6 +341,7 @@ impl BashTool {
     #[allow(clippy::result_large_err)]
     fn run_detailed(
         &self,
+        ctx: &CallContext,
         args: &Value,
         cancel: Option<&CancelToken>,
     ) -> Result<DetailedResult, BashError> {
@@ -497,7 +499,7 @@ impl BashTool {
                 env: cmd_env,
                 timeout: self.foreground_timeout(p.timeout_seconds),
                 wait_delay: Duration::from_secs(5),
-                progress: None,
+                progress: progress_from(ctx),
             },
             cancel,
         );
@@ -637,7 +639,7 @@ impl Tool for BashTool {
 
     fn execute(&self, ctx: &CallContext, args: &Value) -> ToolResult {
         let cancel = cancel_from(ctx);
-        match self.run_detailed(args, cancel.as_ref()) {
+        match self.run_detailed(ctx, args, cancel.as_ref()) {
             Ok(res) => Ok(res.output),
             Err(err) => match &err.refusal {
                 Some(refusal) => Err(Box::new(refusal.clone())),
@@ -669,7 +671,7 @@ impl DetailedExecutor for BashTool {
         args: &Value,
     ) -> Result<DetailedResult, ToolResult> {
         let cancel = cancel_from(ctx);
-        match self.run_detailed(args, cancel.as_ref()) {
+        match self.run_detailed(ctx, args, cancel.as_ref()) {
             Ok(res) => Ok(res),
             Err(err) => Err(Err(Box::new(err))),
         }

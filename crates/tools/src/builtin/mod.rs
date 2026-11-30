@@ -30,6 +30,7 @@ pub mod glob;
 pub mod globengine;
 pub mod goalreport;
 pub mod grep;
+pub mod host_subject;
 pub mod listdir;
 pub mod memory;
 pub mod movefile;
@@ -322,8 +323,8 @@ pub use browser::{
     BROWSER_READ_TOOL_NAME, BrowserActTool, BrowserFailure, BrowserHost, BrowserOpenTool,
     BrowserReadTool, BrowserStep, Changes, Dialog, LogEntry, Request, Snapshot, TabInfo,
     browser_act_tool, browser_host_from, browser_open_tool, browser_read_tool, browser_tools,
-    human_bytes, render_changes, render_found, render_logs, render_requests, render_snapshot,
-    render_tabs, request_line, tab_line,
+    human_bytes, origin_of, render_changes, render_found, render_logs, render_requests,
+    render_snapshot, render_tabs, request_line, tab_line,
 };
 pub use chartspec::{
     CODE_COLUMN_UNKNOWN, CODE_LIMIT_EXCEEDED, CODE_SCHEMA_INVALID, CODE_SPEC_VERSION_UNSUPPORTED,
@@ -331,11 +332,13 @@ pub use chartspec::{
 };
 pub use computer::{
     ActResult as ComputerActResult, App, COMPUTER_ACT_DESCRIPTION, COMPUTER_ACT_TOOL_NAME,
-    COMPUTER_READ_DESCRIPTION, COMPUTER_READ_TOOL_NAME, ComputerActTool, ComputerHost,
-    ComputerReadTool, ComputerStep, Effect, Modal, Rect, Snapshot as ComputerSnapshot, StepResult,
-    Window, computer_act_tool, computer_host_from, computer_read_tool, computer_tools,
-    pointer_steps, render_apps, render_computer_snapshot, render_effect, screenshot_caption,
+    COMPUTER_APPS_SUBJECT, COMPUTER_READ_DESCRIPTION, COMPUTER_READ_TOOL_NAME, ComputerActTool,
+    ComputerHost, ComputerReadTool, ComputerStep, Effect, Modal, Rect,
+    Snapshot as ComputerSnapshot, StepResult, Window, computer_act_tool, computer_host_from,
+    computer_read_tool, computer_tools, pointer_steps, render_apps, render_computer_snapshot,
+    render_effect, screenshot_caption,
 };
+pub use host_subject::host_subject_args;
 pub use media::{
     READ_VIDEO_DESCRIPTION, READ_VIDEO_TOOL_NAME, RENDER_CHART_DESCRIPTION, RENDER_CHART_TOOL_NAME,
     ReadVideoTool, RenderChartTool, VideoHost, VideoInfo, media_tools, normalize_frame_count,

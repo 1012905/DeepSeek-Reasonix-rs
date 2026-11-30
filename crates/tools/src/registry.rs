@@ -802,6 +802,10 @@ pub fn reach_of(tool: &dyn Tool) -> u8 {
 /// project list and marks them trusted (Go `ApprovalScopeOpenProjects`).
 pub const APPROVAL_SCOPE_OPEN_PROJECTS: &str = "open_projects";
 
+/// `unattended_attempts`: approving starts attempts that make their own tool
+/// calls without asking again (Go `ApprovalScopeUnattendedAttempts`).
+pub const APPROVAL_SCOPE_UNATTENDED_ATTEMPTS: &str = "unattended_attempts";
+
 /// A tool whose approval authorizes more than the call itself. The scope is
 /// a code a frontend renders in the reader's language; the person approving
 /// has to be able to see what it covers (Go `ApprovalScoper`).
