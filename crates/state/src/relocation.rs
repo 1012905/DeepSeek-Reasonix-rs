@@ -71,12 +71,13 @@ pub fn adopt_relocated_state_entries(
         let name: &str = name;
         let src = home.join(name);
         let dst = state.join(name);
-        // A link or junction points at data this run does not own; copying
-        // nothing and renaming it would disable that data.
+        // A link or junction points at data this run does not own, and a
+        // socket or device is not data at all; copying nothing and renaming
+        // either would disable it.
         let Ok(meta) = fs::symlink_metadata(&src) else {
             continue;
         };
-        if meta.file_type().is_symlink() {
+        if meta.file_type().is_symlink() || !(meta.is_file() || meta.is_dir()) {
             continue;
         }
         match adopt_entry(name, &src, &dst) {
