@@ -427,6 +427,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_shell_line_from_the_in_process_transport_is_not_a_network_refusal() {
+        // The grant belongs to the transport, not to the body or a header: the
+        // same line off a socket is the 403, and through the in-process client
+        // it reaches the shell machine (unported) instead of refusing.
+        let client =
+            crate::inprocess::InProcessClient::new(command_router(Some(dead_controller())));
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(
+            axum::http::header::CONTENT_TYPE,
+            axum::http::HeaderValue::from_static("application/json"),
+        );
+        let response = client
+            .request(
+                axum::http::Method::POST,
+                "/submit",
+                headers,
+                Body::from(br#"{"input":"!ls"}"#.to_vec()),
+            )
+            .await;
+        assert_ne!(response.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            text_of(response).await,
+            "shell execution is not part of this build\n"
+        );
+    }
+
+    #[tokio::test]
     async fn a_second_submit_while_admission_holds_answers_409() {
         let ctrl = dead_controller();
         // The route does the same swap; holding it here is what a turn in
