@@ -5,6 +5,7 @@
 mod credpaths;
 mod diagnostic;
 mod endpoint;
+mod hostsecrets;
 mod url;
 
 pub use credpaths::{
@@ -20,3 +21,4 @@ pub use endpoint::{
     ENDPOINT_REDACTED, credential_key, credential_value, redact_args, redact_config_map,
     redact_config_value, redact_endpoint,
 };
+pub use hostsecrets::{host_secret_paths, register_host_secret_path};
