@@ -63,6 +63,7 @@ pub mod session_new;
 pub mod session_open;
 pub mod session_prompt;
 pub mod session_rebuild;
+pub mod session_registry;
 pub mod session_state;
 pub mod session_steer;
 pub mod sidecar;
@@ -73,8 +74,10 @@ pub mod terminal_runner;
 pub mod tool_admission;
 pub mod tool_approval;
 pub mod update;
+pub mod update_sink;
 pub mod usage;
 pub mod usage_quote;
+pub mod vendor_router;
 pub mod wire;
 
 // wave36-acp-b: ACP-038/040/041/043/045 modules, appended without touching the
