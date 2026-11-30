@@ -66,7 +66,10 @@ pub fn restore<R: tauri::Runtime>(
     let Ok(url) = origin.parse::<tauri::Url>() else {
         return false;
     };
-    let jar = window.cookies_for_url(url).unwrap_or_default();
+    // A jar that cannot be read is not a jar the credential was removed from.
+    let Ok(jar) = window.cookies_for_url(url) else {
+        return false;
+    };
     let reason = restore_reason(&jar, token);
     if reason == "held" {
         return false;
