@@ -65,12 +65,31 @@ pub(crate) struct RouterState {
     pub(crate) auth: Arc<AuthGate>,
     pub(crate) page: Option<PathBuf>,
     pub(crate) on_tree_changed: Option<Arc<dyn Fn() + Send + Sync>>,
+    pub(crate) wire_logs: Arc<WireLogs>,
+}
+
+/// One wire log per open runtime (Go `Server.wire`): the writer remembers what
+/// it has already witnessed refusing, and that memo belongs to the runtime
+/// whose log it is, not to the request.
+#[derive(Default)]
+pub(crate) struct WireLogs {
+    logs: std::sync::Mutex<std::collections::HashMap<String, Arc<crate::wirelog::WireLog>>>,
+}
+
+impl WireLogs {
+    fn for_runtime(&self, id: &str) -> Arc<crate::wirelog::WireLog> {
+        let mut logs = self.logs.lock().unwrap_or_else(|e| e.into_inner());
+        logs.entry(id.to_owned())
+            .or_insert_with(|| Arc::new(crate::wirelog::WireLog::new()))
+            .clone()
+    }
 }
 
 /// Assembles the hub router with the Go middleware order, outermost first:
 /// loopback gate -> log -> auth -> hostGuard -> withPage -> csrfGuard ->
-/// mutationGate -> watchTreeWrites -> routes, with the panic catch (OPT-003)
-/// wrapped around everything net/http would have recovered.
+/// mutationGate -> watchTreeWrites -> hostOnly(hostMux, mux) -> routes, with
+/// the panic catch (OPT-003) wrapped around everything net/http would have
+/// recovered.
 pub fn build_router(hub: Arc<Hub>, cfg: RouterConfig) -> Router {
     let token = cfg.token.trim().to_owned();
     let auth = Arc::new(match AuthGate::none(&token) {
@@ -98,6 +117,7 @@ pub(crate) fn build_router_with_auth(
         auth: auth.clone(),
         page: cfg.page_dir.clone(),
         on_tree_changed: cfg.on_tree_changed.clone(),
+        wire_logs: Arc::new(WireLogs::default()),
     };
 
     let routes = Router::new()
@@ -112,6 +132,17 @@ pub(crate) fn build_router_with_auth(
             post(close_runtime).fallback(method_not_allowed_response),
         )
         .route("/tree", get(get_tree).fallback(method_not_allowed_response))
+        // Go's device routes are answered by the device gate; a request that
+        // reached the kernel through the host's own boundary has no pairing to
+        // report, which is what the page reads the 404 as (hub.go:549-550).
+        .route(
+            "/device",
+            get(not_a_device_response).fallback(method_not_allowed_response),
+        )
+        .route(
+            "/device/leave",
+            post(not_a_device_response).fallback(method_not_allowed_response),
+        )
         // Go's pattern "/rt/{id}/" matches the bare prefix and anything
         // under it. "/rt/{id}" without the slash falls to routeDefault,
         // as there. The id is read off the path because the two shapes
@@ -119,6 +150,9 @@ pub(crate) fn build_router_with_auth(
         .route("/rt/{id}/", any(route_runtime))
         .route("/rt/{id}/{*rest}", any(route_runtime))
         .fallback(route_default)
+        // Go mounts the two muxes through `hostOnly(hostMux, mux)` — the
+        // innermost layer, so a paired device never reaches the window's own.
+        .layer(middleware::from_fn(crate::reach::host_only_split))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             watch_tree_writes_middleware,
@@ -195,6 +229,12 @@ async fn log_middleware(request: Request, next: Next) -> Response {
 
 async fn method_not_allowed_response() -> Response {
     crate::refuse::method_not_allowed()
+}
+
+/// Go `notADevice` on the hub mux (hub.go:549-550): the device routes answered
+/// for a client that reached the kernel through the host's own boundary.
+async fn not_a_device_response() -> Response {
+    crate::device::not_a_device()
 }
 
 /// Go `writeJSON`: `application/json` plus the encoder's trailing newline.
@@ -292,7 +332,11 @@ async fn route_runtime(State(state): State<RouterState>, request: Request) -> Re
     let Some(runtime) = state.hub.runtimes().into_iter().find(|rt| rt.id == id) else {
         return not_found("runtime", id);
     };
-    let router = runtime_routes(state.hub.clone(), &runtime);
+    let router = runtime_routes(
+        state.hub.clone(),
+        &runtime,
+        state.wire_logs.for_runtime(&runtime.id),
+    );
     // Strip the runtime prefix (Go StripPrefix): "/rt/r1/events" reaches the
     // runtime mux as "/events". The bare "/rt/r1" never gets here — the
     // hub-level routes only match the trailing-slash shapes.
@@ -321,6 +365,7 @@ async fn route_runtime(State(state): State<RouterState>, request: Request) -> Re
 pub(crate) fn runtime_routes(
     hub: Arc<Hub>,
     runtime: &reasonix_session::model::RuntimeSummary,
+    wire: Arc<crate::wirelog::WireLog>,
 ) -> Router {
     let runtime_id = reasonix_session::model::RuntimeId(runtime.id.clone());
     let ctrl = hub.turn_controller(runtime_id.clone());
@@ -334,7 +379,8 @@ pub(crate) fn runtime_routes(
             memory,
             reasonix_config::user_config_path(),
         ))
-        .merge(crate::commands::command_routes(ctrl))
+        .merge(crate::commands::command_routes(ctrl.clone()))
+        .merge(crate::wirelog::trajectory_routes(wire, ctrl))
 }
 
 /// Go `s.sessions` (sessions_list.go): the runtime's own workspace names
@@ -371,7 +417,11 @@ async fn serve_mounted(router: Router, request: Request) -> Response {
 /// since "/" is public in token mode so a bare shell can bootstrap.
 async fn route_default(State(state): State<RouterState>, request: Request) -> Response {
     if let Some(runtime) = state.hub.runtimes().into_iter().next() {
-        let router = runtime_routes(state.hub.clone(), &runtime);
+        let router = runtime_routes(
+            state.hub.clone(),
+            &runtime,
+            state.wire_logs.for_runtime(&runtime.id),
+        );
         return serve_mounted(router, request).await;
     }
     let page = (request.method() == Method::GET
