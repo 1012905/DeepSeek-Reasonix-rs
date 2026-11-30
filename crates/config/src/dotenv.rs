@@ -73,10 +73,7 @@ pub fn parse_dot_env(text: &str) -> Result<BTreeMap<String, String>, DotEnvError
     let normalized = text.replace("\r\n", "\n");
     let mut values = BTreeMap::new();
     let mut rest = normalized.as_str();
-    loop {
-        let Some(statement) = statement_start(rest) else {
-            break;
-        };
+    while let Some(statement) = statement_start(rest) {
         let (key, after_key) = locate_key_name(statement)?;
         let (value, after_value) = extract_var_value(after_key, &values)?;
         values.insert(key, value);
@@ -198,10 +195,10 @@ fn statement_start(src: &str) -> Option<&str> {
 /// The key of the statement and the text after its separator.
 fn locate_key_name(src: &str) -> Result<(String, &str), DotEnvError> {
     let mut src = src.trim_start();
-    if let Some(rest) = src.strip_prefix("export") {
-        if rest.starts_with(' ') || rest.starts_with('\t') {
-            src = rest.trim_start();
-        }
+    if let Some(rest) = src.strip_prefix("export")
+        && (rest.starts_with(' ') || rest.starts_with('\t'))
+    {
+        src = rest.trim_start();
     }
     let mut key_end: Option<usize> = None;
     for (index, ch) in src.char_indices() {

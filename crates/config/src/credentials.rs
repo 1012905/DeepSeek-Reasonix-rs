@@ -339,10 +339,10 @@ pub fn set_credential(
     if value.contains(['\r', '\n']) {
         return Err(CredentialError::NewlineValue(key.to_owned()));
     }
-    if let Some(expected) = expected_revision {
-        if expected.is_empty() || credential_store_revision(path) != expected {
-            return Ok((path.to_path_buf(), false));
-        }
+    if let Some(expected) = expected_revision
+        && (expected.is_empty() || credential_store_revision(path) != expected)
+    {
+        return Ok((path.to_path_buf(), false));
     }
     let mut assignments = BTreeMap::new();
     assignments.insert(key.to_owned(), value.to_owned());
