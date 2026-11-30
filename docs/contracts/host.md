@@ -306,6 +306,10 @@ No intentional breaks in this area. Notes for the Rust implementation:
 3. **Update handoffs** — `MaybeRunMacHandoff` / `MaybeRunTreeHandoff` internals are a platform surface (M5); this contract fixes only their precedence slot: they run before flag parsing, may take over the process, and their child argv must never reach the host flag parser.
 4. **Electron shell out of scope** — every §7 behavior is implemented by the existing JS; the Rust side is accepted when the unchanged shell passes its desktop smoke (AGENTS.md §8.1 Desktop rows).
 5. **`schedulerun.Exec`** — the schedule child entry is part of the host binary's surface; its internals belong to the scheduler contract (frozen with the session/runtime area), not re-inventable ad hoc.
+6. **The shell is the Tauri crate** — §2.2-2.4 and §7.2-7.5 are the shell's own behavior, so in the Rust tree they live in `desktop-tauri/src-tauri` and the host binary only emits what they read. The HOST rows name the crate that owns the behavior.
+7. **The jar is read on a beat** — the webview offers no cookie-change event, so the shell reads the jar on a short beat to put a removed credential back, and a refusal from the origin re-reads it. The cookie itself is the Go shape: `reasonix_token`, `path: /`, `httpOnly`, `secure: false`, `sameSite: strict`, no expiry.
+8. **The lock is a file and a socket** — the identity is only known at runtime, so the profile lock is a file in the identity-scoped profile and the holder answers on a loopback socket the second launch asks it on. A file whose port no longer answers belongs to a launch that died, and the next launch takes it over.
+9. **The marker keeps the Go shape** — `unexpected-host-exit.json` carries `at`, `code`, `signal` and `crashFile`, and the moment is ISO 8601 in UTC. The Rust shell scopes its log and config directories by the identity, where Go scopes the whole `userData` directory.
 
 ## 9. Proposed ledger rows
 

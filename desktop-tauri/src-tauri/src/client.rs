@@ -1,10 +1,12 @@
 // The shell's own route to the kernel, from the process that holds the
 // credential. Routing these through the page would put the token within its
 // reach for nothing beyond convenience.
+use std::sync::Arc;
 use std::time::Duration;
 
 pub const TOKEN_COOKIE: &str = "reasonix_token";
 const TIMEOUT: Duration = Duration::from_secs(5);
+const REFUSED: u16 = 403;
 
 #[derive(Clone)]
 pub struct KernelClient {
@@ -12,6 +14,7 @@ pub struct KernelClient {
     token: String,
     agent: ureq::Agent,
     streamer: ureq::Agent,
+    refusal: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 pub struct Answer {
@@ -33,6 +36,20 @@ impl KernelClient {
                 .timeout_connect(TIMEOUT)
                 .redirects(0)
                 .build(),
+            refusal: None,
+        }
+    }
+
+    /// What to do when the gate refuses a request from this origin: the
+    /// credential the page carries may have gone, and the shell holds it.
+    pub fn on_refusal(mut self, hook: impl Fn() + Send + Sync + 'static) -> Self {
+        self.refusal = Some(Arc::new(hook));
+        self
+    }
+
+    fn refused(&self) {
+        if let Some(hook) = &self.refusal {
+            hook();
         }
     }
 
@@ -57,6 +74,9 @@ impl KernelClient {
         let body = response
             .into_string()
             .map_err(|e| format!("reading the kernel's answer: {e}"))?;
+        if status == REFUSED {
+            self.refused();
+        }
         Ok(Answer { status, body })
     }
 
@@ -81,6 +101,9 @@ impl KernelClient {
         let body = response
             .into_string()
             .map_err(|e| format!("reading the kernel's answer: {e}"))?;
+        if status == REFUSED {
+            self.refused();
+        }
         Ok(Answer { status, body })
     }
 
@@ -182,6 +205,24 @@ mod tests {
             .expect("answers");
         assert_eq!(answer.status, 404);
         assert_eq!(answer.body, body);
+        handle.join().expect("server");
+    }
+
+    #[test]
+    fn a_refusal_from_the_origin_is_told_to_the_shell() {
+        let reply =
+            "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string();
+        let (origin, handle) = serve_once(reply);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let client = KernelClient::new(origin, "t".into()).on_refusal(move || {
+            let _ = tx.send(());
+        });
+        let answer = client.get("/x").expect("answers");
+        assert_eq!(answer.status, 403);
+        assert!(
+            rx.recv_timeout(Duration::from_secs(5)).is_ok(),
+            "a refusal is the moment the credential is checked"
+        );
         handle.join().expect("server");
     }
 

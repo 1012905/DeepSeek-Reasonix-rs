@@ -9,10 +9,13 @@ mod browser;
 mod capture;
 mod client;
 mod commands;
+mod credential;
 #[cfg(windows)]
 mod dropwin;
 mod graphics;
 mod host;
+mod hostexit;
+mod instance;
 mod layout;
 mod links;
 mod logs;
@@ -35,14 +38,12 @@ fn scratch(name: &str) -> std::path::PathBuf {
     dir
 }
 
+use std::sync::atomic::Ordering;
 use tauri::Manager;
 use tauri_plugin_window_state::StateFlags;
 
 fn main() {
     let app = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-            boot::show_main(app)
-        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(
@@ -96,6 +97,21 @@ fn main() {
             shortcut::close(app);
             browser::shutdown(app);
             app.state::<boot::Lease>().release();
+            instance::release();
+        }
+        tauri::RunEvent::ExitRequested { api, code, .. } => {
+            // Before the handshake the window is not the kernel's, so the
+            // launch decides for itself whether it goes on (host.md §7.5).
+            if code.is_none() && !app.state::<boot::Lease>().handshaken.load(Ordering::SeqCst) {
+                api.prevent_exit();
+            }
+        }
+        tauri::RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::Destroyed,
+            ..
+        } if boot::window_closed(app, &label) => {
+            app.exit(0);
         }
         #[cfg(target_os = "macos")]
         tauri::RunEvent::Reopen { .. } => boot::show_main(app),
