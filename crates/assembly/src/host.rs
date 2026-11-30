@@ -213,6 +213,14 @@ pub fn instance_id() -> String {
     instance_id_for(&serve::boot::reasonix_home_dir().to_string_lossy())
 }
 
+pub use reasonix_platform::fatallog::FatalLog;
+
+/// Go `crashreport.InstallFatalLog`: the launch's crash file, kept or removed
+/// by the exit code the host returns.
+pub fn install_fatal_log(crash_dir: &Path, version: &str) -> FatalLog {
+    reasonix_platform::fatallog::install(crash_dir, version)
+}
+
 pub fn instance_id_for(home: &str) -> String {
     const PREFIX: &str = "io.reasonix.studio";
     let trimmed = home.trim();
@@ -242,17 +250,23 @@ pub fn instance_id_for(home: &str) -> String {
 /// not exist; the walk-through-nearest-existing-ancestor of the reference is
 /// state-crate machinery this crate must not reach (frozen dependency
 /// policy), so a not-yet-created home hashes as spelled (OPEN_QUESTIONS §8).
-fn canonical_existing(path: &str) -> Option<String> {
+pub(crate) fn physical_path(path: &Path) -> Option<PathBuf> {
     let resolved = std::fs::canonicalize(path).ok()?;
-    let mut key = resolved.to_string_lossy().into_owned();
-    if cfg!(windows) {
-        if let Some(stripped) = key.strip_prefix("\\\\?\\UNC\\") {
-            key = format!("\\\\{}", stripped);
-        } else if let Some(stripped) = key.strip_prefix("\\\\?\\") {
-            key = stripped.to_string();
-        }
+    if !cfg!(windows) {
+        return Some(resolved);
     }
-    Some(key)
+    let key = resolved.to_string_lossy().into_owned();
+    if let Some(stripped) = key.strip_prefix("\\\\?\\UNC\\") {
+        return Some(PathBuf::from(format!("\\\\{stripped}")));
+    }
+    if let Some(stripped) = key.strip_prefix("\\\\?\\") {
+        return Some(PathBuf::from(stripped));
+    }
+    Some(resolved)
+}
+
+fn canonical_existing(path: &str) -> Option<String> {
+    physical_path(Path::new(path)).map(|p| p.to_string_lossy().into_owned())
 }
 
 fn hex(bytes: &[u8]) -> String {

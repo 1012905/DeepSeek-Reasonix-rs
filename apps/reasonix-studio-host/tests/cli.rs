@@ -16,6 +16,17 @@ fn run(args: &[&str]) -> i32 {
     out.status.code().unwrap_or(-1)
 }
 
+/// A scratch tree under the workspace target directory, which is writable on
+/// every runner where the system temp path may not be.
+fn scratch(name: &str) -> std::path::PathBuf {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/tmp/host-cli")
+        .join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create scratch dir");
+    dir
+}
+
 #[test]
 fn an_undefined_flag_exits_two_with_usage() {
     let out = Command::new(bin()).arg("-bogus").output().expect("spawn");
@@ -30,12 +41,27 @@ fn an_undefined_flag_exits_two_with_usage() {
 
 #[test]
 fn a_schedule_child_is_recognized_by_its_arguments() {
-    // Recognition itself is a boolean in the reference
-    // (TestAScheduleChildIsRecognisedByItsArguments); the exit code is
-    // asserted only for the recognized forms, because in this interim build
-    // every unrecognized path exits 1 too.
+    // Recognition is a boolean in the reference; the codes are the ones the
+    // supervisor reads (host.md §5.3): 2 for argv that names no single run.
     assert_eq!(run(&["schedule", "exec", "sch_x/1"]), 1);
-    assert_eq!(run(&["schedule", "exec"]), 1);
+    assert_eq!(run(&["schedule", "exec"]), 2);
+    assert_eq!(run(&["schedule", "exec", "sch_x/1", "sch_y/2"]), 2);
+    assert_eq!(run(&["schedule", "exec", "   "]), 2);
+}
+
+#[test]
+fn a_schedule_child_never_reaches_the_host_flag_parser() {
+    let out = Command::new(bin())
+        .args(["schedule", "exec", "sch_x/1", "-page", "dist", "-bogus"])
+        .output()
+        .expect("spawn");
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !err.contains("flag provided but not defined"),
+        "the child argv reached the flag parser: {err}"
+    );
+    assert!(err.contains("usage: reasonix schedule exec"), "{err}");
 }
 
 #[test]
@@ -72,8 +98,146 @@ fn an_ordinary_launch_is_not_taken_over_by_a_handoff() {
 }
 
 #[test]
-fn the_strip_mode_refuses_by_name_in_this_build() {
-    assert_eq!(run(&["-strip-package-grants"]), 1);
+fn the_strip_mode_only_answers_for_a_stated_application() {
+    let dir = scratch("strip");
+    let exe = dir.join("Reasonix Studio.exe");
+    std::fs::write(&exe, b"x").unwrap();
+    for (name, app) in [
+        ("no application", None),
+        ("a path that is nothing", Some(dir.join("missing.exe"))),
+        ("a directory", Some(dir.clone())),
+    ] {
+        let mut cmd = Command::new(bin());
+        cmd.arg("-strip-package-grants");
+        if let Some(app) = app {
+            cmd.arg("-studio-app").arg(app);
+        }
+        let out = cmd.output().expect("spawn");
+        assert_eq!(out.status.code(), Some(2), "{name}");
+        assert!(out.stdout.is_empty(), "{name}: {:?}", out.stdout);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("strip-package-grants:"), "{name}: {err}");
+    }
+}
+
+#[cfg(not(windows))]
+#[test]
+fn the_strip_mode_reports_one_line_of_json() {
+    let dir = scratch("strip-clean");
+    let exe = dir.join("Reasonix Studio.exe");
+    std::fs::write(&exe, b"x").unwrap();
+    let out = Command::new(bin())
+        .args(["-strip-package-grants", "-studio-app"])
+        .arg(&exe)
+        .output()
+        .expect("spawn");
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        "{\"stripped\":[],\"refused\":[],\"unread\":[]}\n"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn the_strip_mode_refuses_an_unwired_pass_by_name() {
+    // Divergence, tested rather than assumed away: the Windows access-entry
+    // rewrite is not wired, so the mode says so and fails instead of reporting
+    // a clean pass over a tree it did not touch.
+    let dir = scratch("strip-windows");
+    let exe = dir.join("Reasonix Studio.exe");
+    std::fs::write(&exe, b"x").unwrap();
+    let out = Command::new(bin())
+        .args(["-strip-package-grants", "-studio-app"])
+        .arg(&exe)
+        .output()
+        .expect("spawn");
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("not wired for this platform"), "{err}");
+}
+
+#[test]
+fn a_failed_startup_is_recorded_in_the_crash_log() {
+    let dir = scratch("crash");
+    let crash = dir.join("crash");
+    let empty_page = dir.join("no-page");
+    std::fs::create_dir_all(&empty_page).unwrap();
+    let out = Command::new(bin())
+        .arg("-crash-dir")
+        .arg(&crash)
+        .arg("-page")
+        .arg(&empty_page)
+        .output()
+        .expect("spawn");
+    assert_eq!(out.status.code(), Some(1));
+    let logs: Vec<_> = std::fs::read_dir(&crash)
+        .expect("the crash directory exists")
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            let name = p.file_name().unwrap().to_string_lossy().into_owned();
+            name.starts_with("host-") && name.ends_with(".log")
+        })
+        .collect();
+    assert_eq!(logs.len(), 1, "one launch leaves one crash file: {logs:?}");
+    let body = std::fs::read_to_string(&logs[0]).unwrap();
+    assert!(
+        body.starts_with("host exited with code 1: reasonix-studio-host: "),
+        "{body}"
+    );
+    let name = logs[0].file_name().unwrap().to_string_lossy().into_owned();
+    let parts: Vec<&str> = name.split('-').collect();
+    assert_eq!(parts.len(), 4, "host-<utc>-<version>-<pid>.log: {name}");
+    assert_eq!(parts[0], "host");
+    assert_eq!(parts[1].len(), 16, "yyyyMMddTHHmmssZ: {name}");
+    let pid = parts[3]
+        .strip_suffix(".log")
+        .expect("the crash suffix: {name}");
+    assert!(
+        !pid.is_empty() && pid.chars().all(|c| c.is_ascii_digit()),
+        "{name}"
+    );
+}
+
+#[test]
+fn a_clean_exit_leaves_no_crash_log() {
+    use std::io::Read as _;
+    use std::process::Stdio;
+    let dir = scratch("crash-clean");
+    let crash = dir.join("crash");
+    let mut child = Command::new(bin())
+        .arg("-crash-dir")
+        .arg(&crash)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn");
+    {
+        let mut out = child.stdout.take().expect("stdout piped");
+        let mut buf = Vec::new();
+        let mut byte = [0u8; 1];
+        while matches!(out.read(&mut byte), Ok(1)) {
+            buf.push(byte[0]);
+            if byte[0] == b'\n' {
+                break;
+            }
+        }
+        assert!(String::from_utf8_lossy(&buf).starts_with("{\"version\":1,"));
+    }
+    drop(child.stdin.take());
+    assert_eq!(child.wait().expect("wait").code(), Some(0));
+    let left: Vec<_> = std::fs::read_dir(&crash)
+        .expect("the crash directory exists")
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.starts_with("host-") && name.ends_with(".log")
+        })
+        .collect();
+    assert!(left.is_empty(), "a clean run keeps nothing: {left:?}");
 }
 
 #[test]

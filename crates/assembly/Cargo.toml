@@ -12,6 +12,7 @@ axum.workspace = true
 # The emit chain hands the turn machine its side of the composed pipeline.
 reasonix-agent.workspace = true
 reasonix-cli.workspace = true
+reasonix-platform.workspace = true
 reasonix-serve.workspace = true
 reasonix-session.workspace = true
 sha2.workspace = true
