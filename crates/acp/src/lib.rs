@@ -32,6 +32,7 @@ pub mod agent_composition;
 pub mod available_commands;
 pub mod cancel;
 pub mod caps;
+pub mod client_io;
 pub mod dirs_vet;
 pub mod dispatch;
 pub mod elicitation;
@@ -65,10 +66,13 @@ pub mod session_state;
 pub mod session_steer;
 pub mod sidecar;
 pub mod status;
+pub mod status_telemetry;
 pub mod terminal;
+pub mod terminal_runner;
 pub mod tool_approval;
 pub mod update;
 pub mod usage;
+pub mod usage_quote;
 pub mod wire;
 
 // wave36-acp-b: ACP-038/040/041/043/045 modules, appended without touching the
