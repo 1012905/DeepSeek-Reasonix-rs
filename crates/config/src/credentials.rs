@@ -550,7 +550,9 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let dir = tempfile::tempdir().unwrap();
-        let path = store(dir.path());
+        // A directory the writer has to create itself, not the one the test
+        // handed it: the claim is about what this code makes private.
+        let path = dir.path().join("state").join(".env");
         set_credential(&path, "DEEPSEEK_API_KEY", "sk-1", None).unwrap();
         assert_eq!(
             std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
