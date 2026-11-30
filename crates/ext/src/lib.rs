@@ -27,4 +27,6 @@ pub mod rawjson;
 pub mod redact;
 pub mod rpcwire;
 pub mod sidecar;
+pub mod stability;
+pub mod tools;
 pub mod ui;
