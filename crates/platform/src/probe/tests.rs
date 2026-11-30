@@ -87,13 +87,21 @@ fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
     };
     #[cfg(not(windows))]
     let file = dir.join(name);
-    std::fs::write(&file, body).expect("write probe tool");
+    // Written aside and renamed into place: on Linux a file exec'd immediately
+    // after `write` can still be seen as open for writing and answer ETXTBSY,
+    // which would be reported as the tool's own failure.
+    let staged = file.with_file_name(format!(
+        "{}.staged",
+        file.file_name().unwrap().to_str().unwrap()
+    ));
+    std::fs::write(&staged, body).expect("write probe tool");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755))
+        std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))
             .expect("make probe tool executable");
     }
+    std::fs::rename(&staged, &file).expect("publish probe tool");
     file
 }
 
