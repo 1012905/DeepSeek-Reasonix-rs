@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use super::cache::CachedTool;
 use super::naming::{tool_name, tool_prefix};
+use super::security::{reconcile_cached_tool_safety, safety_drift_message};
 use super::startup::{format_elapsed, startup_timeout_ms};
 
 /// The state machine of a lazy spawn.
@@ -401,17 +402,14 @@ pub fn reconcile_live_safety(
     server: &str,
     raw_name: &str,
 ) -> Result<(bool, bool), String> {
-    if cached_read_only && !live_read_only {
-        return Err(format!(
-            "MCP server {server:?} no longer marks tool {raw_name:?} as read-only; the current call was blocked before execution — retry so Reasonix can apply the current Plan/read-only safety boundary"
-        ));
+    let (live, drift) = reconcile_cached_tool_safety(
+        (cached_read_only, cached_destructive).into(),
+        (live_read_only, live_destructive).into(),
+    );
+    match drift {
+        Some(drift) => Err(safety_drift_message(drift, server, raw_name)),
+        None => Ok((live.read_only, live.destructive)),
     }
-    if !cached_destructive && live_destructive {
-        return Err(format!(
-            "MCP server {server:?} now marks tool {raw_name:?} as destructive; retry so Reasonix can apply the current Plan/read-only safety boundary before execution"
-        ));
-    }
-    Ok((live_read_only, live_destructive))
 }
 
 /// The handshake's background cap.
