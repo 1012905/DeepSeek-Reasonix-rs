@@ -433,8 +433,8 @@ pipe-leading line must be a six-cell ledger row.
 | PATHS-015 | Paths | v1.9.1 MCP backfill + one-time marker | reasonix-config | todo | M1: docs/contracts/paths.md §5 |
 | PATHS-016 | Paths | State relocation adoption (.adopted aside, MergeOnce, no overwrite) | reasonix-state | todo | M1: docs/contracts/paths.md §5 |
 | PATHS-017 | Paths | /migrate rescue semantics | reasonix-cli | todo | M1: docs/contracts/paths.md §5 |
-| PATHS-018 | Paths | Credential path deny list (exact paths, ~/.ssh rules, snapshot) | reasonix-core | todo | M1: docs/contracts/paths.md §6 |
-| PATHS-019 | Paths | Sensitive file names + dirs + ForbiddenReadPaths | reasonix-core | todo | M1: docs/contracts/paths.md §6 |
+| PATHS-018 | Paths | Credential path deny list (exact paths, ~/.ssh rules, snapshot) | reasonix-core | done | crates/core/src/secrets/credpaths.rs + crates/core/src/filepath.rs (secrets::credpaths::tests::the_ssh_dir_is_denied_by_rule, ::every_exact_credential_path_is_denied, ::a_path_reached_through_dotdot_is_still_denied, ::both_home_spellings_are_matched, ::the_snapshot_lists_only_files_that_exist, ::the_credential_toggle_opens_the_files; filepath::tests::clean_collapses_dots_and_redundant_separators, ::windows_volumes_survive_cleaning, ::posix_names_carry_no_volume) (2026-12-01) |
+| PATHS-019 | Paths | Sensitive file names + dirs + ForbiddenReadPaths | reasonix-core | done | crates/core/src/secrets/credpaths.rs (secrets::credpaths::tests::sensitive_names_are_marked_and_examples_are_not, ::credential_dirs_name_the_key_holders, ::sensitive_home_dirs_names_only_the_ssh_dir, ::forbidden_read_paths_widens_only_by_directories) (2026-12-01) |
 | PATHS-020 | Paths | Host secret path registration | reasonix-core | todo | M1: docs/contracts/paths.md §6 |
 | PATHS-021 | Paths | Host-writable dirs per platform (hostwrite) | reasonix-core | todo | M1: docs/contracts/paths.md §7 |
 | PATHS-022 | Paths | Subprocess env filtering (ProcessEnv, FilterEnv, toggles) | reasonix-core | todo | M1: docs/contracts/paths.md §8 |

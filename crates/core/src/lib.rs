@@ -12,6 +12,7 @@ pub mod diff;
 pub mod envvars;
 pub mod fileencoding;
 pub mod filelock;
+pub mod filepath;
 pub mod fileutil;
 pub mod i18n;
 pub mod secrets;
