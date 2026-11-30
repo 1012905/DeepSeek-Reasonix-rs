@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use crate::abi::{CallContext, Tool, ToolResult};
 
 use super::args;
+use super::memory_runtime_from;
 use super::port::{MemorySaveRequest, MemoryStore, MemoryToolError};
 
 pub const REMEMBER_DESCRIPTION: &str = "Save a durable background fact so it survives across sessions. Use for things worth remembering long-term: who the user is and their preferences (type \"user\"); guidance on how to work, including the why (type \"feedback\"); ongoing goals or constraints not derivable from the code (type \"project\"); or pointers to external resources (type \"reference\"). For feedback/project, structure the body with a \"**Why:**\" line and a \"**How to apply:**\" line so the fact is actionable later; link related memories inline with [[their-name]]. Do NOT save what the repo already records (code structure, git history) or facts that only matter to the current conversation; if asked to remember one of those, save instead the non-obvious point behind it. Choose scope \"project\" for the current workspace (the safe default) or \"global\" only when the fact should affect every project. Standing rules that must always be followed belong in project or global REASONIX.md/AGENTS.md instructions, not background memory. Before saving, search the store with the `memory` tool for an entry that already covers this — reuse that name to update it rather than create a near-duplicate, and use `forget` to drop one that is now wrong. Saved facts are not listed in the prompt: relevant ones are retrieved onto a later turn, and the `memory` tool reaches the rest.";
@@ -54,7 +55,7 @@ impl Tool for RememberTool {
         })
     }
 
-    fn execute(&self, _ctx: &CallContext, args: &Value) -> ToolResult {
+    fn execute(&self, ctx: &CallContext, args: &Value) -> ToolResult {
         let fields = args::object(args)?;
         let id = args::string(fields, "id")?;
         let expected_revision = args::integer(fields, "expected_revision")?;
@@ -80,6 +81,23 @@ impl Tool for RememberTool {
         if !scope.is_empty() && !matches!(scope.as_str(), "project" | "global") {
             return Err(Box::new(MemoryToolError::InvalidScope));
         }
+        let name = if !name.trim().is_empty() {
+            name.trim().to_owned()
+        } else if id.is_empty() {
+            let seed = if title.is_empty() {
+                description.as_str()
+            } else {
+                title.as_str()
+            };
+            self.store.slug(seed)
+        } else {
+            String::new()
+        };
+        let runtime = memory_runtime_from(ctx);
+        let require_create = runtime
+            .as_ref()
+            .is_some_and(|runtime| runtime.claim_auto_memory_write(args));
+        let new_fact = id.is_empty();
         let normalized_activation = activation.trim().to_lowercase();
         if !normalized_activation.is_empty()
             && !matches!(normalized_activation.as_str(), "relevant" | "pinned")
@@ -97,8 +115,7 @@ impl Tool for RememberTool {
         }
 
         let expires_at = args::expiry(&raw_expires_at)?;
-
-        let saved = self.store.save(MemorySaveRequest {
+        let candidate = MemorySaveRequest {
             id,
             expected_revision,
             name,
@@ -115,7 +132,28 @@ impl Tool for RememberTool {
             galaxy,
             importance,
             body,
-        })?;
+            require_create,
+        };
+        if new_fact
+            && let Some(runtime) = &runtime
+            && let Some(id) = runtime.suggest_memory(candidate.clone())
+        {
+            return Ok(format!(
+                "Held as suggestion {id}: the user has not saved it yet and will accept, edit or dismiss it. Do not repeat it and do not assume it is remembered."
+            ));
+        }
+        let saved = self.store.save(candidate)?;
+        if let Some(runtime) = &runtime {
+            let memory = &saved.memory;
+            let note = format!(
+                "Saved memory \"{}\" ({}): {}\n{}",
+                memory.name,
+                memory.scope,
+                one_line(&memory.description),
+                String::from_utf8_lossy(&memory.body).trim(),
+            );
+            runtime.queue_memory(&note, std::slice::from_ref(memory));
+        }
         Ok(format!(
             "Saved memory id={} revision={} ({} background) as {} (it applies now and its derived index loads automatically in future sessions).",
             saved.id, saved.revision, saved.scope, saved.reference
@@ -129,4 +167,8 @@ impl Tool for RememberTool {
     fn as_any(&self) -> &dyn Any {
         self
     }
+}
+
+fn one_line(value: &str) -> String {
+    value.split_whitespace().collect::<Vec<_>>().join(" ")
 }

@@ -1,5 +1,6 @@
 mod archive;
 mod error;
+mod fact_stamp;
 mod fault;
 mod freshness;
 mod frontmatter;
@@ -10,6 +11,8 @@ mod migration_backup;
 mod model;
 mod neighbors;
 mod paths;
+mod pinned;
+mod prompt;
 mod quickadd;
 mod read;
 mod recall;
@@ -28,6 +31,8 @@ mod search;
 mod usage;
 
 #[cfg(test)]
+mod fact_stamp_tests;
+#[cfg(test)]
 mod freshness_tests;
 #[cfg(test)]
 mod index_rebuild_tests;
@@ -35,6 +40,8 @@ mod index_rebuild_tests;
 mod lock_tests;
 #[cfg(test)]
 mod migration_tests;
+#[cfg(test)]
+mod prompt_tests;
 #[cfg(test)]
 mod quickadd_tests;
 #[cfg(test)]
@@ -58,6 +65,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 pub use error::{DirectoryReadError, Error, FactReadError, MigrationBackupError};
+pub use fact_stamp::{FactStamp, fact_at, stamp_of_fact, stamp_of_path};
 pub use freshness::{Freshness, freshness_for};
 pub use index::repair_index;
 pub use migration::MigrationReport;
@@ -70,6 +78,10 @@ pub use model::{
 };
 pub use neighbors::{GALAXY_SEEDS, LINK_WEIGHT_MIN, MAX_NEIGHBORS, NeighborHit, neighbors_of};
 pub use paths::{slug, workspace_slug};
+pub use pinned::{pinned_guidance, pinned_guidance_for_project};
+pub use prompt::{
+    MEMORY_PROTOCOL, Options, PrefixCost, Set, compose, instructions_block_for, load,
+};
 pub use quickadd::append_doc;
 pub use read::parse_memory;
 pub use recall::{FindOverrides, auto_recall, auto_recall_indexed};

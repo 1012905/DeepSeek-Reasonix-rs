@@ -108,13 +108,20 @@ pub struct RecallResult {
     pub suppressed: String,
     pub suppression_code: Option<SuppressionCode>,
     pub store_error: Option<Error>,
+    pub store_error_code: Option<&'static str>,
     pub unreadable: Vec<FactReadError>,
     pub shadow_hits: Vec<ShadowHit>,
     block: String,
 }
 
+impl Default for RecallResult {
+    fn default() -> Self {
+        Self::new(String::new(), 0)
+    }
+}
+
 impl RecallResult {
-    pub(crate) fn new(query: String, char_budget: i64) -> Self {
+    pub fn new(query: String, char_budget: i64) -> Self {
         Self {
             query,
             hits: Vec::new(),
@@ -125,6 +132,7 @@ impl RecallResult {
             suppressed: String::new(),
             suppression_code: None,
             store_error: None,
+            store_error_code: None,
             unreadable: Vec::new(),
             shadow_hits: Vec::new(),
             block: String::new(),
@@ -135,7 +143,7 @@ impl RecallResult {
         &self.block
     }
 
-    pub(crate) fn suppress(&mut self, code: SuppressionCode, sentence: &str) {
+    pub fn suppress(&mut self, code: SuppressionCode, sentence: &str) {
         self.suppression_code = Some(code);
         self.suppressed = SuppressReason(code, sentence);
     }

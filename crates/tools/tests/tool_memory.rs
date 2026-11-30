@@ -5,9 +5,11 @@ use std::sync::{Arc, Mutex};
 use reasonix_tools::abi::{CallContext, Tool};
 use reasonix_tools::builtin::memory::{
     ForgetTool, MemoryArchiveOutcome, MemoryExpiry, MemoryListRequest, MemoryListResponse,
-    MemoryRecord, MemorySaveRequest, MemorySaveResult, MemorySearchRequest, MemorySearchResponse,
-    MemoryStore, MemoryTool, MemoryToolError, RememberTool,
+    MemoryRecord, MemoryRuntime, MemorySaveRequest, MemorySaveResult, MemorySearchRequest,
+    MemorySearchResponse, MemoryStore, MemoryTool, MemoryToolError, RememberTool,
+    memory_runtime_from,
 };
+use reasonix_tools::{AskOutcome, Asker, CallBindings, asker_from};
 use serde_json::{Value, json};
 
 #[derive(Default)]
@@ -40,6 +42,7 @@ impl FakeStore {
                 revision: 1,
                 scope: "project".to_owned(),
                 reference: "project/saved.md".to_owned(),
+                memory: record("saved", "project", "project", "Saved", "Saved fact"),
             },
             archive_result: MemoryArchiveOutcome { archived: true },
             ..Self::default()
@@ -125,6 +128,42 @@ impl MemoryStore for FakeStore {
         self.record("archive");
         self.archive_names.lock().unwrap().push(name.to_owned());
         Ok(self.archive_result.clone())
+    }
+}
+
+#[derive(Default)]
+struct FakeRuntime {
+    claim_result: bool,
+    claims: Mutex<Vec<Value>>,
+    suggestion: Option<String>,
+    suggestions: Mutex<Vec<MemorySaveRequest>>,
+    queued: Mutex<Vec<(String, Vec<MemoryRecord>)>>,
+}
+
+impl MemoryRuntime for FakeRuntime {
+    fn claim_auto_memory_write(&self, args: &Value) -> bool {
+        self.claims.lock().unwrap().push(args.clone());
+        self.claim_result
+    }
+
+    fn suggest_memory(&self, candidate: MemorySaveRequest) -> Option<String> {
+        self.suggestions.lock().unwrap().push(candidate);
+        self.suggestion.clone()
+    }
+
+    fn queue_memory(&self, note: &str, delivered: &[MemoryRecord]) {
+        self.queued
+            .lock()
+            .unwrap()
+            .push((note.to_owned(), delivered.to_vec()));
+    }
+}
+
+struct NoopAsker;
+
+impl Asker for NoopAsker {
+    fn ask(&self, _questions: &[reasonix_contract::eventwire::ask::AskQuestion]) -> AskOutcome {
+        AskOutcome::default()
     }
 }
 
@@ -257,7 +296,13 @@ fn record(
         retention_state: "clear".to_owned(),
         reference: format!("{scope}/{name}.md"),
         body: b"fact body".to_vec(),
+        ..MemoryRecord::default()
     }
+}
+
+fn runtime_context(runtime: Arc<FakeRuntime>) -> CallContext {
+    let bound: Arc<dyn MemoryRuntime> = runtime;
+    CallContext::new().with_value(Arc::new(bound))
 }
 
 fn remember_args() -> Value {
@@ -651,6 +696,13 @@ fn remember_passes_raw_identity_fields_and_renders_the_exact_success() {
             revision: 4,
             scope: "global".to_owned(),
             reference: "global/prefers-tabs.md".to_owned(),
+            memory: record(
+                "prefers-tabs",
+                "global",
+                "feedback",
+                "Prefers tabs",
+                "A durable fact",
+            ),
         },
         ..FakeStore::new()
     });
@@ -683,7 +735,7 @@ fn remember_passes_raw_identity_fields_and_renders_the_exact_success() {
     let request = store.save_request.lock().unwrap().clone().unwrap();
     assert_eq!(request.id, "mem-9");
     assert_eq!(request.expected_revision, 3);
-    assert_eq!(request.name, " global/prefers-tabs.md ");
+    assert_eq!(request.name, "global/prefers-tabs.md");
     assert_eq!(request.fact_type, " FEEDBACK ");
     assert_eq!(request.scope, "global");
     assert!(request.verified);
@@ -863,4 +915,164 @@ fn memory_body_bytes_reach_the_tool_boundary_and_only_there_become_lossy_text() 
     let tool = memory_tool(store);
     let output = execute(&tool, json!({"operation": "read", "name": "binary"})).unwrap();
     assert!(output.ends_with("\n\nbody\u{fffd}tail"));
+}
+
+#[test]
+fn call_bindings_keep_ask_and_memory_and_without_queue_only_shadows_memory() {
+    let asker: Arc<dyn Asker> = Arc::new(NoopAsker);
+    let runtime: Arc<dyn MemoryRuntime> = Arc::new(FakeRuntime::default());
+    let ctx = CallBindings {
+        asker: Some(asker.clone()),
+        memory: Some(runtime.clone()),
+    }
+    .into_context();
+    assert!(
+        ctx.value()
+            .expect("composite binding")
+            .as_ref()
+            .is::<CallBindings>()
+    );
+    assert!(Arc::ptr_eq(&asker_from(&ctx).unwrap(), &asker));
+    assert!(Arc::ptr_eq(&memory_runtime_from(&ctx).unwrap(), &runtime));
+
+    let child = ctx.without_memory();
+    assert!(Arc::ptr_eq(&asker_from(&child).unwrap(), &asker));
+    assert!(memory_runtime_from(&child).is_none());
+}
+
+#[test]
+fn remember_holds_a_new_fact_before_save_and_returns_the_suggestion_id() {
+    let store = Arc::new(FakeStore::new());
+    let runtime = Arc::new(FakeRuntime {
+        claim_result: true,
+        suggestion: Some("s1".to_owned()),
+        ..FakeRuntime::default()
+    });
+    let ctx = runtime_context(runtime.clone());
+    let output = RememberTool::new(store.clone())
+        .execute(
+            &ctx,
+            &json!({
+                "title": "Prefers tabs",
+                "description": "A durable fact",
+                "body": "The full fact."
+            }),
+        )
+        .unwrap();
+    assert_eq!(
+        output,
+        "Held as suggestion s1: the user has not saved it yet and will accept, edit or dismiss it. Do not repeat it and do not assume it is remembered."
+    );
+    assert_eq!(runtime.claims.lock().unwrap().len(), 1);
+    let suggestions = runtime.suggestions.lock().unwrap();
+    assert_eq!(suggestions.len(), 1);
+    assert_eq!(suggestions[0].name, "prefers-tabs");
+    assert!(store.save_request.lock().unwrap().is_none());
+    assert!(runtime.queued.lock().unwrap().is_empty());
+}
+
+#[test]
+fn remember_consumes_the_claim_before_later_validation_and_never_saves_on_error() {
+    let store = Arc::new(FakeStore::new());
+    let runtime = Arc::new(FakeRuntime {
+        claim_result: true,
+        ..FakeRuntime::default()
+    });
+    let ctx = runtime_context(runtime.clone());
+    let error = RememberTool::new(store.clone())
+        .execute(
+            &ctx,
+            &json!({
+                "description": "A durable fact",
+                "body": "The full fact.",
+                "activation": "always"
+            }),
+        )
+        .unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<MemoryToolError>(),
+        Some(&MemoryToolError::InvalidActivation)
+    );
+    assert_eq!(runtime.claims.lock().unwrap().len(), 1);
+    assert!(runtime.suggestions.lock().unwrap().is_empty());
+    assert!(store.save_request.lock().unwrap().is_none());
+    assert!(runtime.queued.lock().unwrap().is_empty());
+}
+
+#[test]
+fn remember_passes_create_only_claims_and_queues_the_typed_saved_fact() {
+    let mut saved = record(
+        "prefers-tabs",
+        "project",
+        "project",
+        "Prefers tabs",
+        "Prefers   tabs\n everywhere",
+    );
+    saved.body = b" \nThe full fact.\n ".to_vec();
+    let store = Arc::new(FakeStore {
+        save_result: MemorySaveResult {
+            id: saved.id.clone(),
+            revision: saved.revision,
+            scope: saved.scope.clone(),
+            reference: saved.reference.clone(),
+            memory: saved.clone(),
+        },
+        ..FakeStore::new()
+    });
+    let runtime = Arc::new(FakeRuntime {
+        claim_result: true,
+        ..FakeRuntime::default()
+    });
+    let ctx = runtime_context(runtime.clone());
+    let output = RememberTool::new(store.clone())
+        .execute(
+            &ctx,
+            &json!({
+                "title": "Prefers tabs",
+                "description": "A durable fact",
+                "body": "The full fact."
+            }),
+        )
+        .unwrap();
+    assert!(output.starts_with("Saved memory id=id-prefers-tabs revision=3"));
+    let request = store.save_request.lock().unwrap().clone().unwrap();
+    assert!(request.require_create);
+    assert_eq!(request.name, "prefers-tabs");
+    let queued = runtime.queued.lock().unwrap();
+    assert_eq!(queued.len(), 1);
+    assert_eq!(
+        queued[0].0,
+        "Saved memory \"prefers-tabs\" (project): Prefers tabs everywhere\nThe full fact."
+    );
+    assert_eq!(queued[0].1, vec![saved]);
+}
+
+#[test]
+fn remember_without_a_queue_saves_normally_and_does_not_require_creation() {
+    let store = Arc::new(FakeStore::new());
+    let output = execute(&remember_tool(store.clone()), remember_args()).unwrap();
+    assert!(output.starts_with("Saved memory id=mem-1 revision=1"));
+    let request = store.save_request.lock().unwrap().clone().unwrap();
+    assert!(!request.require_create);
+}
+
+#[test]
+fn forget_queues_the_disregard_note_without_a_delivered_fact() {
+    let store = Arc::new(FakeStore {
+        read_result: Some(record("alpha", "project", "project", "Alpha", "First fact")),
+        ..FakeStore::new()
+    });
+    let runtime = Arc::new(FakeRuntime::default());
+    let ctx = runtime_context(runtime.clone());
+    ForgetTool::new(store)
+        .execute(&ctx, &json!({"name": "project/alpha.md"}))
+        .unwrap();
+    let queued = runtime.queued.lock().unwrap();
+    assert_eq!(
+        &*queued,
+        &[(
+            "Forgot memory \"alpha\" — disregard its loaded guidance and background-index entry for the rest of this session.".to_owned(),
+            Vec::new()
+        )]
+    );
 }

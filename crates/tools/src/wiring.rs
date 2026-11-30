@@ -25,9 +25,17 @@ pub enum MemoryMode {
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum MemoryProactiveMode {
+    #[default]
+    Ask,
+    Auto,
+    Off,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct MemoryToolPolicy {
     pub retrieval: MemoryMode,
-    pub proactive: MemoryMode,
+    pub proactive: MemoryProactiveMode,
 }
 
 /// The construction inputs the assembly needs beyond the frozen table.
@@ -122,7 +130,7 @@ pub fn step_tools(id: &str, env: &WireEnv) -> Vec<Arc<dyn Tool>> {
                     memory_store.clone(),
                 )));
             }
-            if env.memory_policy.proactive == MemoryMode::On {
+            if env.memory_policy.proactive != MemoryProactiveMode::Off {
                 tools.push(Arc::new(builtin::memory::RememberTool::new(
                     memory_store.clone(),
                 )));

@@ -48,7 +48,7 @@ fn recall_snippet_runes(options: RecallOptions) -> usize {
     (recall_char_budget(options.max_chars) / recall_limit(options.limit)) as usize
 }
 
-fn generic_recall_query(query: &str) -> bool {
+pub(crate) fn generic_recall_query(query: &str) -> bool {
     let normalized = go_lowercase(&compact_whitespace(query));
     matches!(
         normalized.as_str(),
@@ -69,8 +69,20 @@ fn generic_recall_query(query: &str) -> bool {
     )
 }
 
-fn recall_read_failure(mut result: RecallResult, error: Error) -> RecallResult {
+pub(crate) fn recall_read_failure(mut result: RecallResult, error: Error) -> RecallResult {
+    result.store_error_code = Some(error.code());
     result.store_error = Some(error);
+    result.suppress(SuppressionCode::StoreUnreadable, "memory store unreadable");
+    result.set_block(READ_FAILURE_BLOCK.to_owned());
+    result.used_chars = 0;
+    result
+}
+
+pub(crate) fn recall_read_failure_code(
+    mut result: RecallResult,
+    code: &'static str,
+) -> RecallResult {
+    result.store_error_code = Some(code);
     result.suppress(SuppressionCode::StoreUnreadable, "memory store unreadable");
     result.set_block(READ_FAILURE_BLOCK.to_owned());
     result.used_chars = 0;

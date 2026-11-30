@@ -36,5 +36,9 @@ pub trait Asker: Send + Sync {
 
 /// The asker bound to one call, when the host installed one.
 pub fn asker_from(ctx: &CallContext) -> Option<Arc<dyn Asker>> {
-    ctx.value()?.downcast_ref::<Arc<dyn Asker>>().cloned()
+    let value = ctx.value()?;
+    if let Some(bindings) = value.downcast_ref::<crate::bindings::CallBindings>() {
+        return bindings.asker.clone();
+    }
+    value.downcast_ref::<Arc<dyn Asker>>().cloned()
 }

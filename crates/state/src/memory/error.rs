@@ -98,6 +98,14 @@ impl fmt::Display for RollbackContext {
 pub enum Error {
     #[error("memory store unavailable (no user config dir)")]
     StoreUnavailable,
+    #[error("memory document unavailable")]
+    DocUnavailable,
+    #[error("memory document path is required")]
+    DocPathMissing,
+    #[error("memory document is not a recognized instruction file: {}", path.display())]
+    DocPathNotAllowed { path: PathBuf },
+    #[error("memory document destination is a symbolic link: {}", path.display())]
+    DocSymlink { path: PathBuf },
     #[error("memory needs a name")]
     NameMissing,
     #[error("memory name needs at least one letter or digit")]
@@ -236,6 +244,10 @@ impl Error {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::StoreUnavailable => "memory.store_unavailable",
+            Self::DocUnavailable => "memory.doc_unavailable",
+            Self::DocPathMissing => "memory.doc_path_missing",
+            Self::DocPathNotAllowed { .. } => "memory.doc_path_not_allowed",
+            Self::DocSymlink { .. } => "memory.doc_symlink",
             Self::NameMissing => "memory.name_missing",
             Self::InvalidName => "memory.invalid_name",
             Self::ScopeConflict { .. } => "memory.scope_conflict",

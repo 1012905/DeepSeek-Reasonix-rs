@@ -13,8 +13,8 @@ use reasonix_tools::builtin::memory::{
     MemorySaveResult, MemorySearchRequest, MemorySearchResponse, MemoryStore, MemoryToolError,
 };
 use reasonix_tools::wiring::{
-    MemoryMode, MemoryToolPolicy, WireEnv, assemble_registry, assemble_registry_with_env,
-    assembled_tools, step_of,
+    MemoryMode, MemoryProactiveMode, MemoryToolPolicy, WireEnv, assemble_registry,
+    assemble_registry_with_env, assembled_tools, step_of,
 };
 use serde_json::json;
 
@@ -141,13 +141,29 @@ fn memory_policy_gates_retrieval_and_proactive_write_but_never_forget() {
     let env = WireEnv {
         memory_policy: MemoryToolPolicy {
             retrieval: MemoryMode::Off,
-            proactive: MemoryMode::Off,
+            proactive: MemoryProactiveMode::Off,
         },
         ..env()
     };
     assert_eq!(step_of("memory", &env), None);
     assert_eq!(step_of("remember", &env), None);
     assert_eq!(step_of("forget", &env), Some(9));
+}
+
+#[test]
+fn ask_and_auto_proactive_modes_both_offer_remember() {
+    for proactive in [MemoryProactiveMode::Ask, MemoryProactiveMode::Auto] {
+        let env = WireEnv {
+            memory_policy: MemoryToolPolicy {
+                retrieval: MemoryMode::Off,
+                proactive,
+            },
+            ..env()
+        };
+        assert_eq!(step_of("memory", &env), None);
+        assert_eq!(step_of("remember", &env), Some(9));
+        assert_eq!(step_of("forget", &env), Some(9));
+    }
 }
 
 #[test]

@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use crate::abi::{CallContext, Tool, ToolResult};
 
 use super::args;
+use super::memory_runtime_from;
 use super::port::{MemoryArchiveOutcome, MemoryStore, MemoryToolError, go_quote};
 
 pub const FORGET_DESCRIPTION: &str = "Delete a saved memory by name when it is wrong, stale, or superseded, so it stops loading into future sessions. Use the stable project/<name>.md or global/<name>.md reference returned by memory search/read/list. Prefer updating a memory with `remember` (reuse its name) over forget-then-recreate; reach for forget only when the fact should no longer exist at all.";
@@ -39,7 +40,7 @@ impl Tool for ForgetTool {
         })
     }
 
-    fn execute(&self, _ctx: &CallContext, args: &Value) -> ToolResult {
+    fn execute(&self, ctx: &CallContext, args: &Value) -> ToolResult {
         let fields = args::object(args)?;
         let name = args::string(fields, "name")?;
         if name.is_empty() {
@@ -48,6 +49,21 @@ impl Tool for ForgetTool {
         let memory = self.store.read(&name)?;
         let found = memory.is_some();
         let outcome: MemoryArchiveOutcome = self.store.archive(&name)?;
+        let queued_name = memory.as_ref().map_or_else(
+            || {
+                self.store
+                    .slug(name.strip_suffix(".md").unwrap_or(name.as_str()))
+            },
+            |memory| memory.name.clone(),
+        );
+        if let Some(runtime) = memory_runtime_from(ctx) {
+            runtime.queue_memory(
+                &format!(
+                    "Forgot memory \"{queued_name}\" — disregard its loaded guidance and background-index entry for the rest of this session."
+                ),
+                &[],
+            );
+        }
         let quoted_name = go_quote(&name);
         let text = match (found, outcome.archived) {
             (true, true) => format!(

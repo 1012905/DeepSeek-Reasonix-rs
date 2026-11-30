@@ -13,6 +13,7 @@
 #![forbid(unsafe_code)]
 
 pub mod checkpoint;
+pub mod instruction;
 pub mod memory;
 pub mod sessioninbox;
 pub mod sessionstore;

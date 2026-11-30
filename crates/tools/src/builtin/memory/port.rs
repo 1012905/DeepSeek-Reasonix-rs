@@ -1,14 +1,26 @@
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct MemoryRecord {
     pub id: String,
     pub revision: i64,
+    pub created_at: Option<String>,
+    pub updated_at: Option<String>,
     pub name: String,
     pub title: String,
     pub description: String,
     pub fact_type: String,
     pub scope: String,
+    pub activation: String,
+    pub volatility: String,
+    pub subject_key: String,
+    pub expires_at: Option<String>,
+    pub last_verified_at: Option<String>,
+    pub keywords: String,
     pub galaxy: String,
     pub importance: i64,
+    pub strength: f64,
+    pub last_used_at: Option<String>,
+    pub uses: i64,
+    pub reviewed_at: Option<String>,
     pub retention_state: String,
     pub reference: String,
     pub body: Vec<u8>,
@@ -34,20 +46,21 @@ pub struct MemoryListRequest {
     pub scope: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct MemoryListResponse {
     pub memories: Vec<MemoryRecord>,
     pub unreadable: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum MemoryExpiry {
+    #[default]
     Preserve,
     Clear,
     At(String),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MemorySaveRequest {
     pub id: String,
     pub expected_revision: i64,
@@ -65,14 +78,16 @@ pub struct MemorySaveRequest {
     pub galaxy: String,
     pub importance: i64,
     pub body: String,
+    pub require_create: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct MemorySaveResult {
     pub id: String,
     pub revision: i64,
     pub scope: String,
     pub reference: String,
+    pub memory: MemoryRecord,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
