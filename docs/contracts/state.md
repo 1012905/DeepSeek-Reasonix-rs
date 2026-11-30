@@ -338,6 +338,8 @@ Read in full: projectiondb/projectiondb.go; historycatalog/{schema,types,catalog
 
 ## 8. Proposed ledger rows
 
+The rows this freeze proposed; the live status and the evidence for each one live in `docs/parity/LEDGER.md`.
+
 | ID | Area | Reference | Rust | Status | Evidence |
 |---|---|---|---|---|---|
 | STATE-001 | State | disposable-projection philosophy; authoritative data outside DB | reasonix-state | todo | M1: docs/contracts/state.md §0 |
