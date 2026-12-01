@@ -3279,13 +3279,15 @@ button, input, textarea { font-size: var(--fs-ui); }
 }
 .usage-hd { padding: 0 0 8px; font: var(--w-reg) var(--fs-meta) var(--ui); color: var(--faint); }
 .usage-job, .usage-conn { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.usage-row > span { min-width: 0; text-align: left; }
 .usage-job b { font: var(--w-med) var(--fs-ui) var(--ui); color: var(--text); }
 .usage-job small,
 .usage-conn small { font: var(--w-reg) var(--fs-micro) var(--ui); color: var(--faint); }
-.usage-conn { font: var(--w-reg) var(--fs-meta) var(--ui); color: var(--muted); }
+.usage-conn { font: var(--w-reg) var(--fs-meta) var(--ui); color: var(--muted); overflow: hidden; text-overflow: ellipsis; overflow-wrap: anywhere; }
 .usage-effort { min-width: 0; }
 .usage-effort-label { display: none; }
-.usage-pick { width: 100%; }
+.usage-pick { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; }
+.usage-hd > * { text-align: left; }
 .usage-override {
   display: flex;
   flex-wrap: wrap;
