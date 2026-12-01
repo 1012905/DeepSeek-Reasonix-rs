@@ -165,6 +165,7 @@ impl StableProxy {
                 state.draining.push(prev);
             }
             cancels = state.in_flight.values().cloned().collect();
+            state.in_flight.clear();
         }
         for signal in cancels {
             signal.cancel();
@@ -191,6 +192,7 @@ impl StableProxy {
             let active = state.active.take();
             let draining = std::mem::take(&mut state.draining);
             let cancels: Vec<Arc<CancelSignal>> = state.in_flight.values().cloned().collect();
+            state.in_flight.clear();
             (active, draining, cancels)
         };
         for signal in cancels {
