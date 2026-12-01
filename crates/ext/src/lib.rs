@@ -19,6 +19,7 @@ pub mod capability;
 pub mod catalog;
 pub mod component_status;
 pub mod content;
+pub mod contributor;
 pub mod dependency;
 pub mod dispatch;
 pub mod effectscope;

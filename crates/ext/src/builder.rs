@@ -7,57 +7,13 @@ use crate::catalog::{
     Catalog, ConflictError, Contribution, ContributionKind, KIND_INTERCEPTOR, KIND_PROVIDER,
     KIND_TOOL, MCP_NAME_PREFIX, Payload, ToolSchema, split_mcp_name,
 };
+use crate::contributor::{Contributor, ContributorFunc};
 use crate::intercept::{known_interceptor_point, sort_interceptors, validate_priority};
 use crate::replace::{ClaimError, ReplaceClaims, Slot};
 use crate::runtimeset::RuntimeSet;
 use crate::snapshot::RuntimeSnapshot;
 use crate::source::ContributionSource;
 use std::collections::BTreeMap;
-
-/// One contributor's offerings, as its own discovery pass resolved them.
-pub trait Contributor {
-    /// The name a conflict report or contributor failure cites.
-    fn name(&self) -> &str;
-
-    /// The contributions, in the order they must be stamped.
-    fn contribute(&mut self) -> Result<Vec<Contribution>, String>;
-}
-
-/// A contributor built from a closure, which still has to be named: "the
-/// closure passed at some call site" is useless in a conflict report.
-pub struct ContributorFunc<F>
-where
-    F: FnMut() -> Result<Vec<Contribution>, String>,
-{
-    name: String,
-    func: F,
-}
-
-impl<F> ContributorFunc<F>
-where
-    F: FnMut() -> Result<Vec<Contribution>, String>,
-{
-    /// A named closure contributor.
-    pub fn new(name: impl Into<String>, func: F) -> Self {
-        Self {
-            name: name.into(),
-            func,
-        }
-    }
-}
-
-impl<F> Contributor for ContributorFunc<F>
-where
-    F: FnMut() -> Result<Vec<Contribution>, String>,
-{
-    fn name(&self) -> &str {
-        &self.name
-    }
-
-    fn contribute(&mut self) -> Result<Vec<Contribution>, String> {
-        (self.func)()
-    }
-}
 
 /// How resolution treats a same-tier canonical ID claimed by distinct sources.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -522,7 +478,7 @@ mod tests {
     use super::*;
     use crate::catalog::valid_tool_id;
     use crate::catalog::{
-        KIND_COMMAND, KIND_HOOK, KIND_STRATEGY, KIND_THEME, KIND_TOOL, ToolDefinition,
+        KIND_COMMAND, KIND_HOOK, KIND_SKILL, KIND_STRATEGY, KIND_THEME, KIND_TOOL, ToolDefinition,
     };
     use crate::replace::SLOT_SYSTEM_PROMPT;
     use crate::source::SCOPE_PROJECT;
@@ -916,6 +872,38 @@ mod tests {
         assert_eq!(
             err.to_string(),
             "extension: contributor \"skills\": unreadable root"
+        );
+    }
+
+    #[test]
+    fn the_contributor_name_is_the_default_origin_and_the_order_is_per_contributor() {
+        let mut unstamped = tool("read", SCOPE_PROJECT, "acme");
+        unstamped.source.origin = String::new();
+        let mut authored = tool("write", SCOPE_PROJECT, "acme");
+        authored.source.origin = "manifest.json".into();
+        let (snap, _) = Builder::new()
+            .add_contributor(vec![
+                contributor("tools", vec![unstamped, authored]),
+                contributor("skills", vec![tool("pdf", SCOPE_PLUGIN, "acme")]),
+            ])
+            .build()
+            .unwrap();
+        let catalog = snap.catalog();
+        let read = &catalog.get(ContributionKind::new(KIND_TOOL), "read")[0];
+        assert_eq!(
+            read.source.origin, "tools",
+            "a conflict report never has to say where an unnamed contribution came from"
+        );
+        let write = &catalog.get(ContributionKind::new(KIND_TOOL), "write")[0];
+        assert_eq!(
+            write.source.origin, "manifest.json",
+            "a source that named itself keeps its name"
+        );
+        assert_eq!((read.order, write.order), (0, 1));
+        let pdf = &catalog.get(ContributionKind::new(KIND_SKILL), "pdf")[0];
+        assert_eq!(
+            pdf.order, 0,
+            "the sequence restarts per contributor, so one list cannot push another's order"
         );
     }
 
