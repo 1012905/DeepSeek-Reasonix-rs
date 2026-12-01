@@ -90,6 +90,9 @@ pub struct AgentSection {
     pub plan_mode_read_only_commands: Vec<String>,
     /// The user's system persona; absent means no contribution.
     pub persona: PersonaSection,
+    /// Seconds an `ask` question waits before the host skips it; 0, the
+    /// default, waits as long as it takes. User file only.
+    pub ask_timeout_seconds: i64,
 }
 
 impl Default for AgentSection {
@@ -138,6 +141,7 @@ impl Default for AgentSection {
             embedded_diff_detection: None,
             plan_mode_read_only_commands: Vec::new(),
             persona: PersonaSection::default(),
+            ask_timeout_seconds: 0,
         }
     }
 }
@@ -226,6 +230,20 @@ mod tests {
         assert_eq!(persona.prefix, "");
         assert_eq!(persona.suffix, "");
         assert!(persona.include_runtime_context.is_none());
+    }
+
+    #[test]
+    fn ask_timeout_defaults_to_zero_wait() {
+        // ask_timeout.go: 0, the default, waits as long as it takes.
+        let agent = AgentSection::default();
+        assert_eq!(agent.ask_timeout_seconds, 0);
+    }
+
+    #[test]
+    fn ask_timeout_decodes() {
+        let agent: AgentSection =
+            toml::from_str("ask_timeout_seconds = 300\n").expect("agent document decodes");
+        assert_eq!(agent.ask_timeout_seconds, 300);
     }
 
     #[test]

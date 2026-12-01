@@ -362,6 +362,7 @@ pub struct PartialAgent {
     pub embedded_diff_detection: Option<bool>,
     pub plan_mode_read_only_commands: Option<Vec<String>>,
     pub persona: Option<PersonaSection>,
+    pub ask_timeout_seconds: Option<i64>,
 }
 
 impl PartialAgent {
@@ -432,6 +433,7 @@ impl PartialAgent {
             // The persona is the user's own identity: a project file never
             // supplies it (render.go: persona stays out of project renders).
             assign(&mut agent.persona, &self.persona);
+            assign(&mut agent.ask_timeout_seconds, &self.ask_timeout_seconds);
         }
     }
 }
