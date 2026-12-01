@@ -4,10 +4,10 @@
 
 use crate::capability::split_provider_ref;
 use crate::catalog::{
-    Catalog, ConflictError, Contribution, ContributionKind, KIND_INTERCEPTOR, KIND_PROVIDER,
-    KIND_TOOL, MCP_NAME_PREFIX, Payload, ToolSchema, split_mcp_name,
+    split_mcp_name, Catalog, ConflictError, Contribution, ContributionKind, Payload, ToolSchema,
+    KIND_INTERCEPTOR, KIND_PROVIDER, KIND_TOOL, MCP_NAME_PREFIX,
 };
-use crate::contributor::{Contributor, ContributorFunc};
+use crate::contributor::Contributor;
 use crate::intercept::{known_interceptor_point, sort_interceptors, validate_priority};
 use crate::replace::{ClaimError, ReplaceClaims, Slot};
 use crate::runtimeset::RuntimeSet;
@@ -478,11 +478,12 @@ mod tests {
     use super::*;
     use crate::catalog::valid_tool_id;
     use crate::catalog::{
-        KIND_COMMAND, KIND_HOOK, KIND_SKILL, KIND_STRATEGY, KIND_THEME, KIND_TOOL, ToolDefinition,
+        ToolDefinition, KIND_COMMAND, KIND_HOOK, KIND_SKILL, KIND_STRATEGY, KIND_THEME, KIND_TOOL,
     };
+    use crate::contributor::ContributorFunc;
     use crate::replace::SLOT_SYSTEM_PROMPT;
-    use crate::source::SCOPE_PROJECT;
     use crate::source::Scope;
+    use crate::source::{SCOPE_BUILTIN, SCOPE_PLUGIN, SCOPE_PROJECT};
     use serde_json::json;
     use std::sync::{Arc, Mutex};
 
@@ -513,6 +514,22 @@ mod tests {
         Box::new(ContributorFunc::new(name.to_owned(), move || {
             Ok(remaining.take().unwrap_or_default())
         }))
+    }
+
+    fn interceptor(id: &str, priority: i32, plugin: &str, order: usize) -> Contribution {
+        let scope = if plugin.is_empty() {
+            SCOPE_PROJECT
+        } else {
+            SCOPE_PLUGIN
+        };
+        let mut ct = Contribution::new(
+            ContributionKind::new(KIND_INTERCEPTOR),
+            id,
+            source(plugin, scope),
+        );
+        ct.priority = priority;
+        ct.order = order;
+        ct
     }
 
     #[test]
@@ -549,6 +566,90 @@ mod tests {
             vec!["read", "write", "alpha"],
             "tiers order the effective set, not arrival"
         );
+    }
+
+    #[test]
+    fn two_builds_over_the_same_state_freeze_identical_snapshots() {
+        let records: Vec<(&str, Vec<Contribution>)> = vec![
+            (
+                "tools-builtin",
+                vec![
+                    tool("read_file", SCOPE_BUILTIN, ""),
+                    tool("write_file", SCOPE_BUILTIN, ""),
+                ],
+            ),
+            (
+                "tools-project",
+                vec![
+                    tool("read_file", SCOPE_PROJECT, ""),
+                    tool("grep", SCOPE_PROJECT, ""),
+                ],
+            ),
+            (
+                "skills",
+                vec![Contribution::new(
+                    ContributionKind::new(KIND_SKILL),
+                    "review",
+                    source("", SCOPE_PROJECT),
+                )],
+            ),
+            (
+                "hooks",
+                vec![
+                    Contribution::new(
+                        ContributionKind::new(KIND_HOOK),
+                        "PreToolUse#0",
+                        source("", SCOPE_PROJECT),
+                    ),
+                    Contribution::new(
+                        ContributionKind::new(KIND_HOOK),
+                        "PreToolUse#1",
+                        source("", "global"),
+                    ),
+                ],
+            ),
+            (
+                "interceptors-a",
+                vec![
+                    interceptor("tool.before", 10, "plug-b", 0),
+                    interceptor("tool.before", -5, "plug-a", 1),
+                ],
+            ),
+            (
+                "interceptors-b",
+                vec![
+                    interceptor("tool.before", -5, "plug-a", 3),
+                    interceptor("provider.request", 0, "", 1),
+                ],
+            ),
+        ];
+
+        let build = |order: &[usize]| {
+            let mut builder = Builder::new()
+                .with_generation(7)
+                .with_system_prompt("system prompt v1");
+            for &idx in order {
+                let (name, contribs) = &records[idx];
+                builder = builder.add_contributor(vec![contributor(name, contribs.clone())]);
+            }
+            builder.build().unwrap()
+        };
+
+        let forward: Vec<usize> = (0..records.len()).collect();
+        let mut reversed = forward.clone();
+        reversed.reverse();
+
+        let (one, _) = build(&forward);
+        let (two, _) = build(&reversed);
+
+        assert_eq!(one.catalog().all(), two.catalog().all());
+        assert_eq!(one.tool_schemas(), two.tool_schemas());
+        assert_eq!(one.interceptor_chain(), two.interceptor_chain());
+        assert_eq!(one.cache_hash(), two.cache_hash());
+        let read_winner = one
+            .catalog()
+            .get(ContributionKind::new(KIND_TOOL), "read_file");
+        assert_eq!(read_winner[0].source.scope.as_str(), SCOPE_PROJECT);
     }
 
     #[test]
@@ -881,10 +982,15 @@ mod tests {
         unstamped.source.origin = String::new();
         let mut authored = tool("write", SCOPE_PROJECT, "acme");
         authored.source.origin = "manifest.json".into();
+        let pdf = Contribution::new(
+            ContributionKind::new(KIND_SKILL),
+            "pdf",
+            source("acme", SCOPE_PLUGIN),
+        );
         let (snap, _) = Builder::new()
             .add_contributor(vec![
                 contributor("tools", vec![unstamped, authored]),
-                contributor("skills", vec![tool("pdf", SCOPE_PLUGIN, "acme")]),
+                contributor("skills", vec![pdf]),
             ])
             .build()
             .unwrap();
