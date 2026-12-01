@@ -25,15 +25,15 @@ use std::path::{Path, PathBuf};
 
 use chrono::Utc;
 use reasonix_core::fileencoding::read_file_utf8;
-use toml::map::Map;
 use toml::Value;
+use toml::map::Map;
 
 use crate::delta::LayerDelta;
-use crate::merge::{merge_plugins, merge_providers, DeclaredLists, EntrySource};
+use crate::merge::{DeclaredLists, EntrySource, merge_plugins, merge_providers};
 use crate::model::Config;
-use crate::render_scope::{render_toml_for_scope, RenderScope};
-use crate::retired::{strip_toml_key_lines, RETIRED_KEY_SETS};
-use crate::toml_doc::{parse_toml_doc, TomlDoc, TomlPath};
+use crate::render_scope::{RenderScope, render_toml_for_scope};
+use crate::retired::{RETIRED_KEY_SETS, strip_toml_key_lines};
+use crate::toml_doc::{TomlDoc, TomlPath, parse_toml_doc};
 use crate::write::write_config_file_resolved;
 
 /// Decoded TOML tree: a table's keys to their decoded values.
@@ -170,9 +170,7 @@ fn decode_render_tree(text: &str) -> Option<(Tree, Vec<String>, bool)> {
             Ok(Value::Table(tree)) => return Some((tree, skipped, true)),
             Ok(_) => return None,
             Err(error) => {
-                let Some(span) = error.span() else {
-                    return None;
-                };
+                let span = error.span()?;
                 let line = line_at_offset(&joined, span.start);
                 if line < 1 || line > lines.len() {
                     return None;
@@ -453,7 +451,7 @@ impl<'a> ConfigPatch<'a> {
         let (ids, named) = self.doc_element_ids(path);
         if ids.is_empty()
             || !named
-            || !doc_holds_changed(&ids, &was, &changed)
+            || !doc_holds_changed(&ids, &was, changed)
             || !keeps_order(&ids, &was, shown_after)
         {
             self.replace_array(path, &was, &now);
@@ -525,20 +523,18 @@ impl<'a> ConfigPatch<'a> {
 
     fn drop_unrendered(&mut self, path: &TomlPath, was: &Tree, now: &Tree, rendered: &Tree) {
         for key in sorted_union(Some(was), Some(now)) {
-            if rendered.contains_key(&key) {
-                if let (Some(was_table), Some(now_table)) = (
-                    was.get(&key).and_then(|value| value.as_table()),
-                    now.get(&key).and_then(|value| value.as_table()),
-                ) {
-                    if let Some(shown_table) = rendered.get(&key).and_then(|value| value.as_table())
-                    {
-                        self.drop_unrendered(&path.child(&key), was_table, now_table, shown_table);
-                    }
+            if !rendered.contains_key(&key) {
+                if !same_value_opt(was.get(&key), now.get(&key)) {
+                    self.remove(path, &key);
                 }
                 continue;
             }
-            if !same_value_opt(was.get(&key), now.get(&key)) {
-                self.remove(path, &key);
+            if let (Some(was_table), Some(now_table)) = (
+                was.get(&key).and_then(|value| value.as_table()),
+                now.get(&key).and_then(|value| value.as_table()),
+            ) && let Some(shown_table) = rendered.get(&key).and_then(|value| value.as_table())
+            {
+                self.drop_unrendered(&path.child(&key), was_table, now_table, shown_table);
             }
         }
     }
@@ -841,30 +837,28 @@ pub fn user_config_body(
                     path: resolved.display().to_string(),
                     message: message.clone(),
                 }),
-            }
+            };
         }
     };
 
     let (patched, ok, lossy) = patch_user_config(&text, &base, cfg);
     let patched = strip_retired_keys(&patched);
 
-    if ok {
-        if let Ok(loaded) = load_user_config_text(&patched) {
-            let same = match &full_loaded {
-                Ok(full) => same_user_render(&loaded, full),
-                Err(_) => false,
-            };
-            let render_equal = full_loaded.is_ok()
-                && render_toml_for_scope(&loaded, RenderScope::User, &display) == full;
-            if same || render_equal {
-                if lossy {
-                    keep_prior_user_config(resolved, &raw);
-                }
-                return Ok(UserConfigBody {
-                    body: patched,
-                    new_file: false,
-                });
+    if ok && let Ok(loaded) = load_user_config_text(&patched) {
+        let same = match &full_loaded {
+            Ok(full) => same_user_render(&loaded, full),
+            Err(_) => false,
+        };
+        let render_equal = full_loaded.is_ok()
+            && render_toml_for_scope(&loaded, RenderScope::User, &display) == full;
+        if same || render_equal {
+            if lossy {
+                keep_prior_user_config(resolved, &raw);
             }
+            return Ok(UserConfigBody {
+                body: patched,
+                new_file: false,
+            });
         }
     }
 
@@ -899,11 +893,11 @@ where
 {
     let body = user_config_body(cfg, logical, resolved)?;
     write(&body.body).map_err(|error| PreserveError::Write(error.to_string()))?;
-    if body.new_file {
-        if let Err(error) = crate::posture::mark_desktop_posture_released(logical) {
-            // The reference warns here; this crate has no logger sink yet.
-            let _ = error;
-        }
+    if body.new_file
+        && let Err(error) = crate::posture::mark_desktop_posture_released(logical)
+    {
+        // The reference warns here; this crate has no logger sink yet.
+        let _ = error;
     }
     Ok(())
 }
@@ -945,10 +939,32 @@ mod tests {
     }
 
     #[test]
-    fn retired_auto_plan_keys_are_stripped_while_agent_keeps_its_keys() {
-        let text = "[agent]\nauto_plan = true\nauto_plan_classifier = \"x\"\ntemperature = 0.7\n";
-        let stripped = strip_retired_keys(text);
-        assert!(!stripped.contains("auto_plan"));
+    fn retired_keys_are_stripped_while_live_agent_keys_keep() {
+        let text = [
+            "[agent]\n",
+            "max_steps = 10\n",
+            "memory_compiler = true\n",
+            "soft_compact_ratio = 0.5\n",
+            "task_token_budget = 100\n",
+            "auto_plan = true\n",
+            "auto_plan_classifier = \"x\"\n",
+            "temperature = 0.7\n",
+            "[secrets]\n",
+            "redact_tool_output = true\n",
+        ]
+        .join("");
+        let stripped = strip_retired_keys(&text);
+        for retired in [
+            "max_steps",
+            "memory_compiler",
+            "soft_compact_ratio",
+            "task_token_budget",
+            "auto_plan",
+            "auto_plan_classifier",
+            "redact_tool_output",
+        ] {
+            assert!(!stripped.contains(retired), "{retired} should be stripped");
+        }
         assert!(stripped.contains("temperature = 0.7"));
     }
 
@@ -1003,11 +1019,13 @@ mod tests {
         fs::write(&resolved, seed).unwrap();
 
         let backup = keep_prior_user_config(&resolved, seed.as_bytes()).expect("backup written");
-        assert!(backup
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .starts_with("config.toml.rewrite-"));
+        assert!(
+            backup
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("config.toml.rewrite-")
+        );
         let kept = fs::read_to_string(backup).unwrap();
         assert_eq!(kept, seed);
     }
