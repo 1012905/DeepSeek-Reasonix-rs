@@ -132,7 +132,9 @@ mod tests {
         assert!(is_ollama_cloud_endpoint("https://api.ollama.com/v1"));
         assert!(!is_ollama_cloud_endpoint("http://127.0.0.1:11434/v1"));
         assert!(is_deepseek_endpoint("https://api.deepseek.com"));
-        assert!(!is_deepseek_endpoint("https://api.deepseek.com.evil.example"));
+        assert!(!is_deepseek_endpoint(
+            "https://api.deepseek.com.evil.example"
+        ));
     }
 
     #[test]
