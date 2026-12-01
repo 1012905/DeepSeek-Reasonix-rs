@@ -413,6 +413,54 @@ mod tests {
     }
 
     #[test]
+    fn the_frozen_retention_limits_match_the_contract() {
+        assert_eq!(DEFAULT_RECEIPT_GENERATION_LIMIT, 32);
+        assert_eq!(DEFAULT_RECEIPT_PER_GENERATION_LIMIT, 256);
+    }
+
+    #[test]
+    fn the_default_generation_limit_drops_the_oldest_whole_generation() {
+        let mut store = ReceiptStore::new();
+        for generation in 1..=33 {
+            store.record(receipt(
+                &format!("g-{generation}"),
+                generation,
+                EffectClass::Irreversible,
+            ));
+        }
+        assert_eq!(
+            store.generations(),
+            32,
+            "thirty-two generations are retained"
+        );
+        let (oldest, truncated) = store.generation_snapshot(1);
+        assert!(oldest.is_empty());
+        assert!(truncated, "the evicted oldest generation reads truncated");
+        let (newest, _) = store.generation_snapshot(33);
+        assert_eq!(newest.len(), 1);
+    }
+
+    #[test]
+    fn the_default_per_generation_limit_trims_the_oldest_receipts() {
+        let mut store = ReceiptStore::new();
+        for index in 0..257 {
+            store.record(receipt(&format!("r-{index}"), 4, EffectClass::Irreversible));
+        }
+        let (receipts, truncated) = store.generation_snapshot(4);
+        assert_eq!(
+            receipts.len(),
+            256,
+            "two hundred fifty-six receipts survive"
+        );
+        assert!(truncated, "the trimmed bucket is flagged truncated");
+        assert!(
+            receipts.iter().all(|r| r.id != "r-0"),
+            "the oldest receipt went"
+        );
+        assert!(receipts.iter().any(|r| r.id == "r-256"));
+    }
+
+    #[test]
     fn an_eviction_hook_sees_what_the_ledger_dropped() {
         let dropped = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let sink = std::sync::Arc::clone(&dropped);

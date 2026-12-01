@@ -252,6 +252,48 @@ mod tests {
     }
 
     #[test]
+    fn cancelling_one_generation_runs_the_single_cancel_once_and_clears_it() {
+        let gate = Arc::new(PublishGate::new());
+        gate.publish(1);
+        let registry = HostStreamRegistry::new(Arc::clone(&gate));
+        let (hits, cancel) = counter();
+        let handle = registry.track(1, cancel);
+        assert_eq!(registry.count(1), 1);
+
+        registry.cancel_generation(1);
+        assert_eq!(hits.load(Ordering::Relaxed), 1);
+        assert_eq!(registry.count(1), 0);
+        assert!(!registry.is_hooked(1));
+        // Releasing an already-cancelled stream is a second no-op.
+        handle.untrack();
+        assert_eq!(hits.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn tracking_an_already_expired_generation_fires_the_cancel_synchronously() {
+        let gate = Arc::new(PublishGate::new());
+        gate.publish(41);
+        gate.publish(42);
+        gate.force_expire_drain(41);
+        let registry = HostStreamRegistry::new(Arc::clone(&gate));
+        let (hits, cancel) = counter();
+
+        let handle = registry.track(41, cancel);
+        assert_eq!(
+            hits.load(Ordering::Relaxed),
+            1,
+            "the expired generation's callback fires inside Track"
+        );
+        assert_eq!(registry.count(41), 0);
+        assert!(!registry.is_hooked(41));
+        assert_eq!(
+            handle.generation(),
+            41,
+            "the handle keeps its generation label"
+        );
+    }
+
+    #[test]
     fn withdrawing_a_stream_leaves_the_generation_hook_and_the_other_streams() {
         let gate = Arc::new(PublishGate::new());
         gate.publish(2);

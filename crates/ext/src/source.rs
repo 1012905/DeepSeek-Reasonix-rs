@@ -132,6 +132,32 @@ mod tests {
     }
 
     #[test]
+    fn the_tier_ranks_follow_the_frozen_total_order() {
+        let ordered = [
+            SCOPE_PROJECT,
+            SCOPE_CLAUDE_COMPAT,
+            SCOPE_CODEX_COMPAT,
+            SCOPE_PLUGIN,
+            SCOPE_GLOBAL,
+            SCOPE_BUILTIN,
+            "martian",
+        ];
+        let ranks: Vec<i32> = ordered
+            .iter()
+            .map(|wire| Scope::new(*wire).tier_rank())
+            .collect();
+        for pair in ranks.windows(2) {
+            assert!(
+                pair[0] > pair[1],
+                "rank {} should outrank {}",
+                pair[0],
+                pair[1]
+            );
+        }
+        assert_eq!(KNOWN_SCOPES.len(), 6);
+    }
+
+    #[test]
     fn an_undeclared_scope_is_known_to_be_unknown() {
         assert!(KNOWN_SCOPES.iter().all(|w| Scope::new(*w).is_known()));
         assert!(!Scope::new("Claude_Compat").is_known());

@@ -264,13 +264,71 @@ mod tests {
     }
 
     #[test]
+    fn the_go_valid_and_invalid_slot_lists_are_pinned() {
+        let valid = [
+            "system_prompt",
+            "context",
+            "provider_request",
+            "provider_response",
+            "compaction",
+            "session_policy",
+            "permission",
+            "frontend_events",
+            "tool:bash",
+            "tool:read_file",
+            "provider:openai/gpt-5",
+            "provider:deepseek/deepseek-chat",
+            "provider:plugin/demo/fake/x",
+        ];
+        for s in valid {
+            assert!(parse_slot(s).is_ok(), "{s}");
+        }
+        let invalid = [
+            "",
+            "bogus",
+            "SYSTEM_PROMPT",
+            "tool:",
+            "tool:a b",
+            "provider:",
+            "provider:openai",
+            "provider:openai/x/y",
+            "tool",
+            "provider",
+            "provider:plugin/demo/fake",
+            "provider:plugin//fake/x",
+            "provider:plugin/ /fake/x",
+        ];
+        for s in invalid {
+            assert!(parse_slot(s).is_err(), "{s}");
+        }
+    }
+
+    #[test]
+    fn parse_slot_errors_keep_the_go_wording() {
+        assert_eq!(
+            parse_slot("tool:a b").unwrap_err().to_string(),
+            "extension: invalid tool slot \"tool:a b\": empty or whitespace tool name"
+        );
+        assert_eq!(
+            parse_slot("provider:openai").unwrap_err().to_string(),
+            "extension: invalid provider slot \"provider:openai\": want provider:<name>/<model> or provider:plugin/<plugin>/<name>/<model>"
+        );
+        assert_eq!(
+            parse_slot("bogus").unwrap_err().to_string(),
+            "extension: unknown slot \"bogus\""
+        );
+    }
+
+    #[test]
     fn a_provider_target_is_one_name_one_model_or_a_plugin_hosted_ref() {
         assert!(valid_provider_target("deepseek/deepseek-chat"));
         assert!(valid_provider_target("plugin/acme/deepseek/deepseek-chat"));
         assert!(!valid_provider_target("deepseek"));
         assert!(!valid_provider_target("plugin/acme/deepseek"));
         assert!(!valid_provider_target("plugin/ac me/deepseek/chat"));
+        assert!(valid_provider_target("plugin/acme"));
         assert!(is_provider_ref("a/b"));
+        assert!(is_provider_ref("plugin/acme"));
         assert!(!is_provider_ref("plugin/acme/deepseek/chat"));
     }
 }

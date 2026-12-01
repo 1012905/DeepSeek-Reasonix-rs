@@ -115,7 +115,14 @@ impl FilePriorStore {
         {
             return Err(io_error(id, "mkdir", err));
         }
-        std::fs::write(&path, content).map_err(|err| io_error(id, "write", err))
+        std::fs::write(&path, content).map_err(|err| io_error(id, "write", err))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))
+                .map_err(|err| io_error(id, "chmod", err))?;
+        }
+        Ok(())
     }
 
     /// Drops a prior once its compensation succeeded.
@@ -193,6 +200,62 @@ mod tests {
         assert_eq!(store.retained_bytes(), 4, "a refusal retains nothing");
         store.forget("first");
         assert!(store.capture("second", Path::new("b"), b"1", true));
+    }
+
+    #[test]
+    fn the_frozen_budgets_are_thirty_two_mib_per_owner_and_eight_per_entry() {
+        assert_eq!(DEFAULT_FILE_PRIOR_MAX_BYTES, 32 << 20);
+        assert_eq!(DEFAULT_FILE_PRIOR_MAX_ENTRY_BYTES, 8 << 20);
+    }
+
+    #[test]
+    fn compensating_an_existing_file_writes_the_prior_content_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("f.txt");
+        std::fs::write(&path, b"old").unwrap();
+        let mut store = FilePriorStore::new();
+        assert!(store.capture("r1", &path, b"old", true));
+        std::fs::write(&path, b"new").unwrap();
+
+        store.compensate("r1").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"old");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o644);
+        }
+        store.forget("r1");
+    }
+
+    #[test]
+    fn compensating_a_created_file_removes_it_and_tolerates_a_missing_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("new.txt");
+        std::fs::write(&path, b"created").unwrap();
+        let mut store = FilePriorStore::new();
+        assert!(store.capture("c1", &path, b"", false));
+
+        store.compensate("c1").unwrap();
+        assert!(!path.exists(), "the created file was removed");
+        // A second pass over an already-gone target is not an error.
+        store.compensate("c1").unwrap();
+        store.forget("c1");
+    }
+
+    #[test]
+    fn restoring_a_prior_recreates_the_missing_parent_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nested").join("deep").join("f.txt");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"old").unwrap();
+        let mut store = FilePriorStore::new();
+        assert!(store.capture("d1", &path, b"old", true));
+        std::fs::remove_dir_all(dir.path().join("nested")).unwrap();
+
+        store.compensate("d1").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"old");
+        store.forget("d1");
     }
 
     #[test]
