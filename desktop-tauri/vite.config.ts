@@ -45,8 +45,11 @@ export default defineConfig(({ mode }) => {
     // guard that reads app.css to check a rule gets an empty string and passes
     // on nothing. Processing it is what makes that guard able to fail.
     //
-    // Threads rather than forks: a worker per file either way, but a thread is
-    // cheaper to start, which is most of what a suite of small files pays.
+    // Forks rather than threads: under vitest 5 the threads pool does not
+    // answer the worker-start handshake under concurrent load on this setup,
+    // so workers time out before they run (the same files pass in isolation).
+    // The forks pool keeps each file in its own isolated worker, but as a
+    // separate child process instead of a shared-isolate thread.
     //
     // At most ten workers: every first lazy import goes through the one vite
     // transform queue, and past that a cold import waits longer than a test's
@@ -59,7 +62,7 @@ export default defineConfig(({ mode }) => {
       setupFiles: ["./src/testsetup.ts"],
       testTimeout: 60_000,
       hookTimeout: 60_000,
-      pool: "threads",
+      pool: "forks",
       maxWorkers: Math.min(navigator.hardwareConcurrency, 10),
     },
     server: {
