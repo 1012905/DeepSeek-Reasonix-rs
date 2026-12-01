@@ -13,9 +13,9 @@
 //! atomic config writes with the symlink policy, and the storage roots with
 //! their env pins and relocation (CONFIG-022).
 //!
-//! Vendor rates are never restated here: the shipped DeepSeek entries wait on
-//! `reasonix_contract::pricing` being reachable from this crate, and no price
-//! table lives in this tree.
+//! Vendor rates are never restated here: the price book lives in
+//! `reasonix_contract::pricing`, and this crate reads it through the
+//! current-rate and superseded-rate accessors (CONFIG-017).
 
 #![forbid(unsafe_code)]
 
@@ -41,6 +41,7 @@ pub mod mutator;
 pub mod paths;
 pub mod plugin;
 pub mod posture;
+pub mod pricing;
 pub mod programs;
 pub mod project_grants;
 pub mod provider;
@@ -124,6 +125,19 @@ pub use posture::{
     DESKTOP_POSTURE_RELEASED_FILE, PostureError, desktop_posture_marker_body,
     desktop_posture_marker_path, desktop_posture_released, mark_desktop_posture_released,
     release_shipped_desktop_posture,
+};
+pub use pricing::{
+    BILLING_SPLIT_CONFIG_VERSION, DEEPSEEK_FLASH_MODEL, DEEPSEEK_PRICING_RESET_CONFIG_VERSION,
+    DEEPSEEK_PRO_MODEL, LAST_UPGRADE_CONFIG_VERSION, RETIRED_AUTO_PLAN_CONFIG_VERSION,
+    UpgradeError, WINDOWS_BASH_SANDBOX_DEFAULT_CONFIG_VERSION,
+    apply_user_config_upgrades_on_startup, apply_versioned_gates, apply_versioned_upgrades,
+    backfill_deep_seek_official_prices, deep_seek_official_prices_for_currency,
+    freeze_provider_billing_currencies, is_known_official_pricing,
+    is_standard_deep_seek_provider_template, mark_persisted_deep_seek_official_pricing,
+    migrate_billing_display_currency, normalize_deep_seek_pricing_currency,
+    normalize_display_currency, normalize_retired_auto_plan,
+    reset_official_provider_pricing_defaults, reset_windows_bash_sandbox_default_on_upgrade,
+    same_pricing, should_mark_windows_bash_sandbox_default_upgrade,
 };
 pub use programs::{
     KIND_BROWSER, KIND_HOOKS, KIND_LAYA_PYTHON, KIND_LSP, KIND_RG_PATH, KIND_SHELL_PATH,

@@ -1,6 +1,8 @@
-//! Mirrors the `internal/contract/pricing` wire types the event projection carries.
+//! Mirrors the `internal/contract/pricing` wire types the event projection
+//! carries, and the one price book every list price is read from.
 
 pub mod amount;
+pub mod rates;
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;

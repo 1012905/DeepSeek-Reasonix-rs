@@ -64,6 +64,10 @@ pub struct ProviderEntry {
     pub no_proxy: bool,
     pub cache_ttl_minutes: i64,
     pub idle_timeout_seconds: i64,
+    /// Which recognized regional prices came from the file rather than from a
+    /// refresh (pricing.go persistedOfficialCurrency). Runtime state, never TOML.
+    #[serde(skip, default)]
+    pub(crate) persisted_official_currency: String,
 }
 
 /// The per-1M-token list price of one model (provider.Pricing). The rates
@@ -126,6 +130,43 @@ impl ProviderEntry {
             return Some(price.clone());
         }
         self.price.clone()
+    }
+
+    /// The frozen list-price currency: the stated `billing_currency`, else the
+    /// first currency any of this entry's own prices carries, so a pre-migration
+    /// file still quotes its prices in the currency it was written in
+    /// (billing.go ProviderBillingCurrency).
+    pub fn provider_billing_currency(&self) -> String {
+        let stated = reasonix_contract::pricing::amount::normalize_currency(&self.billing_currency);
+        if !stated.is_empty() {
+            return stated;
+        }
+        if let Some(price) = self.price.as_ref() {
+            let currency = reasonix_contract::pricing::amount::normalize_currency(&price.currency);
+            if !currency.is_empty() {
+                return currency;
+            }
+        }
+        for price in self.prices.values() {
+            let currency = reasonix_contract::pricing::amount::normalize_currency(&price.currency);
+            if !currency.is_empty() {
+                return currency;
+            }
+        }
+        String::new()
+    }
+
+    /// payg or subscription_equivalent; anything else meters (billing.go
+    /// ProviderBillingMode).
+    pub fn provider_billing_mode(&self) -> &'static str {
+        match self.billing_mode.trim().to_lowercase().as_str() {
+            reasonix_contract::pricing::amount::BILLING_MODE_SUBSCRIPTION_EQUIVALENT
+            | "subscription"
+            | "token_plan" => {
+                reasonix_contract::pricing::amount::BILLING_MODE_SUBSCRIPTION_EQUIVALENT
+            }
+            _ => reasonix_contract::pricing::rates::BILLING_MODE_PAYG,
+        }
     }
 
     /// This entry resolved onto one of its models: the model's price and its
@@ -266,6 +307,17 @@ pub fn official_provider_host(base_url: &str) -> String {
     };
     host.trim_matches(|c| c == '[' || c == ']')
         .to_ascii_lowercase()
+}
+
+/// The vendor whose own list prices apply to a base URL, "" when the address is
+/// not a vendor's API (load.go officialProviderKind). A relay serving
+/// deepseek-v4-pro bills on its own terms, and an entry named after a vendor is
+/// not evidence of one.
+pub fn official_provider_kind(entry: &ProviderEntry) -> String {
+    reasonix_contract::pricing::rates::official_provider_for_host(&official_provider_host(
+        &entry.base_url,
+    ))
+    .to_owned()
 }
 
 /// Whether `key` can be stored in the credentials dotenv and exported as an

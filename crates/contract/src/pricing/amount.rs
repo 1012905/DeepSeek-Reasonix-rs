@@ -108,6 +108,21 @@ pub fn normalize_currency(currency: &str) -> String {
     value.to_owned()
 }
 
+/// A compact display symbol for an ISO code or a symbol. An unknown code of
+/// three letters gets the code plus a space; anything else keeps what it said.
+pub fn currency_symbol(currency: &str) -> String {
+    let code = normalize_currency(currency);
+    match code.as_str() {
+        "CNY" | "JPY" => "¥".to_owned(),
+        "USD" => "$".to_owned(),
+        "EUR" => "€".to_owned(),
+        "GBP" => "£".to_owned(),
+        "" => "¥".to_owned(),
+        _ if code.len() == 3 => format!("{code} "),
+        _ => currency.to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,5 +154,17 @@ mod tests {
         assert_eq!(normalize_currency("eur"), "EUR");
         assert_eq!(normalize_currency(""), "");
         assert_eq!(normalize_currency("xbt"), "XBT");
+    }
+
+    #[test]
+    fn symbols_fold_the_known_currencies_and_pass_the_rest_through() {
+        assert_eq!(currency_symbol("CNY"), "¥");
+        assert_eq!(currency_symbol("yuan"), "¥");
+        assert_eq!(currency_symbol("usd"), "$");
+        assert_eq!(currency_symbol("JPY"), "¥");
+        assert_eq!(currency_symbol(""), "¥");
+        assert_eq!(currency_symbol("xbt"), "XBT ");
+        // A spelling no alias covers is not a known code, so it keeps its own text.
+        assert_eq!(currency_symbol("人民币"), "人民币");
     }
 }
