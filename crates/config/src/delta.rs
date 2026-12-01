@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 
 use crate::agent::AgentSection;
+use crate::cli::CliSection;
 use crate::desktop::{DesktopSection, TelemetrySection};
 use crate::model::{BillingSection, Config};
 use crate::plugin::PluginEntry;
@@ -33,6 +34,7 @@ pub struct LayerDelta {
     pub language: Option<String>,
     pub credentials_store: Option<String>,
     pub ui: Option<PartialUi>,
+    pub cli: Option<PartialCli>,
     pub desktop: Option<PartialDesktop>,
     pub telemetry: Option<PartialTelemetry>,
     pub agent: Option<PartialAgent>,
@@ -84,6 +86,9 @@ impl LayerDelta {
             sandbox.apply(&mut config.sandbox, project_scope);
         }
         if !project_scope {
+            if let Some(cli) = &self.cli {
+                cli.apply(&mut config.cli);
+            }
             if let Some(telemetry) = &self.telemetry {
                 telemetry.apply(&mut config.telemetry);
             }
@@ -117,6 +122,7 @@ pub struct PartialUi {
     pub fold_turn_work: Option<bool>,
     pub show_receipt: Option<bool>,
     pub cursor_shape: Option<String>,
+    #[serde(rename = "commandmode")]
     pub command_mode: Option<String>,
 }
 
@@ -220,6 +226,22 @@ pub struct PartialTelemetry {
 impl PartialTelemetry {
     fn apply(&self, telemetry: &mut TelemetrySection) {
         assign(&mut telemetry.cli_metrics, &self.cli_metrics);
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct PartialCli {
+    pub update_channel: Option<String>,
+    pub diff_formatter: Option<String>,
+    pub diff_fences: Option<bool>,
+}
+
+impl PartialCli {
+    fn apply(&self, cli: &mut CliSection) {
+        assign(&mut cli.update_channel, &self.update_channel);
+        assign(&mut cli.diff_formatter, &self.diff_formatter);
+        assign(&mut cli.diff_fences, &self.diff_fences);
     }
 }
 
@@ -621,7 +643,7 @@ state = "D:/elsewhere"
 [telemetry]
 cli_metrics = "on"
 [ui]
-command_mode = ""
+commandmode = ""
 [desktop]
 language = "zh"
 currency = "CNY"
@@ -733,7 +755,7 @@ state = "~/state"
 [telemetry]
 cli_metrics = "on"
 [ui]
-command_mode = "vi"
+commandmode = "vi"
 [desktop]
 language = "zh"
 currency = "cny"

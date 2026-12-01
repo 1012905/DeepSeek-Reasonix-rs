@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 
 use crate::agent::AgentSection;
+use crate::cli::CliSection;
 use crate::desktop::{DesktopSection, TelemetrySection};
 use crate::memory::MemorySection;
 use crate::plugin::PluginEntry;
@@ -50,6 +51,7 @@ pub struct Config {
     pub language: String,
     pub credentials_store: String,
     pub ui: UiSection,
+    pub cli: CliSection,
     pub desktop: DesktopSection,
     /// User-global: a project file never opts a user into reporting.
     pub telemetry: TelemetrySection,
@@ -91,6 +93,7 @@ impl Config {
             language: String::new(),
             credentials_store: CREDENTIALS_STORE_AUTO.to_owned(),
             ui: UiSection::default(),
+            cli: CliSection::default(),
             desktop: DesktopSection::default(),
             telemetry: TelemetrySection::default(),
             agent: AgentSection::default(),
