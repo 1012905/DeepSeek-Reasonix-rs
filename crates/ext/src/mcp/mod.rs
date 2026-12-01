@@ -96,11 +96,20 @@ pub use oauth::{
     AuthorizationRequest, BearerChallenge, OAuthError, OAuthState, OAuthUrl,
     ProtectedResourceMetadata, TokenResponse,
 };
-pub use prompts::{Prompt, PromptArg, flatten_prompt_messages, list_prompts, positional_arguments, prompt_command, prompt_get_params};
-pub use resources::{DEFAULT_RESOURCE_READ_BYTES, RESOURCE_READ_TOOL_NAME, Resource, ResourceGate, ResourceRead, ResourceRefusal, declares_resources, flatten_resource_contents, list_resource_templates, read_declared_resource, resource_read_schema, template_admits, uri_matches_template};
+pub use prompts::{
+    Prompt, PromptArg, flatten_prompt_messages, list_prompts, positional_arguments, prompt_command,
+    prompt_get_params,
+};
 pub use reconnect::{CLOSE_WAIT_BUDGET_MS, DEFAULT_DIAL_BUDGET_MS, ReconnectingTransport};
 pub use registration_scope::{
     ClientRegistry, HostClientRef, RecordState, RegistrationScope, RegistrationScopeAborted,
+};
+pub use resources::{
+    DEFAULT_RESOURCE_READ_BYTES, RESOURCE_READ_TOOL_DESCRIPTION, RESOURCE_READ_TOOL_NAME,
+    RESOURCE_READ_TOOL_READ_ONLY, Resource, ResourceGate, ResourceRead, ResourceReadTool,
+    ResourceRefusal, TemplateCheck, declares_resources, flatten_resource_contents,
+    list_resource_templates, read_declared_resource, resource_read_schema, resource_read_tool,
+    template_admits, uri_matches_template,
 };
 pub use seam::{Dialer, OwnedTransport, Transport, TransportError};
 pub use security::{

@@ -141,13 +141,14 @@ pub fn flatten_prompt_messages(reply: &Value) -> String {
     let mut parts: Vec<&str> = Vec::new();
     if let Some(messages) = reply.get("messages").and_then(Value::as_array) {
         for message in messages {
-            let content = message.get("content");
-            if content.and_then(|c| c.get("type")).and_then(Value::as_str) == Some("text") {
-                if let Some(text) = content.and_then(|c| c.get("text")).and_then(Value::as_str) {
-                    if !text.is_empty() {
-                        parts.push(text);
-                    }
-                }
+            let text = message
+                .get("content")
+                .filter(|content| content.get("type").and_then(Value::as_str) == Some("text"))
+                .and_then(|content| content.get("text"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if !text.is_empty() {
+                parts.push(text);
             }
         }
     }
@@ -177,7 +178,10 @@ mod tests {
         );
         assert_eq!(prompts.len(), 1);
         assert_eq!(prompts[0].name, "mcp__Docs__review_diff_639d13");
-        assert_eq!(prompts[0].raw, "review diff", "the server's own name is what gets fetched");
+        assert_eq!(
+            prompts[0].raw, "review diff",
+            "the server's own name is what gets fetched"
+        );
         assert_eq!(prompts[0].args[1].name, "depth");
         assert!(prompts[0].args[0].required);
         assert!(!prompts[0].args[1].required);
@@ -185,7 +189,10 @@ mod tests {
 
     #[test]
     fn a_prompt_entry_without_a_name_is_dropped_not_named_after_nothing() {
-        let prompts = list_prompts("s", &json!({"prompts": [{"description": "x"}, {"name": "ok"}]}));
+        let prompts = list_prompts(
+            "s",
+            &json!({"prompts": [{"description": "x"}, {"name": "ok"}]}),
+        );
         assert_eq!(prompts.len(), 1);
         assert_eq!(prompts[0].raw, "ok");
         assert!(list_prompts("s", &json!({})).is_empty());
@@ -207,7 +214,11 @@ mod tests {
         let given = positional_arguments(&declared, &["one", "two", "three"]);
         assert_eq!(given.get("a").map(String::as_str), Some("one"));
         assert_eq!(given.get("b").map(String::as_str), Some("two"));
-        assert_eq!(given.len(), 2, "a word past the declared list names nothing");
+        assert_eq!(
+            given.len(),
+            2,
+            "a word past the declared list names nothing"
+        );
         assert!(positional_arguments(&declared, &[]).is_empty());
     }
 
