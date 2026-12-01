@@ -295,9 +295,23 @@ impl TurnController {
     }
 
     /// Whether a turn is running (Go `Running`): the admission guard the
-    /// frontends read before submitting.
+    /// frontends read before submitting. Holds through the delivery of the
+    /// previous turn's `turn_done`, so it outlives [`Self::turn_in_flight`].
     pub fn running(&self) -> bool {
         self.admission.lock().expect("admission lock").phase != TurnPhase::Idle
+    }
+
+    /// Whether a turn is executing right now (Go `TurnInFlight`): what a
+    /// window shows, and false while the finished turn's frames are still
+    /// being delivered. The two are one field in the machine and two answers
+    /// on the wire.
+    pub fn turn_in_flight(&self) -> bool {
+        self.admission.lock().expect("admission lock").phase == TurnPhase::Running
+    }
+
+    /// The name new transcript files carry (Go `Label`).
+    pub fn label(&self) -> &str {
+        &self.label
     }
 
     /// Whether [`Self::cancel`] was asked of the active turn (Go
