@@ -55,6 +55,11 @@ impl RuntimeSet {
         self.len() == 0
     }
 
+    /// Whether `close` has already run, mirroring the reference's `Closed()`.
+    pub fn is_closed(&self) -> bool {
+        self.scope.closed()
+    }
+
     /// Releases every resource in reverse registration order. Idempotent: most
     /// closers are not safe to invoke twice.
     pub fn close(&mut self) -> Result<(), DisposeError> {
@@ -107,6 +112,7 @@ mod tests {
         let mut set = RuntimeSet::new(9);
         set.add([counted(&counter), counted(&counter)]);
         assert_eq!(set.len(), 2);
+        assert!(!set.is_closed());
         assert!(
             !set.close_if_generation(8),
             "a stale build never closes this one"
@@ -115,6 +121,7 @@ mod tests {
         assert!(set.close_if_generation(9));
         assert_eq!(counter.load(Ordering::SeqCst), 2);
         assert!(set.is_empty());
+        assert!(set.is_closed());
         set.close().unwrap();
         assert_eq!(
             counter.load(Ordering::SeqCst),
