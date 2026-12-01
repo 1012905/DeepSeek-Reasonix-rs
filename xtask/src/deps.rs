@@ -5,7 +5,7 @@
 //! It fails closed: a workspace package missing from the allowed map is an
 //! error, so new crates must be registered here and in ADR-0001 first.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -142,9 +142,11 @@ pub fn policy(name: &str) -> Policy {
             "reasonix-agent",
             "reasonix-session",
         ]),
-        // Layer 8: composition root (AGENTS.md 4.2).
+        // Layer 8: composition root (AGENTS.md 4.2). The CLI frontend sits
+        // beside it: `cmd/reasonix` drives the CLI directly, and the kernel
+        // host reaches the kernel only through this crate, so no assembly edge
+        // may pull the command line back in (host.md §6.8).
         "reasonix-assembly" => Policy::Allowed(&[
-            "reasonix-cli",
             "reasonix-tui",
             "reasonix-serve",
             "reasonix-acp",
@@ -153,12 +155,60 @@ pub fn policy(name: &str) -> Policy {
             "reasonix-ext",
             "reasonix-platform",
         ]),
-        // Layer 9: binaries go through assembly only.
-        "reasonix" | "reasonix-studio-host" => Policy::Allowed(&["reasonix-assembly"]),
+        // Layer 9: binaries go through assembly; only the CLI binary names the
+        // CLI frontend.
+        "reasonix" => Policy::Allowed(&["reasonix-assembly", "reasonix-cli"]),
+        "reasonix-studio-host" => Policy::Allowed(&["reasonix-assembly"]),
         // Test-only kit.
         TESTKIT => Policy::Exempt,
         _ => Policy::Unknown,
     }
+}
+
+/// A package that must not reach a crate, however many hops its declared
+/// dependencies take it there. `reasonix-studio-host` ships no CLI verbs: the
+/// scheduled child runs through the scheduler entry instead (host.md §6.8), and
+/// importing the command line for one entry point would bring back every
+/// command it carries.
+pub const FORBIDDEN_REACH: &[(&str, &str)] = &[("reasonix-studio-host", "reasonix-cli")];
+
+/// The internal crates one package links, transitively. Only ordinary
+/// dependencies count: dev and build dependencies never reach the binary.
+pub fn reachable<'a>(edges: &BTreeMap<&'a str, Vec<&'a str>>, from: &str) -> HashSet<&'a str> {
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut queue: Vec<&str> = edges.get(from).cloned().unwrap_or_default();
+    while let Some(name) = queue.pop() {
+        if !seen.insert(name) {
+            continue;
+        }
+        if let Some(next) = edges.get(name) {
+            queue.extend(next.iter().copied());
+        }
+    }
+    seen
+}
+
+/// The declared internal dependency edges of every manifest, ordinary sections
+/// only.
+fn link_edges<'m>(
+    manifests: &'m [(PathBuf, Manifest)],
+    members: &HashSet<&str>,
+) -> BTreeMap<&'m str, Vec<&'m str>> {
+    let mut edges: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for (_, manifest) in manifests {
+        let mut internal: Vec<&str> = manifest
+            .deps
+            .iter()
+            .filter(|(section, _)| section == "dependencies")
+            .flat_map(|(_, deps)| deps.iter())
+            .map(|dep| dep.as_str())
+            .filter(|dep| members.contains(dep))
+            .collect();
+        internal.sort_unstable();
+        internal.dedup();
+        edges.insert(manifest.name.as_str(), internal);
+    }
+    edges
 }
 
 /// Result of checking a workspace: violations and the internal edge count.
@@ -171,7 +221,19 @@ pub struct CheckResult {
 /// Checks the internal dependency edges of every member manifest.
 pub fn check(manifests: &[(PathBuf, Manifest)]) -> CheckResult {
     let member_names: HashSet<&str> = manifests.iter().map(|(_, m)| m.name.as_str()).collect();
+    let edges = link_edges(manifests, &member_names);
     let mut result = CheckResult::default();
+    for (from, forbidden) in FORBIDDEN_REACH {
+        if !member_names.contains(from) {
+            continue;
+        }
+        if reachable(&edges, from).contains(forbidden) {
+            result.violations.push(format!(
+                "{} may not reach {} through its declared dependencies",
+                from, forbidden
+            ));
+        }
+    }
     for (path, manifest) in manifests {
         match policy(&manifest.name) {
             Policy::Exempt => {}
@@ -350,11 +412,11 @@ mod tests {
     fn binaries_go_through_assembly_only() {
         let ok = check(&[manifest(
             "reasonix",
-            &[("dependencies", vec!["reasonix-assembly"])],
+            &[("dependencies", vec!["reasonix-assembly", "reasonix-cli"])],
         )]);
         assert!(ok.violations.is_empty());
         let bad = check(&[manifest(
-            "reasonix",
+            "reasonix-studio-host",
             &[("dependencies", vec!["reasonix-cli"])],
         )]);
         assert_eq!(bad.violations.len(), 1);
@@ -398,5 +460,98 @@ mod tests {
                 assert!(!allowed.contains(name), "{name} depends on itself");
             }
         }
+    }
+
+    #[test]
+    fn the_host_may_not_reach_the_command_line_over_any_path() {
+        let direct = check(&[
+            manifest(
+                "reasonix-studio-host",
+                &[("dependencies", vec!["reasonix-cli"])],
+            ),
+            manifest("reasonix-cli", &[]),
+        ]);
+        assert!(
+            direct
+                .violations
+                .iter()
+                .any(|v| v.contains("may not reach reasonix-cli")),
+            "a direct edge slipped past: {direct:?}"
+        );
+        let over_one_hop = check(&[
+            manifest(
+                "reasonix-studio-host",
+                &[("dependencies", vec!["reasonix-assembly"])],
+            ),
+            manifest(
+                "reasonix-assembly",
+                &[("dependencies", vec!["reasonix-cli"])],
+            ),
+            manifest("reasonix-cli", &[]),
+        ]);
+        assert!(
+            over_one_hop
+                .violations
+                .iter()
+                .any(|v| v.contains("may not reach reasonix-cli")),
+            "a transitive edge slipped past: {over_one_hop:?}"
+        );
+        let clean = check(&[
+            manifest(
+                "reasonix-studio-host",
+                &[("dependencies", vec!["reasonix-assembly"])],
+            ),
+            manifest(
+                "reasonix-assembly",
+                &[("dependencies", vec!["reasonix-serve"])],
+            ),
+            manifest("reasonix-serve", &[]),
+        ]);
+        assert!(clean.violations.is_empty(), "{clean:?}");
+    }
+
+    #[test]
+    fn the_reach_walk_follows_only_ordinary_edges() {
+        let manifests = [
+            manifest(
+                "reasonix-studio-host",
+                &[("dependencies", vec!["reasonix-assembly"])],
+            ),
+            manifest(
+                "reasonix-assembly",
+                &[("dev-dependencies", vec!["reasonix-cli"])],
+            ),
+            manifest("reasonix-cli", &[]),
+        ];
+        let members: HashSet<&str> = manifests.iter().map(|(_, m)| m.name.as_str()).collect();
+        let edges = link_edges(&manifests, &members);
+        assert_eq!(edges["reasonix-assembly"], Vec::<&str>::new());
+        assert!(
+            !reachable(&edges, "reasonix-studio-host").contains("reasonix-cli"),
+            "a dev edge never links into the binary"
+        );
+    }
+
+    #[test]
+    fn the_shipped_workspace_keeps_the_host_off_the_command_line() {
+        let root = crate::manifest::repo_root();
+        let manifests = crate::manifest::workspace_manifests(&root).expect("read the workspace");
+        let result = check(&manifests);
+        assert!(
+            result.violations.is_empty(),
+            "declared edges: {:?}",
+            result.violations
+        );
+        let members: HashSet<&str> = manifests.iter().map(|(_, m)| m.name.as_str()).collect();
+        let edges = link_edges(&manifests, &members);
+        let reached = reachable(&edges, "reasonix-studio-host");
+        assert!(
+            !reached.contains("reasonix-cli"),
+            "the host links the command line: {reached:?}"
+        );
+        assert!(
+            reached.contains("reasonix-assembly"),
+            "the host no longer reaches the kernel: {reached:?}"
+        );
     }
 }
