@@ -9,8 +9,12 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 
 use crate::agent::AgentSection;
+use crate::attachments::AttachmentsSection;
+use crate::browser::BrowserSection;
 use crate::cli::CliSection;
 use crate::desktop::{DesktopSection, TelemetrySection};
+use crate::environment::EnvironmentSection;
+use crate::lsp::LspSection;
 use crate::memory::MemorySection;
 use crate::plugin::PluginEntry;
 use crate::provider::ProviderEntry;
@@ -67,6 +71,10 @@ pub struct Config {
     /// file never gets to arm them.
     pub secrets: SecretsSection,
     pub memory: MemorySection,
+    pub lsp: LspSection,
+    pub browser: BrowserSection,
+    pub attachments: AttachmentsSection,
+    pub environment: EnvironmentSection,
     /// [storage]: relocation targets keyed by root id. User-global — a
     /// workspace file never gets to set it (load_project.go userGlobals).
     pub storage: BTreeMap<String, String>,
@@ -106,6 +114,10 @@ impl Config {
             serve: ServeSection::default(),
             secrets: SecretsSection::default(),
             memory: MemorySection::default(),
+            lsp: LspSection::default(),
+            browser: BrowserSection::default(),
+            attachments: AttachmentsSection::default(),
+            environment: EnvironmentSection::default(),
             storage: BTreeMap::new(),
             load_warnings: Vec::new(),
         }

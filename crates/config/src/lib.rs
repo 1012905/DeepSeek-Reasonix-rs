@@ -21,6 +21,8 @@
 
 pub mod agent;
 pub mod apikey_env;
+pub mod attachments;
+pub mod browser;
 pub mod ccswitch;
 pub mod claude_json;
 pub mod cli;
@@ -31,9 +33,11 @@ pub mod desktop;
 pub mod dotenv;
 pub mod edit_lock;
 pub mod effort;
+pub mod environment;
 pub mod language;
 pub mod legacy;
 pub mod load;
+pub mod lsp;
 pub mod mcp;
 pub mod memory;
 pub mod merge;
@@ -74,6 +78,8 @@ pub use apikey_env::{
     CredentialSlotError, PRIVATE_SLOT_PREFIX, PRIVATE_SLOT_SUFFIX, api_key_env_for,
     free_api_key_env_for, is_private_credential_slot,
 };
+pub use attachments::AttachmentsSection;
+pub use browser::BrowserSection;
 pub use claude_json::{CLAUDE_JSON_FILE, ClaudeMcpError, load_claude_mcp, load_claude_mcp_strict};
 pub use cli::CliSection;
 pub use credential_source::{
@@ -101,6 +107,7 @@ pub use edit_lock::{
     config_edit_lock_registry_dir, config_edit_lock_registry_dir_for, config_edit_path_key,
     lock_config_files_edits,
 };
+pub use environment::EnvironmentSection;
 pub use language::normalize_language;
 pub use legacy::{
     LegacyConfig, LegacyMcpServer, anonymous_mcp_name, is_official_deepseek_openai_endpoint,
@@ -108,6 +115,7 @@ pub use legacy::{
     parse_legacy_mcp_spec, read_legacy_config,
 };
 pub use load::ConfigError;
+pub use lsp::{LspSection, LspServer};
 pub use mcp::{
     MCP_JSON_FILE, McpJsonError, apply_entry_to_server, merge_mcp_json, parse_mcp_servers_json,
     read_mcp_json_raw, remove_mcp_json_server, upsert_mcp_json_server, validate_plugin,

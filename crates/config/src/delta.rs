@@ -14,8 +14,12 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 
 use crate::agent::{AgentSection, PersonaSection};
+use crate::attachments::AttachmentsSection;
+use crate::browser::BrowserSection;
 use crate::cli::CliSection;
 use crate::desktop::{DesktopSection, TelemetrySection};
+use crate::environment::EnvironmentSection;
+use crate::lsp::{LspSection, LspServer};
 use crate::model::{BillingSection, Config};
 use crate::plugin::PluginEntry;
 use crate::provider::ProviderEntry;
@@ -39,6 +43,10 @@ pub struct LayerDelta {
     pub telemetry: Option<PartialTelemetry>,
     pub agent: Option<PartialAgent>,
     pub tools: Option<PartialTools>,
+    pub lsp: Option<PartialLsp>,
+    pub browser: Option<PartialBrowser>,
+    pub attachments: Option<PartialAttachments>,
+    pub environment: Option<PartialEnvironment>,
     pub permissions: Option<PartialPermissions>,
     pub sandbox: Option<PartialSandbox>,
     pub billing: Option<PartialBilling>,
@@ -78,6 +86,18 @@ impl LayerDelta {
         }
         if let Some(tools) = &self.tools {
             tools.apply(&mut config.tools, project_scope);
+        }
+        if let Some(lsp) = &self.lsp {
+            lsp.apply(&mut config.lsp);
+        }
+        if let Some(browser) = &self.browser {
+            browser.apply(&mut config.browser);
+        }
+        if let Some(attachments) = &self.attachments {
+            attachments.apply(&mut config.attachments);
+        }
+        if let Some(environment) = &self.environment {
+            environment.apply(&mut config.environment);
         }
         if let Some(permissions) = &self.permissions {
             permissions.apply(&mut config.permissions, project_scope);
@@ -429,6 +449,64 @@ impl PartialTools {
                 &self.video_url_passthrough,
             );
         }
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct PartialLsp {
+    pub enabled: Option<bool>,
+    pub servers: Option<BTreeMap<String, LspServer>>,
+}
+
+impl PartialLsp {
+    fn apply(&self, lsp: &mut LspSection) {
+        assign(&mut lsp.enabled, &self.enabled);
+        assign(&mut lsp.servers, &self.servers);
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct PartialBrowser {
+    pub enabled: Option<bool>,
+    pub executable: Option<String>,
+    pub headless: Option<bool>,
+}
+
+impl PartialBrowser {
+    fn apply(&self, browser: &mut BrowserSection) {
+        assign_optional(&mut browser.enabled, &self.enabled);
+        assign(&mut browser.executable, &self.executable);
+        assign(&mut browser.headless, &self.headless);
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct PartialAttachments {
+    pub max_stream_bytes: Option<i64>,
+}
+
+impl PartialAttachments {
+    fn apply(&self, attachments: &mut AttachmentsSection) {
+        assign_optional(&mut attachments.max_stream_bytes, &self.max_stream_bytes);
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct PartialEnvironment {
+    pub enabled: Option<bool>,
+    pub offline: Option<bool>,
+    pub tools: Option<BTreeMap<String, String>>,
+}
+
+impl PartialEnvironment {
+    fn apply(&self, environment: &mut EnvironmentSection) {
+        assign_optional(&mut environment.enabled, &self.enabled);
+        assign(&mut environment.offline, &self.offline);
+        assign(&mut environment.tools, &self.tools);
     }
 }
 
