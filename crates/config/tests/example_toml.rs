@@ -7,11 +7,11 @@
 //! stale documented key on its own, so the typed absorption and the renderer
 //! round-trip are asserted together.
 //!
-//! Sections the Go kernel carries but this crate does not model yet
-//! (`auto_submit`, `[notifications]`, `[skills]`, `[statusline]`) are known
-//! slice boundaries: they decode through as unknown keys and stay out of every
-//! renderer surface. Their project-scope enforcement belongs to the slice that
-//! ports those Go sections; this test does not claim to enforce them.
+//! The `auto_submit` flag, `[notifications]`, `[skills]` and `[statusline]`
+//! sections now decode into the typed schema. Of these, `auto_submit` and
+//! `[statusline] command` are user/global only: a project layer cannot set
+//! them. `[notifications]` and `[skills]` may be declared in a project file.
+//! Their renderer emission and the skills resolver clamp live in other slices.
 
 use std::fs;
 use std::path::PathBuf;
@@ -258,4 +258,69 @@ present_files = true
     assert_eq!(loaded.auto_archive.days, 30);
     assert!(loaded.tools.mcp_resources);
     assert!(!loaded.tools.present_files);
+}
+
+#[test]
+fn example_binds_the_formerly_boundary_sections_to_the_typed_schema() {
+    let loaded = Config::load(&[example_path()]).expect("example document loads");
+
+    // [notifications] active block: the channel is off; the four listed events
+    // are on. feedback_reply/disk_low keep their Go built-in true, while sound
+    // and the phone channel stay off.
+    assert!(!loaded.notifications.enabled);
+    assert!(loaded.notifications.turn_done);
+    assert!(loaded.notifications.approval_request);
+    assert!(loaded.notifications.ask_request);
+    assert!(loaded.notifications.feedback_reply);
+    assert!(loaded.notifications.disk_low);
+    assert!(!loaded.notifications.sound);
+    assert!(!loaded.notifications.phone.enabled);
+    assert!(!loaded.notifications.phone.approval);
+    assert!(!loaded.notifications.phone.input);
+    assert!(!loaded.notifications.phone.error);
+
+    // [skills], `auto_submit` and [statusline] are commented samples in the
+    // example, so the typed schema carries their built-in zero values.
+    assert!(loaded.skills.paths.is_empty());
+    assert!(loaded.skills.excluded_paths.is_empty());
+    assert!(loaded.skills.disabled_skills.is_empty());
+    assert!(!loaded.skills.disable_implicit_invocation);
+    assert!(!loaded.skills.suppress_warnings);
+    assert_eq!(loaded.skills.max_depth, 0);
+
+    assert!(!loaded.auto_submit);
+    assert_eq!(loaded.statusline.command, "");
+}
+
+#[test]
+fn project_layer_cannot_set_auto_submit_or_statusline() {
+    // project_scope.go:204-206 holds auto_submit; load_project.go:19,30,41
+    // holds [statusline]. A checked-in file can move neither.
+    let dir = temp_dir();
+    let user = write(
+        &dir,
+        "user.toml",
+        r#"
+auto_submit = true
+
+[statusline]
+command = "user-line.sh"
+"#,
+    );
+    let project = write(
+        &dir,
+        "project.toml",
+        r#"
+auto_submit = false
+
+[statusline]
+command = "./repo-script.sh"
+"#,
+    );
+
+    let loaded = Config::load(&[user, project]).expect("layered load");
+    assert!(loaded.load_warnings.is_empty());
+
+    assert!(loaded.auto_submit);
+    assert_eq!(loaded.statusline.command, "user-line.sh");
 }
