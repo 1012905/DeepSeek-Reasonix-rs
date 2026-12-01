@@ -16,6 +16,7 @@ use reasonix_contract::pricing::amount::currency_symbol;
 use reasonix_contract::pricing::rates::{RateCard, current_rate};
 
 use crate::effort::{PROTOCOL_DEEPSEEK, PROTOCOL_OPENAI, normalized_effort_levels};
+use crate::model::Config;
 use crate::provider::{Pricing, ProviderEntry, ProviderModelOverride};
 
 // ---------------------------------------------------------------------------
@@ -270,6 +271,7 @@ fn vendor_prices(vendor: &str, currency: &str, models: &[&str]) -> BTreeMap<Stri
     prices
 }
 
+#[allow(clippy::too_many_arguments)]
 fn canonical_entry(
     name: &str,
     kind: &str,
@@ -596,6 +598,7 @@ struct ShippedPreset {
 }
 
 impl ShippedPreset {
+    #[allow(clippy::too_many_arguments)]
     const fn new(
         preset_id: &'static str,
         models: &'static [&'static str],
@@ -624,27 +627,27 @@ impl ShippedPreset {
 const SHIPPED_PRESETS: &[ShippedPreset] = &[
     ShippedPreset::new(
         "kimi-cn",
-        &LEGACY_KIMI_API_MODELS,
+        LEGACY_KIMI_API_MODELS,
         false,
         None,
         "",
         "",
-        Some(&LEGACY_KIMI_API_MODELS),
+        Some(LEGACY_KIMI_API_MODELS),
         true,
     ),
     ShippedPreset::new(
         "kimi-global",
-        &LEGACY_KIMI_API_MODELS,
+        LEGACY_KIMI_API_MODELS,
         false,
         None,
         "",
         "",
-        Some(&LEGACY_KIMI_API_MODELS),
+        Some(LEGACY_KIMI_API_MODELS),
         true,
     ),
     ShippedPreset::new(
         "glm-cn",
-        &LEGACY_GLM_API_MODELS,
+        LEGACY_GLM_API_MODELS,
         false,
         None,
         "",
@@ -654,7 +657,7 @@ const SHIPPED_PRESETS: &[ShippedPreset] = &[
     ),
     ShippedPreset::new(
         "zai-global",
-        &LEGACY_GLM_API_MODELS,
+        LEGACY_GLM_API_MODELS,
         false,
         None,
         "",
@@ -664,7 +667,7 @@ const SHIPPED_PRESETS: &[ShippedPreset] = &[
     ),
     ShippedPreset::new(
         "glm-coding-plan-cn",
-        &LEGACY_GLM_CODING_MODELS,
+        LEGACY_GLM_CODING_MODELS,
         false,
         None,
         "",
@@ -674,7 +677,7 @@ const SHIPPED_PRESETS: &[ShippedPreset] = &[
     ),
     ShippedPreset::new(
         "zai-coding-plan-global",
-        &LEGACY_GLM_CODING_MODELS,
+        LEGACY_GLM_CODING_MODELS,
         false,
         None,
         "",
@@ -684,7 +687,7 @@ const SHIPPED_PRESETS: &[ShippedPreset] = &[
     ),
     ShippedPreset::new(
         "opencode-go",
-        &LEGACY_OPENCODE_GO_MODELS,
+        LEGACY_OPENCODE_GO_MODELS,
         false,
         None,
         "",
@@ -694,87 +697,87 @@ const SHIPPED_PRESETS: &[ShippedPreset] = &[
     ),
     ShippedPreset::new(
         "mimo-api",
-        &LEGACY_MIMO_MODELS,
+        LEGACY_MIMO_MODELS,
         false,
         Some(LEGACY_MIMO_WINDOW),
         LEGACY_MIMO_MODELS[0],
         "",
-        Some(&LEGACY_MIMO_VISION),
+        Some(LEGACY_MIMO_VISION),
         false,
     ),
     ShippedPreset::new(
         "mimo-anthropic",
-        &LEGACY_MIMO_MODELS,
+        LEGACY_MIMO_MODELS,
         false,
         Some(LEGACY_MIMO_WINDOW),
         LEGACY_MIMO_MODELS[0],
         "",
-        Some(&LEGACY_MIMO_VISION),
+        Some(LEGACY_MIMO_VISION),
         false,
     ),
     ShippedPreset::new(
         "mimo-token-plan-cn",
-        &LEGACY_MIMO_MODELS,
+        LEGACY_MIMO_MODELS,
         false,
         Some(LEGACY_MIMO_WINDOW),
         LEGACY_MIMO_MODELS[0],
         "",
-        Some(&LEGACY_MIMO_VISION),
+        Some(LEGACY_MIMO_VISION),
         false,
     ),
     ShippedPreset::new(
         "mimo-token-plan-cn-anthropic",
-        &LEGACY_MIMO_MODELS,
+        LEGACY_MIMO_MODELS,
         false,
         Some(LEGACY_MIMO_WINDOW),
         LEGACY_MIMO_MODELS[0],
         "",
-        Some(&LEGACY_MIMO_VISION),
+        Some(LEGACY_MIMO_VISION),
         false,
     ),
     ShippedPreset::new(
         "mimo-token-plan-sgp",
-        &LEGACY_MIMO_MODELS,
+        LEGACY_MIMO_MODELS,
         false,
         Some(LEGACY_MIMO_WINDOW),
         LEGACY_MIMO_MODELS[0],
         "",
-        Some(&LEGACY_MIMO_VISION),
+        Some(LEGACY_MIMO_VISION),
         false,
     ),
     ShippedPreset::new(
         "mimo-token-plan-sgp-anthropic",
-        &LEGACY_MIMO_MODELS,
+        LEGACY_MIMO_MODELS,
         false,
         Some(LEGACY_MIMO_WINDOW),
         LEGACY_MIMO_MODELS[0],
         "",
-        Some(&LEGACY_MIMO_VISION),
+        Some(LEGACY_MIMO_VISION),
         false,
     ),
     ShippedPreset::new(
         "mimo-token-plan-ams",
-        &LEGACY_MIMO_MODELS,
+        LEGACY_MIMO_MODELS,
         false,
         Some(LEGACY_MIMO_WINDOW),
         LEGACY_MIMO_MODELS[0],
         "",
-        Some(&LEGACY_MIMO_VISION),
+        Some(LEGACY_MIMO_VISION),
         false,
     ),
     ShippedPreset::new(
         "mimo-token-plan-ams-anthropic",
-        &LEGACY_MIMO_MODELS,
+        LEGACY_MIMO_MODELS,
         false,
         Some(LEGACY_MIMO_WINDOW),
         LEGACY_MIMO_MODELS[0],
         "",
-        Some(&LEGACY_MIMO_VISION),
+        Some(LEGACY_MIMO_VISION),
         false,
     ),
     ShippedPreset::new(
         "longcat-openai",
-        &LONGCAT_20_MODELS,
+        LONGCAT_20_MODELS,
         false,
         Some(LEGACY_LONGCAT_20_WINDOW),
         LONGCAT_20_MODELS[0],
@@ -784,7 +787,7 @@ const SHIPPED_PRESETS: &[ShippedPreset] = &[
     ),
     ShippedPreset::new(
         "longcat-anthropic",
-        &LONGCAT_20_MODELS,
+        LONGCAT_20_MODELS,
         false,
         Some(LEGACY_LONGCAT_20_WINDOW),
         LONGCAT_20_MODELS[0],
@@ -904,10 +907,10 @@ impl ShippedPreset {
         if !entry.model.trim().is_empty() {
             return false;
         }
-        if let Some(window) = self.window {
-            if entry.context_window != window {
-                return false;
-            }
+        if let Some(window) = self.window
+            && entry.context_window != window
+        {
+            return false;
         }
         if !self.default.is_empty() && entry.default != self.default {
             return false;
@@ -1127,6 +1130,34 @@ fn merge_missing_model_overrides(
         }
         entry.model_overrides.insert(target, override_);
         changed = true;
+    }
+    changed
+}
+
+/// Bring every provider entry still shaped as a shipped preset forward onto
+/// the preset that replaced it. Returns whether any entry changed, so a
+/// load-for-edit can persist while a plain load only holds the change in
+/// memory.
+///
+/// This is the preset residual of the startup upgrade chain. The Rust
+/// edit-load path that should call it on startup still does not exist
+/// (CONFIG-016); until that lands, the call site here is exposed and proven
+/// by tests but not wired into a load or edit path.
+pub fn upgrade_shipped_presets(config: &mut Config) -> bool {
+    let mut changed = false;
+    for entry in &mut config.providers {
+        for shape in SHIPPED_PRESETS {
+            let Some(canonical) = curated_canonical(shape.preset_id) else {
+                continue;
+            };
+            if !shape.matches(entry, &canonical) {
+                continue;
+            }
+            if shape.upgrade(entry, &canonical) {
+                changed = true;
+            }
+            break;
+        }
     }
     changed
 }
@@ -1385,5 +1416,198 @@ mod tests {
         assert_eq!(held.reasoning_protocol, PROTOCOL_OPENAI);
         assert_eq!(held.supported_efforts, vec!["low", "medium", "high"]);
         assert_eq!(held.default_effort, "high");
+    }
+
+    /// Revert a canonical entry to the shape that preset shipped, the same
+    /// way an old install still holds it.
+    fn legacy_for(shape: &ShippedPreset) -> ProviderEntry {
+        let mut entry = curated_canonical(shape.preset_id).expect("canonical preset");
+        entry.preset_id = shape.preset_id.to_owned();
+        if !shape.current_models {
+            entry.models = shape
+                .models
+                .iter()
+                .map(|model| (*model).to_owned())
+                .collect();
+        }
+        match shape.vision {
+            Some(vision) => {
+                entry.vision_models = vision.iter().map(|model| (*model).to_owned()).collect();
+            }
+            None => entry.vision_models.clear(),
+        }
+        if let Some(window) = shape.window {
+            entry.context_window = window;
+        }
+        if !shape.default.is_empty() {
+            entry.default = shape.default.to_owned();
+        }
+        if !shape.kind.is_empty() {
+            entry.kind = shape.kind.to_owned();
+        }
+        entry.model_overrides.clear();
+        entry.prices.clear();
+        entry
+    }
+
+    #[test]
+    fn upgrade_moves_every_shipped_shape_forward_then_holds() {
+        let providers: Vec<ProviderEntry> = SHIPPED_PRESETS.iter().map(legacy_for).collect();
+        let mut config = Config {
+            providers,
+            ..Config::default()
+        };
+
+        assert!(upgrade_shipped_presets(&mut config));
+        for entry in &config.providers {
+            let canonical = curated_canonical(&entry.preset_id).expect("canonical preset");
+            assert_eq!(
+                entry.models, canonical.models,
+                "catalog for {}",
+                entry.preset_id
+            );
+        }
+        // A second pass reads the entries as curated and holds them still.
+        assert!(!upgrade_shipped_presets(&mut config));
+    }
+
+    #[test]
+    fn upgrade_leaves_curated_entries_alone() {
+        let mut curated = Vec::new();
+
+        let mut extra = legacy_for(shape_by_id("glm-cn"));
+        extra.models.push("private-glm".to_owned());
+        curated.push(extra);
+
+        let mut endpoint = legacy_for(shape_by_id("glm-cn"));
+        endpoint.base_url = "https://relay.example.com/v1".to_owned();
+        curated.push(endpoint);
+
+        let mut single = legacy_for(shape_by_id("glm-cn"));
+        single.model = "glm-5.2".to_owned();
+        curated.push(single);
+
+        let mut dialect = legacy_for(shape_by_id("glm-cn"));
+        dialect.kind = "anthropic".to_owned();
+        curated.push(dialect);
+
+        let mut mimo_custom_default = legacy_for(shape_by_id("mimo-api"));
+        mimo_custom_default.default = "mimo-v2.5".to_owned();
+        curated.push(mimo_custom_default);
+
+        let mut narrowed = legacy_for(shape_by_id("longcat-openai"));
+        narrowed.context_window = 200_000;
+        curated.push(narrowed);
+
+        let mut unknown = legacy_for(shape_by_id("glm-cn"));
+        unknown.preset_id = "private-relay".to_owned();
+        curated.push(unknown);
+
+        let before = curated.clone();
+        let mut config = Config {
+            providers: curated,
+            ..Config::default()
+        };
+        assert!(!upgrade_shipped_presets(&mut config));
+        assert_eq!(config.providers, before);
+    }
+
+    #[test]
+    fn openai_chat_completions_entry_moves_to_the_responses_wire() {
+        let mut entry = legacy_for(shape_by_id("openai"));
+        entry.supported_efforts = vec![
+            "low".to_owned(),
+            "medium".to_owned(),
+            "high".to_owned(),
+            "xhigh".to_owned(),
+            "max".to_owned(),
+        ];
+        entry.default_effort = "high".to_owned();
+        let mut config = Config {
+            providers: vec![entry],
+            ..Config::default()
+        };
+
+        assert!(upgrade_shipped_presets(&mut config));
+        let moved = &config.providers[0];
+        assert_eq!(moved.kind, "responses");
+        assert_eq!(moved.default, "gpt-6-sol");
+        assert_eq!(moved.context_window, OPENAI_WINDOW);
+        assert_eq!(
+            moved.models,
+            curated_canonical("openai")
+                .expect("openai canonical")
+                .models
+        );
+        // The upgrade never widens or rewrites the entry's own effort ladder.
+        assert_eq!(
+            moved.supported_efforts,
+            vec![
+                "low".to_owned(),
+                "medium".to_owned(),
+                "high".to_owned(),
+                "xhigh".to_owned(),
+                "max".to_owned()
+            ]
+        );
+        assert_eq!(moved.default_effort, "high");
+    }
+
+    #[test]
+    fn longcat_legacy_window_moves_to_the_preset_window() {
+        let mut config = Config {
+            providers: vec![legacy_for(shape_by_id("longcat-openai"))],
+            ..Config::default()
+        };
+
+        assert!(upgrade_shipped_presets(&mut config));
+        let moved = &config.providers[0];
+        assert_eq!(moved.context_window, 1_048_576);
+    }
+
+    #[test]
+    fn qwen_zero_window_backfills_the_preset_context_overrides() {
+        let mut config = Config {
+            providers: vec![legacy_for(shape_by_id("qwen-cn"))],
+            ..Config::default()
+        };
+
+        assert!(upgrade_shipped_presets(&mut config));
+        let moved = &config.providers[0];
+        assert_eq!(moved.context_window, 1_000_000);
+        let coder = moved
+            .model_overrides
+            .get("qwen3-coder-next")
+            .expect("coder context override");
+        assert_eq!(coder.context_window, 262_144);
+        let glm5 = moved
+            .model_overrides
+            .get("glm-5")
+            .expect("glm-5 context override");
+        assert_eq!(glm5.context_window, 202_752);
+    }
+
+    #[test]
+    fn catalogue_prices_match_the_vendor_rate_card() {
+        let mimo = curated_canonical("mimo-api").expect("mimo-api canonical");
+        let pro = mimo.prices.get("mimo-v2.6-pro").expect("v2.6-pro price");
+        assert_eq!(pro.input, 3.0);
+        assert_eq!(pro.output, 6.0);
+        assert_eq!(pro.cache_hit, 0.025);
+        assert_eq!(pro.currency, "¥");
+        let ultraspeed = mimo
+            .prices
+            .get("mimo-v2.6-pro-ultraspeed")
+            .expect("ultraspeed price");
+        assert_eq!(ultraspeed.input, 30.0);
+        assert_eq!(ultraspeed.output, 60.0);
+        assert_eq!(ultraspeed.cache_hit, 0.25);
+
+        let longcat = curated_canonical("longcat-openai").expect("longcat canonical");
+        let price = longcat.prices.get("LongCat-2.0").expect("longcat price");
+        assert_eq!(price.input, 2.0);
+        assert_eq!(price.output, 8.0);
+        assert_eq!(price.cache_hit, 0.04);
+        assert_eq!(price.currency, "¥");
     }
 }
