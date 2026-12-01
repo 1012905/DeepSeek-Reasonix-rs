@@ -937,10 +937,10 @@ mod tests {
 
     #[test]
     fn maps_and_arrays_compare_recursively() {
-        let left: Value = toml::from_str(r#"theme = "dark"; list = [1, 2]"#).unwrap();
-        let right: Value = toml::from_str(r#"theme = "dark"; list = [1, 2]"#).unwrap();
+        let left: Value = toml::from_str("theme = \"dark\"\nlist = [1, 2]\n").unwrap();
+        let right: Value = toml::from_str("theme = \"dark\"\nlist = [1, 2]\n").unwrap();
         assert!(same_value(&left, &right));
-        let other: Value = toml::from_str(r#"theme = "light"; list = [1, 2]"#).unwrap();
+        let other: Value = toml::from_str("theme = \"light\"\nlist = [1, 2]\n").unwrap();
         assert!(!same_value(&left, &other));
     }
 
