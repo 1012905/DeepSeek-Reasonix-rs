@@ -1,4 +1,5 @@
 use super::*;
+use crate::sessionstore::final_answer::turn_work_ms;
 use reasonix_contract::provider::ToolCall;
 
 fn user(content: &str) -> Message {
@@ -294,4 +295,42 @@ fn a_content_rewrite_rebuilds_the_index_under_a_new_identity() {
         .expect("rebuilt page");
     assert_ne!(rebuilt.identity, page.identity);
     assert_eq!(rebuilt.messages[1].content, "second answer");
+}
+
+#[test]
+fn the_paged_work_figures_agree_with_the_whole_transcript() {
+    let s = Session::new("");
+    s.add(Message {
+        created_at: 12,
+        ..user("question")
+    });
+    s.add(Message {
+        work_duration_ms: 100,
+        ..assistant("first")
+    });
+    s.add(Message {
+        tool_calls: vec![call("call")],
+        work_duration_ms: 900,
+        ..assistant("calling")
+    });
+    s.add(tool("call", "output"));
+    s.add(Message {
+        work_duration_ms: 250,
+        ..assistant("done")
+    });
+    s.add(Message {
+        host_authored: true,
+        ..user("host follow-up")
+    });
+    s.add(Message {
+        work_duration_ms: 200,
+        ..assistant("second")
+    });
+    let page = s
+        .read_history_page(&HistoryPageRequest {
+            limit: 500,
+            ..HistoryPageRequest::default()
+        })
+        .expect("whole page");
+    assert_eq!(page.work_ms, turn_work_ms(&s.snapshot()));
 }

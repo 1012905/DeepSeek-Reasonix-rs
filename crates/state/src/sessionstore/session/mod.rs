@@ -36,8 +36,8 @@ pub use history_page::{
     HistoryToolContext,
 };
 pub use load::{
-    is_cleanup_pending, is_visible_session, load_session, load_session_messages,
-    load_session_unlocked, prepare_session_path,
+    is_cleanup_pending, is_visible_session, load_session, load_session_context,
+    load_session_messages, load_session_unlocked, prepare_session_path,
 };
 #[cfg(test)]
 pub(crate) use load::{
