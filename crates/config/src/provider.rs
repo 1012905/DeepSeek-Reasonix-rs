@@ -333,9 +333,86 @@ pub fn is_valid_credential_key(key: &str) -> bool {
     })
 }
 
+/// Normalizes the effort/protocol vocabulary and the per-model copies carried
+/// on an entry (effort.go `normalizeProviderEffortFields`), the load-time field
+/// cleanup the CLI and settings UI read afterwards.
+pub fn normalize_provider_effort_fields(entry: &mut ProviderEntry) {
+    entry.headers = normalized_provider_headers(&entry.headers);
+    entry.effort = crate::effort::normalize_stored_effort(&entry.effort);
+    let (protocol, _) = crate::effort::stored_reasoning_protocol(&entry.reasoning_protocol);
+    entry.reasoning_protocol = protocol;
+    entry.default_effort = crate::effort::normalize_effort_level(&entry.default_effort);
+    entry.supported_efforts = crate::effort::stored_effort_levels(&entry.supported_efforts);
+    entry.model_overrides = normalized_model_overrides(&entry.model_overrides);
+}
+
+/// Trims header names and values and drops the empty ones (Go:
+/// `normalizedProviderHeaders`).
+fn normalized_provider_headers(headers: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for (name, value) in headers {
+        let name = name.trim();
+        let value = value.trim();
+        if name.is_empty() || value.is_empty() {
+            continue;
+        }
+        out.insert(name.to_owned(), value.to_owned());
+    }
+    out
+}
+
+/// Cleans each per-model override: protocol and effort vocabulary normalize, a
+/// negative window clamps to zero, an unknown default effort drops, and an
+/// override that carries nothing at all is removed (Go: `normalizedModelOverrides`).
+fn normalized_model_overrides(
+    overrides: &BTreeMap<String, ProviderModelOverride>,
+) -> BTreeMap<String, ProviderModelOverride> {
+    let mut out = BTreeMap::new();
+    for (model, override_) in overrides {
+        let model = model.trim();
+        if model.is_empty() {
+            continue;
+        }
+        let mut cleaned = override_.clone();
+        let (protocol, _) = crate::effort::stored_reasoning_protocol(&cleaned.reasoning_protocol);
+        cleaned.reasoning_protocol = protocol;
+        cleaned.supported_efforts = crate::effort::stored_effort_levels(&cleaned.supported_efforts);
+        cleaned.default_effort = crate::effort::normalize_effort_level(&cleaned.default_effort);
+        if cleaned.context_window < 0 {
+            cleaned.context_window = 0;
+        }
+        if !cleaned.default_effort.is_empty()
+            && !cleaned
+                .supported_efforts
+                .iter()
+                .any(|level| level == &cleaned.default_effort)
+        {
+            cleaned.default_effort.clear();
+        }
+        if model_override_empty(&cleaned) {
+            continue;
+        }
+        out.insert(model.to_owned(), cleaned);
+    }
+    out
+}
+
+/// Whether an override carries no declaration at all (Go: `modelOverrideEmpty`).
+fn model_override_empty(override_: &ProviderModelOverride) -> bool {
+    override_.reasoning_protocol.is_empty()
+        && override_.supported_efforts.is_empty()
+        && override_.default_effort.is_empty()
+        && override_.vision.is_none()
+        && override_.context_window <= 0
+        && override_.max_output_tokens == 0
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{ProviderEntry, is_valid_credential_key, official_provider_host};
+    use super::{
+        ProviderEntry, ProviderModelOverride, is_valid_credential_key,
+        normalize_provider_effort_fields, official_provider_host,
+    };
 
     fn provider(name: &str, models: &[&str], default: &str) -> ProviderEntry {
         ProviderEntry {
@@ -437,5 +514,60 @@ mod tests {
             "127.0.0.1"
         );
         assert_eq!(official_provider_host("not a url"), "");
+    }
+
+    #[test]
+    fn provider_effort_fields_normalize_on_load() {
+        use std::collections::BTreeMap;
+
+        let mut entry = ProviderEntry {
+            name: "relay".to_owned(),
+            kind: "openai".to_owned(),
+            headers: BTreeMap::from([
+                ("  X-A  ".to_owned(), "  v  ".to_owned()),
+                ("".to_owned(), "drop".to_owned()),
+            ]),
+            effort: "auto".to_owned(),
+            reasoning_protocol: "responses".to_owned(),
+            default_effort: "  HIGH  ".to_owned(),
+            supported_efforts: vec![
+                "Adaptive".to_owned(),
+                "adaptive".to_owned(),
+                "low".to_owned(),
+            ],
+            model_overrides: BTreeMap::from([
+                (" ".to_owned(), ProviderModelOverride::default()),
+                (
+                    "gpt-x".to_owned(),
+                    ProviderModelOverride {
+                        reasoning_protocol: "  glm  ".to_owned(),
+                        supported_efforts: vec!["low".to_owned(), "high".to_owned()],
+                        default_effort: "max".to_owned(),
+                        context_window: -5,
+                        ..Default::default()
+                    },
+                ),
+            ]),
+            ..Default::default()
+        };
+
+        normalize_provider_effort_fields(&mut entry);
+
+        assert_eq!(
+            entry.headers,
+            BTreeMap::from([("X-A".to_owned(), "v".to_owned())])
+        );
+        assert!(entry.effort.is_empty());
+        assert!(entry.reasoning_protocol.is_empty());
+        assert_eq!(entry.default_effort, "high");
+        assert_eq!(
+            entry.supported_efforts,
+            vec!["adaptive".to_owned(), "low".to_owned()]
+        );
+        let cleaned = entry.model_overrides.get("gpt-x").expect("override kept");
+        assert_eq!(cleaned.reasoning_protocol, "glm");
+        assert!(cleaned.default_effort.is_empty());
+        assert_eq!(cleaned.context_window, 0);
+        assert_eq!(entry.model_overrides.len(), 1);
     }
 }

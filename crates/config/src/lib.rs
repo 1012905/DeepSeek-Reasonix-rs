@@ -21,30 +21,47 @@
 
 pub mod agent;
 pub mod apikey_env;
+pub mod attachments;
+pub mod auto_archive;
+pub mod background_jobs;
+pub mod browser;
 pub mod ccswitch;
 pub mod claude_json;
+pub mod cli;
 pub mod credential_source;
 pub mod credentials;
 pub mod delta;
 pub mod desktop;
 pub mod dotenv;
 pub mod edit_lock;
+pub mod effort;
+pub mod environment;
 pub mod language;
 pub mod legacy;
 pub mod load;
+pub mod lsp;
 pub mod mcp;
 pub mod memory;
 pub mod merge;
 pub mod migration;
 pub mod model;
+pub mod mods;
 pub mod mutator;
+pub mod network;
+pub mod notifications;
+pub mod observability;
 pub mod paths;
+pub mod peers;
 pub mod plugin;
 pub mod posture;
+pub mod preserve;
+pub mod preset_upgrade;
 pub mod pricing;
 pub mod programs;
+pub mod progress_watch;
 pub mod project_grants;
 pub mod provider;
+pub mod remote;
 pub mod render_scope;
 pub mod resolve;
 pub mod retired;
@@ -52,8 +69,11 @@ pub mod roots;
 pub mod sandbox;
 pub mod secrets;
 pub mod serve;
+pub mod skills;
+pub mod statusline;
 pub mod support;
 pub mod surgery;
+pub mod system_one;
 pub mod toml_doc;
 pub mod toml_lex;
 pub mod tools;
@@ -70,7 +90,12 @@ pub use apikey_env::{
     CredentialSlotError, PRIVATE_SLOT_PREFIX, PRIVATE_SLOT_SUFFIX, api_key_env_for,
     free_api_key_env_for, is_private_credential_slot,
 };
+pub use attachments::AttachmentsSection;
+pub use auto_archive::AutoArchiveSection;
+pub use background_jobs::BackgroundJobsSection;
+pub use browser::BrowserSection;
 pub use claude_json::{CLAUDE_JSON_FILE, ClaudeMcpError, load_claude_mcp, load_claude_mcp_strict};
+pub use cli::CliSection;
 pub use credential_source::{
     CredentialResolution, CredentialSource, CredentialSourceKind, credential_source_candidates,
     env_file_value, infer_credential_source, same_credential_source, shadowed_credential_sources,
@@ -96,6 +121,7 @@ pub use edit_lock::{
     config_edit_lock_registry_dir, config_edit_lock_registry_dir_for, config_edit_path_key,
     lock_config_files_edits,
 };
+pub use environment::EnvironmentSection;
 pub use language::normalize_language;
 pub use legacy::{
     LegacyConfig, LegacyMcpServer, anonymous_mcp_name, is_official_deepseek_openai_endpoint,
@@ -103,6 +129,7 @@ pub use legacy::{
     parse_legacy_mcp_spec, read_legacy_config,
 };
 pub use load::ConfigError;
+pub use lsp::{LspSection, LspServer};
 pub use mcp::{
     MCP_JSON_FILE, McpJsonError, apply_entry_to_server, merge_mcp_json, parse_mcp_servers_json,
     read_mcp_json_raw, remove_mcp_json_server, upsert_mcp_json_server, validate_plugin,
@@ -114,18 +141,24 @@ pub use merge::{
 };
 pub use migration::{McpGlobalMigrationResult, MigrationResult};
 pub use model::{BillingSection, Config, FRESH_CONFIG_VERSION};
+pub use mods::ModsSection;
 pub use mutator::MutatorError;
+pub use network::NetworkSection;
+pub use notifications::{NotificationsSection, PhoneNotificationsSection};
+pub use observability::{ObservabilitySection, OtlpSection};
 pub use paths::{
     auto_workspace_dir, cache_dir, delivery_worktree_dir, expand_vars, locks_dir, memory_lock_dir,
     reasonix_home_dir, reasonix_state_dir, repair_mutation_lock_dir, user_config_path,
     workspace_lease_dir,
 };
+pub use peers::PeersSection;
 pub use plugin::{PluginEntry, PluginSource, normalize_plugin_command_line};
 pub use posture::{
     DESKTOP_POSTURE_RELEASED_FILE, PostureError, desktop_posture_marker_body,
     desktop_posture_marker_path, desktop_posture_released, mark_desktop_posture_released,
     release_shipped_desktop_posture,
 };
+pub use preset_upgrade::upgrade_shipped_presets;
 pub use pricing::{
     BILLING_SPLIT_CONFIG_VERSION, DEEPSEEK_FLASH_MODEL, DEEPSEEK_PRICING_RESET_CONFIG_VERSION,
     DEEPSEEK_PRO_MODEL, LAST_UPGRADE_CONFIG_VERSION, RETIRED_AUTO_PLAN_CONFIG_VERSION,
@@ -144,7 +177,9 @@ pub use programs::{
     ProgramApproval, ProgramError, ProgramFile, ProgramStore, ProjectProgram, current_digest,
     declaration_body, env_summary, named_words,
 };
+pub use progress_watch::ProgressWatchSection;
 pub use provider::{ProviderEntry, ProviderModelOverride, is_valid_credential_key};
+pub use remote::{RemoteForwardEntry, RemoteHostEntry, RemoteSection};
 pub use render_scope::RenderScope;
 pub use resolve::{ModelError, ResolvedModel, unconfigured_entry, unconfigured_ref};
 pub use retired::{
@@ -157,9 +192,12 @@ pub use roots::{
 pub use sandbox::{PermissionsSection, SandboxSection};
 pub use secrets::SecretsSection;
 pub use serve::{AuthMode, ServeSection, host_serve_section};
+pub use skills::SkillsSection;
+pub use statusline::StatuslineSection;
 pub use support::{SUPPORT_ITEMS, migrate_support_data};
+pub use system_one::{LayaSection, SystemOneSection};
 pub use toml_doc::parse_toml_doc;
-pub use tools::ToolsSection;
+pub use tools::{ShellSection, ToolsSection};
 pub use ui::UiSection;
 pub use unparsed::{
     RECOVERED_DEFAULTS, RECOVERED_SNAPSHOT, UnparsedFile, as_unparsed_file, as_unparsed_json,

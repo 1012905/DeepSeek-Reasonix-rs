@@ -9,13 +9,28 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 
 use crate::agent::AgentSection;
+use crate::attachments::AttachmentsSection;
+use crate::auto_archive::AutoArchiveSection;
+use crate::browser::BrowserSection;
+use crate::cli::CliSection;
 use crate::desktop::{DesktopSection, TelemetrySection};
+use crate::environment::EnvironmentSection;
+use crate::lsp::LspSection;
 use crate::memory::MemorySection;
+use crate::mods::ModsSection;
+use crate::network::NetworkSection;
+use crate::notifications::NotificationsSection;
+use crate::observability::ObservabilitySection;
+use crate::peers::PeersSection;
 use crate::plugin::PluginEntry;
+use crate::progress_watch::ProgressWatchSection;
 use crate::provider::ProviderEntry;
+use crate::remote::RemoteSection;
 use crate::sandbox::{PermissionsSection, SandboxSection};
 use crate::secrets::SecretsSection;
 use crate::serve::ServeSection;
+use crate::skills::SkillsSection;
+use crate::statusline::StatuslineSection;
 use crate::tools::ToolsSection;
 use crate::ui::UiSection;
 
@@ -49,7 +64,11 @@ pub struct Config {
     /// Top-level `language`: raw ui/model language tag; empty = auto-detect.
     pub language: String,
     pub credentials_store: String,
+    /// CLI ask: commit a multi-question batch once its last question is answered.
+    /// User/global only (project_scope.go:204-206).
+    pub auto_submit: bool,
     pub ui: UiSection,
+    pub cli: CliSection,
     pub desktop: DesktopSection,
     /// User-global: a project file never opts a user into reporting.
     pub telemetry: TelemetrySection,
@@ -65,6 +84,21 @@ pub struct Config {
     /// file never gets to arm them.
     pub secrets: SecretsSection,
     pub memory: MemorySection,
+    pub lsp: LspSection,
+    pub browser: BrowserSection,
+    pub attachments: AttachmentsSection,
+    pub environment: EnvironmentSection,
+    pub remote: RemoteSection,
+    pub peers: PeersSection,
+    pub observability: ObservabilitySection,
+    pub mods: ModsSection,
+    pub progress_watch: ProgressWatchSection,
+    pub auto_archive: AutoArchiveSection,
+    pub network: NetworkSection,
+    pub notifications: NotificationsSection,
+    pub skills: SkillsSection,
+    /// [statusline]: custom status-line command. User/global only.
+    pub statusline: StatuslineSection,
     /// [storage]: relocation targets keyed by root id. User-global — a
     /// workspace file never gets to set it (load_project.go userGlobals).
     pub storage: BTreeMap<String, String>,
@@ -90,7 +124,9 @@ impl Config {
             default_model: DEFAULT_DEFAULT_MODEL.to_owned(),
             language: String::new(),
             credentials_store: CREDENTIALS_STORE_AUTO.to_owned(),
+            auto_submit: false,
             ui: UiSection::default(),
+            cli: CliSection::default(),
             desktop: DesktopSection::default(),
             telemetry: TelemetrySection::default(),
             agent: AgentSection::default(),
@@ -103,6 +139,20 @@ impl Config {
             serve: ServeSection::default(),
             secrets: SecretsSection::default(),
             memory: MemorySection::default(),
+            lsp: LspSection::default(),
+            browser: BrowserSection::default(),
+            attachments: AttachmentsSection::default(),
+            environment: EnvironmentSection::default(),
+            remote: RemoteSection::default(),
+            peers: PeersSection::default(),
+            observability: ObservabilitySection::default(),
+            mods: ModsSection::default(),
+            progress_watch: ProgressWatchSection::default(),
+            auto_archive: AutoArchiveSection::default(),
+            network: NetworkSection::default(),
+            notifications: NotificationsSection::default(),
+            skills: SkillsSection::default(),
+            statusline: StatuslineSection::default(),
             storage: BTreeMap::new(),
             load_warnings: Vec::new(),
         }
@@ -138,7 +188,8 @@ mod tests {
         assert_eq!(defaults.ui.theme, "auto");
         assert!(defaults.ui.show_turn_usage);
         assert!(defaults.ui.show_changed_files);
-        assert_eq!(defaults.desktop.conversation_width, "");
+        // config.go:1318 Default(): Desktop{ConversationWidth: "standard"}.
+        assert_eq!(defaults.desktop.conversation_width, "standard");
         assert_eq!(defaults.agent.system_prompt, DEFAULT_SYSTEM_PROMPT);
         assert_eq!(defaults.agent.max_steps, 0);
         assert_eq!(defaults.agent.planner_max_steps, 0);

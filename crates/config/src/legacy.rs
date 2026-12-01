@@ -1,10 +1,15 @@
 //! The v0.x `~/.reasonix/config.json` document and what it carries forward
-//! (migrate.go legacyConfig / legacyPlugins / migrateLegacyBaseURL, §10.27).
+//! (migrate.go legacyConfig / legacyPlugins / migrateLegacyBaseURL, §10.27),
+//! plus the staged disable edit a removal plans against the old file
+//! (edit.go planLegacyMCPDisable / applyConfigSourceEdits).
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
 
+use reasonix_core::fileutil::atomic_write_file;
 use serde::Deserialize;
+use serde_json::Value;
 
 use crate::model::Config;
 use crate::plugin::{
@@ -273,6 +278,181 @@ fn deepseek_openai_endpoint_path(raw: &str) -> Option<String> {
         return None;
     }
     Some(path.trim_end_matches('/').to_owned())
+}
+
+/// Why a legacy config.json staged edit could not be planned or applied.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum LegacySourceError {
+    #[error("read legacy config {path:?}: {source}")]
+    Read { path: PathBuf, source: io::Error },
+    #[error("write legacy config {path:?}: {source}")]
+    Write { path: PathBuf, source: io::Error },
+    #[error("roll back MCP config removal: {0}")]
+    Rollback(String),
+}
+
+/// One staged legacy-source write: the byte snapshot and mode the rollback
+/// restores, plus the replacement body (edit.go `configSourceEdit`).
+#[derive(Debug, Clone)]
+pub struct LegacySourceEdit {
+    pub path: PathBuf,
+    pub before: Vec<u8>,
+    pub perm: u32,
+    pub body: Vec<u8>,
+}
+
+/// Plans the v0.x disable of one named server: the `mcp` list keeps every
+/// other spec, an anonymous spec that matches its position-name drops out, and
+/// the name is appended to `mcpDisabled`. A malformed or unreadable file
+/// answers `None` (changed = false), the tolerant behaviour the loader keeps
+/// (edit.go `planLegacyMCPDisable`).
+pub fn plan_legacy_mcp_disable(
+    path: &Path,
+    name: &str,
+) -> Result<Option<LegacySourceEdit>, LegacySourceError> {
+    if path.as_os_str().is_empty() || path.to_string_lossy().trim().is_empty() {
+        return Ok(None);
+    }
+    let before = match reasonix_core::fileencoding::read_file_utf8(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => {
+            return Err(LegacySourceError::Read {
+                path: path.to_path_buf(),
+                source,
+            });
+        }
+    };
+    let Ok(root_value) = serde_json::from_slice::<Value>(strip_utf8_bom(&before)) else {
+        return Ok(None);
+    };
+    let Some(root_value) = root_value.as_object().cloned() else {
+        return Ok(None);
+    };
+    let mut root = root_value;
+
+    let mcp: Vec<String> = root
+        .get("mcp")
+        .and_then(|value| serde_json::from_value(value.clone()).ok())
+        .unwrap_or_default();
+    let mcp_servers: BTreeMap<String, Value> = root
+        .get("mcpServers")
+        .and_then(|value| serde_json::from_value(value.clone()).ok())
+        .unwrap_or_default();
+    let mut mcp_disabled: Vec<String> = root
+        .get("mcpDisabled")
+        .and_then(|value| serde_json::from_value(value.clone()).ok())
+        .unwrap_or_default();
+
+    let mut found_named = false;
+    let mut changed = false;
+    let mut filtered: Vec<String> = Vec::with_capacity(mcp.len());
+    for (index, raw) in mcp.iter().enumerate() {
+        let Some(entry) = parse_legacy_mcp_spec(raw) else {
+            filtered.push(raw.clone());
+            continue;
+        };
+        let effective_name = if entry.name.is_empty() {
+            anonymous_mcp_name(index)
+        } else {
+            entry.name.clone()
+        };
+        if effective_name != name {
+            filtered.push(raw.clone());
+            continue;
+        }
+        if entry.name.is_empty() {
+            changed = true;
+            continue;
+        }
+        found_named = true;
+        filtered.push(raw.clone());
+    }
+    if mcp_servers.contains_key(name) {
+        found_named = true;
+    }
+    if found_named && !mcp_disabled.iter().any(|disabled| disabled == name) {
+        mcp_disabled.push(name.to_owned());
+        changed = true;
+    }
+    if !changed {
+        return Ok(None);
+    }
+
+    if filtered.len() != mcp.len() {
+        root.insert(
+            "mcp".to_owned(),
+            Value::Array(
+                filtered
+                    .iter()
+                    .map(|item| Value::String(item.clone()))
+                    .collect(),
+            ),
+        );
+    }
+    root.insert(
+        "mcpDisabled".to_owned(),
+        Value::Array(
+            mcp_disabled
+                .iter()
+                .map(|item| Value::String(item.clone()))
+                .collect(),
+        ),
+    );
+    let mut body = serde_json::to_vec_pretty(&Value::Object(root)).map_err(|source| {
+        LegacySourceError::Write {
+            path: path.to_path_buf(),
+            source: io::Error::other(source),
+        }
+    })?;
+    body.push(b'\n');
+
+    Ok(Some(LegacySourceEdit {
+        path: path.to_path_buf(),
+        before,
+        perm: file_perm(path),
+        body,
+    }))
+}
+
+/// Applies staged source edits in order; a failed write rolls this and every
+/// earlier edit back to its byte snapshot (edit.go `applyConfigSourceEdits`).
+pub fn apply_config_source_edits(edits: &[LegacySourceEdit]) -> Result<(), LegacySourceError> {
+    for (index, edit) in edits.iter().enumerate() {
+        if let Err(source) = atomic_write_file(&edit.path, &edit.body, edit.perm) {
+            let mut restores: Vec<String> = Vec::new();
+            for prior in (0..=index).rev() {
+                let prior = &edits[prior];
+                if let Err(restore_error) =
+                    atomic_write_file(&prior.path, &prior.before, prior.perm)
+                {
+                    restores.push(format!("restore {}: {restore_error}", prior.path.display()));
+                }
+            }
+            if !restores.is_empty() {
+                return Err(LegacySourceError::Rollback(restores.join("; ")));
+            }
+            return Err(LegacySourceError::Write {
+                path: edit.path.clone(),
+                source,
+            });
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn file_perm(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path)
+        .map(|metadata| metadata.permissions().mode() & 0o777)
+        .unwrap_or(0o600)
+}
+
+#[cfg(not(unix))]
+fn file_perm(_path: &Path) -> u32 {
+    0o600
 }
 
 #[cfg(test)]
@@ -555,5 +735,99 @@ mod tests {
         let mut same = cfg.clone();
         migrate_legacy_base_url(&mut same, "   ");
         assert_eq!(cfg, same);
+    }
+
+    #[test]
+    fn plan_disable_appends_the_name_and_keeps_the_named_spec() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        std::fs::write(
+            &path,
+            r#"{"mcp":["docs=docs-mcp","other=other-mcp"],"mcpServers":{},"mcpDisabled":[]}"#,
+        )
+        .unwrap();
+
+        let edit = plan_legacy_mcp_disable(&path, "docs")
+            .unwrap()
+            .expect("a named match plans an edit");
+        assert!(!edit.before.is_empty());
+
+        let body: Value = serde_json::from_slice(&edit.body).unwrap();
+        assert_eq!(body["mcp"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            body["mcpDisabled"].as_array().unwrap(),
+            &[Value::String("docs".to_owned())]
+        );
+
+        // Already disabled: a second plan changes nothing.
+        std::fs::write(&path, &edit.body).unwrap();
+        assert!(plan_legacy_mcp_disable(&path, "docs").unwrap().is_none());
+    }
+
+    #[test]
+    fn plan_disable_drops_an_anonymous_position_match() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        std::fs::write(
+            &path,
+            r#"{"mcp":["npx fs-mcp","docs=docs-mcp"],"mcpServers":{},"mcpDisabled":[]}"#,
+        )
+        .unwrap();
+
+        let edit = plan_legacy_mcp_disable(&path, "mcp-1")
+            .unwrap()
+            .expect("the position-named anonymous spec plans an edit");
+        let body: Value = serde_json::from_slice(&edit.body).unwrap();
+        let list = body["mcp"].as_array().unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0], Value::String("docs=docs-mcp".to_owned()));
+        // An anonymous match drops its spec; its position-name is not recorded
+        // in mcpDisabled (edit.go planLegacyMCPDisable).
+        assert!(body["mcpDisabled"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn plan_disable_absent_malformed_or_unmatched_answers_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("config.json");
+        assert!(plan_legacy_mcp_disable(&missing, "docs").unwrap().is_none());
+
+        let broken = dir.path().join("broken.json");
+        std::fs::write(&broken, "{not json").unwrap();
+        assert!(plan_legacy_mcp_disable(&broken, "docs").unwrap().is_none());
+
+        let matched = dir.path().join("matched.json");
+        std::fs::write(&matched, r#"{"mcp":["docs=docs-mcp"],"mcpDisabled":[]}"#).unwrap();
+        assert!(
+            plan_legacy_mcp_disable(&matched, "ghost")
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn apply_edits_rolls_back_the_first_when_the_second_write_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("first.json");
+        std::fs::write(&first, "original").unwrap();
+
+        let first_edit = LegacySourceEdit {
+            path: first.clone(),
+            before: b"original".to_vec(),
+            perm: 0o600,
+            body: b"changed-a".to_vec(),
+        };
+        // A path that is a directory cannot be replaced by a file.
+        let second = dir.path().join("sub");
+        std::fs::create_dir_all(&second).unwrap();
+        let second_edit = LegacySourceEdit {
+            path: second,
+            before: Vec::new(),
+            perm: 0o600,
+            body: b"x".to_vec(),
+        };
+
+        assert!(apply_config_source_edits(&[first_edit, second_edit]).is_err());
+        assert_eq!(std::fs::read_to_string(&first).unwrap(), "original");
     }
 }
