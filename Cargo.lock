@@ -1103,6 +1103,7 @@ name = "reasonix"
 version = "0.3.0"
 dependencies = [
  "reasonix-assembly",
+ "reasonix-cli",
 ]
 
 [[package]]
@@ -1137,7 +1138,8 @@ version = "0.3.0"
 dependencies = [
  "axum",
  "reasonix-agent",
- "reasonix-cli",
+ "reasonix-core",
+ "reasonix-platform",
  "reasonix-serve",
  "reasonix-session",
  "serde_json",
@@ -1154,7 +1156,10 @@ version = "0.3.0"
 name = "reasonix-config"
 version = "0.3.0"
 dependencies = [
+ "chrono",
  "criterion",
+ "getrandom 0.3.4",
+ "reasonix-contract",
  "reasonix-core",
  "rusqlite",
  "serde",
@@ -1183,6 +1188,7 @@ dependencies = [
  "caseless",
  "encoding_rs",
  "fs4",
+ "regex",
  "serde_json",
  "tempfile",
  "thiserror",
@@ -1194,8 +1200,10 @@ dependencies = [
 name = "reasonix-ext"
 version = "0.3.0"
 dependencies = [
+ "base64",
  "bytes",
  "chrono",
+ "getrandom 0.3.4",
  "http-body",
  "hyper",
  "hyper-util",

@@ -4,12 +4,31 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
+use crate::background_jobs::BackgroundJobsSection;
+use crate::system_one::SystemOneSection;
+
 /// Built-in bash timeout cap in seconds (defaultBashTimeoutSeconds).
 pub const DEFAULT_BASH_TIMEOUT_SECONDS: i64 = 120;
 /// Built-in MCP startup cap (defaultMCPStartupTimeoutSeconds).
 pub const DEFAULT_MCP_STARTUP_TIMEOUT_SECONDS: i64 = 30;
 /// Built-in MCP per-call cap (defaultMCPCallTimeoutSeconds).
 pub const DEFAULT_MCP_CALL_TIMEOUT_SECONDS: i64 = 300;
+
+/// `[tools.shell]`: the interpreter the bash tool runs commands under
+/// (shell_config.go:17-24). `args` and `env` are the user's alone: a project
+/// cannot set or inherit them.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default)]
+pub struct ShellSection {
+    /// "auto" (default), "bash", or "powershell"/"pwsh".
+    pub prefer: String,
+    /// Optional specific shell executable.
+    pub path: String,
+    /// Launcher arguments for `path` (wsl.exe -d <distro> -- /bin/bash).
+    pub args: Vec<String>,
+    /// KEY=value variables added to every bash command's environment.
+    pub env: BTreeMap<String, String>,
+}
 
 /// [tools]: the tool catalogue switches and the timeout ceilings.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -36,6 +55,20 @@ pub struct ToolsSection {
     pub video_url_passthrough: bool,
     /// Per-server `always`|`deferred` loading.
     pub mcp_load: BTreeMap<String, String>,
+    pub shell: ShellSection,
+    pub system_one: SystemOneSection,
+    pub background_jobs: BackgroundJobsSection,
+    /// Ordered chain web_search tries, free backends first; empty keeps the
+    /// model-side search.
+    pub web_search_backends: Vec<String>,
+    /// The user's own SearXNG instance, with its JSON format on.
+    pub searxng_url: String,
+    /// Paid search backends the user already agreed to be charged for.
+    pub web_search_paid_allowed: Vec<String>,
+    /// Ordered chain web_fetch tries: "local" free fetch, "deepseek_api" paid.
+    pub web_fetch_backends: Vec<String>,
+    /// Paid fetch backends already agreed to.
+    pub web_fetch_paid_allowed: Vec<String>,
 }
 
 impl Default for ToolsSection {
@@ -55,6 +88,14 @@ impl Default for ToolsSection {
             present_files: true,
             video_url_passthrough: false,
             mcp_load: BTreeMap::new(),
+            shell: ShellSection::default(),
+            system_one: SystemOneSection::default(),
+            background_jobs: BackgroundJobsSection::default(),
+            web_search_backends: Vec::new(),
+            searxng_url: String::new(),
+            web_search_paid_allowed: Vec::new(),
+            web_fetch_backends: Vec::new(),
+            web_fetch_paid_allowed: Vec::new(),
         }
     }
 }
@@ -93,7 +134,7 @@ impl ToolsSection {
 mod tests {
     use super::{
         DEFAULT_BASH_TIMEOUT_SECONDS, DEFAULT_MCP_CALL_TIMEOUT_SECONDS,
-        DEFAULT_MCP_STARTUP_TIMEOUT_SECONDS, ToolsSection,
+        DEFAULT_MCP_STARTUP_TIMEOUT_SECONDS, ShellSection, ToolsSection,
     };
 
     #[test]
@@ -135,6 +176,65 @@ mod tests {
         tools.mcp_call_timeout_seconds = Some(600);
         assert_eq!(tools.mcp_startup_timeout_seconds(), 60);
         assert_eq!(tools.mcp_call_timeout_seconds(), 600);
+    }
+
+    #[test]
+    fn shell_defaults_to_auto_with_no_args_or_env() {
+        let shell = ShellSection::default();
+        assert_eq!(shell.prefer, "");
+        assert_eq!(shell.path, "");
+        assert!(shell.args.is_empty());
+        assert!(shell.env.is_empty());
+    }
+
+    #[test]
+    fn web_access_fields_decode_flat_under_tools() {
+        let tools: ToolsSection = toml::from_str(
+            r#"
+web_search_backends = ["searxng"]
+searxng_url = "https://searxng.example"
+web_search_paid_allowed = ["deepseek_api"]
+web_fetch_backends = ["local", "deepseek_api"]
+web_fetch_paid_allowed = ["deepseek_api"]
+"#,
+        )
+        .expect("tools document decodes");
+        assert_eq!(tools.web_search_backends, vec!["searxng".to_owned()]);
+        assert_eq!(tools.searxng_url, "https://searxng.example");
+        assert_eq!(
+            tools.web_search_paid_allowed,
+            vec!["deepseek_api".to_owned()]
+        );
+        assert_eq!(
+            tools.web_fetch_backends,
+            vec!["local".to_owned(), "deepseek_api".to_owned()]
+        );
+        assert_eq!(
+            tools.web_fetch_paid_allowed,
+            vec!["deepseek_api".to_owned()]
+        );
+    }
+
+    #[test]
+    fn shell_decodes_its_table_keys() {
+        let tools: ToolsSection = toml::from_str(
+            r#"
+[shell]
+prefer = "bash"
+path = "/usr/bin/bash"
+args = ["-l"]
+[shell.env]
+LANG = "en_US.UTF-8"
+"#,
+        )
+        .expect("tools document decodes");
+        assert_eq!(tools.shell.prefer, "bash");
+        assert_eq!(tools.shell.path, "/usr/bin/bash");
+        assert_eq!(tools.shell.args, vec!["-l".to_owned()]);
+        assert_eq!(
+            tools.shell.env.get("LANG").map(String::as_str),
+            Some("en_US.UTF-8")
+        );
     }
 
     #[test]

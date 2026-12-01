@@ -8,18 +8,24 @@
 #![forbid(unsafe_code)]
 
 pub mod auth;
+pub mod bind;
 pub mod boot;
 pub mod broadcaster;
 pub mod commands;
+pub mod device;
 pub mod eventstream;
 pub mod gate;
+pub mod inprocess;
 pub mod listen;
 pub mod memory;
 pub mod page;
 pub mod password;
+pub mod reach;
 pub mod refuse;
 pub mod router;
 pub mod sink;
+pub mod status;
+pub mod wirelog;
 pub mod workspace_list;
 
 // Host wiring surface (docs/contract.md S3): the four calls a host needs to

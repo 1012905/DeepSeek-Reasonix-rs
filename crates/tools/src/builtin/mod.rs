@@ -9,6 +9,7 @@ pub mod anchors;
 pub mod ask;
 pub mod bash;
 pub mod bash_cmdline;
+pub mod bash_delete;
 pub mod bash_env;
 pub mod bash_nul;
 pub mod bash_pipestatus;

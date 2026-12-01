@@ -7,7 +7,10 @@
 //! platform -> {contract, core}).
 #![forbid(unsafe_code)]
 
+pub mod fatallog;
 pub mod locks;
+pub mod packagegrant;
+pub mod probe;
 pub mod project_config;
 pub mod repair;
 pub mod state_entries;

@@ -54,6 +54,12 @@ impl TomlPath {
         self.0.len()
     }
 
+    /// The plain key of every segment, in path order (array element identities
+    /// carry separately in [`Self::last_elem`]).
+    pub fn segment_keys(&self) -> Vec<&str> {
+        self.0.iter().map(|seg| seg.key.as_str()).collect()
+    }
+
     /// True when the path holds no segment.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()

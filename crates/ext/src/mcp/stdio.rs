@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use super::cancellation::{CANCELLED_METHOD, CancelCause, INITIALIZE_METHOD, cancel_request};
 use super::naming::mcp_roots;
 use super::seam::TransportError;
 use super::stdio_resolve;
@@ -41,14 +42,8 @@ use crate::sidecar::{CLOSE_WAIT, GRACEFUL_CLOSE_WAIT, STDERR_TAIL_BYTES, TailBuf
 /// Bound on buffered server-request replies; overflow drops the reply rather
 /// than blocking the read loop.
 pub const REPLY_QUEUE_BOUND: usize = 16;
-/// How long a cancelled call waits for the wire-level cancel notification.
-pub const CANCEL_NOTIFY_TIMEOUT: Duration = Duration::from_secs(5);
-/// Tool name used for the wire-level cancellation notification.
-pub const CANCEL_METHOD: &str = "notifications/cancelled";
 /// Progress notification method.
 pub const PROGRESS_METHOD: &str = "notifications/progress";
-/// Method a client MUST NOT cancel (MCP spec).
-const INITIALIZE_METHOD: &str = "initialize";
 /// Identity marker forced onto every subprocess env; see `stdio_resolve`.
 pub use super::stdio_resolve::AGENT_CHILD_ENV;
 
@@ -319,13 +314,10 @@ impl StdioTransport {
 
     /// Sends the wire-level cancellation notification, best effort.
     fn send_cancel(&self, id: i64, method: &str) {
-        if !cancel_notifiable(method) {
+        let Some(params) = cancel_request(method, id, CancelCause::Deadline) else {
             return;
-        }
-        let request = RpcRequest::notification(
-            CANCEL_METHOD,
-            Some(json!({"requestId": id, "reason": "client deadline exceeded"})),
-        );
+        };
+        let request = RpcRequest::notification(CANCELLED_METHOD, Some(params));
         let _ = self.write_frame(&request);
     }
 
@@ -657,12 +649,6 @@ fn spawn_reaper(mut child: Child, exited: Arc<AtomicBool>) -> JoinHandle<()> {
     })
 }
 
-/// Whether a timed-out call may be cancelled on the wire. MCP spec: a client
-/// MUST NOT cancel `initialize`.
-fn cancel_notifiable(method: &str) -> bool {
-    method != INITIALIZE_METHOD
-}
-
 #[cfg(windows)]
 fn configure_child(cmd: &mut Command) {
     use std::os::windows::process::CommandExt;
@@ -796,12 +782,5 @@ mod tests {
         assert_eq!(progress_key(Some(&json!({"progressToken": "t1"}))), "t1");
         assert_eq!(progress_key(Some(&json!({"progressToken": 7}))), "7");
         assert_eq!(progress_key(Some(&json!({}))), "");
-    }
-
-    #[test]
-    fn cancel_never_notifies_initialize() {
-        assert!(!cancel_notifiable(INITIALIZE_METHOD));
-        assert!(cancel_notifiable("tools/call"));
-        assert!(cancel_notifiable("ping"));
     }
 }

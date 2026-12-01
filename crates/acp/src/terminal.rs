@@ -71,6 +71,7 @@ pub struct TerminalExitStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct TerminalOutputResult {
     pub output: String,
+    #[serde(default)]
     pub truncated: bool,
     #[serde(rename = "exitStatus", skip_serializing_if = "Option::is_none")]
     pub exit_status: Option<TerminalExitStatus>,

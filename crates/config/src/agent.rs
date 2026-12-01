@@ -10,6 +10,21 @@ pub const DEFAULT_SYSTEM_PROMPT: &str = "You are Reasonix, a coding agent.
 Use the available tools when they help you complete the user's request.
 Keep changes focused and responses concise.";
 
+/// `[agent.persona]`: the user's own system additions (persona.go:12-19).
+/// The zero value means "no persona": an empty table renders the prompt exactly
+/// as if the feature did not exist.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct PersonaSection {
+    /// Prefix placed ahead of the assembled prompt.
+    pub prefix: String,
+    /// Suffix placed after the assembled prompt.
+    pub suffix: String,
+    /// Absent (nil) means true; an explicit false suppresses the probed
+    /// environment section and the offline note.
+    pub include_runtime_context: Option<bool>,
+}
+
 /// The built-in system prompt verbatim, three lines, no trailing newline.
 pub fn default_system_prompt() -> &'static str {
     DEFAULT_SYSTEM_PROMPT
@@ -73,6 +88,11 @@ pub struct AgentSection {
     pub embedded_diff_detection: Option<bool>,
     /// Legacy Plan-mode bash allow list; Plan bash reads [permissions] now.
     pub plan_mode_read_only_commands: Vec<String>,
+    /// The user's system persona; absent means no contribution.
+    pub persona: PersonaSection,
+    /// Seconds an `ask` question waits before the host skips it; 0, the
+    /// default, waits as long as it takes. User file only.
+    pub ask_timeout_seconds: i64,
 }
 
 impl Default for AgentSection {
@@ -120,6 +140,8 @@ impl Default for AgentSection {
             checkpoint_ceiling_ratio: 0.0,
             embedded_diff_detection: None,
             plan_mode_read_only_commands: Vec::new(),
+            persona: PersonaSection::default(),
+            ask_timeout_seconds: 0,
         }
     }
 }
@@ -146,8 +168,8 @@ pub fn default_plan_mode(raw: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        DEFAULT_SYSTEM_PROMPT, default_plan_mode, default_system_prompt,
-        normalize_reasoning_language,
+        AgentSection, DEFAULT_SYSTEM_PROMPT, PersonaSection, default_plan_mode,
+        default_system_prompt, normalize_reasoning_language,
     };
 
     #[test]
@@ -198,5 +220,45 @@ mod tests {
         assert!(!default_plan_mode("normal"));
         assert!(!default_plan_mode(""));
         assert!(!default_plan_mode("planner"));
+    }
+
+    #[test]
+    fn persona_defaults_to_no_contribution() {
+        // persona.go: the zero value means "no persona"; include_runtime_context
+        // absent means true at read time.
+        let persona = PersonaSection::default();
+        assert_eq!(persona.prefix, "");
+        assert_eq!(persona.suffix, "");
+        assert!(persona.include_runtime_context.is_none());
+    }
+
+    #[test]
+    fn ask_timeout_defaults_to_zero_wait() {
+        // ask_timeout.go: 0, the default, waits as long as it takes.
+        let agent = AgentSection::default();
+        assert_eq!(agent.ask_timeout_seconds, 0);
+    }
+
+    #[test]
+    fn ask_timeout_decodes() {
+        let agent: AgentSection =
+            toml::from_str("ask_timeout_seconds = 300\n").expect("agent document decodes");
+        assert_eq!(agent.ask_timeout_seconds, 300);
+    }
+
+    #[test]
+    fn persona_decodes_its_table_keys() {
+        let agent: AgentSection = toml::from_str(
+            r#"
+[persona]
+prefix = "Act as a terse reviewer."
+suffix = "Cite files."
+include_runtime_context = false
+"#,
+        )
+        .expect("persona document decodes");
+        assert_eq!(agent.persona.prefix, "Act as a terse reviewer.");
+        assert_eq!(agent.persona.suffix, "Cite files.");
+        assert_eq!(agent.persona.include_runtime_context, Some(false));
     }
 }

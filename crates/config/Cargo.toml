@@ -8,6 +8,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+chrono = { workspace = true }
+getrandom = { workspace = true }
+reasonix-contract = { workspace = true }
 reasonix-core = { workspace = true }
 rusqlite = { workspace = true }
 serde = { workspace = true }

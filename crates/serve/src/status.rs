@@ -1,0 +1,384 @@
+//! `GET /status` (Go `settings.go:193-274`, http.md §7): one snapshot per
+//! runtime, carrying what a window draws and what refuses a turn.
+//!
+//! Go builds a `map[string]any`, so the wire order is the sorted key order and
+//! a Rust map preserves it the same way. The fixed keys are always written —
+//! an unset machine reports its zero, which is what a fresh Go session reports
+//! too — and a conditional key appears only where its owner has a value, so a
+//! client can tell "no plan workflow" from "plan workflow, phase X".
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::Response;
+use axum::routing::get;
+use serde_json::{Value, json};
+
+use reasonix_session::controller::Controller;
+use reasonix_session::turns::TurnController;
+
+use crate::router::write_json;
+
+/// The keys every `/status` response carries, in Go's declaration order.
+pub const FIXED_KEYS: [&str; 19] = [
+    "agentCompositionLocked",
+    "label",
+    "running",
+    "busy",
+    "plan",
+    "autoApproveTools",
+    "bypass",
+    "toolApprovalMode",
+    "approvalDefault",
+    "preset",
+    "goal",
+    "goalStatus",
+    "cwd",
+    "workspaceRoot",
+    "sessionPath",
+    "used",
+    "window",
+    "cacheHit",
+    "cacheMiss",
+];
+
+/// The keys that appear only where they have a value. `None` is absence.
+pub const CONDITIONAL_KEYS: [&str; 16] = [
+    "agentComposition",
+    "goalRuntime",
+    "decisions",
+    "planPhase",
+    "lastUsage",
+    "effort",
+    "modelRef",
+    "providerDisplayName",
+    "vision",
+    "visionDeclared",
+    "modes",
+    "sessionCostQuote",
+    "sessionUsage",
+    "jobs",
+    "endedJobs",
+    "tariff",
+];
+
+/// Everything the route renders. One field per Go key, with `bypass` left out:
+/// Go reads `AutoApproveTools()` twice, so two Rust fields would be two
+/// answers to one question.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct StatusSnapshot {
+    pub agent_composition_locked: bool,
+    pub label: String,
+    pub turn_in_flight: bool,
+    pub busy: bool,
+    pub plan: bool,
+    pub auto_approve_tools: bool,
+    pub tool_approval_mode: String,
+    pub approval_default: String,
+    pub preset: String,
+    pub goal: String,
+    pub goal_status: String,
+    pub cwd: String,
+    pub workspace_root: String,
+    pub session_path: String,
+    pub used: i64,
+    pub window: i64,
+    pub cache_hit: i64,
+    pub cache_miss: i64,
+    pub agent_composition: Option<Value>,
+    pub goal_runtime: Option<Value>,
+    pub decisions: Option<Value>,
+    pub plan_phase: Option<String>,
+    pub last_usage: Option<Value>,
+    pub effort: Option<String>,
+    pub model_ref: Option<String>,
+    pub provider_display_name: Option<String>,
+    pub vision: Option<bool>,
+    pub vision_declared: Option<bool>,
+    pub modes: Option<Value>,
+    pub session_cost_quote: Option<Value>,
+    pub session_usage: Option<Value>,
+    pub jobs: Option<Value>,
+    pub ended_jobs: Option<Value>,
+    pub tariff: Option<Value>,
+}
+
+impl StatusSnapshot {
+    /// The wire object: every fixed key, then each conditional key that has a
+    /// value. `Some(Value::Null)` is a present key carrying null, which is not
+    /// the same answer as an absent one.
+    pub fn body(&self) -> BTreeMap<&'static str, Value> {
+        let mut body = BTreeMap::new();
+        body.insert(
+            "agentCompositionLocked",
+            json!(self.agent_composition_locked),
+        );
+        body.insert("label", json!(self.label));
+        body.insert("running", json!(self.turn_in_flight));
+        body.insert("busy", json!(self.busy));
+        body.insert("plan", json!(self.plan));
+        body.insert("autoApproveTools", json!(self.auto_approve_tools));
+        body.insert("bypass", json!(self.auto_approve_tools));
+        body.insert("toolApprovalMode", json!(self.tool_approval_mode));
+        body.insert("approvalDefault", json!(self.approval_default));
+        body.insert("preset", json!(self.preset));
+        body.insert("goal", json!(self.goal));
+        body.insert("goalStatus", json!(self.goal_status));
+        body.insert("cwd", json!(self.cwd));
+        body.insert("workspaceRoot", json!(self.workspace_root));
+        body.insert("sessionPath", json!(self.session_path));
+        body.insert("used", json!(self.used));
+        body.insert("window", json!(self.window));
+        body.insert("cacheHit", json!(self.cache_hit));
+        body.insert("cacheMiss", json!(self.cache_miss));
+        for (key, value) in self.conditional() {
+            if let Some(value) = value {
+                body.insert(key, value);
+            }
+        }
+        body
+    }
+
+    fn conditional(&self) -> [(&'static str, Option<Value>); 16] {
+        [
+            ("agentComposition", self.agent_composition.clone()),
+            ("goalRuntime", self.goal_runtime.clone()),
+            ("decisions", self.decisions.clone()),
+            ("planPhase", self.plan_phase.as_ref().map(|v| json!(v))),
+            ("lastUsage", self.last_usage.clone()),
+            ("effort", self.effort.as_ref().map(|v| json!(v))),
+            ("modelRef", self.model_ref.as_ref().map(|v| json!(v))),
+            (
+                "providerDisplayName",
+                self.provider_display_name.as_ref().map(|v| json!(v)),
+            ),
+            ("vision", self.vision.map(|v| json!(v))),
+            ("visionDeclared", self.vision_declared.map(|v| json!(v))),
+            ("modes", self.modes.clone()),
+            ("sessionCostQuote", self.session_cost_quote.clone()),
+            ("sessionUsage", self.session_usage.clone()),
+            ("jobs", self.jobs.clone()),
+            ("endedJobs", self.ended_jobs.clone()),
+            ("tariff", self.tariff.clone()),
+        ]
+    }
+}
+
+/// The per-runtime `/status` (Go `routes.go:89`, mounted inside
+/// `Server.routes()`; the hub-level path falls through to the first local
+/// runtime exactly as Go's `routeDefault` does).
+pub(crate) fn status_routes(ctrl: Option<Arc<TurnController>>) -> Router {
+    Router::new()
+        .route("/status", get(runtime_status).fallback(wrong_method))
+        .with_state(ctrl)
+}
+
+async fn wrong_method() -> Response {
+    crate::refuse::method_not_allowed()
+}
+
+/// Go reads the snapshot off the controller the runtime was built with. A
+/// runtime whose controller is the host's own has no kernel-side state to
+/// report, and answering zeros would read as an idle session rather than as
+/// this build not being the one that knows.
+async fn runtime_status(State(ctrl): State<Option<Arc<TurnController>>>) -> Response {
+    let Some(ctrl) = ctrl else {
+        return crate::refuse::http_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "session status is not part of this build",
+        );
+    };
+    write_json(&snapshot_of(&ctrl).body())
+}
+
+/// The kernel-owned half of the snapshot. The settings, usage, jobs and tariff
+/// families are their owners' rows; they stay absent here.
+fn snapshot_of(ctrl: &Arc<TurnController>) -> StatusSnapshot {
+    StatusSnapshot {
+        label: ctrl.label().to_owned(),
+        turn_in_flight: ctrl.turn_in_flight(),
+        busy: ctrl.running(),
+        cwd: ctrl.session_dir(),
+        workspace_root: ctrl.workspace_root(),
+        session_path: ctrl.session_path(),
+        ..StatusSnapshot::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Method;
+    use reasonix_agent::config::AgentConfig;
+    use reasonix_agent::sink::Sink;
+    use reasonix_contract::eventwire::event::Event;
+    use reasonix_provider::config::{ClientConfig, build_client};
+    use reasonix_session::turns::TurnControllerParts;
+    use serde_json::Value;
+    use tower::ServiceExt as _;
+
+    struct BlackHole;
+
+    impl Sink for BlackHole {
+        fn emit(&self, _e: Event) {}
+    }
+
+    /// A controller pointed at a closed port: nothing here reaches a
+    /// provider, and the transcript stays unpinned.
+    fn controller(label: &str, root: &str) -> Arc<TurnController> {
+        TurnController::new(TurnControllerParts {
+            config: AgentConfig::default(),
+            client: build_client(&ClientConfig::new("t", "http://127.0.0.1:1", "m"))
+                .expect("client builds"),
+            registry: std::sync::Arc::new(reasonix_tools::Registry::new()),
+            sink: std::sync::Arc::new(BlackHole),
+            workspace_root: root.to_owned(),
+            session_dir: String::new(),
+            label: label.to_owned(),
+            approval: None,
+            policy: reasonix_agent::approval::Policy::default(),
+            memory: None,
+        })
+    }
+
+    async fn drive(ctrl: Option<Arc<TurnController>>, method: Method, path: &str) -> Response {
+        let request = axum::extract::Request::builder()
+            .method(method)
+            .uri(path)
+            .body(Body::empty())
+            .unwrap();
+        status_routes(ctrl)
+            .oneshot(request)
+            .await
+            .expect("router call")
+    }
+
+    async fn json_of(response: Response) -> (axum::http::StatusCode, Value, String) {
+        let status = response.status();
+        let raw = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        let text = String::from_utf8_lossy(&raw).into_owned();
+        (
+            status,
+            serde_json::from_str(&text).expect("status body is JSON"),
+            text,
+        )
+    }
+
+    #[test]
+    fn an_empty_snapshot_writes_every_fixed_key_and_no_conditional_one() {
+        let body = StatusSnapshot::default().body();
+        let keys: Vec<&str> = body.keys().copied().collect();
+        assert_eq!(
+            keys,
+            {
+                let mut sorted = FIXED_KEYS.to_vec();
+                sorted.sort_unstable();
+                sorted
+            },
+            "Go marshals a map, so the wire order is the sorted key order"
+        );
+        for key in CONDITIONAL_KEYS {
+            assert!(!body.contains_key(key), "{key} has no value to carry");
+        }
+    }
+
+    #[test]
+    fn a_conditional_key_appears_only_where_it_has_a_value() {
+        let snap = StatusSnapshot {
+            plan_phase: Some("executing".to_owned()),
+            vision: Some(false),
+            decisions: Some(Value::Null),
+            ..StatusSnapshot::default()
+        };
+        let body = snap.body();
+        assert_eq!(body["planPhase"], json!("executing"));
+        assert_eq!(
+            body["vision"],
+            json!(false),
+            "a declared false is an answer, not an absence"
+        );
+        assert!(
+            body["decisions"].is_null() && body.contains_key("decisions"),
+            "a present null is not an absent key"
+        );
+        assert_eq!(body.len(), FIXED_KEYS.len() + 3, "nothing else arrives");
+    }
+
+    #[test]
+    fn bypass_is_the_same_answer_as_auto_approve_tools() {
+        let snap = StatusSnapshot {
+            auto_approve_tools: true,
+            ..StatusSnapshot::default()
+        };
+        let body = snap.body();
+        assert_eq!(body["bypass"], body["autoApproveTools"]);
+        assert_eq!(body["bypass"], json!(true));
+    }
+
+    #[tokio::test]
+    async fn the_route_answers_the_controllers_own_state() {
+        let ctrl = controller("deepseek-chat", "/work/root");
+        let (status, json, raw) = json_of(drive(Some(ctrl), Method::GET, "/status").await).await;
+        assert_eq!(status, axum::http::StatusCode::OK);
+        assert!(raw.ends_with('\n'), "writeJSON terminates the body");
+        assert_eq!(json["label"], "deepseek-chat");
+        assert_eq!(json["workspaceRoot"], "/work/root");
+        assert_eq!(json["running"], false);
+        assert_eq!(json["busy"], false);
+        assert_eq!(json["sessionPath"], "");
+        assert_eq!(json["cwd"], "");
+        assert_eq!(json.as_object().map(|m| m.len()), Some(FIXED_KEYS.len()));
+    }
+
+    #[tokio::test]
+    async fn an_admitted_turn_marks_both_running_keys() {
+        let ctrl = controller("deepseek-chat", "/work/root");
+        let (_, idle, _) = json_of(drive(Some(ctrl.clone()), Method::GET, "/status").await).await;
+        assert!(ctrl.try_admit());
+        let (_, active, _) = json_of(drive(Some(ctrl), Method::GET, "/status").await).await;
+        assert_eq!(idle["running"], false);
+        assert_eq!(active["running"], true);
+        assert_eq!(active["busy"], true);
+    }
+
+    #[tokio::test]
+    async fn the_two_running_keys_are_not_one_answer() {
+        let snap = StatusSnapshot {
+            busy: true,
+            ..StatusSnapshot::default()
+        };
+        let body = snap.body();
+        assert_eq!(
+            (body["running"].clone(), body["busy"].clone()),
+            (json!(false), json!(true)),
+            "busy holds through the previous turn's delivery while running does not"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_post_to_status_is_a_typed_method_refusal() {
+        let (status, json, _) =
+            json_of(drive(Some(controller("l", "/r")), Method::POST, "/status").await).await;
+        assert_eq!(status, axum::http::StatusCode::METHOD_NOT_ALLOWED);
+        assert_eq!(json["code"], crate::refuse::METHOD_NOT_ALLOWED);
+    }
+
+    #[tokio::test]
+    async fn a_host_owned_runtime_refuses_rather_than_reporting_zeros() {
+        let response = drive(None, Method::GET, "/status").await;
+        assert_eq!(
+            response.status(),
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR
+        );
+        let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        assert_eq!(body.as_ref(), b"session status is not part of this build\n");
+    }
+}

@@ -5,6 +5,9 @@
 use std::path::{Path, PathBuf};
 
 pub use reasonix_config::{self, Config, ConfigError, auto_workspace_dir, user_config_path};
+/// The language the kernel speaks, reached through this frontend like
+/// configuration so the composition root keeps one dependency direction.
+pub use reasonix_core::i18n;
 
 /// Go `config.Load()`: the user config, then the project config. The project
 /// layer is ONE file selected by Go `ProjectConfigPath` (paths.md §2): the

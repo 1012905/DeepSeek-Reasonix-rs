@@ -35,10 +35,9 @@ pub const QUEUE_BUDGET: usize = 4 << 20;
 pub const SUBSCRIBER_WINDOW: usize = 64;
 
 /// The reserved ToolProgress channel that carries sub-agent phase
-/// transitions (event `SubagentProgressStatusName`). Nothing later restates
-/// them: a client that misses the terminal one shows the child running
-/// forever, so these frames are never droppable.
-pub const SUBAGENT_PROGRESS_STATUS: &str = "reasonix.subagent.status";
+/// transitions. Nothing later restates it: a client that misses the terminal
+/// one shows the child running forever, so these frames are never droppable.
+pub use reasonix_contract::eventwire::vocab::subagent_channel::STATUS as SUBAGENT_PROGRESS_STATUS;
 
 pub use reasonix_session::fanout::{Frame, Subscription, SubscriptionMode};
 
@@ -724,7 +723,8 @@ mod tests {
                 kind: "tool_progress".to_owned(),
                 tool: Some(Tool {
                     id: "c1".to_owned(),
-                    name: "reasonix.subagent.reasoning".to_owned(),
+                    name: reasonix_contract::eventwire::vocab::subagent_channel::REASONING
+                        .to_owned(),
                     output: "x".to_owned(),
                     ..Tool::default()
                 }),

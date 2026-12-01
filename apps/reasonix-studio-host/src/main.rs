@@ -12,11 +12,14 @@
 mod acts;
 mod args;
 mod credential;
+mod grants;
 mod handshake;
 mod lastline;
 mod lease;
 mod phases;
 mod precedence;
+#[allow(dead_code)] // the install routes land with the hub capability slice
+mod shell;
 
 use lastline::LastLine;
 use std::io::Write;
@@ -26,7 +29,32 @@ use tokio_util::sync::CancellationToken;
 
 const BIN: &str = "reasonix-studio-host";
 
+/// Go `var version = "dev"` stamped at release: the pipeline sets
+/// REASONIX_VERSION, and an unstamped build names itself a development one
+/// (ADR-0001 key choice 5).
+fn kernel_version() -> &'static str {
+    option_env!("REASONIX_VERSION").unwrap_or("dev")
+}
+
 type Log = Arc<LastLine>;
+
+/// The build this host is, unless the shell stated which Studio it is running
+/// (Go `version`, stamped at release through `REASONIX_VERSION`).
+fn build_version() -> &'static str {
+    const STAMPED: Option<&'static str> = option_env!("REASONIX_VERSION");
+    match STAMPED {
+        Some(v) if !v.trim().is_empty() => v.trim(),
+        _ => "dev",
+    }
+}
+
+fn default_version(stated: &str) -> &str {
+    if stated.trim().is_empty() {
+        build_version()
+    } else {
+        stated
+    }
+}
 
 fn main() -> ExitCode {
     // Before flag parsing: re-entry modes whose argv belongs to an update or a
@@ -44,10 +72,10 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
         precedence::Precedence::ScheduleExec => {
-            // The schedulerun machine lands with the platform slice; a
-            // recognized child must not fall through to serving.
-            eprintln!("{BIN}: schedule exec child reached a build without the scheduler");
-            return ExitCode::from(1);
+            // The child's argv is the schedule's from `exec` on: it never
+            // reaches the host flag set (host.md §5.3).
+            let code = reasonix_assembly::schedule::exec(&argv[2..], &mut std::io::stderr());
+            return ExitCode::from(code as u8);
         }
         precedence::Precedence::Host => {}
     }
@@ -60,16 +88,32 @@ fn main() -> ExitCode {
         }
     };
     if parsed.strip_package_grants {
-        // The package-grant strip lands with the platform slice; refusing by
-        // name beats pretending to have stripped anything.
-        eprintln!("{BIN}: -strip-package-grants is not implemented in this build");
-        return ExitCode::from(1);
+        let code = grants::run(
+            &parsed.studio_app,
+            &mut std::io::stdout().lock(),
+            &mut std::io::stderr().lock(),
+        );
+        return ExitCode::from(code as u8);
     }
     if parsed.instance_id {
         println!("{}", reasonix_assembly::host::instance_id());
         return ExitCode::from(0);
     }
-    run(parsed)
+    // From here the launch is recorded: a clean exit removes the crash file,
+    // any other leaves it with the code and the last line this host reported.
+    let shell = crate::shell::ShellIdentity::from_args(&parsed);
+    let log: Log = Arc::new(LastLine::new());
+    let fatal = reasonix_assembly::host::install_fatal_log(
+        &parsed.crash_dir,
+        default_version(&shell.version),
+    );
+    let code = run(parsed, log.clone());
+    if code == 0 {
+        fatal.release();
+    } else {
+        fatal.record(code, &log.last());
+    }
+    ExitCode::from(code)
 }
 
 fn log_line(log: &Log, msg: &str) {
@@ -90,8 +134,7 @@ impl Write for PhaseWriter {
     }
 }
 
-fn run(parsed: args::Args) -> ExitCode {
-    let log: Log = Arc::new(LastLine::new());
+fn run(parsed: args::Args, log: Log) -> u8 {
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -99,13 +142,13 @@ fn run(parsed: args::Args) -> ExitCode {
         Ok(rt) => rt,
         Err(e) => {
             log_line(&log, &e.to_string());
-            return ExitCode::from(1);
+            return 1;
         }
     };
     runtime.block_on(host_run(parsed, log))
 }
 
-async fn host_run(parsed: args::Args, log: Log) -> ExitCode {
+async fn host_run(parsed: args::Args, log: Log) -> u8 {
     let phases: Arc<Mutex<phases::StartupPhases<PhaseWriter>>> = Arc::new(Mutex::new(
         phases::StartupPhases::new(PhaseWriter(log.clone())),
     ));
@@ -131,19 +174,25 @@ async fn host_run(parsed: args::Args, log: Log) -> ExitCode {
             cancel.cancel();
         });
     }
+    // The registration happens here, on this task, and not inside the spawned
+    // one: `signal()` installs the handler when it is called, so a task that
+    // only registers once the runtime schedules it can lose the race against a
+    // SIGTERM that arrives just after the parent reads the handshake line, and
+    // the process then dies by the default disposition instead of draining to
+    // exit 0. This is the flake `a_terminated_host_exits_cleanly` hit on a
+    // loaded runner.
     #[cfg(unix)]
+    if let Ok(mut sigterm) =
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
     {
         let cancel = cancel.clone();
         tokio::spawn(async move {
-            if let Ok(mut term) =
-                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-            {
-                term.recv().await;
-                cancel.cancel();
-            }
+            sigterm.recv().await;
+            cancel.cancel();
         });
     }
-    if lease::parent_lease() == lease::Lease::Supervised {
+    let supervised = lease::parent_lease() == lease::Lease::Supervised;
+    if supervised {
         tokio::spawn(lease::watch_lease(cancel.clone()));
     }
 
@@ -153,7 +202,7 @@ async fn host_run(parsed: args::Args, log: Log) -> ExitCode {
         Ok(token) => token,
         Err(e) => {
             log_line(&log, &e.to_string());
-            return ExitCode::from(1);
+            return 1;
         }
     };
     let page = if parsed.page.as_os_str().is_empty() {
@@ -168,13 +217,15 @@ async fn host_run(parsed: args::Args, log: Log) -> ExitCode {
         on_phase,
         on_log,
         cwd: std::env::current_dir().unwrap_or_default(),
+        supervised,
+        version: kernel_version().to_owned(),
     })
     .await
     {
         Ok(boot) => boot,
         Err(e) => {
             log_line(&log, &e.to_string());
-            return ExitCode::from(1);
+            return 1;
         }
     };
 
@@ -188,7 +239,7 @@ async fn host_run(parsed: args::Args, log: Log) -> ExitCode {
     };
     if handshake::announce(&mut out, &said).is_err() {
         log_line(&log, "the handshake could not reach the shell");
-        return ExitCode::from(1);
+        return 1;
     }
     {
         let mut p = phases.lock().unwrap_or_else(|p| p.into_inner());
@@ -196,10 +247,10 @@ async fn host_run(parsed: args::Args, log: Log) -> ExitCode {
     }
 
     match reasonix_assembly::host::serve_until(boot, cancel.cancelled_owned()).await {
-        Ok(()) => ExitCode::from(0),
+        Ok(()) => 0,
         Err(e) => {
             log_line(&log, &e.to_string());
-            ExitCode::from(1)
+            1
         }
     }
 }

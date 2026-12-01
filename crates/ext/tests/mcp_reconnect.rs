@@ -300,10 +300,9 @@ fn close_drains_the_inflight_dial_within_budget() {
         "close waited beyond the dial budget"
     );
 
-    wait_for(|| dialer.produced().len() == 1, "late dial to settle");
-    assert!(
-        dialer.produced()[0].closed(),
-        "a dial arriving after close closes its own connection"
+    wait_for(
+        || dialer.produced().first().is_some_and(|d| d.closed()),
+        "late dial to self-close",
     );
     assert!(leader.join().expect("leader joined").is_err());
 }
@@ -334,8 +333,10 @@ fn late_dial_arriving_after_close_self_closes() {
         "close did not wait out the in-flight dial"
     );
 
-    wait_for(|| dialer.produced().len() == 1, "late dial to settle");
-    assert!(dialer.produced()[0].closed(), "late connection self-closes");
+    wait_for(
+        || dialer.produced().first().is_some_and(|d| d.closed()),
+        "late dial to self-close",
+    );
     assert!(leader.join().expect("leader joined").is_err());
 }
 
