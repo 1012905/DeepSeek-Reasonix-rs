@@ -14,20 +14,35 @@ const LIMIT = 3650;
 const props = defineProps<{ port: AgentPort }>();
 
 const state = ref<AutoArchiveSettings | null>(null);
+// The last read failed. The row stays editable with a local fallback rather
+// than locking every control until the next successful read lands.
+const failed = ref(false);
 const days = ref("");
 const busy = ref(false);
 const error = ref("");
 
 const adopt = (s: AutoArchiveSettings) => {
   state.value = s;
+  failed.value = false;
   days.value = String(s.days);
 };
 
-watch(() => props.port, (port) => {
+const read = () => {
   let live = true;
-  port.autoArchive().then((s) => { if (live) adopt(s); }).catch(() => { if (live) state.value = null; });
+  busy.value = true;
+  error.value = "";
+  props.port.autoArchive()
+    .then((s) => { if (live) adopt(s); })
+    .catch((e: unknown) => {
+      if (!live) return;
+      failed.value = true;
+      error.value = reason(e);
+    })
+    .finally(() => { if (live) busy.value = false; });
   return () => { live = false; };
-}, { immediate: true });
+};
+
+watch(() => props.port, read, { immediate: true });
 
 async function save(enabled: boolean, n: number): Promise<void> {
   busy.value = true;
@@ -41,24 +56,48 @@ async function save(enabled: boolean, n: number): Promise<void> {
   }
 }
 
+// The field holds digits only; a blank or out-of-range number is refused here
+// rather than sent.
+function parseDays(): { ok: true; n: number } | { ok: false } {
+  const raw = days.value.trim();
+  if (raw === "") return { ok: false };
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > LIMIT) return { ok: false };
+  return { ok: true, n };
+}
+
+function invalid(): void {
+  error.value = t("common.enter_a_whole_number_from_2", { n: LIMIT });
+}
+
 // A number outside the range is refused here rather than sent: the kernel would
 // answer with a refusal, and the field would already have lost what was typed.
+// The typed value stays on screen rather than being silently put back to the
+// server's old number.
 function commit(): void {
   const held = state.value;
   if (!held) return;
-  const n = Number(days.value);
-  if (!Number.isInteger(n) || n < 1 || n > LIMIT) {
-    error.value = t("common.enter_a_whole_number_from_2", { n: LIMIT });
-    days.value = String(held.days);
+  const parsed = parseDays();
+  if (!parsed.ok) {
+    invalid();
     return;
   }
   error.value = "";
-  if (n !== held.days) void save(held.enabled, n);
+  if (parsed.n !== held.days) void save(held.enabled, parsed.n);
 }
 
+// Flipping the switch saves whatever the field holds right now. A blank or
+// invalid field is refused with a visible reason; the stale server number is
+// never pushed back out to the kernel in its place.
 const toggle = () => {
-  const held = state.value;
-  if (held && !busy.value) void save(!held.enabled, held.days);
+  if (busy.value) return;
+  const parsed = parseDays();
+  if (!parsed.ok) {
+    invalid();
+    return;
+  }
+  const enabled = !(state.value?.enabled ?? false);
+  void save(enabled, parsed.n);
 };
 
 const digits = (e: Event) => { days.value = (e.target as HTMLInputElement).value.replace(/\D/g, ""); };
@@ -79,7 +118,7 @@ const enter = (e: KeyboardEvent) => { if (e.key === "Enter") (e.target as HTMLIn
         :aria-label="t('data.idle_days')"
         data-action-change="auto-archive.days"
         :value="days"
-        :disabled="busy || !state"
+        :disabled="busy"
         @input="digits"
         @blur="commit"
         @keydown="enter"
@@ -89,11 +128,16 @@ const enter = (e: KeyboardEvent) => { if (e.key === "Enter") (e.target as HTMLIn
     <Switch
       data-action="auto-archive.enabled"
       :on="!!state?.enabled"
-      :busy="busy || !state"
+      :busy="busy"
       :label="t('data.archive_conversations_left_idle')"
       :on-click="toggle"
     />
   </SettingRow>
-  <div v-if="error" class="why" role="alert">{{ error }}</div>
+  <div v-if="error" class="why" role="alert">
+    {{ error }}
+    <span v-if="failed" class="acts">
+      <button type="button" class="act" data-action="auto-archive.retry" @click="read">{{ t("common.retry") }}</button>
+    </span>
+  </div>
   <div v-else-if="!state" class="empty">{{ t("data.could_not_read_the_auto") }}</div>
 </template>
