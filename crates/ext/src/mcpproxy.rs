@@ -17,31 +17,19 @@ pub trait MCPBackend: Backend {
 /// Failure modes an MCP proxy caller must tell apart.
 #[derive(Debug, Error)]
 pub enum McpProxyError {
-    /// The underlying proxy was already closed.
-    #[error("extension: proxy closed")]
-    Closed,
     /// No backend is registered, or the proxy was closed when the call arrived.
     #[error("extension: MCP proxy unavailable")]
     Unavailable,
     /// The registered backend does not speak the MCP call protocol.
     #[error("extension: MCP backend type mismatch")]
     TypeMismatch,
-    /// The backend reported its own call or close failure.
-    #[error("{0}")]
-    Call(Box<dyn std::error::Error + Send + Sync>),
+    /// The stable proxy itself refused or failed to drain a backend.
+    #[error(transparent)]
+    Inner(#[from] ProxyError),
 }
 
-impl From<ProxyError> for McpProxyError {
-    fn from(err: ProxyError) -> Self {
-        match err {
-            ProxyError::Closed => McpProxyError::Closed,
-            other => McpProxyError::Call(Box::from(other.to_string())),
-        }
-    }
-}
-
-/// Erases the MCP protocol from the stable backend handle while the proxy
-/// keeps the typed `MCPBackend` pointer for its own calls.
+/// Erases the MCP protocol from the stable backend handle while exposing the
+/// typed backend through the backend downcast hook.
 #[derive(Debug)]
 struct BackendAdapter {
     inner: Arc<dyn MCPBackend>,
@@ -55,6 +43,10 @@ impl Backend for BackendAdapter {
     fn close(&self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         self.inner.close()
     }
+
+    fn mcp_backend(&self) -> Option<Arc<dyn MCPBackend>> {
+        Some(self.inner.clone())
+    }
 }
 
 /// The stable handle consumers keep for one MCP server name.
@@ -62,7 +54,6 @@ impl Backend for BackendAdapter {
 pub struct MCPProxy {
     name: String,
     inner: StableProxy,
-    active: Mutex<Option<Arc<dyn MCPBackend>>>,
 }
 
 impl MCPProxy {
@@ -71,7 +62,6 @@ impl MCPProxy {
         Self {
             name: name.into(),
             inner: StableProxy::new(),
-            active: Mutex::new(None),
         }
     }
 
@@ -83,13 +73,8 @@ impl MCPProxy {
     /// Swaps the live backend at `generation`, cancelling in-flight calls and
     /// draining the previous one.
     pub fn replace(&self, next: Arc<dyn MCPBackend>, generation: u64) -> Result<(), McpProxyError> {
-        let adapter = Arc::new(BackendAdapter {
-            inner: next.clone(),
-        });
-        self.inner
-            .replace(adapter, generation)
-            .map_err(McpProxyError::from)?;
-        *self.active.lock().unwrap() = Some(next);
+        let adapter = Arc::new(BackendAdapter { inner: next });
+        self.inner.replace(adapter, generation)?;
         Ok(())
     }
 
@@ -105,25 +90,26 @@ impl MCPProxy {
 
     /// Closes the proxy: cancels in-flight calls and closes the backend.
     pub fn close(&self) -> Result<(), McpProxyError> {
-        self.inner.close().map_err(McpProxyError::from)?;
-        *self.active.lock().unwrap() = None;
+        self.inner.close()?;
         Ok(())
     }
 
     /// Calls `tool` on the active backend. Fails fast when no backend is
     /// registered; in-flight calls are cancelled on replace or close.
     pub fn call(&self, tool: &str, args: &[u8]) -> Result<Vec<u8>, McpProxyError> {
-        let Some(active) = self.active.lock().unwrap().clone() else {
-            return Err(McpProxyError::Unavailable);
-        };
-        let mut outcome: Result<Vec<u8>, McpProxyError> = Err(McpProxyError::Unavailable);
+        let mut outcome: Result<Vec<u8>, McpProxyError> = Err(McpProxyError::TypeMismatch);
         self.inner
-            .call_ctx(|ctx, _backend| {
-                outcome = active.call(ctx, tool, args);
+            .call_ctx(|ctx, backend| {
+                let Some(mcp) = backend.mcp_backend() else {
+                    outcome = Err(McpProxyError::TypeMismatch);
+                    return Ok::<(), McpProxyError>(());
+                };
+                outcome = mcp.call(ctx, tool, args);
                 Ok::<(), McpProxyError>(())
             })
             .map_err(|err| match err {
-                CallError::Unavailable | CallError::NoActiveBackend => McpProxyError::Unavailable,
+                CallError::Unavailable => McpProxyError::Inner(ProxyError::Unavailable),
+                CallError::NoActiveBackend => McpProxyError::Inner(ProxyError::NoActiveBackend),
                 CallError::Callback(err) => err,
             })?;
         outcome
@@ -233,7 +219,10 @@ mod tests {
         let err = proxy
             .call("read", b"{}")
             .expect_err("an empty proxy refuses the call");
-        assert!(matches!(err, McpProxyError::Unavailable));
+        assert!(matches!(
+            err,
+            McpProxyError::Inner(ProxyError::NoActiveBackend)
+        ));
     }
 
     #[test]

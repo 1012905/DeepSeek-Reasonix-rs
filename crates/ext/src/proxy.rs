@@ -18,6 +18,12 @@ pub trait Backend: Send + Sync + fmt::Debug + 'static {
     /// Releases the backend's owned resources. The proxy calls this after the
     /// last outstanding call has been cancelled.
     fn close(&self) -> Result<(), Box<dyn std::error::Error + Send + Sync>>;
+
+    /// Optional recovery of the MCP protocol from this erased handle; ordinary
+    /// backends leave the default `None`.
+    fn mcp_backend(&self) -> Option<Arc<dyn crate::mcpproxy::MCPBackend>> {
+        None
+    }
 }
 
 /// Failure modes a proxy caller must tell apart.
@@ -191,13 +197,21 @@ impl StableProxy {
             signal.cancel();
         }
 
-        if let Some(active) = active {
-            active.close().map_err(ProxyError::BackendClose)?;
+        let mut first_error: Option<ProxyError> = None;
+        if let Some(active) = active
+            && let Err(err) = active.close()
+        {
+            first_error = Some(ProxyError::BackendClose(err));
         }
         for backend in draining {
-            backend.close().map_err(ProxyError::BackendClose)?;
+            if let Err(err) = backend.close() {
+                first_error.get_or_insert(ProxyError::BackendClose(err));
+            }
         }
-        Ok(())
+        match first_error {
+            Some(err) => Err(err),
+            None => Ok(()),
+        }
     }
 
     /// Runs `f` against the active backend under a cancellable call context.
@@ -236,12 +250,24 @@ impl StableProxy {
         result
     }
 
+    /// Runs `f` against the active backend without an explicit call context;
+    /// the call is still cancelled on replace or close.
+    pub fn call<F, E>(&self, f: F) -> Result<(), CallError<E>>
+    where
+        F: FnOnce(&dyn Backend) -> Result<(), E>,
+        E: fmt::Debug + std::error::Error + Send + Sync + 'static,
+    {
+        self.call_ctx(|_ctx, backend| f(backend))
+    }
+
     /// Cancels every call currently registered against the proxy, without
     /// swapping or closing any backend.
     pub fn cancel_in_flight(&self) {
         let cancels: Vec<Arc<CancelSignal>> = {
-            let state = self.state.lock().unwrap();
-            state.in_flight.values().cloned().collect()
+            let mut state = self.state.lock().unwrap();
+            let cancels = state.in_flight.values().cloned().collect();
+            state.in_flight.clear();
+            cancels
         };
         for signal in cancels {
             signal.cancel();
