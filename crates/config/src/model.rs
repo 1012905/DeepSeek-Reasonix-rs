@@ -10,6 +10,7 @@ use serde::Deserialize;
 
 use crate::agent::AgentSection;
 use crate::attachments::AttachmentsSection;
+use crate::auto_archive::AutoArchiveSection;
 use crate::browser::BrowserSection;
 use crate::cli::CliSection;
 use crate::desktop::{DesktopSection, TelemetrySection};
@@ -20,6 +21,7 @@ use crate::mods::ModsSection;
 use crate::observability::ObservabilitySection;
 use crate::peers::PeersSection;
 use crate::plugin::PluginEntry;
+use crate::progress_watch::ProgressWatchSection;
 use crate::provider::ProviderEntry;
 use crate::remote::RemoteSection;
 use crate::sandbox::{PermissionsSection, SandboxSection};
@@ -83,6 +85,8 @@ pub struct Config {
     pub peers: PeersSection,
     pub observability: ObservabilitySection,
     pub mods: ModsSection,
+    pub progress_watch: ProgressWatchSection,
+    pub auto_archive: AutoArchiveSection,
     /// [storage]: relocation targets keyed by root id. User-global — a
     /// workspace file never gets to set it (load_project.go userGlobals).
     pub storage: BTreeMap<String, String>,
@@ -130,6 +134,8 @@ impl Config {
             peers: PeersSection::default(),
             observability: ObservabilitySection::default(),
             mods: ModsSection::default(),
+            progress_watch: ProgressWatchSection::default(),
+            auto_archive: AutoArchiveSection::default(),
             storage: BTreeMap::new(),
             load_warnings: Vec::new(),
         }

@@ -73,6 +73,9 @@ impl PluginSource {
 pub struct PluginEntry {
     pub name: String,
     /// `stdio` (default) | `http` (a.k.a. streamable-http) | `sse`.
+    /// The Go TOML key is `type` (plugin_entry.go:12); the Rust field keeps the
+    /// `kind` identifier.
+    #[serde(rename = "type")]
     pub kind: String,
     pub command: String,
     pub args: Vec<String>,

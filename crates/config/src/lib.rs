@@ -22,6 +22,7 @@
 pub mod agent;
 pub mod apikey_env;
 pub mod attachments;
+pub mod auto_archive;
 pub mod browser;
 pub mod ccswitch;
 pub mod claude_json;
@@ -54,6 +55,7 @@ pub mod preserve;
 pub mod preset_upgrade;
 pub mod pricing;
 pub mod programs;
+pub mod progress_watch;
 pub mod project_grants;
 pub mod provider;
 pub mod remote;
@@ -83,6 +85,7 @@ pub use apikey_env::{
     free_api_key_env_for, is_private_credential_slot,
 };
 pub use attachments::AttachmentsSection;
+pub use auto_archive::AutoArchiveSection;
 pub use browser::BrowserSection;
 pub use claude_json::{CLAUDE_JSON_FILE, ClaudeMcpError, load_claude_mcp, load_claude_mcp_strict};
 pub use cli::CliSection;
@@ -146,6 +149,7 @@ pub use posture::{
     desktop_posture_marker_path, desktop_posture_released, mark_desktop_posture_released,
     release_shipped_desktop_posture,
 };
+pub use preset_upgrade::upgrade_shipped_presets;
 pub use pricing::{
     BILLING_SPLIT_CONFIG_VERSION, DEEPSEEK_FLASH_MODEL, DEEPSEEK_PRICING_RESET_CONFIG_VERSION,
     DEEPSEEK_PRO_MODEL, LAST_UPGRADE_CONFIG_VERSION, RETIRED_AUTO_PLAN_CONFIG_VERSION,
@@ -164,6 +168,7 @@ pub use programs::{
     ProgramApproval, ProgramError, ProgramFile, ProgramStore, ProjectProgram, current_digest,
     declaration_body, env_summary, named_words,
 };
+pub use progress_watch::ProgressWatchSection;
 pub use provider::{ProviderEntry, ProviderModelOverride, is_valid_credential_key};
 pub use remote::{RemoteForwardEntry, RemoteHostEntry, RemoteSection};
 pub use render_scope::RenderScope;
@@ -180,7 +185,7 @@ pub use secrets::SecretsSection;
 pub use serve::{AuthMode, ServeSection, host_serve_section};
 pub use support::{SUPPORT_ITEMS, migrate_support_data};
 pub use toml_doc::parse_toml_doc;
-pub use tools::ToolsSection;
+pub use tools::{ShellSection, ToolsSection};
 pub use ui::UiSection;
 pub use unparsed::{
     RECOVERED_DEFAULTS, RECOVERED_SNAPSHOT, UnparsedFile, as_unparsed_file, as_unparsed_json,

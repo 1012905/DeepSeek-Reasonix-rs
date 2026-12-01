@@ -15,6 +15,7 @@ use serde::Deserialize;
 
 use crate::agent::{AgentSection, PersonaSection};
 use crate::attachments::AttachmentsSection;
+use crate::auto_archive::AutoArchiveSection;
 use crate::browser::BrowserSection;
 use crate::cli::CliSection;
 use crate::desktop::{DesktopSection, TelemetrySection};
@@ -25,11 +26,13 @@ use crate::mods::ModsSection;
 use crate::observability::{ObservabilitySection, OtlpSection};
 use crate::peers::PeersSection;
 use crate::plugin::PluginEntry;
+use crate::progress_watch::ProgressWatchSection;
 use crate::provider::ProviderEntry;
 use crate::remote::{RemoteHostEntry, RemoteSection};
 use crate::sandbox::{PermissionsSection, SandboxSection};
 use crate::secrets::SecretsSection;
 use crate::serve::{AuthMode, ServeSection};
+use crate::tools::ShellSection;
 use crate::tools::ToolsSection;
 use crate::ui::UiSection;
 
@@ -55,6 +58,8 @@ pub struct LayerDelta {
     pub peers: Option<PartialPeers>,
     pub observability: Option<PartialObservability>,
     pub mods: Option<PartialMods>,
+    pub progress_watch: Option<PartialProgressWatch>,
+    pub auto_archive: Option<PartialAutoArchive>,
     pub permissions: Option<PartialPermissions>,
     pub sandbox: Option<PartialSandbox>,
     pub billing: Option<PartialBilling>,
@@ -143,6 +148,12 @@ impl LayerDelta {
             }
             if let Some(mods) = &self.mods {
                 mods.apply(&mut config.mods);
+            }
+            if let Some(progress_watch) = &self.progress_watch {
+                progress_watch.apply(&mut config.progress_watch);
+            }
+            if let Some(auto_archive) = &self.auto_archive {
+                auto_archive.apply(&mut config.auto_archive);
             }
         }
     }
@@ -433,6 +444,7 @@ pub struct PartialTools {
     pub present_files: Option<bool>,
     pub video_url_passthrough: Option<bool>,
     pub mcp_load: Option<BTreeMap<String, String>>,
+    pub shell: Option<PartialShell>,
 }
 
 impl PartialTools {
@@ -468,6 +480,16 @@ impl PartialTools {
                 &mut tools.video_url_passthrough,
                 &self.video_url_passthrough,
             );
+        }
+        if let Some(shell) = &self.shell {
+            assign(&mut tools.shell.prefer, &shell.prefer);
+            assign(&mut tools.shell.path, &shell.path);
+            // Args and env are the user's alone (shell_config.go:21-23): a
+            // project cannot set or inherit them.
+            if !project_scope {
+                assign(&mut tools.shell.args, &shell.args);
+                assign(&mut tools.shell.env, &shell.env);
+            }
         }
     }
 }
@@ -602,6 +624,50 @@ impl PartialMods {
         assign(&mut mods.messages_max, &self.messages_max);
         assign(&mut mods.submit_per_turn, &self.submit_per_turn);
         assign(&mut mods.submit_bytes, &self.submit_bytes);
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct PartialShell {
+    pub prefer: Option<String>,
+    pub path: Option<String>,
+    pub args: Option<Vec<String>>,
+    pub env: Option<BTreeMap<String, String>>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct PartialProgressWatch {
+    pub pause: Option<bool>,
+    pub rounds: Option<i64>,
+    pub token_multiple: Option<i64>,
+    pub perseveration_retries: Option<i64>,
+}
+
+impl PartialProgressWatch {
+    fn apply(&self, watch: &mut ProgressWatchSection) {
+        assign(&mut watch.pause, &self.pause);
+        assign(&mut watch.rounds, &self.rounds);
+        assign(&mut watch.token_multiple, &self.token_multiple);
+        assign_optional(
+            &mut watch.perseveration_retries,
+            &self.perseveration_retries,
+        );
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct PartialAutoArchive {
+    pub enabled: Option<bool>,
+    pub days: Option<i64>,
+}
+
+impl PartialAutoArchive {
+    fn apply(&self, archive: &mut AutoArchiveSection) {
+        assign(&mut archive.enabled, &self.enabled);
+        assign(&mut archive.days, &self.days);
     }
 }
 

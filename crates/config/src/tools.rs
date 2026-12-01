@@ -11,6 +11,22 @@ pub const DEFAULT_MCP_STARTUP_TIMEOUT_SECONDS: i64 = 30;
 /// Built-in MCP per-call cap (defaultMCPCallTimeoutSeconds).
 pub const DEFAULT_MCP_CALL_TIMEOUT_SECONDS: i64 = 300;
 
+/// `[tools.shell]`: the interpreter the bash tool runs commands under
+/// (shell_config.go:17-24). `args` and `env` are the user's alone: a project
+/// cannot set or inherit them.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default)]
+pub struct ShellSection {
+    /// "auto" (default), "bash", or "powershell"/"pwsh".
+    pub prefer: String,
+    /// Optional specific shell executable.
+    pub path: String,
+    /// Launcher arguments for `path` (wsl.exe -d <distro> -- /bin/bash).
+    pub args: Vec<String>,
+    /// KEY=value variables added to every bash command's environment.
+    pub env: BTreeMap<String, String>,
+}
+
 /// [tools]: the tool catalogue switches and the timeout ceilings.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default)]
@@ -36,6 +52,7 @@ pub struct ToolsSection {
     pub video_url_passthrough: bool,
     /// Per-server `always`|`deferred` loading.
     pub mcp_load: BTreeMap<String, String>,
+    pub shell: ShellSection,
 }
 
 impl Default for ToolsSection {
@@ -55,6 +72,7 @@ impl Default for ToolsSection {
             present_files: true,
             video_url_passthrough: false,
             mcp_load: BTreeMap::new(),
+            shell: ShellSection::default(),
         }
     }
 }
@@ -93,7 +111,7 @@ impl ToolsSection {
 mod tests {
     use super::{
         DEFAULT_BASH_TIMEOUT_SECONDS, DEFAULT_MCP_CALL_TIMEOUT_SECONDS,
-        DEFAULT_MCP_STARTUP_TIMEOUT_SECONDS, ToolsSection,
+        DEFAULT_MCP_STARTUP_TIMEOUT_SECONDS, ShellSection, ToolsSection,
     };
 
     #[test]
@@ -135,6 +153,37 @@ mod tests {
         tools.mcp_call_timeout_seconds = Some(600);
         assert_eq!(tools.mcp_startup_timeout_seconds(), 60);
         assert_eq!(tools.mcp_call_timeout_seconds(), 600);
+    }
+
+    #[test]
+    fn shell_defaults_to_auto_with_no_args_or_env() {
+        let shell = ShellSection::default();
+        assert_eq!(shell.prefer, "");
+        assert_eq!(shell.path, "");
+        assert!(shell.args.is_empty());
+        assert!(shell.env.is_empty());
+    }
+
+    #[test]
+    fn shell_decodes_its_table_keys() {
+        let tools: ToolsSection = toml::from_str(
+            r#"
+[shell]
+prefer = "bash"
+path = "/usr/bin/bash"
+args = ["-l"]
+[shell.env]
+LANG = "en_US.UTF-8"
+"#,
+        )
+        .expect("tools document decodes");
+        assert_eq!(tools.shell.prefer, "bash");
+        assert_eq!(tools.shell.path, "/usr/bin/bash");
+        assert_eq!(tools.shell.args, vec!["-l".to_owned()]);
+        assert_eq!(
+            tools.shell.env.get("LANG").map(String::as_str),
+            Some("en_US.UTF-8")
+        );
     }
 
     #[test]
