@@ -43,8 +43,11 @@ pub mod memory;
 pub mod merge;
 pub mod migration;
 pub mod model;
+pub mod mods;
 pub mod mutator;
+pub mod observability;
 pub mod paths;
+pub mod peers;
 pub mod plugin;
 pub mod posture;
 pub mod preserve;
@@ -53,6 +56,7 @@ pub mod pricing;
 pub mod programs;
 pub mod project_grants;
 pub mod provider;
+pub mod remote;
 pub mod render_scope;
 pub mod resolve;
 pub mod retired;
@@ -127,12 +131,15 @@ pub use merge::{
 };
 pub use migration::{McpGlobalMigrationResult, MigrationResult};
 pub use model::{BillingSection, Config, FRESH_CONFIG_VERSION};
+pub use mods::ModsSection;
 pub use mutator::MutatorError;
+pub use observability::{ObservabilitySection, OtlpSection};
 pub use paths::{
     auto_workspace_dir, cache_dir, delivery_worktree_dir, expand_vars, locks_dir, memory_lock_dir,
     reasonix_home_dir, reasonix_state_dir, repair_mutation_lock_dir, user_config_path,
     workspace_lease_dir,
 };
+pub use peers::PeersSection;
 pub use plugin::{PluginEntry, PluginSource, normalize_plugin_command_line};
 pub use posture::{
     DESKTOP_POSTURE_RELEASED_FILE, PostureError, desktop_posture_marker_body,
@@ -158,6 +165,7 @@ pub use programs::{
     declaration_body, env_summary, named_words,
 };
 pub use provider::{ProviderEntry, ProviderModelOverride, is_valid_credential_key};
+pub use remote::{RemoteForwardEntry, RemoteHostEntry, RemoteSection};
 pub use render_scope::RenderScope;
 pub use resolve::{ModelError, ResolvedModel, unconfigured_entry, unconfigured_ref};
 pub use retired::{

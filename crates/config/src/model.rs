@@ -16,8 +16,12 @@ use crate::desktop::{DesktopSection, TelemetrySection};
 use crate::environment::EnvironmentSection;
 use crate::lsp::LspSection;
 use crate::memory::MemorySection;
+use crate::mods::ModsSection;
+use crate::observability::ObservabilitySection;
+use crate::peers::PeersSection;
 use crate::plugin::PluginEntry;
 use crate::provider::ProviderEntry;
+use crate::remote::RemoteSection;
 use crate::sandbox::{PermissionsSection, SandboxSection};
 use crate::secrets::SecretsSection;
 use crate::serve::ServeSection;
@@ -75,6 +79,10 @@ pub struct Config {
     pub browser: BrowserSection,
     pub attachments: AttachmentsSection,
     pub environment: EnvironmentSection,
+    pub remote: RemoteSection,
+    pub peers: PeersSection,
+    pub observability: ObservabilitySection,
+    pub mods: ModsSection,
     /// [storage]: relocation targets keyed by root id. User-global — a
     /// workspace file never gets to set it (load_project.go userGlobals).
     pub storage: BTreeMap<String, String>,
@@ -118,6 +126,10 @@ impl Config {
             browser: BrowserSection::default(),
             attachments: AttachmentsSection::default(),
             environment: EnvironmentSection::default(),
+            remote: RemoteSection::default(),
+            peers: PeersSection::default(),
+            observability: ObservabilitySection::default(),
+            mods: ModsSection::default(),
             storage: BTreeMap::new(),
             load_warnings: Vec::new(),
         }

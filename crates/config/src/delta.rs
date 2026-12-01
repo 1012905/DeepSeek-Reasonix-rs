@@ -21,8 +21,12 @@ use crate::desktop::{DesktopSection, TelemetrySection};
 use crate::environment::EnvironmentSection;
 use crate::lsp::{LspSection, LspServer};
 use crate::model::{BillingSection, Config};
+use crate::mods::ModsSection;
+use crate::observability::{ObservabilitySection, OtlpSection};
+use crate::peers::PeersSection;
 use crate::plugin::PluginEntry;
 use crate::provider::ProviderEntry;
+use crate::remote::{RemoteHostEntry, RemoteSection};
 use crate::sandbox::{PermissionsSection, SandboxSection};
 use crate::secrets::SecretsSection;
 use crate::serve::{AuthMode, ServeSection};
@@ -47,6 +51,10 @@ pub struct LayerDelta {
     pub browser: Option<PartialBrowser>,
     pub attachments: Option<PartialAttachments>,
     pub environment: Option<PartialEnvironment>,
+    pub remote: Option<PartialRemote>,
+    pub peers: Option<PartialPeers>,
+    pub observability: Option<PartialObservability>,
+    pub mods: Option<PartialMods>,
     pub permissions: Option<PartialPermissions>,
     pub sandbox: Option<PartialSandbox>,
     pub billing: Option<PartialBilling>,
@@ -123,6 +131,18 @@ impl LayerDelta {
             }
             if let Some(storage) = &self.storage {
                 config.storage = storage.clone();
+            }
+            if let Some(remote) = &self.remote {
+                remote.apply(&mut config.remote);
+            }
+            if let Some(peers) = &self.peers {
+                peers.apply(&mut config.peers);
+            }
+            if let Some(observability) = &self.observability {
+                observability.apply(&mut config.observability);
+            }
+            if let Some(mods) = &self.mods {
+                mods.apply(&mut config.mods);
             }
         }
     }
@@ -507,6 +527,81 @@ impl PartialEnvironment {
         assign_optional(&mut environment.enabled, &self.enabled);
         assign(&mut environment.offline, &self.offline);
         assign(&mut environment.tools, &self.tools);
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct PartialRemote {
+    pub import_ssh_config: Option<bool>,
+    pub hosts: Option<Vec<RemoteHostEntry>>,
+}
+
+impl PartialRemote {
+    fn apply(&self, remote: &mut RemoteSection) {
+        assign(&mut remote.import_ssh_config, &self.import_ssh_config);
+        assign(&mut remote.hosts, &self.hosts);
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct PartialPeers {
+    pub enabled: Option<bool>,
+    pub dispatch: Option<bool>,
+    pub release_projects: Option<Vec<String>>,
+    pub max_dispatch_depth: Option<i64>,
+    pub max_dispatched_sessions: Option<i64>,
+    pub open_nested: Option<bool>,
+}
+
+impl PartialPeers {
+    fn apply(&self, peers: &mut PeersSection) {
+        assign(&mut peers.enabled, &self.enabled);
+        assign(&mut peers.dispatch, &self.dispatch);
+        assign(&mut peers.release_projects, &self.release_projects);
+        assign(&mut peers.max_dispatch_depth, &self.max_dispatch_depth);
+        assign(
+            &mut peers.max_dispatched_sessions,
+            &self.max_dispatched_sessions,
+        );
+        assign(&mut peers.open_nested, &self.open_nested);
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct PartialObservability {
+    pub otlp: Option<OtlpSection>,
+}
+
+impl PartialObservability {
+    fn apply(&self, observability: &mut ObservabilitySection) {
+        assign(&mut observability.otlp, &self.otlp);
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct PartialMods {
+    pub enabled: Option<bool>,
+    pub hook_budget_ms: Option<i64>,
+    pub context_bytes: Option<i64>,
+    pub context_blocks: Option<i64>,
+    pub messages_max: Option<i64>,
+    pub submit_per_turn: Option<i64>,
+    pub submit_bytes: Option<i64>,
+}
+
+impl PartialMods {
+    fn apply(&self, mods: &mut ModsSection) {
+        assign(&mut mods.enabled, &self.enabled);
+        assign(&mut mods.hook_budget_ms, &self.hook_budget_ms);
+        assign(&mut mods.context_bytes, &self.context_bytes);
+        assign(&mut mods.context_blocks, &self.context_blocks);
+        assign(&mut mods.messages_max, &self.messages_max);
+        assign(&mut mods.submit_per_turn, &self.submit_per_turn);
+        assign(&mut mods.submit_bytes, &self.submit_bytes);
     }
 }
 
