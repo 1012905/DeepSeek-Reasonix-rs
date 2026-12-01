@@ -201,8 +201,8 @@ fn activation_order_follows_the_target_graph_and_drain_order_the_old_one() {
         requires: vec![requirement("acme", "tool", "run", "", false)],
         ..ComponentDescriptor::new("edge", ContributionSource::default())
     };
-    let from = graph(&[provider.clone(), consumer.clone()]);
-    let to = graph(&[provider.clone()]);
+    let from = graph(&[provider.clone(), consumer]);
+    let to = graph(&[provider]);
     let plan = diff_runtime_plan(Some(&from), Some(&to), 1, 2);
     assert_eq!(plan.activate_order, vec!["core".to_owned()]);
     assert_eq!(plan.drain_order, vec!["edge".to_owned()]);
