@@ -14,6 +14,7 @@
 
 extern crate alloc;
 
+pub mod adapters;
 pub mod builder;
 pub mod capability;
 pub mod catalog;
@@ -33,10 +34,14 @@ pub mod lifecycle;
 pub mod lifecycle_registry;
 pub mod limits;
 pub mod mcp;
+pub mod mcpproxy;
 pub mod message_dedup;
+pub mod metrics;
+pub mod protocolgen;
 pub mod provider;
 pub mod providerconv;
 pub mod providerext;
+pub mod proxy;
 pub mod rawjson;
 pub mod receipt_store;
 pub mod recovery_policy;
@@ -45,6 +50,7 @@ pub mod replace;
 pub mod rpcwire;
 pub mod runtime;
 pub mod runtime_owner;
+pub mod runtimeplan;
 pub mod runtimeset;
 pub mod scope_resources;
 pub mod session;
@@ -53,6 +59,7 @@ pub mod sidecar;
 pub mod snapshot;
 pub mod source;
 pub mod stability;
+pub mod stale;
 pub mod tools;
 pub mod ui;
 pub mod uihub;
