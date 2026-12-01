@@ -10,11 +10,11 @@
 //! and no record type is reshaped out of `crates/ext/src/mcp/`.
 
 use crate::catalog::{
-    Contribution, ContributionKind, Payload, KIND_COMMAND, KIND_HOOK, KIND_MCP_SERVER,
-    KIND_PROVIDER, KIND_SKILL,
+    Contribution, ContributionKind, KIND_COMMAND, KIND_HOOK, KIND_MCP_SERVER, KIND_PROVIDER,
+    KIND_SKILL, Payload,
 };
 use crate::source::{
-    ContributionSource, Scope, SCOPE_BUILTIN, SCOPE_GLOBAL, SCOPE_PLUGIN, SCOPE_PROJECT,
+    ContributionSource, SCOPE_BUILTIN, SCOPE_GLOBAL, SCOPE_PLUGIN, SCOPE_PROJECT, Scope,
 };
 use serde::Serialize;
 use serde_json::Value;

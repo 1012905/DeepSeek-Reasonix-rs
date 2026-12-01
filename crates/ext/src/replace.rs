@@ -2,7 +2,7 @@
 //! take over. Unlike additive contributions a slot has exactly one owner, so a
 //! second claimant is refused rather than silently preferred.
 
-use crate::capability::{split_provider_ref, PLUGIN_REF_PREFIX};
+use crate::capability::{PLUGIN_REF_PREFIX, split_provider_ref};
 use crate::source::ContributionSource;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

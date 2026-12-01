@@ -4,8 +4,8 @@
 
 use crate::capability::split_provider_ref;
 use crate::catalog::{
-    split_mcp_name, Catalog, ConflictError, Contribution, ContributionKind, Payload, ToolSchema,
-    KIND_INTERCEPTOR, KIND_PROVIDER, KIND_TOOL, MCP_NAME_PREFIX,
+    Catalog, ConflictError, Contribution, ContributionKind, KIND_INTERCEPTOR, KIND_PROVIDER,
+    KIND_TOOL, MCP_NAME_PREFIX, Payload, ToolSchema, split_mcp_name,
 };
 use crate::contributor::Contributor;
 use crate::intercept::{known_interceptor_point, sort_interceptors, validate_priority};
@@ -478,7 +478,7 @@ mod tests {
     use super::*;
     use crate::catalog::valid_tool_id;
     use crate::catalog::{
-        ToolDefinition, KIND_COMMAND, KIND_HOOK, KIND_SKILL, KIND_STRATEGY, KIND_THEME, KIND_TOOL,
+        KIND_COMMAND, KIND_HOOK, KIND_SKILL, KIND_STRATEGY, KIND_THEME, KIND_TOOL, ToolDefinition,
     };
     use crate::contributor::ContributorFunc;
     use crate::replace::SLOT_SYSTEM_PROMPT;
