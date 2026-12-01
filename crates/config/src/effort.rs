@@ -206,8 +206,6 @@ struct ModelLadder {
     levels: Vec<String>,
     default: String,
     aliases: Vec<(String, String)>,
-    kinds: Vec<String>,
-    context_window: i64,
 }
 
 impl ModelRow {
@@ -221,8 +219,6 @@ impl ModelRow {
                 .iter()
                 .map(|(from, to)| (from.to_string(), to.to_string()))
                 .collect(),
-            kinds: self.kinds.iter().map(|k| k.to_string()).collect(),
-            context_window: self.context_window,
         }
     }
 }
@@ -393,8 +389,6 @@ fn standard_ladder(row: &ModelRow) -> ModelLadder {
         levels,
         default,
         aliases,
-        kinds: base.kinds,
-        context_window: base.context_window,
     }
 }
 
@@ -670,10 +664,17 @@ fn ollama_cloud_capability() -> EffortCapability {
 }
 
 fn capability_from_ladder(ladder: &ModelLadder) -> EffortCapability {
+    let mut levels = vec![PROTOCOL_AUTO.to_owned()];
+    levels.extend(ladder.levels.clone());
+    let default = if ladder.default.is_empty() || !contains_level(&ladder.levels, &ladder.default) {
+        PROTOCOL_AUTO.to_owned()
+    } else {
+        ladder.default.clone()
+    };
     EffortCapability {
         supported: true,
-        levels: ladder.levels.clone(),
-        default: ladder.default.clone(),
+        levels,
+        default,
     }
 }
 
@@ -687,9 +688,7 @@ fn capability_for_protocol(entry: &ProviderEntry, protocol: &str) -> Option<Effo
             }
             Some(deepseek_fallback_capability(entry))
         }
-        PROTOCOL_GLM => {
-            Some(zhipu_capability(entry).unwrap_or_else(|| binary_capability("enabled")))
-        }
+        PROTOCOL_GLM => Some(zhipu_effort_capability(entry)),
         PROTOCOL_KIMI_K3 => Some(kimi_k3_capability()),
         PROTOCOL_ANTHROPIC => Some(anthropic_capability()),
         PROTOCOL_OPENAI => Some(if is_mimo_entry(entry) {
@@ -699,6 +698,12 @@ fn capability_for_protocol(entry: &ProviderEntry, protocol: &str) -> Option<Effo
         }),
         _ => None,
     }
+}
+
+/// The /effort menu for a Zhipu GLM entry: the depth contract when the model
+/// has one, otherwise the binary thinking knob (Go: `zhipuEffortCapability`).
+fn zhipu_effort_capability(entry: &ProviderEntry) -> EffortCapability {
+    zhipu_capability(entry).unwrap_or_else(|| binary_capability("enabled"))
 }
 
 fn zhipu_capability(entry: &ProviderEntry) -> Option<EffortCapability> {
@@ -741,7 +746,7 @@ pub fn reasoning_protocol_for_entry(entry: &ProviderEntry) -> String {
 /// default (Go: `EffortCapabilityForEntry`).
 pub fn effort_capability_for_entry(entry: &ProviderEntry) -> EffortCapability {
     let explicit = explicit_reasoning_protocol(entry);
-    if explicit.is_empty() {
+    if explicit == PROTOCOL_NONE {
         return EffortCapability::default();
     }
     if explicit == PROTOCOL_KIMI_K3 {
@@ -785,9 +790,20 @@ pub fn effort_capability_for_entry(entry: &ProviderEntry) -> EffortCapability {
         } else {
             "adaptive"
         };
-        return binary_capability(default);
+        return EffortCapability {
+            supported: true,
+            levels: vec![
+                PROTOCOL_AUTO.to_owned(),
+                "adaptive".to_owned(),
+                "disabled".to_owned(),
+            ],
+            default: default.to_owned(),
+        };
     }
-    if is_zhipu_entry(entry) || is_longcat_entry(entry) {
+    if is_zhipu_entry(entry) {
+        return zhipu_effort_capability(entry);
+    }
+    if is_longcat_entry(entry) {
         return binary_capability("enabled");
     }
     if is_ollama_cloud_entry(entry) {
@@ -955,16 +971,16 @@ pub fn normalize_effort(entry: &ProviderEntry, raw: &str) -> Result<String, Effo
             supported.join("|")
         )));
     }
-    if let Some(ladder) = resolved_model_effort_ladder(entry) {
-        if explicit.is_empty() || explicit == ladder.protocol {
-            if contains_level(&ladder.levels, &level) {
-                return Ok(level);
-            }
-            if let Some(mapped) = ladder_alias(&ladder, &level)
-                && contains_level(&ladder.levels, mapped)
-            {
-                return Ok(mapped.clone());
-            }
+    if let Some(ladder) = resolved_model_effort_ladder(entry)
+        && (explicit.is_empty() || explicit == ladder.protocol)
+    {
+        if contains_level(&ladder.levels, &level) {
+            return Ok(level);
+        }
+        if let Some(mapped) = ladder_alias(&ladder, &level)
+            && contains_level(&ladder.levels, mapped)
+        {
+            return Ok(mapped.clone());
         }
     }
     match reasoning_protocol_for_entry(entry).as_str() {
@@ -985,14 +1001,12 @@ pub fn normalize_effort(entry: &ProviderEntry, raw: &str) -> Result<String, Effo
         return normalize_binary_thinking(&level);
     }
     if is_ollama_cloud_entry(entry) {
-        let capability = ollama_cloud_capability();
-        if contains_level(&capability.levels, &level) {
-            return Ok(level);
-        }
-        return Err(effort_error(format!(
-            "usage: /effort auto|{}",
-            capability.levels.join("|")
-        )));
+        return match level.as_str() {
+            "none" | "disabled" | "off" => Ok("none".to_owned()),
+            "low" | "medium" | "high" | "max" => Ok(level),
+            "xhigh" => Ok("max".to_owned()),
+            _ => Err(effort_error("usage: /effort auto|none|low|medium|high|max")),
+        };
     }
     if entry_kind(entry) == "anthropic" {
         return normalize_binary_thinking(&level);
@@ -1019,9 +1033,6 @@ pub fn effort_display(entry: &ProviderEntry) -> String {
 /// The level a request will actually carry after defaults and translations
 /// (Go: `EffectiveEffort`).
 pub fn effective_effort(entry: &ProviderEntry) -> String {
-    if entry.effort.trim().is_empty() {
-        return String::new();
-    }
     let explicit = explicit_reasoning_protocol(entry);
     if explicit == PROTOCOL_NONE {
         return String::new();
@@ -1066,23 +1077,26 @@ pub fn normalize_inherited_effort(entry: &ProviderEntry, raw: &str) -> (String, 
         return (String::new(), false);
     }
     let explicit = explicit_reasoning_protocol(entry);
-    if let Some(ladder) = resolved_model_effort_ladder(entry)
-        && (explicit.is_empty() || explicit == ladder.protocol)
-        && let Some(mapped) = ladder_alias(&ladder, &level)
-        && contains_level(&ladder.levels, mapped)
+    if let Some(row) = resolved_model_row(entry)
+        && (explicit.is_empty() || explicit == row.protocol)
+        && let Some(mapped) = row
+            .aliases
+            .iter()
+            .find(|(from, _)| from == &level)
+            .map(|(_, to)| to)
+        && contains_level(&capability.levels, mapped)
     {
-        return (mapped.clone(), true);
+        return (mapped.to_string(), true);
     }
-    if reasoning_protocol_for_entry(entry) == PROTOCOL_DEEPSEEK {
-        if let Ok(normalized) = normalize_deepseek_reasoning_effort(entry, &level)
-            && normalized != level
-            && contains_level(&capability.levels, &normalized)
-        {
-            if level == "max" {
-                return (String::new(), false);
-            }
-            return (normalized, true);
+    if reasoning_protocol_for_entry(entry) == PROTOCOL_DEEPSEEK
+        && let Ok(normalized) = normalize_deepseek_reasoning_effort(entry, &level)
+        && normalized != level
+        && contains_level(&capability.levels, &normalized)
+    {
+        if level == "max" {
+            return (String::new(), false);
         }
+        return (normalized, true);
     }
     (String::new(), false)
 }
@@ -1106,14 +1120,25 @@ fn effort_in_contract(entry: &ProviderEntry, level: &str) -> bool {
 /// Whether the model runs thinking unconditionally, so even its lowest level
 /// thinks (Go: `EffortForcesThinking`).
 pub fn effort_forces_thinking(entry: &ProviderEntry) -> bool {
-    zhipu_menu_contract(entry).is_some_and(|contract| zhipu_forces_thinking(contract))
+    zhipu_menu_contract(entry).is_some_and(zhipu_forces_thinking)
+}
+
+/// The wire vocabulary the request layer sends: the menu levels without the
+/// implicit `auto` (Go: `RequestEffortLevels`). None when the entry exposes no
+/// effort control.
+pub fn request_effort_levels(entry: &ProviderEntry) -> Option<Vec<String>> {
+    let capability = effort_capability_for_entry(entry);
+    if !capability.supported {
+        return None;
+    }
+    Some(capability.levels[1..].to_vec())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn entry(kind: &str, base_url: &str, model: &str) -> ProviderEntry {
+    fn entry_for(kind: &str, base_url: &str, model: &str) -> ProviderEntry {
         ProviderEntry {
             kind: kind.to_owned(),
             base_url: base_url.to_owned(),
@@ -1124,40 +1149,49 @@ mod tests {
 
     #[test]
     fn stored_protocol_validates_without_normalizing_typos() {
-        assert_eq!(stored_reasoning_protocol(""), ("", true));
-        assert_eq!(stored_reasoning_protocol("auto"), ("", true));
-        assert_eq!(stored_reasoning_protocol("anthropic"), ("anthropic", true));
-        assert_eq!(stored_reasoning_protocol("responses"), ("", false));
+        assert_eq!(stored_reasoning_protocol(""), (String::new(), true));
+        assert_eq!(stored_reasoning_protocol("auto"), (String::new(), true));
+        assert_eq!(
+            stored_reasoning_protocol("anthropic"),
+            ("anthropic".to_owned(), true)
+        );
+        assert_eq!(
+            stored_reasoning_protocol("responses"),
+            (String::new(), false)
+        );
     }
 
     #[test]
     fn deepseek_flash_vendor_ladder_and_normalization() {
-        let entry = entry("openai", "https://api.deepseek.com", "deepseek-flash");
+        let entry = entry_for("openai", "https://api.deepseek.com", "deepseek-flash");
         let cap = effort_capability_for_entry(&entry);
         assert_eq!(cap.levels, ["auto", "disabled", "low", "high", "max"]);
         assert_eq!(cap.default, "high");
-        assert_eq!(normalize_effort(&entry, "low").unwrap(), "high");
+        assert_eq!(normalize_effort(&entry, "low").unwrap(), "low");
         assert_eq!(normalize_effort(&entry, "medium").unwrap(), "high");
         assert_eq!(normalize_effort(&entry, "max").unwrap(), "max");
-        assert_eq!(normalize_effort(&entry, "xhigh").unwrap(), "max");
+        assert_eq!(normalize_effort(&entry, "xhigh").unwrap(), "high");
         assert_eq!(normalize_effort(&entry, "minimal").unwrap(), "low");
         assert_eq!(normalize_effort(&entry, "ultra").unwrap(), "max");
     }
 
     #[test]
     fn gpt56_non_vendor_keeps_the_standard_vocabulary_only() {
-        let entry = entry("openai", "https://relay.example.com", "gpt-5.6");
+        let entry = entry_for("openai", "https://relay.example.com", "gpt-5.6");
         let cap = effort_capability_for_entry(&entry);
         assert_eq!(cap.levels, ["auto", "none", "low", "medium", "high"]);
         assert_eq!(cap.default, "medium");
         assert_eq!(normalize_effort(&entry, "minimal").unwrap(), "low");
-        assert!(normalize_effort(&entry, "xhigh").is_err());
-        assert!(normalize_effort(&entry, "max").is_err());
+        // The vendor extensions degrade to the deepest standard level rather
+        // than being refused (TestGPT56MinimalDegradesInsteadOfBeingSent).
+        assert_eq!(normalize_effort(&entry, "xhigh").unwrap(), "high");
+        assert_eq!(normalize_effort(&entry, "max").unwrap(), "high");
+        assert!(normalize_effort(&entry, "banana").is_err());
     }
 
     #[test]
     fn gpt56_vendor_endpoint_keeps_the_full_ladder() {
-        let entry = entry("openai", "https://api.openai.com", "gpt-5.6");
+        let entry = entry_for("openai", "https://api.openai.com", "gpt-5.6");
         let cap = effort_capability_for_entry(&entry);
         assert_eq!(
             cap.levels,
@@ -1169,7 +1203,7 @@ mod tests {
 
     #[test]
     fn deepseek_pro_vendor_ladder() {
-        let entry = entry("openai", "https://api.deepseek.com", "deepseek-v4-pro");
+        let entry = entry_for("openai", "https://api.deepseek.com", "deepseek-v4-pro");
         let cap = effort_capability_for_entry(&entry);
         assert_eq!(cap.levels, ["auto", "disabled", "high", "max"]);
         assert_eq!(cap.default, "high");
@@ -1180,7 +1214,7 @@ mod tests {
 
     #[test]
     fn zhipu_glm52_depth_contract() {
-        let entry = entry("openai", "https://open.bigmodel.cn", "glm-5.2");
+        let entry = entry_for("openai", "https://open.bigmodel.cn", "glm-5.2");
         let cap = effort_capability_for_entry(&entry);
         assert_eq!(
             cap.levels,
@@ -1202,7 +1236,7 @@ mod tests {
 
     #[test]
     fn zhipu_glm53_thinks_unconditionally() {
-        let entry = entry("openai", "https://open.bigmodel.cn", "glm-5.3");
+        let entry = entry_for("openai", "https://open.bigmodel.cn", "glm-5.3");
         let cap = effort_capability_for_entry(&entry);
         assert_eq!(cap.levels, ["auto", "low", "high", "max"]);
         assert_eq!(cap.default, "max");
@@ -1216,7 +1250,7 @@ mod tests {
 
     #[test]
     fn kimi_k3_fixed_vocabulary() {
-        let mut entry = entry("openai", "https://relay.example.com", "model");
+        let mut entry = entry_for("openai", "https://relay.example.com", "model");
         entry.reasoning_protocol = "kimi-k3".to_owned();
         let cap = effort_capability_for_entry(&entry);
         assert_eq!(cap.levels, ["auto", "low", "high", "max"]);
@@ -1227,7 +1261,7 @@ mod tests {
 
     #[test]
     fn mimo_endpoint_allows_none_alongside_depth() {
-        let entry = entry("openai", "https://api.xiaomimimo.com", "mimo-7b");
+        let entry = entry_for("openai", "https://api.xiaomimimo.com", "mimo-7b");
         let cap = effort_capability_for_entry(&entry);
         assert_eq!(cap.levels, ["auto", "none", "low", "medium", "high"]);
         assert_eq!(cap.default, "auto");
@@ -1238,7 +1272,8 @@ mod tests {
 
     #[test]
     fn plain_openai_endpoint_uses_the_standard_ladder() {
-        let entry = entry("openai", "https://relay.example.com", "gpt-4o");
+        let mut entry = entry_for("openai", "https://relay.example.com", "gpt-4o");
+        entry.reasoning_protocol = "openai".to_owned();
         let cap = effort_capability_for_entry(&entry);
         assert_eq!(cap.levels, ["auto", "low", "medium", "high"]);
         assert_eq!(cap.default, "auto");
@@ -1248,7 +1283,7 @@ mod tests {
 
     #[test]
     fn a_declared_vocabulary_wins_over_the_protocol_table() {
-        let mut entry = entry("openai", "https://relay.example.com", "model");
+        let mut entry = entry_for("openai", "https://relay.example.com", "model");
         entry.supported_efforts =
             vec!["adaptive".to_owned(), "low".to_owned(), "medium".to_owned()];
         let cap = effort_capability_for_entry(&entry);
@@ -1259,24 +1294,51 @@ mod tests {
 
     #[test]
     fn inherited_effort_accepts_and_translates_the_flash_ladder() {
-        let flash = entry("openai", "https://api.deepseek.com", "deepseek-flash");
-        assert_eq!(normalize_inherited_effort(&flash, "auto"), ("", true));
-        assert_eq!(normalize_inherited_effort(&flash, "low"), ("low", true));
-        assert_eq!(normalize_inherited_effort(&flash, "minimal"), ("low", true));
-        assert_eq!(normalize_inherited_effort(&flash, "medium"), ("high", true));
-        assert_eq!(normalize_inherited_effort(&flash, "max"), ("max", true));
-        assert_eq!(normalize_inherited_effort(&flash, "unknown"), ("", false));
-        assert_eq!(normalize_inherited_effort(&flash, "ultra"), ("max", true));
+        let flash = entry_for("openai", "https://api.deepseek.com", "deepseek-flash");
+        assert_eq!(
+            normalize_inherited_effort(&flash, "auto"),
+            (String::new(), true)
+        );
+        assert_eq!(
+            normalize_inherited_effort(&flash, "low"),
+            ("low".to_owned(), true)
+        );
+        assert_eq!(
+            normalize_inherited_effort(&flash, "minimal"),
+            ("low".to_owned(), true)
+        );
+        assert_eq!(
+            normalize_inherited_effort(&flash, "medium"),
+            ("high".to_owned(), true)
+        );
+        assert_eq!(
+            normalize_inherited_effort(&flash, "max"),
+            ("max".to_owned(), true)
+        );
+        assert_eq!(
+            normalize_inherited_effort(&flash, "unknown"),
+            (String::new(), false)
+        );
+        assert_eq!(
+            normalize_inherited_effort(&flash, "ultra"),
+            ("max".to_owned(), true)
+        );
 
-        let relay = entry("openai", "https://relay.example.com", "deepseek-flash");
+        let relay = entry_for("openai", "https://relay.example.com", "deepseek-flash");
         // A non-vendor relay drops the `max` extension rather than keeping it.
-        assert_eq!(normalize_inherited_effort(&relay, "max"), ("", false));
-        assert_eq!(normalize_inherited_effort(&relay, "high"), ("high", true));
+        assert_eq!(
+            normalize_inherited_effort(&relay, "max"),
+            (String::new(), false)
+        );
+        assert_eq!(
+            normalize_inherited_effort(&relay, "high"),
+            ("high".to_owned(), true)
+        );
     }
 
     #[test]
     fn undeclared_entries_are_unsupported_until_none_is_declared() {
-        let relay = entry("openai", "https://relay.example.com", "gpt-4o");
+        let relay = entry_for("openai", "https://relay.example.com", "gpt-4o");
         assert!(effort_undeclared(&relay));
         let mut none = relay.clone();
         none.reasoning_protocol = "none".to_owned();
@@ -1284,38 +1346,56 @@ mod tests {
     }
 
     #[test]
-    fn display_falls_back_to_auto_for_unknown_levels() {
-        let relay = entry("openai", "https://relay.example.com", "gpt-4o");
+    fn display_falls_back_to_auto_outside_the_binary_menu() {
+        // TestAnthropicGatewayEffortDormantOutsideItsMenu: an undeclared
+        // Anthropic gateway keeps only the binary toggle, so a depth level
+        // stored on it reads back as auto.
+        let relay = entry_for(
+            "anthropic",
+            "https://relay.example.com/anthropic",
+            "claude-opus-4-8",
+        );
         assert_eq!(effort_display(&relay), "auto");
         let mut stored = relay.clone();
         stored.effort = "max".to_owned();
-        // `max` is not in the relay's standard contract, so the display reads auto.
         assert_eq!(effort_display(&stored), "auto");
         let mut known = relay.clone();
-        known.effort = "high".to_owned();
-        assert_eq!(effort_display(&known), "high");
+        known.effort = "disabled".to_owned();
+        assert_eq!(effort_display(&known), "disabled");
     }
 
     #[test]
     fn effective_effort_falls_back_to_the_declared_default() {
-        let mut relay = entry("openai", "https://relay.example.com", "gpt-4o");
+        let mut relay = entry_for("openai", "https://relay.example.com", "model");
         relay.supported_efforts = vec!["low".to_owned(), "medium".to_owned()];
+        // An unset stored effort still resolves to the connection's default.
         assert_eq!(effective_effort(&relay), "low");
+
+        let mut stored = relay.clone();
+        stored.effort = "max".to_owned();
+        // A stored level outside the menu also runs at the declared default.
+        assert_eq!(effective_effort(&stored), "low");
 
         let mut none = relay.clone();
         none.reasoning_protocol = "none".to_owned();
         assert_eq!(effective_effort(&none), "");
 
-        let mut kimi = entry("openai", "https://relay.example.com", "model");
+        let mut kimi = entry_for("openai", "https://relay.example.com", "model");
         kimi.reasoning_protocol = "kimi-k3".to_owned();
         assert_eq!(effective_effort(&kimi), "");
     }
 
     #[test]
-    fn unsupported_entries_refuse_with_the_not_configurable_message() {
-        let relay = entry("openai", "https://relay.example.com", "gpt-4o");
+    fn unsupported_entries_name_the_declaration_or_the_off_state() {
+        let relay = entry_for("openai", "https://relay.example.com", "gpt-4o");
         let err = normalize_effort(&relay, "high").unwrap_err();
         assert!(err.is_unsupported());
+        assert!(err.to_string().contains("supported_efforts"));
+
+        let mut off = relay.clone();
+        off.reasoning_protocol = "none".to_owned();
+        let err = normalize_effort(&off, "high").unwrap_err();
+        assert!(!err.to_string().contains("supported_efforts"));
         assert_eq!(
             err.to_string(),
             "provider \"this model\": effort is not configurable"
@@ -1324,16 +1404,16 @@ mod tests {
 
     #[test]
     fn minimax_binary_and_flash_entries() {
-        let binary = entry("openai", "https://api.minimaxi.com", "MiniMax-M3");
+        let binary = entry_for("openai", "https://api.minimaxi.com", "MiniMax-M3");
         let cap = effort_capability_for_entry(&binary);
-        assert_eq!(cap.levels, ["auto", "enabled", "disabled"]);
+        assert_eq!(cap.levels, ["auto", "adaptive", "disabled"]);
         assert_eq!(cap.default, "adaptive");
         assert_eq!(normalize_effort(&binary, "off").unwrap(), "disabled");
         assert_eq!(normalize_effort(&binary, "low").unwrap(), "adaptive");
         assert_eq!(normalize_effort(&binary, "xhigh").unwrap(), "disabled");
         assert!(normalize_effort(&binary, "none").is_err());
 
-        let flash = entry("openai", "https://api.minimax.io", "MiniMax-M3.1-Flash");
+        let flash = entry_for("openai", "https://api.minimax.io", "MiniMax-M3.1-Flash");
         let cap = effort_capability_for_entry(&flash);
         assert_eq!(
             cap.levels,
@@ -1345,20 +1425,48 @@ mod tests {
 
     #[test]
     fn longcat_and_ollama_cloud_endpoints() {
-        let longcat = entry("openai", "https://api.longcat.chat", "longcat-flash");
+        let longcat = entry_for("openai", "https://api.longcat.chat", "longcat-flash");
         assert_eq!(normalize_effort(&longcat, "low").unwrap(), "enabled");
         assert_eq!(normalize_effort(&longcat, "off").unwrap(), "disabled");
         assert!(normalize_effort(&longcat, "adaptive").is_err());
 
-        let ollama = entry("openai", "https://ollama.com", "llama");
+        let ollama = entry_for("openai", "https://ollama.com", "llama");
         let cap = effort_capability_for_entry(&ollama);
         assert_eq!(cap.levels, ["auto", "none", "low", "medium", "high", "max"]);
-        assert!(normalize_effort(&ollama, "xhigh").is_err());
+        assert_eq!(normalize_effort(&ollama, "xhigh").unwrap(), "max");
+        assert!(normalize_effort(&ollama, "banana").is_err());
     }
 
     #[test]
     fn deepseek_endpoint_is_not_the_anthropic_depth_contract() {
-        let entry = entry("anthropic", "https://api.deepseek.com", "deepseek-flash");
+        let entry = entry_for("anthropic", "https://api.deepseek.com", "deepseek-flash");
         assert!(!is_anthropic_depth_entry(&entry));
+    }
+
+    #[test]
+    fn a_relay_loses_the_vendor_extension_but_keeps_control() {
+        let relay = entry_for(
+            "openai",
+            "https://relay.example.com/v1",
+            "deepseek-v4-flash",
+        );
+        let cap = effort_capability_for_entry(&relay);
+        assert!(cap.supported);
+        assert!(!cap.levels.contains(&"max".to_owned()));
+        assert_eq!(normalize_effort(&relay, "max").unwrap(), "high");
+        assert_eq!(reasoning_protocol_for_entry(&relay), PROTOCOL_DEEPSEEK);
+    }
+
+    #[test]
+    fn request_levels_drop_the_implicit_auto() {
+        let mut entry = entry_for("openai", "https://relay.example.com", "gpt-4o");
+        entry.reasoning_protocol = "openai".to_owned();
+        let capability = effort_capability_for_entry(&entry);
+        assert_eq!(
+            request_effort_levels(&entry),
+            Some(capability.levels[1..].to_vec())
+        );
+        let unknown = entry_for("openai", "https://relay.example.com", "claude-opus-5");
+        assert_eq!(request_effort_levels(&unknown), None);
     }
 }

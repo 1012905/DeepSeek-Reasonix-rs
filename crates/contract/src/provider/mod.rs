@@ -9,8 +9,8 @@ mod normalize;
 mod projection;
 mod stream_failure;
 mod tool_call;
-mod video;
 mod vendor;
+mod video;
 
 pub use local_metadata::{
     DecisionReceipt, InterruptedToolSummary, InterruptedTurnRecovery, MemoryCitation,
@@ -31,14 +31,14 @@ pub use stream_failure::{
     StreamFailureCause, StreamFailureError,
 };
 pub use tool_call::{ARGUMENT_ENVELOPE_UNWRAPPED, ArgumentNormalization, ToolCall};
-pub use video::{
-    VIDEO_FAILED_NOTE, VIDEO_NOT_SENT_NOTE, VIDEO_SHOWN_NOTE, VideoPart, VideoRef, safe_video_name,
-    video_failed_note, video_not_sent_note, video_shown_note,
-};
 pub use vendor::{
     MINIMAX_FLASH_EFFORTS, is_deepseek_endpoint, is_longcat_endpoint, is_minimax_endpoint,
     is_minimax_flash, is_native_anthropic, is_ollama_cloud_endpoint, is_token_rhythm_endpoint,
     is_zhipu_endpoint,
+};
+pub use video::{
+    VIDEO_FAILED_NOTE, VIDEO_NOT_SENT_NOTE, VIDEO_SHOWN_NOTE, VideoPart, VideoRef, safe_video_name,
+    video_failed_note, video_not_sent_note, video_shown_note,
 };
 
 use std::borrow::Cow;
