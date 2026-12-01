@@ -424,6 +424,36 @@ mod tests {
     }
 
     #[test]
+    fn the_four_class_tokens_and_ordinals_round_trip() {
+        let expected = [
+            (EffectClass::Reversible, 0u8, "reversible"),
+            (EffectClass::Cancelable, 1, "cancelable"),
+            (EffectClass::Compensatable, 2, "compensatable"),
+            (EffectClass::Irreversible, 3, "irreversible"),
+        ];
+        for (class, code, token) in expected {
+            assert_eq!(class.as_code(), code);
+            assert_eq!(class.as_str(), token);
+            assert_eq!(EffectClass::from_code(code), Some(class));
+        }
+        assert!(EffectClass::from_code(4).is_none());
+    }
+
+    #[test]
+    fn a_cancelable_effect_is_released_and_waited_through_the_scope() {
+        let log = new_log();
+        let mut scope = EffectScope::new(1);
+        scope
+            .track(effect(&log, "watcher", EffectClass::Cancelable))
+            .unwrap();
+        assert_eq!(scope.live_effects(), 1);
+        scope.dispose().unwrap();
+        assert_eq!(logged(&log), vec!["watcher"]);
+        assert!(scope.closed());
+        assert_eq!(scope.live_effects(), 0);
+    }
+
+    #[test]
     fn a_release_is_wired_for_every_class_but_irreversible() {
         let log = new_log();
         let mut scope = EffectScope::new(1);
