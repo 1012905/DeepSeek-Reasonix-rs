@@ -6,6 +6,7 @@
 
 pub mod auth_required;
 pub mod cache;
+pub mod cancellation;
 pub mod catalog;
 pub mod deferred;
 pub mod elicit;
@@ -41,6 +42,10 @@ pub use auth_required::{AuthenticationRequiredError, HttpStatusError, Insufficie
 pub use cache::{
     CachedSchema, CachedTool, legacy_schema_cache_key, load_cached_schema, load_cached_schema_any,
     load_cached_schema_for_spec, save_cached_schema, schema_cache_key, slug,
+};
+pub use cancellation::{
+    CANCEL_NOTIFY_LIMIT, CANCELLED_METHOD, CancelCause, INITIALIZE_METHOD, cancel_notifiable,
+    cancel_params, cancel_reason, cancel_request,
 };
 pub use catalog::{
     CatalogFailure, CatalogTool, CycleDecision, MAX_LIST_PAGES, MAX_TOOL_LIST_TTL_MS,
