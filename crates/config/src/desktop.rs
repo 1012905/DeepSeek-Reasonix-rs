@@ -42,7 +42,7 @@ pub const DESKTOP_UPDATE_CHANNEL: &str = "stable";
 /// [desktop] keys. The surface is large; the keys carried here are the ones
 /// with a normalization matrix plus the host-startup keys. Unrecognized
 /// [desktop] keys pass through untouched.
-#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct DesktopSection {
     /// Anonymous daily ping; nil keeps the default enabled.
@@ -100,6 +100,44 @@ pub struct DesktopSection {
     pub welcomed: bool,
     pub expand_thinking: bool,
     pub reasoning_display_mode: String,
+}
+
+impl Default for DesktopSection {
+    fn default() -> Self {
+        // config.go Default(): Desktop{ConversationWidth: "standard"}; every
+        // other desktop key is its zero value.
+        Self {
+            telemetry: None,
+            metrics: None,
+            tray: String::new(),
+            language: String::new(),
+            currency: String::new(),
+            theme: String::new(),
+            theme_style: String::new(),
+            theme_pack: String::new(),
+            provider_health_checks: false,
+            session_ref_tokens: 0,
+            surface_slots: BTreeMap::new(),
+            external_opener: String::new(),
+            editor: String::new(),
+            terminal_theme: String::new(),
+            close_behavior: String::new(),
+            display_mode: String::new(),
+            conversation_width: "standard".to_owned(),
+            status_bar_style: String::new(),
+            status_bar_items: Vec::new(),
+            default_tool_approval_mode: String::new(),
+            check_updates: None,
+            update_channel: String::new(),
+            update_mode: String::new(),
+            max_workspaces: 0,
+            provider_access: None,
+            pinned_version: String::new(),
+            welcomed: false,
+            expand_thinking: false,
+            reasoning_display_mode: String::new(),
+        }
+    }
 }
 
 impl DesktopSection {
@@ -544,6 +582,8 @@ mod tests {
         assert!(section.surface_slots.is_empty());
         assert_eq!(section.external_opener, "");
         assert_eq!(section.editor, "");
+        // config.go:1318 Default() sets ConversationWidth: "standard".
+        assert_eq!(section.conversation_width, "standard");
     }
 
     #[test]

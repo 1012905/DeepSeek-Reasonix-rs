@@ -174,7 +174,8 @@ mod tests {
         assert_eq!(defaults.ui.theme, "auto");
         assert!(defaults.ui.show_turn_usage);
         assert!(defaults.ui.show_changed_files);
-        assert_eq!(defaults.desktop.conversation_width, "");
+        // config.go:1318 Default(): Desktop{ConversationWidth: "standard"}.
+        assert_eq!(defaults.desktop.conversation_width, "standard");
         assert_eq!(defaults.agent.system_prompt, DEFAULT_SYSTEM_PROMPT);
         assert_eq!(defaults.agent.max_steps, 0);
         assert_eq!(defaults.agent.planner_max_steps, 0);
