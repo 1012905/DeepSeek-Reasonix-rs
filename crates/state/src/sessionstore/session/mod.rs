@@ -3,7 +3,7 @@
 //!
 //! The session owns the authoritative message log plus the persistence
 //! bookkeeping (baseline, rewrite epoch, dirty flags) that lets saves
-//! fast-path. History paging state (SESS-099) is not carried yet.
+//! fast-path.
 
 use std::sync::{Arc, RwLock};
 
@@ -18,6 +18,7 @@ mod baseline;
 mod canonical;
 mod checkpoint;
 mod digest;
+mod history_page;
 mod load;
 mod observer;
 mod recovery;
@@ -30,6 +31,10 @@ pub(crate) use canonical::{canonical_session_save_path, with_session_save_path_l
 pub(crate) use checkpoint::{session_artifact_exists, write_session_messages};
 pub(crate) use digest::message_for_session_identity;
 pub use digest::{digest_and_size_session_messages, digest_session_messages};
+pub use history_page::{
+    HISTORY_PAGE_MAX_LIMIT, HistoryPageError, HistoryPageRead, HistoryPageRequest,
+    HistoryToolContext,
+};
 pub use load::{
     is_cleanup_pending, is_visible_session, load_session, load_session_messages,
     load_session_unlocked, prepare_session_path,
@@ -86,6 +91,7 @@ struct SessionState {
     recovery_lane: String,
     write_auth: Option<Arc<SessionWriteAuthority>>,
     auth_required: bool,
+    history_read: Option<history_page::HistoryReadIndex>,
 }
 
 impl Session {

@@ -2,6 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
+/// `Message.Name` of a local-only surface action record (Go:
+/// `ActionMessageName`).
+pub const ACTION_MESSAGE_NAME: &str = "surface_action";
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Spec {
