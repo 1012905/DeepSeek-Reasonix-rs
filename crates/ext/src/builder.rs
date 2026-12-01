@@ -241,6 +241,10 @@ impl Builder {
             .iter()
             .filter_map(tool_schema_of)
             .collect();
+        // The frozen slice carries the name-sorted order the snapshot accessor
+        // answers in; the cache hash normalizes again, but the stored list must
+        // already match it (Go builder.go: normalizeToolSchemas before freeze).
+        let schemas = crate::snapshot::normalize_tool_schemas(&schemas);
 
         let mut chains: BTreeMap<String, Vec<Contribution>> = BTreeMap::new();
         for ct in catalog.by_kind(ContributionKind::new(KIND_INTERCEPTOR)) {
@@ -1056,6 +1060,25 @@ mod tests {
             serde_json::to_string(&first.tool_schemas()).unwrap(),
             serde_json::to_string(&second.tool_schemas()).unwrap()
         );
+    }
+
+    #[test]
+    fn the_stored_schema_slice_is_name_sorted_regardless_of_arrival_order() {
+        let contribs = vec![
+            tool("zeta", SCOPE_PROJECT, "acme"),
+            tool("alpha", SCOPE_PROJECT, "other"),
+            tool("mid", "global", ""),
+        ];
+        let (snap, _) = Builder::new()
+            .add_contributor(vec![contributor("a", contribs)])
+            .build()
+            .unwrap();
+        let schemas = snap.tool_schemas();
+        let names = schemas
+            .iter()
+            .map(|schema| schema.name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(names, vec!["alpha", "mid", "zeta"]);
     }
 
     #[test]
