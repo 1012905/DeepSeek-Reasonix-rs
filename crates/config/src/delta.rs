@@ -35,7 +35,6 @@ use crate::sandbox::{PermissionsSection, SandboxSection};
 use crate::secrets::SecretsSection;
 use crate::serve::{AuthMode, ServeSection};
 use crate::system_one::SystemOneSection;
-use crate::tools::ShellSection;
 use crate::tools::ToolsSection;
 use crate::ui::UiSection;
 
