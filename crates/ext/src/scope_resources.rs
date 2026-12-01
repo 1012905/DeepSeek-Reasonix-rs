@@ -15,11 +15,11 @@ pub fn track_mcp_client(
     server_name: &str,
     closer: Option<Disposer>,
 ) -> Result<(), crate::effectscope::TrackError> {
-    let (Some(scope), Some(closer)) = (scope, closer) else {
+    let (Some(scope), Some(mut closer)) = (scope, closer) else {
         return Ok(());
     };
     scope.track(Effect {
-        dispose: Some(closer),
+        dispose: Some(Box::new(move |ctx| closer(ctx))),
         ..owned(
             format!("mcp-client:{server_name}"),
             "mcp",
@@ -31,7 +31,7 @@ pub fn track_mcp_client(
 /// Adapts a plain teardown closure to a closer that cannot fail, for call sites
 /// whose resource has no error to report.
 pub fn func_closer(f: impl Fn() + Send + 'static) -> Disposer {
-    Box::new(move || {
+    Box::new(move |_ctx| {
         f();
         Ok(())
     })
@@ -47,7 +47,7 @@ pub fn track_ui_hub(
         return Ok(());
     };
     scope.track(Effect {
-        dispose: Some(Box::new(|| Ok(()))),
+        dispose: Some(Box::new(|_ctx| Ok(()))),
         component: "extension-ui".to_owned(),
         ..owned(
             format!("ui-hub-gen-{generation}"),
@@ -80,11 +80,11 @@ pub fn track_watcher(
     id: &str,
     stop: Option<Disposer>,
 ) -> Result<(), crate::effectscope::TrackError> {
-    let (Some(scope), Some(stop)) = (scope, stop) else {
+    let (Some(scope), Some(mut stop)) = (scope, stop) else {
         return Ok(());
     };
     scope.track(Effect {
-        dispose: Some(stop),
+        dispose: Some(Box::new(move |ctx| stop(ctx))),
         ..owned(format!("watcher:{id}"), "watcher", EffectClass::Reversible)
     })
 }
@@ -95,11 +95,11 @@ pub fn track_event_subscription(
     id: &str,
     unsubscribe: Option<Disposer>,
 ) -> Result<(), crate::effectscope::TrackError> {
-    let (Some(scope), Some(unsubscribe)) = (scope, unsubscribe) else {
+    let (Some(scope), Some(mut unsubscribe)) = (scope, unsubscribe) else {
         return Ok(());
     };
     scope.track(Effect {
-        dispose: Some(unsubscribe),
+        dispose: Some(Box::new(move |ctx| unsubscribe(ctx))),
         ..owned(format!("event-sub:{id}"), "events", EffectClass::Reversible)
     })
 }
@@ -120,11 +120,11 @@ pub fn track_controller_cleanup(
     id: &str,
     cleanup: Option<Disposer>,
 ) -> Result<(), crate::effectscope::TrackError> {
-    let (Some(scope), Some(cleanup)) = (scope, cleanup) else {
+    let (Some(scope), Some(mut cleanup)) = (scope, cleanup) else {
         return Ok(());
     };
     scope.track(Effect {
-        dispose: Some(cleanup),
+        dispose: Some(Box::new(move |ctx| cleanup(ctx))),
         ..owned(
             format!("controller-cleanup:{id}"),
             "control",
@@ -146,7 +146,7 @@ pub fn track_irreversible(
     };
     let generation = scope.generation();
     scope.track(Effect {
-        dispose: Some(Box::new(|| Ok(()))),
+        dispose: Some(Box::new(|_ctx| Ok(()))),
         ..owned(id.to_owned(), owner, EffectClass::Irreversible)
     })?;
     crate::runtime_owner::runtime_owner_or_default(None).record(
@@ -189,12 +189,12 @@ fn track_cancelable(
     };
     let mut cancel = cancel;
     let mut wait = wait;
-    let dispose: Disposer = Box::new(move || {
+    let dispose: Disposer = Box::new(move |ctx| {
         if let Some(cancel) = cancel.as_mut() {
             cancel();
         }
         match wait.as_mut() {
-            Some(wait) => wait(),
+            Some(wait) => wait(ctx),
             None => Ok(()),
         }
     });
@@ -207,7 +207,7 @@ fn track_cancelable(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::effectscope::TrackError;
+    use crate::effectscope::{DisposeContext, TrackError};
     use crate::runtime_owner::{default_runtime_owner, runtime_owner_fallback_count};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -224,7 +224,7 @@ mod tests {
 
     fn closer(hits: &Arc<AtomicUsize>) -> Disposer {
         let seen = Arc::clone(hits);
-        Box::new(move || {
+        Box::new(move |_ctx| {
             seen.fetch_add(1, Ordering::Relaxed);
             Ok(())
         })
@@ -266,20 +266,22 @@ mod tests {
             "only the irreversible effect records at track time: {hub:?}"
         );
 
-        scope.dispose().expect("every release runs");
+        scope
+            .dispose(&DisposeContext::background())
+            .expect("every release runs");
         assert_eq!(hits.load(Ordering::Relaxed), 4);
     }
 
     #[test]
     fn a_resource_that_is_not_there_yet_tracks_nothing() {
         let mut scope = EffectScope::new(1);
-        assert!(track_mcp_client(None, "x", Some(Box::new(|| Ok(())))).is_ok());
+        assert!(track_mcp_client(None, "x", Some(Box::new(|_ctx| Ok(())))).is_ok());
         assert!(track_ui_hub(None, 1).is_ok());
         assert!(track_provider_stream(None, "x", None, None).is_ok());
-        assert!(track_watcher(None, "x", Some(Box::new(|| Ok(())))).is_ok());
-        assert!(track_event_subscription(None, "x", Some(Box::new(|| Ok(())))).is_ok());
+        assert!(track_watcher(None, "x", Some(Box::new(|_ctx| Ok(())))).is_ok());
+        assert!(track_event_subscription(None, "x", Some(Box::new(|_ctx| Ok(())))).is_ok());
         assert!(track_background_job(None, "x", None, None).is_ok());
-        assert!(track_controller_cleanup(None, "x", Some(Box::new(|| Ok(())))).is_ok());
+        assert!(track_controller_cleanup(None, "x", Some(Box::new(|_ctx| Ok(())))).is_ok());
         assert!(track_irreversible(None, "x", "test").is_ok());
 
         assert!(
@@ -299,10 +301,12 @@ mod tests {
         track_mcp_client(
             Some(&mut scope),
             "bad",
-            Some(Box::new(|| Err("close failed".to_owned()))),
+            Some(Box::new(|_ctx| Err("close failed".to_owned()))),
         )
         .expect("tracked");
-        let err = scope.dispose().expect_err("the closer fails");
+        let err = scope
+            .dispose(&DisposeContext::background())
+            .expect_err("the closer fails");
         assert_eq!(err.to_string(), "dispose mcp-client:bad: close failed");
     }
 
@@ -317,7 +321,7 @@ mod tests {
             Some(&mut scope),
             "s9",
             Some(Box::new(move || cancel_log.lock().unwrap().push("cancel"))),
-            Some(Box::new(move || {
+            Some(Box::new(move |_ctx| {
                 wait_log.lock().unwrap().push("wait");
                 Err("delivery hung".to_owned())
             })),
@@ -333,7 +337,9 @@ mod tests {
         )
         .expect("job tracked");
 
-        let err = scope.dispose().expect_err("the wait failed");
+        let err = scope
+            .dispose(&DisposeContext::background())
+            .expect_err("the wait failed");
         assert_eq!(
             *order.lock().expect("order log"),
             vec!["job-cancel", "cancel", "wait"],
@@ -359,7 +365,9 @@ mod tests {
             })),
         )
         .expect("adapted closer tracks");
-        scope.dispose().expect("no failure to report");
+        scope
+            .dispose(&DisposeContext::background())
+            .expect("no failure to report");
         assert_eq!(hits.load(Ordering::Relaxed), 1);
     }
 
@@ -380,7 +388,9 @@ mod tests {
         assert_eq!(recorded.class, EffectClass::Irreversible);
         assert_eq!(recorded.compensation_status, "not_applicable");
 
-        scope.dispose().expect("releasing the handle runs");
+        scope
+            .dispose(&DisposeContext::background())
+            .expect("releasing the handle runs");
         assert_eq!(
             scope.receipts()[0].compensation_status,
             "not_applicable",
@@ -392,7 +402,9 @@ mod tests {
     fn a_resource_arriving_after_the_scope_closed_is_released_at_once() {
         let hits = Arc::new(AtomicUsize::new(0));
         let mut scope = EffectScope::new(4);
-        scope.dispose().expect("closed");
+        scope
+            .dispose(&DisposeContext::background())
+            .expect("closed");
         track_watcher(Some(&mut scope), "late", Some(closer(&hits))).expect("accepted");
         assert_eq!(hits.load(Ordering::Relaxed), 1);
         assert_eq!(scope.live_effects(), 0, "nothing leaks past the close");

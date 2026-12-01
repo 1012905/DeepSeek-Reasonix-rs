@@ -31,9 +31,12 @@ impl std::fmt::Display for IllegalTransition {
 impl std::error::Error for IllegalTransition {}
 
 fn legal(from: ComponentState, to: ComponentState) -> bool {
-    // §18.14 admits two edges §11's machine does not: a component already in the
-    // state it is told to enter, and a failed one preparing again.
+    // §18.14 admits edges §11's frozen machine does not: a component already in
+    // the state it is told to enter, an inactive component failing before it
+    // ever prepares, and a failed one preparing again. The registry states this
+    // delta over the frozen matrix; it does not widen the gate itself.
     from == to
+        || (from == ComponentState::Inactive && to == ComponentState::Failed)
         || (from == ComponentState::Failed && to == ComponentState::Preparing)
         || from.can_transition_to(to)
 }
@@ -261,6 +264,84 @@ mod tests {
         assert_eq!(reread.state, ComponentState::Inactive);
         assert!(reread.diagnostics.is_empty());
         assert_eq!(registry.all().len(), 1, "a read hands out a copy");
+    }
+
+    #[test]
+    fn the_registry_admits_exactly_the_documented_matrix_and_no_more() {
+        use ComponentState::*;
+        let legal: &[(ComponentState, ComponentState)] = &[
+            (Inactive, Preparing),
+            (Inactive, Failed),
+            (Preparing, Active),
+            (Preparing, Failed),
+            (Preparing, Inactive),
+            (Active, Draining),
+            (Active, Failed),
+            (Draining, Inactive),
+            (Draining, Failed),
+            (Failed, Inactive),
+            (Failed, Preparing),
+            // Same-state is legal from every state.
+            (Inactive, Inactive),
+            (Preparing, Preparing),
+            (Active, Active),
+            (Draining, Draining),
+            (Failed, Failed),
+        ];
+        for (index, (from, to)) in legal.iter().enumerate() {
+            let registry = LifecycleRegistry::new(1);
+            let id = format!("legal/{index}");
+            seed(&registry, &id, *from);
+            registry
+                .transition(&id, *to, "")
+                .unwrap_or_else(|err| panic!("{from:?} -> {to:?} should be legal: {err}"));
+            assert_eq!(registry.status(&id).unwrap().state, *to);
+        }
+
+        let illegal: &[(ComponentState, ComponentState)] = &[
+            (Inactive, Active),
+            (Inactive, Draining),
+            (Preparing, Draining),
+            (Active, Inactive),
+            (Active, Preparing),
+            (Draining, Active),
+            (Failed, Active),
+            (Failed, Draining),
+        ];
+        for (index, (from, to)) in illegal.iter().enumerate() {
+            let registry = LifecycleRegistry::new(1);
+            let id = format!("illegal/{index}");
+            seed(&registry, &id, *from);
+            let err = registry
+                .transition(&id, *to, "")
+                .expect_err("the registry does not widen the frozen matrix");
+            assert_eq!(err.from, *from);
+            assert_eq!(err.to, *to);
+            assert_eq!(registry.status(&id).unwrap().state, *from);
+        }
+    }
+
+    fn seed(registry: &LifecycleRegistry, id: &str, state: ComponentState) {
+        use ComponentState::*;
+        match state {
+            Inactive => {}
+            Preparing => {
+                registry.transition(id, Preparing, "").unwrap();
+            }
+            Active => {
+                registry.transition(id, Preparing, "").unwrap();
+                registry.transition(id, Active, "").unwrap();
+            }
+            Draining => {
+                registry.transition(id, Preparing, "").unwrap();
+                registry.transition(id, Active, "").unwrap();
+                registry.transition(id, Draining, "").unwrap();
+            }
+            Failed => {
+                registry.transition(id, Preparing, "").unwrap();
+                registry.fail(id, None).unwrap();
+            }
+        }
     }
 
     #[test]

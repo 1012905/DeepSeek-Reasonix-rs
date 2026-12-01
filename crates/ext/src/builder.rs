@@ -7,57 +7,13 @@ use crate::catalog::{
     Catalog, ConflictError, Contribution, ContributionKind, KIND_INTERCEPTOR, KIND_PROVIDER,
     KIND_TOOL, MCP_NAME_PREFIX, Payload, ToolSchema, split_mcp_name,
 };
+use crate::contributor::Contributor;
 use crate::intercept::{known_interceptor_point, sort_interceptors, validate_priority};
 use crate::replace::{ClaimError, ReplaceClaims, Slot};
 use crate::runtimeset::RuntimeSet;
 use crate::snapshot::RuntimeSnapshot;
 use crate::source::ContributionSource;
 use std::collections::BTreeMap;
-
-/// One contributor's offerings, as its own discovery pass resolved them.
-pub trait Contributor {
-    /// The name a conflict report or contributor failure cites.
-    fn name(&self) -> &str;
-
-    /// The contributions, in the order they must be stamped.
-    fn contribute(&mut self) -> Result<Vec<Contribution>, String>;
-}
-
-/// A contributor built from a closure, which still has to be named: "the
-/// closure passed at some call site" is useless in a conflict report.
-pub struct ContributorFunc<F>
-where
-    F: FnMut() -> Result<Vec<Contribution>, String>,
-{
-    name: String,
-    func: F,
-}
-
-impl<F> ContributorFunc<F>
-where
-    F: FnMut() -> Result<Vec<Contribution>, String>,
-{
-    /// A named closure contributor.
-    pub fn new(name: impl Into<String>, func: F) -> Self {
-        Self {
-            name: name.into(),
-            func,
-        }
-    }
-}
-
-impl<F> Contributor for ContributorFunc<F>
-where
-    F: FnMut() -> Result<Vec<Contribution>, String>,
-{
-    fn name(&self) -> &str {
-        &self.name
-    }
-
-    fn contribute(&mut self) -> Result<Vec<Contribution>, String> {
-        (self.func)()
-    }
-}
 
 /// How resolution treats a same-tier canonical ID claimed by distinct sources.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -285,6 +241,10 @@ impl Builder {
             .iter()
             .filter_map(tool_schema_of)
             .collect();
+        // The frozen slice carries the name-sorted order the snapshot accessor
+        // answers in; the cache hash normalizes again, but the stored list must
+        // already match it (Go builder.go: normalizeToolSchemas before freeze).
+        let schemas = crate::snapshot::normalize_tool_schemas(&schemas);
 
         let mut chains: BTreeMap<String, Vec<Contribution>> = BTreeMap::new();
         for ct in catalog.by_kind(ContributionKind::new(KIND_INTERCEPTOR)) {
@@ -522,11 +482,12 @@ mod tests {
     use super::*;
     use crate::catalog::valid_tool_id;
     use crate::catalog::{
-        KIND_COMMAND, KIND_HOOK, KIND_STRATEGY, KIND_THEME, KIND_TOOL, ToolDefinition,
+        KIND_COMMAND, KIND_HOOK, KIND_SKILL, KIND_STRATEGY, KIND_THEME, KIND_TOOL, ToolDefinition,
     };
+    use crate::contributor::ContributorFunc;
     use crate::replace::SLOT_SYSTEM_PROMPT;
-    use crate::source::SCOPE_PROJECT;
     use crate::source::Scope;
+    use crate::source::{SCOPE_BUILTIN, SCOPE_PLUGIN, SCOPE_PROJECT};
     use serde_json::json;
     use std::sync::{Arc, Mutex};
 
@@ -557,6 +518,22 @@ mod tests {
         Box::new(ContributorFunc::new(name.to_owned(), move || {
             Ok(remaining.take().unwrap_or_default())
         }))
+    }
+
+    fn interceptor(id: &str, priority: i32, plugin: &str, order: usize) -> Contribution {
+        let scope = if plugin.is_empty() {
+            SCOPE_PROJECT
+        } else {
+            SCOPE_PLUGIN
+        };
+        let mut ct = Contribution::new(
+            ContributionKind::new(KIND_INTERCEPTOR),
+            id,
+            source(plugin, scope),
+        );
+        ct.priority = priority;
+        ct.order = order;
+        ct
     }
 
     #[test]
@@ -593,6 +570,90 @@ mod tests {
             vec!["read", "write", "alpha"],
             "tiers order the effective set, not arrival"
         );
+    }
+
+    #[test]
+    fn two_builds_over_the_same_state_freeze_identical_snapshots() {
+        let records: Vec<(&str, Vec<Contribution>)> = vec![
+            (
+                "tools-builtin",
+                vec![
+                    tool("read_file", SCOPE_BUILTIN, ""),
+                    tool("write_file", SCOPE_BUILTIN, ""),
+                ],
+            ),
+            (
+                "tools-project",
+                vec![
+                    tool("read_file", SCOPE_PROJECT, ""),
+                    tool("grep", SCOPE_PROJECT, ""),
+                ],
+            ),
+            (
+                "skills",
+                vec![Contribution::new(
+                    ContributionKind::new(KIND_SKILL),
+                    "review",
+                    source("", SCOPE_PROJECT),
+                )],
+            ),
+            (
+                "hooks",
+                vec![
+                    Contribution::new(
+                        ContributionKind::new(KIND_HOOK),
+                        "PreToolUse#0",
+                        source("", SCOPE_PROJECT),
+                    ),
+                    Contribution::new(
+                        ContributionKind::new(KIND_HOOK),
+                        "PreToolUse#1",
+                        source("", "global"),
+                    ),
+                ],
+            ),
+            (
+                "interceptors-a",
+                vec![
+                    interceptor("tool.before", 10, "plug-b", 0),
+                    interceptor("tool.before", -5, "plug-a", 1),
+                ],
+            ),
+            (
+                "interceptors-b",
+                vec![
+                    interceptor("tool.before", -5, "plug-a", 3),
+                    interceptor("provider.request", 0, "", 1),
+                ],
+            ),
+        ];
+
+        let build = |order: &[usize]| {
+            let mut builder = Builder::new()
+                .with_generation(7)
+                .with_system_prompt("system prompt v1");
+            for &idx in order {
+                let (name, contribs) = &records[idx];
+                builder = builder.add_contributor(vec![contributor(name, contribs.clone())]);
+            }
+            builder.build().unwrap()
+        };
+
+        let forward: Vec<usize> = (0..records.len()).collect();
+        let mut reversed = forward.clone();
+        reversed.reverse();
+
+        let (one, _) = build(&forward);
+        let (two, _) = build(&reversed);
+
+        assert_eq!(one.catalog().all(), two.catalog().all());
+        assert_eq!(one.tool_schemas(), two.tool_schemas());
+        assert_eq!(one.interceptor_chain(), two.interceptor_chain());
+        assert_eq!(one.cache_hash(), two.cache_hash());
+        let read_winner = one
+            .catalog()
+            .get(ContributionKind::new(KIND_TOOL), "read_file");
+        assert_eq!(read_winner[0].source.scope.as_str(), SCOPE_PROJECT);
     }
 
     #[test]
@@ -920,6 +981,43 @@ mod tests {
     }
 
     #[test]
+    fn the_contributor_name_is_the_default_origin_and_the_order_is_per_contributor() {
+        let mut unstamped = tool("read", SCOPE_PROJECT, "acme");
+        unstamped.source.origin = String::new();
+        let mut authored = tool("write", SCOPE_PROJECT, "acme");
+        authored.source.origin = "manifest.json".into();
+        let pdf = Contribution::new(
+            ContributionKind::new(KIND_SKILL),
+            "pdf",
+            source("acme", SCOPE_PLUGIN),
+        );
+        let (snap, _) = Builder::new()
+            .add_contributor(vec![
+                contributor("tools", vec![unstamped, authored]),
+                contributor("skills", vec![pdf]),
+            ])
+            .build()
+            .unwrap();
+        let catalog = snap.catalog();
+        let read = &catalog.get(ContributionKind::new(KIND_TOOL), "read")[0];
+        assert_eq!(
+            read.source.origin, "tools",
+            "a conflict report never has to say where an unnamed contribution came from"
+        );
+        let write = &catalog.get(ContributionKind::new(KIND_TOOL), "write")[0];
+        assert_eq!(
+            write.source.origin, "manifest.json",
+            "a source that named itself keeps its name"
+        );
+        assert_eq!((read.order, write.order), (0, 1));
+        let pdf = &catalog.get(ContributionKind::new(KIND_SKILL), "pdf")[0];
+        assert_eq!(
+            pdf.order, 0,
+            "the sequence restarts per contributor, so one list cannot push another's order"
+        );
+    }
+
+    #[test]
     fn the_schema_bytes_are_the_same_whatever_order_the_contributor_marshaled_in() {
         let forward = ToolDefinition::new(
             "patch",
@@ -962,6 +1060,25 @@ mod tests {
             serde_json::to_string(&first.tool_schemas()).unwrap(),
             serde_json::to_string(&second.tool_schemas()).unwrap()
         );
+    }
+
+    #[test]
+    fn the_stored_schema_slice_is_name_sorted_regardless_of_arrival_order() {
+        let contribs = vec![
+            tool("zeta", SCOPE_PROJECT, "acme"),
+            tool("alpha", SCOPE_PROJECT, "other"),
+            tool("mid", "global", ""),
+        ];
+        let (snap, _) = Builder::new()
+            .add_contributor(vec![contributor("a", contribs)])
+            .build()
+            .unwrap();
+        let schemas = snap.tool_schemas();
+        let names = schemas
+            .iter()
+            .map(|schema| schema.name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(names, vec!["alpha", "mid", "zeta"]);
     }
 
     #[test]

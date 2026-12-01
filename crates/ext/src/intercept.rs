@@ -1,4 +1,5 @@
-//! Interception DTOs and decision guards (contract §4, §12.6).
+//! Interception DTOs and decision guards (contract §4, §12.6), plus the
+//! host-side point registry and chain ordering (contract §18.13).
 //!
 //! The host blocks on `extension/intercept`; `extension/event` observes the
 //! same 17 points fire-and-forget. Intercept payloads and replacements are
@@ -216,9 +217,9 @@ mod tests {
 
     #[test]
     fn a_priority_outside_the_window_is_named_by_its_value() {
-        assert_eq!(validate_priority(-1000), Ok(()));
-        assert_eq!(validate_priority(1000), Ok(()));
-        assert_eq!(validate_priority(0), Ok(()));
+        for p in [-1000, -1, 0, 1, 1000] {
+            assert_eq!(validate_priority(p), Ok(()), "{p}");
+        }
         assert_eq!(
             validate_priority(1001).unwrap_err(),
             PriorityRange {
@@ -231,6 +232,9 @@ mod tests {
             validate_priority(-1001).unwrap_err().to_string(),
             "extension: interceptor priority -1001 out of range [-1000, 1000]"
         );
+        for p in [-100000, 100000] {
+            assert!(validate_priority(p).is_err(), "{p}");
+        }
     }
 
     #[test]
@@ -260,6 +264,50 @@ mod tests {
             ]
         );
         assert_eq!(chain[0].priority, 5, "the input keeps its order");
+    }
+
+    #[test]
+    fn the_chain_order_matches_the_go_kernel_case() {
+        let input = vec![
+            interceptor("tool.before", 10, "plug-a", 0),
+            interceptor("tool.before", -5, "plug-b", 2),
+            interceptor("tool.before", -5, "plug-a", 7),
+            interceptor("tool.before", -5, "plug-a", 3),
+            interceptor("provider.request", 0, "", 1),
+        ];
+        let sorted = sort_interceptors(&input);
+        let keys: Vec<(i32, &str, usize)> = sorted
+            .iter()
+            .map(|ct| (ct.priority, ct.source.plugin_id.as_str(), ct.order))
+            .collect();
+        assert_eq!(
+            keys,
+            vec![
+                (-5, "plug-a", 3),
+                (-5, "plug-a", 7),
+                (-5, "plug-b", 2),
+                (0, "", 1),
+                (10, "plug-a", 0),
+            ]
+        );
+        assert_eq!(input[0].priority, 10, "the input slice keeps its order");
+    }
+
+    #[test]
+    fn id_then_origin_break_the_last_ties() {
+        let mut zeta = interceptor("tool.before", 0, "acme", 0);
+        zeta.source.origin = "zeta".into();
+        let mut alpha = interceptor("tool.before", 0, "acme", 0);
+        alpha.source.origin = "alpha".into();
+        let mut other_id = interceptor("tool.after", 0, "acme", 0);
+        other_id.source.origin = "alpha".into();
+        let sorted = sort_interceptors(&[zeta, alpha, other_id]);
+        assert_eq!(
+            sorted.iter().map(|ct| ct.id.as_str()).collect::<Vec<_>>(),
+            vec!["tool.after", "tool.before", "tool.before"]
+        );
+        assert_eq!(sorted[1].source.origin, "alpha");
+        assert_eq!(sorted[2].source.origin, "zeta");
     }
 
     fn raw(s: &str) -> RawJson {

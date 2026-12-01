@@ -72,6 +72,22 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_compensation_blocks_clean_rollback_and_names_the_receipt() {
+        let mut store = ReceiptStore::new();
+        store.record(receipt("write", 2, EffectClass::Compensatable, "failed"));
+        let decision = decide_resume(Some(&store), 2);
+        assert!(decision.allow_resume);
+        assert!(!decision.clean_rollback);
+        assert!(!decision.has_irreversible);
+        assert_eq!(decision.blocking, vec!["write".to_owned()]);
+        let json = serde_json::to_string(&decision).unwrap();
+        assert_eq!(
+            json,
+            r#"{"allowResume":true,"cleanRollback":false,"hasIrreversible":false,"notes":["compensatable effect write not fully compensated"],"blocking":["write"]}"#
+        );
+    }
+
+    #[test]
     fn irreversible_work_blocks_the_rollback_claim_but_never_the_resume() {
         let mut store = ReceiptStore::new();
         store.record(receipt(

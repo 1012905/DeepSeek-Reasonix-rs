@@ -1,7 +1,7 @@
 //! Runtime set (contract §18.24's owner seam): the live resources bound to one
 //! snapshot generation, kept apart from the immutable snapshot itself.
 
-use crate::effectscope::{Closer, DisposeError, Effect, EffectScope};
+use crate::effectscope::{Closer, DisposeContext, DisposeError, Effect, EffectScope};
 
 /// The resources activation handed out for one generation.
 #[derive(Debug, Default)]
@@ -55,10 +55,17 @@ impl RuntimeSet {
         self.len() == 0
     }
 
+    /// Whether `close` has already run, mirroring the reference's `Closed()`.
+    pub fn is_closed(&self) -> bool {
+        self.scope.closed()
+    }
+
     /// Releases every resource in reverse registration order. Idempotent: most
-    /// closers are not safe to invoke twice.
+    /// closers are not safe to invoke twice. The set's own close carries no
+    /// caller deadline (Go `Close` disposes with `context.Background()`); a
+    /// draining generation passes its own context through the scope directly.
     pub fn close(&mut self) -> Result<(), DisposeError> {
-        self.scope.dispose()
+        self.scope.dispose(&DisposeContext::background())
     }
 
     /// Closes only while `generation` is still the bound one, so stale cleanup
@@ -75,13 +82,13 @@ impl RuntimeSet {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::effectscope::EffectClass;
+    use crate::effectscope::{DisposeContext, EffectClass};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn counted(counter: &Arc<AtomicUsize>) -> Closer {
         let cell = Arc::clone(counter);
-        Box::new(move || {
+        Box::new(move |_ctx| {
             cell.fetch_add(1, Ordering::SeqCst);
             Ok(())
         })
@@ -107,6 +114,7 @@ mod tests {
         let mut set = RuntimeSet::new(9);
         set.add([counted(&counter), counted(&counter)]);
         assert_eq!(set.len(), 2);
+        assert!(!set.is_closed());
         assert!(
             !set.close_if_generation(8),
             "a stale build never closes this one"
@@ -115,12 +123,70 @@ mod tests {
         assert!(set.close_if_generation(9));
         assert_eq!(counter.load(Ordering::SeqCst), 2);
         assert!(set.is_empty());
+        assert!(set.is_closed());
         set.close().unwrap();
         assert_eq!(
             counter.load(Ordering::SeqCst),
             2,
             "the second close releases nothing again"
         );
+    }
+
+    #[test]
+    fn close_runs_the_closers_in_reverse_registration_order_once() {
+        let order = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let logged = |name: &str| {
+            let order = std::sync::Arc::clone(&order);
+            let name = name.to_owned();
+            Box::new(move |_ctx: &DisposeContext| {
+                order.lock().expect("order lock").push(name.clone());
+                Ok(())
+            }) as Closer
+        };
+        let mut set = RuntimeSet::new(6);
+        set.add([logged("first"), logged("second")]);
+        set.close().unwrap();
+        assert_eq!(
+            *order.lock().expect("order lock"),
+            vec!["second".to_owned(), "first".to_owned()],
+            "later resources release before earlier ones"
+        );
+        assert!(set.is_empty());
+        set.close().unwrap();
+        assert_eq!(
+            *order.lock().expect("order lock"),
+            vec!["second".to_owned(), "first".to_owned()],
+            "the second close releases nothing again"
+        );
+    }
+
+    #[test]
+    fn one_failing_closer_does_not_skip_the_rest_and_names_the_failure() {
+        let order = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let ok = {
+            let order = std::sync::Arc::clone(&order);
+            Box::new(move |_ctx: &DisposeContext| {
+                order.lock().expect("order lock").push("ok".into());
+                Ok(())
+            }) as Closer
+        };
+        let bad = {
+            let order = std::sync::Arc::clone(&order);
+            Box::new(move |_ctx: &DisposeContext| {
+                order.lock().expect("order lock").push("bad".into());
+                Err("boom".to_owned())
+            }) as Closer
+        };
+        let mut set = RuntimeSet::new(7);
+        set.add([ok, bad]);
+        let err = set.close().expect_err("the bad closer reports its failure");
+        assert_eq!(
+            *order.lock().expect("order lock"),
+            vec!["bad".to_owned(), "ok".to_owned()],
+            "both closers are attempted despite the failure"
+        );
+        assert!(err.to_string().contains("closer-2"));
+        assert!(err.to_string().contains("boom"));
     }
 
     #[test]

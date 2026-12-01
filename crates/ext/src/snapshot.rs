@@ -41,9 +41,9 @@ pub fn compute_cache_shape(system_prompt: &str, schemas: &[ToolSchema]) -> Cache
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct CacheShapeInput<'a> {
     system_prompt: String,
-    #[serde(rename = "toolSchemas")]
     tool_schemas: &'a [ToolSchema],
 }
 
@@ -99,6 +99,10 @@ impl RuntimeSnapshot {
         replacements: BTreeMap<Slot, ContributionSource>,
         diagnostics: Vec<String>,
     ) -> Self {
+        // The assembler normalizes the list it stores, not just the hashed
+        // copy: `tool_schemas()` answers the same name-sorted order the hash
+        // was computed from (Go assemble: `schemas = normalizeToolSchemas(schemas)`).
+        let tool_schemas = normalize_tool_schemas(&tool_schemas);
         let shape = compute_cache_shape(&system_prompt, &tool_schemas);
         Self {
             generation,
@@ -268,7 +272,7 @@ mod tests {
     }
 
     #[test]
-    fn a_reordered_input_cannot_move_the_hash() {
+    fn a_reordered_input_cannot_move_the_hash_and_the_stored_list_is_sorted() {
         let one = schema(
             "alpha",
             "a",
@@ -278,13 +282,44 @@ mod tests {
         let forward = frozen(vec![one.clone(), two.clone()], "sys");
         let backward = frozen(vec![two, one], "sys");
         assert_eq!(forward.cache_hash(), backward.cache_hash());
+        // The stored list answers the canonical order regardless of arrival
+        // order: the assertion reads `tool_schemas()`, not the hash.
+        for snap in [&forward, &backward] {
+            assert_eq!(
+                snap.tool_schemas()
+                    .iter()
+                    .map(|s| s.name.as_str())
+                    .collect::<Vec<_>>(),
+                vec!["alpha", "beta"]
+            );
+        }
+    }
+
+    #[test]
+    fn the_cache_shape_matches_the_go_kernel_golden_bytes() {
+        // Measured against the Go kernel with `go run ./temp/ext-oracle-a`
+        // (throwaway, deleted after measurement): prompt "sys", one builtin
+        // tool `read` with an empty description and `{"type":"object"}` params.
+        let snap = frozen(
+            vec![schema("read", "", serde_json::json!({"type": "object"}))],
+            "sys",
+        );
+        let shape = snap.cache_shape();
         assert_eq!(
-            forward
-                .tool_schemas()
-                .iter()
-                .map(|s| s.name.as_str())
-                .collect::<Vec<_>>(),
-            vec!["alpha", "beta"]
+            shape.system_hash,
+            "518b67e652531c5fe7e25d6b2c3b4ef6224e7d90da2091967dd47eb082b26a19"
+        );
+        assert_eq!(
+            shape.tools_hash,
+            "34f355ffb4f2d9e1a2c3b5fde387ceddec75137b830dfbf1811371a0c30886f0"
+        );
+        assert_eq!(
+            shape.cache_hash,
+            "3c09e0bf038bf053ad79045e6355015930d5d08a5f6e401c320ff5142684d270"
+        );
+        assert_eq!(
+            serde_json::to_string(&snap.tool_schemas()).unwrap(),
+            r#"[{"name":"read","description":"","parameters":{"properties":{},"required":[],"type":"object"}}]"#
         );
     }
 
@@ -420,6 +455,45 @@ mod tests {
             "a plugin-owned slot claim never survives the roll"
         );
         assert!(owners.contains_key(&Slot::tool("read")));
+    }
+
+    #[test]
+    fn a_live_strategy_re_takes_its_slot_without_moving_the_prefix() {
+        let context = crate::replace::parse_slot(crate::replace::SLOT_CONTEXT).unwrap();
+        // The previous owner still holds the slot in the base replacements, but
+        // its strategy left with the old sidecar, so the live strategy is the
+        // only claimant in the rebuilt catalog.
+        let mut replacements = BTreeMap::new();
+        replacements.insert(
+            context.clone(),
+            ContributionSource::new(Scope::new("project"), "old"),
+        );
+        let base = RuntimeSnapshot::frozen(
+            4,
+            Catalog::new(),
+            "sys".into(),
+            Vec::new(),
+            BTreeMap::new(),
+            replacements,
+            Vec::new(),
+        );
+
+        let live = Contribution {
+            kind: ContributionKind::new(KIND_STRATEGY),
+            id: "new-strategy".into(),
+            source: ContributionSource::new(Scope::new("project"), "live"),
+            priority: 0,
+            payload: Payload::Strategy(vec![context.clone()]),
+            order: 0,
+        };
+        let rolled = base.with_live_contributions(5, &[live]);
+        assert_eq!(rolled.cache_hash(), base.cache_hash());
+        let owners = rolled.replacements();
+        assert_eq!(
+            owners.get(&context).map(|src| src.origin.as_str()),
+            Some("live"),
+            "the live strategy re-takes the slot it claims"
+        );
     }
 
     #[test]
