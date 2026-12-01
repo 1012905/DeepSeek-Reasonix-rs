@@ -102,7 +102,36 @@ fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
             .expect("make probe tool executable");
     }
     std::fs::rename(&staged, &file).expect("publish probe tool");
+    #[cfg(unix)]
+    wait_execable(&file);
     file
+}
+
+/// Spawns and immediately stops the tool until the kernel lets it start. A
+/// launch failure reaches the probe as `exit <errno text>` (the reference does
+/// the same), so an ETXTBSY here would be read as the tool's own exit code.
+#[cfg(unix)]
+fn wait_execable(file: &Path) {
+    use std::process::{Command, Stdio};
+    for _ in 0..200 {
+        match Command::new(file)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            Ok(mut child) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return;
+            }
+            Err(err) if err.raw_os_error() == Some(26) => {
+                std::thread::sleep(Duration::from_millis(5))
+            }
+            Err(_) => return,
+        }
+    }
+    panic!("probe tool never became executable: {}", file.display());
 }
 
 #[cfg(windows)]
