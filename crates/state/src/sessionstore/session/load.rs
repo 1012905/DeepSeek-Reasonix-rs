@@ -13,10 +13,11 @@ use std::borrow::Cow;
 use std::fs;
 use std::path::Path;
 use std::sync::RwLock;
+use std::time::Duration;
 
 use reasonix_contract::provider::{Message, normalize_session_messages};
 
-use super::canonical::with_session_save_path_lock;
+use super::canonical::{session_save_path_lock, with_session_save_path_lock};
 use super::digest::digest_and_size_session_messages;
 use super::save::LoadError;
 use super::storage_eq::{messages_have_prefix, messages_have_prefix_with_compatible_system};
@@ -27,6 +28,7 @@ use crate::sessionstore::eventlog::{
     SessionEventReplay, holds_any_image, is_data_url, probe_session_event_log,
     replay_session_event_log, session_image_key, write_session_image_blob,
 };
+use crate::sessionstore::legacy_listings::CancellationToken;
 use crate::sessionstore::preview::migrate_legacy_provider_content;
 use crate::sessionstore::v4_import::prepare_session_path as prepare_v4_import;
 use crate::store::naming::{session_blobs_dir, session_cleanup_pending, session_event_log};
@@ -38,6 +40,41 @@ use crate::store::naming::{session_blobs_dir, session_cleanup_pending, session_e
 pub fn load_session(path: &str) -> Result<Session, LoadError> {
     prepare_session_path(Path::new(path))?;
     with_session_save_path_lock(path, || load_session_unlocked(Path::new(path)))
+}
+
+/// How long a contended save lock waits before it retries (Go: the 5 ms
+/// timer beside `ctx.Done()`).
+const SAVE_LOCK_RETRY_WAIT: Duration = Duration::from_millis(5);
+
+/// Loads a session while letting the caller yield the wait (Go:
+/// `LoadSessionContext`). A cancelled token refuses with its own identity at
+/// every point the Go version returned `ctx.Err()`: before the work, while
+/// the save lock is held by another load, and before the result is handed
+/// back. Nothing on disk changes either way.
+pub fn load_session_context(token: &CancellationToken, path: &str) -> Result<Session, LoadError> {
+    if token.is_cancelled() {
+        return Err(LoadError::Cancelled);
+    }
+    prepare_session_path(Path::new(path))?;
+    let lock = session_save_path_lock(path);
+    let guard = loop {
+        match lock.try_lock() {
+            Ok(guard) => break guard,
+            Err(std::sync::TryLockError::Poisoned(guard)) => break guard.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                if token.is_cancelled() {
+                    return Err(LoadError::Cancelled);
+                }
+                std::thread::sleep(SAVE_LOCK_RETRY_WAIT);
+            }
+        }
+    };
+    let loaded = load_session_unlocked(Path::new(path));
+    drop(guard);
+    if token.is_cancelled() {
+        return Err(LoadError::Cancelled);
+    }
+    loaded
 }
 
 /// Makes a listed path openable (Go session_v4_import.go
@@ -528,5 +565,50 @@ mod tests {
         assert!(status.success());
 
         assert!(is_visible_session(&path.to_string_lossy()));
+    }
+}
+
+#[cfg(test)]
+mod context_tests {
+    use super::*;
+    use crate::sessionstore::eventlog::test_support::tempdir;
+
+    const TRANSCRIPT: &[u8] = b"{\"role\":\"user\",\"content\":\"ask\"}\n";
+
+    #[test]
+    fn a_cancelled_caller_gets_no_session() -> Result<(), LoadError> {
+        let dir = tempdir();
+        let path = dir.path().join("ctx.jsonl");
+        fs::write(&path, TRANSCRIPT).expect("write transcript");
+        let text = path.to_string_lossy().into_owned();
+        let token = CancellationToken::new();
+        assert_eq!(load_session_context(&token, &text)?.len(), 1);
+        token.cancel();
+        assert!(matches!(
+            load_session_context(&token, &text),
+            Err(LoadError::Cancelled)
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn a_wait_on_the_save_lock_yields_instead_of_blocking() -> Result<(), LoadError> {
+        let dir = tempdir();
+        let path = dir.path().join("contended.jsonl");
+        fs::write(&path, TRANSCRIPT).expect("write transcript");
+        let text = path.to_string_lossy().into_owned();
+        let held = session_save_path_lock(&text);
+        let guard = held.lock().expect("take the save lock");
+
+        let token = CancellationToken::after(Duration::from_millis(20));
+        let started = std::time::Instant::now();
+        let outcome = load_session_context(&token, &text);
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(matches!(outcome, Err(LoadError::Cancelled)));
+
+        drop(guard);
+        drop(held);
+        assert_eq!(load_session(&text)?.len(), 1);
+        Ok(())
     }
 }

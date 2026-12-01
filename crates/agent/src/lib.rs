@@ -22,6 +22,8 @@ pub mod compose;
 pub mod config;
 pub mod error;
 pub mod execute;
+pub mod folders;
+pub mod hostbindings;
 pub mod run;
 pub mod seams;
 pub mod sink;

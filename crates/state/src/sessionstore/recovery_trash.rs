@@ -16,7 +16,6 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use reasonix_contract::gojson::escape_html;
-use reasonix_core::fileencoding::decode_to_utf8;
 use reasonix_core::fileutil::{atomic_write_file_strict, mkdir_all_mode};
 
 use super::branch::branch_id;
@@ -56,23 +55,9 @@ pub struct SubagentArtifact {
     pub meta_path: PathBuf,
 }
 
-/// The `parentSession` field of Go `SubagentMeta`; the rest
-/// of the record is irrelevant to ownership listing.
-#[derive(Debug, Default, Deserialize)]
-struct SubagentMetaLite {
-    #[serde(rename = "parentSession", default)]
-    parent_session: String,
-}
-
 /// Go `ValidSubagentRef`: the shape a sub-agent record reference
 /// must have to be considered ours.
-pub fn valid_subagent_ref(ref_: &str) -> bool {
-    if !ref_.starts_with("sa_") {
-        return false;
-    }
-    ref_.chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-}
+pub use super::subagent_records::valid_subagent_ref;
 
 /// Go `ListSubagentsByParent`: sub-agent artifacts whose metadata
 /// declares the given parent session owner. An undecodable record is
@@ -81,47 +66,15 @@ pub fn list_subagents_by_parent(
     session_dir: &Path,
     parent_session: &str,
 ) -> io::Result<Vec<SubagentArtifact>> {
-    let parent_session = parent_session.trim();
-    if session_dir.to_string_lossy().trim().is_empty() || parent_session.is_empty() {
-        return Ok(Vec::new());
-    }
-    let dir = session_dir.join("subagents");
-    let entries = match std::fs::read_dir(&dir) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(e),
-    };
-    let mut out = Vec::new();
-    for entry in entries {
-        let entry = entry?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
-        if is_dir || !name.ends_with(".meta.json") {
-            continue;
-        }
-        let ref_ = match name.strip_suffix(".meta.json") {
-            Some(ref_) => ref_,
-            None => continue,
-        };
-        if !valid_subagent_ref(ref_) {
-            continue;
-        }
-        let meta_path = dir.join(&name);
-        let bytes = std::fs::read(&meta_path)?;
-        let text = String::from_utf8_lossy(&decode_to_utf8(&bytes)).into_owned();
-        let Ok(meta) = serde_json::from_str::<SubagentMetaLite>(&text) else {
-            continue;
-        };
-        if meta.parent_session.trim() != parent_session {
-            continue;
-        }
-        out.push(SubagentArtifact {
-            ref_: ref_.to_string(),
-            session_path: dir.join(format!("{ref_}.jsonl")),
-            meta_path,
-        });
-    }
-    Ok(out)
+    let artifacts = super::subagent_records::list_subagents_by_parent(session_dir, parent_session)?;
+    Ok(artifacts
+        .into_iter()
+        .map(|artifact| SubagentArtifact {
+            ref_: artifact.r#ref,
+            session_path: artifact.session_path,
+            meta_path: artifact.meta_path,
+        })
+        .collect())
 }
 
 /// Go `validRecoveryTrashKey`.

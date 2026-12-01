@@ -9,8 +9,9 @@ use reasonix_tools::abi::{CallContext, Tool};
 use reasonix_tools::builtin::{
     ActResult, BROWSER_ACT_TOOL_NAME, BROWSER_OPEN_TOOL_NAME, BROWSER_READ_TOOL_NAME,
     BrowserActTool, BrowserFailure, BrowserHost, BrowserOpenTool, BrowserReadTool, BrowserStep,
-    Changes, LogEntry, Request, Snapshot, TabInfo,
+    Changes, LogEntry, Request, Snapshot, TabInfo, origin_of,
 };
+use reasonix_tools::permission::permission_args;
 use serde_json::json;
 
 struct FakeBrowser {
@@ -164,4 +165,65 @@ fn browser_without_host_fails_closed_as_engine_missing() {
         .expect_err("seam absent refuses");
     assert!(err.to_string().contains("browser.engine_missing"));
     assert!(err.to_string().contains("no browser is available"));
+}
+
+#[test]
+fn browser_permission_args_name_the_site_the_call_acts_on() {
+    let host = Arc::new(FakeBrowser::default());
+    let ctx = ctx_with(host);
+
+    // An address names its own origin, lowercased, and the call keeps its args.
+    let open = permission_args(
+        &BrowserOpenTool,
+        &ctx,
+        &json!({"url": "https://Bank.Example/accounts?x=1", "tab": "t1", "new_tab": true}),
+    );
+    assert_eq!(
+        open,
+        json!({
+            "url": "https://Bank.Example/accounts?x=1",
+            "tab": "t1",
+            "new_tab": true,
+            "origin": "https://bank.example",
+        })
+    );
+
+    // Without one, the tab being read decides.
+    let read = permission_args(
+        &BrowserReadTool,
+        &ctx,
+        &json!({"what": "snapshot", "tab": "t1", "offset": 0}),
+    );
+    assert_eq!(
+        read,
+        json!({"what": "snapshot", "tab": "t1", "offset": 0, "origin": "https://example.com"})
+    );
+
+    // Page JavaScript answers to its own subject, not a site grant.
+    let act = permission_args(
+        &BrowserActTool,
+        &ctx,
+        &json!({"tab": "t1", "steps": [{"action": "eval", "script": "document.title"}]}),
+    );
+    assert_eq!(act["origin"], json!("script:https://example.com"));
+
+    // A call that cannot name a site carries no origin key at all.
+    let unbound = permission_args(
+        &BrowserReadTool,
+        &CallContext::new(),
+        &json!({"what": "tabs"}),
+    );
+    assert_eq!(unbound, json!({"what": "tabs"}));
+}
+
+#[test]
+fn browser_origin_reads_the_scheme_host_and_nothing_else() {
+    assert_eq!(
+        origin_of("https://Example.COM:8443/a?b=1"),
+        "https://example.com:8443"
+    );
+    assert_eq!(origin_of("http://example.com"), "http://example.com");
+    assert_eq!(origin_of("file:///w/index.html"), "file://");
+    assert_eq!(origin_of("about:blank"), "");
+    assert_eq!(origin_of(""), "");
 }

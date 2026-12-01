@@ -86,16 +86,20 @@ static SESSION_SAVE_LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = On
 /// path (Go: `lockSessionSavePath`). Locks are never evicted,
 /// matching the Go registry.
 pub(crate) fn with_session_save_path_lock<R>(path: &str, f: impl FnOnce() -> R) -> R {
-    let key = canonical_session_save_path(path);
-    let registry = SESSION_SAVE_LOCKS.get_or_init(Mutex::default);
-    let lock = {
-        let mut map = registry.lock().unwrap_or_else(|e| e.into_inner());
-        map.entry(key)
-            .or_insert_with(|| Arc::new(Mutex::new(())))
-            .clone()
-    };
+    let lock = session_save_path_lock(path);
     let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
     f()
+}
+
+/// The save lock for a canonical save path, without taking it (Go: the
+/// `sessionSaveLocks` entry a caller retries `TryLock` against).
+pub(crate) fn session_save_path_lock(path: &str) -> Arc<Mutex<()>> {
+    let key = canonical_session_save_path(path);
+    let registry = SESSION_SAVE_LOCKS.get_or_init(Mutex::default);
+    let mut map = registry.lock().unwrap_or_else(|e| e.into_inner());
+    map.entry(key)
+        .or_insert_with(|| Arc::new(Mutex::new(())))
+        .clone()
 }
 
 #[cfg(test)]

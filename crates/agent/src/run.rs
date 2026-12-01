@@ -79,6 +79,7 @@ struct Seams {
     composer: Option<Arc<dyn RequestComposer>>,
     gate: Option<Arc<dyn Gate>>,
     asker: Option<Arc<dyn Asker>>,
+    memory: Option<Arc<dyn reasonix_tools::builtin::memory::MemoryRuntime>>,
     compactor: Option<Arc<dyn Compactor>>,
     saver: Option<Arc<dyn TranscriptSaver>>,
     steer: Option<Arc<dyn SteerInbox>>,
@@ -157,6 +158,11 @@ impl Agent {
         self.seams.lock().expect("seams lock").asker = Some(asker);
     }
 
+    /// Installs the session-owned memory collaborators for tool calls.
+    pub fn set_memory(&self, memory: Arc<dyn reasonix_tools::builtin::memory::MemoryRuntime>) {
+        self.seams.lock().expect("seams lock").memory = Some(memory);
+    }
+
     /// Installs the compaction seam (Go: the compact hooks).
     pub fn set_compactor(&self, compactor: Arc<dyn Compactor>) {
         self.seams.lock().expect("seams lock").compactor = Some(compactor);
@@ -175,6 +181,23 @@ impl Agent {
     /// The transcript this agent appends to (Go: `Session()`).
     pub fn session(&self) -> &Arc<Session> {
         &self.session
+    }
+
+    /// Emits one tool's output chunk as it is produced (Go: the per-call
+    /// `tool.WithProgress` sink in `toolCallContext`).
+    fn progress_emitter(&self) -> crate::execute::ProgressEmitter {
+        let sink = self.sink.clone();
+        Arc::new(move |call_id: &str, chunk: &str| {
+            sink.emit(Event {
+                kind: kind::TOOL_PROGRESS.to_owned(),
+                tool: Some(reasonix_contract::eventwire::tool::Tool {
+                    id: call_id.to_owned(),
+                    output: chunk.to_owned(),
+                    ..reasonix_contract::eventwire::tool::Tool::default()
+                }),
+                ..Event::default()
+            });
+        })
     }
 
     /// The tools this agent's turns may call (Go: `a.svc.tools`' registry,
@@ -722,15 +745,22 @@ impl Agent {
             return ToolRound::Err(TurnError::ContextToolLoop { tools: unavailable });
         }
 
-        let (gate, asker) = {
+        let (gate, asker, memory) = {
             let seams = self.seams.lock().expect("seams lock");
-            (seams.gate.clone(), seams.asker.clone())
+            (
+                seams.gate.clone(),
+                seams.asker.clone(),
+                seams.memory.clone(),
+            )
         };
         let inputs = BatchInputs {
             registry: &self.registry,
             sink: self.sink.as_ref(),
             gate: gate.as_deref(),
             asker,
+            memory,
+            conversation: Some(self.session.clone()),
+            progress: Some(self.progress_emitter()),
             stops: &self.stops,
             cancel: Some(&self.cancel),
         };

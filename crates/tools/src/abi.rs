@@ -254,7 +254,7 @@ pub fn preview_change(
 /// optional; a missing binding means the caller runs headless or outside the
 /// run loop, and tools fail closed exactly as they do against Go's absent
 /// context value.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct CallContext {
     inner: Option<Arc<dyn Any + Send + Sync>>,
     nested: bool,

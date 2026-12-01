@@ -4,26 +4,68 @@
 //! the JSON-RPC wire, era negotiation, tool naming, and lifecycle state;
 //! subprocess and network transports arrive as a later slice.
 
+pub mod auth_required;
 pub mod cache;
+pub mod cancellation;
+pub mod catalog;
+pub mod deferred;
+pub mod elicit;
+pub mod host_meta;
 pub mod http;
 mod http_connector;
 pub mod http_headers;
 pub mod http_transport;
+pub mod install;
+pub mod launcher_lock;
+pub mod lazy;
 pub mod lifecycle;
 pub mod naming;
+pub mod notifications;
+pub mod oauth;
+pub mod prompts;
 pub mod reconnect;
+pub mod registration_scope;
+pub mod resources;
 pub mod seam;
+pub mod security;
 pub mod session;
 pub mod sse;
+pub mod startup;
+pub mod status;
 pub mod stdio;
 pub mod stdio_resolve;
+pub mod toolpin;
 pub mod types;
 pub mod version;
 pub mod wire;
 
+pub use auth_required::{AuthenticationRequiredError, HttpStatusError, InsufficientScopeError};
 pub use cache::{
     CachedSchema, CachedTool, legacy_schema_cache_key, load_cached_schema, load_cached_schema_any,
     load_cached_schema_for_spec, save_cached_schema, schema_cache_key, slug,
+};
+pub use cancellation::{
+    CANCEL_NOTIFY_LIMIT, CANCELLED_METHOD, CancelCause, INITIALIZE_METHOD, cancel_notifiable,
+    cancel_params, cancel_reason, cancel_request,
+};
+pub use catalog::{
+    CatalogFailure, CatalogTool, CycleDecision, MAX_LIST_PAGES, MAX_TOOL_LIST_TTL_MS,
+    MIN_TOOL_LIST_TTL_MS, PageFailure, PageRead, RefreshCycle, TOOL_LIST_CHANGED_METHOD,
+    TOOL_LIST_REFRESH_ATTEMPTS, ToolCatalog, TtlRefresh, build_tool_catalog, clamp_tool_list_ttl,
+    next_tool_refresh_delay_ms, read_all_pages, read_tool_catalog, tool_catalog_fingerprint,
+    tool_catalog_payload_json, tool_list_refresh_timeout_ms,
+};
+pub use deferred::{CancelToken, DeferredSpawns, SpawnAttempt, SpawnOutcome};
+pub use elicit::{
+    BOOL_NO, BOOL_YES, BadElicitation, ELICIT_ATTEMPTS, ELICIT_MAX_CHOICES, ELICIT_MAX_FIELDS,
+    ELICIT_MAX_LABEL, ELICIT_MAX_MESSAGE, ELICIT_METHOD, Elicit, ElicitClaim, ElicitFailure,
+    ElicitField, ElicitProp, ElicitRegistration, ElicitReply, ElicitRequest, ElicitRouter,
+    ElicitStop, MAX_EXACT_INTEGER, elicit, elicit_content, elicit_url, elicitation_reply,
+    format_holds, parse_elicitation, parse_elicitation_properties, valid_elicit_url,
+};
+pub use host_meta::{
+    MAX_META_WRITABLE_ROOTS, META_CWD_KEY, META_READ_ONLY_KEY, META_WRITABLE_ROOTS_KEY,
+    meta_writable_roots, with_host_context,
 };
 pub use http::{
     EventStream, HttpClient, HttpClientConfig, HttpError, HttpReply, SseEvent, same_origin,
@@ -33,6 +75,22 @@ pub use http_headers::{
     param_headers_for_args, tool_param_headers,
 };
 pub use http_transport::{StreamableHttpConfig, StreamableHttpTransport};
+pub use install::{
+    InstallAction, InstallProbeError, InstallResult, InstallState, install_and_connect,
+    install_result_for_error, ready_install_result,
+};
+pub use launcher_lock::{
+    LauncherLocator, LauncherLock, LauncherLockError, LauncherStore, Pep508,
+    apply_launcher_resolution, apply_stored_launcher_lock, digest_text, is_full_git_commit,
+    is_network_git_remote, is_wildcard_version, launcher_kind_for_command, launcher_locator,
+    launcher_lock_fingerprint, npm_package_name, parse_pep508, prepare_persistent_launcher,
+    resolve_git_locator, resolve_launcher_locator, resolve_npm_package, resolve_pypi_package,
+};
+pub use lazy::{
+    ExecuteOutcome, LazySpawn, Placeholder, RealTool, SpawnState, SwapDecision, ToolRegistry,
+    execute_outcome, lazy_toolset, reconcile_live_safety, swap_decision,
+};
+
 pub use lifecycle::{
     DEFAULT_CALL_TIMEOUT_MS, DEFAULT_START_CONCURRENCY, DEFAULT_START_TIMEOUT_MS, Host,
     LifecycleError, McpProcessMode, Removal, START_PHASES, Spec, StartPhase, StartPlan,
@@ -45,14 +103,56 @@ pub use naming::{
     mcp_roots_from_absolute, model_tool_name, normalize_name, short_name_hash, tool_name,
     tool_prefix, validate_mcp_tool_names,
 };
+pub use notifications::{
+    NotificationHandler, SharedRouter, Subscription, watches_tool_list_changes,
+};
+pub use oauth::{
+    AuthorizationRequest, BearerChallenge, OAuthError, OAuthState, OAuthUrl,
+    ProtectedResourceMetadata, TokenResponse,
+};
+pub use prompts::{
+    Prompt, PromptArg, flatten_prompt_messages, list_prompts, positional_arguments, prompt_command,
+    prompt_get_params,
+};
 pub use reconnect::{CLOSE_WAIT_BUDGET_MS, DEFAULT_DIAL_BUDGET_MS, ReconnectingTransport};
+pub use registration_scope::{
+    ClientRegistry, HostClientRef, RecordState, RegistrationScope, RegistrationScopeAborted,
+};
+pub use resources::{
+    DEFAULT_RESOURCE_READ_BYTES, RESOURCE_READ_TOOL_DESCRIPTION, RESOURCE_READ_TOOL_NAME,
+    RESOURCE_READ_TOOL_READ_ONLY, Resource, ResourceGate, ResourceRead, ResourceReadTool,
+    ResourceRefusal, TemplateCheck, declares_resources, flatten_resource_contents,
+    list_resource_templates, read_declared_resource, resource_read_schema, resource_read_tool,
+    template_admits, uri_matches_template,
+};
 pub use seam::{Dialer, OwnedTransport, Transport, TransportError};
+pub use security::{
+    CachedToolSafety, IDENTITY_URL_REDACTED, IdentityError, LiveTarget, ProjectLaunchIdentity,
+    SafetyDrift, build_project_launch_identity, canonical_path, credential_url_query_key,
+    file_sha256, identity_transport, launch_identity_digest, launch_identity_payload_json,
+    legacy_normalize_identity_url, mcp_state_dir, normalize_identity_url,
+    normalize_launch_identity, project_launch_identity_digest, reconcile_cached_tool_safety,
+    safety_drift_message, workspace_fingerprint,
+};
 pub use session::{
     CODE_SESSION_EXPIRED, FreshSessionProbe, ProgressSink, ProgressTransport, ProtocolVersioned,
     RedialGate, Session, SessionError, SessionExpiredProbe, declares_tool_list_changed,
     format_timeout, raw_tool_name, resolve_call_timeout,
 };
 pub use sse::{LegacySseConfig, LegacySseTransport, SSE_REPLY_QUEUE_BOUND};
+pub use startup::{
+    DEFAULT_BACKGROUND_STARTUP_TIMEOUT_MS, DEFAULT_STARTUP_WAIT_BUDGET_MS, format_elapsed,
+    startup_failure, startup_timeout_ms, startup_wait_budget_ms,
+};
+pub use status::{
+    Failure, LaunchApprovalError, NullStatusSink, ServerSnapshot, ServerStatus, StatusLedger,
+    StatusSink, ToolInfo, launch_declaration_changed, requires_launch_approval,
+    summarize_failure_error,
+};
+pub use toolpin::{
+    AcceptError, HeldClass, HeldTool, PinJudgment, ToolPins, accept_held_tools, held_digest,
+    judge_tool_pins, mcp_tool_digest, tool_pins_follow, tool_pins_path,
+};
 pub use types::{ContentBlock, McpRoot, McpTool, ToolCallResult};
 pub use version::{
     CODE_HEADER_MISMATCH, CODE_MISSING_CLIENT_CAPABILITY, CODE_UNSUPPORTED_PROTOCOL_VERSION,

@@ -19,8 +19,9 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
+use super::cancellation::{CANCEL_NOTIFY_LIMIT, CANCELLED_METHOD, CancelCause, cancel_request};
 use super::http::{
     HttpClient, HttpClientConfig, HttpError, HttpReply, resolve_against, same_origin,
 };
@@ -43,12 +44,6 @@ const DEFAULT_REPLY_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_CALL_TIMEOUT: Duration = Duration::from_millis(300_000);
 /// Budget for the initial GET to answer headers.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
-/// Best-effort deadline for a wire-level cancellation notification.
-const CANCEL_NOTIFY_TIMEOUT: Duration = Duration::from_secs(5);
-/// Wire-level cancellation notification method.
-const CANCEL_METHOD: &str = "notifications/cancelled";
-/// A client MUST NOT cancel the initialize request.
-const INITIALIZE_METHOD: &str = "initialize";
 
 /// Typed SSE failure prose, matching the Go oracle's host-visible causes.
 const ERR_CROSS_ORIGIN: &str = "server announced a cross-origin endpoint";
@@ -237,13 +232,10 @@ impl LegacySseTransport {
     /// Sends the wire-level cancellation notification, best effort, unless the
     /// method is the spec-protected initialize request.
     fn send_cancel(&self, id: i64, method: &str) {
-        if method == INITIALIZE_METHOD {
+        let Some(params) = cancel_request(method, id, CancelCause::Deadline) else {
             return;
-        }
-        let request = RpcRequest::notification(
-            CANCEL_METHOD,
-            Some(json!({"requestId": id, "reason": "client deadline exceeded"})),
-        );
+        };
+        let request = RpcRequest::notification(CANCELLED_METHOD, Some(params));
         let Ok(body) = serde_json::to_vec(&request) else {
             return;
         };
@@ -255,7 +247,7 @@ impl LegacySseTransport {
             &endpoint,
             &body,
             &Self::header_refs(&headers),
-            CANCEL_NOTIFY_TIMEOUT,
+            CANCEL_NOTIFY_LIMIT,
         );
     }
 

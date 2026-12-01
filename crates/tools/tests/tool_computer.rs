@@ -10,6 +10,7 @@ use reasonix_tools::builtin::{
     ComputerHost, ComputerReadTool, ComputerSnapshot, ComputerStep, Effect, Rect, StepResult,
     Window,
 };
+use reasonix_tools::permission::permission_args;
 use serde_json::json;
 
 struct FakeComputer {
@@ -171,4 +172,41 @@ fn computer_without_host_fails_closed_as_unavailable() {
         .expect_err("seam absent refuses");
     assert!(err.to_string().contains("computer.unavailable"));
     assert!(err.to_string().contains("CUA Driver"));
+}
+
+#[test]
+fn computer_permission_args_name_the_application_operated() {
+    let host = Arc::new(FakeComputer::default());
+    let ctx = ctx_with(host);
+
+    // The listing is its own subject, whatever app the call names.
+    let listing = permission_args(
+        &ComputerReadTool,
+        &ctx,
+        &json!({"what": "apps", "app": "com.apple.Notes"}),
+    );
+    assert_eq!(listing, json!({"what": "apps", "app": "apps"}));
+
+    // Operating an application names it, trimmed.
+    let read = permission_args(
+        &ComputerReadTool,
+        &ctx,
+        &json!({"what": "snapshot", "app": "  com.example.app  "}),
+    );
+    assert_eq!(read, json!({"what": "snapshot", "app": "com.example.app"}));
+
+    // Taking the person's pointer is a different thing to agree to.
+    let pointer = permission_args(
+        &ComputerActTool,
+        &ctx,
+        &json!({"app": "com.example.app", "steps": [{"action": "pointer_click"}]}),
+    );
+    assert_eq!(pointer["app"], json!("pointer:com.example.app"));
+
+    let background = permission_args(
+        &ComputerActTool,
+        &ctx,
+        &json!({"app": "com.example.app", "steps": [{"action": "click"}]}),
+    );
+    assert_eq!(background["app"], json!("com.example.app"));
 }

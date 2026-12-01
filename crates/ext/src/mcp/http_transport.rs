@@ -17,6 +17,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use super::cancellation::{CANCELLED_METHOD, CancelCause, cancel_request};
 use super::http::{EventStream, HttpClient, HttpClientConfig, HttpError, HttpReply};
 use super::http_headers::modern_request_headers;
 use super::seam::{Transport, TransportError};
@@ -218,11 +219,14 @@ impl StreamableHttpTransport {
         self.sync_session();
         Ok(())
     }
-}
 
-impl Transport for StreamableHttpTransport {
-    fn call(&self, method: &str, params: Option<&Value>) -> Result<Value, TransportError> {
-        let id = self.next_id.fetch_add(1, Ordering::SeqCst) + 1;
+    /// One request POSTed and its reply read, without any cancel decision.
+    fn post_call(
+        &self,
+        id: i64,
+        method: &str,
+        params: Option<&Value>,
+    ) -> Result<Value, TransportError> {
         let request = RpcRequest::new(id, method, params.cloned());
         let body = serde_json::to_vec(&request)
             .map_err(|err| TransportError::Io(redact_credentials(&err.to_string())))?;
@@ -237,6 +241,27 @@ impl Transport for StreamableHttpTransport {
             HttpReply::Json(bytes) => Self::decode_result(&bytes),
             HttpReply::Events(stream) => self.read_sse(stream, id),
         }
+    }
+}
+
+impl Transport for StreamableHttpTransport {
+    fn call(&self, method: &str, params: Option<&Value>) -> Result<Value, TransportError> {
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst) + 1;
+        let outcome = self.post_call(id, method, params);
+        // An unanswered request is work the server still owes. A modern request
+        // is ended by closing its stream, and the revision defines no cancel
+        // notification for it, so a request that went out with modern headers is
+        // left alone exactly as Go leaves it.
+        if modern_request_headers(method, params).is_empty()
+            && outcome
+                .as_ref()
+                .err()
+                .is_some_and(|err| matches!(err, TransportError::NoReply))
+            && let Some(params) = cancel_request(method, id, CancelCause::Deadline)
+        {
+            let _ = self.notify(CANCELLED_METHOD, Some(&params));
+        }
+        outcome
     }
 
     fn notify(&self, method: &str, params: Option<&Value>) -> Result<(), TransportError> {

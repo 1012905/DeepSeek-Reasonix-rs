@@ -22,7 +22,10 @@ use crate::workspacelist;
 
 pub mod open;
 
-pub use self::open::{HubOptions, RuntimeKit, RuntimeKitFactory, RuntimeSpec};
+pub use self::open::{
+    HubOptions, MemoryRuntimeOptions, RuntimeKit, RuntimeKitFactory, RuntimeSpec,
+};
+pub use reasonix_tools::wiring::{MemoryMode, MemoryProactiveMode, MemoryToolPolicy};
 
 /// Paths the hub reads. Go resolves them through `config.Roots()`; explicit
 /// inputs keep the read side constructible without the config crate.

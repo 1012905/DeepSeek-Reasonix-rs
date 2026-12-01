@@ -61,13 +61,20 @@ pub use write_fence::{
 /// An error a caller must tell apart carries an identity, never a sentence.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum GateError {
-    /// The approver aborted (context cancelled while waiting).
-    #[error("approval aborted")]
-    Aborted,
+    /// The wait ended because its turn or context was cancelled.
+    #[error("approval cancelled")]
+    Cancelled,
+    /// The wait ended at its configured deadline without an answer.
+    #[error("approval timed out")]
+    TimedOut,
 }
 
 impl GateError {
-    pub fn aborted(_detail: &str) -> GateError {
-        GateError::Aborted
+    pub fn cancelled() -> GateError {
+        GateError::Cancelled
+    }
+
+    pub fn timed_out() -> GateError {
+        GateError::TimedOut
     }
 }

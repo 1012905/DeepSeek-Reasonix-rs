@@ -5,6 +5,8 @@
 //! desktop preference never moves CLI language, terminal colours, or anything
 //! a provider sees.
 
+use std::collections::BTreeMap;
+
 use serde::Deserialize;
 
 use crate::model::Config;
@@ -40,7 +42,7 @@ pub const DESKTOP_UPDATE_CHANNEL: &str = "stable";
 /// [desktop] keys. The surface is large; the keys carried here are the ones
 /// with a normalization matrix plus the host-startup keys. Unrecognized
 /// [desktop] keys pass through untouched.
-#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct DesktopSection {
     /// Anonymous daily ping; nil keeps the default enabled.
@@ -56,6 +58,19 @@ pub struct DesktopSection {
     pub theme: String,
     pub theme_style: String,
     pub theme_pack: String,
+    /// Whether the desktop runs provider health checks on startup.
+    pub provider_health_checks: bool,
+    /// Tokens one referenced past conversation may add to a message; 0 keeps
+    /// the built-in session-ref budget.
+    pub session_ref_tokens: i64,
+    /// User-placed extension surfaces, keyed `<pluginId>:<surfaceId>`; outranks
+    /// the extension's own suggestion.
+    pub surface_slots: BTreeMap<String, String>,
+    /// Preferred installed app used by the desktop Open control.
+    pub external_opener: String,
+    /// Command or path to open the workspace in; empty searches installed
+    /// editors on this machine.
+    pub editor: String,
     /// auto|dark|light; auto follows the resolved desktop theme.
     pub terminal_theme: String,
     /// quit|background; the legacy [ui].close_behavior is the fallback.
@@ -75,19 +90,62 @@ pub struct DesktopSection {
     pub update_channel: String,
     /// manual (default) | notify | download.
     pub update_mode: String,
+    /// Caps the projects the sidebar remembers; 0 is no cap.
+    pub max_workspaces: i64,
     /// The desktop-only access list for Settings > Model > Access; nil means
     /// undeclared (allow all), an explicit empty list means none.
     pub provider_access: Option<Vec<String>>,
     /// Rollback-pinned release; empty follows the channel.
     pub pinned_version: String,
-    /// installed pack id; empty is the default appearance.
-    pub theme_pack_id: String,
     pub welcomed: bool,
     pub expand_thinking: bool,
     pub reasoning_display_mode: String,
 }
 
+impl Default for DesktopSection {
+    fn default() -> Self {
+        // config.go Default(): Desktop{ConversationWidth: "standard"}; every
+        // other desktop key is its zero value.
+        Self {
+            telemetry: None,
+            metrics: None,
+            tray: String::new(),
+            language: String::new(),
+            currency: String::new(),
+            theme: String::new(),
+            theme_style: String::new(),
+            theme_pack: String::new(),
+            provider_health_checks: false,
+            session_ref_tokens: 0,
+            surface_slots: BTreeMap::new(),
+            external_opener: String::new(),
+            editor: String::new(),
+            terminal_theme: String::new(),
+            close_behavior: String::new(),
+            display_mode: String::new(),
+            conversation_width: "standard".to_owned(),
+            status_bar_style: String::new(),
+            status_bar_items: Vec::new(),
+            default_tool_approval_mode: String::new(),
+            check_updates: None,
+            update_channel: String::new(),
+            update_mode: String::new(),
+            max_workspaces: 0,
+            provider_access: None,
+            pinned_version: String::new(),
+            welcomed: false,
+            expand_thinking: false,
+            reasoning_display_mode: String::new(),
+        }
+    }
+}
+
 impl DesktopSection {
+    /// The project-list cap; 0 is no cap (desktop_config.go WorkspaceLimit).
+    pub fn workspace_limit(&self) -> usize {
+        usize::try_from(self.max_workspaces.max(0)).unwrap_or(0)
+    }
+
     /// The resolved desktop theme: dark|light|auto (config.go DesktopTheme).
     pub fn theme(&self) -> &'static str {
         match self.theme.trim().to_lowercase().as_str() {
@@ -519,6 +577,39 @@ mod tests {
         assert!(section.telemetry.is_none());
         assert!(section.metrics.is_none());
         assert_eq!(section.tray, "");
+        assert!(!section.provider_health_checks);
+        assert_eq!(section.session_ref_tokens, 0);
+        assert!(section.surface_slots.is_empty());
+        assert_eq!(section.external_opener, "");
+        assert_eq!(section.editor, "");
+        // config.go:1318 Default() sets ConversationWidth: "standard".
+        assert_eq!(section.conversation_width, "standard");
+    }
+
+    #[test]
+    fn desktop_extra_fields_decode_from_toml() {
+        let section: DesktopSection = toml::from_str(
+            r#"
+provider_health_checks = true
+session_ref_tokens = 4096
+external_opener = "open -a Firefox"
+editor = "code"
+[surface_slots]
+"plugin-a:surface-b" = "placed"
+"#,
+        )
+        .expect("desktop document decodes");
+        assert!(section.provider_health_checks);
+        assert_eq!(section.session_ref_tokens, 4096);
+        assert_eq!(section.external_opener, "open -a Firefox");
+        assert_eq!(section.editor, "code");
+        assert_eq!(
+            section
+                .surface_slots
+                .get("plugin-a:surface-b")
+                .map(String::as_str),
+            Some("placed")
+        );
     }
 
     #[test]

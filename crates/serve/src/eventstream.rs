@@ -796,6 +796,8 @@ mod tests {
                 mode: mode::ASK,
                 timeout: Duration::from_secs(5),
             }),
+            policy: reasonix_agent::approval::Policy::default(),
+            memory: None,
         })
     }
 

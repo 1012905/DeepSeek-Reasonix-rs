@@ -483,51 +483,7 @@ pub(crate) fn subagent_command(rest: &[String]) -> CliOutcome {
 // doctor (CLI-038).
 // ---------------------------------------------------------------------------
 
-const DOCTOR_KNOWN: [&str; 8] = [
-    "catalogs",
-    "quality",
-    "session",
-    "redact-sessions",
-    "capabilities",
-    "runtime",
-    "billing",
-    "repair",
-];
-
-/// `reasonix doctor [verb]`.
+/// `reasonix doctor [verb]`; the verb matrix lives in [`crate::route::doctor`].
 pub(crate) fn doctor_command(rest: &[String]) -> CliOutcome {
-    let Some(verb) = rest.first() else {
-        return CliOutcome::new(
-            String::new(),
-            crate::route::unmigrated_notice("doctor"),
-            2,
-            verb_route("doctor", "", rest.to_vec(), ParsedFlags::default()),
-        );
-    };
-    match verb.as_str() {
-        "repair" if rest.len() > 1 => CliOutcome::new(
-            String::new(),
-            format!("{DOCTOR_REPAIR_USAGE}\n"),
-            2,
-            verb_route("doctor", verb, rest[1..].to_vec(), ParsedFlags::default()),
-        ),
-        "catalogs" if rest.len() > 1 => CliOutcome::new(
-            String::new(),
-            format!("{DOCTOR_CATALOGS_USAGE}\n"),
-            2,
-            verb_route("doctor", verb, rest[1..].to_vec(), ParsedFlags::default()),
-        ),
-        _ if DOCTOR_KNOWN.contains(&verb.as_str()) => CliOutcome::new(
-            String::new(),
-            crate::route::unmigrated_notice(&format!("doctor {verb}")),
-            2,
-            verb_route("doctor", verb, rest[1..].to_vec(), ParsedFlags::default()),
-        ),
-        _ => CliOutcome::new(
-            String::new(),
-            crate::route::unmigrated_notice("doctor"),
-            2,
-            verb_route("doctor", verb, rest[1..].to_vec(), ParsedFlags::default()),
-        ),
-    }
+    crate::route::doctor::doctor_command(rest)
 }

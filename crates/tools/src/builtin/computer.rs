@@ -15,6 +15,8 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::abi::{CallContext, Capability, CapabilitySet, SequentialTool, Tool, ToolResult};
+use crate::builtin::host_subject::host_subject_args;
+use crate::permission::PermissionProjector;
 use crate::refusal::Refusal;
 
 /// `computer_read`, the tool name the model calls.
@@ -272,6 +274,52 @@ const EFFECT_SAID: [(&str, &str); 3] = [
     ("unverifiable", "effect not verified"),
 ];
 
+/// The subject of listing every application, which is its own approval and
+/// never the app a call happens to name (Go `computerAppsSubject`).
+pub const COMPUTER_APPS_SUBJECT: &str = "apps";
+
+struct ReadPermission;
+impl Capability for ReadPermission {}
+impl PermissionProjector for ReadPermission {
+    fn permission_args(&self, _ctx: &CallContext, args: &Value) -> Value {
+        let what = args.get("what").and_then(Value::as_str).unwrap_or_default();
+        let app = if what == COMPUTER_APPS_SUBJECT {
+            COMPUTER_APPS_SUBJECT.to_owned()
+        } else {
+            args.get("app")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .trim()
+                .to_owned()
+        };
+        host_subject_args(&ComputerReadTool.schema(), args, "app", &app)
+    }
+}
+
+struct ActPermission;
+impl Capability for ActPermission {}
+impl PermissionProjector for ActPermission {
+    fn permission_args(&self, _ctx: &CallContext, args: &Value) -> Value {
+        let mut app = args
+            .get("app")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        let pointer = args
+            .get("steps")
+            .and_then(|steps| serde_json::from_value::<Vec<ComputerStep>>(steps.clone()).ok())
+            .is_some_and(|steps| pointer_steps(&steps));
+        if !app.is_empty() && pointer {
+            app = format!(
+                "{}{app}",
+                reasonix_safety::permission::COMPUTER_POINTER_PREFIX
+            );
+        }
+        host_subject_args(&ComputerActTool.schema(), args, "app", &app)
+    }
+}
+
 /// The app list as model text (Go `renderApps`).
 pub fn render_apps(apps: &[App]) -> String {
     let mut b = String::new();
@@ -462,10 +510,15 @@ impl Tool for ComputerReadTool {
     }
 
     fn capabilities(&self) -> CapabilitySet {
-        CapabilitySet::default().with(
-            "sequential",
-            Arc::new(ComputerSequential) as Arc<dyn SequentialTool>,
-        )
+        CapabilitySet::default()
+            .with(
+                "sequential",
+                Arc::new(ComputerSequential) as Arc<dyn SequentialTool>,
+            )
+            .with(
+                "permission_args",
+                Arc::new(ReadPermission) as Arc<dyn PermissionProjector>,
+            )
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -554,10 +607,15 @@ impl Tool for ComputerActTool {
     }
 
     fn capabilities(&self) -> CapabilitySet {
-        CapabilitySet::default().with(
-            "sequential",
-            Arc::new(ComputerSequential) as Arc<dyn SequentialTool>,
-        )
+        CapabilitySet::default()
+            .with(
+                "sequential",
+                Arc::new(ComputerSequential) as Arc<dyn SequentialTool>,
+            )
+            .with(
+                "permission_args",
+                Arc::new(ActPermission) as Arc<dyn PermissionProjector>,
+            )
     }
 
     fn as_any(&self) -> &dyn Any {

@@ -174,12 +174,31 @@ pub trait JobManager: Send + Sync {
         timeout: Duration,
         match_pattern: Option<&str>,
     ) -> (Vec<JobResult>, WaitOutcome);
+
+    /// The same wait, echoing each job's new output to the caller's progress
+    /// sink as it arrives (Go `WaitOptions.Echo`). A manager that cannot
+    /// stream answers with the plain wait.
+    fn wait_for_session_echoing(
+        &self,
+        session: &str,
+        job_ids: &[String],
+        timeout: Duration,
+        match_pattern: Option<&str>,
+        echo: Option<crate::progress::ProgressSink>,
+    ) -> (Vec<JobResult>, WaitOutcome) {
+        let _ = echo;
+        self.wait_for_session(session, job_ids, timeout, match_pattern)
+    }
 }
 
 /// The manager bound to this call, if the composition root installed one (Go
 /// `jobs.FromContext`).
 pub fn job_manager_from(ctx: &CallContext) -> Option<Arc<dyn JobManager>> {
-    ctx.value()?.downcast_ref::<Arc<dyn JobManager>>().cloned()
+    let value = ctx.value()?;
+    if let Some(bindings) = value.downcast_ref::<crate::bindings::CallBindings>() {
+        return bindings.jobs.clone();
+    }
+    value.downcast_ref::<Arc<dyn JobManager>>().cloned()
 }
 
 /// A tool-layer failure. The model-visible output collected before the failure
@@ -655,11 +674,12 @@ impl Tool for WaitJobTool {
             }
         };
 
-        let (results, outcome) = jm.wait_for_session(
+        let (results, outcome) = jm.wait_for_session_echoing(
             &session,
             &p.job_ids,
             Duration::from_secs(wait_seconds.max(0) as u64),
             match_pattern.as_deref(),
+            crate::progress::progress_from(ctx),
         );
         if results.is_empty() {
             return Ok("No background jobs to wait for.".to_owned());

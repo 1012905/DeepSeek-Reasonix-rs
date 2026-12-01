@@ -907,7 +907,15 @@ fn completed_batches_flush_before_the_next_replay_blocks() {
     entered_rx
         .recv_timeout(Duration::from_secs(10))
         .expect("batch did not reach replay 33");
-    assert_eq!(ListingCache::load(&sessions).entries.len(), 32);
+    // The flush runs on its own lane, so the count is waited for rather than
+    // read once: under a full-suite load it can lag the blocked replay.
+    let flushed = Instant::now() + Duration::from_secs(10);
+    while ListingCache::load(&sessions).entries.len() < 32 {
+        if Instant::now() >= flushed {
+            panic!("the completed batch never flushed before the blocked replay");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let (rows, status) = service.snapshot(&sessions);
     assert_eq!(rows.len(), 34);
     assert_eq!(status.pending_metadata, 2);

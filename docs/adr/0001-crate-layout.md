@@ -42,11 +42,13 @@ Layer graph, top to bottom (identical to AGENTS.md §4.2):
 
     apps
       -> assembly
-          -> cli / tui / serve / acp
+          -> tui / serve / acp
           -> session
           -> agent
           -> ext
           -> platform
+          -> core (the host binary's schedule ticker: file lock, kernel language)
+      -> cli            (the reasonix binary only)
 
     session -> agent -> {tools, provider, state, safety, contract}
     cli -> {config, tui, serve, acp, session, agent, ext, ...}
@@ -56,9 +58,10 @@ Layer graph, top to bottom (identical to AGENTS.md §4.2):
 
 Key choices:
 
-1. assembly is the composition root: the two binaries in apps/ depend on
-   reasonix-assembly only, mirroring how the reference cmd/ entry points
-   wire the kernel.
+1. assembly is the composition root the kernel host drives:
+   `reasonix-studio-host` depends on reasonix-assembly only. `reasonix`
+   names the CLI frontend beside it, as cmd/reasonix does: the host must
+   not carry the command line (host.md §6.8).
 2. cli dispatches into the sibling frontends tui/serve/acp, mirroring the
    verb dispatch in internal/frontend/cli/cli.go. Frontends never depend on
    each other otherwise.

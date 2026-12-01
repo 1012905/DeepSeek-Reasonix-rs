@@ -12,16 +12,27 @@
 
 #![forbid(unsafe_code)]
 
+pub mod adjudication;
+pub mod conflict_diagnostic;
 pub mod controller;
+pub mod execution;
 pub mod fanout;
+pub mod goal;
 pub mod hub;
 pub mod listing;
+pub mod memory;
+mod memory_prompt;
+#[cfg(test)]
+mod memory_prompt_tests;
+mod memory_runtime;
+#[cfg(test)]
+mod memory_runtime_tests;
 pub mod model;
 pub mod paths;
 pub mod title;
 pub mod tree;
 pub mod turns;
-pub mod workspacelist;
+pub use reasonix_state::workspacelist;
 
 /// Shared scratch space for tests. The workspace target directory is used
 /// instead of `env::temp_dir()` because some test environments deny

@@ -26,6 +26,12 @@ pub enum ConfigError {
     /// (path_access.go: "config path is empty").
     #[error("config path is empty")]
     EmptyPath,
+    /// A layer cannot be read or does not parse. The tolerant loader records it
+    /// as a warning; the strict one refuses, because falling back to defaults
+    /// and saving them back would overwrite a file the user can still recover
+    /// (load.go loadForEditStrict).
+    #[error("config layer {path} is invalid: {reason}")]
+    InvalidLayer { path: String, reason: String },
 }
 
 impl Config {
@@ -39,6 +45,18 @@ impl Config {
     /// skipped with a load warning — like the reference, bad TOML never fails
     /// the load.
     pub fn load<P: AsRef<Path>>(layered_paths: &[P]) -> Result<Config, ConfigError> {
+        Self::load_with(layered_paths, false)
+    }
+
+    /// Loads the same layers and refuses rather than skipping a layer that
+    /// cannot be read or parsed. One path, not two: the tolerant loader keeps
+    /// going because startup must not fail on a typo, and this one stops
+    /// because a consent read answers for the file it could not parse.
+    pub fn load_strict<P: AsRef<Path>>(layered_paths: &[P]) -> Result<Config, ConfigError> {
+        Self::load_with(layered_paths, true)
+    }
+
+    fn load_with<P: AsRef<Path>>(layered_paths: &[P], strict: bool) -> Result<Config, ConfigError> {
         for path in layered_paths {
             if is_blank_path(path.as_ref()) {
                 return Err(ConfigError::EmptyPath);
@@ -51,6 +69,12 @@ impl Config {
             let text = match decode_layer(path) {
                 LayerOutcome::Missing => continue,
                 LayerOutcome::Invalid(error) => {
+                    if strict {
+                        return Err(ConfigError::InvalidLayer {
+                            path: path.display().to_string(),
+                            reason: error,
+                        });
+                    }
                     config
                         .load_warnings
                         .push(invalid_layer_warning(index, path, &error));
@@ -71,6 +95,12 @@ impl Config {
                     ));
                 }
                 Err(error) => {
+                    if strict {
+                        return Err(ConfigError::InvalidLayer {
+                            path: path.display().to_string(),
+                            reason: error.to_string(),
+                        });
+                    }
                     config.load_warnings.push(invalid_layer_warning(
                         index,
                         path,
@@ -464,6 +494,52 @@ token = "  padded  "
             "warning = {}",
             loaded.load_warnings[0]
         );
+    }
+
+    #[test]
+    fn a_strict_load_keeps_a_missing_file_at_the_defaults() {
+        // load.go loadForEditStrict: absence is not an error, it is the
+        // documented default the user has never spoken against.
+        let dir = temp_dir();
+        let missing = dir.path().join("never-written.toml");
+        let loaded = Config::load_strict(&[missing]).expect("absent layer loads defaults");
+        assert!(loaded.desktop_telemetry());
+        assert!(loaded.load_warnings.is_empty());
+    }
+
+    #[test]
+    fn a_strict_load_refuses_a_layer_it_cannot_parse() {
+        // The tolerant loader skips this file and keeps the earlier layers; the
+        // strict one answers that the file it read said nothing it could use.
+        let dir = temp_dir();
+        let corrupt = write(&dir, "user.toml", "[desktop\nbroken");
+        let error = Config::load_strict(&[corrupt]).expect_err("corrupt layer is refused");
+        assert!(
+            matches!(error, ConfigError::InvalidLayer { .. }),
+            "identity = {error:?}"
+        );
+
+        let mistyped = write(&dir, "typed.toml", "[desktop]\ntelemetry = \"yes\"\n");
+        let error = Config::load_strict(&[mistyped]).expect_err("wrong-typed key is refused");
+        assert!(
+            matches!(error, ConfigError::InvalidLayer { .. }),
+            "identity = {error:?}"
+        );
+    }
+
+    #[test]
+    fn a_strict_load_applies_the_layer_it_reads() {
+        let dir = temp_dir();
+        let user = write(&dir, "user.toml", "[desktop]\ntelemetry = false\n");
+        let loaded = Config::load_strict(&[user]).expect("well-formed layer");
+        assert!(!loaded.desktop_telemetry());
+        assert!(loaded.load_warnings.is_empty());
+    }
+
+    #[test]
+    fn a_strict_load_refuses_a_blank_path_before_touching_the_disk() {
+        let error = Config::load_strict(&[""]).expect_err("blank path");
+        assert_eq!(error, ConfigError::EmptyPath);
     }
 
     #[test]

@@ -11,6 +11,7 @@ publish.workspace = true
 caseless.workspace = true
 encoding_rs.workspace = true
 fs4.workspace = true
+regex.workspace = true
 thiserror.workspace = true
 unicode-general-category.workspace = true
 unicode-normalization.workspace = true

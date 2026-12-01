@@ -18,13 +18,13 @@ pub struct AskAnswer {
     pub value: Option<serde_json::Value>,
 }
 
-/// What one ask resolved to. `timed_out` is the host's own cause, never an
-/// empty answer: it names how long the wait was so the model can say the
-/// question was skipped rather than dismissed.
+/// What one ask resolved to. `timed_out` and `cancelled` are the host's own
+/// causes, never an empty answer: they tell the model why no answer exists.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AskOutcome {
     pub answers: Vec<AskAnswer>,
     pub timed_out: Option<std::time::Duration>,
+    pub cancelled: bool,
 }
 
 /// Puts structured questions to the user and blocks for the answers (Go:
@@ -36,5 +36,9 @@ pub trait Asker: Send + Sync {
 
 /// The asker bound to one call, when the host installed one.
 pub fn asker_from(ctx: &CallContext) -> Option<Arc<dyn Asker>> {
-    ctx.value()?.downcast_ref::<Arc<dyn Asker>>().cloned()
+    let value = ctx.value()?;
+    if let Some(bindings) = value.downcast_ref::<crate::bindings::CallBindings>() {
+        return bindings.asker.clone();
+    }
+    value.downcast_ref::<Arc<dyn Asker>>().cloned()
 }
