@@ -238,6 +238,36 @@ fn a_linked_entry_points_at_data_this_run_does_not_own() {
     assert_eq!(text(&target.join("global/m.md")), "m");
 }
 
+#[cfg(unix)]
+#[test]
+fn an_entry_that_is_neither_a_file_nor_a_directory_is_left_alone() {
+    // A bound socket is the irregular entry Go's Lstat mode check refuses: it
+    // is not data this run owns, and renaming it away would disable a service.
+    // It is created under a short root because `bind` refuses a path longer
+    // than SUN_LEN, which the workspace temp root exceeds on a CI runner.
+    let base =
+        std::path::PathBuf::from("/tmp").join(format!("reasonix-adopt-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let home = base.join("home");
+    let state = base.join("moved-state");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&state).unwrap();
+    seed(&home, "appearance", "wp.png");
+    let socket = home.join("sk");
+    std::os::unix::net::UnixListener::bind(&socket).expect("bind test socket");
+
+    let mut notices = Vec::new();
+    let adopted =
+        adopt_relocated_state_entries(&home, &state, &["appearance", "sk"], false, &mut |notice| {
+            notices.push(notice)
+        });
+    assert_eq!(adopted, vec!["appearance".to_owned()]);
+    assert!(socket.exists(), "the socket was renamed away");
+    assert!(!home.join("sk.adopted").exists());
+    assert!(!state.join("sk").exists());
+    let _ = fs::remove_dir_all(&base);
+}
+
 #[test]
 fn a_per_entry_failure_is_reported_and_the_rest_proceed() {
     let (_tmp, home, state) = relocated();
