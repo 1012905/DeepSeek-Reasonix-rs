@@ -3,7 +3,7 @@
 //! send guard releasing through a send receipt (§18.22), and the runtime set's
 //! generation guard and one-shot close (§18.24).
 
-use reasonix_ext::effectscope::{Closer, EffectClass, EffectReceipt};
+use reasonix_ext::effectscope::{Closer, DisposeContext, EffectClass, EffectReceipt};
 use reasonix_ext::message_dedup::MessageSendGuard;
 use reasonix_ext::receipt_store::{
     DEFAULT_RECEIPT_GENERATION_LIMIT, DEFAULT_RECEIPT_PER_GENERATION_LIMIT, ReceiptStore,
@@ -78,7 +78,7 @@ fn the_runtime_set_refuses_stale_cleanup_and_closes_once_for_its_own_generation(
     let counter = Arc::new(AtomicUsize::new(0));
     let counted: Closer = {
         let counter = Arc::clone(&counter);
-        Box::new(move || {
+        Box::new(move |_ctx: &DisposeContext| {
             counter.fetch_add(1, Ordering::SeqCst);
             Ok(())
         })

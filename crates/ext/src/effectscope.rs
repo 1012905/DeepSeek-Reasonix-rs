@@ -3,6 +3,9 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 /// How an effect may be undone when its scope is disposed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -70,8 +73,72 @@ impl<'de> Deserialize<'de> for EffectClass {
     }
 }
 
-/// A resource release returning the reason it failed, if it did.
-pub type Disposer = Box<dyn FnMut() -> Result<(), String> + Send>;
+/// The caller's release context, mirroring the Go `context.Context` threaded
+/// through `Dispose`/`Compensate`: a deadline and a cancellation flag a release
+/// closure consults, so a drain deadline can interrupt a wait that never
+/// returns. Synchronous by design — no task is spawned and none is held across a
+/// blocking wait; the closure polls the context instead of awaiting a channel.
+#[derive(Clone, Default)]
+pub struct DisposeContext {
+    cancelled: Arc<AtomicBool>,
+    deadline: Option<Instant>,
+}
+
+impl DisposeContext {
+    /// No deadline, no cancellation: the release runs to completion unless the
+    /// resource itself fails.
+    pub fn background() -> Self {
+        Self::default()
+    }
+
+    /// Already cancelled, the mirror of a pre-cancelled Go context.
+    pub fn cancelled() -> Self {
+        Self {
+            cancelled: Arc::new(AtomicBool::new(true)),
+            deadline: None,
+        }
+    }
+
+    /// A release that must finish by this instant.
+    pub fn with_deadline(deadline: Instant) -> Self {
+        Self {
+            cancelled: Arc::new(AtomicBool::new(false)),
+            deadline: Some(deadline),
+        }
+    }
+
+    /// Whether the caller asked the release to stop further work.
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
+    }
+
+    /// Whether the deadline has already passed.
+    pub fn deadline_expired(&self) -> bool {
+        self.deadline
+            .is_some_and(|deadline| Instant::now() >= deadline)
+    }
+
+    /// Whether the release should stop: cancelled or past its deadline.
+    pub fn stopped(&self) -> bool {
+        self.is_cancelled() || self.deadline_expired()
+    }
+
+    /// The reason a stopped context names, if it has stopped at all.
+    pub fn stop_reason(&self) -> Option<&'static str> {
+        if self.is_cancelled() {
+            Some("extension: release context cancelled")
+        } else if self.deadline_expired() {
+            Some("extension: release deadline expired")
+        } else {
+            None
+        }
+    }
+}
+
+/// A resource release returning the reason it failed, if it did. The closure
+/// receives the caller's context so a waiting release can observe a deadline or
+/// cancellation instead of hanging.
+pub type Disposer = Box<dyn FnMut(&DisposeContext) -> Result<(), String> + Send>;
 
 /// A closer handed to the runtime set: the same release shape named from the
 /// caller's side.
@@ -214,7 +281,7 @@ impl EffectScope {
             return Err(TrackError::DuplicateId(effect.id));
         }
         if self.closed {
-            release_late(effect);
+            release_late(effect, &DisposeContext::background());
             return Ok(());
         }
         let started = now_rfc3339();
@@ -247,7 +314,7 @@ impl EffectScope {
     /// Registers a closer as a reversible effect. A resource that is already
     /// gone records nothing; an unnamed one is named by its registration index.
     pub fn track_closer(&mut self, id: &str, closer: Option<Closer>) -> Result<(), TrackError> {
-        let Some(closer) = closer else {
+        let Some(mut closer) = closer else {
             return Ok(());
         };
         let named = if id.is_empty() {
@@ -259,15 +326,17 @@ impl EffectScope {
         self.track(Effect {
             id: named,
             class: EffectClass::Reversible,
-            dispose: Some(Box::new(closer)),
+            dispose: Some(Box::new(move |ctx| closer(ctx))),
             owner: String::new(),
             component: String::new(),
             compensate: None,
         })
     }
 
-    /// Releases every tracked effect in reverse order. Idempotent.
-    pub fn dispose(&mut self) -> Result<(), DisposeError> {
+    /// Releases every tracked effect in reverse order. Idempotent. The caller's
+    /// context reaches every release closure, so a waiting release can observe a
+    /// deadline or cancellation.
+    pub fn dispose(&mut self, ctx: &DisposeContext) -> Result<(), DisposeError> {
         if self.closed {
             return Ok(());
         }
@@ -277,7 +346,7 @@ impl EffectScope {
             if effect.disposed {
                 continue;
             }
-            if let Some(err) = self.release(&mut effect) {
+            if let Some(err) = self.release(&mut effect, ctx) {
                 errors.push(format!("dispose {}: {err}", effect.id));
             }
         }
@@ -288,11 +357,11 @@ impl EffectScope {
         Err(DisposeError(errors))
     }
 
-    fn release(&mut self, effect: &mut Tracked) -> Option<String> {
+    fn release(&mut self, effect: &mut Tracked, ctx: &DisposeContext) -> Option<String> {
         effect.disposed = true;
         let mut failure: Option<String> = None;
         if let Some(dispose) = effect.dispose.as_mut()
-            && let Err(err) = dispose()
+            && let Err(err) = dispose(ctx)
         {
             failure = Some(err);
         }
@@ -300,7 +369,7 @@ impl EffectScope {
         if effect.class == EffectClass::Compensatable
             && let Some(compensate) = effect.compensate.as_mut()
         {
-            match compensate() {
+            match compensate(ctx) {
                 Ok(()) => status = "applied".to_owned(),
                 Err(err) => {
                     status = "failed".to_owned();
@@ -334,15 +403,17 @@ impl EffectScope {
 }
 
 /// Runs a late arrival's releases without recording anything: the scope is
-/// closed, so its receipts are already the final word.
-fn release_late(mut effect: Effect) {
+/// closed, so its receipts are already the final word. The late path carries no
+/// caller context (Go `disposeNow` runs `context.Background()`), so it receives
+/// the background context.
+fn release_late(mut effect: Effect, ctx: &DisposeContext) {
     if let Some(dispose) = effect.dispose.as_mut() {
-        let _ = dispose();
+        let _ = dispose(ctx);
     }
     if effect.class == EffectClass::Compensatable
         && let Some(compensate) = effect.compensate.as_mut()
     {
-        let _ = compensate();
+        let _ = compensate(ctx);
     }
 }
 
@@ -379,7 +450,7 @@ mod tests {
     fn recorder(log: &Log, name: &str, fail: bool) -> Disposer {
         let log = Arc::clone(log);
         let named = name.to_owned();
-        Box::new(move || {
+        Box::new(move |_ctx| {
             log.lock().expect("log lock").push(named.clone());
             if fail {
                 return Err(format!("{named} refused"));
@@ -447,7 +518,7 @@ mod tests {
             .track(effect(&log, "watcher", EffectClass::Cancelable))
             .unwrap();
         assert_eq!(scope.live_effects(), 1);
-        scope.dispose().unwrap();
+        scope.dispose(&DisposeContext::background()).unwrap();
         assert_eq!(logged(&log), vec!["watcher"]);
         assert!(scope.closed());
         assert_eq!(scope.live_effects(), 0);
@@ -504,10 +575,10 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(scope.live_effects(), 3);
-        scope.dispose().unwrap();
+        scope.dispose(&DisposeContext::background()).unwrap();
         assert_eq!(logged(&log), vec!["third", "second", "first"]);
         assert!(scope.closed());
-        scope.dispose().unwrap();
+        scope.dispose(&DisposeContext::background()).unwrap();
         assert_eq!(logged(&log), vec!["third", "second", "first"], "idempotent");
         assert!(scope.receipts().is_empty());
     }
@@ -525,7 +596,7 @@ mod tests {
                 ..Effect::new("broken", EffectClass::Reversible)
             })
             .unwrap();
-        let err = scope.dispose().unwrap_err();
+        let err = scope.dispose(&DisposeContext::background()).unwrap_err();
         assert_eq!(logged(&log), vec!["broken", "ok"]);
         assert_eq!(err.to_string(), "dispose broken: broken refused");
     }
@@ -537,12 +608,12 @@ mod tests {
         scope
             .track(Effect {
                 dispose: Some(recorder(&log, "write", false)),
-                compensate: Some(Box::new(|| Err("prior gone".into()))),
+                compensate: Some(Box::new(|_ctx| Err("prior gone".into()))),
                 ..Effect::new("write", EffectClass::Compensatable)
             })
             .unwrap();
         assert!(scope.receipts()[0].compensation_status.is_empty());
-        let err = scope.dispose().unwrap_err();
+        let err = scope.dispose(&DisposeContext::background()).unwrap_err();
         assert_eq!(
             err.to_string(),
             "dispose write: compensate write: prior gone"
@@ -574,7 +645,7 @@ mod tests {
                 compensate: None,
             })
             .unwrap();
-        scope.dispose().unwrap();
+        scope.dispose(&DisposeContext::background()).unwrap();
         assert_eq!(logged(&log), vec!["write", "restore"]);
         let receipts = scope.receipts();
         assert_eq!(receipts[0].compensation_status, "applied");
@@ -587,7 +658,7 @@ mod tests {
     fn a_late_arrival_is_released_at_once_and_leaves_the_scope_empty() {
         let log = new_log();
         let mut scope = EffectScope::new(7);
-        scope.dispose().unwrap();
+        scope.dispose(&DisposeContext::background()).unwrap();
         scope
             .track(effect(&log, "late", EffectClass::Reversible))
             .unwrap();
@@ -600,7 +671,7 @@ mod tests {
     fn a_late_compensation_runs_once_and_is_not_recorded_twice() {
         let log = new_log();
         let mut scope = EffectScope::new(8);
-        scope.dispose().unwrap();
+        scope.dispose(&DisposeContext::background()).unwrap();
         scope
             .track(Effect {
                 dispose: Some(recorder(&log, "file", false)),
@@ -618,14 +689,14 @@ mod tests {
         let mut scope = EffectScope::new(9);
         let unnamed = {
             let log = Arc::clone(&log);
-            Box::new(move || {
+            Box::new(move |_ctx: &DisposeContext| {
                 log.lock().expect("log lock").push("a".into());
                 Ok(())
             }) as Disposer
         };
         let named = {
             let log = Arc::clone(&log);
-            Box::new(move || {
+            Box::new(move |_ctx: &DisposeContext| {
                 log.lock().expect("log lock").push("b".into());
                 Ok(())
             }) as Disposer
@@ -633,7 +704,7 @@ mod tests {
         scope.track_closer("", Some(unnamed)).unwrap();
         scope.track_closer("named", Some(named)).unwrap();
         scope.track_closer("nothing", None).unwrap();
-        scope.dispose().unwrap();
+        scope.dispose(&DisposeContext::background()).unwrap();
         assert_eq!(logged(&log), vec!["b", "a"]);
     }
 }
