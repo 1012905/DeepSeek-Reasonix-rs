@@ -16,6 +16,7 @@ mod http_connector;
 pub mod http_headers;
 pub mod http_transport;
 pub mod install;
+pub mod launcher_lock;
 pub mod lazy;
 pub mod lifecycle;
 pub mod naming;
@@ -78,10 +79,18 @@ pub use install::{
     InstallAction, InstallProbeError, InstallResult, InstallState, install_and_connect,
     install_result_for_error, ready_install_result,
 };
+pub use launcher_lock::{
+    LauncherLocator, LauncherLock, LauncherLockError, LauncherStore, Pep508,
+    apply_launcher_resolution, apply_stored_launcher_lock, digest_text, is_full_git_commit,
+    is_network_git_remote, is_wildcard_version, launcher_kind_for_command, launcher_locator,
+    launcher_lock_fingerprint, npm_package_name, parse_pep508, prepare_persistent_launcher,
+    resolve_git_locator, resolve_launcher_locator, resolve_npm_package, resolve_pypi_package,
+};
 pub use lazy::{
     ExecuteOutcome, LazySpawn, Placeholder, RealTool, SpawnState, SwapDecision, ToolRegistry,
     execute_outcome, lazy_toolset, reconcile_live_safety, swap_decision,
 };
+
 pub use lifecycle::{
     DEFAULT_CALL_TIMEOUT_MS, DEFAULT_START_CONCURRENCY, DEFAULT_START_TIMEOUT_MS, Host,
     LifecycleError, McpProcessMode, Removal, START_PHASES, Spec, StartPhase, StartPlan,

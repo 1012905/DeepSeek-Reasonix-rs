@@ -553,7 +553,7 @@ pub fn file_sha256(path: impl AsRef<Path>) -> Result<String, io::Error> {
     Ok(hex_sha256(&fs::read(path)?))
 }
 
-fn hex_sha256(body: &[u8]) -> String {
+pub(crate) fn hex_sha256(body: &[u8]) -> String {
     let sum = Sha256::digest(body);
     let mut out = String::with_capacity(64);
     for byte in sum {
