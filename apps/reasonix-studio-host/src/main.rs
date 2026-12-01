@@ -174,16 +174,21 @@ async fn host_run(parsed: args::Args, log: Log) -> u8 {
             cancel.cancel();
         });
     }
+    // The registration happens here, on this task, and not inside the spawned
+    // one: `signal()` installs the handler when it is called, so a task that
+    // only registers once the runtime schedules it can lose the race against a
+    // SIGTERM that arrives just after the parent reads the handshake line, and
+    // the process then dies by the default disposition instead of draining to
+    // exit 0. This is the flake `a_terminated_host_exits_cleanly` hit on a
+    // loaded runner.
     #[cfg(unix)]
+    if let Ok(mut sigterm) =
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
     {
         let cancel = cancel.clone();
         tokio::spawn(async move {
-            if let Ok(mut term) =
-                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-            {
-                term.recv().await;
-                cancel.cancel();
-            }
+            sigterm.recv().await;
+            cancel.cancel();
         });
     }
     let supervised = lease::parent_lease() == lease::Lease::Supervised;
