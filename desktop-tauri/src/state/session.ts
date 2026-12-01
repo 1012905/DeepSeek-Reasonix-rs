@@ -94,7 +94,10 @@ const NO_REPORT = "app.this_step_ended_with_the";
 // moved. Those are folded into one line — a turn interrupted while the model
 // was writing a batch of edits left one identical sentence per abandoned call,
 // burying the reason the turn ended under twenty copies of it.
-function sealTurn(items: Item[], err?: string): Item[] {
+// freezeAt, when given, stamps a sealed call's elapsed clock at that instant:
+// a call that never reported a duration otherwise leaves the card with no
+// finished time, and its clock would keep climbing on the reader.
+function sealTurn(items: Item[], err?: string, freezeAt?: number): Item[] {
   let stillborn = 0;
   const sealed: Item[] = [];
   for (const i of items) {
@@ -107,7 +110,17 @@ function sealTurn(items: Item[], err?: string): Item[] {
     }
     sealed.push(
       i.t === "tool" && i.running
-        ? { ...i, running: false, tool: { ...i.tool, err: i.tool.err || t(NO_REPORT) } }
+        ? {
+            ...i,
+            running: false,
+            tool: {
+              ...i.tool,
+              err: i.tool.err || t(NO_REPORT),
+              ...(freezeAt !== undefined && i.tool.durationMs === undefined && i.tool.startedAt !== undefined
+                ? { durationMs: Math.max(0, freezeAt - i.tool.startedAt) }
+                : null),
+            },
+          }
         : i,
     );
   }
@@ -217,6 +230,10 @@ export type SessionEvent =
   | { kind: "__todos"; plan: PlanStep[] }
   | { kind: "__totals"; hit: number; miss: number; cost?: number; currency?: string; coverage?: CostCoverage; incompleteReason?: string }
   | { kind: "__running"; running: boolean }
+  // This window asked to stop the turn. The kernel may never emit a terminal
+  // frame for the killed call, so the client seals the open calls itself: they
+  // reach a stopped state and their clocks freeze at the stop instant.
+  | { kind: "__stopped" }
   // `from` names the read that raised it, so a later success of that read can take it back.
   | { kind: "__error"; text: string; from?: string }
   | { kind: "__error_clear"; from: string }
@@ -353,6 +370,22 @@ function apply(s: SessionState, ev: SessionEvent): SessionState {
   if (ev.kind === "__running") {
     const items = ev.running ? s.items : sealSay(s.items, true);
     return s.running === ev.running && items === s.items ? s : { ...s, running: ev.running, items };
+  }
+  // The window stopped the turn itself. A killed long-silent command may never
+  // get a terminal frame from the kernel, so every open call is sealed here:
+  // stopped state, clock frozen at this instant. A second stop is a no-op once
+  // the turn is already sealed.
+  if (ev.kind === "__stopped") {
+    if (!s.running) return s;
+    const freezeAt = Date.now();
+    return {
+      ...s,
+      running: false,
+      terminal: { kind: "cancelled" },
+      doing: "common.cancelled",
+      waiting: {},
+      items: sealTurn(sealSay(s.items, true, "stopped"), undefined, freezeAt),
+    };
   }
   // A wait only text or reasoning could end outlived every turn whose first
   // packet was a tool call: the retry line and its clock stayed up for the rest

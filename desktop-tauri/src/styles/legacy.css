@@ -8,6 +8,7 @@
 @import "./find.css" layer(legacy);
 @import "./refine.css" layer(legacy);
 @import "./dialogcenter.css" layer(legacy);
+@import "./image-preview.css" layer(legacy);
 @import "./settings-type.css" layer(legacy);
 @import "./stophint.css" layer(legacy);
 @import "./phonecomposer.css" layer(legacy);

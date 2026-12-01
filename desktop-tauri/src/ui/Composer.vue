@@ -59,6 +59,9 @@ interface Props {
   focus?: number;
   onSubmit: (text: string, chips?: ChipCall) => Promise<Submitted>;
   onChanged: () => void;
+  // Fired once cancel has resolved, so the pane can seal the open calls locally
+  // before the status refresh lands; the kernel may never emit a terminal frame.
+  onStopped?: () => void;
   onError: (e: unknown) => void;
   onSettings?: (section?: string) => void;
   side?: boolean;
@@ -290,7 +293,11 @@ export default defineComponent((props: Props) => {
   const stop = () => {
     if (stopping.value) return;
     stopping.value = true;
-    void props.port.cancel().then(props.onChanged, (error: unknown) => { stopping.value = false; props.onError(error); });
+    void props.port.cancel().then(() => {
+      props.onStopped?.();
+      stopping.value = false;
+      props.onChanged();
+    }, (error: unknown) => { stopping.value = false; props.onError(error); });
   };
   const onPaste = (event: ClipboardEvent) => {
     if (submitting.value) { event.preventDefault(); return; }
@@ -451,5 +458,5 @@ export default defineComponent((props: Props) => {
       ]),
     ];
   };
-}, { name: "Composer", props: ["worktreeTarget", "onWorktreePhase", "fresh", "port", "status", "running", "queued", "quote", "restore", "inject", "focus", "onSubmit", "onChanged", "onError", "onSettings", "side", "onSide", "sidePanel", "queueStrip", "changeCount", "countElsewhere", "git", "workspace", "onTreeChanged", "pulse", "draftKey"] });
+}, { name: "Composer", props: ["worktreeTarget", "onWorktreePhase", "fresh", "port", "status", "running", "queued", "quote", "restore", "inject", "focus", "onSubmit", "onChanged", "onStopped", "onError", "onSettings", "side", "onSide", "sidePanel", "queueStrip", "changeCount", "countElsewhere", "git", "workspace", "onTreeChanged", "pulse", "draftKey"] });
 </script>

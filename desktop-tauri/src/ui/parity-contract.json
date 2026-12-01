@@ -93,6 +93,7 @@
       "onError",
       "onSettings",
       "onSide",
+      "onStopped",
       "onSubmit",
       "onTreeChanged",
       "onWorktreePhase",
