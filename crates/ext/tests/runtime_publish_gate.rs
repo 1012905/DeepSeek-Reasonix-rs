@@ -3,9 +3,17 @@
 
 use reasonix_ext::runtime::{
     DEFAULT_EXPIRED_GENERATION_LIMIT, DrainTimeoutError, ManualClock, PublishGate, await_ready,
+    default_publish_gate, fire_drain_cancels, register_drain_cancel,
 };
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+
+/// A generation no other case of this file touches, so the shared compatibility
+/// gate can be exercised without another test's markers moving under it.
+fn compat_generation() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(700_000);
+    NEXT.fetch_add(1, Ordering::SeqCst) + 1
+}
 
 fn gated(ttl_ms: i64) -> (PublishGate, Arc<ManualClock>) {
     let clock = Arc::new(ManualClock::new(1_000));
@@ -249,4 +257,78 @@ fn publish_gates_on_component_readiness() {
     drop(second);
     assert!(waiter.join().expect("waiter ran").is_ok());
     drop(sender);
+}
+
+#[test]
+fn the_compat_gate_is_the_default_owner_gate() {
+    assert!(
+        Arc::ptr_eq(
+            &default_publish_gate(),
+            reasonix_ext::runtime_owner::default_runtime_owner().gate()
+        ),
+        "a caller that never bound an owner shares exactly one gate"
+    );
+    let published = default_publish_gate().published();
+    assert!(
+        reasonix_ext::runtime_owner::select_runtime_owner(None).fell_back,
+        "the compat path is observable as a fallback"
+    );
+    assert!(
+        !reasonix_ext::runtime_owner::select_runtime_owner(Some(
+            reasonix_ext::runtime_owner::default_runtime_owner()
+        ))
+        .fell_back
+    );
+    assert_eq!(default_publish_gate().published(), published);
+}
+
+#[test]
+fn a_package_level_cancel_fires_once_on_the_compat_gate() {
+    let generation = compat_generation();
+    let fired = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&fired);
+    let guard = register_drain_cancel(generation, move || {
+        seen.fetch_add(1, Ordering::SeqCst);
+    });
+    assert!(
+        guard.is_some(),
+        "a generation with no marker left keeps its callback"
+    );
+    fire_drain_cancels(generation);
+    assert_eq!(fired.load(Ordering::SeqCst), 1);
+    fire_drain_cancels(generation);
+    assert_eq!(
+        fired.load(Ordering::SeqCst),
+        1,
+        "firing clears the callbacks"
+    );
+}
+
+#[test]
+fn a_compat_cancel_for_an_expired_generation_fires_at_once() {
+    let generation = compat_generation();
+    fire_drain_cancels(generation);
+    let fired = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&fired);
+    let guard = register_drain_cancel(generation, move || {
+        seen.fetch_add(1, Ordering::SeqCst);
+    });
+    assert!(
+        guard.is_none(),
+        "nothing is retained for a stale generation"
+    );
+    assert_eq!(fired.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn withdrawing_a_compat_cancel_silences_it() {
+    let generation = compat_generation();
+    let fired = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&fired);
+    let guard = register_drain_cancel(generation, move || {
+        seen.fetch_add(1, Ordering::SeqCst);
+    });
+    drop(guard.expect("registered"));
+    fire_drain_cancels(generation);
+    assert_eq!(fired.load(Ordering::SeqCst), 0);
 }
