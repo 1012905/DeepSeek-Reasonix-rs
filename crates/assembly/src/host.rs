@@ -23,6 +23,8 @@ pub struct HostBoot {
     pub page: Option<PathBuf>,
     /// The tag the kernel catalogue speaks for this launch (host.md §6.2).
     pub language: String,
+    /// The setup-surface verdict for the listener this boot bound (host.md §4.3).
+    pub provider_setup: ProviderSetup,
 }
 
 pub struct HostBootOptions {
@@ -192,8 +194,9 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     );
     on_phase("bind");
 
-    // The credential-writing setup surface opens on this listener only; its
-    // machine lands with the provider slice.
+    // The credential-writing setup surface opens on this listener only, and the
+    // address it was bound to is what settles the verdict (host.md §4.3).
+    let provider_setup = provider_setup_for_listener(&listener_addr(&listener));
     on_phase("provider-setup");
 
     Ok(HostBoot {
@@ -202,7 +205,11 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         token: opts.token,
         router,
         page,
+<<<<<<< HEAD
         language,
+=======
+        provider_setup,
+>>>>>>> e50bea753 (feat(host): the credential-writing setup surface opens on the loopback listener only)
     })
 }
 
@@ -212,6 +219,67 @@ pub async fn serve_until(
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
     serve::run_graceful_handler(shutdown, boot.listener, boot.router).await
+}
+
+/// What the hub carries for the credential-writing setup surface (host.md §4.3).
+/// The listener is recorded by its address, because the verdict is the
+/// listener's, not the launch's: a hub reached on a non-loopback socket never
+/// opens the surface that writes provider keys.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProviderSetup {
+    /// Open on this bound listener address.
+    Open(String),
+    /// No loopback listener was bound: the surface stays closed.
+    Closed,
+}
+
+/// Go `Hub.EnableProviderSetupForListener`: loopback only, answered once for
+/// the hub because every pane shares its listener.
+pub fn provider_setup_for_listener(addr: &str) -> ProviderSetup {
+    if is_loopback_listener(addr) {
+        ProviderSetup::Open(addr.to_owned())
+    } else {
+        ProviderSetup::Closed
+    }
+}
+
+/// Go `serve.isLoopbackHost`: a `host:port` (or a bare host) naming the
+/// loopback interface. Read structurally — the host is parsed as an address,
+/// never matched as text beyond the one name the reference recognises.
+pub fn is_loopback_listener(hostport: &str) -> bool {
+    let trimmed = hostport.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let host = split_host(trimmed);
+    if host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    host.parse::<std::net::IpAddr>()
+        .is_ok_and(|addr| addr.is_loopback())
+}
+
+/// The host half of a `host:port`, mirroring Go's `net.SplitHostPort` fall-back:
+/// one colon is a host and a port, a bracketed form holds the host inside, and
+/// any other shape is the host on its own (SplitHostPort refuses it and the
+/// caller keeps the whole string).
+fn split_host(hostport: &str) -> &str {
+    if let Some(rest) = hostport.strip_prefix('[') {
+        return rest.split(']').next().unwrap_or(rest);
+    }
+    if hostport.matches(':').count() == 1 {
+        return hostport.split(':').next().unwrap_or(hostport);
+    }
+    hostport
+}
+
+/// The address a bound listener answers on, in the `host:port` shape the
+/// reference hands the hub.
+fn listener_addr(listener: &tokio::net::TcpListener) -> String {
+    match listener.local_addr() {
+        Ok(addr) => addr.to_string(),
+        Err(_) => String::new(),
+    }
 }
 
 /// The Studio instance id (host.md §5.1): one data home is one Studio, and
@@ -387,6 +455,58 @@ fn same_component(a: &std::ffi::OsStr, b: &std::ffi::OsStr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_loopback_listener_opens_the_setup_surface_and_keeps_its_address() {
+        assert_eq!(
+            provider_setup_for_listener("127.0.0.1:54321"),
+            ProviderSetup::Open("127.0.0.1:54321".to_owned())
+        );
+    }
+
+    #[test]
+    fn every_loopback_spelling_the_listener_can_answer_with_is_opened() {
+        for addr in [
+            "127.0.0.1:8080",
+            "127.0.0.2:1",
+            "127.0.0.1",
+            "[::1]:8080",
+            "[::1]",
+            "::1",
+            "localhost:3000",
+            "LOCALHOST:3000",
+            " 127.0.0.1:9 ",
+        ] {
+            assert!(is_loopback_listener(addr), "{addr} is loopback");
+        }
+    }
+
+    #[test]
+    fn nothing_else_counts_as_the_loopback_listener() {
+        for addr in [
+            "",
+            "   ",
+            "0.0.0.0:8080",
+            "10.0.0.5:8080",
+            "192.168.1.2:3000",
+            "example.com:443",
+            "[::]:80",
+            "::ffff:8.8.8.8",
+            "127.0.0.1:80:90",
+            ":80",
+        ] {
+            assert!(!is_loopback_listener(addr), "{addr} is not loopback");
+        }
+    }
+
+    #[test]
+    fn a_listener_that_names_nothing_keeps_the_surface_closed() {
+        assert_eq!(
+            provider_setup_for_listener("0.0.0.0:0"),
+            ProviderSetup::Closed
+        );
+        assert_eq!(provider_setup_for_listener(""), ProviderSetup::Closed);
+    }
 
     fn tmp_dir(name: &str) -> PathBuf {
         let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp/assembly-host");
