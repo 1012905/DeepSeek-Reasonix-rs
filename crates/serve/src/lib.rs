@@ -24,6 +24,7 @@ pub mod reach;
 pub mod refuse;
 pub mod router;
 pub mod sink;
+pub mod status;
 pub mod wirelog;
 pub mod workspace_list;
 
