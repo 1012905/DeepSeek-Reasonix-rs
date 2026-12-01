@@ -43,6 +43,7 @@ pub mod paths;
 pub mod plugin;
 pub mod posture;
 pub mod preserve;
+pub mod preset_upgrade;
 pub mod pricing;
 pub mod programs;
 pub mod project_grants;
