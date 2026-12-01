@@ -29,6 +29,13 @@ use tokio_util::sync::CancellationToken;
 
 const BIN: &str = "reasonix-studio-host";
 
+/// Go `var version = "dev"` stamped at release: the pipeline sets
+/// REASONIX_VERSION, and an unstamped build names itself a development one
+/// (ADR-0001 key choice 5).
+fn kernel_version() -> &'static str {
+    option_env!("REASONIX_VERSION").unwrap_or("dev")
+}
+
 type Log = Arc<LastLine>;
 
 /// The build this host is, unless the shell stated which Studio it is running
@@ -179,7 +186,8 @@ async fn host_run(parsed: args::Args, log: Log) -> u8 {
             }
         });
     }
-    if lease::parent_lease() == lease::Lease::Supervised {
+    let supervised = lease::parent_lease() == lease::Lease::Supervised;
+    if supervised {
         tokio::spawn(lease::watch_lease(cancel.clone()));
     }
 
@@ -204,6 +212,8 @@ async fn host_run(parsed: args::Args, log: Log) -> u8 {
         on_phase,
         on_log,
         cwd: std::env::current_dir().unwrap_or_default(),
+        supervised,
+        version: kernel_version().to_owned(),
     })
     .await
     {

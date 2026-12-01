@@ -47,6 +47,7 @@ Layer graph, top to bottom (identical to AGENTS.md §4.2):
           -> agent
           -> ext
           -> platform
+          -> core (the host binary's schedule ticker: file lock, kernel language)
       -> cli            (the reasonix binary only)
 
     session -> agent -> {tools, provider, state, safety, contract}

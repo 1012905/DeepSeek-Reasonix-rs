@@ -320,3 +320,55 @@ fn terminate(pid: u32) {
         .status()
         .expect("kill");
 }
+
+/// Runs one launch to its handshake and returns that first stdout line, then
+/// lets the host drain: the handshake names the listener the process bound.
+fn one_launch_handshake() -> String {
+    use std::io::Read as _;
+    use std::process::Stdio;
+    let mut child = Command::new(bin())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn the host");
+    let line = {
+        let mut out = child.stdout.take().expect("stdout piped");
+        let mut buf = Vec::new();
+        let mut byte = [0u8; 1];
+        loop {
+            match out.read(&mut byte) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    buf.push(byte[0]);
+                    if byte[0] == b'\n' {
+                        break;
+                    }
+                }
+            }
+        }
+        String::from_utf8_lossy(&buf).into_owned()
+    };
+    drop(child.stdin.take());
+    let status = child.wait().expect("wait");
+    assert_eq!(status.code(), Some(0), "the host outlived the lease");
+    line
+}
+
+#[test]
+fn the_setup_surface_opens_on_the_listener_this_launch_bound() {
+    let line = one_launch_handshake();
+    let body: serde_json::Value = serde_json::from_str(line.trim_end()).expect("handshake JSON");
+    let origin = body["origin"].as_str().expect("origin");
+    let hostport = origin
+        .strip_prefix("http://")
+        .unwrap_or(origin)
+        .trim_end_matches('/');
+    // host.md §4.3: the address the process bound is the address the credential-
+    // writing setup surface is opened on, and it is a loopback one.
+    assert_eq!(
+        reasonix_assembly::host::provider_setup_for_listener(hostport),
+        reasonix_assembly::host::ProviderSetup::Open(hostport.to_owned()),
+        "the launch bound {hostport}, which opens no setup surface"
+    );
+}
