@@ -207,7 +207,7 @@ pub fn save_user_config(
     resolved: &Path,
 ) -> Result<(), crate::preserve::PreserveError> {
     crate::preserve::write_user_config(cfg, logical, resolved, |body| {
-        write_config_file_resolved(resolved, body, true)
+        write_config_file_resolved(resolved, body.as_bytes(), true)
     })
 }
 

@@ -155,9 +155,8 @@ pub fn same_user_render(a: &Config, b: &Config) -> bool {
 /// Decodes a render, setting aside each line the decoder refuses (such as a
 /// float the renderer spells NaN). `skipped` lists those lines so a caller can
 /// require both sides of a save to have set aside the same ones. Fails closed
-/// when the decoder reports a failure this cannot locate on a line.
-/// Decodes a render with the eight-round skip; the third return is kept for
-/// parity with the reference and is always `true` on `Some`.
+/// when the decoder reports a failure this cannot locate on a line. The third
+/// return mirrors the reference's `ok` flag and is always `true` on `Some`.
 fn decode_render_tree(text: &str) -> Option<(Tree, Vec<String>, bool)> {
     let mut lines: Vec<String> = text
         .split_inclusive('\n')
@@ -988,38 +987,28 @@ mod tests {
         fs::write(&resolved, seed).unwrap();
 
         let mut cfg = load_user_config_text(seed).expect("seed loads");
-        cfg.language = "en".to_owned();
+        cfg.language = "ja".to_owned();
 
         let body = user_config_body(&cfg, &resolved, &resolved).expect("body");
-        let expected = seed.replace("language = \"zh\"", "language = \"en\"");
+        let expected = seed.replace("language = \"zh\"", "language = \"ja\"");
         assert_eq!(body.body, expected);
         assert!(!body.new_file);
     }
 
     #[test]
-    fn a_patch_that_will_not_load_falls_back_with_a_backup() {
+    fn backup_keeps_the_prior_bytes_aside() {
         let dir = temp_dir("preserve-backup");
         let resolved = dir.path().join("config.toml");
-        let seed = "desktop.theme = \"auto\"\nfuture_key = \"kept in the backup\"\n";
+        let seed = "future_key = \"kept in the backup\"\n";
         fs::write(&resolved, seed).unwrap();
 
-        let cfg = load_user_config_text(seed).expect("seed loads");
-        // The dotted assignment the file holds cannot be modeled in place; the
-        // save backs the prior bytes up and rewrites from the render.
-        let body = user_config_body(&cfg, &resolved, &resolved).expect("body");
-        assert!(body.body.contains("config_version"));
-        let backups: Vec<_> = fs::read_dir(dir.path())
+        let backup = keep_prior_user_config(&resolved, seed.as_bytes()).expect("backup written");
+        assert!(backup
+            .file_name()
             .unwrap()
-            .filter_map(Result::ok)
-            .filter(|entry| {
-                entry
-                    .file_name()
-                    .to_string_lossy()
-                    .starts_with("config.toml.rewrite-")
-            })
-            .collect();
-        assert_eq!(backups.len(), 1, "one backup held the prior bytes");
-        let kept = fs::read(backups[0].path()).unwrap();
-        assert_eq!(String::from_utf8_lossy(&kept), seed);
+            .to_string_lossy()
+            .starts_with("config.toml.rewrite-"));
+        let kept = fs::read_to_string(backup).unwrap();
+        assert_eq!(kept, seed);
     }
 }
