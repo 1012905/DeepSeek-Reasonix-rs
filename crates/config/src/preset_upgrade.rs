@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use reasonix_contract::pricing::amount::currency_symbol;
 use reasonix_contract::pricing::rates::{RateCard, current_rate};
 
-use crate::effort::{PROTOCOL_DEEPSEEK, PROTOCOL_OPENAI};
+use crate::effort::{PROTOCOL_DEEPSEEK, PROTOCOL_OPENAI, normalized_effort_levels};
 use crate::provider::{Pricing, ProviderEntry, ProviderModelOverride};
 
 // ---------------------------------------------------------------------------
@@ -914,6 +914,221 @@ impl ShippedPreset {
         }
         true
     }
+
+    /// Move one entry onto the preset. The catalog is replaced — the guard
+    /// established the entry still lists what we put there — while the
+    /// per-model settings are only filled where they are missing, never over
+    /// a value somebody chose.
+    fn upgrade(&self, entry: &mut ProviderEntry, canonical: &ProviderEntry) -> bool {
+        let added = added_models(&entry.models, &canonical.models);
+        let mut changed = false;
+        if !self.kind.is_empty()
+            && !entry
+                .kind
+                .trim()
+                .eq_ignore_ascii_case(canonical.kind.trim())
+        {
+            entry.kind = canonical.kind.clone();
+            changed = true;
+        }
+        if entry.models != canonical.models {
+            entry.models = canonical.models.clone();
+            changed = true;
+        }
+        // Only a shape that named its window moves one. Where the window was
+        // not part of what identified the shape, the number on the entry is the
+        // user's: they narrowed a context on purpose and an upgrade may not
+        // widen it back.
+        if self.window.is_some()
+            && canonical.context_window > 0
+            && entry.context_window != canonical.context_window
+        {
+            entry.context_window = canonical.context_window;
+            changed = true;
+        }
+        // The guard held the shipped default, so it moves with the shape; any
+        // other default is a choice and stays while its model is still listed.
+        let shipped_default = !self.default.is_empty() && entry.default == self.default;
+        if !canonical.default.is_empty()
+            && entry.default != canonical.default
+            && (shipped_default || !entry.has_model(&entry.default))
+        {
+            entry.default = canonical.default.clone();
+            changed = true;
+        }
+        // Only the models this upgrade adds are marked image-taking, and only
+        // where the preset says they are. vision_models narrows; widening it
+        // to the preset's whole list would send images to models nobody
+        // ticked.
+        if let Some(vision) = self.upgraded_vision_models(entry, canonical, &added) {
+            entry.vision_models = vision;
+            changed = true;
+        }
+        if merge_missing_model_overrides(entry, &canonical.model_overrides) {
+            changed = true;
+        }
+        if merge_missing_prices(entry, &canonical.prices, &added) {
+            changed = true;
+        }
+        changed
+    }
+
+    /// Mark the added models the preset calls image-taking, ordering the
+    /// result the way the preset states it so a second pass reads the same as
+    /// the first. Anything the user added that the preset does not know keeps
+    /// its place after them. An upgrade that adds nothing leaves the list
+    /// exactly as it was, reordering included.
+    fn upgraded_vision_models(
+        &self,
+        entry: &ProviderEntry,
+        canonical: &ProviderEntry,
+        added: &[String],
+    ) -> Option<Vec<String>> {
+        // A missing list is "never said" and ours to fill; the list we shipped
+        // is ours to move. Anything else they chose — an explicitly empty list
+        // most of all, which says no model here reads images and must survive —
+        // stays. The Rust schema flattens a missing list and an explicit empty
+        // list into one Vec; the explicit-empty distinction is a known schema
+        // gap the edit-load surface will have to restore.
+        if !entry.vision_models.is_empty()
+            && !(self
+                .vision
+                .is_some_and(|shape| string_slices_equal(&entry.vision_models, shape)))
+        {
+            return None;
+        }
+        let mut marks = false;
+        for model in added {
+            if canonical.vision_models.contains(model) && !has_vision_model(entry, model) {
+                marks = true;
+            }
+        }
+        if !marks {
+            return None;
+        }
+        let mut out: Vec<String> = Vec::new();
+        for model in &canonical.vision_models {
+            if has_vision_model(entry, model) || added.contains(model) {
+                out.push(model.clone());
+            }
+        }
+        for model in &entry.vision_models {
+            if !out.contains(model) {
+                out.push(model.clone());
+            }
+        }
+        Some(out)
+    }
+}
+
+/// Whether `model` reads images, case-insensitively on the trimmed ids
+/// (vision.go HasVisionModel).
+fn has_vision_model(entry: &ProviderEntry, model: &str) -> bool {
+    let model = model.trim();
+    if model.is_empty() {
+        return false;
+    }
+    entry
+        .vision_models
+        .iter()
+        .any(|candidate| candidate.trim().eq_ignore_ascii_case(model))
+}
+
+/// What the preset lists and the entry did not.
+fn added_models(before: &[String], after: &[String]) -> Vec<String> {
+    after
+        .iter()
+        .filter(|model| !before.contains(model))
+        .cloned()
+        .collect()
+}
+
+/// Price the models an upgrade adds, only where the entry holds no price for
+/// them. A rate somebody wrote down is theirs to keep.
+fn merge_missing_prices(
+    entry: &mut ProviderEntry,
+    defaults: &BTreeMap<String, Pricing>,
+    added: &[String],
+) -> bool {
+    let mut changed = false;
+    for model in added {
+        let Some(fallback) = defaults.get(model) else {
+            continue;
+        };
+        if entry.prices.contains_key(model) {
+            continue;
+        }
+        entry.prices.insert(model.clone(), fallback.clone());
+        changed = true;
+    }
+    changed
+}
+
+/// Fill in what the preset states and the entry does not — field by field,
+/// never over a value already set. An override is where a user says what a
+/// model may do, and an upgrade that overwrote one would answer a deliberate
+/// narrowing by widening it straight back.
+fn merge_missing_model_overrides(
+    entry: &mut ProviderEntry,
+    defaults: &BTreeMap<String, ProviderModelOverride>,
+) -> bool {
+    if defaults.is_empty() {
+        return false;
+    }
+    let mut changed = false;
+    for (key, fallback) in defaults {
+        // Matched case-insensitively against what is already there: a model id
+        // spelled differently would otherwise get a second key, and then the
+        // model has two answers and no rule for which one wins.
+        let target = entry
+            .model_overrides
+            .keys()
+            .find(|existing| existing.trim().eq_ignore_ascii_case(key.as_str()))
+            .cloned()
+            .unwrap_or_else(|| key.clone());
+        let mut override_ = entry
+            .model_overrides
+            .get(&target)
+            .cloned()
+            .unwrap_or_default();
+        let mut touched = false;
+        if override_.reasoning_protocol.trim().is_empty()
+            && !fallback.reasoning_protocol.trim().is_empty()
+        {
+            override_.reasoning_protocol = fallback.reasoning_protocol.clone();
+            touched = true;
+        }
+        if override_.supported_efforts.is_empty() && !fallback.supported_efforts.is_empty() {
+            override_.supported_efforts = fallback.supported_efforts.clone();
+            touched = true;
+        }
+        if override_.default_effort.trim().is_empty()
+            && !fallback.default_effort.trim().is_empty()
+            && normalized_effort_levels(&override_.supported_efforts)
+                .contains(&fallback.default_effort)
+        {
+            override_.default_effort = fallback.default_effort.clone();
+            touched = true;
+        }
+        if override_.context_window <= 0 && fallback.context_window > 0 {
+            override_.context_window = fallback.context_window;
+            touched = true;
+        }
+        if override_.max_output_tokens == 0 && fallback.max_output_tokens != 0 {
+            override_.max_output_tokens = fallback.max_output_tokens;
+            touched = true;
+        }
+        if override_.vision.is_none() && fallback.vision.is_some() {
+            override_.vision = fallback.vision;
+            touched = true;
+        }
+        if !touched {
+            continue;
+        }
+        entry.model_overrides.insert(target, override_);
+        changed = true;
+    }
+    changed
 }
 
 #[cfg(test)]
@@ -1033,5 +1248,142 @@ mod tests {
         responses.preset_id = "openai".to_owned();
         responses.kind = "responses".to_owned();
         assert!(!shape.matches(&responses, &canonical));
+    }
+
+    fn shape_by_id(id: &str) -> &'static ShippedPreset {
+        SHIPPED_PRESETS
+            .iter()
+            .find(|shape| shape.preset_id == id)
+            .expect("shipped shape")
+    }
+
+    fn legacy_held(
+        id: &str,
+        models: &[&str],
+        mutate: impl FnOnce(&mut ProviderEntry),
+    ) -> ProviderEntry {
+        let mut entry = curated_canonical(id).expect("canonical preset");
+        entry.preset_id = id.to_owned();
+        entry.models = models.iter().map(|model| (*model).to_owned()).collect();
+        mutate(&mut entry);
+        entry
+    }
+
+    #[test]
+    fn added_models_only_lists_what_the_preset_gained() {
+        let before: Vec<String> = LEGACY_MIMO_MODELS.iter().map(|m| m.to_string()).collect();
+        let after: Vec<String> = MIMO_PAYG_MODELS.iter().map(|m| m.to_string()).collect();
+        assert_eq!(
+            added_models(&before, &after),
+            vec![
+                "mimo-v2.6-pro",
+                "mimo-v2.6-flash",
+                "mimo-v2.6-pro-ultraspeed"
+            ]
+        );
+    }
+
+    #[test]
+    fn opencode_go_upgrade_adds_kimi_k3_but_keeps_held_settings() {
+        let shape = shape_by_id("opencode-go");
+        let canonical = curated_canonical("opencode-go").expect("opencode-go canonical");
+        let mut entry = legacy_held("opencode-go", LEGACY_OPENCODE_GO_MODELS, |entry| {
+            entry.api_key_env = "CUSTOM_OPENCODE_GO_KEY".to_owned();
+            entry.context_window = 256_000;
+            entry.vision_models.clear();
+            entry.model_overrides.insert(
+                "deepseek-v4-pro".to_owned(),
+                ProviderModelOverride {
+                    reasoning_protocol: PROTOCOL_DEEPSEEK.to_owned(),
+                    supported_efforts: vec!["high".to_owned(), "max".to_owned()],
+                    default_effort: "high".to_owned(),
+                    ..ProviderModelOverride::default()
+                },
+            );
+        });
+
+        assert!(shape.upgrade(&mut entry, &canonical));
+        assert_eq!(entry.models, canonical.models);
+        assert!(entry.has_model("kimi-k3"));
+        assert!(has_vision_model(&entry, "kimi-k3"));
+
+        let k3 = entry
+            .model_overrides
+            .get("kimi-k3")
+            .expect("kimi-k3 override");
+        assert_eq!(k3.reasoning_protocol, PROTOCOL_OPENAI);
+        assert_eq!(k3.supported_efforts, vec!["high", "max"]);
+        assert_eq!(k3.default_effort, "max");
+        assert_eq!(k3.context_window, 1_048_576);
+
+        // The held DeepSeek override, key, key env and window all survive.
+        let held = entry
+            .model_overrides
+            .get("deepseek-v4-pro")
+            .expect("held deepseek override");
+        assert_eq!(held.reasoning_protocol, PROTOCOL_DEEPSEEK);
+        assert_eq!(held.supported_efforts, vec!["high", "max"]);
+        assert_eq!(entry.api_key_env, "CUSTOM_OPENCODE_GO_KEY");
+        assert_eq!(entry.context_window, 256_000);
+    }
+
+    #[test]
+    fn mimo_upgrade_moves_catalog_default_window_and_prices_only_for_new_models() {
+        let shape = shape_by_id("mimo-api");
+        let canonical = curated_canonical("mimo-api").expect("mimo-api canonical");
+        let mut entry = legacy_held("mimo-api", LEGACY_MIMO_MODELS, |entry| {
+            entry.vision_models = LEGACY_MIMO_VISION.iter().map(|m| (*m).to_owned()).collect();
+            entry.default = "mimo-v2.5-pro".to_owned();
+            entry.context_window = LEGACY_MIMO_WINDOW;
+            entry.prices.insert(
+                "mimo-v2.5-pro".to_owned(),
+                Pricing {
+                    input: 9.0,
+                    ..Pricing::default()
+                },
+            );
+        });
+
+        assert!(shape.upgrade(&mut entry, &canonical));
+        assert_eq!(entry.models, canonical.models);
+        assert_eq!(entry.default, "mimo-v2.6-pro");
+        assert_eq!(entry.context_window, MIMO_CONTEXT_WINDOW);
+        assert_eq!(entry.vision_models, vec!["mimo-v2.5"]);
+
+        // The held rate stays; the added models take the preset's price book.
+        assert_eq!(entry.prices["mimo-v2.5-pro"].input, 9.0);
+        let pro = entry.prices.get("mimo-v2.6-pro").expect("v2.6-pro price");
+        assert_eq!(pro.input, 3.0);
+        assert_eq!(pro.output, 6.0);
+        assert_eq!(pro.cache_hit, 0.025);
+        assert_eq!(pro.currency, "¥");
+        let flash = entry
+            .prices
+            .get("mimo-v2.6-flash")
+            .expect("v2.6-flash price");
+        assert_eq!(flash.input, 1.0);
+        assert_eq!(flash.output, 2.0);
+    }
+
+    #[test]
+    fn override_merge_fills_missing_fields_and_keeps_the_entry_key_spelling() {
+        let shape = shape_by_id("opencode-go");
+        let canonical = curated_canonical("opencode-go").expect("opencode-go canonical");
+        let mut entry = legacy_held("opencode-go", LEGACY_OPENCODE_GO_MODELS, |entry| {
+            entry.vision_models.clear();
+            entry
+                .model_overrides
+                .insert("Kimi-K2.6".to_owned(), ProviderModelOverride::default());
+        });
+
+        shape.upgrade(&mut entry, &canonical);
+        assert!(entry.model_overrides.contains_key("Kimi-K2.6"));
+        let held = entry
+            .model_overrides
+            .get("Kimi-K2.6")
+            .expect("preserved spelling");
+        assert_eq!(held.reasoning_protocol, PROTOCOL_OPENAI);
+        assert_eq!(held.supported_efforts, vec!["low", "medium", "high"]);
+        assert_eq!(held.default_effort, "high");
     }
 }
