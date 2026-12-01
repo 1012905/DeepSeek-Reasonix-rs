@@ -1261,5 +1261,50 @@
         "title"
       ]
     }
+  },
+  "vocab": {
+    "notice_audience": [
+      "",
+      "operator"
+    ],
+    "notice_level": [
+      "info",
+      "warn"
+    ],
+    "retry_scope": [
+      "headers",
+      "stream"
+    ],
+    "stream_attempt_action": [
+      "begin",
+      "discard",
+      "commit"
+    ],
+    "stream_attempt_reason": [
+      "connection_reset",
+      "premature_eof",
+      "idle_timeout"
+    ],
+    "subagent_channel": [
+      "reasonix.subagent.status",
+      "reasonix.subagent.reasoning",
+      "reasonix.subagent.text",
+      "reasonix.subagent.notice"
+    ],
+    "subagent_prefix": [
+      "reasonix.subagent."
+    ],
+    "tool_issuer": [
+      "model",
+      "host",
+      "user",
+      "provider"
+    ],
+    "turn_phase": [
+      "working",
+      "checking",
+      "verifying",
+      "reviewing"
+    ]
   }
 }

@@ -69,6 +69,15 @@ impl<W: Write> ShellOwner<W> {
     }
 }
 
+/// What a clicked toast runs: the line the shell keeps, then the ask only the
+/// shell can answer, because it is the one process that can raise its window.
+pub fn toast_clicked<W: Write>(owner: &ShellOwner<W>, logs: &mut dyn Write) {
+    let _ = writeln!(logs, "notify: toast clicked");
+    if let Err(err) = owner.ask(ACT_SHOW) {
+        let _ = writeln!(logs, "notify: toast click could not reach the shell: {err}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,5 +152,60 @@ mod tests {
         fn flush(&mut self) -> std::io::Result<()> {
             self.0.lock().unwrap().flush()
         }
+    }
+
+    struct Blocked;
+
+    impl Write for Blocked {
+        fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "the shell is gone",
+            ))
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_toast_click_asks_the_shell_to_show_its_window() {
+        let buf = Arc::new(Mutex::new(Vec::new()));
+        let mut logs = Vec::new();
+        toast_clicked(&ShellOwner::new(SharedWriter(buf.clone())), &mut logs);
+        assert_eq!(
+            String::from_utf8(buf.lock().unwrap().clone()).unwrap(),
+            "{\"act\":\"show\"}\n"
+        );
+        assert_eq!(String::from_utf8(logs).unwrap(), "notify: toast clicked\n");
+    }
+
+    #[test]
+    fn a_toast_click_that_could_not_reach_the_shell_says_so() {
+        let mut logs = Vec::new();
+        toast_clicked(&ShellOwner::new(Blocked), &mut logs);
+        let body = String::from_utf8(logs).unwrap();
+        assert!(body.starts_with("notify: toast clicked\n"), "{body}");
+        assert!(
+            body.contains("notify: toast click could not reach the shell: ask the shell to show"),
+            "{body}"
+        );
+    }
+
+    #[test]
+    fn preparing_for_update_writes_nothing() {
+        let buf = Arc::new(Mutex::new(Vec::new()));
+        ShellOwner::new(SharedWriter(buf.clone())).prepare_for_update();
+        assert!(buf.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn ending_the_application_asks_the_shell_to_quit() {
+        let buf = Arc::new(Mutex::new(Vec::new()));
+        ShellOwner::new(SharedWriter(buf.clone())).end_application();
+        assert_eq!(
+            String::from_utf8(buf.lock().unwrap().clone()).unwrap(),
+            "{\"act\":\"quit\"}\n"
+        );
     }
 }

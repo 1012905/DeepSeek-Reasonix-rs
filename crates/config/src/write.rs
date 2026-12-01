@@ -53,9 +53,18 @@ pub enum WriteError {
 /// inside the project root, including for `.reasonix/reasonix.toml`.
 pub fn write_config_file(path: &Path, body: &[u8], user_config: bool) -> Result<(), WriteError> {
     let resolved = resolve_config_write_path(path, user_config)?;
+    write_config_file_resolved(&resolved, body, user_config)
+}
+
+/// Writes the exact resolved target held by a config edit transaction.
+pub(crate) fn write_config_file_resolved(
+    path: &Path,
+    body: &[u8],
+    user_config: bool,
+) -> Result<(), WriteError> {
     let perm = config_file_perm(user_config);
-    atomic_write_file(&resolved, body, perm).map_err(|error| WriteError::Write {
-        resolved: resolved.to_string_lossy().into_owned(),
+    atomic_write_file(path, body, perm).map_err(|error| WriteError::Write {
+        resolved: path.to_string_lossy().into_owned(),
         message: error.to_string(),
     })
 }
@@ -189,8 +198,23 @@ fn path_within_root(root: &Path, path: &Path) -> bool {
     }
 }
 
+/// Saves `cfg` to the user config at `resolved`, routing through the
+/// save-by-patch preserve path (CONFIG-030, `preserve.rs`). The chosen body is
+/// written atomically; a body that will not load leaves the file unchanged.
+pub fn save_user_config(
+    cfg: &crate::model::Config,
+    logical: &Path,
+    resolved: &Path,
+) -> Result<(), crate::preserve::PreserveError> {
+    crate::preserve::write_user_config(cfg, logical, resolved, |body| {
+        write_config_file_resolved(resolved, body.as_bytes(), true)
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    use super::write_config_file_resolved;
     use super::{
         PROJECT_CONFIG_PERM, USER_CONFIG_PERM, WriteError, config_file_perm,
         resolve_config_write_path, write_config_file,
@@ -308,6 +332,26 @@ mod tests {
         assert!(error.is_err(), "a broken link must fail closed");
         assert!(
             fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pinned_write_replaces_a_later_link_instead_of_following_it() {
+        let dir = temp_dir("write-pinned-link-swap");
+        let path = dir.join("config.toml");
+        let resolved = resolve_config_write_path(&path, true).expect("resolve missing target");
+        let decoy = dir.join("decoy.toml");
+        fs::write(&decoy, "old\n").unwrap();
+        std::os::unix::fs::symlink(&decoy, &path).unwrap();
+        write_config_file_resolved(&resolved, b"pinned\n", true).expect("pinned write");
+        assert_eq!(fs::read(&decoy).unwrap(), b"old\n");
+        assert_eq!(fs::read(&path).unwrap(), b"pinned\n");
+        assert!(
+            !fs::symlink_metadata(&path)
                 .unwrap()
                 .file_type()
                 .is_symlink()

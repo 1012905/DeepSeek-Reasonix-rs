@@ -32,11 +32,9 @@ pub fn turn_emit_pipeline(broadcaster: Arc<Broadcaster>, mark_diffs: bool) -> Ar
 /// collaborator the host installs on the hub's open machine; the runtime
 /// spec (endpoint/key/model/prompt) comes from the serve config edge.
 ///
-/// `approval` is the posture the resolved configuration named, or `None`
-/// when it named none — the headless default. Booleans are not a posture:
-/// the value comes from [reasonix_config::Config]'s own accessor, so a
-/// setting this host does not recognise cannot silently open a prompt the
-/// user never asked for, or approve a call they never saw.
+/// `approval` is the desktop runtime's resolved posture. `None` is reserved for
+/// non-desktop callers that intentionally keep the legacy headless bootstrap;
+/// the published desktop host always supplies one.
 pub struct PaneKit {
     mark_diffs: bool,
     approval: Option<ApprovalConfig>,

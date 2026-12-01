@@ -126,6 +126,7 @@ pub(crate) async fn runtime_submit(
     // Go reads the first JSON value straight off the stream; the bounded
     // read stands in for that (the composer's lines are small — the strict
     // decode's cap bounds this route too).
+    let in_process = crate::inprocess::from_in_process(&request);
     let raw = match axum::body::to_bytes(request.into_body(), crate::refuse::BODY_LIMIT).await {
         Ok(raw) => raw,
         Err(_) => return crate::refuse::missing_field("input"),
@@ -154,10 +155,11 @@ pub(crate) async fn runtime_submit(
         return not_in_this_build("chip submission is not part of this build");
     }
     let trimmed = body.input.trim_start();
-    if trimmed.starts_with('!') {
-        // Every request this build serves arrives off a socket — the
-        // in-process mark does not exist (Go `refuseNetworkShell`), so a `!`
-        // line is refused whatever localShell says.
+    if trimmed.starts_with('!') && !in_process {
+        // A `!` command runs unconfined, which is a grant only a frontend in
+        // the kernel's own process holds (Go `refuseNetworkShell`). The mark is
+        // a transport extension, so localShell and every header a socket client
+        // can send say nothing here.
         return refuse_response(
             StatusCode::FORBIDDEN,
             &Reason::new(
@@ -165,6 +167,9 @@ pub(crate) async fn runtime_submit(
                 "shell commands are unavailable over HTTP",
             ),
         );
+    }
+    if trimmed.starts_with('!') {
+        return not_in_this_build("shell execution is not part of this build");
     }
     if trimmed.starts_with('/') {
         // Go intercepts three settings verbs at this handler and hands the
@@ -289,6 +294,8 @@ mod tests {
             session_dir: String::new(),
             label: "t".to_owned(),
             approval: None,
+            policy: reasonix_agent::approval::Policy::default(),
+            memory: None,
         })
     }
 
@@ -417,6 +424,33 @@ mod tests {
         )
         .await;
         assert_eq!(response.status(), StatusCode::ACCEPTED);
+    }
+
+    #[tokio::test]
+    async fn a_shell_line_from_the_in_process_transport_is_not_a_network_refusal() {
+        // The grant belongs to the transport, not to the body or a header: the
+        // same line off a socket is the 403, and through the in-process client
+        // it reaches the shell machine (unported) instead of refusing.
+        let client =
+            crate::inprocess::InProcessClient::new(command_router(Some(dead_controller())));
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(
+            axum::http::header::CONTENT_TYPE,
+            axum::http::HeaderValue::from_static("application/json"),
+        );
+        let response = client
+            .request(
+                axum::http::Method::POST,
+                "/submit",
+                headers,
+                Body::from(br#"{"input":"!ls"}"#.to_vec()),
+            )
+            .await;
+        assert_ne!(response.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            text_of(response).await,
+            "shell execution is not part of this build\n"
+        );
     }
 
     #[tokio::test]

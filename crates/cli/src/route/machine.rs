@@ -542,7 +542,7 @@ pub(crate) fn sessions_command(rest: &[String]) -> CliOutcome {
             "--json" => {
                 flags.values.push(("json".to_owned(), "true".to_owned()));
             }
-            "--apply" => {
+            "--apply" if verb == "cleanup" => {
                 flags.values.push(("apply".to_owned(), "true".to_owned()));
             }
             "--dir" => {

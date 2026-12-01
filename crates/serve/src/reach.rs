@@ -1,0 +1,674 @@
+//! Who a request reached the kernel from (Go `reach.go` + `host_routes.go`).
+//! Two authorities, decided by declared tables: the window's own, and a paired
+//! device's, which holds what a networked client holds and no more.
+
+use axum::extract::Request;
+use axum::http::{Method, StatusCode};
+use axum::middleware::Next;
+use axum::response::Response;
+
+use crate::refuse::{DEVICE_HOST_ONLY, Reason, refuse_response};
+
+/// The paired device a request arrived through (Go `deviceReach`). Only the
+/// device gate inserts it, so nothing a socket client sends can claim it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceReach {
+    /// The pairing's id; empty for an unpaired device loading the shell.
+    pub id: String,
+    /// The number the host listed it under when the request arrived.
+    pub ordinal: i64,
+}
+
+/// Go `withDeviceReach`.
+pub fn mark_device_reach(request: &mut Request, id: impl Into<String>, ordinal: i64) {
+    request.extensions_mut().insert(DeviceReach {
+        id: id.into(),
+        ordinal,
+    });
+}
+
+/// Go `DeviceOf`.
+pub fn device_of(request: &Request) -> Option<&DeviceReach> {
+    request.extensions().get::<DeviceReach>()
+}
+
+/// Go `hostReach`: the authority of the machine behind the window, rather
+/// than a device paired with it.
+pub fn host_reach(request: &Request) -> bool {
+    device_of(request).is_none()
+}
+
+/// One method/path pair of a declared route table (Go `hostRoute`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RoutePattern {
+    pub method: &'static str,
+    pub path: &'static str,
+}
+
+/// Go `hostOnlyRoutes` (host_routes.go:16-44): routes that send data off this
+/// machine, destroy it, or act for the account the window is signed in as.
+pub const HOST_ONLY_ROUTES: &[RoutePattern] = &[
+    RoutePattern {
+        method: "GET",
+        path: "/git/push",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/git/push",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/changes/discard",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/feedback/board/me",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/feedback/board/join",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/feedback/board/leave",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/plugins/install",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/plugins/enabled",
+    },
+    RoutePattern {
+        method: "DELETE",
+        path: "/plugins/{name}",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/mcp/install",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/mcp/trust",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/mcp/enabled",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/mcp/load",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/mcp/follow",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/mcp/upgrade",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/hooks",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/market/install",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/market/mine/install",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/workspace-trust",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/terminals/shells",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/terminals",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/terminals",
+    },
+    RoutePattern {
+        method: "DELETE",
+        path: "/terminals/{id}",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/terminals/{id}/restart",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/terminals/{id}/resize",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/terminals/{id}/input",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/terminals/{id}/stream",
+    },
+];
+
+/// Go `hostMux` (hub.go:556-580 and the eight families registered there):
+/// what acts on the machine behind the window, or dials onward from it.
+pub const WINDOW_ROUTES: &[RoutePattern] = &[
+    RoutePattern {
+        method: "GET",
+        path: "/host/capabilities",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/host/pick-folder",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/host/workspaces/locate",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/remotes",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/remotes",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/remotes/candidates",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/remotes/wsl",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/remotes/{host}/tree",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/remotes/{host}/dirs",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/remotes/{host}/probe",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/remotes/{host}/workspaces",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/remotes/{host}/workspaces/remove",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/remotes/{host}/place",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/remotes/{host}/sessions/archive",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/remotes/{host}/sessions/pin",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/remotes/{host}/sessions/remove",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/remotes/{host}/sessions/viewed",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/remotes/remove",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/remotes/open",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/tray/running",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/tray/state",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/tray/prefs",
+    },
+    RoutePattern {
+        method: "PUT",
+        path: "/tray/prefs",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/notifications",
+    },
+    RoutePattern {
+        method: "PUT",
+        path: "/notifications",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/notifications/feedback-reply",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/browser-host/stream",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/browser-host/frames",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/update/install",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/update/install",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/update/cancel",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/update/health",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/update/restart",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/asks",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/asks/{id}/answer",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/share",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/share/remember",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/share/remember",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/share/close",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/share/cloud-offer",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/share/offer",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/share/open",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/share/port",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/share/revoke",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/host/open-with",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/host/open-with",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/studio/logs",
+    },
+];
+
+/// Go `refuseDevice`'s sentence.
+const HOST_ONLY_MESSAGE: &str = "a paired device cannot use this";
+
+/// The 404 a window-only route answers a paired device with. A frontend
+/// already reads a 404 as a kernel with no window.
+pub fn device_host_only() -> Response {
+    refuse_response(
+        StatusCode::NOT_FOUND,
+        &Reason::new(DEVICE_HOST_ONLY, HOST_ONLY_MESSAGE),
+    )
+}
+
+/// Go `routeMatches`: segment by segment, a `{name}` segment matching any one.
+fn route_matches(pattern: &str, path: &str) -> bool {
+    let want: Vec<&str> = pattern.split('/').collect();
+    let got: Vec<&str> = path.split('/').collect();
+    if want.len() != got.len() {
+        return false;
+    }
+    want.into_iter()
+        .zip(got)
+        .all(|(w, g)| w == g || (w.starts_with('{') && !g.is_empty()))
+}
+
+/// Go `path.Clean("/" + p)`: empty segments and `.` collapse, `..` pops.
+fn clean_path(path: &str) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    for seg in path.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    if out.is_empty() {
+        return "/".to_owned();
+    }
+    format!("/{}", out.join("/"))
+}
+
+/// Go `hostOnlyRoute`'s prefix step: a pane's request arrives under `/rt/{id}/`
+/// and is judged on the route it names inside that runtime.
+fn without_runtime_prefix(path: &str) -> String {
+    let Some(rest) = path.strip_prefix("/rt/") else {
+        return path.to_owned();
+    };
+    match rest.split_once('/') {
+        Some((_id, tail)) => format!("/{tail}"),
+        None => path.to_owned(),
+    }
+}
+
+/// One table read, as Go reads it: HEAD judged as the GET it stands for.
+fn table_matches(table: &[RoutePattern], method: &Method, path: &str) -> bool {
+    let method = if method == Method::HEAD {
+        "GET"
+    } else {
+        method.as_str()
+    };
+    let path = without_runtime_prefix(&clean_path(path));
+    table
+        .iter()
+        .any(|r| r.method == method && route_matches(r.path, &path))
+}
+
+/// Go `hostOnlyRoute`.
+pub fn host_only_route(method: &Method, path: &str) -> bool {
+    table_matches(HOST_ONLY_ROUTES, method, path)
+}
+
+/// Whether the window's own mux answers this method/path.
+pub fn window_route(method: &Method, path: &str) -> bool {
+    table_matches(WINDOW_ROUTES, method, path)
+}
+
+/// Go `refuseDevice(w, r)`: the refusal a handler puts in front of its work,
+/// before the request body is read or anything else starts.
+pub fn device_refusal(request: &Request) -> Option<Response> {
+    if host_reach(request) || !host_only_route(request.method(), request.uri().path()) {
+        return None;
+    }
+    Some(device_host_only())
+}
+
+/// Go `refuseDeviceBeforeForwarding`: the same list in front of a remote
+/// pane's proxy, which forwards with the host's own credential.
+pub async fn refuse_device_before_forwarding(request: Request, next: Next) -> Response {
+    if let Some(refusal) = device_refusal(&request) {
+        return refusal;
+    }
+    next.run(request).await
+}
+
+/// Go `hostOnly(hostMux, mux)`: devices reach the kernel mux, never the
+/// window's own. A route the host has not mounted in this build is still a
+/// window route — refusing is the direction that cannot leak.
+pub async fn host_only_split(request: Request, next: Next) -> Response {
+    if !host_reach(&request) && window_route(request.method(), request.uri().path()) {
+        return device_host_only();
+    }
+    next.run(request).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::routing::get;
+    use tower::ServiceExt as _;
+
+    fn request(method: Method, path: &str, device: Option<(&str, i64)>) -> Request {
+        let mut request = axum::extract::Request::builder()
+            .method(method)
+            .uri(path)
+            .body(Body::empty())
+            .expect("static request");
+        if let Some((id, ordinal)) = device {
+            mark_device_reach(&mut request, id, ordinal);
+        }
+        request
+    }
+
+    async fn served(router: axum::Router, request: Request) -> (StatusCode, serde_json::Value) {
+        let response = router.oneshot(request).await.expect("router call");
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        let json = serde_json::from_slice(&body).unwrap_or_default();
+        (status, json)
+    }
+
+    // The tables are the contract: an entry added, dropped or renamed on one
+    // side has to show up here before it can be missed in production.
+    #[test]
+    fn host_only_table_is_the_frozen_27_routes() {
+        assert_eq!(HOST_ONLY_ROUTES.len(), 27);
+        let entries: Vec<(&str, &str)> = HOST_ONLY_ROUTES
+            .iter()
+            .map(|r| (r.method, r.path))
+            .collect();
+        for (method, path) in [
+            ("GET", "/git/push"),
+            ("POST", "/git/push"),
+            ("POST", "/changes/discard"),
+            ("GET", "/feedback/board/me"),
+            ("POST", "/feedback/board/join"),
+            ("POST", "/feedback/board/leave"),
+            ("POST", "/plugins/install"),
+            ("POST", "/plugins/enabled"),
+            ("DELETE", "/plugins/{name}"),
+            ("POST", "/mcp/install"),
+            ("POST", "/mcp/trust"),
+            ("POST", "/mcp/enabled"),
+            ("POST", "/mcp/load"),
+            ("POST", "/mcp/follow"),
+            ("POST", "/mcp/upgrade"),
+            ("POST", "/hooks"),
+            ("POST", "/market/install"),
+            ("POST", "/market/mine/install"),
+            ("POST", "/workspace-trust"),
+            ("GET", "/terminals/shells"),
+            ("GET", "/terminals"),
+            ("POST", "/terminals"),
+            ("DELETE", "/terminals/{id}"),
+            ("POST", "/terminals/{id}/restart"),
+            ("POST", "/terminals/{id}/resize"),
+            ("POST", "/terminals/{id}/input"),
+            ("GET", "/terminals/{id}/stream"),
+        ] {
+            assert!(
+                entries.contains(&(method, path)),
+                "hostOnlyRoutes lost {method} {path}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_history_tool_window_stays_reachable_to_a_device() {
+        // Go leaves GET /history/tool/{id} off on purpose: it is a window onto
+        // what GET /history carries.
+        assert!(!host_only_route(&Method::GET, "/history/tool/t1"));
+        assert!(!host_only_route(&Method::GET, "/history"));
+    }
+
+    #[test]
+    fn matching_judges_structure_not_spelling() {
+        // HEAD is the GET it stands for; a wildcard takes one non-empty
+        // segment; a longer path is a different route.
+        assert!(host_only_route(&Method::HEAD, "/terminals/t1/stream"));
+        assert!(host_only_route(&Method::DELETE, "/plugins/my-plugin"));
+        assert!(!host_only_route(&Method::DELETE, "/plugins/"));
+        assert!(!host_only_route(&Method::DELETE, "/plugins/a/b"));
+        assert!(host_only_route(&Method::POST, "/rt/r1/terminals"));
+        assert!(host_only_route(&Method::GET, "/rt/r1/terminals/x1/stream"));
+        assert!(!host_only_route(&Method::POST, "/rt/r1"));
+        // path.Clean before matching: a doubled slash is the same route.
+        assert!(host_only_route(&Method::POST, "//git//push"));
+        assert!(host_only_route(&Method::GET, "/a/../git/push"));
+        // Method must agree, not merely the path.
+        assert!(!host_only_route(&Method::GET, "/hooks"));
+        assert!(!host_only_route(&Method::POST, "/terminals/shells"));
+    }
+
+    #[test]
+    fn clean_path_matches_go_path_clean() {
+        assert_eq!(clean_path("/git/push"), "/git/push");
+        assert_eq!(clean_path("//git//push"), "/git/push");
+        assert_eq!(clean_path("/a/../git"), "/git");
+        assert_eq!(clean_path("/"), "/");
+        assert_eq!(clean_path(""), "/");
+        assert_eq!(clean_path("/../x"), "/x");
+        assert_eq!(clean_path("/x/"), "/x");
+    }
+
+    #[test]
+    fn window_table_covers_the_host_mux_and_its_families() {
+        assert_eq!(WINDOW_ROUTES.len(), 47);
+        for (method, path) in [
+            ("GET", "/host/capabilities"),
+            ("POST", "/remotes/open"),
+            ("GET", "/remotes/{host}/tree"),
+            ("GET", "/tray/running"),
+            ("PUT", "/tray/prefs"),
+            ("POST", "/notifications/feedback-reply"),
+            ("GET", "/browser-host/stream"),
+            ("POST", "/update/restart"),
+            ("POST", "/asks/{id}/answer"),
+            ("POST", "/share/port"),
+            ("POST", "/host/open-with"),
+            ("GET", "/studio/logs"),
+        ] {
+            assert!(
+                WINDOW_ROUTES
+                    .iter()
+                    .any(|r| r.method == method && r.path == path),
+                "hostMux lost {method} {path}"
+            );
+        }
+        // The kernel mux is the device's surface: these stay off the list.
+        for path in ["/runtimes", "/tree", "/device", "/host/settings/theme"] {
+            assert!(
+                !WINDOW_ROUTES.iter().any(|r| r.path == path),
+                "{path} belongs to the kernel mux"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn the_split_refuses_a_device_and_passes_the_window() {
+        let app = axum::Router::new()
+            .route("/host/capabilities", get(|| async { "window" }))
+            .route("/runtimes", get(|| async { "kernel" }))
+            .fallback(get(|| async { "default" }))
+            .layer(axum::middleware::from_fn(host_only_split));
+        let device = request(Method::GET, "/host/capabilities", Some(("d1", 2)));
+        let (status, json) = served(app.clone(), device).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(json["code"], DEVICE_HOST_ONLY);
+        let pane_device = request(Method::GET, "/rt/r1/host/capabilities", Some(("d1", 2)));
+        let (status, json) = served(app.clone(), pane_device).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(json["code"], DEVICE_HOST_ONLY);
+        let window = request(Method::GET, "/host/capabilities", None);
+        let (status, _) = served(app.clone(), window).await;
+        assert_eq!(status, StatusCode::OK);
+        let kernel_path = request(Method::GET, "/runtimes", Some(("d1", 2)));
+        let (status, _) = served(app.clone(), kernel_path).await;
+        assert_eq!(status, StatusCode::OK, "devices reach the mux");
+    }
+
+    #[tokio::test]
+    async fn the_forwarding_guard_refuses_before_the_proxy_reads_the_body() {
+        let app = axum::Router::new()
+            .route(
+                "/git/push",
+                get(|| async { "forwarded" }).post(|| async { "forwarded" }),
+            )
+            .fallback(get(|| async { "other" }))
+            .layer(axum::middleware::from_fn(refuse_device_before_forwarding));
+        let (status, json) = served(
+            app.clone(),
+            request(Method::POST, "/git/push", Some(("d1", 1))),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(json["code"], DEVICE_HOST_ONLY);
+        let (status, _) = served(app.clone(), request(Method::POST, "/git/push", None)).await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, _) = served(
+            app.clone(),
+            request(Method::GET, "/history/tool/t1", Some(("d1", 1))),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    #[test]
+    fn reach_marks_read_off_the_request() {
+        let window = request(Method::GET, "/runtimes", None);
+        assert!(host_reach(&window));
+        assert_eq!(device_of(&window), None);
+        let device = request(Method::GET, "/runtimes", Some(("d1", 3)));
+        assert!(!host_reach(&device));
+        assert_eq!(
+            device_of(&device).map(|d| (d.id.as_str(), d.ordinal)),
+            Some(("d1", 3))
+        );
+        // A re-mark replaces the pairing rather than stacking one (Go's
+        // context value), so a gate that re-decides mid-request cannot hold
+        // two authorities at once.
+        let mut moved = request(Method::GET, "/runtimes", Some(("d1", 3)));
+        mark_device_reach(&mut moved, "d2", 4);
+        assert_eq!(
+            device_of(&moved).map(|d| (d.id.as_str(), d.ordinal)),
+            Some(("d2", 4))
+        );
+    }
+}

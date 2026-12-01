@@ -1,22 +1,36 @@
 //! `.mcp.json` load, merge, upsert and remove (docs/contracts/config.md §10.21;
-//! mcpjson.go).
+//! mcpjson.go), plus the source routing and install/remove orchestration for
+//! MCP entries (edit.go: `MCPConfigPathForEntry`, `UpsertPluginInSourceForRoot`,
+//! `InstallUserPluginForRoot`, `removePluginFromSourceForRootLocked`,
+//! `RemovePluginFromEffectiveSourceForRoot`).
 //!
 //! The project-root `.mcp.json` is Claude Code compatible: an `mcpServers` map
 //! whose specs map field-for-field onto `PluginEntry`. This slice parses the
 //! document, merges it over the TOML-declared plugins, and rewrites one server
 //! while preserving unrelated top-level fields and unknown per-server fields.
-//! File IO, the symlink access check, the temp-file atomic replace and the
-//! boot call site are wiring left to the integration layer (CONFIG-012 wip).
+//! The activation store itself lives outside this crate: the install path
+//! reaches it through the `activate` closure parameter, so the restore-on-failure
+//! ordering can be exercised with a recording closure.
 
 use std::collections::BTreeMap;
+use std::io;
+use std::path::{Path, PathBuf};
 
+use reasonix_core::fileencoding::read_file_utf8;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
+use crate::legacy::{LegacySourceError, apply_config_source_edits, plan_legacy_mcp_disable};
+use crate::model::Config;
 use crate::plugin::{
     PluginEntry, PluginSource, merge_disabled_tool_policies, normalize_plugin_command_line,
-    validate_disabled_tools,
+    plugin_entry_by_name, validate_disabled_tools,
 };
+use crate::render_scope::render_string_array;
+use crate::roots::RootEnv;
+use crate::surgery::{remove_toml_section, replace_toml_section};
+use crate::toml_lex::quote_toml_string;
+use crate::write::{WriteError, write_config_file};
 
 /// The project-root file Claude Code calls `.mcp.json`.
 pub const MCP_JSON_FILE: &str = ".mcp.json";
@@ -43,7 +57,7 @@ pub enum McpJsonError {
 /// carries (mcpjson.go mcpServerSpec).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
-struct McpServerSpec {
+pub(crate) struct McpServerSpec {
     #[serde(rename = "type")]
     kind: String,
     command: String,
@@ -81,6 +95,22 @@ fn spec_to_entry(name: &str, spec: McpServerSpec) -> PluginEntry {
     }
     let (normalized, _) = normalize_plugin_command_line(&entry);
     normalized
+}
+
+/// One server map to tagged entries, sorted by name (mcpjson.go
+/// specsToEntries): a map read from another tool's file has no order of its own.
+pub(crate) fn specs_to_entries(
+    specs: &BTreeMap<String, McpServerSpec>,
+    source: PluginSource,
+) -> Vec<PluginEntry> {
+    specs
+        .iter()
+        .map(|(name, spec)| {
+            let mut entry = spec_to_entry(name, spec.clone());
+            entry.source = source;
+            entry
+        })
+        .collect()
 }
 
 /// Validates an entry by transport (edit.go validatePlugin). Empty type means
@@ -474,6 +504,575 @@ pub fn merge_mcp_json(declared: &[PluginEntry], incoming: Vec<PluginEntry>) -> V
     out
 }
 
+// ---------------------------------------------------------------------------
+// Source routing and install/remove orchestration (edit.go).
+// ---------------------------------------------------------------------------
+
+const PROJECT_CONFIG_FILE: &str = "reasonix.toml";
+
+/// Go `resolveRoot`: an empty or `.` root stays at the current directory;
+/// anything else is cleaned.
+fn clean_root(root: &Path) -> PathBuf {
+    let text = root.to_string_lossy();
+    if text.trim().is_empty() || text.trim() == "." {
+        PathBuf::from(".")
+    } else {
+        crate::paths::clean_path(root)
+    }
+}
+
+/// Go `ProjectConfigPaths`: the root-level `reasonix.toml`, then the nested
+/// `.reasonix/reasonix.toml`, in precedence order.
+pub fn project_config_paths(root: &Path) -> Vec<PathBuf> {
+    let root = clean_root(root);
+    vec![
+        root.join(PROJECT_CONFIG_FILE),
+        root.join(".reasonix").join(PROJECT_CONFIG_FILE),
+    ]
+}
+
+/// Go `ProjectConfigPath`: an existing higher-priority candidate wins; only
+/// absence falls through to the nested copy; the root-level path stays as the
+/// creation target when neither exists. A non-NotFound stat error keeps the
+/// higher-priority path, matching the Lstat probe.
+pub fn project_config_path(root: &Path) -> PathBuf {
+    let candidates = project_config_paths(root);
+    for candidate in &candidates {
+        let present = !matches!(
+            std::fs::symlink_metadata(candidate),
+            Err(err) if err.kind() == io::ErrorKind::NotFound
+        );
+        if present {
+            return candidate.clone();
+        }
+    }
+    candidates[0].clone()
+}
+
+/// The project `.mcp.json` path: `<root>/.mcp.json` (mcpjson.go `mcpJSONFile`).
+pub fn project_mcp_json_path(root: &Path) -> PathBuf {
+    clean_root(root).join(MCP_JSON_FILE)
+}
+
+/// Every competing source path an install or effective-source removal must
+/// hold at once, deduplicated (edit.go `mcpConfigSourcePathsForRoot`).
+pub fn mcp_source_paths_for_root(binding: &RootEnv, root: &Path) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = Vec::new();
+    let mut add = |path: PathBuf| {
+        if path.as_os_str().is_empty() {
+            return;
+        }
+        let path = crate::paths::clean_path(&path);
+        if !paths
+            .iter()
+            .any(|seen| crate::roots::same_path(seen, &path))
+        {
+            paths.push(path);
+        }
+    };
+    for candidate in binding.user_config_candidate_paths() {
+        add(candidate);
+    }
+    for candidate in project_config_paths(root) {
+        add(candidate);
+    }
+    add(project_mcp_json_path(root));
+    add(binding.legacy_config_path());
+    paths
+}
+
+/// Where an entry's writable source lives (edit.go `MCPConfigPathForEntry`).
+/// Package entries have no writable path and answer the empty path.
+pub fn mcp_config_path_for_entry(binding: &RootEnv, root: &Path, entry: &PluginEntry) -> PathBuf {
+    match entry.source {
+        PluginSource::ProjectConfig => project_config_path(root),
+        PluginSource::ProjectMcpJson => project_mcp_json_path(root),
+        PluginSource::UserConfig => {
+            for candidate in binding.user_config_candidate_paths() {
+                if plugin_in_toml_file(&candidate, &entry.name) {
+                    return candidate;
+                }
+            }
+            binding.user_config_path()
+        }
+        PluginSource::LegacyUserConfig => binding.legacy_config_path(),
+        PluginSource::PluginPackage => PathBuf::new(),
+        PluginSource::Unknown | PluginSource::ClaudeLocal | PluginSource::ClaudeUser => {
+            if let Some(path) = plugin_toml_source_path(binding, root, &entry.name) {
+                return path;
+            }
+            let json = project_mcp_json_path(root);
+            if plugin_in_mcp_json_file(&json, &entry.name) {
+                return json;
+            }
+            binding.user_config_path()
+        }
+    }
+}
+
+fn plugin_toml_source_path(binding: &RootEnv, root: &Path, name: &str) -> Option<PathBuf> {
+    let mut candidates = vec![project_config_path(root)];
+    candidates.extend(binding.user_config_candidate_paths());
+    candidates
+        .into_iter()
+        .find(|path| plugin_in_toml_file(path, name))
+}
+
+fn plugin_in_toml_file(path: &Path, name: &str) -> bool {
+    if path.as_os_str().is_empty() {
+        return false;
+    }
+    let Ok(config) = Config::load(&[path.to_path_buf()]) else {
+        return false;
+    };
+    config.plugins.iter().any(|plugin| plugin.name == name)
+}
+
+fn plugin_in_mcp_json_file(path: &Path, name: &str) -> bool {
+    let Ok(bytes) = read_file_utf8(path) else {
+        return false;
+    };
+    let Ok(text) = String::from_utf8(bytes) else {
+        return false;
+    };
+    let Ok(entries) = parse_mcp_servers_json(&text) else {
+        return false;
+    };
+    entries.iter().any(|plugin| plugin.name == name)
+}
+
+/// Why a source-routed MCP upsert, install or removal could not be applied.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum McpSourceError {
+    #[error("MCP server {name:?} is managed by an installed plugin package")]
+    ManagedByPackage { name: String },
+
+    #[error(
+        "MCP server {name:?} is already configured by {configured_source}; edit or remove that declaration before installing a global server with the same name"
+    )]
+    AlreadyConfigured {
+        name: String,
+        configured_source: String,
+    },
+
+    #[error("cannot resolve user config path")]
+    EmptyUserConfigPath,
+
+    #[error("install MCP server: {0}")]
+    InstallLock(#[source] crate::edit_lock::EditLockError),
+
+    #[error("remove effective MCP server: {0}")]
+    RemoveLock(#[source] crate::edit_lock::EditLockError),
+
+    #[error("lock MCP source: {0}")]
+    SourceLock(#[source] crate::edit_lock::EditLockError),
+
+    #[error(transparent)]
+    Write(#[from] WriteError),
+
+    #[error(transparent)]
+    Json(#[from] McpJsonError),
+
+    #[error(transparent)]
+    Mutator(#[from] crate::mutator::MutatorError),
+
+    #[error(transparent)]
+    Legacy(#[from] LegacySourceError),
+
+    #[error("read config {path:?}: {source}")]
+    Read { path: PathBuf, source: io::Error },
+
+    #[error("decode config {path:?}: {message}")]
+    Decode { path: PathBuf, message: String },
+}
+
+/// Outcome of an install whose activation step lives outside this crate.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum InstallPluginError<E: std::fmt::Display + std::fmt::Debug> {
+    /// A source-level failure: conflict, lock, load, write or validation.
+    Source(McpSourceError),
+    /// Activation refused, and the optional config restore after it.
+    Activation {
+        activation: E,
+        restore: Option<McpSourceError>,
+    },
+}
+
+impl<E: std::fmt::Display + std::fmt::Debug> From<McpSourceError> for InstallPluginError<E> {
+    fn from(error: McpSourceError) -> Self {
+        Self::Source(error)
+    }
+}
+
+impl<E: std::fmt::Display + std::fmt::Debug> std::fmt::Display for InstallPluginError<E> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Source(error) => write!(formatter, "{error}"),
+            Self::Activation {
+                activation,
+                restore,
+            } => {
+                write!(formatter, "activation failed: {activation}")?;
+                if let Some(restore) = restore {
+                    write!(formatter, "; restore MCP server config: {restore}")?;
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+impl<E: std::fmt::Display + std::fmt::Debug> std::error::Error for InstallPluginError<E> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Source(error) => Some(error),
+            Self::Activation { .. } => None,
+        }
+    }
+}
+
+/// Upserts one entry into the source its provenance names (edit.go
+/// `UpsertPluginInSourceForRoot`). Package entries refuse; an unrouted entry
+/// falls back to the user config path and is tagged `UserConfig`.
+pub fn upsert_plugin_in_source_for_root(
+    binding: &RootEnv,
+    root: &Path,
+    mut entry: PluginEntry,
+) -> Result<PathBuf, McpSourceError> {
+    let path = mcp_config_path_for_entry(binding, root, &entry);
+    match entry.source {
+        PluginSource::ProjectMcpJson => {
+            let _locks = lock_sources(
+                binding,
+                std::slice::from_ref(&path),
+                McpSourceError::SourceLock,
+            )?;
+            upsert_mcp_json_file(&path, &entry)?;
+            Ok(path)
+        }
+        PluginSource::PluginPackage => Err(McpSourceError::ManagedByPackage {
+            name: entry.name.clone(),
+        }),
+        PluginSource::ProjectConfig => {
+            let _locks = lock_sources(
+                binding,
+                std::slice::from_ref(&path),
+                McpSourceError::SourceLock,
+            )?;
+            upsert_toml_plugin(binding, &path, &entry)?;
+            Ok(path)
+        }
+        _ => {
+            let fallback = binding.user_config_path();
+            if fallback.as_os_str().is_empty() {
+                return Err(McpSourceError::EmptyUserConfigPath);
+            }
+            entry.source = PluginSource::UserConfig;
+            let _locks = lock_sources(
+                binding,
+                std::slice::from_ref(&fallback),
+                McpSourceError::SourceLock,
+            )?;
+            upsert_toml_plugin(binding, &fallback, &entry)?;
+            Ok(fallback)
+        }
+    }
+}
+
+/// Removes the effective entry of `name` from the source that declares it
+/// (edit.go `RemovePluginFromEffectiveSourceForRoot`). Returns the entry,
+/// whether a source changed, and the path that held it.
+pub fn remove_plugin_from_effective_source_for_root(
+    binding: &RootEnv,
+    root: &Path,
+    effective: &[PluginEntry],
+    name: &str,
+) -> Result<(PluginEntry, bool, PathBuf), McpSourceError> {
+    let paths = mcp_source_paths_for_root(binding, root);
+    let _locks = lock_sources(binding, &paths, McpSourceError::RemoveLock)?;
+    let name = name.trim();
+    let Some(entry) = plugin_entry_by_name(effective, name) else {
+        return Ok((PluginEntry::default(), false, PathBuf::new()));
+    };
+    let path = mcp_config_path_for_entry(binding, root, entry);
+    let (removed, path) = remove_plugin_from_source_for_root_locked(binding, entry, &path)?;
+    Ok((entry.clone(), removed, path))
+}
+
+fn remove_plugin_from_source_for_root_locked(
+    binding: &RootEnv,
+    entry: &PluginEntry,
+    path: &Path,
+) -> Result<(bool, PathBuf), McpSourceError> {
+    match entry.source {
+        PluginSource::ProjectMcpJson => {
+            let removed = remove_mcp_json_file(path, &entry.name)?;
+            Ok((removed, path.to_path_buf()))
+        }
+        PluginSource::PluginPackage => Err(McpSourceError::ManagedByPackage {
+            name: entry.name.clone(),
+        }),
+        PluginSource::LegacyUserConfig => {
+            let Some(edit) = plan_legacy_mcp_disable(path, &entry.name)? else {
+                return Ok((false, path.to_path_buf()));
+            };
+            apply_config_source_edits(&[edit])?;
+            Ok((true, path.to_path_buf()))
+        }
+        _ => {
+            let mut cfg = load_strict(path)?;
+            if !cfg.remove_plugin(&entry.name) {
+                return Ok((false, path.to_path_buf()));
+            }
+            save_toml_plugins(binding, path, &cfg)?;
+            Ok((true, path.to_path_buf()))
+        }
+    }
+}
+
+/// Installs a global server: every competing source is locked, a same-named
+/// non-user/non-legacy declaration refuses with the reference's exact text, the
+/// user config is saved, then the `activate` closure registers the server in
+/// the runtime store. A failing activation restores the previous entry, or
+/// removes the newly installed one, instead of leaving the file half-installed
+/// (edit.go `InstallUserPluginForRoot`). The activation store itself lives
+/// outside this crate: it is reached only through the closure.
+pub fn install_user_plugin_for_root<E, F>(
+    binding: &RootEnv,
+    root: &Path,
+    effective: &[PluginEntry],
+    mut entry: PluginEntry,
+    force_enable: bool,
+    activate: F,
+) -> Result<PathBuf, InstallPluginError<E>>
+where
+    F: FnOnce(&PluginEntry, bool) -> Result<(), E>,
+    E: std::fmt::Display + std::fmt::Debug,
+{
+    entry.source = PluginSource::UserConfig;
+    let paths = mcp_source_paths_for_root(binding, root);
+    let _locks = lock_sources(binding, &paths, McpSourceError::InstallLock)
+        .map_err(InstallPluginError::Source)?;
+
+    for configured in effective {
+        if configured.name != entry.name {
+            continue;
+        }
+        if configured.source != PluginSource::UserConfig
+            && configured.source != PluginSource::LegacyUserConfig
+        {
+            return Err(InstallPluginError::Source(
+                McpSourceError::AlreadyConfigured {
+                    name: entry.name.clone(),
+                    configured_source: configured.source.as_str().to_owned(),
+                },
+            ));
+        }
+        break;
+    }
+
+    let path = binding.user_config_path();
+    if path.as_os_str().is_empty() {
+        return Err(InstallPluginError::Source(
+            McpSourceError::EmptyUserConfigPath,
+        ));
+    }
+    let mut cfg = load_strict(&path)?;
+    let previous = cfg
+        .plugins
+        .iter()
+        .find(|plugin| plugin.name == entry.name)
+        .cloned();
+    cfg.upsert_plugin(entry.clone())
+        .map_err(McpSourceError::Mutator)?;
+    save_toml_plugins(binding, &path, &cfg)?;
+
+    if let Err(activation) = activate(&entry, force_enable) {
+        let restore = (|| -> Result<(), McpSourceError> {
+            match previous {
+                Some(previous) => {
+                    cfg.upsert_plugin(previous)?;
+                }
+                None => {
+                    cfg.remove_plugin(&entry.name);
+                }
+            }
+            save_toml_plugins(binding, &path, &cfg)
+        })()
+        .err();
+        return Err(InstallPluginError::Activation {
+            activation,
+            restore,
+        });
+    }
+    Ok(path)
+}
+
+fn lock_sources(
+    binding: &RootEnv,
+    paths: &[PathBuf],
+    wrap: fn(crate::edit_lock::EditLockError) -> McpSourceError,
+) -> Result<crate::edit_lock::ConfigEditLocks, McpSourceError> {
+    use crate::edit_lock::{
+        CONFIG_EDIT_LOCK_TIMEOUT, config_edit_lock_identity, config_edit_lock_registry_dir,
+        current_uid, lock_config_files_edits,
+    };
+    use crate::roots::RootId;
+    let uid = current_uid().map(|value| value.to_string());
+    let home = binding.dir(RootId::Home);
+    let isolated = binding.pinned_home_dir();
+    let identity =
+        config_edit_lock_identity(uid.as_deref(), None, Some(home.to_string_lossy().as_ref()))
+            .map_err(wrap)?;
+    let resolved = paths.first().cloned().unwrap_or_else(|| home.clone());
+    let registry = config_edit_lock_registry_dir(
+        &identity,
+        Some(&home),
+        (!isolated.as_os_str().is_empty()).then_some(isolated.as_path()),
+        &resolved,
+    )
+    .map_err(wrap)?;
+    lock_config_files_edits(paths, &registry, CONFIG_EDIT_LOCK_TIMEOUT, current_uid()).map_err(wrap)
+}
+
+fn load_strict(path: &Path) -> Result<Config, McpSourceError> {
+    let bytes = match read_file_utf8(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(Config::builtin_defaults());
+        }
+        Err(source) => {
+            return Err(McpSourceError::Read {
+                path: path.to_path_buf(),
+                source,
+            });
+        }
+    };
+    let text = String::from_utf8(bytes).map_err(|source| McpSourceError::Decode {
+        path: path.to_path_buf(),
+        message: source.to_string(),
+    })?;
+    toml::from_str::<Config>(&text).map_err(|source| McpSourceError::Decode {
+        path: path.to_path_buf(),
+        message: source.to_string(),
+    })
+}
+
+fn upsert_toml_plugin(
+    binding: &RootEnv,
+    path: &Path,
+    entry: &PluginEntry,
+) -> Result<(), McpSourceError> {
+    let (normalized, _) = normalize_plugin_command_line(entry);
+    let mut cfg = load_strict(path)?;
+    cfg.upsert_plugin(normalized)?;
+    save_toml_plugins(binding, path, &cfg)
+}
+
+fn save_toml_plugins(binding: &RootEnv, path: &Path, cfg: &Config) -> Result<(), McpSourceError> {
+    let body = match read_file_utf8(path) {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(source) => {
+            return Err(McpSourceError::Read {
+                path: path.to_path_buf(),
+                source,
+            });
+        }
+    };
+    let next = if cfg.plugins.is_empty() {
+        remove_toml_section(&body, "plugins")
+    } else {
+        let block = render_plugin_block(&cfg.plugins);
+        replace_toml_section(&body, "plugins", &block)
+    };
+    let user_config = binding.is_user_config_path(path);
+    write_config_file(path, next.as_bytes(), user_config).map_err(McpSourceError::Write)
+}
+
+fn render_plugin_block(plugins: &[PluginEntry]) -> String {
+    let mut buf = String::new();
+    for plugin in plugins {
+        buf.push_str("[[plugins]]\n");
+        if !plugin.name.is_empty() {
+            buf.push_str(&format!("name = {}\n", quote_toml_string(&plugin.name)));
+        }
+        if !plugin.kind.is_empty() {
+            buf.push_str(&format!("kind = {}\n", quote_toml_string(&plugin.kind)));
+        }
+        if !plugin.command.is_empty() {
+            buf.push_str(&format!(
+                "command = {}\n",
+                quote_toml_string(&plugin.command)
+            ));
+        }
+        if !plugin.args.is_empty() {
+            buf.push_str(&format!("args = {}\n", render_string_array(&plugin.args)));
+        }
+        if !plugin.url.is_empty() {
+            buf.push_str(&format!("url = {}\n", quote_toml_string(&plugin.url)));
+        }
+        if !plugin.disabled_tools.is_empty() {
+            buf.push_str(&format!(
+                "disabled_tools = {}\n",
+                render_string_array(&plugin.disabled_tools)
+            ));
+        }
+        if !plugin.concurrency.is_empty() {
+            buf.push_str(&format!(
+                "concurrency = {}\n",
+                quote_toml_string(&plugin.concurrency)
+            ));
+        }
+        if let Some(auto_start) = plugin.auto_start {
+            buf.push_str(&format!("auto_start = {auto_start}\n"));
+        }
+        if !plugin.load.is_empty() {
+            buf.push_str(&format!("load = {}\n", quote_toml_string(&plugin.load)));
+        }
+        buf.push('\n');
+    }
+    buf
+}
+
+fn upsert_mcp_json_file(path: &Path, entry: &PluginEntry) -> Result<(), McpSourceError> {
+    let body = read_config_body(path)?;
+    let (next, _) = upsert_mcp_json_server(&body, entry)?;
+    write_config_file(path, next.as_bytes(), false).map_err(McpSourceError::Write)
+}
+
+fn remove_mcp_json_file(path: &Path, name: &str) -> Result<bool, McpSourceError> {
+    let body = match read_file_utf8(path) {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(source) => {
+            return Err(McpSourceError::Read {
+                path: path.to_path_buf(),
+                source,
+            });
+        }
+    };
+    let (next, removed) = remove_mcp_json_server(&body, name)?;
+    if !removed {
+        return Ok(false);
+    }
+    write_config_file(path, next.as_bytes(), false).map_err(McpSourceError::Write)?;
+    Ok(true)
+}
+
+fn read_config_body(path: &Path) -> Result<String, McpSourceError> {
+    match read_file_utf8(path) {
+        Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok("{}".to_owned()),
+        Err(source) => Err(McpSourceError::Read {
+            path: path.to_path_buf(),
+            source,
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -843,5 +1442,420 @@ mod tests {
 
         let ok = stdio_entry("srv", "mcp");
         assert!(validate_plugin(&ok).is_ok());
+    }
+
+    fn binding_for(home: &Path) -> RootEnv {
+        RootEnv::for_home(&home.to_string_lossy())
+    }
+
+    fn write_toml_plugin(path: &Path, name: &str, command: &str) {
+        std::fs::write(
+            path,
+            format!("[[plugins]]\nname = {name:?}\ncommand = {command:?}\n"),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn project_config_path_prefers_root_then_nested_then_root_target() {
+        let root = tempfile::tempdir().unwrap();
+        let root_level = root.path().join("reasonix.toml");
+        let nested = root.path().join(".reasonix").join("reasonix.toml");
+
+        assert_eq!(project_config_path(root.path()), root_level);
+
+        std::fs::create_dir_all(nested.parent().unwrap()).unwrap();
+        std::fs::write(&nested, "").unwrap();
+        assert_eq!(project_config_path(root.path()), nested);
+
+        std::fs::write(&root_level, "").unwrap();
+        assert_eq!(project_config_path(root.path()), root_level);
+    }
+
+    #[test]
+    fn routes_entry_source_to_its_writable_path() {
+        let home = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let binding = binding_for(home.path());
+
+        let entry = |source: PluginSource, name: &str| PluginEntry {
+            name: name.to_owned(),
+            source,
+            ..PluginEntry::default()
+        };
+
+        assert_eq!(
+            mcp_config_path_for_entry(
+                &binding,
+                root.path(),
+                &entry(PluginSource::ProjectConfig, "p")
+            ),
+            root.path().join("reasonix.toml")
+        );
+        assert_eq!(
+            mcp_config_path_for_entry(
+                &binding,
+                root.path(),
+                &entry(PluginSource::ProjectMcpJson, "j")
+            ),
+            root.path().join(".mcp.json")
+        );
+        assert_eq!(
+            mcp_config_path_for_entry(
+                &binding,
+                root.path(),
+                &entry(PluginSource::PluginPackage, "pkg")
+            ),
+            PathBuf::new()
+        );
+
+        // UserConfig: no candidate holds the name yet, so the primary user path wins.
+        assert_eq!(
+            mcp_config_path_for_entry(
+                &binding,
+                root.path(),
+                &entry(PluginSource::UserConfig, "ghost")
+            ),
+            binding.user_config_path()
+        );
+
+        // The first candidate that already holds the name wins the route.
+        let user_path = binding.user_config_path();
+        write_toml_plugin(&user_path, "held", "user-mcp");
+        assert_eq!(
+            mcp_config_path_for_entry(
+                &binding,
+                root.path(),
+                &entry(PluginSource::UserConfig, "held")
+            ),
+            user_path
+        );
+    }
+
+    #[test]
+    fn unknown_source_hops_toml_then_mcp_json_then_user_config() {
+        let home = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let binding = binding_for(home.path());
+        let entry = PluginEntry {
+            name: "fresh".to_owned(),
+            source: PluginSource::Unknown,
+            ..PluginEntry::default()
+        };
+
+        // No declaration anywhere: the hop lands on the user config path.
+        assert_eq!(
+            mcp_config_path_for_entry(&binding, root.path(), &entry),
+            binding.user_config_path()
+        );
+
+        // The project .mcp.json holds it.
+        std::fs::write(
+            root.path().join(".mcp.json"),
+            r#"{"mcpServers":{"fresh":{"command":"json-mcp"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            mcp_config_path_for_entry(&binding, root.path(), &entry),
+            root.path().join(".mcp.json")
+        );
+
+        // The project TOML outranks the .mcp.json on the hop.
+        std::fs::write(
+            root.path().join("reasonix.toml"),
+            "[[plugins]]\nname = \"fresh\"\ncommand = \"toml-mcp\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            mcp_config_path_for_entry(&binding, root.path(), &entry),
+            root.path().join("reasonix.toml")
+        );
+    }
+
+    #[test]
+    fn upsert_project_mcp_json_writes_server_and_keeps_the_others() {
+        let home = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let binding = binding_for(home.path());
+        std::fs::write(
+            root.path().join(".mcp.json"),
+            r#"{"mcpServers":{"old":{"command":"old-mcp"}}}"#,
+        )
+        .unwrap();
+
+        let path = upsert_plugin_in_source_for_root(
+            &binding,
+            root.path(),
+            PluginEntry {
+                name: "fresh".to_owned(),
+                command: "fresh-mcp".to_owned(),
+                source: PluginSource::ProjectMcpJson,
+                ..PluginEntry::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(path, root.path().join(".mcp.json"));
+
+        let body = std::fs::read_to_string(&path).unwrap();
+        let entries = parse_mcp_servers_json(&body).unwrap();
+        let fresh = entries.iter().find(|p| p.name == "fresh").unwrap();
+        assert_eq!(fresh.command, "fresh-mcp");
+        assert!(entries.iter().any(|p| p.name == "old"));
+    }
+
+    #[test]
+    fn upsert_project_toml_writes_plugin_block_and_keeps_other_sections() {
+        let home = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let binding = binding_for(home.path());
+        let project = root.path().join("reasonix.toml");
+        std::fs::write(
+            &project,
+            "[ui]\ntheme = \"dark\"\n\n[[plugins]]\nname = \"old\"\ncommand = \"old-mcp\"\n",
+        )
+        .unwrap();
+
+        upsert_plugin_in_source_for_root(
+            &binding,
+            root.path(),
+            PluginEntry {
+                name: "fresh".to_owned(),
+                command: "fresh-mcp".to_owned(),
+                source: PluginSource::ProjectConfig,
+                ..PluginEntry::default()
+            },
+        )
+        .unwrap();
+
+        let body = std::fs::read_to_string(&project).unwrap();
+        assert!(body.contains("theme = \"dark\""));
+        let cfg = Config::load(&[project]).unwrap();
+        let fresh = cfg.plugins.iter().find(|p| p.name == "fresh").unwrap();
+        assert_eq!(fresh.command, "fresh-mcp");
+        // An upsert adds its entry; the unrelated old entry stays in the file.
+        assert!(cfg.plugins.iter().any(|p| p.name == "old"));
+    }
+
+    #[test]
+    fn upsert_package_entry_is_refused() {
+        let home = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let binding = binding_for(home.path());
+        let err = upsert_plugin_in_source_for_root(
+            &binding,
+            root.path(),
+            PluginEntry {
+                name: "pkg".to_owned(),
+                source: PluginSource::PluginPackage,
+                ..PluginEntry::default()
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(err, McpSourceError::ManagedByPackage { .. }));
+    }
+
+    #[test]
+    fn remove_effective_mcp_json_entry_reveals_the_user_declaration() {
+        let home = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let binding = binding_for(home.path());
+        let user = binding.user_config_path();
+        std::fs::write(
+            &user,
+            "[[plugins]]\nname = \"shared\"\ncommand = \"user-mcp\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.path().join(".mcp.json"),
+            r#"{"mcpServers":{"shared":{"command":"json-mcp"}}}"#,
+        )
+        .unwrap();
+
+        let effective = vec![PluginEntry {
+            name: "shared".to_owned(),
+            command: "json-mcp".to_owned(),
+            source: PluginSource::ProjectMcpJson,
+            ..PluginEntry::default()
+        }];
+        let (entry, removed, path) = remove_plugin_from_effective_source_for_root(
+            &binding,
+            root.path(),
+            &effective,
+            "shared",
+        )
+        .unwrap();
+        assert!(removed);
+        assert_eq!(entry.source, PluginSource::ProjectMcpJson);
+        assert_eq!(path, root.path().join(".mcp.json"));
+
+        let body = std::fs::read_to_string(path).unwrap();
+        assert!(
+            !body.contains("shared"),
+            "the removed server left its body behind: {body}"
+        );
+
+        let cfg = Config::load(&[user]).unwrap();
+        assert!(
+            cfg.plugins
+                .iter()
+                .any(|p| p.name == "shared" && p.command == "user-mcp")
+        );
+    }
+
+    #[test]
+    fn install_refuses_a_same_name_declared_in_another_source() {
+        let home = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let binding = binding_for(home.path());
+        let effective = vec![PluginEntry {
+            name: "docs".to_owned(),
+            command: "project-mcp".to_owned(),
+            source: PluginSource::ProjectConfig,
+            ..PluginEntry::default()
+        }];
+
+        let err = install_user_plugin_for_root(
+            &binding,
+            root.path(),
+            &effective,
+            PluginEntry {
+                name: "docs".to_owned(),
+                command: "global-mcp".to_owned(),
+                ..PluginEntry::default()
+            },
+            true,
+            |_, _| Ok::<(), String>(()),
+        )
+        .unwrap_err();
+
+        match err {
+            InstallPluginError::Source(McpSourceError::AlreadyConfigured {
+                name,
+                configured_source,
+            }) => {
+                assert_eq!(name, "docs");
+                assert_eq!(configured_source, "project_config");
+            }
+            other => panic!("unexpected error: {other}"),
+        }
+    }
+
+    #[test]
+    fn install_saves_then_calls_the_activation_closure_with_entry_and_flag() {
+        let home = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let binding = binding_for(home.path());
+        let calls = std::sync::Mutex::new(Vec::new());
+
+        let path = install_user_plugin_for_root(
+            &binding,
+            root.path(),
+            &[],
+            PluginEntry {
+                name: "docs".to_owned(),
+                command: "global-mcp".to_owned(),
+                ..PluginEntry::default()
+            },
+            true,
+            |entry, force| {
+                calls.lock().unwrap().push((entry.name.clone(), force));
+                Ok::<(), String>(())
+            },
+        )
+        .unwrap();
+        assert_eq!(path, binding.user_config_path());
+
+        let calls = calls.lock().unwrap();
+        assert_eq!(*calls, vec![("docs".to_owned(), true)]);
+        let cfg = Config::load(&[binding.user_config_path()]).unwrap();
+        assert!(
+            cfg.plugins
+                .iter()
+                .any(|p| p.name == "docs" && p.command == "global-mcp")
+        );
+    }
+
+    #[test]
+    fn failed_activation_restores_the_previous_entry() {
+        let home = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let binding = binding_for(home.path());
+        let user = binding.user_config_path();
+        std::fs::write(
+            &user,
+            "[[plugins]]\nname = \"docs\"\ncommand = \"existing-docs\"\n",
+        )
+        .unwrap();
+
+        let err = install_user_plugin_for_root(
+            &binding,
+            root.path(),
+            &[],
+            PluginEntry {
+                name: "docs".to_owned(),
+                command: "replacement-docs".to_owned(),
+                ..PluginEntry::default()
+            },
+            true,
+            |_, _| Err::<(), String>("activation store down".to_owned()),
+        )
+        .unwrap_err();
+
+        match err {
+            InstallPluginError::Activation {
+                activation,
+                restore,
+            } => {
+                assert_eq!(activation, "activation store down");
+                assert!(restore.is_none());
+            }
+            other => panic!("unexpected: {other}"),
+        }
+        let cfg = Config::load(&[user]).unwrap();
+        let entry = cfg.plugins.iter().find(|p| p.name == "docs").unwrap();
+        assert_eq!(entry.command, "existing-docs");
+    }
+
+    #[test]
+    fn failed_activation_removes_the_newly_installed_entry() {
+        let home = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let binding = binding_for(home.path());
+        let user = binding.user_config_path();
+        // At activation time the entry must already be saved; the recording
+        // closure proves the save→activate→rollback ordering.
+        let observed = std::sync::Mutex::new(false);
+
+        let err = install_user_plugin_for_root(
+            &binding,
+            root.path(),
+            &[],
+            PluginEntry {
+                name: "docs".to_owned(),
+                command: "global-mcp".to_owned(),
+                ..PluginEntry::default()
+            },
+            false,
+            |entry, _force| {
+                let cfg = Config::load(std::slice::from_ref(&user)).unwrap();
+                *observed.lock().unwrap() = cfg.plugins.iter().any(|p| p.name == entry.name);
+                Err::<(), String>("boom".to_owned())
+            },
+        )
+        .unwrap_err();
+
+        assert!(*observed.lock().unwrap(), "activation ran before the save");
+        match err {
+            InstallPluginError::Activation {
+                activation,
+                restore,
+            } => {
+                assert_eq!(activation, "boom");
+                assert!(restore.is_none());
+            }
+            other => panic!("unexpected: {other}"),
+        }
+        let cfg = Config::load(&[user]).unwrap();
+        assert!(cfg.plugins.iter().all(|p| p.name != "docs"));
     }
 }

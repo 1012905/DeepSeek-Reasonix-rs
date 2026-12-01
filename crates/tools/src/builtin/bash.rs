@@ -25,6 +25,7 @@ use super::bashrun::{CancelToken, RunError, go_duration_text, run_foreground};
 use super::confine::SessionTempSource;
 use super::grep::timeout as tool_timeout;
 use crate::abi::{CallContext, Tool, ToolResult};
+use crate::progress::progress_from;
 use crate::refusal::Refusal;
 use crate::shell::DetailedExecutor;
 use crate::shell::{
@@ -340,6 +341,7 @@ impl BashTool {
     #[allow(clippy::result_large_err)]
     fn run_detailed(
         &self,
+        ctx: &CallContext,
         args: &Value,
         cancel: Option<&CancelToken>,
     ) -> Result<DetailedResult, BashError> {
@@ -477,6 +479,27 @@ impl BashTool {
             ));
         }
 
+        // The destructive-delete guard runs after the launch ceiling: both
+        // refuse before the process starts, and the delete guard reads the
+        // command as written, not the wrapped argv.
+        let delete_guard = super::bash_delete::DeleteGuard {
+            work_dir: &self.work_dir,
+            write_roots: &spec.write_roots,
+            session_temp: (!prepared.session_temp.is_empty())
+                .then_some(prepared.session_temp.as_str()),
+            shell_kind: sh.kind,
+        };
+        if let Err(refusal) =
+            super::bash_delete::refuse_destructive_delete(&delete_guard, &p.command)
+        {
+            return Err(not_run(
+                ex,
+                refusal.to_string(),
+                ShellPhase::Preflight,
+                Some(refusal),
+            ));
+        }
+
         if p.run_in_background {
             // Background jobs own the lease and the streaming buffer; this
             // slice carries no job manager, so the call refuses exactly as
@@ -497,7 +520,7 @@ impl BashTool {
                 env: cmd_env,
                 timeout: self.foreground_timeout(p.timeout_seconds),
                 wait_delay: Duration::from_secs(5),
-                progress: None,
+                progress: progress_from(ctx),
             },
             cancel,
         );
@@ -637,7 +660,7 @@ impl Tool for BashTool {
 
     fn execute(&self, ctx: &CallContext, args: &Value) -> ToolResult {
         let cancel = cancel_from(ctx);
-        match self.run_detailed(args, cancel.as_ref()) {
+        match self.run_detailed(ctx, args, cancel.as_ref()) {
             Ok(res) => Ok(res.output),
             Err(err) => match &err.refusal {
                 Some(refusal) => Err(Box::new(refusal.clone())),
@@ -669,7 +692,7 @@ impl DetailedExecutor for BashTool {
         args: &Value,
     ) -> Result<DetailedResult, ToolResult> {
         let cancel = cancel_from(ctx);
-        match self.run_detailed(args, cancel.as_ref()) {
+        match self.run_detailed(ctx, args, cancel.as_ref()) {
             Ok(res) => Ok(res),
             Err(err) => Err(Err(Box::new(err))),
         }

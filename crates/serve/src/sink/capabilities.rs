@@ -11,6 +11,7 @@ use std::any::Any;
 use std::sync::Arc;
 
 use reasonix_contract::eventwire::event::Event;
+pub use reasonix_contract::memory_recall::{MemoryRecallAudit, MemoryRecallHit};
 use reasonix_contract::pricing::CostQuote;
 
 use super::Sink;
@@ -50,37 +51,6 @@ pub struct DelegationAudit {
     pub evidence_paths: i64,
     /// The subset of those no named file already covered.
     pub discovered_paths: i64,
-}
-
-/// One automatic-recall decision: identifiers, scores and budget numbers only —
-/// never the query or fact text (Go `record.go`).
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct MemoryRecallAudit {
-    pub hits: Vec<MemoryRecallHit>,
-    pub char_budget: i64,
-    pub used_chars: i64,
-    pub omitted: i64,
-    pub omitted_by_limit: i64,
-    pub omitted_by_budget: i64,
-    /// Why recall stayed silent, as "<code>: <sentence>"; empty when hits were
-    /// injected.
-    pub suppressed: String,
-    /// The typed code `suppressed` begins with; consumers match this, never
-    /// the prose.
-    pub suppression_code: String,
-    /// The Retrieval V2 ranking (telemetry only, never served).
-    pub shadow: Vec<MemoryRecallHit>,
-}
-
-/// One recalled fact's content-free fingerprint.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct MemoryRecallHit {
-    pub id: String,
-    pub revision: i64,
-    pub scope: String,
-    pub kind: String,
-    pub freshness: String,
-    pub score: f64,
 }
 
 /// One scope's accumulated spend: counts and money, never content. `priced`

@@ -354,16 +354,103 @@ fn short_name_segment(segment: &str) -> bool {
 /// AnalyzeRecursiveDelete: classifies one command into its delete extent.
 /// `powershell` selects the PowerShell/PowerShell-CMD option vocabulary.
 pub fn analyze_recursive_delete(name: &str, args: &[String], powershell: bool) -> DeleteExtent {
-    let base = executable_base(name).to_ascii_lowercase();
+    let (base, args, known) = unwrap_delete_command(name, args);
+    if !known {
+        return recursive_argument_delete(&args, powershell);
+    }
     match base.as_str() {
-        "cmd" => cmd_delete(args),
-        "find" => find_delete(args),
-        "xargs" => DeleteExtent::default(),
+        "cmd" => cmd_delete(&args),
+        "find" => find_delete(&args),
+        "xargs" => recursive_argument_delete(&args, powershell),
         "rm" | "remove-item" | "ri" | "del" | "erase" | "rd" | "rmdir" | "" => {
-            direct_delete(&base, args, powershell)
+            direct_delete(&base, &args, powershell)
         }
         _ => DeleteExtent::default(),
     }
+}
+
+/// UnwrapDeleteCommand: the command a wrapper chain really runs, its
+/// arguments, and whether the chain could be read at all. A wrapper the
+/// reader cannot step through leaves the delete unbounded, so the caller
+/// treats it as an unknown command rather than a safe one.
+pub fn unwrap_delete_command(name: &str, args: &[String]) -> (String, Vec<String>, bool) {
+    let mut base = executable_base(name).to_ascii_lowercase();
+    let mut args = args.to_vec();
+    loop {
+        if !matches!(
+            base.as_str(),
+            "command" | "env" | "exec" | "builtin" | "sudo" | "nohup"
+        ) {
+            return (base, args, true);
+        }
+        let wrapper = base.clone();
+        while !args.is_empty() {
+            let arg = args[0].clone();
+            if wrapper == "command" && (arg == "-v" || arg == "-V") {
+                return (String::new(), Vec::new(), true);
+            }
+            if arg == "--" {
+                args.remove(0);
+                break;
+            }
+            if (wrapper == "env" && is_assignment(&arg)) || (wrapper == "command" && arg == "-p") {
+                args.remove(0);
+                continue;
+            }
+            if arg.is_empty() {
+                return (String::new(), args, false);
+            }
+            if arg.starts_with('-') {
+                match arg.as_str() {
+                    "-E" | "-n" | "-i" | "--ignore-environment" | "--non-interactive" => {
+                        args.remove(0);
+                        continue;
+                    }
+                    "-u" | "-g" | "--user" | "--group" => {
+                        if args.len() < 2 {
+                            return (String::new(), args, false);
+                        }
+                        args.drain(0..2);
+                        continue;
+                    }
+                    _ => return (String::new(), args, false),
+                }
+            }
+            break;
+        }
+        if args.is_empty() {
+            return (String::new(), Vec::new(), true);
+        }
+        base = executable_base(&args[0]).to_ascii_lowercase();
+        args.remove(0);
+    }
+}
+
+/// Whether an argument is a leading environment assignment.
+fn is_assignment(arg: &str) -> bool {
+    let Some((name, _)) = arg.split_once('=') else {
+        return false;
+    };
+    !name.is_empty()
+        && !name.starts_with(|c: char| c.is_ascii_digit())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// recursiveArgumentDelete: the delete a command hides in its own arguments
+/// (`xargs rm -rf`), reached when the command itself is not a known delete.
+fn recursive_argument_delete(args: &[String], powershell: bool) -> DeleteExtent {
+    for index in 0..args.len() {
+        let extent = analyze_recursive_delete(&args[index], &args[index + 1..], powershell);
+        if extent.recursive {
+            return DeleteExtent {
+                targets: vec![String::new()],
+                recursive: extent.recursive,
+                unknown_option: extent.unknown_option,
+                dynamic_command: extent.dynamic_command,
+            };
+        }
+    }
+    DeleteExtent::default()
 }
 
 fn direct_delete(base: &str, args: &[String], powershell: bool) -> DeleteExtent {

@@ -35,6 +35,8 @@ pub const SESSION_ACTIVE: &str = "busy.session_active";
 pub const SWITCH_MODEL: &str = "busy.switch_model";
 pub const SESSION_OPEN_FAILED: &str = "session.open_failed";
 pub const SESSION_TITLE_SAVE_FAILED: &str = "session.title_save_failed";
+/// The remembered project list reached `desktop.max_workspaces`.
+pub const WORKSPACE_LIMIT_REACHED: &str = "workspace.limit_reached";
 
 /// Codes this slice's routes and gates answer with; each is contract-stable
 /// like the block above.
@@ -50,6 +52,22 @@ pub const NO_RUNTIME_OPEN: &str = "hub.no_runtime_open";
 pub const SHELL_UNAVAILABLE: &str = "shell.unavailable_over_http";
 pub const PAGE_NOT_BUILT: &str = "page.not_built";
 pub const STREAM_UNSUPPORTED: &str = "stream.unsupported";
+
+/// Codes the device gate and the window-only split answer with
+/// (device_gate.go:23-28, reach.go:13). `device.host_only` rides a 404: a
+/// frontend already reads that as a kernel with no window.
+pub const DEVICE_HOST_ONLY: &str = "device.host_only";
+pub const DEVICE_HOST_REJECTED: &str = "device.host_rejected";
+pub const DEVICE_ORIGIN_REJECTED: &str = "device.origin_rejected";
+pub const DEVICE_UNAUTHORIZED: &str = "device.unauthorized";
+pub const DEVICE_PAIRING_INVALID: &str = "device.pairing_invalid";
+pub const DEVICE_MISCONFIGURED: &str = "device.misconfigured";
+pub const DEVICE_NOT_A_DEVICE: &str = "device.not_a_device";
+
+/// The wire log's coverage read failed (wirelog.go:82). Not "the session has
+/// no frames": that answer is a claim, and a log this handler could not read
+/// supports none.
+pub const TRAJECTORY_UNREADABLE: &str = "trajectory.unreadable";
 
 /// Memory read granularity (fail.go `memoryReadReason`).
 pub const MEMORY_DIRECTORY_UNREADABLE: &str = "memory.directory_unreadable";

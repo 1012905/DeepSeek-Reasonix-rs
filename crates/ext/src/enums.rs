@@ -5,6 +5,29 @@
 
 use serde::{Deserialize, Serialize};
 
+macro_rules! wire_enum {
+    ($name:ident { $($variant:ident => $wire:expr),+ $(,)? }) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+        pub enum $name {
+            $( #[serde(rename = $wire)] $variant ),+
+        }
+
+        impl $name {
+            /// Every wire value, in declaration order.
+            pub const WIRE_VALUES: &'static [&'static str] = &[$($wire),+];
+            /// Every variant, in declaration order.
+            pub const VARIANTS: &'static [Self] = &[$(Self::$variant),+];
+
+            /// The wire spelling of this variant.
+            pub fn as_wire(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $wire),+
+                }
+            }
+        }
+    };
+}
+
 /// Immutable identity exchanged in the initialize handshake.
 pub const PROTOCOL_ID: &str = "reasonix.extension.v2";
 /// Frozen major version of this protocol build.
@@ -12,19 +35,13 @@ pub const PROTOCOL_MAJOR: i32 = 2;
 /// Wire string form of `PROTOCOL_MAJOR`.
 pub const PROTOCOL_VERSION: &str = "2";
 
-/// Message direction, named from the host's point of view.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub enum Direction {
-    #[serde(rename = "host_to_extension_request")]
-    HostToExtensionRequest,
-    #[serde(rename = "extension_to_host_request")]
-    ExtensionToHostRequest,
-    #[serde(rename = "host_to_extension_notification")]
-    HostToExtensionNotification,
-    #[serde(rename = "extension_to_host_notification")]
-    ExtensionToHostNotification,
-}
+// Message direction, named from the host's point of view.
+wire_enum!(Direction {
+    HostToExtensionRequest => "host_to_extension_request",
+    ExtensionToHostRequest => "extension_to_host_request",
+    HostToExtensionNotification => "host_to_extension_notification",
+    ExtensionToHostNotification => "extension_to_host_notification",
+});
 
 impl Direction {
     /// Reports whether this direction carries no response.
@@ -36,36 +53,17 @@ impl Direction {
     }
 }
 
-/// Operation class of a registered method.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum OperationClass {
-    #[serde(rename = "lifecycle")]
-    Lifecycle,
-    #[serde(rename = "intercept")]
-    Intercept,
-    #[serde(rename = "observation")]
-    Observation,
-    #[serde(rename = "provider")]
-    Provider,
-    #[serde(rename = "ui")]
-    Ui,
-    #[serde(rename = "content")]
-    Content,
-    #[serde(rename = "tool")]
-    Tool,
-    #[serde(rename = "session")]
-    Session,
-}
-
-macro_rules! wire_enum {
-    ($name:ident { $($variant:ident => $wire:expr),+ $(,)? }) => {
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-        pub enum $name {
-            $( #[serde(rename = $wire)] $variant ),+
-        }
-
-    };
-}
+// Operation class of a registered method.
+wire_enum!(OperationClass {
+    Lifecycle => "lifecycle",
+    Intercept => "intercept",
+    Observation => "observation",
+    Provider => "provider",
+    Ui => "ui",
+    Content => "content",
+    Tool => "tool",
+    Session => "session",
+});
 
 wire_enum!(InterceptEvent {
     SessionStart => "session.start",
@@ -119,6 +117,20 @@ wire_enum!(InterceptDecision {
     Ask => "ask",
 });
 
+#[allow(clippy::derivable_impls)]
+impl Default for UIFieldKind {
+    fn default() -> Self {
+        Self::Input
+    }
+}
+
+#[allow(clippy::derivable_impls)]
+impl Default for UINodeKind {
+    fn default() -> Self {
+        Self::Text
+    }
+}
+
 wire_enum!(UIHostKind {
     Tui => "tui",
     Desktop => "desktop",
@@ -146,6 +158,34 @@ wire_enum!(UISeverity {
     Info => "info",
     Warn => "warn",
     Error => "error",
+});
+
+wire_enum!(UIFieldKind {
+    Confirm => "confirm",
+    Input => "input",
+    Select => "select",
+    Multiselect => "multiselect",
+});
+
+wire_enum!(UINodeKind {
+    Text => "text",
+    Markdown => "markdown",
+    Row => "row",
+    Stack => "stack",
+    Kv => "kv",
+    Meter => "meter",
+    Pip => "pip",
+    Button => "button",
+    Divider => "divider",
+});
+
+wire_enum!(UITone {
+    Dim => "dim",
+    Strong => "strong",
+    Ok => "ok",
+    Warn => "warn",
+    Err => "err",
+    Accent => "accent",
 });
 
 wire_enum!(ProviderRole {

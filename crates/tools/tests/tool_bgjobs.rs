@@ -643,3 +643,104 @@ fn jobs_failed_collects_only_failed_ids() {
     let err = jobs_failed(&[done, failed]).expect("failure");
     assert_eq!(err.to_string(), "background job failed: b");
 }
+
+#[test]
+fn the_wait_tool_hands_the_progress_sink_to_the_manager() {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use reasonix_tools::CallBindings;
+    use reasonix_tools::progress::ProgressSink;
+
+    let echo_log: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let echoed = Arc::new(AtomicBool::new(false));
+    let stub = EchoingManager {
+        session: "s-1".to_owned(),
+        results: vec![running_result("bash-1")],
+        seen: echo_log.clone(),
+        echoed: echoed.clone(),
+    };
+    let chunks: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen = chunks.clone();
+    let sink: ProgressSink = Arc::new(move |chunk: &str| {
+        seen.lock().expect("chunk lock").push(chunk.to_owned());
+    });
+    let ctx = CallBindings {
+        jobs: Some(Arc::new(stub) as Arc<dyn JobManager>),
+        progress: Some(sink),
+        ..CallBindings::default()
+    }
+    .into_context();
+
+    let out = WaitJobTool
+        .execute(&ctx, &json!({"job_ids": ["bash-1"]}))
+        .expect("wait runs");
+    assert!(out.contains("[bash-1] running"));
+    assert!(echoed.load(Ordering::SeqCst));
+    assert_eq!(
+        *chunks.lock().expect("chunk lock"),
+        ["still running\n".to_owned()]
+    );
+    assert_eq!(
+        *echo_log.lock().expect("echo lock"),
+        ["still running\n".to_owned()]
+    );
+}
+
+struct EchoingManager {
+    session: String,
+    results: Vec<JobResult>,
+    seen: Arc<std::sync::Mutex<Vec<String>>>,
+    echoed: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl JobManager for EchoingManager {
+    fn session(&self) -> String {
+        self.session.clone()
+    }
+
+    fn output_for_session(&self, _session: &str, _job_id: &str) -> (String, JobStatus, bool) {
+        (String::new(), JobStatus::Running, false)
+    }
+
+    fn running_for_session(&self, _session: &str) -> Vec<JobView> {
+        Vec::new()
+    }
+
+    fn kill_for_session(&self, _session: &str, _job_id: &str) -> bool {
+        false
+    }
+
+    fn resumes_on_completion(&self, _session: &str) -> bool {
+        false
+    }
+
+    fn wait_for_session(
+        &self,
+        _session: &str,
+        _job_ids: &[String],
+        _timeout: Duration,
+        _match_pattern: Option<&str>,
+    ) -> (Vec<JobResult>, WaitOutcome) {
+        (self.results.clone(), WaitOutcome::Finished)
+    }
+
+    fn wait_for_session_echoing(
+        &self,
+        _session: &str,
+        _job_ids: &[String],
+        _timeout: Duration,
+        _match_pattern: Option<&str>,
+        echo: Option<reasonix_tools::progress::ProgressSink>,
+    ) -> (Vec<JobResult>, WaitOutcome) {
+        if let Some(emit) = echo {
+            self.echoed.store(true, std::sync::atomic::Ordering::SeqCst);
+            emit("still running\n");
+            self.seen
+                .lock()
+                .expect("echo lock")
+                .push("still running\n".to_owned());
+        }
+        (self.results.clone(), WaitOutcome::Finished)
+    }
+}

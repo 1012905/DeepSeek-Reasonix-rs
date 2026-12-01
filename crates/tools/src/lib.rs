@@ -19,15 +19,22 @@ pub mod abi;
 pub mod arguments;
 pub mod ask;
 pub mod assembly;
+pub mod background;
+pub mod bindings;
 pub mod builtin;
 pub mod invoke;
+pub mod permission;
+pub mod progress;
 pub mod provenance;
 pub mod refusal;
 pub mod registry;
+pub mod resolved;
 pub mod roots;
 pub mod schema;
 pub mod shell;
+pub mod transcript;
 pub mod usecap;
+pub mod video;
 pub mod wiring;
 pub mod withdrawn;
 
@@ -40,7 +47,11 @@ pub use abi::{
 };
 pub use arguments::{UniqueJsonError, parse_unique, unwrap_arguments};
 pub use ask::{AskAnswer, AskOutcome, Asker, asker_from};
+pub use background::{BackgroundRun, BackgroundStarter, background_starter_from};
+pub use bindings::CallBindings;
 pub use invoke::{Invoker, NESTED_CALL_FAILED, NestedCallError, is_nested_call_of, nested_call_id};
+pub use permission::{PermissionProjector, permission_args};
+pub use progress::{ProgressSink, progress_from};
 pub use provenance::{
     Provenance, ProvenanceDeclarer, ProvenanceKind, ProvenanceSink, host_of, provenance_header,
     provenance_label, provenance_of,
@@ -50,17 +61,23 @@ pub use refusal::{
     remedy_string,
 };
 pub use registry::{
-    APPROVAL_SCOPE_OPEN_PROJECTS, ApprovalScoper, CODE_MCP_TOOL_DISABLED, CODE_MCP_TOOL_HELD,
-    CODE_TOOL_DISABLED, CapabilityAliased, ContractEntry, DisableConflict, FEATURE_DEFERRED_MCP,
-    FEATURE_GOAL_MODE, FEATURE_PLAN_STEPS, FEATURE_TURN_EXIT, HeldMcp, HeldMcpClass, HostRequired,
-    MCP_NAME_PREFIX, McpBinding, McpMetadata, Registry, ResolveCall, approval_scope_of,
-    feature_label, held_mcp_refusal_for, is_connection_name, mcp_binding_aliases, mcp_binding_for,
-    portable_mcp_part, split_mcp_name,
+    APPROVAL_SCOPE_OPEN_PROJECTS, APPROVAL_SCOPE_UNATTENDED_ATTEMPTS, ApprovalScoper,
+    CODE_MCP_TOOL_DISABLED, CODE_MCP_TOOL_HELD, CODE_TOOL_DISABLED, CapabilityAliased,
+    ContractEntry, DisableConflict, FEATURE_DEFERRED_MCP, FEATURE_GOAL_MODE, FEATURE_PLAN_STEPS,
+    FEATURE_TURN_EXIT, HeldMcp, HeldMcpClass, HostRequired, MCP_NAME_PREFIX, McpBinding,
+    McpMetadata, Registry, ResolveCall, approval_scope_of, feature_label, held_mcp_refusal_for,
+    is_connection_name, mcp_binding_aliases, mcp_binding_for, portable_mcp_part, split_mcp_name,
 };
+pub use resolved::{CallResolver, ResolvedCall, ResolvedCommit, TargetArgsReader};
 pub use schema::canonicalize_schema;
 pub use shell::{
     DetailedExecutor, DetailedResult, MutationRisk, NO_MATCHES, OUTPUT_TAIL_MAX_BYTES,
     ShellExecution, ShellKind, ShellName, ShellPhase, ShellState, ShellVersion, Verification,
     duration_ms, is_shell_tool,
+};
+pub use transcript::{TranscriptReader, transcript_reader_from};
+pub use video::{
+    NativeVideo, NativeVideoSource, UserAddresses, VideoLimit, VideoOutcome, VideoTool,
+    addresses_in, native_video_from, user_addresses_from,
 };
 pub use withdrawn::{WithdrawnTool, is_withdrawn};

@@ -313,6 +313,69 @@ async fn route_default_answers_503_and_the_events_fallback_follows() {
     }
 }
 
+/// The host's own stub of Go's `control.SessionAPI`: enough for the hub to
+/// freeze a runtime the kernel did not build.
+struct HostRuntime;
+
+impl reasonix_session::controller::Controller for HostRuntime {
+    fn session_path(&self) -> String {
+        String::new()
+    }
+    fn session_dir(&self) -> String {
+        String::new()
+    }
+    fn workspace_root(&self) -> String {
+        "C:\\host\\workspace".to_owned()
+    }
+}
+
+/// Go registers `GET /status` inside `Server.routes()`, so the hub-level path
+/// is answered by `routeDefault`: 503 with no pane, the runtime's own reply
+/// with one (`hub_test.go:402`).
+#[tokio::test]
+async fn status_is_a_runtime_route_the_hub_falls_through_to() {
+    let tmp = tempdir();
+    let hub = Arc::new(Hub::new(HubPaths {
+        state_root: tmp.path().to_path_buf(),
+    }));
+    let app = build_router(hub.clone(), RouterConfig::default());
+    let (status, json) =
+        envelope_of(oneshot(app.clone(), request_get("/status", None)).await).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(json["code"], NO_RUNTIME_OPEN);
+
+    let (status, json) =
+        envelope_of(oneshot(app.clone(), request_get("/rt/r9/status", None)).await).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(json["code"], crate::refuse::NOT_FOUND);
+    assert_eq!(json["params"]["kind"], "runtime");
+
+    hub.adopt(
+        reasonix_session::model::RuntimeId("r1".to_owned()),
+        Arc::new(HostRuntime),
+        None,
+    );
+    // The route is mounted: the runtime's own handler answers, and a host
+    // runtime has no kernel-side snapshot to report.
+    let response = oneshot(app.clone(), request_get("/rt/r1/status", None)).await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    assert_eq!(body.as_ref(), b"session status is not part of this build\n");
+
+    let response = oneshot(app, request_get("/rt/r1/definitely-not-a-route", None)).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    assert_eq!(
+        body.as_ref(),
+        b"",
+        "the /status mount did not widen the runtime mux's matched set"
+    );
+}
+
 #[tokio::test]
 async fn csrf_guard_rejects_a_non_json_post() {
     let r = router(RouterConfig::default());

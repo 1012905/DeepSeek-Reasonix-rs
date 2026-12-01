@@ -617,46 +617,22 @@ fn remote_readonly(rest: &[String]) -> bool {
 
 /// `reasonix trust [--dir PATH] [--yes [--allow-providers]|--revoke]`.
 pub(crate) fn trust_command(rest: &[String]) -> CliOutcome {
-    let mut yes = false;
-    let mut revoke = false;
-    let mut allow_providers = false;
-    let mut dir: Option<String> = None;
-    let mut i = 0;
-    while i < rest.len() {
-        let arg = rest[i].as_str();
-        match arg {
-            "--yes" | "-y" => yes = true,
-            "--revoke" => revoke = true,
-            "--allow-providers" => allow_providers = true,
-            "--dir" => {
-                let Some(next) = rest.get(i + 1) else {
-                    return trust_err(&TRUST_UNKNOWN_ARG.replace("%q", "--dir"));
-                };
-                dir = Some(next.clone());
-                i += 1;
-            }
-            _ if let Some(v) = arg.strip_prefix("--dir=") => dir = Some(v.to_owned()),
-            other => {
-                return trust_err(&TRUST_UNKNOWN_ARG.replace("%q", &format!("{other:?}")));
-            }
-        }
-        i += 1;
-    }
-    if yes && revoke {
-        return trust_err(TRUST_CHOOSE_ONE);
-    }
+    let options = match crate::trust::parse_trust_args(rest) {
+        Ok(options) => options,
+        Err(message) => return trust_err(&message),
+    };
     let mut flags = ParsedFlags::default();
-    if yes {
+    if options.yes {
         flags.values.push(("yes".into(), "true".into()));
     }
-    if revoke {
+    if options.revoke {
         flags.values.push(("revoke".into(), "true".into()));
     }
-    if allow_providers {
+    if options.allow_providers {
         flags.values.push(("allow-providers".into(), "true".into()));
     }
-    if let Some(d) = dir {
-        flags.values.push(("dir".into(), d));
+    if !options.dir.is_empty() {
+        flags.values.push(("dir".into(), options.dir));
     }
     CliOutcome::new(
         String::new(),

@@ -686,6 +686,16 @@ Notes:
    snapshot TTL window (§10.5, §10.9).
 8. The locks default dir ignores the storage-root binding on purpose so
    lock files converge across isolated instances (§1.1).
+9. The Rust diagnostic states the facts its producer knows instead of
+   detecting a DiagnosticFacts interface in the cause chain: the standard
+   library offers no runtime trait detection on a boxed error, and the
+   producer is the only one that knows why the call failed (§9.4).
+10. The Rust language detection keeps the machine probe as an injected
+   slot that is empty by default: the Windows probe needs a foreign-function
+   surface reasonix-core forbids, so a platform crate supplies it (§11).
+11. The Rust test isolation changes the process environment, which the
+   standard library marks unsafe for that reason; the guard is installed
+   once per test binary, before the test threads start (§12).
 
 ## 16. Proposed ledger rows
 

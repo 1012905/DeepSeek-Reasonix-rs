@@ -7,6 +7,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use reasonix_agent::approval::Policy;
 use reasonix_serve as serve;
 use reasonix_session::hub::{Hub, HubPaths};
 use sha2::{Digest, Sha256};
@@ -20,6 +21,14 @@ pub struct HostBoot {
     pub token: String,
     pub router: axum::Router,
     pub page: Option<PathBuf>,
+    /// The tag the kernel catalogue speaks for this launch (host.md §6.2).
+    pub language: String,
+    /// The setup-surface verdict for the listener this boot bound (host.md §4.3).
+    pub provider_setup: ProviderSetup,
+    /// The schedule ticker's gate for this launch (host.md §6.5).
+    pub schedule: crate::host_schedule::ScheduleGate,
+    /// What this launch may report (host.md §6.3).
+    pub consent: crate::host_telemetry::StudioConsent,
 }
 
 pub struct HostBootOptions {
@@ -36,6 +45,12 @@ pub struct HostBootOptions {
     /// Boot log lines (the binary formats them with the program prefix).
     pub on_log: Arc<dyn Fn(&str) + Send + Sync>,
     pub cwd: PathBuf,
+    /// A lease the shell holds open (host.md §1.5): only a supervised kernel
+    /// starts scheduled runs (host.md §6.5).
+    pub supervised: bool,
+    /// The kernel build version (host.md §6.3): a development build grants the
+    /// market-install report to nobody.
+    pub version: String,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -48,6 +63,42 @@ pub enum BootError {
     Bind(String),
     #[error("{0}")]
     Serve(String),
+}
+
+fn runtime_policy(config: &serve::boot::Config) -> Policy {
+    let permissions = &config.permissions;
+    let allow = permissions
+        .allow
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    let ask = permissions
+        .ask
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    let deny = permissions
+        .deny
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    // No OS sandbox backend is wired into this host yet, so media decoding
+    // remains unbounded until that execution seam lands.
+    Policy::new(permissions.mode(), &allow, &ask, &deny)
+        .with_unsandboxed_media_ask(false)
+        .with_allow_dynamic_bash_fallback(permissions.allow_dynamic_bash)
+        .with_ask_on_origin(permissions.ask_on_external_origin)
+}
+
+fn memory_runtime_options(
+    config: &serve::boot::Config,
+) -> reasonix_session::hub::MemoryRuntimeOptions {
+    reasonix_session::hub::MemoryRuntimeOptions {
+        pinned_budget_chars: config.memory.pinned_budget_chars,
+        recall_limit: config.memory.recall_limit,
+        recall_max_chars: config.memory.recall_max_chars,
+        instructions_unverified: true,
+    }
 }
 
 /// Phases whose machines land with later slices still emit their line: the
@@ -72,8 +123,18 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         serve::boot::load_config(&opts.cwd).map_err(|e| BootError::Config(e.to_string()))?;
     on_phase("config");
 
+    // Every entry point points the catalogue before anything renders; a host
+    // that skips it answers in the machine's language instead of the setting's.
+    let language = kernel_language(&config);
+
     // Per-runtime sink wrappers land with the agent slice: emit::turn_emit_pipeline
     // composes the chain once per runtime and hands the turn machine its side.
+    // The reporter the sink chain would wrap answers to this consent (host.md §6.3).
+    let consent = crate::host_telemetry::studio_consent(
+        &serve::boot::user_config_path(),
+        &config,
+        &opts.version,
+    );
     on_phase("sinks");
 
     let hub_paths = HubPaths::from_process_roots().unwrap_or_else(|| HubPaths {
@@ -95,9 +156,8 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     );
     on_phase("workspace");
 
-    // The approval posture the configuration named, or the headless default.
-    // A named posture is what makes a published runtime answerable; an
-    // unnamed one keeps the Go-nil seams rather than inventing a prompt.
+    // The desktop always publishes an answerable approval surface. An unnamed
+    // posture resolves to Ask; a named one keeps its configured mode.
     let approval = serve::boot::runtime_approval(&config);
     on_phase("runtime");
 
@@ -108,13 +168,23 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     // refuses with the typed missing field rather than a faked runtime.
     let spec = reasonix_session::hub::RuntimeSpec {
         workspace_root: root.to_string_lossy().into_owned(),
+        policy: runtime_policy(&config),
+        memory_options: memory_runtime_options(&config),
+        memory_policy: reasonix_session::hub::MemoryToolPolicy {
+            proactive: match config.memory_proactive() {
+                "off" => reasonix_session::hub::MemoryProactiveMode::Off,
+                "auto" => reasonix_session::hub::MemoryProactiveMode::Auto,
+                _ => reasonix_session::hub::MemoryProactiveMode::Ask,
+            },
+            ..reasonix_session::hub::MemoryToolPolicy::default()
+        },
         ..reasonix_session::hub::RuntimeSpec::default()
     };
     let hub = Arc::new(Hub::with_options(
         hub_paths,
         reasonix_session::hub::HubOptions {
             spec,
-            kit: Arc::new(crate::emit::PaneKit::with_approval(false, approval)),
+            kit: Arc::new(crate::emit::PaneKit::with_approval(false, Some(approval))),
         },
     ));
     on_phase("hub");
@@ -123,6 +193,17 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     on_phase("adopt");
 
     // The background recovery sweep lands with the state machine.
+    // The ticker gate is built here because its two live sources — the tray
+    // setting and the open panes — are only both answerable once the hub is (host.md §6.5).
+    let schedule = crate::host_schedule::ScheduleGate::new(
+        serve::boot::reasonix_config::reasonix_state_dir(),
+        opts.supervised,
+        crate::host_tray::tray_setting_source(serve::boot::user_config_path()),
+        {
+            let hub = hub.clone();
+            Arc::new(move || hub.runtimes().len())
+        },
+    );
     on_phase("background");
 
     let listener = serve::listen_loopback().map_err(|e| BootError::Bind(e.to_string()))?;
@@ -140,8 +221,9 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     );
     on_phase("bind");
 
-    // The credential-writing setup surface opens on this listener only; its
-    // machine lands with the provider slice.
+    // The credential-writing setup surface opens on this listener only, and the
+    // address it was bound to is what settles the verdict (host.md §4.3).
+    let provider_setup = provider_setup_for_listener(&listener_addr(&listener));
     on_phase("provider-setup");
 
     Ok(HostBoot {
@@ -150,6 +232,10 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         token: opts.token,
         router,
         page,
+        language,
+        provider_setup,
+        schedule,
+        consent,
     })
 }
 
@@ -161,10 +247,99 @@ pub async fn serve_until(
     serve::run_graceful_handler(shutdown, boot.listener, boot.router).await
 }
 
+/// What the hub carries for the credential-writing setup surface (host.md §4.3).
+/// The listener is recorded by its address, because the verdict is the
+/// listener's, not the launch's: a hub reached on a non-loopback socket never
+/// opens the surface that writes provider keys.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProviderSetup {
+    /// Open on this bound listener address.
+    Open(String),
+    /// No loopback listener was bound: the surface stays closed.
+    Closed,
+}
+
+/// Go `Hub.EnableProviderSetupForListener`: loopback only, answered once for
+/// the hub because every pane shares its listener.
+pub fn provider_setup_for_listener(addr: &str) -> ProviderSetup {
+    if is_loopback_listener(addr) {
+        ProviderSetup::Open(addr.to_owned())
+    } else {
+        ProviderSetup::Closed
+    }
+}
+
+/// Go `serve.isLoopbackHost`: a `host:port` (or a bare host) naming the
+/// loopback interface. Read structurally — the host is parsed as an address,
+/// never matched as text beyond the one name the reference recognises.
+pub fn is_loopback_listener(hostport: &str) -> bool {
+    let trimmed = hostport.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let host = split_host(trimmed);
+    if host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    host.parse::<std::net::IpAddr>()
+        .is_ok_and(|addr| addr.is_loopback())
+}
+
+/// The host half of a `host:port`, mirroring Go's `net.SplitHostPort` fall-back:
+/// one colon is a host and a port, a bracketed form holds the host inside, and
+/// any other shape is the host on its own (SplitHostPort refuses it and the
+/// caller keeps the whole string).
+fn split_host(hostport: &str) -> &str {
+    if let Some(rest) = hostport.strip_prefix('[') {
+        return rest.split(']').next().unwrap_or(rest);
+    }
+    if hostport.matches(':').count() == 1 {
+        return hostport.split(':').next().unwrap_or(hostport);
+    }
+    hostport
+}
+
+/// The address a bound listener answers on, in the `host:port` shape the
+/// reference hands the hub.
+fn listener_addr(listener: &tokio::net::TcpListener) -> String {
+    match listener.local_addr() {
+        Ok(addr) => addr.to_string(),
+        Err(_) => String::new(),
+    }
+}
+
 /// The Studio instance id (host.md §5.1): one data home is one Studio, and
 /// the identity is the canonicalized home, not the spelling.
 pub fn instance_id() -> String {
     instance_id_for(&serve::boot::reasonix_home_dir().to_string_lossy())
+}
+
+pub use reasonix_platform::fatallog::FatalLog;
+
+/// Go `crashreport.InstallFatalLog`: the launch's crash file, kept or removed
+/// by the exit code the host returns.
+pub fn install_fatal_log(crash_dir: &Path, version: &str) -> FatalLog {
+    reasonix_platform::fatallog::install(crash_dir, version)
+}
+
+/// The language the kernel speaks (host.md §6.2): the top-level setting, then
+/// the environment the shell armed, then the machine. The desktop setting dresses
+/// the shell and never reaches this answer.
+pub fn kernel_language(config: &serve::boot::Config) -> String {
+    kernel_language_from(config, &|key| std::env::var(key).unwrap_or_default())
+}
+
+pub fn kernel_language_from(config: &serve::boot::Config, env: &dyn Fn(&str) -> String) -> String {
+    serve::boot::i18n::detect_language_with(&config.language, env, String::new)
+}
+
+/// Whether the tray icon is up, read from the user's own file at call time
+/// (host.md §6.4). A project config cannot raise or drop the icon, and a file
+/// that will not parse keeps the documented default rather than hiding it.
+pub fn tray_icon_live(user_config: &Path) -> bool {
+    serve::boot::Config::load(&[user_config.to_path_buf()])
+        .map(|config| config.desktop_tray() != "off")
+        .unwrap_or(true)
 }
 
 pub fn instance_id_for(home: &str) -> String {
@@ -196,17 +371,23 @@ pub fn instance_id_for(home: &str) -> String {
 /// not exist; the walk-through-nearest-existing-ancestor of the reference is
 /// state-crate machinery this crate must not reach (frozen dependency
 /// policy), so a not-yet-created home hashes as spelled (OPEN_QUESTIONS §8).
-fn canonical_existing(path: &str) -> Option<String> {
+pub(crate) fn physical_path(path: &Path) -> Option<PathBuf> {
     let resolved = std::fs::canonicalize(path).ok()?;
-    let mut key = resolved.to_string_lossy().into_owned();
-    if cfg!(windows) {
-        if let Some(stripped) = key.strip_prefix("\\\\?\\UNC\\") {
-            key = format!("\\\\{}", stripped);
-        } else if let Some(stripped) = key.strip_prefix("\\\\?\\") {
-            key = stripped.to_string();
-        }
+    if !cfg!(windows) {
+        return Some(resolved);
     }
-    Some(key)
+    let key = resolved.to_string_lossy().into_owned();
+    if let Some(stripped) = key.strip_prefix("\\\\?\\UNC\\") {
+        return Some(PathBuf::from(format!("\\\\{stripped}")));
+    }
+    if let Some(stripped) = key.strip_prefix("\\\\?\\") {
+        return Some(PathBuf::from(stripped));
+    }
+    Some(resolved)
+}
+
+fn canonical_existing(path: &str) -> Option<String> {
+    physical_path(Path::new(path)).map(|p| p.to_string_lossy().into_owned())
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -301,12 +482,127 @@ fn same_component(a: &std::ffi::OsStr, b: &std::ffi::OsStr) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_loopback_listener_opens_the_setup_surface_and_keeps_its_address() {
+        assert_eq!(
+            provider_setup_for_listener("127.0.0.1:54321"),
+            ProviderSetup::Open("127.0.0.1:54321".to_owned())
+        );
+    }
+
+    #[test]
+    fn every_loopback_spelling_the_listener_can_answer_with_is_opened() {
+        for addr in [
+            "127.0.0.1:8080",
+            "127.0.0.2:1",
+            "127.0.0.1",
+            "[::1]:8080",
+            "[::1]",
+            "::1",
+            "localhost:3000",
+            "LOCALHOST:3000",
+            " 127.0.0.1:9 ",
+        ] {
+            assert!(is_loopback_listener(addr), "{addr} is loopback");
+        }
+    }
+
+    #[test]
+    fn nothing_else_counts_as_the_loopback_listener() {
+        for addr in [
+            "",
+            "   ",
+            "0.0.0.0:8080",
+            "10.0.0.5:8080",
+            "192.168.1.2:3000",
+            "example.com:443",
+            "[::]:80",
+            "::ffff:8.8.8.8",
+            "127.0.0.1:80:90",
+            ":80",
+        ] {
+            assert!(!is_loopback_listener(addr), "{addr} is not loopback");
+        }
+    }
+
+    #[test]
+    fn a_listener_that_names_nothing_keeps_the_surface_closed() {
+        assert_eq!(
+            provider_setup_for_listener("0.0.0.0:0"),
+            ProviderSetup::Closed
+        );
+        assert_eq!(provider_setup_for_listener(""), ProviderSetup::Closed);
+    }
+
     fn tmp_dir(name: &str) -> PathBuf {
         let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp/assembly-host");
         let dir = base.join(name);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn configured_permission_rules_and_flags_reach_the_runtime_policy() {
+        let mut config = serve::boot::Config::default();
+        config.permissions.mode = "allow".to_owned();
+        config.permissions.allow = vec!["read_file".to_owned()];
+        config.permissions.ask = vec!["Bash(git *)".to_owned()];
+        config.permissions.deny = vec!["remember".to_owned()];
+        config.permissions.allow_dynamic_bash = true;
+        config.permissions.ask_on_external_origin = true;
+
+        let policy = runtime_policy(&config);
+        assert_eq!(policy.allow[0].tool, "read_file");
+        assert_eq!(policy.ask[0].tool, "Bash");
+        assert_eq!(policy.ask[0].subject, "git *");
+        assert_eq!(policy.deny[0].tool, "remember");
+        assert!(policy.allow_dynamic_bash);
+        assert!(policy.ask_on_origin);
+    }
+
+    #[test]
+    fn configured_memory_budgets_reach_the_runtime_with_unverified_instructions() {
+        let mut config = serve::boot::Config::default();
+        config.memory.pinned_budget_chars = 1800;
+        config.memory.recall_limit = 9;
+        config.memory.recall_max_chars = 3600;
+
+        let options = memory_runtime_options(&config);
+        assert_eq!(options.pinned_budget_chars, 1800);
+        assert_eq!(options.recall_limit, 9);
+        assert_eq!(options.recall_max_chars, 3600);
+        assert!(options.instructions_unverified);
+    }
+
+    #[test]
+    fn unsandboxed_media_is_asked_unless_a_user_rule_already_names_it() {
+        let mut config = serve::boot::Config::default();
+        let policy = runtime_policy(&config);
+        assert!(
+            policy.ask.iter().any(|rule| rule.tool == "read_video"),
+            "this build wires no OS sandbox backend: {policy:?}"
+        );
+
+        for rules in [
+            (&["read_video".to_owned()][..], &[][..], &[][..]),
+            (&[][..], &["read_video".to_owned()][..], &[][..]),
+            (&[][..], &[][..], &["read_video".to_owned()][..]),
+        ] {
+            config.permissions.allow = rules.0.to_vec();
+            config.permissions.ask = rules.1.to_vec();
+            config.permissions.deny = rules.2.to_vec();
+            let policy = runtime_policy(&config);
+            assert_eq!(
+                policy
+                    .ask
+                    .iter()
+                    .filter(|rule| rule.tool == "read_video")
+                    .count(),
+                usize::from(!rules.1.is_empty()),
+                "a user rule owns the decision: {policy:?}"
+            );
+        }
     }
 
     #[test]
@@ -447,5 +743,155 @@ mod tests {
         let auto = blocker.join("not-a-dir").join("deep");
         let got = pick_launch_workspace(cwd, exe, &[], &auto);
         assert_eq!(got, cwd);
+    }
+
+    #[test]
+    fn a_first_launch_opens_the_auto_workspace_not_the_inherited_home() {
+        // A Start-menu launch inherits the install directory and remembers
+        // nothing: the auto workspace is created and opened, and the home the
+        // launcher handed over never becomes a project in the sidebar.
+        let base = tmp_dir("first-launch");
+        let install = base.join("apps").join("studio").join("bin");
+        std::fs::create_dir_all(&install).unwrap();
+        let auto = base.join("data").join("auto");
+        let got = pick_launch_workspace(
+            &install,
+            &install.join(if cfg!(windows) { "host.exe" } else { "host" }),
+            &[],
+            &auto,
+        );
+        assert_eq!(got, auto);
+        assert!(auto.is_dir(), "the auto workspace is created when it wins");
+    }
+
+    #[test]
+    fn the_launch_project_wins_over_the_remembered_order() {
+        // serve-workspaces.json keeps the sidebar order and the launch project
+        // apart: the launch opens first without the stored order being rewritten.
+        let base = tmp_dir("launch-project");
+        let state = base.join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        let first = base.join("first");
+        let launch = base.join("launch");
+        for dir in [&first, &launch] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let list = state.join("serve-workspaces.json");
+        std::fs::write(
+            &list,
+            serde_json::json!({
+                "paths": [first.to_string_lossy(), launch.to_string_lossy()],
+                "launch": launch.to_string_lossy(),
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let remembered: Vec<PathBuf> = reasonix_session::workspacelist::launch_workspaces(&list)
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
+        assert_eq!(remembered[0], launch);
+        let install = base.join("bin");
+        std::fs::create_dir_all(&install).unwrap();
+        let got = pick_launch_workspace(
+            &install,
+            &install.join(if cfg!(windows) { "host.exe" } else { "host" }),
+            &remembered,
+            &base.join("auto"),
+        );
+        assert_eq!(got, launch);
+        assert_eq!(
+            reasonix_session::workspacelist::workspaces(&list),
+            vec![
+                first.to_string_lossy().into_owned(),
+                launch.to_string_lossy().into_owned()
+            ],
+            "a launch is a read, never a reorder"
+        );
+    }
+
+    #[test]
+    fn the_kernel_language_follows_the_setting_then_the_shell_environment() {
+        // host.md §6.2 with REASONIX_SYSTEM_LANG armed by the shell: the
+        // top-level setting wins, and only an unset one falls to the environment.
+        let system = |setting: &str, lang: &str| {
+            let config = serve::boot::Config {
+                language: setting.to_string(),
+                ..Default::default()
+            };
+            let env = |k: &str| -> String {
+                match k {
+                    "REASONIX_SYSTEM_LANG" => "zh-CN".to_string(),
+                    "REASONIX_LANG" => lang.to_string(),
+                    _ => String::new(),
+                }
+            };
+            kernel_language_from(&config, &env)
+        };
+        assert_eq!(system("auto", ""), "zh");
+        assert_eq!(system("en", ""), "en");
+        assert_eq!(system("auto", "en"), "en");
+        assert_eq!(system("zh-TW", "en"), "zh-TW");
+    }
+
+    #[test]
+    fn the_icon_answer_comes_from_the_users_own_file() {
+        let base = tmp_dir("tray");
+        let user = base.join("config.toml");
+        std::fs::write(
+            &user,
+            "[desktop]
+tray = \"off\"
+",
+        )
+        .unwrap();
+        assert!(!tray_icon_live(&user));
+        std::fs::write(
+            &user,
+            "[desktop]
+tray = \"auto\"
+",
+        )
+        .unwrap();
+        assert!(tray_icon_live(&user));
+    }
+
+    #[test]
+    fn a_missing_or_unparsable_user_file_keeps_the_icon_up() {
+        let base = tmp_dir("tray-default");
+        assert!(tray_icon_live(&base.join("absent.toml")));
+        let broken = base.join("broken.toml");
+        std::fs::write(
+            &broken,
+            "this is not = = toml
+",
+        )
+        .unwrap();
+        assert!(
+            tray_icon_live(&broken),
+            "a file that will not parse is not a request to hide the icon"
+        );
+    }
+
+    #[test]
+    fn a_project_file_cannot_drop_the_tray_icon() {
+        // Only the user's file is asked: a repository could otherwise decide
+        // that nobody sees the status icon.
+        let base = tmp_dir("tray-project");
+        let user = base.join("user.toml");
+        std::fs::write(
+            &user,
+            "language = \"en\"
+",
+        )
+        .unwrap();
+        std::fs::write(
+            base.join("project.toml"),
+            "[desktop]
+tray = \"off\"
+",
+        )
+        .unwrap();
+        assert!(tray_icon_live(&user));
     }
 }

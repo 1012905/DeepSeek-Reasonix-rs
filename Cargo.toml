@@ -71,6 +71,10 @@ caseless = "0.2"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 encoding_rs = "0.8"
 fs4 = "0.13"
+# Disposable SQLite projections (docs/contracts/state.md §0). `bundled` compiles
+# SQLite 3.46 with FTS5 (`contentless_delete`, `unicode61 remove_diacritics 2`),
+# so CI needs no system library and the on-disk format matches the reference.
+rusqlite = { version = "0.32.1", default-features = false, features = ["bundled"] }
 getrandom = "0.3"
 hostname = "0.4"
 regex = "1"
@@ -93,6 +97,7 @@ thiserror = "2"
 tracing = "0.1"
 unicode-general-category = "0.6"
 unicode-normalization = "0.1"
+yaml-rust2 = { version = "0.13.2", default-features = false }
 
 # Async/HTTP stack (serve slice, M4): runtime, router, SSE framing, config
 # parse. Chosen in docs/tech-choice.md; the supply-chain policy in deny.toml

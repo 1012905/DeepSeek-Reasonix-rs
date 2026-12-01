@@ -22,6 +22,9 @@ pub struct UiSection {
     pub show_receipt: bool,
     pub cursor_shape: String,
     /// Empty keeps insert-always editing; only "vi" enables a command mode.
+    /// The Go TOML key is the unseparated spelling `commandmode`
+    /// (ui_config.go:17); the Rust field keeps the snake-case identifier.
+    #[serde(rename = "commandmode")]
     pub command_mode: String,
 }
 

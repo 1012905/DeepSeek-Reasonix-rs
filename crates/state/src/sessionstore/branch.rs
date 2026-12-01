@@ -431,6 +431,10 @@ pub enum BranchMetaError {
     },
     #[error("a session rank is a finite number from 0, not {0}")]
     RankInvalid(String),
+    /// The caller's precondition stopped holding under the lock (Go:
+    /// `errNotInactive`).
+    #[error("session is no longer inactive")]
+    NotInactive,
     #[error(transparent)]
     Io(#[from] io::Error),
 }
@@ -613,7 +617,7 @@ fn path_is_blank(path: &Path) -> bool {
 }
 
 /// Sidecar path for a session transcript (Go `branchMetaPath`).
-fn branch_meta_path(session_path: &Path) -> PathBuf {
+pub(crate) fn branch_meta_path(session_path: &Path) -> PathBuf {
     naming::session_meta(session_path)
 }
 

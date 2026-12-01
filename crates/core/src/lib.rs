@@ -9,10 +9,15 @@
 #![forbid(unsafe_code)]
 
 pub mod diff;
+pub mod envvars;
 pub mod fileencoding;
 pub mod filelock;
+pub mod filepath;
 pub mod fileutil;
+pub mod hostwrite;
+pub mod i18n;
 pub mod secrets;
 pub mod shellparse;
 pub mod shellparse_analysis;
 pub mod simple_fold;
+pub mod vcs;
