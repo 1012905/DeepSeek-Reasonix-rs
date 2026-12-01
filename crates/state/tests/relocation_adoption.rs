@@ -253,7 +253,6 @@ fn an_entry_that_is_neither_a_file_nor_a_directory_is_left_alone() {
     fs::create_dir_all(&home).unwrap();
     fs::create_dir_all(&state).unwrap();
     seed(&home, "appearance", "wp.png");
-    put(&state.join("appearance"), "destination side of the move");
     let socket = home.join("sk");
     std::os::unix::net::UnixListener::bind(&socket).expect("bind test socket");
 
