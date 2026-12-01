@@ -129,5 +129,16 @@ mod tests {
         assert!(suffixed.try_record(3, "suffixed"));
         suffixed.forget_receipt(&receipt("message-sent:suffixed#gen-3", 3, ""));
         assert!(suffixed.is_empty(), "the generation suffix is stripped");
+
+        // Go TestMessageDedupReceiptComponent: the message ID itself carries a
+        // `#gen-2` literal, and the non-empty receipt component names the key
+        // instead of the suffix-trimmed ID.
+        let mut by_component = MessageSendGuard::new();
+        assert!(by_component.try_record(2, "m#gen-2"));
+        by_component.forget_receipt(&receipt("message-sent:m#gen-2#gen-2", 2, "m#gen-2"));
+        assert!(
+            by_component.try_record(2, "m#gen-2"),
+            "the non-empty component forgets the recorded pair"
+        );
     }
 }

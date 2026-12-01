@@ -124,6 +124,63 @@ mod tests {
     }
 
     #[test]
+    fn close_runs_the_closers_in_reverse_registration_order_once() {
+        let order = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let logged = |name: &str| {
+            let order = std::sync::Arc::clone(&order);
+            let name = name.to_owned();
+            Box::new(move || {
+                order.lock().expect("order lock").push(name.clone());
+                Ok(())
+            }) as Closer
+        };
+        let mut set = RuntimeSet::new(6);
+        set.add([logged("first"), logged("second")]);
+        set.close().unwrap();
+        assert_eq!(
+            *order.lock().expect("order lock"),
+            vec!["second".to_owned(), "first".to_owned()],
+            "later resources release before earlier ones"
+        );
+        assert!(set.is_empty());
+        set.close().unwrap();
+        assert_eq!(
+            *order.lock().expect("order lock"),
+            vec!["second".to_owned(), "first".to_owned()],
+            "the second close releases nothing again"
+        );
+    }
+
+    #[test]
+    fn one_failing_closer_does_not_skip_the_rest_and_names_the_failure() {
+        let order = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let ok = {
+            let order = std::sync::Arc::clone(&order);
+            Box::new(move || {
+                order.lock().expect("order lock").push("ok".into());
+                Ok(())
+            }) as Closer
+        };
+        let bad = {
+            let order = std::sync::Arc::clone(&order);
+            Box::new(move || {
+                order.lock().expect("order lock").push("bad".into());
+                Err("boom".to_owned())
+            }) as Closer
+        };
+        let mut set = RuntimeSet::new(7);
+        set.add([ok, bad]);
+        let err = set.close().expect_err("the bad closer reports its failure");
+        assert_eq!(
+            *order.lock().expect("order lock"),
+            vec!["bad".to_owned(), "ok".to_owned()],
+            "both closers are attempted despite the failure"
+        );
+        assert!(err.to_string().contains("closer-2"));
+        assert!(err.to_string().contains("boom"));
+    }
+
+    #[test]
     fn a_typed_effect_rides_the_same_scope() {
         let mut set = RuntimeSet::new(2);
         set.track(Effect::new("submit", EffectClass::Irreversible))
