@@ -18,6 +18,7 @@ use crate::environment::EnvironmentSection;
 use crate::lsp::LspSection;
 use crate::memory::MemorySection;
 use crate::mods::ModsSection;
+use crate::network::NetworkSection;
 use crate::observability::ObservabilitySection;
 use crate::peers::PeersSection;
 use crate::plugin::PluginEntry;
@@ -87,6 +88,7 @@ pub struct Config {
     pub mods: ModsSection,
     pub progress_watch: ProgressWatchSection,
     pub auto_archive: AutoArchiveSection,
+    pub network: NetworkSection,
     /// [storage]: relocation targets keyed by root id. User-global — a
     /// workspace file never gets to set it (load_project.go userGlobals).
     pub storage: BTreeMap<String, String>,
@@ -136,6 +138,7 @@ impl Config {
             mods: ModsSection::default(),
             progress_watch: ProgressWatchSection::default(),
             auto_archive: AutoArchiveSection::default(),
+            network: NetworkSection::default(),
             storage: BTreeMap::new(),
             load_warnings: Vec::new(),
         }

@@ -4,6 +4,9 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
+use crate::background_jobs::BackgroundJobsSection;
+use crate::system_one::SystemOneSection;
+
 /// Built-in bash timeout cap in seconds (defaultBashTimeoutSeconds).
 pub const DEFAULT_BASH_TIMEOUT_SECONDS: i64 = 120;
 /// Built-in MCP startup cap (defaultMCPStartupTimeoutSeconds).
@@ -53,6 +56,19 @@ pub struct ToolsSection {
     /// Per-server `always`|`deferred` loading.
     pub mcp_load: BTreeMap<String, String>,
     pub shell: ShellSection,
+    pub system_one: SystemOneSection,
+    pub background_jobs: BackgroundJobsSection,
+    /// Ordered chain web_search tries, free backends first; empty keeps the
+    /// model-side search.
+    pub web_search_backends: Vec<String>,
+    /// The user's own SearXNG instance, with its JSON format on.
+    pub searxng_url: String,
+    /// Paid search backends the user already agreed to be charged for.
+    pub web_search_paid_allowed: Vec<String>,
+    /// Ordered chain web_fetch tries: "local" free fetch, "deepseek_api" paid.
+    pub web_fetch_backends: Vec<String>,
+    /// Paid fetch backends already agreed to.
+    pub web_fetch_paid_allowed: Vec<String>,
 }
 
 impl Default for ToolsSection {
@@ -73,6 +89,13 @@ impl Default for ToolsSection {
             video_url_passthrough: false,
             mcp_load: BTreeMap::new(),
             shell: ShellSection::default(),
+            system_one: SystemOneSection::default(),
+            background_jobs: BackgroundJobsSection::default(),
+            web_search_backends: Vec::new(),
+            searxng_url: String::new(),
+            web_search_paid_allowed: Vec::new(),
+            web_fetch_backends: Vec::new(),
+            web_fetch_paid_allowed: Vec::new(),
         }
     }
 }
@@ -162,6 +185,34 @@ mod tests {
         assert_eq!(shell.path, "");
         assert!(shell.args.is_empty());
         assert!(shell.env.is_empty());
+    }
+
+    #[test]
+    fn web_access_fields_decode_flat_under_tools() {
+        let tools: ToolsSection = toml::from_str(
+            r#"
+web_search_backends = ["searxng"]
+searxng_url = "https://searxng.example"
+web_search_paid_allowed = ["deepseek_api"]
+web_fetch_backends = ["local", "deepseek_api"]
+web_fetch_paid_allowed = ["deepseek_api"]
+"#,
+        )
+        .expect("tools document decodes");
+        assert_eq!(tools.web_search_backends, vec!["searxng".to_owned()]);
+        assert_eq!(tools.searxng_url, "https://searxng.example");
+        assert_eq!(
+            tools.web_search_paid_allowed,
+            vec!["deepseek_api".to_owned()]
+        );
+        assert_eq!(
+            tools.web_fetch_backends,
+            vec!["local".to_owned(), "deepseek_api".to_owned()]
+        );
+        assert_eq!(
+            tools.web_fetch_paid_allowed,
+            vec!["deepseek_api".to_owned()]
+        );
     }
 
     #[test]

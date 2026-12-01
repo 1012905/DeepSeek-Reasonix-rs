@@ -16,6 +16,7 @@ use serde::Deserialize;
 use crate::agent::{AgentSection, PersonaSection};
 use crate::attachments::AttachmentsSection;
 use crate::auto_archive::AutoArchiveSection;
+use crate::background_jobs::BackgroundJobsSection;
 use crate::browser::BrowserSection;
 use crate::cli::CliSection;
 use crate::desktop::{DesktopSection, TelemetrySection};
@@ -23,6 +24,7 @@ use crate::environment::EnvironmentSection;
 use crate::lsp::{LspSection, LspServer};
 use crate::model::{BillingSection, Config};
 use crate::mods::ModsSection;
+use crate::network::NetworkSection;
 use crate::observability::{ObservabilitySection, OtlpSection};
 use crate::peers::PeersSection;
 use crate::plugin::PluginEntry;
@@ -32,6 +34,7 @@ use crate::remote::{RemoteHostEntry, RemoteSection};
 use crate::sandbox::{PermissionsSection, SandboxSection};
 use crate::secrets::SecretsSection;
 use crate::serve::{AuthMode, ServeSection};
+use crate::system_one::SystemOneSection;
 use crate::tools::ShellSection;
 use crate::tools::ToolsSection;
 use crate::ui::UiSection;
@@ -60,6 +63,7 @@ pub struct LayerDelta {
     pub mods: Option<PartialMods>,
     pub progress_watch: Option<PartialProgressWatch>,
     pub auto_archive: Option<PartialAutoArchive>,
+    pub network: Option<PartialNetwork>,
     pub permissions: Option<PartialPermissions>,
     pub sandbox: Option<PartialSandbox>,
     pub billing: Option<PartialBilling>,
@@ -111,6 +115,9 @@ impl LayerDelta {
         }
         if let Some(environment) = &self.environment {
             environment.apply(&mut config.environment);
+        }
+        if let Some(network) = &self.network {
+            network.apply(&mut config.network);
         }
         if let Some(permissions) = &self.permissions {
             permissions.apply(&mut config.permissions, project_scope);
@@ -445,6 +452,13 @@ pub struct PartialTools {
     pub video_url_passthrough: Option<bool>,
     pub mcp_load: Option<BTreeMap<String, String>>,
     pub shell: Option<PartialShell>,
+    pub system_one: Option<SystemOneSection>,
+    pub background_jobs: Option<BackgroundJobsSection>,
+    pub web_search_backends: Option<Vec<String>>,
+    pub searxng_url: Option<String>,
+    pub web_search_paid_allowed: Option<Vec<String>>,
+    pub web_fetch_backends: Option<Vec<String>>,
+    pub web_fetch_paid_allowed: Option<Vec<String>>,
 }
 
 impl PartialTools {
@@ -490,6 +504,23 @@ impl PartialTools {
                 assign(&mut tools.shell.args, &shell.args);
                 assign(&mut tools.shell.env, &shell.env);
             }
+        }
+        assign(&mut tools.system_one, &self.system_one);
+        assign(&mut tools.background_jobs, &self.background_jobs);
+        // The web-access destinations are the user's alone: a project file
+        // cannot choose them or agree to a charge (web_access_settings.go:13).
+        if !project_scope {
+            assign(&mut tools.web_search_backends, &self.web_search_backends);
+            assign(&mut tools.searxng_url, &self.searxng_url);
+            assign(
+                &mut tools.web_search_paid_allowed,
+                &self.web_search_paid_allowed,
+            );
+            assign(&mut tools.web_fetch_backends, &self.web_fetch_backends);
+            assign(
+                &mut tools.web_fetch_paid_allowed,
+                &self.web_fetch_paid_allowed,
+            );
         }
     }
 }
@@ -668,6 +699,20 @@ impl PartialAutoArchive {
     fn apply(&self, archive: &mut AutoArchiveSection) {
         assign(&mut archive.enabled, &self.enabled);
         assign(&mut archive.days, &self.days);
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct PartialNetwork {
+    pub dns: Option<Vec<String>>,
+    pub doh: Option<String>,
+}
+
+impl PartialNetwork {
+    fn apply(&self, network: &mut NetworkSection) {
+        assign(&mut network.dns, &self.dns);
+        assign(&mut network.doh, &self.doh);
     }
 }
 
