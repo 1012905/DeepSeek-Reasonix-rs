@@ -1138,6 +1138,7 @@ version = "0.3.0"
 dependencies = [
  "axum",
  "reasonix-agent",
+ "reasonix-core",
  "reasonix-platform",
  "reasonix-serve",
  "reasonix-session",

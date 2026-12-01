@@ -12,6 +12,7 @@
 pub mod emit;
 pub mod grants;
 pub mod host;
+pub mod host_disk;
 pub mod host_schedule;
 pub mod host_telemetry;
 pub mod host_tray;
