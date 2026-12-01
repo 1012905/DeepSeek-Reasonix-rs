@@ -110,7 +110,7 @@ func main() {
 
 	enc := json.NewEncoder(nil)
 	_ = enc
-	data, err := marshalManifest(eventwire.KindNames(), fields)
+	data, err := marshalManifest(eventwire.KindNames(), fields, vocabulary())
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -120,6 +120,45 @@ func main() {
 		os.Exit(1)
 	}
 	fmt.Fprintf(os.Stderr, "wrote %s (%d types)\n", out, len(fields))
+}
+
+// vocabulary reads the fixed event vocabularies off the kernel's own
+// declarations. Levels and audiences are taken from the encoder rather than
+// from the Go constants, because the wire name is what a frontend switches on.
+func vocabulary() map[string][]string {
+	return map[string][]string{
+		"turn_phase": {
+			string(event.TurnPhaseWorking), string(event.TurnPhaseChecking),
+			string(event.TurnPhaseVerifying), string(event.TurnPhaseReviewing),
+		},
+		"stream_attempt_action": {
+			string(event.StreamAttemptBegin), string(event.StreamAttemptDiscard),
+			string(event.StreamAttemptCommit),
+		},
+		"stream_attempt_reason": {
+			provider.StreamInterruptConnectionReset, provider.StreamInterruptPrematureEOF,
+			provider.StreamInterruptIdleTimeout,
+		},
+		"retry_scope": {string(event.RetryScopeHeaders), string(event.RetryScopeStream)},
+		"notice_level": {
+			eventwire.ToWire(event.Event{
+				Kind: event.Notice, Level: event.LevelInfo,
+			}).Level,
+			eventwire.ToWire(event.Event{
+				Kind: event.Notice, Level: event.LevelWarn,
+			}).Level,
+		},
+		"notice_audience": {
+			eventwire.ToWire(event.Event{Kind: event.Notice, Audience: event.NoticeAudienceDefault}).Audience,
+			eventwire.ToWire(event.Event{Kind: event.Notice, Audience: event.NoticeAudienceOperator}).Audience,
+		},
+		"tool_issuer": {
+			string(event.IssuedByModel), string(event.IssuedByHost),
+			string(event.IssuedByUser), string(event.IssuedByProvider),
+		},
+		"subagent_prefix":  {event.SubagentProgressPrefix},
+		"subagent_channel": {event.SubagentProgressStatusName, event.SubagentProgressReasoningName, event.SubagentProgressTextName, event.SubagentProgressNoticeName},
+	}
 }
 
 // collect lists the JSON field names one wire type emits — its own fields
@@ -153,7 +192,7 @@ func collect(t reflect.Type, into map[string]bool) {
 // through sorted key lists so the manifest diffs cleanly across regenerations.
 // Per type, `fields` is the whole wire field set and `omitted` the omitempty
 // subset — everything else must appear in every encoding.
-func marshalManifest(kinds []string, fields map[string]map[string]bool) ([]byte, error) {
+func marshalManifest(kinds []string, fields map[string]map[string]bool, vocab map[string][]string) ([]byte, error) {
 	typeNames := make([]string, 0, len(fields))
 	for name := range fields {
 		typeNames = append(typeNames, name)
@@ -177,7 +216,7 @@ func marshalManifest(kinds []string, fields map[string]map[string]bool) ([]byte,
 	sortedKinds := append([]string(nil), kinds...)
 	sort.Strings(sortedKinds)
 
-	out := map[string]any{"kinds": sortedKinds, "types": types}
+	out := map[string]any{"kinds": sortedKinds, "types": types, "vocab": vocab}
 	b, err := json.MarshalIndent(out, "", "  ")
 	if err != nil {
 		return nil, err

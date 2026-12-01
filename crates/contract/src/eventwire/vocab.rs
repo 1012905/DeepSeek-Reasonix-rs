@@ -7,6 +7,8 @@
 pub mod level {
     pub const INFO: &str = "info";
     pub const WARN: &str = "warn";
+
+    pub const ALL: &[&str] = &[INFO, WARN];
 }
 
 /// Notice recipient. The empty default is every frontend; `operator` is
@@ -14,6 +16,8 @@ pub mod level {
 pub mod audience {
     pub const DEFAULT: &str = "";
     pub const OPERATOR: &str = "operator";
+
+    pub const ALL: &[&str] = &[DEFAULT, OPERATOR];
 }
 
 /// Who initiated a tool call. Model work and assistant work are read from
@@ -23,6 +27,8 @@ pub mod issuer {
     pub const HOST: &str = "host";
     pub const USER: &str = "user";
     pub const PROVIDER: &str = "provider";
+
+    pub const ALL: &[&str] = &[MODEL, HOST, USER, PROVIDER];
 }
 
 pub fn is_model_work(issuer: &str) -> bool {
@@ -88,6 +94,8 @@ pub mod bound_kind {
 pub mod retry_scope {
     pub const HEADERS: &str = "headers";
     pub const STREAM: &str = "stream";
+
+    pub const ALL: &[&str] = &[HEADERS, STREAM];
 }
 
 /// Speculative sampling attempt lifecycle.
@@ -95,10 +103,17 @@ pub mod stream_attempt {
     pub const BEGIN: &str = "begin";
     pub const DISCARD: &str = "discard";
     pub const COMMIT: &str = "commit";
+
+    pub const ALL: &[&str] = &[BEGIN, DISCARD, COMMIT];
+
+    /// Closed enum: an interrupt reason never carries a URL, a path or raw
+    /// error text.
     pub mod reason {
         pub const CONNECTION_RESET: &str = "connection_reset";
         pub const PREMATURE_EOF: &str = "premature_eof";
         pub const IDLE_TIMEOUT: &str = "idle_timeout";
+
+        pub const ALL: &[&str] = &[CONNECTION_RESET, PREMATURE_EOF, IDLE_TIMEOUT];
     }
 }
 
@@ -250,4 +265,20 @@ pub mod turn_phase {
     pub const CHECKING: &str = "checking";
     pub const VERIFYING: &str = "verifying";
     pub const REVIEWING: &str = "reviewing";
+
+    pub const ALL: &[&str] = &[WORKING, CHECKING, VERIFYING, REVIEWING];
+}
+
+/// Reserved ToolProgress channel names carrying sub-agent progress previews.
+/// They are a host-to-frontend contract and must never surface as a
+/// provider-visible tool name; only the status channel is non-droppable.
+pub mod subagent_channel {
+    pub const PREFIX: &str = "reasonix.subagent.";
+
+    pub const STATUS: &str = "reasonix.subagent.status";
+    pub const REASONING: &str = "reasonix.subagent.reasoning";
+    pub const TEXT: &str = "reasonix.subagent.text";
+    pub const NOTICE: &str = "reasonix.subagent.notice";
+
+    pub const ALL: &[&str] = &[STATUS, REASONING, TEXT, NOTICE];
 }
