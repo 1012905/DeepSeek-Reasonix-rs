@@ -18,6 +18,7 @@ hostname = { workspace = true }
 reasonix-contract = { workspace = true }
 reasonix-core = { workspace = true }
 regex = { workspace = true }
+rusqlite = { workspace = true }
 ruzstd = { workspace = true }
 serde = { workspace = true }
 serde_ignored = { workspace = true }
@@ -27,6 +28,8 @@ thiserror = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 tracing = { workspace = true }
+unicode-general-category = { workspace = true }
+yaml-rust2 = { workspace = true }
 
 [dev-dependencies]
 # Integration tests replay fixtures from disposable per-test directories.

@@ -11,14 +11,21 @@
 
 #![forbid(unsafe_code)]
 
+pub mod account;
 pub mod approval;
 pub mod build_info;
 pub mod env;
+pub mod exit_codes;
 pub mod flags;
 pub mod permission;
 pub mod preset;
+pub mod report_review_setup;
 pub mod route;
+pub mod session_copy;
+pub mod session_query;
 pub mod text;
+pub mod trust;
+pub mod upgrade;
 
 pub use build_info::{BuildInfo, DEFAULT_VERSION};
 pub use route::{CliEnv, CliOutcome, Route, dispatch};

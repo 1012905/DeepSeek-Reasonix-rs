@@ -37,7 +37,9 @@ pub(crate) fn subject_requires_human(tool_name: &str, subject: &str) -> bool {
         t if t == EXTEND_WRITE_PATHS
             || t == NETWORK_EGRESS
             || t == PAID_SEARCH
-            || t == MCP_SIGNIN =>
+            || t == MCP_SIGNIN
+            || t == "remember"
+            || t == "forget" =>
         {
             true
         }
@@ -211,6 +213,13 @@ mod tests {
                 subject_scoped_grant(tool),
                 "{tool} grants by bare tool name"
             );
+        }
+    }
+
+    #[test]
+    fn memory_writes_never_use_the_unattended_writer_fallback() {
+        for tool in ["remember", "forget"] {
+            assert!(subject_requires_human(tool, ""), "{tool} needs a person");
         }
     }
 

@@ -165,6 +165,18 @@ pub fn root_owns(id: RootId) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// One root's directory under the process binding (Go `RootDir`): the variable
+/// pin, then the configuration, then the default. Empty when it cannot resolve.
+pub fn root_dir(id: RootId) -> PathBuf {
+    RootEnv::process().dir(id)
+}
+
+/// The variable holding a root in place under the process binding, "" when
+/// none does (Go `RootPinnedBy`).
+pub fn root_pinned_by(id: RootId) -> &'static str {
+    RootEnv::process().pinned_by(id)
+}
+
 /// What a move made by an earlier version left in the previous root: every
 /// state entry the first relocation did not own.
 pub fn state_root_entries_early_moves_left() -> Vec<String> {
@@ -368,7 +380,7 @@ impl RootEnv {
         home.join(".env")
     }
 
-    fn legacy_os_support_dir(&self) -> PathBuf {
+    pub(crate) fn legacy_os_support_dir(&self) -> PathBuf {
         if !self.pinned_home_dir().as_os_str().is_empty() {
             return PathBuf::new();
         }
@@ -383,7 +395,7 @@ impl RootEnv {
         path
     }
 
-    fn legacy_xdg_config_paths(&self) -> Vec<PathBuf> {
+    pub(crate) fn legacy_xdg_config_paths(&self) -> Vec<PathBuf> {
         if !self.pinned_home_dir().as_os_str().is_empty() || cfg!(windows) {
             return Vec::new();
         }
@@ -403,7 +415,7 @@ impl RootEnv {
         paths
     }
 
-    fn legacy_user_config_path(&self) -> PathBuf {
+    pub(crate) fn legacy_user_config_path(&self) -> PathBuf {
         let dir = self.legacy_os_support_dir();
         if dir.as_os_str().is_empty() {
             return PathBuf::new();
@@ -414,6 +426,43 @@ impl RootEnv {
             return PathBuf::new();
         }
         path
+    }
+
+    /// `~/.reasonix/config.json`, the v0.x (TypeScript line) config this import
+    /// reads (`Roots.legacyConfigPath`). Empty under a pinned home: a test or a
+    /// sandbox that redirected Reasonix's own root must not reach the real one.
+    pub fn legacy_config_path(&self) -> PathBuf {
+        if !self.pinned_home_dir().as_os_str().is_empty() {
+            return PathBuf::new();
+        }
+        match user_home_dir_in(&self.env) {
+            Some(home) => crate::paths::clean_path(&home.join(".reasonix").join("config.json")),
+            None => PathBuf::new(),
+        }
+    }
+
+    /// Where Claude Code keeps its own server maps (`Roots.claudeConfigPath`):
+    /// `CLAUDE_CONFIG_DIR` moves it, else `~/.claude.json`, and nothing at all
+    /// under a pinned Reasonix home.
+    pub fn claude_config_path(&self) -> PathBuf {
+        if !self.pinned_home_dir().as_os_str().is_empty() {
+            return PathBuf::new();
+        }
+        if let Some(dir) = self.env.var_clean("CLAUDE_CONFIG_DIR") {
+            return PathBuf::from(dir).join(crate::claude_json::CLAUDE_JSON_FILE);
+        }
+        match user_home_dir_in(&self.env) {
+            Some(home) => {
+                crate::paths::clean_path(&home.join(crate::claude_json::CLAUDE_JSON_FILE))
+            }
+            None => PathBuf::new(),
+        }
+    }
+
+    /// The one-time marker of the v1.9.1 MCP backfill
+    /// (`Roots.mcpGlobalMigrationMarkerPath`): the state root, never the home.
+    pub fn mcp_global_migration_marker_path(&self) -> PathBuf {
+        join_root(self.dir(RootId::State), "mcp-global-migration-v1")
     }
 
     /// Every candidate a load might read, deduplicated: primary, the legacy
@@ -590,7 +639,7 @@ pub fn join_root(base: PathBuf, sub: &str) -> PathBuf {
 }
 
 /// `filepath.Abs` + `filepath.Clean` comparison (paths.go samePath).
-fn same_path(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
     if a.as_os_str().is_empty() || b.as_os_str().is_empty() {
         return false;
     }
@@ -940,6 +989,50 @@ mod tests {
         config.set_storage_dir("state", "").expect("clear");
         assert_eq!(config.storage_dir(RootId::State), None);
         assert!(config.storage.is_empty());
+    }
+
+    #[test]
+    fn every_state_root_entry_is_one_bare_component() {
+        for name in STATE_ROOT_ENTRIES {
+            assert!(!name.is_empty());
+            assert!(
+                !name.contains(['/', '\\']),
+                "{name} is not a top-level name"
+            );
+            assert_ne!(name, ".");
+            assert_ne!(name, "..");
+        }
+        let left = state_root_entries_early_moves_left();
+        assert!(!left.is_empty());
+        assert!(
+            left.iter()
+                .all(|name| STATE_ROOT_ENTRIES.contains(&name.as_str()))
+        );
+    }
+
+    #[test]
+    fn the_process_accessors_read_the_declared_table() {
+        assert_eq!(
+            super::root_ids(),
+            vec![
+                RootId::Home,
+                RootId::State,
+                RootId::Cache,
+                RootId::Worktrees,
+                RootId::Locks
+            ]
+        );
+        assert_eq!(
+            super::root_dir(RootId::State),
+            RootEnv::process().dir(RootId::State)
+        );
+        assert_eq!(
+            super::root_pinned_by(RootId::Home),
+            RootEnv::process().pinned_by(RootId::Home)
+        );
+        assert_eq!(super::root_pinned_by(RootId::Locks), "");
+        assert!(!super::root_relocatable(RootId::Locks));
+        assert!(super::root_relocatable(RootId::State));
     }
 
     #[test]

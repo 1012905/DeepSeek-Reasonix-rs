@@ -10,6 +10,7 @@
 
 use std::io::IsTerminal as _;
 
+pub(crate) mod doctor;
 pub(crate) mod interactive;
 pub(crate) mod machine;
 pub(crate) mod verbs_a;

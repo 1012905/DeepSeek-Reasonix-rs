@@ -125,6 +125,8 @@ fn controller(
         session_dir: String::new(),
         label: "m".to_owned(),
         approval,
+        policy: reasonix_agent::approval::Policy::default(),
+        memory: None,
     })
 }
 

@@ -484,6 +484,45 @@ impl fmt::Display for ProtocolError {
 
 impl std::error::Error for ProtocolError {}
 
+/// A host-side rejection that carries a frozen reason identity and a detail.
+///
+/// The frozen table fixes the generic message; host surfaces (dispatch, the UI
+/// hub) answer with a specific one while the reason stays the contract callers
+/// match on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProtocolFault {
+    pub reason: ErrorReason,
+    pub message: String,
+}
+
+impl ProtocolFault {
+    /// Builds a fault for a reason with a caller-supplied detail.
+    pub fn new(reason: ErrorReason, message: impl Into<String>) -> Self {
+        Self {
+            reason,
+            message: message.into(),
+        }
+    }
+
+    /// Structured data carried in the JSON-RPC error object.
+    pub fn data(&self) -> ProtocolErrorData {
+        ProtocolErrorData::for_reason(self.reason)
+    }
+
+    /// JSON-RPC code: standard for the four mapped reasons, domain otherwise.
+    pub fn code(&self) -> i32 {
+        self.reason.spec().code
+    }
+}
+
+impl fmt::Display for ProtocolFault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for ProtocolFault {}
+
 /// Validates a peer's handshake identity.
 ///
 /// The ID must match exactly and the version must parse as an integer whose

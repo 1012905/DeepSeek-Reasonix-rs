@@ -35,6 +35,10 @@ pub const ASK_DISMISSED: &str = "The user dismissed the question without choosin
 let's just talk.\" Do not pick an option, run a tool, or take any further action toward this; \
 stop and wait for the user's next message.";
 
+/// The host ended the turn before an answer arrived; no user choice exists.
+pub const ASK_CANCELLED: &str = "cancelled: the host cancelled this turn while waiting for the user's answer. \
+No answer was recorded and no choice may be inferred. Stop and wait for the user's next message.";
+
 /// The `ask` tool (Go `AskTool`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct AskTool;
@@ -247,6 +251,9 @@ fn normalize_reason(raw: &str) -> String {
 /// Renders what the model reads for one resolved ask (Go: `Execute`'s
 /// timeout arm plus `formatAnswers`).
 fn render_outcome(questions: &[AskQuestion], outcome: &crate::ask::AskOutcome) -> String {
+    if outcome.cancelled {
+        return ASK_CANCELLED.to_owned();
+    }
     if let Some(after) = outcome.timed_out {
         return format!(
             "skipped: the user did not answer within {} seconds, so the host skipped this question under their ask-timeout setting. \

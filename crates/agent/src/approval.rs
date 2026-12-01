@@ -1,6 +1,6 @@
 //! The interactive approval gate and ask broker (Go: `control` approval
-//! bridge + orchestration's Ask half). Both are host-installed seams: a run
-//! with nobody watching keeps the Go-nil seams and the headless posture.
+//! bridge + orchestration's Ask half). An unattended run installs the
+//! headless gate that refuses fresh-human calls without inventing an answer.
 //!
 //! The gate composes `reasonix_safety::permission::Gate`: rule evaluation,
 //! the read-only posture and refusal identities stay with their owner. The
@@ -17,9 +17,11 @@ use reasonix_contract::eventwire::approval::Approval as WireApproval;
 use reasonix_contract::eventwire::ask::{Ask, AskQuestion};
 use reasonix_contract::eventwire::event::Event;
 use reasonix_contract::provider::DecisionReceipt;
+pub use reasonix_safety::permission::Policy;
 use reasonix_safety::permission::gate::{Checker, Verdict as SafetyVerdict};
-use reasonix_safety::permission::{Approver, Decision, GateError, Policy, subject};
+use reasonix_safety::permission::{Approver, Decision, GateError, Rule, subject};
 use reasonix_state::sessionstore::Session;
+use reasonix_tools::builtin::memory::MemoryRuntime;
 use serde_json::value::RawValue;
 
 use crate::sink::{Sink, kind, level, notice_code};
@@ -48,12 +50,14 @@ pub fn parse_mode(raw: &str) -> Option<&'static str> {
     }
 }
 
-/// Shapes the base policy for a posture (Go: `newInteractiveGate`). A mode
-/// moves the writer fallback; rules stay, so an explicit Ask rule survives
-/// auto and a deny rule survives every mode. `readOnly` additionally refuses
-/// every writer the policy would otherwise allow.
+/// Shapes the base policy for a posture (Go: `newInteractiveGate`). Fresh-human
+/// session grants never survive the shape, and memory writes ask in every
+/// non-YOLO posture before a configured allow rule can apply.
 pub fn policy_for_mode(base: &Policy, mode: &str) -> Policy {
     let mut policy = base.clone();
+    policy
+        .session_allow
+        .retain(|rule| !requires_fresh_human(&rule.tool));
     match mode {
         mode::AUTO | mode::YOLO => policy.mode = Decision::Allow,
         mode::DONT_ASK => policy.mode = Decision::Deny,
@@ -62,6 +66,16 @@ pub fn policy_for_mode(base: &Policy, mode: &str) -> Policy {
             policy.read_only = true;
         }
         _ => policy.mode = Decision::Ask,
+    }
+    if mode != mode::YOLO {
+        policy.ask.push(Rule {
+            tool: "remember".to_owned(),
+            ..Rule::default()
+        });
+        policy.ask.push(Rule {
+            tool: "forget".to_owned(),
+            ..Rule::default()
+        });
     }
     policy
 }
@@ -75,6 +89,7 @@ pub mod outcome {
     pub const DENY: &str = "deny";
     pub const ASK_ANSWERED: &str = "answered";
     pub const TIMED_OUT: &str = "timed_out";
+    pub const CANCELLED: &str = "cancelled";
 }
 
 /// A decision about one pending tool prompt (Go: `Approve`).
@@ -95,13 +110,13 @@ pub struct AskAnswer {
     pub selected: Vec<String>,
 }
 
-/// The typed ask flow. `timed_out` carries the host's timeout as an identity
-/// (Go: `AskTimedOutError`): a skip is never an empty answer a model can read
-/// as a person's choice.
+/// The typed ask flow. `timed_out` and `cancelled` are the host's own causes,
+/// never an empty answer a model can read as a person's choice.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AskResult {
     pub answers: Vec<AskAnswer>,
     pub timed_out: bool,
+    pub cancelled: bool,
     pub id: String,
 }
 
@@ -173,7 +188,6 @@ enum Reply {
 
 struct Pending {
     tool: String,
-    subject: String,
     reply: Option<Reply>,
     /// The frame the frontend was shown, kept so a client that attaches
     /// after the emission can still render the card it is blocked on.
@@ -216,6 +230,11 @@ impl ShownPrompt {
     }
 }
 
+#[derive(Default)]
+struct ApprovalLifetime {
+    cancelled: bool,
+}
+
 /// The bookkeeping half of approval (Go: `approvalManager`): it touches only
 /// its own state and never calls back into the agent.
 struct Manager {
@@ -223,6 +242,7 @@ struct Manager {
     prefix: String,
     pending: HashMap<String, Pending>,
     grants: Vec<(String, String)>,
+    lifetime: ApprovalLifetime,
 }
 
 impl Manager {
@@ -232,6 +252,7 @@ impl Manager {
             prefix: random_prefix(),
             pending: HashMap::new(),
             grants: Vec::new(),
+            lifetime: ApprovalLifetime::default(),
         }
     }
 
@@ -318,35 +339,86 @@ impl ApprovalBroker {
     /// Answers a pending tool prompt by id. Unknown or answered ids are
     /// ignored (Go: `Approve` ignores expired identities).
     pub fn decide(&self, id: &str, input: DecisionInput) -> bool {
-        let (reply, grant) = {
+        let (reply, approved) = {
             let mut m = self.manager.lock().expect("approval manager lock");
+            if m.lifetime.cancelled {
+                return false;
+            }
+            if !m
+                .pending
+                .get(id)
+                .is_some_and(|p| matches!(&p.reply, Some(Reply::Approval(_))))
+            {
+                return false;
+            }
             let Some(p) = m.pending.remove(id) else {
                 return false;
             };
-            let grant = match (&p.reply, input.allow && input.session) {
-                (Some(Reply::Approval(_)), true) => Some((p.tool.clone(), p.subject.clone())),
-                _ => None,
-            };
-            (p.reply, grant)
+            let (session_grant, persist_grant) = approval_grants(&p.tool);
+            (
+                p.reply,
+                Approved {
+                    allow: input.allow,
+                    session: input.allow && input.session && session_grant,
+                    persist: input.allow && input.persist && persist_grant,
+                },
+            )
         };
         if let Some(Reply::Approval(tx)) = reply {
-            let _ = tx.send(Approved {
-                allow: input.allow,
-                session: input.session,
-                persist: input.persist,
-            });
-        }
-        if let Some((tool, subject_name)) = grant {
-            let mut m = self.manager.lock().expect("approval manager lock");
-            m.grant(&tool, &subject_name);
+            let _ = tx.send(approved);
         }
         true
+    }
+
+    /// Invalidates every live prompt and wakes its waiter. A later answer to
+    /// one of those ids is no longer a decision the run can consume.
+    pub fn cancel_pending(&self) {
+        let mut m = self.manager.lock().expect("approval manager lock");
+        m.lifetime.cancelled = true;
+        m.pending.clear();
+    }
+
+    pub fn reset_for_turn(&self) {
+        self.manager
+            .lock()
+            .expect("approval manager lock")
+            .lifetime
+            .cancelled = false;
+    }
+
+    /// Commits an explicit grant only after the waiting call received the
+    /// answer. Timeout and cancellation therefore cannot leave authorization
+    /// for a call that never consumed the decision.
+    fn commit_grant(
+        &self,
+        tool: &str,
+        subject: &str,
+        approved: &Approved,
+    ) -> Result<(), GateError> {
+        let mut m = self.manager.lock().expect("approval manager lock");
+        if m.lifetime.cancelled {
+            return Err(GateError::cancelled());
+        }
+        if approved.allow && approved.session && approval_grants(tool).0 {
+            m.grant(tool, subject);
+        }
+        Ok(())
     }
 
     /// Answers a pending structured question by id (Go: `AnswerQuestion`).
     pub fn answer(&self, id: &str, answers: Vec<AskAnswer>) -> bool {
         let reply = {
             let mut m = self.manager.lock().expect("approval manager lock");
+            if m.lifetime.cancelled {
+                return false;
+            }
+            if !m
+                .pending
+                .get(id)
+                .is_some_and(|p| matches!(&p.reply, Some(Reply::Ask(_))))
+            {
+                return false;
+            }
             m.pending.remove(id).and_then(|p| p.reply)
         };
         match reply {
@@ -386,42 +458,70 @@ impl ApprovalBroker {
     }
 
     fn wait_approval(&self, id: &str, rx: Receiver<Approved>) -> Result<Approved, GateError> {
-        let approved = if self.config.timeout.is_zero() {
-            rx.recv().ok()
-        } else {
-            rx.recv_timeout(self.config.timeout).ok()
-        };
-        match approved {
-            Some(a) => Ok(a),
-            None => {
-                let _ = self
+        if self.config.timeout.is_zero() {
+            return rx.recv().map_err(|_| GateError::cancelled());
+        }
+        match rx.recv_timeout(self.config.timeout) {
+            Ok(a) => Ok(a),
+            Err(RecvTimeoutError::Timeout) => {
+                let mut m = self.manager.lock().expect("approval manager lock");
+                if m.pending.remove(id).is_some() {
+                    Err(GateError::timed_out())
+                } else if m.lifetime.cancelled {
+                    Err(GateError::cancelled())
+                } else {
+                    // A resolver may have removed the id before the timer won;
+                    // a stalled delivery must not wedge the turn indefinitely.
+                    drop(m);
+                    rx.recv_timeout(Duration::from_secs(1))
+                        .map_err(|_| GateError::timed_out())
+                }
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                if self
                     .manager
                     .lock()
                     .expect("approval manager lock")
-                    .pending
-                    .remove(id);
-                Err(GateError::aborted("approval timed out"))
+                    .lifetime
+                    .cancelled
+                {
+                    Err(GateError::cancelled())
+                } else {
+                    Err(GateError::timed_out())
+                }
             }
         }
     }
 
-    fn wait_ask(&self, id: &str, rx: Receiver<Vec<AskAnswer>>) -> (Vec<AskAnswer>, bool) {
-        let (answers, timed_out) = if self.config.timeout.is_zero() {
-            (rx.recv().ok(), false)
+    fn wait_ask(&self, id: &str, rx: Receiver<Vec<AskAnswer>>) -> (Vec<AskAnswer>, bool, bool) {
+        let (answers, timed_out, cancelled) = if self.config.timeout.is_zero() {
+            match rx.recv() {
+                Ok(a) => (Some(a), false, false),
+                Err(_) => (None, false, true),
+            }
         } else {
             match rx.recv_timeout(self.config.timeout) {
-                Ok(a) => (Some(a), false),
-                Err(RecvTimeoutError::Timeout) => (None, true),
-                Err(RecvTimeoutError::Disconnected) => (None, false),
+                Ok(a) => (Some(a), false, false),
+                Err(RecvTimeoutError::Timeout) => {
+                    let mut m = self.manager.lock().expect("approval manager lock");
+                    if m.pending.remove(id).is_some() {
+                        (None, true, false)
+                    } else if m.lifetime.cancelled {
+                        (None, false, true)
+                    } else {
+                        // answer() may have removed the id and still be sending;
+                        // Go bounds this in-flight delivery wait at one second.
+                        drop(m);
+                        match rx.recv_timeout(Duration::from_secs(1)) {
+                            Ok(a) => (Some(a), false, false),
+                            Err(_) => (None, true, false),
+                        }
+                    }
+                }
+                Err(RecvTimeoutError::Disconnected) => (None, false, true),
             }
         };
-        let _ = self
-            .manager
-            .lock()
-            .expect("approval manager lock")
-            .pending
-            .remove(id);
-        (answers.unwrap_or_default(), timed_out)
+        (answers.unwrap_or_default(), timed_out, cancelled)
     }
 
     /// Shows one prompt to the frontend, holding off snapshot reads until the
@@ -495,6 +595,12 @@ impl ApprovalBroker {
         let subject = ask_subject(questions);
         let (id, rx) = {
             let mut m = self.manager.lock().expect("approval manager lock");
+            if m.lifetime.cancelled {
+                return AskResult {
+                    cancelled: true,
+                    ..AskResult::default()
+                };
+            }
             let id = m.issue();
             let ask = Ask {
                 id: id.clone(),
@@ -506,7 +612,6 @@ impl ApprovalBroker {
                 id.clone(),
                 Pending {
                     tool: String::new(),
-                    subject: subject.clone(),
                     reply: Some(Reply::Ask(tx)),
                     shown: ShownPrompt::Ask(Box::new(ask)),
                 },
@@ -518,8 +623,10 @@ impl ApprovalBroker {
         if let Some(shown) = self.shown(&id) {
             self.emit_prompt(&shown);
         }
-        let (answers, timed_out) = self.wait_ask(&id, rx);
-        let outcome = if timed_out {
+        let (answers, timed_out, cancelled) = self.wait_ask(&id, rx);
+        let outcome = if cancelled {
+            outcome::CANCELLED
+        } else if timed_out {
             outcome::TIMED_OUT
         } else {
             outcome::ASK_ANSWERED
@@ -529,6 +636,7 @@ impl ApprovalBroker {
         AskResult {
             answers,
             timed_out,
+            cancelled,
             id,
         }
     }
@@ -539,6 +647,7 @@ impl ApprovalBroker {
             session: false,
             persist: false,
         };
+        let (session_grant, persist_grant) = approval_grants(tool);
         // YOLO stands in for nobody on an ordinary tool prompt (Go:
         // `preApproved`). Fresh-human decisions and the ask tool are never
         // answered by a posture.
@@ -547,7 +656,10 @@ impl ApprovalBroker {
         }
         {
             let m = self.manager.lock().expect("approval manager lock");
-            if m.grant_allows(tool, subject) {
+            if m.lifetime.cancelled {
+                return Err(GateError::cancelled());
+            }
+            if session_grant && m.grant_allows(tool, subject) {
                 return Ok(allowed);
             }
         }
@@ -555,7 +667,10 @@ impl ApprovalBroker {
         let (view_tx, rx) = mpsc::channel();
         let id = {
             let mut m = self.manager.lock().expect("approval manager lock");
-            if m.grant_allows(tool, subject) {
+            if m.lifetime.cancelled {
+                return Err(GateError::cancelled());
+            }
+            if session_grant && m.grant_allows(tool, subject) {
                 return Ok(allowed);
             }
             let id = m.issue();
@@ -565,14 +680,15 @@ impl ApprovalBroker {
                 subject: subject.to_owned(),
                 reason: reason.to_owned(),
                 reason_code: explicit_reason_code(tool, subject),
-                allows_session: !requires_fresh_human(tool),
+                fresh: requires_fresh_human(tool),
+                allows_session: session_grant,
+                allows_persist: persist_grant,
                 ..WireApproval::default()
             };
             m.pending.insert(
                 id.clone(),
                 Pending {
                     tool: tool.to_owned(),
-                    subject: subject.to_owned(),
                     reply: Some(Reply::Approval(view_tx)),
                     shown: ShownPrompt::Approval(Box::new(shown)),
                 },
@@ -584,10 +700,17 @@ impl ApprovalBroker {
         }
         let approved = self.wait_approval(&id, rx);
         drop(serial);
+        let approved = match approved {
+            Ok(approved) => self
+                .commit_grant(tool, subject, &approved)
+                .map(|()| approved),
+            Err(err) => Err(err),
+        };
         // A timeout is the host's own denial; the record names it so a
         // frontend can settle the card it showed (Go: `endUnansweredAsk`
         // records a receipt even when its answer never arrived).
         let outcome = match &approved {
+            Err(GateError::Cancelled) => outcome::CANCELLED,
             Ok(a) if a.allow => match (a.persist, a.session) {
                 (true, _) => outcome::ALLOW_PERSIST,
                 (false, true) => outcome::ALLOW_SESSION,
@@ -600,9 +723,12 @@ impl ApprovalBroker {
     }
 }
 
-/// A call whose shape requires a fresh person cannot be answered by a
-/// session grant or a remembered rule (Go: `RequiresFreshHumanApprovalTool`).
+/// A call whose shape requires a fresh person cannot be answered by a posture
+/// or a configured session-allow rule; an explicit grant follows
+/// [`approval_grants`] (Go: `RequiresFreshHumanApprovalTool`).
 fn requires_fresh_human(tool: &str) -> bool {
+    // The Rust write-fence and install names stay stricter: this broker has no
+    // separate request-fresh flag, so dropping them would let YOLO answer.
     matches!(
         tool,
         "plan_approval"
@@ -610,12 +736,35 @@ fn requires_fresh_human(tool: &str) -> bool {
             | "forget"
             | "mod_check"
             | "origin_check"
+            | "sandbox_escape"
             | reasonix_safety::permission::EXTEND_WRITE_PATHS
+            | "config_write"
             | reasonix_safety::permission::INSTALL_SOURCE_TOOL
             | reasonix_safety::permission::NETWORK_EGRESS
             | reasonix_safety::permission::PAID_SEARCH
             | reasonix_safety::permission::MCP_SIGNIN
+            | "mcp_scope_upgrade"
+            | "setting_change"
+            | "setting_change_elevated"
     )
+}
+
+fn approval_grants(tool: &str) -> (bool, bool) {
+    if !requires_fresh_human(tool) {
+        return (true, true);
+    }
+    let session = matches!(
+        tool,
+        "sandbox_escape"
+            | reasonix_safety::permission::EXTEND_WRITE_PATHS
+            | "config_write"
+            | reasonix_safety::permission::INSTALL_SOURCE_TOOL
+            | reasonix_safety::permission::NETWORK_EGRESS
+            | reasonix_safety::permission::PAID_SEARCH
+            | reasonix_safety::permission::MCP_SIGNIN
+            | "setting_change"
+    );
+    (session, false)
 }
 
 /// Names why a call needs a person rather than auto or a broad rule (Go:
@@ -655,6 +804,7 @@ impl Approver for ApprovalBroker {
 /// The agent's per-call Gate seam backed by the composed safety gate.
 pub struct InteractiveGate {
     safety: Arc<reasonix_safety::permission::Gate>,
+    memory: Option<Arc<dyn MemoryRuntime>>,
 }
 
 impl InteractiveGate {
@@ -670,27 +820,160 @@ impl InteractiveGate {
                 policy_for_mode(base, config.mode),
                 approver,
             )),
+            memory: None,
         }
+    }
+
+    pub fn with_memory(mut self, memory: Arc<dyn MemoryRuntime>) -> Self {
+        self.memory = Some(memory);
+        self
     }
 
     /// The safety verdict with its refusal code (Go: `permission.VerdictOf`).
     pub fn verdict(&self, tool: &str, args: &serde_json::Value, read_only: bool) -> SafetyVerdict {
-        let raw = match serde_json::to_string(args) {
-            Ok(s) => s,
-            Err(_) => return SafetyVerdict::default(),
-        };
-        let Ok(raw) = RawValue::from_string(raw) else {
-            return SafetyVerdict::default();
-        };
-        match self.safety.verdict(tool, &raw, read_only, "") {
-            Ok(v) => v,
-            Err(_) => SafetyVerdict {
-                reason: "no answer within the approval timeout: nobody answered, so the call was blocked"
-                    .to_owned(),
-                code: reasonix_safety::permission::REFUSAL_UNATTENDED.to_owned(),
+        if low_risk_remember_allowed(&self.safety, self.memory.as_ref(), tool, args, read_only) {
+            return SafetyVerdict {
+                allow: true,
                 ..SafetyVerdict::default()
-            },
+            };
         }
+        composed_verdict(&self.safety, tool, args, read_only)
+    }
+}
+
+fn low_risk_remember_allowed(
+    safety: &reasonix_safety::permission::Gate,
+    memory: Option<&Arc<dyn MemoryRuntime>>,
+    tool: &str,
+    args: &serde_json::Value,
+    read_only: bool,
+) -> bool {
+    if tool != "remember" || read_only {
+        return false;
+    }
+    let Some(memory) = memory else {
+        return false;
+    };
+    let Some(raw) = raw_args(args) else {
+        return false;
+    };
+    let asks = {
+        let policy = safety.policy.lock().expect("permission policy lock");
+        policy.mode != Decision::Deny
+            && !policy.read_only
+            && policy.decide(tool, read_only, &raw) == Decision::Ask
+    };
+    asks && memory.allow_low_risk_remember(args)
+}
+
+fn raw_args(args: &serde_json::Value) -> Option<Box<RawValue>> {
+    let raw = serde_json::to_string(args).ok()?;
+    RawValue::from_string(raw).ok()
+}
+
+fn composed_verdict(
+    safety: &reasonix_safety::permission::Gate,
+    tool: &str,
+    args: &serde_json::Value,
+    read_only: bool,
+) -> SafetyVerdict {
+    let Some(raw) = raw_args(args) else {
+        return SafetyVerdict::default();
+    };
+    match safety.verdict(tool, &raw, read_only, "") {
+        Ok(v) => v,
+        Err(GateError::Cancelled) => SafetyVerdict {
+            reason:
+                "the host cancelled this turn while waiting for approval: no decision was recorded, so the call was blocked"
+                    .to_owned(),
+            code: reasonix_safety::permission::REFUSAL_UNATTENDED.to_owned(),
+            ..SafetyVerdict::default()
+        },
+        Err(GateError::TimedOut) => SafetyVerdict {
+            reason:
+                "no answer within the approval timeout: nobody answered, so the call was blocked"
+                    .to_owned(),
+            code: reasonix_safety::permission::REFUSAL_UNATTENDED.to_owned(),
+            ..SafetyVerdict::default()
+        },
+    }
+}
+
+pub struct HeadlessGate {
+    safety: Arc<reasonix_safety::permission::Gate>,
+    memory: Option<Arc<dyn MemoryRuntime>>,
+}
+
+impl HeadlessGate {
+    pub fn new(base: &Policy) -> Self {
+        // No posture was supplied: keep the configured writer fallback while
+        // retaining the fresh-human memory fence.
+        let mut policy = policy_for_mode(base, mode::ASK);
+        policy.mode = base.mode;
+        Self {
+            safety: Arc::new(reasonix_safety::permission::Gate::new(policy, None)),
+            memory: None,
+        }
+    }
+
+    pub fn with_memory(mut self, memory: Arc<dyn MemoryRuntime>) -> Self {
+        self.memory = Some(memory);
+        self
+    }
+
+    fn verdict(
+        &self,
+        tool: &str,
+        args: &serde_json::Value,
+        read_only: bool,
+    ) -> crate::seams::GateVerdict {
+        if low_risk_remember_allowed(&self.safety, self.memory.as_ref(), tool, args, read_only) {
+            return crate::seams::GateVerdict {
+                allow: true,
+                ..crate::seams::GateVerdict::default()
+            };
+        }
+        let Some(raw) = raw_args(args) else {
+            return crate::seams::GateVerdict::default();
+        };
+        let media_asks = tool.eq_ignore_ascii_case("read_video")
+            && self
+                .safety
+                .policy
+                .lock()
+                .expect("permission policy lock")
+                .decide(tool, read_only, &raw)
+                == Decision::Ask;
+        if media_asks {
+            // No OS sandbox bounds the decoder in this build, and this gate has
+            // nobody who can answer the media Ask.
+            return crate::seams::GateVerdict {
+                allow: false,
+                reason: "read_video decodes untrusted media and needs a person when no sandbox bounds it, but no approver is attached to this session".to_owned(),
+                refusal_code: reasonix_safety::permission::REFUSAL_UNATTENDED.to_owned(),
+            };
+        }
+        let v = composed_verdict(&self.safety, tool, args, read_only);
+        crate::seams::GateVerdict {
+            allow: v.allow,
+            reason: v.reason,
+            refusal_code: v.code,
+        }
+    }
+}
+
+impl crate::seams::Gate for HeadlessGate {
+    fn check(&self, tool: &str, args: &serde_json::Value, read_only: bool) -> Result<bool, String> {
+        Ok(self.verdict(tool, args, read_only).allow)
+    }
+
+    fn check_verdict(
+        &self,
+        tool: &str,
+        args: &serde_json::Value,
+        read_only: bool,
+    ) -> crate::seams::GateVerdict {
+        self.verdict(tool, args, read_only)
     }
 }
 
@@ -733,6 +1016,7 @@ impl crate::seams::Asker for BrokerAsker {
                 })
                 .collect(),
             timed_out: result.timed_out.then_some(self.0.config.timeout),
+            cancelled: result.cancelled,
         }
     }
 }
@@ -748,37 +1032,4 @@ pub fn call_subject(args: &serde_json::Value) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parse_mode_accepts_every_alias_and_refuses_unknown() {
-        for (raw, want) in [
-            ("ask", mode::ASK),
-            (" Auto ", mode::AUTO),
-            ("allow", mode::AUTO),
-            ("dontAsk", mode::DONT_ASK),
-            ("dont-ask", mode::DONT_ASK),
-            ("deny", mode::DONT_ASK),
-            ("YOLO", mode::YOLO),
-            ("bypass", mode::YOLO),
-            ("readOnly", mode::READ_ONLY),
-            ("read-only", mode::READ_ONLY),
-        ] {
-            assert_eq!(parse_mode(raw), Some(want), "{raw}");
-        }
-        assert_eq!(parse_mode("surprise"), None);
-        assert_eq!(parse_mode(""), None);
-    }
-
-    #[test]
-    fn policy_mode_shapes_only_the_fallback() {
-        let base = Policy::new("ask", &[], &["bash(rm*)"], &["bash(git push*)"]);
-        let auto = policy_for_mode(&base, mode::AUTO);
-        assert_eq!(auto.mode, Decision::Allow);
-        assert_eq!(auto.ask.len(), 1, "explicit ask stays under auto");
-        assert_eq!(auto.deny.len(), 1, "deny stays under every mode");
-        let ro = policy_for_mode(&base, mode::READ_ONLY);
-        assert!(ro.read_only);
-    }
-}
+mod tests;

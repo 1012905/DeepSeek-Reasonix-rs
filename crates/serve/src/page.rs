@@ -149,7 +149,7 @@ pub(crate) async fn with_page_middleware(
 /// through `r.URL.Path`). `None` is anything that is not a decodable,
 /// UTF-8 name — a truncated escape, a bad hex digit — and falls to the
 /// kernel rather than guessing.
-fn percent_decode(raw: &str) -> Option<String> {
+pub(crate) fn percent_decode(raw: &str) -> Option<String> {
     let bytes = raw.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -172,7 +172,7 @@ fn percent_decode(raw: &str) -> Option<String> {
 /// is rejected too: on Windows `join` treats it as a separator, so it names
 /// something outside the directory this guard validated (Go carries the same
 /// hole through `os.DirFS`; the rewrite is not weaker).
-fn is_valid_page_name(name: &str) -> bool {
+pub(crate) fn is_valid_page_name(name: &str) -> bool {
     !name.contains('\\')
         && name
             .split('/')

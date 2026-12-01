@@ -49,6 +49,7 @@ pub mod method {
     pub const INTERCEPT: &str = "extension/intercept";
     pub const EVENT: &str = "extension/event";
     pub const RESOURCES_CHANGED: &str = "extension/resources/changed";
+    pub const TOOL_CALL: &str = "extension/tool/call";
 }
 
 /// Host-side UI calls belong to a later slice; naming the answer keeps the
@@ -419,6 +420,7 @@ impl Client {
             replaces: runtime.replaces.clone(),
             capabilities: runtime.capabilities.clone(),
             tools: runtime.tool_names(),
+            dynamic_tools: runtime.dynamic_tools,
             requires: self
                 .package
                 .manifest
@@ -584,6 +586,37 @@ impl Client {
         self.conn
             .notify(method::RESOURCES_CHANGED, Some(&params))
             .map_err(|err| self.map_request_error(err))
+    }
+
+    /// Runs one `extension/tool/call` under `timeout`.
+    ///
+    /// A tool that reports its own failure still answers; a malformed answer
+    /// is a protocol error, so a host decoding bug never reads as the tool's
+    /// verdict.
+    pub fn call_tool(
+        &self,
+        name: &str,
+        arguments: &Value,
+        timeout: Duration,
+    ) -> Result<crate::tools::ToolCallResult, ClientError> {
+        self.require_ready()?;
+        let params = json!({
+            "name": name,
+            "arguments": arguments,
+            "timeoutMillis": timeout.as_millis() as i64,
+        });
+        match self
+            .conn
+            .request(method::TOOL_CALL, Some(&params), Some(timeout))
+        {
+            Ok(value) => {
+                crate::tools::decode_tool_call_result(&value).map_err(|err| ClientError::Protocol {
+                    reason: err.reason,
+                    detail: "the extension answered an invalid tool result".to_owned(),
+                })
+            }
+            Err(err) => Err(self.map_request_error(err)),
+        }
     }
 
     /// Sends `extension/shutdown`, then closes stdin, grants a short EOF grace,

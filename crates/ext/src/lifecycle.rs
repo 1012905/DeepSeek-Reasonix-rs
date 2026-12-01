@@ -96,6 +96,10 @@ pub struct ManifestExpectation {
     pub ui_actions: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<String>,
+    /// Read from the manifest, never exchanged: the sidecar learns it from the
+    /// manifest it was installed with.
+    #[serde(skip)]
+    pub dynamic_tools: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub capabilities: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -252,16 +256,46 @@ pub fn validate_handshake_result(
     if !result.ui_actions.is_empty() && !expectation.capabilities.iter().any(|c| c == "ui") {
         return Err(capability_error());
     }
-    for tool in result
-        .tools
-        .iter()
-        .chain(result.tool_specs.iter().map(|t| &t.name))
-    {
-        if !expectation.tools.contains(tool) {
+    validate_tool_activation(result, expectation)?;
+    validate_provides_ceiling(&expectation.provides, &result.provides)?;
+    Ok(())
+}
+
+/// Holds activated tools and handshake-described specs to the manifest.
+///
+/// A fixed runtime may only serve tools its manifest declares; a dynamic one
+/// describes them at the handshake and may not fall back on the manifest. A
+/// spec is held to the same rules a declared tool gets, because it becomes a
+/// tool definition the model reads.
+fn validate_tool_activation(
+    result: &InitializeResult,
+    expectation: &ManifestExpectation,
+) -> Result<(), ProtocolError> {
+    let capability_error = || ProtocolError::new(ErrorReason::CapabilityNotDeclared);
+    if !result.tools.is_empty() && !expectation.capabilities.iter().any(|c| c == "tools") {
+        return Err(capability_error());
+    }
+    if !result.tool_specs.is_empty() && !expectation.dynamic_tools {
+        return Err(capability_error());
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for spec in &result.tool_specs {
+        crate::tools::validate_tool_declaration(&spec.name, &spec.description, &spec.input_schema)
+            .map_err(|_| capability_error())?;
+        if !seen.insert(spec.name.as_str()) {
             return Err(capability_error());
         }
     }
-    validate_provides_ceiling(&expectation.provides, &result.provides)?;
+    for tool in &result.tools {
+        let described = if expectation.dynamic_tools {
+            result.tool_specs.iter().any(|spec| &spec.name == tool)
+        } else {
+            expectation.tools.contains(tool)
+        };
+        if !described {
+            return Err(capability_error());
+        }
+    }
     Ok(())
 }
 
@@ -327,7 +361,7 @@ mod tests {
         ManifestExpectation {
             intercepts: vec!["tool.before".into()],
             replaces: vec!["tool:bash".into()],
-            capabilities: vec!["providers".into(), "ui".into()],
+            capabilities: vec!["providers".into(), "ui".into(), "tools".into()],
             tools: vec!["lookup".into()],
             ..Default::default()
         }
@@ -446,5 +480,70 @@ mod tests {
         let decoded: Result<InitializeParams, _> =
             serde_json::from_str(&json.replace("\"session\"", "\"sesion\""));
         assert!(decoded.is_err(), "strict DTO must reject unknown members");
+    }
+
+    fn spec(name: &str) -> ToolSpec {
+        ToolSpec {
+            name: name.into(),
+            description: format!("runs {name}"),
+            input_schema: RawJson::parse("{\"type\":\"object\"}").unwrap(),
+            read_only: false,
+        }
+    }
+
+    #[test]
+    fn served_tools_require_the_tools_capability() {
+        let mut expect = expectation();
+        expect.capabilities.retain(|c| c != "tools");
+        let err = validate_handshake_result("acme", &result(), &expect).unwrap_err();
+        assert_eq!(err.reason, ErrorReason::CapabilityNotDeclared);
+    }
+
+    #[test]
+    fn dynamic_tools_are_described_at_the_handshake_not_the_manifest() {
+        let mut expect = expectation();
+        expect.dynamic_tools = true;
+        expect.tools.clear();
+        let mut result = result();
+        result.tool_specs = vec![spec("lookup")];
+        assert!(validate_handshake_result("acme", &result, &expect).is_ok());
+
+        result.tools.push("unlisted".into());
+        let err = validate_handshake_result("acme", &result, &expect).unwrap_err();
+        assert_eq!(err.reason, ErrorReason::CapabilityNotDeclared);
+    }
+
+    #[test]
+    fn tool_specs_require_the_dynamic_tools_flag() {
+        let mut result = result();
+        result.tool_specs = vec![spec("lookup")];
+        let err = validate_handshake_result("acme", &result, &expectation()).unwrap_err();
+        assert_eq!(err.reason, ErrorReason::CapabilityNotDeclared);
+    }
+
+    #[test]
+    fn duplicate_and_invalid_dynamic_tool_specs_are_refused() {
+        let mut expect = expectation();
+        expect.dynamic_tools = true;
+        let mut duplicated = result();
+        duplicated.tool_specs = vec![spec("lookup"), spec("lookup")];
+        assert_eq!(
+            validate_handshake_result("acme", &duplicated, &expect)
+                .unwrap_err()
+                .reason,
+            ErrorReason::CapabilityNotDeclared
+        );
+
+        let mut invalid = result();
+        invalid.tool_specs = vec![ToolSpec {
+            input_schema: RawJson::parse("{\"type\":\"string\"}").unwrap(),
+            ..spec("lookup")
+        }];
+        assert_eq!(
+            validate_handshake_result("acme", &invalid, &expect)
+                .unwrap_err()
+                .reason,
+            ErrorReason::CapabilityNotDeclared
+        );
     }
 }

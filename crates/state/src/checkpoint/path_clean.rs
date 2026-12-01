@@ -17,7 +17,7 @@ const SEPARATOR: CleanUnit = b'\\' as CleanUnit;
 const SEPARATOR: CleanUnit = b'/' as CleanUnit;
 const DOT: CleanUnit = b'.' as CleanUnit;
 
-pub(super) fn lexical_clean(path: &Path) -> PathBuf {
+pub(crate) fn lexical_clean(path: &Path) -> PathBuf {
     // Go indexes Windows paths as UTF-8 bytes; Windows native strings expose WTF-8 here.
     let original = path.as_os_str().as_encoded_bytes().to_vec();
     #[cfg(windows)]

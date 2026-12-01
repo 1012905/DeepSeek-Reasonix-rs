@@ -60,7 +60,12 @@ struct PreparedCall {
     index: usize,
     tool: Arc<dyn Tool>,
     args: Value,
+    ctx: CallContext,
 }
+
+/// Receives one tool's progress chunk with the call it belongs to, so the
+/// frontend puts it on the right card (Go: the per-call `tool.ProgressFunc`).
+pub type ProgressEmitter = Arc<dyn Fn(&str, &str) + Send + Sync>;
 
 /// The result of one provider tool-call batch (Go: `batchExecution`).
 #[derive(Debug, Default)]
@@ -69,30 +74,44 @@ pub struct BatchExecution {
 }
 
 /// What a dispatcher needs to run one batch. The gate seam rules before
-/// every execution; `None` means no gating (Go: a nil gate). The asker rides
-/// along because the `ask` tool reaches it through the call context, the way
-/// Go carried it in `context.Context`.
+/// every execution; `None` means no gating (Go: a nil gate). The per-call
+/// bindings ride in one composite context value (Go: independent
+/// `context.Context` values).
 pub struct BatchInputs<'a> {
     pub registry: &'a reasonix_tools::Registry,
     pub sink: &'a dyn Sink,
     pub gate: Option<&'a dyn crate::seams::Gate>,
     pub asker: Option<Arc<dyn crate::seams::Asker>>,
+    pub memory: Option<Arc<dyn reasonix_tools::builtin::memory::MemoryRuntime>>,
+    /// The live conversation tools may read whole and mine for the addresses
+    /// the user wrote (Go: `toolCallContext`'s transcript and address sources).
+    pub conversation: Option<Arc<reasonix_state::sessionstore::Session>>,
+    pub progress: Option<ProgressEmitter>,
     pub stops: &'a CallStops,
     pub cancel: Option<&'a crate::cancel::CancelToken>,
 }
 
-/// The per-call context: the asker when the host installed one, nothing
-/// otherwise (a headless run's tool that asks gets the Go-nil semantics). The
-/// binding is the `Arc<dyn Asker>` itself, which is what
-/// [`reasonix_tools::asker_from`] downcasts back to.
-fn call_context(asker: Option<&Arc<dyn crate::seams::Asker>>) -> CallContext {
-    match asker {
-        Some(asker) => {
-            let bound: Arc<dyn crate::seams::Asker> = asker.clone();
-            CallContext::new().with_value(Arc::new(bound))
-        }
-        None => CallContext::new(),
+/// The per-call context: every binding the loop installs for one call.
+fn call_context(inputs: &BatchInputs<'_>, call_id: &str) -> CallContext {
+    let mut bindings = reasonix_tools::CallBindings {
+        asker: inputs.asker.clone(),
+        memory: inputs.memory.clone(),
+        ..reasonix_tools::CallBindings::default()
+    };
+    if let Some(conversation) = &inputs.conversation {
+        bindings.transcript = Some(Arc::new(crate::hostbindings::SessionTranscript(
+            conversation.clone(),
+        )));
+        bindings.user_addresses = Some(Arc::new(crate::hostbindings::SessionUserAddresses(
+            conversation.clone(),
+        )));
     }
+    if let Some(progress) = &inputs.progress {
+        let emit = progress.clone();
+        let id = call_id.to_owned();
+        bindings.progress = Some(Arc::new(move |chunk: &str| emit(&id, chunk)));
+    }
+    bindings.into_context()
 }
 
 /// Records the schema-proven envelope unwrap on each call before anything
@@ -153,7 +172,7 @@ pub fn execute_batch(calls: &mut [ToolCall], inputs: &BatchInputs<'_>) -> BatchE
                 let prepared: Vec<PreparedCall> = (start..end)
                     .filter_map(|i| prepare(calls, inputs, &outcomes, i))
                     .collect();
-                run_parallel(prepared, &outcomes, inputs.asker.as_ref());
+                run_parallel(prepared, &outcomes);
             }
             Segment::Serial { index } => {
                 if prepare(calls, inputs, &outcomes, index).is_none() {
@@ -305,8 +324,10 @@ fn prepare(
             return None;
         }
     };
+    let ctx = call_context(inputs, &call.id);
     if let Some(gate) = inputs.gate {
-        let verdict = gate.check_verdict(tool.name(), &args, tool.read_only());
+        let gate_args = reasonix_tools::permission_args(tool.as_ref(), &ctx, &args);
+        let verdict = gate.check_verdict(tool.name(), &gate_args, tool.read_only());
         if !verdict.allow {
             let outcome = refused_outcome(
                 &format!("blocked: {}", verdict.reason),
@@ -316,21 +337,22 @@ fn prepare(
             return None;
         }
     }
-    Some(PreparedCall { index, tool, args })
+    Some(PreparedCall {
+        index,
+        tool,
+        args,
+        ctx,
+    })
 }
 
 /// Runs one parallel read-only segment (Go: `runParallel`), collecting by
 /// index so result order stays provider-ordered.
-fn run_parallel(
-    prepared: Vec<PreparedCall>,
-    outcomes: &Mutex<Vec<Option<ToolOutcome>>>,
-    asker: Option<&Arc<dyn crate::seams::Asker>>,
-) {
+fn run_parallel(prepared: Vec<PreparedCall>, outcomes: &Mutex<Vec<Option<ToolOutcome>>>) {
     let handles: Vec<thread::JoinHandle<(usize, ToolOutcome)>> = prepared
         .into_iter()
         .take(MAX_PARALLEL)
         .map(|p| {
-            let ctx = call_context(asker);
+            let ctx = p.ctx;
             thread::spawn(move || {
                 let outcome = match p.tool.execute(&ctx, &p.args) {
                     Ok(output) => {
@@ -427,8 +449,10 @@ fn execute_one(call: &ToolCall, inputs: &BatchInputs<'_>, already_gated: bool) -
         Ok(args) => args,
         Err(detail) => return malformed_arguments_outcome(detail),
     };
+    let ctx = call_context(inputs, &call.id);
     if !already_gated && let Some(gate) = inputs.gate {
-        let verdict = gate.check_verdict(tool.name(), &args, tool.read_only());
+        let gate_args = reasonix_tools::permission_args(tool.as_ref(), &ctx, &args);
+        let verdict = gate.check_verdict(tool.name(), &gate_args, tool.read_only());
         if !verdict.allow {
             return refused_outcome(
                 &format!("blocked: {}", verdict.reason),
@@ -436,7 +460,6 @@ fn execute_one(call: &ToolCall, inputs: &BatchInputs<'_>, already_gated: bool) -
             );
         }
     }
-    let ctx = call_context(inputs.asker.as_ref());
     match tool.execute(&ctx, &args) {
         Ok(output) => {
             let (body, raw, diff, added, removed) = bound_tool_output(&tool, &ctx, &args, &output);

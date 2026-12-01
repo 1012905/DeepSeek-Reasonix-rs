@@ -31,9 +31,38 @@ pub enum PluginSource {
 }
 
 impl PluginSource {
+    /// The runtime provenance spelling (config.go MCPConfigSource constants).
+    /// Empty for the unset source; the install conflict report renders this
+    /// string verbatim.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Unknown => "",
+            Self::UserConfig => "user_config",
+            Self::ProjectConfig => "project_config",
+            Self::ProjectMcpJson => "project_mcp_json",
+            Self::LegacyUserConfig => "legacy_user_config",
+            Self::PluginPackage => "plugin_package",
+            Self::ClaudeLocal => "claude_local",
+            Self::ClaudeUser => "claude_user",
+        }
+    }
+
     /// True when the entry belongs to one workspace (config.go ProjectScoped).
     pub fn is_project_scoped(self) -> bool {
         matches!(self, Self::ProjectConfig | Self::ProjectMcpJson)
+    }
+
+    /// True when the entry comes from a file the user keeps in their own home
+    /// (config.go `MCPConfigSource.UserOwned`).
+    ///
+    /// A project's config, its `.mcp.json` and an installed package are
+    /// someone else's, and none of them may relax a check for whoever opens
+    /// or installs them.
+    pub fn is_user_owned(self) -> bool {
+        matches!(
+            self,
+            Self::UserConfig | Self::LegacyUserConfig | Self::ClaudeUser | Self::ClaudeLocal
+        )
     }
 }
 
@@ -44,6 +73,9 @@ impl PluginSource {
 pub struct PluginEntry {
     pub name: String,
     /// `stdio` (default) | `http` (a.k.a. streamable-http) | `sse`.
+    /// The Go TOML key is `type` (plugin_entry.go:12); the Rust field keeps the
+    /// `kind` identifier.
+    #[serde(rename = "type")]
     pub kind: String,
     pub command: String,
     pub args: Vec<String>,
@@ -107,7 +139,7 @@ pub fn normalize_plugin_command_line(entry: &PluginEntry) -> (PluginEntry, bool)
     (entry, true)
 }
 
-fn should_split_plugin_command(original: &str, first: &str) -> bool {
+pub(crate) fn should_split_plugin_command(original: &str, first: &str) -> bool {
     let trimmed = original.trim_start();
     if trimmed.starts_with('"') || trimmed.starts_with('\'') {
         return true;
@@ -148,7 +180,7 @@ fn known_mcp_command_runner(command: &str) -> bool {
 
 /// Splits a static command line, refusing an unquoted Windows path that
 /// happens to carry spaces (mcp_command.go splitPluginCommandLine).
-fn split_plugin_command_line(command: &str) -> Option<Vec<String>> {
+pub(crate) fn split_plugin_command_line(command: &str) -> Option<Vec<String>> {
     if preserves_unquoted_windows_path(command) {
         return None;
     }
@@ -184,6 +216,12 @@ pub fn validate_disabled_tools(entry: &PluginEntry) -> Option<String> {
     None
 }
 
+/// Finds the first entry whose name matches exactly (plugin_packages.go
+/// pluginEntryByName).
+pub fn plugin_entry_by_name<'a>(entries: &'a [PluginEntry], name: &str) -> Option<&'a PluginEntry> {
+    entries.iter().find(|entry| entry.name == name)
+}
+
 /// The union that keeps an earlier source's disabled tools when a later source
 /// declares the same server name (disabled_tools_merge.go
 /// mergeDisabledToolPolicies).
@@ -201,7 +239,7 @@ pub fn merge_disabled_tool_policies(base: &[String], over: &[String]) -> Vec<Str
 mod tests {
     use super::{
         PluginEntry, PluginSource, merge_disabled_tool_policies, normalize_plugin_command_line,
-        validate_disabled_tools,
+        plugin_entry_by_name, validate_disabled_tools,
     };
 
     fn stdio(command: &str) -> PluginEntry {
@@ -337,6 +375,52 @@ mod tests {
         assert!(!PluginSource::UserConfig.is_project_scoped());
         assert!(!PluginSource::LegacyUserConfig.is_project_scoped());
         assert!(!PluginSource::ClaudeUser.is_project_scoped());
+    }
+
+    #[test]
+    fn source_spellings_match_the_reference_constants() {
+        // config.go: MCPSource* constants, rendered verbatim into the install
+        // conflict report.
+        assert_eq!(PluginSource::Unknown.as_str(), "");
+        assert_eq!(PluginSource::UserConfig.as_str(), "user_config");
+        assert_eq!(PluginSource::ProjectConfig.as_str(), "project_config");
+        assert_eq!(PluginSource::ProjectMcpJson.as_str(), "project_mcp_json");
+        assert_eq!(
+            PluginSource::LegacyUserConfig.as_str(),
+            "legacy_user_config"
+        );
+        assert_eq!(PluginSource::PluginPackage.as_str(), "plugin_package");
+        assert_eq!(PluginSource::ClaudeLocal.as_str(), "claude_local");
+        assert_eq!(PluginSource::ClaudeUser.as_str(), "claude_user");
+    }
+
+    #[test]
+    fn entry_lookup_matches_the_first_exact_name() {
+        let entries = [
+            PluginEntry {
+                name: "a".to_owned(),
+                ..PluginEntry::default()
+            },
+            PluginEntry {
+                name: "b".to_owned(),
+                command: "cmd".to_owned(),
+                ..PluginEntry::default()
+            },
+        ];
+        assert_eq!(plugin_entry_by_name(&entries, "b").unwrap().command, "cmd");
+        assert!(plugin_entry_by_name(&entries, "c").is_none());
+    }
+
+    #[test]
+    fn only_the_users_own_files_are_user_owned() {
+        assert!(PluginSource::UserConfig.is_user_owned());
+        assert!(PluginSource::LegacyUserConfig.is_user_owned());
+        assert!(PluginSource::ClaudeUser.is_user_owned());
+        assert!(PluginSource::ClaudeLocal.is_user_owned());
+        assert!(!PluginSource::ProjectConfig.is_user_owned());
+        assert!(!PluginSource::ProjectMcpJson.is_user_owned());
+        assert!(!PluginSource::PluginPackage.is_user_owned());
+        assert!(!PluginSource::Unknown.is_user_owned());
     }
 
     #[test]

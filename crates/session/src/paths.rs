@@ -224,6 +224,101 @@ fn volume_prefix(path: &str) -> String {
     String::new()
 }
 
+/// Which store a catalog target indexes (Go cli `sessionDirTarget.Scope`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CatalogScope {
+    Global,
+    Project,
+}
+
+impl CatalogScope {
+    /// The wire spelling.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CatalogScope::Global => "global",
+            CatalogScope::Project => "project",
+        }
+    }
+}
+
+/// One directory of session transcripts a catalog indexes (Go cli
+/// `sessionDirTarget`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionCatalogTarget {
+    pub path: PathBuf,
+    pub scope: CatalogScope,
+    /// The project the directory belongs to; empty for a global store.
+    pub workspace_root: String,
+}
+
+/// Every session directory this install writes to (Go cli
+/// `defaultSessionCatalogTargets`): the global store, the global workspace,
+/// and each project the retired desktop shell left in desktop-projects.json.
+/// That file is read-only here; no writer exists anywhere.
+pub fn default_session_catalog_targets(
+    home: &Path,
+    state_root: &Path,
+) -> Vec<SessionCatalogTarget> {
+    if state_root.as_os_str().is_empty() {
+        return Vec::new();
+    }
+    let mut saved = SavedProjects::default();
+    if !home.as_os_str().is_empty()
+        && let Ok(data) = std::fs::read(home.join("desktop-projects.json"))
+    {
+        saved = serde_json::from_slice(&data).unwrap_or_default();
+    }
+    let mut targets: Vec<SessionCatalogTarget> = Vec::new();
+    let mut seen: Vec<PathBuf> = Vec::new();
+    let mut add = |target: SessionCatalogTarget| {
+        if target.path.as_os_str().is_empty() || seen.contains(&target.path) {
+            return;
+        }
+        seen.push(target.path.clone());
+        targets.push(target);
+    };
+    add(SessionCatalogTarget {
+        path: state_root.join("sessions"),
+        scope: CatalogScope::Global,
+        workspace_root: String::new(),
+    });
+    if let Some(path) =
+        project_session_dir(state_root, &home.join("global-workspace").to_string_lossy())
+    {
+        add(SessionCatalogTarget {
+            path,
+            scope: CatalogScope::Global,
+            workspace_root: String::new(),
+        });
+    }
+    for project in saved.projects {
+        let root = project.root.trim().to_owned();
+        if root.is_empty() {
+            continue;
+        }
+        if let Some(path) = project_session_dir(state_root, &root) {
+            add(SessionCatalogTarget {
+                path,
+                scope: CatalogScope::Project,
+                workspace_root: root,
+            });
+        }
+    }
+    targets
+}
+
+#[derive(serde::Deserialize, Default)]
+struct SavedProjects {
+    #[serde(default)]
+    projects: Vec<SavedProject>,
+}
+
+#[derive(serde::Deserialize)]
+struct SavedProject {
+    #[serde(default)]
+    root: String,
+}
+
 /// Go `fileutil.RootName`: what to call a workspace root in a list a
 /// person reads. `filepath.Base` answers a separator for a volume root, so
 /// a drive letter names the folder instead.

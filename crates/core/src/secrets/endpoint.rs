@@ -609,4 +609,151 @@ mod tests {
             );
         }
     }
+
+    /// Each expectation is what the Go kernel answers for the same name.
+    #[test]
+    fn credential_key_names_every_declared_word() {
+        let words = [
+            "token",
+            "password",
+            "passwd",
+            "pwd",
+            "secret",
+            "key",
+            "auth",
+            "authorization",
+            "credential",
+            "credentials",
+            "signature",
+            "sig",
+            "session",
+            "cookie",
+            "bearer",
+            "jwt",
+            "apikey",
+            "access",
+            "private",
+        ];
+        assert_eq!(words.len(), 19);
+        for word in words {
+            assert!(
+                credential_key(&format!("X_{word}")),
+                "{word} is a declared word"
+            );
+            assert!(
+                !credential_key(&format!("x{word}Y")),
+                "only a whole component of the name decides"
+            );
+        }
+    }
+
+    #[test]
+    fn credential_key_folds_every_separator_spelling() {
+        for name in [
+            "AccessToken",
+            "ACCESS_TOKEN",
+            "access-token",
+            "API_KEY",
+            "api.key",
+            "api key",
+            "PrivateKey",
+            "MySession",
+            "Set-Cookie",
+            "AUTH",
+            "SIG",
+            "Bearer",
+        ] {
+            assert!(credential_key(name), "{name} names a credential");
+        }
+    }
+
+    #[test]
+    fn pwd_and_oldpwd_are_the_declared_exceptions() {
+        for name in [
+            "pwd",
+            "PWD",
+            "oldpwd",
+            "PassWord",
+            "pass",
+            "user",
+            "region",
+            "PATH",
+            "HOME",
+            "authorisation",
+        ] {
+            assert!(!credential_key(name), "{name} is not a credential name");
+        }
+        // The exception is the folded whole name, so a compound spelling of it
+        // still reads as a credential.
+        for name in ["OldPwd", "OLD_PWD", "X_pwd"] {
+            assert!(credential_key(name), "{name} splits into a word");
+        }
+    }
+
+    #[test]
+    fn a_query_escaped_name_is_decoded_before_it_is_judged() {
+        assert!(
+            credential_key("%2541pi%5fkey"),
+            "%41pi_key folds to api_key"
+        );
+        assert!(credential_key("%20token%20"));
+        assert!(credential_key("x-api-key"));
+        assert!(credential_key("AWS_SECRET_ACCESS_KEY"));
+        assert!(!credential_key("%68ost"), "one level decodes to host");
+        assert!(!credential_key("%2568ost"), "two levels decode to host");
+    }
+
+    #[test]
+    fn escaping_that_never_settles_or_never_decodes_fails_closed() {
+        assert!(
+            credential_key("%zztoken"),
+            "an invalid escape names nothing"
+        );
+        assert!(
+            credential_key("%25%25%25host"),
+            "a collapsed chain is undecodable"
+        );
+        assert!(
+            !credential_key(&escape_chain(31)),
+            "a chain that settles before the cap is judged on its value"
+        );
+        assert!(
+            credential_key(&escape_chain(32)),
+            "at projectionDepth the name is a credential whatever it decodes to"
+        );
+    }
+
+    fn escape_chain(levels: usize) -> String {
+        let mut s = String::from("%68ost");
+        for _ in 1..levels {
+            s = s.replace('%', "%25");
+        }
+        s
+    }
+
+    #[test]
+    fn normalization_runs_before_the_word_test() {
+        // The answers are the Go kernel's own: NFKC runs first, and it
+        // never invents a word boundary inside a name.
+        assert!(
+            credential_key("\u{FF34}OKEN"),
+            "a fullwidth T normalizes into TOKEN"
+        );
+        assert!(
+            credential_key("\u{FF4B}\u{FF45}\u{FF59}"),
+            "a fullwidth key is key"
+        );
+        assert!(
+            !credential_key("\u{2170}key"),
+            "roman-numeral i is a letter, not a separator"
+        );
+        assert!(
+            !credential_key("\u{FF4B}\u{FF45}\u{FF59}value"),
+            "normalization does not split a name in two"
+        );
+        assert!(
+            !credential_key("\u{FF35}SER"),
+            "a normalized U still names nothing"
+        );
+    }
 }
