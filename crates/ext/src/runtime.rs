@@ -661,6 +661,27 @@ pub fn await_ready(
     }
 }
 
+/// The compatibility owner's gate, reached through the owner so a caller that
+/// never bound one is counted rather than silently sharing state. Product boot
+/// paths bind an isolated `RuntimeOwner` instead.
+pub fn default_publish_gate() -> Arc<PublishGate> {
+    Arc::clone(crate::runtime_owner::runtime_owner_or_default(None).gate())
+}
+
+/// Registers a cancel callback on the compatibility gate. The guard withdraws
+/// it; a generation the gate already expired fires the callback at once.
+pub fn register_drain_cancel(
+    generation: u64,
+    cancel: impl Fn() + Send + Sync + 'static,
+) -> Option<DrainGuard> {
+    default_publish_gate().register_drain_cancel(generation, cancel)
+}
+
+/// Runs and clears the compatibility gate's cancel callbacks for `generation`.
+pub fn fire_drain_cancels(generation: u64) {
+    default_publish_gate().fire_drain_cancels(generation);
+}
+
 /// Which assembly subgraph a plan touches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
