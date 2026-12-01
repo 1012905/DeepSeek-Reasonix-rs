@@ -5,6 +5,8 @@
 //! desktop preference never moves CLI language, terminal colours, or anything
 //! a provider sees.
 
+use std::collections::BTreeMap;
+
 use serde::Deserialize;
 
 use crate::model::Config;
@@ -56,6 +58,19 @@ pub struct DesktopSection {
     pub theme: String,
     pub theme_style: String,
     pub theme_pack: String,
+    /// Whether the desktop runs provider health checks on startup.
+    pub provider_health_checks: bool,
+    /// Tokens one referenced past conversation may add to a message; 0 keeps
+    /// the built-in session-ref budget.
+    pub session_ref_tokens: i64,
+    /// User-placed extension surfaces, keyed `<pluginId>:<surfaceId>`; outranks
+    /// the extension's own suggestion.
+    pub surface_slots: BTreeMap<String, String>,
+    /// Preferred installed app used by the desktop Open control.
+    pub external_opener: String,
+    /// Command or path to open the workspace in; empty searches installed
+    /// editors on this machine.
+    pub editor: String,
     /// auto|dark|light; auto follows the resolved desktop theme.
     pub terminal_theme: String,
     /// quit|background; the legacy [ui].close_behavior is the fallback.
@@ -82,8 +97,6 @@ pub struct DesktopSection {
     pub provider_access: Option<Vec<String>>,
     /// Rollback-pinned release; empty follows the channel.
     pub pinned_version: String,
-    /// installed pack id; empty is the default appearance.
-    pub theme_pack_id: String,
     pub welcomed: bool,
     pub expand_thinking: bool,
     pub reasoning_display_mode: String,
@@ -526,6 +539,37 @@ mod tests {
         assert!(section.telemetry.is_none());
         assert!(section.metrics.is_none());
         assert_eq!(section.tray, "");
+        assert!(!section.provider_health_checks);
+        assert_eq!(section.session_ref_tokens, 0);
+        assert!(section.surface_slots.is_empty());
+        assert_eq!(section.external_opener, "");
+        assert_eq!(section.editor, "");
+    }
+
+    #[test]
+    fn desktop_extra_fields_decode_from_toml() {
+        let section: DesktopSection = toml::from_str(
+            r#"
+provider_health_checks = true
+session_ref_tokens = 4096
+external_opener = "open -a Firefox"
+editor = "code"
+[surface_slots]
+"plugin-a:surface-b" = "placed"
+"#,
+        )
+        .expect("desktop document decodes");
+        assert!(section.provider_health_checks);
+        assert_eq!(section.session_ref_tokens, 4096);
+        assert_eq!(section.external_opener, "open -a Firefox");
+        assert_eq!(section.editor, "code");
+        assert_eq!(
+            section
+                .surface_slots
+                .get("plugin-a:surface-b")
+                .map(String::as_str),
+            Some("placed")
+        );
     }
 
     #[test]

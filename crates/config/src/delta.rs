@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use crate::agent::AgentSection;
+use crate::agent::{AgentSection, PersonaSection};
 use crate::cli::CliSection;
 use crate::desktop::{DesktopSection, TelemetrySection};
 use crate::model::{BillingSection, Config};
@@ -172,6 +172,11 @@ pub struct PartialDesktop {
     pub welcomed: Option<bool>,
     pub expand_thinking: Option<bool>,
     pub reasoning_display_mode: Option<String>,
+    pub provider_health_checks: Option<bool>,
+    pub session_ref_tokens: Option<i64>,
+    pub surface_slots: Option<BTreeMap<String, String>>,
+    pub external_opener: Option<String>,
+    pub editor: Option<String>,
 }
 
 impl PartialDesktop {
@@ -214,6 +219,14 @@ impl PartialDesktop {
             &mut desktop.reasoning_display_mode,
             &self.reasoning_display_mode,
         );
+        assign(
+            &mut desktop.provider_health_checks,
+            &self.provider_health_checks,
+        );
+        assign(&mut desktop.session_ref_tokens, &self.session_ref_tokens);
+        assign(&mut desktop.surface_slots, &self.surface_slots);
+        assign(&mut desktop.external_opener, &self.external_opener);
+        assign(&mut desktop.editor, &self.editor);
     }
 }
 
@@ -290,6 +303,7 @@ pub struct PartialAgent {
     pub checkpoint_ceiling_ratio: Option<f64>,
     pub embedded_diff_detection: Option<bool>,
     pub plan_mode_read_only_commands: Option<Vec<String>>,
+    pub persona: Option<PersonaSection>,
 }
 
 impl PartialAgent {
@@ -357,6 +371,9 @@ impl PartialAgent {
                 &self.write_lease_max_wait_minutes,
             );
             assign(&mut agent.turn_narration, &self.turn_narration);
+            // The persona is the user's own identity: a project file never
+            // supplies it (render.go: persona stays out of project renders).
+            assign(&mut agent.persona, &self.persona);
         }
     }
 }
