@@ -25,6 +25,10 @@ pub struct HostBoot {
     pub language: String,
     /// The setup-surface verdict for the listener this boot bound (host.md §4.3).
     pub provider_setup: ProviderSetup,
+    /// The schedule ticker's gate for this launch (host.md §6.5).
+    pub schedule: crate::host_schedule::ScheduleGate,
+    /// What this launch may report (host.md §6.3).
+    pub consent: crate::host_telemetry::StudioConsent,
 }
 
 pub struct HostBootOptions {
@@ -41,6 +45,12 @@ pub struct HostBootOptions {
     /// Boot log lines (the binary formats them with the program prefix).
     pub on_log: Arc<dyn Fn(&str) + Send + Sync>,
     pub cwd: PathBuf,
+    /// A lease the shell holds open (host.md §1.5): only a supervised kernel
+    /// starts scheduled runs (host.md §6.5).
+    pub supervised: bool,
+    /// The kernel build version (host.md §6.3): a development build grants the
+    /// market-install report to nobody.
+    pub version: String,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -119,6 +129,12 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
 
     // Per-runtime sink wrappers land with the agent slice: emit::turn_emit_pipeline
     // composes the chain once per runtime and hands the turn machine its side.
+    // The reporter the sink chain would wrap answers to this consent (host.md §6.3).
+    let consent = crate::host_telemetry::studio_consent(
+        &serve::boot::user_config_path(),
+        &config,
+        &opts.version,
+    );
     on_phase("sinks");
 
     let hub_paths = HubPaths::from_process_roots().unwrap_or_else(|| HubPaths {
@@ -177,6 +193,17 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     on_phase("adopt");
 
     // The background recovery sweep lands with the state machine.
+    // The ticker gate is built here because its two live sources — the tray
+    // setting and the open panes — are only both answerable once the hub is (host.md §6.5).
+    let schedule = crate::host_schedule::ScheduleGate::new(
+        serve::boot::reasonix_config::reasonix_state_dir(),
+        opts.supervised,
+        crate::host_tray::tray_setting_source(serve::boot::user_config_path()),
+        {
+            let hub = hub.clone();
+            Arc::new(move || hub.runtimes().len())
+        },
+    );
     on_phase("background");
 
     let listener = serve::listen_loopback().map_err(|e| BootError::Bind(e.to_string()))?;
@@ -205,11 +232,10 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         token: opts.token,
         router,
         page,
-<<<<<<< HEAD
         language,
-=======
         provider_setup,
->>>>>>> e50bea753 (feat(host): the credential-writing setup surface opens on the loopback listener only)
+        schedule,
+        consent,
     })
 }
 

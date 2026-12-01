@@ -12,6 +12,9 @@ axum.workspace = true
 # The emit chain hands the turn machine its side of the composed pipeline.
 reasonix-agent.workspace = true
 reasonix-platform.workspace = true
+# The host's schedule ticker takes the machine-wide file lock and re-reads the
+# kernel language through the same primitives the reference host calls.
+reasonix-core.workspace = true
 reasonix-serve.workspace = true
 reasonix-session.workspace = true
 sha2.workspace = true

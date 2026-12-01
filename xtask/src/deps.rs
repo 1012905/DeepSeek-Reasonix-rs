@@ -147,6 +147,11 @@ pub fn policy(name: &str) -> Policy {
         // host reaches the kernel only through this crate, so no assembly edge
         // may pull the command line back in (host.md §6.8).
         "reasonix-assembly" => Policy::Allowed(&[
+<<<<<<< HEAD
+=======
+            "reasonix-cli",
+            "reasonix-core",
+>>>>>>> 28d4583 (feat(host): the schedule ticker gate, the telemetry consent read, and the live tray answer)
             "reasonix-tui",
             "reasonix-serve",
             "reasonix-acp",
