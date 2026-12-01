@@ -125,6 +125,10 @@ pub enum WriteMessagesError {
 /// errors, plus the image-blob guards from session_image_blobs.go).
 #[derive(Debug, Error)]
 pub enum LoadError {
+    /// The caller yielded before the load finished (Go: `ctx.Err()` from
+    /// `LoadSessionContext`).
+    #[error("a cancelled caller must not receive a session")]
+    Cancelled,
     #[error(transparent)]
     Probe(#[from] io::Error),
     #[error(transparent)]
