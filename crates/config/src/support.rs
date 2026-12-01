@@ -256,6 +256,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_file_reading_as_mode_zero_is_not_copied_unreadable() {
+        use std::os::unix::fs::PermissionsExt;
+
         let (legacy, new) = pair("zeromode");
         let src = legacy.join("hooks.json");
         std::fs::write(&src, b"{}").unwrap();
