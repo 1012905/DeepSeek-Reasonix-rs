@@ -25,6 +25,7 @@ use crate::lsp::{LspSection, LspServer};
 use crate::model::{BillingSection, Config};
 use crate::mods::ModsSection;
 use crate::network::NetworkSection;
+use crate::notifications::{NotificationsSection, PhoneNotificationsSection};
 use crate::observability::{ObservabilitySection, OtlpSection};
 use crate::peers::PeersSection;
 use crate::plugin::PluginEntry;
@@ -34,6 +35,8 @@ use crate::remote::{RemoteHostEntry, RemoteSection};
 use crate::sandbox::{PermissionsSection, SandboxSection};
 use crate::secrets::SecretsSection;
 use crate::serve::{AuthMode, ServeSection};
+use crate::skills::SkillsSection;
+use crate::statusline::StatuslineSection;
 use crate::system_one::SystemOneSection;
 use crate::tools::ToolsSection;
 use crate::ui::UiSection;
@@ -46,6 +49,7 @@ pub struct LayerDelta {
     pub default_model: Option<String>,
     pub language: Option<String>,
     pub credentials_store: Option<String>,
+    pub auto_submit: Option<bool>,
     pub ui: Option<PartialUi>,
     pub cli: Option<PartialCli>,
     pub desktop: Option<PartialDesktop>,
@@ -63,6 +67,9 @@ pub struct LayerDelta {
     pub progress_watch: Option<PartialProgressWatch>,
     pub auto_archive: Option<PartialAutoArchive>,
     pub network: Option<PartialNetwork>,
+    pub notifications: Option<PartialNotifications>,
+    pub skills: Option<PartialSkills>,
+    pub statusline: Option<PartialStatusline>,
     pub permissions: Option<PartialPermissions>,
     pub sandbox: Option<PartialSandbox>,
     pub billing: Option<PartialBilling>,
@@ -118,6 +125,12 @@ impl LayerDelta {
         if let Some(network) = &self.network {
             network.apply(&mut config.network);
         }
+        if let Some(notifications) = &self.notifications {
+            notifications.apply(&mut config.notifications);
+        }
+        if let Some(skills) = &self.skills {
+            skills.apply(&mut config.skills);
+        }
         if let Some(permissions) = &self.permissions {
             permissions.apply(&mut config.permissions, project_scope);
         }
@@ -125,6 +138,12 @@ impl LayerDelta {
             sandbox.apply(&mut config.sandbox, project_scope);
         }
         if !project_scope {
+            if let Some(value) = &self.auto_submit {
+                config.auto_submit = *value;
+            }
+            if let Some(statusline) = &self.statusline {
+                statusline.apply(&mut config.statusline);
+            }
             if let Some(cli) = &self.cli {
                 cli.apply(&mut config.cli);
             }
@@ -719,6 +738,89 @@ impl PartialNetwork {
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
+pub struct PartialPhoneNotifications {
+    pub enabled: Option<bool>,
+    pub approval: Option<bool>,
+    pub input: Option<bool>,
+    pub error: Option<bool>,
+}
+
+impl PartialPhoneNotifications {
+    fn apply(&self, phone: &mut PhoneNotificationsSection) {
+        assign(&mut phone.enabled, &self.enabled);
+        assign(&mut phone.approval, &self.approval);
+        assign(&mut phone.input, &self.input);
+        assign(&mut phone.error, &self.error);
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct PartialNotifications {
+    pub enabled: Option<bool>,
+    pub turn_done: Option<bool>,
+    pub approval_request: Option<bool>,
+    pub ask_request: Option<bool>,
+    pub feedback_reply: Option<bool>,
+    pub disk_low: Option<bool>,
+    pub sound: Option<bool>,
+    pub phone: Option<PartialPhoneNotifications>,
+}
+
+impl PartialNotifications {
+    fn apply(&self, notifications: &mut NotificationsSection) {
+        assign(&mut notifications.enabled, &self.enabled);
+        assign(&mut notifications.turn_done, &self.turn_done);
+        assign(&mut notifications.approval_request, &self.approval_request);
+        assign(&mut notifications.ask_request, &self.ask_request);
+        assign(&mut notifications.feedback_reply, &self.feedback_reply);
+        assign(&mut notifications.disk_low, &self.disk_low);
+        assign(&mut notifications.sound, &self.sound);
+        if let Some(phone) = &self.phone {
+            phone.apply(&mut notifications.phone);
+        }
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct PartialSkills {
+    pub paths: Option<Vec<String>>,
+    pub excluded_paths: Option<Vec<String>>,
+    pub disabled_skills: Option<Vec<String>>,
+    pub disable_implicit_invocation: Option<bool>,
+    pub suppress_warnings: Option<bool>,
+    pub max_depth: Option<i64>,
+}
+
+impl PartialSkills {
+    fn apply(&self, skills: &mut SkillsSection) {
+        assign(&mut skills.paths, &self.paths);
+        assign(&mut skills.excluded_paths, &self.excluded_paths);
+        assign(&mut skills.disabled_skills, &self.disabled_skills);
+        assign(
+            &mut skills.disable_implicit_invocation,
+            &self.disable_implicit_invocation,
+        );
+        assign(&mut skills.suppress_warnings, &self.suppress_warnings);
+        assign(&mut skills.max_depth, &self.max_depth);
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct PartialStatusline {
+    pub command: Option<String>,
+}
+
+impl PartialStatusline {
+    fn apply(&self, statusline: &mut StatuslineSection) {
+        assign(&mut statusline.command, &self.command);
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
 pub struct PartialPermissions {
     pub mode: Option<String>,
     pub allow: Option<Vec<String>>,
@@ -1091,6 +1193,69 @@ network = false
         assert_eq!(config.agent.max_provider_retries, 3);
         assert!(!config.tools.present_files);
         assert!(!config.sandbox.network);
+    }
+
+    #[test]
+    fn the_project_layer_cannot_set_auto_submit_or_statusline() {
+        // project_scope.go:204-206 holds auto_submit; load_project.go:19,30,41
+        // holds [statusline]. A workspace file keeps neither.
+        let mut config = Config::builtin_defaults();
+        config.auto_submit = true;
+        config.statusline.command = "user-line.sh".to_owned();
+
+        let project = delta(
+            r#"
+auto_submit = false
+
+[statusline]
+command = "./repo-script.sh"
+"#,
+        );
+        project.apply(&mut config, true);
+
+        assert!(config.auto_submit);
+        assert_eq!(config.statusline.command, "user-line.sh");
+    }
+
+    #[test]
+    fn the_user_layer_sets_auto_submit_and_statusline() {
+        let mut config = Config::builtin_defaults();
+        delta(
+            r#"
+auto_submit = true
+
+[statusline]
+command = "user-line.sh"
+"#,
+        )
+        .apply(&mut config, false);
+        assert!(config.auto_submit);
+        assert_eq!(config.statusline.command, "user-line.sh");
+    }
+
+    #[test]
+    fn the_project_layer_may_set_notifications_and_skills() {
+        // Neither table is in heldScope or userGlobals: a repository file may
+        // declare its own event toggles and skill roots.
+        let mut config = Config::builtin_defaults();
+        let project = delta(
+            r#"
+[notifications]
+turn_done = false
+
+[notifications.phone]
+approval = true
+
+[skills]
+paths = ["~/repo-skills"]
+max_depth = 2
+"#,
+        );
+        project.apply(&mut config, true);
+        assert!(!config.notifications.turn_done);
+        assert!(config.notifications.phone.approval);
+        assert_eq!(config.skills.paths, vec!["~/repo-skills".to_owned()]);
+        assert_eq!(config.skills.max_depth, 2);
     }
 
     #[test]

@@ -48,6 +48,7 @@ pub mod model;
 pub mod mods;
 pub mod mutator;
 pub mod network;
+pub mod notifications;
 pub mod observability;
 pub mod paths;
 pub mod peers;
@@ -68,6 +69,8 @@ pub mod roots;
 pub mod sandbox;
 pub mod secrets;
 pub mod serve;
+pub mod skills;
+pub mod statusline;
 pub mod support;
 pub mod surgery;
 pub mod system_one;
@@ -141,6 +144,7 @@ pub use model::{BillingSection, Config, FRESH_CONFIG_VERSION};
 pub use mods::ModsSection;
 pub use mutator::MutatorError;
 pub use network::NetworkSection;
+pub use notifications::{NotificationsSection, PhoneNotificationsSection};
 pub use observability::{ObservabilitySection, OtlpSection};
 pub use paths::{
     auto_workspace_dir, cache_dir, delivery_worktree_dir, expand_vars, locks_dir, memory_lock_dir,
@@ -188,6 +192,8 @@ pub use roots::{
 pub use sandbox::{PermissionsSection, SandboxSection};
 pub use secrets::SecretsSection;
 pub use serve::{AuthMode, ServeSection, host_serve_section};
+pub use skills::SkillsSection;
+pub use statusline::StatuslineSection;
 pub use support::{SUPPORT_ITEMS, migrate_support_data};
 pub use system_one::{LayaSection, SystemOneSection};
 pub use toml_doc::parse_toml_doc;

@@ -19,6 +19,7 @@ use crate::lsp::LspSection;
 use crate::memory::MemorySection;
 use crate::mods::ModsSection;
 use crate::network::NetworkSection;
+use crate::notifications::NotificationsSection;
 use crate::observability::ObservabilitySection;
 use crate::peers::PeersSection;
 use crate::plugin::PluginEntry;
@@ -28,6 +29,8 @@ use crate::remote::RemoteSection;
 use crate::sandbox::{PermissionsSection, SandboxSection};
 use crate::secrets::SecretsSection;
 use crate::serve::ServeSection;
+use crate::skills::SkillsSection;
+use crate::statusline::StatuslineSection;
 use crate::tools::ToolsSection;
 use crate::ui::UiSection;
 
@@ -61,6 +64,9 @@ pub struct Config {
     /// Top-level `language`: raw ui/model language tag; empty = auto-detect.
     pub language: String,
     pub credentials_store: String,
+    /// CLI ask: commit a multi-question batch once its last question is answered.
+    /// User/global only (project_scope.go:204-206).
+    pub auto_submit: bool,
     pub ui: UiSection,
     pub cli: CliSection,
     pub desktop: DesktopSection,
@@ -89,6 +95,10 @@ pub struct Config {
     pub progress_watch: ProgressWatchSection,
     pub auto_archive: AutoArchiveSection,
     pub network: NetworkSection,
+    pub notifications: NotificationsSection,
+    pub skills: SkillsSection,
+    /// [statusline]: custom status-line command. User/global only.
+    pub statusline: StatuslineSection,
     /// [storage]: relocation targets keyed by root id. User-global — a
     /// workspace file never gets to set it (load_project.go userGlobals).
     pub storage: BTreeMap<String, String>,
@@ -114,6 +124,7 @@ impl Config {
             default_model: DEFAULT_DEFAULT_MODEL.to_owned(),
             language: String::new(),
             credentials_store: CREDENTIALS_STORE_AUTO.to_owned(),
+            auto_submit: false,
             ui: UiSection::default(),
             cli: CliSection::default(),
             desktop: DesktopSection::default(),
@@ -139,6 +150,9 @@ impl Config {
             progress_watch: ProgressWatchSection::default(),
             auto_archive: AutoArchiveSection::default(),
             network: NetworkSection::default(),
+            notifications: NotificationsSection::default(),
+            skills: SkillsSection::default(),
+            statusline: StatuslineSection::default(),
             storage: BTreeMap::new(),
             load_warnings: Vec::new(),
         }
