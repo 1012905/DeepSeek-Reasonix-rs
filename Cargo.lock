@@ -1155,6 +1155,7 @@ version = "0.3.0"
 name = "reasonix-config"
 version = "0.3.0"
 dependencies = [
+ "chrono",
  "criterion",
  "getrandom 0.3.4",
  "reasonix-core",

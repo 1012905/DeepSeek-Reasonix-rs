@@ -40,6 +40,7 @@ pub mod model;
 pub mod mutator;
 pub mod paths;
 pub mod plugin;
+pub mod posture;
 pub mod programs;
 pub mod project_grants;
 pub mod provider;
@@ -119,6 +120,11 @@ pub use paths::{
     workspace_lease_dir,
 };
 pub use plugin::{PluginEntry, PluginSource, normalize_plugin_command_line};
+pub use posture::{
+    DESKTOP_POSTURE_RELEASED_FILE, PostureError, desktop_posture_marker_body,
+    desktop_posture_marker_path, desktop_posture_released, mark_desktop_posture_released,
+    release_shipped_desktop_posture,
+};
 pub use programs::{
     KIND_BROWSER, KIND_HOOKS, KIND_LAYA_PYTHON, KIND_LSP, KIND_RG_PATH, KIND_SHELL_PATH,
     ProgramApproval, ProgramError, ProgramFile, ProgramStore, ProjectProgram, current_digest,
