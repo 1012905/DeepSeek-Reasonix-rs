@@ -256,13 +256,20 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_file_reading_as_mode_zero_is_not_copied_unreadable() {
-        use std::os::unix::fs::PermissionsExt;
         let (legacy, new) = pair("zeromode");
         let src = legacy.join("hooks.json");
         std::fs::write(&src, b"{}").unwrap();
         std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o000)).unwrap();
-        migrate_support_data(&legacy, &new);
-        let copied = std::fs::metadata(new.join("hooks.json")).unwrap();
-        assert_eq!(copied.permissions().mode() & 0o777, 0o600);
+        let notices = migrate_support_data(&legacy, &new);
+        // The read fails, so nothing lands at the destination: publishing an
+        // empty copy of a file this run could not read would be worse.
+        assert!(
+            !new.join("hooks.json").exists(),
+            "an unreadable source was copied anyway"
+        );
+        assert!(
+            notices.iter().any(|n| n.contains("hooks.json")),
+            "the unreadable item is reported: {notices:?}"
+        );
     }
 }
