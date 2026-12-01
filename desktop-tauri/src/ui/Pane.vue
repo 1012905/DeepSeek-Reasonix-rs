@@ -554,6 +554,7 @@ export default defineComponent((props: PaneProps) => {
         focus: 0,
         onSubmit: submit,
         onChanged: refreshStatus,
+        onStopped: () => dispatch({ kind: "__stopped" } as SessionEvent),
         onError: fail,
         onSettings: props.onSettings,
         side: false,
