@@ -22,6 +22,7 @@
 pub mod agent;
 pub mod apikey_env;
 pub mod ccswitch;
+pub mod claude_json;
 pub mod credential_source;
 pub mod credentials;
 pub mod delta;
@@ -29,10 +30,12 @@ pub mod desktop;
 pub mod dotenv;
 pub mod edit_lock;
 pub mod language;
+pub mod legacy;
 pub mod load;
 pub mod mcp;
 pub mod memory;
 pub mod merge;
+pub mod migration;
 pub mod model;
 pub mod mutator;
 pub mod paths;
@@ -47,11 +50,13 @@ pub mod roots;
 pub mod sandbox;
 pub mod secrets;
 pub mod serve;
+pub mod support;
 pub mod surgery;
 pub mod toml_doc;
 pub mod toml_lex;
 pub mod tools;
 pub mod ui;
+pub mod unparsed;
 pub mod workspace_grants;
 pub mod write;
 
@@ -63,6 +68,7 @@ pub use apikey_env::{
     CredentialSlotError, PRIVATE_SLOT_PREFIX, PRIVATE_SLOT_SUFFIX, api_key_env_for,
     free_api_key_env_for, is_private_credential_slot,
 };
+pub use claude_json::{CLAUDE_JSON_FILE, ClaudeMcpError, load_claude_mcp, load_claude_mcp_strict};
 pub use credential_source::{
     CredentialResolution, CredentialSource, CredentialSourceKind, credential_source_candidates,
     env_file_value, infer_credential_source, same_credential_source, shadowed_credential_sources,
@@ -89,6 +95,11 @@ pub use edit_lock::{
     lock_config_files_edits,
 };
 pub use language::normalize_language;
+pub use legacy::{
+    LegacyConfig, LegacyMcpServer, anonymous_mcp_name, is_official_deepseek_openai_endpoint,
+    legacy_plugins, migrate_legacy_base_url, normalize_transport, parse_legacy_config,
+    parse_legacy_mcp_spec, read_legacy_config,
+};
 pub use load::ConfigError;
 pub use mcp::{
     MCP_JSON_FILE, McpJsonError, apply_entry_to_server, merge_mcp_json, parse_mcp_servers_json,
@@ -99,6 +110,7 @@ pub use merge::{
     DeclaredLists, EntrySource, MergedProviders, decode_declared_lists, isolate_providers,
     merge_plugins, merge_providers,
 };
+pub use migration::{McpGlobalMigrationResult, MigrationResult};
 pub use model::{BillingSection, Config, FRESH_CONFIG_VERSION};
 pub use mutator::MutatorError;
 pub use paths::{
@@ -125,9 +137,14 @@ pub use roots::{
 pub use sandbox::{PermissionsSection, SandboxSection};
 pub use secrets::SecretsSection;
 pub use serve::{AuthMode, ServeSection, host_serve_section};
+pub use support::{SUPPORT_ITEMS, migrate_support_data};
 pub use toml_doc::parse_toml_doc;
 pub use tools::ToolsSection;
 pub use ui::UiSection;
+pub use unparsed::{
+    RECOVERED_DEFAULTS, RECOVERED_SNAPSHOT, UnparsedFile, as_unparsed_file, as_unparsed_json,
+    last_key_at, line_at, line_of_offset, position_at, read_config_text, repair_escapes,
+};
 pub use workspace_grants::{
     GrantError, GrantStore, ProjectGrant, Rule, WorkspaceTrust, append_missing, parse_rule,
     validate_allow_rules,

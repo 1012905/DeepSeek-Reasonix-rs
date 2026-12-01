@@ -43,7 +43,7 @@ pub enum McpJsonError {
 /// carries (mcpjson.go mcpServerSpec).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
-struct McpServerSpec {
+pub(crate) struct McpServerSpec {
     #[serde(rename = "type")]
     kind: String,
     command: String,
@@ -81,6 +81,22 @@ fn spec_to_entry(name: &str, spec: McpServerSpec) -> PluginEntry {
     }
     let (normalized, _) = normalize_plugin_command_line(&entry);
     normalized
+}
+
+/// One server map to tagged entries, sorted by name (mcpjson.go
+/// specsToEntries): a map read from another tool's file has no order of its own.
+pub(crate) fn specs_to_entries(
+    specs: &BTreeMap<String, McpServerSpec>,
+    source: PluginSource,
+) -> Vec<PluginEntry> {
+    specs
+        .iter()
+        .map(|(name, spec)| {
+            let mut entry = spec_to_entry(name, spec.clone());
+            entry.source = source;
+            entry
+        })
+        .collect()
 }
 
 /// Validates an entry by transport (edit.go validatePlugin). Empty type means
