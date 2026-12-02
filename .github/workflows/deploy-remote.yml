@@ -1,13 +1,20 @@
 name: Deploy remote worker
 
+# The Cloudflare credentials this job needs are not configured in this
+# repository, so the automatic trigger stays off: a push-triggered deploy
+# would fail, because wrangler has no CLOUDFLARE_API_TOKEN (and no
+# CLOUDFLARE_ACCOUNT_ID) to authenticate against Cloudflare in the
+# non-interactive CI runner. Set CLOUDFLARE_API_TOKEN and
+# CLOUDFLARE_ACCOUNT_ID as repository secrets, then restore the push
+# trigger below:
+#   push:
+#     branches: [studio]
+#     paths:
+#       - "workers/remote/**"
+#       - "desktop-tauri/**"
+#       - ".github/workflows/deploy-remote.yml"
 on:
   workflow_dispatch:
-  push:
-    branches: [studio]
-    paths:
-      - "workers/remote/**"
-      - "desktop-tauri/**"
-      - ".github/workflows/deploy-remote.yml"
 
 permissions:
   contents: read
