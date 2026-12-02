@@ -52,6 +52,15 @@ windows-core = "0.62"
 [profile.release]
 strip = true
 
+# Local iteration only: same codegen decisions as release except for the
+# budget that dominates a cold rebuild. Never ship this profile — the release
+# profile above stays what CI and the bundles use.
+[profile.release-fast]
+inherits = "release"
+codegen-units = 16
+lto = "thin"
+incremental = true
+
 # Its own workspace: the crate keeps its own lock file and its own
 # dependency graph, and the kernel workspace excludes it.
 [workspace]

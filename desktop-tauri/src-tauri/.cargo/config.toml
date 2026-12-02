@@ -1,0 +1,11 @@
+# Local build accelerator only. This wrapper must stay disabled in the
+# committed file: CI runners do not install sccache, and an enabled wrapper
+# would break the CI build.
+#
+# To speed up local rebuilds, install sccache once with
+# `cargo install sccache` (the binary lands at
+# C:\Users\10129\.cargo\bin\sccache.exe), then uncomment the line below.
+# Re-comment it before pushing so CI never sees the wrapper.
+
+# [build]
+# rustc-wrapper = "sccache"
