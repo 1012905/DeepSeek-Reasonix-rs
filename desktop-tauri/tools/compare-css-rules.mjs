@@ -3,10 +3,21 @@
  * compare-css-rules.mjs — structural CSS rule-set comparator.
  *
  * Parses stylesheets (or built CSS bundles) into a normalized rule tree and
- * compares selector sets and declaration sequences. Whitespace, line breaks
- * and comment placement are ignored: this proves a change is a pure
- * reformatting (selector-list reflow, declaration line-break collapse)
- * without touching cascade semantics.
+ * compares them at two levels:
+ *
+ *   1. Per rule: the ordered selector list (split on top-level commas, parens
+ *      aware) and the ordered declaration sequence (property + normalized
+ *      value).
+ *   2. Whole file: total rule count and total declaration count.
+ *
+ * Whitespace, line breaks and comment placement are ignored, so a clean
+ * result proves a change is a pure reformatting (selector-list reflow,
+ * declaration line-break collapse) without touching cascade semantics.
+ *
+ * What the checks catch:
+ *   - two rules glued into one, or a rule dropped/added  -> rule count diff
+ *   - a declaration dropped or added inside a rule          -> decl count diff
+ *   - a selector reordered, altered, or a comma dropped      -> selector diff
  *
  * Usage:
  *   node tools/compare-css-rules.mjs <fileA> <fileB> [--json]
@@ -20,7 +31,7 @@
  *   [app.css] L1904 vs R1904 fp=".pane[data-intake] .compose#d1"
  *     declarations differ
  *
- * Exit code: 0 if every compared rule set matches, 1 otherwise.
+ * Exit code: 0 if every compared rule set matches and counts agree, 1 otherwise.
  */
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -177,6 +188,23 @@ function load(file) {
   return parseNodes(stripComments(raw));
 }
 
+/** Recursively count rules and declarations in a node list. */
+function count(nodes) {
+  let rules = 0;
+  let decls = 0;
+  for (const n of nodes) {
+    if (n.kind === "rule") {
+      rules += 1;
+      decls += n.decls.length;
+    } else if (n.kind === "at") {
+      const child = count(n.children);
+      rules += child.rules;
+      decls += child.decls;
+    }
+  }
+  return { rules, decls };
+}
+
 /** Deep-equality comparison; appends structured mismatch records to `out`. */
 function diff(a, b, scope, out) {
   if (a.length !== b.length) {
@@ -234,11 +262,13 @@ function diff(a, b, scope, out) {
   }
 }
 
-/** Compare one file pair; returns mismatch records. */
+/** Compare one file pair; returns mismatches and aggregate counts. */
 function comparePair(fileA, fileB, scope) {
+  const nodesA = load(fileA);
+  const nodesB = load(fileB);
   const out = [];
-  diff(load(fileA), load(fileB), scope, out);
-  return out;
+  diff(nodesA, nodesB, scope, out);
+  return { mismatches: out, counts: { a: count(nodesA), b: count(nodesB) } };
 }
 
 /** Resolve the --only basename list from argv. */
@@ -281,14 +311,35 @@ function main() {
   }
 
   const all = [];
-  for (const [a, b, scope] of pairs) all.push(...comparePair(a, b, scope));
+  const totals = { a: { rules: 0, decls: 0 }, b: { rules: 0, decls: 0 } };
+  for (const [a, b, scope] of pairs) {
+    const { mismatches, counts } = comparePair(a, b, scope);
+    all.push(...mismatches);
+    totals.a.rules += counts.a.rules;
+    totals.a.decls += counts.a.decls;
+    totals.b.rules += counts.b.rules;
+    totals.b.decls += counts.b.decls;
+  }
 
+  if (totals.a.rules !== totals.b.rules || totals.a.decls !== totals.b.decls) {
+    all.push({
+      scope: "aggregate",
+      leftLine: 1,
+      rightLine: 1,
+      fp: "#counts",
+      detail: `rules ${totals.a.rules} !== ${totals.b.rules}; declarations ${totals.a.decls} !== ${totals.b.decls}`,
+    });
+  }
+
+  const summary = { match: all.length === 0, pairs: pairs.length, counts: totals, mismatches: all };
   if (json) {
-    console.log(JSON.stringify({ match: all.length === 0, pairs: pairs.length, mismatches: all }, null, 2));
+    console.log(JSON.stringify(summary, null, 2));
   } else if (all.length === 0) {
     console.log(`match: ${pairs.length} pair(s) have identical rule sets`);
+    console.log(`rules: ${totals.a.rules} = ${totals.b.rules}; declarations: ${totals.a.decls} = ${totals.b.decls}`);
   } else {
     console.log(`mismatch: ${all.length} difference(s) across ${pairs.length} pair(s)`);
+    console.log(`rules: ${totals.a.rules} vs ${totals.b.rules}; declarations: ${totals.a.decls} vs ${totals.b.decls}`);
     for (const m of all.slice(0, 80)) {
       console.log(`  [${m.scope}] L${m.leftLine} vs R${m.rightLine} fp=${m.fp}`);
       console.log(`    ${m.detail}`);
