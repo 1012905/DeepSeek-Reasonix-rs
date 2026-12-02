@@ -501,6 +501,47 @@ mod tests {
         assert!(is_visible_session(&path_str));
     }
 
+    #[test]
+    fn load_prefers_the_event_log_over_the_checkpoint() {
+        let dir = tempdir();
+        let path = dir.path().join("s.jsonl");
+        // The checkpoint holds the older picture.
+        fs::write(
+            &path,
+            serde_json::to_string(&user_message("from checkpoint")).expect("checkpoint json"),
+        )
+        .expect("write checkpoint");
+        // The native event log holds a later, different picture: the event log
+        // is the authoritative record, so it must win over the checkpoint.
+        fs::write(
+            session_event_log(&path),
+            r#"{"schema_version":1,"type":"replace","messages":[{"role":"user","content":"from event log"}],"created_at":"2026-01-01T00:00:00Z"}"#,
+        )
+        .expect("write event log");
+
+        let (msgs, from_events, _damaged) = load_session_messages(&path).expect("load messages");
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0].content, "from event log");
+        assert!(from_events);
+    }
+
+    #[test]
+    fn empty_event_log_falls_back_to_the_checkpoint() {
+        let dir = tempdir();
+        let path = dir.path().join("s.jsonl");
+        fs::write(
+            &path,
+            serde_json::to_string(&user_message("from checkpoint")).expect("checkpoint json"),
+        )
+        .expect("write checkpoint");
+        // With no event log record, the checkpoint remains the defensive
+        // fallback the Go load ladder uses.
+        let (msgs, from_events, _damaged) = load_session_messages(&path).expect("load messages");
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0].content, "from checkpoint");
+        assert!(!from_events);
+    }
+
     #[cfg(unix)]
     #[test]
     fn external_v4_tombstone_symlink_does_not_hide_session() {
