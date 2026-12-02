@@ -24,18 +24,30 @@ pub struct Answer {
 
 impl KernelClient {
     pub fn new(origin: String, token: String) -> Self {
-        let agent = ureq::AgentBuilder::new()
-            .timeout(TIMEOUT)
-            .redirects(0)
-            .build();
+        // ureq 3 turns 4xx/5xx into Err(Error::StatusCode) by default, but that
+        // error carries no response body. The old Error::Status arm existed only
+        // to recover the body of a refusal, so we keep that behaviour by asking
+        // ureq to return non-2xx responses as Ok(Response). Transport and
+        // protocol failures still surface as Err.
+        let agent = ureq::Agent::new_with_config(
+            ureq::Agent::config_builder()
+                .timeout_global(Some(TIMEOUT))
+                .max_redirects(0)
+                .http_status_as_error(false)
+                .build(),
+        );
+        let streamer = ureq::Agent::new_with_config(
+            ureq::Agent::config_builder()
+                .timeout_connect(Some(TIMEOUT))
+                .max_redirects(0)
+                .http_status_as_error(false)
+                .build(),
+        );
         Self {
             origin,
             token,
             agent,
-            streamer: ureq::AgentBuilder::new()
-                .timeout_connect(TIMEOUT)
-                .redirects(0)
-                .build(),
+            streamer,
             refusal: None,
         }
     }
@@ -60,19 +72,16 @@ impl KernelClient {
             return Err("the kernel path must be absolute".into());
         }
         let url = format!("{}{}", self.origin, path_and_query);
-        let response = self
+        let mut response = self
             .agent
             .get(&url)
-            .set("Cookie", &format!("{TOKEN_COOKIE}={}", self.token))
-            .call();
-        let response = match response {
-            Ok(response) => response,
-            Err(ureq::Error::Status(_, response)) => response,
-            Err(err) => return Err(format!("the kernel did not answer: {err}")),
-        };
-        let status = response.status();
+            .header("Cookie", &format!("{TOKEN_COOKIE}={}", self.token))
+            .call()
+            .map_err(|err| format!("the kernel did not answer: {err}"))?;
+        let status = response.status().as_u16();
         let body = response
-            .into_string()
+            .body_mut()
+            .read_to_string()
             .map_err(|e| format!("reading the kernel's answer: {e}"))?;
         if status == REFUSED {
             self.refused();
@@ -86,20 +95,17 @@ impl KernelClient {
             return Err("the kernel path must be absolute".into());
         }
         let url = format!("{}{}", self.origin, path);
-        let response = self
+        let mut response = self
             .agent
             .post(&url)
-            .set("Cookie", &format!("{TOKEN_COOKIE}={}", self.token))
-            .set("Content-Type", "application/json")
-            .send_string(body);
-        let response = match response {
-            Ok(response) => response,
-            Err(ureq::Error::Status(_, response)) => response,
-            Err(err) => return Err(format!("the kernel did not answer: {err}")),
-        };
-        let status = response.status();
+            .header("Cookie", &format!("{TOKEN_COOKIE}={}", self.token))
+            .header("Content-Type", "application/json")
+            .send(body)
+            .map_err(|err| format!("the kernel did not answer: {err}"))?;
+        let status = response.status().as_u16();
         let body = response
-            .into_string()
+            .body_mut()
+            .read_to_string()
             .map_err(|e| format!("reading the kernel's answer: {e}"))?;
         if status == REFUSED {
             self.refused();
@@ -117,16 +123,16 @@ impl KernelClient {
         let response = self
             .streamer
             .get(&url)
-            .set("Cookie", &format!("{TOKEN_COOKIE}={}", self.token))
+            .header("Cookie", &format!("{TOKEN_COOKIE}={}", self.token))
             .call()
             .map_err(|err| format!("the kernel did not answer: {err}"))?;
-        if response.status() != 200 {
+        if response.status().as_u16() != 200 {
             return Err(format!(
                 "the kernel refused the stream: {}",
-                response.status()
+                response.status().as_u16()
             ));
         }
-        Ok(Box::new(response.into_reader()))
+        Ok(Box::new(response.into_body().into_reader()))
     }
 }
 

@@ -24,7 +24,7 @@ tauri-plugin-global-shortcut = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-window-state = "2"
 tokio = { version = "1", features = ["time"] }
-ureq = { version = "2", default-features = false }
+ureq = { version = "3", default-features = false }
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 xcap = "0.9"
