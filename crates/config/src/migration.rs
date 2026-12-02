@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use crate::model::Config;
 use crate::paths::clean_path;
+use crate::plugin::{PluginEntry, PluginSource, normalize_plugin_command_line};
 use crate::roots::{RootEnv, same_path};
 
 /// What a one-time import carried across, for the boot-time notice.
@@ -69,6 +70,10 @@ pub enum MigrationError {
     /// Another edit holds the destination's lock, or the registry refused it.
     #[error("config edit lock: {message}")]
     Lock { message: String },
+    /// The global config the backfill would append to cannot be read or
+    /// parsed; the strict loader refuses rather than saving defaults over it.
+    #[error("config layer {path} is invalid: {message}")]
+    StrictLoad { path: String, message: String },
 }
 
 /// The v1.8.1 one-time import: v1-era TOML first, then the v0.x JSON, into the
@@ -348,9 +353,407 @@ pub struct McpGlobalMigrationResult {
     pub sources: usize,
 }
 
+/// The v1.9.1 one-time MCP backfill entry point (migrate.go
+/// `MigrateMCPToUserConfigOnUpgrade`).
+///
+/// Lifts MCP servers found in legacy TOML, known project roots, and the v0.x
+/// JSON into the user-global config so the MCP settings page stays stable
+/// across the Global/project tabs. Existing global entries win on name
+/// collisions; source files are left untouched. A one-time marker under the
+/// state root keeps the scan from running again.
+pub fn migrate_mcp_to_user_config_on_upgrade(
+    binding: &RootEnv,
+    project_roots: &[String],
+) -> Result<Option<McpGlobalMigrationResult>, MigrationError> {
+    let dest = binding.user_config_path();
+    if dest.as_os_str().is_empty() {
+        return Ok(None);
+    }
+    let _locks = lock_config_edit(binding, &dest)?;
+
+    let marker = binding.mcp_global_migration_marker_path();
+    if marker.as_os_str().is_empty() {
+        return Ok(None);
+    }
+    match std::fs::metadata(&marker) {
+        Ok(_) => return Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(MigrationError::StrictLoad {
+                path: path_text(&marker),
+                message: error.to_string(),
+            });
+        }
+    }
+
+    let Some(result) = migrate_mcp_to_user_config(binding, &dest, project_roots)? else {
+        return Ok(None);
+    };
+
+    if let Some(parent) = marker.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).map_err(|error| MigrationError::CreateDir {
+            message: error.to_string(),
+        })?;
+    }
+    std::fs::write(&marker, b"v1\n").map_err(|error| MigrationError::Write {
+        path: path_text(&marker),
+        message: error.to_string(),
+    })?;
+    Ok(Some(result))
+}
+
+/// Applies the backfill to the in-memory global config, leaving the save and
+/// the marker to the entry point. Returns `None` when every source was empty.
+fn migrate_mcp_to_user_config(
+    binding: &RootEnv,
+    dest: &Path,
+    project_roots: &[String],
+) -> Result<Option<McpGlobalMigrationResult>, MigrationError> {
+    let mut user_cfg = Config::load_strict(&[dest.to_path_buf()]).map_err(|error| match error {
+        crate::load::ConfigError::InvalidLayer { path, reason } => MigrationError::StrictLoad {
+            path,
+            message: reason,
+        },
+        crate::load::ConfigError::EmptyPath => MigrationError::StrictLoad {
+            path: path_text(dest),
+            message: "config path is empty".to_owned(),
+        },
+    })?;
+
+    let mut have: std::collections::BTreeSet<String> = user_cfg
+        .plugins
+        .iter()
+        .map(|entry| entry.name.trim().to_owned())
+        .filter(|name| !name.is_empty())
+        .collect();
+
+    let mut result = McpGlobalMigrationResult {
+        to: path_text(dest),
+        added: 0,
+        sources: 0,
+    };
+
+    let mut accept = |entries: Vec<PluginEntry>,
+                      user_cfg: &mut Config,
+                      have: &mut std::collections::BTreeSet<String>| {
+        if entries.is_empty() {
+            return;
+        }
+        result.sources += 1;
+        for entry in entries {
+            let (mut entry, _) = normalize_plugin_command_line(&entry);
+            let name = entry.name.trim().to_owned();
+            if name.is_empty() || have.contains(&name) {
+                continue;
+            }
+            if crate::mcp::validate_plugin(&entry).is_err() {
+                continue;
+            }
+            entry.source = PluginSource::UserConfig;
+            user_cfg.plugins.push(entry);
+            have.insert(name);
+            result.added += 1;
+        }
+    };
+
+    let home = crate::paths::user_home_dir_in(&binding.env).unwrap_or_default();
+    for src in legacy_toml_paths(binding, dest, &home) {
+        if src.as_os_str().is_empty() || same_path(&src, dest) {
+            continue;
+        }
+        accept(load_toml_plugins(&src), &mut user_cfg, &mut have);
+    }
+    for root in normalized_mcp_roots(project_roots) {
+        accept(
+            load_toml_plugins(&crate::mcp::project_config_path(&root)),
+            &mut user_cfg,
+            &mut have,
+        );
+        accept(
+            load_mcp_json_plugins(&crate::mcp::project_mcp_json_path(&root)),
+            &mut user_cfg,
+            &mut have,
+        );
+    }
+    accept(
+        load_legacy_json_plugins(&binding.legacy_config_path()),
+        &mut user_cfg,
+        &mut have,
+    );
+
+    if result.sources == 0 {
+        return Ok(None);
+    }
+    if result.added > 0 {
+        crate::write::save_user_config(&user_cfg, dest, dest).map_err(|error| {
+            MigrationError::Write {
+                path: path_text(dest),
+                message: error.to_string(),
+            }
+        })?;
+    }
+    Ok(Some(result))
+}
+
+/// Reads the declared plugins from one legacy TOML file; an absent or
+/// unreadable file contributes nothing (migrate.go `loadPluginEntriesFromTOML`).
+fn load_toml_plugins(path: &Path) -> Vec<PluginEntry> {
+    if path.as_os_str().is_empty() || std::fs::metadata(path).is_err() {
+        return Vec::new();
+    }
+    let Ok(cfg) = Config::load(&[path.to_path_buf()]) else {
+        return Vec::new();
+    };
+    cfg.plugins
+}
+
+/// Reads the `mcpServers` map from one project `.mcp.json` (migrate.go
+/// `loadMCPJSON`); an absent or malformed file contributes nothing.
+fn load_mcp_json_plugins(path: &Path) -> Vec<PluginEntry> {
+    if path.as_os_str().is_empty() {
+        return Vec::new();
+    }
+    let Ok(body) = reasonix_core::fileencoding::read_file_utf8(path) else {
+        return Vec::new();
+    };
+    let text = String::from_utf8_lossy(&body).into_owned();
+    crate::mcp::parse_mcp_servers_json(&text).unwrap_or_default()
+}
+
+/// Reads the MCP servers from the v0.x `config.json` (migrate.go
+/// `loadLegacyConfigPlugins`); an absent or malformed file contributes nothing.
+fn load_legacy_json_plugins(path: &Path) -> Vec<PluginEntry> {
+    if path.as_os_str().is_empty() {
+        return Vec::new();
+    }
+    let Ok(body) = reasonix_core::fileencoding::read_file_utf8(path) else {
+        return Vec::new();
+    };
+    let Ok(legacy) = crate::legacy::parse_legacy_config(&body) else {
+        return Vec::new();
+    };
+    crate::legacy::legacy_plugins(&legacy)
+}
+
+/// Trims, cleans and de-duplicates the caller-supplied project roots
+/// (migrate.go `normalizedMCPMigrationRoots`).
+fn normalized_mcp_roots(roots: &[String]) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    let mut seen: std::collections::BTreeSet<PathBuf> = std::collections::BTreeSet::new();
+    for raw in roots {
+        let root = raw.trim();
+        if root.is_empty() {
+            continue;
+        }
+        let path = clean_path(Path::new(root));
+        if seen.insert(path.clone()) {
+            out.push(path);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
-    use super::MigrationResult;
+    use super::*;
+    use crate::paths::DirEnv;
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+
+    /// A non-pinned binding rooted in disposable home/config/cache dirs, so
+    /// the legacy chain and the global config resolve inside the temp dir
+    /// instead of the real profile.
+    fn setup() -> (RootEnv, tempfile::TempDir) {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let config = tmp.path().join("config");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&config).unwrap();
+        let mut vars = BTreeMap::new();
+        #[cfg(windows)]
+        {
+            vars.insert(
+                "USERPROFILE".to_owned(),
+                home.to_string_lossy().into_owned(),
+            );
+            vars.insert("APPDATA".to_owned(), config.to_string_lossy().into_owned());
+            vars.insert(
+                "LOCALAPPDATA".to_owned(),
+                config.join("cache").to_string_lossy().into_owned(),
+            );
+        }
+        #[cfg(not(windows))]
+        {
+            vars.insert("HOME".to_owned(), home.to_string_lossy().into_owned());
+            vars.insert(
+                "XDG_CONFIG_HOME".to_owned(),
+                config.to_string_lossy().into_owned(),
+            );
+            vars.insert(
+                "XDG_CACHE_HOME".to_owned(),
+                config.join("cache").to_string_lossy().into_owned(),
+            );
+        }
+        let binding = RootEnv {
+            env: DirEnv::with_vars(vars, home.clone()),
+            stated_home: PathBuf::new(),
+            configured: Vec::new(),
+        };
+        (binding, tmp)
+    }
+
+    fn saved_plugins(binding: &RootEnv) -> Vec<PluginEntry> {
+        Config::load(&[binding.user_config_path()]).unwrap().plugins
+    }
+
+    #[test]
+    fn backfill_lifts_project_toml_servers_and_writes_the_marker() {
+        let (binding, _keep) = setup();
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("reasonix.toml"),
+            "[[plugins]]\nname = \"legacy-srv\"\ncommand = \"npx legacy\"\n",
+        )
+        .unwrap();
+        let roots = vec![root.path().to_string_lossy().into_owned()];
+
+        let result = migrate_mcp_to_user_config_on_upgrade(&binding, &roots)
+            .unwrap()
+            .expect("backfill runs");
+        assert_eq!(result.added, 1);
+        assert_eq!(result.sources, 1);
+        let names: Vec<String> = saved_plugins(&binding)
+            .into_iter()
+            .map(|plugin| plugin.name)
+            .collect();
+        assert!(names.contains(&"legacy-srv".to_owned()));
+        assert!(binding.mcp_global_migration_marker_path().exists());
+    }
+
+    #[test]
+    fn the_second_backfill_run_is_a_noop() {
+        let (binding, _keep) = setup();
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("reasonix.toml"),
+            "[[plugins]]\nname = \"legacy-srv\"\ncommand = \"npx legacy\"\n",
+        )
+        .unwrap();
+        let roots = vec![root.path().to_string_lossy().into_owned()];
+
+        let first = migrate_mcp_to_user_config_on_upgrade(&binding, &roots)
+            .unwrap()
+            .expect("first backfill");
+        assert_eq!(first.added, 1);
+
+        // The marker from the successful run keeps the scan from repeating:
+        // the second call finds it and does not touch the config.
+        let again = migrate_mcp_to_user_config_on_upgrade(&binding, &roots).unwrap();
+        assert!(again.is_none());
+        assert_eq!(saved_plugins(&binding).len(), 1);
+    }
+
+    #[test]
+    fn existing_global_entries_win_the_name_collision() {
+        let (binding, _keep) = setup();
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(binding.user_config_path().parent().unwrap()).unwrap();
+        std::fs::write(
+            binding.user_config_path(),
+            "[[plugins]]\nname = \"legacy-srv\"\ncommand = \"existing-cmd\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.path().join("reasonix.toml"),
+            "[[plugins]]\nname = \"legacy-srv\"\ncommand = \"npx legacy\"\n",
+        )
+        .unwrap();
+        let roots = vec![root.path().to_string_lossy().into_owned()];
+
+        let result = migrate_mcp_to_user_config_on_upgrade(&binding, &roots)
+            .unwrap()
+            .expect("backfill runs");
+        assert_eq!(result.added, 0);
+        let saved = saved_plugins(&binding);
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].command, "existing-cmd");
+    }
+
+    #[test]
+    fn invalid_and_blank_entries_are_skipped() {
+        let (binding, _keep) = setup();
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("reasonix.toml"),
+            "[[plugins]]\nname = \"\"\ncommand = \"npx blank\"\n\n\
+             [[plugins]]\nname = \"bad-http\"\ntype = \"http\"\n\n\
+             [[plugins]]\nname = \"good\"\ncommand = \"npx good\"\n",
+        )
+        .unwrap();
+        let roots = vec![root.path().to_string_lossy().into_owned()];
+
+        let result = migrate_mcp_to_user_config_on_upgrade(&binding, &roots)
+            .unwrap()
+            .expect("backfill runs");
+        assert_eq!(result.added, 1);
+        let names: Vec<String> = saved_plugins(&binding)
+            .into_iter()
+            .map(|plugin| plugin.name)
+            .collect();
+        assert_eq!(names, vec!["good".to_owned()]);
+    }
+
+    #[test]
+    fn mcp_json_servers_are_lifted_into_the_global_config() {
+        let (binding, _keep) = setup();
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join(".mcp.json"),
+            r#"{"mcpServers": {"json-srv": {"command": "npx json-srv"}}}"#,
+        )
+        .unwrap();
+        let roots = vec![root.path().to_string_lossy().into_owned()];
+
+        let result = migrate_mcp_to_user_config_on_upgrade(&binding, &roots)
+            .unwrap()
+            .expect("backfill runs");
+        assert_eq!(result.added, 1);
+        let names: Vec<String> = saved_plugins(&binding)
+            .into_iter()
+            .map(|plugin| plugin.name)
+            .collect();
+        assert!(names.contains(&"json-srv".to_owned()));
+    }
+
+    #[test]
+    fn a_malformed_global_config_is_refused_and_left_untouched() {
+        let (binding, _keep) = setup();
+        let dest = binding.user_config_path();
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        std::fs::write(&dest, "[desktop\nbroken").unwrap();
+        let original = std::fs::read(&dest).unwrap();
+
+        let error = migrate_mcp_to_user_config_on_upgrade(&binding, &[]).unwrap_err();
+        assert!(
+            matches!(error, MigrationError::StrictLoad { .. }),
+            "error = {error:?}"
+        );
+        // The destination is never saved over, and no marker records a success.
+        assert_eq!(std::fs::read(&dest).unwrap(), original);
+        assert!(!binding.mcp_global_migration_marker_path().exists());
+    }
+
+    #[test]
+    fn an_empty_scan_writes_no_marker() {
+        let (binding, _keep) = setup();
+
+        let result = migrate_mcp_to_user_config_on_upgrade(&binding, &[]).unwrap();
+        assert!(result.is_none());
+        assert!(!binding.mcp_global_migration_marker_path().exists());
+        assert!(!binding.user_config_path().exists());
+    }
 
     #[test]
     fn a_bare_result_says_only_that_the_files_are_still_there() {

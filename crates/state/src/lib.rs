@@ -20,6 +20,7 @@ pub mod instruction;
 pub mod memory;
 pub mod projectiondb;
 pub mod relocation;
+pub mod rescue;
 pub mod sessioninbox;
 pub mod sessionstore;
 pub mod store;
