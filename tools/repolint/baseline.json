@@ -69,7 +69,7 @@
     },
     "desktop-tauri/src/styles/app.css": {
       "css-important": 30,
-      "css-size": 5126
+      "css-size": 5103
     },
     "desktop-tauri/src/styles/studio.css": {
       "css-important": 120,
