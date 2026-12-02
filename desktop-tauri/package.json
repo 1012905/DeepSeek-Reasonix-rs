@@ -8,6 +8,7 @@
     "preview": "vite preview",
     "typecheck": "vue-tsc -b --force",
     "test": "vitest run",
+    "css:compare": "node tools/compare-css-rules.mjs",
     "tauri": "tauri",
     "host": "go build -o src-tauri/bin/ ../cmd/reasonix-studio-host"
   },
