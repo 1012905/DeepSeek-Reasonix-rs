@@ -38,6 +38,7 @@ pub mod effort;
 pub mod environment;
 pub mod language;
 pub mod legacy;
+pub mod legacy_keyring;
 pub mod load;
 pub mod lsp;
 pub mod mcp;

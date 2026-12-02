@@ -693,6 +693,12 @@ pub fn render_toml_for_scope(
         }
     }
 
+    // User-global MCP servers persist alongside providers in the user config
+    // (render.go: the plugin list rides the user file the same way).
+    if !c.plugins.is_empty() {
+        render_plugins_delta(&mut out, &c.plugins);
+    }
+
     render_memory_config(&mut out, &c.memory);
 
     let delta = render_toml_project_delta(c);
