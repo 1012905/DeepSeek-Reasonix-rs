@@ -634,6 +634,35 @@ mod tests {
     }
 
     #[test]
+    fn record_budget_refusal_does_not_truncate_the_event_log() {
+        let tmp = test_support::tempdir();
+        let body = format!(
+            "{}\n{}\n",
+            record_line(1, "replace", r#"[{"role":"user","content":"a"}]"#),
+            append_line(1, r#"[{"role":"user","content":"b"}]"#),
+        );
+        let log = write_log(&tmp, &body);
+        let before = std::fs::read(&log).expect("read log before refusal");
+        let limits = SessionReplayLimits {
+            max_records: 1,
+            ..Default::default()
+        };
+        let err = replay_session_event_log_with_limits(&log, &limits).unwrap_err();
+        match err {
+            ReplayError::Limit(err) => {
+                assert_eq!(err.resource, "event_records");
+                assert_eq!(err.value, 2);
+                assert_eq!(err.limit, 1);
+            }
+            other => panic!("{other:?}"),
+        }
+        // A budget refusal refuses the read; it must never rewrite or truncate
+        // the on-disk log (SESS-001: refuse, never truncate).
+        let after = std::fs::read(&log).expect("read log after refusal");
+        assert_eq!(before, after, "budget refusal altered the event log");
+    }
+
+    #[test]
     fn encoded_bytes_budget_refusal() {
         let tmp = test_support::tempdir();
         let body = record_line(1, "replace", r#"[{"role":"user","content":"a"}]"#);

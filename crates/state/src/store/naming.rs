@@ -697,6 +697,25 @@ mod tests {
     }
 
     #[test]
+    fn transcript_reconstruction_shares_the_authority_suffix_and_rejects_unknown_sidecars() {
+        // Rebuilding a transcript from a branch id goes through the single
+        // transcript suffix the naming module owns; no caller may mint a
+        // transcript name with a different suffix.
+        let transcript = p("sessions/20260101-000000.000000000-m.jsonl");
+        let rebuilt = append_suffix(&session_stem(transcript), TRANSCRIPT_SUFFIX);
+        assert_eq!(rebuilt, transcript);
+
+        // Only the frozen seven suffixes mask a `.jsonl` as a sidecar; an
+        // invented suffix still reads as a transcript, never as a known sidecar.
+        assert!(is_session_transcript_name(OsStr::new("a.invented.jsonl")));
+        for suffix in JSONL_SIDECAR_SUFFIXES {
+            assert!(!is_session_transcript_name(OsStr::new(&format!(
+                "a{suffix}"
+            ))));
+        }
+    }
+
+    #[test]
     fn sidecar_file_list_is_the_frozen_thirteen_in_order() {
         let files = session_sidecar_files(p("d/s.jsonl"));
         assert_eq!(files.len(), 13);
