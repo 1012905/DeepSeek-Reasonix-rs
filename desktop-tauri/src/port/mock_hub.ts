@@ -4,12 +4,23 @@ import type { RemoteHost, RemoteListing, RemoteProbe } from "./remote";
 import type { ShareStatus } from "./share";
 import { MockPort } from "./mock";
 
+// Fixture seam: mark the fixture machine configured so the first-run guide
+// does not open, the same way rx-theme / rx-lang persist a preference. Read
+// in the browser only; node tests keep the default unconfigured shape.
+function mockConfigured(): boolean {
+  try {
+    return typeof localStorage !== "undefined" && localStorage.getItem("rx-mock-configured") === "1";
+  } catch {
+    return false;
+  }
+}
+
 // MockHub is the fixture's answer to a window that drives several panes. Each
 // pane gets its own scripted session, so the split view can be worked on
 // without a kernel — the dev build's only reason to exist.
 export class MockHub implements HubPort {
   private readonly ports = new Map<string, AgentPort>();
-  private readonly machine = { configured: false };
+  private readonly machine = { configured: mockConfigured() };
   private readonly settings = new MockPort();
   private readonly remoteSettings = new Map<string, MockPort>();
   private readonly views: RuntimeView[];
@@ -439,7 +450,14 @@ export class MockHub implements HubPort {
       settings = this.remoteSettings.get(rt.host) ?? new MockPort();
       this.remoteSettings.set(rt.host, settings);
     }
-    port.shareAgentPresetsFrom(settings,rt.root);
+    // Theme selection is machine-wide in the kernel: the appearance picker
+    // writes it once and every pane reads the same pack. Share the settings
+    // theme store here too, instead of each fixture port keeping a private
+    // copy that the shell's reload can never see.
+    port.themes = () => settings.themes();
+    port.activateTheme = (id: string) => settings.activateTheme(id);
+    port.removeTheme = (id: string) => settings.removeTheme(id);
+    port.shareAgentPresetsFrom(settings, rt.root);
     port.machine = this.machine;
     this.ports.set(rt.id, port);
     return port;

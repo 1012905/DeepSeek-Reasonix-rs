@@ -64,6 +64,17 @@ export default defineConfig(({ mode }) => {
       hookTimeout: 60_000,
       pool: "forks",
       maxWorkers: Math.min(navigator.hardwareConcurrency, 10),
+      // The Playwright screenshot gate lives under e2e/; it is driven by
+      // @playwright/test, not vitest, and must never be picked up by `vitest run`.
+      exclude: [
+        "**/node_modules/**",
+        "**/dist/**",
+        "**/cypress/**",
+        "**/.{idea,git,cache,output,temp}/**",
+        "**/{karma,rollup,webpack,vite,vitest,jest,ava,babel,nyc}.config.*",
+        "**/vite.config.*",
+        "e2e/**",
+      ],
     },
     server: {
       port: 5280,

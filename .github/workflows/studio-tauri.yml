@@ -77,3 +77,46 @@ jobs:
         run: cargo check --manifest-path desktop-tauri/src-tauri/Cargo.toml
       - name: cargo test
         run: cargo test --manifest-path desktop-tauri/src-tauri/Cargo.toml
+
+  # Screenshot pixel gate for the desktop shell. The committed baseline was
+  # generated on Windows, so this job runs windows-latest: Linux font hinting
+  # and glyph rendering differ enough that a cross-platform comparison would be
+  # noise, and the baseline path is already platform-scoped. Chromium only;
+  # the gate guards the shell's CSS layering, not other engines.
+  shots:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10
+          run_install: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: desktop-tauri/pnpm-lock.yaml
+      - name: Install dependencies
+        working-directory: desktop-tauri
+        run: pnpm install --frozen-lockfile
+      - name: Install Chromium
+        working-directory: desktop-tauri
+        run: pnpm exec playwright install chromium
+      - name: Run screenshot gate
+        working-directory: desktop-tauri
+        run: pnpm shots
+      # On a mismatch Playwright writes the actual/expected/diff trio under
+      # test-results/; upload it so the failure can be inspected off the runner.
+      - name: Upload screenshot diffs on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: screenshot-diffs
+          path: |
+            desktop-tauri/test-results/**/*-actual.png
+            desktop-tauri/test-results/**/*-expected.png
+            desktop-tauri/test-results/**/*-diff.png
+          if-no-files-found: warn
