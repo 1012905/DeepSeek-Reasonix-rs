@@ -559,3 +559,34 @@ pub struct ProgressWatch {
     #[serde(default, skip_serializing_if = "util::is_false")]
     pub pausing: bool,
 }
+
+#[cfg(test)]
+mod legacy_outcome_tests {
+    use super::*;
+    use crate::eventwire::vocab::turn_outcome;
+
+    // sse.md §9.7: `recovery_paused` is a legacy recorded-session outcome.
+    // The reader keeps rendering it as an informational status; the writer
+    // never emits it.
+    #[test]
+    fn legacy_recovery_paused_outcome_survives_decode() {
+        let frame = r#"{"kind":"turn_done","outcome":"recovery_paused"}"#;
+        let e: Event = serde_json::from_str(frame).expect("legacy turn_done decodes");
+        assert_eq!(e.outcome, turn_outcome::RECOVERY_PAUSED);
+        // Re-serialization preserves the legacy value instead of dropping it.
+        let back = serde_json::to_string(&e).expect("event re-serializes");
+        assert!(back.contains(r#""outcome":"recovery_paused""#));
+    }
+
+    #[test]
+    fn emitted_outcomes_exclude_the_legacy_set() {
+        for legacy in turn_outcome::LEGACY {
+            assert!(
+                !turn_outcome::EMITTED.contains(legacy),
+                "legacy outcome {legacy} must not be in the emitted set"
+            );
+        }
+        assert_eq!(turn_outcome::NO_PROGRESS, "no_progress");
+        assert_eq!(turn_outcome::RECOVERY_PAUSED, "recovery_paused");
+    }
+}

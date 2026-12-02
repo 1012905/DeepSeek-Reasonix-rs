@@ -74,7 +74,10 @@ impl Sink for SyncSink {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use reasonix_contract::eventwire::tool::Tool;
+    use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
 
     // Ported: the invariant sync.go pins in its doc comment — overlapping
     // emitters never interleave inside one inner emit.
@@ -117,5 +120,58 @@ mod tests {
             h.await.expect("emit task");
         }
         assert_eq!(max_in_flight.load(Ordering::SeqCst), 1);
+    }
+
+    struct Recorder {
+        events: Mutex<Vec<Event>>,
+    }
+
+    impl Sink for Recorder {
+        fn emit(&self, e: Event) {
+            self.events
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(e);
+        }
+    }
+
+    // sse.md §9.8: total order through the pipeline — Coalesce flushes the
+    // buffered burst before any non-delta event, Sync serializes, and the frame
+    // order reaching the terminal sink is the emit order.
+    #[tokio::test]
+    async fn coalesce_then_sync_preserves_emit_order() {
+        let inner = Arc::new(Recorder {
+            events: Mutex::new(Vec::new()),
+        });
+        let pipeline =
+            super::super::coalesce::coalesce(sync_sink(inner.clone()), Duration::from_secs(3600));
+        pipeline.emit(Event {
+            kind: "text".to_owned(),
+            text: "a".to_owned(),
+            ..Event::default()
+        });
+        pipeline.emit(Event {
+            kind: "text".to_owned(),
+            text: "b".to_owned(),
+            ..Event::default()
+        });
+        pipeline.emit(Event {
+            kind: "tool_dispatch".to_owned(),
+            tool: Some(Tool {
+                id: "t1".to_owned(),
+                name: "bash".to_owned(),
+                ..Tool::default()
+            }),
+            ..Event::default()
+        });
+        let got = inner
+            .events
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let kinds: Vec<&str> = got.iter().map(|e| e.kind.as_str()).collect();
+        assert_eq!(kinds, ["text", "text", "tool_dispatch"]);
+        assert_eq!(got[0].text, "a");
+        assert_eq!(got[1].text, "b");
     }
 }

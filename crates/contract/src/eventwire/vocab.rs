@@ -257,6 +257,15 @@ pub mod guardian {
 pub mod turn_outcome {
     pub const NO_PROGRESS: &str = "no_progress";
     pub const RECOVERY_PAUSED: &str = "recovery_paused";
+
+    /// Non-empty outcomes a writer may publish on a `turn_done` event. The
+    /// empty string is the ordinary default and is omitted on the wire.
+    pub const EMITTED: &[&str] = &[NO_PROGRESS];
+
+    /// Outcomes found only on sessions recorded before the retry budgets were
+    /// removed. Readers keep rendering these as informational statuses; the
+    /// writer must never add one to a freshly emitted event.
+    pub const LEGACY: &[&str] = &[RECOVERY_PAUSED];
 }
 
 /// Turn phase names.
