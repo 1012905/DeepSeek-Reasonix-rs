@@ -8,6 +8,7 @@ pub mod auth_required;
 pub mod cache;
 pub mod cancellation;
 pub mod catalog;
+pub mod composition;
 pub mod deferred;
 pub mod elicit;
 pub mod host_meta;
@@ -34,7 +35,9 @@ pub mod startup;
 pub mod status;
 pub mod stdio;
 pub mod stdio_resolve;
+pub mod tasks;
 pub mod toolpin;
+pub mod toolresult;
 pub mod types;
 pub mod version;
 pub mod wire;
@@ -54,6 +57,10 @@ pub use catalog::{
     TOOL_LIST_REFRESH_ATTEMPTS, ToolCatalog, TtlRefresh, build_tool_catalog, clamp_tool_list_ttl,
     next_tool_refresh_delay_ms, read_all_pages, read_tool_catalog, tool_catalog_fingerprint,
     tool_catalog_payload_json, tool_list_refresh_timeout_ms,
+};
+pub use composition::{
+    CompositionError, CompositionGuardSet, CompositionToolGuard, composition_process_root,
+    composition_transport_state,
 };
 pub use deferred::{CancelToken, DeferredSpawns, SpawnAttempt, SpawnOutcome};
 pub use elicit::{
@@ -149,9 +156,19 @@ pub use status::{
     StatusSink, ToolInfo, launch_declaration_changed, requires_launch_approval,
     summarize_failure_error,
 };
+pub use tasks::{
+    DEFAULT_TASK_POLL, ERR_MCP_TASK_CANCELLED, ERR_MCP_TASK_FAILED, ERR_MCP_TASK_GONE,
+    ERR_MCP_TASK_UNKNOWN_STATUS, ERR_MCP_TASK_UNSUPPORTED, MAX_CONCURRENT_TASKS, MAX_TASK_POLL,
+    MAX_TASK_POLL_ERRORS, MIN_TASK_POLL, McpTask, TASK_CANCEL_GRACE, TASK_JOB_CEILING, TaskStatus,
+    clamp_task_poll, classify_task_status,
+};
 pub use toolpin::{
     AcceptError, HeldClass, HeldTool, PinJudgment, ToolPins, accept_held_tools, held_digest,
     judge_tool_pins, mcp_tool_digest, tool_pins_follow, tool_pins_path,
+};
+pub use toolresult::{
+    ImageJudge, MAX_TOOL_RESULT_IMAGE_BYTES, MAX_TOOL_RESULT_IMAGES, ParsedToolResult,
+    ReportedError, ToolResultError, parse_tool_result,
 };
 pub use types::{ContentBlock, McpRoot, McpTool, ToolCallResult};
 pub use version::{
