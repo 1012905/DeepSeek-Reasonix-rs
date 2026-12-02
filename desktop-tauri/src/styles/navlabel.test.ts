@@ -5,8 +5,13 @@ const STUDIO = Object.values(
 )[0];
 
 const rule = (selector: string) => {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\>]/g, "\\$&");
-  return STUDIO.match(new RegExp(String.raw`(?:^|\n)\s*${escaped}\s*\{([^}]*)\}`))?.[1] ?? "";
+  const ruleRe = /([^{}]+)\{([^}]*)\}/g;
+  let m: RegExpExecArray | null;
+  while ((m = ruleRe.exec(STUDIO))) {
+    const selectors = m[1].split(",").map((s) => s.replace(/\s+/g, " ").trim());
+    if (selectors.includes(selector)) return m[2];
+  }
+  return "";
 };
 
 describe("the sidebar's destination labels", () => {

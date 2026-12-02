@@ -6,8 +6,8 @@
     "codeowners": 1,
     "commented-code": 0,
     "complexity": 662,
-    "css-important": 127,
-    "css-size": 8855,
+    "css-important": 150,
+    "css-size": 8500,
     "doc-language": 0,
     "doc-owner": 59,
     "doc-prose": 6005,
@@ -68,12 +68,12 @@
       "doc-prose": 13
     },
     "desktop-tauri/src/styles/app.css": {
-      "css-important": 24,
-      "css-size": 5230
+      "css-important": 30,
+      "css-size": 5126
     },
     "desktop-tauri/src/styles/studio.css": {
-      "css-important": 103,
-      "css-size": 3625
+      "css-important": 120,
+      "css-size": 3500
     },
     "docs/ACP.md": {
       "doc-owner": 1,
