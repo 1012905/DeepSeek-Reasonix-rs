@@ -25,7 +25,7 @@ export class MockPort extends MockWorkspace implements AgentPort {
   // bootstrap cut is read against those numbers.
   private seq = 0;
   private hold = new MockExecutionHold();
-  private timer: number | undefined;
+  private timer: ReturnType<typeof setTimeout> | undefined;
   // The script pauses on approval_request/ask_request the same way the real
   // run blocks on Approve()/AnswerQuestion(); nothing advances until answered.
   private gated = false;
@@ -332,6 +332,7 @@ export class MockPort extends MockWorkspace implements AgentPort {
 
   async newSession() {
     this.clearUndo();
+    this.clearScriptTimer();
     this.log = [];
     this.at = 0;
     this.state.goal = "";
@@ -467,22 +468,38 @@ export class MockPort extends MockWorkspace implements AgentPort {
     if (!this.hold.take(numbered)) this.listeners.forEach((l) => l(numbered));
   }
 
+  /** Drop any pending script beat. The mock runs under node as well as jsdom, so
+   *  the handle goes through the global timer rather than `window`; the same call
+   *  clears it on stop, reset, restart and close, so a beat cannot outlive the
+   *  run that owns it. */
+  private clearScriptTimer() {
+    if (this.timer !== undefined) {
+      clearTimeout(this.timer);
+      this.timer = undefined;
+    }
+  }
+
   private step = () => {
+    // A beat that fires after the run stopped is a no-op: do not reschedule and
+    // do not touch the environment. The entry guard keeps it harmless; clearing
+    // the handle leaves nothing pending behind it.
     if (this.gated || !this.state.running) return;
     const beat = SCRIPT[this.at];
     if (!beat) {
       this.state.running = false;
+      this.clearScriptTimer();
       return;
     }
     this.at += 1;
     this.emit(beat.ev.kind === "turn_started" ? { ...beat.ev, ...mockTurnStart(this.prompts.length) } : beat.ev);
     if (beat.ev.kind === "turn_done") {
       this.state.running = false;
+      this.clearScriptTimer();
       return;
     }
     if (this.openGate(beat.ev)) return;
     const next = SCRIPT[this.at];
-    if (next) this.timer = window.setTimeout(this.step, next.wait);
+    if (next) this.timer = setTimeout(this.step, next.wait);
   };
 
   /** openGate records that this frame stopped the run for a person, and answers
@@ -506,8 +523,9 @@ export class MockPort extends MockWorkspace implements AgentPort {
     this.gated = false;
     this.state.decisions = [];
     this.state.running = true;
+    this.clearScriptTimer();
     const next = SCRIPT[this.at];
-    if (next) this.timer = window.setTimeout(this.step, next.wait);
+    if (next) this.timer = setTimeout(this.step, next.wait);
   }
 
   // The real kernel holds a mid-turn line until the next tool boundary, and
@@ -700,19 +718,21 @@ export class MockPort extends MockWorkspace implements AgentPort {
     this.session.turns = (this.session.turns ?? 0) + 1;
     // Not the goal: the kernel only sets that from /goal or plan mode. Echoing
     // the prompt into it made the header read the same text twice.
+    this.clearScriptTimer();
     this.state.running = true;
     this.at = 0;
     this.emit({ kind: "message", text, itemId: "user" });
-    this.timer = window.setTimeout(this.step, SCRIPT[0].wait);
+    this.timer = setTimeout(this.step, SCRIPT[0].wait);
   }
 
   async cancel() {
-    window.clearTimeout(this.timer);
+    this.clearScriptTimer();
     this.state.running = false;
   }
 
   async resume(_path: string) {
     this.clearUndo();
+    this.clearScriptTimer();
     this.log = [];
     this.at = 0;
   }
@@ -729,6 +749,7 @@ export class MockPort extends MockWorkspace implements AgentPort {
 
   async approve(_id: string, verdict: ApprovalVerdict) {
     if (verdict === "deny") {
+      this.clearScriptTimer();
       this.state.running = false;
       this.gated = false;
       return;
