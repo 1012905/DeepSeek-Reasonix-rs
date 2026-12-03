@@ -286,6 +286,81 @@ fn registry_assembly_accepts_the_injected_memory_port() {
 }
 
 #[test]
+fn protected_assembly_forks_one_shared_views_record_across_the_file_tools() {
+    // Go bindFileViews (boot/file_views.go:14): when changed-file protection
+    // is on, write_file/edit_file/multi_edit share one actor-owned record.
+    let env = WireEnv {
+        protect_views: true,
+        ..env()
+    };
+    let registry = assemble_registry_with_env(&env);
+
+    let write = registry.get("write_file").expect("write_file registered");
+    let edit = registry.get("edit_file").expect("edit_file registered");
+    let multi = registry.get("multi_edit").expect("multi_edit registered");
+    let w = write
+        .as_any()
+        .downcast_ref::<builtin::WriteFileTool>()
+        .unwrap();
+    let e = edit
+        .as_any()
+        .downcast_ref::<builtin::EditFileTool>()
+        .unwrap();
+    let m = multi
+        .as_any()
+        .downcast_ref::<builtin::MultiEditTool>()
+        .unwrap();
+
+    let wv = w
+        .views
+        .as_ref()
+        .expect("write_file bound to the shared record");
+    let ev = e
+        .views
+        .as_ref()
+        .expect("edit_file bound to the shared record");
+    let mv = m
+        .views
+        .as_ref()
+        .expect("multi_edit bound to the shared record");
+    assert!(
+        Arc::ptr_eq(wv, ev),
+        "the fork shares one record across tools"
+    );
+    assert!(Arc::ptr_eq(wv, mv));
+}
+
+#[test]
+fn unprotected_assembly_leaves_the_file_tools_without_a_views_hook() {
+    // Go bindFileViews returns early when protection is off; the tools then
+    // carry an absent hook and record/check nothing.
+    let env = WireEnv {
+        protect_views: false,
+        ..env()
+    };
+    let registry = assemble_registry_with_env(&env);
+
+    let write = registry.get("write_file").expect("write_file registered");
+    let edit = registry.get("edit_file").expect("edit_file registered");
+    let multi = registry.get("multi_edit").expect("multi_edit registered");
+    let w = write
+        .as_any()
+        .downcast_ref::<builtin::WriteFileTool>()
+        .unwrap();
+    let e = edit
+        .as_any()
+        .downcast_ref::<builtin::EditFileTool>()
+        .unwrap();
+    let m = multi
+        .as_any()
+        .downcast_ref::<builtin::MultiEditTool>()
+        .unwrap();
+    assert!(w.views.is_none());
+    assert!(e.views.is_none());
+    assert!(m.views.is_none());
+}
+
+#[test]
 fn the_conditional_surfaces_anchor_to_real_suppliers() {
     // The eight conditional faces (view image, web search, fetch chain,
     // install source, slash command, mcp connect and the two extension
