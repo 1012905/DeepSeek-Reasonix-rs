@@ -38,6 +38,15 @@ pub trait FileViewsHook: Send + Sync {
         path: &str,
         content: &[u8],
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>>;
+
+    /// `captureRead`: record a completed read observation. A non-zero offset,
+    /// a non-EOF read, oversize content, or more lines than the requested
+    /// limit certifies only a partial observation; anything else records the
+    /// complete content. The default ignores the read (a hook without the
+    /// full read-capture machine); the shared [`super::fileviews::FileViews`]
+    /// record implements the Go criteria.
+    fn record_read(&self, _path: &str, _content: &[u8], _offset: usize, _eof: bool, _limit: usize) {
+    }
 }
 
 /// The per-runtime write receipt (writefile.go `BindFileWriteReceipt`):

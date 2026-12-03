@@ -5,10 +5,12 @@
 #![forbid(unsafe_code)]
 
 use std::io::{BufReader, Chain, Cursor, Read};
+use std::sync::Arc;
 
 use serde_json::Value;
 
 use super::confine::{confine_opened, confine_read, confine_scope};
+use super::editsource::FileViewsHook;
 use super::network::{ResolvedPath, resolve_readable_path};
 use crate::abi::{CallContext, Tool, ToolResult};
 
@@ -20,14 +22,64 @@ const SCAN_BUF: usize = 64 * 1024;
 
 /// The read_file tool. `work_dir` resolves relative paths; `net_roots` /
 /// `forbid_roots` / `read_roots` carry the network and confinement scopes;
-/// `paths` anchors the §7.7 token-alias resolver (not migrated). overlay and
-/// views (§7.5) are likewise unmigrated machines — nil on the Go side reads
-/// as absent.
+/// `paths` anchors the §7.7 token-alias resolver (not migrated). `views`
+/// records what a complete read returned (fileviews.go `captureRead`); an
+/// absent hook records and checks nothing.
 pub struct ReadFileTool {
     pub net_roots: Vec<String>,
     pub work_dir: String,
     pub forbid_roots: Vec<String>,
     pub read_roots: Vec<String>,
+    pub views: Option<Arc<dyn FileViewsHook>>,
+}
+
+impl ReadFileTool {
+    /// `BindFileViews`: replace the shared views record, copying the rest of
+    /// the bound configuration.
+    pub fn with_views(&self, views: Option<Arc<dyn FileViewsHook>>) -> Self {
+        Self {
+            net_roots: self.net_roots.clone(),
+            work_dir: self.work_dir.clone(),
+            forbid_roots: self.forbid_roots.clone(),
+            read_roots: self.read_roots.clone(),
+            views,
+        }
+    }
+
+    /// Feed a completed read to the shared record (Go `captureRead`). A
+    /// non-zero offset, non-EOF read, oversize body, or more lines than the
+    /// limit certifies only a partial observation.
+    fn record_read(&self, path: &str, data: &[u8], offset: usize, eof: bool, limit: i64) {
+        if let Some(views) = &self.views {
+            let limit = if limit > 0 { limit as usize } else { 0 };
+            views.record_read(path, data, offset, eof, limit);
+        }
+    }
+}
+
+/// Capturing reader mirroring Go `fileViewRead`: accumulates the raw bytes up
+/// to one past the view cap and flags EOF, so a successful emit can record the
+/// observation the caller actually received.
+struct CaptureRead<'a> {
+    inner: &'a mut dyn Read,
+    data: Vec<u8>,
+    eof: bool,
+}
+
+impl<'a> Read for CaptureRead<'a> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        if n == 0 {
+            self.eof = true;
+        } else {
+            let cap = super::fileviews::MAX_VIEW_BYTES + 1;
+            if self.data.len() < cap {
+                let take = n.min(cap - self.data.len());
+                self.data.extend_from_slice(&buf[..take]);
+            }
+        }
+        Ok(n)
+    }
 }
 
 impl ReadFileTool {
@@ -111,11 +163,13 @@ impl ReadFileTool {
                 let mut all = peek.clone();
                 all.extend_from_slice(&rest);
                 let kind = reasonix_core::fileencoding::detect_quick(&all);
-                return emit(
+                let out = emit(
                     &mut Cursor::new(reasonix_core::fileencoding::decode(&all, kind).into_owned()),
                     offset,
                     limit,
                 );
+                self.record_read(&rp.path, &all, offset, true, limit);
+                return out;
             }
             reasonix_core::fileencoding::Kind::Utf8Bom => {
                 let body = if peek.len() >= 3 {
@@ -124,7 +178,15 @@ impl ReadFileTool {
                     peek.clone()
                 };
                 let src: Chain<Cursor<Vec<u8>>, std::fs::File> = Cursor::new(body).chain(file);
-                return emit(&mut BufReader::new(src), offset, limit);
+                let mut reader = BufReader::new(src);
+                let mut capture = CaptureRead {
+                    inner: &mut reader,
+                    data: Vec::new(),
+                    eof: false,
+                };
+                let out = emit(&mut capture, offset, limit);
+                self.record_read(&rp.path, &capture.data, offset, capture.eof, limit);
+                return out;
             }
             _ => {}
         }
@@ -137,11 +199,13 @@ impl ReadFileTool {
                 .map_err(|e| read_error(display_path.clone(), &rp, e))?;
             let mut all = peek.clone();
             all.extend_from_slice(&rest);
-            return emit(
+            let out = emit(
                 &mut Cursor::new(reasonix_core::fileencoding::decode(&all, kind).into_owned()),
                 offset,
                 limit,
             );
+            self.record_read(&rp.path, &all, offset, true, limit);
+            return out;
         }
 
         if peek.contains(&0) {
@@ -173,15 +237,25 @@ impl ReadFileTool {
                     .map_err(|e| read_error(display_path.clone(), &rp, e))?;
                 let mut all = head.clone();
                 all.extend_from_slice(&rest);
-                emit(
+                let out = emit(
                     &mut Cursor::new(reasonix_core::fileencoding::decode(&all, enc).into_owned()),
                     offset,
                     limit,
-                )
+                );
+                self.record_read(&rp.path, &all, offset, true, limit);
+                out
             }
             _ => {
                 let src: Chain<Cursor<Vec<u8>>, std::fs::File> = Cursor::new(head).chain(file);
-                emit(&mut BufReader::new(src), offset, limit)
+                let mut reader = BufReader::new(src);
+                let mut capture = CaptureRead {
+                    inner: &mut reader,
+                    data: Vec::new(),
+                    eof: false,
+                };
+                let out = emit(&mut capture, offset, limit);
+                self.record_read(&rp.path, &capture.data, offset, capture.eof, limit);
+                out
             }
         }
     }

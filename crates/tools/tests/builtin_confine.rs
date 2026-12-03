@@ -192,6 +192,7 @@ fn test_confine_read_blocks_read_file() {
         work_dir: String::new(),
         forbid_roots: forbid_roots.clone(),
         read_roots: Vec::new(),
+        views: None,
     };
     let args = go_json(serde_json::json!({"path": secret_path}));
     let err = Tool::execute(&rf, &CallContext::new(), &args).unwrap_err();
@@ -204,6 +205,7 @@ fn test_confine_read_blocks_read_file() {
         work_dir: String::new(),
         forbid_roots: Vec::new(),
         read_roots: Vec::new(),
+        views: None,
     };
     Tool::execute(&rf_open, &CallContext::new(), &args).unwrap();
     drop(forbid_dir_g);
@@ -226,6 +228,7 @@ fn test_sensitive_read_paths_blocked_when_protected() {
             work_dir: String::new(),
             forbid_roots: Vec::new(),
             read_roots: Vec::new(),
+            views: None,
         };
         let args = go_json(serde_json::json!({"path": path}));
         assert!(
@@ -257,6 +260,7 @@ fn test_sensitive_read_paths_allowed_by_default() {
         work_dir: String::new(),
         forbid_roots: Vec::new(),
         read_roots: Vec::new(),
+        views: None,
     };
     let args = go_json(serde_json::json!({"path": env_path}));
     let out = Tool::execute(&rf, &CallContext::new(), &args).unwrap();

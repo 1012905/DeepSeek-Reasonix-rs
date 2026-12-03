@@ -128,6 +128,14 @@ impl ToolsSection {
             _ => DEFAULT_MCP_CALL_TIMEOUT_SECONDS,
         }
     }
+
+    /// `ChangedFilesProtected` (tools_changed_files.go:6-8): whether
+    /// write_file refuses to overwrite a file that changed after the agent
+    /// last read or wrote it. Unset means on — the check costs nothing until a
+    /// file has actually changed underneath the agent.
+    pub fn changed_files_protected(&self) -> bool {
+        self.protect_changed_files.unwrap_or(true)
+    }
 }
 
 #[cfg(test)]
@@ -176,6 +184,17 @@ mod tests {
         tools.mcp_call_timeout_seconds = Some(600);
         assert_eq!(tools.mcp_startup_timeout_seconds(), 60);
         assert_eq!(tools.mcp_call_timeout_seconds(), 600);
+    }
+
+    #[test]
+    fn changed_files_protected_defaults_on_until_explicitly_off() {
+        // config.go ChangedFilesProtected: nil → on; Some(true) → on; Some(false) → off.
+        let mut tools = ToolsSection::default();
+        assert!(tools.changed_files_protected());
+        tools.protect_changed_files = Some(true);
+        assert!(tools.changed_files_protected());
+        tools.protect_changed_files = Some(false);
+        assert!(!tools.changed_files_protected());
     }
 
     #[test]

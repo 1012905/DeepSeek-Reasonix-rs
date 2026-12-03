@@ -26,6 +26,7 @@ fn tool() -> ReadFileTool {
         work_dir: String::new(),
         forbid_roots: Vec::new(),
         read_roots: Vec::new(),
+        views: None,
     }
 }
 
@@ -182,6 +183,7 @@ fn test_read_file_image_refusal_points_at_the_routes_that_work() {
         work_dir: dir.clone(),
         forbid_roots: Vec::new(),
         read_roots: Vec::new(),
+        views: None,
     };
     let args = serde_json::json!({"path": "shot.png"});
     let err = Tool::execute(&t, &CallContext::new(), &args)

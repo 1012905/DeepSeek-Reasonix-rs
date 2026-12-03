@@ -794,6 +794,7 @@ fn test_e2e_gbk_round_trip_composes_with_read_and_edit() {
         work_dir: String::new(),
         forbid_roots: Vec::new(),
         read_roots: Vec::new(),
+        views: None,
     };
     let out = read_tool
         .execute(&CallContext::new(), &json!({"path": path}))
