@@ -549,6 +549,36 @@ fn outside_workspace_after_is_a_gap_not_a_failure() {
     ));
 }
 
+// SESS-055: an inside-workspace capture gap (oversized) is recorded as a gap and
+// returned as an error; only GapOutsideWorkspace stays a nil error (Go
+// checkpoint.go:487-495). A gap must not degrade into a blank after fingerprint.
+#[test]
+fn capture_after_oversized_inside_workspace_returns_an_error_and_records_the_gap() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("session.ckpt");
+    let store = Store::new_with_config(
+        Some(&dir),
+        root.path(),
+        StoreConfig {
+            max_file_bytes: 3,
+            ..StoreConfig::default()
+        },
+    );
+    write(root.path(), "large.txt", "four");
+    store.begin(0, "after", 0).unwrap();
+    let error = store
+        .capture_after("large.txt", CaptureAfterOpts::default())
+        .unwrap_err();
+    assert!(matches!(error, StoreError::Capture(_)));
+    let meta = &store.list()[0];
+    assert!(
+        meta.coverage_gaps
+            .iter()
+            .any(|gap| gap.reason == GAP_OVERSIZED)
+    );
+}
+
 #[test]
 fn file_state_combines_earliest_preimage_with_latest_after_identity() {
     let (_temp, root, _dir, store) = fixture();
