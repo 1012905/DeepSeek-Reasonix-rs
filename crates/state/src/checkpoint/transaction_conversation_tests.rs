@@ -1,4 +1,5 @@
 use std::fs;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::transaction_test_support::*;
@@ -277,7 +278,7 @@ fn conversation_compensation_without_applier_leaves_checkpoints_truncated() {
             owned_file("c.txt", Some("c-before"), Some(false), "", 0),
         ],
     )];
-    fixture.store = load(fixture.root.path(), &fixture.dir, &checkpoints);
+    fixture.store = Arc::new(load(fixture.root.path(), &fixture.dir, &checkpoints));
     let mut expired = checkpoint(1, Vec::new());
     expired.expired_file_payload = true;
     expired
@@ -285,7 +286,7 @@ fn conversation_compensation_without_applier_leaves_checkpoints_truncated() {
         .push(CoverageGap::new(GAP_EXPIRED_PAYLOAD, EXPIRED_DETAIL));
     expired.recompute_coverage();
     write_json_atomic(&turn_path(&fixture.dir, 1, true), &expired).unwrap();
-    fixture.store = Store::new(Some(&fixture.dir), fixture.root.path());
+    fixture.store = Arc::new(Store::new(Some(&fixture.dir), fixture.root.path()));
     fixture.store.begin(2, "future", 9).unwrap();
     let plan = conversation_plan(&fixture, RewindScope::Conversation);
     let injection = TransactionInjection::fail(TransactionPhase::SyncRestoredOwnership);
@@ -392,7 +393,7 @@ fn checkpoint_backup_uses_compact_go_json_bytes() {
         ..Checkpoint::default()
     };
     fixture.store.persist_checkpoint(&checkpoint).unwrap();
-    fixture.store = Store::new(Some(&fixture.dir), fixture.root.path());
+    fixture.store = Arc::new(Store::new(Some(&fixture.dir), fixture.root.path()));
     let plan = conversation_plan(&fixture, RewindScope::Conversation);
     let applier = MockApplier::default();
     let injection = TransactionInjection::crash(TransactionPhase::CrashAfterPrepared);

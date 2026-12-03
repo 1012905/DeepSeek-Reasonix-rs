@@ -12,8 +12,8 @@ use super::types::{
 };
 use super::writer_admission::{RegisteredWriter, WriterError, WriterRegistry};
 
-pub struct ObserverOptions<'a> {
-    pub store: &'a Store,
+pub struct ObserverOptions {
+    pub store: Arc<Store>,
     pub ownership_turn: i64,
     pub writer_id: String,
     pub background: bool,
@@ -32,8 +32,8 @@ pub enum BeginWriteError {
     Undo(#[from] StoreError),
 }
 
-pub struct MutationObserver<'a> {
-    store: &'a Store,
+pub struct MutationObserver {
+    store: Arc<Store>,
     registry: Arc<WriterRegistry>,
     ownership_turn: AtomicI64,
     writer_id: String,
@@ -41,15 +41,12 @@ pub struct MutationObserver<'a> {
     seq: Arc<AtomicI64>,
 }
 
-impl<'a> MutationObserver<'a> {
-    pub fn new(options: ObserverOptions<'a>) -> Self {
+impl MutationObserver {
+    pub fn new(options: ObserverOptions) -> Self {
         Self::with_registry(options, Arc::new(WriterRegistry::default()))
     }
 
-    pub(super) fn with_registry(
-        options: ObserverOptions<'a>,
-        registry: Arc<WriterRegistry>,
-    ) -> Self {
+    pub(super) fn with_registry(options: ObserverOptions, registry: Arc<WriterRegistry>) -> Self {
         Self {
             store: options.store,
             registry,
@@ -60,8 +57,8 @@ impl<'a> MutationObserver<'a> {
         }
     }
 
-    pub fn store(&self) -> &'a Store {
-        self.store
+    pub fn store(&self) -> &Store {
+        self.store.as_ref()
     }
 
     pub fn writer_id(&self) -> &str {
@@ -87,7 +84,7 @@ impl<'a> MutationObserver<'a> {
         background: bool,
     ) -> Self {
         Self {
-            store: self.store,
+            store: self.store.clone(),
             registry: Arc::clone(&self.registry),
             ownership_turn: AtomicI64::new(ownership_turn),
             writer_id: writer_id.into(),
@@ -176,14 +173,14 @@ impl<'a> MutationObserver<'a> {
         &self,
         cancellation: &CancellationToken,
     ) -> Result<super::barrier::WritePermit, BeginWriteError> {
-        begin_write_admission(self.store, cancellation, cancellation).await
+        begin_write_admission(self.store.as_ref(), cancellation, cancellation).await
     }
 
     pub fn try_begin_write(
         &self,
         cancellation: &CancellationToken,
     ) -> Result<super::barrier::WritePermit, BeginWriteError> {
-        try_write_admission(self.store, cancellation, cancellation)
+        try_write_admission(self.store.as_ref(), cancellation, cancellation)
     }
 
     pub async fn register_writer(
@@ -191,7 +188,7 @@ impl<'a> MutationObserver<'a> {
         writer_id: &str,
         kind: &str,
         turn: i64,
-    ) -> Result<RegisteredWriter<'a>, WriterError> {
+    ) -> Result<RegisteredWriter, WriterError> {
         let cancellation = CancellationToken::new();
         self.register_writer_context(&cancellation, writer_id, kind, turn)
             .await
@@ -203,9 +200,9 @@ impl<'a> MutationObserver<'a> {
         writer_id: &str,
         kind: &str,
         turn: i64,
-    ) -> Result<RegisteredWriter<'a>, WriterError> {
+    ) -> Result<RegisteredWriter, WriterError> {
         WriterRegistry::register_async(
-            self.store,
+            Arc::clone(&self.store),
             Arc::clone(&self.registry),
             cancellation,
             writer_id,
@@ -220,9 +217,9 @@ impl<'a> MutationObserver<'a> {
         writer_id: &str,
         kind: &str,
         turn: i64,
-    ) -> Result<RegisteredWriter<'a>, WriterError> {
+    ) -> Result<RegisteredWriter, WriterError> {
         WriterRegistry::register_try(
-            self.store,
+            Arc::clone(&self.store),
             Arc::clone(&self.registry),
             &CancellationToken::new(),
             writer_id,
@@ -232,7 +229,7 @@ impl<'a> MutationObserver<'a> {
     }
 
     pub fn unregister_writer(&self, writer_id: &str) {
-        self.registry.retire(self.store, writer_id, None);
+        self.registry.retire(self.store.as_ref(), writer_id, None);
     }
 
     #[cfg(test)]

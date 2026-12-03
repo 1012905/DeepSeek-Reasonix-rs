@@ -1,6 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use tempfile::TempDir;
 
@@ -12,14 +12,14 @@ pub struct Fixture {
     pub _temp: TempDir,
     pub root: TempDir,
     pub dir: PathBuf,
-    pub store: Store,
+    pub store: Arc<Store>,
 }
 
 pub fn fixture() -> Fixture {
     let temp = tempfile::tempdir().unwrap();
     let root = tempfile::tempdir().unwrap();
     let dir = temp.path().join("session.ckpt");
-    let store = Store::new(Some(&dir), root.path());
+    let store = Arc::new(Store::new(Some(&dir), root.path()));
     Fixture {
         _temp: temp,
         root,
@@ -199,7 +199,7 @@ pub fn modify_add_delete_fixture() -> Fixture {
             owned_file("c.txt", Some("c-before"), Some(false), "", 0),
         ],
     )];
-    fixture.store = load(fixture.root.path(), &fixture.dir, &checkpoints);
+    fixture.store = Arc::new(load(fixture.root.path(), &fixture.dir, &checkpoints));
     fixture
 }
 

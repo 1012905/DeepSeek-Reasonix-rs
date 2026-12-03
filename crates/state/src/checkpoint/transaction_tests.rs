@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::sessionstore::eventlog::record::CreatedAt;
@@ -151,8 +152,18 @@ fn prepare_failure_cleans_temps_without_persisting_aborted_manifest() {
 
 #[test]
 fn missing_restore_blob_rejects_before_target_mutation() {
-    let (mut fixture, plan_id) = prepared_fixture();
-    fixture.store.config.retain = 1;
+    let (mut fixture, _) = prepared_fixture();
+    let configured = Store::new_with_config(
+        Some(&fixture.dir),
+        fixture.root.path(),
+        StoreConfig {
+            retain: 1,
+            ..Default::default()
+        },
+    );
+    fixture.store = Arc::new(configured);
+    let plan = plan(&fixture.store, RewindScope::Code);
+    let plan_id = plan.plan_id;
     fixture.store.begin(8, "", 0).unwrap();
     write(fixture.root.path(), "a.txt", "a-before");
     fixture
@@ -472,7 +483,7 @@ fn inline_preimage_without_encoding_restores_current_gbk_bytes() {
             )
         }],
     )];
-    fixture.store = load(fixture.root.path(), &fixture.dir, &checkpoints);
+    fixture.store = Arc::new(load(fixture.root.path(), &fixture.dir, &checkpoints));
     let plan = plan(&fixture.store, RewindScope::Code);
     assert!(plan.can_files);
 
@@ -499,7 +510,7 @@ fn inline_preimage_without_encoding_restores_current_utf16_bom_bytes() {
             )
         }],
     )];
-    fixture.store = load(fixture.root.path(), &fixture.dir, &checkpoints);
+    fixture.store = Arc::new(load(fixture.root.path(), &fixture.dir, &checkpoints));
     let plan = plan(&fixture.store, RewindScope::Code);
     assert!(plan.can_files);
 
@@ -521,7 +532,7 @@ fn blob_restore_uses_raw_content_addressed_payload() {
             ..owned_file("a.txt", None, Some(true), &digest(b"after"), live_mode())
         }],
     )];
-    fixture.store = load(fixture.root.path(), &fixture.dir, &checkpoints);
+    fixture.store = Arc::new(load(fixture.root.path(), &fixture.dir, &checkpoints));
     let plan = plan(&fixture.store, RewindScope::Code);
     assert!(plan.can_files);
     assert!(commit(&fixture, &plan.plan_id, b"forward").unwrap().ok);
@@ -541,7 +552,7 @@ fn restore_payload_loader_accepts_legacy_sha_addressed_blob() {
             ..owned_file("a.txt", None, Some(true), &digest(b"after"), live_mode())
         }],
     )];
-    fixture.store = load(fixture.root.path(), &fixture.dir, &checkpoints);
+    fixture.store = Arc::new(load(fixture.root.path(), &fixture.dir, &checkpoints));
     let plan = plan(&fixture.store, RewindScope::Code);
     assert!(plan.can_files, "{plan:?}");
 

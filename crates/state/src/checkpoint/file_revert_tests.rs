@@ -1,4 +1,5 @@
 use std::fs;
+use std::sync::Arc;
 
 use chrono::Duration;
 
@@ -44,7 +45,7 @@ fn single_file(before: Option<&str>, after_existed: bool, after: &[u8]) -> Fixtu
             if after_existed { live_mode() } else { 0 },
         )],
     )];
-    fixture.store = load(fixture.root.path(), &fixture.dir, &checkpoints);
+    fixture.store = Arc::new(load(fixture.root.path(), &fixture.dir, &checkpoints));
     fixture
 }
 
@@ -266,7 +267,7 @@ fn file_revert_refuses_legacy_checkpoint_without_ownership_fingerprint() {
     let mut fixture = single_file(Some("before"), true, b"after");
     let mut legacy = checkpoint(0, vec![owned_file("a.txt", Some("before"), None, "", 0)]);
     legacy.schema_version = SCHEMA_V1;
-    fixture.store = load(fixture.root.path(), &fixture.dir, &[legacy]);
+    fixture.store = Arc::new(load(fixture.root.path(), &fixture.dir, &[legacy]));
 
     let plan = fixture.store.prepare_file_revert("a.txt", 7);
 
@@ -309,7 +310,7 @@ fn file_revert_refuses_incomplete_present_ownership_fingerprint() {
             live_mode(),
         )],
     );
-    fixture.store = load(fixture.root.path(), &fixture.dir, &[incomplete]);
+    fixture.store = Arc::new(load(fixture.root.path(), &fixture.dir, &[incomplete]));
 
     let plan = fixture.store.prepare_file_revert("a.txt", 7);
 
@@ -344,7 +345,7 @@ fn file_revert_incomplete_ownership_preserves_existing_gaps_only() {
         ..CoverageGap::default()
     });
     let expected_gaps = incomplete.coverage_gaps.clone();
-    fixture.store = load(fixture.root.path(), &fixture.dir, &[incomplete]);
+    fixture.store = Arc::new(load(fixture.root.path(), &fixture.dir, &[incomplete]));
 
     let plan = fixture.store.prepare_file_revert("a.txt", 7);
 
@@ -373,7 +374,7 @@ fn file_revert_requires_latest_ownership_fingerprint() {
         ),
         checkpoint(1, vec![owned_file("a.txt", Some("second"), None, "", 0)]),
     ];
-    fixture.store = load(fixture.root.path(), &fixture.dir, &checkpoints);
+    fixture.store = Arc::new(load(fixture.root.path(), &fixture.dir, &checkpoints));
 
     let plan = fixture.store.prepare_file_revert("a.txt", 7);
 
@@ -412,7 +413,7 @@ fn file_revert_uses_earliest_preimage_and_latest_valid_ownership() {
             )],
         ),
     ];
-    fixture.store = load(fixture.root.path(), &fixture.dir, &checkpoints);
+    fixture.store = Arc::new(load(fixture.root.path(), &fixture.dir, &checkpoints));
     let plan = fixture.store.prepare_file_revert("a.txt", 7);
     assert!(plan.can_files, "{plan:?}");
     assert!(plan.conflicts.is_empty());
@@ -455,7 +456,7 @@ fn file_revert_selects_exact_case_checkpoint() {
             )],
         ),
     ];
-    fixture.store = load(fixture.root.path(), &fixture.dir, &checkpoints);
+    fixture.store = Arc::new(load(fixture.root.path(), &fixture.dir, &checkpoints));
 
     let plan = fixture.store.prepare_file_revert("case.txt", 7);
 
@@ -515,7 +516,7 @@ fn file_revert_consumes_disabled_plan_before_verdict() {
             ..owned_file("a.txt", None, Some(true), &digest(b"after"), live_mode())
         }],
     );
-    fixture.store = load(fixture.root.path(), &fixture.dir, &[missing]);
+    fixture.store = Arc::new(load(fixture.root.path(), &fixture.dir, &[missing]));
     let plan = fixture.store.prepare_file_revert("a.txt", 7);
     assert!(!plan.plan_id.is_empty());
     assert!(!plan.can_files);
@@ -838,7 +839,7 @@ fn file_revert_blob_preimage_takes_precedence_over_inline_text() {
             ..owned_file("a.txt", None, Some(true), &digest(b"after"), live_mode())
         }],
     )];
-    fixture.store = load(fixture.root.path(), &fixture.dir, &checkpoints);
+    fixture.store = Arc::new(load(fixture.root.path(), &fixture.dir, &checkpoints));
     let plan = fixture.store.prepare_file_revert("a.txt", 7);
     assert!(plan.can_files, "{plan:?}");
 
@@ -867,7 +868,7 @@ fn file_revert_falls_back_to_inline_text_when_blob_is_missing() {
             ..owned_file("a.txt", None, Some(true), &digest(b"after"), live_mode())
         }],
     )];
-    fixture.store = load(fixture.root.path(), &fixture.dir, &checkpoints);
+    fixture.store = Arc::new(load(fixture.root.path(), &fixture.dir, &checkpoints));
     let plan = fixture.store.prepare_file_revert("a.txt", 7);
     assert!(plan.can_files, "{plan:?}");
 
@@ -897,7 +898,7 @@ fn file_revert_restores_legacy_sha_addressed_blob() {
             ..owned_file("a.txt", None, Some(true), &digest(b"after"), live_mode())
         }],
     )];
-    fixture.store = load(fixture.root.path(), &fixture.dir, &checkpoints);
+    fixture.store = Arc::new(load(fixture.root.path(), &fixture.dir, &checkpoints));
     let plan = fixture.store.prepare_file_revert("a.txt", 7);
     assert!(plan.can_files, "{plan:?}");
 
@@ -931,7 +932,7 @@ fn file_revert_inline_fallback_uses_current_encoding() {
             ..owned_file("a.txt", None, Some(true), &digest(&after), live_mode())
         }],
     )];
-    fixture.store = load(fixture.root.path(), &fixture.dir, &checkpoints);
+    fixture.store = Arc::new(load(fixture.root.path(), &fixture.dir, &checkpoints));
     let plan = fixture.store.prepare_file_revert("a.txt", 7);
     assert!(plan.can_files, "{plan:?}");
 
@@ -961,7 +962,7 @@ fn file_revert_resolves_cleaned_absolute_path_and_projects_normalized_path() {
             live_mode(),
         )],
     )];
-    fixture.store = load(fixture.root.path(), &fixture.dir, &checkpoints);
+    fixture.store = Arc::new(load(fixture.root.path(), &fixture.dir, &checkpoints));
     let caller = fixture.root.path().join("a.txt");
     let plan = fixture.store.prepare_file_revert(&caller, 7);
 
@@ -1001,7 +1002,7 @@ fn file_revert_missing_payload_conflict_preserves_caller_path() {
             )
         }],
     );
-    fixture.store = load(fixture.root.path(), &fixture.dir, &[missing]);
+    fixture.store = Arc::new(load(fixture.root.path(), &fixture.dir, &[missing]));
     let caller = fixture
         .root
         .path()
@@ -1038,7 +1039,7 @@ fn file_revert_unsafe_non_owned_path_is_unregistered() {
             live_mode(),
         )],
     )];
-    fixture.store = load(fixture.root.path(), &fixture.dir, &checkpoints);
+    fixture.store = Arc::new(load(fixture.root.path(), &fixture.dir, &checkpoints));
 
     let plan = fixture.store.prepare_file_revert(&outside, 7);
 
@@ -1074,7 +1075,7 @@ fn file_revert_missing_payload_cannot_be_enabled_by_either_resolution() {
                 ..owned_file("a.txt", None, Some(true), &digest(b"after"), live_mode())
             }],
         );
-        fixture.store = load(fixture.root.path(), &fixture.dir, &[missing]);
+        fixture.store = Arc::new(load(fixture.root.path(), &fixture.dir, &[missing]));
         let plan = fixture.store.prepare_file_revert("a.txt", 7);
         assert!(!plan.can_files);
 
@@ -1094,7 +1095,9 @@ fn file_revert_missing_payload_cannot_be_enabled_by_either_resolution() {
 #[test]
 fn file_revert_prepare_propagates_current_capture_error_as_coverage_gap() {
     let mut fixture = single_file(Some("before"), true, b"after");
-    fixture.store.config.max_file_bytes = 4;
+    let mut configured = Store::new(Some(&fixture.dir), fixture.root.path());
+    configured.config.max_file_bytes = 4;
+    fixture.store = Arc::new(configured);
     write(fixture.root.path(), "a.txt", "too-large");
 
     let plan = fixture.store.prepare_file_revert("a.txt", 7);
@@ -1152,8 +1155,9 @@ fn file_revert_capture_failure_keeps_missing_payload_disabled_plan() {
             ..owned_file("a.txt", None, Some(true), &digest(b"after"), live_mode())
         }],
     );
-    fixture.store = load(fixture.root.path(), &fixture.dir, &[missing]);
-    fixture.store.config.max_file_bytes = 4;
+    let mut reloaded = load(fixture.root.path(), &fixture.dir, &[missing]);
+    reloaded.config.max_file_bytes = 4;
+    fixture.store = Arc::new(reloaded);
     write(fixture.root.path(), "a.txt", "too-large");
 
     let plan = fixture.store.prepare_file_revert("a.txt", 7);
@@ -1202,7 +1206,9 @@ fn file_revert_capture_failure_keeps_missing_payload_disabled_plan() {
 #[test]
 fn file_revert_commit_propagates_preview_capture_error() {
     let mut fixture = single_file(Some("before"), true, b"after");
-    fixture.store.config.max_file_bytes = 16;
+    let mut configured = Store::new(Some(&fixture.dir), fixture.root.path());
+    configured.config.max_file_bytes = 16;
+    fixture.store = Arc::new(configured);
     let plan = fixture.store.prepare_file_revert("a.txt", 7);
     assert!(plan.can_files, "{plan:?}");
     write(fixture.root.path(), "a.txt", "this-file-is-now-too-large");

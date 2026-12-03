@@ -184,14 +184,14 @@ impl WriterRegistry {
         writers
     }
 
-    pub(super) async fn register_async<'s>(
-        store: &'s Store,
+    pub(super) async fn register_async(
+        store: Arc<Store>,
         registry: Arc<Self>,
         cancellation: &CancellationToken,
         writer_id: &str,
         kind: &str,
         turn: i64,
-    ) -> Result<RegisteredWriter<'s>, WriterError> {
+    ) -> Result<RegisteredWriter, WriterError> {
         if cancellation.is_cancelled() {
             return Err(WriterError::from(BeginWriteError::Cancelled));
         }
@@ -204,14 +204,14 @@ impl WriterRegistry {
             return wait_for_ready(store, registry, writer_id, cancellation, registration).await;
         }
         let mut guard = RegistrationGuard::new(
-            store,
+            store.as_ref(),
             Arc::clone(&registry),
             writer_id,
             Arc::clone(&registration),
         );
 
         let observer = RegistrationPreparation {
-            store,
+            store: store.clone(),
             registry: &registry,
             writer_id,
             registration: &registration,
@@ -229,14 +229,14 @@ impl WriterRegistry {
         result
     }
 
-    pub(super) fn register_try<'s>(
-        store: &'s Store,
+    pub(super) fn register_try(
+        store: Arc<Store>,
         registry: Arc<Self>,
         cancellation: &CancellationToken,
         writer_id: &str,
         kind: &str,
         turn: i64,
-    ) -> Result<RegisteredWriter<'s>, WriterError> {
+    ) -> Result<RegisteredWriter, WriterError> {
         if cancellation.is_cancelled() {
             return Err(WriterError::from(BeginWriteError::Cancelled));
         }
@@ -369,33 +369,30 @@ impl WriterRegistry {
     }
 }
 
-struct RegistrationPreparation<'store, 'preparation> {
-    store: &'store Store,
+struct RegistrationPreparation<'preparation> {
+    store: Arc<Store>,
     registry: &'preparation Arc<WriterRegistry>,
     writer_id: &'preparation str,
     registration: &'preparation Arc<WriterRegistration>,
     prepare: &'preparation CancellationToken,
 }
 
-impl<'store, 'preparation> RegistrationPreparation<'store, 'preparation> {
+impl<'preparation> RegistrationPreparation<'preparation> {
     async fn begin_write_context(
         &self,
         cancellation: &CancellationToken,
     ) -> Result<WritePermit, BeginWriteError> {
-        begin_write_admission(self.store, cancellation, self.prepare).await
+        begin_write_admission(self.store.as_ref(), cancellation, self.prepare).await
     }
 
     fn begin_write_try(
         &self,
         cancellation: &CancellationToken,
     ) -> Result<WritePermit, BeginWriteError> {
-        try_write_admission(self.store, cancellation, self.prepare)
+        try_write_admission(self.store.as_ref(), cancellation, self.prepare)
     }
 
-    fn publish_admission(
-        &self,
-        permit: WritePermit,
-    ) -> Result<RegisteredWriter<'store>, WriterError> {
+    fn publish_admission(&self, permit: WritePermit) -> Result<RegisteredWriter, WriterError> {
         let mut permit = Some(permit);
         let error = {
             let state = self.registry.state();
@@ -421,9 +418,9 @@ impl<'store, 'preparation> RegistrationPreparation<'store, 'preparation> {
             drop(permit);
             return Err(self.fail(error));
         }
-        self.registry.publish(self.store);
+        self.registry.publish(self.store.as_ref());
         Ok(RegisteredWriter::new(
-            self.store,
+            self.store.clone(),
             Arc::clone(self.registry),
             self.writer_id,
             Arc::clone(self.registration),
@@ -441,7 +438,7 @@ impl<'store, 'preparation> RegistrationPreparation<'store, 'preparation> {
             .unwrap_or_else(|error| error.into_inner())
             .take();
         drop(permit);
-        self.registry.publish(self.store);
+        self.registry.publish(self.store.as_ref());
         self.registration
             .finish(RegistrationOutcome::Failed(Arc::new(error.clone())));
         error
@@ -460,14 +457,14 @@ struct WriterHandle {
 }
 
 #[derive(Debug)]
-pub struct RegisteredWriter<'a> {
-    store: &'a Store,
+pub struct RegisteredWriter {
+    store: Arc<Store>,
     handle: Option<WriterHandle>,
 }
 
-impl<'a> RegisteredWriter<'a> {
+impl RegisteredWriter {
     fn new(
-        store: &'a Store,
+        store: Arc<Store>,
         registry: Arc<WriterRegistry>,
         writer_id: &str,
         registration: Arc<WriterRegistration>,
@@ -482,7 +479,7 @@ impl<'a> RegisteredWriter<'a> {
         }
     }
 
-    fn noop(store: &'a Store) -> Self {
+    fn noop(store: Arc<Store>) -> Self {
         Self {
             store,
             handle: None,
@@ -491,14 +488,16 @@ impl<'a> RegisteredWriter<'a> {
 
     pub fn unregister(&mut self) {
         if let Some(handle) = self.handle.take() {
-            handle
-                .registry
-                .retire(self.store, &handle.writer_id, Some(&handle.registration));
+            handle.registry.retire(
+                self.store.as_ref(),
+                &handle.writer_id,
+                Some(&handle.registration),
+            );
         }
     }
 }
 
-impl Drop for RegisteredWriter<'_> {
+impl Drop for RegisteredWriter {
     fn drop(&mut self) {
         self.unregister();
     }
@@ -542,13 +541,13 @@ impl Drop for RegistrationGuard<'_> {
     }
 }
 
-async fn wait_for_ready<'s>(
-    store: &'s Store,
+async fn wait_for_ready(
+    store: Arc<Store>,
     registry: Arc<WriterRegistry>,
     writer_id: &str,
     cancellation: &CancellationToken,
     registration: Arc<WriterRegistration>,
-) -> Result<RegisteredWriter<'s>, WriterError> {
+) -> Result<RegisteredWriter, WriterError> {
     let mut changed = registration.outcome.subscribe();
     loop {
         if cancellation.is_cancelled() {

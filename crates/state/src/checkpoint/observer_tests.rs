@@ -16,7 +16,7 @@ fn children_share_store_registry_and_sequence_with_their_own_identity() {
     write(fixture.root.path(), "a.txt", "before");
     let sequence = Arc::new(AtomicI64::new(40));
     let parent = MutationObserver::new(ObserverOptions {
-        store: &fixture.store,
+        store: fixture.store.clone(),
         ownership_turn: 10,
         writer_id: "parent".into(),
         background: false,
@@ -50,13 +50,36 @@ fn children_share_store_registry_and_sequence_with_their_own_identity() {
 }
 
 #[test]
+fn observer_keeps_the_store_alive_after_the_original_handle_drops() {
+    let fixture = fixture();
+    let observer = MutationObserver::new(ObserverOptions {
+        store: fixture.store.clone(),
+        ownership_turn: 1,
+        writer_id: "root".into(),
+        background: false,
+        seq: None,
+    });
+
+    // The fixture's own handle (and its temp dir) go away; the observer's Arc
+    // keeps the store alive, so admission and registry read-back still work.
+    drop(fixture);
+    let mut writer = observer
+        .try_register_writer("bg", "background", 1)
+        .expect("writer admitted against the observer-held store");
+    assert_eq!(observer.active_writers()[0].id, "bg");
+    assert!(observer.has_active_writers());
+    writer.unregister();
+    assert!(observer.active_writers().is_empty());
+}
+
+#[test]
 fn captures_forward_source_and_fingerprints_and_count_failed_after_attempts() {
     let fixture = fixture();
     fixture.store.begin(4, "capture", 0).unwrap();
     write(fixture.root.path(), "a.txt", "before");
     let sequence = Arc::new(AtomicI64::new(8));
     let observer = MutationObserver::new(ObserverOptions {
-        store: &fixture.store,
+        store: fixture.store.clone(),
         ownership_turn: 4,
         writer_id: "writer".into(),
         background: false,
@@ -89,7 +112,7 @@ fn preview_capture_uses_the_previewer_source() {
     fixture.store.begin(2, "preview", 0).unwrap();
     write(fixture.root.path(), "a.txt", "disk");
     let observer = MutationObserver::new(ObserverOptions {
-        store: &fixture.store,
+        store: fixture.store.clone(),
         ownership_turn: 2,
         writer_id: "writer".into(),
         background: false,
@@ -114,7 +137,7 @@ fn preview_capture_uses_the_previewer_source() {
 async fn background_context_registration_returns_an_owned_permit() {
     let fixture = fixture();
     let observer = MutationObserver::new(ObserverOptions {
-        store: &fixture.store,
+        store: fixture.store.clone(),
         ownership_turn: 1,
         writer_id: "owner".into(),
         background: false,
@@ -135,7 +158,7 @@ async fn background_context_registration_returns_an_owned_permit() {
 fn active_writers_are_sorted_and_other_excludes_the_observers_own_id() {
     let fixture = fixture();
     let observer = MutationObserver::new(ObserverOptions {
-        store: &fixture.store,
+        store: fixture.store.clone(),
         ownership_turn: 3,
         writer_id: "a".into(),
         background: true,
@@ -168,7 +191,7 @@ fn cross_turn_background_writers_record_the_go_gap_detail() {
     let fixture = fixture();
     fixture.store.begin(5, "new turn", 0).unwrap();
     let observer = MutationObserver::new(ObserverOptions {
-        store: &fixture.store,
+        store: fixture.store.clone(),
         ownership_turn: 5,
         writer_id: "new".into(),
         background: false,
@@ -207,7 +230,7 @@ async fn cancellation_before_admission_preserves_the_owner_and_undo_offer() {
     let cancellation = CancellationToken::new();
     cancellation.cancel();
     let observer = MutationObserver::new(ObserverOptions {
-        store: &fixture.store,
+        store: fixture.store.clone(),
         ownership_turn: 1,
         writer_id: "writer".into(),
         background: false,
@@ -236,7 +259,7 @@ async fn cancellation_after_durable_invalidation_releases_without_reviving_undo(
         .store
         .on_undo_change(move || callback_cancellation.cancel());
     let observer = MutationObserver::new(ObserverOptions {
-        store: &fixture.store,
+        store: fixture.store.clone(),
         ownership_turn: 1,
         writer_id: "writer".into(),
         background: false,
@@ -261,7 +284,7 @@ async fn cancellation_after_durable_invalidation_releases_without_reviving_undo(
 fn write_permit_release_is_idempotent_and_owned() {
     let fixture = fixture();
     let observer = MutationObserver::new(ObserverOptions {
-        store: &fixture.store,
+        store: fixture.store.clone(),
         ownership_turn: 1,
         writer_id: "writer".into(),
         background: false,
@@ -296,7 +319,7 @@ async fn dropping_a_waiting_admission_future_does_not_leak_a_permit() {
         .try_enter_exclusive()
         .expect("exclusive owner");
     let observer = MutationObserver::new(ObserverOptions {
-        store: &fixture.store,
+        store: fixture.store.clone(),
         ownership_turn: 1,
         writer_id: "writer".into(),
         background: false,
