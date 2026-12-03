@@ -39,6 +39,7 @@ pub mod memory;
 pub mod movefile;
 pub mod multiedit;
 pub mod network;
+pub mod notebook;
 pub mod pathgo;
 pub mod peer;
 pub mod project;
@@ -121,6 +122,7 @@ pub use multiedit::{EditStep, MultiEditTool};
 pub use network::{
     CODE_NETWORK_PATH_OUTSIDE_SCOPE, ResolvedPath, is_network_path, refuse_network_path,
 };
+pub use notebook::NotebookEditTool;
 pub use peer::{
     CODE_DISPATCH_UNAVAILABLE, CODE_PEER_DISABLED, CODE_PEER_EMPTY, DISABLED_MESSAGE,
     LIST_PEERS_DESCRIPTION, LIST_PEERS_NAME, ListPeersTool, PeerDirectory, PeerLink, PeerReceipt,
@@ -200,8 +202,8 @@ pub fn confine_readers(forbid_roots: &[String], read_roots: &[String]) -> Vec<Ar
 /// may modify. Empty roots yields unconfined writers. guard rejects
 /// Reasonix's own session stores even inside the roots; managed names the
 /// config files writable outside the roots after a fresh human approval.
-/// The Go members notebook_edit and delete_symbol land with their own
-/// slices; delete_range ports here.
+/// The Go member delete_symbol lands with its own slice; delete_range and
+/// notebook_edit port here.
 pub fn confine_writers(
     roots: &[String],
     guard: Option<Arc<dyn SessionDataGuardHook>>,
@@ -234,6 +236,12 @@ pub fn confine_writers(
             guard: guard.clone(),
             managed: managed.clone(),
             ..MoveFileTool::default()
+        }),
+        Arc::new(NotebookEditTool {
+            roots: rs.clone(),
+            guard: guard.clone(),
+            managed: managed.clone(),
+            ..NotebookEditTool::default()
         }),
         Arc::new(DeleteRangeTool {
             roots: rs,
