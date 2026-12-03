@@ -173,6 +173,9 @@ impl StatusSnapshot {
 pub(crate) fn status_routes(ctrl: Option<Arc<TurnController>>) -> Router {
     Router::new()
         .route("/status", get(runtime_status).fallback(wrong_method))
+        // Go wraps both `/status` and `/rt/{id}/status` in `routine()`: the
+        // four-times-a-second poll stays out of the INFO log on success.
+        .route_layer(axum::middleware::from_fn(crate::router::routine_middleware))
         .with_state(ctrl)
 }
 

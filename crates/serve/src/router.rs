@@ -7,6 +7,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use reasonix_session::hub::Hub;
@@ -210,21 +211,73 @@ async fn loopback_gate_middleware(
     }
 }
 
-/// Go `logMiddleware` (requestlog.go:27-45): one INFO line per request.
-/// No route of this slice is a `routine()` timer, so nothing logs at Debug.
-async fn log_middleware(request: Request, next: Next) -> Response {
+/// Per-request routine marker (Go `requestClass`, requestlog.go:18-25). A
+/// timer/per-frame route wrapped in `routine()` sets this before its handler
+/// runs; the log middleware downgrades a successful (`<400`) routine request
+/// to Debug, while failures keep their INFO line.
+#[derive(Clone, Default)]
+pub(crate) struct RoutineFlag(Arc<AtomicBool>);
+
+impl RoutineFlag {
+    fn mark(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    fn is_routine(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+/// Go `routine(h)`: a route layer that flags this request as a timer/per-frame
+/// poll. The frames route it wraps in Go (`POST /browser-host/frames`,
+/// browser_host.go:184) belongs to the unported browser-host slice; the seam
+/// stays ready for it when that route lands.
+pub(crate) async fn routine_middleware(request: Request, next: Next) -> Response {
+    if let Some(flag) = request.extensions().get::<RoutineFlag>() {
+        flag.mark();
+    }
+    next.run(request).await
+}
+
+/// Go `logMiddleware` (requestlog.go:27-45): one INFO line per request. A
+/// `routine()`-wrapped route that answers `<400` logs at Debug instead; a
+/// failed routine request keeps its INFO line.
+async fn log_middleware(mut request: Request, next: Next) -> Response {
     let start = Instant::now();
     let method = request.method().clone();
     let path = request.uri().path().to_owned();
+    let flag = RoutineFlag::default();
+    request.extensions_mut().insert(flag.clone());
     let response = next.run(request).await;
-    tracing::info!(
-        method = %method,
-        path = %path,
-        status = response.status().as_u16(),
-        duration_ms = start.elapsed().as_millis() as u64,
-        "serve: request"
-    );
+    let status = response.status().as_u16();
+    let level = routine_level(flag.is_routine(), status);
+    match level {
+        tracing::Level::DEBUG => tracing::debug!(
+            method = %method,
+            path = %path,
+            status,
+            duration_ms = start.elapsed().as_millis() as u64,
+            "serve: request"
+        ),
+        _ => tracing::info!(
+            method = %method,
+            path = %path,
+            status,
+            duration_ms = start.elapsed().as_millis() as u64,
+            "serve: request"
+        ),
+    }
     response
+}
+
+/// The log level for one finished request (Go requestlog.go:34-37): a routine
+/// success (`<400`) drops to Debug; every other case keeps INFO.
+pub(crate) fn routine_level(routine: bool, status: u16) -> tracing::Level {
+    if routine && status < 400 {
+        tracing::Level::DEBUG
+    } else {
+        tracing::Level::INFO
+    }
 }
 
 async fn method_not_allowed_response() -> Response {
