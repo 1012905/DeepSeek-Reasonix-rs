@@ -53,6 +53,7 @@ Layer graph, top to bottom (identical to AGENTS.md §4.2):
     session -> agent -> {tools, provider, state, safety, contract}
     cli -> {config, tui, serve, acp, session, agent, ext, ...}
     tools / provider -> {safety, contract, platform}
+    ext -> {contract, platform, state, provider}
     state / safety / config -> {contract, platform}
     platform -> contract -> core
 
