@@ -18,6 +18,7 @@ use crate::desktop::{DesktopSection, TelemetrySection};
 use crate::environment::EnvironmentSection;
 use crate::lsp::LspSection;
 use crate::memory::MemorySection;
+use crate::merge::EntrySource;
 use crate::mods::ModsSection;
 use crate::network::NetworkSection;
 use crate::notifications::NotificationsSection;
@@ -45,6 +46,17 @@ pub const DEFAULT_DEFAULT_MODEL: &str = "deepseek-flash";
 /// The credentials store a fresh install uses (credentials.go
 /// CredentialsStoreAuto).
 pub const CREDENTIALS_STORE_AUTO: &str = "auto";
+
+/// Where `[agent].system_prompt_file` came from (load.go `systemPromptFileSource`).
+/// Runtime provenance only: never decoded from a config file.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SystemPromptFileSource {
+    /// No layer declared the file, and no backfill ran.
+    #[default]
+    Unknown,
+    /// The user config declared the file (or a recovered snapshot carries one).
+    User,
+}
 
 /// [billing]: the display currency. A provider's frozen list-price currency is
 /// independent of this, so switching display never rewrites a rate.
@@ -118,6 +130,26 @@ pub struct Config {
     /// (load.go `setExpansionEnv`). Never decoded from a config file.
     #[serde(skip)]
     pub expansion_env: Arc<BTreeMap<String, String>>,
+    /// Winning source per merged provider name (load.go `mergeTOMLProviders`
+    /// `providerSources`). Runtime provenance only.
+    #[serde(skip)]
+    pub provider_sources: BTreeMap<String, EntrySource>,
+    /// Project entries a same-named user entry displaced
+    /// (load.go `shadowedProjectProviders`). Runtime provenance only.
+    #[serde(skip)]
+    pub shadowed_project_providers: Vec<ProviderEntry>,
+    /// Stale project `default_model` held aside when it resolves to no provider
+    /// but the user default does (load.go `restoreUnresolvableProjectDefaultModel`).
+    /// In-memory only; the project file is untouched.
+    #[serde(skip)]
+    pub ignored_project_default_model: String,
+    /// Where `[agent].system_prompt_file` came from (load.go `systemPromptFileSource`).
+    #[serde(skip)]
+    pub system_prompt_file_source: SystemPromptFileSource,
+    /// Whether a retired `max_steps` / `planner_max_steps` was present and
+    /// stripped by the load normalizer (load.go `normalizeLegacyAgentStepLimits`).
+    #[serde(skip)]
+    pub ignored_legacy_step_limits: bool,
 }
 
 impl Default for Config {
@@ -168,6 +200,11 @@ impl Config {
             load_warnings: Vec::new(),
             edit_load_error: None,
             expansion_env: Arc::new(BTreeMap::new()),
+            provider_sources: BTreeMap::new(),
+            shadowed_project_providers: Vec::new(),
+            ignored_project_default_model: String::new(),
+            system_prompt_file_source: SystemPromptFileSource::Unknown,
+            ignored_legacy_step_limits: false,
         }
     }
 

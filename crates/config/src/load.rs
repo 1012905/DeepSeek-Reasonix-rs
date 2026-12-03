@@ -15,8 +15,10 @@ use std::path::Path;
 
 use reasonix_core::fileencoding::read_file_utf8;
 
-use crate::merge::{DeclaredLists, EntrySource, merge_plugins, merge_providers};
-use crate::model::Config;
+use crate::merge::{
+    DeclaredLists, EntrySource, merge_plugins, merge_provider_access, merge_providers,
+};
+use crate::model::{Config, SystemPromptFileSource};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -64,6 +66,11 @@ impl Config {
         }
         let mut config = Config::builtin_defaults();
         let mut sources: Vec<(EntrySource, DeclaredLists)> = Vec::new();
+        // The user/global `default_model`, held before any project layer applies
+        // it (load.go `userDefaultModel`); only used when the user file
+        // explicitly defined the key.
+        let mut user_default_model = config.default_model.clone();
+        let mut user_default_explicit = false;
         for (index, path) in layered_paths.iter().enumerate() {
             let path = path.as_ref();
             let text = match decode_layer(path) {
@@ -89,6 +96,10 @@ impl Config {
             match toml::from_str::<crate::delta::LayerDelta>(&text) {
                 Ok(delta) => {
                     delta.apply(&mut config, index > 0);
+                    if index == 0 && delta.default_model.is_some() {
+                        user_default_explicit = true;
+                        user_default_model = config.default_model.clone();
+                    }
                     sources.push((
                         EntrySource::for_layer(index),
                         DeclaredLists::from_delta(&delta),
@@ -110,7 +121,48 @@ impl Config {
             }
         }
         apply_merged_lists(&mut config, &sources);
+        config.normalize_legacy_step_limits();
+        if user_default_explicit {
+            config.restore_unresolvable_project_default_model(&user_default_model);
+        }
         Ok(config)
+    }
+}
+
+impl Config {
+    /// Strips the retired hidden step ceilings (load.go
+    /// `normalizeLegacyAgentStepLimits`) and records whether either was present.
+    /// The fields stay in the agent schema for decoder and cross-version desktop
+    /// compatibility only; a stale hidden value must not override the adaptive
+    /// progress policy.
+    fn normalize_legacy_step_limits(&mut self) {
+        let found = self.agent.max_steps != 0 || self.agent.planner_max_steps != 0;
+        self.agent.max_steps = 0;
+        self.agent.planner_max_steps = 0;
+        self.ignored_legacy_step_limits = found;
+    }
+
+    /// Falls back to the user/global `default_model` when a project
+    /// `reasonix.toml` overrides it with a reference no configured provider
+    /// serves (load.go `restoreUnresolvableProjectDefaultModel`, #4218).
+    ///
+    /// In-memory only: the project file is untouched, and a project override
+    /// that does resolve still wins. The ignored value is kept so boot can
+    /// surface a notice. Callers must invoke this only when the user config
+    /// explicitly defined `default_model`; falling back to the built-in default
+    /// would silently mask a broken ref when the project file is the only config.
+    pub fn restore_unresolvable_project_default_model(&mut self, user_default: &str) {
+        if self.default_model == user_default {
+            return;
+        }
+        if self.resolve_model(&self.default_model).is_some() {
+            return;
+        }
+        if self.resolve_model(user_default).is_none() {
+            return;
+        }
+        self.ignored_project_default_model = self.default_model.clone();
+        self.default_model = user_default.to_owned();
     }
 }
 
@@ -122,13 +174,41 @@ fn apply_merged_lists(config: &mut Config, sources: &[(EntrySource, DeclaredList
         .map(|(source, declared)| (*source, declared.providers.clone()))
         .collect();
     if !provider_sources.is_empty() {
-        config.providers = merge_providers(&provider_sources).providers;
+        let merged = merge_providers(&provider_sources);
+        config.providers = merged.providers;
+        config.provider_sources = merged.sources;
+        config.shadowed_project_providers = merged.shadowed_project;
     }
     let plugin_sources: Vec<(EntrySource, Vec<crate::plugin::PluginEntry>)> = sources
         .iter()
         .map(|(source, declared)| (*source, declared.plugins.clone()))
         .collect();
     config.plugins = merge_plugins(&plugin_sources);
+
+    // Provider access union: project desktop settings must not hide
+    // account-level providers from the desktop model switcher. A project-only
+    // list cannot narrow an undeclared user "allow all", so it resets to None.
+    let access_declared = sources
+        .iter()
+        .any(|(_, declared)| declared.provider_access.is_some());
+    let access_sources: Vec<(EntrySource, &Option<Vec<String>>)> = sources
+        .iter()
+        .map(|(source, declared)| (*source, &declared.provider_access))
+        .collect();
+    match merge_provider_access(&access_sources) {
+        Some(access) => config.desktop.provider_access = Some(access),
+        None if access_declared => config.desktop.provider_access = None,
+        None => {}
+    }
+
+    // Provenance of the system prompt file: a user layer that declares it wins;
+    // otherwise a recovered snapshot that still carries one counts as user.
+    let user_declared_file = sources.iter().any(|(source, declared)| {
+        *source == EntrySource::User && declared.system_prompt_file_defined
+    });
+    if user_declared_file || !config.agent.system_prompt_file.is_empty() {
+        config.system_prompt_file_source = SystemPromptFileSource::User;
+    }
 }
 
 fn is_blank_path(path: &Path) -> bool {
@@ -678,6 +758,24 @@ models = ["w"]
                 .map(|entry| entry.base_url.as_str()),
             Some("https://workspace.example.com/v1")
         );
+        // Winning source per name, and the displaced project entry, ride out.
+        assert_eq!(
+            loaded.provider_sources.get("gateway"),
+            Some(&crate::merge::EntrySource::User)
+        );
+        assert_eq!(
+            loaded.provider_sources.get("second"),
+            Some(&crate::merge::EntrySource::User)
+        );
+        assert_eq!(
+            loaded.provider_sources.get("workspace"),
+            Some(&crate::merge::EntrySource::Project)
+        );
+        assert_eq!(loaded.shadowed_project_providers.len(), 1);
+        assert_eq!(
+            loaded.shadowed_project_providers[0].base_url,
+            "https://project.example.com/v1"
+        );
     }
 
     #[test]
@@ -756,5 +854,187 @@ command = "npx extra"
         // reasonix_contract::pricing, so this crate ships no rate table and
         // therefore no built-in provider of its own.
         assert!(Config::builtin_defaults().providers.is_empty());
+    }
+
+    #[test]
+    fn provider_access_unions_user_and_project_declarations() {
+        // load.go mergeTOMLProviderAccess: project desktop settings do not hide
+        // account-level providers from the model switcher; names dedup.
+        let dir = temp_dir();
+        let user = write(
+            &dir,
+            "user.toml",
+            r#"
+[desktop]
+provider_access = ["alpha"]
+"#,
+        );
+        let project = write(
+            &dir,
+            "project.toml",
+            r#"
+[desktop]
+provider_access = ["beta", "alpha"]
+"#,
+        );
+        let loaded = Config::load(&[user, project]).expect("access load");
+        assert_eq!(
+            loaded.desktop.provider_access,
+            Some(vec!["alpha".to_owned(), "beta".to_owned()])
+        );
+    }
+
+    #[test]
+    fn a_project_only_access_list_cannot_narrow_an_undeclared_user_all() {
+        // An undeclared user list means "allow all"; a union with a project-only
+        // list would silently narrow that, so the merge leaves the default.
+        let dir = temp_dir();
+        let absent_user = dir.path().join("absent-user.toml");
+        let project = write(
+            &dir,
+            "project.toml",
+            r#"
+[desktop]
+provider_access = ["beta"]
+"#,
+        );
+        let loaded = Config::load(&[absent_user, project]).expect("project-only access");
+        assert_eq!(loaded.desktop.provider_access, None);
+    }
+
+    #[test]
+    fn an_unresolvable_project_default_falls_back_to_the_user_default() {
+        // load.go restoreUnresolvableProjectDefaultModel (#4218): a stale project
+        // ref that serves no provider is held aside and the user default restored.
+        let dir = temp_dir();
+        let user = write(
+            &dir,
+            "user.toml",
+            r#"
+default_model = "gateway/m"
+[[providers]]
+name = "gateway"
+kind = "openai"
+base_url = "https://u.example.com/v1"
+models = ["m"]
+"#,
+        );
+        let project = write(
+            &dir,
+            "project.toml",
+            r#"
+default_model = "ghost/nope"
+"#,
+        );
+        let loaded = Config::load(&[user, project]).expect("fallback load");
+        assert_eq!(loaded.default_model, "gateway/m");
+        assert_eq!(loaded.ignored_project_default_model, "ghost/nope");
+    }
+
+    #[test]
+    fn a_resolvable_project_default_still_wins() {
+        let dir = temp_dir();
+        let user = write(
+            &dir,
+            "user.toml",
+            r#"
+default_model = "gateway/m"
+[[providers]]
+name = "gateway"
+kind = "openai"
+base_url = "https://u.example.com/v1"
+models = ["m"]
+"#,
+        );
+        let project = write(
+            &dir,
+            "project.toml",
+            r#"
+default_model = "gateway/m"
+"#,
+        );
+        let loaded = Config::load(&[user, project]).expect("resolvable load");
+        assert_eq!(loaded.default_model, "gateway/m");
+        assert!(loaded.ignored_project_default_model.is_empty());
+    }
+
+    #[test]
+    fn an_unresolvable_user_default_keeps_the_actionable_boot_error() {
+        // The fallback only fires when the user default resolves; otherwise the
+        // broken project ref stays to surface an actionable boot error.
+        let dir = temp_dir();
+        let user = write(
+            &dir,
+            "user.toml",
+            r#"
+default_model = "ghost/u"
+"#,
+        );
+        let project = write(
+            &dir,
+            "project.toml",
+            r#"
+default_model = "ghost/p"
+"#,
+        );
+        let loaded = Config::load(&[user, project]).expect("both ghost load");
+        assert_eq!(loaded.default_model, "ghost/p");
+        assert!(loaded.ignored_project_default_model.is_empty());
+    }
+
+    #[test]
+    fn the_system_prompt_file_source_is_tagged_from_the_user_layer() {
+        let dir = temp_dir();
+        let user = write(
+            &dir,
+            "user.toml",
+            r#"
+[agent]
+system_prompt_file = "prompt.md"
+"#,
+        );
+        let loaded = Config::load(&[user]).expect("prompt source load");
+        assert_eq!(
+            loaded.system_prompt_file_source,
+            crate::model::SystemPromptFileSource::User
+        );
+        let empty = Config::load(&no_paths()).expect("empty load");
+        assert_eq!(
+            empty.system_prompt_file_source,
+            crate::model::SystemPromptFileSource::Unknown
+        );
+    }
+
+    #[test]
+    fn a_recovered_snapshot_carrying_a_file_counts_as_user_sourced() {
+        // load.go: if the source is still unknown but a file survived (e.g. an
+        // LKG recovery), it counts as a user-sourced file.
+        let mut config = Config::builtin_defaults();
+        config.agent.system_prompt_file = "recovered.md".to_owned();
+        super::apply_merged_lists(&mut config, &[]);
+        assert_eq!(
+            config.system_prompt_file_source,
+            crate::model::SystemPromptFileSource::User
+        );
+    }
+
+    #[test]
+    fn retired_step_limits_are_stripped_and_recorded() {
+        let dir = temp_dir();
+        let user = write(
+            &dir,
+            "user.toml",
+            r#"
+[agent]
+max_steps = 9
+"#,
+        );
+        let loaded = Config::load(&[user]).expect("step limit load");
+        assert_eq!(loaded.agent.max_steps, 0);
+        assert_eq!(loaded.agent.planner_max_steps, 0);
+        assert!(loaded.ignored_legacy_step_limits);
+
+        let clean = Config::load(&no_paths()).expect("clean load");
+        assert!(!clean.ignored_legacy_step_limits);
     }
 }

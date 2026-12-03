@@ -40,6 +40,9 @@ pub fn load_config(cwd: &Path) -> Result<Config, ConfigError> {
     let layered: Vec<PathBuf> = std::iter::once(user_config_path())
         .chain(std::iter::once(project_config_path(cwd)))
         .collect();
+    // The layered load runs the whole post-merge chain internally: provider/
+    // plugin and desktop access merge, legacy step-limit normalization, and the
+    // unresolvable project default-model restore (load.go loadForRoot tail).
     let config = Config::load(&layered)?;
     arm_secrets(&config);
     Ok(config)

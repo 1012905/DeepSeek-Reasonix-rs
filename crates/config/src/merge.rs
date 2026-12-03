@@ -8,7 +8,7 @@
 //! tables decoding is positional, so an entry written by the user would inherit
 //! whatever occupied its index in the accumulated list.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::model::Config;
 use crate::plugin::{
@@ -140,6 +140,11 @@ pub struct DeclaredLists {
     /// `[[providers]]` was present. An absent key means "no opinion", an
     /// explicit empty list means "every provider removed".
     pub providers_defined: bool,
+    /// `desktop.provider_access` was present. `None` means undeclared (allow
+    /// all); `Some` carries an explicit list, possibly empty.
+    pub provider_access: Option<Vec<String>>,
+    /// The user layer declared `[agent].system_prompt_file`.
+    pub system_prompt_file_defined: bool,
 }
 
 impl DeclaredLists {
@@ -151,8 +156,56 @@ impl DeclaredLists {
             providers: delta.providers.clone().unwrap_or_default(),
             plugins: delta.plugins.clone().unwrap_or_default(),
             providers_defined: delta.providers.is_some(),
+            provider_access: delta
+                .desktop
+                .as_ref()
+                .and_then(|desktop| desktop.provider_access.clone()),
+            system_prompt_file_defined: delta
+                .agent
+                .as_ref()
+                .is_some_and(|agent| agent.system_prompt_file.is_some()),
         }
     }
+}
+
+/// Merges `desktop.provider_access` across TOML sources (load.go
+/// `mergeTOMLProviderAccess`): project desktop settings do not hide
+/// account-level providers from the model switcher.
+///
+/// A union of declared names wins. An undeclared user list means "allow all";
+/// a union with a project-only list would silently narrow that, so when some
+/// source declared a list but no user source did, the merge answers `None`
+/// (leave the allow-all default) rather than narrowing.
+pub fn merge_provider_access(
+    sources: &[(EntrySource, &Option<Vec<String>>)],
+) -> Option<Vec<String>> {
+    let mut merged: Vec<String> = Vec::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut saw = false;
+    let mut user_declared = false;
+    for (source, access) in sources {
+        let Some(list) = access else { continue };
+        if !saw {
+            // Preserve declaration state even when the list is explicitly empty.
+            merged = Vec::new();
+        }
+        saw = true;
+        if *source == EntrySource::User {
+            user_declared = true;
+        }
+        for name in list {
+            let name = name.trim().to_owned();
+            if name.is_empty() || seen.contains(&name) {
+                continue;
+            }
+            seen.insert(name.clone());
+            merged.push(name);
+        }
+    }
+    if saw && !user_declared {
+        return None;
+    }
+    saw.then_some(merged)
 }
 
 /// Decodes one TOML text's provider and plugin lists without touching any
@@ -182,7 +235,8 @@ pub fn isolate_providers(config: &mut Config, declared: &DeclaredLists) {
 #[cfg(test)]
 mod tests {
     use super::{
-        EntrySource, decode_declared_lists, isolate_providers, merge_plugins, merge_providers,
+        EntrySource, decode_declared_lists, isolate_providers, merge_plugins,
+        merge_provider_access, merge_providers,
     };
     use crate::model::Config;
     use crate::plugin::{PluginEntry, PluginSource};
@@ -433,5 +487,33 @@ api_key_env = "SECOND_KEY"
         assert_eq!(EntrySource::for_layer(0), EntrySource::User);
         assert_eq!(EntrySource::for_layer(1), EntrySource::Project);
         assert_eq!(EntrySource::for_layer(9), EntrySource::Project);
+    }
+
+    #[test]
+    fn provider_access_unions_declared_names_and_dedups() {
+        let user_access = Some(vec!["alpha".to_owned()]);
+        let project_access = Some(vec!["beta".to_owned(), "alpha".to_owned()]);
+        let sources = vec![
+            (EntrySource::User, &user_access),
+            (EntrySource::Project, &project_access),
+        ];
+        assert_eq!(
+            merge_provider_access(&sources),
+            Some(vec!["alpha".to_owned(), "beta".to_owned()])
+        );
+    }
+
+    #[test]
+    fn provider_access_project_only_keeps_the_allow_all_default() {
+        let project_access = Some(vec!["beta".to_owned()]);
+        let sources = vec![(EntrySource::Project, &project_access)];
+        assert_eq!(merge_provider_access(&sources), None);
+    }
+
+    #[test]
+    fn an_explicit_empty_user_access_list_declares_none() {
+        let user_access: Option<Vec<String>> = Some(Vec::new());
+        let sources = vec![(EntrySource::User, &user_access)];
+        assert_eq!(merge_provider_access(&sources), Some(Vec::new()));
     }
 }

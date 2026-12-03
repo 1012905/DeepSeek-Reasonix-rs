@@ -83,6 +83,18 @@ pub fn config_file_perm(user_config: bool) -> u32 {
 /// (path_access.go resolveConfigAccessPath). `user_config` selects the scope:
 /// a user link may point anywhere, a project link must stay inside the root.
 pub fn resolve_config_write_path(path: &Path, user_config: bool) -> Result<PathBuf, WriteError> {
+    resolve_config_access_path(path, user_config)
+}
+
+/// Read-side precheck (path_access.go `resolveConfigReadPath`): the same
+/// symlink resolution and project-root confinement a write obeys, run before a
+/// layer's content is read. A user link may target any valid file; a project
+/// link's final target must stay within the project root.
+pub fn resolve_config_read_path(path: &Path, user_config: bool) -> Result<PathBuf, WriteError> {
+    resolve_config_access_path(path, user_config)
+}
+
+fn resolve_config_access_path(path: &Path, user_config: bool) -> Result<PathBuf, WriteError> {
     let raw = path.to_string_lossy();
     let raw = raw.trim();
     if raw.is_empty() {
@@ -217,7 +229,7 @@ mod tests {
     use super::write_config_file_resolved;
     use super::{
         PROJECT_CONFIG_PERM, USER_CONFIG_PERM, WriteError, config_file_perm,
-        resolve_config_write_path, write_config_file,
+        resolve_config_read_path, resolve_config_write_path, write_config_file,
     };
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -268,6 +280,21 @@ mod tests {
             WriteError::EmptyPath
         );
         assert_eq!(WriteError::EmptyPath.to_string(), "config path is empty");
+    }
+
+    #[test]
+    fn the_read_precheck_shares_the_write_symlink_policy() {
+        // path_access.go resolveConfigReadPath routes through the same
+        // resolveConfigAccessPath: a blank path is refused, and a missing
+        // project entry resolves inside its own root.
+        assert_eq!(
+            resolve_config_read_path(Path::new(""), false).unwrap_err(),
+            WriteError::EmptyPath
+        );
+        let dir = temp_dir("read-precheck");
+        let project = dir.join("reasonix.toml");
+        let resolved = resolve_config_read_path(&project, false).expect("missing project target");
+        assert!(resolved.starts_with(fs::canonicalize(&dir).unwrap()));
     }
 
     #[cfg(unix)]
