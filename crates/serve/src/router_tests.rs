@@ -733,3 +733,14 @@ fn gate_input_shape_is_held_by_the_contract() {
         GateDecision::Reject(RefusalCode::LoopbackUnauthorized)
     );
 }
+
+#[test]
+fn routine_success_drops_to_debug_but_failures_stay_info() {
+    // requestlog.go:34-37: a routine success (<400) logs at Debug; a refused
+    // routine request and every ordinary request keep the INFO line.
+    assert_eq!(routine_level(true, 200), tracing::Level::DEBUG);
+    assert_eq!(routine_level(true, 304), tracing::Level::DEBUG);
+    assert_eq!(routine_level(true, 400), tracing::Level::INFO);
+    assert_eq!(routine_level(true, 500), tracing::Level::INFO);
+    assert_eq!(routine_level(false, 200), tracing::Level::INFO);
+}
