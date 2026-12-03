@@ -204,12 +204,14 @@ fn render_hunk(
     let touches_old_end = (old_start - 1) + old_count == old_total;
     let touches_new_end = (new_start - 1) + new_count == new_total;
     let mut markers: Vec<usize> = Vec::new();
-    if !old_ends_newline && touches_old_end
+    if !old_ends_newline
+        && touches_old_end
         && let Some(idx) = last_old_idx
     {
         markers.push(idx + 1);
     }
-    if !new_ends_newline && touches_new_end
+    if !new_ends_newline
+        && touches_new_end
         && let Some(idx) = last_new_idx
     {
         markers.push(idx + 1);
