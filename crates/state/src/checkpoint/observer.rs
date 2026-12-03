@@ -73,6 +73,12 @@ impl MutationObserver {
         self.ownership_turn.store(turn, Ordering::Relaxed);
     }
 
+    /// The current after-mutation sequence (monotonic within a turn; exposed
+    /// so controller wiring can assert ordering).
+    pub fn current_seq(&self) -> i64 {
+        self.seq.load(Ordering::Relaxed)
+    }
+
     pub fn background(&self) -> bool {
         self.background
     }

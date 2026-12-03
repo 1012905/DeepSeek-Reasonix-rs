@@ -17,13 +17,15 @@ use reasonix_agent::approval::{
     ApprovalBroker, ApprovalConfig, BrokerAsker, HeadlessGate, InteractiveGate, PendingPrompts,
 };
 use reasonix_agent::config::AgentConfig;
-use reasonix_agent::seams::{SteerInbox, TranscriptSaver};
+use reasonix_agent::seams::{MutationObserverSeam, SteerInbox, TranscriptSaver};
 use reasonix_agent::sink::Sink;
 use reasonix_agent::{Agent, TurnError};
 use reasonix_contract::eventwire::event::Event;
 use reasonix_contract::eventwire::extension::ExtensionSurface;
 use reasonix_provider::Client;
-use reasonix_state::checkpoint::{RewindResult, Store};
+use reasonix_state::checkpoint::{
+    CaptureSource, MutationObserver, ObserverOptions, RewindResult, Store,
+};
 use reasonix_state::sessioninbox::{self, EnqueueRequest, Error as InboxStoreError, InboxReceipt};
 use reasonix_state::sessionstore::{Session, new_session_path};
 use reasonix_tools::Registry;
@@ -31,6 +33,25 @@ use reasonix_tools::Registry;
 use crate::controller::Controller;
 use crate::memory_prompt::MemoryComposer;
 use crate::rewind::{RewindCommitRefusal, RewindController};
+
+/// Adapts the state checkpoint [`MutationObserver`] onto the agent's
+/// observer seam (Go `agent.go:530` `SetMutationObserver`). The seam speaks
+/// tool/path strings; the adapter maps them onto the observer's before/after
+/// capture calls against the shared checkpoint store.
+struct CheckpointObserverAdapter {
+    observer: Arc<MutationObserver>,
+}
+
+impl MutationObserverSeam for CheckpointObserverAdapter {
+    fn before_mutation(&self, tool: &str, path: &str) {
+        self.observer
+            .before_mutation(path, tool, CaptureSource::Previewer);
+    }
+
+    fn after_mutation(&self, tool: &str, path: &str) {
+        let _ = self.observer.after_mutation(path, tool);
+    }
+}
 
 /// The parts one controller is built from (Go `control.Options` — the
 /// turn-group subset this build ports). The sink is the boot-composed emit
@@ -146,6 +167,14 @@ pub struct TurnController {
     /// `checkpoints.storeRef()`). `None` for an in-memory session with no
     /// persisted checkpoints.
     rewind: Option<Arc<RewindController>>,
+    /// The shared checkpoint store the observer and rewind handle read and
+    /// write (Go `c.checkpoints.storeRef()`). Kept for the observer the
+    /// controller installs on its agent; `None` only when there is no
+    /// workspace root.
+    checkpoint_store: Option<Arc<Store>>,
+    /// The mutation observer bound to the shared checkpoint store, adapted
+    /// onto the agent seam. `None` mirrors the `checkpoint_store` posture.
+    observer: Option<Arc<MutationObserver>>,
     /// The controller conversation revision (Go `sessionRevision`), incremented
     /// after a committed rewind/undo so a stale plan is rejected on the next
     /// commit.
@@ -231,7 +260,19 @@ impl TurnController {
             checkpoint_dir.as_deref(),
             std::path::Path::new(&workspace_root),
         ));
-        let rewind = Some(Arc::new(RewindController::from_store(checkpoint_store)));
+        let observer = Arc::new(MutationObserver::new(ObserverOptions {
+            store: checkpoint_store.clone(),
+            ownership_turn: 0,
+            writer_id: "controller".to_owned(),
+            background: false,
+            seq: None,
+        }));
+        agent.set_observer(Arc::new(CheckpointObserverAdapter {
+            observer: observer.clone(),
+        }));
+        let rewind = Some(Arc::new(RewindController::from_store(
+            checkpoint_store.clone(),
+        )));
         let ctrl = Arc::new(Self {
             agent,
             session,
@@ -249,6 +290,8 @@ impl TurnController {
             approval_policy,
             memory,
             rewind,
+            checkpoint_store: Some(checkpoint_store),
+            observer: Some(observer),
             session_revision: AtomicI64::new(0),
             inbox: Mutex::new(None),
         });
@@ -507,6 +550,7 @@ impl TurnController {
     /// spawned caller publishes completion through the stream exactly once.
     pub async fn run_admitted(&self, input: &str) -> TurnReceipt {
         self.ensure_session_path();
+        self.open_checkpoint_turn(input);
         let result = self.agent.run(input).await;
         let cancelled = self.begin_finish();
         if let Some(memory) = &self.memory {
@@ -574,6 +618,34 @@ impl TurnController {
 
     fn end_turn(&self) {
         self.admission.lock().expect("admission lock").phase = TurnPhase::Idle;
+    }
+
+    /// Opens the current checkpoint turn before the agent loop runs (Go:
+    /// the turn the checkpoint snapshots attach to). Preimages and
+    /// after-images land in this turn's checkpoint; without `begin` they
+    /// would not attach to any checkpoint.
+    fn open_checkpoint_turn(&self, prompt: &str) {
+        let Some(store) = &self.checkpoint_store else {
+            return;
+        };
+        let turn = store.next_turn();
+        let msg_index = i64::try_from(self.session.len()).unwrap_or(0);
+        let _ = store.begin(turn, prompt, msg_index);
+        if let Some(observer) = &self.observer {
+            observer.set_ownership_turn(turn);
+        }
+    }
+
+    /// The shared checkpoint store this controller owns (test wiring
+    /// surface; mirrors the rewind handle's store).
+    pub fn checkpoint_store(&self) -> Option<Arc<Store>> {
+        self.checkpoint_store.clone()
+    }
+
+    /// The mutation observer bound to the shared checkpoint store (test
+    /// wiring surface).
+    pub fn observer(&self) -> Option<Arc<MutationObserver>> {
+        self.observer.clone()
     }
 
     /// Saves a changed transcript and lands the completion event (Go:
