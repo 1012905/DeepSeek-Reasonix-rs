@@ -14,6 +14,13 @@
 pub mod account;
 pub mod approval;
 pub mod build_info;
+pub mod completion;
+pub mod completion_tree;
+pub(crate) mod completion_tree_doctor;
+pub(crate) mod completion_tree_plugin;
+pub(crate) mod completion_tree_remote;
+pub(crate) mod completion_tree_subagent;
+pub(crate) mod completion_tree_task;
 pub mod env;
 pub mod exit_codes;
 pub mod flags;
