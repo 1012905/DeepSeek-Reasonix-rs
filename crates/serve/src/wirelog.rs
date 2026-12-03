@@ -361,8 +361,10 @@ struct SurfaceReplay {
 
 /// Go `s.extensionSurfaces`: fold persisted ExtensionSurface frames into the
 /// replay read model. A frame keeps identity only; its plugin content never
-/// enters the log, so a replayed surface reads as expired.
-pub fn surface_replay(wire: &WireLog, session_path: &str) -> Response {
+/// enters the log, so a replayed surface reads as expired. Live surfaces from
+/// the controller (Go `ctl.ExtensionSurfaces()`) merge on top: for a shared
+/// `plugin\x00surface` key the live entry wins over the persisted marker.
+pub fn surface_replay(wire: &WireLog, session_path: &str, live: &[ExtensionSurface]) -> Response {
     if session_path.is_empty() {
         return write_json(&SurfaceReplay {
             surfaces: Vec::new(),
@@ -409,8 +411,12 @@ pub fn surface_replay(wire: &WireLog, session_path: &str) -> Response {
             },
         );
     }
-    // Live surfaces (Go `ctl.ExtensionSurfaces()`) merge on top once the live
-    // surface registry is ported; the persisted fold is what this row pins.
+    // Live surfaces (Go `ctl.ExtensionSurfaces()`) merge on top of the
+    // persisted fold, live winning for a shared `plugin\x00surface` key.
+    for surface in live {
+        let key = format!("{}\x00{}", surface.plugin_id, surface.surface_id);
+        found.insert(key, surface.clone());
+    }
     let incomplete = if meta.surfaces_dropped {
         REPLAY_DROPPED.to_owned()
     } else {
@@ -445,7 +451,11 @@ pub(crate) fn surface_routes(
 async fn read_surfaces(
     State((wire, ctrl)): State<(Arc<WireLog>, Option<Arc<TurnController>>)>,
 ) -> Response {
-    surface_replay(&wire, &recorded_session(&ctrl))
+    let live = ctrl
+        .as_ref()
+        .map(|ctrl| ctrl.extension_surfaces())
+        .unwrap_or_default();
+    surface_replay(&wire, &recorded_session(&ctrl), &live)
 }
 
 /// `GET /trajectory` (routes.go:92), one per runtime, beside the event stream
@@ -472,6 +482,7 @@ async fn read_trajectory(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use reasonix_contract::eventwire::extension::{ExtensionCard, ExtensionForm};
     use serde_json::{Value, json};
 
     #[test]
@@ -735,7 +746,7 @@ mod tests {
         wire.write(&session, &form);
         wire.write(&session, &notification);
 
-        let response = surface_replay(&wire, &session);
+        let response = surface_replay(&wire, &session, &[]);
         let (status, body) = read(response).await;
         assert_eq!(status, StatusCode::OK);
         let surfaces = body["surfaces"].as_array().unwrap();
@@ -748,6 +759,75 @@ mod tests {
         assert_eq!(surfaces[1]["surfaceId"], "form");
         assert!(surfaces[1].get("form").is_none());
         assert_eq!(body["incomplete"], Value::Null);
+    }
+
+    #[tokio::test]
+    async fn a_live_surface_replaces_the_persisted_expired_marker() {
+        // Go surface_history.go:78-80: `ctl.ExtensionSurfaces()` folds over the
+        // persisted map, live winning for a shared `plugin\x00surface` key.
+        let dir = tempfile::tempdir().unwrap();
+        let session = temp_session(dir.path(), "s12");
+        let wire = WireLog::new();
+        let persisted = serde_json::to_vec(&json!({
+            "kind": "extension_surface",
+            "extension": {"pluginId": "p", "surfaceId": "view", "sessionId": "ss", "generation": 3, "kind": "view", "view": {"body": [{"kind": "text", "value": "PRIVATE"}]}}
+        }))
+        .unwrap();
+        wire.write(&session, &persisted);
+
+        let live = vec![ExtensionSurface {
+            plugin_id: "p".into(),
+            surface_id: "view".into(),
+            session_id: "ss".into(),
+            generation: 3,
+            kind: "card".into(),
+            card: Some(ExtensionCard {
+                title: "still here".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }];
+        let (status, body) = read(surface_replay(&wire, &session, &live)).await;
+        assert_eq!(status, StatusCode::OK);
+        let surfaces = body["surfaces"].as_array().unwrap();
+        assert_eq!(surfaces.len(), 1);
+        assert_ne!(
+            surfaces[0]["code"], "surface.expired",
+            "the live entry wins over the persisted marker"
+        );
+        assert_eq!(surfaces[0]["card"]["title"], "still here");
+        assert!(surfaces[0].get("view").is_none());
+    }
+
+    #[tokio::test]
+    async fn live_surfaces_join_persisted_surfaces_by_sorted_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = temp_session(dir.path(), "s13");
+        let wire = WireLog::new();
+        wire.write(
+            &session,
+            &serde_json::to_vec(&json!({
+                "kind": "extension_surface",
+                "extension": {"pluginId": "alpha", "surfaceId": "view", "kind": "view"}
+            }))
+            .unwrap(),
+        );
+        let live = vec![ExtensionSurface {
+            plugin_id: "beta".into(),
+            surface_id: "form".into(),
+            kind: "form".into(),
+            form: Some(ExtensionForm {
+                title: "live".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }];
+        let (_, body) = read(surface_replay(&wire, &session, &live)).await;
+        let surfaces = body["surfaces"].as_array().unwrap();
+        assert_eq!(surfaces.len(), 2);
+        assert_eq!(surfaces[0]["pluginId"], "alpha");
+        assert_eq!(surfaces[1]["pluginId"], "beta");
+        assert_eq!(surfaces[1]["form"]["title"], "live");
     }
 
     #[tokio::test]
@@ -764,7 +844,7 @@ mod tests {
         // A plain truncation witness says only the log was cut; no surface was
         // refused, so the replay must not warn about surfaces.
         std::fs::write(session_wire_log_meta(&session), "{\"truncated\":true}").unwrap();
-        let (_, body) = read(surface_replay(&wire, &session)).await;
+        let (_, body) = read(surface_replay(&wire, &session, &[])).await;
         assert_eq!(body["incomplete"], Value::Null);
 
         // A surface frame among the refusals marks the replay incomplete.
@@ -773,7 +853,7 @@ mod tests {
             "{\"truncated\":true,\"surfacesDropped\":true}",
         )
         .unwrap();
-        let (_, body) = read(surface_replay(&wire, &session)).await;
+        let (_, body) = read(surface_replay(&wire, &session, &[])).await;
         assert_eq!(body["incomplete"], "dropped");
     }
 
@@ -782,14 +862,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let session = temp_session(dir.path(), "s9");
         std::fs::write(session_wire_log(&session), "{not json}\n").unwrap();
-        let response = surface_replay(&WireLog::new(), &session);
+        let response = surface_replay(&WireLog::new(), &session, &[]);
         let (status, body) = read(response).await;
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(body["code"], SURFACE_REPLAY_UNREADABLE);
 
         let session2 = temp_session(dir.path(), "s10");
         std::fs::write(session_wire_log_meta(&session2), "{not json").unwrap();
-        let response2 = surface_replay(&WireLog::new(), &session2);
+        let response2 = surface_replay(&WireLog::new(), &session2, &[]);
         let (status2, body2) = read(response2).await;
         assert_eq!(status2, StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(body2["code"], SURFACE_REPLAY_UNREADABLE);
@@ -799,7 +879,7 @@ mod tests {
     async fn a_missing_log_is_an_empty_replay() {
         let dir = tempfile::tempdir().unwrap();
         let session = temp_session(dir.path(), "s11");
-        let response = surface_replay(&WireLog::new(), &session);
+        let response = surface_replay(&WireLog::new(), &session, &[]);
         let (status, body) = read(response).await;
         assert_eq!(status, StatusCode::OK);
         assert!(body["surfaces"].as_array().unwrap().is_empty());

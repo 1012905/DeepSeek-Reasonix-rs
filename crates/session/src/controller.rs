@@ -18,6 +18,15 @@ pub trait Controller: Send + Sync {
 
     /// The folder the session works in (Go: `WorkspaceRoot`).
     fn workspace_root(&self) -> String;
+
+    /// The live extension surfaces this controller currently shows (Go
+    /// `ctl.ExtensionSurfaces()`). A controller with no extension UI hub
+    /// returns an empty list; the persisted replay still holds identity for
+    /// anything the log recorded. The read model merges these on top, live
+    /// winning for a shared `plugin\x00surface` key.
+    fn extension_surfaces(&self) -> Vec<reasonix_contract::eventwire::extension::ExtensionSurface> {
+        Vec::new()
+    }
 }
 
 /// Event fan-out handle for one runtime. The broadcaster entity lives in
