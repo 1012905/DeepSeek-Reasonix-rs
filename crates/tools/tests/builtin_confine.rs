@@ -406,7 +406,7 @@ fn test_confine_refuses_unc_network_path_by_spelling() {
 #[test]
 fn confine_readers_binds_the_four_readers() {
     let forbid = vec![String::from(if cfg!(windows) { "C:\\x" } else { "/x" })];
-    let readers = reasonix_tools::builtin::confine_readers(&forbid);
+    let readers = reasonix_tools::builtin::confine_readers(&forbid, &[]);
     assert_eq!(readers.len(), 4);
     let names: Vec<&str> = readers.iter().map(|t| Tool::name(t.as_ref())).collect();
     assert_eq!(names, ["read_file", "ls", "glob", "code_index"]);

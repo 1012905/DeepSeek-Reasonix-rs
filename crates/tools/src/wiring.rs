@@ -50,6 +50,10 @@ pub struct WireEnv {
     /// Go resolves an unset config flag to protected-on; this assembly slice
     /// keeps that default until the host resolves the config value itself.
     pub protect_views: bool,
+    /// Read roots the read/list/search built-ins are confined to (Go
+    /// `toolEnvironment.readRoots`, `workspace.go:84-97`). Empty keeps the
+    /// readers unconfined, mirroring Go's nil `readRoots`.
+    pub read_roots: Vec<String>,
 }
 
 impl Default for WireEnv {
@@ -59,6 +63,7 @@ impl Default for WireEnv {
             memory_store: None,
             memory_policy: MemoryToolPolicy::default(),
             protect_views: true,
+            read_roots: Vec::new(),
         }
     }
 }
@@ -71,6 +76,7 @@ impl std::fmt::Debug for WireEnv {
             .field("memory_store", &self.memory_store.is_some())
             .field("memory_policy", &self.memory_policy)
             .field("protect_views", &self.protect_views)
+            .field("read_roots", &self.read_roots)
             .finish()
     }
 }
@@ -96,7 +102,7 @@ pub fn step_tools(id: &str, env: &WireEnv) -> Vec<Arc<dyn Tool>> {
         // readers, and the two host-free context cards the builtin batch
         // carries (fold-on-demand compress and the budget reporter).
         "builtins" => {
-            let mut tools = builtin::confine_readers(&[]);
+            let mut tools = builtin::confine_readers(&[], &env.read_roots);
             tools.extend(builtin::web_tools());
             tools.push(Arc::new(builtin::ctxfold::CompressTool));
             tools.push(Arc::new(builtin::contextbudget::ContextBudgetTool));

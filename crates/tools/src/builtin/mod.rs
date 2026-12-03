@@ -78,8 +78,8 @@ pub use codeindex::CodeIndexTool;
 pub use confine::{
     CODE_READ_OUTSIDE_SCOPE, ManagedConfigHook, SessionDataGuardHook, SessionTempSource,
     WriteHooks, confine, confine_opened, confine_read, confine_resolved, confine_scope,
-    confine_write, read_outside_scope, real_path, real_roots, under_session_temp, within,
-    within_fold,
+    confine_write, read_outside_scope, real_path, real_read_roots, real_roots, under_session_temp,
+    within, within_fold,
 };
 pub use editengine::{
     EditApplyResult, EditRange, EditReplacementReceipt, apply_old_string_edit, matched_range_sample,
@@ -161,32 +161,33 @@ use crate::abi::Tool;
 /// forbidRoots yields unconfined readers. grep is handled separately by
 /// [`confine_search`] so it can carry the sandbox spec for its ripgrep
 /// subprocess.
-pub fn confine_readers(forbid_roots: &[String]) -> Vec<Arc<dyn Tool>> {
+pub fn confine_readers(forbid_roots: &[String], read_roots: &[String]) -> Vec<Arc<dyn Tool>> {
     let rs = real_roots(forbid_roots);
+    let rr = real_read_roots(read_roots);
     vec![
         Arc::new(ReadFileTool {
             net_roots: Vec::new(),
             work_dir: String::new(),
             forbid_roots: rs.clone(),
-            read_roots: Vec::new(),
+            read_roots: rr.clone(),
         }),
         Arc::new(ListDirTool {
             net_roots: Vec::new(),
             work_dir: String::new(),
             forbid_roots: rs.clone(),
-            read_roots: Vec::new(),
+            read_roots: rr.clone(),
         }),
         Arc::new(GlobTool {
             net_roots: Vec::new(),
             work_dir: String::new(),
             forbid_roots: rs.clone(),
-            read_roots: Vec::new(),
+            read_roots: rr.clone(),
         }),
         Arc::new(CodeIndexTool {
             net_roots: Vec::new(),
             work_dir: String::new(),
             forbid_roots: rs.clone(),
-            read_roots: Vec::new(),
+            read_roots: rr.clone(),
         }),
     ]
 }
@@ -237,7 +238,7 @@ pub fn confine_writers(
 /// The unconfined instances a composition root overrides, mirroring the Go
 /// init-time registrations for this slice's tools.
 pub fn unconfined_readers() -> Vec<Arc<dyn Tool>> {
-    confine_readers(&[])
+    confine_readers(&[], &[])
 }
 
 pub fn unconfined_writers() -> Vec<Arc<dyn Tool>> {
