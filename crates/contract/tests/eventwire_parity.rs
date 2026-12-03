@@ -76,7 +76,8 @@ fn check_deserialize<T: DeserializeOwned>(key: &str, fields: &[String]) {
 }
 
 macro_rules! check {
-    ($key:literal => $ty:path) => {{
+    ($registered:expr, $key:literal => $ty:path) => {{
+        $registered.push($key);
         let (fields, omitted) = entry(manifest(), $key);
         check_serialize::<$ty>($key, &fields, &omitted);
         check_deserialize::<$ty>($key, &fields);
@@ -171,70 +172,88 @@ fn kind_names_match_manifest() {
 
 #[test]
 fn wire_types_match_manifest_both_ways() {
-    check!("agentgraph.Delta" => agentgraph::Delta);
-    check!("agentgraph.Edge" => agentgraph::Edge);
-    check!("agentgraph.Graph" => agentgraph::Graph);
-    check!("agentgraph.Node" => agentgraph::Node);
-    check!("delivery.File" => delivery::File);
-    check!("event.ContextComposition" => eventwire::event::ContextComposition);
-    check!("event.ContextItem" => eventwire::event::ContextItem);
-    check!("event.ContextPart" => eventwire::event::ContextPart);
-    check!("eventwire.Approval" => eventwire::approval::Approval);
-    check!("eventwire.Ask" => eventwire::ask::Ask);
-    check!("eventwire.AskOption" => eventwire::ask::AskOption);
-    check!("eventwire.AskOrigin" => eventwire::ask::AskOrigin);
-    check!("eventwire.AskQuestion" => eventwire::ask::AskQuestion);
-    check!("eventwire.Attachment" => eventwire::lease::Attachment);
-    check!("eventwire.Bound" => eventwire::tool::Bound);
-    check!("eventwire.CacheDiagnostics" => eventwire::usage::CacheDiagnostics);
-    check!("eventwire.Compaction" => eventwire::event::Compaction);
-    check!("eventwire.CompletionReceipt" => eventwire::receipt::CompletionReceipt);
-    check!("eventwire.CompletionSummary" => eventwire::event::CompletionSummary);
-    check!("eventwire.ContextMaintenance" => eventwire::event::ContextMaintenance);
-    check!("eventwire.DecisionReceipt" => eventwire::event::DecisionReceipt);
-    check!("eventwire.Event" => eventwire::event::Event);
-    check!("eventwire.ExtensionActionRef" => eventwire::extension::ExtensionActionRef);
-    check!("eventwire.ExtensionCard" => eventwire::extension::ExtensionCard);
-    check!("eventwire.ExtensionForm" => eventwire::extension::ExtensionForm);
-    check!("eventwire.ExtensionFormField" => eventwire::extension::ExtensionFormField);
-    check!("eventwire.ExtensionKeyValue" => eventwire::extension::ExtensionKeyValue);
-    check!("eventwire.ExtensionNotification" => eventwire::extension::ExtensionNotification);
-    check!("eventwire.ExtensionPanel" => eventwire::extension::ExtensionPanel);
-    check!("eventwire.ExtensionStatus" => eventwire::extension::ExtensionStatus);
-    check!("eventwire.ExtensionSurface" => eventwire::extension::ExtensionSurface);
-    check!("eventwire.ExtensionView" => eventwire::extension::ExtensionView);
-    check!("eventwire.ExtensionViewNode" => eventwire::extension::ExtensionViewNode);
-    check!("eventwire.Guardian" => eventwire::guardian::Guardian);
-    check!("eventwire.MemoryCitation" => eventwire::event::MemoryCitation);
-    check!("eventwire.Profile" => eventwire::tool::Profile);
-    check!("eventwire.ProgressWatch" => eventwire::event::ProgressWatch);
-    check!("eventwire.ReceiptChange" => eventwire::receipt::ReceiptChange);
-    check!("eventwire.ReceiptGap" => eventwire::receipt::ReceiptGap);
-    check!("eventwire.ReceiptVerification" => eventwire::receipt::ReceiptVerification);
-    check!("eventwire.ShellExecution" => eventwire::tool::ShellExecution);
-    check!("eventwire.StreamAttempt" => eventwire::event::StreamAttempt);
-    check!("eventwire.Tool" => eventwire::tool::Tool);
-    check!("eventwire.TodoProgress" => eventwire::event::TodoProgress);
-    check!("eventwire.Usage" => eventwire::usage::Usage);
-    check!("eventwire.Via" => eventwire::event::Via);
-    check!("eventwire.VideoShown" => eventwire::tool::VideoShown);
-    check!("eventwire.WorkspaceChanged" => eventwire::event::WorkspaceChanged);
-    check!("eventwire.WorkspaceLease" => eventwire::lease::WorkspaceLease);
-    check!("eventwire.WorkspacePathChange" => eventwire::event::WorkspacePathChange);
-    check!("eventwire.WorkspaceRevision" => eventwire::event::WorkspaceRevision);
-    check!("pricing.CostQuote" => pricing::CostQuote);
-    check!("pricing.Money" => pricing::Money);
-    check!("pricing.RateSnapshot" => pricing::RateSnapshot);
-    check!("pricing.Valuation" => pricing::Valuation);
-    check!("provider.ArgumentNormalization" => eventwire::tool::ArgumentNormalization);
-    check!("surfacespec.Dataset" => surfacespec::Dataset);
-    check!("surfacespec.Diff" => surfacespec::Diff);
-    check!("surfacespec.Fact" => surfacespec::Fact);
-    check!("surfacespec.Field" => surfacespec::Field);
-    check!("surfacespec.Image" => surfacespec::Image);
-    check!("surfacespec.Location" => surfacespec::Location);
-    check!("surfacespec.Node" => surfacespec::Node);
-    check!("surfacespec.Option" => surfacespec::SpecOption);
-    check!("surfacespec.Series" => surfacespec::Series);
-    check!("surfacespec.Spec" => surfacespec::Spec);
+    let mut registered: Vec<&str> = Vec::new();
+    check!(registered, "agentgraph.Delta" => agentgraph::Delta);
+    check!(registered, "agentgraph.Edge" => agentgraph::Edge);
+    check!(registered, "agentgraph.Graph" => agentgraph::Graph);
+    check!(registered, "agentgraph.Node" => agentgraph::Node);
+    check!(registered, "delivery.File" => delivery::File);
+    check!(registered, "event.ContextComposition" => eventwire::event::ContextComposition);
+    check!(registered, "event.ContextItem" => eventwire::event::ContextItem);
+    check!(registered, "event.ContextPart" => eventwire::event::ContextPart);
+    check!(registered, "eventwire.Approval" => eventwire::approval::Approval);
+    check!(registered, "eventwire.RecoveryApproval" => eventwire::approval::RecoveryApproval);
+    check!(registered, "eventwire.Ask" => eventwire::ask::Ask);
+    check!(registered, "eventwire.AskOption" => eventwire::ask::AskOption);
+    check!(registered, "eventwire.AskOrigin" => eventwire::ask::AskOrigin);
+    check!(registered, "eventwire.AskQuestion" => eventwire::ask::AskQuestion);
+    check!(registered, "eventwire.Attachment" => eventwire::lease::Attachment);
+    check!(registered, "eventwire.Bound" => eventwire::tool::Bound);
+    check!(registered, "eventwire.CacheDiagnostics" => eventwire::usage::CacheDiagnostics);
+    check!(registered, "eventwire.Compaction" => eventwire::event::Compaction);
+    check!(registered, "eventwire.CompletionReceipt" => eventwire::receipt::CompletionReceipt);
+    check!(registered, "eventwire.CompletionSummary" => eventwire::event::CompletionSummary);
+    check!(registered, "eventwire.ContextMaintenance" => eventwire::event::ContextMaintenance);
+    check!(registered, "eventwire.DecisionReceipt" => eventwire::event::DecisionReceipt);
+    check!(registered, "eventwire.Event" => eventwire::event::Event);
+    check!(registered, "eventwire.ExtensionActionRef" => eventwire::extension::ExtensionActionRef);
+    check!(registered, "eventwire.ExtensionCard" => eventwire::extension::ExtensionCard);
+    check!(registered, "eventwire.ExtensionForm" => eventwire::extension::ExtensionForm);
+    check!(registered, "eventwire.ExtensionFormField" => eventwire::extension::ExtensionFormField);
+    check!(registered, "eventwire.ExtensionKeyValue" => eventwire::extension::ExtensionKeyValue);
+    check!(registered, "eventwire.ExtensionNotification" => eventwire::extension::ExtensionNotification);
+    check!(registered, "eventwire.ExtensionPanel" => eventwire::extension::ExtensionPanel);
+    check!(registered, "eventwire.ExtensionStatus" => eventwire::extension::ExtensionStatus);
+    check!(registered, "eventwire.ExtensionSurface" => eventwire::extension::ExtensionSurface);
+    check!(registered, "eventwire.ExtensionView" => eventwire::extension::ExtensionView);
+    check!(registered, "eventwire.ExtensionViewNode" => eventwire::extension::ExtensionViewNode);
+    check!(registered, "eventwire.Guardian" => eventwire::guardian::Guardian);
+    check!(registered, "eventwire.MemoryCitation" => eventwire::event::MemoryCitation);
+    check!(registered, "eventwire.Profile" => eventwire::tool::Profile);
+    check!(registered, "eventwire.ProgressWatch" => eventwire::event::ProgressWatch);
+    check!(registered, "eventwire.ReceiptChange" => eventwire::receipt::ReceiptChange);
+    check!(registered, "eventwire.ReceiptGap" => eventwire::receipt::ReceiptGap);
+    check!(registered, "eventwire.ReceiptVerification" => eventwire::receipt::ReceiptVerification);
+    check!(registered, "eventwire.ShellExecution" => eventwire::tool::ShellExecution);
+    check!(registered, "eventwire.StreamAttempt" => eventwire::event::StreamAttempt);
+    check!(registered, "eventwire.Tool" => eventwire::tool::Tool);
+    check!(registered, "eventwire.TodoProgress" => eventwire::event::TodoProgress);
+    check!(registered, "eventwire.Usage" => eventwire::usage::Usage);
+    check!(registered, "eventwire.Via" => eventwire::event::Via);
+    check!(registered, "eventwire.VideoShown" => eventwire::tool::VideoShown);
+    check!(registered, "eventwire.WorkspaceChanged" => eventwire::event::WorkspaceChanged);
+    check!(registered, "eventwire.WorkspaceLease" => eventwire::lease::WorkspaceLease);
+    check!(registered, "eventwire.WorkspacePathChange" => eventwire::event::WorkspacePathChange);
+    check!(registered, "eventwire.WorkspaceRevision" => eventwire::event::WorkspaceRevision);
+    check!(registered, "pricing.CostQuote" => pricing::CostQuote);
+    check!(registered, "pricing.Money" => pricing::Money);
+    check!(registered, "pricing.RateSnapshot" => pricing::RateSnapshot);
+    check!(registered, "pricing.Valuation" => pricing::Valuation);
+    check!(registered, "provider.ArgumentNormalization" => eventwire::tool::ArgumentNormalization);
+    check!(registered, "surfacespec.Dataset" => surfacespec::Dataset);
+    check!(registered, "surfacespec.Diff" => surfacespec::Diff);
+    check!(registered, "surfacespec.Fact" => surfacespec::Fact);
+    check!(registered, "surfacespec.Field" => surfacespec::Field);
+    check!(registered, "surfacespec.Image" => surfacespec::Image);
+    check!(registered, "surfacespec.Location" => surfacespec::Location);
+    check!(registered, "surfacespec.Node" => surfacespec::Node);
+    check!(registered, "surfacespec.Option" => surfacespec::SpecOption);
+    check!(registered, "surfacespec.Series" => surfacespec::Series);
+    check!(registered, "surfacespec.Spec" => surfacespec::Spec);
+
+    // Every manifest wire type must have a Rust counterpart held by a check
+    // above, and no registered type may name something the Go reflection view
+    // does not know. This is the per-type payload-field completeness guard
+    // behind SSE-001.
+    let manifest_types: HashSet<&str> = manifest()["types"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let registered_types: HashSet<&str> = registered.iter().copied().collect();
+    assert_eq!(
+        manifest_types, registered_types,
+        "manifest wire types and registered Rust wire types must match in both directions"
+    );
 }
