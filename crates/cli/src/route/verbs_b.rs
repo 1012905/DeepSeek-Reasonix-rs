@@ -299,12 +299,20 @@ fn complete_protocol(args: &[String]) -> CliOutcome {
             },
         );
     }
-    // Static candidates live in the completion spec; dynamic model/session
-    // lists are the backend anchor. The parse layer emits an empty candidate
-    // stream until those lists migrate.
-    let _ = cword;
+    let words: Vec<String> = args[1..].to_vec();
+    let candidates = crate::completion::candidates(
+        crate::completion_tree::root_spec(),
+        cword,
+        &words,
+        &crate::completion::empty_dynamic,
+    );
+    let stdout = if candidates.is_empty() {
+        String::new()
+    } else {
+        format!("{}\n", candidates.join("\n"))
+    };
     CliOutcome::new(
-        String::new(),
+        stdout,
         String::new(),
         0,
         Route::Completion {
