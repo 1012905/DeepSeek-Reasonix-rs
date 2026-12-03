@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 pub mod diff;
+pub mod diff_build;
 pub mod envvars;
 pub mod fileencoding;
 pub mod filelock;

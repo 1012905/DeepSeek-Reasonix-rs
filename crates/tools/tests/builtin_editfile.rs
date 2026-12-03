@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use reasonix_core::fileencoding::Kind;
-use reasonix_tools::abi::{CallContext, Tool};
+use reasonix_tools::abi::{CallContext, PreviewChange, Previewer, Tool};
 use reasonix_tools::builtin::{
     CODE_READ_FORBIDDEN, EditFileTool, EditReadPolicy, EditStep, FileOverlay, MultiEditTool, encode,
 };
@@ -989,6 +989,93 @@ fn test_multi_edit_schema_matches_go() {
     );
     assert!(!t.read_only());
     assert!(reasonix_tools::abi::writes_named_paths(&t));
+}
+
+fn preview_edit(args: &serde_json::Value) -> Result<PreviewChange, String> {
+    edit_tool()
+        .capabilities()
+        .get::<dyn Previewer>()
+        .expect("edit_file must expose the Previewer capability")
+        .preview(&CallContext::new(), args)
+}
+
+fn preview_multi(args: &serde_json::Value) -> Result<PreviewChange, String> {
+    multi_tool()
+        .capabilities()
+        .get::<dyn Previewer>()
+        .expect("multi_edit must expose the Previewer capability")
+        .preview(&CallContext::new(), args)
+}
+
+#[test]
+fn test_edit_file_preview_reports_change_without_writing() {
+    let (_g, dir) = testdir("edit-preview-ok");
+    let f = Path::new(&dir).join("a.txt");
+    std::fs::write(&f, "alpha\nbeta\n").unwrap();
+    let change =
+        preview_edit(&json!({"path": f, "old_string": "alpha", "new_string": "ALPHA"})).unwrap();
+    assert_eq!(change.kind, "modify");
+    assert_eq!(change.old_text, "alpha\nbeta\n");
+    assert_eq!(change.new_text, "ALPHA\nbeta\n");
+    assert!(change.diff.contains("-alpha") && change.diff.contains("+ALPHA"));
+    assert_eq!(
+        read(&f.to_string_lossy()),
+        "alpha\nbeta\n",
+        "preview touched the disk"
+    );
+}
+
+#[test]
+fn test_edit_file_preview_not_found_fails_and_leaves_file() {
+    let (_g, dir) = testdir("edit-preview-miss");
+    let f = Path::new(&dir).join("a.txt");
+    std::fs::write(&f, "alpha\nbeta\n").unwrap();
+    let err =
+        preview_edit(&json!({"path": f, "old_string": "nope", "new_string": "x"})).unwrap_err();
+    assert!(
+        err.contains("not found") || err.contains("Re-read"),
+        "{err}"
+    );
+    assert_eq!(read(&f.to_string_lossy()), "alpha\nbeta\n");
+}
+
+#[test]
+fn test_multi_edit_preview_replays_buffer_without_writing() {
+    let (_g, dir) = testdir("multi-preview-chain");
+    let f = Path::new(&dir).join("code.go");
+    std::fs::write(&f, b"package old\n\nfunc Old() {\n\tOld()\n}\n").unwrap();
+    let change = preview_multi(&json!({
+        "path": f,
+        "edits": [
+            {"old_string": "package old", "new_string": "package new"},
+            {"old_string": "Old", "new_string": "New", "replace_all": true},
+        ],
+    }))
+    .unwrap();
+    assert_eq!(change.kind, "modify");
+    assert_eq!(change.new_text, "package new\n\nfunc New() {\n\tNew()\n}\n");
+    assert!(change.diff.contains("+package new") && change.diff.contains("+func New()"));
+    assert_eq!(
+        read(&f.to_string_lossy()),
+        "package old\n\nfunc Old() {\n\tOld()\n}\n"
+    );
+}
+
+#[test]
+fn test_multi_edit_preview_fails_fast_on_first_bad_step() {
+    let (_g, dir) = testdir("multi-preview-fail");
+    let f = Path::new(&dir).join("a.txt");
+    std::fs::write(&f, b"alpha\nbeta\n").unwrap();
+    let err = preview_multi(&json!({
+        "path": f,
+        "edits": [
+            {"old_string": "alpha", "new_string": "ALPHA"},
+            {"old_string": "nope", "new_string": "x"},
+        ],
+    }))
+    .unwrap_err();
+    assert!(err.contains("not found"), "{err}");
+    assert_eq!(read(&f.to_string_lossy()), "alpha\nbeta\n");
 }
 
 // The EditStep shape stays importable for composition roots.
