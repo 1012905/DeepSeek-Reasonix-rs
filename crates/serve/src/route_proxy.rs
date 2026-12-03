@@ -62,6 +62,7 @@ mod tests {
         "/memory/suggestions/dismiss",
         "/memory/proactive",
         "/trajectory",
+        "/extensions/surfaces",
     ];
 
     /// Proxy prefixes frozen stale by contract §6 / §8.1: no kernel route in

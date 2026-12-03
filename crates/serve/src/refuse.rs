@@ -69,6 +69,9 @@ pub const DEVICE_NOT_A_DEVICE: &str = "device.not_a_device";
 /// supports none.
 pub const TRAJECTORY_UNREADABLE: &str = "trajectory.unreadable";
 
+/// Surface history read granularity (surface_history.go `codeSurfaceReplayUnreadable`).
+pub const SURFACE_REPLAY_UNREADABLE: &str = "surface.replay_unreadable";
+
 /// Memory read granularity (fail.go `memoryReadReason`).
 pub const MEMORY_DIRECTORY_UNREADABLE: &str = "memory.directory_unreadable";
 pub const MEMORY_FACT_UNREADABLE: &str = "memory.fact_unreadable";
