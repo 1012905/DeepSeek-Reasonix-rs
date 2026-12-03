@@ -292,6 +292,18 @@ impl RootEnv {
         join_root(self.dir(RootId::Locks), "memory-store-locks")
     }
 
+    /// The most recent verified user config snapshot (lkg.go:16-22):
+    /// `<state root>/repair/config.toml.last-known-good`. Used only as an
+    /// in-memory recovery source when the live user file cannot parse; the
+    /// original broken file is never overwritten by a load.
+    pub fn last_known_good_config_path(&self) -> PathBuf {
+        let root = self.dir(RootId::State);
+        if root.as_os_str().is_empty() {
+            return PathBuf::new();
+        }
+        root.join("repair").join("config.toml.last-known-good")
+    }
+
     /// What holds a root in place before the configuration is read.
     fn pinned_root_dir(&self, root: &StorageRoot) -> PathBuf {
         if root.id == RootId::Home && !self.stated_home.as_os_str().is_empty() {

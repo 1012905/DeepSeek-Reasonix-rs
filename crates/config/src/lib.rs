@@ -41,6 +41,7 @@ pub mod environment;
 pub mod language;
 pub mod legacy;
 pub mod legacy_keyring;
+pub mod lkg;
 pub mod load;
 pub mod lsp;
 pub mod mcp;
@@ -134,6 +135,9 @@ pub use legacy::{
     LegacyConfig, LegacyMcpServer, anonymous_mcp_name, is_official_deepseek_openai_endpoint,
     legacy_plugins, migrate_legacy_base_url, normalize_transport, parse_legacy_config,
     parse_legacy_mcp_spec, read_legacy_config,
+};
+pub use lkg::{
+    LkgError, LkgRecovery, LkgSource, load_last_known_good_user_config, recover_user_config,
 };
 pub use load::ConfigError;
 pub use lsp::{LspSection, LspServer};
