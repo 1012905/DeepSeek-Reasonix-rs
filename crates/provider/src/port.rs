@@ -12,12 +12,23 @@
 //!   `contract/provider/resolver.go:25-47`, `:62-65`, `:70-73`.
 //! - `Chunk` / `ChunkType` — Go `contract/provider/chunk.go:8-19`, `:22-36`.
 
+use std::future::Future;
+use std::pin::Pin;
+
 use reasonix_contract::provider::ToolCall;
 use serde::{Deserialize, Serialize};
 
 use crate::error::ProviderError;
 use crate::request::ChatCompletionRequest;
 use crate::usage::Usage;
+
+/// Object-safe async pull for the next host chunk.
+type ChunkFuture<'a> =
+    Pin<Box<dyn Future<Output = Option<Result<Chunk, ProviderError>>> + Send + 'a>>;
+
+/// Object-safe async start for one completion.
+type ProviderFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<Box<dyn ProviderStream>, ProviderError>> + Send + 'a>>;
 
 /// Kind of one streamed increment (Go: `provider.ChunkType`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -153,12 +164,13 @@ pub struct Selection {
 
 /// One streamed completion, pulled incrementally (Go: the
 /// `<-chan provider.Chunk` channel). Object-safe so a
-/// `Box<dyn ProviderStream>` can sit behind a trait object.
+/// `Box<dyn ProviderStream>` can sit behind a trait object; the pull itself
+/// stays async through a boxed future.
 pub trait ProviderStream: Send {
     /// The next chunk, or `None` when the completion ended cleanly. A
     /// terminal [`ChunkType::Error`] arrives through the stream; a transport
     /// cut may also surface as `Err`.
-    fn next(&mut self) -> Option<Result<Chunk, ProviderError>>;
+    fn next(&mut self) -> ChunkFuture<'_>;
 }
 
 /// A chat-capable model backend (Go: `provider.Provider`).
@@ -171,8 +183,7 @@ pub trait Provider: Send + Sync {
 
     /// Starts a streaming completion (Go: `Stream`). Cancellation aborts the
     /// underlying request; a closed stream marks the end of the completion.
-    fn stream(&self, req: &ChatCompletionRequest)
-    -> Result<Box<dyn ProviderStream>, ProviderError>;
+    fn stream<'a>(&'a self, req: &'a ChatCompletionRequest) -> ProviderFuture<'a>;
 }
 
 /// Resolves catalog selections to providers without exposing credential
@@ -198,8 +209,8 @@ mod tests {
     struct UnitStream;
 
     impl ProviderStream for UnitStream {
-        fn next(&mut self) -> Option<Result<Chunk, ProviderError>> {
-            None
+        fn next(&mut self) -> ChunkFuture<'_> {
+            Box::pin(async { None })
         }
     }
 
@@ -213,11 +224,11 @@ mod tests {
             &self.name
         }
 
-        fn stream(
-            &self,
-            _req: &ChatCompletionRequest,
-        ) -> Result<Box<dyn ProviderStream>, ProviderError> {
-            Ok(Box::new(UnitStream))
+        fn stream<'a>(&'a self, _req: &'a ChatCompletionRequest) -> ProviderFuture<'a> {
+            Box::pin(async {
+                let stream: Box<dyn ProviderStream> = Box::new(UnitStream);
+                Ok(stream)
+            })
         }
     }
 
@@ -248,8 +259,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn provider_and_resolver_are_object_safe() {
+    #[tokio::test]
+    async fn provider_and_resolver_are_object_safe() {
         let resolver: Box<dyn Resolver> = Box::new(StaticResolver {
             descriptors: vec![Descriptor {
                 reference: "deepseek/deepseek-chat".to_owned(),
@@ -275,7 +286,12 @@ mod tests {
             })
             .expect("resolve the catalog entry");
         assert_eq!(provider.name(), "deepseek");
-        assert!(provider.stream(&ChatCompletionRequest::default()).is_ok());
+        assert!(
+            provider
+                .stream(&ChatCompletionRequest::default())
+                .await
+                .is_ok()
+        );
     }
 
     #[test]
