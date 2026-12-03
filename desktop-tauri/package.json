@@ -12,7 +12,7 @@
     "shots": "playwright test",
     "shots:update": "playwright test --update-snapshots",
     "tauri": "tauri",
-    "host": "go build -o src-tauri/bin/ ../cmd/reasonix-studio-host"
+    "host": "node tools/build-host.mjs"
   },
   "dependencies": {
     "@a2ui/web_core": "0.16.1",
