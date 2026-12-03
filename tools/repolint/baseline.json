@@ -6,7 +6,7 @@
     "codeowners": 1,
     "commented-code": 0,
     "complexity": 662,
-    "css-important": 118,
+    "css-important": 116,
     "css-size": 8710,
     "doc-language": 0,
     "doc-owner": 59,
@@ -68,7 +68,7 @@
       "doc-prose": 13
     },
     "desktop-tauri/src/styles/app.css": {
-      "css-important": 24,
+      "css-important": 22,
       "css-size": 5130
     },
     "desktop-tauri/src/styles/studio.css": {

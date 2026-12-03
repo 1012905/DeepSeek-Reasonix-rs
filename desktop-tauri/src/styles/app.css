@@ -1907,8 +1907,8 @@
     .pane[data-run="running"] .compose::after { border-color: var(--net) }
     .pane[data-run="halt"] .compose::after { border-color: var(--accent) }
     .call, .nest, .ask, .hits > *, .steps > *, .term-l, .dl, .plan .s, .find, .ag, .file, .menu, .nest-ret, .hl .cost, .sym, .pip[data-settled], .plan .s[data-done] .b, .rmark, .rmark path, .await i, .apv, .rrow, .shot, .intake { animation: none !important }
-    .pane[data-intake] .compose { transform: none !important }
-    .rmark path { stroke-dashoffset: 0 !important }
+    .pane[data-intake] .compose { transform: none }
+    .rmark path { stroke-dashoffset: 0 }
 
     .reload, .reload .rdot, .rnote { animation: none !important }
     .pane[data-run="done"] .rmark { animation: none !important; filter: none !important }
