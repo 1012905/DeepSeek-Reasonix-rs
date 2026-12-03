@@ -13,9 +13,9 @@ use super::*;
 
 const WAIT_TIMEOUT: Duration = Duration::from_secs(2);
 
-fn observer(store: &Store) -> MutationObserver<'_> {
+fn observer(store: &Arc<Store>) -> MutationObserver {
     MutationObserver::new(ObserverOptions {
-        store,
+        store: store.clone(),
         ownership_turn: 1,
         writer_id: "owner".into(),
         background: false,
@@ -23,7 +23,7 @@ fn observer(store: &Store) -> MutationObserver<'_> {
     })
 }
 
-async fn wait_for_registration(observer: &MutationObserver<'_>, id: &str) {
+async fn wait_for_registration(observer: &MutationObserver, id: &str) {
     timeout(WAIT_TIMEOUT, async {
         while !observer.has_writer_registration_for_test(id) {
             tokio::task::yield_now().await;
@@ -422,7 +422,7 @@ async fn registry_mutex_is_not_held_across_undo_callbacks() {
     });
     let observer = MutationObserver::with_registry(
         ObserverOptions {
-            store: &fixture.store,
+            store: fixture.store.clone(),
             ownership_turn: 1,
             writer_id: "owner".into(),
             background: false,

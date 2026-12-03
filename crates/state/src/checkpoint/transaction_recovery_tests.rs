@@ -1,12 +1,13 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
 
 use super::transaction_test_support::*;
 use super::*;
 
-fn assert_recovery_blocks_mutation(store: &Store) {
+fn assert_recovery_blocks_mutation(store: &Arc<Store>) {
     assert!(matches!(
         store.invalidate_undo(),
         Err(StoreError::UndoRecoveryPending)
@@ -16,7 +17,7 @@ fn assert_recovery_blocks_mutation(store: &Store) {
         Err(StoreError::UndoRecoveryPending)
     ));
     let observer = MutationObserver::new(ObserverOptions {
-        store,
+        store: store.clone(),
         ownership_turn: 0,
         writer_id: "blocked".to_owned(),
         background: false,
@@ -73,8 +74,8 @@ fn published_intent() -> Fixture {
     fixture
 }
 
-fn restart(fixture: &Fixture) -> Store {
-    Store::new(Some(&fixture.dir), fixture.root.path())
+fn restart(fixture: &Fixture) -> Arc<Store> {
+    Arc::new(Store::new(Some(&fixture.dir), fixture.root.path()))
 }
 
 #[test]

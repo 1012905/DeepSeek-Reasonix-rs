@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 
 use super::transaction_test_support::{
     ConversationCall, Fixture, MockApplier, active_writer, checkpoint, committed_fixture, fixture,
@@ -55,7 +56,10 @@ fn inline_fixture(created_empty: bool) -> Fixture {
         .unwrap();
     assert!(result.ok);
     assert!(result.undo_available);
-    Fixture { store, ..fixture }
+    Fixture {
+        store: Arc::new(store),
+        ..fixture
+    }
 }
 
 #[test]
