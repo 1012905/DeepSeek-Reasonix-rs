@@ -115,6 +115,12 @@ impl RewindController {
         }
     }
 
+    /// Wraps a store the controller already owns, so prepare and commit share
+    /// the same in-memory plan registry (Go: one `checkpoints.storeRef()`).
+    pub fn from_store(store: Arc<Store>) -> Self {
+        Self { store }
+    }
+
     /// Previews a rewind to `turn` in `scope`, recording the current session
     /// revision and the conversation boundary the truncate would reach (Go
     /// `PrepareRewind`). The returned plan carries the per-scope feasibility

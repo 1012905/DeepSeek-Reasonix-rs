@@ -13,6 +13,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 
+use reasonix_session::rewind::RewindCommitRefusal;
 use reasonix_session::turns::TurnController;
 
 use crate::refuse::{Reason, refuse_response};
@@ -41,6 +42,10 @@ pub(crate) fn command_routes(ctrl: Option<Arc<TurnController>>) -> axum::Router 
         .route(
             "/answer",
             axum::routing::post(runtime_answer).fallback(wrong_method),
+        )
+        .route(
+            "/rewind/commit",
+            axum::routing::post(runtime_rewind_commit).fallback(wrong_method),
         )
         .with_state(ctrl)
 }
@@ -94,6 +99,14 @@ struct ApproveBody {
 struct AnswerBody {
     id: String,
     answers: Vec<AskAnswer>,
+}
+
+/// POST /rewind/commit's body (serve `rewind.go:48`): the prepared plan id.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct RewindCommitBody {
+    #[serde(rename = "planId")]
+    plan_id: String,
 }
 
 /// Reads the first JSON value out of the body, tolerating unknown fields and
@@ -270,6 +283,89 @@ pub(crate) async fn runtime_answer(
     }
 }
 
+/// Go `s.rewindCommit` (rewind.go:48-66): commits a prepared plan through the
+/// controller's checkpoint handle. A missing plan id is a 400; each controller
+/// refusal identity rides its own dotted code and status.
+pub(crate) async fn runtime_rewind_commit(
+    State(ctrl): State<Option<Arc<TurnController>>>,
+    request: axum::extract::Request<Body>,
+) -> Response {
+    let Some(ctrl) = ctrl else {
+        return not_in_this_build("rewind orchestration is not part of this build");
+    };
+    let raw = match axum::body::to_bytes(request.into_body(), crate::refuse::BODY_LIMIT).await {
+        Ok(raw) => raw,
+        Err(_) => return crate::refuse::missing_field("planId"),
+    };
+    let body: RewindCommitBody = match parse_body(&raw) {
+        Some(body) => body,
+        None => return crate::refuse::missing_field("planId"),
+    };
+    if body.plan_id.is_empty() {
+        return crate::refuse::missing_field("planId");
+    }
+    match ctrl.rewind_commit(&body.plan_id) {
+        Ok(result) => {
+            let mut body = serde_json::to_vec(&result).unwrap_or_default();
+            body.push(b'\n');
+            let mut headers = axum::http::HeaderMap::new();
+            headers.insert(
+                axum::http::header::CONTENT_TYPE,
+                axum::http::HeaderValue::from_static("application/json; charset=utf-8"),
+            );
+            let mut response = Response::new(Body::from(body));
+            *response.status_mut() = StatusCode::OK;
+            *response.headers_mut() = headers;
+            response
+        }
+        Err(refusal) => rewind_refusal(refusal),
+    }
+}
+
+fn rewind_refusal(refusal: RewindCommitRefusal) -> Response {
+    let (status, code, message) = match refusal {
+        RewindCommitRefusal::UnknownOrExpiredPlan => (
+            StatusCode::NOT_FOUND,
+            crate::refuse::REWIND_UNKNOWN_PLAN,
+            "the rewind plan is unknown or has expired",
+        ),
+        RewindCommitRefusal::SessionRevisionMismatch => (
+            StatusCode::CONFLICT,
+            crate::refuse::REWIND_REVISION_MISMATCH,
+            "the conversation changed after the plan was previewed",
+        ),
+        RewindCommitRefusal::BarrierBusy => (
+            StatusCode::CONFLICT,
+            crate::refuse::REWIND_BARRIER_BUSY,
+            "the workspace mutation barrier is busy",
+        ),
+        RewindCommitRefusal::ActiveWriters => (
+            StatusCode::CONFLICT,
+            crate::refuse::REWIND_ACTIVE_WRITERS,
+            "an active background writer blocks the rewind",
+        ),
+        RewindCommitRefusal::WorkspaceTokenMismatch => (
+            StatusCode::CONFLICT,
+            crate::refuse::REWIND_WORKSPACE_TOKEN_MISMATCH,
+            "the workspace changed after the plan was previewed",
+        ),
+        RewindCommitRefusal::FileConflicts => (
+            StatusCode::CONFLICT,
+            crate::refuse::REWIND_FILE_CONFLICTS,
+            "the revert found file conflicts",
+        ),
+        RewindCommitRefusal::PlanDisabled => (
+            StatusCode::CONFLICT,
+            crate::refuse::REWIND_PLAN_DISABLED,
+            "the rewind plan is disabled for this scope",
+        ),
+        RewindCommitRefusal::Other(message) => {
+            return crate::refuse::http_error(StatusCode::INTERNAL_SERVER_ERROR, &message);
+        }
+    };
+    refuse_response(status, &Reason::new(code, message))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -312,6 +408,7 @@ mod tests {
             .route("/new", axum::routing::post(runtime_new))
             .route("/approve", axum::routing::post(runtime_approve))
             .route("/answer", axum::routing::post(runtime_answer))
+            .route("/rewind/commit", axum::routing::post(runtime_rewind_commit))
             .with_state(ctrl)
     }
 
@@ -518,5 +615,75 @@ mod tests {
         );
         let response = drive(None, "/cancel", b"").await;
         assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    }
+
+    #[tokio::test]
+    async fn rewind_commit_missing_plan_id_is_400() {
+        let ctrl = dead_controller();
+        let (status, json) =
+            envelope_of(drive(Some(ctrl.clone()), "/rewind/commit", br#"{}"#).await).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(json["code"], crate::refuse::MISSING_FIELD);
+        assert_eq!(json["params"]["field"], "planId");
+    }
+
+    #[tokio::test]
+    async fn rewind_commit_unknown_plan_answers_404() {
+        let ctrl = dead_controller();
+        let (status, json) =
+            envelope_of(drive(Some(ctrl), "/rewind/commit", br#"{"planId":"nope"}"#).await).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(json["code"], crate::refuse::REWIND_UNKNOWN_PLAN);
+    }
+
+    #[tokio::test]
+    async fn rewind_refusal_maps_each_identity_to_its_code() {
+        let cases: Vec<(RewindCommitRefusal, StatusCode, &str)> = vec![
+            (
+                RewindCommitRefusal::UnknownOrExpiredPlan,
+                StatusCode::NOT_FOUND,
+                crate::refuse::REWIND_UNKNOWN_PLAN,
+            ),
+            (
+                RewindCommitRefusal::SessionRevisionMismatch,
+                StatusCode::CONFLICT,
+                crate::refuse::REWIND_REVISION_MISMATCH,
+            ),
+            (
+                RewindCommitRefusal::BarrierBusy,
+                StatusCode::CONFLICT,
+                crate::refuse::REWIND_BARRIER_BUSY,
+            ),
+            (
+                RewindCommitRefusal::ActiveWriters,
+                StatusCode::CONFLICT,
+                crate::refuse::REWIND_ACTIVE_WRITERS,
+            ),
+            (
+                RewindCommitRefusal::WorkspaceTokenMismatch,
+                StatusCode::CONFLICT,
+                crate::refuse::REWIND_WORKSPACE_TOKEN_MISMATCH,
+            ),
+            (
+                RewindCommitRefusal::FileConflicts,
+                StatusCode::CONFLICT,
+                crate::refuse::REWIND_FILE_CONFLICTS,
+            ),
+            (
+                RewindCommitRefusal::PlanDisabled,
+                StatusCode::CONFLICT,
+                crate::refuse::REWIND_PLAN_DISABLED,
+            ),
+        ];
+        for (refusal, want_status, want_code) in cases {
+            let response = rewind_refusal(refusal);
+            let (status, json) = envelope_of(response).await;
+            assert_eq!(status, want_status);
+            assert_eq!(json["code"], want_code);
+        }
+        // The opaque identity keeps the plain 500 text shape, no code.
+        let response = rewind_refusal(RewindCommitRefusal::Other("boom".to_owned()));
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(text_of(response).await, "boom\n");
     }
 }

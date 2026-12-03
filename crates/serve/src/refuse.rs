@@ -74,6 +74,16 @@ pub const TRAJECTORY_UNREADABLE: &str = "trajectory.unreadable";
 /// Surface history read granularity (surface_history.go `codeSurfaceReplayUnreadable`).
 pub const SURFACE_REPLAY_UNREADABLE: &str = "surface.replay_unreadable";
 
+/// Rewind commit refusal identities (control `rewindFail` + checkpoint
+/// transaction errors; serve `rewind.go` `/rewind/commit`).
+pub const REWIND_UNKNOWN_PLAN: &str = "rewind.unknown_plan";
+pub const REWIND_REVISION_MISMATCH: &str = "rewind.revision_mismatch";
+pub const REWIND_BARRIER_BUSY: &str = "rewind.barrier_busy";
+pub const REWIND_ACTIVE_WRITERS: &str = "rewind.active_writers";
+pub const REWIND_WORKSPACE_TOKEN_MISMATCH: &str = "rewind.workspace_token_mismatch";
+pub const REWIND_FILE_CONFLICTS: &str = "rewind.file_conflicts";
+pub const REWIND_PLAN_DISABLED: &str = "rewind.plan_disabled";
+
 /// Memory read granularity (fail.go `memoryReadReason`).
 pub const MEMORY_DIRECTORY_UNREADABLE: &str = "memory.directory_unreadable";
 pub const MEMORY_FACT_UNREADABLE: &str = "memory.fact_unreadable";

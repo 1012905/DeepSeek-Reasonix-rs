@@ -57,6 +57,7 @@ mod tests {
         "/new",
         "/approve",
         "/answer",
+        "/rewind/commit",
         "/status",
         "/events",
         "/events/replay",
