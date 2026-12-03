@@ -640,7 +640,7 @@ pipe-leading line must be a six-cell ledger row.
 
 ## Status summary
 
-Counts: done 548, wip 94, todo 0 (642 rows), as reported by cargo xtask parity.
+Counts: done 550, wip 92, todo 0 (642 rows), as reported by cargo xtask parity.
 
 The CLI contract is frozen in docs/contracts/cli.md (rows CLI-001..CLI-050).
 The config contract is frozen in docs/contracts/config.md (rows
