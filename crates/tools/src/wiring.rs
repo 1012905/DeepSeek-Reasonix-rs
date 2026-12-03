@@ -39,12 +39,28 @@ pub struct MemoryToolPolicy {
 }
 
 /// The construction inputs the assembly needs beyond the frozen table.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct WireEnv {
     /// Workspace root the confined writers map onto. Empty keeps writers out.
     pub workspace_root: String,
     pub memory_store: Option<Arc<dyn MemoryStore>>,
     pub memory_policy: MemoryToolPolicy,
+    /// Whether the assembled file tools share one [`FileViews`] record
+    /// (Go `bindFileViews`, gated on `cfg.Tools.ChangedFilesProtected()`).
+    /// Go resolves an unset config flag to protected-on; this assembly slice
+    /// keeps that default until the host resolves the config value itself.
+    pub protect_views: bool,
+}
+
+impl Default for WireEnv {
+    fn default() -> Self {
+        Self {
+            workspace_root: String::new(),
+            memory_store: None,
+            memory_policy: MemoryToolPolicy::default(),
+            protect_views: true,
+        }
+    }
 }
 
 impl std::fmt::Debug for WireEnv {
@@ -54,6 +70,7 @@ impl std::fmt::Debug for WireEnv {
             .field("workspace_root", &self.workspace_root)
             .field("memory_store", &self.memory_store.is_some())
             .field("memory_policy", &self.memory_policy)
+            .field("protect_views", &self.protect_views)
             .finish()
     }
 }
@@ -177,6 +194,12 @@ pub fn assemble_registry_with_env(env: &WireEnv) -> Registry {
     let registry = Registry::new();
     for tool in assembled_tools(env) {
         registry.add(tool);
+    }
+    // Go `bindFileViews` (boot/file_views.go:14): when changed-file protection
+    // is on, the file-writing tools share one actor-owned views record. When
+    // off the fork is skipped and the tools keep their absent hook.
+    if env.protect_views {
+        builtin::fork_file_views(&registry);
     }
     registry
 }
