@@ -13,6 +13,7 @@ pub mod completion;
 pub mod config;
 pub mod effort;
 pub mod error;
+pub mod port;
 pub mod request;
 pub mod stream;
 pub mod think;
@@ -28,6 +29,7 @@ pub use error::{
     ProviderError, STREAM_INTERRUPT_CONNECTION_RESET, STREAM_INTERRUPT_IDLE_TIMEOUT,
     STREAM_INTERRUPT_PREMATURE_EOF, STREAM_INTERRUPT_UPSTREAM_ERROR,
 };
+pub use port::{Descriptor, Provider, ProviderStream, Resolver, Selection};
 pub use request::{ChatCompletionRequest, ToolSchema};
 pub use stream::{Chunk, StreamDecoder};
 pub use think::ThinkSplitter;
