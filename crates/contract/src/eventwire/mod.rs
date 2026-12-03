@@ -15,7 +15,10 @@ pub mod tool;
 pub mod usage;
 pub mod vocab;
 
-/// The stable wire name of every kernel event kind, in `event.Kind` order.
+/// The stable wire name of every kernel event kind, in `event.Kind` iota order
+/// (`internal/contract/event/event.go:30-167`, mapped in
+/// `internal/contract/eventwire/kinds.go:26-61`). Positional order is
+/// wire-stable: new kinds are appended above `KindCount`, never inserted.
 pub const KIND_NAMES: &[&str] = &[
     "turn_started",
     "reasoning",
@@ -30,7 +33,6 @@ pub const KIND_NAMES: &[&str] = &[
     "ask_request",
     "turn_done",
     "compaction_started",
-    "compaction_progress",
     "compaction_done",
     "tool_progress",
     "mcp_surface_ready",
@@ -46,12 +48,13 @@ pub const KIND_NAMES: &[&str] = &[
     "workspace_changed",
     "turn_phase",
     "completion_summary",
+    "compaction_progress",
+    "inbox_changed",
+    "graph_delta",
     "adjudications_changed",
     "browser_tabs_changed",
-    "inbox_changed",
-    "rewind_changed",
-    "graph_delta",
     "progress_watch",
+    "rewind_changed",
     "ask_engaged",
 ];
 

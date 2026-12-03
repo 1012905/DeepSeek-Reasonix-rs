@@ -83,6 +83,74 @@ macro_rules! check {
     }};
 }
 
+/// Go `event.Kind` iota order (`event.go:30-167`) mapped to wire names in
+/// `eventwire/kinds.go:26-61`. Frozen independently here so a Rust reorder or
+/// a missing/extra kind fails this guard. New kinds append above `KindCount`;
+/// they are never inserted in the middle.
+const GO_KIND_ORDER: &[&str] = &[
+    "turn_started",
+    "reasoning",
+    "text",
+    "message",
+    "tool_dispatch",
+    "tool_result",
+    "usage",
+    "notice",
+    "phase",
+    "approval_request",
+    "ask_request",
+    "turn_done",
+    "compaction_started",
+    "compaction_done",
+    "tool_progress",
+    "mcp_surface_ready",
+    "retrying",
+    "steer",
+    "guardian_assessment",
+    "extension_surface",
+    "extension_status",
+    "stream_attempt",
+    "context_maintenance",
+    "todo_progress",
+    "workspace_lease",
+    "workspace_changed",
+    "turn_phase",
+    "completion_summary",
+    "compaction_progress",
+    "inbox_changed",
+    "graph_delta",
+    "adjudications_changed",
+    "browser_tabs_changed",
+    "progress_watch",
+    "rewind_changed",
+    "ask_engaged",
+];
+
+#[test]
+fn kind_order_and_numbering_match_the_go_constant_table() {
+    assert_eq!(
+        eventwire::KIND_NAMES,
+        GO_KIND_ORDER,
+        "KIND_NAMES must follow the Go event.Kind iota order and numbering"
+    );
+    assert_eq!(
+        eventwire::KIND_NAMES.len(),
+        GO_KIND_ORDER.len(),
+        "no wire kind may repeat"
+    );
+    let manifest_kinds: HashSet<&str> = manifest()["kinds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    let go_kinds: HashSet<&str> = GO_KIND_ORDER.iter().copied().collect();
+    assert_eq!(
+        manifest_kinds, go_kinds,
+        "the manifest kind set must match the Go constant table in both directions"
+    );
+}
+
 #[test]
 fn kind_names_match_manifest() {
     let m = manifest();
