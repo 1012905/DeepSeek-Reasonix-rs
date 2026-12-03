@@ -8,15 +8,20 @@
 //! (`UnknownOrExpiredPlan`) and the conversation must not have changed since
 //! the plan was previewed (`SessionRevisionMismatch`).
 //!
-//! Execution — the file revert, conversation truncate, checkpoint prune and the
-//! surface events a committed rewind emits — is the next slice. This vertebra
-//! only selects the snapshot and admits or refuses the plan at the controller
-//! boundary.
+//! The commit half hands the prepared plan to the checkpoint transaction,
+//! bridging the live session through the recovery applier. Persistence flush,
+//! projection revalidation and the post-commit surface events stay with the
+//! controller save seam; the public hub/command undo entry is the next slice.
 
 use std::path::Path;
 use std::sync::Arc;
 
-use reasonix_state::checkpoint::{RewindError, RewindPlan, RewindScope, Store};
+use reasonix_state::checkpoint::{
+    RewindError, RewindPlan, RewindResult, RewindScope, Store, TransactionError,
+};
+use reasonix_state::sessionstore::Session;
+
+use crate::recovery_applier::SessionRewindApplier;
 
 /// Why a prepared plan was refused at the controller boundary. The identity
 /// is the variant, never a sentence (Go's typed admission errors).
@@ -34,6 +39,62 @@ impl From<RewindError> for RewindRefusal {
         match err {
             RewindError::UnknownOrExpiredPlan => Self::UnknownOrExpiredPlan,
             RewindError::SessionRevisionMismatch => Self::SessionRevisionMismatch,
+        }
+    }
+}
+
+/// Why a prepared plan could not be committed (the execution half of the
+/// rewind boundary). The gate-level identities mirror [`RewindRefusal`]; the
+/// operational variants identify the busy/conflict conditions the transaction
+/// engine refused on. The opaque `Other` carries the engine's message for the
+/// cases the controller does not classify further.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RewindCommitRefusal {
+    /// The plan id is unknown or has expired (Go: `UnknownOrExpiredPlan`).
+    UnknownOrExpiredPlan,
+    /// The conversation revision changed after the plan was previewed (Go:
+    /// `SessionRevisionMismatch`).
+    SessionRevisionMismatch,
+    /// The workspace mutation barrier is busy (Go: `BarrierBusy`).
+    BarrierBusy,
+    /// An active background writer prevents the rewind (Go: `ActiveWriters`).
+    ActiveWriters,
+    /// The workspace token changed after the plan was previewed.
+    WorkspaceTokenMismatch,
+    /// The revert found file conflicts (Go: precheck/undo conflicts).
+    FileConflicts,
+    /// The plan is disabled for its scope.
+    PlanDisabled,
+    /// Any other transaction-engine refusal the controller does not classify.
+    Other(String),
+}
+
+impl From<RewindRefusal> for RewindCommitRefusal {
+    fn from(refusal: RewindRefusal) -> Self {
+        match refusal {
+            RewindRefusal::UnknownOrExpiredPlan => Self::UnknownOrExpiredPlan,
+            RewindRefusal::SessionRevisionMismatch => Self::SessionRevisionMismatch,
+        }
+    }
+}
+
+impl From<TransactionError> for RewindCommitRefusal {
+    fn from(err: TransactionError) -> Self {
+        match &err {
+            TransactionError::Rewind(RewindError::UnknownOrExpiredPlan) => {
+                Self::UnknownOrExpiredPlan
+            }
+            TransactionError::Rewind(RewindError::SessionRevisionMismatch) => {
+                Self::SessionRevisionMismatch
+            }
+            TransactionError::BarrierBusy => Self::BarrierBusy,
+            TransactionError::ActiveWriters => Self::ActiveWriters,
+            TransactionError::WorkspaceTokenMismatch { .. } => Self::WorkspaceTokenMismatch,
+            TransactionError::PrecheckConflicts(_) | TransactionError::UndoFileConflicts(_) => {
+                Self::FileConflicts
+            }
+            TransactionError::PlanDisabled => Self::PlanDisabled,
+            _ => Self::Other(err.to_string()),
         }
     }
 }
@@ -77,6 +138,37 @@ impl RewindController {
         self.store
             .validate_plan_session_revision(plan_id, current_revision)
             .map_err(RewindRefusal::from)
+    }
+
+    /// Commits a prepared rewind against the live session (Go `CommitRewind` /
+    /// `UndoRewind` execution half). Re-validates the plan against the current
+    /// revision, bridges the live session to the checkpoint transaction through
+    /// [`SessionRewindApplier`], and hands the revert to the store. The
+    /// conversation truncate, checkpoint prune and compensation restore run
+    /// inside the transaction; persistence flush and projection revalidation
+    /// stay with the controller save seam.
+    ///
+    /// `conversation_forward` is the pre-rewind log the transaction keeps for
+    /// compensation restore; `current_revision` is the revision the preview
+    /// was taken at.
+    pub fn commit(
+        &self,
+        plan_id: &str,
+        current_revision: i64,
+        session: Arc<Session>,
+        conversation_forward: &[u8],
+    ) -> Result<RewindResult, RewindCommitRefusal> {
+        self.validate(plan_id, current_revision)?;
+        let applier = SessionRewindApplier::new(session, Some(self.store.clone()));
+        self.store
+            .commit_rewind(
+                plan_id,
+                current_revision,
+                conversation_forward,
+                Some(&applier),
+                None,
+            )
+            .map_err(RewindCommitRefusal::from)
     }
 
     /// Borrows the underlying store for the execution slice.
@@ -148,5 +240,70 @@ mod tests {
         controller
             .validate(&plan.plan_id, 7)
             .expect("the plan still matches the previewed revision");
+    }
+
+    #[test]
+    fn commit_rejects_an_unknown_plan_before_executing() {
+        let dir = tempdir();
+        let controller = RewindController::new(dir.path(), None);
+        let session = Arc::new(Session::new("system"));
+
+        let refusal = controller
+            .commit("plan-does-not-exist", 1, session, b"")
+            .unwrap_err();
+        assert_eq!(refusal, RewindCommitRefusal::UnknownOrExpiredPlan);
+    }
+
+    #[test]
+    fn commit_rejects_a_revision_mismatch_after_preview() {
+        let dir = tempdir();
+        let controller = RewindController::new(dir.path(), None);
+        let plan = controller.prepare(3, RewindScope::Code, 7, 0, false);
+        let session = Arc::new(Session::new("system"));
+
+        let refusal = controller
+            .commit(&plan.plan_id, 9, session, b"")
+            .unwrap_err();
+        assert_eq!(refusal, RewindCommitRefusal::SessionRevisionMismatch);
+    }
+
+    #[test]
+    fn transaction_errors_map_to_the_controller_typed_refusals() {
+        let cases: Vec<(TransactionError, RewindCommitRefusal)> = vec![
+            (
+                TransactionError::Rewind(RewindError::UnknownOrExpiredPlan),
+                RewindCommitRefusal::UnknownOrExpiredPlan,
+            ),
+            (
+                TransactionError::Rewind(RewindError::SessionRevisionMismatch),
+                RewindCommitRefusal::SessionRevisionMismatch,
+            ),
+            (
+                TransactionError::BarrierBusy,
+                RewindCommitRefusal::BarrierBusy,
+            ),
+            (
+                TransactionError::ActiveWriters,
+                RewindCommitRefusal::ActiveWriters,
+            ),
+            (
+                TransactionError::WorkspaceTokenMismatch {
+                    expected: "a".into(),
+                    actual: "b".into(),
+                },
+                RewindCommitRefusal::WorkspaceTokenMismatch,
+            ),
+            (
+                TransactionError::PrecheckConflicts(Vec::new()),
+                RewindCommitRefusal::FileConflicts,
+            ),
+            (
+                TransactionError::PlanDisabled,
+                RewindCommitRefusal::PlanDisabled,
+            ),
+        ];
+        for (error, expected) in cases {
+            assert_eq!(RewindCommitRefusal::from(error), expected);
+        }
     }
 }
