@@ -267,6 +267,7 @@ fn open_registry(
         // Config resolution for tools.protect_changed_files lands with the
         // config slice; keep the Go default (unset = protected on) meanwhile.
         protect_views: true,
+        read_roots: Vec::new(),
     };
     Arc::new(reasonix_tools::wiring::assemble_registry_with_env(&env))
 }

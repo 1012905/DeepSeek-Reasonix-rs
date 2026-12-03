@@ -361,6 +361,54 @@ fn unprotected_assembly_leaves_the_file_tools_without_a_views_hook() {
 }
 
 #[test]
+fn assembled_readers_carry_the_wire_read_roots() {
+    // Go `resolveToolEnvironment` readRoots/writeRoots split: the read/list/search
+    // built-ins receive the configured read roots; an empty list leaves them
+    // unconfined, mirroring Go's nil readRoots (workspace.go:84-97).
+    let root = tempfile::tempdir().unwrap();
+    let env = WireEnv {
+        read_roots: vec![root.path().to_string_lossy().into_owned()],
+        ..env()
+    };
+    let registry = assemble_registry_with_env(&env);
+    let want = builtin::real_read_roots(&env.read_roots);
+
+    let rf_tool = registry.get("read_file").unwrap();
+    let rf = rf_tool
+        .as_any()
+        .downcast_ref::<builtin::ReadFileTool>()
+        .unwrap();
+    let ls_tool = registry.get("ls").unwrap();
+    let ls = ls_tool
+        .as_any()
+        .downcast_ref::<builtin::ListDirTool>()
+        .unwrap();
+    let glob_tool = registry.get("glob").unwrap();
+    let glob = glob_tool
+        .as_any()
+        .downcast_ref::<builtin::GlobTool>()
+        .unwrap();
+    let index_tool = registry.get("code_index").unwrap();
+    let index = index_tool
+        .as_any()
+        .downcast_ref::<builtin::CodeIndexTool>()
+        .unwrap();
+    assert_eq!(rf.read_roots, want);
+    assert_eq!(ls.read_roots, want);
+    assert_eq!(glob.read_roots, want);
+    assert_eq!(index.read_roots, want);
+
+    // The default env passes no read roots, so every reader stays unconfined.
+    let default_registry = assemble_registry_with_env(&WireEnv::default());
+    let default_tool = default_registry.get("read_file").unwrap();
+    let default_rf = default_tool
+        .as_any()
+        .downcast_ref::<builtin::ReadFileTool>()
+        .unwrap();
+    assert!(default_rf.read_roots.is_empty());
+}
+
+#[test]
 fn the_conditional_surfaces_anchor_to_real_suppliers() {
     // The eight conditional faces (view image, web search, fetch chain,
     // install source, slash command, mcp connect and the two extension

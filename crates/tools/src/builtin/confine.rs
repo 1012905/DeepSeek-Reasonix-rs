@@ -235,6 +235,18 @@ pub fn real_roots(roots: &[String]) -> Vec<String> {
     roots.iter().filter_map(|r| real_path(r).ok()).collect()
 }
 
+/// Read-side roots (`workspace.go:77-81`): resolved like [`real_roots`], but a
+/// scope that was configured yet resolves to nothing must refuse everything
+/// instead of collapsing to an unrestricted empty scope. The sentinel never
+/// matches a real target, so every read falls outside it.
+pub fn real_read_roots(roots: &[String]) -> Vec<String> {
+    let resolved = real_roots(roots);
+    if !roots.is_empty() && resolved.is_empty() {
+        return vec![format!("{}\u{0}unresolved", pathgo::separator())];
+    }
+    resolved
+}
+
 /// confine.go `confine`: an error when target resolves outside every root.
 /// Empty roots are unconfined. The path is printed verbatim, never
 /// quoted-escaped: %q doubles every Windows backslash.
