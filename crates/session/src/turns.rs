@@ -183,6 +183,11 @@ pub struct TurnController {
     /// `c.inbox.store`, inbox.go:320). `None` until boot wiring opens one;
     /// admission then answers [`InboxRefusal::Unavailable`].
     inbox: Mutex<Option<Arc<sessioninbox::Store>>>,
+    /// Serializes inbox admission against composition mutation (Go
+    /// `compositionMutationMu`, inbox.go:321). Two concurrent enqueues take
+    /// the critical section one at a time; the store's own disk transaction
+    /// rolls any committed-back failure back cleanly.
+    composition_mu: Mutex<()>,
 }
 
 impl TurnController {
@@ -294,6 +299,7 @@ impl TurnController {
             observer: Some(observer),
             session_revision: AtomicI64::new(0),
             inbox: Mutex::new(None),
+            composition_mu: Mutex::new(()),
         });
         ctrl.agent
             .set_transcript_saver(Arc::new(AdmissionSave(ctrl.clone())));
@@ -359,11 +365,13 @@ impl TurnController {
     }
 
     /// Admits one durable inbox item (Go: `EnqueueInbox`, inbox.go:320).
-    /// This slice owns the store admission and its typed refusal mapping
-    /// only: composition-mutation mutex/rollback, refs freeze, FIFO
+    /// The composition-mutation mutex serializes concurrent enqueues into one
+    /// critical section; a failed admission leaves the prior queue intact
+    /// (the store rolls its own transaction/blob back). Refs freeze, FIFO
     /// dispatch, active ownership, the TurnDone durable ack, and
     /// pause/move/retry/refresh remain later waves.
     pub fn enqueue_inbox(&self, request: EnqueueRequest) -> Result<InboxReceipt, InboxRefusal> {
+        let _composition_guard = self.composition_mu.lock().expect("composition mutex");
         let Some(inbox) = self.inbox.lock().expect("inbox lock").clone() else {
             return Err(InboxRefusal::Unavailable);
         };
