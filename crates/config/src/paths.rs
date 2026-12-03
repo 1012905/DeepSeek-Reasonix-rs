@@ -10,7 +10,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Component, MAIN_SEPARATOR_STR, Path, PathBuf};
 
 use crate::model::Config;
-use crate::roots::{RootEnv, RootId, join_root};
+use crate::roots::{RootEnv, RootId};
 
 /// The variables the root chain reads (storage_roots.go cleanEnvDir plus the
 /// Go `os.User*Dir` probes).
@@ -397,22 +397,28 @@ pub fn locks_dir() -> PathBuf {
 
 /// The delivery worktree root.
 pub fn delivery_worktree_dir() -> PathBuf {
-    RootEnv::process().dir(RootId::Worktrees)
+    RootEnv::process().delivery_worktree_dir()
 }
 
 /// Cross-process Delivery writer locks, outside user workspaces.
 pub fn workspace_lease_dir() -> PathBuf {
-    join_root(locks_dir(), "workspace-leases")
+    RootEnv::process().workspace_lease_dir()
 }
 
 /// Target-path repair locks in the OS-user cache.
 pub fn repair_mutation_lock_dir() -> PathBuf {
-    join_root(locks_dir(), "repair-mutation-locks")
+    RootEnv::process().repair_mutation_lock_dir()
 }
 
 /// One mutation lock per memory store directory.
 pub fn memory_lock_dir() -> PathBuf {
-    join_root(locks_dir(), "memory-store-locks")
+    RootEnv::process().memory_lock_dir()
+}
+
+/// The reasonix-owned global `.env` under the process home (paths.go
+/// UserCredentialsPath). Empty when the home cannot resolve.
+pub fn user_credentials_path() -> PathBuf {
+    RootEnv::process().user_credentials_path()
 }
 
 /// The user config file a load reads (paths.go userConfigLoadPath): the primary

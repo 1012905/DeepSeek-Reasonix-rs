@@ -265,6 +265,33 @@ impl RootEnv {
         base.join("workspaces").join("auto")
     }
 
+    /// The delivery worktree root this binding resolves to (paths.go
+    /// DeliveryWorktreeDir).
+    pub fn delivery_worktree_dir(&self) -> PathBuf {
+        self.dir(RootId::Worktrees)
+    }
+
+    /// Cross-process Delivery writer locks, outside user workspaces
+    /// (paths.go WorkspaceLeaseDir). The locks root converges on the OS cache,
+    /// so taking a lease never dirties the repository it protects.
+    pub fn workspace_lease_dir(&self) -> PathBuf {
+        join_root(self.dir(RootId::Locks), "workspace-leases")
+    }
+
+    /// Target-path repair locks in the OS-user cache (paths.go
+    /// RepairMutationLockDir). The locks root ignores Reasonix overrides, so
+    /// isolated instances repair the same project config and their locks
+    /// converge.
+    pub fn repair_mutation_lock_dir(&self) -> PathBuf {
+        join_root(self.dir(RootId::Locks), "repair-mutation-locks")
+    }
+
+    /// One mutation lock per memory store directory (paths.go MemoryLockDir).
+    /// It follows the locks root for the same convergence reason.
+    pub fn memory_lock_dir(&self) -> PathBuf {
+        join_root(self.dir(RootId::Locks), "memory-store-locks")
+    }
+
     /// What holds a root in place before the configuration is read.
     fn pinned_root_dir(&self, root: &StorageRoot) -> PathBuf {
         if root.id == RootId::Home && !self.stated_home.as_os_str().is_empty() {
@@ -820,6 +847,39 @@ mod tests {
             state_pinned.dir(RootId::Worktrees),
             PathBuf::from("/pinned/state/worktrees")
         );
+    }
+
+    #[test]
+    fn derived_credentials_lease_and_worktree_paths_join_under_their_roots() {
+        // paths.go: UserCredentialsPath `<home>/.env`; the three lock
+        // subdirs under the locks root; DeliveryWorktreeDir under the
+        // worktrees root.
+        let vars: &[(&str, &str)] = if cfg!(windows) {
+            &[
+                ("REASONIX_HOME", "C:\\Users\\u\\reasonix"),
+                ("LOCALAPPDATA", "C:\\Users\\u\\AppData\\Local"),
+            ]
+        } else {
+            &[
+                ("REASONIX_HOME", "/home/u/.reasonix"),
+                ("XDG_CACHE_HOME", "/users/u/.cache"),
+            ]
+        };
+        let b = binding(vars);
+        assert_eq!(b.user_credentials_path(), b.dir(RootId::Home).join(".env"));
+        let locks = b.dir(RootId::Locks);
+        assert_eq!(b.workspace_lease_dir(), locks.join("workspace-leases"));
+        assert_eq!(
+            b.repair_mutation_lock_dir(),
+            locks.join("repair-mutation-locks")
+        );
+        assert_eq!(b.memory_lock_dir(), locks.join("memory-store-locks"));
+        assert_eq!(b.delivery_worktree_dir(), b.dir(RootId::Worktrees));
+    }
+
+    #[test]
+    fn an_unresolvable_home_leaves_the_credentials_path_empty() {
+        assert_eq!(binding(&[]).user_credentials_path(), PathBuf::new());
     }
 
     #[test]
