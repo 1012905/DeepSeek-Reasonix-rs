@@ -33,6 +33,7 @@ pub mod credentials;
 pub mod delta;
 pub mod desktop;
 pub mod dotenv;
+pub mod edit_load;
 pub mod edit_lock;
 pub mod effort;
 pub mod environment;
@@ -117,6 +118,7 @@ pub use dotenv::{
     is_project_dot_env_control_key, load_dot_env_file_as, load_dot_env_for_root, marshal_dot_env,
     parse_dot_env, project_dot_env_for_expansion, project_dot_env_values, read_dot_env_file,
 };
+pub use edit_load::{bring_config_forward, normalize_config_for_edit};
 pub use edit_lock::{
     CONFIG_EDIT_LOCK_TIMEOUT, ConfigEditLocks, ConfigEditTarget, EditLockError,
     acquire_config_edit_lock, config_edit_lock_identity, config_edit_lock_path,
