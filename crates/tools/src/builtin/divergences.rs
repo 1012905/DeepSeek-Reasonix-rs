@@ -50,7 +50,7 @@ pub fn divergences() -> &'static [Divergence] {
             title: "Preview session-temp asymmetry (upstream inconsistency, match it)",
             source: "tools.md §7.6; writeFile.Preview vs editFile/multiEdit.Preview",
             conclusion: "write_file's preview expands session-temp spellings; edit_file and multi_edit previews resolve only against work_dir. Parity requires reproducing the asymmetry, not unifying it.",
-            status: DivergenceStatus::Documented,
+            status: DivergenceStatus::Assertion,
         },
         Divergence {
             id: "D3",
