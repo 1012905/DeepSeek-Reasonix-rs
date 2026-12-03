@@ -19,8 +19,10 @@ pub mod bash_pipestatus;
 pub mod bash_tool;
 pub mod bashrun;
 pub mod bgjobs;
+pub mod bracescan;
 pub mod codeindex;
 pub mod confine;
+pub mod deleterange;
 pub mod editengine;
 pub mod editfile;
 pub mod editsource;
@@ -81,6 +83,7 @@ pub use confine::{
     confine_write, read_outside_scope, real_path, real_read_roots, real_roots, under_session_temp,
     within, within_fold,
 };
+pub use deleterange::DeleteRangeTool;
 pub use editengine::{
     EditApplyResult, EditRange, EditReplacementReceipt, apply_old_string_edit, matched_range_sample,
 };
@@ -197,8 +200,8 @@ pub fn confine_readers(forbid_roots: &[String], read_roots: &[String]) -> Vec<Ar
 /// may modify. Empty roots yields unconfined writers. guard rejects
 /// Reasonix's own session stores even inside the roots; managed names the
 /// config files writable outside the roots after a fresh human approval.
-/// The Go members notebook_edit, delete_range and delete_symbol land with
-/// their own slices.
+/// The Go members notebook_edit and delete_symbol land with their own
+/// slices; delete_range ports here.
 pub fn confine_writers(
     roots: &[String],
     guard: Option<Arc<dyn SessionDataGuardHook>>,
@@ -227,10 +230,16 @@ pub fn confine_writers(
             ..MultiEditTool::default()
         }),
         Arc::new(MoveFileTool {
+            roots: rs.clone(),
+            guard: guard.clone(),
+            managed: managed.clone(),
+            ..MoveFileTool::default()
+        }),
+        Arc::new(DeleteRangeTool {
             roots: rs,
             guard,
             managed,
-            ..MoveFileTool::default()
+            ..DeleteRangeTool::default()
         }),
     ]
 }
