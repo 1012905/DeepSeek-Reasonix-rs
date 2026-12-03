@@ -29,6 +29,7 @@ mod memory_runtime;
 mod memory_runtime_tests;
 pub mod model;
 pub mod paths;
+pub mod recovery_applier;
 pub mod rewind;
 pub mod title;
 pub mod tree;

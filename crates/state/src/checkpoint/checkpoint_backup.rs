@@ -7,7 +7,7 @@ use super::store::{Store, StoreError, turn_path};
 use super::types::Checkpoint;
 
 impl Store {
-    pub(super) fn restore_checkpoint_backup(&self, backup: &[u8]) -> Result<(), StoreError> {
+    pub fn restore_checkpoint_backup(&self, backup: &[u8]) -> Result<(), StoreError> {
         let path = self
             .dir
             .as_deref()
