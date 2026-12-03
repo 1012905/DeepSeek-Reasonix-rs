@@ -152,7 +152,7 @@ pub use merge::{
     merge_plugins, merge_providers,
 };
 pub use migration::{McpGlobalMigrationResult, MigrationResult};
-pub use model::{BillingSection, Config, FRESH_CONFIG_VERSION};
+pub use model::{BillingSection, Config, FRESH_CONFIG_VERSION, SystemPromptFileSource};
 pub use mods::ModsSection;
 pub use mutator::MutatorError;
 pub use network::NetworkSection;
@@ -221,4 +221,7 @@ pub use workspace_grants::{
     GrantError, GrantStore, ProjectGrant, Rule, WorkspaceTrust, append_missing, parse_rule,
     validate_allow_rules,
 };
-pub use write::{WriteError, config_file_perm, resolve_config_write_path, write_config_file};
+pub use write::{
+    WriteError, config_file_perm, resolve_config_read_path, resolve_config_write_path,
+    write_config_file,
+};
