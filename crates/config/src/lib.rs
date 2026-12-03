@@ -28,6 +28,7 @@ pub mod browser;
 pub mod ccswitch;
 pub mod claude_json;
 pub mod cli;
+pub mod credential_resolve;
 pub mod credential_source;
 pub mod credentials;
 pub mod delta;
@@ -99,6 +100,7 @@ pub use background_jobs::BackgroundJobsSection;
 pub use browser::BrowserSection;
 pub use claude_json::{CLAUDE_JSON_FILE, ClaudeMcpError, load_claude_mcp, load_claude_mcp_strict};
 pub use cli::CliSection;
+pub use credential_resolve::{CredentialResolver, resolve_provider_credentials};
 pub use credential_source::{
     CredentialResolution, CredentialSource, CredentialSourceKind, credential_source_candidates,
     env_file_value, infer_credential_source, same_credential_source, shadowed_credential_sources,
