@@ -98,3 +98,43 @@ fn a_paged_read_certifies_only_a_partial_observation() {
         "a non-zero-offset read must not certify the whole file, got {err}"
     );
 }
+
+#[test]
+fn a_whole_utf16_read_records_a_complete_observation() {
+    let (_g, dir) = testdir("fv-read-utf16");
+    let path = format!("{dir}{}note.txt", std::path::MAIN_SEPARATOR);
+    let raw = reasonix_core::fileencoding::encode(
+        "one\ntwo\n",
+        reasonix_core::fileencoding::Kind::Utf16Le,
+    )
+    .unwrap();
+    std::fs::write(&path, &raw).unwrap();
+
+    let shared: Arc<dyn FileViewsHook> = Arc::new(FileViews::new());
+    let read = reader(&dir, Some(shared.clone()));
+    read.execute(&CallContext::new(), &json!({"path": "note.txt"}))
+        .unwrap();
+
+    let mut write = WriteFileTool::default().with_views(Some(shared));
+    write.work_dir = dir.clone();
+
+    // Drift under the agent: the owned-branch UTF-16 read records a complete
+    // observation, so the overwrite is refused stale (mismatch), not as
+    // not-read-in-full (partial).
+    std::fs::write(&path, b"changed\n").unwrap();
+    let err = write
+        .execute(
+            &CallContext::new(),
+            &json!({"path": "note.txt", "content": "new\n"}),
+        )
+        .unwrap_err();
+    let msg = err.to_string();
+    assert!(
+        msg.contains("modified after you last read or wrote it"),
+        "a whole UTF-16 read must certify the full body, got {msg}"
+    );
+    assert!(
+        !msg.contains(ERR_FILE_NOT_FULLY_SEEN),
+        "a whole UTF-16 read must not certify partial, got {msg}"
+    );
+}
