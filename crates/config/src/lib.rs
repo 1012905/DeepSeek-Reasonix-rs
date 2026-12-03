@@ -113,8 +113,9 @@ pub use desktop::{
     normalize_desktop_update_channel, normalize_tool_approval_mode,
 };
 pub use dotenv::{
-    DotEnvError, DotEnvFile, detect_duplicate_keys, is_project_dot_env_control_key,
-    marshal_dot_env, parse_dot_env, project_dot_env_values, read_dot_env_file,
+    DotEnvError, DotEnvFile, ExistingDotEnvKey, LoadedDotEnv, RootDotEnv, detect_duplicate_keys,
+    is_project_dot_env_control_key, load_dot_env_file_as, load_dot_env_for_root, marshal_dot_env,
+    parse_dot_env, project_dot_env_for_expansion, project_dot_env_values, read_dot_env_file,
 };
 pub use edit_lock::{
     CONFIG_EDIT_LOCK_TIMEOUT, ConfigEditLocks, ConfigEditTarget, EditLockError,
