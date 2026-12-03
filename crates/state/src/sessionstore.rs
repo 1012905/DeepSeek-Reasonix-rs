@@ -8,6 +8,7 @@ pub mod branch;
 pub mod cleanup_pending;
 pub mod compaction_state;
 pub mod composition_archive;
+pub mod copy;
 pub mod dag;
 pub mod display_index;
 pub mod display_read_model;
@@ -40,6 +41,7 @@ pub mod turn;
 pub mod v4_import;
 pub mod versions;
 
+pub use copy::{CopySessionError, copy_session_for_writing};
 pub use final_answer::turn_work_ms;
 pub use path::{new_session_path, new_session_path_at};
 pub use session::{
