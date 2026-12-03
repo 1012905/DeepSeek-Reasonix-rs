@@ -1,15 +1,34 @@
 //! OAuth token refresh (MCP-019).
 //!
-//! Oracle: `internal/ext/plugin/oauth_refresh.go`. The refresh gate order
-//! matters: the in-process gate first, then the cross-process file lock, and
-//! the lock is never held across the token-endpoint network request.
+//! Oracle: `internal/ext/plugin/oauth_refresh.go`, `oauth_state.go`. The
+//! refresh gate order matters: the in-process gate first, then the
+//! cross-process state lock, and the state lock is never held across the
+//! token-endpoint network request.
+//!
+//! Lock semantics, judged from the Go reference:
+//! - **Refresh gate** (`oauthRefreshGates`): in-process only, one permit per
+//!   cleaned state directory. It serializes duplicate refresh attempts from
+//!   transports in this process; the file lock below remains the
+//!   cross-process source of truth. An empty or `.` state directory is
+//!   refused outright.
+//! - **State lock** (`<state>.lock`, `filelock.Acquire`): the cross-process
+//!   truth. It is held around the initial snapshot load and around the
+//!   post-refresh compare-and-save, then released before the token-endpoint
+//!   call. A moved generation invalidates the refresh; a changed-but-usable
+//!   current state is adopted instead of overwritten.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
+use reasonix_core::filelock::{self, FileLockGuard};
 
 use super::flow::{OAuthHttp, TokenResponse, apply_token_response, encode_query};
 use super::state::{
     OAuthState, can_refresh, latest_supersedes, load_oauth_generation, load_oauth_state,
-    oauth_access_token_usable, same_oauth_refresh_state, save_oauth_state,
+    oauth_access_token_usable, oauth_state_path, same_oauth_refresh_state, save_oauth_state,
 };
 
 /// The identity of a refresh that could not happen because no refresh token
@@ -19,6 +38,14 @@ pub const CODE_REFRESH_MISSING: &str = "mcp.oauth_refresh_missing";
 /// The identity of a refresh that was invalidated while it was talking to
 /// the token endpoint.
 pub const CODE_REFRESH_INVALIDATED: &str = "mcp.oauth_refresh_invalidated";
+
+/// Bounded wait for the in-process gate. Go bounds the wait by the call
+/// context; this seam has no context, so the same 5s budget the other
+/// config locks use applies.
+const GATE_WAIT: Duration = Duration::from_secs(5);
+
+/// Bounded wait for the cross-process state lock.
+const STATE_LOCK_WAIT: Duration = Duration::from_secs(5);
 
 /// Why a refresh did not happen.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -109,6 +136,97 @@ fn authorization_inner(
     Ok((format!("Bearer {}", client.state.access_token), true))
 }
 
+fn gate_registry() -> &'static Mutex<HashMap<String, Arc<RefreshGate>>> {
+    static REGISTRY: OnceLock<Mutex<HashMap<String, Arc<RefreshGate>>>> = OnceLock::new();
+    REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+struct RefreshGate {
+    held: Mutex<bool>,
+    released: Condvar,
+}
+
+/// One held in-process refresh permit; dropping it releases the gate.
+struct GatePermit {
+    gate: Arc<RefreshGate>,
+}
+
+impl Drop for GatePermit {
+    fn drop(&mut self) {
+        let mut held = self.gate.held.lock().unwrap();
+        *held = false;
+        self.gate.released.notify_one();
+    }
+}
+
+fn gate_key(state_dir: &str) -> Option<String> {
+    let key = state_dir.trim().to_owned();
+    if key.is_empty() || key == "." {
+        None
+    } else {
+        Some(key)
+    }
+}
+
+fn acquire_refresh_gate_in(state_dir: &str, wait: Duration) -> Result<GatePermit, RefreshError> {
+    let key = gate_key(state_dir).ok_or_else(|| {
+        RefreshError::Token(
+            "serialize MCP OAuth token refresh: private state directory is unavailable".to_owned(),
+        )
+    })?;
+    let gate = {
+        let mut map = gate_registry().lock().unwrap();
+        map.entry(key)
+            .or_insert_with(|| {
+                Arc::new(RefreshGate {
+                    held: Mutex::new(false),
+                    released: Condvar::new(),
+                })
+            })
+            .clone()
+    };
+    {
+        let mut held = gate.held.lock().unwrap();
+        let deadline = Instant::now() + wait;
+        while *held {
+            if Instant::now() >= deadline {
+                return Err(RefreshError::Token(
+                    "serialize MCP OAuth token refresh: context deadline exceeded".to_owned(),
+                ));
+            }
+            let (next, _) = gate
+                .released
+                .wait_timeout(held, deadline - Instant::now())
+                .unwrap();
+            held = next;
+        }
+        *held = true;
+    }
+    Ok(GatePermit { gate })
+}
+
+/// The path of the cross-process state lock: the state file plus `.lock`.
+fn state_lock_path(state_dir: &str) -> PathBuf {
+    let mut path = oauth_state_path(state_dir);
+    let name = path
+        .file_name()
+        .map(|n| format!("{}.lock", n.to_string_lossy()))
+        .unwrap_or_else(|| "oauth.json.lock".to_owned());
+    path.set_file_name(name);
+    path
+}
+
+fn acquire_state_lock(state_dir: &str, what: &str) -> Result<FileLockGuard, RefreshError> {
+    if state_dir.trim().is_empty() {
+        return Err(RefreshError::Token(format!(
+            "lock {what}: private state directory is unavailable"
+        )));
+    }
+    let path = state_lock_path(state_dir);
+    filelock::acquire(&path, STATE_LOCK_WAIT)
+        .map_err(|err| RefreshError::Token(format!("lock {what}: {err}")))
+}
+
 /// Replaces the stored credential.
 ///
 /// The refresh token request carries only what the stored state holds; the
@@ -119,6 +237,9 @@ pub fn refresh(
     rejected: Option<&str>,
     now: DateTime<Utc>,
 ) -> Result<(), RefreshError> {
+    let _gate = acquire_refresh_gate_in(&client.state_dir, GATE_WAIT)?;
+
+    let _lock = acquire_state_lock(&client.state_dir, "MCP OAuth token refresh")?;
     let latest = load_oauth_state(&client.state_dir)
         .map_err(|err| RefreshError::Token(format!("lock MCP OAuth token refresh: {err}")))?;
     if !latest.resource.trim().is_empty()
@@ -135,6 +256,9 @@ pub fn refresh(
     }
     let generation = load_oauth_generation(&client.state_dir)
         .map_err(|err| RefreshError::Token(err.to_string()))?;
+    // The state lock guards the snapshot and the generation capture; it is
+    // released before the token-endpoint network request.
+    drop(_lock);
 
     let mut params: Vec<(String, String)> = vec![
         ("grant_type".to_owned(), "refresh_token".to_owned()),
@@ -162,6 +286,7 @@ pub fn refresh(
         ));
     }
 
+    let _lock2 = acquire_state_lock(&client.state_dir, "MCP OAuth token refresh result")?;
     let current_generation = load_oauth_generation(&client.state_dir)
         .map_err(|err| RefreshError::Token(err.to_string()))?;
     let current =
@@ -297,5 +422,66 @@ mod tests {
             authorization_header(&mut client, &peer, Utc::now()),
             Err(RefreshError::Token(_))
         ));
+    }
+
+    #[test]
+    fn the_gate_serializes_refreshes_in_one_process() {
+        let held = acquire_refresh_gate_in("srv", Duration::from_millis(50)).expect("first gate");
+        let second = acquire_refresh_gate_in("srv", Duration::from_millis(50));
+        assert!(
+            matches!(second, Err(RefreshError::Token(msg)) if msg.contains("deadline exceeded"))
+        );
+        drop(held);
+        assert!(acquire_refresh_gate_in("srv", Duration::from_millis(50)).is_ok());
+    }
+
+    #[test]
+    fn an_empty_state_directory_is_refused_by_both_locks() {
+        assert!(matches!(
+            acquire_refresh_gate_in("  ", Duration::from_millis(50)),
+            Err(RefreshError::Token(msg)) if msg.contains("private state directory is unavailable")
+        ));
+        assert!(matches!(
+            acquire_state_lock("  ", "MCP OAuth token refresh"),
+            Err(RefreshError::Token(msg)) if msg.contains("private state directory is unavailable")
+        ));
+    }
+
+    /// Peer that probes the state lock while the token call is in flight: the
+    /// state lock must be released before the network request.
+    struct LockProbeHttp {
+        path: PathBuf,
+        free_during_call: std::sync::Arc<Mutex<bool>>,
+    }
+
+    impl OAuthHttp for LockProbeHttp {
+        fn get_json(&self, _url: &str) -> Result<String, String> {
+            Err("unexpected get".to_owned())
+        }
+        fn post_json(&self, _url: &str, _body: &str) -> Result<String, String> {
+            Err("unexpected post_json".to_owned())
+        }
+        fn post_form(&self, _url: &str, _form: &str) -> Result<String, String> {
+            let probe = filelock::try_acquire(&self.path).is_ok();
+            *self.free_during_call.lock().unwrap() = probe;
+            Ok(r#"{"access_token":"new","expires_in":3600}"#.to_owned())
+        }
+    }
+
+    #[test]
+    fn the_state_lock_is_released_before_the_token_endpoint_call() {
+        let dir = state_dir();
+        let path = dir.path().to_str().unwrap();
+        super::super::state::save_oauth_state(path, &stored_state()).expect("save");
+        let probe = LockProbeHttp {
+            path: state_lock_path(path),
+            free_during_call: std::sync::Arc::new(std::sync::Mutex::new(false)),
+        };
+        let mut client = new_oauth_client(path).expect("client").expect("client");
+        authorization_header(&mut client, &probe, Utc::now()).expect("header");
+        assert!(
+            *probe.free_during_call.lock().unwrap(),
+            "state lock held across the token endpoint network request"
+        );
     }
 }
