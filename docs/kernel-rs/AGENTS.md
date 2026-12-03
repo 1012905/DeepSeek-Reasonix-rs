@@ -187,7 +187,7 @@ apps
       -> platform
 
 session -> agent -> {tools, provider, state, safety, contract}
-ext     -> {contract, platform, state}
+ext     -> {contract, platform, state, provider}
 state   -> {contract, platform}
 tools   -> {contract, safety, platform}
 safety  -> {contract, platform}

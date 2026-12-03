@@ -85,11 +85,18 @@ pub fn policy(name: &str) -> Policy {
             "reasonix-platform",
             "reasonix-safety",
         ]),
+        // ext reaches provider only for the host value model the §16.4 adapter
+        // maps onto: the request (`ChatCompletionRequest`/`ToolSchema`),
+        // `Usage`, the streamed `Chunk`, and the catalog descriptor. It never
+        // touches the HTTP client, transport, or vendor dialects. provider
+        // depends only on contract/core/platform/safety and never references
+        // ext, so this edge has no reverse link and forms no cycle.
         "reasonix-ext" => Policy::Allowed(&[
             "reasonix-contract",
             "reasonix-core",
             "reasonix-platform",
             "reasonix-state",
+            "reasonix-provider",
         ]),
         // Layer 5: the agent loop.
         "reasonix-agent" => Policy::Allowed(&[
@@ -398,6 +405,22 @@ mod tests {
             &[("dependencies", vec!["reasonix-cli"])],
         )]);
         assert_eq!(result.violations.len(), 1);
+    }
+
+    #[test]
+    fn ext_may_reach_provider_but_not_the_sibling_layers() {
+        let ok = check(&[manifest(
+            "reasonix-ext",
+            &[("dependencies", vec!["reasonix-provider"])],
+        )]);
+        assert!(ok.violations.is_empty());
+        for forbidden in ["reasonix-tools", "reasonix-session", "reasonix-studio-host"] {
+            let bad = check(&[manifest(
+                "reasonix-ext",
+                &[("dependencies", vec![forbidden])],
+            )]);
+            assert_eq!(bad.violations.len(), 1, "{forbidden} slipped past");
+        }
     }
 
     #[test]
