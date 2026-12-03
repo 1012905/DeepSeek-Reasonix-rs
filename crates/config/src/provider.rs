@@ -8,6 +8,8 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
+use crate::credential_source::CredentialSource;
+
 /// One provider instance (provider_entry.go). Keys this crate does not model
 /// decode through untouched, like every other table.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -68,6 +70,15 @@ pub struct ProviderEntry {
     /// refresh (pricing.go persistedOfficialCurrency). Runtime state, never TOML.
     #[serde(skip, default)]
     pub(crate) persisted_official_currency: String,
+    /// The resolved API key for `api_key_env`, populated by the root-load
+    /// credential resolution pass (credentials.go resolvedAPIKey). Runtime state,
+    /// never decoded from TOML.
+    #[serde(skip, default)]
+    pub resolved_api_key: String,
+    /// The store `resolved_api_key` came from, when a value was found
+    /// (credentials.go resolvedSource). Runtime state, never TOML.
+    #[serde(skip, default)]
+    pub resolved_source: Option<CredentialSource>,
 }
 
 /// The per-1M-token list price of one model (provider.Pricing). The rates
