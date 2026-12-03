@@ -104,13 +104,19 @@ fn network_parts(path: &str) -> Option<Vec<String>> {
     let mut p = path.replace('/', "\\");
     let lower_starts =
         |prefix: &str| p.len() >= prefix.len() && p[..prefix.len()].eq_ignore_ascii_case(prefix);
-    if lower_starts("\\\\?\\UNC\\") || lower_starts("\\\\.\\UNC\\") || lower_starts("\\??\\UNC\\") {
-        p = p["\\\\?\\UNC\\".len()..].to_owned();
+    let strip: Option<usize> = if lower_starts("\\\\?\\UNC\\") {
+        Some("\\\\?\\UNC\\".len())
+    } else if lower_starts("\\\\.\\UNC\\") {
+        Some("\\\\.\\UNC\\".len())
+    } else if lower_starts("\\??\\UNC\\") {
+        Some("\\??\\UNC\\".len())
     } else if p.starts_with("\\\\") && !p.starts_with("\\\\\\") && !is_namespace_prefix(&p) {
-        p = p[2..].to_owned();
+        Some(2)
     } else {
-        return None;
-    }
+        None
+    };
+    let strip = strip?;
+    p = p[strip..].to_owned();
     let mut parts: Vec<String> = Vec::new();
     for c in p.split('\\') {
         match c {
@@ -140,8 +146,15 @@ fn is_namespace_prefix(p: &str) -> bool {
 /// network_scope.go `refuseNetworkPath`: the one decision every file tool
 /// asks before it resolves a model-supplied path.
 pub fn refuse_network_path(target: &str, roots: &[&str]) -> Option<Refusal> {
+    refuse_network_path_on(host_is_windows(), target, roots)
+}
+
+/// `refuseNetworkPath` with the path rules chosen by the caller, so a test
+/// can hold the Windows reading on any platform (network_scope.go
+/// replaceable `windowsPaths`).
+pub fn refuse_network_path_on(windows: bool, target: &str, roots: &[&str]) -> Option<Refusal> {
     let all: Vec<String> = roots.iter().map(|s| String::from(*s)).collect();
-    network_scope_on(host_is_windows(), target, &all)?;
+    network_scope_on(windows, target, &all)?;
     Some(Refusal::code(
         CODE_NETWORK_PATH_OUTSIDE_SCOPE,
         format!(
@@ -314,6 +327,83 @@ mod tests {
         let abs = if cfg!(windows) { "C:\\a" } else { "/a" };
         assert_eq!(resolve_in("w", abs), abs);
         assert_eq!(resolve_in("w", "sub"), format!("w{sep}sub"));
+    }
+
+    #[test]
+    fn network_scope_decisions_hold_the_windows_reading() {
+        // netscope_test.go `TestNetworkScopeOn`: lexical verdict, network path
+        // passes only below a root that is itself a network path.
+        let local = [String::from(r"C:\work\proj")];
+        let unc = [
+            String::from(r"C:\work\proj"),
+            String::from(r"\\fileserver\team\proj"),
+        ];
+        let cases: &[(&str, &[String], bool)] = &[
+            (r"C:\work\proj\a.go", &local, true),
+            (r"D:\other\a.go", &local, true),
+            (r"src\a.go", &local, true),
+            (r"C:", &local, true),
+            (r"C:a.go", &local, true),
+            (r"\\?\C:\work\proj\a.go", &local, true),
+            (r"\\.\C:\work", &local, true),
+            (r"\\evil\share\x", &local, false),
+            (r"//evil/share/x", &local, false),
+            (r"/\evil\share/x", &local, false),
+            (r"///evil/share/x", &local, false),
+            (r"\\?\UNC\evil\share\x", &local, false),
+            (r"\\?\unc\evil\share\x", &local, false),
+            (r"\??\UNC\evil\share\x", &local, false),
+            (r"\\.\UNC\evil\share\x", &local, false),
+            (r"\\.\pipe\x", &local, false),
+            (r"\\?\GLOBALROOT\Device\x", &local, false),
+            (r"\\LOCALHOST\C$\Windows\win.ini", &local, false),
+            (r"\\127.0.0.1\C$", &local, false),
+            (r"\\evil", &local, false),
+            (r"\\evil.\share\x", &local, false),
+            (r"\\evil\share\x", &[], false),
+            (r"\\fileserver\team\proj\a.go", &unc, true),
+            (r"\\fileserver\team\proj", &unc, true),
+            (r"\\fileserver\team\proj\", &unc, true),
+            (r"\\FILESERVER\Team\PROJ\A.go", &unc, true),
+            (r"//fileserver/team/proj/a.go", &unc, true),
+            (r"\\?\UNC\fileserver\team\proj\a.go", &unc, true),
+            (r"\\fileserver\team\\proj\\a.go", &unc, true),
+            (r"\\fileserver\team\proj\.\sub\..\a.go", &unc, true),
+            (r"\\fileserver\team\proj.\a.go", &unc, true),
+            (r"\\fileserver\team\proj \a.go", &unc, true),
+            (r"\\fileserver\team\proj2\a.go", &unc, false),
+            (r"\\fileserver\team", &unc, false),
+            (r"\\fileserver\team\proj\..\other\a.go", &unc, false),
+            (r"\\fileserver\team\proj\..\..\..\x", &unc, false),
+            (r"\\evil\team\proj\a.go", &unc, false),
+            (r"\\fileserver.evil\team\proj\a.go", &unc, false),
+            (r"\\fileserver\team\proj\...\a.go", &unc, false),
+            (r"\\\fileserver\team\proj\a.go", &unc, false),
+            (r"\\fileserver\team\pro", &unc, false),
+            (r"\\fileserver\team\proj\a.go", &local, false),
+            (r"\\fileserver\x", &[String::from(r"\\fileserver")], false),
+            (r"\\.\pipe\x", &[String::from(r"\\.\pipe")], false),
+        ];
+        for &(path, roots, allowed) in cases {
+            let refused = network_scope_on(true, path, roots).is_some();
+            assert_eq!(!refused, allowed, "{path}");
+        }
+    }
+
+    #[test]
+    fn network_rule_is_posix_only() {
+        // netscope_test.go `TestNetworkScopeOnPosixIsNotAWindowsReading`: off
+        // Windows `//x` is an ordinary local path and always passes.
+        assert!(network_scope_on(false, "//evil/share/x", &[]).is_none());
+        assert!(refuse_network_path_on(false, r"\\evil\share\x", &[]).is_none());
+    }
+
+    #[test]
+    fn refused_network_path_carries_the_shared_code_and_message() {
+        let r = refuse_network_path_on(true, r"\\evil\share\x", &[]).unwrap();
+        assert_eq!(r.code, CODE_NETWORK_PATH_OUTSIDE_SCOPE);
+        assert!(r.message.contains("network path"), "{}", r.message);
+        assert!(r.message.contains("never looked up"), "{}", r.message);
     }
 
     #[test]
