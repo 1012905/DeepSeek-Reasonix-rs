@@ -8,9 +8,9 @@
 //! name and content digest.
 //!
 //! This slice ports the digest, the approval-match decision, the in-memory
-//! approval record and the word extraction. Fingerprinting, the JSON store,
-//! the cross-process lock and the boot call site are wiring left to the
-//! integration layer (CONFIG-009 wip).
+//! approval record and the word extraction. The persisted JSON record, lock
+//! and home-path resolution live in `program_store`; only the CLI boot call
+//! site remains wiring.
 
 use std::collections::BTreeMap;
 
@@ -197,6 +197,22 @@ impl ProgramStore {
     /// Drops every approval recorded for `ws` (project_programs.go Revoke).
     pub fn revoke(&mut self, ws: &str) {
         self.approvals.retain(|approval| approval.workspace != ws);
+    }
+
+    /// Inserts one approval row as recorded on disk (persistence rebuild);
+    /// identity remains the workspace/kind/name/digest tuple.
+    pub fn insert(&mut self, workspace: String, kind: String, name: String, digest: String) {
+        self.approvals.push(ProgramApproval {
+            workspace,
+            kind,
+            name,
+            digest,
+        });
+    }
+
+    /// Every recorded approval, in record order.
+    pub fn approvals_snapshot(&self) -> &[ProgramApproval] {
+        &self.approvals
     }
 }
 
