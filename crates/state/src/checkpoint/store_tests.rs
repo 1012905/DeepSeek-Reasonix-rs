@@ -579,6 +579,47 @@ fn capture_after_oversized_inside_workspace_returns_an_error_and_records_the_gap
     );
 }
 
+// SESS-055 residual 1: the preview preimage disk re-read (Go checkpoint.go:380
+// secureReadFile, which is itself unbounded) is hardened in Rust to the store's
+// max_file_bytes cap. An oversized existing file is recorded as an Oversized gap
+// instead of being pulled into memory unbounded; the preimage still keeps the
+// preview's own old_text.
+#[test]
+fn capture_before_from_change_oversized_disk_read_is_bounded() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("session.ckpt");
+    let store = Store::new_with_config(
+        Some(&dir),
+        root.path(),
+        StoreConfig {
+            max_file_bytes: 3,
+            ..StoreConfig::default()
+        },
+    );
+    write(root.path(), "large.txt", "four");
+    store.begin(0, "preview", 0).unwrap();
+    store.capture_before_from_change(
+        PreviewChange {
+            path: "large.txt".into(),
+            kind: ChangeKind::Modify,
+            old_text: "orig".into(),
+            ..PreviewChange::default()
+        },
+        CaptureBeforeOpts::default(),
+    );
+    let meta = &store.list()[0];
+    assert!(
+        meta.coverage_gaps
+            .iter()
+            .any(|gap| gap.reason == GAP_OVERSIZED),
+        "expected an Oversized gap, gaps: {:?}",
+        meta.coverage_gaps
+    );
+    let snap = store.file_state("large.txt").unwrap();
+    assert_eq!(snap.content.as_deref(), Some("orig"));
+}
+
 #[test]
 fn file_state_combines_earliest_preimage_with_latest_after_identity() {
     let (_temp, root, _dir, store) = fixture();
