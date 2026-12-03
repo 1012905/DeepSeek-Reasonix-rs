@@ -24,6 +24,7 @@ pub mod reach;
 pub mod refuse;
 pub mod route_proxy;
 pub mod router;
+pub mod session_sweep;
 pub mod sink;
 pub mod status;
 pub mod wirelog;

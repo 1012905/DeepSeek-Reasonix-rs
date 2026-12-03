@@ -156,6 +156,11 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     );
     on_phase("workspace");
 
+    // Captured before `hub_paths` moves into the hub; the sweep reads the
+    // same session directory the open machine resolves against.
+    let session_dir =
+        reasonix_session::paths::session_dir_for(&hub_paths.state_root, &root.to_string_lossy());
+
     // The desktop always publishes an answerable approval surface. An unnamed
     // posture resolves to Ask; a named one keeps its configured mode.
     let approval = serve::boot::runtime_approval(&config);
@@ -205,6 +210,10 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         },
     );
     on_phase("background");
+
+    // The first build answers before it has examined every transcript: the
+    // pending-cleanup sweep runs off the boot path (host.md §6.8).
+    serve::session_sweep::spawn_background_cleanup(session_dir);
 
     let listener = serve::listen_loopback().map_err(|e| BootError::Bind(e.to_string()))?;
     let origin = serve::loopback_origin(&listener).map_err(|e| BootError::Bind(e.to_string()))?;
