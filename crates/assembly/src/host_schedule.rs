@@ -6,6 +6,8 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 /// One machine ticks once: the lock every kernel on it contends for (Go
 /// `scheduler.lock` beside the schedule store).
@@ -95,10 +97,92 @@ impl ScheduleGate {
     }
 }
 
+/// How often a loop considers a tick when no cadence was named (Go
+/// `scheduler.DefaultEvery`).
+pub const DEFAULT_EVERY: Duration = Duration::from_secs(60);
+
+/// One tick's outcome (Go `scheduler.Result`): what the tick ran and what it
+/// skipped. The store claim and runner itself land with the scheduler
+/// machine; this type carries whatever the tick closure reports back.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct TickOutcome {
+    pub ran: Vec<String>,
+    pub skipped: Vec<(String, String)>,
+}
+
+/// The tick closure (Go `Loop.Tick`): builds what it needs afresh each call.
+pub type TickRunner = Arc<dyn Fn() -> TickOutcome + Send + Sync>;
+/// The outcome callback (Go `Loop.Done`): sees what each tick did.
+pub type TickDone = Arc<dyn Fn(&TickOutcome) + Send + Sync>;
+
+/// Go `scheduler.Loop`: ticks on an interval, but only while eligible and
+/// while holding the machine's one ticker lock. It never decides what runs:
+/// the tick closure does.
+pub struct ScheduleLoop {
+    gate: Arc<ScheduleGate>,
+    tick: TickRunner,
+    done: Option<TickDone>,
+    every: Option<Duration>,
+}
+
+impl ScheduleLoop {
+    pub fn new(gate: Arc<ScheduleGate>, tick: TickRunner, done: Option<TickDone>) -> Self {
+        Self {
+            gate,
+            tick,
+            done,
+            every: None,
+        }
+    }
+
+    /// Override the cadence; otherwise the loop keeps [`DEFAULT_EVERY`].
+    pub fn every(mut self, every: Duration) -> Self {
+        self.every = Some(every);
+        self
+    }
+
+    /// Go `Loop.once`: skip when ineligible, skip when another kernel holds
+    /// the lock, otherwise run the tick under the guard and hand the outcome
+    /// to the done callback before releasing it.
+    fn once(&self) {
+        if !self.gate.eligible() {
+            return;
+        }
+        let guard = match self.gate.claim() {
+            None => return,
+            Some(Err(_)) => return,
+            Some(Ok(guard)) => guard,
+        };
+        let outcome = (self.tick)();
+        if let Some(done) = &self.done {
+            done(&outcome);
+        }
+        drop(guard);
+    }
+
+    /// Go `Loop.Run`: blocks until the stop flag is set.
+    pub async fn run(self, stop: Arc<AtomicBool>) {
+        let every = self.every.unwrap_or(DEFAULT_EVERY);
+        let mut ticker = tokio::time::interval(every);
+        while !stop.load(Ordering::Relaxed) {
+            tokio::select! {
+                _ = ticker.tick() => self.once(),
+            }
+        }
+    }
+
+    /// Spawn the loop on the runtime; the caller owns the stop flag and drops
+    /// the handle at process exit, matching the host's fire-and-forget task.
+    pub fn spawn(self, stop: Arc<AtomicBool>) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(async move { self.run(stop).await })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use reasonix_core::filelock::FileLockError;
+    use std::sync::atomic::AtomicUsize;
 
     fn temp_dir(name: &str) -> PathBuf {
         let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp/assembly-host");
@@ -209,6 +293,143 @@ mod tests {
         assert!(
             !scheduler_store_dir(&state).exists(),
             "a kernel that may not schedule leaves the store alone"
+        );
+    }
+
+    #[tokio::test]
+    async fn loop_never_ticks_while_ineligible() {
+        let state = temp_dir("loop-ineligible");
+        let tray = Arc::new(std::sync::Mutex::new("off".to_owned()));
+        let panes = Arc::new(std::sync::Mutex::new(0usize));
+        let gate = Arc::new(gate(&state, tray.clone(), panes.clone()));
+        let ticks = Arc::new(AtomicUsize::new(0));
+        let counted = ticks.clone();
+        let loop_ = ScheduleLoop::new(
+            gate,
+            Arc::new(move || {
+                counted.fetch_add(1, Ordering::Relaxed);
+                TickOutcome::default()
+            }),
+            None,
+        )
+        .every(Duration::from_millis(5));
+        let stop = Arc::new(AtomicBool::new(false));
+        let handle = loop_.spawn(stop.clone());
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        stop.store(true, Ordering::Relaxed);
+        handle.await.expect("loop task joins");
+        assert_eq!(ticks.load(Ordering::Relaxed), 0);
+    }
+
+    #[tokio::test]
+    async fn loop_stands_by_while_another_kernel_holds_the_lock() {
+        let state = temp_dir("loop-lock-held");
+        let tray = Arc::new(std::sync::Mutex::new("auto".to_owned()));
+        let panes = Arc::new(std::sync::Mutex::new(0usize));
+        let _held = acquire_scheduler_lock(&state).expect("first lock");
+        let gate = Arc::new(gate(&state, tray, panes));
+        let ticks = Arc::new(AtomicUsize::new(0));
+        let counted = ticks.clone();
+        let loop_ = ScheduleLoop::new(
+            gate,
+            Arc::new(move || {
+                counted.fetch_add(1, Ordering::Relaxed);
+                TickOutcome::default()
+            }),
+            None,
+        )
+        .every(Duration::from_millis(5));
+        let stop = Arc::new(AtomicBool::new(false));
+        let handle = loop_.spawn(stop.clone());
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        stop.store(true, Ordering::Relaxed);
+        handle.await.expect("loop task joins");
+        assert_eq!(ticks.load(Ordering::Relaxed), 0);
+    }
+
+    #[tokio::test]
+    async fn loop_ticks_under_the_lock_and_releases_it() {
+        let state = temp_dir("loop-ticks");
+        let tray = Arc::new(std::sync::Mutex::new("auto".to_owned()));
+        let panes = Arc::new(std::sync::Mutex::new(0usize));
+        let gate = Arc::new(gate(&state, tray, panes));
+        let ticks = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::new(AtomicUsize::new(0));
+        let counted = ticks.clone();
+        let seen_count = seen.clone();
+        let loop_ = ScheduleLoop::new(
+            gate,
+            Arc::new(move || {
+                counted.fetch_add(1, Ordering::Relaxed);
+                TickOutcome::default()
+            }),
+            Some(Arc::new(move |_out| {
+                seen_count.fetch_add(1, Ordering::Relaxed);
+            })),
+        )
+        .every(Duration::from_millis(5));
+        let stop = Arc::new(AtomicBool::new(false));
+        let handle = loop_.spawn(stop.clone());
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        stop.store(true, Ordering::Relaxed);
+        handle.await.expect("loop task joins");
+        assert!(
+            ticks.load(Ordering::Relaxed) > 0,
+            "the loop ticked under the lock"
+        );
+        assert_eq!(
+            seen.load(Ordering::Relaxed),
+            ticks.load(Ordering::Relaxed),
+            "the done callback saw every tick"
+        );
+        // Every tick's guard is released: a fresh acquire succeeds afterward.
+        acquire_scheduler_lock(&state).expect("lock released after the ticks");
+    }
+
+    #[tokio::test]
+    async fn two_loops_on_one_lock_file_never_tick_together() {
+        let state = temp_dir("loop-two-kernels");
+        let tray = Arc::new(std::sync::Mutex::new("auto".to_owned()));
+        let panes = Arc::new(std::sync::Mutex::new(0usize));
+        let inside = Arc::new(AtomicUsize::new(0));
+        let overlap = Arc::new(AtomicUsize::new(0));
+        let ticks = Arc::new(AtomicUsize::new(0));
+        let mut handles = Vec::new();
+        let stops: Vec<_> = (0..2).map(|_| Arc::new(AtomicBool::new(false))).collect();
+        for _ in 0..2 {
+            let gate = Arc::new(gate(&state, tray.clone(), panes.clone()));
+            let inside = inside.clone();
+            let overlap = overlap.clone();
+            let ticks = ticks.clone();
+            let loop_ = ScheduleLoop::new(
+                gate,
+                Arc::new(move || {
+                    let at = inside.fetch_add(1, Ordering::SeqCst) + 1;
+                    if at > 1 {
+                        overlap.fetch_add(1, Ordering::SeqCst);
+                    }
+                    ticks.fetch_add(1, Ordering::Relaxed);
+                    std::thread::sleep(Duration::from_millis(12));
+                    inside.fetch_sub(1, Ordering::SeqCst);
+                    TickOutcome::default()
+                }),
+                None,
+            )
+            .every(Duration::from_millis(5));
+            handles.push(loop_.spawn(stops[handles.len()].clone()));
+        }
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        for stop in &stops {
+            stop.store(true, Ordering::Relaxed);
+        }
+        for h in handles {
+            h.await.expect("loop task joins");
+        }
+        assert!(ticks.load(Ordering::Relaxed) > 0, "both loops got a tick");
+        assert_eq!(
+            overlap.load(Ordering::Relaxed),
+            0,
+            "no two ticks overlap on one machine"
         );
     }
 }
