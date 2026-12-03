@@ -270,6 +270,46 @@ mod tests {
     }
 
     #[test]
+    fn a_read_that_does_not_reach_eof_certifies_only_partial() {
+        let views = FileViews::new();
+        views.record_read("stream.txt", b"prefix", 0, false, 10);
+        assert!(
+            views
+                .check_overwrite("stream.txt", b"other")
+                .unwrap_err()
+                .to_string()
+                .contains(ERR_FILE_NOT_FULLY_SEEN)
+        );
+    }
+
+    #[test]
+    fn the_line_limit_is_inclusive_but_a_longer_body_certifies_partial() {
+        let views = FileViews::new();
+        // Exactly `limit` lines still counts as seen in full.
+        let at_limit = b"a\nb\n";
+        views.record_read("at.txt", at_limit, 0, true, 2);
+        assert!(views.check_overwrite("at.txt", at_limit).is_ok());
+
+        // One line past the requested window must not certify the whole file.
+        views.record_read("over.txt", b"a\nb\nc", 0, true, 2);
+        assert!(
+            views
+                .check_overwrite("over.txt", b"z")
+                .unwrap_err()
+                .to_string()
+                .contains(ERR_FILE_NOT_FULLY_SEEN)
+        );
+    }
+
+    #[test]
+    fn a_body_at_the_view_cap_still_certifies_content() {
+        let views = FileViews::new();
+        let at_cap = vec![b'x'; MAX_VIEW_BYTES];
+        views.record_read("cap.txt", &at_cap, 0, true, 1_000_000);
+        assert!(views.check_overwrite("cap.txt", &at_cap).is_ok());
+    }
+
+    #[test]
     fn a_partial_read_does_not_downgrade_an_earlier_complete_observation() {
         let views = FileViews::new();
         views.saw("a.txt", b"full");
