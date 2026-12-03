@@ -199,10 +199,10 @@ impl MultiEditTool {
         if steps.is_empty() {
             return Err("edits must be a non-empty array".to_owned());
         }
-        let path = resolve_in(
-            &self.work_dir,
-            &resolve_session_temp(self.session_temp.as_deref(), path_arg),
-        );
+        // D2 asymmetry: unlike write_file, multi_edit's preview resolves only
+        // against work_dir (Go preview.go:111); the session-temp spelling is
+        // not expanded here.
+        let path = resolve_in(&self.work_dir, path_arg);
         confine_write(&self.roots, &self.hooks(), &path).map_err(|e| e.to_string())?;
 
         let src = self
@@ -235,7 +235,7 @@ impl MultiEditTool {
                     step.old_string.as_bytes(),
                     &buffer,
                     applied.matches,
-                    false,
+                    true,
                 ));
             }
         }

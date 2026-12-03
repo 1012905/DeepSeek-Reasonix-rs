@@ -133,10 +133,10 @@ impl EditFileTool {
         if old.is_empty() {
             return Err("old_string is required".to_owned());
         }
-        let path = resolve_in(
-            &self.work_dir,
-            &resolve_session_temp(self.session_temp.as_deref(), path_arg),
-        );
+        // D2 asymmetry: unlike write_file, edit_file's preview resolves only
+        // against work_dir (Go preview.go:69); the session-temp spelling is
+        // not expanded here.
+        let path = resolve_in(&self.work_dir, path_arg);
         confine_write(&self.roots, &self.hooks(), &path).map_err(|e| e.to_string())?;
 
         let src = self
