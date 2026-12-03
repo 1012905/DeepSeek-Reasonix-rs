@@ -223,6 +223,21 @@ pub trait Delegator: Send + Sync {
     ) -> Result<String, String>;
 }
 
+/// Observes one file mutation the agent's tool layer produces (Go: the
+/// unified mutation observer attached to the agent loop,
+/// `agent.go:530` `SetMutationObserver`). `None` leaves the spine unchanged.
+/// The seam rides the single-agent path; a subagent observer clones over the
+/// shared checkpoint store once the delegation runtime ports.
+pub trait MutationObserverSeam: Send + Sync {
+    /// Captured before a writer call runs (Go: `observeBeforeMutation`,
+    /// `path_effect.go:296`). The path is the previewed edit target; an
+    /// opaque writer that cannot describe a path never reaches this hook.
+    fn before_mutation(&self, tool: &str, path: &str);
+    /// Captured after the call finished (Go: `observeAfterMutation`,
+    /// `path_effect.go:348`), success or failure.
+    fn after_mutation(&self, tool: &str, path: &str);
+}
+
 /// The refusal a `None` delegation seam answers with (Go: the unknown-tool
 /// path — no `task` tool exists in the registry, so a call lands on the
 /// unknown-tool outcome; this code exists for a registry that advertises
