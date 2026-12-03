@@ -7,6 +7,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use reasonix_core::diff_build;
 use reasonix_core::fileencoding::Kind;
 use reasonix_core::fileutil::mkdir_all_mode;
 use serde_json::Value;
@@ -19,14 +20,16 @@ use super::editsource::{
 };
 use super::writeatomic::atomic_create_file;
 use super::writepaths::{resolve_in, resolve_session_temp};
-use crate::abi::{CallContext, Capability, CapabilitySet, PathWriter, Tool, ToolResult};
+use crate::abi::{
+    CallContext, Capability, CapabilitySet, PathWriter, PreviewChange, Previewer, Tool, ToolResult,
+};
 
 /// writefile.go `writeFile`. roots, when non-empty, confines the target to
 /// the workspace; guard rejects Reasonix session-data targets even inside
 /// the roots; workDir, when non-empty, is the directory a relative path
 /// resolves against. The zero-value instance is unconfined and is
 /// overridden per run by confine_writers.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct WriteFileTool {
     pub roots: Vec<String>,
     pub read_roots: Vec<String>,
@@ -163,6 +166,45 @@ impl WriteFileTool {
     }
 }
 
+impl WriteFileTool {
+    /// Preview mirrors `write`'s argument path up to the source read, then
+    /// reports the change without touching disk (Go `writeFile.Preview`,
+    /// preview.go:24). A missing file is a `create`; an existing one a `modify`.
+    fn preview_change(&self, args: &Value) -> Result<PreviewChange, String> {
+        let path_arg = args.get("path").and_then(Value::as_str).unwrap_or("");
+        let content = args.get("content").and_then(Value::as_str).unwrap_or("");
+        if path_arg.is_empty() {
+            return Err("path is required".to_owned());
+        }
+        let path = resolve_in(
+            &self.work_dir,
+            &resolve_session_temp(self.session_temp.as_deref(), path_arg),
+        );
+        confine_write(&self.roots, &self.hooks(), &path).map_err(|e| e.to_string())?;
+
+        let (src, had_prior) = source_for_write(
+            &self.read_roots,
+            &self.forbid_roots,
+            self.overlay.as_deref(),
+            &path,
+        )
+        .map_err(|e| e.to_string())?;
+        let old_text = String::from_utf8_lossy(&src.content).into_owned();
+        let kind = if had_prior { "modify" } else { "create" };
+        let built = diff_build::build_change(&path, &old_text, content);
+        Ok(PreviewChange {
+            path,
+            kind: kind.to_owned(),
+            old_text,
+            new_text: content.to_owned(),
+            added: built.added,
+            removed: built.removed,
+            diff: built.diff,
+            binary: built.binary,
+        })
+    }
+}
+
 /// Go `filepath.Dir`, empty and "." excluded.
 fn parent_dir(path: &str) -> Option<String> {
     let (parent, _) = super::pathgo::split(path);
@@ -179,6 +221,14 @@ impl Capability for PathWriterCap {}
 impl PathWriter for PathWriterCap {
     fn writes_named_paths(&self) -> bool {
         true
+    }
+}
+
+impl Capability for WriteFileTool {}
+
+impl Previewer for WriteFileTool {
+    fn preview(&self, _ctx: &CallContext, args: &Value) -> Result<PreviewChange, String> {
+        Self::preview_change(self, args)
     }
 }
 
@@ -211,10 +261,12 @@ impl Tool for WriteFileTool {
     }
 
     fn capabilities(&self) -> CapabilitySet {
-        CapabilitySet::default().with::<dyn PathWriter>(
-            "path_writer",
-            Arc::new(PathWriterCap) as Arc<dyn PathWriter>,
-        )
+        CapabilitySet::default()
+            .with::<dyn PathWriter>(
+                "path_writer",
+                Arc::new(PathWriterCap) as Arc<dyn PathWriter>,
+            )
+            .with::<dyn Previewer>("previewer", Arc::new(self.clone()) as Arc<dyn Previewer>)
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

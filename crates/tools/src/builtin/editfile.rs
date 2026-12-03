@@ -17,12 +17,16 @@ use super::editsource::{
 use super::fuzzyedit::{old_string_not_found_error, old_string_not_unique_error};
 use super::receipt::with_actual_post_write_receipts;
 use super::writepaths::{resolve_in, resolve_session_temp};
-use crate::abi::{CallContext, Capability, CapabilitySet, PathWriter, Tool, ToolResult};
+use reasonix_core::diff_build;
+
+use crate::abi::{
+    CallContext, Capability, CapabilitySet, PathWriter, PreviewChange, Previewer, Tool, ToolResult,
+};
 
 /// editfile.go `editFile`. roots confines the target to the workspace when
 /// non-empty; guard rejects Reasonix session-data targets; workDir, when
 /// non-empty, is the directory a relative path resolves against.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct EditFileTool {
     pub read_policy: EditReadPolicy,
     pub roots: Vec<String>,
@@ -115,6 +119,68 @@ impl EditFileTool {
     }
 }
 
+impl EditFileTool {
+    /// Preview mirrors `edit`'s uniqueness rule without writing (Go
+    /// `editFile.Preview`, preview.go:54): a missing or non-unique `old_string`
+    /// fails here too, so the preview never shows a change the call couldn't make.
+    fn preview_change(&self, args: &Value) -> Result<PreviewChange, String> {
+        let path_arg = args.get("path").and_then(Value::as_str).unwrap_or("");
+        let old = args.get("old_string").and_then(Value::as_str).unwrap_or("");
+        let new = args.get("new_string").and_then(Value::as_str).unwrap_or("");
+        if path_arg.is_empty() {
+            return Err("path is required".to_owned());
+        }
+        if old.is_empty() {
+            return Err("old_string is required".to_owned());
+        }
+        let path = resolve_in(
+            &self.work_dir,
+            &resolve_session_temp(self.session_temp.as_deref(), path_arg),
+        );
+        confine_write(&self.roots, &self.hooks(), &path).map_err(|e| e.to_string())?;
+
+        let src = self
+            .read_policy
+            .source(self.overlay.as_deref(), &path)
+            .map_err(|e| e.to_string())?;
+        let content = String::from_utf8_lossy(&src.content).into_owned();
+
+        let applied = apply_old_string_edit(&src.content, old.as_bytes(), new.as_bytes(), false);
+        match applied.applied {
+            1 => {}
+            0 => {
+                return Err(old_string_not_found_error(
+                    &path,
+                    old.as_bytes(),
+                    &src.content,
+                ));
+            }
+            _ => {
+                return Err(old_string_not_unique_error(
+                    &path,
+                    old.as_bytes(),
+                    &src.content,
+                    applied.matches,
+                    false,
+                ));
+            }
+        }
+
+        let updated = String::from_utf8_lossy(&applied.updated).into_owned();
+        let built = diff_build::build_change(&path, &content, &updated);
+        Ok(PreviewChange {
+            path,
+            kind: "modify".to_owned(),
+            old_text: content,
+            new_text: updated,
+            added: built.added,
+            removed: built.removed,
+            diff: built.diff,
+            binary: built.binary,
+        })
+    }
+}
+
 struct PathWriterCap;
 
 impl Capability for PathWriterCap {}
@@ -122,6 +188,14 @@ impl Capability for PathWriterCap {}
 impl PathWriter for PathWriterCap {
     fn writes_named_paths(&self) -> bool {
         true
+    }
+}
+
+impl Capability for EditFileTool {}
+
+impl Previewer for EditFileTool {
+    fn preview(&self, _ctx: &CallContext, args: &Value) -> Result<PreviewChange, String> {
+        Self::preview_change(self, args)
     }
 }
 
@@ -155,10 +229,12 @@ impl Tool for EditFileTool {
     }
 
     fn capabilities(&self) -> CapabilitySet {
-        CapabilitySet::default().with::<dyn PathWriter>(
-            "path_writer",
-            Arc::new(PathWriterCap) as Arc<dyn PathWriter>,
-        )
+        CapabilitySet::default()
+            .with::<dyn PathWriter>(
+                "path_writer",
+                Arc::new(PathWriterCap) as Arc<dyn PathWriter>,
+            )
+            .with::<dyn Previewer>("previewer", Arc::new(self.clone()) as Arc<dyn Previewer>)
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

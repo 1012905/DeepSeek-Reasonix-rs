@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use reasonix_core::fileencoding::{Kind, detect_and_decode};
-use reasonix_tools::abi::{CallContext, Tool};
+use reasonix_tools::abi::{CallContext, PreviewChange, Previewer, Tool};
 use reasonix_tools::builtin::{
     CODE_OVERWRITE_READ_FORBIDDEN, CODE_OVERWRITE_READ_OUTSIDE_SCOPE, FileOverlay, FileViewsHook,
     OVERWRITE_READ_ACCESS_DENIED_MESSAGE, WriteFileTool, encode,
@@ -422,4 +422,50 @@ fn test_write_file_schema_matches_go() {
         })
     );
     assert!(!t.read_only());
+}
+
+fn preview(t: &WriteFileTool, args: &serde_json::Value) -> Result<PreviewChange, String> {
+    t.capabilities()
+        .get::<dyn Previewer>()
+        .expect("write_file must expose the Previewer capability")
+        .preview(&CallContext::new(), args)
+}
+
+#[test]
+fn test_write_file_preview_create_leaves_disk_untouched() {
+    let (_guard, dir) = testdir("writefile-preview-create");
+    let f = Path::new(&dir).join("new.txt");
+    let args = json!({"path": f, "content": "new line\nsecond line\n"});
+    let change = preview(&tool(), &args).unwrap();
+    assert_eq!(change.kind, "create");
+    assert!(change.old_text.is_empty());
+    assert_eq!(change.new_text, "new line\nsecond line\n");
+    assert_eq!(change.added, 2);
+    assert_eq!(change.removed, 0);
+    assert!(change.diff.contains("+new line") && change.diff.contains("+second line"));
+    assert!(!f.exists(), "preview must not create the file");
+}
+
+#[test]
+fn test_write_file_preview_modify_reports_prior_and_diff() {
+    let (_guard, dir) = testdir("writefile-preview-modify");
+    let f = Path::new(&dir).join("existing.txt");
+    std::fs::write(&f, "old line\nkeep me\n").unwrap();
+    let args = json!({"path": f, "content": "new line\nkeep me\n"});
+    let change = preview(&tool(), &args).unwrap();
+    assert_eq!(change.kind, "modify");
+    assert_eq!(change.old_text, "old line\nkeep me\n");
+    assert_eq!(change.new_text, "new line\nkeep me\n");
+    assert!(change.diff.contains("-old line") && change.diff.contains("+new line"));
+    assert_eq!(
+        std::fs::read(&f).unwrap(),
+        b"old line\nkeep me\n",
+        "preview must not overwrite the file"
+    );
+}
+
+#[test]
+fn test_write_file_preview_missing_path_fails() {
+    let err = preview(&tool(), &json!({"content": "x"})).unwrap_err();
+    assert!(err.contains("path is required"), "{err}");
 }

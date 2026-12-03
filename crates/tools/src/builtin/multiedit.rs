@@ -20,7 +20,11 @@ use super::fuzzyedit::{
 };
 use super::receipt::with_actual_post_write_receipts;
 use super::writepaths::{resolve_in, resolve_session_temp};
-use crate::abi::{CallContext, Capability, CapabilitySet, PathWriter, Tool, ToolResult};
+use reasonix_core::diff_build;
+
+use crate::abi::{
+    CallContext, Capability, CapabilitySet, PathWriter, PreviewChange, Previewer, Tool, ToolResult,
+};
 
 /// multiedit.go `editStep`: one edit in a multi_edit operation. Mirrors
 /// edit_file's args plus a per-step replace_all toggle so a single call
@@ -54,7 +58,7 @@ impl EditStep {
 }
 
 /// multiedit.go `multiEdit`.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct MultiEditTool {
     pub read_policy: EditReadPolicy,
     pub roots: Vec<String>,
@@ -178,6 +182,80 @@ impl MultiEditTool {
     }
 }
 
+impl MultiEditTool {
+    /// Preview replays the edit steps against an in-memory buffer and fails fast at
+    /// the first step that could not apply (Go `multiEdit.Preview`, preview.go:115);
+    /// the buffer never touches disk.
+    fn preview_change(&self, args: &Value) -> Result<PreviewChange, String> {
+        let path_arg = args.get("path").and_then(Value::as_str).unwrap_or("");
+        if path_arg.is_empty() {
+            return Err("path is required".to_owned());
+        }
+        let steps: Vec<EditStep> = args
+            .get("edits")
+            .and_then(Value::as_array)
+            .map(|arr| arr.iter().map(EditStep::parse).collect())
+            .unwrap_or_default();
+        if steps.is_empty() {
+            return Err("edits must be a non-empty array".to_owned());
+        }
+        let path = resolve_in(
+            &self.work_dir,
+            &resolve_session_temp(self.session_temp.as_deref(), path_arg),
+        );
+        confine_write(&self.roots, &self.hooks(), &path).map_err(|e| e.to_string())?;
+
+        let src = self
+            .read_policy
+            .source(self.overlay.as_deref(), &path)
+            .map_err(|e| e.to_string())?;
+        let original = src.content.clone();
+        let mut buffer = original.clone();
+        for (index, step) in steps.iter().enumerate() {
+            if step.old_string.is_empty() {
+                return Err(format!("edits[{index}].old_string is required"));
+            }
+            let applied = apply_old_string_edit(
+                &buffer,
+                step.old_string.as_bytes(),
+                step.new_string.as_bytes(),
+                step.replace_all,
+            );
+            if applied.applied > 0 && (step.replace_all || applied.applied == 1) {
+                buffer = applied.updated;
+            } else if applied.matches == 0 {
+                return Err(old_string_not_found_error(
+                    &path,
+                    step.old_string.as_bytes(),
+                    &buffer,
+                ));
+            } else {
+                return Err(old_string_not_unique_error(
+                    &path,
+                    step.old_string.as_bytes(),
+                    &buffer,
+                    applied.matches,
+                    false,
+                ));
+            }
+        }
+
+        let old_text = String::from_utf8_lossy(&original).into_owned();
+        let new_text = String::from_utf8_lossy(&buffer).into_owned();
+        let built = diff_build::build_change(&path, &old_text, &new_text);
+        Ok(PreviewChange {
+            path,
+            kind: "modify".to_owned(),
+            old_text,
+            new_text,
+            added: built.added,
+            removed: built.removed,
+            diff: built.diff,
+            binary: built.binary,
+        })
+    }
+}
+
 struct PathWriterCap;
 
 impl Capability for PathWriterCap {}
@@ -185,6 +263,14 @@ impl Capability for PathWriterCap {}
 impl PathWriter for PathWriterCap {
     fn writes_named_paths(&self) -> bool {
         true
+    }
+}
+
+impl Capability for MultiEditTool {}
+
+impl Previewer for MultiEditTool {
+    fn preview(&self, _ctx: &CallContext, args: &Value) -> Result<PreviewChange, String> {
+        Self::preview_change(self, args)
     }
 }
 
@@ -230,10 +316,12 @@ impl Tool for MultiEditTool {
     }
 
     fn capabilities(&self) -> CapabilitySet {
-        CapabilitySet::default().with::<dyn PathWriter>(
-            "path_writer",
-            Arc::new(PathWriterCap) as Arc<dyn PathWriter>,
-        )
+        CapabilitySet::default()
+            .with::<dyn PathWriter>(
+                "path_writer",
+                Arc::new(PathWriterCap) as Arc<dyn PathWriter>,
+            )
+            .with::<dyn Previewer>("previewer", Arc::new(self.clone()) as Arc<dyn Previewer>)
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
