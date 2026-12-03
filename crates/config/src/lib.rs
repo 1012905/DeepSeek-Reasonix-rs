@@ -151,7 +151,7 @@ pub use observability::{ObservabilitySection, OtlpSection};
 pub use paths::{
     auto_workspace_dir, cache_dir, delivery_worktree_dir, expand_vars, locks_dir, memory_lock_dir,
     reasonix_home_dir, reasonix_state_dir, repair_mutation_lock_dir, user_config_path,
-    workspace_lease_dir,
+    user_credentials_path, workspace_lease_dir,
 };
 pub use peers::PeersSection;
 pub use plugin::{PluginEntry, PluginSource, normalize_plugin_command_line};
