@@ -1,12 +1,15 @@
 //! Tasks extension (§27; Go `task_driver.go`, `task_job.go`).
 //!
 //! A server's poll hint is its word, so it is clamped: too short is a hot loop
-//! against someone else's server, too long leaves a finished task unseen. The
-//! poll loop itself, the input answering, the cooperative cancel and the
-//! background promotion ride the live client and the job-manager seam; this
-//! slice owns the bounds, the decode shape, the status table and the typed
-//! failure identities.
+//! against someone else's server, too long leaves a finished task unseen.
+//!
+//! Boundary: ext owns the bounds, the decode shape, the status table, the typed
+//! failure identities, the inline/background slot accounting, the follow-outcome
+//! classifier and the `TaskJobStarter` port the tool layer binds. The poll loop,
+//! the input answering through the host elicitation path, the cooperative cancel
+//! and the job registry lifecycle ride the live client assembly.
 
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -47,6 +50,131 @@ pub const ERR_MCP_TASK_UNKNOWN_STATUS: &str =
     "MCP task reported a status this client does not know";
 /// A server that wants the tasks extension from a client that did not declare it.
 pub const ERR_MCP_TASK_UNSUPPORTED: &str = "MCP server requires the tasks extension";
+
+/// One promoted-task run handed to the host starter. The closure writes its own
+/// progress, then returns the result text; the host owns the job registry and
+/// its lifecycle (Go `promoteTask` closure, `task_job.go:32-46`).
+pub type TaskJobRun = Box<
+    dyn FnOnce(&mut dyn std::io::Write) -> Result<String, Box<dyn std::error::Error + Send + Sync>>
+        + Send,
+>;
+
+/// Host port that promotes a task into a background job. ext declares the seam
+/// only: the tool layer binds its `BackgroundStarter` to it at assembly, so
+/// reasonix-ext never depends on reasonix-tools.
+pub trait TaskJobStarter: Send + Sync {
+    /// Runs `run` as a background job of `kind`, labelled `label`, and returns
+    /// the host-minted id the model addresses the job by.
+    fn start(&self, kind: &str, label: &str, run: TaskJobRun) -> String;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SlotPool {
+    Inline,
+    Background,
+}
+
+/// Per-server task slot bookkeeping (Go `taskState`, `task_driver.go:45-77`).
+/// Inline and promoted jobs draw from SEPARATE caps: a promoted job outlives the
+/// call and must not hold an inline slot. The slots are pure in-process
+/// accounting; the live driver, its wait queue and the job lifecycle ride the
+/// host assembly.
+#[derive(Debug, Default)]
+pub struct TaskSlots {
+    inner: Mutex<SlotInner>,
+}
+
+#[derive(Debug, Default)]
+struct SlotInner {
+    inline: usize,
+    background: usize,
+}
+
+impl TaskSlots {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    /// Takes an inline slot. The driver blocks on its own wait queue when none
+    /// is free; this seam only answers the non-blocking take.
+    pub fn try_acquire_inline(self: &Arc<Self>) -> Option<SlotPermit> {
+        self.take(SlotPool::Inline)
+    }
+
+    /// Reserves a background slot without waiting; `None` when the server
+    /// already has the most it may promote (Go `reserveBackground`).
+    pub fn reserve_background(self: &Arc<Self>) -> Option<SlotPermit> {
+        self.take(SlotPool::Background)
+    }
+
+    fn take(self: &Arc<Self>, pool: SlotPool) -> Option<SlotPermit> {
+        let mut inner = self.inner.lock().unwrap();
+        let count = match pool {
+            SlotPool::Inline => &mut inner.inline,
+            SlotPool::Background => &mut inner.background,
+        };
+        if *count >= MAX_CONCURRENT_TASKS {
+            return None;
+        }
+        *count += 1;
+        Some(SlotPermit {
+            slots: self.clone(),
+            pool,
+        })
+    }
+}
+
+/// A held slot; dropping the permit releases it.
+#[derive(Debug)]
+pub struct SlotPermit {
+    slots: Arc<TaskSlots>,
+    pool: SlotPool,
+}
+
+impl Drop for SlotPermit {
+    fn drop(&mut self) {
+        let mut inner = self.slots.inner.lock().unwrap();
+        let count = match self.pool {
+            SlotPool::Inline => &mut inner.inline,
+            SlotPool::Background => &mut inner.background,
+        };
+        *count = count.saturating_sub(1);
+    }
+}
+
+/// The follow-loop decision the driver reads off one decoded task (Go
+/// `followTask` switch, `task_driver.go:164-195`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FollowOutcome {
+    Completed,
+    CompletedWithoutResult,
+    Failed { rpc_code: i64 },
+    Cancelled,
+    InputRequired,
+    Working,
+    UnknownStatus,
+}
+
+/// Classifies a decoded task into the follow-loop decision. The transport
+/// poll, the input answering and the cancel call stay with the host driver.
+pub fn follow_outcome(task: &McpTask) -> FollowOutcome {
+    match classify_task_status(&task.status) {
+        TaskStatus::Completed => {
+            if task.result.is_null() {
+                FollowOutcome::CompletedWithoutResult
+            } else {
+                FollowOutcome::Completed
+            }
+        }
+        TaskStatus::Failed => FollowOutcome::Failed {
+            rpc_code: task.error.as_ref().map(|e| e.code).unwrap_or(0),
+        },
+        TaskStatus::Cancelled => FollowOutcome::Cancelled,
+        TaskStatus::InputRequired => FollowOutcome::InputRequired,
+        TaskStatus::Working => FollowOutcome::Working,
+        TaskStatus::Unknown => FollowOutcome::UnknownStatus,
+    }
+}
 
 /// Clamps a server's `pollIntervalMs` hint. The comparison happens in
 /// milliseconds: converting a huge hint to a duration first would wrap it
@@ -155,6 +283,83 @@ mod tests {
         assert_eq!(task.status, "working");
         assert_eq!(task.poll_ms, Some(60_000));
         assert!(task.input_requests.contains_key("roots"));
+    }
+
+    #[test]
+    fn slots_cap_inline_and_background_separately() {
+        let slots = TaskSlots::new();
+        let inline: Vec<_> = (0..MAX_CONCURRENT_TASKS)
+            .map(|_| slots.try_acquire_inline().expect("inline slot"))
+            .collect();
+        assert!(slots.try_acquire_inline().is_none(), "inline cap enforced");
+        // The full inline pool never backs up the background pool.
+        let background: Vec<_> = (0..MAX_CONCURRENT_TASKS)
+            .map(|_| slots.reserve_background().expect("background slot"))
+            .collect();
+        assert!(
+            slots.reserve_background().is_none(),
+            "background cap enforced"
+        );
+        drop(inline);
+        assert!(
+            slots.try_acquire_inline().is_some(),
+            "inline slots reopen on release"
+        );
+        drop(background);
+        assert!(
+            slots.reserve_background().is_some(),
+            "background slots reopen on release"
+        );
+    }
+
+    #[test]
+    fn follow_outcome_classifies_every_status_the_driver_switches_on() {
+        let decoded = |raw: &[u8]| McpTask::decode(raw).expect("decodes");
+        assert_eq!(
+            follow_outcome(&decoded(br#"{"status":"completed","result":{"x":1}}"#)),
+            FollowOutcome::Completed
+        );
+        assert_eq!(
+            follow_outcome(&decoded(br#"{"status":"completed"}"#)),
+            FollowOutcome::CompletedWithoutResult
+        );
+        assert_eq!(
+            follow_outcome(&decoded(br#"{"status":"failed","error":{"code":-32001}}"#)),
+            FollowOutcome::Failed { rpc_code: -32001 }
+        );
+        assert_eq!(
+            follow_outcome(&decoded(br#"{"status":"failed"}"#)),
+            FollowOutcome::Failed { rpc_code: 0 }
+        );
+        assert_eq!(
+            follow_outcome(&decoded(br#"{"status":"cancelled"}"#)),
+            FollowOutcome::Cancelled
+        );
+        assert_eq!(
+            follow_outcome(&decoded(br#"{"status":"input_required"}"#)),
+            FollowOutcome::InputRequired
+        );
+        assert_eq!(
+            follow_outcome(&decoded(br#"{"status":"working"}"#)),
+            FollowOutcome::Working
+        );
+        assert_eq!(
+            follow_outcome(&decoded(br#"{"status":"paused"}"#)),
+            FollowOutcome::UnknownStatus
+        );
+    }
+
+    #[test]
+    fn a_starter_returns_the_host_minted_id() {
+        struct Recording;
+        impl TaskJobStarter for Recording {
+            fn start(&self, _kind: &str, _label: &str, _run: TaskJobRun) -> String {
+                "job-7".to_string()
+            }
+        }
+        let starter = Recording;
+        let id = starter.start("mcp_task", "s.tool", Box::new(|_w| Ok(String::new())));
+        assert_eq!(id, "job-7");
     }
 
     #[test]

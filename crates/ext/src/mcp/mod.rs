@@ -23,6 +23,7 @@ pub mod lifecycle;
 pub mod naming;
 pub mod notifications;
 pub mod oauth;
+pub mod projection;
 pub mod prompts;
 pub mod reconnect;
 pub mod registration_scope;
@@ -117,6 +118,7 @@ pub use oauth::{
     AuthorizationRequest, BearerChallenge, OAuthError, OAuthState, OAuthUrl,
     ProtectedResourceMetadata, TokenResponse,
 };
+pub use projection::{ProjectedSpec, SecretField, SecretRisk, literal_secret_risks, project_spec};
 pub use prompts::{
     Prompt, PromptArg, flatten_prompt_messages, list_prompts, positional_arguments, prompt_command,
     prompt_get_params,
@@ -158,9 +160,10 @@ pub use status::{
 };
 pub use tasks::{
     DEFAULT_TASK_POLL, ERR_MCP_TASK_CANCELLED, ERR_MCP_TASK_FAILED, ERR_MCP_TASK_GONE,
-    ERR_MCP_TASK_UNKNOWN_STATUS, ERR_MCP_TASK_UNSUPPORTED, MAX_CONCURRENT_TASKS, MAX_TASK_POLL,
-    MAX_TASK_POLL_ERRORS, MIN_TASK_POLL, McpTask, TASK_CANCEL_GRACE, TASK_JOB_CEILING, TaskStatus,
-    clamp_task_poll, classify_task_status,
+    ERR_MCP_TASK_UNKNOWN_STATUS, ERR_MCP_TASK_UNSUPPORTED, FollowOutcome, MAX_CONCURRENT_TASKS,
+    MAX_TASK_POLL, MAX_TASK_POLL_ERRORS, MIN_TASK_POLL, McpTask, SlotPermit, TASK_CANCEL_GRACE,
+    TASK_JOB_CEILING, TaskJobRun, TaskJobStarter, TaskSlots, TaskStatus, clamp_task_poll,
+    classify_task_status, follow_outcome,
 };
 pub use toolpin::{
     AcceptError, HeldClass, HeldTool, PinJudgment, ToolPins, accept_held_tools, held_digest,
