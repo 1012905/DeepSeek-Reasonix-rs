@@ -33,6 +33,7 @@ use crate::skills::SkillsSection;
 use crate::statusline::StatuslineSection;
 use crate::tools::ToolsSection;
 use crate::ui::UiSection;
+use crate::unparsed::UnparsedFile;
 
 /// The config schema marker a fresh file carries (pricing.go freshConfigVersion).
 pub const FRESH_CONFIG_VERSION: i64 = 12;
@@ -107,6 +108,11 @@ pub struct Config {
     /// load). Not part of the TOML surface.
     #[serde(skip)]
     pub load_warnings: Vec<String>,
+    /// The file this edit-load recovered from, when the held values are
+    /// defaults rather than the file's own (unparsed.go Config.Unparsed). Not
+    /// part of the TOML surface.
+    #[serde(skip)]
+    pub edit_load_error: Option<UnparsedFile>,
 }
 
 impl Default for Config {
@@ -155,6 +161,7 @@ impl Config {
             statusline: StatuslineSection::default(),
             storage: BTreeMap::new(),
             load_warnings: Vec::new(),
+            edit_load_error: None,
         }
     }
 
