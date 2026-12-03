@@ -20,6 +20,7 @@ use reasonix_agent::seams::{SteerInbox, TranscriptSaver};
 use reasonix_agent::sink::Sink;
 use reasonix_agent::{Agent, TurnError};
 use reasonix_contract::eventwire::event::Event;
+use reasonix_contract::eventwire::extension::ExtensionSurface;
 use reasonix_provider::Client;
 use reasonix_state::sessionstore::{Session, new_session_path};
 use reasonix_tools::Registry;
@@ -249,6 +250,16 @@ impl TurnController {
     /// `Controller.PendingPrompt`).
     pub fn pending_prompt(&self) -> bool {
         !self.pending_prompts().is_empty()
+    }
+
+    /// The live extension surfaces this controller shows (Go
+    /// `ctl.ExtensionSurfaces()`). No extension UI hub is installed on this
+    /// controller yet, so the list is empty; the accessor is the seam the ext
+    /// hub installs onto once assembly wires it. The surface replay merges
+    /// whatever it returns on top of the persisted fold, live winning for a
+    /// shared `plugin\x00surface` key.
+    pub fn extension_surfaces(&self) -> Vec<ExtensionSurface> {
+        Vec::new()
     }
 
     /// Re-emits every pending prompt to the composed sink (Go
@@ -503,6 +514,10 @@ impl Controller for TurnController {
 
     fn workspace_root(&self) -> String {
         self.workspace_root.clone()
+    }
+
+    fn extension_surfaces(&self) -> Vec<ExtensionSurface> {
+        self.extension_surfaces()
     }
 }
 
