@@ -22,7 +22,7 @@ use reasonix_contract::eventwire::vocab::extension_surface;
 use reasonix_session::controller::Controller as _;
 use reasonix_session::turns::TurnController;
 
-use crate::refuse::{Reason, TRAJECTORY_UNREADABLE, refuse_response};
+use crate::refuse::{Reason, SURFACE_REPLAY_UNREADABLE, TRAJECTORY_UNREADABLE, refuse_response};
 use crate::router::write_json;
 
 /// A runaway turn must not fill the disk (Go `wireLogMaxBytes`).
@@ -347,6 +347,107 @@ fn unreadable(detail: &str) -> Response {
     )
 }
 
+/// Go `replayDropped`: a surface frame was refused after the log reached its cap.
+const REPLAY_DROPPED: &str = "dropped";
+
+/// Go `surfaceReplay`: the surfaces the session had, and whether the replay
+/// can say that is all of them.
+#[derive(Debug, Serialize)]
+struct SurfaceReplay {
+    surfaces: Vec<ExtensionSurface>,
+    #[serde(rename = "incomplete", skip_serializing_if = "String::is_empty")]
+    incomplete: String,
+}
+
+/// Go `s.extensionSurfaces`: fold persisted ExtensionSurface frames into the
+/// replay read model. A frame keeps identity only; its plugin content never
+/// enters the log, so a replayed surface reads as expired.
+pub fn surface_replay(wire: &WireLog, session_path: &str) -> Response {
+    if session_path.is_empty() {
+        return write_json(&SurfaceReplay {
+            surfaces: Vec::new(),
+            incomplete: String::new(),
+        });
+    }
+    let _guard = wire.lock();
+    let data = match std::fs::read(session_wire_log(session_path)) {
+        Ok(data) => data,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(err) => return surface_unreadable(&err.to_string()),
+    };
+    let meta = match read_wire_log_meta(&session_wire_log_meta(session_path)) {
+        Ok(meta) => meta,
+        Err(err) => return surface_unreadable(&err.to_string()),
+    };
+    let mut found: std::collections::BTreeMap<String, ExtensionSurface> =
+        std::collections::BTreeMap::new();
+    for line in String::from_utf8_lossy(&data).lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let ev: Event = match serde_json::from_str(line) {
+            Ok(ev) => ev,
+            Err(_) => return surface_unreadable("the wire log holds a line that is not JSON"),
+        };
+        let Some(surface) = ev.extension else {
+            continue;
+        };
+        if surface.kind == extension_surface::NOTIFICATION {
+            continue;
+        }
+        let key = format!("{}\x00{}", surface.plugin_id, surface.surface_id);
+        found.insert(
+            key,
+            ExtensionSurface {
+                code: extension_surface::EXPIRED.to_owned(),
+                plugin_id: surface.plugin_id,
+                surface_id: surface.surface_id,
+                session_id: surface.session_id,
+                generation: surface.generation,
+                kind: surface.kind,
+                ..Default::default()
+            },
+        );
+    }
+    // Live surfaces (Go `ctl.ExtensionSurfaces()`) merge on top once the live
+    // surface registry is ported; the persisted fold is what this row pins.
+    let incomplete = if meta.surfaces_dropped {
+        REPLAY_DROPPED.to_owned()
+    } else {
+        String::new()
+    };
+    write_json(&SurfaceReplay {
+        surfaces: found.into_values().collect(),
+        incomplete,
+    })
+}
+
+fn surface_unreadable(detail: &str) -> Response {
+    refuse_response(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        &Reason::new(SURFACE_REPLAY_UNREADABLE, detail.to_owned()),
+    )
+}
+
+/// `GET /extensions/surfaces` (extensions.go:15), one per runtime.
+pub(crate) fn surface_routes(
+    wire: Arc<WireLog>,
+    ctrl: Option<Arc<TurnController>>,
+) -> axum::Router {
+    axum::Router::new()
+        .route(
+            "/extensions/surfaces",
+            get(read_surfaces).fallback(wrong_method),
+        )
+        .with_state((wire, ctrl))
+}
+
+async fn read_surfaces(
+    State((wire, ctrl)): State<(Arc<WireLog>, Option<Arc<TurnController>>)>,
+) -> Response {
+    surface_replay(&wire, &recorded_session(&ctrl))
+}
+
 /// `GET /trajectory` (routes.go:92), one per runtime, beside the event stream
 /// it mirrors.
 pub(crate) fn trajectory_routes(
@@ -608,6 +709,120 @@ mod tests {
         let (status, body) = read(response).await;
         assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
         assert_eq!(body["code"], crate::refuse::METHOD_NOT_ALLOWED);
+    }
+
+    #[tokio::test]
+    async fn persisted_surfaces_fold_to_expired_identity_and_sort_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = temp_session(dir.path(), "s7");
+        let wire = WireLog::new();
+        let view = serde_json::to_vec(&json!({
+            "kind": "extension_surface",
+            "extension": {"pluginId": "alpha", "surfaceId": "view", "sessionId": "ss", "generation": 3, "kind": "view", "view": {"body": [{"kind": "text", "value": "PRIVATE"}]}}
+        }))
+        .unwrap();
+        let form = serde_json::to_vec(&json!({
+            "kind": "extension_surface",
+            "extension": {"pluginId": "beta", "surfaceId": "form", "kind": "form", "form": {"fields": [{"key": "secret", "default": "SECRET"}]}}
+        }))
+        .unwrap();
+        let notification = serde_json::to_vec(&json!({
+            "kind": "extension_status",
+            "extension": {"pluginId": "beta", "surfaceId": "toast", "kind": "notification"}
+        }))
+        .unwrap();
+        wire.write(&session, &view);
+        wire.write(&session, &form);
+        wire.write(&session, &notification);
+
+        let response = surface_replay(&wire, &session);
+        let (status, body) = read(response).await;
+        assert_eq!(status, StatusCode::OK);
+        let surfaces = body["surfaces"].as_array().unwrap();
+        assert_eq!(surfaces.len(), 2);
+        assert_eq!(surfaces[0]["pluginId"], "alpha");
+        assert_eq!(surfaces[0]["surfaceId"], "view");
+        assert_eq!(surfaces[0]["code"], "surface.expired");
+        assert!(surfaces[0].get("view").is_none(), "the payload is gone");
+        assert_eq!(surfaces[1]["pluginId"], "beta");
+        assert_eq!(surfaces[1]["surfaceId"], "form");
+        assert!(surfaces[1].get("form").is_none());
+        assert_eq!(body["incomplete"], Value::Null);
+    }
+
+    #[tokio::test]
+    async fn incomplete_is_dropped_only_when_a_surface_frame_was_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = temp_session(dir.path(), "s8");
+        let wire = WireLog::new();
+        wire.write(
+            &session,
+            serde_json::to_vec(&json!({"kind": "message"}))
+                .unwrap()
+                .as_slice(),
+        );
+        // A plain truncation witness says only the log was cut; no surface was
+        // refused, so the replay must not warn about surfaces.
+        std::fs::write(session_wire_log_meta(&session), "{\"truncated\":true}").unwrap();
+        let (_, body) = read(surface_replay(&wire, &session)).await;
+        assert_eq!(body["incomplete"], Value::Null);
+
+        // A surface frame among the refusals marks the replay incomplete.
+        std::fs::write(
+            session_wire_log_meta(&session),
+            "{\"truncated\":true,\"surfacesDropped\":true}",
+        )
+        .unwrap();
+        let (_, body) = read(surface_replay(&wire, &session)).await;
+        assert_eq!(body["incomplete"], "dropped");
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_surface_history_is_a_typed_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = temp_session(dir.path(), "s9");
+        std::fs::write(session_wire_log(&session), "{not json}\n").unwrap();
+        let response = surface_replay(&WireLog::new(), &session);
+        let (status, body) = read(response).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(body["code"], SURFACE_REPLAY_UNREADABLE);
+
+        let session2 = temp_session(dir.path(), "s10");
+        std::fs::write(session_wire_log_meta(&session2), "{not json").unwrap();
+        let response2 = surface_replay(&WireLog::new(), &session2);
+        let (status2, body2) = read(response2).await;
+        assert_eq!(status2, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(body2["code"], SURFACE_REPLAY_UNREADABLE);
+    }
+
+    #[tokio::test]
+    async fn a_missing_log_is_an_empty_replay() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = temp_session(dir.path(), "s11");
+        let response = surface_replay(&WireLog::new(), &session);
+        let (status, body) = read(response).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body["surfaces"].as_array().unwrap().is_empty());
+        assert_eq!(body["incomplete"], Value::Null);
+    }
+
+    #[tokio::test]
+    async fn the_mounted_surface_route_answers_the_read_model() {
+        use tower::ServiceExt as _;
+        let router = surface_routes(Arc::new(WireLog::new()), None);
+        let response = router
+            .oneshot(
+                axum::extract::Request::builder()
+                    .method(axum::http::Method::GET)
+                    .uri("/extensions/surfaces")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .expect("router call");
+        let (status, body) = read(response).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body["surfaces"].as_array().unwrap().is_empty());
     }
 
     async fn read(response: Response) -> (StatusCode, Value) {

@@ -381,7 +381,11 @@ pub(crate) fn runtime_routes(
         ))
         .merge(crate::commands::command_routes(ctrl.clone()))
         .merge(crate::status::status_routes(ctrl.clone()))
-        .merge(crate::wirelog::trajectory_routes(wire, ctrl))
+        .merge(crate::wirelog::trajectory_routes(
+            wire.clone(),
+            ctrl.clone(),
+        ))
+        .merge(crate::wirelog::surface_routes(wire, ctrl))
 }
 
 /// Go `s.sessions` (sessions_list.go): the runtime's own workspace names
