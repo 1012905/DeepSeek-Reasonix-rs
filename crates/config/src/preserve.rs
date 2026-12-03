@@ -1029,4 +1029,40 @@ mod tests {
         let kept = fs::read_to_string(backup).unwrap();
         assert_eq!(kept, seed);
     }
+
+    #[test]
+    fn an_unknown_scalar_key_survives_a_sibling_change_verbatim() {
+        let dir = temp_dir("preserve-unknown-key");
+        let resolved = dir.path().join("config.toml");
+        let seed = "future_key = \"kept\"\nlanguage = \"zh\"\n";
+        fs::write(&resolved, seed).unwrap();
+
+        let mut cfg = load_user_config_text(seed).expect("seed loads");
+        cfg.language = "ja".to_owned();
+
+        let body = user_config_body(&cfg, &resolved, &resolved).expect("body");
+        assert!(body.body.contains("future_key = \"kept\""));
+        assert_eq!(
+            body.body,
+            seed.replace("language = \"zh\"", "language = \"ja\"")
+        );
+    }
+
+    #[test]
+    fn a_failing_write_leaves_the_original_file_untouched() {
+        let dir = temp_dir("preserve-write-fail");
+        let resolved = dir.path().join("config.toml");
+        let seed = "language = \"zh\"\nfuture_key = 1\n";
+        fs::write(&resolved, seed).unwrap();
+
+        let mut cfg = load_user_config_text(seed).expect("seed loads");
+        cfg.language = "ja".to_owned();
+
+        let result = write_user_config(&cfg, &resolved, &resolved, |_body| -> Result<(), String> {
+            Err("disk full".to_owned())
+        });
+        assert!(result.is_err());
+        // The atomic write never ran, so the on-disk bytes are the prior seed.
+        assert_eq!(fs::read_to_string(&resolved).unwrap(), seed);
+    }
 }

@@ -516,4 +516,45 @@ api_key_env = "SECOND_KEY"
         let sources = vec![(EntrySource::User, &user_access)];
         assert_eq!(merge_provider_access(&sources), Some(Vec::new()));
     }
+
+    #[test]
+    fn provider_access_distinguishes_absent_explicit_empty_and_values() {
+        // The three states stay apart per layer: absent means "no opinion",
+        // `[]` is an explicit declaration, and a list carries names.
+        let absent = decode_declared_lists("").expect("absent layer");
+        assert!(absent.provider_access.is_none());
+
+        let empty =
+            decode_declared_lists("[desktop]\nprovider_access = []\n").expect("empty layer");
+        assert_eq!(empty.provider_access, Some(Vec::new()));
+
+        let values = decode_declared_lists("[desktop]\nprovider_access = [\"alpha\", \"beta\"]\n")
+            .expect("values layer");
+        assert_eq!(
+            values.provider_access,
+            Some(vec!["alpha".to_owned(), "beta".to_owned()])
+        );
+    }
+
+    #[test]
+    fn an_explicit_empty_user_access_list_still_unions_project_names() {
+        // A declared empty user list is an opinion that narrows nothing; the
+        // union still carries the project-declared names.
+        let user: Option<Vec<String>> = Some(Vec::new());
+        let project = Some(vec!["beta".to_owned()]);
+        let merged =
+            merge_provider_access(&[(EntrySource::User, &user), (EntrySource::Project, &project)]);
+        assert_eq!(merged, Some(vec!["beta".to_owned()]));
+    }
+
+    #[test]
+    fn an_absent_user_with_an_empty_project_list_stays_allow_all() {
+        let absent: Option<Vec<String>> = None;
+        let project = Some(Vec::new());
+        let merged = merge_provider_access(&[
+            (EntrySource::User, &absent),
+            (EntrySource::Project, &project),
+        ]);
+        assert_eq!(merged, None);
+    }
 }
