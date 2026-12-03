@@ -43,6 +43,7 @@ pub mod project;
 pub mod readfile;
 pub mod recall;
 pub mod receipt;
+pub mod resolver;
 pub mod secretpaths;
 pub mod settings;
 pub mod walk;
@@ -138,6 +139,7 @@ pub use receipt::{
     MAX_CAPTURED_RECEIPT_SPAN_BYTES, MAX_POST_WRITE_RECEIPT_BYTES, POST_WRITE_RECEIPT_TRUNCATED,
     POST_WRITE_SPAN_TRUNCATED, with_actual_post_write_receipts,
 };
+pub use resolver::PathResolver;
 pub use secretpaths::{protect_sensitive_files, set_protect_sensitive_files};
 pub use settings::{
     CODE_SETTING_INVALID_VALUE, CODE_SETTING_UNAVAILABLE, SETTING_DESCRIPTION, SETTING_LIST_MAX,
@@ -375,7 +377,7 @@ pub mod productdocs_retrieval;
 pub mod sessiondata;
 
 pub use divergences::{Divergence, DivergenceStatus, divergences, is_unregistered_delegator};
-pub use fileviews::FileViews;
+pub use fileviews::{FileViews, fork_file_views};
 pub use productdocs::{Catalog, DocsTool, docs_tool, load_catalog};
 pub use sessiondata::{CODE_SCHEDULE_STATE_WRITE, CODE_TRUSTED_STATE_WRITE, SessionDataGuard};
 

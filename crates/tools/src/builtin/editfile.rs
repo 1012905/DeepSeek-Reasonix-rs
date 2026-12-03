@@ -35,6 +35,21 @@ pub struct EditFileTool {
 }
 
 impl EditFileTool {
+    /// `BindFileViews`: replace the shared views record, copying the rest of
+    /// the bound configuration (fileviews_binding.go).
+    pub fn with_views(&self, views: Option<Arc<dyn FileViewsHook>>) -> Self {
+        Self {
+            read_policy: self.read_policy.clone(),
+            roots: self.roots.clone(),
+            guard: self.guard.clone(),
+            managed: self.managed.clone(),
+            session_temp: self.session_temp.clone(),
+            work_dir: self.work_dir.clone(),
+            overlay: self.overlay.clone(),
+            views,
+        }
+    }
+
     fn hooks(&self) -> WriteHooks {
         WriteHooks {
             guard: self.guard.clone(),

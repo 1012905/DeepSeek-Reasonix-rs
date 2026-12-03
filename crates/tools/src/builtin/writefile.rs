@@ -47,6 +47,24 @@ pub struct WriteFileTool {
 }
 
 impl WriteFileTool {
+    /// `BindFileViews`: replace the shared views record, copying the rest of
+    /// the bound configuration. The record is actor-owned and shared across
+    /// the file tools one run forks (fileviews_binding.go).
+    pub fn with_views(&self, views: Option<Arc<dyn FileViewsHook>>) -> Self {
+        Self {
+            roots: self.roots.clone(),
+            read_roots: self.read_roots.clone(),
+            forbid_roots: self.forbid_roots.clone(),
+            guard: self.guard.clone(),
+            managed: self.managed.clone(),
+            session_temp: self.session_temp.clone(),
+            work_dir: self.work_dir.clone(),
+            overlay: self.overlay.clone(),
+            receipt: self.receipt.clone(),
+            views,
+        }
+    }
+
     fn hooks(&self) -> WriteHooks {
         WriteHooks {
             guard: self.guard.clone(),

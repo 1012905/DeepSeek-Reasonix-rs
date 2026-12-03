@@ -204,9 +204,24 @@ pub fn resolve_in(work_dir: &str, p: &str) -> String {
 
 /// workspace.go `ResolvedPath`: the local path used for I/O plus the token
 /// spelling for output. The token-alias resolver (workspace.go
-/// PathResolver, §7.7) is anchored in mod.rs — this constructor covers the
-/// plain work-dir resolution the read tools perform today.
+/// PathResolver, §7.7) is consulted first when supplied; otherwise the plain
+/// work-dir resolution the read tools perform today applies.
 pub fn resolve_readable_path(work_dir: &str, path: &str) -> ResolvedPath {
+    resolve_readable_path_resolving(work_dir, path, None)
+}
+
+/// `resolveReadablePath`: the resolver first, else `resolveIn` wrapped as a
+/// non-external `ResolvedPath` (workspace.go `resolveReadablePath`).
+pub fn resolve_readable_path_resolving(
+    work_dir: &str,
+    path: &str,
+    resolver: Option<&super::resolver::PathResolver>,
+) -> ResolvedPath {
+    if let Some(resolver) = resolver
+        && let Some(resolved) = resolver.resolve(path)
+    {
+        return resolved;
+    }
     let p = resolve_in(work_dir, path);
     ResolvedPath {
         path: p.clone(),

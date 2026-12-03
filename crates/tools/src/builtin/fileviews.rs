@@ -11,7 +11,7 @@
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use sha2::{Digest, Sha256};
 
@@ -159,6 +159,50 @@ impl FileViewsHook for FileViews {
     }
 }
 
+/// `ForkFileViews` (fileviews_binding.go): gives the direct and deferred file
+/// tools one new actor-owned record. Tools already registered are replaced in
+/// place, so tools registered later receive the same record. A tool without a
+/// views slot passes through unchanged.
+///
+/// Go binds readFile, writeFile, editFile, multiEdit, deleteRange and
+/// deleteSymbol (not moveFile or notebookEdit). On the Rust side
+/// deleteRange/deleteSymbol have not landed yet, and read_file carries no
+/// views slot — production view capture is TOOL-054 — so the fork reaches
+/// write_file, edit_file and multi_edit today.
+pub fn fork_file_views(reg: &crate::registry::Registry) -> Arc<FileViews> {
+    let views = Arc::new(FileViews::new());
+    for name in reg.names() {
+        let Some(tool) = reg.get(&name) else {
+            continue;
+        };
+        if let Some(bound) = bind_views(&tool, views.clone()) {
+            reg.add(bound);
+        }
+    }
+    views
+}
+
+fn bind_views(
+    tool: &Arc<dyn crate::abi::Tool>,
+    views: Arc<FileViews>,
+) -> Option<Arc<dyn crate::abi::Tool>> {
+    use super::editfile::EditFileTool;
+    use super::multiedit::MultiEditTool;
+    use super::writefile::WriteFileTool;
+
+    let views: Arc<dyn FileViewsHook> = views;
+    if let Some(w) = tool.as_any().downcast_ref::<WriteFileTool>() {
+        return Some(Arc::new(w.with_views(Some(views.clone()))));
+    }
+    if let Some(e) = tool.as_any().downcast_ref::<EditFileTool>() {
+        return Some(Arc::new(e.with_views(Some(views.clone()))));
+    }
+    if let Some(m) = tool.as_any().downcast_ref::<MultiEditTool>() {
+        return Some(Arc::new(m.with_views(Some(views.clone()))));
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,5 +264,81 @@ mod tests {
         views.saw("a.txt", b"full");
         views.saw_partial("a.txt");
         assert!(views.check_overwrite("a.txt", b"full").is_ok());
+    }
+
+    #[test]
+    fn fork_gives_the_file_tools_one_shared_record_and_leaves_others_alone() {
+        use super::super::editfile::EditFileTool;
+        use super::super::multiedit::MultiEditTool;
+        use super::super::writefile::WriteFileTool;
+        use crate::abi::{CallContext, CapabilitySet, Tool, ToolResult};
+        use crate::registry::Registry;
+        use serde_json::{Value, json};
+
+        struct StubTool;
+        impl Tool for StubTool {
+            fn name(&self) -> &str {
+                "stub"
+            }
+            fn description(&self) -> &str {
+                "stub"
+            }
+            fn schema(&self) -> Value {
+                json!({"type": "object"})
+            }
+            fn execute(&self, _ctx: &CallContext, _args: &Value) -> ToolResult {
+                Ok(String::new())
+            }
+            fn read_only(&self) -> bool {
+                true
+            }
+            fn capabilities(&self) -> CapabilitySet {
+                CapabilitySet::default()
+            }
+            fn as_any(&self) -> &dyn std::any::Any {
+                self
+            }
+        }
+
+        let reg = Registry::new();
+        reg.add(Arc::new(WriteFileTool::default()));
+        reg.add(Arc::new(EditFileTool::default()));
+        reg.add(Arc::new(MultiEditTool::default()));
+        reg.add(Arc::new(StubTool));
+
+        let _record = fork_file_views(&reg);
+
+        let write = reg.get("write_file").expect("write_file registered");
+        let w = write.as_any().downcast_ref::<WriteFileTool>().unwrap();
+        let edit = reg.get("edit_file").expect("edit_file registered");
+        let e = edit.as_any().downcast_ref::<EditFileTool>().unwrap();
+        let multi = reg.get("multi_edit").expect("multi_edit registered");
+        let m = multi.as_any().downcast_ref::<MultiEditTool>().unwrap();
+
+        let wv = w
+            .views
+            .as_ref()
+            .expect("write_file bound to the shared record");
+        let ev = e
+            .views
+            .as_ref()
+            .expect("edit_file bound to the shared record");
+        let mv = m
+            .views
+            .as_ref()
+            .expect("multi_edit bound to the shared record");
+        assert!(
+            Arc::ptr_eq(wv, ev),
+            "the fork shares one record across tools"
+        );
+        assert!(Arc::ptr_eq(wv, mv));
+
+        // One record: a complete observation through one tool is seen by the next.
+        wv.saw("shared.txt", b"stable");
+        assert!(ev.check_overwrite("shared.txt", b"stable").is_ok());
+        assert!(mv.check_overwrite("shared.txt", b"changed").is_err());
+
+        // The non-file tool passes through untouched.
+        assert!(reg.get("stub").is_some());
     }
 }
