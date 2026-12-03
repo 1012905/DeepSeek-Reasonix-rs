@@ -37,6 +37,8 @@ pub const SESSION_OPEN_FAILED: &str = "session.open_failed";
 pub const SESSION_TITLE_SAVE_FAILED: &str = "session.title_save_failed";
 /// The remembered project list reached `desktop.max_workspaces`.
 pub const WORKSPACE_LIMIT_REACHED: &str = "workspace.limit_reached";
+/// A workspace folder the client named is missing or not a directory.
+pub const WORKSPACE_FOLDER_MISSING: &str = "workspace.folder_missing";
 
 /// Codes this slice's routes and gates answer with; each is contract-stable
 /// like the block above.

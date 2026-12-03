@@ -226,6 +226,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
             origin: origin.clone(),
             page_dir: page.clone(),
             on_tree_changed: None,
+            workspaces: None,
         },
     );
     on_phase("bind");
