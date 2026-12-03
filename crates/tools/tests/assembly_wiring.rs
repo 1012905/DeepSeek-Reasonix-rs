@@ -311,6 +311,11 @@ fn protected_assembly_forks_one_shared_views_record_across_the_file_tools() {
         .downcast_ref::<builtin::MultiEditTool>()
         .unwrap();
 
+    let read = registry.get("read_file").expect("read_file registered");
+    let r = read
+        .as_any()
+        .downcast_ref::<builtin::ReadFileTool>()
+        .unwrap();
     let wv = w
         .views
         .as_ref()
@@ -323,11 +328,16 @@ fn protected_assembly_forks_one_shared_views_record_across_the_file_tools() {
         .views
         .as_ref()
         .expect("multi_edit bound to the shared record");
+    let rv = r
+        .views
+        .as_ref()
+        .expect("read_file bound to the shared record");
     assert!(
         Arc::ptr_eq(wv, ev),
         "the fork shares one record across tools"
     );
     assert!(Arc::ptr_eq(wv, mv));
+    assert!(Arc::ptr_eq(wv, rv), "read_file shares the same record");
 }
 
 #[test]
@@ -355,9 +365,15 @@ fn unprotected_assembly_leaves_the_file_tools_without_a_views_hook() {
         .as_any()
         .downcast_ref::<builtin::MultiEditTool>()
         .unwrap();
+    let read = registry.get("read_file").expect("read_file registered");
+    let r = read
+        .as_any()
+        .downcast_ref::<builtin::ReadFileTool>()
+        .unwrap();
     assert!(w.views.is_none());
     assert!(e.views.is_none());
     assert!(m.views.is_none());
+    assert!(r.views.is_none());
 }
 
 #[test]

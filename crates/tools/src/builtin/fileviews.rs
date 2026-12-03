@@ -149,6 +149,10 @@ impl FileViewsHook for FileViews {
         self.saw(path, content);
     }
 
+    fn record_read(&self, path: &str, content: &[u8], offset: usize, eof: bool, limit: usize) {
+        self.record_read(path, content, offset, eof, limit);
+    }
+
     fn check_overwrite(
         &self,
         path: &str,
@@ -166,9 +170,8 @@ impl FileViewsHook for FileViews {
 ///
 /// Go binds readFile, writeFile, editFile, multiEdit, deleteRange and
 /// deleteSymbol (not moveFile or notebookEdit). On the Rust side
-/// deleteRange/deleteSymbol have not landed yet, and read_file carries no
-/// views slot — production view capture is TOOL-054 — so the fork reaches
-/// write_file, edit_file and multi_edit today.
+/// deleteSymbol remains blocked on a Go AST port, so the fork reaches
+/// read_file, write_file, edit_file, multi_edit and delete_range today.
 pub fn fork_file_views(reg: &crate::registry::Registry) -> Arc<FileViews> {
     let views = Arc::new(FileViews::new());
     for name in reg.names() {
@@ -189,9 +192,13 @@ fn bind_views(
     use super::deleterange::DeleteRangeTool;
     use super::editfile::EditFileTool;
     use super::multiedit::MultiEditTool;
+    use super::readfile::ReadFileTool;
     use super::writefile::WriteFileTool;
 
     let views: Arc<dyn FileViewsHook> = views;
+    if let Some(r) = tool.as_any().downcast_ref::<ReadFileTool>() {
+        return Some(Arc::new(r.with_views(Some(views.clone()))));
+    }
     if let Some(w) = tool.as_any().downcast_ref::<WriteFileTool>() {
         return Some(Arc::new(w.with_views(Some(views.clone()))));
     }

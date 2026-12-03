@@ -175,6 +175,7 @@ pub fn confine_readers(forbid_roots: &[String], read_roots: &[String]) -> Vec<Ar
             work_dir: String::new(),
             forbid_roots: rs.clone(),
             read_roots: rr.clone(),
+            views: None,
         }),
         Arc::new(ListDirTool {
             net_roots: Vec::new(),
