@@ -1151,6 +1151,9 @@ dependencies = [
 [[package]]
 name = "reasonix-cli"
 version = "0.3.0"
+dependencies = [
+ "reasonix-config",
+]
 
 [[package]]
 name = "reasonix-config"
