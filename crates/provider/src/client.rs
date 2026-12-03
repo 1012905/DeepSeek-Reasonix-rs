@@ -2,12 +2,16 @@
 //! headers, transport, and the decoded chunk stream.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::future::Future;
+use std::pin::Pin;
 use std::time::Duration;
 
 use hyper::body::Incoming;
+use reasonix_contract::provider::ToolCall;
 
 use crate::completion::{CompletionResponse, decode_completion};
 use crate::error::{ProviderError, stall_cut};
+use crate::port::{Chunk as PortChunk, ChunkType, Provider, ProviderStream};
 use crate::request::{ChatCompletionRequest, Dialect, build_chat_request};
 use crate::stream::{Chunk, StreamDecoder};
 use crate::transport::{self, AuthMeta, Transport};
@@ -279,5 +283,96 @@ impl ChunkStream {
                 }
             }
         }
+    }
+}
+
+/// Adapts the decoded [`ChunkStream`] to the host [`ProviderStream`] port,
+/// mapping each decoded chunk onto the host [`PortChunk`] shape.
+struct ClientStream {
+    inner: ChunkStream,
+}
+
+impl ProviderStream for ClientStream {
+    fn next(
+        &mut self,
+    ) -> Pin<Box<dyn Future<Output = Option<Result<PortChunk, ProviderError>>> + Send + '_>> {
+        Box::pin(async move {
+            match self.inner.next().await {
+                Some(Ok(chunk)) => Some(Ok(map_decoded_chunk(chunk))),
+                Some(Err(err)) => Some(Err(err)),
+                None => None,
+            }
+        })
+    }
+}
+
+fn map_decoded_chunk(chunk: Chunk) -> PortChunk {
+    match chunk {
+        Chunk::Text(text) => PortChunk {
+            r#type: ChunkType::Text,
+            text,
+            ..PortChunk::default()
+        },
+        Chunk::Reasoning(text) => PortChunk {
+            r#type: ChunkType::Reasoning,
+            text,
+            ..PortChunk::default()
+        },
+        Chunk::ToolCallStart { id, name } => PortChunk {
+            r#type: ChunkType::ToolCallStart,
+            tool_call: Some(ToolCall {
+                id,
+                name,
+                ..ToolCall::default()
+            }),
+            ..PortChunk::default()
+        },
+        Chunk::ToolCallArgsDelta {
+            id,
+            name,
+            arg_chars,
+        } => PortChunk {
+            r#type: ChunkType::ToolCallArgsDelta,
+            tool_call: Some(ToolCall {
+                id,
+                name,
+                ..ToolCall::default()
+            }),
+            arg_chars: arg_chars as i32,
+            ..PortChunk::default()
+        },
+        Chunk::ToolCall(tool_call) => PortChunk {
+            r#type: ChunkType::ToolCall,
+            tool_call: Some(tool_call),
+            ..PortChunk::default()
+        },
+        Chunk::Usage(usage) => PortChunk {
+            r#type: ChunkType::Usage,
+            usage: Some(usage),
+            ..PortChunk::default()
+        },
+        Chunk::Done => PortChunk {
+            r#type: ChunkType::Done,
+            ..PortChunk::default()
+        },
+    }
+}
+
+impl Provider for Client {
+    fn name(&self) -> &str {
+        Client::name(self)
+    }
+
+    fn stream<'a>(
+        &'a self,
+        req: &'a ChatCompletionRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<Box<dyn ProviderStream>, ProviderError>> + Send + 'a>>
+    {
+        let pending = Client::stream(self, req);
+        Box::pin(async move {
+            let inner = pending.await?;
+            let stream: Box<dyn ProviderStream> = Box::new(ClientStream { inner });
+            Ok(stream)
+        })
     }
 }
