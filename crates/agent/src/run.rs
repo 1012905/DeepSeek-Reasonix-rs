@@ -24,7 +24,9 @@ use crate::cancel::{CallStops, CancelToken};
 use crate::config::{AgentConfig, MAX_EMPTY_FINAL_BLOCKS, MAX_SAMPLING_ATTEMPTS};
 use crate::error::{StopCause, TurnError};
 use crate::execute::{self, BatchInputs};
-use crate::seams::{Asker, Compactor, Gate, RequestComposer, SteerInbox, TranscriptSaver};
+use crate::seams::{
+    Asker, Compactor, Gate, MutationObserverSeam, RequestComposer, SteerInbox, TranscriptSaver,
+};
 use crate::sink::{Sink, kind, level, notice_code, phase};
 use crate::stream::consume_stream;
 use crate::usage::{emit_turn_usage, finalize_sampling_usage, merge_sampling_usage};
@@ -83,6 +85,7 @@ struct Seams {
     compactor: Option<Arc<dyn Compactor>>,
     saver: Option<Arc<dyn TranscriptSaver>>,
     steer: Option<Arc<dyn SteerInbox>>,
+    observer: Option<Arc<dyn MutationObserverSeam>>,
 }
 
 /// The collaborator bundle one agent drives (Go: `agentServices` +
@@ -176,6 +179,12 @@ impl Agent {
     /// Installs the steer-inbox seam.
     pub fn set_steer_inbox(&self, steer: Arc<dyn SteerInbox>) {
         self.seams.lock().expect("seams lock").steer = Some(steer);
+    }
+
+    /// Installs the mutation observer seam the tool layer reports writer
+    /// calls to (Go: `SetMutationObserver`).
+    pub fn set_observer(&self, observer: Arc<dyn MutationObserverSeam>) {
+        self.seams.lock().expect("seams lock").observer = Some(observer);
     }
 
     /// The transcript this agent appends to (Go: `Session()`).
@@ -745,12 +754,13 @@ impl Agent {
             return ToolRound::Err(TurnError::ContextToolLoop { tools: unavailable });
         }
 
-        let (gate, asker, memory) = {
+        let (gate, asker, memory, observer) = {
             let seams = self.seams.lock().expect("seams lock");
             (
                 seams.gate.clone(),
                 seams.asker.clone(),
                 seams.memory.clone(),
+                seams.observer.clone(),
             )
         };
         let inputs = BatchInputs {
@@ -763,6 +773,7 @@ impl Agent {
             progress: Some(self.progress_emitter()),
             stops: &self.stops,
             cancel: Some(&self.cancel),
+            observer,
         };
         let batch = execute::execute_batch(calls, &inputs);
 

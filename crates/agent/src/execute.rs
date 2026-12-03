@@ -89,6 +89,9 @@ pub struct BatchInputs<'a> {
     pub progress: Option<ProgressEmitter>,
     pub stops: &'a CallStops,
     pub cancel: Option<&'a crate::cancel::CancelToken>,
+    /// The mutation observer the tool layer reports writer calls to (Go: the
+    /// checkpoint observer). `None` runs without preimage/after capture.
+    pub observer: Option<Arc<dyn crate::seams::MutationObserverSeam>>,
 }
 
 /// The per-call context: every binding the loop installs for one call.
@@ -460,7 +463,20 @@ fn execute_one(call: &ToolCall, inputs: &BatchInputs<'_>, already_gated: bool) -
             );
         }
     }
-    match tool.execute(&ctx, &args) {
+    // The previewed edit target pins the observer's preimage/after capture
+    // (Go `observeBeforeMutation`/`observeAfterMutation`). Read-only tools
+    // preview nothing (`preview_change` returns None); opaque writers that
+    // cannot describe a path reach no hook.
+    let mutation_path = reasonix_tools::preview_change(Some(&tool), &ctx, &args)
+        .map(|change| change.path)
+        .unwrap_or_default();
+    let tracked = !mutation_path.is_empty();
+    if let Some(observer) = &inputs.observer
+        && tracked
+    {
+        observer.before_mutation(tool.name(), &mutation_path);
+    }
+    let outcome = match tool.execute(&ctx, &args) {
         Ok(output) => {
             let (body, raw, diff, added, removed) = bound_tool_output(&tool, &ctx, &args, &output);
             ToolOutcome {
@@ -474,7 +490,13 @@ fn execute_one(call: &ToolCall, inputs: &BatchInputs<'_>, already_gated: bool) -
             }
         }
         Err(err) => failure_outcome(err.as_ref()),
+    };
+    if let Some(observer) = &inputs.observer
+        && tracked
+    {
+        observer.after_mutation(tool.name(), &mutation_path);
     }
+    outcome
 }
 
 /// One failed execution (Go: the error arm of `finishToolExecution`). A
