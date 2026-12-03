@@ -61,6 +61,7 @@ pub mod posture;
 pub mod preserve;
 pub mod preset_upgrade;
 pub mod pricing;
+pub mod program_store;
 pub mod programs;
 pub mod progress_watch;
 pub mod project_grants;
@@ -183,6 +184,7 @@ pub use pricing::{
     reset_official_provider_pricing_defaults, reset_windows_bash_sandbox_default_on_upgrade,
     same_pricing, should_mark_windows_bash_sandbox_default_upgrade,
 };
+pub use program_store::{ProgramApprovalStore, ProgramStoreError};
 pub use programs::{
     KIND_BROWSER, KIND_HOOKS, KIND_LAYA_PYTHON, KIND_LSP, KIND_RG_PATH, KIND_SHELL_PATH,
     ProgramApproval, ProgramError, ProgramFile, ProgramStore, ProjectProgram, current_digest,
