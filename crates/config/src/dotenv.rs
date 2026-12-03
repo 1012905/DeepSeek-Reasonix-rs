@@ -6,6 +6,9 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use crate::credential_source::{CredentialSource, CredentialSourceKind};
+use crate::roots::same_path;
+
 /// A parsed dotenv file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DotEnvFile {
@@ -144,6 +147,111 @@ pub fn project_dot_env_values(
         out.insert(key.to_owned(), value.clone());
     }
     out
+}
+
+/// A pre-existing key the loaded file must not overwrite.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExistingDotEnvKey {
+    /// The held-over key.
+    pub key: String,
+    /// The value already present in the environment snapshot.
+    pub value: String,
+}
+
+/// The keys one loaded credential file would set, and the keys it leaves
+/// alone (Go: `loadDotEnvFileAs`). The reference writes straight into the
+/// process environment under a load lock; this port returns the plan against
+/// an env snapshot, so the scoped reader mutates no process environment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadedDotEnv {
+    /// Keys to set, with their file values.
+    pub set: BTreeMap<String, String>,
+    /// Pre-existing keys the file must not overwrite, recorded as the
+    /// environment source.
+    pub existing: Vec<ExistingDotEnvKey>,
+}
+
+/// Reads one dotenv credential file against the present environment snapshot.
+///
+/// A key already present in `present` is left alone unless `source` is the
+/// credentials store; only the credentials store may overwrite an inherited
+/// value. A blank key is skipped.
+pub fn load_dot_env_file_as(
+    path: &Path,
+    source: &CredentialSource,
+    present: &BTreeMap<String, String>,
+) -> LoadedDotEnv {
+    let mut set = BTreeMap::new();
+    let mut existing = Vec::new();
+    let Some(file) = read_dot_env_file(path) else {
+        return LoadedDotEnv { set, existing };
+    };
+    for (key, value) in &file.values {
+        let key = key.trim().to_owned();
+        if key.is_empty() {
+            continue;
+        }
+        if present.contains_key(&key) && source.kind != CredentialSourceKind::Credentials {
+            if let Some(held) = present.get(&key) {
+                existing.push(ExistingDotEnvKey {
+                    key,
+                    value: held.clone(),
+                });
+            }
+            continue;
+        }
+        set.insert(key, value.clone());
+    }
+    LoadedDotEnv { set, existing }
+}
+
+/// The workspace `.env` values for scoped expansion only (Go:
+/// `loadProjectDotEnvForExpansion`). They are never provider keys and never
+/// written to the environment, so workspaces cannot leak tokens into each
+/// other or redirect Reasonix's own paths.
+///
+/// The project `.env` is skipped outright when it IS the user credentials
+/// path; a file cannot be read as both expansion env and credential store.
+/// Control keys are dropped by [`project_dot_env_values`].
+pub fn project_dot_env_for_expansion(
+    root: &Path,
+    credentials_path: &Path,
+) -> BTreeMap<String, String> {
+    let project = root.join(".env");
+    if !project.as_os_str().is_empty()
+        && !credentials_path.as_os_str().is_empty()
+        && same_path(&project, credentials_path)
+    {
+        return BTreeMap::new();
+    }
+    let Some(file) = read_dot_env_file(&project) else {
+        return BTreeMap::new();
+    };
+    project_dot_env_values(&file, |key| !is_project_dot_env_control_key(key))
+}
+
+/// The two phases of `loadDotEnvForRoot`: phase 1 the workspace `.env` for
+/// scoped expansion, phase 2 the credential store for provider keys. The two
+/// are returned separately; the expansion map never enters the credential set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RootDotEnv {
+    /// Workspace `.env` values, expansion-only.
+    pub expansion: BTreeMap<String, String>,
+    /// The credential store's planned set and existing keys.
+    pub loaded: LoadedDotEnv,
+}
+
+/// Runs both phases in order: expansion project env first, credential store
+/// second (Go: `loadDotEnvForRoot`).
+pub fn load_dot_env_for_root(
+    root: &Path,
+    credentials_path: &Path,
+    credentials_source: &CredentialSource,
+    present: &BTreeMap<String, String>,
+) -> RootDotEnv {
+    let expansion = project_dot_env_for_expansion(root, credentials_path);
+    let loaded = load_dot_env_file_as(credentials_path, credentials_source, present);
+    RootDotEnv { expansion, loaded }
 }
 
 /// Serializes values the way the reference's `Marshal` does: a numeric value
@@ -369,10 +477,13 @@ fn is_name_char(ch: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        DotEnvError, detect_duplicate_keys, is_project_dot_env_control_key, marshal_dot_env,
-        parse_dot_env, project_dot_env_values, read_dot_env_file,
+        DotEnvError, detect_duplicate_keys, is_project_dot_env_control_key, load_dot_env_file_as,
+        load_dot_env_for_root, marshal_dot_env, parse_dot_env, project_dot_env_for_expansion,
+        project_dot_env_values, read_dot_env_file,
     };
+    use crate::credential_source::{CredentialSource, CredentialSourceKind};
     use std::collections::BTreeMap;
+    use std::path::Path;
 
     #[test]
     fn a_plain_assignment_parses() {
@@ -483,5 +594,105 @@ mod tests {
     fn a_numeric_value_marshals_bare() {
         let values = BTreeMap::from([("A".to_owned(), "42".to_owned())]);
         assert_eq!(marshal_dot_env(&values), "A=42");
+    }
+
+    fn write(dir: &Path, name: &str, body: &str) -> std::path::PathBuf {
+        let path = dir.join(name);
+        std::fs::write(&path, body).unwrap();
+        path
+    }
+
+    #[test]
+    fn the_two_phases_keep_project_expansion_and_credentials_apart() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(root, ".env", "PLUGIN_TOKEN=proj-token\n");
+        let creds = write(root, "credentials.env", "PROVIDER_KEY=store-key\n");
+        let source = CredentialSource {
+            kind: CredentialSourceKind::Credentials,
+            path: Some(creds.clone()),
+        };
+
+        let loaded = load_dot_env_for_root(root, &creds, &source, &BTreeMap::new());
+
+        assert_eq!(
+            loaded.expansion.get("PLUGIN_TOKEN").map(|s| s.as_str()),
+            Some("proj-token")
+        );
+        assert_eq!(
+            loaded.loaded.set.get("PROVIDER_KEY").map(|s| s.as_str()),
+            Some("store-key")
+        );
+        assert!(!loaded.loaded.set.contains_key("PLUGIN_TOKEN"));
+        assert!(!loaded.expansion.contains_key("PROVIDER_KEY"));
+    }
+
+    #[test]
+    fn the_project_file_is_skipped_when_it_is_the_credentials_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let creds = write(root, ".env", "PLUGIN_TOKEN=proj-token\n");
+
+        let expansion = project_dot_env_for_expansion(root, &creds);
+
+        assert!(expansion.is_empty());
+    }
+
+    #[test]
+    fn a_present_non_credentials_key_is_left_as_existing() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = write(dir.path(), "home.env", "KEY=file-value\n");
+        let source = CredentialSource {
+            kind: CredentialSourceKind::HomeEnv,
+            path: Some(file),
+        };
+        let present = BTreeMap::from([("KEY".to_owned(), "env-value".to_owned())]);
+
+        let loaded = load_dot_env_file_as(dir.path().join("home.env").as_path(), &source, &present);
+
+        assert!(loaded.set.is_empty());
+        assert_eq!(loaded.existing.len(), 1);
+        assert_eq!(loaded.existing[0].key, "KEY");
+        assert_eq!(loaded.existing[0].value, "env-value");
+    }
+
+    #[test]
+    fn the_credentials_store_overwrites_a_present_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = write(dir.path(), "credentials.env", "KEY=store-value\n");
+        let source = CredentialSource {
+            kind: CredentialSourceKind::Credentials,
+            path: Some(file),
+        };
+        let present = BTreeMap::from([("KEY".to_owned(), "env-value".to_owned())]);
+
+        let loaded = load_dot_env_file_as(
+            dir.path().join("credentials.env").as_path(),
+            &source,
+            &present,
+        );
+
+        assert!(loaded.existing.is_empty());
+        assert_eq!(
+            loaded.set.get("KEY").map(|s| s.as_str()),
+            Some("store-value")
+        );
+    }
+
+    #[test]
+    fn expansion_drops_the_control_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(
+            root,
+            ".env",
+            "HOME=/redirect\nREASONIX_STATE_HOME=/state\nPLUGIN_TOKEN=t\n",
+        );
+
+        let expansion = project_dot_env_for_expansion(root, Path::new(""));
+
+        assert_eq!(expansion.get("PLUGIN_TOKEN").map(|s| s.as_str()), Some("t"));
+        assert!(!expansion.contains_key("HOME"));
+        assert!(!expansion.contains_key("REASONIX_STATE_HOME"));
     }
 }
