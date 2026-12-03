@@ -1,6 +1,7 @@
 //! `[[plugins]]`: external MCP servers and their command-line normalization.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use serde::Deserialize;
 
@@ -99,6 +100,11 @@ pub struct PluginEntry {
     /// Runtime provenance; skipped on decode so a config file cannot set it.
     #[serde(skip_deserializing, default)]
     pub source: PluginSource,
+    /// Expansion-only workspace `.env` values mounted at root load
+    /// (load.go `setExpansionEnv`). A shared reference to the config's map;
+    /// never decoded from a config file.
+    #[serde(skip_deserializing, default)]
+    pub expansion_env: Option<Arc<BTreeMap<String, String>>>,
 }
 
 impl PluginEntry {

@@ -5,6 +5,7 @@
 //! (docs/contracts/config.md §1, §2).
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use serde::Deserialize;
 
@@ -113,6 +114,10 @@ pub struct Config {
     /// part of the TOML surface.
     #[serde(skip)]
     pub edit_load_error: Option<UnparsedFile>,
+    /// Expansion-only workspace `.env` values mounted at root load
+    /// (load.go `setExpansionEnv`). Never decoded from a config file.
+    #[serde(skip)]
+    pub expansion_env: Arc<BTreeMap<String, String>>,
 }
 
 impl Default for Config {
@@ -162,6 +167,7 @@ impl Config {
             storage: BTreeMap::new(),
             load_warnings: Vec::new(),
             edit_load_error: None,
+            expansion_env: Arc::new(BTreeMap::new()),
         }
     }
 
@@ -170,6 +176,26 @@ impl Config {
             "auto" => "auto",
             "off" => "off",
             _ => "ask",
+        }
+    }
+
+    /// Mounts the workspace `.env` expansion map onto this config and shares it
+    /// with every plugin entry (load.go `setExpansionEnv:234`). An absent map
+    /// clears the carrier. The expansion values are never folded into a plugin's
+    /// declared `env` map; they resolve `${VAR}` references at launch only.
+    pub fn set_expansion_env(&mut self, env: Option<&BTreeMap<String, String>>) {
+        let map = env.cloned().unwrap_or_default();
+        if map.is_empty() {
+            self.expansion_env = Arc::new(BTreeMap::new());
+            for plugin in &mut self.plugins {
+                plugin.expansion_env = None;
+            }
+        } else {
+            let arc = Arc::new(map);
+            self.expansion_env = arc.clone();
+            for plugin in &mut self.plugins {
+                plugin.expansion_env = Some(arc.clone());
+            }
         }
     }
 }
