@@ -1,0 +1,64 @@
+//! Boot-time legacy config migration wiring: CLI-050.
+//!
+//! Parity: `internal/frontend/cli/cli.go:55-70,182-206`. The migration
+//! executors live in `reasonix-config`; this module decides whether the CLI
+//! entry runs them before anything reads the config, and routes each failure
+//! to a non-fatal warning. The workspace-scoped MCP backfill
+//! (`migrateMCPConfigForCLIWorkspace`, cli.go:200-206) runs from the profile
+//! build and stays host/assembly-owned.
+
+use reasonix_config::RootEnv;
+use reasonix_config::migration::migrate_legacy_if_needed_for_root;
+
+/// `isDoctorRepairCommand` (cli.go:167-169): `doctor repair` already owns its
+/// legacy config, so the top-level import must not run for it.
+pub fn is_doctor_repair_command(args: &[String]) -> bool {
+    args.len() > 1 && args[0] == "doctor" && args[1] == "repair"
+}
+
+/// Whether the entry runs the legacy migration before the first config read:
+/// the trigger set (`env::should_migrate_legacy_config`) minus the
+/// doctor-repair exclusion (cli.go:68).
+pub fn should_run_legacy_migration(cmd: &str, doctor_repair: bool) -> bool {
+    crate::env::should_migrate_legacy_config(cmd) && !doctor_repair
+}
+
+/// Runs the two startup executors in reference order: the v1-era import first,
+/// then the shipped-config upgrade ladder (cli.go:191-198). Either failure is
+/// reported through `warn` and never aborts the process.
+pub fn run_legacy_config_migration(root: &RootEnv, warn: &mut dyn FnMut(&str)) {
+    if let Err(error) = migrate_legacy_if_needed_for_root(root) {
+        warn(&format!("warning: config migration failed: {error}"));
+    }
+    if let Err(error) =
+        reasonix_config::apply_user_config_upgrades_on_startup(root, &root.user_config_path())
+    {
+        warn(&format!("warning: config upgrade failed: {error}"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(items: &[&str]) -> Vec<String> {
+        items.iter().copied().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn doctor_repair_is_the_only_excluded_doctor_form() {
+        assert!(is_doctor_repair_command(&args(&["doctor", "repair"])));
+        assert!(!is_doctor_repair_command(&args(&["doctor"])));
+        assert!(!is_doctor_repair_command(&args(&["doctor", "status"])));
+        assert!(!is_doctor_repair_command(&[]));
+    }
+
+    #[test]
+    fn doctor_repair_suppresses_the_trigger_set() {
+        assert!(should_run_legacy_migration("doctor", false));
+        assert!(!should_run_legacy_migration("doctor", true));
+        assert!(should_run_legacy_migration("run", false));
+        assert!(!should_run_legacy_migration("tui", false));
+        assert!(!should_run_legacy_migration("", true));
+    }
+}

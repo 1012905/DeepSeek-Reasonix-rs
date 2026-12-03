@@ -24,6 +24,7 @@ pub(crate) mod completion_tree_task;
 pub mod env;
 pub mod exit_codes;
 pub mod flags;
+pub mod migration;
 pub mod permission;
 pub mod preset;
 pub mod report_review_setup;
@@ -45,6 +46,12 @@ pub use route::{CliEnv, CliOutcome, Route, dispatch};
 /// by subcommand name.
 pub fn run_with_build_info(args: &[String], info: BuildInfo) -> i32 {
     let env = CliEnv::detected();
+    let (cmd, _) = flags::normalize_command(args);
+    let doctor_repair = migration::is_doctor_repair_command(args);
+    if migration::should_run_legacy_migration(&cmd, doctor_repair) {
+        let root = reasonix_config::RootEnv::process();
+        migration::run_legacy_config_migration(&root, &mut |message| eprintln!("{message}"));
+    }
     let outcome = dispatch(args, &info, &env);
     print!("{}", outcome.stdout);
     eprint!("{}", outcome.stderr);
