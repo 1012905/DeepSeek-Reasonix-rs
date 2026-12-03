@@ -8,13 +8,22 @@
 
 use std::path::PathBuf;
 
+use axum::extract::{Request, State};
 use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use serde::Deserialize;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 use reasonix_config::WorkspaceTrust;
 use reasonix_session::tree::{RootRef, group_workspaces, project_identity};
 use reasonix_state::workspacelist;
 
-use crate::refuse::{Reason, WORKSPACE_LIMIT_REACHED};
+use crate::refuse::{
+    Reason, RefuseError, WORKSPACE_FOLDER_MISSING, WORKSPACE_LIMIT_REACHED, bad_body, bad_value,
+    missing_field, not_found, refuse_response, write_err,
+};
+use crate::router::RouterState;
 
 /// Where the surface reads and writes, resolved once per process or injected
 /// by a test.
@@ -300,4 +309,428 @@ pub fn workspace_trusted(
     dir: &str,
 ) -> bool {
     grants.workspace_trust(dir) == WorkspaceTrust::Trusted
+}
+
+// ---------------------------------------------------------------------------
+// Tree routes (Go hub_tree.go:34-36, hub_tree_order.go:10-44).
+// ---------------------------------------------------------------------------
+
+/// `POST /tree/workspaces` body: the folder to remember (Go `addWorkspace`).
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct PathBody {
+    path: String,
+}
+
+/// `POST /tree/workspaces/move` body: a step names `direction` (-1/1); a drop
+/// names `before`. Not both (Go `moveWorkspace`).
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct MoveBody {
+    path: String,
+    direction: Option<i32>,
+    before: Option<String>,
+}
+
+/// The add response echoes the remembered root the way the tree row does
+/// (Go `treeWorkspace{Root, Name, Sessions: []}`).
+#[derive(Debug, Serialize)]
+struct AddedWorkspace {
+    root: String,
+    name: String,
+    sessions: Vec<()>,
+}
+
+/// Go `addWorkspace`: resolve the folder, then remember it. A full list
+/// answers the 409 `workspace.limit_reached` refusal; a missing or non-directory
+/// folder is a 400 `workspace.folder_missing`.
+pub(crate) async fn add_workspace(State(state): State<RouterState>, request: Request) -> Response {
+    let body: PathBody = match read_lenient(request).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let dir = body.path.trim().to_owned();
+    if dir.is_empty() {
+        return missing_field("path");
+    }
+    let dir = match resolve_dir(&dir) {
+        Ok(dir) => dir,
+        Err(response) => return response,
+    };
+    match add_remembered_workspace(&state.workspaces, &dir) {
+        Ok(()) => {
+            let name = reasonix_session::paths::root_name(&dir);
+            crate::router::write_json(&AddedWorkspace {
+                root: dir,
+                name,
+                sessions: Vec::new(),
+            })
+        }
+        Err(WorkspaceListError::Full) => {
+            let (status, reason) = WorkspaceListError::Full
+                .refusal()
+                .expect("full is a refusal");
+            refuse_response(status, &reason)
+        }
+        Err(other) => write_err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &RefuseError::Plain(other.to_string()),
+        ),
+    }
+}
+
+/// Go `removeWorkspace`: drop every spelling of the project from the list.
+/// Nothing on disk is touched. The pane release-or-refuse guard follows the
+/// controller runtime slice, like `close_runtime` in this build.
+pub(crate) async fn remove_workspace(
+    State(state): State<RouterState>,
+    request: Request,
+) -> Response {
+    let body: PathBody = match read_lenient(request).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let dir = body.path.trim().to_owned();
+    if dir.is_empty() {
+        return missing_field("path");
+    }
+    forget_workspace(&state.workspaces, &dir);
+    StatusCode::NO_CONTENT.into_response()
+}
+
+/// Go `moveWorkspace`: a `before` field is a drop (place); otherwise
+/// `direction` must be -1 or 1. An unknown project is a 404 `workspace`;
+/// success is 204.
+pub(crate) async fn move_or_place_workspace(
+    State(state): State<RouterState>,
+    request: Request,
+) -> Response {
+    let body: MoveBody = match read_lenient(request).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let dir = body.path.trim().to_owned();
+    if dir.is_empty() {
+        return missing_field("path");
+    }
+    let result = match body.before {
+        Some(before) => place_workspace(&state.workspaces, &dir, before.trim()),
+        None => match body.direction {
+            Some(-1) | Some(1) => move_workspace(&state.workspaces, &dir, body.direction.unwrap()),
+            _ => return bad_value("direction", &["-1", "1"]),
+        },
+    };
+    match result {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(WorkspaceListError::NotRemembered) => not_found("workspace", &dir),
+        Err(other) => write_err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &RefuseError::Plain(other.to_string()),
+        ),
+    }
+}
+
+/// Go `resolveWorkspaceDir`: lexical absolute, then a stat that distinguishes
+/// a missing folder from one that is not a directory.
+#[allow(clippy::result_large_err)]
+fn resolve_dir(dir: &str) -> Result<String, Response> {
+    let path = PathBuf::from(dir);
+    let abs = if path.is_absolute() {
+        path
+    } else {
+        std::env::current_dir().unwrap_or_default().join(path)
+    };
+    let metadata = match std::fs::metadata(&abs) {
+        Ok(metadata) => metadata,
+        Err(_) => {
+            return Err(refuse_response(
+                StatusCode::BAD_REQUEST,
+                &Reason::new(
+                    WORKSPACE_FOLDER_MISSING,
+                    "the project folder is not on disk",
+                )
+                .with_param("path", abs.to_string_lossy().into_owned()),
+            ));
+        }
+    };
+    if !metadata.is_dir() {
+        return Err(refuse_response(
+            StatusCode::BAD_REQUEST,
+            &Reason::new(
+                WORKSPACE_FOLDER_MISSING,
+                format!("{} is not a directory", abs.display()),
+            )
+            .with_param("path", abs.to_string_lossy().into_owned()),
+        ));
+    }
+    Ok(abs.to_string_lossy().into_owned())
+}
+
+/// Reads the bounded JSON body leniently, as Go's plain `json.Decoder` does:
+/// unknown fields ride through, a parse failure answers `bad_body`.
+#[allow(clippy::result_large_err)]
+async fn read_lenient<T: DeserializeOwned>(request: Request) -> Result<T, Response> {
+    let raw = match axum::body::to_bytes(request.into_body(), crate::refuse::BODY_LIMIT).await {
+        Ok(raw) => raw,
+        Err(_) => return Err(bad_body()),
+    };
+    let mut de = serde_json::Deserializer::from_slice(&raw);
+    match serde_ignored::deserialize(&mut de, |_| {}).ok() {
+        Some(body) => Ok(body),
+        None => Err(bad_body()),
+    }
+}
+
+#[cfg(test)]
+mod route_tests {
+    use super::*;
+    use crate::auth::AuthGate;
+    use crate::gate::TOKEN_COOKIE;
+    use crate::router::{RouterConfig, build_router_with_auth};
+    use crate::test_support::tempdir;
+    use axum::body::Body;
+    use axum::http::{HeaderValue, Method, StatusCode};
+    use reasonix_session::hub::{Hub, HubPaths};
+    use std::sync::Arc;
+    use tower::ServiceExt as _;
+
+    struct Fix {
+        _tmp: tempfile::TempDir,
+        ctx: WorkspaceListContext,
+        root: PathBuf,
+    }
+
+    fn fix(limit: usize) -> Fix {
+        let tmp = tempdir();
+        let state_root = tmp.path().join("state");
+        std::fs::create_dir_all(&state_root).unwrap();
+        let auto = state_root.join("workspaces").join("auto");
+        let managed = tmp.path().join("worktrees");
+        let root = tmp.path().join("projects");
+        std::fs::create_dir_all(&root).unwrap();
+        Fix {
+            _tmp: tmp,
+            ctx: WorkspaceListContext {
+                state_root,
+                auto_workspace: auto,
+                managed_root: managed,
+                limit,
+            },
+            root,
+        }
+    }
+
+    fn project(fix: &Fix, name: &str) -> String {
+        let dir = fix.root.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.to_string_lossy().into_owned()
+    }
+
+    fn seed(fix: &Fix, paths: &[&str], launch: &str) {
+        let file = workspacelist::workspaces_file(&fix.ctx.state_root);
+        let body = serde_json::json!({ "paths": paths, "launch": launch });
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, body.to_string()).unwrap();
+    }
+
+    fn stored(fix: &Fix) -> Vec<String> {
+        workspaces(&fix.ctx)
+    }
+
+    fn router(fix: &Fix) -> axum::Router {
+        let tmp = tempdir();
+        build_router_with_auth(
+            Arc::new(Hub::new(HubPaths {
+                state_root: tmp.path().to_path_buf(),
+            })),
+            RouterConfig {
+                workspaces: Some(fix.ctx.clone()),
+                ..RouterConfig::default()
+            },
+            Arc::new(AuthGate::token_mode("tkn").expect("a configured token is usable")),
+        )
+    }
+
+    async fn post(
+        router: &axum::Router,
+        path: &str,
+        body: &str,
+    ) -> (StatusCode, serde_json::Value) {
+        let cookie = HeaderValue::from_str(&format!("{TOKEN_COOKIE}=tkn")).unwrap();
+        let request = axum::extract::Request::builder()
+            .method(Method::POST)
+            .uri(path)
+            .header(axum::http::header::CONTENT_TYPE, "application/json")
+            .header(axum::http::header::COOKIE, cookie)
+            .body(Body::from(body.to_owned()))
+            .unwrap();
+        let response = router.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        let json = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+        (status, json)
+    }
+
+    #[tokio::test]
+    async fn add_missing_folder_refuses_400_folder_missing() {
+        let fix = fix(0);
+        let gone = fix.root.join("gone");
+        let (status, json) = post(
+            &router(&fix),
+            "/tree/workspaces",
+            &serde_json::json!({ "path": gone.to_string_lossy().into_owned() }).to_string(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(json["code"], WORKSPACE_FOLDER_MISSING);
+    }
+
+    #[tokio::test]
+    async fn add_real_folder_answers_the_tree_row() {
+        let fix = fix(0);
+        let a = project(&fix, "a");
+        let (status, json) = post(
+            &router(&fix),
+            "/tree/workspaces",
+            &serde_json::json!({ "path": a }).to_string(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(json["root"], a);
+        assert_eq!(json["name"], "a");
+        assert_eq!(json["sessions"], serde_json::json!([]));
+        assert_eq!(stored(&fix), vec![a.clone()]);
+    }
+
+    #[tokio::test]
+    async fn add_at_limit_refuses_409_limit_reached_and_leaves_the_list_alone() {
+        let fix = fix(2);
+        let a = project(&fix, "a");
+        let b = project(&fix, "b");
+        let c = project(&fix, "c");
+        post(
+            &router(&fix),
+            "/tree/workspaces",
+            &serde_json::json!({ "path": a }).to_string(),
+        )
+        .await;
+        post(
+            &router(&fix),
+            "/tree/workspaces",
+            &serde_json::json!({ "path": b }).to_string(),
+        )
+        .await;
+        let (status, json) = post(
+            &router(&fix),
+            "/tree/workspaces",
+            &serde_json::json!({ "path": c }).to_string(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(json["code"], WORKSPACE_LIMIT_REACHED);
+        assert_eq!(stored(&fix), vec![b, a]);
+    }
+
+    #[tokio::test]
+    async fn remove_forgets_the_project_and_answers_204() {
+        let fix = fix(0);
+        let a = project(&fix, "a");
+        let b = project(&fix, "b");
+        seed(&fix, &[&a, &b], &a);
+        let (status, _) = post(
+            &router(&fix),
+            "/tree/workspaces/remove",
+            &serde_json::json!({ "path": a }).to_string(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert_eq!(stored(&fix), vec![b]);
+    }
+
+    #[tokio::test]
+    async fn move_unknown_project_is_a_typed_404() {
+        let fix = fix(0);
+        let a = project(&fix, "a");
+        seed(&fix, &[&a], &a);
+        let gone = fix.root.join("gone");
+        let (status, json) = post(
+            &router(&fix),
+            "/tree/workspaces/move",
+            &serde_json::json!({ "path": gone.to_string_lossy().into_owned(), "direction": 1 })
+                .to_string(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(json["code"], crate::refuse::NOT_FOUND);
+        assert_eq!(json["params"]["kind"], "workspace");
+    }
+
+    #[tokio::test]
+    async fn move_step_swaps_project_roots_and_answers_204() {
+        let fix = fix(0);
+        let a = project(&fix, "a");
+        let b = project(&fix, "b");
+        let c = project(&fix, "c");
+        seed(&fix, &[&a, &b, &c], &a);
+        let (status, _) = post(
+            &router(&fix),
+            "/tree/workspaces/move",
+            &serde_json::json!({ "path": a, "direction": 1 }).to_string(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert_eq!(stored(&fix), vec![b, a, c]);
+    }
+
+    #[tokio::test]
+    async fn place_before_a_named_project_answers_204() {
+        let fix = fix(0);
+        let a = project(&fix, "a");
+        let b = project(&fix, "b");
+        let c = project(&fix, "c");
+        seed(&fix, &[&a, &b, &c], &a);
+        let (status, _) = post(
+            &router(&fix),
+            "/tree/workspaces/move",
+            &serde_json::json!({ "path": c, "before": a }).to_string(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert_eq!(stored(&fix), vec![c, a, b]);
+    }
+
+    #[tokio::test]
+    async fn a_direction_outside_minus_one_one_refuses_bad_value() {
+        let fix = fix(0);
+        let a = project(&fix, "a");
+        seed(&fix, &[&a], &a);
+        let (status, json) = post(
+            &router(&fix),
+            "/tree/workspaces/move",
+            &serde_json::json!({ "path": a, "direction": 2 }).to_string(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(json["code"], crate::refuse::BAD_VALUE);
+    }
+
+    #[tokio::test]
+    async fn unparseable_body_and_empty_path_answer_the_typed_400s() {
+        let fix = fix(0);
+        let r = router(&fix);
+        let (status, json) = post(&r, "/tree/workspaces", "not json").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(json["code"], crate::refuse::BAD_BODY);
+
+        let (status, json) = post(
+            &r,
+            "/tree/workspaces",
+            &serde_json::json!({ "path": "  " }).to_string(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(json["code"], crate::refuse::MISSING_FIELD);
+    }
 }

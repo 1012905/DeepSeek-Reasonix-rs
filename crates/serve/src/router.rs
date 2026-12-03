@@ -29,6 +29,7 @@ use crate::auth::{
 };
 use crate::gate::{GateDecision, LoopbackGate};
 use crate::refuse::{NO_RUNTIME_OPEN, Reason, RefuseError, not_found, refuse_response, write_err};
+use crate::workspace_list::WorkspaceListContext;
 
 /// What the host decides once for the whole hub (docs/contract.md S3: the
 /// host wires `build_router(hub, cfg)`; the loopback gate mounts when an
@@ -45,6 +46,9 @@ pub struct RouterConfig {
     /// What a tree write triggers after a 2xx (Go `Hub.treeChanged`). The
     /// tree-change watcher is a later wave; this is where it lands.
     pub on_tree_changed: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// Test override for the workspace-list context; production resolves it
+    /// from the process environment (`WorkspaceListContext::from_process`).
+    pub workspaces: Option<WorkspaceListContext>,
 }
 
 impl std::fmt::Debug for RouterConfig {
@@ -67,6 +71,7 @@ pub(crate) struct RouterState {
     pub(crate) page: Option<PathBuf>,
     pub(crate) on_tree_changed: Option<Arc<dyn Fn() + Send + Sync>>,
     pub(crate) wire_logs: Arc<WireLogs>,
+    pub(crate) workspaces: WorkspaceListContext,
 }
 
 /// One wire log per open runtime (Go `Server.wire`): the writer remembers what
@@ -113,12 +118,17 @@ pub(crate) fn build_router_with_auth(
     cfg: RouterConfig,
     auth: Arc<AuthGate>,
 ) -> Router {
+    let workspaces = cfg
+        .workspaces
+        .clone()
+        .unwrap_or_else(WorkspaceListContext::from_process);
     let state = RouterState {
         hub,
         auth: auth.clone(),
         page: cfg.page_dir.clone(),
         on_tree_changed: cfg.on_tree_changed.clone(),
         wire_logs: Arc::new(WireLogs::default()),
+        workspaces,
     };
 
     let routes = Router::new()
@@ -133,6 +143,19 @@ pub(crate) fn build_router_with_auth(
             post(close_runtime).fallback(method_not_allowed_response),
         )
         .route("/tree", get(get_tree).fallback(method_not_allowed_response))
+        .route(
+            "/tree/workspaces",
+            post(crate::workspace_list::add_workspace).fallback(method_not_allowed_response),
+        )
+        .route(
+            "/tree/workspaces/remove",
+            post(crate::workspace_list::remove_workspace).fallback(method_not_allowed_response),
+        )
+        .route(
+            "/tree/workspaces/move",
+            post(crate::workspace_list::move_or_place_workspace)
+                .fallback(method_not_allowed_response),
+        )
         // Go's device routes are answered by the device gate; a request that
         // reached the kernel through the host's own boundary has no pairing to
         // report, which is what the page reads the 404 as (hub.go:549-550).
