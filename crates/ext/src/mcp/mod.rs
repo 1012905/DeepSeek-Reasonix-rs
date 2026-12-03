@@ -23,6 +23,7 @@ pub mod lifecycle;
 pub mod naming;
 pub mod notifications;
 pub mod oauth;
+pub mod overrides;
 pub mod projection;
 pub mod prompts;
 pub mod reconnect;
@@ -117,6 +118,10 @@ pub use notifications::{
 pub use oauth::{
     AuthorizationRequest, BearerChallenge, OAuthError, OAuthState, OAuthUrl,
     ProtectedResourceMetadata, TokenResponse,
+};
+pub use overrides::{
+    CODEGRAPH_DAEMON_IDLE_TIMEOUT_DEFAULT_MS, CODEGRAPH_DAEMON_IDLE_TIMEOUT_ENV, CodegraphSlot,
+    CodegraphSlotError, MAX_CODEGRAPH_INSTANCES, acquire_codegraph_slot, apply_known_overrides,
 };
 pub use projection::{ProjectedSpec, SecretField, SecretRisk, literal_secret_risks, project_spec};
 pub use prompts::{
