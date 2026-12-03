@@ -24,6 +24,7 @@ use reasonix_contract::eventwire::event::Event;
 use reasonix_contract::eventwire::extension::ExtensionSurface;
 use reasonix_provider::Client;
 use reasonix_state::checkpoint::{RewindResult, Store};
+use reasonix_state::sessioninbox::{self, EnqueueRequest, Error as InboxStoreError, InboxReceipt};
 use reasonix_state::sessionstore::{Session, new_session_path};
 use reasonix_tools::Registry;
 
@@ -67,6 +68,35 @@ pub enum SubmitRefusal {
     /// `ctrl.Running()` guard — a dropped concurrent submit; durable
     /// follow-up is the inbox machine, not yet ported).
     Busy,
+}
+
+/// Why an inbox admission was refused without queuing (Go: the typed
+/// admission half of `EnqueueInbox`, inbox.go:320). The identity is the
+/// variant, never a sentence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InboxRefusal {
+    /// No durable inbox store is bound to this controller yet.
+    Unavailable,
+    /// The item body and its invocation are both empty.
+    Empty,
+    /// The single item exceeds the per-item byte limit.
+    ItemTooLarge,
+    /// The queued item count is at the configured cap.
+    CapacityItems,
+    /// The queued byte total is at the configured cap.
+    CapacityBytes,
+    /// The idempotency key fails the key shape check.
+    InvalidIdempotencyKey,
+    /// The referenced item does not exist.
+    NotFound,
+    /// The item's state does not allow this operation.
+    InvalidState,
+    /// The inbox has been closed.
+    Closed,
+    /// The inbox is paused.
+    Paused,
+    /// Any other store-side failure the admission mapping does not name.
+    Other,
 }
 
 /// How one submitted turn ended (Go `finishGuardedTurn`'s `done` event,
@@ -120,6 +150,10 @@ pub struct TurnController {
     /// after a committed rewind/undo so a stale plan is rejected on the next
     /// commit.
     session_revision: AtomicI64,
+    /// The durable follow-up/steer inbox this controller admits into (Go:
+    /// `c.inbox.store`, inbox.go:320). `None` until boot wiring opens one;
+    /// admission then answers [`InboxRefusal::Unavailable`].
+    inbox: Mutex<Option<Arc<sessioninbox::Store>>>,
 }
 
 impl TurnController {
@@ -216,6 +250,7 @@ impl TurnController {
             memory,
             rewind,
             session_revision: AtomicI64::new(0),
+            inbox: Mutex::new(None),
         });
         ctrl.agent
             .set_transcript_saver(Arc::new(AdmissionSave(ctrl.clone())));
@@ -271,6 +306,48 @@ impl TurnController {
             self.session_revision.fetch_add(1, Ordering::Relaxed);
         }
         Ok(result)
+    }
+
+    /// Binds the durable inbox store the controller admits follow-ups and
+    /// steer guidance into (Go: the store half of `ensureInbox`,
+    /// inbox.go:316). Boot wiring opens the store and hands it here.
+    pub fn set_inbox(&self, inbox: Arc<sessioninbox::Store>) {
+        *self.inbox.lock().expect("inbox lock") = Some(inbox);
+    }
+
+    /// Admits one durable inbox item (Go: `EnqueueInbox`, inbox.go:320).
+    /// This slice owns the store admission and its typed refusal mapping
+    /// only: composition-mutation mutex/rollback, refs freeze, FIFO
+    /// dispatch, active ownership, the TurnDone durable ack, and
+    /// pause/move/retry/refresh remain later waves.
+    pub fn enqueue_inbox(&self, request: EnqueueRequest) -> Result<InboxReceipt, InboxRefusal> {
+        let Some(inbox) = self.inbox.lock().expect("inbox lock").clone() else {
+            return Err(InboxRefusal::Unavailable);
+        };
+        inbox.enqueue(request).map_err(Self::map_inbox_refusal)
+    }
+
+    /// Whether a durable inbox store is bound to this controller.
+    pub fn has_inbox(&self) -> bool {
+        self.inbox.lock().expect("inbox lock").is_some()
+    }
+
+    /// Maps the state store's typed [`InboxStoreError`] onto the controller
+    /// admission identity. Unmapped store failures collapse to [`Other`]
+    /// rather than inventing a host-specific code.
+    fn map_inbox_refusal(err: InboxStoreError) -> InboxRefusal {
+        match err {
+            InboxStoreError::Empty => InboxRefusal::Empty,
+            InboxStoreError::ItemTooLarge => InboxRefusal::ItemTooLarge,
+            InboxStoreError::CapacityItems => InboxRefusal::CapacityItems,
+            InboxStoreError::CapacityBytes => InboxRefusal::CapacityBytes,
+            InboxStoreError::InvalidIdempotencyKey => InboxRefusal::InvalidIdempotencyKey,
+            InboxStoreError::NotFound => InboxRefusal::NotFound,
+            InboxStoreError::InvalidState => InboxRefusal::InvalidState,
+            InboxStoreError::Closed => InboxRefusal::Closed,
+            InboxStoreError::Paused => InboxRefusal::Paused,
+            _ => InboxRefusal::Other,
+        }
     }
 
     /// Whether an interactive approval surface is installed (Go:
