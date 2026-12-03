@@ -248,4 +248,61 @@ mod tests {
         assert!(cfg.load_warnings.iter().any(|w| w.contains(".mcp.json")));
         assert!(cfg.plugins.is_empty());
     }
+
+    fn plugin_with_declared_env() -> PluginEntry {
+        PluginEntry {
+            name: "s".to_owned(),
+            env: BTreeMap::from([("OWN".to_owned(), "declared".to_owned())]),
+            ..PluginEntry::default()
+        }
+    }
+
+    // load.go:234 setExpansionEnv — the expansion map produced by the dotenv
+    // phase is what mounts onto the config and every plugin; it never folds into
+    // a plugin's declared env (expansion stays a launch-time `${VAR}` source).
+    #[test]
+    fn expansion_env_mounts_on_config_and_plugins_without_touching_declared_env() {
+        let mut cfg = Config {
+            plugins: vec![plugin_with_declared_env()],
+            ..Config::default()
+        };
+
+        let expansion = BTreeMap::from([("TOKEN".to_owned(), "v".to_owned())]);
+        cfg.set_expansion_env(Some(&expansion));
+
+        assert_eq!(*cfg.expansion_env, expansion);
+        let plugin = &cfg.plugins[0];
+        assert_eq!(plugin.expansion_env.as_ref().unwrap().as_ref(), &expansion);
+        // Isolation: the declared env keeps its own key, and the expansion key
+        // is not copied into it.
+        assert_eq!(plugin.env.get("OWN"), Some(&"declared".to_owned()));
+        assert!(!plugin.env.contains_key("TOKEN"));
+    }
+
+    // Order: a later mount replaces the earlier map wholesale — the second
+    // phase's product is the carrier the plugins read, not a merge of both.
+    #[test]
+    fn a_later_mount_replaces_the_prior_expansion_map() {
+        let mut cfg = Config::default();
+        cfg.set_expansion_env(Some(&BTreeMap::from([("A".to_owned(), "1".to_owned())])));
+        let second = BTreeMap::from([("B".to_owned(), "2".to_owned())]);
+        cfg.set_expansion_env(Some(&second));
+
+        assert_eq!(*cfg.expansion_env, second);
+        assert!(cfg.expansion_env.get("A").is_none());
+    }
+
+    #[test]
+    fn an_absent_expansion_clears_the_carrier_and_plugin_refs() {
+        let mut cfg = Config {
+            plugins: vec![plugin_with_declared_env()],
+            ..Config::default()
+        };
+        cfg.set_expansion_env(Some(&BTreeMap::from([("A".to_owned(), "1".to_owned())])));
+
+        cfg.set_expansion_env(None);
+
+        assert!(cfg.expansion_env.is_empty());
+        assert!(cfg.plugins.iter().all(|p| p.expansion_env.is_none()));
+    }
 }
