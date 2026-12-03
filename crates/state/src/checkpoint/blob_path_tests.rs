@@ -839,3 +839,64 @@ fn capture_windows_junction_gap_preserves_original_path() {
         GAP_SYMLINK,
     );
 }
+
+// SESS-055: FingerprintPath (capture.go:144-157) maps every coverage gap to an
+// error; it never returns a blank baseline fingerprint beside the gap. A
+// missing file is {Existed:false} with no gap (capture.go:73-75).
+#[test]
+fn fingerprint_path_errors_on_outside_workspace() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("workspace");
+    let outside = temp.path().join("outside.txt");
+    fs::create_dir(&root).unwrap();
+    fs::write(&outside, b"outside").unwrap();
+    let error = fingerprint_path(&root, &outside).unwrap_err();
+    assert!(error.is_outside_workspace());
+    assert_eq!(error.gap().reason, GAP_OUTSIDE_WORKSPACE);
+}
+
+#[test]
+fn fingerprint_path_errors_on_a_unreadable_component() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().to_path_buf();
+    fs::write(root.join("plain"), b"not a directory").unwrap();
+    let error = fingerprint_path(&root, &root.join("plain/child.txt")).unwrap_err();
+    assert_eq!(error.gap().reason, GAP_UNREADABLE);
+}
+
+#[test]
+fn fingerprint_path_missing_file_is_not_a_coverage_gap() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().to_path_buf();
+    let fingerprint = fingerprint_path(&root, &root.join("missing.txt")).unwrap();
+    assert!(!fingerprint.existed);
+    assert!(fingerprint.content.is_none());
+}
+
+// A lone UTF-16 surrogate is replaced by U+FFFD at decode time; the capture
+// itself keeps the raw bytes and their digest and does not raise a gap. Go
+// capture.go:138 ignores Detect's second return; encoding.go:251-265 keeps the
+// lone surrogate in the rune stream, which encodes to U+FFFD as an invalid
+// rune. Rust fileencoding::decode substitutes U+FFFD directly (fileencoding.rs
+// decode_utf16_handles_surrogates), so the observable UTF-8 output matches.
+#[test]
+fn capture_path_utf16_lone_surrogate_decodes_to_replacement_without_a_gap() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().to_path_buf();
+    let raw = [0xff, 0xfe, 0x00, 0xd8, 0x41, 0x00];
+    fs::write(root.join("utf16-surrogate"), raw).unwrap();
+    let fp = capture_path(
+        &root.join("utf16-surrogate"),
+        &CaptureOptions {
+            workspace_root: root,
+            read_content: true,
+            ..CaptureOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(fp.encoding, Kind::Utf16Le);
+    assert_eq!(fp.sha256, digest(&raw));
+    let (encoding, decoded) = fileencoding::detect_and_decode(fp.content.as_deref().unwrap());
+    assert_eq!(encoding, Kind::Utf16Le);
+    assert_eq!(decoded.as_ref(), "\u{FFFD}A".as_bytes());
+}
