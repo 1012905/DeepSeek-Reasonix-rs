@@ -492,6 +492,15 @@ impl RootEnv {
         join_root(self.dir(RootId::State), "mcp-global-migration-v1")
     }
 
+    /// Whether the one-time v1.9.1 MCP backfill has already run
+    /// (`Roots.mcpGlobalMigrationComplete`, migrate.go:281): the marker is
+    /// present on the state root. An empty marker path never counts as done, so
+    /// an unresolvable state root still reads the legacy source.
+    pub fn mcp_global_migration_complete(&self) -> bool {
+        let marker = self.mcp_global_migration_marker_path();
+        !marker.as_os_str().is_empty() && std::fs::metadata(marker).is_ok()
+    }
+
     /// Every candidate a load might read, deduplicated: primary, the legacy
     /// OS-support copy, then the legacy XDG paths.
     pub fn user_config_candidate_paths(&self) -> Vec<PathBuf> {

@@ -67,6 +67,7 @@ pub mod remote;
 pub mod render_scope;
 pub mod resolve;
 pub mod retired;
+pub mod root_load;
 pub mod roots;
 pub mod sandbox;
 pub mod secrets;
@@ -189,6 +190,7 @@ pub use resolve::{ModelError, ResolvedModel, unconfigured_entry, unconfigured_re
 pub use retired::{
     RETIRED_KEY_SETS, RetiredKeySet, RetiredMigration, strip_all_retired_keys, strip_toml_key_lines,
 };
+pub use root_load::merge_root_mcp_sources;
 pub use roots::{
     LOCK_DIRS, ROOT_TABLE, RootEnv, RootId, STATE_ROOT_ENTRIES, StorageError, StorageRoot,
     state_root_entries_early_moves_left,
