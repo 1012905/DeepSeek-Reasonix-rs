@@ -10,6 +10,7 @@
 //! user turns and refuses nothing else with typed errors.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use reasonix_agent::approval::{
@@ -22,11 +23,13 @@ use reasonix_agent::{Agent, TurnError};
 use reasonix_contract::eventwire::event::Event;
 use reasonix_contract::eventwire::extension::ExtensionSurface;
 use reasonix_provider::Client;
+use reasonix_state::checkpoint::{RewindResult, Store};
 use reasonix_state::sessionstore::{Session, new_session_path};
 use reasonix_tools::Registry;
 
 use crate::controller::Controller;
 use crate::memory_prompt::MemoryComposer;
+use crate::rewind::{RewindCommitRefusal, RewindController};
 
 /// The parts one controller is built from (Go `control.Options` — the
 /// turn-group subset this build ports). The sink is the boot-composed emit
@@ -108,6 +111,15 @@ pub struct TurnController {
     /// The base policy the interactive gate is shaped from.
     approval_policy: reasonix_safety::permission::Policy,
     memory: Option<Arc<crate::memory::FilesystemMemoryStore>>,
+    /// The checkpoint handle this controller owns, shared by preview and
+    /// commit so the in-memory plan registry survives between calls (Go:
+    /// `checkpoints.storeRef()`). `None` for an in-memory session with no
+    /// persisted checkpoints.
+    rewind: Option<Arc<RewindController>>,
+    /// The controller conversation revision (Go `sessionRevision`), incremented
+    /// after a committed rewind/undo so a stale plan is rejected on the next
+    /// commit.
+    session_revision: AtomicI64,
 }
 
 impl TurnController {
@@ -176,6 +188,16 @@ impl TurnController {
             agent.set_gate(Arc::new(gate));
             None
         };
+        let checkpoint_dir = if session_dir.is_empty() {
+            None
+        } else {
+            Some(std::path::Path::new(&session_dir).join("session.ckpt"))
+        };
+        let checkpoint_store = Arc::new(Store::new(
+            checkpoint_dir.as_deref(),
+            std::path::Path::new(&workspace_root),
+        ));
+        let rewind = Some(Arc::new(RewindController::from_store(checkpoint_store)));
         let ctrl = Arc::new(Self {
             agent,
             session,
@@ -192,6 +214,8 @@ impl TurnController {
             broker,
             approval_policy,
             memory,
+            rewind,
+            session_revision: AtomicI64::new(0),
         });
         ctrl.agent
             .set_transcript_saver(Arc::new(AdmissionSave(ctrl.clone())));
@@ -226,6 +250,27 @@ impl TurnController {
     /// `Controller.AnswerQuestion`).
     pub fn answer(&self, id: &str, answers: Vec<reasonix_agent::approval::AskAnswer>) -> bool {
         self.broker.as_ref().is_some_and(|b| b.answer(id, answers))
+    }
+
+    /// Commits a prepared rewind through the controller's checkpoint handle
+    /// (Go `CommitRewind`). Re-validates the plan against the controller
+    /// revision, bridges the live session to the transaction, and increments
+    /// the revision after a landed revert. The typed refusal identity reaches
+    /// the command layer unchanged.
+    pub fn rewind_commit(&self, plan_id: &str) -> Result<RewindResult, RewindCommitRefusal> {
+        let Some(rewind) = &self.rewind else {
+            return Err(RewindCommitRefusal::Other(
+                "checkpoints unavailable".to_owned(),
+            ));
+        };
+        let revision = self.session_revision.load(Ordering::Relaxed);
+        let forward = serde_json::to_vec(&self.session.snapshot())
+            .map_err(|err| RewindCommitRefusal::Other(err.to_string()))?;
+        let result = rewind.commit(plan_id, revision, self.session.clone(), &forward)?;
+        if result.ok {
+            self.session_revision.fetch_add(1, Ordering::Relaxed);
+        }
+        Ok(result)
     }
 
     /// Whether an interactive approval surface is installed (Go:
