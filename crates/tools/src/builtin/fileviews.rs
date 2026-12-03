@@ -186,6 +186,7 @@ fn bind_views(
     tool: &Arc<dyn crate::abi::Tool>,
     views: Arc<FileViews>,
 ) -> Option<Arc<dyn crate::abi::Tool>> {
+    use super::deleterange::DeleteRangeTool;
     use super::editfile::EditFileTool;
     use super::multiedit::MultiEditTool;
     use super::writefile::WriteFileTool;
@@ -199,6 +200,9 @@ fn bind_views(
     }
     if let Some(m) = tool.as_any().downcast_ref::<MultiEditTool>() {
         return Some(Arc::new(m.with_views(Some(views.clone()))));
+    }
+    if let Some(d) = tool.as_any().downcast_ref::<DeleteRangeTool>() {
+        return Some(Arc::new(d.with_views(Some(views.clone()))));
     }
     None
 }
