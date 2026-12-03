@@ -531,7 +531,8 @@ body { background: var(--page) !important; }
 .studio-branch .studio-icon { width: 14px; height: 14px; }
 
 /* Conversation canvas: one deliberate reading column and an anchored composer. */
-.sr-only {
+.sr-only,
+.studio-sr-label {
   position: absolute !important;
   width: 1px !important; height: 1px !important;
   padding: 0 !important; margin: -1px !important;
@@ -915,11 +916,6 @@ body { background: var(--page) !important; }
   flex-wrap: nowrap; align-items: flex-end;
 }
 .turntools { gap: 3px; row-gap: 2px; flex-wrap: wrap; }
-.studio-sr-label {
-  position: absolute !important; width: 1px !important; height: 1px !important;
-  padding: 0 !important; margin: -1px !important; overflow: hidden !important;
-  clip: rect(0, 0, 0, 0) !important; white-space: nowrap !important; border: 0 !important;
-}
 .turntools .attach { order: 1; }
 .turntools .studio-branch { order: 3; }
 .turntools [data-plan-phase] { order: 4; }
