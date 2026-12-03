@@ -89,16 +89,30 @@ pub fn migrate_legacy_if_needed_for_root(
     if !binding.pinned_home_dir().as_os_str().is_empty() {
         return Ok(None);
     }
+    // Legacy credential root first (migrate.go:95): the file/keyring import
+    // runs before the config lookup, and its error is carried across the
+    // early returns below so a store failure cannot lose a key a file brought.
+    let cred = crate::legacy_keyring::migrate_legacy_credentials_for_root(
+        binding,
+        &crate::legacy_keyring::UnavailableProbe,
+    );
+    let cred_err = cred.err().map(|error| MigrationError::Credentials {
+        message: error.to_string(),
+    });
+
     let dest = binding.user_config_path();
     if dest.as_os_str().is_empty() {
-        return Ok(None);
+        return cred_err.map_or(Ok(None), Err);
     }
-    let _locks = lock_config_edit(binding, &dest)?;
+    let _locks = match lock_config_edit(binding, &dest) {
+        Ok(locks) => locks,
+        Err(lock) => return Err(combine_credential_error(cred_err, lock)),
+    };
     if dest.exists() {
-        return Ok(None);
+        return cred_err.map_or(Ok(None), Err);
     }
     let Some(home) = crate::paths::user_home_dir_in(&binding.env) else {
-        return Ok(None);
+        return cred_err.map_or(Ok(None), Err);
     };
     if let Some(result) = migrate_legacy_toml_if_needed(binding, &dest, &home)? {
         return Ok(Some(result));
@@ -217,6 +231,20 @@ fn lock_config_edit(
         current_uid(),
     )
     .map_err(lock_error)
+}
+
+/// `errors.Join(credErr, lock)` equivalent: a credential-store failure rides
+/// along with the edit-lock refusal when both exist.
+fn combine_credential_error(
+    cred_err: Option<MigrationError>,
+    lock: MigrationError,
+) -> MigrationError {
+    match cred_err {
+        None => lock,
+        Some(cred) => MigrationError::Lock {
+            message: format!("{cred}; {lock}"),
+        },
+    }
 }
 
 /// The v1-era TOML candidates, in the order a load would have read them, with
@@ -558,7 +586,9 @@ fn normalized_mcp_roots(roots: &[String]) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::credentials::env_file_has_value;
     use crate::paths::DirEnv;
+    use crate::roots::RootId;
     use std::collections::BTreeMap;
     use std::path::PathBuf;
 
@@ -854,5 +884,102 @@ mod tests {
         .notice();
         assert!(!got.ends_with('\n'));
         assert_eq!(got.lines().count(), 2, "one sentence plus one note line");
+    }
+
+    #[test]
+    fn legacy_credentials_import_even_when_the_primary_config_exists() {
+        let (binding, _keep) = setup();
+        // The primary config already exists: the config import is skipped, but
+        // the legacy credential file still lands in the store
+        // (migrate.go:95, 105-107 — credential root runs before the dest
+        // short circuit).
+        let dest = binding.user_config_path();
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        std::fs::write(&dest, "default_model = \"deepseek-chat\"\n").unwrap();
+        let home = binding.dir(RootId::Home);
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("credentials"), "DEEPSEEK_API_KEY=sk-old-creds\n").unwrap();
+
+        let result = migrate_legacy_if_needed_for_root(&binding).unwrap();
+        assert!(result.is_none(), "existing config skips the config import");
+        assert!(env_file_has_value(
+            &binding.user_credentials_path(),
+            "DEEPSEEK_API_KEY"
+        ));
+    }
+
+    #[test]
+    fn pinned_home_skips_the_whole_legacy_step() {
+        let (base, _keep) = setup();
+        let pinned = RootEnv {
+            env: base.env.clone(),
+            stated_home: base.dir(RootId::Home),
+            configured: base.configured.clone(),
+        };
+        let home = pinned.dir(RootId::Home);
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("credentials"), "DEEPSEEK_API_KEY=sk-pinned\n").unwrap();
+
+        let result = migrate_legacy_if_needed_for_root(&pinned).unwrap();
+        assert!(result.is_none());
+        assert!(!env_file_has_value(
+            &pinned.user_credentials_path(),
+            "DEEPSEEK_API_KEY"
+        ));
+    }
+
+    #[test]
+    fn the_legacy_toml_wins_over_the_legacy_config_json() {
+        let (binding, _keep) = setup();
+        let home = crate::paths::user_home_dir_in(&binding.env).unwrap();
+        std::fs::create_dir_all(home.join(".reasonix")).unwrap();
+        std::fs::write(
+            home.join(".reasonix").join("reasonix.toml"),
+            "default_model = \"toml-model\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            home.join(".reasonix").join("config.json"),
+            r#"{"apiKey":"sk-json","model":"json-model"}"#,
+        )
+        .unwrap();
+
+        let result = migrate_legacy_if_needed_for_root(&binding)
+            .unwrap()
+            .expect("a legacy source migrates");
+        assert!(
+            result.from.ends_with("reasonix.toml"),
+            "from = {}",
+            result.from
+        );
+        let saved = Config::load(&[binding.user_config_path()]).unwrap();
+        assert_eq!(saved.default_model, "toml-model");
+    }
+
+    #[test]
+    fn the_json_key_moves_to_the_credentials_store_with_a_non_official_warning() {
+        let (binding, _keep) = setup();
+        let home = crate::paths::user_home_dir_in(&binding.env).unwrap();
+        std::fs::create_dir_all(home.join(".reasonix")).unwrap();
+        std::fs::write(
+            home.join(".reasonix").join("config.json"),
+            r#"{"apiKey":"sk-json-key","baseUrl":"https://relay.example/v1","model":"deepseek-chat"}"#,
+        )
+        .unwrap();
+
+        let result = migrate_legacy_if_needed_for_root(&binding)
+            .unwrap()
+            .expect("the legacy json migrates");
+        assert!(result.key_to_env);
+        assert!(
+            result
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("https://relay.example/v1"))
+        );
+        assert!(env_file_has_value(
+            &binding.user_credentials_path(),
+            "DEEPSEEK_API_KEY"
+        ));
     }
 }
