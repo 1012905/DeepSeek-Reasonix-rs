@@ -18,6 +18,7 @@ docs/parity/LEDGER.md; architecture decisions live under docs/adr/.
 | crates/…                    | kernel libraries, layered per AGENTS.md §4.2   |
 | xtask                       | repo automation: parity + dependency gates     |
 | docs/parity/LEDGER.md       | behavior parity ledger (xtask parity --check)  |
+| docs/parity/TRIAGE.md       | residual-row triage waves (living document)     |
 | docs/adr                    | architecture decision records                  |
 | reference/                  | read-only Go oracle (gitignored, not shipped)  |
 
