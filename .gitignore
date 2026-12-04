@@ -102,3 +102,13 @@ desktop-tauri/playwright-report/
 /wiremanifest
 # per-agent parallel worktrees (each is its own checkout on its own branch)
 .worktrees/
+
+# Website build (site/). The generated content, Astro output and local
+# screenshot runs are reproducible; only sources are committed.
+site/.generated/
+site/dist/
+site/.astro/
+site/test-results/
+site/playwright-report/
+
+site/.shots/

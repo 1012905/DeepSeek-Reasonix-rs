@@ -1,0 +1,63 @@
+---
+import '../styles/global.css';
+import '../styles/site.css';
+
+interface Props {
+  title: string;
+  description: string;
+  lang?: 'en' | 'zh';
+  /** Logical path of this page inside the site, e.g. `docs/guide/` or ``. */
+  path?: string;
+  noindex?: boolean;
+}
+
+const { title, description, lang = 'en', path = '', noindex = false } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const origin = Astro.site ?? new URL('https://1012905.github.io');
+const clean = path.replace(/^\//, '');
+const prefix = lang === 'zh' ? 'zh/' : '';
+const canonical = new URL(`${base}/${prefix}${clean}`, origin).href;
+const ogImage = new URL(`${base}/og.png`, origin).href;
+const altHref = new URL(lang === 'zh' ? `${base}/${clean}` : `${base}/zh/${clean}`, origin).href;
+---
+
+<!doctype html>
+<html lang={lang === 'zh' ? 'zh-CN' : 'en'}>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{title}</title>
+  <meta name="description" content={description} />
+  {noindex && <meta name="robots" content="noindex, nofollow" />}
+  <link rel="canonical" href={canonical} />
+  <link rel="alternate" hreflang={lang === 'zh' ? 'en' : 'zh-CN'} href={altHref} />
+  <link rel="icon" href={`${base}/favicon.svg`} type="image/svg+xml" />
+  <link rel="sitemap" href={`${base}/sitemap-index.xml`} />
+  <meta name="theme-color" content="#ffffff" />
+  <script is:inline>
+    (function(){try{var p=localStorage.getItem("reasonix-theme")||"system";var d=p==="dark"||(p==="system"&&window.matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.dataset.theme=d?"dark":"light";var m=document.querySelector('meta[name="theme-color"]');if(m)m.content=d?"#1f232b":"#ffffff";}catch(e){}})();
+  </script>
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Reasonix" />
+  <meta property="og:title" content={title} />
+  <meta property="og:description" content={description} />
+  <meta property="og:url" content={canonical} />
+  <meta property="og:image" content={ogImage} />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Reasonix — an open-source coding agent for your terminal, desktop, browser and editor" />
+  <meta property="og:locale" content={lang === 'zh' ? 'zh_CN' : 'en_US'} />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content={title} />
+  <meta name="twitter:description" content={description} />
+  <meta name="twitter:image" content={ogImage} />
+  <slot name="head" />
+</head>
+<body data-motion="rich" data-lang={lang}>
+  <slot />
+  <script>
+    import '../scripts/site.js';
+    import '../scripts/fx.js';
+  </script>
+</body>
+</html>

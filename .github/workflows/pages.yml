@@ -1,8 +1,11 @@
 name: Deploy website
+run-name: Deploy site ${{ inputs.release_version && format('v{0}', inputs.release_version) || github.sha }}${{ inputs.release_request && format(' [{0}]', inputs.release_request) || '' }}
 
-# GitHub requires workflow_dispatch to be registered on the default branch.
-# The production implementation is the same workflow path on website.
+# fork/100: the site is a continuation of the upstream Astro project and is
+# published by GitHub Pages from this branch, not by the upstream workers.
 on:
+  push:
+    branches: [website]
   workflow_dispatch:
     inputs:
       release_version:
@@ -21,12 +24,43 @@ on:
         default: ""
         type: string
 
-permissions: {}
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: reasonix-website-production
+  cancel-in-progress: false
 
 jobs:
-  require-website:
+  build:
+    if: github.ref == 'refs/heads/website'
     runs-on: ubuntu-latest
     steps:
-      - run: |
-          echo "::error::Deploy the website with --ref website; production is restricted to that branch."
-          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - name: Build and verify
+        working-directory: site
+        env:
+          STUDIO_RELEASE_VERSION: ${{ inputs.studio_version }}
+        run: |
+          npm ci
+          npm test
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
+        with:
+          path: site/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5

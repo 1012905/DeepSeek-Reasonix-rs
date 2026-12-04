@@ -1,0 +1,45 @@
+name: Site CI
+
+# fork/100: quality gate for the website branch only. Deployment lives in
+# pages.yml; this workflow proves the build and the site self-checks pass
+# before anything reaches Pages.
+on:
+  pull_request:
+    branches: [website]
+    paths:
+      - "site/**"
+      - ".github/workflows/site-ci.yml"
+      - ".github/workflows/pages.yml"
+      - ".node-version"
+  push:
+    branches: [website]
+    paths:
+      - "site/**"
+      - ".github/workflows/site-ci.yml"
+      - ".github/workflows/pages.yml"
+      - ".node-version"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - name: Build, unit tests and site verification
+        working-directory: site
+        run: |
+          npm ci
+          npm test

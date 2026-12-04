@@ -1,0 +1,305 @@
+---
+import Base from '../layouts/Base.astro';
+import SiteHeader from '../components/SiteHeader.astro';
+import SiteFooter from '../components/SiteFooter.astro';
+import {
+  repo, upstreamRepo, upstreamSite, latestVersion, latestDate, nextVersion,
+  assetUrl, releasesUrl, latestReleaseUrl, starHistory,
+  vscodeMarketplace, openVsx, asset, href, type Lang,
+} from '../lib/site';
+
+interface Props { lang?: Lang }
+const { lang = 'en' } = Astro.props as Props;
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+
+const macDmg = assetUrl('ReasonixStudio-darwin-arm64.dmg');
+const macZip = assetUrl('ReasonixStudio-darwin-arm64.zip');
+const winExe = assetUrl('ReasonixStudio-windows-amd64-installer.exe');
+const linuxDeb = assetUrl('ReasonixStudio-linux-amd64.deb');
+const linuxRpm = assetUrl('ReasonixStudio-linux-amd64.rpm');
+const linuxAppImage = assetUrl('ReasonixStudio-linux-amd64.AppImage');
+
+const macCmd = `curl -L -o ReasonixStudio.dmg ${macDmg} && open ReasonixStudio.dmg`;
+const linuxCmd = `curl -L -o reasonix-studio.deb ${linuxDeb} && sudo dpkg -i reasonix-studio.deb`;
+const winCmd = `curl.exe -L -o ReasonixStudio-installer.exe ${winExe}`;
+
+const title = lang === 'zh'
+  ? 'Reasonix — 终端、桌面、浏览器、编辑器里都能用的开源编程助手'
+  : 'Reasonix — an open-source coding agent for your terminal, desktop, browser and editor';
+const description = lang === 'zh'
+  ? 'Reasonix 是运行在你自己电脑上的开源编程助手。它读取项目、修改文件、运行命令与测试；由你决定每一步是否先询问，改过的文件可以回退。0.9.0 发布，0.10.0 为纯 Rust 线。'
+  : 'Reasonix is an open-source coding agent that runs on your computer. It reads your project, edits files and runs commands and tests; you decide when it asks, and file edits can be rewound. 0.9.0 is released; 0.10.0 is the pure-Rust line.';
+---
+
+<Base title={title} description={description} lang={lang} path="">
+  <SiteHeader lang={lang} path="" />
+  <main>
+    <section class="hero">
+      <div class="wrap">
+        <div class="eyebrow reveal">
+          <span class="dot"></span>
+          <span class="l-en">Open source · GPL-3.0-only · runs on your computer, model of your choice</span>
+          <span class="l-zh">开源 · GPL-3.0-only · 程序跑在你电脑上，模型自选</span>
+        </div>
+        <h1 class="reveal" style="--d:0.06s">
+          <span class="l-en">An open-source <span class="tt">coding agent</span><br />for your terminal, desktop,<br />browser and editor.</span>
+          <span class="l-zh" style="font-size:0.82em"><span style="white-space:nowrap">终端、</span><span style="white-space:nowrap">桌面、</span><span style="white-space:nowrap">浏览器、</span><span style="white-space:nowrap">编辑器里</span><span style="white-space:nowrap">都能用的</span> <span class="tt" style="white-space:nowrap">AI 编程助手</span>。</span>
+        </h1>
+        <p class="sub reveal" style="--d:0.1s">
+          <span class="l-en">It reads your project, edits files and runs commands and tests. Have it ask before each step, or work on its own within limits you set. Files its edit tools changed can be rewound.</span>
+          <span class="l-zh">它读你的项目、改文件、跑命令和测试。每一步先问你，或在你划定的范围内自己做，由你选；它用编辑工具改过的文件可以退回去。</span>
+        </p>
+
+        <div class="install-panel reveal" id="install" style="--d:0.14s">
+          <div class="ip-head">
+            <span class="ip-title"><span class="l-en">Install Reasonix Studio</span><span class="l-zh">安装 Reasonix Studio</span></span>
+            <span class="ip-meta"><b>{latestVersion}</b> · {latestDate}</span>
+          </div>
+          <div class="ip-tabs" role="tablist" aria-label="Choose your platform">
+            <button type="button" class="ip-tab active" data-ip-tab="mac" role="tab" aria-selected="true" id="ip-tab-mac" aria-controls="ip-pane-mac">macOS</button>
+            <button type="button" class="ip-tab" data-ip-tab="linux" role="tab" aria-selected="false" id="ip-tab-linux" aria-controls="ip-pane-linux" tabindex="-1">Linux</button>
+            <button type="button" class="ip-tab" data-ip-tab="win" role="tab" aria-selected="false" id="ip-tab-win" aria-controls="ip-pane-win" tabindex="-1">Windows</button>
+          </div>
+
+          <div class="ip-pane active" data-ip-pane="mac" role="tabpanel" id="ip-pane-mac" aria-labelledby="ip-tab-mac">
+            <div class="ip-row">
+              <span class="ip-label"><span class="l-en">Apple Silicon · .dmg</span><span class="l-zh">Apple Silicon · .dmg</span></span>
+              <a class="btn btn-dark" href={macDmg}><span class="l-en">Download {latestVersion}</span><span class="l-zh">下载 {latestVersion}</span></a>
+            </div>
+            <div class="ip-cmd"><code>{macCmd}</code><button type="button" data-copy={macCmd} aria-label="Copy macOS install command">Copy</button></div>
+            <p class="ip-note"><span class="l-en">The 0.9.0 release publishes an Apple Silicon build only; there is no Intel DMG or zip in this tag. <a href={latestReleaseUrl}>All assets →</a></span><span class="l-zh">0.9.0 只发布了 Apple Silicon 构建，本版本没有 Intel 的 DMG 或 zip。<a href={latestReleaseUrl}>全部资产 →</a></span></p>
+          </div>
+
+          <div class="ip-pane" data-ip-pane="linux" role="tabpanel" id="ip-pane-linux" aria-labelledby="ip-tab-linux" hidden>
+            <div class="ip-row">
+              <span class="ip-label">Debian / Ubuntu · .deb</span>
+              <a class="btn btn-dark" href={linuxDeb}><span class="l-en">Download {latestVersion}</span><span class="l-zh">下载 {latestVersion}</span></a>
+            </div>
+            <div class="ip-cmd"><code>{linuxCmd}</code><button type="button" data-copy={linuxCmd} aria-label="Copy Linux install command">Copy</button></div>
+            <p class="ip-note"><span class="l-en">Also attached: <a href={linuxRpm}>.rpm</a> and <a href={linuxAppImage}>AppImage</a> for x64. No arm64 package in 0.9.0.</span><span class="l-zh">同时提供 x64 的 <a href={linuxRpm}>.rpm</a> 与 <a href={linuxAppImage}>AppImage</a>。0.9.0 没有 arm64 包。</span></p>
+          </div>
+
+          <div class="ip-pane" data-ip-pane="win" role="tabpanel" id="ip-pane-win" aria-labelledby="ip-tab-win" hidden>
+            <div class="ip-row">
+              <span class="ip-label"><span class="l-en">Windows 10+ · x64 installer</span><span class="l-zh">Windows 10+ · x64 安装器</span></span>
+              <a class="btn btn-dark" href={winExe}><span class="l-en">Download {latestVersion}</span><span class="l-zh">下载 {latestVersion}</span></a>
+            </div>
+            <div class="ip-cmd"><code>{winCmd}</code><button type="button" data-copy={winCmd} aria-label="Copy Windows download command">Copy</button></div>
+            <p class="ip-note"><span class="l-en">The 0.9.0 installer is <strong>not Authenticode-signed</strong>. It carries a minisign signature and SHA-256 sums, and SmartScreen will warn about an unknown publisher.</span><span class="l-zh">0.9.0 安装包<strong>没有 Authenticode 签名</strong>，只提供 minisign 签名与 SHA-256 校验，SmartScreen 会提示来源不明。</span></p>
+          </div>
+
+          <div class="ip-foot">
+            <span class="l-en">Prefer the terminal? Build the CLI from source (Go 1.25+):</span>
+            <span class="l-zh">更喜欢终端？从源码构建 CLI（需要 Go 1.25+）：</span>
+            <div class="ip-cmd"><code>git clone {repo}.git &amp;&amp; cd DeepSeek-Reasonix-rs &amp;&amp; make build</code><button type="button" data-copy={`git clone ${repo}.git && cd DeepSeek-Reasonix-rs && make build`}>Copy</button></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="product">
+      <div class="wrap">
+        <div class="sec-head split reveal">
+          <span class="kicker"><span class="l-en">Product</span><span class="l-zh">产品</span></span>
+          <h2><span class="l-en">You set the permissions. <span class="em">File edits can be rewound.</span></span><span class="l-zh">权限你来定，<span class="em" style="white-space:nowrap">改过的文件能退回。</span></span></h2>
+          <p><span class="l-en">Read and edit files, run commands and tests, with you in control of each step.</span><span class="l-zh">读文件、改文件、跑命令和测试，每一步由你掌控。</span></p>
+        </div>
+        <div class="feat-grid">
+          <div class="feat reveal">
+            <span class="tag">01 / cache</span>
+            <h3><span class="l-en">Cache-aware context</span><span class="l-zh">缓存友好的上下文</span></h3>
+            <p><span class="l-en">A small stable startup summary is injected once, stale tool output is snipped before compaction, and the built-in tool schema is part of the contract — so long sessions stop re-sending the whole world to the model.</span><span class="l-zh">启动时只注入一小段稳定的环境摘要；压缩前先裁掉过期的工具输出；内置工具 schema 也纳入契约。长会话不会把整个世界反复重发。</span></p>
+            <code class="feat-chip">stable prefix · pruned tool output</code>
+          </div>
+          <div class="feat reveal" style="--d:0.06s">
+            <span class="tag">02 / permissions</span>
+            <h3><span class="l-en">Permission levels</span><span class="l-zh">权限分档</span></h3>
+            <p><span class="l-en">Ask before every write and command, or let everyday actions run on their own. Your forbid rules always hold. On macOS and Linux, commands also run in a sandbox that limits where they can write.</span><span class="l-zh">每次写文件、跑命令都先问你，或让日常操作自动放行。你设的禁止规则始终有效。macOS 和 Linux 上，命令还跑在沙箱里，可写的位置受限。</span></p>
+            <code class="feat-chip">$ allow edit internal/net/client.go? [y/n/always]</code>
+          </div>
+          <div class="feat reveal" style="--d:0.04s">
+            <span class="tag">03 / checkpoints</span>
+            <h3><span class="l-en">Rewind file edits</span><span class="l-zh">文件改动可回退</span></h3>
+            <p><span class="l-en">A snapshot is saved before each file change, outside git. Rewind by conversation turn without touching your commit history. Only files changed by its edit tools are covered, not what a shell command did.</span><span class="l-zh">改文件前先存快照（不走 git），按对话轮次回退，不动提交历史。只覆盖编辑工具改的文件，命令行命令造成的改动不在内。</span></p>
+          </div>
+          <div class="feat reveal" style="--d:0.1s">
+            <span class="tag">04 / mcp</span>
+            <h3><span class="l-en">MCP tools and prompts</span><span class="l-zh">MCP 工具与提示词</span></h3>
+            <p><span class="l-en">Connect outside tools through MCP. Servers contribute tools, prompts and resources; no fork of the agent is needed to add a capability.</span><span class="l-zh">通过 MCP 接外部工具。服务端可提供工具、提示词与资源；增加一种能力不需要改 Agent 本体。</span></p>
+            <code class="feat-chip">$ reasonix mcp add</code>
+          </div>
+          <div class="feat reveal" style="--d:0.06s">
+            <span class="tag">05 / extension protocol</span>
+            <h3><span class="l-en">Extension Protocol v1</span><span class="l-zh">扩展协议 v1</span></h3>
+            <p><span class="l-en">Plugin packages can also ship an out-of-process sidecar: intercept runtime events, contribute streaming providers and structured UI, and publish versioned packages. The contract is versioned, not implied.</span><span class="l-zh">插件包还可以带独立 Sidecar：拦截运行时事件、提供流式 Provider 与结构化 UI，并以带版本的包发布。契约有版本号，不靠猜。</span></p>
+            <code class="feat-chip">reasonix-plugin.json · sidecar</code>
+          </div>
+          <div class="feat reveal" style="--d:0.1s">
+            <span class="tag">06 / config</span>
+            <h3><span class="l-en">Your key, your model account</span><span class="l-zh">你的密钥，你的模型账号</span></h3>
+            <p><span class="l-en">Providers, tools and plugins are declared in <code>reasonix.toml</code>. DeepSeek is a built-in preset; any OpenAI-compatible endpoint is a config entry. You pay the model provider directly.</span><span class="l-zh">Provider、工具与插件都写在 <code>reasonix.toml</code> 里。内置 DeepSeek 预设；任何兼容 OpenAI 接口的服务都只是一条配置。费用直接付给模型提供方。</span></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="divider" aria-hidden="true"><span class="line"></span></div>
+
+    <section id="surfaces">
+      <div class="wrap">
+        <div class="sec-head split reveal">
+          <span class="kicker"><span class="l-en">Surfaces</span><span class="l-zh">使用形态</span></span>
+          <h2><span class="l-en">Four ways to use it. <span class="em">Same program.</span></span><span class="l-zh">四种用法，<span class="em">同一套程序。</span></span></h2>
+          <p><span class="l-en">Desktop, terminal, browser and editor all talk to the same local engine.</span><span class="l-zh">桌面、终端、浏览器与编辑器，接的都是同一个本地引擎。</span></p>
+        </div>
+        <div class="surf-grid">
+          <div class="surf reveal">
+            <div class="surf-art" aria-hidden="true">
+              <span class="surf-win app"><i class="bar"></i><span class="body"><span class="side"><i></i><i></i><i></i></span><span class="main"><i class="l" style="--w:80%"></i><i class="l" style="--w:55%"></i><i class="l ok" style="--w:66%"></i></span></span></span>
+            </div>
+            <h3><span class="l-en">Desktop app · Studio</span><span class="l-zh">桌面端 · Studio</span></h3>
+            <p><span class="l-en">A graphical app: several sessions side by side, approvals, settings, in-place updates.</span><span class="l-zh">图形界面：多个会话并排，确认操作、改设置、就地更新。</span></p>
+            <code>Reasonix Studio {latestVersion}</code>
+          </div>
+          <div class="surf reveal" style="--d:0.06s">
+            <div class="surf-art" aria-hidden="true">
+              <span class="surf-win cli"><i class="bar"></i><span class="body"><i class="l" style="--w:62%"></i><i class="l" style="--w:44%"></i><i class="l ok" style="--w:70%"></i><i class="l" style="--w:38%"></i><i class="cur"></i></span></span>
+            </div>
+            <h3><span class="l-en">Terminal</span><span class="l-zh">终端</span></h3>
+            <p><span class="l-en">A full-screen text interface: review changes, approve actions, use slash commands. <code>reasonix run "task"</code> works in scripts.</span><span class="l-zh">全屏文字界面：看改动、确认操作、用斜杠命令；<code>reasonix run "任务"</code> 也能写进脚本。</span></p>
+            <code>reasonix</code>
+          </div>
+          <div class="surf reveal" style="--d:0.12s">
+            <div class="surf-art" aria-hidden="true">
+              <span class="surf-win web"><i class="bar url"></i><span class="body"><i class="l" style="--w:72%"></i><i class="l" style="--w:48%"></i><i class="l ok" style="--w:60%"></i><i class="l" style="--w:36%"></i></span></span>
+            </div>
+            <h3><span class="l-en">Browser</span><span class="l-zh">浏览器</span></h3>
+            <p><span class="l-en">A web page served from your own machine by <code>reasonix web</code>. It binds to localhost; put a token or password in front before sharing it.</span><span class="l-zh">用 <code>reasonix web</code> 在你自己的机器上开网页界面，默认只绑本机；要分享出去，先加令牌或密码。</span></p>
+            <code>reasonix web</code>
+          </div>
+          <div class="surf reveal" style="--d:0.18s">
+            <div class="surf-art" aria-hidden="true">
+              <span class="surf-win ide"><i class="bar"></i><span class="body"><span class="tree"><i></i><i></i><i></i><i></i></span><span class="main"><i class="l" style="--w:70%"></i><i class="l add" style="--w:52%"></i><i class="l add" style="--w:44%"></i><i class="l" style="--w:64%"></i></span></span></span>
+            </div>
+            <h3><span class="l-en">Editor · ACP</span><span class="l-zh">编辑器 · ACP</span></h3>
+            <p><span class="l-en">VS Code and VSCodium through the extension; other ACP hosts launch <code>reasonix acp</code> directly. The extension does not bundle the CLI.</span><span class="l-zh">VS Code 与 VSCodium 装扩展即可；其他支持 ACP 的宿主直接启动 <code>reasonix acp</code>。扩展不内置 CLI。</span></p>
+            <code>reasonix acp</code>
+          </div>
+        </div>
+
+        <div class="editor-note reveal">
+          <p><span class="l-en"><strong>Editor support is an ACP client, and still moving.</strong> The extension starts your local <code>reasonix acp</code> backend and needs a configured CLI. Check it against your workflow before relying on it.</span><span class="l-zh"><strong>编辑器支持是一个 ACP 客户端，仍在演进。</strong>扩展会启动本机的 <code>reasonix acp</code> 后端，并要求 CLI 已配置好；依赖它之前，请先按你的工作流验证。</span></p>
+          <div class="editor-links">
+            <a class="btn btn-ghost" href={vscodeMarketplace} target="_blank" rel="noreferrer">VS Code Marketplace</a>
+            <a class="btn btn-ghost" href={openVsx} target="_blank" rel="noreferrer">Open VSX</a>
+            <a class="btn btn-ghost" href={href(lang, 'docs/acp/')}><span class="l-en">ACP docs →</span><span class="l-zh">ACP 文档 →</span></a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="divider" aria-hidden="true"><span class="line"></span></div>
+
+    <section id="screenshots">
+      <div class="wrap">
+        <div class="sec-head split reveal">
+          <span class="kicker"><span class="l-en">The app itself</span><span class="l-zh">真实界面</span></span>
+          <h2><span class="l-en">Real screenshots. <span class="em">Not a mockup.</span></span><span class="l-zh">真实截图，<span class="em">不是效果图。</span></span></h2>
+          <p><span class="l-en">Captured from the repository's Playwright baselines for the Tauri shell (win32, 1280×720), in both themes.</span><span class="l-zh">取自仓库里 Tauri 外壳的 Playwright 基线截图（win32，1280×720），深浅两套都有。</span></p>
+        </div>
+        <div class="shot-hero reveal">
+          <figure>
+            <img src={asset('screenshots/shell-dark.png')} width="1280" height="720" loading="lazy" decoding="async" alt="Reasonix Studio dark theme: session rail, transcript and composer" />
+            <figcaption><span class="l-en">Shell · dark</span><span class="l-zh">主界面 · 深色</span></figcaption>
+          </figure>
+        </div>
+        <div class="shot-grid">
+          <figure class="reveal">
+            <img src={asset('screenshots/preferences-dark.png')} width="1280" height="720" loading="lazy" decoding="async" alt="Reasonix Studio preferences sheet in dark theme" />
+            <figcaption><span class="l-en">Preferences · dark</span><span class="l-zh">偏好设置 · 深色</span></figcaption>
+          </figure>
+          <figure class="reveal" style="--d:0.06s">
+            <img src={asset('screenshots/shell-light.png')} width="1280" height="720" loading="lazy" decoding="async" alt="Reasonix Studio light theme: session rail, transcript and composer" />
+            <figcaption><span class="l-en">Shell · light</span><span class="l-zh">主界面 · 浅色</span></figcaption>
+          </figure>
+          <figure class="reveal" style="--d:0.12s">
+            <img src={asset('screenshots/shell-bg-pack-dark.png')} width="1280" height="720" loading="lazy" decoding="async" alt="Reasonix Studio with the tide background pack" />
+            <figcaption><span class="l-en">Background pack · tide</span><span class="l-zh">背景包 · tide</span></figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <div class="divider" aria-hidden="true"><span class="line"></span></div>
+
+    <section id="versions">
+      <div class="wrap">
+        <div class="sec-head split reveal">
+          <span class="kicker"><span class="l-en">Versions</span><span class="l-zh">版本</span></span>
+          <h2><span class="l-en">0.9.0 today. <span class="em">0.10.0 is the pure-Rust line.</span></span><span class="l-zh">现在是 0.9.0，<span class="em">0.10.0 是纯 Rust 线。</span></span></h2>
+        </div>
+        <div class="ver-table reveal" role="table" aria-label="Reasonix version lines">
+          <div role="row" class="vr head"><span role="columnheader">Line</span><span role="columnheader">Status</span><span role="columnheader">Kernel</span><span role="columnheader">Get it</span></div>
+          <div role="row" class="vr">
+            <span role="cell"><b>{latestVersion}</b><small>{latestDate}</small></span>
+            <span role="cell"><span class="pill now"><span class="l-en">released</span><span class="l-zh">已发布</span></span></span>
+            <span role="cell"><span class="l-en">Go kernel, Rust kernel signing off</span><span class="l-zh">Go 内核，Rust 内核逐项签收</span></span>
+            <span role="cell"><a href={latestReleaseUrl}><span class="l-en">Release assets →</span><span class="l-zh">发布资产 →</span></a></span>
+          </div>
+          <div role="row" class="vr">
+            <span role="cell"><b>{nextVersion}</b></span>
+            <span role="cell"><span class="pill next"><span class="l-en">in progress</span><span class="l-zh">开发中</span></span></span>
+            <span role="cell"><span class="l-en">Pure Rust, no Go source</span><span class="l-zh">纯 Rust，不再包含 Go 源码</span></span>
+            <span role="cell"><span class="l-en">Not released yet</span><span class="l-zh">尚未发布</span></span>
+          </div>
+          <div role="row" class="vr">
+            <span role="cell"><b><span class="l-en">1.x (upstream)</span><span class="l-zh">1.x（上游）</span></b></span>
+            <span role="cell"><span class="pill up"><span class="l-en">maintenance</span><span class="l-zh">维护中</span></span></span>
+            <span role="cell"><span class="l-en">Original upstream line, MIT</span><span class="l-zh">上游原有版本线，MIT</span></span>
+            <span role="cell"><a href={upstreamSite}><span class="l-en">reasonix.io →</span><span class="l-zh">reasonix.io →</span></a></span>
+          </div>
+        </div>
+        <p class="ver-note reveal"><span class="l-en">0.9.0 is the last release that still contains the Go kernel: 567 of the ledger's 642 rows are signed off, and 75 remain in progress (0.9.0 release notes). <a href={href(lang, 'changelog/')}>Read the changelog →</a></span><span class="l-zh">0.9.0 是最后一个仍含 Go 内核的版本：账本 642 行中已签收 567 行，75 行仍在移植（见 0.9.0 发布说明）。<a href={href(lang, 'changelog/')}>查看更新日志 →</a></span></p>
+      </div>
+    </section>
+
+    <div class="divider" aria-hidden="true"><span class="line"></span></div>
+
+    <section id="lineage">
+      <div class="wrap lineage">
+        <span class="kicker"><span class="l-en">Where this site sits</span><span class="l-zh">这个站点是什么</span></span>
+        <h2><span class="l-en">The same project, carried forward — <span class="em">not an official release.</span></span><span class="l-zh">同一个项目继续往前走——<span class="em">但不是官方发布。</span></span></h2>
+        <p class="lineage-p"><span class="l-en">Reasonix began as an open-source project by Huahui Yu. This repository, <b>1012905/DeepSeek-Reasonix-rs</b>, continues the same name, the same four surfaces and the same release history while the kernel moves from Go to Rust. It is an independent continuation, not an official release or endorsement by the upstream project; upstream 1.x remains available at <a href={upstreamRepo}>esengine/DeepSeek-Reasonix</a>. <b>0.9.0 is the last release that still contains the Go kernel; 0.10.0 is the pure-Rust line and is not released yet.</b></span><span class="l-zh">Reasonix 最初由 Huahui Yu 以开源项目发起。本仓库 <b>1012905/DeepSeek-Reasonix-rs</b> 沿用同一个名字、同样四种使用形态和同一段发布历史，同时把内核从 Go 迁到 Rust。它是独立的延续，不是上游项目的官方发布或被上游背书；上游 1.x 仍在 <a href={upstreamRepo}>esengine/DeepSeek-Reasonix</a> 提供。<b>0.9.0 是最后一个仍含 Go 内核的版本；0.10.0 是纯 Rust 线，尚未发布。</b></span></p>
+        <dl class="lineage-facts">
+          <div><dt><span class="l-en">Licence</span><span class="l-zh">许可</span></dt><dd>GPL-3.0-only</dd></div>
+          <div><dt><span class="l-en">Desktop stack</span><span class="l-zh">桌面技术栈</span></dt><dd>Rust + Vue + Tauri</dd></div>
+          <div><dt><span class="l-en">Upstream site</span><span class="l-zh">上游官网</span></dt><dd><a href={upstreamRepo}>{'esengine/DeepSeek-Reasonix'}</a></dd></div>
+          <div><dt><span class="l-en">Source</span><span class="l-zh">源码</span></dt><dd><a href={repo}>{'1012905/DeepSeek-Reasonix-rs'}</a></dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <section id="stars">
+      <div class="wrap">
+        <a class="star-card reveal" href={starHistory} target="_blank" rel="noreferrer">
+          <span class="star-kicker"><span class="l-en">Star history</span><span class="l-zh">Star 历史</span></span>
+          <strong><span class="l-en">Both repositories, one chart.</span><span class="l-zh">两个仓库，一张图。</span></strong>
+          <span class="star-sub"><span class="l-en">The upstream project and this continuation, plotted together on star-history.com. No numbers are copied onto this page.</span><span class="l-zh">上游项目与本仓库的曲线放在同一张 star-history.com 图表上。本页不抄写具体数字。</span></span>
+          <span class="star-go"><span class="l-en">Open the chart →</span><span class="l-zh">打开图表 →</span></span>
+        </a>
+      </div>
+    </section>
+
+    <section class="cta" id="start">
+      <h2 class="reveal"><span class="l-en">Try it on a <span class="em">real project.</span></span><span class="l-zh">拿个<span class="em">真项目</span>试试。</span></h2>
+      <p class="reveal" style="--d:0.08s"><span class="l-en">GPL-3.0-only · runs locally · your model account.</span><span class="l-zh">GPL-3.0-only · 本地运行 · 你自己的模型账号。</span></p>
+      <div class="cta-actions reveal" style="--d:0.14s">
+        <a class="btn btn-dark" href={latestReleaseUrl}><span class="l-en">Download {latestVersion}</span><span class="l-zh">下载 {latestVersion}</span></a>
+        <a class="btn btn-ghost" href={href(lang, 'docs/guide/')}><span class="l-en">Read the guide</span><span class="l-zh">读使用指南</span></a>
+        <a class="btn btn-ghost" href={releasesUrl}><span class="l-en">All releases</span><span class="l-zh">全部版本</span></a>
+      </div>
+      <p class="cta-legacy reveal"><span class="l-en">Reasonix 1.x channels (upstream, not this repository): <code>npm i -g reasonix</code> · <code>brew install esengine/reasonix/reasonix</code></span><span class="l-zh">Reasonix 1.x 渠道（属于上游，不是本仓库）：<code>npm i -g reasonix</code> · <code>brew install esengine/reasonix/reasonix</code></span></p>
+    </section>
+  </main>
+  <SiteFooter lang={lang} />
+</Base>

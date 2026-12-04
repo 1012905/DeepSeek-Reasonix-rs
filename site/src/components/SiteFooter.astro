@@ -1,0 +1,43 @@
+---
+import { repo, upstreamRepo, starHistory, href, type Lang } from '../lib/site';
+
+interface Props { lang?: Lang }
+const { lang = 'en' } = Astro.props as Props;
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const home = href(lang, '');
+const year = 2026;
+---
+
+<footer class="site-foot">
+  <div class="wrap foot-main">
+    <div class="foot-brand">
+      <a class="brand" href={home}><img src={`${base}/logo.svg`} width="1152" height="217" alt="Reasonix" /><span>Reasonix</span></a>
+      <p><span class="l-en">An open-source coding agent for your terminal, desktop, browser and editor.</span><span class="l-zh">终端、桌面、浏览器、编辑器里都能用的开源编程助手。</span></p>
+    </div>
+    <nav class="foot-cols" aria-label="Footer">
+      <div>
+        <span class="foot-h"><span class="l-en">Product</span><span class="l-zh">产品</span></span>
+        <a href={`${home}#install`}><span class="l-en">Install</span><span class="l-zh">安装</span></a>
+        <a href={href(lang, 'docs/')}><span class="l-en">Documentation</span><span class="l-zh">文档</span></a>
+        <a href={href(lang, 'changelog/')}><span class="l-en">Changelog</span><span class="l-zh">更新日志</span></a>
+        <a href={`${repo}/releases`}><span class="l-en">Releases</span><span class="l-zh">版本下载</span></a>
+      </div>
+      <div>
+        <span class="foot-h"><span class="l-en">Project</span><span class="l-zh">项目</span></span>
+        <a href={repo}>GitHub</a>
+        <a href={`${repo}/issues`}><span class="l-en">Issues</span><span class="l-zh">问题反馈</span></a>
+        <a href={`${repo}/blob/studio/LICENSE`}>GPL-3.0-only</a>
+        <a href={starHistory}><span class="l-en">Star history</span><span class="l-zh">Star 历史</span></a>
+      </div>
+      <div>
+        <span class="foot-h"><span class="l-en">Upstream</span><span class="l-zh">上游项目</span></span>
+        <a href={upstreamRepo}>esengine/DeepSeek-Reasonix</a>
+        <a href={`${upstreamRepo}/blob/main-v2/LICENSE`}><span class="l-en">1.x (MIT)</span><span class="l-zh">1.x（MIT）</span></a>
+      </div>
+    </nav>
+  </div>
+  <div class="wrap foot-legal">
+    <p><span class="l-en">© {year} Reasonix contributors. The product source in this repository is GPL-3.0-only. The site is adapted from the MIT-licensed <a href={upstreamRepo}>esengine/DeepSeek-Reasonix</a> website and remains MIT; the two licences cover different trees and are not combined.</span><span class="l-zh">© {year} Reasonix 贡献者。本仓库产品源码采用 GPL-3.0-only。本站改写自 MIT 许可的 <a href={upstreamRepo}>esengine/DeepSeek-Reasonix</a> 官网，站点部分继续采用 MIT；两者覆盖不同目录，不混合授权。</span></p>
+    <p class="foot-note"><span class="l-en">Not an official release of the upstream project. Upstream 1.x remains at esengine/DeepSeek-Reasonix.</span><span class="l-zh">本站不是上游项目的官方发布；上游 1.x 仍在 esengine/DeepSeek-Reasonix 维护。</span></p>
+  </div>
+</footer>

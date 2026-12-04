@@ -1,0 +1,45 @@
+---
+import Base from '../layouts/Base.astro';
+import SiteHeader from './SiteHeader.astro';
+import SiteFooter from './SiteFooter.astro';
+import { repo, href, type Lang } from '../lib/site';
+import type { ReleaseEntry } from '../lib/content';
+
+interface Props { release: ReleaseEntry; lang?: Lang }
+const { release, lang = 'en' } = Astro.props as Props;
+const side = lang === 'en' && release.en ? release.en : release.zh;
+const missing = lang === 'en' && !release.en;
+const title = lang === 'zh'
+  ? `Reasonix ${release.version} 更新说明 — Reasonix`
+  : `Reasonix ${release.version} release notes — Reasonix`;
+const description = (lang === 'zh' ? release.summaryZh : (release.summaryEn || release.summaryZh)).slice(0, 180);
+const sourceUrl = `${repo}/blob/studio/${release.source}`;
+---
+
+<Base title={title} description={description} lang={lang} path={`changelog/v${release.version}/`}>
+  <SiteHeader lang={lang} path={`changelog/v${release.version}/`} active="changelog" />
+  <main>
+    <div class="wrap">
+      <div class="log-detail-head">
+        <p class="doc-crumb"><a href={href(lang, 'changelog/')}><span class="l-en">Changelog</span><span class="l-zh">更新日志</span></a> / v{release.version}</p>
+        <h1>Reasonix {release.version}</h1>
+        <p class="log-detail-meta">
+          <span>{release.date}</span>
+          <span><a href={release.releaseUrl}><span class="l-en">GitHub release →</span><span class="l-zh">GitHub 发布页 →</span></a></span>
+          <span><a href={sourceUrl}>{release.source}</a></span>
+        </p>
+      </div>
+
+      {missing && (
+        <div class="doc-notice log-note" role="note">
+          <strong><span class="l-en">This release note is only available in Chinese.</span><span class="l-zh">本版发布说明暂无英文。</span></strong>
+          <span class="l-en"> The Chinese original is shown below; it is the same file the release used.</span>
+          <span class="l-zh">下面显示中文原文，与发布时使用的是同一份文件。</span>
+        </div>
+      )}
+
+      <article class="prose log-body" data-translation={missing ? 'missing' : 'complete'} set:html={side.html}></article>
+    </div>
+  </main>
+  <SiteFooter lang={lang} />
+</Base>

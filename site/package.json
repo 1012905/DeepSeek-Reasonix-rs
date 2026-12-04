@@ -1,0 +1,28 @@
+{
+  "name": "reasonix-site",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "node scripts/build-content.mjs && astro dev",
+    "prebuild": "node scripts/build-content.mjs",
+    "build": "astro build",
+    "preview": "astro preview",
+    "test": "node --test src/scripts/*.test.mjs && node scripts/build-content.mjs && astro build && node scripts/verify-site.mjs",
+    "verify": "node scripts/verify-site.mjs",
+    "check:interact": "node scripts/check-interactions.mjs",
+    "shots": "node scripts/screenshots.mjs"
+  },
+  "dependencies": {
+    "@astrojs/sitemap": "^3.7.4",
+    "@fontsource-variable/inter": "^5.3.0",
+    "@fontsource-variable/jetbrains-mono": "^5.3.0",
+    "astro": "^7.3.1",
+    "marked": "^18.4.0"
+  },
+  "devDependencies": {
+    "sharp": "^0.35.3"
+  },
+  "overrides": {
+    "esbuild": "0.28.1"
+  }
+}

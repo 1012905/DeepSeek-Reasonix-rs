@@ -1,0 +1,58 @@
+---
+import Base from '../layouts/Base.astro';
+import SiteHeader from './SiteHeader.astro';
+import SiteFooter from './SiteFooter.astro';
+import { repo, href, type Lang } from '../lib/site';
+import type { DocEntry } from '../lib/content';
+
+interface Props { doc: DocEntry; lang?: Lang }
+const { doc, lang = 'en' } = Astro.props as Props;
+const side = lang === 'zh' ? doc.zh : doc.en;
+const title = lang === 'zh' ? doc.titleZh : doc.titleEn;
+const desc = lang === 'zh' ? doc.descZh : doc.descEn;
+const note = lang === 'zh' ? doc.noteZh : doc.noteEn;
+const missing = lang === 'zh' && !doc.zh.translated;
+const pageTitle = `${title} — Reasonix`;
+const sourceUrl = `${repo}/blob/studio/${side.source}`;
+---
+
+<Base title={pageTitle} description={desc} lang={lang} path={`docs/${doc.slug}/`}>
+  <SiteHeader lang={lang} path={`docs/${doc.slug}/`} active="docs" />
+  <main>
+    <div class="wrap doc-layout">
+      <article class="doc-main">
+        <p class="doc-crumb"><a href={href(lang, 'docs/')}><span class="l-en">Docs</span><span class="l-zh">文档</span></a> / {title}</p>
+        <h1 class="doc-title">{title}</h1>
+        <p class="doc-meta">
+          <span><span class="l-en">Source</span><span class="l-zh">来源</span>: <a href={sourceUrl}>{side.source}</a></span>
+          <span><span class="l-en">Rendered at build time</span><span class="l-zh">构建时渲染</span></span>
+        </p>
+
+        {note && (
+          <div class="doc-notice">
+            <strong><span class="l-en">Editorial note.</span><span class="l-zh">编者注。</span></strong>
+            {' '}{note}
+          </div>
+        )}
+        {missing && (
+          <div class="doc-notice" role="note">
+            <strong><span class="l-en">This page has no Chinese translation yet.</span><span class="l-zh">本页暂无中文译文。</span></strong>
+            <span class="l-en"> The English original is shown below; the language switch stays on the same document.</span>
+            <span class="l-zh">下面显示英文原文；语言切换仍停留在同一份文档。</span>
+            <a href={`${repo}/blob/studio/${doc.en.source}`}><span class="l-en">Read the source</span><span class="l-zh">查看原文</span></a>
+          </div>
+        )}
+
+        <div class="doc-body prose" data-translation={missing ? 'missing' : 'complete'} set:html={side.html} />
+      </article>
+
+      <aside class="doc-toc" aria-label="On this page">
+        <span><span class="l-en">On this page</span><span class="l-zh">本页目录</span></span>
+        {side.headings.filter((h) => h.level <= 3).map((h) => (
+          <a class:list={[{ 'lvl3': h.level === 3 }]} href={`#${h.id}`}>{h.text}</a>
+        ))}
+      </aside>
+    </div>
+  </main>
+  <SiteFooter lang={lang} />
+</Base>

@@ -1,0 +1,14 @@
+---
+import ChangelogEntry from '../../components/ChangelogEntry.astro';
+import { loadReleases } from '../../lib/content';
+
+export function getStaticPaths() {
+  return loadReleases().map((release) => ({
+    params: { version: `v${release.version}` },
+    props: { release },
+  }));
+}
+
+const { release } = Astro.props;
+---
+<ChangelogEntry release={release} lang="en" />

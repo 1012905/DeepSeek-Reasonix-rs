@@ -1,0 +1,52 @@
+---
+import Base from '../layouts/Base.astro';
+import SiteHeader from './SiteHeader.astro';
+import SiteFooter from './SiteFooter.astro';
+import { loadReleases } from '../lib/content';
+import { repo, nextVersion, href, type Lang } from '../lib/site';
+
+interface Props { lang?: Lang }
+const { lang = 'en' } = Astro.props as Props;
+const releases = loadReleases();
+const title = lang === 'zh' ? '更新日志 — Reasonix' : 'Changelog — Reasonix';
+const description = lang === 'zh'
+  ? 'Reasonix 0.x 版本线的发布说明，取自仓库 release-notes/studio。0.9.0 为最新；0.10.0 为纯 Rust 线，尚未发布。'
+  : 'Release notes for the Reasonix 0.x line, read from release-notes/studio in the repository. 0.9.0 is the latest; 0.10.0 is the pure-Rust line and is not released yet.';
+---
+
+<Base title={title} description={description} lang={lang} path="changelog/">
+  <SiteHeader lang={lang} path="changelog/" active="changelog" />
+  <main>
+    <section class="log-wrap">
+      <div class="wrap">
+        <div class="log-head">
+          <span class="kicker"><span class="l-en">Changelog</span><span class="l-zh">更新日志</span></span>
+          <h1><span class="l-en">Every release, from the source file.</span><span class="l-zh">每个版本，直接来自源文件。</span></h1>
+          <p><span class="l-en">Rendered from <code>release-notes/studio/*.md</code> at build time. The 2.x notes from the earlier Electron line are archived in the repository and are not repeated here.</span><span class="l-zh">构建时直接渲染 <code>release-notes/studio/*.md</code>。早期 Electron 线的 2.x 说明归档在仓库里，这里不再重复。</span></p>
+        </div>
+
+        <div class="log-item upcoming">
+          <span class="log-ver">{nextVersion}</span>
+          <span class="log-sum"><span class="l-en">Pure-Rust line. Not released: no binary, no notes yet.</span><span class="l-zh">纯 Rust 版本线。尚未发布：没有二进制，也还没有发布说明。</span></span>
+          <span class="log-go"><span class="l-en">in progress</span><span class="l-zh">开发中</span></span>
+        </div>
+
+        <div class="log-list">
+          {releases.map((r) => (
+            <a class="log-item" href={href(lang, `changelog/v${r.version}/`)}>
+              <span class="log-ver">v{r.version}<span class="log-date">{r.date}</span></span>
+              <span class="log-sum">{lang === 'zh' ? r.summaryZh : (r.summaryEn || r.summaryZh)}</span>
+              <span class="log-go"><span class="l-en">Read →</span><span class="l-zh">查看 →</span></span>
+            </a>
+          ))}
+        </div>
+
+        <p class="docs-foot">
+          <span class="l-en">Earlier 2.x notes (upstream Electron line) live in <a href={`${repo}/tree/studio/release-notes/studio`}>release-notes/studio</a>.</span>
+          <span class="l-zh">更早的 2.x 说明（上游 Electron 线）在 <a href={`${repo}/tree/studio/release-notes/studio`}>release-notes/studio</a>。</span>
+        </p>
+      </div>
+    </section>
+  </main>
+  <SiteFooter lang={lang} />
+</Base>
