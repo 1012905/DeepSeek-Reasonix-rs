@@ -88,6 +88,14 @@ impl WireEnv {
             ..Self::default()
         }
     }
+
+    /// Maps the raw `tools.protect_changed_files` flag onto the views fork
+    /// (Go `ChangedFilesProtected`): `None` keeps the Go default, protected
+    /// on; `Some(false)` opts out of the shared changed-file record.
+    pub fn with_changed_files_protected(mut self, protect: Option<bool>) -> Self {
+        self.protect_views = protect.unwrap_or(true);
+        self
+    }
 }
 
 /// The tools this crate registers for one assembly step.
