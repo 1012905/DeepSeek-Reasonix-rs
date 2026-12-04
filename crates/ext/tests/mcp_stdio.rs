@@ -151,11 +151,13 @@ fn stdio_env_injects_overrides_and_identity_marker_cannot_be_forged() {
     let env = inspect["structuredContent"]["env"]
         .as_object()
         .expect("env object");
+    let child_path = env
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("PATH"))
+        .and_then(|(_, v)| v.as_str())
+        .unwrap_or_default();
     assert!(
-        !env.get("PATH")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .is_empty(),
+        !child_path.is_empty(),
         "host PATH is inherited by the child"
     );
     assert_eq!(
