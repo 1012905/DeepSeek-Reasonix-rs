@@ -96,7 +96,7 @@ body[data-lang="zh"] .hero h1 { font-size: clamp(38px, 4.6vw, 62px); line-height
   transition: background 0.4s, box-shadow 0.4s;
 }
 .nav.scrolled {
-  background: color-mix(in oklch, var(--bg) 92%, transparent);
+  background: color-mix(in oklch, var(--bg) 96%, transparent);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   box-shadow: 0 1px 0 var(--line);
