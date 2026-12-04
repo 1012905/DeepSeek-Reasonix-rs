@@ -39,6 +39,50 @@ pub const CLI_UPDATE_CHANNEL: &str = "stable";
 /// NormalizeDesktopUpdateChannel).
 pub const DESKTOP_UPDATE_CHANNEL: &str = "stable";
 
+/// The interface-scale declared range: the save clamp, the slider range, and
+/// the rendered comment all read it (config.go `ZoomMin/Max/Step`).
+pub const ZOOM_MIN: f64 = 0.8;
+pub const ZOOM_MAX: f64 = 1.8;
+pub const ZOOM_STEP: f64 = 0.05;
+/// The interface text-size range: narrower than zoom because past its ends the
+/// pixel spacing stops keeping up (config.go `TextSizeMin/Max`).
+pub const TEXT_SIZE_MIN: f64 = 0.85;
+pub const TEXT_SIZE_MAX: f64 = 1.6;
+/// Conversation viewport percent bounds shared by config and UI (config.go
+/// `WidthPercentMin/Max/Step/Default`).
+pub const WIDTH_PERCENT_MIN: i64 = 30;
+pub const WIDTH_PERCENT_MAX: i64 = 100;
+pub const WIDTH_PERCENT_STEP: i64 = 1;
+pub const WIDTH_PERCENT_DEFAULT: i64 = 80;
+
+/// Holds an interface scale to [`ZOOM_MIN`]..[`ZOOM_MAX`]. Zero stays zero
+/// because it means "unset"; a stored out-of-range value is not rewritten,
+/// only read through here (config.go `ClampZoom`).
+pub fn clamp_zoom(value: f64) -> f64 {
+    if !(value > 0.0) {
+        return 0.0;
+    }
+    value.clamp(ZOOM_MIN, ZOOM_MAX)
+}
+
+/// Holds a text scale to [`TEXT_SIZE_MIN`]..[`TEXT_SIZE_MAX`]; zero stays
+/// unset (config.go `ClampTextSize`).
+pub fn clamp_text_size(value: f64) -> f64 {
+    if !(value > 0.0) {
+        return 0.0;
+    }
+    value.clamp(TEXT_SIZE_MIN, TEXT_SIZE_MAX)
+}
+
+/// Resolves an unset viewport percentage and clamps manual edits (config.go
+/// `EffectiveWidthPercent`).
+pub fn effective_width_percent(value: i64) -> i64 {
+    if value <= 0 {
+        return WIDTH_PERCENT_DEFAULT;
+    }
+    value.clamp(WIDTH_PERCENT_MIN, WIDTH_PERCENT_MAX)
+}
+
 /// [desktop] keys. The surface is large; the keys carried here are the ones
 /// with a normalization matrix plus the host-startup keys. Unrecognized
 /// [desktop] keys pass through untouched.
@@ -100,6 +144,9 @@ pub struct DesktopSection {
     pub welcomed: bool,
     pub expand_thinking: bool,
     pub reasoning_display_mode: String,
+    /// The reader's own presentation choices, on top of whichever theme pack
+    /// is active (config.go `Desktop.Appearance`).
+    pub appearance: AppearanceConfig,
 }
 
 impl Default for DesktopSection {
@@ -136,6 +183,7 @@ impl Default for DesktopSection {
             welcomed: false,
             expand_thinking: false,
             reasoning_display_mode: String::new(),
+            appearance: AppearanceConfig::default(),
         }
     }
 }
@@ -247,6 +295,26 @@ impl DesktopSection {
     pub fn update_channel(&self) -> &'static str {
         DESKTOP_UPDATE_CHANNEL
     }
+
+    /// The reader's own presentation choices (config.go `Desktop.Appearance`).
+    pub fn appearance(&self) -> &AppearanceConfig {
+        &self.appearance
+    }
+
+    /// The resolved interface scale; zero means the stylesheet default.
+    pub fn resolved_zoom(&self) -> f64 {
+        clamp_zoom(self.appearance.zoom)
+    }
+
+    /// The resolved text scale; zero means the stylesheet default.
+    pub fn resolved_text_size(&self) -> f64 {
+        clamp_text_size(self.appearance.text_size)
+    }
+
+    /// The resolved custom conversation viewport percentage.
+    pub fn resolved_width_percent(&self) -> i64 {
+        effective_width_percent(self.appearance.width_percent)
+    }
 }
 
 /// The default ordered visible status-bar items.
@@ -275,6 +343,75 @@ pub fn normalize_cli_update_channel(_raw: &str) -> &'static str {
 /// The only public desktop update channel, whatever the input says.
 pub fn normalize_desktop_update_channel(_raw: &str) -> &'static str {
     DESKTOP_UPDATE_CHANNEL
+}
+
+/// One positioned layer of the user's background image (config.go
+/// `WallpaperLayer`).
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct WallpaperLayer {
+    pub file: String,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    pub alpha: f64,
+    pub effects: Vec<String>,
+}
+
+/// The user's own background image. `file` is a name inside the appearance
+/// directory, not a path: the bytes live where the app can find them after the
+/// picked picture has moved or been deleted (config.go `WallpaperConfig`).
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct WallpaperConfig {
+    pub file: String,
+    /// A scene keeps the extracted backdrop in `file` and the soundtrack beside
+    /// it.
+    pub kind: String,
+    pub title: String,
+    pub audio: String,
+    pub audios: Vec<String>,
+    pub audio_volumes: Vec<f64>,
+    pub audio_loops: Vec<bool>,
+    pub layers: Vec<WallpaperLayer>,
+    pub scene_width: f64,
+    pub scene_height: f64,
+    pub parallax: f64,
+    pub muted: bool,
+    /// 0..1; nil means the scene's default of 1.
+    pub volume: Option<f64>,
+    /// At rest, 0..1.
+    pub opacity: f64,
+    /// Scrim of page colour over it, 0..1.
+    pub dim: f64,
+    /// 0..1, the point that survives cropping.
+    pub focus_x: f64,
+    pub focus_y: f64,
+}
+
+/// The reader's own presentation choices, on top of whichever theme pack is
+/// active: how large it all is, what it is set in, and their own picture. A
+/// zero size means "unset"; width uses [`WIDTH_PERCENT_DEFAULT`] while sizes
+/// and fonts resolve to the stylesheet's defaults (config.go `AppearanceConfig`).
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct AppearanceConfig {
+    /// Custom conversation viewport percentage, 30..100; 0 = 80; retained for
+    /// other width modes.
+    pub width_percent: i64,
+    /// Whole-interface scale within [`ZOOM_MIN`]..[`ZOOM_MAX`]; 0 = 1.0.
+    pub zoom: f64,
+    /// Transcript body size in px; 0 = the stylesheet's.
+    pub read_size: f64,
+    /// Interface text scale within [`TEXT_SIZE_MIN`]..[`TEXT_SIZE_MAX`], spacing
+    /// untouched; 0 = 1.0.
+    pub text_size: f64,
+    /// CSS font-family list for the interface.
+    pub font_ui: String,
+    /// CSS font-family list for code and output.
+    pub font_mono: String,
+    pub wallpaper: WallpaperConfig,
 }
 
 /// `[telemetry]`: the CLI metrics consent (`auto`|`on`|`off`, empty = never
@@ -368,7 +505,9 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::{
-        DEFAULT_STATUS_BAR_ITEMS, DesktopSection, TelemetrySection, default_status_bar_items,
+        DEFAULT_STATUS_BAR_ITEMS, DesktopSection, TEXT_SIZE_MAX, TEXT_SIZE_MIN, TelemetrySection,
+        WIDTH_PERCENT_DEFAULT, WIDTH_PERCENT_MAX, WIDTH_PERCENT_MIN, ZOOM_MAX, ZOOM_MIN,
+        clamp_text_size, clamp_zoom, default_status_bar_items, effective_width_percent,
         normalize_cli_update_channel, normalize_desktop_update_channel,
         normalize_tool_approval_mode,
     };
@@ -664,6 +803,51 @@ editor = "code"
             ..DesktopSection::default()
         };
         assert_eq!(desktop.update_channel(), "stable");
+    }
+
+    #[test]
+    fn appearance_clamp_matrices_match_go() {
+        // config.go ClampZoom/ClampTextSize/EffectiveWidthPercent: zero stays
+        // unset; out-of-range clamps to the bound; in-range passes through.
+        assert_eq!(clamp_zoom(0.0), 0.0);
+        assert_eq!(clamp_zoom(0.4), ZOOM_MIN);
+        assert_eq!(clamp_zoom(2.0), ZOOM_MAX);
+        assert_eq!(clamp_zoom(1.2), 1.2);
+        assert_eq!(clamp_text_size(0.0), 0.0);
+        assert_eq!(clamp_text_size(0.5), TEXT_SIZE_MIN);
+        assert_eq!(clamp_text_size(2.0), TEXT_SIZE_MAX);
+        assert_eq!(effective_width_percent(0), WIDTH_PERCENT_DEFAULT);
+        assert_eq!(effective_width_percent(10), WIDTH_PERCENT_MIN);
+        assert_eq!(effective_width_percent(140), WIDTH_PERCENT_MAX);
+        assert_eq!(effective_width_percent(60), 60);
+    }
+
+    #[test]
+    fn appearance_table_round_trips_through_toml() {
+        let section: DesktopSection = toml::from_str(
+            r#"
+[appearance]
+width_percent = 60
+zoom = 1.2
+read_size = 15
+text_size = 1.1
+font_ui = "Inter"
+font_mono = "JetBrains Mono"
+[appearance.wallpaper]
+file = "a1b2.png"
+opacity = 0.5
+dim = 0.55
+focus_x = 0.4
+focus_y = 0.6
+"#,
+        )
+        .expect("appearance document decodes");
+        assert_eq!(section.resolved_width_percent(), 60);
+        assert_eq!(section.resolved_zoom(), 1.2);
+        assert_eq!(section.resolved_text_size(), 1.1);
+        assert_eq!(section.appearance.font_ui, "Inter");
+        assert_eq!(section.appearance.wallpaper.file, "a1b2.png");
+        assert_eq!(section.appearance.wallpaper.focus_y, 0.6);
     }
 
     #[test]

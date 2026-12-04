@@ -1213,6 +1213,7 @@ dependencies = [
  "hyper-util",
  "reasonix-contract",
  "reasonix-core",
+ "reasonix-provider",
  "rustls",
  "serde",
  "serde_json",
