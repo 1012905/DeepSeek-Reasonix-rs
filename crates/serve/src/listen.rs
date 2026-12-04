@@ -285,17 +285,25 @@ Host: 127.0.0.1
         )
         .await
         .unwrap();
-        // The stream stays open, so read bounded chunks under a deadline.
-        let mut buf = vec![0u8; 512];
-        let n = tokio::time::timeout(
-            Duration::from_secs(5),
-            tokio::io::AsyncReadExt::read(&mut stream, &mut buf),
-        )
+        // The stream stays open, so read bounded chunks until the connect
+        // comment shows up, all under one deadline. The response headers and
+        // the first event are separate writes, so they may arrive in separate
+        // reads: a single read can return the headers alone.
+        let mut seen = Vec::new();
+        let mut chunk = [0u8; 512];
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !String::from_utf8_lossy(&seen).contains(": connected") {
+                let n = tokio::io::AsyncReadExt::read(&mut stream, &mut chunk)
+                    .await
+                    .expect("socket closed before the connect frame");
+                assert!(n > 0, "socket closed before the connect frame");
+                seen.extend_from_slice(&chunk[..n]);
+            }
+        })
         .await
-        .expect("no connect frame within 5s")
-        .expect("socket closed before the connect frame");
+        .expect("no connect frame within 5s");
         assert!(
-            String::from_utf8_lossy(&buf[..n]).contains(": connected"),
+            String::from_utf8_lossy(&seen).contains(": connected"),
             "the stream must open with the connect comment"
         );
         assert_eq!(bc.subscriber_count(), 1, "the stream holds one subscriber");
