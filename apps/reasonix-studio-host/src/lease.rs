@@ -9,9 +9,9 @@
 use std::io::IsTerminal;
 
 /// What stdin is, as far as this platform can say.
-// The pipe, socket and file kinds are named by the Unix probe only; Windows
-// cannot read a handle type without FFI, so it names the shape it cannot
-// split.
+// The pipe, socket and file kinds are named by the Unix mode-bit probe and
+// the Windows `GetFileType` channel; `PipeOrFile` remains the fallback when
+// the kernel channel cannot name the shape.
 #[cfg_attr(not(unix), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StdinKind {
@@ -110,19 +110,17 @@ fn unix_kind() -> Option<StdinKind> {
 
 #[cfg(not(unix))]
 fn windows_kind() -> Option<StdinKind> {
-    use std::os::windows::io::AsHandle;
+    use reasonix_assembly::{HandleKind, platform_stdin_kind};
 
-    let stdin = std::io::stdin();
-    let handle = stdin.as_handle();
-    let duplicated = handle.try_clone_to_owned().ok()?;
-    let file = std::fs::File::from(duplicated);
-    match file.metadata() {
-        // A character device (`NUL`, a console) refuses to stat as a file.
-        Err(_) => Some(StdinKind::CharacterDevice),
-        // std cannot read the handle type, so a pipe and a regular file look
-        // the same; the shell always hands a pipe.
-        Ok(_) => Some(StdinKind::PipeOrFile),
-    }
+    Some(match platform_stdin_kind() {
+        HandleKind::File => StdinKind::File,
+        HandleKind::Pipe => StdinKind::Pipe,
+        HandleKind::Socket => StdinKind::Socket,
+        HandleKind::CharDevice => StdinKind::CharacterDevice,
+        // The kernel could not name the shape; the lease caller falls back to
+        // the unsplit PipeOrFile shape rather than guessing.
+        HandleKind::Unknown => return None,
+    })
 }
 
 /// Drains the lease to EOF; the parent closing its end is the whole message,

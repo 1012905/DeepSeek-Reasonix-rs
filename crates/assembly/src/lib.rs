@@ -17,3 +17,5 @@ pub mod host_schedule;
 pub mod host_telemetry;
 pub mod host_tray;
 pub mod schedule;
+
+pub use reasonix_platform::handle::{HandleKind, stdin_kind as platform_stdin_kind};
