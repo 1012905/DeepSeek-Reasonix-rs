@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 
 use crate::credential_source::CredentialSource;
+use crate::model::Config;
 
 /// One provider instance (provider_entry.go). Keys this crate does not model
 /// decode through untouched, like every other table.
@@ -250,6 +251,25 @@ impl ProviderEntry {
     }
 }
 
+/// `legacy_providers.go:24` — folds the retired `responses_stateful` flag
+/// into `responses_mode`. The newer explicit mode wins; an all-whitespace
+/// mode falls back to the legacy flag; neither set stays undetected. The
+/// legacy flag is cleared whatever happened, so downstream has one form to
+/// resolve. Returns whether anything changed.
+pub fn normalize_legacy_responses_mode(cfg: &mut Config) -> bool {
+    let mut changed = false;
+    for entry in &mut cfg.providers {
+        let Some(stateful) = entry.responses_stateful.take() else {
+            continue;
+        };
+        changed = true;
+        if entry.responses_mode.trim().is_empty() {
+            entry.responses_mode = if stateful { "stateful" } else { "stateless" }.to_owned();
+        }
+    }
+    changed
+}
+
 /// Hosts that need a key even with no `api_key_env` declared.
 fn provider_base_url_requires_api_key(raw: &str) -> bool {
     matches!(
@@ -422,8 +442,9 @@ fn model_override_empty(override_: &ProviderModelOverride) -> bool {
 mod tests {
     use super::{
         ProviderEntry, ProviderModelOverride, is_valid_credential_key,
-        normalize_provider_effort_fields, official_provider_host,
+        normalize_legacy_responses_mode, normalize_provider_effort_fields, official_provider_host,
     };
+    use crate::model::Config;
 
     fn provider(name: &str, models: &[&str], default: &str) -> ProviderEntry {
         ProviderEntry {
@@ -580,5 +601,50 @@ mod tests {
         assert!(cleaned.default_effort.is_empty());
         assert_eq!(cleaned.context_window, 0);
         assert_eq!(entry.model_overrides.len(), 1);
+    }
+
+    // responses_stateful was replaced by responses_mode, and the provider
+    // resolved both on every request. Folding at load means one field reaches
+    // the wire — but a nil has to stay nil, or every endpoint without either
+    // would be called stateful instead of vendor-detected.
+    #[test]
+    fn the_legacy_stateful_flag_folds_into_responses_mode() {
+        let cases: Vec<(&str, Option<bool>, &str, &str)> = vec![
+            ("legacy true becomes stateful", Some(true), "", "stateful"),
+            (
+                "legacy false becomes stateless",
+                Some(false),
+                "",
+                "stateless",
+            ),
+            (
+                "the newer field still wins",
+                Some(true),
+                "stateless",
+                "stateless",
+            ),
+            (
+                "an unusable mode falls back to the legacy field",
+                Some(true),
+                " ",
+                "stateful",
+            ),
+            ("neither set stays undetected", None, "", ""),
+        ];
+        for (_name, stateful, mode, want_mode) in cases {
+            let mut cfg = Config::builtin_defaults();
+            cfg.providers.push(ProviderEntry {
+                responses_stateful: stateful,
+                responses_mode: mode.to_owned(),
+                ..ProviderEntry::default()
+            });
+            normalize_legacy_responses_mode(&mut cfg);
+            let got = &cfg.providers[0];
+            assert_eq!(got.responses_mode, want_mode, "case {_name}");
+            assert!(
+                got.responses_stateful.is_none(),
+                "the legacy field survived the fold, so downstream still has two forms to resolve"
+            );
+        }
     }
 }
