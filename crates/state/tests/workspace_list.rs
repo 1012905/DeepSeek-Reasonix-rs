@@ -232,6 +232,10 @@ fn update_without_a_longer_bound_gives_up_while_the_lock_is_held() {
     let tmp = tempdir();
     let path = list_path(tmp.path());
     let holder_path = path.clone();
+    // The holder announces itself from inside the lock holder, so the contended
+    // attempt below starts after the lock is provably held. Sleeping for a fixed
+    // span instead let thread-start latency decide the outcome on slower runners.
+    let (announce, held) = std::sync::mpsc::channel::<()>();
     let holder = std::thread::spawn(move || {
         workspacelist::update_with_wait(
             &holder_path,
@@ -239,12 +243,14 @@ fn update_without_a_longer_bound_gives_up_while_the_lock_is_held() {
             false,
             |list| {
                 list.paths.push("held".to_owned());
+                announce.send(()).expect("announce the held lock");
                 std::thread::sleep(std::time::Duration::from_millis(250));
                 Ok::<(), std::convert::Infallible>(())
             },
         )
     });
-    std::thread::sleep(std::time::Duration::from_millis(60));
+    held.recv_timeout(std::time::Duration::from_secs(5))
+        .expect("the holder reaches its body");
     let err =
         workspacelist::update_with_wait(&path, std::time::Duration::from_millis(50), false, |_| {
             Ok::<(), std::convert::Infallible>(())
