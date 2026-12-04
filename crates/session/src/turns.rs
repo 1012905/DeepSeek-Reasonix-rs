@@ -375,7 +375,23 @@ impl TurnController {
         let Some(inbox) = self.inbox.lock().expect("inbox lock").clone() else {
             return Err(InboxRefusal::Unavailable);
         };
-        inbox.enqueue(request).map_err(Self::map_inbox_refusal)
+        let submit_bytes = request.envelope.submit_text.len() as i64;
+        match inbox.enqueue(request) {
+            Ok(receipt) => {
+                sessioninbox::note_enqueue(submit_bytes);
+                Ok(receipt)
+            }
+            Err(err) => {
+                match &err {
+                    InboxStoreError::Empty => {}
+                    InboxStoreError::ItemTooLarge
+                    | InboxStoreError::CapacityItems
+                    | InboxStoreError::CapacityBytes => sessioninbox::note_capacity_reject(),
+                    _ => sessioninbox::note_tx_fail(),
+                }
+                Err(Self::map_inbox_refusal(err))
+            }
+        }
     }
 
     /// Whether a durable inbox store is bound to this controller.
