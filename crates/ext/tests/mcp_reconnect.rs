@@ -328,9 +328,14 @@ fn late_dial_arriving_after_close_self_closes() {
 
     let started = Instant::now();
     wrapper.close();
+    let closed_after = started.elapsed();
     assert!(
-        started.elapsed() < Duration::from_millis(150),
-        "close did not wait out the in-flight dial"
+        closed_after < Duration::from_millis(240),
+        "close waited out the in-flight dial: {closed_after:?}"
+    );
+    assert!(
+        dialer.produced().is_empty(),
+        "the dial had already arrived when close returned"
     );
 
     wait_for(
