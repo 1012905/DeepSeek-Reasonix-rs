@@ -46,7 +46,7 @@ windows = { version = "0.62", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 windows-implement = "0.60"
-windows-interface = "0.59"
+windows-interface = "0.101"
 windows-core = "0.62"
 
 [profile.release]
