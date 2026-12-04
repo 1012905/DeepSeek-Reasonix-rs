@@ -3,17 +3,17 @@
 //! three operations — `search`, `read`, `list` — over an in-memory corpus
 //! built from Markdown sources.
 //!
-//! Host-machinery gaps recorded with the integration slice: the real
-//! `go:embed`-style corpus bundle (byte-identical `docs/*.md` tree for the
-//! sha256 manifest digest), release-stamped version/revision identity, and
-//! the goldmark AST heading walk. The line-based heading parser here mirrors
-//! the V1 section split for ordinary `#`..`####` headings.
+//! The compiled-in `docs/*.md` tree is staged by `build.rs` and loaded lazily
+//! on first use, matching the reference's `NewTool`/`loadDefaultCatalog`. The
+//! remaining parser gap is the goldmark AST heading walk; the line-based
+//! heading parser here mirrors the V1 section split for ordinary
+//! `#`..`####` headings.
 
 #![forbid(unsafe_code)]
 
 use std::any::Any;
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -21,6 +21,12 @@ use sha2::{Digest, Sha256};
 
 use super::productdocs_retrieval as retrieval;
 use crate::abi::{CallContext, Tool, ToolResult};
+
+/// The corpus staged by `build.rs` from the repository-root `docs/*.md` tree
+/// (Go `productcontent.Content`).
+mod corpus {
+    include!(concat!(env!("OUT_DIR"), "/productdocs_corpus.rs"));
+}
 
 const DEFAULT_LIMIT: usize = 5;
 const MAX_LIMIT: usize = 10;
@@ -72,6 +78,35 @@ pub struct Manifest {
     sections: usize,
 }
 
+impl Manifest {
+    /// Product version stamped by the release build; `dev` in a bare source
+    /// build (Go `buildIdentity`).
+    pub fn version(&self) -> &str {
+        &self.version
+    }
+
+    /// Product revision stamped by the release build; `unknown` in a bare
+    /// source build (Go `buildIdentity`).
+    pub fn revision(&self) -> &str {
+        &self.revision
+    }
+
+    /// `sha256:`-prefixed digest binding the sorted Markdown sources.
+    pub fn digest(&self) -> &str {
+        &self.digest
+    }
+
+    /// Number of documents in the loaded corpus.
+    pub fn documents(&self) -> usize {
+        self.documents
+    }
+
+    /// Number of indexed sections in the loaded corpus.
+    pub fn sections(&self) -> usize {
+        self.sections
+    }
+}
+
 /// The loaded catalog (Go `catalog`).
 #[derive(Debug, Clone)]
 pub struct Catalog {
@@ -107,7 +142,8 @@ impl Catalog {
         &self.docs[r.doc].sections[r.section]
     }
 
-    fn manifest(&self) -> Manifest {
+    /// The loaded corpus identity (Go `catalog.manifest`).
+    pub fn manifest(&self) -> Manifest {
         Manifest {
             version: self.version.clone(),
             revision: self.revision.clone(),
@@ -115,6 +151,11 @@ impl Catalog {
             documents: self.docs.len(),
             sections: self.sections.len(),
         }
+    }
+
+    /// Bare document paths in catalog order (`docs/NAME.md` display form).
+    pub fn document_paths(&self) -> Vec<String> {
+        self.docs.iter().map(|d| d.display_path()).collect()
     }
 
     fn identity_line(&self) -> String {
@@ -195,6 +236,7 @@ pub fn load_catalog(entries: &[(String, String)]) -> Result<Catalog, String> {
         total_length as f64 / sections.len() as f64
     };
 
+    let (version, revision) = build_identity();
     Ok(Catalog {
         digest: hex_encode(hasher.finalize().as_slice()),
         docs,
@@ -203,10 +245,49 @@ pub fn load_catalog(entries: &[(String, String)]) -> Result<Catalog, String> {
         sections,
         df,
         avg_len,
-        // Release build stamps these; the dev fallback matches buildIdentity.
-        version: "dev".to_owned(),
-        revision: "unknown".to_owned(),
+        version,
+        revision,
     })
+}
+
+/// Release-stamped product identity, matching Go `buildIdentity`. Official
+/// builds inject `REASONIX_VERSION` / `REASONIX_GIT_COMMIT` at compile time;
+/// a bare source build falls back to `dev` / `unknown`.
+fn build_identity() -> (String, String) {
+    let version = option_env!("REASONIX_VERSION")
+        .unwrap_or("dev")
+        .trim()
+        .to_owned();
+    let version = if version.is_empty() {
+        "dev".to_owned()
+    } else {
+        version
+    };
+    let revision = option_env!("REASONIX_GIT_COMMIT")
+        .unwrap_or("unknown")
+        .trim()
+        .to_owned();
+    let revision = if revision.is_empty() {
+        "unknown".to_owned()
+    } else {
+        revision
+    };
+    (version, revision)
+}
+
+/// The compiled-in Markdown corpus staged by `build.rs` (Go
+/// `productcontent.Content`): bare file name and source text.
+pub fn embedded_entries() -> &'static [(&'static str, &'static str)] {
+    corpus::CORPUS
+}
+
+/// Loads the catalog from the compiled-in corpus (Go `loadDefaultCatalog`).
+pub fn load_embedded_catalog() -> Result<Catalog, String> {
+    let entries: Vec<(String, String)> = embedded_entries()
+        .iter()
+        .map(|(name, source)| ((*name).to_owned(), (*source).to_owned()))
+        .collect();
+    load_catalog(&entries)
 }
 
 fn write_digest_record(hasher: &mut Sha256, name: &str, data: &[u8]) {
@@ -533,13 +614,31 @@ const DOCS_SCHEMA: &str = r#"{
 /// The read-only embedded-documentation tool.
 pub struct DocsTool {
     catalog: Option<Catalog>,
+    /// Lazy one-shot load of the compiled-in corpus (Go `defaultOnce`).
+    embedded: OnceLock<Result<Catalog, String>>,
 }
 
-/// Go `NewTool`: a tool backed by the embedded corpus. When `catalog` is
-/// `None` the default lazy load has not bound; the integration slice wires the
-/// real corpus source.
+/// Go `NewTool`: a tool backed by the embedded corpus. An explicit `catalog`
+/// binds a test double; `None` resolves the compiled-in corpus on first use,
+/// matching the reference's lazy default load.
 pub fn docs_tool(catalog: Option<Catalog>) -> Arc<dyn Tool> {
-    Arc::new(DocsTool { catalog })
+    Arc::new(DocsTool {
+        catalog,
+        embedded: OnceLock::new(),
+    })
+}
+
+impl DocsTool {
+    /// Resolves the injected catalog or lazily loads the compiled-in one.
+    fn resolved(&self) -> Result<&Catalog, String> {
+        if let Some(catalog) = &self.catalog {
+            return Ok(catalog);
+        }
+        self.embedded
+            .get_or_init(load_embedded_catalog)
+            .as_ref()
+            .map_err(|e| e.clone())
+    }
 }
 
 impl Tool for DocsTool {
@@ -556,9 +655,7 @@ impl Tool for DocsTool {
     }
 
     fn execute(&self, _ctx: &CallContext, args: &Value) -> ToolResult {
-        let Some(catalog) = &self.catalog else {
-            return Err(std::io::Error::other("embedded documentation is unavailable").into());
-        };
+        let catalog = self.resolved().map_err(std::io::Error::other)?;
         let parsed: DocsArgs = serde_json::from_value(args.clone())
             .map_err(|e| std::io::Error::other(format!("invalid arguments: {e}")))?;
         let language = normalize_language(&parsed.language)?;
