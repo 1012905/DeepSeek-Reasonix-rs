@@ -5,10 +5,11 @@
 //! pins, `${VAR}` expansion, the home chain, and the user-config selection
 //! chain — stays in reasonix-config; this crate never imports it (AGENTS.md 4.2,
 //! platform -> {contract, core}).
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 pub mod crashreport;
 pub mod fatallog;
+pub mod handle;
 pub mod locks;
 pub mod packagegrant;
 pub mod probe;
