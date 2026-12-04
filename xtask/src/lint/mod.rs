@@ -7,6 +7,8 @@
 
 mod baseline;
 mod rules;
+mod wireparity;
+mod wireparity_table;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -22,6 +24,7 @@ pub const RULES: &[&str] = &[
     "doc-prose",
     "release-note",
     "stray-file",
+    "wire-parity",
 ];
 
 /// Mirrors repolint's Finding: one unit of recorded debt.
@@ -131,11 +134,30 @@ fn execute(args: &[String]) -> Result<ExitCode, String> {
 
     if opts.strict {
         report(&findings);
+        let pending = wireparity_table::pending_lines();
         println!(
             "\n{} findings across {} files",
             findings.len(),
             baseline::count_files(&findings)
         );
+        println!(
+            "{} enforced wire pairs; {} pending recorded as exclusions:",
+            wireparity_table::ready_count(),
+            pending.len()
+        );
+        for line in &pending {
+            println!("{line}");
+        }
+        let retired = wireparity_table::retired_lines();
+        if !retired.is_empty() {
+            println!(
+                "{} Go-internal readers retired with the Go tree:",
+                retired.len()
+            );
+            for line in &retired {
+                println!("{line}");
+            }
+        }
         return Ok(if findings.is_empty() {
             ExitCode::SUCCESS
         } else {
@@ -151,13 +173,21 @@ fn execute(args: &[String]) -> Result<ExitCode, String> {
         let (kept_findings, kept_overruns) = limit_to_paths(&over, &overruns, &paths);
         overruns = kept_overruns;
         if overruns.is_empty() {
-            println!("xtask lint: clean ({} baselined findings)", findings.len());
+            println!(
+                "xtask lint: clean ({} baselined findings, {} pending wire pairs)",
+                findings.len(),
+                wireparity_table::pending_count()
+            );
             report_reclaimable(&baseline, &findings);
             return Ok(ExitCode::SUCCESS);
         }
         report(&kept_findings);
     } else if overruns.is_empty() {
-        println!("xtask lint: clean ({} baselined findings)", findings.len());
+        println!(
+            "xtask lint: clean ({} baselined findings, {} pending wire pairs)",
+            findings.len(),
+            wireparity_table::pending_count()
+        );
         report_reclaimable(&baseline, &findings);
         return Ok(ExitCode::SUCCESS);
     } else {
