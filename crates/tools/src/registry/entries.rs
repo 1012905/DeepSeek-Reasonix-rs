@@ -91,6 +91,35 @@ pub trait McpPackageMetadata: crate::abi::Capability {
     fn mcp_package_name(&self) -> String;
 }
 
+/// Whether the call mutates the world (Go `MCPAnnotations`). The destructive
+/// hint is what the approval catalog and the safety gate read; the adapter
+/// advertises it as a capability, never through a name list.
+pub trait McpDestructiveHint: crate::abi::Capability {
+    fn mcp_destructive_hint(&self) -> bool;
+}
+
+/// Whether the tool's MCP server was authorized for this session (Go
+/// `MCPServerAuthorization`).
+pub trait McpServerAuthorized: crate::abi::Capability {
+    fn mcp_server_authorized(&self) -> bool;
+}
+
+/// The declared destructive hint, or `false` when the tool says nothing
+/// (Go `HasMCPDestructiveHint`).
+pub fn mcp_destructive_hint_of(tool: &dyn Tool) -> bool {
+    tool.capabilities()
+        .get::<dyn McpDestructiveHint>()
+        .is_some_and(|h| h.mcp_destructive_hint())
+}
+
+/// Whether the tool's server was authorized, or `false` when the tool says
+/// nothing (Go `IsMCPServerAuthorized`).
+pub fn mcp_server_authorized_of(tool: &dyn Tool) -> bool {
+    tool.capabilities()
+        .get::<dyn McpServerAuthorized>()
+        .is_some_and(|h| h.mcp_server_authorized())
+}
+
 /// Accepted portable references for a binding (tools.md §1.7). The canonical
 /// provider-visible name remains `callable_name`.
 pub fn mcp_binding_aliases(b: &McpBinding) -> Vec<String> {

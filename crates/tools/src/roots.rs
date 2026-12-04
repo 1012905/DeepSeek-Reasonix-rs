@@ -3,6 +3,10 @@
 
 use std::path::Path;
 
+use serde_json::Value;
+
+use crate::abi::{Capability, Tool};
+
 /// Which kind of directory a call needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RootKind {
@@ -34,13 +38,27 @@ pub struct Root {
     pub display: String,
 }
 
+/// A tool that says which directories one call acts under (Go `RootUser`).
+/// The host asks it before the call; it never reads the answer off a name.
+pub trait RootUser: Capability {
+    /// The directories the call with `args` acts under.
+    fn roots_for(&self, args: &Value) -> Vec<Root>;
+}
+
+/// The directories `tool` says a call with `args` acts under, or an empty
+/// slice when the tool declares none (Go `RootsOf`).
+pub fn roots_of(tool: &dyn Tool, args: &Value) -> Vec<Root> {
+    tool.capabilities()
+        .get::<dyn RootUser>()
+        .map_or_else(Vec::new, |u| u.roots_for(args))
+}
+
 /// The typed cause carried to the model and every frontend when a directory
 /// a call needs does not exist.
 #[derive(Debug, Clone)]
 pub struct RootMissingError {
     pub root: Root,
 }
-
 impl RootMissingError {
     /// Which kind of directory is gone.
     pub fn kind(&self) -> RootKind {
