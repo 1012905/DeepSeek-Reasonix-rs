@@ -13,6 +13,8 @@
 
 use std::any::Any;
 use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use serde::Deserialize;
@@ -288,6 +290,40 @@ pub fn load_embedded_catalog() -> Result<Catalog, String> {
         .map(|(name, source)| ((*name).to_owned(), (*source).to_owned()))
         .collect();
     load_catalog(&entries)
+}
+
+/// The compiled-in corpus identity (Go `EmbeddedManifest`): digest, document
+/// and section counts, plus the release-stamped build identity.
+pub fn embedded_manifest() -> Result<Manifest, String> {
+    Ok(load_embedded_catalog()?.manifest())
+}
+
+/// Computes the corpus identity from a source Markdown directory (Go
+/// `SourceManifest`). Reads only the top-level `.md` files — the reference
+/// `fs.ReadDir(docsFS, ".")` does not recurse — validates UTF-8, then hands the
+/// entries to the same catalog load the embedded corpus uses, so the digest,
+/// document count and section count are comparable across the two sources.
+pub fn source_manifest(root: &Path) -> Result<Manifest, String> {
+    let entries = fs::read_dir(root)
+        .map_err(|err| format!("read source documentation directory {root:?}: {err}"))?;
+    let mut collected: Vec<(String, String)> = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(meta) = entry.metadata() else { continue };
+        if !meta.is_file() {
+            continue;
+        }
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if !name.to_lowercase().ends_with(".md") {
+            continue;
+        }
+        let bytes = fs::read(entry.path()).map_err(|err| format!("read {name}: {err}"))?;
+        let content = String::from_utf8(bytes)
+            .map_err(|_| format!("read {name}: Markdown is not valid UTF-8"))?;
+        collected.push((name, content));
+    }
+    load_catalog(&collected).map(|catalog| catalog.manifest())
 }
 
 fn write_digest_record(hasher: &mut Sha256, name: &str, data: &[u8]) {

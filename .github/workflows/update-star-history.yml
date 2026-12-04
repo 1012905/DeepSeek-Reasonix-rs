@@ -21,7 +21,9 @@ concurrency:
 
 jobs:
   update:
-    if: github.repository == 'esengine/DeepSeek-Reasonix'
+    # This workflow lives in both repositories: the upstream charts the pair,
+    # and this fork publishes its own copy of the same chart.
+    if: github.repository == '1012905/DeepSeek-Reasonix-rs' || github.repository == 'esengine/DeepSeek-Reasonix'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -38,7 +40,10 @@ jobs:
         run: node --test scripts/update-star-history.test.mjs
       - name: Generate chart assets
         env:
-          STAR_HISTORY_GITHUB_TOKEN: ${{ secrets.STAR_HISTORY_GITHUB_TOKEN }}
+          # A dedicated token lifts the API rate limit; without the secret the
+          # job still runs on the workflow token rather than skipping the chart.
+          STAR_HISTORY_GITHUB_TOKEN: ${{ secrets.STAR_HISTORY_GITHUB_TOKEN || secrets.GITHUB_TOKEN || github.token }}
+          STAR_HISTORY_REPOSITORIES: esengine/DeepSeek-Reasonix,1012905/DeepSeek-Reasonix-rs
           STAR_HISTORY_OUTPUT_DIR: ${{ runner.temp }}/star-history
         run: node scripts/update-star-history.mjs
       - name: Publish chart assets
@@ -54,7 +59,9 @@ jobs:
           if git fetch origin "$TARGET_BRANCH"; then
             git switch --force-create "$TARGET_BRANCH" "origin/$TARGET_BRANCH"
           else
-            git switch --create "$TARGET_BRANCH"
+            # First publish: a branch that carries the two SVGs and nothing
+            # else, so raw.githubusercontent.com has a short, stable path.
+            git switch --orphan "$TARGET_BRANCH"
           fi
 
           mkdir -p assets/star-history

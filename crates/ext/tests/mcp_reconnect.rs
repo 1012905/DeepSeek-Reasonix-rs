@@ -150,9 +150,13 @@ impl Dialer for TestDialer {
     }
 }
 
+// The budget outlives every scripted delay these tests install — the slowest
+// is a two-second dial — so the wait observes the delayed effect instead of
+// racing it. A predicate that never comes true still fails the test; it just
+// takes the full budget, which is the cost of not letting runner speed decide.
 fn wait_for(predicate: impl Fn() -> bool, label: &str) {
     let started = Instant::now();
-    while started.elapsed() < Duration::from_secs(2) {
+    while started.elapsed() < Duration::from_secs(10) {
         if predicate() {
             return;
         }

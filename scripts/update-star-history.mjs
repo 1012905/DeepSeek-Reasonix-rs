@@ -4,7 +4,31 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
 const API_VERSION = '2026-03-10';
-const DEFAULT_REPOSITORY = 'esengine/DeepSeek-Reasonix';
+
+// The chart is comparative: the fork is only meaningful next to the upstream
+// it tracks, so both are drawn on one time axis by default.
+export const DEFAULT_REPOSITORIES = [
+  'esengine/DeepSeek-Reasonix',
+  '1012905/DeepSeek-Reasonix-rs',
+];
+const DEFAULT_REPOSITORY = DEFAULT_REPOSITORIES[0];
+
+export function parseRepositoryList(value) {
+  const seen = new Set();
+  const repositories = [];
+  for (const part of String(value ?? '').split(',')) {
+    const repository = part.trim();
+    if (!repository) continue;
+    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) {
+      throw new Error(`Invalid GitHub repository "${repository}"; expected owner/name`);
+    }
+    const key = repository.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    repositories.push(repository);
+  }
+  return repositories;
+}
 
 export function parseLinkHeader(value) {
   const links = {};
@@ -102,8 +126,11 @@ export async function fetchAllStargazers({
   return timestamps;
 }
 
+// A repository that nobody has starred yet is a tracked line with no data, not
+// a failure: its series is empty and the renderer skips it. The publish step
+// still refuses to ship a chart where every repository is empty.
 export function buildDailySeries(timestamps, asOf = new Date()) {
-  if (timestamps.length === 0) throw new Error('The repository has no stargazers');
+  if (timestamps.length === 0) return [];
 
   const byDay = new Map();
   for (const timestamp of timestamps) {
@@ -126,6 +153,36 @@ export function buildDailySeries(timestamps, asOf = new Date()) {
   const today = asOf.toISOString().slice(0, 10);
   if (today > series.at(-1).date) series.push({ date: today, count: total });
   return series;
+}
+
+export async function fetchStarHistories({
+  repositories,
+  token,
+  fetchImpl = fetch,
+  asOf = new Date(),
+  onRepositoryError,
+}) {
+  const charts = [];
+  for (const repository of repositories) {
+    try {
+      const timestamps = await fetchAllStargazers({ repository, token, fetchImpl });
+      const series = buildDailySeries(timestamps, asOf);
+      charts.push({ repository, series });
+      console.log(
+        `  ${repository}: ${timestamps.length.toLocaleString('en-US')} stargazers, ` +
+          `${series.length} plotted days`,
+      );
+    } catch (error) {
+      // A repository the token cannot read is reported and left out of the
+      // lines, never filled in with an invented series. Without a handler the
+      // failure stays fatal so a library caller cannot silently lose a line.
+      if (!onRepositoryError) throw error;
+      const reason = error instanceof Error ? error.message : String(error);
+      charts.push({ repository, series: [], unavailable: reason });
+      onRepositoryError(repository, error);
+    }
+  }
+  return charts;
 }
 
 function escapeXml(value) {
@@ -151,55 +208,81 @@ function formatDateTick(timestamp, spanDays) {
   }).format(date);
 }
 
-export function renderStarHistorySvg(
-  series,
-  { repository = DEFAULT_REPOSITORY, theme = 'light' } = {},
-) {
-  if (series.length === 0) throw new Error('Cannot render an empty star history series');
+// Kept flat and redundant rather than recursive: one series per repository,
+// fixed order, so a repository keeps its colour across light and dark renders.
+const PALETTES = {
+  light: {
+    background: '#ffffff',
+    border: '#d0d7de',
+    grid: '#d8dee4',
+    muted: '#57606a',
+    text: '#24292f',
+    series: ['#0969da', '#d29922', '#8250df', '#1a7f37'],
+  },
+  dark: {
+    background: '#0d1117',
+    border: '#30363d',
+    grid: '#21262d',
+    muted: '#8b949e',
+    text: '#f0f6fc',
+    series: ['#58a6ff', '#f0883e', '#a371f7', '#3fb950'],
+  },
+};
 
-  const palette =
-    theme === 'dark'
-      ? {
-          background: '#0d1117',
-          border: '#30363d',
-          grid: '#21262d',
-          line: '#58a6ff',
-          muted: '#8b949e',
-          text: '#f0f6fc',
-        }
-      : {
-          background: '#ffffff',
-          border: '#d0d7de',
-          grid: '#d8dee4',
-          line: '#0969da',
-          muted: '#57606a',
-          text: '#24292f',
-        };
+function normalizeCharts(input, repository) {
+  if (!Array.isArray(input)) {
+    throw new Error('Star history charts must be an array');
+  }
+  if (
+    input.length > 0 &&
+    input.every(
+      (entry) =>
+        entry && typeof entry.date === 'string' && typeof entry.count === 'number',
+    )
+  ) {
+    return [{ repository: repository || DEFAULT_REPOSITORY, series: input }];
+  }
+  return input.map((chart, index) => {
+    if (!chart || !Array.isArray(chart.series)) {
+      throw new Error(`Star history chart ${index + 1} did not include a series array`);
+    }
+    return {
+      ...chart,
+      repository: chart.repository || `repository ${index + 1}`,
+      series: chart.series,
+    };
+  });
+}
+
+export function renderStarHistorySvg(charts, { repository, theme = 'light' } = {}) {
+  const palette = PALETTES[theme] ?? PALETTES.light;
+  const allCharts = normalizeCharts(charts, repository);
+  const drawn = allCharts.filter((chart) => chart.series.length > 0);
+  if (drawn.length === 0) {
+    throw new Error('Cannot render an empty star history series');
+  }
 
   const width = 960;
   const height = 480;
   const margin = { top: 78, right: 34, bottom: 62, left: 76 };
   const plotWidth = width - margin.left - margin.right;
   const plotHeight = height - margin.top - margin.bottom;
-  const firstTime = Date.parse(`${series[0].date}T00:00:00Z`);
-  const lastTime = Date.parse(`${series.at(-1).date}T00:00:00Z`);
+
+  // One time axis for every repository: the union of their first and last
+  // plotted days, so a shared x position means the same calendar day.
+  const firstTime = Math.min(
+    ...drawn.map(({ series }) => Date.parse(`${series[0].date}T00:00:00Z`)),
+  );
+  const lastTime = Math.max(
+    ...drawn.map(({ series }) => Date.parse(`${series.at(-1).date}T00:00:00Z`)),
+  );
   const timeSpan = Math.max(86_400_000, lastTime - firstTime);
   const spanDays = timeSpan / 86_400_000;
-  const total = series.at(-1).count;
-  const yMaximum = niceMaximum(total);
+  const yMaximum = niceMaximum(
+    Math.max(...drawn.map(({ series }) => series.at(-1).count)),
+  );
   const xFor = (timestamp) => margin.left + ((timestamp - firstTime) / timeSpan) * plotWidth;
   const yFor = (count) => margin.top + plotHeight - (count / yMaximum) * plotHeight;
-
-  const points = series.map(({ date, count }) => ({
-    x: xFor(Date.parse(`${date}T00:00:00Z`)),
-    y: yFor(count),
-  }));
-  const linePath = points
-    .map(({ x, y }, index) => `${index === 0 ? 'M' : 'L'}${x.toFixed(2)},${y.toFixed(2)}`)
-    .join(' ');
-  const areaPath = `${linePath} L${points.at(-1).x.toFixed(2)},${(
-    margin.top + plotHeight
-  ).toFixed(2)} L${points[0].x.toFixed(2)},${(margin.top + plotHeight).toFixed(2)} Z`;
 
   const yTicks = Array.from({ length: 6 }, (_, index) => {
     const value = (yMaximum / 5) * index;
@@ -217,55 +300,133 @@ export function renderStarHistorySvg(
       <text x="${x.toFixed(2)}" y="${height - 28}" text-anchor="middle" fill="${palette.muted}" font-size="12">${escapeXml(formatDateTick(timestamp, spanDays))}</text>`;
   }).join('');
 
-  const lastPoint = points.at(-1);
-  const title = `${repository} Star History`;
+  const seriesMarks = drawn
+    .map(({ series }, index) => {
+      const color = palette.series[index % palette.series.length];
+      const points = series.map(({ date, count }) => ({
+        x: xFor(Date.parse(`${date}T00:00:00Z`)),
+        y: yFor(count),
+      }));
+      const linePath = points
+        .map(
+          ({ x, y }, pointIndex) =>
+            `${pointIndex === 0 ? 'M' : 'L'}${x.toFixed(2)},${y.toFixed(2)}`,
+        )
+        .join(' ');
+      const areaPath = `${linePath} L${points.at(-1).x.toFixed(2)},${(
+        margin.top + plotHeight
+      ).toFixed(2)} L${points[0].x.toFixed(2)},${(margin.top + plotHeight).toFixed(2)} Z`;
+      const lastPoint = points.at(-1);
+      return `
+    <path class="series-area" d="${areaPath}" fill="${color}" opacity="0.10" />
+    <path class="series-line" d="${linePath}" fill="none" stroke="${color}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+    <circle class="series-tip" cx="${lastPoint.x.toFixed(2)}" cy="${lastPoint.y.toFixed(2)}" r="5" fill="${color}" stroke="${palette.background}" stroke-width="2" />`;
+    })
+    .join('');
+
+  const legendRows = drawn
+    .map(({ repository: name, series }, index) => {
+      const color = palette.series[index % palette.series.length];
+      const total = series.at(-1).count;
+      return `
+      <g transform="translate(0, ${(index * 22).toFixed(2)})">
+        <circle cx="0" cy="6" r="5" fill="${color}" />
+        <text x="14" y="10" fill="${palette.text}" font-size="13" font-weight="600">${escapeXml(name)}<tspan fill="${palette.muted}" font-weight="400"> · ${total.toLocaleString('en-US')} stars</tspan></text>
+      </g>`;
+    })
+    .join('');
+
+  const title = drawn.length === 1 ? `${drawn[0].repository} Star History` : 'Star History';
+  const subtitle =
+    drawn.length === 1
+      ? escapeXml(drawn[0].repository)
+      : `${drawn.length} repositories · ${drawn
+          .reduce((sum, { series }) => sum + series.at(-1).count, 0)
+          .toLocaleString('en-US')} stars combined`;
+  const described = drawn
+    .map(
+      ({ repository: name, series }) =>
+        `${name} (${series.at(-1).count.toLocaleString('en-US')})`,
+    )
+    .join(', ');
+  const missing = allCharts
+    .filter((chart) => chart.unavailable)
+    .map((chart) => `${chart.repository} (history unavailable)`);
+  const description =
+    drawn.length === 1 && missing.length === 0
+      ? `${drawn[0].series.at(-1).count.toLocaleString('en-US')} current GitHub stargazers through ${drawn[0].series.at(-1).date}.`
+      : `GitHub stargazers through ${new Date(lastTime)
+          .toISOString()
+          .slice(0, 10)}: ${[...(described ? [described] : []), ...missing].join(', ')}.`;
+
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-labelledby="title description">
   <title id="title">${escapeXml(title)}</title>
-  <desc id="description">${total.toLocaleString('en-US')} current GitHub stargazers through ${escapeXml(series.at(-1).date)}.</desc>
+  <desc id="description">${escapeXml(description)}</desc>
   <rect width="${width}" height="${height}" rx="12" fill="${palette.background}" stroke="${palette.border}" />
   <text x="${margin.left}" y="37" fill="${palette.text}" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="22" font-weight="600">Star History</text>
-  <text x="${margin.left}" y="60" fill="${palette.muted}" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13">${escapeXml(repository)}</text>
+  <text x="${margin.left}" y="60" fill="${palette.muted}" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13">${subtitle}</text>
   <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
     ${yTicks}
     ${xTicks}
-    <path d="${areaPath}" fill="${palette.line}" opacity="0.12" />
-    <path d="${linePath}" fill="none" stroke="${palette.line}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
-    <circle cx="${lastPoint.x.toFixed(2)}" cy="${lastPoint.y.toFixed(2)}" r="5" fill="${palette.line}" stroke="${palette.background}" stroke-width="2" />
-    <g transform="translate(${width - margin.right - 280}, 25)">
-      <circle cx="0" cy="0" r="5" fill="${palette.line}" />
-      <text x="12" y="5" fill="${palette.text}" font-size="14" font-weight="600">${escapeXml(repository)}</text>
-      <text x="12" y="24" fill="${palette.muted}" font-size="12">${total.toLocaleString('en-US')} stars</text>
+    ${seriesMarks}
+    <g transform="translate(${width - margin.right - 300}, 20)">
+      ${legendRows}
     </g>
-    <text x="${width - margin.right}" y="${height - 14}" text-anchor="end" fill="${palette.muted}" font-size="11">Updated automatically from GitHub stargazer history · ${escapeXml(series.at(-1).date)} UTC</text>
+    <text x="${width - margin.right}" y="${height - 14}" text-anchor="end" fill="${palette.muted}" font-size="11">Updated automatically from GitHub stargazer history · ${escapeXml(
+      new Date(lastTime).toISOString().slice(0, 10),
+    )} UTC</text>
   </g>
 </svg>
 `;
 }
 
 export async function main() {
-  const repository = process.env.STAR_HISTORY_REPOSITORY || DEFAULT_REPOSITORY;
+  const requested =
+    process.env.STAR_HISTORY_REPOSITORIES ??
+    process.env.STAR_HISTORY_REPOSITORY ??
+    DEFAULT_REPOSITORIES.join(',');
+  const repositories = parseRepositoryList(requested);
+  if (repositories.length === 0) {
+    throw new Error('At least one repository is required for the Star History chart');
+  }
+
   const outputDirectory = process.env.STAR_HISTORY_OUTPUT_DIR || 'assets/star-history';
   const token = process.env.STAR_HISTORY_GITHUB_TOKEN;
 
-  console.log(`Fetching GitHub stargazer history for ${repository}`);
-  const timestamps = await fetchAllStargazers({ repository, token });
-  const series = buildDailySeries(timestamps);
-  console.log(`Rendering ${timestamps.length.toLocaleString('en-US')} current stargazers`);
+  console.log(`Fetching GitHub stargazer history for ${repositories.join(', ')}`);
+  const charts = await fetchStarHistories({
+    repositories,
+    token,
+    onRepositoryError: (repository, error) => {
+      console.warn(
+        `warning: no stargazer history for ${repository}: ` +
+          `${error instanceof Error ? error.message : String(error)}`,
+      );
+    },
+  });
+  const stars = charts.reduce((sum, { series }) => sum + (series.at(-1)?.count ?? 0), 0);
+  if (stars === 0) {
+    throw new Error('None of the requested repositories has a readable star history yet');
+  }
 
   await mkdir(outputDirectory, { recursive: true });
   await Promise.all([
     writeFile(
       `${outputDirectory}/star-history-light.svg`,
-      renderStarHistorySvg(series, { repository, theme: 'light' }),
+      renderStarHistorySvg(charts, { theme: 'light' }),
       'utf8',
     ),
     writeFile(
       `${outputDirectory}/star-history-dark.svg`,
-      renderStarHistorySvg(series, { repository, theme: 'dark' }),
+      renderStarHistorySvg(charts, { theme: 'dark' }),
       'utf8',
     ),
   ]);
+  console.log(
+    `Rendered ${stars.toLocaleString('en-US')} current stargazers across ` +
+      `${charts.length} repositories into ${outputDirectory}`,
+  );
 }
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
