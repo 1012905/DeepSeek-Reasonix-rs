@@ -8,8 +8,8 @@ reviewed: 2026-12-03
 # Parity Triage
 
 Living document: re-sorts the residual rows of `docs/parity/LEDGER.md` into
-waves. Counts at generation time: **todo 0 / wip 92 / done 550** (642 rows),
-`studio` `b4f337471`, generated 2026-12-03.
+waves. Counts at generation time: **todo 0 / wip 77 / done 565** (642 rows),
+`studio` `b8d42d4be`, generated 2026-12-04.
 
 ## Updating this document
 
@@ -39,14 +39,14 @@ lands.
 
 | Area | Rows |
 |---|---|
-| CLI | CLI-024, CLI-030, CLI-035, CLI-036, CLI-037, CLI-040, CLI-041, CLI-042, CLI-044, CLI-050 |
-| CONFIG | CONFIG-001, CONFIG-002, CONFIG-006, CONFIG-012, CONFIG-014, CONFIG-016, CONFIG-017, CONFIG-020, CONFIG-027, CONFIG-030 |
+| CLI | CLI-024, CLI-030, CLI-035, CLI-036, CLI-040, CLI-041, CLI-042, CLI-044, CLI-050 |
+| CONFIG | CONFIG-001, CONFIG-002, CONFIG-006, CONFIG-014, CONFIG-016, CONFIG-017, CONFIG-020, CONFIG-027, CONFIG-030 |
 | ROUTE | ROUTE-012, ROUTE-016, ROUTE-023, ROUTE-026, ROUTE-029, ROUTE-031, ROUTE-032 |
 | SSE | SSE-001, SSE-011 |
 | ACP | ACP-016 |
 | MCP | MCP-015, MCP-018, MCP-019, MCP-028, MCP-031, MCP-034, MCP-035, MCP-036 |
 | TOOL | TOOL-006, TOOL-007, TOOL-029, TOOL-038, TOOL-039, TOOL-040, TOOL-041, TOOL-042, TOOL-043, TOOL-044, TOOL-049, TOOL-051, TOOL-054, TOOL-055 |
-| HOST | HOST-001, HOST-002, HOST-005, HOST-024, HOST-027, HOST-028, HOST-029, HOST-030, HOST-031 |
+| HOST | HOST-001, HOST-002, HOST-024, HOST-027, HOST-028, HOST-031 |
 | PATHS | PATHS-001, PATHS-012, PATHS-017, PATHS-033 |
 | SESS | SESS-035, SESS-038, SESS-047, SESS-049, SESS-050, SESS-051, SESS-052, SESS-057, SESS-060, SESS-061, SESS-069, SESS-092 |
 
@@ -68,7 +68,6 @@ wiring wait, Hard bones records the missing machine itself.
 
 | Row | Open question | First step |
 |---|---|---|
-| HOST-005 | Windows cannot name the pipe shape; pipe and plain file are the same shape there (OPEN_QUESTIONS §7) | Resolve the shape question in OPEN_QUESTIONS before porting |
 | SESS-055 | Does a lost partial fingerprint error out or degrade; how is illegal UTF-16 handled | Read contract + Go source; record the decision in the PR body |
 | MCP-019 | Cross-process lock granularity and failure semantics | Pin lock scope and failure mode from the reference |
 | CONFIG-017 | Nil vector vs explicitly empty selection | Settle empty-vs-absent against the Go reference |
