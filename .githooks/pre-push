@@ -1,6 +1,7 @@
 #!/bin/sh
-# Go-native pre-push gate replacing the retired v1 npm hook (install: make hooks).
-# Full tests run in CI; vet is the fast, cross-platform local check.
+# Rust-native pre-push gate (install: make hooks).
+# Full tests run in CI; format and lints are the fast, cross-platform local check.
 set -e
-go vet ./...
-go run ./tools/repolint
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo xtask lint
