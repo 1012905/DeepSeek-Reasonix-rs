@@ -13,7 +13,6 @@ on:
       - "desktop-tauri/**"
       - "crates/contract/src/eventwire/**"
       - "crates/contract/src/eventwire_manifest.json"
-      - "tools/wiremanifest/**"
       - ".github/workflows/studio-tauri.yml"
   pull_request:
     branches: [studio]
@@ -21,7 +20,6 @@ on:
       - "desktop-tauri/**"
       - "crates/contract/src/eventwire/**"
       - "crates/contract/src/eventwire_manifest.json"
-      - "tools/wiremanifest/**"
       - ".github/workflows/studio-tauri.yml"
   workflow_dispatch:
 
@@ -50,23 +48,15 @@ jobs:
           node-version: "22"
           cache: pnpm
           cache-dependency-path: desktop-tauri/pnpm-lock.yaml
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
-        with:
-          go-version-file: go.mod
-          cache: true
       - name: frontend build and test
         working-directory: desktop-tauri
         run: |
           pnpm install --frozen-lockfile
           pnpm build
           pnpm test
-      # The manifest is generated from the Rust wire types and the TS mirror's
-      # parity test reads it back. A fresh generation that differs byte-for-byte
-      # means one of the three sides moved without the others.
-      - name: eventwire manifest matches a fresh generation
-        run: |
-          go run ./tools/wiremanifest "$RUNNER_TEMP/eventwire_manifest.json"
-          diff -u crates/contract/src/eventwire_manifest.json "$RUNNER_TEMP/eventwire_manifest.json"
+      # TODO: the Rust wire-manifest generator is not built yet; the committed
+      # crates/contract/src/eventwire_manifest.json is the drift anchor until it
+      # lands. The TS mirror parity test still reads that committed manifest.
       # Tauri's Linux sys-crates (glib, gtk, webkit2gtk) compile pkg-config
       # build scripts that fail without the system libraries present.
       - name: Install Tauri Linux prerequisites

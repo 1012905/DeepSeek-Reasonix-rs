@@ -1,5 +1,6 @@
-// Records golden fixtures against the Go kernel: build cmd/reasonix-studio-host,
-// spawn it under an isolated state home, read the launch handshake from stdout,
+// Records golden fixtures against the Rust studio host: build
+// reasonix-studio-host, spawn it under an isolated state home, read the launch
+// handshake from stdout,
 // replay each case through the loopback gate, and write normalized pairs to
 // crates/serve/fixtures/golden/manifest.json. The Rust serve crate replays the
 // same cases; a byte that differs fails.
@@ -143,16 +144,22 @@ export function collectStream(port, cazePath, headers, { deadlineMs = 2000, maxF
   });
 }
 
-// buildHost compiles the Go host first and runs the binary: killing `go run`
-// on Windows leaves the child exe behind, killing the binary does not.
-export function buildHost(root, outDir) {
-  const out = path.join(outDir, process.platform === "win32" ? "reasonix-studio-host.exe" : "reasonix-studio-host");
-  const res = spawnSync("go", ["build", "-o", out, "./cmd/reasonix-studio-host"], {
+// buildHost builds the Rust studio host first and returns its binary path:
+// the recorder spawns the built binary directly rather than wrapping a
+// foreground build runner.
+export function buildHost(root, _outDir) {
+  const res = spawnSync("cargo", ["build", "--release", "-p", "reasonix-studio-host"], {
     cwd: root,
     stdio: ["ignore", "ignore", "inherit"],
   });
-  if (res.status !== 0) throw new Error("the Go kernel failed to build");
-  return out;
+  if (res.status !== 0) throw new Error("the Rust studio host failed to build");
+  const targetDir = process.env.CARGO_TARGET_DIR || path.join(root, "target");
+  const bin = path.join(
+    targetDir,
+    "release",
+    process.platform === "win32" ? "reasonix-studio-host.exe" : "reasonix-studio-host",
+  );
+  return bin;
 }
 
 export function readHandshake(child, timeoutMs = HANDSHAKE_TIMEOUT_MS) {

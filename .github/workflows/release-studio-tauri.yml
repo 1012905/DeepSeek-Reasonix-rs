@@ -1,7 +1,7 @@
 name: Release Studio (Tauri)
 run-name: Release Studio ${{ github.ref_name }}
 
-# Studio's release line: a studio-v* tag builds the Tauri shell around the Go
+# Studio's release line: a studio-v* tag builds the Tauri shell around the Rust
 # host on each platform, minisign-signs every artifact with the key whose public
 # half is compiled into the client (update.PublicKey), and publishes the
 # rollback catalog as the latest release's versions.json asset. Check-only:
@@ -120,12 +120,6 @@ jobs:
           ref: ${{ needs.resolve.outputs.sha }}
           persist-credentials: false
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
-        with:
-          go-version-file: go.mod
-          cache: true
-          cache-dependency-path: go.sum
-
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10
@@ -150,7 +144,7 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm -C desktop-tauri install --frozen-lockfile
 
-      # beforeBuildCommand builds the Go host into src-tauri/bin and the page
+      # beforeBuildCommand builds the Rust host into src-tauri/bin and the page
       # into desktop-tauri/dist; bundle.resources lifts both into the package
       # where src-tauri/src/layout.rs reads them.
       - name: Build the Tauri bundles
@@ -244,12 +238,6 @@ jobs:
             mv "$f" "dist/$name"
           done < <(find staging -type f -name 'ReasonixStudio-*' -print0)
           ls -la dist
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
-        with:
-          go-version-file: go.mod
-          cache: true
-          cache-dependency-path: go.sum
 
       - name: Install minisign
         run: |
