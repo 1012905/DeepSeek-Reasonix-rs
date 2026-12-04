@@ -13,7 +13,7 @@
 
 use std::env;
 
-use super::confine::{SessionDataGuardHook, real_path, real_roots, within, within_fold};
+use super::confine::{SessionDataGuardHook, real_path, real_roots, within_fold};
 use super::pathgo;
 use crate::refusal::Refusal;
 
@@ -87,7 +87,7 @@ impl SessionDataGuard {
     }
 
     fn covered_by_allow(&self, abs: &str) -> bool {
-        self.allow_roots.iter().any(|a| within(a, abs))
+        self.allow_roots.iter().any(|a| within_fold(a, abs))
     }
 
     /// deniesSecurity: a state-root-direct security boundary file not covered
@@ -125,7 +125,7 @@ impl SessionDataGuard {
             return false;
         }
         let sessions = pathgo::join(&[&self.state_root, "sessions"]);
-        if within(&sessions, abs) {
+        if within_fold(&sessions, abs) {
             return true;
         }
         // State-root-direct runtime ledgers (desktop-tabs.json & friends).
@@ -139,7 +139,7 @@ impl SessionDataGuard {
         // <state root>/projects/<slug>/sessions/** — the slug segment is
         // matched positionally rather than enumerated.
         let projects = pathgo::join(&[&self.state_root, "projects"]);
-        if !within(&projects, abs) {
+        if !within_fold(&projects, abs) {
             return false;
         }
         let rel = match pathgo::rel(&projects, abs) {
@@ -395,6 +395,25 @@ mod tests {
         let outside = pathgo::join(&[&root, "projects", "abcd", "config.json"]);
         std::fs::write(&outside, "{}").unwrap();
         assert!(guard.check(&outside).is_ok());
+    }
+
+    #[test]
+    fn deny_side_folds_case_on_case_insensitive_platforms() {
+        let (_dir, root) = state_root();
+        let guard = SessionDataGuard::new(&root, &[]);
+        let mixed = pathgo::join(&[&root, "SeSsIoNs", "chat-1.json"]);
+        if crate::builtin::secretpaths::fold_paths() {
+            assert!(
+                guard.check(&mixed).is_err(),
+                "a case variant of the sessions tree must be denied"
+            );
+        } else {
+            assert!(
+                guard
+                    .check(&pathgo::join(&[&root, "sessions", "x"]))
+                    .is_err()
+            );
+        }
     }
 
     #[test]
