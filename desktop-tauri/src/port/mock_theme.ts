@@ -1,7 +1,7 @@
 import { MockNetwork } from "./mock_network";
 import type { ThemeImport, ThemePack } from "./port";
-import clearBlue from "../../../internal/ext/theme/builtin/official-clear-blue.json";
-import teaGreen from "../../../internal/ext/theme/builtin/official-tea-green.json";
+import clearBlue from "../e2e/fixtures/official-clear-blue.json";
+import teaGreen from "../e2e/fixtures/official-tea-green.json";
 
 // Theme packs, and where an extension's view was told to sit.
 export class MockTheme extends MockNetwork {

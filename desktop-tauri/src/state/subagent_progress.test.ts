@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { initialState, reduce, type Item, type SessionEvent } from "./session";
-import go from "../../../internal/contract/event/subagent_progress.go?raw";
+import prefixSource from "../e2e/fixtures/subagent_progress_prefix.txt?raw";
 import { SUBAGENT_PROGRESS_PREFIX } from "./fold";
 import { railOf } from "../ui/panels/derive";
 
@@ -61,7 +61,7 @@ describe("a background sub-agent after its dispatching call has answered", () =>
 
 describe("the reserved prefix", () => {
   it("is the kernel's", () => {
-    expect(go.match(/SubagentProgressPrefix\s*=\s*"([^"]+)"/)?.[1]).toBe(SUBAGENT_PROGRESS_PREFIX);
+    expect(prefixSource.match(/SubagentProgressPrefix\s*=\s*"([^"]+)"/)?.[1]).toBe(SUBAGENT_PROGRESS_PREFIX);
   });
 });
 

@@ -1,5 +1,5 @@
 import { HttpError } from "./http_error";
-import revisions from "../../../internal/contract/agentcomposition/builtin-revisions.json";
+import revisions from "../../../crates/contract/src/agentcomposition/builtin-revisions.json";
 import { builtinCompositions } from "./composition";
 import type { AgentComposition, AgentPresetVersion, AgentPresetCatalog, CompositionSummary } from "./composition";
 
