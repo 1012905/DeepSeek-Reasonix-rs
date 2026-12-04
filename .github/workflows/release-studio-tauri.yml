@@ -281,10 +281,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/studio-release-notes.mjs "release-notes/studio/${VERSION#v}.md" "$RUNNER_TEMP/version-notes.md"
 
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+
+      - name: Build the manifest generator
+        run: cargo build --release -p studio-manifest
+
       - name: Generate manifest
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
-        run: go run ./cmd/studio-manifest dist "$VERSION" "$TAG"
+        run: ./target/release/studio-manifest dist "$VERSION" "$TAG"
 
       - name: Publish the GitHub release and the catalog
         env:
