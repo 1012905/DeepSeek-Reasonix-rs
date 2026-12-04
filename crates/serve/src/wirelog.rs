@@ -19,7 +19,8 @@ use axum::routing::get;
 use reasonix_contract::eventwire::event::Event;
 use reasonix_contract::eventwire::extension::ExtensionSurface;
 use reasonix_contract::eventwire::vocab::extension_surface;
-use reasonix_session::controller::Controller as _;
+use reasonix_session::controller::{BroadcasterHandle, Controller};
+use reasonix_session::fanout::SubscriptionMode;
 use reasonix_session::turns::TurnController;
 
 use crate::refuse::{Reason, SURFACE_REPLAY_UNREADABLE, TRAJECTORY_UNREADABLE, refuse_response};
@@ -285,6 +286,31 @@ fn recorded_session(ctrl: &Option<Arc<TurnController>>) -> String {
         .unwrap_or_default()
 }
 
+/// Go `attachWireLog`: mirrors qualifying broadcast frames to this runtime's
+/// wire log. Subscribing the same way the SSE handler does means the log sees
+/// exactly what a connected client would have. The session path is read per
+/// frame, not cached: `/resume` and `/new` swap it underneath and the next row
+/// belongs to the new one. The pump owns the subscription for the runtime's
+/// life, the way the Go goroutine owns its channel; it ends when the hub
+/// closes the broadcast handle.
+pub fn attach_mirror(
+    bc: Arc<dyn BroadcasterHandle>,
+    ctrl: Option<Arc<dyn Controller>>,
+    wire: Arc<WireLog>,
+) {
+    let subscription = bc.subscribe(SubscriptionMode::From(0));
+    tokio::spawn(async move {
+        let mut subscription = subscription;
+        while let Some(frame) = subscription.recv().await {
+            let session_path = ctrl
+                .as_ref()
+                .map(|controller| controller.session_path())
+                .unwrap_or_default();
+            wire.write(&session_path, &frame.data);
+        }
+    });
+}
+
 /// Go `s.trajectory`: the persisted frames and what they cover. A read that
 /// fails is refused rather than answered: an empty array is a claim about the
 /// session, and a log that could not be read supports no claim at all.
@@ -527,6 +553,58 @@ mod tests {
         dir.join(format!("{id}.jsonl"))
             .to_string_lossy()
             .into_owned()
+    }
+
+    /// A controller pinned to a fixed transcript path, for the mirror test.
+    struct FixedRecorder {
+        session_path: String,
+    }
+
+    impl Controller for FixedRecorder {
+        fn session_path(&self) -> String {
+            self.session_path.clone()
+        }
+        fn session_dir(&self) -> String {
+            String::new()
+        }
+        fn workspace_root(&self) -> String {
+            String::new()
+        }
+    }
+
+    #[tokio::test]
+    async fn the_mirror_subscriber_records_kept_frames_to_the_wire_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = temp_session(dir.path(), "s-mirror");
+        let bc = Arc::new(crate::broadcaster::Broadcaster::new());
+        let wire = Arc::new(WireLog::new());
+        let recorder = Arc::new(FixedRecorder {
+            session_path: session.clone(),
+        });
+        attach_mirror(bc.clone(), Some(recorder), wire.clone());
+
+        bc.emit(Event {
+            kind: "message".to_owned(),
+            text: "mirrored".to_owned(),
+            ..Event::default()
+        });
+
+        let path = session_wire_log(&session);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            if let Ok(data) = std::fs::read_to_string(&path)
+                && data.contains("\"message\"")
+            {
+                break;
+            }
+            if std::time::Instant::now() > deadline {
+                panic!("the mirror subscriber never recorded the frame");
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        let data = std::fs::read_to_string(&path).unwrap();
+        assert!(data.contains("\"message\""));
+        assert!(data.contains("mirrored"));
     }
 
     #[test]

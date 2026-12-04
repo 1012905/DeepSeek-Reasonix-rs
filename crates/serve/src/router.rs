@@ -7,6 +7,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
@@ -79,7 +80,7 @@ pub(crate) struct RouterState {
 /// whose log it is, not to the request.
 #[derive(Default)]
 pub(crate) struct WireLogs {
-    logs: std::sync::Mutex<std::collections::HashMap<String, Arc<crate::wirelog::WireLog>>>,
+    logs: Mutex<std::collections::HashMap<String, Arc<crate::wirelog::WireLog>>>,
 }
 
 impl WireLogs {
@@ -354,7 +355,20 @@ async fn open_runtime(State(state): State<RouterState>, request: Request) -> Res
         Err(_) => return crate::refuse::bad_body(),
     };
     match state.hub.open_runtime(req) {
-        Ok(summary) => write_json(&summary),
+        Ok(summary) => {
+            // Go `attachWireLog`: the mirror subscriber rides the once-per-runtime
+            // open, so a running host's qualifying frames reach its wire log the
+            // same way a connected SSE client sees them.
+            let runtime_id = reasonix_session::model::RuntimeId(summary.id.clone());
+            if let Some(bc) = state.hub.broadcaster(runtime_id.clone()) {
+                let ctrl = state.hub.turn_controller(runtime_id).map(|controller| {
+                    controller as Arc<dyn reasonix_session::controller::Controller>
+                });
+                let wire = state.wire_logs.for_runtime(&summary.id);
+                crate::wirelog::attach_mirror(bc, ctrl, wire);
+            }
+            write_json(&summary)
+        }
         Err(refusal) => write_err(
             StatusCode::INTERNAL_SERVER_ERROR,
             &RefuseError::Plain(refusal.to_string()),
