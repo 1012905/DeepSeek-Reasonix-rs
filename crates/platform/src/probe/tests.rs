@@ -14,11 +14,16 @@ fn instant(seconds: i64) -> DateTime<Utc> {
     DateTime::from_timestamp(seconds, 0).expect("test clock")
 }
 
+/// The budget these tests hand the probe is the production one, not a tighter
+/// one: a `.bat` child is started by cmd.exe, whose cold start on a loaded
+/// runner has been measured in seconds, and every test here is about what the
+/// probe reports, not about how fast a child process can start. The test for
+/// the timeout itself passes its own two-hundred-millisecond budget.
 fn host_at(now: DateTime<Utc>) -> ProbeHost {
     ProbeHost {
         now,
         env: child_env(&[]),
-        timeout: Duration::from_millis(400),
+        timeout: PROBE_TIMEOUT,
     }
 }
 
