@@ -1,0 +1,344 @@
+{
+  "limits": {
+    "codeowners": 1,
+    "css-important": 116,
+    "css-size": 8706,
+    "doc-language": 0,
+    "doc-owner": 59,
+    "doc-prose": 5953,
+    "release-note": 666,
+    "stray-file": 0
+  },
+  "files": {
+    ".github/CODEOWNERS": {
+      "codeowners": 1
+    },
+    "CONTRIBUTING.md": {
+      "doc-owner": 1,
+      "doc-prose": 1
+    },
+    "OPEN_QUESTIONS.md": {
+      "doc-owner": 1,
+      "doc-prose": 14
+    },
+    "REASONIX.md": {
+      "doc-prose": 90
+    },
+    "SECURITY.md": {
+      "doc-owner": 1,
+      "doc-prose": 1
+    },
+    "desktop-tauri/src/styles/LAYOUT.md": {
+      "doc-owner": 1,
+      "doc-prose": 108
+    },
+    "desktop-tauri/src/styles/TOKENS.md": {
+      "doc-owner": 1,
+      "doc-prose": 13
+    },
+    "desktop-tauri/src/styles/app.css": {
+      "css-important": 22,
+      "css-size": 5130
+    },
+    "desktop-tauri/src/styles/studio.css": {
+      "css-important": 94,
+      "css-size": 3576
+    },
+    "docs/ACP.md": {
+      "doc-owner": 1,
+      "doc-prose": 13
+    },
+    "docs/BILLING.md": {
+      "doc-owner": 1,
+      "doc-prose": 2
+    },
+    "docs/CLI.md": {
+      "doc-owner": 1,
+      "doc-prose": 48
+    },
+    "docs/CLI.zh-CN.md": {
+      "doc-owner": 1,
+      "doc-prose": 17
+    },
+    "docs/CONFIG_PATHS.md": {
+      "doc-owner": 1,
+      "doc-prose": 30
+    },
+    "docs/DESKTOP_CRASH_DIAGNOSTICS_RUNBOOK.md": {
+      "doc-owner": 1,
+      "doc-prose": 11
+    },
+    "docs/EXTENSIONS.md": {
+      "doc-prose": 16
+    },
+    "docs/GUIDE.md": {
+      "doc-owner": 1,
+      "doc-prose": 360
+    },
+    "docs/GUIDE.zh-CN.md": {
+      "doc-owner": 1,
+      "doc-prose": 172
+    },
+    "docs/HISTORY_SEARCH_CATALOG.md": {
+      "doc-owner": 1,
+      "doc-prose": 6
+    },
+    "docs/PLUGIN_PACKAGES.md": {
+      "doc-prose": 102
+    },
+    "docs/REASONING_LANGUAGE.md": {
+      "doc-owner": 1,
+      "doc-prose": 3
+    },
+    "docs/REASONING_PROVIDERS.md": {
+      "doc-owner": 1,
+      "doc-prose": 23
+    },
+    "docs/RECOVERY.md": {
+      "doc-owner": 1,
+      "doc-prose": 2
+    },
+    "docs/RUST_MIGRATION.md": {
+      "doc-prose": 7
+    },
+    "docs/SPEC.md": {
+      "doc-owner": 1,
+      "doc-prose": 325
+    },
+    "docs/THEME_ASSETS.md": {
+      "doc-owner": 1,
+      "doc-prose": 2
+    },
+    "docs/THEME_PACK.md": {
+      "doc-owner": 1,
+      "doc-prose": 5
+    },
+    "docs/USAGE_CATALOG.md": {
+      "doc-owner": 1,
+      "doc-prose": 2
+    },
+    "docs/adr/0001-crate-layout.md": {
+      "doc-owner": 1,
+      "doc-prose": 1
+    },
+    "docs/blockers.md": {
+      "doc-prose": 56
+    },
+    "docs/contract.md": {
+      "doc-owner": 1
+    },
+    "docs/contracts/acp.md": {
+      "doc-owner": 1,
+      "doc-prose": 181
+    },
+    "docs/contracts/cli.md": {
+      "doc-owner": 1,
+      "doc-prose": 32
+    },
+    "docs/contracts/config.md": {
+      "doc-owner": 1,
+      "doc-prose": 529
+    },
+    "docs/contracts/ext.md": {
+      "doc-owner": 1,
+      "doc-prose": 424
+    },
+    "docs/contracts/host.md": {
+      "doc-owner": 1,
+      "doc-prose": 43
+    },
+    "docs/contracts/http.md": {
+      "doc-owner": 1,
+      "doc-prose": 76
+    },
+    "docs/contracts/mcp.md": {
+      "doc-owner": 1,
+      "doc-prose": 339
+    },
+    "docs/contracts/paths.md": {
+      "doc-owner": 1,
+      "doc-prose": 78
+    },
+    "docs/contracts/provider-message.md": {
+      "doc-owner": 1,
+      "doc-prose": 57
+    },
+    "docs/contracts/session-format.md": {
+      "doc-owner": 1,
+      "doc-prose": 1091
+    },
+    "docs/contracts/sse.md": {
+      "doc-owner": 1,
+      "doc-prose": 79
+    },
+    "docs/contracts/state.md": {
+      "doc-owner": 1,
+      "doc-prose": 34
+    },
+    "docs/contracts/tools.md": {
+      "doc-owner": 1,
+      "doc-prose": 1267
+    },
+    "docs/decisions.md": {
+      "doc-prose": 18
+    },
+    "docs/go-profile.md": {
+      "doc-owner": 1,
+      "doc-prose": 3
+    },
+    "docs/kernel-rs/AGENTS.md": {
+      "doc-owner": 1,
+      "doc-prose": 10
+    },
+    "docs/kernel-rs/README.md": {
+      "doc-owner": 1
+    },
+    "docs/migration-log.md": {
+      "doc-owner": 1
+    },
+    "docs/migration-plan.md": {
+      "doc-prose": 4
+    },
+    "docs/migration-report.md": {
+      "doc-owner": 1,
+      "doc-prose": 12
+    },
+    "docs/migration-state.md": {
+      "doc-prose": 164
+    },
+    "docs/optimization-backlog.md": {
+      "doc-owner": 1
+    },
+    "docs/optimization-plan.md": {
+      "doc-owner": 1
+    },
+    "docs/optimization-review.md": {
+      "doc-owner": 1,
+      "doc-prose": 22
+    },
+    "docs/parity/BREAKS.md": {
+      "doc-owner": 1
+    },
+    "docs/parity/LEDGER.md": {
+      "doc-owner": 1,
+      "doc-prose": 10
+    },
+    "docs/profile-config.md": {
+      "doc-owner": 1
+    },
+    "docs/profile-host.md": {
+      "doc-owner": 1
+    },
+    "docs/profile-serve.md": {
+      "doc-owner": 1,
+      "doc-prose": 1
+    },
+    "docs/profile-session.md": {
+      "doc-owner": 1
+    },
+    "docs/tech-choice.md": {
+      "doc-owner": 1
+    },
+    "docs/wave-18-plan.md": {
+      "doc-owner": 1,
+      "doc-prose": 1
+    },
+    "docs/wave-19-plan.md": {
+      "doc-owner": 1,
+      "doc-prose": 1
+    },
+    "internal/runtime/guardian/guardian_policy.md": {
+      "doc-prose": 1
+    },
+    "release-notes/studio/0.3.0.md": {
+      "release-note": 5
+    },
+    "release-notes/studio/2.0.0.md": {
+      "release-note": 29
+    },
+    "release-notes/studio/2.1.0.md": {
+      "release-note": 25
+    },
+    "release-notes/studio/2.10.0.md": {
+      "release-note": 46
+    },
+    "release-notes/studio/2.11.0.md": {
+      "doc-prose": 1,
+      "release-note": 75
+    },
+    "release-notes/studio/2.12.0.md": {
+      "doc-prose": 3,
+      "release-note": 35
+    },
+    "release-notes/studio/2.13.0.md": {
+      "release-note": 23
+    },
+    "release-notes/studio/2.14.0.md": {
+      "doc-prose": 3,
+      "release-note": 53
+    },
+    "release-notes/studio/2.14.1.md": {
+      "release-note": 7
+    },
+    "release-notes/studio/2.15.0.md": {
+      "doc-prose": 4,
+      "release-note": 43
+    },
+    "release-notes/studio/2.16.0.md": {
+      "doc-prose": 3,
+      "release-note": 47
+    },
+    "release-notes/studio/2.17.0.md": {
+      "doc-prose": 4,
+      "release-note": 26
+    },
+    "release-notes/studio/2.2.0.md": {
+      "release-note": 26
+    },
+    "release-notes/studio/2.3.0.md": {
+      "release-note": 30
+    },
+    "release-notes/studio/2.4.0.md": {
+      "release-note": 45
+    },
+    "release-notes/studio/2.5.0.md": {
+      "release-note": 29
+    },
+    "release-notes/studio/2.6.0.md": {
+      "release-note": 31
+    },
+    "release-notes/studio/2.7.0.md": {
+      "release-note": 26
+    },
+    "release-notes/studio/2.8.0.md": {
+      "doc-prose": 1,
+      "release-note": 37
+    },
+    "release-notes/studio/2.9.0.md": {
+      "doc-prose": 1,
+      "release-note": 28
+    },
+    "sdk/go/README.md": {
+      "doc-owner": 1,
+      "doc-prose": 10
+    },
+    "sdk/go/examples/starterextension/README.md": {
+      "doc-owner": 1
+    },
+    "tools/trajectory/README.md": {
+      "doc-owner": 1,
+      "doc-prose": 11
+    },
+    "tools/workgroupassay/README.md": {
+      "doc-owner": 1,
+      "doc-prose": 1
+    },
+    "workers/accounts/README.md": {
+      "doc-owner": 1,
+      "doc-prose": 4
+    },
+    "workers/remote/README.md": {
+      "doc-owner": 1
+    }
+  }
+}
