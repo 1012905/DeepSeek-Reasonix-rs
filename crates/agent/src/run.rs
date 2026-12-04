@@ -13,7 +13,7 @@ use std::time::Instant;
 
 use reasonix_contract::eventwire::event::Event;
 use reasonix_contract::provider::{Message, Role, ToolCall};
-use reasonix_provider::{ChatCompletionRequest, Client, Usage};
+use reasonix_provider::{ChatCompletionRequest, Provider, Usage};
 use reasonix_state::sessionstore::Session;
 use reasonix_tools::Registry;
 
@@ -92,7 +92,7 @@ struct Seams {
 /// `agentConfig`).
 pub struct Agent {
     config: AgentConfig,
-    client: Client,
+    provider: Arc<dyn Provider>,
     registry: Arc<Registry>,
     session: Arc<Session>,
     sink: Arc<dyn Sink>,
@@ -114,14 +114,14 @@ impl Agent {
     /// provider-visible request; every seam starts nil.
     pub fn new(
         config: AgentConfig,
-        client: Client,
+        provider: Arc<dyn Provider>,
         registry: Arc<Registry>,
         session: Arc<Session>,
         sink: Arc<dyn Sink>,
     ) -> Self {
         Agent {
             config,
-            client,
+            provider,
             registry,
             session,
             sink,
@@ -523,7 +523,7 @@ impl Agent {
         for attempt in 1..=MAX_SAMPLING_ATTEMPTS {
             let attempt_id = new_stream_attempt_id(attempt);
             self.emit_stream_attempt(&attempt_id, "begin", attempt, "");
-            let stream = match self.client.stream(frozen).await {
+            let stream = match self.provider.stream(frozen).await {
                 Ok(stream) => stream,
                 // A pre-stream failure is terminal — unless the provider is
                 // refusing the input as too long, which the window machine

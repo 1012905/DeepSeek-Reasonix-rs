@@ -235,8 +235,10 @@ mod tests {
     fn controller(label: &str, root: &str) -> Arc<TurnController> {
         TurnController::new(TurnControllerParts {
             config: AgentConfig::default(),
-            client: build_client(&ClientConfig::new("t", "http://127.0.0.1:1", "m"))
-                .expect("client builds"),
+            provider: std::sync::Arc::new(
+                build_client(&ClientConfig::new("t", "http://127.0.0.1:1", "m"))
+                    .expect("client builds"),
+            ),
             registry: std::sync::Arc::new(reasonix_tools::Registry::new()),
             sink: std::sync::Arc::new(BlackHole),
             workspace_root: root.to_owned(),

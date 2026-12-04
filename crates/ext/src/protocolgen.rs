@@ -764,6 +764,66 @@ const DEFS: &[Def] = &[
     },
 ];
 
+/// Source classification of one DTO field, the Rust stand-in for what the Go
+/// reflection walker records when it renders the SDK mirror (EXT-045).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FieldSource {
+    Text,
+    Integer,
+    Number,
+    Boolean,
+    Named(&'static str),
+    Array,
+    Enum(&'static [&'static str]),
+    MapString,
+    FreeForm,
+}
+
+impl Prop {
+    fn source(&self) -> FieldSource {
+        match self {
+            Prop::Ref(name) => FieldSource::Named(name),
+            Prop::Arr(_) => FieldSource::Array,
+            Prop::Enum(values) => FieldSource::Enum(values),
+            Prop::Str | Prop::StrMin | Prop::StrExt => FieldSource::Text,
+            Prop::Int | Prop::IntMin(_) => FieldSource::Integer,
+            Prop::Num | Prop::NumMin => FieldSource::Number,
+            Prop::Bool => FieldSource::Boolean,
+            Prop::MapStr => FieldSource::MapString,
+            Prop::True | Prop::ExtOnly | Prop::MapTrue => FieldSource::FreeForm,
+        }
+    }
+}
+
+/// One declared field of an SDK wire DTO: its wire id and source classification.
+pub struct FieldView {
+    pub id: &'static str,
+    pub source: FieldSource,
+}
+
+/// One SDK wire DTO named in the extension protocol registry.
+pub struct DefView {
+    pub name: &'static str,
+    pub fields: Vec<FieldView>,
+}
+
+/// Walks the frozen descriptors into the field identity registry (EXT-045).
+pub fn descriptor_defs() -> Vec<DefView> {
+    DEFS.iter()
+        .map(|def| DefView {
+            name: def.name,
+            fields: def
+                .props
+                .iter()
+                .map(|(id, prop)| FieldView {
+                    id,
+                    source: prop.source(),
+                })
+                .collect(),
+        })
+        .collect()
+}
+
 fn def_object(def: &Def) -> (String, Value) {
     let mut properties: BTreeMap<String, Value> = BTreeMap::new();
     for (name, prop) in def.props {

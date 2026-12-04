@@ -18,7 +18,8 @@ use reasonix_tools::Registry;
 fn build_controller() -> Arc<TurnController> {
     let mut cfg = ClientConfig::new("relay", "http://127.0.0.1:0", "m");
     cfg.api_key = "k".to_owned();
-    let client = build_client(&cfg).expect("build client");
+    let provider: std::sync::Arc<dyn reasonix_provider::Provider> =
+        std::sync::Arc::new(build_client(&cfg).expect("build client"));
     TurnController::new(TurnControllerParts {
         config: AgentConfig {
             model_ref: "relay/m".to_owned(),
@@ -26,7 +27,7 @@ fn build_controller() -> Arc<TurnController> {
             retry_backoff: Some(Duration::ZERO),
             ..AgentConfig::default()
         },
-        client,
+        provider,
         registry: Arc::new(Registry::new()),
         sink: Arc::new(Discard),
         workspace_root: "C:\\work\\proj".to_owned(),

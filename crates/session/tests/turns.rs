@@ -176,7 +176,8 @@ async fn controller_with_memory(
 ) -> Arc<TurnController> {
     let mut cfg = ClientConfig::new("relay", base, "m");
     cfg.api_key = "k".to_owned();
-    let client = build_client(&cfg).expect("build client");
+    let provider: std::sync::Arc<dyn reasonix_provider::Provider> =
+        std::sync::Arc::new(build_client(&cfg).expect("build client"));
     TurnController::new(TurnControllerParts {
         config: AgentConfig {
             model_ref: "relay/m".to_owned(),
@@ -184,7 +185,7 @@ async fn controller_with_memory(
             retry_backoff: Some(Duration::ZERO),
             ..AgentConfig::default()
         },
-        client,
+        provider,
         registry: Arc::new(Registry::new()),
         sink,
         workspace_root: "C:\\work\\proj".to_owned(),
