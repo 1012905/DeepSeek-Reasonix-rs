@@ -22,17 +22,28 @@ use reasonix_agent::sink::Sink;
 use reasonix_agent::{Agent, TurnError};
 use reasonix_contract::eventwire::event::Event;
 use reasonix_contract::eventwire::extension::ExtensionSurface;
+use reasonix_contract::provider::Message;
 use reasonix_provider::Provider;
 use reasonix_state::checkpoint::{
-    CaptureSource, MutationObserver, ObserverOptions, RewindResult, Store,
+    CaptureSource, ConflictResolution, MutationObserver, ObserverOptions, RewindPlan, RewindResult,
+    Store,
 };
-use reasonix_state::sessioninbox::{self, EnqueueRequest, Error as InboxStoreError, InboxReceipt};
+use reasonix_state::sessioninbox::{
+    self, BLOCK_ACK_FAILED, BLOCK_SNAPSHOT_FAILED, EnqueueRequest, Error as InboxStoreError,
+    INTENT_STEER, InboxItemMeta, InboxReceipt, InboxSnapshot, PAUSE_TURN_RECORD, PAUSE_USER,
+    PromptEnvelope, STATE_UNCERTAIN,
+};
+use reasonix_state::sessionstore::versions::{drop_version_matching, save_superseded_version};
 use reasonix_state::sessionstore::{Session, new_session_path};
 use reasonix_tools::Registry;
 
 use crate::controller::Controller;
 use crate::memory_prompt::MemoryComposer;
 use crate::rewind::{RewindCommitRefusal, RewindController};
+use crate::seams::{
+    ExtensionSurfaceProvider, InboxTurnRunner, LegacyListingsMount, LegacyMigrationRunner,
+    ProjectionRevalidator, RewindSaveSeam,
+};
 
 /// Adapts the state checkpoint [`MutationObserver`] onto the agent's
 /// observer seam (Go `agent.go:530` `SetMutationObserver`). The seam speaks
@@ -151,9 +162,9 @@ pub struct TurnController {
     session: Arc<Session>,
     sink: Arc<dyn Sink>,
     workspace_root: String,
-    session_dir: Mutex<String>,
+    session_dir: Arc<Mutex<String>>,
     label: String,
-    session_path: Mutex<String>,
+    session_path: Arc<Mutex<String>>,
     steer: Arc<MemorySteerInbox>,
     /// Serializes admission, cancellation and the completion transition.
     admission: Mutex<TurnAdmission>,
@@ -188,6 +199,20 @@ pub struct TurnController {
     /// the critical section one at a time; the store's own disk transaction
     /// rolls any committed-back failure back cleanly.
     composition_mu: Mutex<()>,
+    /// Active inbox item ids the controller owns while a turn runs (Go
+    /// `c.inbox.activeItemIDs`). Recovery sees these as live ownership; the
+    /// durable acknowledgement removes them after the TurnDone snapshot.
+    active_inbox: Mutex<Vec<String>>,
+    /// Executor-layer projection revalidation seam (Go `RevalidateProjection`).
+    /// The context-window owner plugs this in; `None` keeps the Go-nil path.
+    projection: Arc<Mutex<Option<Arc<dyn ProjectionRevalidator>>>>,
+    /// Ext uihub surface provider (Go `SetExtensionUI`). Boot/assembly
+    /// constructs the hub and installs it; the read accessor delegates here.
+    surface_provider: Arc<Mutex<Option<Arc<dyn ExtensionSurfaceProvider>>>>,
+    /// Boot/assembly one-time legacy migration caller seam.
+    legacy_migration: Arc<Mutex<Option<Arc<dyn LegacyMigrationRunner>>>>,
+    /// Serve/boot legacy-listings mount seam.
+    legacy_listings: Arc<Mutex<Option<Arc<dyn LegacyListingsMount>>>>,
 }
 
 impl TurnController {
@@ -283,9 +308,9 @@ impl TurnController {
             session,
             sink,
             workspace_root,
-            session_dir: Mutex::new(session_dir),
+            session_dir: Arc::new(Mutex::new(session_dir)),
             label,
-            session_path: Mutex::new(String::new()),
+            session_path: Arc::new(Mutex::new(String::new())),
             steer,
             admission: Mutex::new(TurnAdmission {
                 phase: TurnPhase::Idle,
@@ -300,6 +325,11 @@ impl TurnController {
             session_revision: AtomicI64::new(0),
             inbox: Mutex::new(None),
             composition_mu: Mutex::new(()),
+            active_inbox: Mutex::new(Vec::new()),
+            projection: Arc::new(Mutex::new(None)),
+            surface_provider: Arc::new(Mutex::new(None)),
+            legacy_migration: Arc::new(Mutex::new(None)),
+            legacy_listings: Arc::new(Mutex::new(None)),
         });
         ctrl.agent
             .set_transcript_saver(Arc::new(AdmissionSave(ctrl.clone())));
@@ -338,9 +368,11 @@ impl TurnController {
 
     /// Commits a prepared rewind through the controller's checkpoint handle
     /// (Go `CommitRewind`). Re-validates the plan against the controller
-    /// revision, bridges the live session to the transaction, and increments
-    /// the revision after a landed revert. The typed refusal identity reaches
-    /// the command layer unchanged.
+    /// revision, bridges the live session to the transaction through the save
+    /// seam (superseded retention, projection revalidation, rewrite flush),
+    /// emits the post-commit surface events, and increments the revision after
+    /// a landed revert. The typed refusal identity reaches the command layer
+    /// unchanged.
     pub fn rewind_commit(&self, plan_id: &str) -> Result<RewindResult, RewindCommitRefusal> {
         let Some(rewind) = &self.rewind else {
             return Err(RewindCommitRefusal::Other(
@@ -350,26 +382,195 @@ impl TurnController {
         let revision = self.session_revision.load(Ordering::Relaxed);
         let forward = serde_json::to_vec(&self.session.snapshot())
             .map_err(|err| RewindCommitRefusal::Other(err.to_string()))?;
-        let result = rewind.commit(plan_id, revision, self.session.clone(), &forward)?;
+        let seam = Arc::new(ControllerSaveSeam {
+            session: self.session.clone(),
+            session_path: self.session_path.clone(),
+            session_dir: self.session_dir.clone(),
+            projection: self.projection.clone(),
+        });
+        let result = rewind.commit(
+            plan_id,
+            revision,
+            self.session.clone(),
+            &forward,
+            Some(seam),
+        )?;
         if result.ok {
+            self.emit_rewind_notice(&result);
             self.session_revision.fetch_add(1, Ordering::Relaxed);
+            self.gc_checkpoints();
         }
         Ok(result)
     }
 
+    /// Previews a single-file restore to the session's first-touch preimage
+    /// (Go `PrepareFileRevert`).
+    pub fn prepare_file_revert(&self, path: &str) -> Option<RewindPlan> {
+        let rewind = self.rewind.as_ref()?;
+        let revision = self.session_revision.load(Ordering::Relaxed);
+        Some(rewind.store().prepare_file_revert(path, revision))
+    }
+
+    /// Commits a single-file restore with optional conflict resolution (Go
+    /// `CommitFileRevert`). On a landed revert the controller bumps the
+    /// revision, flushes the rewritten transcript, emits the code surface
+    /// event, and runs the checkpoint lifecycle GC.
+    pub fn commit_file_revert(
+        &self,
+        plan_id: &str,
+        resolution: ConflictResolution,
+    ) -> Result<RewindResult, RewindCommitRefusal> {
+        let Some(rewind) = &self.rewind else {
+            return Err(RewindCommitRefusal::Other(
+                "checkpoints unavailable".to_owned(),
+            ));
+        };
+        let revision = self.session_revision.load(Ordering::Relaxed);
+        rewind.validate(plan_id, revision)?;
+        let result = rewind
+            .store()
+            .commit_file_revert(plan_id, resolution)
+            .map_err(RewindCommitRefusal::from)?;
+        if result.ok {
+            let _ = self.persist_rewrite();
+            if !result.written.is_empty() || !result.deleted.is_empty() {
+                self.sink.emit(Event {
+                    kind: "notice".to_owned(),
+                    level: "info".to_owned(),
+                    text: format!(
+                        "rewound code — {} file(s) restored, {} removed",
+                        result.written.len(),
+                        result.deleted.len()
+                    ),
+                    ..Event::default()
+                });
+            }
+            self.session_revision.fetch_add(1, Ordering::Relaxed);
+            self.gc_checkpoints();
+        }
+        Ok(result)
+    }
+
+    /// Emits the post-commit rewind surface events (Go `CommitRewind` lines
+    /// 175-182): a code notice when files were restored/removed, a
+    /// conversation notice when the conversation was rewound.
+    fn emit_rewind_notice(&self, result: &RewindResult) {
+        if !result.written.is_empty() || !result.deleted.is_empty() {
+            self.sink.emit(Event {
+                kind: "notice".to_owned(),
+                level: "info".to_owned(),
+                text: format!(
+                    "rewound code — {} file(s) restored, {} removed",
+                    result.written.len(),
+                    result.deleted.len()
+                ),
+                ..Event::default()
+            });
+        }
+        if result.conversation_ok {
+            self.sink.emit(Event {
+                kind: "notice".to_owned(),
+                level: "info".to_owned(),
+                text: "rewound conversation".to_owned(),
+                ..Event::default()
+            });
+        }
+    }
+
+    /// Runs the checkpoint lifecycle GC: expire past-retain checkpoints, then
+    /// enforce the blob quota, then prune orphaned blobs (Go `gcLocked` inside
+    /// the checkpoint turn lifecycle). Best-effort: a GC failure is logged,
+    /// never raised into the turn path.
+    pub fn gc_checkpoints(&self) {
+        let Some(store) = &self.checkpoint_store else {
+            return;
+        };
+        if let Err(err) = store.gc() {
+            tracing::warn!("controller: checkpoint GC: {err}");
+        }
+        if let Err(err) = store.prune_blobs() {
+            tracing::warn!("controller: checkpoint blob prune: {err}");
+        }
+    }
+
+    /// Installs the executor-layer projection revalidation seam.
+    pub fn set_projection_revalidator(&self, seam: Arc<dyn ProjectionRevalidator>) {
+        *self.projection.lock().expect("projection lock") = Some(seam);
+    }
+
+    /// Re-validates the context projection through the installed executor
+    /// seam (Go `RevalidateProjection`). A no-op when no seam is installed.
+    pub fn revalidate_projection(&self) {
+        if let Some(projection) = self.projection.lock().expect("projection lock").as_ref() {
+            projection.revalidate_projection();
+        }
+    }
+
+    /// Installs the ext uihub surface provider (Go `SetExtensionUI`).
+    pub fn set_extension_surfaces(&self, provider: Arc<dyn ExtensionSurfaceProvider>) {
+        *self.surface_provider.lock().expect("surface provider lock") = Some(provider);
+    }
+
+    /// Installs the boot/assembly legacy migration caller seam.
+    pub fn set_legacy_migration_runner(&self, runner: Arc<dyn LegacyMigrationRunner>) {
+        *self.legacy_migration.lock().expect("migration lock") = Some(runner);
+    }
+
+    /// Installs the serve/boot legacy-listings mount seam.
+    pub fn set_legacy_listings_mount(&self, mount: Arc<dyn LegacyListingsMount>) {
+        *self.legacy_listings.lock().expect("listings mount lock") = Some(mount);
+    }
+
+    /// Invokes the installed legacy migration caller (Go `migrateLegacySources`
+    /// in boot assembly). `None` answers `Ok(0)`: the boot lane owns the call
+    /// site, not this controller.
+    pub fn run_legacy_migration(&self) -> Result<usize, String> {
+        match self
+            .legacy_migration
+            .lock()
+            .expect("migration lock")
+            .as_ref()
+        {
+            Some(runner) => runner.migrate_legacy_sessions(),
+            None => Ok(0),
+        }
+    }
+
+    /// Invokes the installed legacy-listings mount (Go: the hub acquisition +
+    /// subscription in the serve boot path). `None` is the no-op posture.
+    pub fn mount_legacy_listings(&self) {
+        if let Some(mount) = self
+            .legacy_listings
+            .lock()
+            .expect("listings mount lock")
+            .as_ref()
+        {
+            mount.mount_legacy_listings();
+        }
+    }
+
     /// Binds the durable inbox store the controller admits follow-ups and
     /// steer guidance into (Go: the store half of `ensureInbox`,
-    /// inbox.go:316). Boot wiring opens the store and hands it here.
+    /// inbox.go:316). Boot wiring opens the store and hands it here. Items
+    /// recovered from an orphaned in-flight state record the startup-recovery
+    /// counter; the unrecovered posture leaves the count unknown.
     pub fn set_inbox(&self, inbox: Arc<sessioninbox::Store>) {
+        let snapshot = inbox.snapshot();
+        if snapshot.recovered && snapshot.recovered_n > 0 {
+            sessioninbox::note_recovered(snapshot.recovered_n);
+        }
         *self.inbox.lock().expect("inbox lock") = Some(inbox);
+    }
+
+    /// Whether a durable inbox store is bound to this controller.
+    pub fn has_inbox(&self) -> bool {
+        self.inbox.lock().expect("inbox lock").is_some()
     }
 
     /// Admits one durable inbox item (Go: `EnqueueInbox`, inbox.go:320).
     /// The composition-mutation mutex serializes concurrent enqueues into one
     /// critical section; a failed admission leaves the prior queue intact
-    /// (the store rolls its own transaction/blob back). Refs freeze, FIFO
-    /// dispatch, active ownership, the TurnDone durable ack, and
-    /// pause/move/retry/refresh remain later waves.
+    /// (the store rolls its own transaction/blob back).
     pub fn enqueue_inbox(&self, request: EnqueueRequest) -> Result<InboxReceipt, InboxRefusal> {
         let _composition_guard = self.composition_mu.lock().expect("composition mutex");
         let Some(inbox) = self.inbox.lock().expect("inbox lock").clone() else {
@@ -394,9 +595,207 @@ impl TurnController {
         }
     }
 
-    /// Whether a durable inbox store is bound to this controller.
-    pub fn has_inbox(&self) -> bool {
-        self.inbox.lock().expect("inbox lock").is_some()
+    /// The current inbox projection (Go `InboxSnapshot`). Reconciles orphaned
+    /// in-flight items against the ids this controller still owns before
+    /// reading, and records any recovered count.
+    pub fn inbox_snapshot(&self) -> InboxSnapshot {
+        let Some(store) = self.inbox.lock().expect("inbox lock").clone() else {
+            return InboxSnapshot::default();
+        };
+        let owned = self.active_inbox.lock().expect("active inbox lock").clone();
+        if let Ok(recovered) = store.recover_orphaned_in_flight_owned_by(Some(&move |id: &str| {
+            owned.iter().any(|held| held == id)
+        })) && recovered > 0
+        {
+            sessioninbox::note_recovered(recovered);
+        }
+        store.snapshot()
+    }
+
+    /// Reads one queued item's metadata and envelope (Go `ReadInboxItem`).
+    pub fn read_inbox_item(
+        &self,
+        id: &str,
+    ) -> Result<(InboxItemMeta, PromptEnvelope), InboxRefusal> {
+        let store = self.ensure_inbox()?;
+        store
+            .read_item(id)
+            .map_err(|err| Self::map_inbox_refusal(err.source))
+    }
+
+    /// Pauses or resumes the queue at the user's command (Go `SetInboxPaused`).
+    /// A pause records the pause counter; a resume lets the FIFO runner pick
+    /// the next item up again.
+    pub fn pause_inbox(&self, paused: bool) -> Result<(), InboxRefusal> {
+        let store = self.ensure_inbox()?;
+        if paused {
+            store.pause(PAUSE_USER).map_err(Self::map_inbox_refusal)?;
+            sessioninbox::note_paused();
+        } else {
+            store.resume().map_err(Self::map_inbox_refusal)?;
+        }
+        Ok(())
+    }
+
+    /// Moves a pending item to a new queue position (Go `MoveInboxItem`).
+    pub fn move_inbox_item(&self, id: &str, to_index: i64) -> Result<(), InboxRefusal> {
+        let store = self.ensure_inbox()?;
+        store
+            .move_item(id, to_index)
+            .map_err(Self::map_inbox_refusal)
+    }
+
+    /// Requeues a blocked or retry-safe uncertain item (Go `RetryInboxItem`).
+    pub fn retry_inbox_item(&self, id: &str) -> Result<(), InboxRefusal> {
+        let store = self.ensure_inbox()?;
+        store.retry_item(id).map_err(Self::map_inbox_refusal)
+    }
+
+    /// Removes a pending item (Go `DeleteInboxItem`).
+    pub fn delete_inbox_item(&self, id: &str) -> Result<(), InboxRefusal> {
+        let store = self.ensure_inbox()?;
+        store.delete_item(id).map_err(Self::map_inbox_refusal)
+    }
+
+    /// Cancels an accepted steer that never reached a turn (Go
+    /// `CancelAcceptedSteer`).
+    pub fn cancel_accepted_steer(&self, id: &str) -> Result<(), InboxRefusal> {
+        let store = self.ensure_inbox()?;
+        store
+            .cancel_accepted_steer(id)
+            .map_err(Self::map_inbox_refusal)
+    }
+
+    /// The ids this controller currently owns as active inbox items (Go
+    /// `activeItemIDs`). Recovery treats these as live without waiting on the
+    /// transcript, the file lock, or extension hooks.
+    pub fn active_inbox_items(&self) -> Vec<String> {
+        self.active_inbox.lock().expect("active inbox lock").clone()
+    }
+
+    /// Runs the next queued follow-up or steer through the inbox FIFO runner
+    /// (Go `RunInboxTurn` / dispatch half). The runner owns durable state,
+    /// active ownership and the TurnDone acknowledgement; the injected
+    /// [`InboxTurnRunner`] owns composition and the actual turn run. A steer
+    /// accepted for the turn records the steer counter; a runner failure
+    /// marks the item uncertain and pauses the queue.
+    pub fn dispatch_next_inbox_item(
+        &self,
+        runner: &dyn InboxTurnRunner,
+    ) -> Result<Option<InboxReceipt>, InboxRefusal> {
+        let store = self.ensure_inbox()?;
+        let (meta, queued) = store.next_queued().map_err(Self::map_inbox_refusal)?;
+        if !queued {
+            return Ok(None);
+        }
+        let (meta, envelope) = store
+            .read_item(&meta.id)
+            .map_err(|err| Self::map_inbox_refusal(err.source))?;
+        store
+            .claim_item(&meta.id)
+            .map_err(Self::map_inbox_refusal)?;
+        if meta.intent == INTENT_STEER {
+            sessioninbox::note_steer_accepted();
+        }
+        self.track_active(meta.id.clone());
+
+        match runner.run_inbox_item(&meta.id, &meta, &envelope) {
+            Ok(()) => {
+                // Ownership stays published through the TurnDone window: the
+                // durable acknowledgement runs in [`Self::ack_active_inbox_items`]
+                // after the transcript snapshot (Go `onInboxTurnDone`).
+                Ok(Some(InboxReceipt {
+                    item_id: meta.id.clone(),
+                    disposition: reasonix_state::sessioninbox::DISPOSITION_STARTED.clone(),
+                    ..InboxReceipt::default()
+                }))
+            }
+            Err(err) => {
+                let _ = store.set_state_coded(&meta.id, STATE_UNCERTAIN, BLOCK_ACK_FAILED, &err);
+                let _ = store.pause(PAUSE_TURN_RECORD);
+                sessioninbox::note_uncertain();
+                self.untrack_active(&meta.id);
+                Err(InboxRefusal::Other)
+            }
+        }
+    }
+
+    /// Acknowledges durable completion of every active inbox item at the
+    /// TurnDone boundary (Go `onInboxTurnDone`). The transcript snapshot is the
+    /// durable receipt for the whole set: if it fails, every active item is
+    /// marked uncertain and the queue pauses. Acks then remove the items; an
+    /// ack failure marks the item uncertain and pauses the queue.
+    pub fn ack_active_inbox_items(&self) {
+        let ids = self.active_inbox.lock().expect("active inbox lock").clone();
+        let Some(store) = self.inbox.lock().expect("inbox lock").clone() else {
+            return;
+        };
+        if ids.is_empty() {
+            return;
+        }
+
+        if let Err(err) = self.snapshot() {
+            tracing::warn!("controller: inbox turn snapshot: {err}");
+            for id in &ids {
+                let _ = store.set_state_coded(
+                    id,
+                    STATE_UNCERTAIN,
+                    BLOCK_SNAPSHOT_FAILED,
+                    "turn completed but transcript snapshot failed",
+                );
+            }
+            let _ = store.pause(PAUSE_TURN_RECORD);
+            sessioninbox::note_uncertain();
+            self.untrack_all_active();
+            return;
+        }
+
+        let mut ack_failed = false;
+        for id in &ids {
+            match store.ack_dequeue(id) {
+                Ok(()) => {}
+                Err(InboxStoreError::NotFound) => {}
+                Err(err) => {
+                    tracing::warn!("controller: inbox ack dequeue: {err}");
+                    let _ = store.set_state_coded(
+                        id,
+                        STATE_UNCERTAIN,
+                        BLOCK_ACK_FAILED,
+                        "turn completed but inbox acknowledgement failed",
+                    );
+                    ack_failed = true;
+                }
+            }
+        }
+        if ack_failed {
+            let _ = store.pause(PAUSE_TURN_RECORD);
+            sessioninbox::note_uncertain();
+        }
+        self.untrack_all_active();
+    }
+
+    fn ensure_inbox(&self) -> Result<Arc<sessioninbox::Store>, InboxRefusal> {
+        self.inbox
+            .lock()
+            .expect("inbox lock")
+            .clone()
+            .ok_or(InboxRefusal::Unavailable)
+    }
+
+    fn track_active(&self, id: String) {
+        let mut active = self.active_inbox.lock().expect("active inbox lock");
+        if !active.contains(&id) {
+            active.push(id);
+        }
+    }
+
+    fn untrack_active(&self, id: &str) {
+        let mut active = self.active_inbox.lock().expect("active inbox lock");
+        active.retain(|held| held != id);
+    }
+
+    fn untrack_all_active(&self) {
+        self.active_inbox.lock().expect("active inbox lock").clear();
     }
 
     /// Maps the state store's typed [`InboxStoreError`] onto the controller
@@ -442,13 +841,18 @@ impl TurnController {
     }
 
     /// The live extension surfaces this controller shows (Go
-    /// `ctl.ExtensionSurfaces()`). No extension UI hub is installed on this
-    /// controller yet, so the list is empty; the accessor is the seam the ext
-    /// hub installs onto once assembly wires it. The surface replay merges
-    /// whatever it returns on top of the persisted fold, live winning for a
-    /// shared `plugin\x00surface` key.
+    /// `ctl.ExtensionSurfaces()`). Delegates to the installed ext uihub
+    /// provider; a controller with no hub installed answers an empty list.
+    /// The hub construction/install belongs to boot/assembly and the ext lane;
+    /// this accessor is the read seam that merges the live list on top of the
+    /// persisted fold, live winning for a shared `plugin\x00surface` key.
     pub fn extension_surfaces(&self) -> Vec<ExtensionSurface> {
-        Vec::new()
+        self.surface_provider
+            .lock()
+            .expect("surface provider lock")
+            .as_ref()
+            .map(|provider| provider.surfaces())
+            .unwrap_or_default()
     }
 
     /// Re-emits every pending prompt to the composed sink (Go
@@ -632,6 +1036,19 @@ impl TurnController {
         self.session.save(&path)
     }
 
+    /// Persists an intentional history rewrite (Go `SnapshotRewrite`): rewind,
+    /// undo, a recovered conversation, or a manual compaction. Unlike the
+    /// ordinary snapshot this path does not take the up-to-date fast path, so
+    /// a rewritten transcript overwrites a stale prefix on disk. A no-op
+    /// without a pinned path.
+    pub fn persist_rewrite(&self) -> Result<(), reasonix_state::sessionstore::session::SaveError> {
+        let path = self.session_path.lock().expect("path lock").clone();
+        if path.is_empty() {
+            return Ok(());
+        }
+        self.session.save_rewrite(&path)
+    }
+
     fn begin_finish(&self) -> bool {
         let mut admission = self.admission.lock().expect("admission lock");
         let cancelled = admission.cancel_requested;
@@ -693,6 +1110,9 @@ impl TurnController {
             // answer still reached the sink (Go: the snapshot warn paths).
             tracing::warn!("controller: turn-end snapshot failed: {err}");
         }
+        // Turn-lifecycle checkpoint GC: expire past-retain checkpoints, enforce
+        // the blob quota, prune orphaned blobs (Go `gcLocked`).
+        self.gc_checkpoints();
         let err_text = error.as_ref().map(|e| e.to_string()).unwrap_or_default();
         self.sink.emit(Event {
             kind: TURN_DONE.to_owned(),
@@ -736,6 +1156,54 @@ impl Controller for TurnController {
 
     fn extension_surfaces(&self) -> Vec<ExtensionSurface> {
         self.extension_surfaces()
+    }
+}
+
+/// The controller-side half of the rewind save seam: it retains the cut
+/// conversation as a superseded version, re-validates the projection and
+/// flushes the rewritten transcript, and drops the version a restore made
+/// redundant. Held by the conversation applier through the transaction
+/// (Go `conversationApplier` + `keepSupersededVersion`).
+struct ControllerSaveSeam {
+    session: Arc<Session>,
+    session_path: Arc<Mutex<String>>,
+    session_dir: Arc<Mutex<String>>,
+    projection: Arc<Mutex<Option<Arc<dyn ProjectionRevalidator>>>>,
+}
+
+impl RewindSaveSeam for ControllerSaveSeam {
+    fn keep_superseded(&self, msgs: &[Message]) {
+        let path = self.session_path.lock().expect("path lock").clone();
+        let dir = self.session_dir.lock().expect("dir lock").clone();
+        if path.is_empty() || dir.is_empty() || msgs.is_empty() {
+            return;
+        }
+        if let Err(err) = save_superseded_version(&path, msgs) {
+            tracing::warn!("rewind: keep the superseded version: {err}");
+        }
+    }
+
+    fn revalidate_and_flush(&self) -> Result<(), String> {
+        if let Some(projection) = self.projection.lock().expect("projection lock").as_ref() {
+            projection.revalidate_projection();
+        }
+        let path = self.session_path.lock().expect("path lock").clone();
+        if path.is_empty() {
+            return Ok(());
+        }
+        self.session
+            .save_rewrite(&path)
+            .map_err(|err| err.to_string())
+    }
+
+    fn drop_restored_version(&self, msgs: &[Message]) {
+        let path = self.session_path.lock().expect("path lock").clone();
+        if path.is_empty() {
+            return;
+        }
+        if let Err(err) = drop_version_matching(&path, msgs) {
+            tracing::warn!("rewind: drop the version the restore made redundant: {err}");
+        }
     }
 }
 

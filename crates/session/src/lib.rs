@@ -31,6 +31,7 @@ pub mod model;
 pub mod paths;
 pub mod recovery_applier;
 pub mod rewind;
+pub mod seams;
 pub mod title;
 pub mod tree;
 pub mod turns;

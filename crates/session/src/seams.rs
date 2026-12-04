@@ -1,0 +1,70 @@
+//! Controller callback seams for layer boundaries this crate does not own.
+//!
+//! The Go control package reaches across layer boundaries into the executor
+//! context window, the ext uihub, the boot/assembly migration caller, and the
+//! serve legacy-listings mount. This crate does not own those layers; the
+//! traits below are the narrow contracts their owners plug into. A `None`
+//! holder preserves the Go nil-callback semantics: the controller proceeds
+//! without the cross-layer side effect.
+
+use reasonix_contract::eventwire::extension::ExtensionSurface;
+use reasonix_contract::provider::Message;
+use reasonix_state::sessioninbox::{InboxItemMeta, PromptEnvelope};
+
+/// Re-validate the context projection after an intentional history rewrite
+/// (rewind, undo, a recovered conversation, compaction). Owned by the
+/// executor / context-window layer this crate does not own.
+pub trait ProjectionRevalidator: Send + Sync + 'static {
+    fn revalidate_projection(&self);
+}
+
+/// Supplies the installed extension surfaces to the controller's read
+/// accessor. Owned by the ext uihub, which boot/assembly constructs and
+/// installs (Go `SetExtensionUI`).
+pub trait ExtensionSurfaceProvider: Send + Sync + 'static {
+    fn surfaces(&self) -> Vec<ExtensionSurface>;
+}
+
+/// One-time legacy v0.x session migration caller. Owned by boot/assembly
+/// (Go `migrateLegacySources` in `internal/assembly/boot/build.go`).
+pub trait LegacyMigrationRunner: Send + Sync + 'static {
+    fn migrate_legacy_sessions(&self) -> Result<usize, String>;
+}
+
+/// Background legacy-listings frontend mount. Owned by the serve/boot lane.
+pub trait LegacyListingsMount: Send + Sync + 'static {
+    fn mount_legacy_listings(&self);
+}
+
+/// Persistence seam a conversation applier drives through the controller
+/// session: keep the cut conversation as a superseded version, flush the
+/// transcript after a rewrite, and drop the version a restore made
+/// redundant. Ordering mirrors Go `conversationApplier`
+/// (`internal/session/control/rewind.go:35-85`).
+pub trait RewindSaveSeam: Send + Sync + 'static {
+    /// Persist the conversation about to be cut as a superseded version.
+    /// Best-effort: a version the rewind cannot keep must not block the
+    /// rewrite.
+    fn keep_superseded(&self, msgs: &[Message]);
+
+    /// Re-validate the projection and persist the rewritten transcript (Go
+    /// `RevalidateProjection` then `SnapshotRewrite`). The applier
+    /// compensates on failure.
+    fn revalidate_and_flush(&self) -> Result<(), String>;
+
+    /// Drop the superseded version that matches a restored conversation.
+    /// Best-effort.
+    fn drop_restored_version(&self, msgs: &[Message]);
+}
+
+/// Turn-execution callback for the inbox FIFO runner. The turn-loop owner
+/// plugs this in: the runner owns durable inbox state, active ownership and
+/// acknowledgement; this callback owns composition and the actual turn run.
+pub trait InboxTurnRunner: Send + Sync + 'static {
+    fn run_inbox_item(
+        &self,
+        item_id: &str,
+        meta: &InboxItemMeta,
+        envelope: &PromptEnvelope,
+    ) -> Result<(), String>;
+}
