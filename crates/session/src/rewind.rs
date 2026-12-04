@@ -17,11 +17,12 @@ use std::path::Path;
 use std::sync::Arc;
 
 use reasonix_state::checkpoint::{
-    RewindError, RewindPlan, RewindResult, RewindScope, Store, TransactionError,
+    FileRevertError, RewindError, RewindPlan, RewindResult, RewindScope, Store, TransactionError,
 };
 use reasonix_state::sessionstore::Session;
 
 use crate::recovery_applier::SessionRewindApplier;
+use crate::seams::RewindSaveSeam;
 
 /// Why a prepared plan was refused at the controller boundary. The identity
 /// is the variant, never a sentence (Go's typed admission errors).
@@ -99,6 +100,16 @@ impl From<TransactionError> for RewindCommitRefusal {
     }
 }
 
+impl From<FileRevertError> for RewindCommitRefusal {
+    fn from(err: FileRevertError) -> Self {
+        match err {
+            FileRevertError::UnknownOrExpiredPlan => Self::UnknownOrExpiredPlan,
+            FileRevertError::Rejected { .. } => Self::FileConflicts,
+            FileRevertError::Transaction(tx) => Self::from(tx),
+        }
+    }
+}
+
 /// Controller-side handle over one session's checkpoint [`Store`].
 #[derive(Clone, Debug)]
 pub struct RewindController {
@@ -151,21 +162,23 @@ impl RewindController {
     /// revision, bridges the live session to the checkpoint transaction through
     /// [`SessionRewindApplier`], and hands the revert to the store. The
     /// conversation truncate, checkpoint prune and compensation restore run
-    /// inside the transaction; persistence flush and projection revalidation
-    /// stay with the controller save seam.
+    /// inside the transaction; the save seam retains the superseded version,
+    /// re-validates the projection and flushes the rewritten transcript.
     ///
     /// `conversation_forward` is the pre-rewind log the transaction keeps for
     /// compensation restore; `current_revision` is the revision the preview
-    /// was taken at.
+    /// was taken at; `save` is the controller save seam (`None` for a
+    /// persisted-less in-memory session).
     pub fn commit(
         &self,
         plan_id: &str,
         current_revision: i64,
         session: Arc<Session>,
         conversation_forward: &[u8],
+        save: Option<Arc<dyn RewindSaveSeam>>,
     ) -> Result<RewindResult, RewindCommitRefusal> {
         self.validate(plan_id, current_revision)?;
-        let applier = SessionRewindApplier::new(session, Some(self.store.clone()));
+        let applier = SessionRewindApplier::with_save(session, Some(self.store.clone()), save);
         self.store
             .commit_rewind(
                 plan_id,
@@ -255,7 +268,7 @@ mod tests {
         let session = Arc::new(Session::new("system"));
 
         let refusal = controller
-            .commit("plan-does-not-exist", 1, session, b"")
+            .commit("plan-does-not-exist", 1, session, b"", None)
             .unwrap_err();
         assert_eq!(refusal, RewindCommitRefusal::UnknownOrExpiredPlan);
     }
@@ -268,7 +281,7 @@ mod tests {
         let session = Arc::new(Session::new("system"));
 
         let refusal = controller
-            .commit(&plan.plan_id, 9, session, b"")
+            .commit(&plan.plan_id, 9, session, b"", None)
             .unwrap_err();
         assert_eq!(refusal, RewindCommitRefusal::SessionRevisionMismatch);
     }
