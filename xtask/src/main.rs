@@ -3,11 +3,13 @@
 //! Usage (AGENTS.md 8.6):
 //!     cargo xtask parity --check    validate docs/parity/LEDGER.md
 //!     cargo xtask deps  --check     enforce the crate dependency direction (ADR-0001)
+//!     cargo xtask lint              repository standards ratchet
 
 #![forbid(unsafe_code)]
 
 mod deps;
 mod ledger;
+mod lint;
 mod manifest;
 
 use std::process::ExitCode;
@@ -18,6 +20,7 @@ fn main() -> ExitCode {
         Some((cmd, rest)) => match cmd.as_str() {
             "parity" => ledger::run(rest),
             "deps" => deps::run(rest),
+            "lint" => lint::run(rest),
             _ => usage(),
         },
         None => usage(),
@@ -25,6 +28,6 @@ fn main() -> ExitCode {
 }
 
 fn usage() -> ExitCode {
-    eprintln!("usage: cargo xtask <parity|deps> [--check]");
+    eprintln!("usage: cargo xtask <parity|deps|lint> [--check]");
     ExitCode::FAILURE
 }
