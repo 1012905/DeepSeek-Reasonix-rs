@@ -73,7 +73,7 @@ impl Config {
         let mut user_default_explicit = false;
         for (index, path) in layered_paths.iter().enumerate() {
             let path = path.as_ref();
-            let text = match decode_layer(path) {
+            let text = match decode_layer(path, index == 0) {
                 LayerOutcome::Missing => continue,
                 LayerOutcome::Invalid(error) => {
                     if strict {
@@ -224,9 +224,16 @@ enum LayerOutcome {
     Decoded(String),
 }
 
-fn decode_layer(path: &Path) -> LayerOutcome {
+fn decode_layer(path: &Path, user_config: bool) -> LayerOutcome {
+    // path_access.go resolveConfigReadPath: resolve the symlink and apply the
+    // project-root confinement before any bytes are read, so a repository link
+    // cannot point the loader outside the workspace.
+    let resolved = match crate::write::resolve_config_read_path(path, user_config) {
+        Ok(resolved) => resolved,
+        Err(error) => return LayerOutcome::Invalid(error.to_string()),
+    };
     // statConfigPath: a missing file contributes nothing, silently.
-    let bytes = match read_file_utf8(path) {
+    let bytes = match read_file_utf8(&resolved) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return LayerOutcome::Missing,
         Err(error) => return LayerOutcome::Invalid(error.to_string()),
@@ -257,7 +264,7 @@ fn invalid_layer_warning(index: usize, path: &Path, error: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Config, ConfigError, invalid_layer_warning};
+    use super::{Config, ConfigError, LayerOutcome, decode_layer, invalid_layer_warning};
     use crate::desktop::DesktopSection;
     use crate::serve::{AuthMode, ServeSection, host_serve_section};
     use std::collections::BTreeMap;
@@ -302,6 +309,53 @@ mod tests {
         let loaded = Config::load(&[absent_user, absent_project]).expect("missing files load");
         assert_eq!(loaded, Config::builtin_defaults());
         assert!(loaded.load_warnings.is_empty());
+    }
+
+    #[test]
+    fn decode_layer_runs_the_read_precheck_before_reading() {
+        // The pre-check resolves the path before any bytes are read: a missing
+        // plain entry still reports Missing, and a blank path fails the resolve
+        // rather than reaching the file reader.
+        let missing = temp_dir().path().join("absent.toml");
+        assert!(matches!(
+            decode_layer(&missing, false),
+            LayerOutcome::Missing
+        ));
+        assert!(matches!(
+            decode_layer(Path::new("  "), false),
+            LayerOutcome::Invalid(_)
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_project_layer_link_outside_the_workspace_is_refused_before_read() {
+        // path_access.go resolveConfigReadPath: the write confinement applies on
+        // the read side too; a repository link cannot make the loader read
+        // outside the workspace.
+        use std::os::unix::fs::symlink;
+        let root = temp_dir();
+        let outside = temp_dir();
+        let decoy = outside.path().join("reasonix.toml");
+        fs::write(&decoy, "language = \"en\"\n").unwrap();
+        let link = root.path().join("reasonix.toml");
+        symlink(&decoy, &link).unwrap();
+        let user = write(&root, "user.toml", "language = \"zh\"\n");
+
+        assert!(matches!(
+            Config::load_strict(&[user.clone(), link.clone()]).unwrap_err(),
+            ConfigError::InvalidLayer { .. }
+        ));
+        let loaded = Config::load(&[user, link]).expect("tolerant load drops the layer");
+        assert!(
+            loaded
+                .load_warnings
+                .iter()
+                .any(|warning| warning.contains("ignored")),
+            "{:?}",
+            loaded.load_warnings
+        );
+        assert_eq!(loaded.language, "zh", "the outside link was not read");
     }
 
     #[test]
