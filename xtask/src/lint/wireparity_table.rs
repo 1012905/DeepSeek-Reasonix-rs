@@ -1,0 +1,2343 @@
+//! Declared kernel↔desktop wire pairs for the `wire-parity` gate.
+//!
+//! The table derives from `tools/repolint/wireparity_table.go` and
+//! `wireparity.go`. Each Ready row names the Rust struct that now carries the
+//! same JSON names as the hand-written TypeScript mirror. Rows whose Rust
+//! counterpart has not been ported yet stay declared in [`PENDING`]: they are
+//! recorded exclusions, not pairs the gate silently dropped.
+//!
+//! Pairs are declared, never inferred: spelling alone does not make a
+//! mirrored contract. Where several Go types collapsed into one Rust struct,
+//! the row's reason says so.
+
+/// A pair whose Rust side already carries the mirror.
+pub(crate) struct ReadyPair {
+    pub go_file: &'static str,
+    pub go_type: &'static str,
+    pub ts_file: &'static str,
+    pub ts_type: &'static str,
+    pub rust_file: &'static str,
+    pub rust_type: &'static str,
+    /// Mapping provenance for reviewers; the gate does not consume it at runtime.
+    #[allow(dead_code)]
+    pub reason: &'static str,
+    /// Declared subset: only these names are compared both ways.
+    pub fields: Option<&'static [&'static str]>,
+}
+
+/// A Go-origin pair whose Rust wire type has not been ported yet.
+pub(crate) struct PendingRow {
+    pub go_file: &'static str,
+    pub go_type: &'static str,
+    pub ts_file: &'static str,
+    pub ts_type: &'static str,
+}
+
+const WIRE: &str = "desktop-tauri/src/port/wire.ts";
+const PORT: &str = "desktop-tauri/src/port/port.ts";
+const LEASE: &str = "desktop-tauri/src/port/workspace_lease.ts";
+const BOUNDARY: &str = "desktop-tauri/src/port/boundary.ts";
+const REMOTE: &str = "desktop-tauri/src/port/remote.ts";
+const SESSION: &str = "desktop-tauri/src/port/session.ts";
+const SUBAGENT: &str = "desktop-tauri/src/port/subagent.ts";
+const PROCESS: &str = "desktop-tauri/src/port/process.ts";
+const VERSION: &str = "desktop-tauri/src/port/version.ts";
+const MODEL: &str = "desktop-tauri/src/port/model.ts";
+const MCP: &str = "desktop-tauri/src/port/mcp.ts";
+const SCHEDULE: &str = "desktop-tauri/src/port/schedule.ts";
+const REPLAY: &str = "desktop-tauri/src/port/surface_replay.ts";
+const SHELL: &str = "desktop-tauri/src/port/shell.ts";
+const SHARE: &str = "desktop-tauri/src/port/share.ts";
+const PROVIDER: &str = "desktop-tauri/src/port/provider.ts";
+const FEEDBACK: &str = "desktop-tauri/src/port/feedback.ts";
+const WORKSPACE: &str = "desktop-tauri/src/port/workspace.ts";
+const TERMINAL: &str = "desktop-tauri/src/port/terminal.ts";
+const LOOK: &str = "desktop-tauri/src/port/look.ts";
+const HUB: &str = "desktop-tauri/src/port/hub.ts";
+const MUX: &str = "desktop-tauri/src/port/mux.ts";
+const PLUGIN: &str = "desktop-tauri/src/port/plugin.ts";
+const CHART: &str = "desktop-tauri/src/ui/chart/spec.ts";
+const SURFACE: &str = "desktop-tauri/src/ui/surface/spec.ts";
+const SURFACE_RICH: &str = "desktop-tauri/src/port/surface-rich.ts";
+const SIDE: &str = "desktop-tauri/src/port/side.ts";
+const SURFACE_PORT: &str = "desktop-tauri/src/port/surface.ts";
+const ADJUDICATION: &str = "desktop-tauri/src/port/adjudication.ts";
+const ATTACHMENT: &str = "desktop-tauri/src/port/attachment.ts";
+const BACKUP: &str = "desktop-tauri/src/port/backup.ts";
+const COMPOSITION: &str = "desktop-tauri/src/port/composition.ts";
+const CONTEXT_COMPOSITION: &str = "desktop-tauri/src/port/context_composition.ts";
+const HOOK: &str = "desktop-tauri/src/port/hook.ts";
+const MARKET: &str = "desktop-tauri/src/port/market.ts";
+const MEMORY: &str = "desktop-tauri/src/port/memory.ts";
+const NETWORK: &str = "desktop-tauri/src/port/network.ts";
+const SKILL: &str = "desktop-tauri/src/port/skill.ts";
+const STORAGE: &str = "desktop-tauri/src/port/storage.ts";
+const USAGE: &str = "desktop-tauri/src/port/usage.ts";
+
+/// Pairs the gate enforces field-for-field today.
+pub(crate) const READY: &[ReadyPair] = &[
+    // eventwire ask frame
+    ReadyPair {
+        go_file: "internal/contract/eventwire/ask.go",
+        go_type: "AskQuestion",
+        ts_file: WIRE,
+        ts_type: "AskQuestion",
+        rust_file: "crates/contract/src/eventwire/ask.rs",
+        rust_type: "AskQuestion",
+        reason: "structured ask question",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/eventwire/wire.go",
+        go_type: "Ask",
+        ts_file: WIRE,
+        ts_type: "Ask",
+        rust_file: "crates/contract/src/eventwire/ask.rs",
+        rust_type: "Ask",
+        reason: "the ask frame",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/eventwire/wire.go",
+        go_type: "AskOption",
+        ts_file: WIRE,
+        ts_type: "AskOption",
+        rust_file: "crates/contract/src/eventwire/ask.rs",
+        rust_type: "AskOption",
+        reason: "one ask option",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/eventwire/wire.go",
+        go_type: "AskOrigin",
+        ts_file: WIRE,
+        ts_type: "AskOrigin",
+        rust_file: "crates/contract/src/eventwire/ask.rs",
+        rust_type: "AskOrigin",
+        reason: "where the ask came from",
+        fields: None,
+    },
+    // eventwire tool frame
+    ReadyPair {
+        go_file: "internal/contract/eventwire/wire.go",
+        go_type: "Tool",
+        ts_file: WIRE,
+        ts_type: "Tool",
+        rust_file: "crates/contract/src/eventwire/tool.rs",
+        rust_type: "Tool",
+        reason: "the tool frame",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/eventwire/wire.go",
+        go_type: "Bound",
+        ts_file: WIRE,
+        ts_type: "Bound",
+        rust_file: "crates/contract/src/eventwire/tool.rs",
+        rust_type: "Bound",
+        reason: "tool bound argument",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/provider/argument_normalization.go",
+        go_type: "ArgumentNormalization",
+        ts_file: WIRE,
+        ts_type: "ArgumentNormalization",
+        rust_file: "crates/contract/src/eventwire/tool.rs",
+        rust_type: "ArgumentNormalization",
+        reason: "rewritten tool-call identity",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/eventwire/wire.go",
+        go_type: "ShellExecution",
+        ts_file: WIRE,
+        ts_type: "Execution",
+        rust_file: "crates/contract/src/eventwire/tool.rs",
+        rust_type: "ShellExecution",
+        reason: "shell execution record",
+        fields: None,
+    },
+    // event event payloads
+    ReadyPair {
+        go_file: "internal/contract/eventwire/wire.go",
+        go_type: "CompletionSummary",
+        ts_file: WIRE,
+        ts_type: "CompletionSummary",
+        rust_file: "crates/contract/src/eventwire/event.rs",
+        rust_type: "CompletionSummary",
+        reason: "turn's own verdict",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/eventwire/wire.go",
+        go_type: "ContextMaintenance",
+        ts_file: WIRE,
+        ts_type: "ContextMaintenance",
+        rust_file: "crates/contract/src/eventwire/event.rs",
+        rust_type: "ContextMaintenance",
+        reason: "context maintenance verdict",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/eventwire/wire.go",
+        go_type: "Compaction",
+        ts_file: WIRE,
+        ts_type: "Compaction",
+        rust_file: "crates/contract/src/eventwire/event.rs",
+        rust_type: "Compaction",
+        reason: "what sent one fold",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/eventwire/wire.go",
+        go_type: "TodoProgress",
+        ts_file: WIRE,
+        ts_type: "TodoProgress",
+        rust_file: "crates/contract/src/eventwire/event.rs",
+        rust_type: "TodoProgress",
+        reason: "plan rewriting counters",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/eventwire/progress_watch.go",
+        go_type: "ProgressWatch",
+        ts_file: WIRE,
+        ts_type: "ProgressWatch",
+        rust_file: "crates/contract/src/eventwire/event.rs",
+        rust_type: "ProgressWatch",
+        reason: "stall report",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/eventwire/wire.go",
+        go_type: "StreamAttempt",
+        ts_file: WIRE,
+        ts_type: "StreamAttempt",
+        rust_file: "crates/contract/src/eventwire/event.rs",
+        rust_type: "StreamAttempt",
+        reason: "one stream attempt",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/eventwire/wire.go",
+        go_type: "MemoryCitation",
+        ts_file: WIRE,
+        ts_type: "MemoryCitation",
+        rust_file: "crates/contract/src/eventwire/event.rs",
+        rust_type: "MemoryCitation",
+        reason: "cited memory record",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/eventwire/wire.go",
+        go_type: "Via",
+        ts_file: WIRE,
+        ts_type: "Via",
+        rust_file: "crates/contract/src/eventwire/event.rs",
+        rust_type: "Via",
+        reason: "message provenance",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/eventwire/wire.go",
+        go_type: "DecisionReceipt",
+        ts_file: WIRE,
+        ts_type: "DecisionReceipt",
+        rust_file: "crates/contract/src/eventwire/event.rs",
+        rust_type: "DecisionReceipt",
+        reason: "how a prompt was answered elsewhere",
+        fields: None,
+    },
+    // extension surface
+    ReadyPair {
+        go_file: "internal/contract/eventwire/extension.go",
+        go_type: "ExtensionViewNode",
+        ts_file: WIRE,
+        ts_type: "ExtensionViewNode",
+        rust_file: "crates/contract/src/eventwire/extension.rs",
+        rust_type: "ExtensionViewNode",
+        reason: "extension surface node",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/eventwire/extension.go",
+        go_type: "ExtensionSurface",
+        ts_file: WIRE,
+        ts_type: "ExtensionSurface",
+        rust_file: "crates/contract/src/eventwire/extension.rs",
+        rust_type: "ExtensionSurface",
+        reason: "extension surface",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/eventwire/extension.go",
+        go_type: "ExtensionActionRef",
+        ts_file: WIRE,
+        ts_type: "ExtensionActionRef",
+        rust_file: "crates/contract/src/eventwire/extension.rs",
+        rust_type: "ExtensionActionRef",
+        reason: "extension action reference",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/eventwire/extension.go",
+        go_type: "ExtensionCard",
+        ts_file: WIRE,
+        ts_type: "ExtensionCard",
+        rust_file: "crates/contract/src/eventwire/extension.rs",
+        rust_type: "ExtensionCard",
+        reason: "extension card",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/eventwire/extension.go",
+        go_type: "ExtensionForm",
+        ts_file: WIRE,
+        ts_type: "ExtensionForm",
+        rust_file: "crates/contract/src/eventwire/extension.rs",
+        rust_type: "ExtensionForm",
+        reason: "extension form",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/eventwire/extension.go",
+        go_type: "ExtensionFormField",
+        ts_file: WIRE,
+        ts_type: "ExtensionFormField",
+        rust_file: "crates/contract/src/eventwire/extension.rs",
+        rust_type: "ExtensionFormField",
+        reason: "extension form field",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/eventwire/extension.go",
+        go_type: "ExtensionKeyValue",
+        ts_file: WIRE,
+        ts_type: "ExtensionKeyValue",
+        rust_file: "crates/contract/src/eventwire/extension.rs",
+        rust_type: "ExtensionKeyValue",
+        reason: "extension key/value",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/eventwire/extension.go",
+        go_type: "ExtensionNotification",
+        ts_file: WIRE,
+        ts_type: "ExtensionNotification",
+        rust_file: "crates/contract/src/eventwire/extension.rs",
+        rust_type: "ExtensionNotification",
+        reason: "extension notification",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/eventwire/extension.go",
+        go_type: "ExtensionPanel",
+        ts_file: WIRE,
+        ts_type: "ExtensionPanel",
+        rust_file: "crates/contract/src/eventwire/extension.rs",
+        rust_type: "ExtensionPanel",
+        reason: "extension panel",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/eventwire/extension.go",
+        go_type: "ExtensionStatus",
+        ts_file: WIRE,
+        ts_type: "ExtensionStatus",
+        rust_file: "crates/contract/src/eventwire/extension.rs",
+        rust_type: "ExtensionStatus",
+        reason: "extension status",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/eventwire/extension.go",
+        go_type: "ExtensionView",
+        ts_file: WIRE,
+        ts_type: "ExtensionView",
+        rust_file: "crates/contract/src/eventwire/extension.rs",
+        rust_type: "ExtensionView",
+        reason: "extension view",
+        fields: None,
+    },
+    // lease and attachment
+    ReadyPair {
+        go_file: "internal/contract/eventwire/workspace_lease.go",
+        go_type: "WorkspaceLease",
+        ts_file: LEASE,
+        ts_type: "WorkspaceLease",
+        rust_file: "crates/contract/src/eventwire/lease.rs",
+        rust_type: "WorkspaceLease",
+        reason: "write lease",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/eventwire/attachment.go",
+        go_type: "Attachment",
+        ts_file: WIRE,
+        ts_type: "StoredAttachment",
+        rust_file: "crates/contract/src/eventwire/lease.rs",
+        rust_type: "Attachment",
+        reason: "stored file a message references",
+        fields: None,
+    },
+    // agent graph
+    ReadyPair {
+        go_file: "internal/contract/agentgraph/graph.go",
+        go_type: "Node",
+        ts_file: WIRE,
+        ts_type: "GraphNode",
+        rust_file: "crates/contract/src/agentgraph.rs",
+        rust_type: "Node",
+        reason: "graph node",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/agentgraph/graph.go",
+        go_type: "Edge",
+        ts_file: WIRE,
+        ts_type: "GraphEdge",
+        rust_file: "crates/contract/src/agentgraph.rs",
+        rust_type: "Edge",
+        reason: "graph edge",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/agentgraph/graph.go",
+        go_type: "Delta",
+        ts_file: WIRE,
+        ts_type: "GraphDelta",
+        rust_file: "crates/contract/src/agentgraph.rs",
+        rust_type: "Delta",
+        reason: "graph delta",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/agentgraph/graph.go",
+        go_type: "Graph",
+        ts_file: WIRE,
+        ts_type: "ExecutionGraph",
+        rust_file: "crates/contract/src/agentgraph.rs",
+        rust_type: "Graph",
+        reason: "snapshot graph, the execution model's authority",
+        fields: None,
+    },
+    // delivery
+    ReadyPair {
+        go_file: "internal/contract/delivery/delivery.go",
+        go_type: "File",
+        ts_file: WORKSPACE,
+        ts_type: "DeliveredFile",
+        rust_file: "crates/contract/src/delivery.rs",
+        rust_type: "File",
+        reason: "delivered file",
+        fields: None,
+    },
+    // surface spec
+    ReadyPair {
+        go_file: "internal/contract/surfacespec/spec.go",
+        go_type: "Spec",
+        ts_file: SURFACE,
+        ts_type: "SurfaceSpec",
+        rust_file: "crates/contract/src/surfacespec.rs",
+        rust_type: "Spec",
+        reason: "surface protocol DTO",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/surfacespec/spec.go",
+        go_type: "Node",
+        ts_file: WIRE,
+        ts_type: "ExtensionViewNode",
+        rust_file: "crates/contract/src/surfacespec.rs",
+        rust_type: "Node",
+        reason: "spec node reused by the extension view",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/surfacespec/spec.go",
+        go_type: "Field",
+        ts_file: WIRE,
+        ts_type: "SurfaceField",
+        rust_file: "crates/contract/src/surfacespec.rs",
+        rust_type: "Field",
+        reason: "spec field",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/surfacespec/spec.go",
+        go_type: "Diff",
+        ts_file: WIRE,
+        ts_type: "SurfaceDiff",
+        rust_file: "crates/contract/src/surfacespec.rs",
+        rust_type: "Diff",
+        reason: "spec diff",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/surfacespec/spec.go",
+        go_type: "Option",
+        ts_file: WIRE,
+        ts_type: "SurfaceOption",
+        rust_file: "crates/contract/src/surfacespec.rs",
+        rust_type: "SpecOption",
+        reason: "spec option; Go `Option` collapsed into Rust `SpecOption`",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/surfacespec/image.go",
+        go_type: "Image",
+        ts_file: SURFACE_RICH,
+        ts_type: "SurfaceImage",
+        rust_file: "crates/contract/src/surfacespec.rs",
+        rust_type: "Image",
+        reason: "spec image",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/surfacespec/rich.go",
+        go_type: "Location",
+        ts_file: SURFACE_RICH,
+        ts_type: "SurfaceLocation",
+        rust_file: "crates/contract/src/surfacespec.rs",
+        rust_type: "Location",
+        reason: "spec location",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/surfacespec/rich.go",
+        go_type: "Fact",
+        ts_file: SURFACE_RICH,
+        ts_type: "SurfaceFact",
+        rust_file: "crates/contract/src/surfacespec.rs",
+        rust_type: "Fact",
+        reason: "spec fact",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/surfacespec/rich.go",
+        go_type: "Dataset",
+        ts_file: SURFACE_RICH,
+        ts_type: "SurfaceDataset",
+        rust_file: "crates/contract/src/surfacespec.rs",
+        rust_type: "Dataset",
+        reason: "spec dataset",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/surfacespec/rich.go",
+        go_type: "Series",
+        ts_file: SURFACE_RICH,
+        ts_type: "SurfaceSeries",
+        rust_file: "crates/contract/src/surfacespec.rs",
+        rust_type: "Series",
+        reason: "spec series",
+        fields: None,
+    },
+    // boundary notice rule
+    ReadyPair {
+        go_file: "internal/contract/event/notice_payload.go",
+        go_type: "DormantPermissionRule",
+        ts_file: BOUNDARY,
+        ts_type: "DormantPermissionRule",
+        rust_file: "crates/contract/src/eventwire/notice_payload.rs",
+        rust_type: "DormantPermissionRule",
+        reason: "saved rule no tool can match",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/event/notice_payload.go",
+        go_type: "ContextComposition",
+        ts_file: CONTEXT_COMPOSITION,
+        ts_type: "ContextComposition",
+        rust_file: "crates/contract/src/eventwire/notice_payload.rs",
+        rust_type: "ContextComposition",
+        reason: "prompt held classes and their cost",
+        fields: None,
+    },
+    // pricing
+    ReadyPair {
+        go_file: "internal/contract/pricing/money.go",
+        go_type: "Money",
+        ts_file: WIRE,
+        ts_type: "Money",
+        rust_file: "crates/contract/src/pricing/mod.rs",
+        rust_type: "Money",
+        reason: "money amount",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/pricing/money.go",
+        go_type: "Money",
+        ts_file: USAGE,
+        ts_type: "Money",
+        rust_file: "crates/contract/src/pricing/mod.rs",
+        rust_type: "Money",
+        reason: "same money amount reused by the usage panel",
+        fields: None,
+    },
+    // composition
+    ReadyPair {
+        go_file: "internal/contract/agentcomposition/composition.go",
+        go_type: "Definition",
+        ts_file: COMPOSITION,
+        ts_type: "AgentComposition",
+        rust_file: "crates/contract/src/agentcomposition/mod.rs",
+        rust_type: "Definition",
+        reason: "whole composition document",
+        fields: None,
+    },
+    // chart spec
+    ReadyPair {
+        go_file: "internal/contract/chartspec/spec.go",
+        go_type: "Spec",
+        ts_file: CHART,
+        ts_type: "ChartSpec",
+        rust_file: "crates/tools/src/builtin/chartspec.rs",
+        rust_type: "Spec",
+        reason: "render_chart spec",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/chartspec/spec.go",
+        go_type: "Data",
+        ts_file: CHART,
+        ts_type: "ChartData",
+        rust_file: "crates/tools/src/builtin/chartspec.rs",
+        rust_type: "Data",
+        reason: "chart columns and rows",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/chartspec/spec.go",
+        go_type: "Column",
+        ts_file: CHART,
+        ts_type: "ChartColumn",
+        rust_file: "crates/tools/src/builtin/chartspec.rs",
+        rust_type: "Column",
+        reason: "chart column",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/chartspec/spec.go",
+        go_type: "Mark",
+        ts_file: CHART,
+        ts_type: "ChartMark",
+        rust_file: "crates/tools/src/builtin/chartspec.rs",
+        rust_type: "Mark",
+        reason: "chart mark",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/chartspec/spec.go",
+        go_type: "Axis",
+        ts_file: CHART,
+        ts_type: "ChartAxis",
+        rust_file: "crates/tools/src/builtin/chartspec.rs",
+        rust_type: "Axis",
+        reason: "chart axis",
+        fields: None,
+    },
+    // execution snapshot
+    ReadyPair {
+        go_file: "internal/session/control/execution_graph.go",
+        go_type: "ExecutionGraphSnapshot",
+        ts_file: WIRE,
+        ts_type: "ExecutionGraphSnapshot",
+        rust_file: "crates/session/src/execution/mod.rs",
+        rust_type: "ExecutionGraphSnapshot",
+        reason: "run graph read model",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/session/control/execution_graph.go",
+        go_type: "ExecutionInterruption",
+        ts_file: WIRE,
+        ts_type: "ExecutionInterruption",
+        rust_file: "crates/session/src/execution/mod.rs",
+        rust_type: "ExecutionInterruption",
+        reason: "open execution nobody runs",
+        fields: None,
+    },
+    // peer directory
+    ReadyPair {
+        go_file: "internal/session/control/peer_mail_send.go",
+        go_type: "PeerView",
+        ts_file: BOUNDARY,
+        ts_type: "PeerView",
+        rust_file: "crates/tools/src/builtin/peer.rs",
+        rust_type: "PeerView",
+        reason: "reachable peer",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/session/control/peer_mail_send.go",
+        go_type: "PeerReceipt",
+        ts_file: BOUNDARY,
+        ts_type: "PeerReceipt",
+        rust_file: "crates/tools/src/builtin/peer.rs",
+        rust_type: "PeerReceipt",
+        reason: "message handed to the receiver's spool",
+        fields: None,
+    },
+    // checkpoint rewind
+    ReadyPair {
+        go_file: "internal/state/checkpoint/types.go",
+        go_type: "RewindResult",
+        ts_file: SESSION,
+        ts_type: "RewindResult",
+        rust_file: "crates/state/src/checkpoint/types.rs",
+        rust_type: "RewindResult",
+        reason: "rewind outcome",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/state/checkpoint/types.go",
+        go_type: "RewindUndo",
+        ts_file: SESSION,
+        ts_type: "RewindUndo",
+        rust_file: "crates/state/src/checkpoint/types.rs",
+        rust_type: "RewindUndo",
+        reason: "undo of a rewind",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/state/checkpoint/types.go",
+        go_type: "FileStage",
+        ts_file: SESSION,
+        ts_type: "RewindFileStage",
+        rust_file: "crates/state/src/checkpoint/types.rs",
+        rust_type: "FileStage",
+        reason: "one staged file in a rewind",
+        fields: None,
+    },
+    // inbox subset mirrors (the page's hand-written copies)
+    ReadyPair {
+        go_file: "internal/state/sessioninbox/types.go",
+        go_type: "InboxItemMeta",
+        ts_file: PORT,
+        ts_type: "QueueItem",
+        rust_file: "crates/state/src/sessioninbox/types.rs",
+        rust_type: "InboxItemMeta",
+        reason: "waiting line metadata; subset the panel decides from",
+        fields: Some(&[
+            "id",
+            "intent",
+            "origin",
+            "state",
+            "preview",
+            "createdAt",
+            "blockReason",
+            "blockCode",
+            "refs",
+            "images",
+        ]),
+    },
+    ReadyPair {
+        go_file: "internal/state/sessioninbox/types.go",
+        go_type: "InboxSnapshot",
+        ts_file: PORT,
+        ts_type: "Queue",
+        rust_file: "crates/state/src/sessioninbox/types.rs",
+        rust_type: "InboxSnapshot",
+        reason: "queue snapshot; subset the panel decides from",
+        fields: Some(&[
+            "revision",
+            "paused",
+            "readonly",
+            "recoveredCount",
+            "items",
+            "capacity",
+        ]),
+    },
+    ReadyPair {
+        go_file: "internal/state/sessioninbox/types.go",
+        go_type: "Capacity",
+        ts_file: PORT,
+        ts_type: "QueueCapacity",
+        rust_file: "crates/state/src/sessioninbox/types.rs",
+        rust_type: "Capacity",
+        reason: "queue byte/item budget",
+        fields: Some(&["items", "maxItems", "bytes", "maxBytes"]),
+    },
+];
+
+pub(crate) fn ready_count() -> usize {
+    READY.len()
+}
+
+pub(crate) fn pending_count() -> usize {
+    PENDING.len()
+}
+
+pub(crate) fn retired_lines() -> Vec<String> {
+    RETIRED
+        .iter()
+        .map(|r| {
+            format!(
+                "  {}:{} ↔ {}:{} — {}",
+                r.go_file, r.go_type, r.other_file, r.other_type, r.reason
+            )
+        })
+        .collect()
+}
+
+/// One recorded exclusion per pending pair, for the strict report.
+pub(crate) fn pending_lines() -> Vec<String> {
+    PENDING
+        .iter()
+        .map(|p| {
+            format!(
+                "  {}:{} → {}:{} (Rust wire counterpart not ported yet)",
+                p.go_file, p.go_type, p.ts_file, p.ts_type
+            )
+        })
+        .collect()
+}
+
+/// A Go-internal read mirror that retires with the Go tree: neither side has a
+/// desktop TS mirror, and no Rust counterpart is expected.
+pub(crate) struct RetiredRow {
+    pub go_file: &'static str,
+    pub go_type: &'static str,
+    pub other_file: &'static str,
+    pub other_type: &'static str,
+    pub reason: &'static str,
+}
+
+/// Go-internal readers the Rust gate has no kernel↔desktop pair for.
+pub(crate) const RETIRED: &[RetiredRow] = &[RetiredRow {
+    go_file: "cmd/e2ebench/main.go",
+    go_type: "runMetrics",
+    other_file: "internal/frontend/cli/run_metrics.go",
+    other_type: "RunMetrics",
+    reason: "Go-internal benchmark reader; retires with the Go tree, no Rust/TS mirror",
+}];
+
+/// Go-origin pairs whose Rust wire type has not been ported yet. Each stays
+/// declared so the gate can say so explicitly; flip the row to [`READY`] when
+/// the Rust struct lands.
+pub(crate) const PENDING: &[PendingRow] = &[
+    PendingRow {
+        go_file: "internal/frontend/serve/workspace_files.go",
+        go_type: "workspaceFile",
+        ts_file: WORKSPACE,
+        ts_type: "WorkspaceFile",
+    },
+    PendingRow {
+        go_file: "internal/base/workspacefile/file.go",
+        go_type: "Ref",
+        ts_file: WORKSPACE,
+        ts_type: "FileRef",
+    },
+    PendingRow {
+        go_file: "internal/base/workspacefile/file.go",
+        go_type: "Info",
+        ts_file: WORKSPACE,
+        ts_type: "PreviewInfo",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/side.go",
+        go_type: "SideProgress",
+        ts_file: SIDE,
+        ts_type: "SideProgress",
+    },
+    PendingRow {
+        go_file: "internal/platform/worktree/source.go",
+        go_type: "Source",
+        ts_file: WORKSPACE,
+        ts_type: "WorktreeSource",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/workspace_source.go",
+        go_type: "worktreeSourcesView",
+        ts_file: WORKSPACE,
+        ts_type: "WorktreeSources",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/workspace_source.go",
+        go_type: "worktreeSelection",
+        ts_file: WORKSPACE,
+        ts_type: "WorktreeSelection",
+    },
+    PendingRow {
+        go_file: "internal/session/control/workspace_preparation.go",
+        go_type: "WorkspacePreparationStatus",
+        ts_file: WORKSPACE,
+        ts_type: "WorktreePreparation",
+    },
+    PendingRow {
+        go_file: "internal/contract/surfacespec/action_message.go",
+        go_type: "Action",
+        ts_file: SURFACE_PORT,
+        ts_type: "SurfaceAction",
+    },
+    PendingRow {
+        go_file: "internal/session/control/surface_actions.go",
+        go_type: "SurfaceActionRequest",
+        ts_file: SURFACE_PORT,
+        ts_type: "SurfaceActionRequest",
+    },
+    PendingRow {
+        go_file: "internal/session/control/surface_actions.go",
+        go_type: "SurfaceActionRecord",
+        ts_file: SURFACE_PORT,
+        ts_type: "SurfaceActionRecord",
+    },
+    PendingRow {
+        go_file: "internal/contract/event/event.go",
+        go_type: "AskAnswer",
+        ts_file: WIRE,
+        ts_type: "AskAnswer",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/surface_history.go",
+        go_type: "surfaceReplay",
+        ts_file: REPLAY,
+        ts_type: "ExtensionSurfaceReplay",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/branch.go",
+        go_type: "workspaceBranchesView",
+        ts_file: WORKSPACE,
+        ts_type: "WorkspaceBranches",
+    },
+    PendingRow {
+        go_file: "internal/platform/gitstatus/branches.go",
+        go_type: "Branch",
+        ts_file: WORKSPACE,
+        ts_type: "WorkspaceBranch",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/changes.go",
+        go_type: "workspaceGitView",
+        ts_file: WORKSPACE,
+        ts_type: "WorkspaceGit",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/changes.go",
+        go_type: "gitHistoryView",
+        ts_file: WORKSPACE,
+        ts_type: "GitHistory",
+    },
+    PendingRow {
+        go_file: "internal/platform/gitstatus/history.go",
+        go_type: "Commit",
+        ts_file: WORKSPACE,
+        ts_type: "GitCommit",
+    },
+    PendingRow {
+        go_file: "internal/session/control/goal_runtime_view.go",
+        go_type: "GoalRuntimeView",
+        ts_file: SESSION,
+        ts_type: "GoalRuntime",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/executiongraph.go",
+        go_type: "executionGraphView",
+        ts_file: WIRE,
+        ts_type: "ExecutionGraphView",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/wirelog.go",
+        go_type: "trajectoryView",
+        ts_file: WIRE,
+        ts_type: "TrajectoryRead",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/todos.go",
+        go_type: "todoItem",
+        ts_file: SESSION,
+        ts_type: "HostTodo",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/session_usage.go",
+        go_type: "SessionUsage",
+        ts_file: SESSION,
+        ts_type: "SessionUsage",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/jobs.go",
+        go_type: "JobOutput",
+        ts_file: SESSION,
+        ts_type: "JobOutput",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/history.go",
+        go_type: "ToolOutputPage",
+        ts_file: SESSION,
+        ts_type: "ToolOutputPage",
+    },
+    PendingRow {
+        go_file: "internal/tools/jobs/jobs_view.go",
+        go_type: "View",
+        ts_file: SESSION,
+        ts_type: "JobEntry",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/subagents.go",
+        go_type: "subagentRunView",
+        ts_file: SUBAGENT,
+        ts_type: "SubagentRun",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/processes.go",
+        go_type: "processView",
+        ts_file: PROCESS,
+        ts_type: "ProcessEntry",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/subagents.go",
+        go_type: "subagentTranscriptView",
+        ts_file: SUBAGENT,
+        ts_type: "SubagentTranscript",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/session_usage.go",
+        go_type: "SourceUsage",
+        ts_file: SESSION,
+        ts_type: "SourceUsage",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/session_usage.go",
+        go_type: "ColdStartUsage",
+        ts_file: SESSION,
+        ts_type: "ColdStartUsage",
+    },
+    PendingRow {
+        go_file: "internal/platform/browser/session.go",
+        go_type: "TabInfo",
+        ts_file: SESSION,
+        ts_type: "BrowserTab",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/history.go",
+        go_type: "historyToolCall",
+        ts_file: SESSION,
+        ts_type: "HistoryToolCall",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/history.go",
+        go_type: "historyMessage",
+        ts_file: SESSION,
+        ts_type: "HistoryMessage",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/history_page.go",
+        go_type: "historyPageResponse",
+        ts_file: SESSION,
+        ts_type: "HistoryPage",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/history_page.go",
+        go_type: "historyPageToolContext",
+        ts_file: SESSION,
+        ts_type: "HistoryToolContext",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/device_share.go",
+        go_type: "ShareStatus",
+        ts_file: SHARE,
+        ts_type: "ShareStatus",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/device_share.go",
+        go_type: "ShareAddress",
+        ts_file: SHARE,
+        ts_type: "ShareAddress",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/device_share.go",
+        go_type: "ShareOffer",
+        ts_file: SHARE,
+        ts_type: "ShareOffer",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/device_registry.go",
+        go_type: "DeviceView",
+        ts_file: SHARE,
+        ts_type: "PairedDevice",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/device_gate.go",
+        go_type: "DeviceSelf",
+        ts_file: SHARE,
+        ts_type: "DeviceSelf",
+    },
+    PendingRow {
+        go_file: "internal/session/control/boundary.go",
+        go_type: "PermissionLists",
+        ts_file: BOUNDARY,
+        ts_type: "PermissionLists",
+    },
+    PendingRow {
+        go_file: "internal/session/control/boundary.go",
+        go_type: "PermissionRules",
+        ts_file: BOUNDARY,
+        ts_type: "PermissionRules",
+    },
+    PendingRow {
+        go_file: "internal/session/control/boundary.go",
+        go_type: "SandboxSettings",
+        ts_file: BOUNDARY,
+        ts_type: "SandboxSettings",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/workspace_roots.go",
+        go_type: "workspaceRootsView",
+        ts_file: BOUNDARY,
+        ts_type: "WorkspaceRoots",
+    },
+    PendingRow {
+        go_file: "internal/session/control/browser_settings.go",
+        go_type: "BrowserToolsSettings",
+        ts_file: BOUNDARY,
+        ts_type: "BrowserToolsSettings",
+    },
+    PendingRow {
+        go_file: "internal/session/control/subagent_claims.go",
+        go_type: "SubagentClaimsSettings",
+        ts_file: BOUNDARY,
+        ts_type: "SubagentClaimsSettings",
+    },
+    PendingRow {
+        go_file: "internal/session/control/write_lease_settings.go",
+        go_type: "WriteLeaseSettings",
+        ts_file: BOUNDARY,
+        ts_type: "WriteLeaseSettings",
+    },
+    PendingRow {
+        go_file: "internal/session/control/plan_approval_settings.go",
+        go_type: "PlanApprovalSettings",
+        ts_file: BOUNDARY,
+        ts_type: "PlanApprovalSettings",
+    },
+    PendingRow {
+        go_file: "internal/session/control/default_mode_settings.go",
+        go_type: "DefaultModeSettings",
+        ts_file: BOUNDARY,
+        ts_type: "DefaultModeSettings",
+    },
+    PendingRow {
+        go_file: "internal/session/control/present_files_settings.go",
+        go_type: "PresentFilesSettings",
+        ts_file: BOUNDARY,
+        ts_type: "PresentFilesSettings",
+    },
+    PendingRow {
+        go_file: "internal/session/control/tool_settings.go",
+        go_type: "ToolSettings",
+        ts_file: BOUNDARY,
+        ts_type: "ToolSettings",
+    },
+    PendingRow {
+        go_file: "internal/session/control/tool_settings.go",
+        go_type: "ToolSetting",
+        ts_file: BOUNDARY,
+        ts_type: "ToolSetting",
+    },
+    PendingRow {
+        go_file: "internal/session/control/peer_settings.go",
+        go_type: "PeersSettings",
+        ts_file: BOUNDARY,
+        ts_type: "PeersSettings",
+    },
+    PendingRow {
+        go_file: "internal/session/control/peer_settings.go",
+        go_type: "PeerReleased",
+        ts_file: BOUNDARY,
+        ts_type: "PeerProject",
+    },
+    PendingRow {
+        go_file: "internal/session/control/mods.go",
+        go_type: "ModStatus",
+        ts_file: BOUNDARY,
+        ts_type: "ModStatus",
+    },
+    PendingRow {
+        go_file: "internal/session/control/mods.go",
+        go_type: "ModRuntime",
+        ts_file: BOUNDARY,
+        ts_type: "ModRuntime",
+    },
+    PendingRow {
+        go_file: "internal/session/control/mods.go",
+        go_type: "ModsSettings",
+        ts_file: BOUNDARY,
+        ts_type: "ModsSettings",
+    },
+    PendingRow {
+        go_file: "internal/ext/modpreview/types.go",
+        go_type: "Preview",
+        ts_file: PLUGIN,
+        ts_type: "ModPreview",
+    },
+    PendingRow {
+        go_file: "internal/ext/modpreview/types.go",
+        go_type: "Event",
+        ts_file: PLUGIN,
+        ts_type: "ModPreviewEvent",
+    },
+    PendingRow {
+        go_file: "internal/ext/modpreview/types.go",
+        go_type: "Call",
+        ts_file: PLUGIN,
+        ts_type: "ModPreviewCall",
+    },
+    PendingRow {
+        go_file: "internal/ext/modpreview/types.go",
+        go_type: "Import",
+        ts_file: PLUGIN,
+        ts_type: "ModPreviewImport",
+    },
+    PendingRow {
+        go_file: "internal/ext/modpreview/types.go",
+        go_type: "Finding",
+        ts_file: PLUGIN,
+        ts_type: "ModPreviewFinding",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/catalog.go",
+        go_type: "mcpEntry",
+        ts_file: MCP,
+        ts_type: "McpEntry",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/catalog.go",
+        go_type: "mcpHeld",
+        ts_file: MCP,
+        ts_type: "McpHeld",
+    },
+    PendingRow {
+        go_file: "internal/session/control/compaction_settings.go",
+        go_type: "CompactionSettings",
+        ts_file: MODEL,
+        ts_type: "CompactionSettings",
+    },
+    PendingRow {
+        go_file: "internal/session/control/model_modes.go",
+        go_type: "ModelModeView",
+        ts_file: MODEL,
+        ts_type: "ModelMode",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/context_window.go",
+        go_type: "contextView",
+        ts_file: SHELL,
+        ts_type: "ContextBreakdown",
+    },
+    PendingRow {
+        go_file: "internal/runtime/agent/context_breakdown.go",
+        go_type: "ContextHolder",
+        ts_file: SHELL,
+        ts_type: "ContextHolder",
+    },
+    PendingRow {
+        go_file: "internal/session/control/display_currency.go",
+        go_type: "DisplayCurrencySettings",
+        ts_file: BOUNDARY,
+        ts_type: "DisplayCurrencySettings",
+    },
+    PendingRow {
+        go_file: "internal/session/control/progress_watch_settings.go",
+        go_type: "ProgressWatchSettings",
+        ts_file: BOUNDARY,
+        ts_type: "ProgressWatchSettings",
+    },
+    PendingRow {
+        go_file: "internal/session/control/changed_files_settings.go",
+        go_type: "ChangedFilesSettings",
+        ts_file: BOUNDARY,
+        ts_type: "ChangedFilesSettings",
+    },
+    PendingRow {
+        go_file: "internal/session/control/observability_settings.go",
+        go_type: "ObservabilitySettings",
+        ts_file: BOUNDARY,
+        ts_type: "ObservabilitySettings",
+    },
+    PendingRow {
+        go_file: "internal/session/control/schedules.go",
+        go_type: "ScheduleDraft",
+        ts_file: SCHEDULE,
+        ts_type: "ScheduleDraft",
+    },
+    PendingRow {
+        go_file: "internal/session/control/schedules.go",
+        go_type: "ScheduleView",
+        ts_file: SCHEDULE,
+        ts_type: "ScheduleView",
+    },
+    PendingRow {
+        go_file: "internal/session/control/schedules.go",
+        go_type: "ScheduleRunView",
+        ts_file: SCHEDULE,
+        ts_type: "ScheduleRunView",
+    },
+    PendingRow {
+        go_file: "internal/session/control/schedules.go",
+        go_type: "SchedulePolicyView",
+        ts_file: SCHEDULE,
+        ts_type: "SchedulePolicyView",
+    },
+    PendingRow {
+        go_file: "internal/session/control/schedules.go",
+        go_type: "ScheduleBoard",
+        ts_file: SCHEDULE,
+        ts_type: "ScheduleBoard",
+    },
+    PendingRow {
+        go_file: "internal/session/control/schedules.go",
+        go_type: "ScheduleFolder",
+        ts_file: SCHEDULE,
+        ts_type: "ScheduleFolder",
+    },
+    PendingRow {
+        go_file: "internal/session/control/schedules.go",
+        go_type: "ScheduleCurrent",
+        ts_file: SCHEDULE,
+        ts_type: "ScheduleCurrent",
+    },
+    PendingRow {
+        go_file: "internal/session/control/schedules.go",
+        go_type: "SchedulePreview",
+        ts_file: SCHEDULE,
+        ts_type: "SchedulePreview",
+    },
+    PendingRow {
+        go_file: "internal/session/control/schedules.go",
+        go_type: "SchedulePendingView",
+        ts_file: SCHEDULE,
+        ts_type: "SchedulePendingView",
+    },
+    PendingRow {
+        go_file: "internal/session/control/schedules.go",
+        go_type: "ScheduleResultView",
+        ts_file: SCHEDULE,
+        ts_type: "ScheduleResultView",
+    },
+    PendingRow {
+        go_file: "internal/session/control/fold_work_settings.go",
+        go_type: "FoldWorkSettings",
+        ts_file: BOUNDARY,
+        ts_type: "FoldWorkSettings",
+    },
+    PendingRow {
+        go_file: "internal/session/control/changed_settings.go",
+        go_type: "ChangedSettings",
+        ts_file: BOUNDARY,
+        ts_type: "ChangedSettings",
+    },
+    PendingRow {
+        go_file: "internal/session/control/ask_timeout.go",
+        go_type: "AskTimeoutSettings",
+        ts_file: BOUNDARY,
+        ts_type: "AskTimeoutSettings",
+    },
+    PendingRow {
+        go_file: "internal/session/control/session_ref_settings.go",
+        go_type: "SessionRefSettings",
+        ts_file: BOUNDARY,
+        ts_type: "SessionRefSettings",
+    },
+    PendingRow {
+        go_file: "internal/session/control/auto_archive.go",
+        go_type: "AutoArchiveSettings",
+        ts_file: BOUNDARY,
+        ts_type: "AutoArchiveSettings",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/notifications.go",
+        go_type: "NotifyPrefs",
+        ts_file: PORT,
+        ts_type: "NotifyPrefs",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/notifications.go",
+        go_type: "PhoneNotifyPrefs",
+        ts_file: PORT,
+        ts_type: "PhoneNotifyPrefs",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/hub_remote.go",
+        go_type: "RemoteHostView",
+        ts_file: REMOTE,
+        ts_type: "RemoteHost",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/remote_browse.go",
+        go_type: "RemoteListing",
+        ts_file: REMOTE,
+        ts_type: "RemoteListing",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/remote_browse.go",
+        go_type: "RemoteFolder",
+        ts_file: REMOTE,
+        ts_type: "RemoteFolder",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/remote_book.go",
+        go_type: "WSLDistros",
+        ts_file: REMOTE,
+        ts_type: "WSLDistros",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/remote_book.go",
+        go_type: "WSLDistro",
+        ts_file: REMOTE,
+        ts_type: "WSLDistro",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/hub_mux.go",
+        go_type: "muxOpened",
+        ts_file: MUX,
+        ts_type: "MuxOpened",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/hub_mux.go",
+        go_type: "muxAttachRequest",
+        ts_file: MUX,
+        ts_type: "MuxAttachRequest",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/hub_mux.go",
+        go_type: "muxEnvelopeView",
+        ts_file: MUX,
+        ts_type: "MuxEnvelope",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/hub_tree_types.go",
+        go_type: "treeSession",
+        ts_file: HUB,
+        ts_type: "TreeSession",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/hub_tree_types.go",
+        go_type: "treeWorkspace",
+        ts_file: HUB,
+        ts_type: "TreeWorkspace",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/hub_tree.go",
+        go_type: "legacySkipView",
+        ts_file: HUB,
+        ts_type: "LegacySkip",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/hub_tree.go",
+        go_type: "legacyImportView",
+        ts_file: HUB,
+        ts_type: "LegacyImport",
+    },
+    PendingRow {
+        go_file: "internal/session/control/decisions.go",
+        go_type: "Decision",
+        ts_file: SESSION,
+        ts_type: "Decision",
+    },
+    PendingRow {
+        go_file: "internal/session/control/decisions.go",
+        go_type: "DecisionQuestion",
+        ts_file: SESSION,
+        ts_type: "DecisionQuestion",
+    },
+    PendingRow {
+        go_file: "internal/session/control/decisions.go",
+        go_type: "DecisionOption",
+        ts_file: SESSION,
+        ts_type: "DecisionOption",
+    },
+    PendingRow {
+        go_file: "internal/platform/update/progress.go",
+        go_type: "Progress",
+        ts_file: VERSION,
+        ts_type: "UpdateProgress",
+    },
+    PendingRow {
+        go_file: "internal/platform/update/hub.go",
+        go_type: "VersionEntry",
+        ts_file: VERSION,
+        ts_type: "VersionEntry",
+    },
+    PendingRow {
+        go_file: "internal/platform/update/hub.go",
+        go_type: "VersionHub",
+        ts_file: VERSION,
+        ts_type: "VersionHub",
+    },
+    PendingRow {
+        go_file: "internal/platform/update/hub.go",
+        go_type: "WithdrawnNote",
+        ts_file: VERSION,
+        ts_type: "WithdrawnNote",
+    },
+    PendingRow {
+        go_file: "internal/platform/update/notes.go",
+        go_type: "VersionNotes",
+        ts_file: VERSION,
+        ts_type: "VersionNotes",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/studio_logs.go",
+        go_type: "studioLogs",
+        ts_file: VERSION,
+        ts_type: "StudioLogs",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/studio_logs.go",
+        go_type: "studioCrashes",
+        ts_file: VERSION,
+        ts_type: "StudioCrash",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/providers.go",
+        go_type: "providerView",
+        ts_file: PROVIDER,
+        ts_type: "ProviderEntry",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/providers.go",
+        go_type: "protocolView",
+        ts_file: PROVIDER,
+        ts_type: "Protocol",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/provider_presets.go",
+        go_type: "providerPresetView",
+        ts_file: PROVIDER,
+        ts_type: "ProviderPreset",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/provider_check.go",
+        go_type: "providerCheck",
+        ts_file: PROVIDER,
+        ts_type: "ProviderCheck",
+    },
+    PendingRow {
+        go_file: "internal/model/providerhealth/check.go",
+        go_type: "Reading",
+        ts_file: PROVIDER,
+        ts_type: "ProviderHealth",
+    },
+    PendingRow {
+        go_file: "internal/session/control/provider_health.go",
+        go_type: "ProviderHealthSettings",
+        ts_file: PROVIDER,
+        ts_type: "ProviderHealthSettings",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/providers.go",
+        go_type: "providerRemovalView",
+        ts_file: PROVIDER,
+        ts_type: "ProviderRemoval",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/provider_check.go",
+        go_type: "providerModelCheck",
+        ts_file: PROVIDER,
+        ts_type: "ProviderModelCheck",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/settings.go",
+        go_type: "modelEntry",
+        ts_file: MODEL,
+        ts_type: "ModelEntry",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/roles.go",
+        go_type: "rolesResponse",
+        ts_file: MODEL,
+        ts_type: "RoleAssignments",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/roles.go",
+        go_type: "roleOverride",
+        ts_file: MODEL,
+        ts_type: "RoleOverride",
+    },
+    PendingRow {
+        go_file: "internal/platform/feedback/types.go",
+        go_type: "Env",
+        ts_file: FEEDBACK,
+        ts_type: "FeedbackEnvInfo",
+    },
+    PendingRow {
+        go_file: "internal/platform/feedback/env_memory.go",
+        go_type: "ProcessMemory",
+        ts_file: FEEDBACK,
+        ts_type: "FeedbackProcessMemory",
+    },
+    PendingRow {
+        go_file: "internal/platform/feedback/types.go",
+        go_type: "Limits",
+        ts_file: FEEDBACK,
+        ts_type: "FeedbackLimits",
+    },
+    PendingRow {
+        go_file: "internal/platform/feedback/types.go",
+        go_type: "Receipt",
+        ts_file: FEEDBACK,
+        ts_type: "FeedbackReceipt",
+    },
+    PendingRow {
+        go_file: "internal/platform/feedback/types.go",
+        go_type: "Item",
+        ts_file: FEEDBACK,
+        ts_type: "FeedbackItem",
+    },
+    PendingRow {
+        go_file: "internal/platform/feedback/types.go",
+        go_type: "Reply",
+        ts_file: FEEDBACK,
+        ts_type: "FeedbackReply",
+    },
+    PendingRow {
+        go_file: "internal/platform/feedback/types.go",
+        go_type: "ReplyReceipt",
+        ts_file: FEEDBACK,
+        ts_type: "FeedbackReplyReceipt",
+    },
+    PendingRow {
+        go_file: "internal/platform/feedback/types.go",
+        go_type: "Mine",
+        ts_file: FEEDBACK,
+        ts_type: "FeedbackMine",
+    },
+    PendingRow {
+        go_file: "internal/platform/feedback/types.go",
+        go_type: "Profile",
+        ts_file: FEEDBACK,
+        ts_type: "FeedbackProfile",
+    },
+    PendingRow {
+        go_file: "internal/platform/feedback/types.go",
+        go_type: "Promotion",
+        ts_file: FEEDBACK,
+        ts_type: "FeedbackPromotion",
+    },
+    PendingRow {
+        go_file: "internal/platform/feedback/types.go",
+        go_type: "EffectiveLimits",
+        ts_file: FEEDBACK,
+        ts_type: "FeedbackEffectiveLimits",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/feedback.go",
+        go_type: "feedbackEnvView",
+        ts_file: FEEDBACK,
+        ts_type: "FeedbackEnv",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/feedback.go",
+        go_type: "feedbackSubmitBody",
+        ts_file: FEEDBACK,
+        ts_type: "FeedbackRequest",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/feedback.go",
+        go_type: "feedbackImageBody",
+        ts_file: FEEDBACK,
+        ts_type: "FeedbackImage",
+    },
+    PendingRow {
+        go_file: "internal/session/control/commit.go",
+        go_type: "CommitProposal",
+        ts_file: WORKSPACE,
+        ts_type: "CommitProposal",
+    },
+    PendingRow {
+        go_file: "internal/session/control/commit.go",
+        go_type: "CommitRequest",
+        ts_file: WORKSPACE,
+        ts_type: "CommitRequest",
+    },
+    PendingRow {
+        go_file: "internal/session/control/commit.go",
+        go_type: "CommitResult",
+        ts_file: WORKSPACE,
+        ts_type: "CommitResult",
+    },
+    PendingRow {
+        go_file: "internal/session/control/commit.go",
+        go_type: "StageRequest",
+        ts_file: WORKSPACE,
+        ts_type: "StageRequest",
+    },
+    PendingRow {
+        go_file: "internal/platform/gitcommit/gitcommit.go",
+        go_type: "File",
+        ts_file: WORKSPACE,
+        ts_type: "CommitFile",
+    },
+    PendingRow {
+        go_file: "internal/session/control/discard.go",
+        go_type: "DiscardRequest",
+        ts_file: WORKSPACE,
+        ts_type: "DiscardRequest",
+    },
+    PendingRow {
+        go_file: "internal/session/control/git_push.go",
+        go_type: "PushRequest",
+        ts_file: WORKSPACE,
+        ts_type: "PushRequest",
+    },
+    PendingRow {
+        go_file: "internal/platform/gitpush/plan.go",
+        go_type: "Plan",
+        ts_file: WORKSPACE,
+        ts_type: "PushPlan",
+    },
+    PendingRow {
+        go_file: "internal/platform/gitpush/push.go",
+        go_type: "Result",
+        ts_file: WORKSPACE,
+        ts_type: "PushResult",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/changes.go",
+        go_type: "gitRepoRow",
+        ts_file: WORKSPACE,
+        ts_type: "GitRepoRow",
+    },
+    PendingRow {
+        go_file: "internal/platform/terminal/terminal.go",
+        go_type: "Info",
+        ts_file: TERMINAL,
+        ts_type: "TerminalInfo",
+    },
+    PendingRow {
+        go_file: "internal/platform/terminal/shells.go",
+        go_type: "Shell",
+        ts_file: TERMINAL,
+        ts_type: "ShellChoice",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/terminals.go",
+        go_type: "terminalFrame",
+        ts_file: TERMINAL,
+        ts_type: "TerminalFrame",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/changes.go",
+        go_type: "gitReposView",
+        ts_file: WORKSPACE,
+        ts_type: "GitRepos",
+    },
+    PendingRow {
+        go_file: "internal/platform/gitstatus/commitdetail.go",
+        go_type: "CommitFile",
+        ts_file: WORKSPACE,
+        ts_type: "GitCommitFile",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/git_commit_detail.go",
+        go_type: "commitFilesView",
+        ts_file: WORKSPACE,
+        ts_type: "GitCommitFiles",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/appearance.go",
+        go_type: "zoomRangeView",
+        ts_file: LOOK,
+        ts_type: "ZoomRange",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/themes.go",
+        go_type: "themeView",
+        ts_file: LOOK,
+        ts_type: "ThemePack",
+    },
+    PendingRow {
+        go_file: "internal/ext/theme/theme.go",
+        go_type: "Background",
+        ts_file: LOOK,
+        ts_type: "ThemeBackground",
+    },
+    PendingRow {
+        go_file: "internal/ext/theme/theme.go",
+        go_type: "SurfaceOpacities",
+        ts_file: LOOK,
+        ts_type: "ThemeSurfaceOpacities",
+    },
+    PendingRow {
+        go_file: "internal/ext/theme/theme.go",
+        go_type: "SurfaceOpacity",
+        ts_file: LOOK,
+        ts_type: "ThemeSurfaceOpacity",
+    },
+    PendingRow {
+        go_file: "internal/ext/theme/theme.go",
+        go_type: "Sky",
+        ts_file: LOOK,
+        ts_type: "ThemeSky",
+    },
+    PendingRow {
+        go_file: "internal/ext/theme/theme.go",
+        go_type: "Recipes",
+        ts_file: LOOK,
+        ts_type: "ThemeRecipes",
+    },
+    PendingRow {
+        go_file: "internal/ext/theme/install.go",
+        go_type: "Installed",
+        ts_file: LOOK,
+        ts_type: "ThemeImport",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/appearance.go",
+        go_type: "appearanceView",
+        ts_file: LOOK,
+        ts_type: "Appearance",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/appearance.go",
+        go_type: "wallpaperView",
+        ts_file: LOOK,
+        ts_type: "Wallpaper",
+    },
+    // tail: adjudication
+    PendingRow {
+        go_file: "internal/frontend/serve/adjudications.go",
+        go_type: "adjudicationItem",
+        ts_file: ADJUDICATION,
+        ts_type: "AdjudicationEntry",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/adjudications.go",
+        go_type: "adjudicationView",
+        ts_file: ADJUDICATION,
+        ts_type: "Adjudications",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/drop.go",
+        go_type: "droppedRef",
+        ts_file: ATTACHMENT,
+        ts_type: "DroppedRef",
+    },
+    // tail: backup
+    PendingRow {
+        go_file: "internal/ext/configbackup/snapshot.go",
+        go_type: "CategoryInfo",
+        ts_file: BACKUP,
+        ts_type: "BackupCategoryInfo",
+    },
+    PendingRow {
+        go_file: "internal/ext/configbackup/snapshot.go",
+        go_type: "Omission",
+        ts_file: BACKUP,
+        ts_type: "BackupOmission",
+    },
+    PendingRow {
+        go_file: "internal/ext/configbackup/paths.go",
+        go_type: "PathRef",
+        ts_file: BACKUP,
+        ts_type: "BackupPathRef",
+    },
+    PendingRow {
+        go_file: "internal/ext/configbackup/plan.go",
+        go_type: "PlanItem",
+        ts_file: BACKUP,
+        ts_type: "BackupPlanItem",
+    },
+    PendingRow {
+        go_file: "internal/ext/configbackup/plan.go",
+        go_type: "Plan",
+        ts_file: BACKUP,
+        ts_type: "BackupPlan",
+    },
+    PendingRow {
+        go_file: "internal/ext/configbackup/apply.go",
+        go_type: "PluginRef",
+        ts_file: BACKUP,
+        ts_type: "BackupPluginRef",
+    },
+    // tail: boundary
+    PendingRow {
+        go_file: "internal/session/control/config_problem.go",
+        go_type: "ConfigProblem",
+        ts_file: BOUNDARY,
+        ts_type: "ConfigProblem",
+    },
+    PendingRow {
+        go_file: "internal/session/control/peer_mail.go",
+        go_type: "PeerHeld",
+        ts_file: BOUNDARY,
+        ts_type: "PeerHeld",
+    },
+    PendingRow {
+        go_file: "internal/session/control/peer_threads.go",
+        go_type: "PeerThread",
+        ts_file: BOUNDARY,
+        ts_type: "PeerThread",
+    },
+    PendingRow {
+        go_file: "internal/runtime/persona/presets.go",
+        go_type: "Preset",
+        ts_file: BOUNDARY,
+        ts_type: "PersonaPreset",
+    },
+    PendingRow {
+        go_file: "internal/session/control/persona_settings.go",
+        go_type: "PersonaSettings",
+        ts_file: BOUNDARY,
+        ts_type: "PersonaSettings",
+    },
+    PendingRow {
+        go_file: "internal/contract/config/unconverted_prices.go",
+        go_type: "UnconvertedPrice",
+        ts_file: BOUNDARY,
+        ts_type: "UnconvertedPrice",
+    },
+    PendingRow {
+        go_file: "internal/session/control/turn_narration_settings.go",
+        go_type: "TurnNarrationSettings",
+        ts_file: BOUNDARY,
+        ts_type: "TurnNarrationSettings",
+    },
+    PendingRow {
+        go_file: "internal/session/control/web_access_settings.go",
+        go_type: "WebAccessSettings",
+        ts_file: BOUNDARY,
+        ts_type: "WebAccessSettings",
+    },
+    PendingRow {
+        go_file: "internal/tools/websearch/searxng_probe.go",
+        go_type: "SearxngProbe",
+        ts_file: BOUNDARY,
+        ts_type: "SearxngProbe",
+    },
+    PendingRow {
+        go_file: "internal/session/control/feedback_level_notice.go",
+        go_type: "FeedbackLevelNoticeSettings",
+        ts_file: BOUNDARY,
+        ts_type: "FeedbackLevelNotices",
+    },
+    // tail: composition
+    PendingRow {
+        go_file: "internal/state/agentpreset/catalog.go",
+        go_type: "Catalog",
+        ts_file: COMPOSITION,
+        ts_type: "AgentPresetCatalog",
+    },
+    // tail: hook
+    PendingRow {
+        go_file: "internal/frontend/serve/hooks.go",
+        go_type: "hookEntry",
+        ts_file: HOOK,
+        ts_type: "HookEntry",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/hooks.go",
+        go_type: "hookSource",
+        ts_file: HOOK,
+        ts_type: "HookSource",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/hooks.go",
+        go_type: "hookEventInfo",
+        ts_file: HOOK,
+        ts_type: "HookEventInfo",
+    },
+    PendingRow {
+        go_file: "internal/ext/hook/edit.go",
+        go_type: "DryRunResult",
+        ts_file: HOOK,
+        ts_type: "HookDryRun",
+    },
+    // tail: hub
+    PendingRow {
+        go_file: "internal/frontend/serve/hub_contract.go",
+        go_type: "RuntimeView",
+        ts_file: HUB,
+        ts_type: "RuntimeView",
+    },
+    PendingRow {
+        go_file: "internal/platform/openwith/openwith.go",
+        go_type: "Status",
+        ts_file: HUB,
+        ts_type: "OpenWithTarget",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/history_search.go",
+        go_type: "historySearchHit",
+        ts_file: HUB,
+        ts_type: "HistoryHit",
+    },
+    // tail: look
+    PendingRow {
+        go_file: "internal/frontend/serve/appearance.go",
+        go_type: "wallpaperLayerView",
+        ts_file: LOOK,
+        ts_type: "WallpaperLayer",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/appearance.go",
+        go_type: "wallpaperAudioView",
+        ts_file: LOOK,
+        ts_type: "WallpaperAudioTrack",
+    },
+    // tail: market
+    PendingRow {
+        go_file: "internal/frontend/serve/market.go",
+        go_type: "marketInstalled",
+        ts_file: MARKET,
+        ts_type: "MarketInstalled",
+    },
+    PendingRow {
+        go_file: "internal/ext/market/client.go",
+        go_type: "Version",
+        ts_file: MARKET,
+        ts_type: "MarketVersion",
+    },
+    PendingRow {
+        go_file: "internal/ext/market/cache.go",
+        go_type: "CacheNote",
+        ts_file: MARKET,
+        ts_type: "MarketCache",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/market.go",
+        go_type: "marketDetailView",
+        ts_file: MARKET,
+        ts_type: "MarketDetail",
+    },
+    PendingRow {
+        go_file: "internal/ext/market/install.go",
+        go_type: "Request",
+        ts_file: MARKET,
+        ts_type: "MarketRequest",
+    },
+    // tail: mcp
+    PendingRow {
+        go_file: "internal/frontend/serve/catalog.go",
+        go_type: "mcpTool",
+        ts_file: MCP,
+        ts_type: "McpTool",
+    },
+    PendingRow {
+        go_file: "internal/session/control/capability_scope.go",
+        go_type: "CapabilityScope",
+        ts_file: MCP,
+        ts_type: "CapabilityScope",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/catalog.go",
+        go_type: "draftServer",
+        ts_file: MCP,
+        ts_type: "McpDraftServer",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/catalog.go",
+        go_type: "draftRisk",
+        ts_file: MCP,
+        ts_type: "McpRisk",
+    },
+    PendingRow {
+        go_file: "internal/ext/plugin/install.go",
+        go_type: "MCPInstallResult",
+        ts_file: MCP,
+        ts_type: "McpInstallResult",
+    },
+    // tail: memory
+    PendingRow {
+        go_file: "internal/frontend/serve/memory.go",
+        go_type: "memoryEntry",
+        ts_file: MEMORY,
+        ts_type: "MemoryEntry",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/memory.go",
+        go_type: "unreadableMemory",
+        ts_file: MEMORY,
+        ts_type: "UnreadableMemory",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/memory.go",
+        go_type: "editable",
+        ts_file: MEMORY,
+        ts_type: "MemoryEdit",
+    },
+    // tail: model
+    PendingRow {
+        go_file: "internal/session/control/slash.go",
+        go_type: "SlashItem",
+        ts_file: MODEL,
+        ts_type: "CompletionItem",
+    },
+    PendingRow {
+        go_file: "internal/session/control/slash.go",
+        go_type: "SlashArg",
+        ts_file: MODEL,
+        ts_type: "CompletionArg",
+    },
+    PendingRow {
+        go_file: "internal/session/control/complete.go",
+        go_type: "Completion",
+        ts_file: MODEL,
+        ts_type: "Completion",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/modelcaps.go",
+        go_type: "modelPrice",
+        ts_file: MODEL,
+        ts_type: "ModelPrice",
+    },
+    // tail: network
+    PendingRow {
+        go_file: "internal/session/control/network.go",
+        go_type: "NetworkSettings",
+        ts_file: NETWORK,
+        ts_type: "NetworkSettings",
+    },
+    PendingRow {
+        go_file: "internal/base/netclient/diagnose.go",
+        go_type: "Probe",
+        ts_file: NETWORK,
+        ts_type: "NetworkProbe",
+    },
+    // tail: plugin
+    PendingRow {
+        go_file: "internal/frontend/serve/plugins.go",
+        go_type: "pluginItem",
+        ts_file: PLUGIN,
+        ts_type: "PluginItem",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/plugins.go",
+        go_type: "pluginHook",
+        ts_file: PLUGIN,
+        ts_type: "PluginHook",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/plugins.go",
+        go_type: "pluginServer",
+        ts_file: PLUGIN,
+        ts_type: "PluginServer",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/plugins.go",
+        go_type: "pluginRuntime",
+        ts_file: PLUGIN,
+        ts_type: "PluginRuntime",
+    },
+    PendingRow {
+        go_file: "internal/ext/pluginpkg/pluginpkg.go",
+        go_type: "CompatibilityIssue",
+        ts_file: PLUGIN,
+        ts_type: "PluginSkipped",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/plugins.go",
+        go_type: "pluginView",
+        ts_file: PLUGIN,
+        ts_type: "PluginPackage",
+    },
+    // tail: port
+    PendingRow {
+        go_file: "internal/session/control/input.go",
+        go_type: "InvocationRequest",
+        ts_file: PORT,
+        ts_type: "InvocationRequest",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/tray.go",
+        go_type: "TrayPrefs",
+        ts_file: PORT,
+        ts_type: "TrayPrefs",
+    },
+    // tail: provider
+    PendingRow {
+        go_file: "internal/frontend/serve/provider_check.go",
+        go_type: "providerModelCheckRequest",
+        ts_file: PROVIDER,
+        ts_type: "ProviderModelCheckRequest",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/provider_edit.go",
+        go_type: "providerEditBody",
+        ts_file: PROVIDER,
+        ts_type: "ProviderEdit",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/provider_model_prices.go",
+        go_type: "modelPriceView",
+        ts_file: PROVIDER,
+        ts_type: "ModelRate",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/provider_model_limits.go",
+        go_type: "modelLimitsView",
+        ts_file: PROVIDER,
+        ts_type: "ModelLimit",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/provider_model_effort.go",
+        go_type: "modelEffortView",
+        ts_file: PROVIDER,
+        ts_type: "ModelEffort",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/provider_setup.go",
+        go_type: "providerSetupState",
+        ts_file: PROVIDER,
+        ts_type: "ProviderSetup",
+    },
+    // tail: remote
+    PendingRow {
+        go_file: "internal/frontend/serve/hub_remote.go",
+        go_type: "RemoteProbeRoute",
+        ts_file: REMOTE,
+        ts_type: "RemoteRoute",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/hub_remote.go",
+        go_type: "RemoteProbe",
+        ts_file: REMOTE,
+        ts_type: "RemoteProbe",
+    },
+    // tail: session
+    PendingRow {
+        go_file: "internal/session/control/approval_orchestration.go",
+        go_type: "PostureReport",
+        ts_file: SESSION,
+        ts_type: "ApprovalDefault",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/balance.go",
+        go_type: "walletLine",
+        ts_file: SESSION,
+        ts_type: "WalletLine",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/balance.go",
+        go_type: "walletBody",
+        ts_file: SESSION,
+        ts_type: "WalletReading",
+    },
+    // tail: shell
+    PendingRow {
+        go_file: "internal/session/control/shell.go",
+        go_type: "ShellOption",
+        ts_file: SHELL,
+        ts_type: "ShellOption",
+    },
+    PendingRow {
+        go_file: "internal/session/control/shell.go",
+        go_type: "ShellSettings",
+        ts_file: SHELL,
+        ts_type: "ShellSettings",
+    },
+    // tail: skill
+    PendingRow {
+        go_file: "internal/frontend/serve/catalog.go",
+        go_type: "skillEntry",
+        ts_file: SKILL,
+        ts_type: "SkillEntry",
+    },
+    PendingRow {
+        go_file: "internal/ext/skillupdate/skillupdate.go",
+        go_type: "Change",
+        ts_file: SKILL,
+        ts_type: "SkillUpdateChange",
+    },
+    PendingRow {
+        go_file: "internal/ext/skillupdate/skillupdate.go",
+        go_type: "Plan",
+        ts_file: SKILL,
+        ts_type: "SkillUpdatePlan",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/skill_source.go",
+        go_type: "skillSource",
+        ts_file: SKILL,
+        ts_type: "SkillSource",
+    },
+    // tail: storage
+    PendingRow {
+        go_file: "internal/frontend/serve/storage.go",
+        go_type: "storageRoot",
+        ts_file: STORAGE,
+        ts_type: "StorageRoot",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/storage.go",
+        go_type: "storageMove",
+        ts_file: STORAGE,
+        ts_type: "StorageMove",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/storage.go",
+        go_type: "storageRefusal",
+        ts_file: STORAGE,
+        ts_type: "StorageRefusal",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/storage.go",
+        go_type: "storagePlan",
+        ts_file: STORAGE,
+        ts_type: "StoragePlan",
+    },
+    // tail: usage
+    PendingRow {
+        go_file: "internal/state/stats/query.go",
+        go_type: "DailyTokens",
+        ts_file: USAGE,
+        ts_type: "UsageDay",
+    },
+    PendingRow {
+        go_file: "internal/state/stats/query.go",
+        go_type: "HourlyTokens",
+        ts_file: USAGE,
+        ts_type: "UsageHour",
+    },
+    PendingRow {
+        go_file: "internal/state/stats/query.go",
+        go_type: "ModelUsage",
+        ts_file: USAGE,
+        ts_type: "UsageModel",
+    },
+    PendingRow {
+        go_file: "internal/state/stats/query.go",
+        go_type: "ProviderUsage",
+        ts_file: USAGE,
+        ts_type: "UsageProvider",
+    },
+    PendingRow {
+        go_file: "internal/state/stats/query.go",
+        go_type: "RangeStats",
+        ts_file: USAGE,
+        ts_type: "UsageReport",
+    },
+    PendingRow {
+        go_file: "internal/state/stats/upload.go",
+        go_type: "UploadDay",
+        ts_file: USAGE,
+        ts_type: "UploadDay",
+    },
+    PendingRow {
+        go_file: "internal/state/stats/upload.go",
+        go_type: "UploadProvider",
+        ts_file: USAGE,
+        ts_type: "UploadProvider",
+    },
+    PendingRow {
+        go_file: "internal/state/stats/upload.go",
+        go_type: "UploadStats",
+        ts_file: USAGE,
+        ts_type: "UploadReport",
+    },
+    // tail: workspace
+    PendingRow {
+        go_file: "internal/platform/gitstatus/gitstatus.go",
+        go_type: "Change",
+        ts_file: WORKSPACE,
+        ts_type: "WorkspaceChange",
+    },
+    PendingRow {
+        go_file: "internal/frontend/serve/workspace_listing.go",
+        go_type: "workspaceListing",
+        ts_file: WORKSPACE,
+        ts_type: "WorkspaceFiles",
+    },
+];

@@ -8,6 +8,8 @@ use std::path::Path;
 use std::process::Command;
 
 use super::Finding;
+use super::wireparity::{self, PairView};
+use super::wireparity_table;
 
 const STYLES_DIR: &str = "desktop-tauri/src/styles";
 const CODEOWNERS_PATH: &str = ".github/CODEOWNERS";
@@ -30,6 +32,7 @@ pub fn collect(root: &Path) -> Result<Vec<Finding>, String> {
     out.extend(check_css(root));
     out.extend(check_codeowners(&files, owners.as_deref()));
     out.extend(check_docs(root, &files, owners.as_deref()));
+    out.extend(check_wire_parity(root));
     Ok(out)
 }
 
@@ -109,6 +112,26 @@ fn finding(file: &str, line: usize, rule: &'static str, message: String, weight:
         message,
         weight,
     }
+}
+
+// ---- wire parity ------------------------------------------------------------
+
+fn check_wire_parity(root: &Path) -> Vec<Finding> {
+    wireparity_table::READY
+        .iter()
+        .flat_map(|pair| {
+            let view = PairView {
+                go_file: pair.go_file,
+                go_type: pair.go_type,
+                ts_file: pair.ts_file,
+                ts_type: pair.ts_type,
+                rust_file: pair.rust_file,
+                rust_type: pair.rust_type,
+                fields: pair.fields,
+            };
+            wireparity::compare_pair(root, &view)
+        })
+        .collect()
 }
 
 // ---- stray files -----------------------------------------------------------
