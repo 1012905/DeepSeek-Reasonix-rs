@@ -59,7 +59,7 @@ pub const WIDTH_PERCENT_DEFAULT: i64 = 80;
 /// because it means "unset"; a stored out-of-range value is not rewritten,
 /// only read through here (config.go `ClampZoom`).
 pub fn clamp_zoom(value: f64) -> f64 {
-    if !(value > 0.0) {
+    if value.is_nan() || value <= 0.0 {
         return 0.0;
     }
     value.clamp(ZOOM_MIN, ZOOM_MAX)
@@ -68,7 +68,7 @@ pub fn clamp_zoom(value: f64) -> f64 {
 /// Holds a text scale to [`TEXT_SIZE_MIN`]..[`TEXT_SIZE_MAX`]; zero stays
 /// unset (config.go `ClampTextSize`).
 pub fn clamp_text_size(value: f64) -> f64 {
-    if !(value > 0.0) {
+    if value.is_nan() || value <= 0.0 {
         return 0.0;
     }
     value.clamp(TEXT_SIZE_MIN, TEXT_SIZE_MAX)
