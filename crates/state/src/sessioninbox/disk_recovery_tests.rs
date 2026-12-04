@@ -250,7 +250,9 @@ fn orphan_gc_quarantines_unknown_and_unreferenced_entries() {
     assert!(names.iter().any(|name| name.starts_with("notes.txt.")));
 }
 
-#[cfg(unix)]
+// APFS refuses to create a name that is not valid UTF-8 (EILSEQ), so a
+// non-UTF-8 entry cannot exist there and the fail-closed path is unreachable.
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn orphan_gc_quarantines_non_utf8_entries_without_lossy_rename() {
     use std::ffi::OsString;
@@ -277,7 +279,9 @@ fn orphan_gc_quarantines_non_utf8_entries_without_lossy_rename() {
     );
 }
 
-#[cfg(unix)]
+// See orphan_gc_quarantines_non_utf8_entries_without_lossy_rename: APFS
+// cannot hold a non-UTF-8 blob name, so this case cannot be staged on macOS.
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn corrupt_manifest_with_non_utf8_blob_name_stays_unrecovered() {
     use std::ffi::OsString;
