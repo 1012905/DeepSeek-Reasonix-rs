@@ -425,6 +425,64 @@ fn assembled_readers_carry_the_wire_read_roots() {
 }
 
 #[test]
+fn changed_files_protected_flag_maps_into_the_views_fork() {
+    // Go `ChangedFilesProtected`: nil → protected on; Some(false) opts out.
+    let on_unset = env().with_changed_files_protected(None);
+    assert!(on_unset.protect_views);
+    let on_explicit = env().with_changed_files_protected(Some(true));
+    assert!(on_explicit.protect_views);
+    let off = env().with_changed_files_protected(Some(false));
+    assert!(!off.protect_views);
+}
+
+#[test]
+fn protected_assembly_binds_delete_symbol_to_the_shared_record() {
+    let protected_env = WireEnv {
+        protect_views: true,
+        ..env()
+    };
+    let registry = assemble_registry_with_env(&protected_env);
+
+    let delete = registry
+        .get("delete_symbol")
+        .expect("delete_symbol registered");
+    let d = delete
+        .as_any()
+        .downcast_ref::<builtin::DeleteSymbolTool>()
+        .unwrap();
+    let write = registry.get("write_file").expect("write_file registered");
+    let w = write
+        .as_any()
+        .downcast_ref::<builtin::WriteFileTool>()
+        .unwrap();
+    let dv = d
+        .views
+        .as_ref()
+        .expect("delete_symbol bound to the shared record");
+    let wv = w
+        .views
+        .as_ref()
+        .expect("write_file bound to the shared record");
+    assert!(
+        Arc::ptr_eq(dv, wv),
+        "the fork shares one record with the writers"
+    );
+
+    let unprotected_registry = assemble_registry_with_env(&WireEnv {
+        protect_views: false,
+        ..env()
+    });
+    let ud_tool = unprotected_registry
+        .get("delete_symbol")
+        .expect("delete_symbol registered");
+    let ud = ud_tool
+        .as_any()
+        .downcast_ref::<builtin::DeleteSymbolTool>()
+        .unwrap();
+    assert!(ud.views.is_none());
+}
+
+#[test]
 fn the_conditional_surfaces_anchor_to_real_suppliers() {
     // The eight conditional faces (view image, web search, fetch chain,
     // install source, slash command, mcp connect and the two extension

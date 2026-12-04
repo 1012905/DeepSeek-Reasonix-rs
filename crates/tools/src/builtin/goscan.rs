@@ -1,0 +1,681 @@
+//! Hand-written Go top-level declaration scanner (delete_symbol.go
+//! `collectSymbols`). The Go oracle parses with `go/ast`; this crate stays
+//! pure Rust, so the scanner recognizes the declaration shapes delete_symbol
+//! removes — functions, methods, types, interfaces, const and var specs —
+//! and reports byte offsets into the exact source bytes the caller edits.
+//! Strings, runes, raw strings and comments are skipped so punctuation inside
+//! them never counts as a code bracket.
+
+#![forbid(unsafe_code)]
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TokKind {
+    Ident,
+    Punct,
+    Str,
+    Comment,
+    Newline,
+    Space,
+    Number,
+}
+
+#[derive(Debug, Clone)]
+struct Token {
+    kind: TokKind,
+    text: String,
+    start: usize,
+    end: usize,
+}
+
+/// One matched top-level symbol, mirroring `symbolMatch` in delete_symbol.go.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Symbol {
+    pub name: String,
+    pub kind: String,
+    pub parent: String,
+    pub start: usize,
+    pub doc_start: Option<usize>,
+    pub end: usize,
+    pub siblings: Vec<String>,
+    pub line: usize,
+}
+
+fn tokenize(src: &str) -> Vec<Token> {
+    let bytes = src.as_bytes();
+    let mut tokens = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        match c {
+            b' ' | b'\t' => {
+                let start = i;
+                while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
+                    i += 1;
+                }
+                tokens.push(Token {
+                    kind: TokKind::Space,
+                    text: src[start..i].to_owned(),
+                    start,
+                    end: i,
+                });
+            }
+            b'\n' => {
+                tokens.push(Token {
+                    kind: TokKind::Newline,
+                    text: "\n".to_owned(),
+                    start: i,
+                    end: i + 1,
+                });
+                i += 1;
+            }
+            b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'/' => {
+                let start = i;
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                tokens.push(Token {
+                    kind: TokKind::Comment,
+                    text: src[start..i].to_owned(),
+                    start,
+                    end: i,
+                });
+            }
+            b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'*' => {
+                let start = i;
+                i += 2;
+                while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(bytes.len());
+                tokens.push(Token {
+                    kind: TokKind::Comment,
+                    text: src[start..i].to_owned(),
+                    start,
+                    end: i,
+                });
+            }
+            b'"' => {
+                let start = i;
+                i += 1;
+                let mut escaped = false;
+                while i < bytes.len() {
+                    if escaped {
+                        escaped = false;
+                    } else if bytes[i] == b'\\' {
+                        escaped = true;
+                    } else if bytes[i] == b'"' {
+                        i += 1;
+                        break;
+                    }
+                    i += 1;
+                }
+                tokens.push(Token {
+                    kind: TokKind::Str,
+                    text: src[start..i].to_owned(),
+                    start,
+                    end: i,
+                });
+            }
+            b'`' => {
+                let start = i;
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'`' {
+                    i += 1;
+                }
+                i = (i + 1).min(bytes.len());
+                tokens.push(Token {
+                    kind: TokKind::Str,
+                    text: src[start..i].to_owned(),
+                    start,
+                    end: i,
+                });
+            }
+            b'\'' => {
+                let start = i;
+                i += 1;
+                let mut escaped = false;
+                while i < bytes.len() {
+                    if escaped {
+                        escaped = false;
+                    } else if bytes[i] == b'\\' {
+                        escaped = true;
+                    } else if bytes[i] == b'\'' {
+                        i += 1;
+                        break;
+                    }
+                    i += 1;
+                }
+                tokens.push(Token {
+                    kind: TokKind::Str,
+                    text: src[start..i].to_owned(),
+                    start,
+                    end: i,
+                });
+            }
+            b'A'..=b'Z' | b'a'..=b'z' | b'_' => {
+                let start = i;
+                while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                    i += 1;
+                }
+                tokens.push(Token {
+                    kind: TokKind::Ident,
+                    text: src[start..i].to_owned(),
+                    start,
+                    end: i,
+                });
+            }
+            b'0'..=b'9' => {
+                let start = i;
+                while i < bytes.len()
+                    && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'.' || bytes[i] == b'_')
+                {
+                    i += 1;
+                }
+                tokens.push(Token {
+                    kind: TokKind::Number,
+                    text: src[start..i].to_owned(),
+                    start,
+                    end: i,
+                });
+            }
+            _ => {
+                tokens.push(Token {
+                    kind: TokKind::Punct,
+                    text: src[i..i + 1].to_owned(),
+                    start: i,
+                    end: i + 1,
+                });
+                i += 1;
+            }
+        }
+    }
+    tokens
+}
+
+fn is_open(c: &str) -> bool {
+    matches!(c, "(" | "{" | "[")
+}
+
+fn close_for(c: &str) -> &'static str {
+    match c {
+        "(" => ")",
+        "{" => "}",
+        "[" => "]",
+        _ => "",
+    }
+}
+
+/// Finds the index of the punct matching the opener at `open`, respecting
+/// nested brackets. Strings and comments are already separate tokens.
+fn match_bracket(tokens: &[Token], open: usize) -> Option<usize> {
+    let want = close_for(tokens[open].text.as_str());
+    let mut depth = 1;
+    let mut i = open + 1;
+    while i < tokens.len() {
+        if tokens[i].kind == TokKind::Punct {
+            if tokens[i].text == tokens[open].text {
+                depth += 1;
+            } else if tokens[i].text == want {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Whether the next non-trivia token after `from` opens a brace block, so a
+/// newline before a body/struct/interface brace does not end the spec early.
+fn next_is_brace(tokens: &[Token], from: usize) -> bool {
+    let mut i = from;
+    while i < tokens.len() {
+        match tokens[i].kind {
+            TokKind::Space | TokKind::Newline | TokKind::Comment => i += 1,
+            _ => return tokens[i].text == "{",
+        }
+    }
+    false
+}
+
+fn line_of(src: &str, offset: usize) -> usize {
+    src[..offset.min(src.len())].matches('\n').count() + 1
+}
+
+struct Parser<'a> {
+    src: &'a str,
+    tokens: Vec<Token>,
+    i: usize,
+}
+
+impl<'a> Parser<'a> {
+    fn new(src: &'a str) -> Self {
+        Self {
+            src,
+            tokens: tokenize(src),
+            i: 0,
+        }
+    }
+
+    fn skip_trivia(&mut self) -> Option<(Option<usize>, bool)> {
+        // The pending doc comment is the comment group directly above the
+        // declaration; blank lines above it do not break the attachment.
+        let mut doc: Option<usize> = None;
+        while self.i < self.tokens.len() {
+            match self.tokens[self.i].kind {
+                TokKind::Space | TokKind::Newline => self.i += 1,
+                TokKind::Comment => {
+                    doc = Some(self.tokens[self.i].start);
+                    self.i += 1;
+                }
+                _ => break,
+            }
+        }
+        Some((doc, false))
+    }
+
+    fn next_punct_or_ident(&self, from: usize) -> Option<usize> {
+        let mut i = from;
+        while i < self.tokens.len() {
+            match self.tokens[i].kind {
+                TokKind::Space | TokKind::Newline | TokKind::Comment => i += 1,
+                _ => return Some(i),
+            }
+        }
+        None
+    }
+
+    fn parse_func(&mut self, doc: Option<usize>) -> Result<Symbol, String> {
+        self.i += 1; // `func`
+        let Some(mut j) = self.next_punct_or_ident(self.i) else {
+            return Err("parse: truncated func declaration".to_owned());
+        };
+        let mut parent = String::new();
+        if self.tokens[j].text == "(" {
+            let Some(close) = match_bracket(&self.tokens, j) else {
+                return Err("parse: unbalanced receiver parameter list".to_owned());
+            };
+            let mut receiver_idents: Vec<String> = Vec::new();
+            for t in &self.tokens[j + 1..close] {
+                if t.kind == TokKind::Ident {
+                    receiver_idents.push(t.text.clone());
+                }
+            }
+            // `(s *Server)` → idents [s, Server]; the type base is the last.
+            if let Some(base) = receiver_idents.last() {
+                parent = base.clone();
+            }
+            j = close;
+            self.i = close + 1;
+            j = self.next_punct_or_ident(self.i).unwrap_or(j);
+        }
+        let name_tok = &self.tokens[j];
+        if name_tok.kind != TokKind::Ident {
+            return Err("parse: func name is not an identifier".to_owned());
+        }
+        let name = name_tok.text.clone();
+        let start = name_tok.start;
+        self.i = j + 1;
+
+        // Parameter list.
+        if let Some(p) = self.next_punct_or_ident(self.i)
+            && self.tokens[p].text == "("
+        {
+            let Some(close) = match_bracket(&self.tokens, p) else {
+                return Err("parse: unbalanced parameter list".to_owned());
+            };
+            self.i = close + 1;
+        }
+
+        // Result type then optional body `{ ... }`.
+        let mut end = name_tok.end;
+        let mut k = self.i;
+        let mut brace: Option<usize> = None;
+        let mut depth = 0i32;
+        while k < self.tokens.len() {
+            let t = &self.tokens[k];
+            if t.kind == TokKind::Punct {
+                if is_open(&t.text) {
+                    depth += 1;
+                    if depth == 1 && t.text == "{" {
+                        brace = Some(k);
+                    }
+                } else if matches!(t.text.as_str(), ")" | "}" | "]") {
+                    depth -= 1;
+                }
+            }
+            if t.kind == TokKind::Newline && depth == 0 && !next_is_brace(&self.tokens, k + 1) {
+                break;
+            }
+            end = t.end;
+            k += 1;
+        }
+        if let Some(open) = brace
+            && let Some(close) = match_bracket(&self.tokens, open)
+        {
+            end = self.tokens[close].end;
+        }
+        self.i = k;
+
+        let kind = if parent.is_empty() { "func" } else { "method" };
+        Ok(Symbol {
+            name,
+            kind: kind.to_owned(),
+            parent,
+            start,
+            doc_start: doc,
+            end,
+            siblings: Vec::new(),
+            line: line_of(self.src, start),
+        })
+    }
+
+    fn parse_gen(&mut self, keyword: &str, doc: Option<usize>) -> Result<Vec<Symbol>, String> {
+        self.i += 1; // `type` | `const` | `var`
+        let Some(j) = self.next_punct_or_ident(self.i) else {
+            return Err(format!("parse: truncated {keyword} declaration"));
+        };
+        if self.tokens[j].text == "(" {
+            let Some(close) = match_bracket(&self.tokens, j) else {
+                return Err(format!("parse: unbalanced {keyword} group"));
+            };
+            let mut symbols = Vec::new();
+            let mut k = j + 1;
+            while k < close {
+                while k < close
+                    && matches!(
+                        self.tokens[k].kind,
+                        TokKind::Space | TokKind::Newline | TokKind::Comment
+                    )
+                {
+                    k += 1;
+                }
+                if k >= close {
+                    break;
+                }
+                // Split specs at a newline or semicolon at group depth 1.
+                let mut depth = 0i32;
+                let spec_start = k;
+                let mut spec_end = k;
+                let mut spec_doc: Option<usize> = None;
+                let mut newlines = 0;
+                while k < close {
+                    let t = &self.tokens[k];
+                    match t.kind {
+                        TokKind::Space => {}
+                        TokKind::Comment => {
+                            if spec_doc.is_none() && newlines == 0 {
+                                spec_doc = Some(t.start);
+                            }
+                        }
+                        TokKind::Newline => {
+                            newlines += 1;
+                            if depth == 0 && newlines > 0 {
+                                break;
+                            }
+                        }
+                        _ => {
+                            newlines = 0;
+                            if t.kind == TokKind::Punct && is_open(&t.text) {
+                                depth += 1;
+                            } else if t.kind == TokKind::Punct
+                                && matches!(t.text.as_str(), ")" | "}" | "]")
+                            {
+                                depth -= 1;
+                            }
+                        }
+                    }
+                    spec_end = k;
+                    k += 1;
+                }
+                if spec_start < spec_end {
+                    let (spec, _) =
+                        self.parse_spec(&self.tokens[spec_start..=spec_end], keyword, spec_doc)?;
+                    symbols.push(spec);
+                }
+            }
+            self.i = close + 1;
+            Ok(symbols)
+        } else {
+            let (spec, last) = self.parse_spec(&self.tokens[j..], keyword, doc)?;
+            self.i = j + last + 1;
+            Ok(vec![spec])
+        }
+    }
+
+    fn parse_spec(
+        &self,
+        toks: &[Token],
+        keyword: &str,
+        doc: Option<usize>,
+    ) -> Result<(Symbol, usize), String> {
+        let mut names: Vec<String> = Vec::new();
+        let mut k = 0;
+        loop {
+            while k < toks.len()
+                && matches!(
+                    toks[k].kind,
+                    TokKind::Space | TokKind::Newline | TokKind::Comment
+                )
+            {
+                k += 1;
+            }
+            if k >= toks.len() || toks[k].kind != TokKind::Ident {
+                break;
+            }
+            names.push(toks[k].text.clone());
+            k += 1;
+            while k < toks.len()
+                && matches!(
+                    toks[k].kind,
+                    TokKind::Space | TokKind::Newline | TokKind::Comment
+                )
+            {
+                k += 1;
+            }
+            if k < toks.len() && toks[k].text == "," {
+                k += 1;
+                continue;
+            }
+            break;
+        }
+        let Some(first) = names.first() else {
+            return Err(format!("parse: {keyword} spec has no name"));
+        };
+        let name = first.clone();
+        let start = toks
+            .iter()
+            .find(|t| t.kind == TokKind::Ident)
+            .expect("name ident")
+            .start;
+
+        let base_kind = if keyword == "type" {
+            "type"
+        } else if keyword == "const" {
+            "const"
+        } else {
+            "var"
+        };
+        let mut kind = base_kind.to_owned();
+        let mut end = start;
+
+        // Type or value expression: track brackets until a depth-0 newline.
+        let mut depth = 0i32;
+        let mut saw_interface = false;
+        let mut saw_struct = false;
+        while k < toks.len() {
+            let t = &toks[k];
+            if t.kind == TokKind::Punct {
+                if is_open(&t.text) {
+                    depth += 1;
+                } else if matches!(t.text.as_str(), ")" | "}" | "]") {
+                    depth -= 1;
+                }
+            }
+            if t.kind == TokKind::Ident && t.text == "interface" && depth == 0 {
+                saw_interface = true;
+            }
+            if t.kind == TokKind::Ident && t.text == "struct" && depth == 0 {
+                saw_struct = true;
+            }
+            if t.kind == TokKind::Newline && depth == 0 && !next_is_brace(toks, k + 1) {
+                break;
+            }
+            end = t.end;
+            k += 1;
+        }
+        if keyword == "type" && saw_interface {
+            kind = "interface".to_owned();
+        } else if keyword == "type" && saw_struct {
+            kind = "type".to_owned();
+        }
+
+        let last = k.saturating_sub(1);
+        Ok((
+            Symbol {
+                name,
+                kind,
+                parent: String::new(),
+                start,
+                doc_start: doc,
+                end,
+                siblings: names,
+                line: line_of(self.src, start),
+            },
+            last,
+        ))
+    }
+
+    fn run(&mut self) -> Result<Vec<Symbol>, String> {
+        let mut out = Vec::new();
+        while self.i < self.tokens.len() {
+            let (doc, _) = self.skip_trivia().unwrap_or((None, false));
+            if self.i >= self.tokens.len() {
+                break;
+            }
+            let (kind, text) = {
+                let t = &self.tokens[self.i];
+                (t.kind, t.text.clone())
+            };
+            match kind {
+                TokKind::Ident => match text.as_str() {
+                    "package" | "import" => self.skip_clause(),
+                    "func" => out.push(self.parse_func(doc)?),
+                    "type" | "const" | "var" => out.extend(self.parse_gen(&text, doc)?),
+                    other => return Err(format!("parse: unexpected top-level token `{other}`")),
+                },
+                TokKind::Punct => self.skip_clause(),
+                _ => self.i += 1,
+            }
+        }
+        Ok(out)
+    }
+
+    fn skip_clause(&mut self) {
+        if let Some(p) = self.next_punct_or_ident(self.i)
+            && self.tokens[p].text == "("
+            && let Some(close) = match_bracket(&self.tokens, p)
+        {
+            self.i = close + 1;
+            return;
+        }
+        let mut depth = 0i32;
+        while self.i < self.tokens.len() {
+            let t = &self.tokens[self.i];
+            if t.kind == TokKind::Punct {
+                if is_open(&t.text) {
+                    depth += 1;
+                } else if matches!(t.text.as_str(), ")" | "}" | "]") {
+                    depth -= 1;
+                }
+            }
+            if t.kind == TokKind::Newline && depth == 0 {
+                break;
+            }
+            self.i += 1;
+        }
+    }
+}
+
+/// Collects the top-level declarations of a Go source file. A malformed file
+/// the scanner cannot place returns a parse error, mirroring go/parser.
+pub fn collect_symbols(src: &str) -> Result<Vec<Symbol>, String> {
+    Parser::new(src).run()
+}
+
+/// Deletes the line range covering `[start, end)` (Go `deleteLines`): the
+/// range is expanded to whole lines, and an attached doc comment starts the
+/// range so it is not left orphaned above the next symbol.
+pub fn delete_lines(content: &str, start: usize, end: usize) -> String {
+    let bytes = content.as_bytes();
+    let mut line_start = start.min(bytes.len());
+    while line_start > 0 && bytes[line_start - 1] != b'\n' {
+        line_start -= 1;
+    }
+    let mut line_end = end.min(bytes.len());
+    while line_end < bytes.len() && bytes[line_end] != b'\n' {
+        line_end += 1;
+    }
+    if line_end < bytes.len() {
+        line_end += 1;
+    }
+    let mut out = String::with_capacity(content.len().saturating_sub(line_end - line_start));
+    out.push_str(&content[..line_start]);
+    out.push_str(&content[line_end..]);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_interface_group_alias_and_doc() {
+        let src = "\
+package example
+
+// Greeter greets.
+type Greeter interface {
+\tGreet() string
+}
+
+type (
+\tA struct{}
+\tB int
+)
+
+type Name = string
+
+const (
+\tX = 1
+\tY = 2
+)
+";
+        let syms = collect_symbols(src).expect("parse");
+        let by: std::collections::BTreeMap<&str, &Symbol> =
+            syms.iter().map(|s| (s.name.as_str(), s)).collect();
+
+        assert_eq!(by["Greeter"].kind, "interface");
+        assert!(
+            by["Greeter"].doc_start.is_some(),
+            "doc comment must attach to the interface"
+        );
+        assert_eq!(by["A"].kind, "type");
+        assert_eq!(by["B"].kind, "type");
+        assert_eq!(by["Name"].kind, "type");
+        assert_eq!(by["X"].kind, "const");
+        assert_eq!(by["Y"].kind, "const");
+        assert_eq!(syms.len(), 6);
+    }
+
+    #[test]
+    fn method_receiver_parent_is_the_type_base() {
+        let src = "package example\n\ntype Server struct{}\n\nfunc (s *Server) Start() {}\n";
+        let syms = collect_symbols(src).expect("parse");
+        let start = syms.iter().find(|s| s.name == "Start").expect("Start");
+        assert_eq!(start.kind, "method");
+        assert_eq!(start.parent, "Server");
+    }
+}
