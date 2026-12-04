@@ -199,6 +199,7 @@ fn program(kind: &str, name: &str) -> PendingProgram {
         detail: "detail".to_owned(),
         declaration: "hooks.x".to_owned(),
         files: Vec::new(),
+        digest: "digest-1".to_owned(),
     }
 }
 

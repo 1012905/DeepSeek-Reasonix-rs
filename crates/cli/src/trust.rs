@@ -5,6 +5,13 @@
 //! stores belong to the config package; this module decides what is offered,
 //! what `--allow-providers` withholds, and what the person is told either way.
 
+use std::path::Path;
+
+use reasonix_config::{
+    ProgramApprovalStore, ProgramStoreError, ProjectProgram, WorkspaceTrust,
+    project_grants::{ProjectGrantStore, ProjectGrantsError},
+};
+
 use crate::text::{
     TRUST_APPROVED, TRUST_CHOOSE_ONE, TRUST_NON_INTERACTIVE, TRUST_PROVIDER_HELD_BACK,
     TRUST_REVOKED, TRUST_SCOPE, TRUST_UNKNOWN_ARG,
@@ -59,6 +66,8 @@ pub struct PendingProgram {
     pub detail: String,
     pub declaration: String,
     pub files: Vec<String>,
+    /// Content digest the approval record keys on; the scanner fills it.
+    pub digest: String,
 }
 
 impl PendingProgram {
@@ -66,6 +75,18 @@ impl PendingProgram {
     /// own address.
     pub fn hands_over_api_key(&self) -> bool {
         matches!(self.kind.as_str(), "provider" | "endpoint")
+    }
+
+    /// The persisted approval entry the store records for this program.
+    pub fn to_project_program(&self) -> ProjectProgram {
+        ProjectProgram {
+            kind: self.kind.clone(),
+            name: self.name.clone(),
+            detail: self.detail.clone(),
+            declaration: self.declaration.clone(),
+            files: self.files.clone(),
+            digest: self.digest.clone(),
+        }
     }
 }
 
@@ -179,9 +200,62 @@ pub fn plan_trust(
     plan
 }
 
+/// A persisted store the plan could not reach.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TrustApplyError {
+    /// The program-approval record could not be read or written.
+    Programs(ProgramStoreError),
+    /// The workspace grant record could not be read or written.
+    Grants(ProjectGrantsError),
+}
+
+impl std::fmt::Display for TrustApplyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TrustApplyError::Programs(err) => write!(f, "approve: {err}"),
+            TrustApplyError::Grants(err) => write!(f, "trust: {err}"),
+        }
+    }
+}
+
+impl std::error::Error for TrustApplyError {}
+
+/// Opens the persisted program-approval and grant stores under `home` and
+/// applies what the plan decided (trust.go:40-51,98-112). The pending-program
+/// scan and the interactive prompts stay host/assembly-owned; this slice owns
+/// the store call site the plan reaches.
+pub fn apply_plan(home: &Path, root: &str, plan: &TrustPlan) -> Result<(), TrustApplyError> {
+    let programs = ProgramApprovalStore::new(home);
+    let grants = ProjectGrantStore::new(home);
+    if plan.revokes {
+        programs.revoke(root).map_err(TrustApplyError::Programs)?;
+        grants
+            .set_trust(root, WorkspaceTrust::Undecided)
+            .map_err(TrustApplyError::Grants)?;
+        return Ok(());
+    }
+    if !plan.approve.is_empty() {
+        let approved: Vec<ProjectProgram> = plan
+            .approve
+            .iter()
+            .map(PendingProgram::to_project_program)
+            .collect();
+        programs
+            .approve(root, &approved)
+            .map_err(TrustApplyError::Programs)?;
+    }
+    if plan.trusts_folder {
+        grants
+            .set_trust(root, WorkspaceTrust::Trusted)
+            .map_err(TrustApplyError::Grants)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     fn program(kind: &str, name: &str) -> PendingProgram {
         PendingProgram {
@@ -190,7 +264,15 @@ mod tests {
             detail: "runs a command".to_owned(),
             declaration: "hooks.pre_commit".to_owned(),
             files: vec![".reasonix/hooks.toml".to_owned()],
+            digest: "digest-1".to_owned(),
         }
+    }
+
+    fn test_home(name: &str) -> PathBuf {
+        let home = std::env::temp_dir().join(format!("reasonix-cli-trust-{name}"));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).expect("home");
+        home
     }
 
     fn yes() -> TrustOptions {
@@ -404,5 +486,109 @@ mod tests {
         assert_eq!(plan.code, 0);
         assert!(plan.approve.is_empty());
         assert_eq!(plan.held.len(), 1);
+    }
+
+    #[test]
+    fn approve_persists_the_plan_and_marks_the_folder_trusted() {
+        let home = test_home("approve");
+        let root = home.join("workspace");
+        std::fs::create_dir_all(&root).expect("root");
+        let root = root.to_string_lossy().into_owned();
+        let plan = plan_trust(
+            &yes(),
+            &root,
+            true,
+            TrustState::Undecided,
+            vec![program("hook", "lint")],
+            false,
+            TrustAnswers::default(),
+        );
+        apply_plan(&home, &root, &plan).expect("apply");
+
+        let programs = ProgramApprovalStore::new(&home);
+        let grants = ProjectGrantStore::new(&home);
+        let approved = plan.approve[0].to_project_program();
+        assert!(programs.approved(&root, &approved).expect("read back"));
+        assert_eq!(grants.workspace_trust(&root), WorkspaceTrust::Trusted);
+    }
+
+    #[test]
+    fn held_back_endpoints_are_never_persisted() {
+        let home = test_home("held");
+        let root = home.join("workspace");
+        std::fs::create_dir_all(&root).expect("root");
+        let root = root.to_string_lossy().into_owned();
+        let plan = plan_trust(
+            &yes(),
+            &root,
+            true,
+            TrustState::Undecided,
+            vec![program("hook", "lint"), program("provider", "acme")],
+            false,
+            TrustAnswers::default(),
+        );
+        apply_plan(&home, &root, &plan).expect("apply");
+
+        let programs = ProgramApprovalStore::new(&home);
+        let local = plan.approve[0].to_project_program();
+        let held = plan.held[0].to_project_program();
+        assert!(programs.approved(&root, &local).expect("local persisted"));
+        assert!(!programs.approved(&root, &held).expect("held not persisted"));
+    }
+
+    #[test]
+    fn revoke_clears_approvals_and_forgets_the_trust() {
+        let home = test_home("revoke");
+        let root = home.join("workspace");
+        std::fs::create_dir_all(&root).expect("root");
+        let root = root.to_string_lossy().into_owned();
+        let approved = plan_trust(
+            &yes(),
+            &root,
+            true,
+            TrustState::Undecided,
+            vec![program("hook", "lint")],
+            false,
+            TrustAnswers::default(),
+        );
+        apply_plan(&home, &root, &approved).expect("apply");
+
+        let revoked = plan_trust(
+            &TrustOptions {
+                revoke: true,
+                ..TrustOptions::default()
+            },
+            &root,
+            true,
+            TrustState::Trusted,
+            vec![program("hook", "lint")],
+            false,
+            TrustAnswers::default(),
+        );
+        apply_plan(&home, &root, &revoked).expect("revoke");
+
+        let programs = ProgramApprovalStore::new(&home);
+        let grants = ProjectGrantStore::new(&home);
+        let local = approved.approve[0].to_project_program();
+        assert!(!programs.approved(&root, &local).expect("cleared"));
+        assert_eq!(grants.workspace_trust(&root), WorkspaceTrust::Undecided);
+    }
+
+    #[test]
+    fn a_blank_home_reports_the_store_as_unavailable() {
+        let plan = plan_trust(
+            &yes(),
+            "/w",
+            true,
+            TrustState::Undecided,
+            vec![program("hook", "lint")],
+            false,
+            TrustAnswers::default(),
+        );
+        let err = apply_plan(Path::new(""), "/w", &plan).expect_err("unavailable");
+        assert!(matches!(
+            err,
+            TrustApplyError::Programs(ProgramStoreError::Unavailable)
+        ));
     }
 }
