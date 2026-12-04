@@ -184,7 +184,7 @@ fn secure_path_supports_absolute_targets_without_root() {
     remove(unrooted, &destination).unwrap();
     assert!(!path_exists(unrooted, &destination).unwrap());
 
-    let empty = temp.path().join("empty");
+    let empty = base.join("empty");
     fs::create_dir(&empty).unwrap();
     remove(unrooted, &empty).unwrap();
     assert!(!empty.exists());
