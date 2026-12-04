@@ -406,7 +406,9 @@ pub mod sessiondata;
 
 pub use divergences::{Divergence, DivergenceStatus, divergences, is_unregistered_delegator};
 pub use fileviews::{FileViews, fork_file_views};
-pub use productdocs::{Catalog, DocsTool, docs_tool, load_catalog};
+pub use productdocs::{
+    Catalog, DocsTool, Manifest, docs_tool, embedded_entries, load_catalog, load_embedded_catalog,
+};
 pub use sessiondata::{CODE_SCHEDULE_STATE_WRITE, CODE_TRUSTED_STATE_WRITE, SessionDataGuard};
 
 // wave40-a: TOOL-038 capability catalog/ledger/audit + routing/semantic router,
