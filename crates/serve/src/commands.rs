@@ -382,8 +382,10 @@ mod tests {
     fn dead_controller() -> Arc<TurnController> {
         TurnController::new(TurnControllerParts {
             config: AgentConfig::default(),
-            client: build_client(&ClientConfig::new("t", "http://127.0.0.1:1", "m"))
-                .expect("client builds"),
+            provider: std::sync::Arc::new(
+                build_client(&ClientConfig::new("t", "http://127.0.0.1:1", "m"))
+                    .expect("client builds"),
+            ),
             registry: Arc::new(Registry::new()),
             sink: Arc::new(BlackHole),
             workspace_root: ".".to_owned(),

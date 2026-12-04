@@ -207,7 +207,8 @@ async fn controller(
     approval: Option<ApprovalConfig>,
 ) -> Arc<TurnController> {
     let config = ClientConfig::new("relay", base, "m");
-    let client = build_client(&config).expect("client");
+    let provider: std::sync::Arc<dyn reasonix_provider::Provider> =
+        std::sync::Arc::new(build_client(&config).expect("client"));
     let registry = Arc::new(assemble_registry_with_env(&WireEnv {
         workspace_root: adapter.state_store().dir.to_string_lossy().into_owned(),
         memory_store: Some(adapter.clone()),
@@ -219,7 +220,7 @@ async fn controller(
             system_prompt: "You are the test kernel.".to_owned(),
             ..AgentConfig::default()
         },
-        client,
+        provider,
         registry,
         sink,
         workspace_root: String::new(),

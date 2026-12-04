@@ -246,7 +246,8 @@ pub async fn fixture_with_config(
 ) -> Fixture {
     let mut cfg = ClientConfig::new("relay", base, "m");
     cfg.api_key = "k".to_owned();
-    let client = build_client(&cfg).expect("build client");
+    let client: Arc<dyn reasonix_provider::Provider> =
+        Arc::new(build_client(&cfg).expect("build client"));
     let mut config = config;
     if config.model_ref.is_empty() {
         config.model_ref = "relay/m".to_owned();
@@ -266,6 +267,8 @@ pub async fn fixture_with_config(
         session.clone(),
         recorder.clone() as Arc<dyn Sink>,
     );
+    // The provider is held behind the host port; the concrete client above
+    // only backs this test fixture.
     Fixture {
         agent: Arc::new(agent),
         recorder,

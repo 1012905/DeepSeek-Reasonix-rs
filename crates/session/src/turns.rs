@@ -22,7 +22,7 @@ use reasonix_agent::sink::Sink;
 use reasonix_agent::{Agent, TurnError};
 use reasonix_contract::eventwire::event::Event;
 use reasonix_contract::eventwire::extension::ExtensionSurface;
-use reasonix_provider::Client;
+use reasonix_provider::Provider;
 use reasonix_state::checkpoint::{
     CaptureSource, MutationObserver, ObserverOptions, RewindResult, Store,
 };
@@ -59,7 +59,7 @@ impl MutationObserverSeam for CheckpointObserverAdapter {
 /// its completion fan out through one chain.
 pub struct TurnControllerParts {
     pub config: AgentConfig,
-    pub client: Client,
+    pub provider: Arc<dyn Provider>,
     pub registry: Arc<Registry>,
     pub sink: Arc<dyn Sink>,
     pub workspace_root: String,
@@ -198,7 +198,7 @@ impl TurnController {
     pub fn new(parts: TurnControllerParts) -> Arc<Self> {
         let TurnControllerParts {
             mut config,
-            client,
+            provider,
             registry,
             sink,
             workspace_root,
@@ -217,7 +217,7 @@ impl TurnController {
         let session = Arc::new(Session::new(&config.system_prompt));
         let agent = Arc::new(Agent::new(
             config,
-            client,
+            provider,
             registry,
             session.clone(),
             sink.clone(),

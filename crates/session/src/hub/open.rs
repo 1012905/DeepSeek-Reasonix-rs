@@ -115,9 +115,11 @@ impl Hub {
 
         let mut client_cfg = ClientConfig::new("", endpoint, &model);
         client_cfg.api_key = machine.spec.api_key.clone();
-        let client = build_client(&client_cfg).map_err(|err| HubRefusal::ProviderConfig {
-            message: err.to_string(),
-        })?;
+        let provider: Arc<dyn reasonix_provider::Provider> = Arc::new(
+            build_client(&client_cfg).map_err(|err| HubRefusal::ProviderConfig {
+                message: err.to_string(),
+            })?,
+        );
 
         let kit = machine.kit.kit();
         // Go `SessionDirFor(root)`: the workspace's own transcript
@@ -161,7 +163,7 @@ impl Hub {
                 system_prompt: machine.spec.system_prompt.clone(),
                 ..AgentConfig::default()
             },
-            client,
+            provider,
             registry: open_registry(memory.clone(), &root, memory_policy),
             sink: kit.sink,
             workspace_root: root.clone(),

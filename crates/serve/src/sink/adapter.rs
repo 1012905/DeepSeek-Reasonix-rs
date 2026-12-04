@@ -217,7 +217,8 @@ mod tests {
         });
         let mut cfg = ClientConfig::new("relay", &format!("http://{addr}"), "m");
         cfg.api_key = "k".to_owned();
-        let client = build_client(&cfg).expect("build client");
+        let provider: std::sync::Arc<dyn reasonix_provider::Provider> =
+            std::sync::Arc::new(build_client(&cfg).expect("build client"));
 
         let recorder = Recorder::shared();
         let pipeline = coalesce(
@@ -232,7 +233,7 @@ mod tests {
                 retry_backoff: Some(Duration::ZERO),
                 ..AgentConfig::default()
             },
-            client,
+            provider,
             Arc::new(Registry::new()),
             // The controller-shaped session: the transcript opens with the
             // cache-stable prompt (Go: NewSession(b.prompt.prompt)), and the

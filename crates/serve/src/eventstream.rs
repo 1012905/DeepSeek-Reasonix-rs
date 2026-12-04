@@ -786,7 +786,9 @@ mod tests {
         cfg.api_key = "k".to_owned();
         TurnController::new(TurnControllerParts {
             config: reasonix_agent::config::AgentConfig::default(),
-            client: reasonix_provider::config::build_client(&cfg).expect("client builds"),
+            provider: std::sync::Arc::new(
+                reasonix_provider::config::build_client(&cfg).expect("client builds"),
+            ),
             registry: Arc::new(reasonix_tools::Registry::new()),
             sink: Arc::new(reasonix_agent::sink::Discard),
             workspace_root: ".".to_owned(),
