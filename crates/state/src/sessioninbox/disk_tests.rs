@@ -131,7 +131,9 @@ fn empty_snapshot_serializes_items_as_null() {
     assert_eq!(value["items"], serde_json::Value::Null);
 }
 
-#[cfg(unix)]
+// APFS refuses to create a name that is not valid UTF-8 (EILSEQ), so this
+// path-unit property cannot be staged on macOS.
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn open_preserves_non_utf8_session_path_units() {
     use std::ffi::{OsStr, OsString};

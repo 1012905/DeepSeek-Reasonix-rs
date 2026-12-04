@@ -168,9 +168,13 @@ fn secure_path_rename_creates_destination_directories() {
 
 #[test]
 fn secure_path_supports_absolute_targets_without_root() {
+    // The unrooted mode refuses to walk through any symlink component, and on
+    // macOS every temp path starts under the `/var` -> `/private/var` alias.
+    // Resolve the alias first so the test exercises the mode, not the alias.
     let temp = tempfile::tempdir().unwrap();
-    let source = temp.path().join("source.txt");
-    let destination = temp.path().join("destination.txt");
+    let base = fs::canonicalize(temp.path()).unwrap();
+    let source = base.join("source.txt");
+    let destination = base.join("destination.txt");
     let unrooted = Path::new("");
 
     write_new_file(unrooted, &source, b"unrooted", 0o600).unwrap();
@@ -180,7 +184,7 @@ fn secure_path_supports_absolute_targets_without_root() {
     remove(unrooted, &destination).unwrap();
     assert!(!path_exists(unrooted, &destination).unwrap());
 
-    let empty = temp.path().join("empty");
+    let empty = base.join("empty");
     fs::create_dir(&empty).unwrap();
     remove(unrooted, &empty).unwrap();
     assert!(!empty.exists());

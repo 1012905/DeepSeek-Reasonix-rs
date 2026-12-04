@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use sha2::{Digest, Sha256};
 
@@ -370,6 +371,16 @@ fn a_same_size_rewrite_invalidates_ready() {
 
     let rewritten = PRICED.replace("100", "900");
     fs::write(&path, format!("{rewritten}\n")).expect("rewrite");
+    // The property is "an older index is not ready for newer bytes". A rewrite
+    // of the same size may land inside the filesystem's timestamp granularity,
+    // so the newer stamp is stated rather than hoped for.
+    let newer = SystemTime::now() + Duration::from_secs(2);
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .expect("open for stamp")
+        .set_modified(newer)
+        .expect("stamp");
     assert!(
         !catalog.ready(&dir.path().to_string_lossy(), &days),
         "a same-size rewrite stayed ready"

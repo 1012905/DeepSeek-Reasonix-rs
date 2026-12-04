@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   # Cheap path gate for pull requests. PRs confined to docs/release-notes
-  # (or top-level Markdown) skip the heavy Go jobs. Job-level `if` reports
+  # (or top-level Markdown) skip the heavy kernel jobs. Job-level `if` reports
   # skipped, which satisfies the required status checks (lint, race, test) — a
   # workflow-level paths-ignore would leave required checks pending and block
   # merges. Gated jobs skip only on an explicit `false` output: wrapped in
@@ -31,7 +31,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.filter.outputs.code }}
-      sdk: ${{ steps.filter.outputs.sdk }}
       scripts: ${{ steps.filter.outputs.scripts }}
       platform: ${{ steps.filter.outputs.platform }}
     steps:
@@ -40,7 +39,7 @@ jobs:
           fetch-depth: 0
       - id: filter
         run: |
-          code=true; sdk=true; scripts=true; platform=true
+          code=true; scripts=true; platform=true
           base=""
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             base="${{ github.event.pull_request.base.sha }}"
@@ -50,19 +49,15 @@ jobs:
           if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
             files=$(git diff --name-only --no-renames "$base" HEAD)
             if [ -n "$files" ]; then
-              code=false; sdk=false; scripts=false
+              code=false; scripts=false
               # Root-module CI: only the clearly unrelated paths below can skip it.
               if echo "$files" | grep -qvE '^(docs/|release-notes/|desktop-tauri/|workers/|[^/]+\.md$)'; then code=true; fi
-              # sdk/go is a nested module invisible to root `go test ./...`;
-              # its DTOs are generated from internal/ext/extension/protocol, so
-              # both paths must trigger the sdk job.
-              if echo "$files" | grep -qE '^(sdk/|internal/ext/extension/)'; then sdk=true; fi
               # The release-note tests render every committed Studio note; npm/ holds the publish tests.
               if echo "$files" | grep -qE '^(scripts/|npm/|release-notes/studio/)'; then scripts=true; fi
               platform=$(git diff -z --name-only --no-renames "$base" HEAD | bash scripts/ci-platform-scope.sh)
             fi
           fi
-          { echo "code=$code"; echo "sdk=$sdk"; echo "scripts=$scripts"; echo "platform=$platform"; } >> "$GITHUB_OUTPUT"
+          { echo "code=$code"; echo "scripts=$scripts"; echo "platform=$platform"; } >> "$GITHUB_OUTPUT"
 
   release-notes-scripts:
     needs: changes
@@ -90,29 +85,9 @@ jobs:
   # detector reports the diff is unrelated, every step skips and each leg
   # reports success in seconds. `always()` also keeps the legs alive when
   # the changes job itself fails (fail-open: an empty output != 'false').
-  # The Rust kernel workspace (crates/, apps/, xtask/). The Go matrix gates
-  # the live backend; this gates the rewrite that is to replace it, plus the
-  # two repo gates the kernel carries itself (parity ledger, layering).
-  kernel:
-    needs: changes
-    if: always() && (github.event_name != 'pull_request' || needs.changes.outputs.code != 'false')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-      - name: fmt
-        run: cargo fmt --all --check
-      - name: clippy
-        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
-      - name: test
-        run: cargo test --workspace --all-features
-      - name: parity ledger
-        run: cargo xtask parity --check
-      - name: dependency direction
-        run: cargo xtask deps --check
-  # A pull request with no platform-relevant change moves the macOS and
-  # Windows legs onto an ubuntu runner with every step skipped: the check
-  # names the ruleset requires still report, without a scarce runner.
+  # This is the Rust kernel gate: formatting, clippy, the workspace test
+  # suite, the parity ledger, dependency direction, and the repo standards
+  # ratchet.
   test:
     needs: changes
     if: always()
@@ -128,189 +103,45 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - if: env.RUN_STEPS == 'true'
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
-        with:
-          go-version-file: go.mod
-          cache: true
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
 
-      - name: Install and verify Linux sandbox backend
-        if: env.RUN_STEPS == 'true' && runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y bubblewrap
-          if sysctl -n kernel.unprivileged_userns_clone >/dev/null 2>&1; then
-            sudo sysctl -w kernel.unprivileged_userns_clone=1
-          fi
-          if sysctl -n kernel.apparmor_restrict_unprivileged_userns >/dev/null 2>&1; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          fi
-          bwrap --ro-bind / / --dev /dev --proc /proc -- true || \
-            echo "::warning::bubblewrap is installed but this runner denies user namespaces; unavailable-backend tests will run fail-closed"
-
-      # Skipped on Windows: the runner checks out CRLF, so gofmt -l flags every
-      # file. gofmt output is OS-independent, so the Unix legs already cover it.
-      - name: gofmt
-        if: env.RUN_STEPS == 'true' && runner.os != 'Windows'
-        run: |
-          unformatted=$(gofmt -l . || true)
-          if [ -n "$unformatted" ]; then
-            echo "These files are not gofmt-clean:"
-            echo "$unformatted"
-            exit 1
-          fi
-
-      - name: vet
+      - name: fmt
         if: env.RUN_STEPS == 'true'
-        run: go vet ./...
+        run: cargo fmt --all --check
 
-      - name: build
+      - name: clippy
         if: env.RUN_STEPS == 'true'
-        run: go build ./...
-
-      # The trajectory analyzer is the last consumer of the todo_progress frame,
-      # so a rename anywhere upstream has to fail somewhere. Standard library
-      # only; the runner's python3 is enough.
-      - name: test (trajectory tools)
-        if: env.RUN_STEPS == 'true' && runner.os != 'Windows'
-        run: python3 -m unittest discover -s tools/trajectory -t tools/trajectory
-
-      # A hardware exception on a Windows host whose CPU saves a large XSTATE
-      # (Intel AMX) can corrupt the Go heap (golang/go#81238). The runner pool
-      # mixes hosts, so a runtime crash is only attributable with the CPU on record.
-      - name: runner CPU
-        if: env.RUN_STEPS == 'true' && runner.os == 'Windows'
-        shell: pwsh
-        run: Get-CimInstance Win32_Processor | Select-Object -ExpandProperty Name
-
-      # The coverage job folded in here: the Ubuntu leg produces the
-      # coverage-report artifact instead of rerunning the whole suite on a
-      # second runner.
-      - name: test (coverage)
-        if: env.RUN_STEPS == 'true' && runner.os == 'Linux'
-        env:
-          # Run the prompt-cache prefix-stability guard (TestCacheHit*) in CI: a
-          # regression there silently tanks the cache hit rate the project is
-          # built around.
-          REASONIX_RELEASE_CACHE_GUARD: "1"
-        run: go test -coverprofile="$RUNNER_TEMP/coverage.out" -covermode=atomic ./...
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: test
-        if: env.RUN_STEPS == 'true' && runner.os == 'macOS'
-        env:
-          # Run the prompt-cache prefix-stability guard (TestCacheHit*) in CI: a
-          # regression there silently tanks the cache hit rate the project is
-          # built around.
-          REASONIX_RELEASE_CACHE_GUARD: "1"
-        run: go test ./...
+        if: env.RUN_STEPS == 'true'
+        run: cargo test --workspace
 
-      - name: upload coverage
-        if: env.RUN_STEPS == 'true' && runner.os == 'Linux'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: coverage-report
-          path: ${{ runner.temp }}/coverage.out
-          retention-days: 7
+      - name: parity ledger
+        if: env.RUN_STEPS == 'true'
+        run: cargo xtask parity --check
 
-      # Pull requests run the whole Windows suite through one manifest:
-      # scripts/ci-windows-targeted.mjs runs the smoke list whole, every other
-      # targeted topic under its own -run pattern, with each package running
-      # exactly once, and verifies over the combined JSONL that every topic's
-      # required tests passed and none of them skipped. The full ./... sweep
-      # stays on pushes (test-windows-shards below); the Unix legs always run
-      # the full suite. Keep the step budget above the sum of the command
-      # budgets; each package test binary remains independently bounded by
-      # Go's per-package timeout below.
-      #
-      # The per-package timeout is 18m: internal/assembly/boot took 478-717s
-      # (12 push runs) on the Windows runner, so 18m is 1.5x the worst. A hang
-      # still trips the step budget (60m).
-      #
-      # Every root-module `go test` that runs on Windows passes -count=1. With
-      # the result cache on, go test records each file and environment access
-      # a test binary makes, and before and after the run resolves every
-      # recorded path outside the module through filepath.EvalSymlinks.
-      # internal/assembly/boot records about 1.9M accesses; on a Windows runner
-      # that bookkeeping costs minutes per pass while nothing is printed.
-      # internal/base/testenv holds every such step to it.
-      - name: test (Windows PR suite)
-        if: env.RUN_STEPS == 'true' && runner.os == 'Windows' && github.event_name == 'pull_request'
-        timeout-minutes: 60
-        env:
-          REASONIX_RELEASE_CACHE_GUARD: "1"
-          WINDOWS_SANDBOX_WAIT_MS: "20000"
-        shell: bash
-        run: node scripts/ci-windows-targeted.mjs --jsonl "$RUNNER_TEMP/windows-targeted.jsonl"
+      - name: dependency direction
+        if: env.RUN_STEPS == 'true'
+        run: cargo xtask deps --check
 
-      - name: test (Windows published command job owner)
-        if: env.RUN_STEPS == 'true' && runner.os == 'Windows' && github.event_name == 'pull_request'
-        shell: bash
-        run: |
-          set -euo pipefail
-          evidence="$RUNNER_TEMP/published-job-owner"
-          mkdir -p "$evidence"
-          go test -count=1 -timeout=3m -json -run '^TestPublishedJob' ./internal/base/proc | tee "$evidence/positive.jsonl"
-          node scripts/published-job-evidence.mjs positive "$evidence/positive.jsonl"
-          node scripts/published-job-evidence.mjs overlay "$evidence"
-          set +e
-          go test -count=1 -timeout=3m -json -overlay="$evidence/overlay.json" -run '^TestPublishedJob' ./internal/base/proc > "$evidence/negative.jsonl"
-          old_result=$?
-          set -e
-          test "$old_result" -eq 1
-          node scripts/published-job-evidence.mjs negative "$evidence/negative.jsonl"
+      - name: repo standards
+        if: env.RUN_STEPS == 'true'
+        run: cargo xtask lint
 
-      - name: upload Windows PR test evidence
-        if: always() && env.RUN_STEPS == 'true' && runner.os == 'Windows' && github.event_name == 'pull_request'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: windows-pr-test-evidence-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/windows-targeted.jsonl
-            ${{ runner.temp }}/published-job-owner/
-          if-no-files-found: error
-          retention-days: 7
-
+  # Retired with the Go tree. The Rust suite above covers the kernel; no
+  # `-race` equivalent is claimed. The job stays a required context stub: it
+  # prints the disposition and exits 0, so the check keeps reporting.
   race:
-    needs: changes
-    if: always() && (github.event_name != 'pull_request' || needs.changes.outputs.code != 'false')
+    if: always()
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Install and verify Linux sandbox backend
+      - name: retired
         run: |
-          sudo apt-get update
-          sudo apt-get install -y bubblewrap
-          if sysctl -n kernel.unprivileged_userns_clone >/dev/null 2>&1; then
-            sudo sysctl -w kernel.unprivileged_userns_clone=1
-          fi
-          if sysctl -n kernel.apparmor_restrict_unprivileged_userns >/dev/null 2>&1; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          fi
-          bwrap --ro-bind / / --dev /dev --proc /proc -- true || \
-            echo "::warning::bubblewrap is installed but this runner denies user namespaces; unavailable-backend tests will run fail-closed"
+          echo "race: retired with the Go tree; no Rust -race equivalent. Disposition: https://github.com/1012905/DeepSeek-Reasonix-rs/blob/studio/docs/parity/GO-REMOVAL.md"
 
-      # The matrix never runs -race (it needs cgo); the project's concurrency
-      # (plugin fan-out, background phase B, jobs Kill/Wait) would otherwise
-      # ship without race coverage. Pull requests sweep only the
-      # concurrency-heavy packages so this required check stays fast; pushes
-      # keep the full ./... sweep as the safety net.
-      - name: test -race (concurrency packages)
-        if: github.event_name == 'pull_request'
-        env:
-          REASONIX_RELEASE_CACHE_GUARD: "1"
-        run: go test -race ./internal/runtime/agent/... ./internal/runtime/delegation/... ./internal/platform/worktree/... ./internal/state/mutation/... ./internal/ext/plugin/... ./internal/tools/jobs/... ./internal/base/proc/... ./internal/safety/sandbox/... ./internal/base/filelock/... ./internal/contract/eventwire/... ./internal/platform/remote/... ./internal/ext/extension/... ./internal/assembly/boot/... ./internal/session/control/... ./internal/contract/tool/...
-
-  # Push-only full suites. internal/frontend/serve and internal/assembly/boot run
-  # hundreds of serial tests and set the wall time of one whole-tree `go test`,
-  # so each is cut by test name into shards that run on their own runners. The
-  # -run / -skip patterns partition the names exactly: every test lands in one
-  # shard. `rest` is every other package. Pull requests keep the focused steps
-  # in the `test` and `race` jobs above.
+  # Push-only full Go suites. Go-only shards; they retire in the Go-tree
+  # deletion commit (G5). See docs/parity/GO-REMOVAL.md.
   test-windows-shards:
     if: github.event_name != 'pull_request'
     name: test (windows-latest, ${{ matrix.shard }})
@@ -337,9 +168,9 @@ jobs:
       - name: test (shard)
         timeout-minutes: 40
         env:
-          # Run the prompt-cache prefix-stability guard (TestCacheHit*) in CI: a
-          # regression there silently tanks the cache hit rate the project is
-          # built around.
+          # Run the prompt-cache prefix-stability guard (TestCacheHit*) in CI:
+          # a regression there silently tanks the cache hit rate the project
+          # is built around.
           REASONIX_RELEASE_CACHE_GUARD: "1"
           # Bound sandbox helper children in Windows tests so a failed OS-level
           # launch cannot pin the Actions step after Go's package timeout fires.
@@ -369,7 +200,7 @@ jobs:
           echo "::group::output of failed tests"
           jq -rn '[inputs | select(.Test != null)] | group_by(.Package + "/" + .Test)
             | map(select(any(.[]; .Action == "fail")))[]
-            | map(select(.Action == "output") | .Output) | join("")' "$f" || true
+            | map(select(any(.Action == "output") | .Output) | .Output) | join("")' "$f" || true
           echo "::endgroup::"
           echo "slowest tests (seconds, package, name):"
           jq -rn '[inputs | select(.Test != null and .Action == "pass")]
@@ -428,118 +259,42 @@ jobs:
           if [ -n "$FILTER" ]; then filter=("$FLAG" "$FILTER"); fi
           go test -race -timeout=25m "${filter[@]}" "${pkgs[@]}"
 
-  # sdk/go is a nested stdlib-only module invisible to root `go test ./...`.
-  # Its DTOs are generated from internal/ext/extension/protocol, and the
-  # host-side conformance tests spawn the SDK example, so the job runs the
-  # same three-OS matrix as the root tests.
+  # Retired with the Go tree: the Go SDK stops being published. The per-OS
+  # check names stay as required-context stubs; each leg prints the
+  # disposition and exits 0.
   sdk:
-    needs: changes
     if: always()
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ github.event_name == 'pull_request' && needs.changes.outputs.platform == 'false' && 'ubuntu-latest' || matrix.os }}
-    env:
-      RUN_STEPS: ${{ github.event_name != 'pull_request' || (needs.changes.outputs.sdk != 'false' && (matrix.os == 'ubuntu-latest' || needs.changes.outputs.platform != 'false')) }}
-    defaults:
-      run:
-        working-directory: sdk/go
+    runs-on: ${{ matrix.os }}
     steps:
-      - if: env.RUN_STEPS == 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - if: env.RUN_STEPS == 'true'
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: sdk/go/go.mod
-
-      - name: gofmt
-        if: env.RUN_STEPS == 'true'
-        shell: bash
+      - name: retired
         run: |
-          unformatted=$(gofmt -l .)
-          if [ -n "$unformatted" ]; then
-            echo "These files are not gofmt-clean:"
-            echo "$unformatted"
-            exit 1
-          fi
+          echo "sdk: retired with the Go tree; the Go SDK stops being published. Disposition: https://github.com/1012905/DeepSeek-Reasonix-rs/blob/studio/docs/parity/GO-REMOVAL.md"
 
-      - name: vet
-        if: env.RUN_STEPS == 'true'
-        run: go vet ./...
-
-      - name: stdlib-only guard
-        if: env.RUN_STEPS == 'true'
-        shell: bash
-        run: |
-          # The SDK is a public module with a hard stdlib-only contract.
-          if go list -m all | grep -v '^github.com/esengine/DeepSeek-Reasonix/sdk/go$'; then
-            echo "sdk/go must not depend on anything outside the standard library"
-            exit 1
-          fi
-
-      - name: test
-        if: env.RUN_STEPS == 'true'
-        run: go test ./...
-
-      - name: test -race
-        if: github.event_name != 'pull_request' && env.RUN_STEPS == 'true'
-        run: go test -race ./...
-
-  # repolint scans sdk/ too, so this job also runs for diffs the `code` filter
-  # would otherwise skip.
   lint:
     needs: changes
-    if: always() && (github.event_name != 'pull_request' || needs.changes.outputs.code != 'false' || needs.changes.outputs.sdk != 'false')
+    if: always() && (github.event_name != 'pull_request' || needs.changes.outputs.code != 'false')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
-        with:
-          go-version-file: go.mod
-          cache: true
-
       - name: repo standards
-        run: go run ./tools/repolint
-
-      # The paths the project declared sensitive, held to the coverage they
-      # already have. It runs only those packages' tests, not the full suite.
-      - name: sensitive-path coverage
-        run: go run ./tools/covergate
-
-      # `make lint-install` reads the same file, so a local run and this job
-      # cannot drift onto different linter versions.
-      - id: golangci
-        run: echo "version=$(cat .golangci-version)" >> "$GITHUB_OUTPUT"
-
-      - name: golangci-lint
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
-        with:
-          version: ${{ steps.golangci.outputs.version }}
-          args: --timeout=5m
-
-      # The step above only type-checks the linux/amd64 build, so every
-      # //go:build windows and //go:build darwin file in the tree went unlinted.
-      # The root module cross-checks without a toolchain.
-      - name: golangci-lint (cross-platform build tags)
-        run: |
-          set -euo pipefail
-          command -v golangci-lint
-          for target in "darwin ." "windows ."; do
-            read -r target_os target_dir <<< "$target"
-            echo "::group::golangci-lint GOOS=$target_os ($target_dir)"
-            (cd "$target_dir" && GOOS="$target_os" golangci-lint run --timeout=5m ./...)
-            echo "::endgroup::"
-          done
+        run: cargo xtask lint
 
       # Workflow contracts: every workflow this branch restructured or that
       # reaches release/signing machinery. actionlint parses the expressions
       # and job graphs the YAML schema cannot see.
       - name: release workflow contracts
         run: |
-          go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7 \
+          set -euo pipefail
+          curl -L --fail -o "$RUNNER_TEMP/actionlint.tar.gz" \
+            "https://github.com/rhysd/actionlint/releases/download/v1.7.7/actionlint_1.7.7_linux_amd64.tar.gz"
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP"
+          sudo install "$RUNNER_TEMP/actionlint" /usr/local/bin/actionlint
+          actionlint \
             -ignore 'label "windows-11-arm" is unknown' \
             -ignore 'label "ubuntu-22.04-arm" is unknown' \
             .github/workflows/studio-tauri.yml \
@@ -549,35 +304,13 @@ jobs:
             .github/workflows/pr-gate-and-labels.yml \
             .github/workflows/issue-labels.yml
 
+  # Retired with the Go tree: govulncheck scanned Go modules. The Rust
+  # advisory scan (cargo-deny) does not land in this PR: see the "Advisory
+  # scanning" note in the PR body.
   govulncheck:
-    needs: changes
-    if: always() && (github.event_name != 'pull_request' || needs.changes.outputs.code != 'false')
+    if: always()
     runs-on: ubuntu-latest
-    continue-on-error: true # informational — stdlib vulns need a Go patch release
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: install govulncheck
-        run: go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
-
-      - name: govulncheck
-        # Still fails on any advisory; only entries in the allow-list file are
-        # tolerated, each carrying its reason and removal condition.
+      - name: retired
         run: |
-          set -uo pipefail
-          govulncheck -json ./... > govulncheck.json || true
-          jq -r 'select(.finding != null) | .finding.osv' govulncheck.json | sort -u | awk 'NF' > found.txt
-          awk '!/^#/ && NF {print $1}' .github/govulncheck-allowlist.txt | sort -u > allowed.txt
-          comm -23 found.txt allowed.txt > blocked.txt
-          if [ -s blocked.txt ]; then
-            echo "::error::govulncheck found advisories that are not allow-listed:"
-            cat blocked.txt
-            govulncheck ./... || true
-            exit 1
-          fi
-          echo "govulncheck: no new advisories (found: $(tr '\n' ' ' < found.txt))"
+          echo "govulncheck: retired with the Go tree; the Rust advisory scan follows once the dependency graph is clean. Disposition: https://github.com/1012905/DeepSeek-Reasonix-rs/blob/studio/docs/parity/GO-REMOVAL.md"

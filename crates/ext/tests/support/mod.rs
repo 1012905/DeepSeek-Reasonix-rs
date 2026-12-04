@@ -321,7 +321,7 @@ fn run_mcp(peer: &mut Peer, modes: &Modes) {
                         let mut env = BTreeMap::new();
                         for (key, value) in std::env::vars() {
                             if key == "REASONIX_AGENT_CHILD"
-                                || key == "PATH"
+                                || key.eq_ignore_ascii_case("PATH")
                                 || key.starts_with("REASONIX_TEST_")
                             {
                                 env.insert(key, value);

@@ -302,7 +302,9 @@ fn freeze_refs_preserves_literal_backslashes_on_unix() {
     assert_eq!(refs[0].content, b"literal");
 }
 
-#[cfg(unix)]
+// APFS refuses to create a name that is not valid UTF-8 (EILSEQ), so a
+// non-UTF-8 directory entry cannot be staged on macOS.
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn freeze_refs_fails_closed_on_non_utf8_directory_entry_names() {
     use std::ffi::OsString;

@@ -312,7 +312,9 @@ fn late_dial_arriving_after_close_self_closes() {
     let d1 = Double::new(Era::legacy(), vec![Err(TransportError::Gone)]);
     let d2 = Double::new(Era::legacy(), vec![Ok(json!(1))]);
     let dialer = TestDialer::new(vec![d2.clone()]);
-    dialer.set_delay(Duration::from_millis(250));
+    // A dial this slow separates "close returned at once" from "close waited
+    // for the dial" by seconds, so runner jitter cannot decide the outcome.
+    dialer.set_delay(Duration::from_secs(2));
     let wrapper = Arc::new(ReconnectingTransport::with_budgets(
         Arc::new(d1.clone()),
         dialer.clone(),
@@ -328,9 +330,10 @@ fn late_dial_arriving_after_close_self_closes() {
 
     let started = Instant::now();
     wrapper.close();
+    let closed_after = started.elapsed();
     assert!(
-        started.elapsed() < Duration::from_millis(150),
-        "close did not wait out the in-flight dial"
+        closed_after < Duration::from_secs(1),
+        "close waited out the in-flight dial: {closed_after:?}"
     );
 
     wait_for(

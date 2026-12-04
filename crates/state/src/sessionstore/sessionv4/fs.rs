@@ -159,7 +159,7 @@ impl ConfinedRoot {
                         }
                         let target = read_link(&current, Path::new(&name))?;
                         let target_parts = if target.is_absolute() {
-                            let Some(parts) = absolute_relative(&self.root, &target) else {
+                            let Some(parts) = confined_target(&self.root, &target) else {
                                 return Err(io::Error::other("symlink escapes root"));
                             };
                             current = root.try_clone()?;
@@ -233,7 +233,7 @@ impl ConfinedRoot {
                         }
                         let target = read_link(&current, Path::new(&name))?;
                         let target_parts = if target.is_absolute() {
-                            let Some(parts) = absolute_relative(&self.root, &target) else {
+                            let Some(parts) = confined_target(&self.root, &target) else {
                                 return Err(io::Error::other("symlink escapes root"));
                             };
                             current = root.try_clone()?;
@@ -316,6 +316,18 @@ fn relative_parts(path: &Path) -> io::Result<Vec<PathPart>> {
             _ => Err(io::Error::other("symlink target is not relative")),
         })
         .collect()
+}
+
+/// Confinement check for an absolute link target. The walker's root is already
+/// symlink-resolved, while a link may spell its target through a system alias
+/// (on macOS `/var` resolves to `/private/var`), so a lexical mismatch is
+/// retried against the resolved target. An escaping target still resolves
+/// outside the root and is still refused.
+fn confined_target(root: &Path, target: &Path) -> Option<Vec<PathPart>> {
+    absolute_relative(root, target).or_else(|| {
+        let resolved = fs::canonicalize(target).ok()?;
+        absolute_relative(root, &resolved)
+    })
 }
 
 fn absolute_relative(root: &Path, target: &Path) -> Option<Vec<PathPart>> {

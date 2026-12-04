@@ -118,6 +118,12 @@ pub fn write_new_file(
 }
 
 pub fn rename(root: &Path, from: &Path, to: &Path) -> Result<(), SecureError> {
+    // A destination that cannot be anchored is rejected before the source is
+    // resolved, so this error does not depend on what the filesystem reports
+    // about the source path (a symlinked ancestor, a missing file, and so on).
+    if root.as_os_str().is_empty() && !to.is_absolute() {
+        return Err(SecureError::RelativeWithoutRoot(to.to_path_buf()));
+    }
     let (root, from) = resolve_target(root, from)?;
     let (_, to) = resolve_target(&root, to)?;
     platform::rename(&root, &from, &to)
