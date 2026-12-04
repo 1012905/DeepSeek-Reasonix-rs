@@ -125,6 +125,16 @@ function rewriteHref(href) {
 
 marked.use({
   gfm: true,
+  // Documentation prose mentions literal tags such as `<title>`; render raw
+  // HTML as text so a stray tag cannot swallow a paragraph or inject markup.
+  renderer: {
+    html(token) {
+      return String(token.text)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    },
+  },
   walkTokens(token) {
     if (token.type === 'link' && token.href) token.href = rewriteHref(token.href);
     if (token.type === 'image' && token.href) token.href = rewriteHref(token.href);
