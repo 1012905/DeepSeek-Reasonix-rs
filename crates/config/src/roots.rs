@@ -838,18 +838,24 @@ mod tests {
     #[test]
     fn the_defaults_are_where_they_always_were() {
         // storage_roots_test.go TestDefaultRootDirectoriesAreWhereTheyAlwaysWere.
+        // Go's os.UserCacheDir answers ~/Library/Caches on macOS and
+        // $XDG_CACHE_HOME or ~/.cache elsewhere; so do these fixtures.
         let vars: &[(&str, &str)] = if cfg!(windows) {
             &[
                 ("USERPROFILE", "C:\\Users\\u"),
                 ("APPDATA", "C:\\Users\\u\\AppData\\Roaming"),
                 ("LOCALAPPDATA", "C:\\Users\\u\\AppData\\Local"),
             ]
+        } else if cfg!(target_os = "macos") {
+            &[("HOME", "/users/u")]
         } else {
             &[("HOME", "/users/u"), ("XDG_CACHE_HOME", "/users/u/.cache")]
         };
         let b = binding(vars);
         let cache_base = if cfg!(windows) {
             PathBuf::from("C:\\Users\\u\\AppData\\Local\\reasonix")
+        } else if cfg!(target_os = "macos") {
+            PathBuf::from("/users/u/Library/Caches/reasonix")
         } else {
             PathBuf::from("/users/u/.cache/reasonix")
         };
@@ -880,6 +886,8 @@ mod tests {
                 ("REASONIX_HOME", "C:\\Users\\u\\reasonix"),
                 ("LOCALAPPDATA", "C:\\Users\\u\\AppData\\Local"),
             ]
+        } else if cfg!(target_os = "macos") {
+            &[("REASONIX_HOME", "/home/u/.reasonix"), ("HOME", "/users/u")]
         } else {
             &[
                 ("REASONIX_HOME", "/home/u/.reasonix"),
