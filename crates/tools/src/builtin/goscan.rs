@@ -384,11 +384,7 @@ impl<'a> Parser<'a> {
             let mut symbols = Vec::new();
             let mut k = j + 1;
             while k < close {
-                while k < close
-                    && matches!(
-                        self.tokens[k].kind,
-                        TokKind::Space | TokKind::Newline | TokKind::Comment
-                    )
+                while k < close && matches!(self.tokens[k].kind, TokKind::Space | TokKind::Newline)
                 {
                     k += 1;
                 }
@@ -401,6 +397,7 @@ impl<'a> Parser<'a> {
                 let mut spec_end = k;
                 let mut spec_doc: Option<usize> = None;
                 let mut newlines = 0;
+                let mut saw_code = false;
                 while k < close {
                     let t = &self.tokens[k];
                     match t.kind {
@@ -412,11 +409,12 @@ impl<'a> Parser<'a> {
                         }
                         TokKind::Newline => {
                             newlines += 1;
-                            if depth == 0 && newlines > 0 {
+                            if depth == 0 && saw_code {
                                 break;
                             }
                         }
                         _ => {
+                            saw_code = true;
                             newlines = 0;
                             if t.kind == TokKind::Punct && is_open(&t.text) {
                                 depth += 1;

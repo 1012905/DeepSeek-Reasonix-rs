@@ -217,6 +217,24 @@ fn test_delete_symbol_removes_the_attached_doc_comment() {
 }
 
 #[test]
+fn test_delete_symbol_grouped_spec_keeps_group_doc_and_sibling() {
+    let (_g, dir) = testdir("ds-groupdoc");
+    let f = Path::new(&dir).join("example.go");
+    let src = "package p\n\n// Group doc.\nconst (\n\t// ADoc.\n\tA = 1\n\tB = 2\n)\n";
+    std::fs::write(&f, src).unwrap();
+
+    run(json!({"path": f, "name": "A", "kind": "const"})).unwrap();
+    let got = read(&f.to_string_lossy());
+    assert!(!got.contains("ADoc"), "the spec's own doc must go:\n{got}");
+    assert!(!got.contains("A = 1"), "the spec must go:\n{got}");
+    assert!(
+        got.contains("Group doc."),
+        "the group doc must stay:\n{got}"
+    );
+    assert!(got.contains("B = 2"), "the sibling spec must stay:\n{got}");
+}
+
+#[test]
 fn test_delete_symbol_schema_matches_go() {
     let t = tool();
     assert_eq!(t.name(), "delete_symbol");
