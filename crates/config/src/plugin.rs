@@ -145,6 +145,20 @@ pub fn normalize_plugin_command_line(entry: &PluginEntry) -> (PluginEntry, bool)
     (entry, true)
 }
 
+/// `load.go:827` — the retired startup tier is stripped from every MCP
+/// entry; a load never lets an old file re-arm it. Returns whether any tier
+/// was cleared.
+pub fn normalize_legacy_mcp_tiers(plugins: &mut [PluginEntry]) -> bool {
+    let mut changed = false;
+    for plugin in plugins {
+        if !plugin.tier.is_empty() {
+            plugin.tier.clear();
+            changed = true;
+        }
+    }
+    changed
+}
+
 pub(crate) fn should_split_plugin_command(original: &str, first: &str) -> bool {
     let trimmed = original.trim_start();
     if trimmed.starts_with('"') || trimmed.starts_with('\'') {
@@ -244,8 +258,8 @@ pub fn merge_disabled_tool_policies(base: &[String], over: &[String]) -> Vec<Str
 #[cfg(test)]
 mod tests {
     use super::{
-        PluginEntry, PluginSource, merge_disabled_tool_policies, normalize_plugin_command_line,
-        plugin_entry_by_name, validate_disabled_tools,
+        PluginEntry, PluginSource, merge_disabled_tool_policies, normalize_legacy_mcp_tiers,
+        normalize_plugin_command_line, plugin_entry_by_name, validate_disabled_tools,
     };
 
     fn stdio(command: &str) -> PluginEntry {
@@ -442,5 +456,25 @@ source = "project_mcp_json"
         )
         .expect("decode");
         assert_eq!(entry.source, PluginSource::Unknown);
+    }
+
+    #[test]
+    fn the_retired_startup_tier_is_stripped_from_every_entry() {
+        // load.go:827: a load never lets an old file re-arm the retired tier.
+        let mut entries = vec![
+            PluginEntry {
+                name: "a".to_owned(),
+                tier: "background".to_owned(),
+                ..PluginEntry::default()
+            },
+            PluginEntry {
+                name: "b".to_owned(),
+                ..PluginEntry::default()
+            },
+        ];
+        assert!(normalize_legacy_mcp_tiers(&mut entries));
+        assert!(entries[0].tier.is_empty());
+        assert!(entries[1].tier.is_empty());
+        assert!(!normalize_legacy_mcp_tiers(&mut entries));
     }
 }

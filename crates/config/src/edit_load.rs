@@ -20,28 +20,34 @@ use reasonix_core::fileencoding::read_file_utf8;
 use crate::ConfigError;
 use crate::delta::LayerDelta;
 use crate::model::Config;
-use crate::plugin::normalize_plugin_command_line;
+use crate::network::normalize_network_resolver;
+use crate::plugin::{normalize_legacy_mcp_tiers, normalize_plugin_command_line};
 use crate::preset_upgrade::upgrade_shipped_presets;
 use crate::pricing::{
     backfill_deep_seek_official_prices, freeze_provider_billing_currencies,
     migrate_billing_display_currency, normalize_retired_auto_plan,
 };
+use crate::provider::normalize_legacy_responses_mode;
+use crate::system_one::migrate_system_one_to_decision_role;
 use crate::unparsed::{RECOVERED_DEFAULTS, UnparsedFile, as_unparsed_file};
 
 /// Startup normalization (bringforward.go `bringConfigForward`:7-21). Applies
 /// every in-memory upgrade a loaded config gets, in the reference order.
 ///
-/// Members not yet ported, in their reference positions:
-/// `normalizeLegacyMCPTiers` (load.go:827), `normalizeLegacyStepFunBaseURLs`
-/// (load.go:1019), `migrateSystemOneToDecisionRole` (systemone_migrate.go:15),
-/// `normalizeLegacyMimoCustomProviders` (load.go:1196),
-/// `normalizeLegacyProviderFields` (legacy_providers.go:11),
+/// Members still waiting, in their reference positions:
+/// `normalizeLegacyStepFunBaseURLs` (load.go:1019, a no-op in the reference),
+/// `normalizeLegacyMimoCustomProviders` (load.go:1196), the remaining
+/// `normalizeLegacyProviderFields` folds (legacy_providers.go:11; the
+/// `responses_stateful` → `responses_mode` fold is ported),
 /// `normalizeDesktopOfficialProviderAccess` (load.go:1324),
 /// `normalizeOfficialDeepSeekModels` (deepseek_catalog.go:59),
-/// `normalizeEffortConfig` (effort.go:310), `backfillDeepSeekPro` (load.go:308),
-/// `normalizeNetworkResolver` (network_dns_config.go:47).
+/// `normalizeEffortConfig` (effort.go:310), `backfillDeepSeekPro` (load.go:308).
 pub fn bring_config_forward(cfg: &mut Config) {
+    normalize_network_resolver(cfg);
+    normalize_legacy_mcp_tiers(&mut cfg.plugins);
+    migrate_system_one_to_decision_role(cfg);
     upgrade_shipped_presets(cfg);
+    normalize_legacy_responses_mode(cfg);
     migrate_billing_display_currency(cfg);
     freeze_provider_billing_currencies(cfg);
     cfg.apply_official_default_pricing();
@@ -51,20 +57,23 @@ pub fn bring_config_forward(cfg: &mut Config) {
 /// Edit normalization (load.go `normalizeConfigForEdit`:699-719). Returns
 /// whether any member changed the file, the signal a load-for-edit persists.
 ///
-/// Members not yet ported, in their reference positions: `normalizeLegacyEffort`
+/// Members still waiting, in their reference positions: `normalizeLegacyEffort`
 /// (load.go:392), `normalizeLegacyAgentStepLimits` (load.go:839),
 /// `normalizeRetiredMultiThresholdCompaction` (load.go:724),
-/// `normalizeLegacyMCPTiers` (load.go:827), `normalizeLegacyStepFunBaseURLs`
-/// (load.go:1019), `migrateSystemOneToDecisionRole` (systemone_migrate.go:15),
-/// `normalizeLegacyMimoCustomProviders` (load.go:1196),
-/// `normalizeLegacyProviderFields` (legacy_providers.go:11),
+/// `normalizeLegacyStepFunBaseURLs` (load.go:1019, a no-op in the reference),
+/// `normalizeLegacyMimoCustomProviders` (load.go:1196), the remaining
+/// `normalizeLegacyProviderFields` folds (legacy_providers.go:11; the
+/// `responses_stateful` → `responses_mode` fold is ported),
 /// `normalizeDesktopOfficialProviderAccess` (load.go:1324),
 /// `normalizeOfficialDeepSeekModels` (deepseek_catalog.go:59),
 /// `normalizeEffortConfig` (effort.go:310).
 pub fn normalize_config_for_edit(cfg: &mut Config) -> bool {
     normalize_plugin_command_lines(cfg);
     let mut changed = normalize_retired_auto_plan(cfg);
+    normalize_legacy_mcp_tiers(&mut cfg.plugins);
+    changed = migrate_system_one_to_decision_role(cfg) || changed;
     changed = upgrade_shipped_presets(cfg) || changed;
+    changed = normalize_legacy_responses_mode(cfg) || changed;
     migrate_billing_display_currency(cfg);
     freeze_provider_billing_currencies(cfg);
     cfg.apply_official_default_pricing();
