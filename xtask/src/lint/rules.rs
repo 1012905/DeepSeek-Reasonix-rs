@@ -18,6 +18,13 @@ const PROSE_WIDTH: usize = 320;
 /// The width unit a prose excess is reported in.
 const PROSE_UNIT: usize = 80;
 const LAYERED_SHEETS: [&str; 2] = ["app.css", "studio.css"];
+/// A file's length tracks how many cases it covers, not how many concerns it
+/// carries; above this ceiling the file is doing more than one job.
+const MAX_FILE_LINES: usize = 1000;
+/// Translation tables are data, not code: they gain one entry per UI string, so
+/// a ceiling there fires on every new label without pointing at anything worth
+/// splitting.
+const SIZE_EXEMPT_PREFIXES: [&str; 1] = ["desktop-tauri/src/i18n/"];
 const TRANSLATED_DOCS: [&str; 3] = [
     "README.zh-CN.md",
     "docs/GUIDE.zh-CN.md",
@@ -29,6 +36,7 @@ pub fn collect(root: &Path) -> Result<Vec<Finding>, String> {
     let owners = load_owner_rules(root).ok();
     let mut out = Vec::new();
     out.extend(check_stray_files(root));
+    out.extend(check_file_size(&files, root));
     out.extend(check_css(root));
     out.extend(check_codeowners(&files, owners.as_deref()));
     out.extend(check_docs(root, &files, owners.as_deref()));
@@ -167,6 +175,72 @@ fn walk_stray(root: &Path, dir: &Path, out: &mut Vec<Finding>) {
                 1,
             ));
         }
+    }
+}
+
+// ---- file size -------------------------------------------------------------
+
+/// The TypeScript ceiling that survives the Go tree. In `tools/repolint` this
+/// rule read Go and TypeScript sources; only the TypeScript half has a subject
+/// here, and the ceiling, the exemptions and the weight are unchanged.
+fn check_file_size(files: &[String], root: &Path) -> Vec<Finding> {
+    let mut out = Vec::new();
+    for rel in files {
+        if !(rel.ends_with(".ts") || rel.ends_with(".tsx")) {
+            continue;
+        }
+        if is_size_exempt(rel) {
+            continue;
+        }
+        let Ok(text) = fs::read_to_string(root.join(rel)) else {
+            continue;
+        };
+        if is_generated(&text) {
+            continue;
+        }
+        let lines = count_lines(&text);
+        if lines <= MAX_FILE_LINES {
+            continue;
+        }
+        out.push(finding(
+            rel,
+            1,
+            "file-size",
+            format!("{lines} lines exceeds the {MAX_FILE_LINES}-line ceiling"),
+            (lines - MAX_FILE_LINES) as u32,
+        ));
+    }
+    out
+}
+
+/// A test file's length tracks the number of cases it covers, not the number of
+/// concerns it carries; splitting one scatters a single subject's table across
+/// files that then have to be read together.
+fn is_size_exempt(rel: &str) -> bool {
+    rel.contains("/__tests__/")
+        || rel.contains(".test.")
+        || rel.contains(".spec.")
+        || SIZE_EXEMPT_PREFIXES
+            .iter()
+            .any(|prefix| rel.starts_with(prefix))
+}
+
+/// `// Code generated … DO NOT EDIT.` in the first eleven lines, the same
+/// window `tools/repolint` inspected.
+fn is_generated(text: &str) -> bool {
+    text.lines().take(11).any(|line| {
+        let line = line.trim_end();
+        line.starts_with("// Code generated ") && line.ends_with("DO NOT EDIT.")
+    })
+}
+
+/// Line count as `tools/repolint` split it: CRLF folded, and a final newline
+/// does not open an empty last line.
+fn count_lines(text: &str) -> usize {
+    let text = text.replace("\r\n", "\n");
+    match text.strip_suffix('\n') {
+        Some(rest) => rest.split('\n').count(),
+        None => text.split('\n').count(),
     }
 }
 
