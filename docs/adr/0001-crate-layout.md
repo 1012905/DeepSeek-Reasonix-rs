@@ -37,6 +37,7 @@ The workspace contains 20 packages plus the xtask automation crate:
 | reasonix-testkit           | (new; test-only helpers)                  | n/a   |
 | reasonix (apps/)           | cmd/reasonix                              | 9     |
 | reasonix-studio-host (apps/) | cmd/reasonix-studio-host                | 9     |
+| reasonix-studio-bootstrap (apps/) | (new; migration installer)          | 9     |
 | studio-manifest (apps/)      | cmd/studio-manifest                      | 9     |
 
 Layer graph, top to bottom (identical to AGENTS.md §4.2):
