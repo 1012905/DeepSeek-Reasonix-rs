@@ -377,7 +377,10 @@ fn open_refusal(err: HubRefusal) -> RefuseError {
             status: StatusCode::CONFLICT,
             reason: Reason::new(SESSION_IN_USE, prose).with_param("id", id.clone()),
         },
-        HubRefusal::ResumeTranscript { ref path, ref message } => RefuseError::Coded {
+        HubRefusal::ResumeTranscript {
+            ref path,
+            ref message,
+        } => RefuseError::Coded {
             status: StatusCode::INTERNAL_SERVER_ERROR,
             reason: Reason::new(SESSION_OPEN_FAILED, prose)
                 .with_param("path", path.clone())
