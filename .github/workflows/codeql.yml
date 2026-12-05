@@ -1,20 +1,15 @@
 name: CodeQL
 
 on:
-  # Docs/release-notes/root-Markdown changes carry no analyzable code; the
-  # weekly cron keeps the full scan cadence regardless.
+  # Every push and pull request is analyzed, including docs-only ones: the
+  # `Analyze (*)` contexts are required on `studio`, and a required context
+  # that never reports leaves the pull request permanently blocked. A
+  # docs-only change still runs the three analyses over unchanged code, which
+  # costs about a minute and keeps the required set complete.
   push:
     branches: [studio]
-    paths-ignore:
-      - 'docs/**'
-      - 'release-notes/**'
-      - '*.md'
   pull_request:
     branches: [studio]
-    paths-ignore:
-      - 'docs/**'
-      - 'release-notes/**'
-      - '*.md'
   schedule:
     - cron: "27 3 * * 1"
   workflow_dispatch:
