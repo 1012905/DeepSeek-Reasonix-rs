@@ -62,7 +62,7 @@ describe("walking the sidebar with the keyboard", () => {
 
   it("opens what the arrows landed on", async () => {
     const opened: string[] = [];
-    render(Tree, { props: { onOpen: (n) => opened.push(n) } });
+    render(Tree, { props: { onOpen: (n: string) => opened.push(n) } });
     rows()[0].focus();
     await userEvent.keyboard("{ArrowDown}{ArrowDown}{Enter}");
     expect(opened).toEqual(["会话一"]);
