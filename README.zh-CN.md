@@ -40,7 +40,7 @@ Reasonix 是一个开源的 AI 编程助手。程序跑在你的电脑上；AI �
 
 下载、填模型密钥、打开项目。第一次用，从桌面应用 Studio 开始。
 
-1. 从本仓库的[发布页](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=studio-v&expanded=true)下载并安装桌面应用 Reasonix Studio。发布流水线会在每个 `studio-v*` 标签上同时打包 Studio 与 `reasonix` CLI；本仓库尚未打出首个标签时，请先[从源码构建](#从源码构建)。
+1. 从本仓库的[发布页](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=Reasonix+Studio)下载并安装桌面应用 Reasonix Studio。发布流水线会在每个 `studio-v*` 标签上同时打包 Studio 与 `reasonix` CLI；本仓库尚未打出首个标签时，请先[从源码构建](#从源码构建)。
 2. 打开应用，按提示填入模型服务商和密钥。
 3. 打开你的项目文件夹，写下想做的事，例如“给 http 客户端加上失败重试”。
 4. 按你选的档位，该问你的操作它会先停下来问；同意就继续，不同意就拒绝。
@@ -72,18 +72,18 @@ Reasonix 分为两条版本线，调整的原因见[版本路线公告](https://
 
 | 版本线 | 分支 | 状态 | 获取方式 |
 | --- | --- | --- | --- |
-| **Reasonix 2.x** | `studio`（当前分支） | 活跃开发 | [Studio 发布页](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=studio-v&expanded=true) |
+| **Reasonix 0.x** | `studio`（当前分支） | 活跃开发 | [Studio 发布页](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=Reasonix+Studio) |
 | **Reasonix 1.x** | [`main-v2`](https://github.com/esengine/DeepSeek-Reasonix/tree/main-v2) | 维护 / 稳定 | `npm i -g reasonix` · [桌面端下载](https://1012905.github.io/DeepSeek-Reasonix-rs/#install) |
 
 - **想要稳定**：继续使用 1.x。它会持续收到 Bug 修复、Provider / API 兼容、
   更新器和安全修复，但不再扩展核心架构。
-- **想体验新架构**：使用 2.x Reasonix Studio。它仍在快速迭代，欢迎反馈问题。
+- **想体验新架构**：使用 0.x Reasonix Studio。它仍在快速迭代，欢迎反馈问题。
 
-1.x 中有价值的修复、测试和行为会逐项 review，适合新架构的会迁移或重新实现到 2.x。
+1.x 中有价值的修复、测试和行为会逐项 review，适合新架构的会迁移或重新实现到 0.x。
 
-- [从 1.x 迁移到 2.x](./docs/MIGRATING.md)（英文）：两条线共用哪些数据，以及如何在同一台
+- [从 1.x 迁移到 0.x](./docs/MIGRATING.md)（英文）：两条线共用哪些数据，以及如何在同一台
   机器上同时使用而不丢会话。
-- [2.x 路线图](./docs/ROADMAP.md)（英文）：2.x 还要交付什么、如何发布、哪些决定尚未做出。
+- [0.x 路线图](./docs/ROADMAP.md)（英文）：0.x 还要交付什么、如何发布、哪些决定尚未做出。
 
 ## 特性
 
@@ -102,13 +102,13 @@ Reasonix 分为两条版本线，调整的原因见[版本路线公告](https://
 
 ## 安装
 
-当前分支是 **Reasonix 2.x**，桌面端是 Reasonix Studio；CLI、Studio 和编辑器集成
+当前分支是 **Reasonix 0.x**，桌面端是 Reasonix Studio；CLI、Studio 和编辑器集成
 都运行同一套本地 Reasonix 引擎。
 
-### Reasonix Studio（2.x）
+### Reasonix Studio（0.x）
 
-从最新的 [Studio 发布](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=studio-v&expanded=true)
-下载对应平台的安装包（标签为 `studio-v2.*`；`-rc.N` 等候选版本标为预发布）：
+从最新的 [Studio 发布](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=Reasonix+Studio)
+下载对应平台的安装包（标签为 `studio-v0.*`；`-rc.N` 等候选版本标为预发布）：
 
 | 平台 | 安装包 | 架构 |
 | --- | --- | --- |
@@ -122,7 +122,7 @@ Reasonix 分为两条版本线，调整的原因见[版本路线公告](https://
 每个安装包都附带 `.minisig` 签名，发布页另有 `SHA256SUMS`。安装后 Studio 会在
 应用内自行更新。
 
-同一个发布页也提供 2.x 的 `reasonix` CLI 归档（`darwin|linux|windows × amd64|arm64`）。npm 与 Homebrew 渠道仍属上游 1.x 线——本仓库的 CLI 以发布归档和源码分发；从本线发布到 npm/Homebrew 由 `STUDIO_PUBLISHES_CLI` 门控，等待自有端点（npm 包名与 tap 均属上游）。
+同一个发布页也提供 0.x 的 `reasonix` CLI 归档（`darwin|linux|windows × amd64|arm64`）。npm 与 Homebrew 渠道仍属上游 1.x 线——本仓库的 CLI 以发布归档和源码分发；从本线发布到 npm/Homebrew 由 `STUDIO_PUBLISHES_CLI` 门控，等待自有端点（npm 包名与 tap 均属上游）。
 
 ### Reasonix 1.x（上游）
 
@@ -147,7 +147,7 @@ Windows 安装器使用 Certum 代码签名证书签名。
 
 ### 从源码构建
 
-克隆本仓库；`studio` 是其唯一分支并构建 2.x（上游 1.x 线位于
+克隆本仓库；`studio` 是其唯一分支并构建 0.x（上游 1.x 线位于
 [esengine/DeepSeek-Reasonix](https://github.com/esengine/DeepSeek-Reasonix)）：
 
 ```sh
@@ -221,8 +221,8 @@ CLI 进阶用法和详细配置见 **[CLI 命令参考](./docs/CLI.zh-CN.md)**�
 - **工程与迁移：** [规格](./docs/SPEC.md) ·
   [任务合约与暂停策略](./docs/TASK_CONTRACT.md) ·
   [工具合约](./docs/TOOL_CONTRACT.md) ·
-  [从 1.x 迁移到 2.x](./docs/MIGRATING.md) ·
-  [2.x 路线图](./docs/ROADMAP.md)
+  [从 1.x 迁移到 0.x](./docs/MIGRATING.md) ·
+  [0.x 路线图](./docs/ROADMAP.md)
 - **扩展开发：** [扩展概览](./docs/EXTENSIONS.md) ·
   [插件包与 Manifest v1](./docs/PLUGIN_PACKAGES.md) ·
   [Extension Protocol](./docs/EXTENSION_PROTOCOL.md) ·

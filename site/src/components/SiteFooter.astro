@@ -1,5 +1,5 @@
 ---
-import { repo, upstreamRepo, upstreamSiteSnapshot, registryRepo, starHistory, productName, href, type Lang } from '../lib/site';
+import { repo, registryRepo, starHistory, productName, href, type Lang } from '../lib/site';
 
 interface Props { lang?: Lang }
 const { lang = 'zh' } = Astro.props as Props;
@@ -33,14 +33,12 @@ const year = 2026;
       </div>
       <div>
         <span class="foot-h"><span class="l-en">Upstream</span><span class="l-zh">上游项目</span></span>
-        <a href={upstreamRepo}>esengine/DeepSeek-Reasonix</a>
-        <a href={upstreamSiteSnapshot}><span class="l-en">website branch snapshot (MIT)</span><span class="l-zh">website 分支源码快照（MIT）</span></a>
-        <a href={`${upstreamRepo}/blob/main-v2/LICENSE`}><span class="l-en">1.x (MIT)</span><span class="l-zh">1.x（MIT）</span></a>
+        <span><span class="l-en">1.x line, maintained by its original project; not linked to a download from this site.</span><span class="l-zh">1.x 线由原项目维护；本站不指向它的下载入口。</span></span>
       </div>
     </nav>
   </div>
   <div class="wrap foot-legal">
-    <p><span class="l-en">© {year} {productName} contributors. The product source in this repository is GPL-3.0-only. The site is adapted from the MIT-licensed upstream website source snapshot (<a href={upstreamSiteSnapshot}>esengine/DeepSeek-Reasonix @ a150cdd5</a>) and remains MIT; the two licences cover different trees and are not combined.</span><span class="l-zh">© {year} {productName} 贡献者。本仓库产品源码采用 GPL-3.0-only。本站改写自 MIT 许可的上游 website 分支源码快照（<a href={upstreamSiteSnapshot}>esengine/DeepSeek-Reasonix @ a150cdd5</a>），站点部分继续采用 MIT；两者覆盖不同目录，不混合授权。</span></p>
-    <p class="foot-note"><span class="l-en">An independent continuation, not an official release or endorsement by the upstream project. Upstream 1.x source remains at esengine/DeepSeek-Reasonix.</span><span class="l-zh">独立的接力项目，不是上游项目的官方发布，也不代表上游背书；上游 1.x 源码仍在 esengine/DeepSeek-Reasonix 维护。</span></p>
+    <p><span class="l-en">© {year} {productName} contributors. The product source in this repository is GPL-3.0-only. The site is adapted from the MIT-licensed upstream website source snapshot (commit a150cdd5) and remains MIT; the two licences cover different trees and are not combined.</span><span class="l-zh">© {year} {productName} 贡献者。本仓库产品源码采用 GPL-3.0-only。本站改写自 MIT 许可的上游 website 分支源码快照（提交 a150cdd5），站点部分继续采用 MIT；两者覆盖不同目录，不混合授权。</span></p>
+    <p class="foot-note"><span class="l-en">An independent continuation, not an official release or endorsement by the upstream project.</span><span class="l-zh">独立的接力项目，不是上游项目的官方发布，也不代表上游背书。</span></p>
   </div>
 </footer>
