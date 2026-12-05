@@ -90,10 +90,11 @@ pub use install::{
 };
 pub use launcher_lock::{
     LauncherLocator, LauncherLock, LauncherLockError, LauncherStore, Pep508,
-    apply_launcher_resolution, apply_stored_launcher_lock, digest_text, is_full_git_commit,
-    is_network_git_remote, is_wildcard_version, launcher_kind_for_command, launcher_locator,
-    launcher_lock_fingerprint, npm_package_name, parse_pep508, prepare_persistent_launcher,
-    resolve_git_locator, resolve_launcher_locator, resolve_npm_package, resolve_pypi_package,
+    PersistentLauncherStore, STATE_FILENAME, STORE_VERSION, apply_launcher_resolution,
+    apply_stored_launcher_lock, digest_text, is_full_git_commit, is_network_git_remote,
+    is_wildcard_version, launcher_kind_for_command, launcher_locator, launcher_lock_fingerprint,
+    npm_package_name, parse_pep508, prepare_persistent_launcher, resolve_git_locator,
+    resolve_launcher_locator, resolve_npm_package, resolve_pypi_package,
 };
 pub use lazy::{
     ExecuteOutcome, LazySpawn, Placeholder, RealTool, SpawnState, SwapDecision, ToolRegistry,
