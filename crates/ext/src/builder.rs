@@ -283,6 +283,46 @@ impl Builder {
     }
 }
 
+/// One external tool a frozen snapshot contributes to a runtime registry:
+/// the namespaced contribution ID plus the rendered schema the provider
+/// shows. This is the ext-side view of the tools crate's
+/// `ExternalToolDescriptor`; the production constructor maps one onto the
+/// other before merging.
+#[derive(Debug, Clone)]
+pub struct SnapshotToolDescriptor {
+    pub name: String,
+    pub description: String,
+    pub schema: serde_json::Value,
+}
+
+/// Reads every tool contribution the frozen snapshot offers, in the
+/// catalog's deterministic order. Plain package tools and MCP-backed tools
+/// share one shape; the `mcp__` namespace prefix distinguishes the latter.
+pub fn snapshot_tool_descriptors(snapshot: &RuntimeSnapshot) -> Vec<SnapshotToolDescriptor> {
+    snapshot
+        .catalog()
+        .by_kind(ContributionKind::new(KIND_TOOL))
+        .into_iter()
+        .map(|contribution| {
+            let (description, schema) = match &contribution.payload {
+                Payload::Tool(definition) => (
+                    definition.description.clone(),
+                    definition.parameters.clone(),
+                ),
+                Payload::Schema(schema) => (schema.description.clone(), schema.parameters.clone()),
+                Payload::Strategy(_) | Payload::Value(_) => {
+                    (String::new(), serde_json::json!({"type": "object"}))
+                }
+            };
+            SnapshotToolDescriptor {
+                name: contribution.id,
+                description,
+                schema,
+            }
+        })
+        .collect()
+}
+
 /// Normalizes raw contributions: ID hygiene only, so a manifest format can
 /// slot in without reordering the pipeline.
 pub fn parse_contributions(incoming: Vec<Contribution>) -> Vec<Contribution> {
@@ -570,6 +610,33 @@ mod tests {
             vec!["read", "write", "alpha"],
             "tiers order the effective set, not arrival"
         );
+    }
+
+    #[test]
+    fn snapshot_descriptors_carry_the_namespaced_mcp_tool_names() {
+        // The production registry merge reads tool contributions off the frozen
+        // snapshot; the MCP-backed contribution must surface under its
+        // `mcp__<server>__<tool>` ID, paired with its rendered schema.
+        let mcp = Contribution::tool(
+            "mcp__filesystem__read_file",
+            source("filesystem", SCOPE_PLUGIN),
+            ToolDefinition::mcp("filesystem", "read_file", json!({"type": "object"})),
+        );
+        let plain = tool("search", SCOPE_PLUGIN, "acme");
+        let (snapshot, _set) = Builder::new()
+            .add_contributor(vec![contributor("fake", vec![mcp, plain])])
+            .build()
+            .unwrap();
+
+        let descriptors = snapshot_tool_descriptors(&snapshot);
+        let names: Vec<&str> = descriptors.iter().map(|d| d.name.as_str()).collect();
+        assert!(names.contains(&"mcp__filesystem__read_file"));
+        assert!(names.contains(&"search"));
+        let mcp_desc = descriptors
+            .iter()
+            .find(|d| d.name == "mcp__filesystem__read_file")
+            .expect("the MCP contribution has a descriptor");
+        assert_eq!(mcp_desc.schema, json!({"type": "object"}));
     }
 
     #[test]

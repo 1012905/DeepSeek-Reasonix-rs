@@ -16,7 +16,9 @@ use reasonix_provider::config::{ClientConfig, build_client};
 use reasonix_provider::{Provider, ProviderError};
 use reasonix_state::sessionstore::Session;
 use reasonix_tools::Registry;
-use reasonix_tools::wiring::{WireEnv, assemble_registry_with_env};
+use reasonix_tools::wiring::{
+    ExternalToolDescriptor, WireEnv, assemble_registry_with_env, register_external_tools,
+};
 
 use reasonix_acp::client_io::{ClientError, ClientErrorKind, ClientNotifier, ClientRequester};
 use reasonix_acp::dispatch::{AgentEventKind, raw_input, tool_kind, tool_locations};
@@ -297,6 +299,14 @@ impl AcpGate {
 
 // ---- Builder ------------------------------------------------------------------
 
+/// Extension/MCP tools the host resolved before this runtime opens. The ACP
+/// lane does not build an ext snapshot yet; the MCP lifecycle seam fills this
+/// in a later lane. An empty list leaves the built-in registry unchanged,
+/// matching a runtime with no configured server.
+fn external_tools_for(_shared: &Shared, _entry: &SessionEntry) -> Vec<ExternalToolDescriptor> {
+    Vec::new()
+}
+
 /// Assembles the turn machine for a session, resolving the selected model from
 /// the shared config and wiring the provider, registry, transcript, sink, and
 /// gate onto the agent crate's turn loop.
@@ -344,7 +354,13 @@ pub(crate) fn build_runtime(
 
     let mut wire_env = WireEnv::new(entry.cwd.clone());
     wire_env.read_roots = entry.additional_dirs.clone();
-    let registry: Arc<Registry> = Arc::new(assemble_registry_with_env(&wire_env));
+    let registry = assemble_registry_with_env(&wire_env);
+    // Extension/MCP contributions merge after the built-in batch. The ACP
+    // lane has no ext snapshot yet; the MCP lifecycle seam fills this in a
+    // later lane, and an empty list leaves the built-in surface unchanged.
+    let external_tools = external_tools_for(shared, entry);
+    register_external_tools(&registry, &external_tools);
+    let registry: Arc<Registry> = Arc::new(registry);
 
     let system_prompt = config.agent.system_prompt.clone();
     let session = Arc::new(Session::new(&system_prompt));
