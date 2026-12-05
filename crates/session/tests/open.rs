@@ -1191,7 +1191,7 @@ async fn resumed_history_reaches_the_provider_request_in_order() {
     for (_, expected) in history {
         let position = contents
             .iter()
-            .position(|c| c.to_string() == expected.to_string())
+            .position(|c| *c == expected)
             .expect("history message reached the provider");
         assert!(position > 0, "history is not the system prefix");
     }
@@ -1200,7 +1200,7 @@ async fn resumed_history_reaches_the_provider_request_in_order() {
         .map(|(_, expected)| {
             contents
                 .iter()
-                .position(|c| c.to_string() == expected.to_string())
+                .position(|c| *c == *expected)
                 .expect("history message present")
         })
         .collect();

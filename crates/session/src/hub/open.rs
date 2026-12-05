@@ -209,7 +209,7 @@ impl Hub {
         // loaded through the sessionstore loader and its messages seed this
         // controller; a not-yet-created path stays a fresh pin.
         if !session_path.is_empty() {
-            ctrl.resume_transcript(&session_path)
+            ctrl.resume_transcript(session_path)
                 .map_err(|err| HubRefusal::ResumeTranscript {
                     path: session_path.to_owned(),
                     message: err.to_string(),
