@@ -13,8 +13,9 @@ use reasonix_tools::builtin::memory::{
     MemorySaveResult, MemorySearchRequest, MemorySearchResponse, MemoryStore, MemoryToolError,
 };
 use reasonix_tools::wiring::{
-    MemoryMode, MemoryProactiveMode, MemoryToolPolicy, WireEnv, assemble_registry,
-    assemble_registry_with_env, assembled_tools, step_of,
+    ExternalToolDescriptor, MemoryMode, MemoryProactiveMode, MemoryToolPolicy, WireEnv,
+    assemble_registry, assemble_registry_with_env, assembled_tools, register_external_tools,
+    step_of,
 };
 use serde_json::json;
 
@@ -492,4 +493,76 @@ fn the_conditional_surfaces_anchor_to_real_suppliers() {
         assembly::resolve_conditional_anchors(builtin::conditional::conditional_surfaces())
             .expect("every conditional surface anchors to a frozen supplier");
     assert_eq!(anchors.len(), 8);
+}
+
+#[test]
+fn bash_is_registered_in_the_production_registry() {
+    // Go step 2 addBuiltins registers the shell tool with the plain builtin
+    // batch. The production constructor (`assemble_registry_with_env`) must
+    // surface it: a registry without bash leaves the model no shell channel.
+    let env = env();
+    assert_eq!(
+        step_of("bash", &env),
+        Some(2),
+        "bash belongs to the builtin step"
+    );
+    let registry = assemble_registry_with_env(&env);
+    let bash = registry
+        .get("bash")
+        .expect("bash resolvable from the production registry");
+    assert_eq!(bash.name(), "bash");
+    assert!(
+        !bash.read_only(),
+        "bash mutates the workspace, so it is not read-only"
+    );
+}
+
+#[test]
+fn configured_mcp_server_tools_land_in_the_assembled_registry() {
+    // The two production constructors merge the ext tool set after the built-in
+    // batch. A configured (fake) server contributes `mcp__<server>__<tool>`
+    // cards; the merged registry must resolve them by their namespaced names.
+    let registry = assemble_registry_with_env(&env());
+    let external = vec![
+        ExternalToolDescriptor {
+            name: "mcp__filesystem__read_file".to_owned(),
+            description: "Read a file through the filesystem server.".to_owned(),
+            schema: json!({"type": "object", "properties": {"path": {"type": "string"}}}),
+        },
+        ExternalToolDescriptor {
+            name: "mcp__filesystem__write_file".to_owned(),
+            description: "Write a file through the filesystem server.".to_owned(),
+            schema: json!({"type": "object"}),
+        },
+    ];
+    register_external_tools(&registry, &external);
+
+    for descriptor in &external {
+        let card = registry
+            .get(&descriptor.name)
+            .expect("the configured MCP tool lands in the registry");
+        assert_eq!(card.description(), descriptor.description);
+        assert_eq!(card.schema(), descriptor.schema);
+    }
+    assert!(
+        registry
+            .names()
+            .iter()
+            .any(|name| name.starts_with("mcp__filesystem__"))
+    );
+}
+
+#[test]
+fn unconfigured_runtime_registers_no_external_tools() {
+    // No configured server means the ext slice is empty; merging it must leave
+    // the built-in surface unchanged, with no `mcp__` card advertised.
+    let registry = assemble_registry_with_env(&env());
+    register_external_tools(&registry, &[]);
+    assert!(
+        registry
+            .names()
+            .iter()
+            .all(|name| !name.starts_with("mcp__")),
+        "an unconfigured runtime advertises no MCP tools"
+    );
 }

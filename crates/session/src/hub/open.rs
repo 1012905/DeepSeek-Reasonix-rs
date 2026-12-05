@@ -18,7 +18,10 @@ use reasonix_agent::config::AgentConfig;
 use reasonix_agent::sink::Sink;
 use reasonix_provider::config::{ClientConfig, build_client};
 use reasonix_state::memory::Options;
-use reasonix_tools::{Registry, wiring::WireEnv};
+use reasonix_tools::{
+    Registry,
+    wiring::{ExternalToolDescriptor, WireEnv},
+};
 
 use crate::controller::BroadcasterHandle;
 use crate::model::{HubRefusal, OpenRuntimeRequest, RuntimeId, RuntimeSummary};
@@ -64,6 +67,10 @@ pub struct RuntimeSpec {
     /// `[sandbox] allow_write` roots the session-data guard honors as the
     /// sanctioned escape hatch (Go `cfg.AllowWriteRoots()`).
     pub allow_write_roots: Vec<String>,
+    /// Extension/MCP tools the host resolved from the ext snapshot, merged
+    /// onto the runtime registry after the built-in batch. Empty leaves the
+    /// registry unchanged (no configured server, no external tools).
+    pub external_tools: Vec<ExternalToolDescriptor>,
 }
 
 impl Default for RuntimeSpec {
@@ -79,6 +86,7 @@ impl Default for RuntimeSpec {
             memory_options: MemoryRuntimeOptions::default(),
             changed_files_protected: true,
             allow_write_roots: Vec::new(),
+            external_tools: Vec::new(),
         }
     }
 }
@@ -204,6 +212,7 @@ impl Hub {
                 &self.paths.state_root,
                 &machine.spec.allow_write_roots,
                 machine.spec.changed_files_protected,
+                &machine.spec.external_tools,
             ),
             sink: kit.sink,
             workspace_root: root.clone(),
@@ -320,6 +329,7 @@ fn open_registry(
     state_root: &std::path::Path,
     allow_write_roots: &[String],
     protect_views: bool,
+    external_tools: &[ExternalToolDescriptor],
 ) -> Arc<Registry> {
     // Go `resolveToolEnvironment`: the guard is built once for the state root
     // and the explicit allow_write entries; an empty state root stays
@@ -336,7 +346,11 @@ fn open_registry(
         read_roots: Vec::new(),
         session_guard: Some(guard),
     };
-    Arc::new(reasonix_tools::wiring::assemble_registry_with_env(&env))
+    let registry = reasonix_tools::wiring::assemble_registry_with_env(&env);
+    // The ext/MCP contributions land after the built-in batch; an empty list
+    // leaves the built-ins as the whole surface.
+    reasonix_tools::wiring::register_external_tools(&registry, external_tools);
+    Arc::new(registry)
 }
 
 #[cfg(test)]

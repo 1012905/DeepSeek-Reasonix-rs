@@ -11,7 +11,7 @@
 
 use std::sync::Arc;
 
-use crate::abi::Tool;
+use crate::abi::{CallContext, Tool, ToolResult};
 use crate::assembly;
 use crate::builtin;
 use crate::builtin::confine::SessionDataGuardHook;
@@ -119,6 +119,16 @@ pub fn step_tools(id: &str, env: &WireEnv) -> Vec<Arc<dyn Tool>> {
         "builtins" => {
             let mut tools = builtin::confine_readers(&[], &env.read_roots);
             tools.extend(builtin::web_tools());
+            // Go `init` `RegisterBuiltin(bash{})`: the shell tool registers
+            // with the plain builtin batch (step 2 addBuiltins). The host
+            // composition root overrides confinement later; the zero-value
+            // instance here carries the session guard and workspace root the
+            // env resolved, matching the other confined built-ins.
+            tools.push(Arc::new(builtin::BashTool {
+                guard: env.session_guard.clone(),
+                work_dir: env.workspace_root.clone(),
+                ..builtin::BashTool::default()
+            }));
             tools.push(Arc::new(builtin::ctxfold::CompressTool));
             tools.push(Arc::new(builtin::contextbudget::ContextBudgetTool));
             if !env.workspace_root.is_empty() {
@@ -266,6 +276,84 @@ pub fn register_extension_declarations(
         registry.add(card);
     }
     names
+}
+
+/// A tool an extension package or MCP server contributes to the runtime
+/// registry. The descriptor crosses the crate boundary as plain data so the
+/// tools crate does not depend on the ext crate; the production constructor
+/// maps the ext snapshot onto this shape before merging.
+#[derive(Clone, Debug)]
+pub struct ExternalToolDescriptor {
+    /// The model-visible tool name: `mcp__<server>__<tool>` for MCP-backed
+    /// tools, `ext__<plugin>__<tool>` for package tools.
+    pub name: String,
+    pub description: String,
+    pub schema: serde_json::Value,
+}
+
+/// Adapter card over one external contribution: identity and schema come from
+/// the descriptor. Dispatch still routes through the host seam; until a host
+/// binds one, a call answers a typed refusal instead of pretending it ran.
+struct ExternalToolCard {
+    name: String,
+    description: String,
+    schema: serde_json::Value,
+}
+
+impl Tool for ExternalToolCard {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn description(&self) -> &str {
+        &self.description
+    }
+
+    fn schema(&self) -> serde_json::Value {
+        self.schema.clone()
+    }
+
+    fn execute(&self, _ctx: &CallContext, _args: &serde_json::Value) -> ToolResult {
+        Err(Box::new(ExternalDispatchUnbound {
+            name: self.name.clone(),
+        }))
+    }
+
+    fn read_only(&self) -> bool {
+        false
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// Why an external contribution card could not dispatch through a host seam.
+#[derive(Debug)]
+struct ExternalDispatchUnbound {
+    name: String,
+}
+
+impl std::fmt::Display for ExternalDispatchUnbound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "tool {} has no bound dispatch host", self.name)
+    }
+}
+
+impl std::error::Error for ExternalDispatchUnbound {}
+
+/// Merges external (extension/MCP) contributions onto a live registry (Go
+/// `bindExtensionTools`' MCP sibling). An empty slice leaves the registry
+/// unchanged: a runtime with no configured server advertises no external
+/// tools.
+pub fn register_external_tools(registry: &Registry, external: &[ExternalToolDescriptor]) {
+    for descriptor in external {
+        registry.add(Arc::new(ExternalToolCard {
+            name: descriptor.name.clone(),
+            description: descriptor.description.clone(),
+            schema: descriptor.schema.clone(),
+        }));
+    }
 }
 
 #[cfg(test)]
