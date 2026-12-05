@@ -35,19 +35,26 @@ export function stopThought(items: Item[]): Item[] {
 }
 
 export function appendText(items: Item[], text: string, field: "text" | "reasoning", source?: string, model?: string): Item[] {
-  const at = openSayIndex(items);
-  if (field === "text") items = stopThought(items);
+  let at = openSayIndex(items);
+  if (field === "text") {
+    items = stopThought(items);
+    at = openSayIndex(items);
+  }
   const last = items[at];
   if (last && last.t === "say" && !last.done) {
-    const next = items.slice();
-    next[at] = {
-      ...last,
-      [field]: (last[field] ?? "") + text,
-    };
-    return next;
+    // Hot path: the one unsealed card the stream is still writing is mutated in
+    // place. The transcript array and this card's slot stay stable across
+    // deltas; slicing the whole list per chunk is what made every token O(n).
+    // Settled folds elsewhere still clone their own card.
+    const open = last as Extract<Item, { t: "say" }>;
+    if (field === "text") open.text = (open.text ?? "") + text;
+    else open.reasoning = (open.reasoning ?? "") + text;
+    return items;
   }
   const id = nextId();
   if (field === "reasoning") thoughtSince.set(id, Date.now());
+  // Minting a card is once per card, not per delta: a fresh array keeps the
+  // reducer's "items changed" signal and its entrance accounting intact.
   return [...items, { t: "say", id, text: "", done: false, source, model, [field]: text }];
 }
 

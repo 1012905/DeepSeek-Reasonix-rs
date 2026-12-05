@@ -29,6 +29,7 @@ import { revealNested } from "./cards/nestreveal";
 import BroughtResults from "./BroughtResults.vue";
 import StudioIcon from "./StudioIcon.vue";
 import type { HistoryPaging } from "./useHistoryPages";
+import { DEFAULT_ROW_PX, windowFor } from "./virtual_window";
 
 interface Props {
   historyPaging?: HistoryPaging;
@@ -113,6 +114,31 @@ export default defineComponent((props: Props) => {
   const shown = computed(() => (unfolded.value ? props.items : props.items.slice(fold.value.cut)));
   const groups = computed(() => grouped(shown.value));
 
+  // Only the groups around the viewport are mounted; spacers above and below
+  // keep the real scroll height. The list itself stays whole in state. While
+  // pinned to the tail (the default, and every streamed arrival), the window
+  // anchors to the end of the list instead of a scrollTop that no layout has
+  // produced yet.
+  const viewportPx = ref(0);
+  const scrollTop = ref(0);
+  const win = computed(() => {
+    const count = groups.value.length;
+    if (pinned.value) {
+      const tailTop = Math.max(0, count * DEFAULT_ROW_PX - viewportPx.value);
+      return windowFor(count, tailTop, viewportPx.value);
+    }
+    return windowFor(count, scrollTop.value, viewportPx.value);
+  });
+  const measureViewport = () => {
+    const root = props.scroll.value;
+    viewportPx.value = root?.clientHeight || 0;
+  };
+  const onWindowScroll = () => {
+    const root = props.scroll.value;
+    if (root) scrollTop.value = root.scrollTop;
+    onScroll();
+  };
+
   const landed = ref(0);
   const esc = (value: string) => value.replace(/[\\"]/g, (ch) => `\\${ch}`);
   const selectorOf = (focus: NonNullable<Props["focus"]>) =>
@@ -132,13 +158,23 @@ export default defineComponent((props: Props) => {
     let target = root.querySelector<HTMLElement>(selector);
     if (!target) {
       if (!unfolded.value && props.items.some((item) => holds(item, focus))) unfolded.value = true;
-      const host = groups.value.find((group) =>
+      const hostIndex = groups.value.findIndex((group) =>
         group.kind === "agents" ? group.tasks.some((task) => holds(task, focus))
           : group.kind === "activity" ? group.items.some((item) => holds(item, focus))
             : holds(group.item, focus));
+      const host = hostIndex >= 0 ? groups.value[hostIndex] : undefined;
       if (host?.kind === "activity") showEarlier.value = { ...showEarlier.value, [host.key]: true };
       await nextTick();
       target = root.querySelector<HTMLElement>(selector);
+      // The target may sit outside the mounted window: scroll its host group
+      // into range first, then look again once that slice has mounted.
+      if (!target && hostIndex >= 0) {
+        pinned.value = false;
+        root.scrollTop = hostIndex * DEFAULT_ROW_PX;
+        scrollTop.value = root.scrollTop;
+        await nextTick();
+        target = root.querySelector<HTMLElement>(selector);
+      }
     }
     if (!target) return false;
     let opened = false;
@@ -169,21 +205,27 @@ export default defineComponent((props: Props) => {
   const follow = () => {
     const root = props.scroll.value;
     if (!root || props.hidden) return;
-    void nextTick(() => { if (pinned.value) root.scrollTop = root.scrollHeight; });
+    void nextTick(() => {
+      if (pinned.value) {
+        root.scrollTop = root.scrollHeight;
+        scrollTop.value = root.scrollTop;
+      }
+    });
   };
   const onScroll = () => { pinned.value = nearBottom(); };
   const onWheel = (e: WheelEvent) => { if (e.deltaY < 0) pinned.value = false; };
 
   onMounted(() => {
     const root = props.scroll.value;
-    root?.addEventListener("scroll", onScroll, { passive: true });
+    root?.addEventListener("scroll", onWindowScroll, { passive: true });
     root?.addEventListener("wheel", onWheel, { passive: true });
+    measureViewport();
     follow();
     if (props.entering.length) queueMicrotask(() => props.onEntered(props.entering));
   });
   onUnmounted(() => {
     const root = props.scroll.value;
-    root?.removeEventListener("scroll", onScroll);
+    root?.removeEventListener("scroll", onWindowScroll);
     root?.removeEventListener("wheel", onWheel);
   });
   watch(() => props.revision, follow);
@@ -343,11 +385,13 @@ export default defineComponent((props: Props) => {
             h("button", { class: "stay", type: "button", onClick: props.onKeepHere }, t("chat.stay_where_i_am")),
           ]) : null,
         ]) : null,
-        ...groups.value.map((group) => group.kind === "agents"
+        h("div", { class: "vt-spacer", "aria-hidden": "true", style: { height: `${win.value.topPad}px` } }),
+        ...groups.value.slice(win.value.start, win.value.end).map((group) => group.kind === "agents"
           ? h("div", { class: "chunk agents-chunk", key: group.key }, [h(SubagentGroup, { tasks: group.tasks, port: props.port })])
           : group.kind === "activity"
             ? h("div", { class: "chunk activity-chunk", key: group.key }, [activity(group)])
             : entry(group.item)),
+        h("div", { class: "vt-spacer", "aria-hidden": "true", style: { height: `${win.value.bottomPad}px` } }),
         props.brought && props.brought.ids.length > 0 ? h(BroughtResults, {
           items: props.items,
           ids: props.brought.ids,

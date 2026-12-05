@@ -11,6 +11,7 @@
 
 use std::borrow::Cow;
 use std::fs;
+use std::io::BufRead;
 use std::path::Path;
 use std::sync::RwLock;
 use std::time::Duration;
@@ -202,24 +203,41 @@ fn checkpoint_extending_replay(session_path: &Path, replayed: &[Message]) -> Opt
     Some(msgs)
 }
 
+/// Streams the checkpoint JSONL into `sink` one message at a time. The decode
+/// scratch holds a single line: a large transcript never sits in a whole-file
+/// byte buffer plus an intermediate message vector before normalization. The
+/// sink decides what to retain; the real load collects the whole history for
+/// resume, while a counting sink can prove the decoder does not bulk-collect.
+pub(crate) fn replay_jsonl_messages(
+    session_path: &Path,
+    sink: &mut dyn FnMut(Message) -> Result<(), LoadError>,
+) -> Result<(), LoadError> {
+    let file = fs::File::open(session_path)?;
+    let reader = std::io::BufReader::new(file);
+    for line in reader.lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let msg: Message = serde_json::from_str(&line).map_err(|source| LoadError::Decode {
+            path: session_path.to_string_lossy().into_owned(),
+            source,
+        })?;
+        sink(msg)?;
+    }
+    Ok(())
+}
+
 /// Strict JSONL load (Go: loadSessionMessagesFromJSONL): any decode
 /// error names the file.
 pub(crate) fn load_session_messages_from_jsonl(
     session_path: &Path,
 ) -> Result<Vec<Message>, LoadError> {
-    let data = fs::read(session_path)?;
     let mut msgs = Vec::new();
-    for item in serde_json::Deserializer::from_slice(&data).into_iter::<Message>() {
-        match item {
-            Ok(msg) => msgs.push(msg),
-            Err(source) => {
-                return Err(LoadError::Decode {
-                    path: session_path.to_string_lossy().into_owned(),
-                    source,
-                });
-            }
-        }
-    }
+    replay_jsonl_messages(session_path, &mut |msg| {
+        msgs.push(msg);
+        Ok(())
+    })?;
     Ok(msgs)
 }
 
@@ -540,6 +558,56 @@ mod tests {
         assert_eq!(msgs.len(), 1);
         assert_eq!(msgs[0].content, "from checkpoint");
         assert!(!from_events);
+    }
+
+    #[test]
+    fn jsonl_replay_holds_a_bounded_decode_scratch() {
+        let dir = tempdir();
+        let path = dir.path().join("stream.jsonl");
+        let mut body = String::new();
+        for i in 0..1000 {
+            let line = serde_json::to_string(&user_message(&format!("m{i}"))).expect("json");
+            body.push_str(&line);
+            body.push('\n');
+        }
+        fs::write(&path, body).expect("write transcript");
+
+        // The sink drops each message as it arrives, so any retained count past
+        // one would mean the decoder bulk-collected the transcript up front.
+        let mut retained: Vec<Message> = Vec::new();
+        let mut peak: usize = 0;
+        let mut order: Vec<String> = Vec::new();
+        replay_jsonl_messages(&path, &mut |msg| {
+            order.push(msg.content.clone());
+            retained.push(msg);
+            peak = peak.max(retained.len());
+            retained.clear();
+            Ok(())
+        })
+        .expect("replay");
+
+        assert_eq!(order.len(), 1000);
+        assert!(peak <= 1, "decode scratch held {peak} messages at once");
+        assert_eq!(order.first().expect("first"), "m0");
+        assert_eq!(order.last().expect("last"), "m999");
+    }
+
+    #[test]
+    fn strict_jsonl_load_returns_the_whole_history_in_order() {
+        let dir = tempdir();
+        let path = dir.path().join("resume.jsonl");
+        let mut body = String::new();
+        for i in 0..250 {
+            let line = serde_json::to_string(&user_message(&format!("q{i}"))).expect("json");
+            body.push_str(&line);
+            body.push('\n');
+        }
+        fs::write(&path, body).expect("write transcript");
+
+        let msgs = load_session_messages_from_jsonl(&path).expect("load");
+        assert_eq!(msgs.len(), 250);
+        assert_eq!(msgs[0].content, "q0");
+        assert_eq!(msgs[249].content, "q249");
     }
 
     #[cfg(unix)]

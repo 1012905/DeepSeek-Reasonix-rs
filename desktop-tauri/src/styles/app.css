@@ -710,6 +710,7 @@
   }
 
   .chunk { display: flow-root }
+  .vt-spacer { width: 100%; flex: none }
 
   .flow-end { height: 1px; margin-top: -1px }
 
