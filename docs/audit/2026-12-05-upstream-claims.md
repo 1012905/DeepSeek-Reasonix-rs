@@ -40,7 +40,41 @@ distinction between *fixed* and *not ported yet*.
 This is a static read-only audit: no build, no test run, no performance measurement.
 Line numbers are anchored at `9469cf0b4`.
 
-## Summary
+## Current status (2026-12-05, `origin/studio` `f963e21a5`)
+
+This table supersedes the 0.9.0 verdicts for current readers. Sections 1–10 stay as the
+baseline record; where they disagree with this table, the table wins.
+
+| Item | 0.9.0 | Current | Evidence |
+|---|---|---|---|
+| A reopen replays transcript | FAIL | **FIXED** | `crates/session/src/hub/open.rs:211-217`; `crates/session/tests/open.rs:1139` |
+| B1 failure output reaches the model | FAIL | **FIXED** (tool layer) | `bash.rs:132-157`; `execute.rs:523-534`; `tool_bash_failure.rs:41-143` |
+| B2 120s default reaches bash | FAIL | **STILL FAIL** | resolver has no production caller; the bash tool is absent from the assembled registry (`tools/src/wiring.rs:113-131`) |
+| C1 codegraph cap at spawn | FAIL | **PARTIAL** | slot reserved before `spawn` (`stdio.rs:277-281`); crash-held slot untested |
+| C2 `spec.dir` containment | FAIL | **STILL FAIL** | lexical only (`stdio.rs:123-186`); a symlink inside the workspace escapes |
+| D phantom key wording | PARTIAL | **PARTIAL** | nudge clean; `error.rs:86-90` still prints the key; no negative test |
+| E red-before tests | FAIL | **PARTIAL** | A and B1 real; C1 partial; C2 and D missing |
+| Perf: virtual list / delta copy / JSONL | FAIL | **STILL FAIL** | those files are unchanged since 0.9.0 |
+
+## 11. Final acceptance findings (0.10.0 preparation)
+
+Three findings from the 0.10.0 acceptance run belong in this record.
+
+The assembled registry is built by `wiring::assembled_tools`, called only from
+`crates/session/src/hub/open.rs:319` and `crates/cli/src/acp_runtime.rs:347`. The `builtins` and
+`script` steps add no `BashTool` (`wiring.rs:113-131,200`), and the host adds none.
+
+So the shipped agent has no bash tool. The 120s default cannot take effect, and ledger row
+TOOL-025 ("bash shell tool … done") describes components rather than a shipped surface.
+
+`spec.dir` validation is lexical (`crates/ext/src/mcp/stdio.rs:123-186`). A symlink that lives
+inside the workspace and points outside passes the check, and the child's `cwd` follows it out.
+
+Release bookkeeping is behind the code. The `v0.10.0` tag points at an April 2026 Go-era commit;
+the Rust line uses `studio-v*`, the tree still says 0.9.0, there are no 0.10.0 notes, and 61
+ledger rows are `wip`.
+
+## Summary (baseline 0.9.0)
 
 | # | Claim group | Status | Anchor | What it means |
 |---|---|---|---|---|
@@ -282,12 +316,15 @@ the behaviour in §1 is broken — the article's point in miniature.
 Tracker counts quoted by the article (117 data-loss labels, 372 open bugs) live upstream and
 cannot be checked here.
 
-## Acceptance backlog (2026-12-05, `origin/studio` `5e668d59c`)
+## Acceptance backlog (snapshot 2026-12-05, `origin/studio` `5e668d59c`)
 
-Read-only review of the five fixes proposed for the migration line. "Fails today" means the
-named assertion would fail against the current `studio` tip, so it is a genuine red-before test.
+The verdicts below are the snapshot taken before #280 and #281 landed. Current verdicts are in
+the "Current status" table above; this section is kept as the record of what was required.
 
-| ID | Item | Verdict | Evidence | Required red-before test |
+"Fails today" meant the named assertion would fail at that snapshot, so it was a genuine
+red-before test.
+
+| ID | Item | Verdict (snapshot) | Evidence | Required red-before test |
 |---|---|---|---|---|
 | A | Opening a saved transcript puts its messages into the provider request | **FAIL** | `crates/session/src/hub/open.rs:176-181` pins only; no loader call; no test | `opening_a_saved_transcript_replays_it_into_the_first_request` — 2-message transcript, open, submit, assert both priors plus the new turn are in the captured request |
 | B1 | `BashError.output` reaches the model on failure | **FAIL** | `crates/agent/src/execute.rs:515-533` still formats `error: {err}`; helper used only by `tool_bash_delete.rs:169` | `a_failed_command_still_shows_its_output` — `printf boom; exit 3`, assert the outcome contains `boom` |
@@ -319,6 +356,7 @@ because a missing feature cannot be tested.
 |---|---|---|---|
 | 2026-12-05 | `9469cf0b4` | Initial ten-group audit | Baseline table |
 | 2026-12-05 | `5e668d59c` | Re-check of A–E; PR #272 inspected | A, B1, B2, C1, C2 fail; D partial; E fails |
+| 2026-12-05 | `f963e21a5` | #281 resume, #280 bash tails/timeout/codegraph gate | A fixed; B1 fixed; B2, C2 still fail; C1, D, E partial |
 
 ## Re-verification checklist
 
