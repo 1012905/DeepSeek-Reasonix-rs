@@ -103,10 +103,10 @@ const browser = await chromium.launch();
     };
   });
   check(
-    'install panel has one 0.10.0 CTA and a folded manual path',
+    'install panel CTA points at the Releases list, one primary, manual path folded',
     install.text.includes('0.10.0') && install.text.includes('Legacy') && install.text.includes('已撤包')
       && install.downloads === 0 && install.tabs === 0 && install.legacy > 0 && install.primary === 1
-      && install.mainHref.includes('/releases/tag/studio-v0.10.0') && !install.mainHref.includes('studio-v0.3.0')
+      && install.mainHref.includes('releases?q=studio-v') && !install.mainHref.includes('releases/tag/studio-v0.10.0') && !install.mainHref.includes('studio-v0.3.0')
       && !install.cardHas03 && install.mainText.includes('下载 Reasonix Studio 0.10.0 (Rust) 安装包')
       && install.manualOpen === false,
     JSON.stringify(install),

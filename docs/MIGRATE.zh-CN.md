@@ -10,16 +10,21 @@ Reasonix Studio (Rust) 是独立产品：安装目录、应用标识和数据目
 
 `0.9.0` 已撤包，`0.3.0` 仅作回退（Legacy），`0.10.0` 是当前版本。下面按四件事说明：从 0.3.0 升级、从上游导入、从 0.9.0 回退、以及两个产品并存。
 
+升级链条是固定的：**0.9.0 已撤包** → **0.3.0 是唯一可用的手动过渡版本** → 在 0.3.0 上覆盖安装 0.10.0 → 确认新数据可用之后再删除备份。
+
 ## 一、从 0.3.0 升级到 0.10.0
 
-这是**一次性手动升级**，不是自动更新。已装 0.3.0 的用户直接双击 0.10.0 安装包：
+这是**一次性手动升级**，不是自动更新。已装 0.3.0 的用户直接双击 0.10.0 安装包。
 
-1. 安装器自动备份旧的 `~/.reasonix` 数据目录。
-2. 安装器卸载 0.3.0。
-3. 安装 `Reasonix Studio 0.10.0 (Rust)` 到 `%LOCALAPPDATA%\Programs\Reasonix Studio (Rust)`。
-4. 首次启动选择“从 0.3.0 导入”，会话和配置进入 `~/.reasonix-rs`。
+这里的“覆盖安装”不是把旧应用原地替换：0.10.0 装到独立的 `%LOCALAPPDATA%\Programs\Reasonix Studio (Rust)` 目录；安装前先自动备份旧的 `~/.reasonix` 数据目录，随后卸载 0.3.0；首次启动时从备份导入会话和配置到 `~/.reasonix-rs`。安装器按下面的顺序处理：
+
+1. 安装前自动备份旧的 `~/.reasonix` 数据目录。
+2. 安装 `Reasonix Studio 0.10.0 (Rust)` 到 `%LOCALAPPDATA%\Programs\Reasonix Studio (Rust)`，随后卸载 0.3.0。
+3. 首次启动选择“从 0.3.0 导入”，会话和配置进入 `~/.reasonix-rs`。
 
 正常情况不需要手动做任何一步。若自动流程失败，才按手动步骤：先备份 `~/.reasonix`，卸载 0.3.0，安装 0.10.0，首启时导入。
+
+安装器自动备份的旧数据目录会保留在磁盘上。导入成功、旧会话能正常打开之后，再删除该备份；确认新数据在 `~/.reasonix-rs` 可用之前，先不要删除。
 
 升级完成后，后续版本改为应用内自动更新；0.10.0 本身不会自动从 0.3.0 升上来。
 
@@ -81,6 +86,7 @@ reasonix-rs import --from "$env:APPDATA\reasonix"
    ```powershell
    reasonix-rs import --from "$env:APPDATA\reasonix.backup-090"
    ```
+7. 导入成功后打开旧会话，确认内容完整、能正常打开。确认新数据在 `~/.reasonix-rs` 可用后，再删除备份目录 `~/.reasonix.backup-090`（Windows 为 `%APPDATA%\reasonix.backup-090`）；确认之前先不要删除。
 
 0.3.0 的更新器不会被喂 0.10.0；从 0.3.0 到 0.10.0 只能手动升级一次。0.10.0 之后，应用内自动更新。
 
@@ -94,4 +100,4 @@ reasonix-rs import --from "$env:APPDATA\reasonix"
 - 不要用符号链接把两个数据目录合并，也不要把同一个目录同时指给两个产品。导入器做的是复制，来源目录保持只读。
 - 0.3.0 和 0.9.0 都使用旧的 `~/.reasonix`，这两者不能共用同一份数据。0.3.0 到 0.10.0 的受支持路径会卸载 0.3.0；只有 0.10.0 与上游 `Reasonix Studio` 是明确支持的并存组合。
 
-升级到 0.10.0 之后，日常只需要记住两个路径：程序在 `%LOCALAPPDATA%\Programs\Reasonix Studio (Rust)`，数据在 `~/.reasonix-rs`。旧目录只在导入或回退时出现。
+升级到 0.10.0 之后，日常只需要记住三个位置：程序在 `%LOCALAPPDATA%\Programs\Reasonix Studio (Rust)`，数据在 `~/.reasonix-rs`，命令行入口是 `reasonix-rs`。旧目录 `~/.reasonix` 只在导入或回退时出现。

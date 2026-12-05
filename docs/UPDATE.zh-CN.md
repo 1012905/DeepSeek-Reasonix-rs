@@ -18,10 +18,9 @@
 
 已装 0.3.0 的用户，双击 0.10.0 安装包即可。安装器会：
 
-1. 自动备份旧的 `~/.reasonix` 数据目录。
-2. 卸载 0.3.0。
-3. 安装 `Reasonix Studio 0.10.0 (Rust)` 到 `%LOCALAPPDATA%\Programs\Reasonix Studio (Rust)`。
-4. 首次启动时导入会话和配置到 `~/.reasonix-rs`。
+1. 安装前自动备份旧的 `~/.reasonix` 数据目录。
+2. 安装 `Reasonix Studio 0.10.0 (Rust)` 到 `%LOCALAPPDATA%\Programs\Reasonix Studio (Rust)`，随后卸载 0.3.0。
+3. 首次启动时导入会话和配置到 `~/.reasonix-rs`。
 
 这是一次性手动升级，不是自动更新。安装完成后，0.10.0 与上游 `Reasonix Studio` 可以并存，数据目录互不覆盖。
 
@@ -29,9 +28,17 @@
 
 ## 0.10.0 之后的自动更新
 
-从 0.10.0 开始，应用内更新重新启用：
+从 0.10.0 开始，应用内自动更新**默认开启**：不需要在设置里打开开关，也不需要填写或选择更新源。
 
-1. 读取本仓库 Releases 随版本发布的元数据。
+更新器只读本仓库 Releases 发布的更新清单 `latest.json`：
+
+<https://github.com/1012905/DeepSeek-Reasonix-rs/releases/latest/download/latest.json>
+
+清单按平台和架构列出对应的安装包，更新器按当前运行的平台、架构取其中一个。旧 Go 客户端用过的 `versions.json` 索引已经退役，本仓库不再发布；除 `latest.json` 外不发布其他更新清单。
+
+更新流程：
+
+1. 读取上面这份 `latest.json` 元数据。
 2. 下载与当前平台、架构匹配的安装包。
 3. 用该版本的 `SHA256SUMS` 和独立的 **minisign** 签名校验下载到的字节。
 4. 两项校验都通过后，才启动安装器。

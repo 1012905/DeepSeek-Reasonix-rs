@@ -38,6 +38,14 @@ const sourceUrl = `${repo}/blob/studio/${release.source}`;
         </div>
       )}
 
+      {release.legacy && (
+        <div class="doc-notice log-note" role="note">
+          <strong><span class="l-en">0.3.0 legacy, for rollback only</span><span class="l-zh">0.3.0 为 Legacy，仅作回退</span></strong>
+          <span class="l-en"> Keep this build for rolling back; do not pick it for a new install.</span>
+          <span class="l-zh"> 该版本只用于回退；新安装不要选择。</span>
+        </div>
+      )}
+
       {missing && (
         <div class="doc-notice log-note" role="note">
           <strong><span class="l-en">This release note is only available in Chinese.</span><span class="l-zh">本版发布说明暂无英文。</span></strong>

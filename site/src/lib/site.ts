@@ -28,8 +28,13 @@ export const interimDate = '2026-11-20';
 export const interimReleaseUrl = `${repo}/releases/tag/studio-v${interimVersion}`;
 
 export const currentVersion = '0.10.0';
-export const currentReleaseUrl = `${repo}/releases/tag/studio-v${currentVersion}`;
 export const currentWithdrawn = false;
+
+// Single source for every primary download CTA. The 0.10.0 release tag does
+// not exist yet (its tag page 404s), and /releases/latest redirects to the
+// legacy 0.3.0 tag, so neither can be the main button. The filtered Releases
+// list returns 200 and will list 0.10.0 once it is published.
+export const studioReleasesUrl = `${repo}/releases?q=studio-v`;
 
 export const latestVersion = '0.9.0';
 export const latestTag = `studio-v${latestVersion}`;

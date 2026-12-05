@@ -18,10 +18,9 @@ There is no separate update server, app-store listing, npm channel or third-part
 
 If you are on 0.3.0, double-click the 0.10.0 installer. It will:
 
-1. Back up the old `~/.reasonix` data directory automatically.
-2. Uninstall 0.3.0.
-3. Install `Reasonix Studio 0.10.0 (Rust)` to `%LOCALAPPDATA%\Programs\Reasonix Studio (Rust)`.
-4. Import sessions and configuration into `~/.reasonix-rs` on first launch.
+1. Back up the old `~/.reasonix` data directory automatically before installing.
+2. Install `Reasonix Studio 0.10.0 (Rust)` to `%LOCALAPPDATA%\Programs\Reasonix Studio (Rust)`, then uninstall 0.3.0.
+3. Import sessions and configuration into `~/.reasonix-rs` on first launch.
 
 This is a one-time manual upgrade, not an automatic update. After it finishes, 0.10.0 coexists with upstream `Reasonix Studio`; the data directories stay separate.
 
@@ -29,9 +28,17 @@ If the automatic path fails, use the folded “Manual steps (rarely needed)” s
 
 ## Automatic updates after 0.10.0
 
-Starting with 0.10.0, in-app updates are enabled again:
+Starting with 0.10.0, in-app updates are **enabled by default**: no switch to turn on, and no update source to configure.
 
-1. Reads the release metadata published with this repository's Releases.
+The updater reads only the `latest.json` catalog published with this repository's Releases:
+
+<https://github.com/1012905/DeepSeek-Reasonix-rs/releases/latest/download/latest.json>
+
+The catalog lists one installer per platform and architecture; the updater picks the entry matching the running platform and architecture. The `versions.json` index used by the retired Go client is no longer published; no other update catalog is released besides `latest.json`.
+
+Update flow:
+
+1. Reads the `latest.json` metadata above.
 2. Downloads the installer selected for the running platform and architecture.
 3. Checks the bytes against that release's `SHA256SUMS` and its detached **minisign** signature.
 4. Starts the installer only after both checks pass.
@@ -70,4 +77,4 @@ This page does not promise app-store updates, silent background installs, or an 
 
 ## Where to ask
 
-If an install, upgrade or rollback is stuck, ask in the **DeepSeek-Reasonix-rs community group** (QQ, 1127438296). It is community-run, not an upstream official group. Reproducible bugs still belong in GitHub Issues.
+If an install, upgrade or rollback is stuck, ask in the **DeepSeek-Reasonix-rs community group (QQ, 1127438296)**. It is community-run, not an upstream official group. Reproducible bugs still belong in GitHub Issues.
