@@ -19,6 +19,19 @@
   --accent-glow: color-mix(in oklab, var(--accent) 12%, transparent);
   --ok: oklch(0.52 0.14 150);
 
+  /* Rust line: the second, warmer signal used only for the 0.10 cutover. */
+  --rust: oklch(0.55 0.18 38);
+  --rust-bright: oklch(0.76 0.16 50);
+  --rust-soft: color-mix(in oklab, var(--rust) 10%, var(--bg));
+  --rust-line: color-mix(in oklab, var(--rust) 34%, var(--line));
+  --rust-glow: color-mix(in oklab, var(--rust) 14%, transparent);
+  --kernel-bg: oklch(0.16 0.008 260);
+  --kernel-card: oklch(0.205 0.009 260);
+  --kernel-line: oklch(0.32 0.01 260);
+  --kernel-ink: oklch(0.94 0.004 260);
+  --kernel-ink-2: oklch(0.79 0.008 260);
+  --kernel-ink-3: oklch(0.72 0.008 260);
+
   /* ---- Surfaces and ink ------------------------------------------------ */
   --bg: #fcfcfd;
   --bg-soft: oklch(0.972 0.003 250);
@@ -79,6 +92,8 @@
   --text-3xl: clamp(1.625rem, 4.2vw + 0.5rem, 3rem);
   --text-4xl: clamp(2.125rem, 5.2vw + 0.9rem, 3.875rem);
   --text-hero-en: clamp(2rem, 7vw + 0.4rem, 4.25rem);
+  --text-display: clamp(2.35rem, 5.7vw + 0.6rem, 5.6rem);
+  --text-index: clamp(3.5rem, 8vw, 7rem);
   --leading-tight: 1.08;
   --leading-snug: 1.24;
   --leading-body: 1.65;
@@ -101,6 +116,11 @@
   --accent-deep: oklch(0.75 0.13 257);
   --accent-soft: color-mix(in oklab, var(--accent) 14%, var(--bg));
   --accent-glow: color-mix(in oklab, var(--accent) 18%, transparent);
+  --rust: oklch(0.73 0.16 45);
+  --rust-bright: oklch(0.77 0.16 52);
+  --rust-soft: color-mix(in oklab, var(--rust) 14%, var(--bg));
+  --rust-line: color-mix(in oklab, var(--rust) 40%, var(--line));
+  --rust-glow: color-mix(in oklab, var(--rust) 20%, transparent);
 
   --bg: oklch(0.175 0.006 260);
   --bg-soft: oklch(0.215 0.008 260);
