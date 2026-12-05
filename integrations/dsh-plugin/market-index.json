@@ -46,7 +46,7 @@
           "source": {
             "type": "git",
             "url": "https://github.com/1012905/DeepSeek-Reasonix-rs",
-            "commit": "aababefae7643d15b4f15982293b5131faa92e50",
+            "commit": "9e748b6ae0212233bf0163936d1a598f1a8b27fd",
             "path": "integrations/dsh-plugin"
           },
           "engines": {
