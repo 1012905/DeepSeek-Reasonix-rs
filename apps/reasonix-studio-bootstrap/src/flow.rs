@@ -1,0 +1,502 @@
+//! Bootstrap orchestration: detect → back up → uninstall → install → import →
+//! launch → verify → clean up.
+//!
+//! The order is fixed. Every failure stops before the next destructive step,
+//! and the backup is retained unless the deletion gate passes outright.
+
+use std::path::PathBuf;
+
+use chrono::Utc;
+
+use crate::args::Args;
+use crate::backup::{create_backup, verify_against_manifest};
+use crate::cleanup::{
+    HealthState, RetainReason, delete_backup, deletion_decision, remove_legacy_residuals,
+};
+use crate::detect::{InstallEntry, ProductKind, RegistrySource, WindowsRegistry, scan};
+use crate::env::BootEnv;
+use crate::import::{ImportGate, ImportSummary, resolve_cli, run_import};
+use crate::install::{locate_installer, run_installer, target_install_dir};
+use crate::launch::{HealthProbe, RealProbe};
+use crate::uninstall::{CommandRunner, RealRunner, uninstall_entry};
+use crate::upgrade_log::{UpgradeRecord, append_record};
+
+/// Target version this bootstrap migrates onto.
+const TARGET_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Pipeline stage a failure stopped at. The full set names the fixed order;
+/// only destructive stages surface typed failures today.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)]
+pub enum Stage {
+    Detect,
+    Backup,
+    Uninstall,
+    Install,
+    Import,
+    Health,
+    Cleanup,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FlowReport {
+    pub detected: Vec<String>,
+    pub backup_root: Option<PathBuf>,
+    pub removed: Vec<String>,
+    pub import: Option<ImportSummary>,
+    pub health: HealthState,
+    pub backup_deleted: bool,
+    pub freed_bytes: u64,
+    pub keep_reason: Option<String>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FlowFailure {
+    pub stage: Stage,
+    pub message: String,
+    pub backup_root: Option<PathBuf>,
+}
+
+#[derive(Debug)]
+pub enum FlowOutcome {
+    Success(FlowReport),
+    Failed(FlowFailure),
+}
+
+pub fn run(args: &Args, env: &BootEnv) -> FlowOutcome {
+    run_with_runner(args, env, &WindowsRegistry, &RealRunner, &RealProbe)
+}
+
+pub fn run_with_runner(
+    args: &Args,
+    env: &BootEnv,
+    registry: &dyn RegistrySource,
+    runner: &dyn CommandRunner,
+    probe: &dyn HealthProbe,
+) -> FlowOutcome {
+    let entries = scan(registry, &env.programs_dir);
+
+    let legacy: Vec<&InstallEntry> = entries
+        .iter()
+        .filter(|e| e.kind == ProductKind::OursLegacy)
+        .collect();
+    let upstream: Vec<&InstallEntry> = entries
+        .iter()
+        .filter(|e| e.kind == ProductKind::Upstream)
+        .collect();
+    let detected: Vec<String> = entries
+        .iter()
+        .filter(|e| {
+            e.row
+                .display_name
+                .contains(crate::target::LEGACY_PRODUCT_NAME)
+        })
+        .map(|e| format!("{} {}", e.row.display_name, e.row.display_version))
+        .collect();
+
+    let backup = match create_backup(env) {
+        Ok(backup) => backup,
+        Err(err) => {
+            return FlowOutcome::Failed(FlowFailure {
+                stage: Stage::Backup,
+                message: err.to_string(),
+                backup_root: None,
+            });
+        }
+    };
+
+    if args.dry_run {
+        return FlowOutcome::Success(FlowReport {
+            detected,
+            backup_root: Some(backup.root.clone()),
+            removed: Vec::new(),
+            import: None,
+            health: HealthState::Skipped,
+            backup_deleted: false,
+            freed_bytes: 0,
+            keep_reason: Some("dry-run: backup retained for inspection".to_string()),
+            warnings: vec![
+                "dry-run stopped before uninstall, install, import, or launch".to_string(),
+            ],
+        });
+    }
+
+    // Step 3: silent removal of legacy installs the bootstrap owns.
+    if !args.keep_old {
+        let mut selected: Vec<&InstallEntry> = legacy.clone();
+        if args.remove_upstream {
+            selected.extend(upstream);
+        }
+        for entry in selected {
+            if let Err(err) = uninstall_entry(entry, runner) {
+                return FlowOutcome::Failed(FlowFailure {
+                    stage: Stage::Uninstall,
+                    message: format!(
+                        "{err}. Please uninstall {} manually and retry; do not install over a half-removed old product.",
+                        entry.row.display_name
+                    ),
+                    backup_root: Some(backup.root.clone()),
+                });
+            }
+        }
+        remove_legacy_residuals(&env.programs_dir);
+    }
+
+    // Step 4: install the 0.10.0 target.
+    let bootstrap_dir = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|p| p.to_path_buf()))
+        .unwrap_or_else(|| PathBuf::from("."));
+    let installer = match locate_installer(args.installer.as_deref(), &bootstrap_dir) {
+        Ok(path) => path,
+        Err(err) => {
+            return FlowOutcome::Failed(FlowFailure {
+                stage: Stage::Install,
+                message: err.to_string(),
+                backup_root: Some(backup.root.clone()),
+            });
+        }
+    };
+    if let Err(err) = run_installer(&installer, env, runner) {
+        return FlowOutcome::Failed(FlowFailure {
+            stage: Stage::Install,
+            message: err.to_string(),
+            backup_root: Some(backup.root.clone()),
+        });
+    }
+
+    let target_dir = target_install_dir(env);
+
+    // Step 5: import sessions and config before first launch.
+    let mut warnings = Vec::new();
+    let import: Option<ImportSummary>;
+    let import_gate: ImportGate;
+    if args.no_import {
+        import = None;
+        import_gate = ImportGate::CountMismatch;
+    } else {
+        match resolve_cli(&target_dir) {
+            Some(cli) => match run_import(&cli, &backup.root, args.dry_run, runner) {
+                Ok(summary) => {
+                    import_gate = crate::import::gate(&summary, backup.manifest.total_files);
+                    import = Some(summary);
+                }
+                Err(err) => {
+                    warnings.push(format!("import failed: {err}"));
+                    import = None;
+                    import_gate = ImportGate::FailedRecords;
+                }
+            },
+            None => {
+                warnings.push("reasonix-rs CLI not found; import was not run".to_string());
+                import = None;
+                import_gate = ImportGate::CountMismatch;
+            }
+        }
+    }
+
+    // Step 6: launch the target and run the health check.
+    let health = if args.no_launch {
+        warnings.push("launch skipped by --no-launch; health check not performed".to_string());
+        HealthState::Failed
+    } else {
+        let app_exe = target_dir.join(crate::target::TARGET_APP_EXE_NAME);
+        match probe.check(&app_exe) {
+            Ok(state) => state,
+            Err(err) => {
+                warnings.push(format!("health check error: {err}"));
+                HealthState::Failed
+            }
+        }
+    };
+
+    // Cleanup gate: integrity, health, and import must all hold.
+    let integrity_ok = verify_against_manifest(&backup.root).is_ok();
+    let retain_override = if args.no_import {
+        Some(RetainReason::ImportSkipped)
+    } else {
+        None
+    };
+    let decision = match retain_override {
+        Some(reason) => Err(reason),
+        None => deletion_decision(args.keep_backup, health, import_gate, integrity_ok),
+    };
+
+    let mut backup_deleted = false;
+    let mut freed_bytes = 0u64;
+    let keep_reason: Option<String> = match decision {
+        Ok(()) => match delete_backup(&backup) {
+            Ok(freed) => {
+                freed_bytes = freed;
+                backup_deleted = true;
+                None
+            }
+            Err(err) => {
+                warnings.push(format!("backup removal failed: {err}"));
+                Some(RetainReason::BackupIncomplete.as_str().to_string())
+            }
+        },
+        Err(reason) => Some(reason.as_str().to_string()),
+    };
+
+    let old_versions: Vec<String> = legacy
+        .iter()
+        .map(|e| format!("{} {}", e.row.display_name, e.row.display_version))
+        .collect();
+    let record = UpgradeRecord {
+        timestamp: Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+        old_versions,
+        new_version: TARGET_VERSION.to_string(),
+        imported: import.as_ref().map(|s| s.imported).unwrap_or(0),
+        backup_path: backup.root.display().to_string(),
+        freed_bytes,
+        backup_deleted,
+        keep_reason: keep_reason.clone(),
+    };
+    if let Err(err) = append_record(&env.data_root.join("upgrade.log"), &record) {
+        warnings.push(format!("upgrade log write failed: {err}"));
+    }
+
+    FlowOutcome::Success(FlowReport {
+        detected,
+        backup_root: Some(backup.root),
+        removed: legacy.iter().map(|e| e.row.display_name.clone()).collect(),
+        import,
+        health,
+        backup_deleted,
+        freed_bytes,
+        keep_reason,
+        warnings,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cleanup::HealthState;
+    use crate::detect::RegRow;
+    use crate::install::target_install_dir;
+    use crate::launch::HealthError;
+    use crate::target::{CLI_BIN, TARGET_APP_EXE_NAME};
+    use crate::uninstall::{CommandOutput, CommandRunner};
+    use std::path::Path;
+
+    struct EmptyRegistry;
+
+    impl RegistrySource for EmptyRegistry {
+        fn rows(&self) -> Vec<RegRow> {
+            Vec::new()
+        }
+    }
+
+    struct ScriptedRunner {
+        import_stdout: String,
+        import_code: i32,
+    }
+
+    impl CommandRunner for ScriptedRunner {
+        fn run(&self, program: &str, _args: &[String]) -> Result<CommandOutput, String> {
+            if program.contains(CLI_BIN) {
+                Ok(CommandOutput {
+                    code: self.import_code,
+                    stdout: self.import_stdout.clone(),
+                    stderr: String::new(),
+                })
+            } else {
+                Ok(CommandOutput {
+                    code: 0,
+                    stdout: String::new(),
+                    stderr: String::new(),
+                })
+            }
+        }
+    }
+
+    struct StaticProbe(HealthState);
+
+    impl HealthProbe for StaticProbe {
+        fn check(&self, _exe: &std::path::Path) -> Result<HealthState, HealthError> {
+            Ok(self.0)
+        }
+    }
+
+    fn env_for(home: &std::path::Path) -> BootEnv {
+        BootEnv::new(
+            home.to_path_buf(),
+            home.join("AppData").join("Roaming"),
+            home.join("AppData").join("Local"),
+        )
+    }
+
+    fn stage_source_and_target(env: &BootEnv, installer: &Path) -> std::path::PathBuf {
+        // One legacy session file to back up and import.
+        std::fs::create_dir_all(env.home.join(".reasonix").join("sessions")).unwrap();
+        std::fs::write(
+            env.home.join(".reasonix").join("sessions").join("s1.json"),
+            b"{}",
+        )
+        .unwrap();
+
+        // Dummy installer and a planted target tree the installer step verifies.
+        std::fs::write(installer, b"setup").unwrap();
+        let target = target_install_dir(env);
+        std::fs::create_dir_all(target.join("bin")).unwrap();
+        std::fs::write(target.join("bin").join(format!("{CLI_BIN}.exe")), b"cli").unwrap();
+        std::fs::write(target.join(TARGET_APP_EXE_NAME), b"app").unwrap();
+        target
+    }
+
+    fn args_for(installer: &Path, keep_backup: bool, no_import: bool) -> Args {
+        Args {
+            installer: Some(installer.to_path_buf()),
+            keep_backup,
+            no_import,
+            ..Default::default()
+        }
+    }
+
+    fn log_content(env: &BootEnv) -> String {
+        std::fs::read_to_string(env.data_root.join("upgrade.log")).expect("upgrade.log written")
+    }
+
+    #[test]
+    fn success_path_deletes_backup_and_logs_the_reclaim() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let home = tmp.path().join("home");
+        let env = env_for(&home);
+        let installer = tmp.path().join("setup.exe");
+        stage_source_and_target(&env, &installer);
+
+        let runner = ScriptedRunner {
+            import_stdout: "imported: 1\nskipped: 0\nfailed: 0\nsessions: 1\n".to_string(),
+            import_code: 0,
+        };
+        let probe = StaticProbe(HealthState::Launched);
+        let args = args_for(&installer, false, false);
+
+        let report = match run_with_runner(&args, &env, &EmptyRegistry, &runner, &probe) {
+            FlowOutcome::Success(report) => report,
+            other => panic!("expected success, got {other:?}"),
+        };
+
+        assert!(report.backup_deleted);
+        let backup = report.backup_root.expect("backup path reported");
+        assert!(!backup.exists(), "success-path backup was removed");
+        assert!(report.freed_bytes > 0);
+
+        let log = log_content(&env);
+        assert!(log.contains("\"backup_deleted\": true"));
+        assert!(
+            log.contains(
+                backup
+                    .file_name()
+                    .expect("backup has a name")
+                    .to_string_lossy()
+                    .as_ref()
+            )
+        );
+        assert!(log.contains("\"imported\": 1"));
+        // The log never carries session bodies.
+        assert!(!log.contains("s1.json"));
+    }
+
+    #[test]
+    fn import_failure_keeps_backup_and_records_the_reason() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let home = tmp.path().join("home");
+        let env = env_for(&home);
+        let installer = tmp.path().join("setup.exe");
+        stage_source_and_target(&env, &installer);
+
+        let runner = ScriptedRunner {
+            import_stdout: "imported: 0\nskipped: 0\nfailed: 1\nsessions: 1\n".to_string(),
+            import_code: 0,
+        };
+        let probe = StaticProbe(HealthState::Launched);
+        let args = args_for(&installer, false, false);
+
+        let report = match run_with_runner(&args, &env, &EmptyRegistry, &runner, &probe) {
+            FlowOutcome::Success(report) => report,
+            other => panic!("expected success report, got {other:?}"),
+        };
+
+        assert!(!report.backup_deleted);
+        let backup = report.backup_root.expect("backup path reported");
+        assert!(backup.exists(), "failed import keeps the backup");
+        assert!(
+            backup.join("backup-manifest.json").exists(),
+            "backup readable"
+        );
+        assert!(report.keep_reason.is_some());
+
+        let log = log_content(&env);
+        assert!(log.contains("\"backup_deleted\": false"));
+        assert!(log.contains("import reported failures"));
+    }
+
+    #[test]
+    fn keep_backup_flag_preserves_the_backup_despite_a_clean_gate() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let home = tmp.path().join("home");
+        let env = env_for(&home);
+        let installer = tmp.path().join("setup.exe");
+        stage_source_and_target(&env, &installer);
+
+        let runner = ScriptedRunner {
+            import_stdout: "imported: 1\nskipped: 0\nfailed: 0\nsessions: 1\n".to_string(),
+            import_code: 0,
+        };
+        let probe = StaticProbe(HealthState::Launched);
+        let args = args_for(&installer, true, false);
+
+        let report = match run_with_runner(&args, &env, &EmptyRegistry, &runner, &probe) {
+            FlowOutcome::Success(report) => report,
+            other => panic!("expected success report, got {other:?}"),
+        };
+
+        assert!(!report.backup_deleted);
+        let backup = report.backup_root.expect("backup path reported");
+        assert!(backup.exists(), "--keep-backup retains the directory");
+        assert!(
+            report
+                .keep_reason
+                .as_ref()
+                .is_some_and(|r| r.contains("--keep-backup"))
+        );
+
+        let log = log_content(&env);
+        assert!(log.contains("\"backup_deleted\": false"));
+    }
+
+    #[test]
+    fn unhealthy_target_keeps_the_backup() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let home = tmp.path().join("home");
+        let env = env_for(&home);
+        let installer = tmp.path().join("setup.exe");
+        stage_source_and_target(&env, &installer);
+
+        let runner = ScriptedRunner {
+            import_stdout: "imported: 1\nskipped: 0\nfailed: 0\nsessions: 1\n".to_string(),
+            import_code: 0,
+        };
+        let probe = StaticProbe(HealthState::Failed);
+        let args = args_for(&installer, false, false);
+
+        let report = match run_with_runner(&args, &env, &EmptyRegistry, &runner, &probe) {
+            FlowOutcome::Success(report) => report,
+            other => panic!("expected success report, got {other:?}"),
+        };
+
+        assert!(!report.backup_deleted);
+        let backup = report.backup_root.expect("backup path reported");
+        assert!(backup.exists(), "unhealthy target keeps the backup");
+        assert!(
+            report
+                .keep_reason
+                .as_ref()
+                .is_some_and(|r| r.contains("health check"))
+        );
+    }
+}

@@ -1342,6 +1342,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "reasonix-studio-bootstrap"
+version = "0.10.0"
+dependencies = [
+ "chrono",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "reasonix-studio-host"
 version = "0.10.0"
 dependencies = [

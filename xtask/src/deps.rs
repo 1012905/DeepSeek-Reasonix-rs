@@ -38,6 +38,7 @@ pub const REGISTERED: &[&str] = &[
     "reasonix-assembly",
     "reasonix-rs",
     "reasonix-studio-host",
+    "reasonix-studio-bootstrap",
     TESTKIT,
 ];
 
@@ -167,6 +168,9 @@ pub fn policy(name: &str) -> Policy {
         // CLI frontend.
         "reasonix-rs" => Policy::Allowed(&["reasonix-assembly", "reasonix-cli"]),
         "reasonix-studio-host" => Policy::Allowed(&["reasonix-assembly"]),
+        // Migration-tool binary: it drives installers and the import CLI over
+        // process boundaries and links no kernel crate.
+        "reasonix-studio-bootstrap" => Policy::Allowed(&[]),
         // Test-only kit.
         TESTKIT => Policy::Exempt,
         _ => Policy::Unknown,
