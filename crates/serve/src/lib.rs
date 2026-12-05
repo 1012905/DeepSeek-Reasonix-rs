@@ -22,7 +22,8 @@ pub mod page;
 pub mod password;
 pub mod reach;
 pub mod refuse;
-pub mod route_census;
+#[cfg(test)]
+mod route_census;
 pub mod route_proxy;
 pub mod router;
 pub mod session_sweep;
