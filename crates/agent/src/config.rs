@@ -1,5 +1,7 @@
 //! Agent construction knobs (Go: `agentConfig` — the spine's subset).
 
+use reasonix_contract::pricing::RateCard;
+
 /// Caps a single tool result before it goes into the model's context. ~32KB
 /// is roughly 8K tokens — enough for a full file read or a busy grep, while
 /// preventing one accidental "read this 5 MB log" from blowing the window
@@ -45,6 +47,11 @@ pub struct AgentConfig {
     /// (Go: the `streamRetrySleep` seam). `None` keeps the production
     /// ladder: 0.5s, 1s, 2s, 4s, 8s with jitter.
     pub retry_backoff: Option<std::time::Duration>,
+    /// Rate card attached to emitted usage events (Go: the `Pricing` carried
+    /// on the runtime config). `None` leaves the sink on the no-price
+    /// fallback; the boot composition wave fills this from the resolved
+    /// descriptor.
+    pub pricing: Option<RateCard>,
 }
 
 impl Default for AgentConfig {
@@ -58,6 +65,7 @@ impl Default for AgentConfig {
             max_tokens: 0,
             event_source: String::new(),
             retry_backoff: None,
+            pricing: None,
         }
     }
 }

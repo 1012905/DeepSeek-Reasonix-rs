@@ -9,6 +9,36 @@ pub type Amount = i64;
 /// The fractional digits an amount carries.
 pub const AMOUNT_SCALE: i64 = 1_000_000_000;
 
+/// The zero amount.
+pub const ZERO: Amount = 0;
+
+/// Saturating addition on fixed-point magnitudes (Go `Amount.Add`). Money is
+/// never allowed to wrap: a total that leaves the i64 range clamps at the
+/// boundary rather than wrapping around.
+pub fn add_saturating(a: Amount, b: Amount) -> Amount {
+    a.saturating_add(b)
+}
+
+/// Renders a fixed-point magnitude as its decimal string (Go `Amount.String`):
+/// the integer part plus up to nine fractional digits, trailing zeros and the
+/// trailing dot trimmed, no float anywhere in the conversion.
+pub fn format_amount(a: Amount) -> String {
+    if a == 0 {
+        return "0".to_owned();
+    }
+    let negative = a < 0;
+    let magnitude = a.unsigned_abs();
+    let whole = magnitude / AMOUNT_SCALE as u64;
+    let fraction = magnitude % AMOUNT_SCALE as u64;
+    let sign = if negative { "-" } else { "" };
+    if fraction == 0 {
+        return format!("{sign}{whole}");
+    }
+    let fraction_text = format!("{fraction:09}");
+    let trimmed = fraction_text.trim_end_matches('0');
+    format!("{sign}{whole}.{trimmed}")
+}
+
 /// The billing mode of a quote made from a plan's API-priced equivalent.
 pub const BILLING_MODE_SUBSCRIPTION_EQUIVALENT: &str = "subscription_equivalent";
 

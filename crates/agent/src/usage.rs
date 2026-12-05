@@ -131,7 +131,13 @@ pub fn to_wire_usage(u: &Usage) -> WireUsage {
 /// Emits the turn's Usage event (Go: `emitTurnUsage`). A record with no
 /// shape emits nothing: an event that reads as "the model cost nothing"
 /// teaches the wrong lesson.
-pub fn emit_turn_usage(sink: &dyn Sink, usage: &Usage, model_ref: &str, source: &str) {
+pub fn emit_turn_usage(
+    sink: &dyn Sink,
+    usage: &Usage,
+    model_ref: &str,
+    source: &str,
+    pricing: Option<reasonix_contract::pricing::RateCard>,
+) {
     if usage.total_tokens <= 0 && usage.request_count <= 0 && usage.prompt_tokens <= 0 {
         return;
     }
@@ -143,6 +149,7 @@ pub fn emit_turn_usage(sink: &dyn Sink, usage: &Usage, model_ref: &str, source: 
         kind: kind::USAGE.to_owned(),
         model_ref: model_ref.to_owned(),
         usage: Some(wire),
+        pricing,
         ..reasonix_contract::eventwire::event::Event::default()
     });
 }

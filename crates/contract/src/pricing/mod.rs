@@ -2,7 +2,18 @@
 //! carries, and the one price book every list price is read from.
 
 pub mod amount;
+pub mod catalog;
+pub mod quote;
 pub mod rates;
+pub mod window;
+
+pub use catalog::{
+    CATALOG_VERSION, CatalogEntry, lookup_catalog, matches_catalog, official_catalog,
+};
+pub use quote::{
+    DisplayRequest, QuoteInput, UsageTokens, build_quote, original_cost_amount, pricing_fingerprint,
+};
+pub use rates::RateCard;
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;

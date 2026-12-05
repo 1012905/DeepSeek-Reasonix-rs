@@ -14,7 +14,7 @@ pub const BILLING_MODE_PAYG: &str = "payg";
 
 /// One published pair. `peak` is none for a generation the vendor billed at a
 /// single rate around the clock.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct RateCard {
     /// Per 1M cached prompt tokens.
     pub cache_hit: f64,
@@ -661,7 +661,7 @@ fn rows_for(provider: &str, model: &str, currency: &str) -> Vec<&'static Officia
 
 /// The generation in force on `day`: the last one whose date has come. Rows with
 /// no dated generation answer with their last.
-fn current_index(row: &OfficialRateRow, day: &str) -> usize {
+pub(crate) fn current_index_on(row: &OfficialRateRow, day: &str) -> usize {
     for index in (1..row.rates.len()).rev() {
         let from = row.rates[index].from;
         if from.is_empty() || from <= day {
@@ -684,7 +684,7 @@ fn current_rate_on(provider: &str, model: &str, currency: &str, day: &str) -> Op
             continue;
         }
         if !row.rates.is_empty() {
-            return Some(row.rates[current_index(row, day)].base);
+            return Some(row.rates[current_index_on(row, day)].base);
         }
     }
     None
@@ -704,7 +704,7 @@ fn superseded_rates_on(provider: &str, model: &str, currency: &str, day: &str) -
             continue;
         }
         out.extend(
-            row.rates[..current_index(row, day)]
+            row.rates[..current_index_on(row, day)]
                 .iter()
                 .map(|earlier| earlier.base),
         );
@@ -747,7 +747,7 @@ fn today_utc() -> String {
 
 /// Howard Hinnant's civil_from_days: the UTC calendar date of a day number
 /// counted from 1970-01-01.
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
+pub(crate) fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let shifted = days + 719_468;
     let era = if shifted >= 0 {
         shifted

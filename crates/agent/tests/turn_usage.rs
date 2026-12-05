@@ -8,7 +8,8 @@ use reasonix_agent::usage::{finalize_sampling_usage, merge_sampling_usage};
 use reasonix_provider::Usage;
 
 use support::{
-    Fixture, chunked_sse, fixture, registry_with_readers, serve_responses, text_frame, usage_frame,
+    Fixture, chunked_sse, fixture, fixture_with_config, registry_with_readers, serve_responses,
+    text_frame, usage_frame,
 };
 
 #[tokio::test]
@@ -153,4 +154,42 @@ fn a_usage_record_without_shape_is_not_billable() {
     // merge/finalize of nothing is nothing; the emitter answers the same.
     assert!(merge_sampling_usage(None, None).is_none());
     assert!(finalize_sampling_usage(None, None).is_none());
+}
+
+// The configured rate card rides the emitted usage event as an internal
+// carrier (never the wire manifest); the sink prices from it. The boot
+// composition wave fills this card from the resolved descriptor.
+#[tokio::test]
+async fn emitted_usage_event_carries_the_configured_rate_card() {
+    use reasonix_agent::config::AgentConfig;
+    use reasonix_contract::pricing::RateCard;
+
+    let base = serve_responses(vec![chunked_sse(&[
+        &text_frame("answer"),
+        &usage_frame(11, 5, "stop"),
+        "[DONE]",
+    ])])
+    .await;
+    let config = AgentConfig {
+        pricing: Some(RateCard {
+            cache_hit: 0.02,
+            input: 1.0,
+            output: 4.0,
+            currency: "CNY",
+        }),
+        ..Default::default()
+    };
+    let Fixture {
+        agent, recorder, ..
+    } = fixture_with_config(&base, registry_with_readers(), config).await;
+
+    agent.run("q").await.expect("turn");
+    let events = recorder.events_of(kind::USAGE);
+    assert_eq!(events.len(), 1);
+    let card = events[0]
+        .pricing
+        .as_ref()
+        .expect("internal card rides the event");
+    assert_eq!(card.input, 1.0);
+    assert_eq!(card.output, 4.0);
 }
