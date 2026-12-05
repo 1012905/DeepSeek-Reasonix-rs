@@ -1,13 +1,18 @@
 # Parity Ledger
 
-One row per acceptance-testable behavior (AGENTS.md 5.2). Statuses: todo,
-wip, done, blocked, deferred, intentional-break. done requires evidence (a
-test name or a reproducing command); blocked requires a reason; deferred
-requires a reason plus the release that picks the row up ("target <version>");
-intentional-break requires an ADR link. A release is only cut when no row is
-todo or wip: every remaining row is either done or explicitly deferred. The
-table below is validated by cargo xtask parity --check. Do not add other
-tables to this file: every pipe-leading line must be a six-cell ledger row.
+One row per acceptance-testable behavior (AGENTS.md 5.2). The table below is
+validated by cargo xtask parity --check: every pipe-leading line must be a
+six-cell row, so do not add other tables to this file.
+
+- `todo`, `wip`: not closed yet.
+- `done`: needs evidence (a test name or a reproducing command).
+- `blocked`: needs a reason in Evidence.
+- `deferred`: needs a reason plus the release that picks it up.
+- `intentional-break`: needs an ADR link.
+
+A release is only cut when no row is `todo` or `wip`: every remaining row is
+either `done` or explicitly `deferred`, and a deferred row names its target
+release in Evidence as "target <version>".
 
 | ID | Area | Reference | Rust | Status | Evidence |
 |---|---|---|---|---|---|
