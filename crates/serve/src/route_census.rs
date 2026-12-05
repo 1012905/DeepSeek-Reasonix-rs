@@ -1,0 +1,318 @@
+//! Route-family census: the production registration surface this build mounts
+//! onto the router, grouped the same way the Go reference kernel splits its
+//! registry (hub mux, per-runtime session mux, host-only mux).
+//!
+//! The Go oracle (`internal/frontend/serve/route_parity_test.go`) reads
+//! `HandleFunc`/`Handle` literals out of the `.go` sources rather than a list
+//! someone remembers to update. This module mirrors that: the census below is
+//! checked against the route registration calls actually present in `src/`,
+//! and each mounted family answers a wrong method with the typed 405 envelope
+//! the loopback contract freezes.
+//!
+//! Families the kernel runtime slice has not landed yet are *not* registered
+//! here: a shell route that answers an honest refusal would read in a diff
+//! like a ported family. Their blockers live in the parity ledger.
+
+/// One production registration: the family it belongs to, the accepted method
+/// verbs, and the bare path (axum template syntax, matching the source).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CensusEntry {
+    pub family: &'static str,
+    pub methods: &'static [&'static str],
+    pub path: &'static str,
+}
+
+/// Frozen production registrations, grouped by family.
+///
+/// Family names mirror the ledger rows: `hub` (hub mux), `tree` (sidebar
+/// workspace/session tree), `sessions` (per-runtime session list), `events`
+/// (SSE + replay), `memory` (suggestions + proactive settings), `commands`
+/// (turn verbs), `status` (runtime snapshot), `wirelog` (trajectory +
+/// extension surfaces).
+pub(crate) static CENSUS: &[CensusEntry] = &[
+    // hub mux (hub.go:542-550)
+    CensusEntry { family: "hub", methods: &["GET", "POST"], path: "/runtimes" },
+    CensusEntry { family: "hub", methods: &["POST"], path: "/runtimes/{id}/close" },
+    CensusEntry { family: "hub", methods: &["GET"], path: "/device" },
+    CensusEntry { family: "hub", methods: &["POST"], path: "/device/leave" },
+    CensusEntry { family: "hub", methods: &["ANY"], path: "/rt/{id}/" },
+    CensusEntry { family: "hub", methods: &["ANY"], path: "/rt/{id}/{*rest}" },
+    // tree (hub_tree.go:30, 34-36)
+    CensusEntry { family: "tree", methods: &["GET"], path: "/tree" },
+    CensusEntry { family: "tree", methods: &["POST"], path: "/tree/workspaces" },
+    CensusEntry { family: "tree", methods: &["POST"], path: "/tree/workspaces/remove" },
+    CensusEntry { family: "tree", methods: &["POST"], path: "/tree/workspaces/move" },
+    // per-runtime session list (sessions_list.go)
+    CensusEntry { family: "sessions", methods: &["GET"], path: "/sessions" },
+    // event stream + replay (routes.go:47, 50)
+    CensusEntry { family: "events", methods: &["GET"], path: "/events" },
+    CensusEntry { family: "events", methods: &["GET"], path: "/events/replay" },
+    // memory suggestions + proactive settings (memory_suggest.go)
+    CensusEntry { family: "memory", methods: &["GET"], path: "/memory/suggestions" },
+    CensusEntry { family: "memory", methods: &["POST"], path: "/memory/suggestions/accept" },
+    CensusEntry { family: "memory", methods: &["POST"], path: "/memory/suggestions/dismiss" },
+    CensusEntry { family: "memory", methods: &["GET", "POST"], path: "/memory/proactive" },
+    // turn command verbs (routes.go:29, 46-47, 63)
+    CensusEntry { family: "commands", methods: &["POST"], path: "/submit" },
+    CensusEntry { family: "commands", methods: &["POST"], path: "/cancel" },
+    CensusEntry { family: "commands", methods: &["POST"], path: "/new" },
+    CensusEntry { family: "commands", methods: &["POST"], path: "/approve" },
+    CensusEntry { family: "commands", methods: &["POST"], path: "/answer" },
+    CensusEntry { family: "commands", methods: &["POST"], path: "/rewind/commit" },
+    // runtime status snapshot (routes.go:89)
+    CensusEntry { family: "status", methods: &["GET"], path: "/status" },
+    // wire log: trajectory replay + extension surfaces
+    CensusEntry { family: "wirelog", methods: &["GET"], path: "/trajectory" },
+    CensusEntry { family: "wirelog", methods: &["GET"], path: "/extensions/surfaces" },
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::Router;
+    use axum::body::Body;
+    use axum::http::Method;
+    use reasonix_session::memory::FilesystemMemoryStore;
+    use std::sync::Arc;
+    use tower::ServiceExt as _;
+
+    /// Scans the production `src/` tree for the first string literal after
+    /// each `.route(` call. Inline `#[cfg(test)]` modules are stripped, and
+    /// `*_tests.rs` sidecars are excluded — the same split the Go oracle uses
+    /// for `_test.go`.
+    fn source_registrations() -> Vec<String> {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut routes = Vec::new();
+        scan_dir(&src, &mut routes);
+        routes.sort();
+        routes.dedup();
+        routes
+    }
+
+    fn scan_dir(dir: &std::path::Path, routes: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                scan_dir(&path, routes);
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if !name.ends_with(".rs") || name.ends_with("_tests.rs") {
+                continue;
+            }
+            let Ok(body) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let production = match body.find("#[cfg(test)]") {
+                Some(index) => &body[..index],
+                None => &body[..],
+            };
+            // Drop `//` line comments and doc comments so a mention of the
+            // `.route(` spelling in a note is not read as a registration.
+            let production: String = production
+                .lines()
+                .filter(|line| {
+                    let trimmed = line.trim_start();
+                    !trimmed.starts_with("//")
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            let mut from = 0;
+            while let Some(call) = production[from..].find(".route(") {
+                let at = from + call;
+                let after = &production[at + ".route(".len()..];
+                if let Some(quote) = after.find('"') {
+                    let literal: String = after[quote + 1..]
+                        .chars()
+                        .take_while(|&c| c != '"')
+                        .collect();
+                    routes.push(literal);
+                }
+                from = at + ".route(".len();
+            }
+        }
+    }
+
+    #[test]
+    fn census_covers_every_production_registration() {
+        let mut from_census: Vec<String> =
+            CENSUS.iter().map(|e| e.path.to_owned()).collect();
+        from_census.sort();
+        let from_source = source_registrations();
+        assert_eq!(
+            from_source, from_census,
+            "route census drifted from the .route(...) calls in src/; add the family \
+             to CENSUS or remove a stray production registration"
+        );
+    }
+
+    #[test]
+    fn per_family_counts_match_the_frozen_matrix() {
+        let mut counts: Vec<(&str, usize)> = CENSUS
+            .iter()
+            .fold(Vec::<(&str, usize)>::new(), |mut acc, entry| {
+                match acc.iter_mut().find(|(family, _)| *family == entry.family) {
+                    Some((_, count)) => *count += 1,
+                    None => acc.push((entry.family, 1)),
+                }
+                acc
+            });
+        counts.sort_by_key(|(family, _)| *family);
+        // The matrix this wave freezes: eight families, twenty-six mounted
+        // registrations. New families land here as their runtime slices do.
+        assert_eq!(
+            counts,
+            vec![
+                ("commands", 6),
+                ("events", 2),
+                ("hub", 6),
+                ("memory", 4),
+                ("sessions", 1),
+                ("status", 1),
+                ("tree", 4),
+                ("wirelog", 2),
+            ]
+        );
+    }
+
+    async fn wrong_method_status(
+        router: Router,
+        method: Method,
+        path: &str,
+    ) -> (axum::http::StatusCode, String) {
+        let request = axum::extract::Request::builder()
+            .method(method)
+            .uri(path)
+            .header(axum::http::header::CONTENT_TYPE, "application/json")
+            .body(Body::empty())
+            .unwrap();
+        let response = router.oneshot(request).await.expect("router call");
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        (status, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    /// Every mounted family answers a wrong method with the typed 405 envelope
+    /// (`request.method_not_allowed`), not an axum default and not a handler
+    /// that only sees the accepted verb.
+    #[tokio::test]
+    async fn mounted_families_reject_wrong_methods_with_the_envelope() {
+        let broadcaster = Arc::new(crate::broadcaster::Broadcaster::new());
+        let wire = Arc::new(crate::wirelog::WireLog::new());
+        let config_path = reasonix_config::user_config_path();
+        let memory: Option<Arc<FilesystemMemoryStore>> = None;
+
+        let cases: Vec<(&str, Router, Method, &str)> = vec![
+            (
+                "events",
+                crate::eventstream::events_routes(Some(broadcaster), None),
+                Method::POST,
+                "/events",
+            ),
+            (
+                "events",
+                crate::eventstream::events_routes(None, None),
+                Method::POST,
+                "/events/replay",
+            ),
+            (
+                "status",
+                crate::status::status_routes(None),
+                Method::POST,
+                "/status",
+            ),
+            (
+                "memory",
+                crate::memory::memory_routes(memory.clone(), config_path.clone()),
+                Method::POST,
+                "/memory/suggestions",
+            ),
+            (
+                "memory",
+                crate::memory::memory_routes(memory.clone(), config_path.clone()),
+                Method::GET,
+                "/memory/suggestions/accept",
+            ),
+            (
+                "memory",
+                crate::memory::memory_routes(memory, config_path.clone()),
+                Method::GET,
+                "/memory/suggestions/dismiss",
+            ),
+            (
+                "commands",
+                crate::commands::command_routes(None),
+                Method::GET,
+                "/submit",
+            ),
+            (
+                "commands",
+                crate::commands::command_routes(None),
+                Method::GET,
+                "/cancel",
+            ),
+            (
+                "commands",
+                crate::commands::command_routes(None),
+                Method::GET,
+                "/new",
+            ),
+            (
+                "commands",
+                crate::commands::command_routes(None),
+                Method::GET,
+                "/approve",
+            ),
+            (
+                "commands",
+                crate::commands::command_routes(None),
+                Method::GET,
+                "/answer",
+            ),
+            (
+                "commands",
+                crate::commands::command_routes(None),
+                Method::GET,
+                "/rewind/commit",
+            ),
+            (
+                "wirelog",
+                crate::wirelog::trajectory_routes(wire.clone(), None),
+                Method::POST,
+                "/trajectory",
+            ),
+            (
+                "wirelog",
+                crate::wirelog::surface_routes(wire, None),
+                Method::POST,
+                "/extensions/surfaces",
+            ),
+        ];
+
+        for (family, router, method, path) in cases {
+            let method_label = method.as_str().to_owned();
+            let (status, body) = wrong_method_status(router, method, path).await;
+            assert_eq!(
+                status,
+                axum::http::StatusCode::METHOD_NOT_ALLOWED,
+                "{family} {method_label} {path} must be 405"
+            );
+            let envelope: serde_json::Value =
+                serde_json::from_str(&body).unwrap_or_else(|e| {
+                    panic!("{family} {path} 405 body is not JSON ({e}): {body}")
+                });
+            assert_eq!(
+                envelope["code"],
+                crate::refuse::METHOD_NOT_ALLOWED,
+                "{family} {path} 405 must carry the typed envelope code"
+            );
+        }
+    }
+}
