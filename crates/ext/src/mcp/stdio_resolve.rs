@@ -371,12 +371,11 @@ mod tests {
         let resolved = resolve_executable("demo", "node", None, &env).expect("fallback lookup");
         // PATHEXT casing can differ from the on-disk name; Windows paths are
         // case-insensitive, so compare without case.
-        assert_eq!(
+        assert!(
             resolved
                 .as_os_str()
                 .to_string_lossy()
                 .eq_ignore_ascii_case(&shim.as_os_str().to_string_lossy()),
-            true,
             "{resolved:?} vs {shim:?}"
         );
     }
