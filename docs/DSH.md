@@ -83,10 +83,11 @@ An installed plugin starts **off**. Open its page in the DSH Web UI and turn its
 
 Offline (no DSH host required): the bundle manifest, the two
 `cordis.patch.yml` rows, the market-index version/engine pin, and the entry
-paths are checked by `tests/dsh-plugin/dsh-plugin.test.mjs`
-(`node --test tests/dsh-plugin/dsh-plugin.test.mjs`). The ACP-side reject
-behavior — a declined permission call runs no write — is covered by the
-`acp-conformance` permission cases.
+paths are checked by `tests/dsh-plugin/dsh-plugin.test.mjs` (`node --test
+tests/dsh-plugin/dsh-plugin.test.mjs`).
+
+The ACP-side reject behavior — a declined permission call runs no write — is
+covered by the `acp-conformance` permission cases.
 
 Host-only steps below were **not** re-run in a DSH host against this Rust
 build on this machine:

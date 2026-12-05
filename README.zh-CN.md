@@ -141,8 +141,9 @@ Windows 安装器使用 Certum 代码签名证书签名。
 本仓库没有为这个 Rust 2.x 分支打包或验证任何 VS Code 扩展。Marketplace 上的
 `SivanLiu.reasonix-agent`（[源码](https://github.com/SivanCola/reasonix-vscode)，
 v0.3.3）面向 Reasonix 1.x（`main-v2`）Go 内核：它的宿主测试套件跑在一个
-1.x 形态的假冒 ACP 服务器上，README 也引导用户安装 1.x npm CLI。它不是本构建
-的受支持客户端。
+1.x 形态的假冒 ACP 服务器上，README 也引导用户安装 1.x npm CLI。
+
+它不是本构建的受支持客户端。
 
 对本 Rust 后端已验证的部分：
 

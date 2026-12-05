@@ -19,10 +19,17 @@
   <a href="./docs/SPEC.md">Spec</a>
 </p>
 
-<p align="center"><strong>Open source · GPLv3 · runs on your computer, model of your choice</strong></p>
-<h3 align="center">An open-source coding agent for your terminal, desktop, browser, and any ACP host.</h3>
-<p align="center">It reads your project, edits files and runs commands and tests. Have it ask before each step, or work on its own within limits you set. Files its edit tools changed can be rewound. New here? Start with the Studio desktop app.</p>
-<p align="center">Maintained by <strong>@1012905</strong>. Adapted from Reasonix by <strong>Huahui Yu</strong>.</p>
+<p align="center"><strong>Open source · GPLv3 · runs on your computer, model
+of your choice</strong></p> <h3 align="center">An open-source coding agent
+for your terminal, desktop, browser, and any ACP host.</h3> <p
+align="center">It reads your project, edits files and runs commands and
+tests.
+
+Have it ask before each step, or work on its own within limits you set.
+Files its edit tools changed can be rewound. New here? Start with the Studio
+desktop app.</p> <p align="center">Maintained by <strong>@1012905</strong>.
+
+Adapted from Reasonix by <strong>Huahui Yu</strong>.</p>
 
 <br/>
 
@@ -164,11 +171,15 @@ installers are code-signed with a Certum code-signing certificate.
 ### VS Code extension: not supported on this line
 
 No VS Code extension for this Rust 2.x line is shipped or validated in this
-repository. The Marketplace extension `SivanLiu.reasonix-agent`
+repository.
+
+The Marketplace extension `SivanLiu.reasonix-agent`
 ([source](https://github.com/SivanCola/reasonix-vscode), v0.3.3) targets the
 Reasonix 1.x (`main-v2`) Go kernel: its host test suite runs against a
 main-v2-shaped fake ACP server, and its README directs users to the 1.x npm
-CLI. It is not a supported client for this build.
+CLI.
+
+It is not a supported client for this build.
 
 What was checked against this Rust backend:
 
@@ -178,10 +189,10 @@ What was checked against this Rust backend:
   it passes against the release binary.
 - The extension-host path was **not** exercised here: webview chat, the
   unsaved-buffer filesystem overlay, VS Code terminals, approval cards,
-  native session resume/reconnect, and the model/effort pickers. The
-  extension's `test:vscode` suite downloads and launches a VS Code Electron
-  host against the fake ACP server, so it neither runs on a headless gate nor
-  drives this backend.
+  native session resume/reconnect, and the model/effort pickers.
+- The extension's `test:vscode` suite downloads and launches a VS Code
+  Electron host against the fake ACP server, so it neither runs on a headless
+  gate nor drives this backend.
 
 Alternatives:
 

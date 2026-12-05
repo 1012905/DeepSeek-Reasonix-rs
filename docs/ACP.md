@@ -88,10 +88,12 @@ When the client advertises `fs.readTextFile`, `fs.writeTextFile`, or
 unsaved buffers and eligible foreground commands through a client-owned
 terminal. Every file tool takes part — reads, edits and writes alike — so an
 edit applies to what the editor currently shows instead of to the last saved
-copy on disk. A non-UTF-8 file is not eligible: the ACP file methods are
-text-only, so it stays on the local encoding-preserving path and keeps its
-original charset. Without those client capabilities, the normal workspace
-tools run locally inside the Reasonix process.
+copy on disk.
+
+A non-UTF-8 file is not eligible: the ACP file methods are text-only, so it
+stays on the local encoding-preserving path and keeps its original charset.
+Without those client capabilities, the normal workspace tools run locally
+inside the Reasonix process.
 
 
 ### Authentication
@@ -547,9 +549,11 @@ any other slash command.
 
 Steering appends a user-requested message to normal conversation history. It
 does not change the system prompt, tool schemas, tool order, or other stable
-provider-prefix bytes. The next provider request necessarily misses the suffix
-that did not previously exist, just like any normal new user message, while the
-earlier prefix remains reusable.
+provider-prefix bytes.
+
+The next provider request necessarily misses the suffix that did not
+previously exist, just like any normal new user message, while the earlier
+prefix remains reusable.
 
 ## Client integration checklist
 
