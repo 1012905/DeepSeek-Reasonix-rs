@@ -73,10 +73,10 @@ pub fn run_legacy_config_migration(root: &RootEnv, warn: &mut dyn FnMut(&str)) {
     let probe = platform_keyring_probe();
     if let Err(error) = migrate_legacy_if_needed_for_root(root, &probe) {
         warn(&format!("warning: config migration failed: {error}"));
-        if let Some(record) = &backup {
-            if let Err(rollback) = reasonix_config::restore_backup(record) {
-                warn(&format!("warning: rollback failed: {rollback}"));
-            }
+        if let Some(record) = &backup
+            && let Err(rollback) = reasonix_config::restore_backup(record)
+        {
+            warn(&format!("warning: rollback failed: {rollback}"));
         }
         return;
     }

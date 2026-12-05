@@ -279,18 +279,18 @@ pub fn run_import(
 
     for mut item in items {
         item.dest = dest_root.join(&item.rel);
-        if let Some((found, supported)) = blocked_schema {
-            if item.category == Category::Config {
-                report.skipped.push(ItemOutcome {
-                    category: item.category,
-                    rel: item.rel.clone(),
-                    reason: format!(
-                        "source schema {} is newer than supported {}; left untouched",
-                        found, supported
-                    ),
-                });
-                continue;
-            }
+        if let Some((found, supported)) = blocked_schema
+            && item.category == Category::Config
+        {
+            report.skipped.push(ItemOutcome {
+                category: item.category,
+                rel: item.rel.clone(),
+                reason: format!(
+                    "source schema {} is newer than supported {}; left untouched",
+                    found, supported
+                ),
+            });
+            continue;
         }
         if item.dest.exists() {
             report.skipped.push(ItemOutcome {
@@ -326,7 +326,7 @@ pub fn run_import(
 fn assess_source_schema(source: &Path) -> SchemaVerdict {
     for candidate in ["config.toml", "reasonix.toml"] {
         let path = source.join(candidate);
-        if let Ok(config) = Config::load(&[path.clone()]) {
+        if let Ok(config) = Config::load(std::slice::from_ref(&path)) {
             return guard::assess_schema_for_version(config.config_version, &path);
         }
     }

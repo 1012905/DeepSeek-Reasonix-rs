@@ -448,7 +448,7 @@ pub fn assess_schema(binding: &RootEnv) -> SchemaVerdict {
     if path.as_os_str().is_empty() {
         return SchemaVerdict::Compatible;
     }
-    let Ok(config) = crate::model::Config::load(&[path.clone()]) else {
+    let Ok(config) = crate::model::Config::load(std::slice::from_ref(&path)) else {
         return SchemaVerdict::Compatible;
     };
     if config.config_version > FRESH_CONFIG_VERSION {
@@ -692,7 +692,7 @@ mod tests {
 
         std::fs::write(
             home(&binding).join("config.toml"),
-            &format!("config_version = {FRESH_CONFIG_VERSION}\n"),
+            format!("config_version = {FRESH_CONFIG_VERSION}\n"),
         )
         .unwrap();
         assert_eq!(assess_schema(&binding), SchemaVerdict::Compatible);
