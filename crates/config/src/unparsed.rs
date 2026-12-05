@@ -5,7 +5,7 @@
 //! until the file is fixed" are different things to do next, and a message is
 //! where that difference goes to die.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::toml_lex::{toml_edit_section_header, toml_key_value};
 
@@ -298,9 +298,179 @@ pub fn read_config_text(path: &Path) -> Result<String, String> {
         .map_err(|error| error.to_string())
 }
 
+/// Why an on-disk repair was refused or failed (unparsed.go `RepairUnparsedConfig`).
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum RepairError {
+    /// The file could not be read back before any rewrite.
+    #[error("repair config {path}: {message}")]
+    Read {
+        /// The path the repair targeted.
+        path: String,
+        /// The underlying read failure.
+        message: String,
+    },
+    /// No escape rewrite could make the file parse: this needs an edit a rewrite
+    /// cannot guess.
+    #[error("repair config {path}: this file needs an edit no rewrite can guess")]
+    NotRepairable {
+        /// The path the repair targeted.
+        path: String,
+    },
+    /// The repaired body still fails a typed decode.
+    #[error("repair config {path}: {message}")]
+    Validate {
+        /// The path the repair targeted.
+        path: String,
+        /// The decode failure the result carries.
+        message: String,
+    },
+    /// The access policy refused the path.
+    #[error("repair config {path}: {message}")]
+    Resolve {
+        /// The path the repair targeted.
+        path: String,
+        /// The resolution failure.
+        message: String,
+    },
+    /// The original could not be copied beside the repaired file.
+    #[error("back up {path}: {message}")]
+    Backup {
+        /// The backup destination.
+        path: String,
+        /// The backup failure.
+        message: String,
+    },
+    /// The repaired body could not be written to its target.
+    #[error("repair config {path}: {message}")]
+    Write {
+        /// The resolved target.
+        path: String,
+        /// The write failure.
+        message: String,
+    },
+    /// The edit lock could not be taken or is held by another session.
+    #[error("repair config: {0}")]
+    Lock(String),
+}
+
+/// RepairUnparsedConfig (unparsed.go:187): rewrites `path` with the escapes said
+/// the other way, after copying the original beside it. It refuses unless the
+/// result loads: a repair that leaves the file unusable is a second problem, not
+/// a fix.
+///
+/// `binding` supplies the home and identity the edit-lock registry needs;
+/// `user_config` selects the access policy (a user link may point anywhere, a
+/// project link must stay inside its root). The original bytes are copied to
+/// `<resolved>.broken-<YYYYMMDD-HHMMSS>` before the repaired body replaces the
+/// target. Returns that backup path.
+pub fn repair_unparsed_config(
+    binding: &crate::roots::RootEnv,
+    path: &Path,
+    user_config: bool,
+) -> Result<PathBuf, RepairError> {
+    let display = path.to_string_lossy().into_owned();
+
+    // The reference takes the current-user edit lock check for a user config
+    // before touching the file; a project source rides its own source locks.
+    let _locks = if user_config {
+        Some(lock_repair_edit(binding, path)?)
+    } else {
+        None
+    };
+
+    let raw =
+        reasonix_core::fileencoding::read_file_utf8(path).map_err(|error| RepairError::Read {
+            path: display.clone(),
+            message: error.to_string(),
+        })?;
+    let text = String::from_utf8_lossy(&raw).into_owned();
+
+    let repaired = repair_escapes(&text).ok_or_else(|| RepairError::NotRepairable {
+        path: display.clone(),
+    })?;
+
+    validate_config_text(&repaired).map_err(|message| RepairError::Validate {
+        path: display.clone(),
+        message,
+    })?;
+
+    let resolved = crate::write::resolve_config_write_path(path, user_config).map_err(|error| {
+        RepairError::Resolve {
+            path: display.clone(),
+            message: error.to_string(),
+        }
+    })?;
+    let perm = crate::write::config_file_perm(user_config);
+
+    let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S").to_string();
+    let mut backup = resolved.clone();
+    backup.as_mut_os_string().push(format!(".broken-{stamp}"));
+
+    reasonix_core::fileutil::atomic_write_file(&backup, &raw, perm).map_err(|error| {
+        RepairError::Backup {
+            path: backup.display().to_string(),
+            message: error.to_string(),
+        }
+    })?;
+
+    crate::write::write_config_file_resolved(&resolved, repaired.as_bytes(), user_config).map_err(
+        |error| RepairError::Write {
+            path: resolved.display().to_string(),
+            message: error.to_string(),
+        },
+    )?;
+
+    Ok(backup)
+}
+
+/// Validates repaired bytes the way the reference's `ValidateBytes` does: decode
+/// onto built-in defaults, refusing anything the typed schema rejects.
+fn validate_config_text(text: &str) -> Result<(), String> {
+    let _: crate::model::Config = toml::from_str(text).map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+/// Takes the user-config edit lock for as long as the repair runs, mirroring the
+/// startup upgrade chain (`pricing.rs` `lock_config_edit`).
+fn lock_repair_edit(
+    binding: &crate::roots::RootEnv,
+    path: &Path,
+) -> Result<crate::edit_lock::ConfigEditLocks, RepairError> {
+    use crate::edit_lock::{
+        CONFIG_EDIT_LOCK_TIMEOUT, config_edit_lock_identity, config_edit_lock_registry_dir,
+        current_uid, lock_config_files_edits,
+    };
+    use crate::roots::RootId;
+
+    let uid = current_uid().map(|value| value.to_string());
+    let home = binding.dir(RootId::Home);
+    let isolated = binding.pinned_home_dir();
+    let identity = config_edit_lock_identity(uid.as_deref(), None, Some(&home.to_string_lossy()))
+        .map_err(|error| RepairError::Lock(error.to_string()))?;
+    let registry = config_edit_lock_registry_dir(
+        &identity,
+        Some(&home),
+        (!isolated.as_os_str().is_empty()).then_some(isolated.as_path()),
+        path,
+    )
+    .map_err(|error| RepairError::Lock(error.to_string()))?;
+    lock_config_files_edits(
+        &[path.to_path_buf()],
+        &registry,
+        CONFIG_EDIT_LOCK_TIMEOUT,
+        current_uid(),
+    )
+    .map_err(|error| RepairError::Lock(error.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Config;
+    use crate::paths::DirEnv;
+    use crate::roots::RootEnv;
+    use std::collections::BTreeMap;
 
     fn scratch(name: &str) -> std::path::PathBuf {
         let base = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -493,5 +663,78 @@ mod tests {
             (1, 6),
             "the é is one column even though it is two bytes"
         );
+    }
+
+    fn pinned_binding(home: &Path) -> RootEnv {
+        let mut vars = BTreeMap::new();
+        vars.insert(
+            "REASONIX_HOME".to_owned(),
+            home.to_string_lossy().into_owned(),
+        );
+        RootEnv {
+            env: DirEnv::with_vars(vars, home.to_path_buf()),
+            stated_home: home.to_path_buf(),
+            configured: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn an_on_disk_repair_backs_up_the_original_and_writes_the_repaired_body() {
+        let dir = scratch("repair");
+        let home = dir.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, r#"default_model = "C:\Users\me\app""#).unwrap();
+
+        let backup =
+            repair_unparsed_config(&pinned_binding(&home), &path, true).expect("repair succeeds");
+
+        let repaired = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(repaired, r#"default_model = "C:\\Users\\me\\app""#);
+        assert!(Config::load_for_edit(&path).unparsed().is_none());
+
+        let backup_name = backup.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(
+            backup_name.starts_with("config.toml.broken-"),
+            "backup is a .broken- side file: {backup_name}"
+        );
+        let raw = std::fs::read(&backup).unwrap();
+        assert_eq!(raw, br#"default_model = "C:\Users\me\app""#);
+    }
+
+    #[test]
+    fn an_unrepairable_file_is_left_untouched_and_writes_no_backup() {
+        let dir = scratch("repair-unrepairable");
+        let home = dir.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "[ui]\ntheme = broken\n").unwrap();
+
+        let error = repair_unparsed_config(&pinned_binding(&home), &path, true)
+            .expect_err("this needs an edit a rewrite cannot guess");
+        assert!(matches!(error, RepairError::NotRepairable { .. }));
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "[ui]\ntheme = broken\n"
+        );
+        let side_files: Vec<_> = dir
+            .read_dir()
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".broken-"))
+            .collect();
+        assert!(
+            side_files.is_empty(),
+            "no backup was written: {side_files:?}"
+        );
+    }
+
+    #[test]
+    fn a_missing_file_is_a_read_error_and_writes_nothing() {
+        let home = scratch("repair-missing-home");
+        let missing = home.join("config.toml");
+        let error = repair_unparsed_config(&pinned_binding(&home), &missing, true)
+            .expect_err("an absent file cannot be repaired");
+        assert!(matches!(error, RepairError::Read { .. }));
     }
 }
