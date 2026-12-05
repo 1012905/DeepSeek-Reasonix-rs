@@ -90,8 +90,7 @@
   :root[data-effects="reduced"] .app::after { display: none }
   .app {
     --chrome-h: 45px;
-    --lights-w: 0px;
-    --lights-h: 0px;
+    --lights-w: 0px; --lights-h: 0px;
     background: var(--page); border: 0; border-radius: 0; box-shadow: none;
     overflow: clip; display: flex; flex-direction: column; height: calc(100dvh / var(--zoom, 1));
   }
@@ -3536,6 +3535,7 @@
   }
 
   .vers { display: flex; flex-direction: column; gap: 11px; container: versions / inline-size }
+  .vbrand { font: var(--w-med) var(--fs-ui) var(--ui); color: var(--muted) }
   .vnow { display: flex; align-items: baseline; gap: 9px }
   .vnow .cur { font: var(--w-semi) var(--fs-display)/1 var(--mono); letter-spacing: .01em; color: var(--text) }
 

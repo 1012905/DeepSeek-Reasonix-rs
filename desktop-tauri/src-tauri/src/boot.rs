@@ -5,6 +5,7 @@
 use crate::client::KernelClient;
 use crate::credential;
 use crate::logs::Logs;
+use crate::branding;
 use crate::{bridge, commands, graphics, host, hostexit, instance, layout, prefs, theme};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin};
@@ -106,6 +107,7 @@ fn run(app: &AppHandle) {
         // Another launch owns this profile: it raises its own window, and
         // this one leaves without spawning a kernel of its own.
         instance::ask_to_show(held.port);
+        already_running_notice(app);
         app.exit(0);
         return;
     }
@@ -113,6 +115,7 @@ fn run(app: &AppHandle) {
     instance::serve(move || show_main(&shown));
     let logs = Arc::new(Logs::open(layout.logs.clone()));
     app.manage(logs.clone());
+    logs.line(branding::DISPLAY_NAME);
     logs.line(&format!(
         "shell: start version={} dev={} platform={} instance={} pid={}",
         app.package_info().version,
@@ -420,7 +423,7 @@ fn open_window(
         MAIN,
         WebviewUrl::External("about:blank".parse().expect("about:blank parses")),
     )
-    .title("Reasonix Studio")
+    .title(branding::DISPLAY_NAME)
     .inner_size(size.width, size.height)
     .min_inner_size(MIN_SIZE.width, MIN_SIZE.height)
     .center()
@@ -496,6 +499,21 @@ fn chinese() -> bool {
     sys_locale::get_locale().is_some_and(|l| l.to_ascii_lowercase().starts_with("zh"))
 }
 
+/// A second launch of the same profile asks the holder to raise its window,
+/// then tells the person why this launch left without starting a kernel.
+fn already_running_notice(app: &AppHandle) {
+    let body = if chinese() {
+        format!("{} 已在运行，已切换到已有窗口。", branding::DISPLAY_NAME)
+    } else {
+        format!("{} is already running; switching to the existing window.", branding::DISPLAY_NAME)
+    };
+    app.dialog()
+        .message(body)
+        .title(branding::BASE_NAME)
+        .kind(MessageDialogKind::Info)
+        .blocking_show();
+}
+
 fn fail(app: &AppHandle, logs: Option<&Logs>, why: &str) {
     let words = logs.map(Logs::host_tail).unwrap_or_default();
     if let Some(logs) = logs {
@@ -515,9 +533,9 @@ fn fail(app: &AppHandle, logs: Option<&Logs>, why: &str) {
         detail.push('…');
     }
     let title = if chinese() {
-        "Reasonix Studio 无法启动"
+        format!("{} 无法启动", branding::DISPLAY_NAME)
     } else {
-        "Reasonix Studio could not start"
+        format!("{} could not start", branding::DISPLAY_NAME)
     };
     app.dialog()
         .message(detail)

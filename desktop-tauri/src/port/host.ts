@@ -210,6 +210,7 @@ interface ShellBridge {
   shell: "electron" | "tauri";
   platform: string;
   titleBar: boolean;
+  appName?: string;
   minimiseWindow(): Promise<void>;
   toggleMaximiseWindow(): Promise<void>;
   isWindowMaximised(): Promise<boolean>;
@@ -247,6 +248,11 @@ interface ShellBridge {
 }
 
 const bridge = () => (window as unknown as { reasonixHost?: ShellBridge }).reasonixHost;
+
+/** The shell's own display name, empty when this page runs outside a desktop shell. */
+export function shellAppName(): string {
+  return bridge()?.appName ?? "";
+}
 
 // Electron reports the platform under Node's names; the page spells them the
 // way Go does, and one spelling is what keeps a CSS selector honest.
