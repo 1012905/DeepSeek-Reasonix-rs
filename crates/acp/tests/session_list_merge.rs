@@ -24,6 +24,7 @@ fn live(id: &str, cwd: &str, updated: &str) -> SessionInfo {
     SessionInfo {
         session_id: id.to_owned(),
         cwd: cwd.to_owned(),
+        additional_directories: None,
         title: None,
         updated_at: Some(updated.to_owned()),
         meta: None,

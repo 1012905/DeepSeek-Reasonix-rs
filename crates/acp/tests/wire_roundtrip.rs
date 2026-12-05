@@ -127,6 +127,7 @@ fn list_result_omits_next_cursor_when_unset() {
         sessions: vec![SessionInfo {
             session_id: "s1".to_owned(),
             cwd: "/proj".to_owned(),
+            additional_directories: None,
             title: Some("t".to_owned()),
             updated_at: Some("2026-11-24T00:00:00Z".to_owned()),
             meta: None,

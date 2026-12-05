@@ -13,6 +13,7 @@
 
 pub mod account;
 pub mod acp;
+pub mod acp_runtime;
 pub mod approval;
 pub mod build_info;
 pub mod completion;
