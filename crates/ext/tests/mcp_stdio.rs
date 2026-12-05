@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use reasonix_ext::mcp::stdio::{AGENT_CHILD_ENV, StdioError, StdioOptions, StdioTransport};
+use reasonix_ext::mcp::{MAX_CODEGRAPH_INSTANCES, acquire_codegraph_slot};
 use serde_json::{Value, json};
 use support::{ENV_MODES, ENV_PROTOCOL, helper_args, helper_exe};
 
@@ -180,11 +181,14 @@ fn stdio_env_injects_overrides_and_identity_marker_cannot_be_forged() {
 #[test]
 fn stdio_explicit_dir_becomes_the_child_cwd() {
     let root = tempfile::tempdir().expect("temp workspace");
-    let explicit = tempfile::tempdir().expect("explicit cwd");
+    // An explicit cwd stays inside the workspace root; a dir that escapes it
+    // is refused at spawn (validate_workspace_paths).
+    let explicit = root.path().join("explicit-cwd");
+    std::fs::create_dir_all(&explicit).expect("explicit cwd");
     let transport = StdioTransport::spawn(peer_options(
         "legacy_only",
         vec![],
-        Some(explicit.path().to_path_buf()),
+        Some(explicit.clone()),
         false,
         root.path(),
     ))
@@ -197,7 +201,7 @@ fn stdio_explicit_dir_becomes_the_child_cwd() {
         .expect("child cwd");
     assert_eq!(
         std::fs::canonicalize(cwd).expect("child cwd"),
-        std::fs::canonicalize(explicit.path()).expect("explicit dir")
+        std::fs::canonicalize(&explicit).expect("explicit dir")
     );
 
     transport.close();
@@ -303,4 +307,67 @@ fn stdio_missing_bare_command_is_refused_by_identity() {
         matches!(err, StdioError::CommandMissing { .. }),
         "want CommandMissing identity, got {err:?}"
     );
+}
+
+#[test]
+fn codegraph_fifth_concurrent_instance_is_refused() {
+    let root = tempfile::tempdir().expect("temp workspace");
+    // Hold every slot so the next CodeGraph acquire hits the cap; the refused
+    // spawn path never launches a subprocess.
+    let held: Vec<_> = (0..MAX_CODEGRAPH_INSTANCES)
+        .map(|_| acquire_codegraph_slot().expect("within cap"))
+        .collect();
+
+    let mut options = peer_options("legacy_only", vec![], None, false, root.path());
+    options.name = "codegraph".into();
+    options.command = "definitely-no-such-reasonix-peer-xyzzy".into();
+
+    let err = StdioTransport::spawn(options).expect_err("past the cap, spawn refuses");
+    match err {
+        StdioError::SlotExhausted { message, .. } => {
+            assert!(
+                message.contains(&MAX_CODEGRAPH_INSTANCES.to_string()),
+                "{message}"
+            );
+            assert!(message.contains("cap"), "{message}");
+        }
+        other => panic!("want SlotExhausted, got {other:?}"),
+    }
+    drop(held);
+}
+
+#[test]
+fn stdio_dir_and_arg_escapes_the_workspace_are_refused() {
+    let root = tempfile::tempdir().expect("temp workspace");
+
+    // Relative `..` escape from the workspace cwd.
+    let mut dir_opts = peer_options("legacy_only", vec![], None, false, root.path());
+    dir_opts.dir = "../escape".into();
+    let err = StdioTransport::spawn(dir_opts).expect_err("dir escape refused");
+    assert!(matches!(err, StdioError::InvalidPath { .. }), "{err:?}");
+
+    // Absolute path outside the root.
+    let outside = if cfg!(windows) {
+        "C:\\Windows\\Temp\\outside-reasonix"
+    } else {
+        "/tmp/outside-reasonix"
+    };
+    let mut abs_opts = peer_options("legacy_only", vec![], None, false, root.path());
+    abs_opts.dir = outside.into();
+    let err = StdioTransport::spawn(abs_opts).expect_err("absolute escape refused");
+    assert!(matches!(err, StdioError::InvalidPath { .. }), "{err:?}");
+
+    // An argument carrying a `..` path token escapes the root.
+    let mut arg_opts = peer_options("legacy_only", vec![], None, false, root.path());
+    arg_opts.args = vec!["--config=../secret.json".into()];
+    let err = StdioTransport::spawn(arg_opts).expect_err("arg escape refused");
+    assert!(matches!(err, StdioError::InvalidPath { .. }), "{err:?}");
+
+    // Flags and bare package specifiers are not paths: validation passes and
+    // the spawn stops later at command resolution instead of refusing them.
+    let mut benign = peer_options("legacy_only", vec![], None, false, root.path());
+    benign.args = vec!["--stdio".into(), "codebase-memory-mcp@latest".into()];
+    benign.command = "definitely-no-such-reasonix-peer-xyzzy".into();
+    let err = StdioTransport::spawn(benign).expect_err("benign args reach command resolution");
+    assert!(!matches!(err, StdioError::InvalidPath { .. }), "{err:?}");
 }

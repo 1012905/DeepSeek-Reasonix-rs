@@ -1,6 +1,7 @@
 //! The `[tools]` section and its timeout defaults (config.go ToolsConfig).
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use serde::Deserialize;
 
@@ -110,6 +111,20 @@ impl ToolsSection {
         }
     }
 
+    /// The bash foreground cap as a `Duration` for the tool constructor. The
+    /// three shapes stay distinct:
+    /// - unset/negative → the built-in default cap (`DEFAULT_BASH_TIMEOUT_SECONDS`);
+    /// - explicit `0` → [`Duration::ZERO`], preserving the existing "no
+    ///   tool-local deadline" semantics rather than coercing it to the default;
+    /// - explicit positive → that many seconds.
+    pub fn bash_timeout_duration(&self) -> Duration {
+        match self.bash_timeout_seconds {
+            None | Some(..0) => Duration::from_secs(DEFAULT_BASH_TIMEOUT_SECONDS as u64),
+            Some(0) => Duration::ZERO,
+            Some(seconds) => Duration::from_secs(seconds.max(1) as u64),
+        }
+    }
+
     /// The MCP startup cap: absent, zero, and negative keep the built-in cap
     /// so a slow but healthy server can outlive the short interactive wait
     /// without running forever.
@@ -156,6 +171,20 @@ mod tests {
         assert_eq!(tools.bash_timeout_seconds(), 0);
         tools.bash_timeout_seconds = Some(30);
         assert_eq!(tools.bash_timeout_seconds(), 30);
+    }
+
+    #[test]
+    fn bash_timeout_duration_keeps_the_three_distinct_shapes() {
+        use std::time::Duration;
+        let mut tools = ToolsSection::default();
+        let default = Duration::from_secs(DEFAULT_BASH_TIMEOUT_SECONDS as u64);
+        assert_eq!(tools.bash_timeout_duration(), default);
+        tools.bash_timeout_seconds = Some(-5);
+        assert_eq!(tools.bash_timeout_duration(), default);
+        tools.bash_timeout_seconds = Some(0);
+        assert_eq!(tools.bash_timeout_duration(), Duration::ZERO);
+        tools.bash_timeout_seconds = Some(30);
+        assert_eq!(tools.bash_timeout_duration(), Duration::from_secs(30));
     }
 
     #[test]

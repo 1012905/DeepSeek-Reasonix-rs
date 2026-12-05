@@ -53,7 +53,9 @@ pub fn apply_known_overrides(mut spec: Spec, workspace_root: &str) -> Spec {
     spec
 }
 
-fn is_codegraph_spec_name(name: &str) -> bool {
+/// Whether the spec names the CodeGraph indexer daemon (Go
+/// `isCodeGraphSpecName`).
+pub fn is_codegraph_spec_name(name: &str) -> bool {
     name.trim().eq_ignore_ascii_case("codegraph")
 }
 
@@ -132,6 +134,16 @@ pub fn acquire_codegraph_slot() -> Result<CodegraphSlot, CodegraphSlotError> {
         });
     }
     Ok(CodegraphSlot { released: false })
+}
+
+/// Reserves the CodeGraph instance slot when `name` identifies the CodeGraph
+/// daemon; other plugins take no slot. The returned slot releases on drop, so
+/// a spawn failure or a panic after acquire still frees the permit.
+pub fn reserve_codegraph_slot(name: &str) -> Result<Option<CodegraphSlot>, CodegraphSlotError> {
+    if !is_codegraph_spec_name(name) {
+        return Ok(None);
+    }
+    acquire_codegraph_slot().map(Some)
 }
 
 #[cfg(test)]
