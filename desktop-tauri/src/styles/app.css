@@ -90,8 +90,7 @@
   :root[data-effects="reduced"] .app::after { display: none }
   .app {
     --chrome-h: 45px;
-    --lights-w: 0px;
-    --lights-h: 0px;
+    --lights-w: 0px; --lights-h: 0px;
     background: var(--page); border: 0; border-radius: 0; box-shadow: none;
     overflow: clip; display: flex; flex-direction: column; height: calc(100dvh / var(--zoom, 1));
   }
