@@ -107,8 +107,6 @@ pub struct SubagentRunOptions {
     /// a synthetic call context for nested UI events must not persist as a
     /// provider-visible parent tool call.
     pub host_initiated: bool,
-    /// Caps the child's tool-call rounds below the default; zero keeps default.
-    pub max_steps: usize,
 }
 
 /// Resolves the model/effort profile a sub-agent skill will use

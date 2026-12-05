@@ -310,7 +310,7 @@ fn stdio_missing_bare_command_is_refused_by_identity() {
 }
 
 #[test]
-fn codegraph_fifth_concurrent_instance_is_refused() {
+fn a_fifth_codegraph_instance_is_refused_at_spawn() {
     let root = tempfile::tempdir().expect("temp workspace");
     // Hold every slot so the next CodeGraph acquire hits the cap; the refused
     // spawn path never launches a subprocess.
@@ -337,7 +337,7 @@ fn codegraph_fifth_concurrent_instance_is_refused() {
 }
 
 #[test]
-fn stdio_dir_and_arg_escapes_the_workspace_are_refused() {
+fn a_spec_dir_outside_the_workspace_is_refused() {
     let root = tempfile::tempdir().expect("temp workspace");
 
     // Relative `..` escape from the workspace cwd.
@@ -356,6 +356,11 @@ fn stdio_dir_and_arg_escapes_the_workspace_are_refused() {
     abs_opts.dir = outside.into();
     let err = StdioTransport::spawn(abs_opts).expect_err("absolute escape refused");
     assert!(matches!(err, StdioError::InvalidPath { .. }), "{err:?}");
+}
+
+#[test]
+fn an_arg_token_escaping_the_workspace_is_refused() {
+    let root = tempfile::tempdir().expect("temp workspace");
 
     // An argument carrying a `..` path token escapes the root.
     let mut arg_opts = peer_options("legacy_only", vec![], None, false, root.path());

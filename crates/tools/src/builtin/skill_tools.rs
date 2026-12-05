@@ -611,7 +611,6 @@ struct WrapperSpec {
     skill_name: &'static str,
     description: &'static str,
     task_desc: &'static str,
-    max_steps: usize,
 }
 
 const WRAPPER_SPECS: &[WrapperSpec] = &[
@@ -620,35 +619,30 @@ const WRAPPER_SPECS: &[WrapperSpec] = &[
         skill_name: "explore",
         description: "Run a focused read-only codebase investigation in an isolated subagent. Use for broad survey questions across many files — 'find all places that X', 'how does Y work across the project', 'audit Z'. Returns one distilled answer with file:line citations. Its reads + reasoning never enter your context, unlike chained read_file.",
         task_desc: "Concrete investigation question. The subagent has none of your context — write a self-contained prompt naming the symbol / pattern / behavior to survey.",
-        max_steps: 0,
     },
     WrapperSpec {
         tool_name: "locate",
         skill_name: "locate",
         description: "Find where something lives in the codebase: a read-only subagent that runs its searches in parallel within four rounds and returns only file:line ranges, one reason each. Use before read_file or edits when you do not yet know which files matter — 'where is X defined / handled / configured'. Cheaper and faster than explore; use explore when you need an explanation, not locations.",
         task_desc: "What to find. The subagent has none of your context — name the symbol, error text, config key or behavior, and any spelling variants you know.",
-        max_steps: 4,
     },
     WrapperSpec {
         tool_name: "research",
         skill_name: "research",
         description: "Combine web_fetch + code reading in an isolated subagent. Use when the answer needs both an external reference and local verification — 'is X supported by lib Y', 'compare our impl against the spec'. Returns one synthesis citing code (file:line) and web (URL).",
         task_desc: "Concrete research question. The subagent has none of your context — name the external thing to look up and the local code to compare against.",
-        max_steps: 0,
     },
     WrapperSpec {
         tool_name: "review",
         skill_name: "review",
         description: "Review the pending changes (current branch diff) in an isolated subagent — flags correctness / security / missing-tests / hidden behavior per file:line. Read-only; you decide what to act on. Use before suggesting a PR-shaped change or after finishing a multi-step edit.",
         task_desc: "What to focus the review on (e.g. 'focus on the auth changes' or 'general'). The subagent reads the diff itself.",
-        max_steps: 0,
     },
     WrapperSpec {
         tool_name: "security_review",
         skill_name: "security-review",
         description: "Security-focused review of the current branch diff in an isolated subagent — injection / authz / secrets / deserialization / path-traversal / crypto, severity-tagged. Read-only. Use when shipping changes that touch auth, input parsing, file IO, or external requests.",
         task_desc: "Optional scope hint (e.g. 'focus on token handling in internal/auth/') or 'full' for everything in the diff.",
-        max_steps: 0,
     },
 ];
 
@@ -774,7 +768,6 @@ impl Tool for SubagentSkillTool {
         let opts = SubagentRunOptions {
             continue_from,
             fork_from,
-            max_steps: self.spec.max_steps,
             ..Default::default()
         };
         let profile = profile_for_skill(&skill, self.profile.as_ref(), &task);

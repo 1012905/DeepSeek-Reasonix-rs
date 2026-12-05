@@ -38,7 +38,7 @@ fn partial_output_then_sleep() -> String {
 }
 
 #[test]
-fn nonzero_exit_keeps_exit_code_and_the_collected_output_tail() {
+fn a_failed_command_still_shows_its_output() {
     let dir = workspace();
     let root = dir.path().to_string_lossy().into_owned();
     let tool = BashTool {
@@ -94,25 +94,6 @@ fn timeout_retains_the_partial_output_written_before_the_deadline() {
         body.contains("reasonix-partial-90210"),
         "partial output reaches the model: {body}"
     );
-}
-
-#[test]
-fn explicit_zero_timeout_stays_uncapped_and_a_quick_command_completes() {
-    let dir = workspace();
-    let root = dir.path().to_string_lossy().into_owned();
-    let tool = BashTool {
-        work_dir: root,
-        timeout: Duration::ZERO,
-        ..BashTool::default()
-    };
-
-    // Zero is the existing "no tool-local deadline" identity: the quick
-    // command completes under it instead of being clamped to a default cap.
-    let quick = "echo reasonix-ok";
-    let result = tool
-        .execute_detailed(&CallContext::new(), &json!({"command": quick}))
-        .expect("uncapped quick command completes");
-    assert!(result.output.contains("reasonix-ok"));
 }
 
 #[test]

@@ -83,9 +83,9 @@ impl std::fmt::Display for StopCause {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             StopCause::Final => write!(f, "final answer"),
-            StopCause::MaxSteps { steps, key } => write!(
+            StopCause::MaxSteps { steps, .. } => write!(
                 f,
-                "paused after reaching the tool-round budget ({key}={steps}) — the work so far is \
+                "paused after reaching the tool-round budget ({steps} rounds) — the work so far is \
                  saved; send another message to continue"
             ),
             StopCause::Budget { axis, detail } => write!(
@@ -94,5 +94,26 @@ impl std::fmt::Display for StopCause {
                  saved; send another message to continue"
             ),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::StopCause;
+
+    /// The round-limit pause names the budget it hit, never a retired
+    /// config tunable: no `max_steps`/`maxSteps` key or `reasonix.toml`
+    /// spelling leaks into the Display text.
+    #[test]
+    fn max_steps_display_names_no_tunable_key() {
+        let cause = StopCause::MaxSteps {
+            steps: 4,
+            key: "max_steps".to_owned(),
+        };
+        let text = cause.to_string();
+        for banned in ["max_steps", "maxSteps", "maxStepsKey", "reasonix.toml"] {
+            assert!(!text.contains(banned), "Display leaked {banned:?}: {text}");
+        }
+        assert!(text.contains("tool-round budget"), "{text}");
     }
 }

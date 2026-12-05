@@ -39,7 +39,7 @@ pub struct ToolsSection {
     pub enabled: Vec<String>,
     /// A project file can only add to this list.
     pub disabled: Vec<String>,
-    /// Bash cap; 0 disables the tool-local cap, negative keeps the default.
+    /// Bash cap; unset, negative, and 0 keep the built-in host cap.
     pub bash_timeout_seconds: Option<i64>,
     /// Startup + tools/list cap; <= 0 keeps the default.
     pub mcp_startup_timeout_seconds: Option<i64>,
@@ -111,17 +111,15 @@ impl ToolsSection {
         }
     }
 
-    /// The bash foreground cap as a `Duration` for the tool constructor. The
-    /// three shapes stay distinct:
-    /// - unset/negative → the built-in default cap (`DEFAULT_BASH_TIMEOUT_SECONDS`);
-    /// - explicit `0` → [`Duration::ZERO`], preserving the existing "no
-    ///   tool-local deadline" semantics rather than coercing it to the default;
-    /// - explicit positive → that many seconds.
+    /// The bash foreground cap as a `Duration` for the tool constructor.
+    /// Unset, negative, and explicit `0` all fall back to the built-in host
+    /// cap (`DEFAULT_BASH_TIMEOUT_SECONDS`); only a positive value overrides
+    /// it, as that many seconds. A zero entry is never treated as "no local
+    /// deadline": a command must still be bounded by the host cap.
     pub fn bash_timeout_duration(&self) -> Duration {
         match self.bash_timeout_seconds {
-            None | Some(..0) => Duration::from_secs(DEFAULT_BASH_TIMEOUT_SECONDS as u64),
-            Some(0) => Duration::ZERO,
-            Some(seconds) => Duration::from_secs(seconds.max(1) as u64),
+            Some(seconds) if seconds > 0 => Duration::from_secs(seconds as u64),
+            _ => Duration::from_secs(DEFAULT_BASH_TIMEOUT_SECONDS as u64),
         }
     }
 
@@ -174,15 +172,17 @@ mod tests {
     }
 
     #[test]
-    fn bash_timeout_duration_keeps_the_three_distinct_shapes() {
+    fn a_zero_configured_timeout_falls_back_to_the_host_cap() {
         use std::time::Duration;
         let mut tools = ToolsSection::default();
         let default = Duration::from_secs(DEFAULT_BASH_TIMEOUT_SECONDS as u64);
+        // Unset, negative, and explicit 0 all land on the host cap; zero is
+        // never an "uncapped" identity.
         assert_eq!(tools.bash_timeout_duration(), default);
         tools.bash_timeout_seconds = Some(-5);
         assert_eq!(tools.bash_timeout_duration(), default);
         tools.bash_timeout_seconds = Some(0);
-        assert_eq!(tools.bash_timeout_duration(), Duration::ZERO);
+        assert_eq!(tools.bash_timeout_duration(), default);
         tools.bash_timeout_seconds = Some(30);
         assert_eq!(tools.bash_timeout_duration(), Duration::from_secs(30));
     }
