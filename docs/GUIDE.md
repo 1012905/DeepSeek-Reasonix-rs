@@ -572,9 +572,9 @@ token, see below), and `serve-<slug>.log`.
 
 ### Getting the kernel there
 
-The remote runs a `reasonix serve`. The binary is a static Go build — no
-runtime, no Node, no glibc — so putting it there is a file transfer, not an
-install. `serve_install = "auto"` tries, in order:
+The remote runs a `reasonix serve`. The binary is a single self-contained Rust
+build — no runtime, no Node, no package install — so putting it there is a file
+transfer, not an install. `serve_install = "auto"` tries, in order:
 
 1. **The remote fetches its own release.** Reasonix reads `SHA256SUMS` here and
    hands that host the archive URL and the digest; the host downloads over its
