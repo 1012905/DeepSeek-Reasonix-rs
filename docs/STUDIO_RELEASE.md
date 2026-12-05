@@ -305,7 +305,7 @@ Studio and 1.x signing jobs and smoke tests share the concurrency group `certum-
 
 ### Platform keys
 
-`latest.json` keys `platforms` (and `deltas`) as `<os>-<arch>`, derived from the artifact name by `studio-manifest`; the running kernel resolves its own platform the same way.
+`latest.json` keys `platforms` (and `deltas`) as `<os>-<arch>`, derived from the artifact name by `scripts/studio-update-manifest.mjs`; the running kernel resolves its own platform the same way.
 
 - The key is the binary's own architecture, not the machine's. An x64 build running under ARM64 emulation asks for `windows-amd64` and keeps updating to the amd64 installer; it is not moved to a native build.
 - Linux ships a `.deb`, an `.rpm` and an `.AppImage` for each of amd64 and arm64 (aarch64), all named `ReasonixStudio-linux-<arch>.<ext>`; the publish job requires all six by name.

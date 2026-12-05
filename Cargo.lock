@@ -1668,16 +1668,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "studio-manifest"
-version = "0.10.0"
-dependencies = [
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
-]
-
-[[package]]
 name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

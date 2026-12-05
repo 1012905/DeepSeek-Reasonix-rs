@@ -74,16 +74,16 @@ than ship an unverifiable artifact.
 - A failed apply rolls the backup copy back. The previous version is never
   deleted by a failed update.
 - A downgrade is refused unless the caller explicitly asks for a rollback.
-- Staging, the backup copy, and install logs live under the data root
-  (`~/.reasonix-rs` on the current build); the updater never writes to the
+- Staging, the backup copy, and install slots live under an `updates/`
+  directory beside the running executable; the updater never writes to the
   old `~/.reasonix` location.
-- Paths are derived at runtime from the current executable and the config
-  path API rather than hard-coded strings.
+- Paths are derived at runtime from the current executable rather than
+  hard-coded install directories or executable names.
 
 ## HTTP surface
 
-Routes are mounted on the hub router when an install is wired. The frontend
-calls them from `desktop-tauri/src/port/sse.ts`.
+The host injects the updater into the hub router; the frontend calls these
+routes from `desktop-tauri/src/port/sse.ts`.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -184,12 +184,17 @@ To support the Go build again later:
   against a local static mirror; the private key stayed in a temporary
   directory and was not committed. A real signed-asset install through the
   GitHub release path has not been exercised in this PR.
-- The kernel routes mount only when the host constructs an `Updater` and
-  injects it into `RouterConfig.updater`.
-- This PR does not yet wire that host construction. In the current host
-  build the `/update/*` and `/studio/versions` routes answer
-  `studio.no_install`.
-- The follow-up wires the install root and the shell relaunch boundary.
+- The production host builds the `Updater` in `prepare` and injects it into
+  `RouterConfig.updater`; the update routes mount on every host launch. The
+  install root is derived from the running executable's parent directory
+  (`<install-dir>/updates`); no install directory or executable name is
+  hard-coded.
+- The background checker runs one check 30 s after startup, then every 6 h.
+  The master switch defaults on; when off, the loop issues no request. The
+  persisted setting that flips the switch and changes the interval lands with
+  the host settings slice; the kernel exposes the toggle and interval config.
+- Offline or missing-asset answers still carry the running version plus a
+  structured reason; the panel does not degrade to a "no install" state.
 - The successor-process relaunch boundary is owned by the desktop shell. The
   Rust kernel records the pending relaunch; the shell starts the successor
   from the current executable path, without hard-coding an executable name.

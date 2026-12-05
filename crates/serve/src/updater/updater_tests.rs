@@ -9,7 +9,7 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-use crate::updater::manifest::parse;
+use crate::updater::manifest::{current_platform_key, parse};
 use crate::updater::store::{FsStore, InstallSystem, StoreError};
 use crate::updater::transport::{digest_hex, host_allowed, validate_url};
 use crate::updater::verify::verify_with;
@@ -52,6 +52,25 @@ fn sign(pub_key: &[u8; 32], kp: &Ed25519KeyPair, msg: &[u8]) -> Vec<u8> {
     out.push('\n');
     out.push_str(&BASE64.encode(comment_sig.as_ref()));
     out.into_bytes()
+}
+
+/// A catalog whose platform entry matches the host running the test, so the
+/// install path resolves on Windows, Linux, and macOS alike.
+fn host_platform_manifest(base: &str, asset: &str, sha256: String, size: u64) -> serde_json::Value {
+    let mut platforms = serde_json::Map::new();
+    let entry = serde_json::json!({
+        "url": format!("{base}/{asset}"),
+        "sha256": sha256,
+        "signature": format!("{base}/{asset}.minisig"),
+        "size": size,
+    });
+    platforms.insert(current_platform_key().to_owned(), entry);
+    serde_json::json!({
+        "version": "0.10.1",
+        "notes": "",
+        "pub_date": "2026-12-06T00:00:00Z",
+        "platforms": serde_json::Value::Object(platforms),
+    })
 }
 
 #[test]
@@ -270,34 +289,20 @@ async fn local_mirror_drill_downloads_verifies_swaps_and_reports_health() {
         .insert("/app.bin.minisig".to_owned(), signature);
     let base = static_mirror(files.clone()).await;
 
-    let latest = serde_json::json!({
-        "version": "0.10.1",
-        "notes": "",
-        "pub_date": "2026-12-06T00:00:00Z",
-        "platforms": {
-            "windows-x86_64": {
-                "url": format!("{base}/app.bin"),
-                "sha256": sha,
-                "signature": format!("{base}/app.bin.minisig"),
-                "size": size,
-            }
-        }
-    });
+    let latest = host_platform_manifest(&base, "app.bin", sha, size);
     files.lock().expect("mirror lock").insert(
         "/latest.json".to_owned(),
         serde_json::to_vec(&latest).unwrap(),
     );
 
-    let config = UpdaterConfig {
-        current_version: "0.10.0".to_owned(),
-        catalog_url: format!("{base}/latest.json"),
-        allow_http_loopback: true,
-        public_key: Some(pub_text),
-    };
+    let mut config = UpdaterConfig::production("0.10.0".to_owned());
+    config.catalog_url = format!("{base}/latest.json");
+    config.allow_http_loopback = true;
+    config.public_key = Some(pub_text);
     let store = FsStore::new(dir.path().to_path_buf(), "0.10.0".to_owned()).expect("store");
     let updater = Updater::new(config, store).expect("updater");
 
-    let hub = updater.versions_hub().await.expect("version hub");
+    let hub = updater.versions_hub().await;
     assert_eq!(hub.latest, "0.10.1");
     assert!(hub.newer);
 
@@ -371,30 +376,16 @@ async fn a_sha256_mismatch_keeps_the_old_copy_and_cleans_staging() {
 
     // The catalog claims a digest that does not match the downloaded bytes.
     let wrong_sha = "0".repeat(64);
-    let latest = serde_json::json!({
-        "version": "0.10.1",
-        "notes": "",
-        "pub_date": "2026-12-06T00:00:00Z",
-        "platforms": {
-            "windows-x86_64": {
-                "url": format!("{base}/app.bin"),
-                "sha256": wrong_sha,
-                "signature": format!("{base}/app.bin.minisig"),
-                "size": size,
-            }
-        }
-    });
+    let latest = host_platform_manifest(&base, "app.bin", wrong_sha, size);
     files.lock().expect("mirror lock").insert(
         "/latest.json".to_owned(),
         serde_json::to_vec(&latest).unwrap(),
     );
 
-    let config = UpdaterConfig {
-        current_version: "0.10.0".to_owned(),
-        catalog_url: format!("{base}/latest.json"),
-        allow_http_loopback: true,
-        public_key: Some(pub_text),
-    };
+    let mut config = UpdaterConfig::production("0.10.0".to_owned());
+    config.catalog_url = format!("{base}/latest.json");
+    config.allow_http_loopback = true;
+    config.public_key = Some(pub_text);
     let store = FsStore::new(dir.path().to_path_buf(), "0.10.0".to_owned()).expect("store");
     let updater = Updater::new(config, store).expect("updater");
 
@@ -433,12 +424,9 @@ async fn a_sha256_mismatch_keeps_the_old_copy_and_cleans_staging() {
 #[tokio::test]
 async fn an_unreachable_catalog_records_a_failure_without_touching_the_copy() {
     let dir = tempfile::tempdir().expect("temp dir");
-    let config = UpdaterConfig {
-        current_version: "0.10.0".to_owned(),
-        catalog_url: "http://127.0.0.1:1/latest.json".to_owned(),
-        allow_http_loopback: true,
-        public_key: None,
-    };
+    let mut config = UpdaterConfig::production("0.10.0".to_owned());
+    config.catalog_url = "http://127.0.0.1:1/latest.json".to_owned();
+    config.allow_http_loopback = true;
     let store = FsStore::new(dir.path().to_path_buf(), "0.10.0".to_owned()).expect("store");
     let updater = Updater::new(config, store).expect("updater");
 
@@ -463,4 +451,81 @@ async fn an_unreachable_catalog_records_a_failure_without_touching_the_copy() {
             .next()
             .is_none()
     );
+
+    // The hub still answers the running version with a structured reason,
+    // rather than degrading to a "no install" state when offline.
+    let hub = updater.versions_hub().await;
+    assert_eq!(hub.current, "0.10.0");
+    assert!(hub.err.is_some());
+    assert!(!hub.newer);
+    assert!(hub.latest.is_empty());
+}
+
+#[tokio::test]
+async fn a_catalog_without_this_platform_records_no_package_and_keeps_the_copy() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let files: std::sync::Arc<std::sync::Mutex<HashMap<String, Vec<u8>>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
+    let base = static_mirror(files.clone()).await;
+
+    // The manifest deliberately lists a platform this host cannot install, so
+    // the lookup resolves to `no_package` on every target.
+    let latest = serde_json::json!({
+        "version": "0.10.1",
+        "notes": "",
+        "pub_date": "2026-12-06T00:00:00Z",
+        "platforms": {
+            "never-this-platform": {
+                "url": format!("{base}/app.bin"),
+                "sha256": "a".repeat(64),
+                "signature": format!("{base}/app.bin.minisig"),
+                "size": 1,
+            }
+        }
+    });
+    files.lock().expect("mirror lock").insert(
+        "/latest.json".to_owned(),
+        serde_json::to_vec(&latest).unwrap(),
+    );
+
+    let mut config = UpdaterConfig::production("0.10.0".to_owned());
+    config.catalog_url = format!("{base}/latest.json");
+    config.allow_http_loopback = true;
+    let store = FsStore::new(dir.path().to_path_buf(), "0.10.0".to_owned()).expect("store");
+    let updater = Updater::new(config, store).expect("updater");
+
+    updater
+        .start_install("0.10.1", false)
+        .expect("start install");
+    for _ in 0..250 {
+        let progress = updater.progress();
+        if matches!(progress.phase, Phase::Error) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let progress = updater.progress();
+    assert_eq!(progress.phase, Phase::Error);
+    assert_eq!(progress.code.as_deref(), Some("update.no_package"));
+    assert!(
+        dir.path()
+            .join("current")
+            .read_dir()
+            .unwrap()
+            .next()
+            .is_none()
+    );
+}
+
+#[test]
+fn the_master_switch_flips_without_touching_the_network() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let config = UpdaterConfig::production("0.10.0".to_owned());
+    let store = FsStore::new(dir.path().to_path_buf(), "0.10.0".to_owned()).expect("store");
+    let updater = Updater::new(config, store).expect("updater");
+    assert!(updater.auto_update_enabled());
+    updater.set_auto_update(false);
+    assert!(!updater.auto_update_enabled());
+    updater.set_auto_update(true);
+    assert!(updater.auto_update_enabled());
 }

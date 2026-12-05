@@ -24,7 +24,7 @@ mod updater_tests;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
@@ -48,6 +48,12 @@ pub struct UpdaterConfig {
     /// Test/drill only: override the embedded release public key. Production
     /// leaves this `None` and verifies against the compiled-in key.
     pub public_key: Option<String>,
+    /// Delay before the first background check, after startup.
+    pub first_check_delay: Duration,
+    /// Interval between background checks once the first one has run.
+    pub check_interval: Duration,
+    /// Master switch. When false the scheduler makes no background request.
+    pub auto_update_enabled: bool,
 }
 
 impl UpdaterConfig {
@@ -57,6 +63,9 @@ impl UpdaterConfig {
             catalog_url: CATALOG_URL.to_owned(),
             allow_http_loopback: false,
             public_key: None,
+            first_check_delay: Duration::from_secs(30),
+            check_interval: Duration::from_secs(6 * 60 * 60),
+            auto_update_enabled: true,
         }
     }
 }
@@ -122,6 +131,7 @@ pub struct Updater {
     install: Arc<dyn InstallSystem>,
     transport: Transport,
     public_key: String,
+    enabled: Arc<AtomicBool>,
     inner: Mutex<Inner>,
 }
 
@@ -144,11 +154,13 @@ impl Updater {
             .public_key
             .clone()
             .unwrap_or_else(|| verify::EMBEDDED_PUBLIC_KEY.to_owned());
+        let enabled = Arc::new(AtomicBool::new(config.auto_update_enabled));
         Ok(Arc::new(Self {
             config,
             install,
             transport,
             public_key,
+            enabled,
             inner: Mutex::new(Inner::default()),
         }))
     }
@@ -221,27 +233,44 @@ impl Updater {
     }
 
     /// The version hub the panel renders: current build, the latest release,
-    /// and the two rows the diff needs.
-    pub async fn versions_hub(&self) -> Result<VersionHubBody, transport::TransportError> {
-        let manifest = self.catalog(false).await?;
+    /// and the two rows the diff needs. A catalog failure still answers the
+    /// running version with a structured reason, so the panel never degrades
+    /// to an "uninstalled" state just because the network is down.
+    pub async fn versions_hub(&self) -> VersionHubBody {
         let current = self.install.current_version();
-        let newer = compare_versions(&manifest.version, &current) == std::cmp::Ordering::Greater;
-        let mut versions = Vec::new();
-        versions.push(version_entry(&current, true, false, &manifest));
-        if manifest.version != current {
-            let older = compare_versions(&manifest.version, &current) == std::cmp::Ordering::Less;
-            versions.push(version_entry(&manifest.version, false, older, &manifest));
+        match self.catalog(false).await {
+            Ok(manifest) => {
+                let newer =
+                    compare_versions(&manifest.version, &current) == std::cmp::Ordering::Greater;
+                let mut versions = Vec::new();
+                versions.push(version_entry(&current, true, false, &manifest));
+                if manifest.version != current {
+                    let older =
+                        compare_versions(&manifest.version, &current) == std::cmp::Ordering::Less;
+                    versions.push(version_entry(&manifest.version, false, older, &manifest));
+                }
+                VersionHubBody {
+                    current,
+                    pinned: String::new(),
+                    stale_pin: false,
+                    latest: manifest.version,
+                    newer,
+                    versions,
+                    withdrawn: None,
+                    err: None,
+                }
+            }
+            Err(err) => VersionHubBody {
+                current,
+                pinned: String::new(),
+                stale_pin: false,
+                latest: String::new(),
+                newer: false,
+                versions: Vec::new(),
+                withdrawn: None,
+                err: Some(err.to_string()),
+            },
         }
-        Ok(VersionHubBody {
-            current,
-            pinned: String::new(),
-            stale_pin: false,
-            latest: manifest.version,
-            newer,
-            versions,
-            withdrawn: None,
-            err: None,
-        })
     }
 
     /// Reads one release's notes. A missing notes asset answers absent; a
@@ -348,6 +377,35 @@ impl Updater {
             current: self.install.current_version(),
             last: inner.last.clone(),
         }
+    }
+
+    /// Whether background auto-update is enabled.
+    pub fn auto_update_enabled(&self) -> bool {
+        self.enabled.load(Ordering::Relaxed)
+    }
+
+    /// Flip the master switch. When off the scheduler skips every check and
+    /// makes no background request.
+    pub fn set_auto_update(&self, on: bool) {
+        self.enabled.store(on, Ordering::Relaxed);
+    }
+
+    /// Spawn the background check loop: one check after the first delay, then
+    /// one per interval. A disabled updater still owns the loop but issues no
+    /// request while the switch is off.
+    pub fn spawn_scheduler(self: Arc<Self>, stop: Arc<AtomicBool>) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(async move {
+            tokio::time::sleep(self.config.first_check_delay).await;
+            loop {
+                if stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                if self.enabled.load(Ordering::Relaxed) {
+                    let _ = self.catalog(true).await;
+                }
+                tokio::time::sleep(self.config.check_interval).await;
+            }
+        })
     }
 
     // ------------------------------------------------------------------

@@ -71,13 +71,7 @@ async fn read_versions(State(state): State<RouterState>) -> Response {
     let Some(updater) = updater_of(&state) else {
         return missing_updater();
     };
-    match updater.versions_hub().await {
-        Ok(hub) => write_json(&hub),
-        Err(err) => refuse_response(
-            StatusCode::BAD_GATEWAY,
-            &Reason::new(CODE_CATALOG_UNREACHABLE, err.to_string()),
-        ),
-    }
+    write_json(&updater.versions_hub().await)
 }
 
 async fn read_notes(State(state): State<RouterState>, Path(version): Path<String>) -> Response {

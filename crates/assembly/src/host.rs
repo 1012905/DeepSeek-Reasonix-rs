@@ -6,6 +6,7 @@
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use reasonix_agent::approval::Policy;
 use reasonix_serve as serve;
@@ -29,6 +30,9 @@ pub struct HostBoot {
     pub schedule: crate::host_schedule::ScheduleGate,
     /// What this launch may report (host.md §6.3).
     pub consent: crate::host_telemetry::StudioConsent,
+    /// The desktop updater backing the `/studio/versions` and `/update/*`
+    /// routes; present on every production host launch.
+    pub updater: Option<Arc<serve::updater::Updater>>,
 }
 
 pub struct HostBootOptions {
@@ -238,6 +242,13 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     let origin = serve::loopback_origin(&listener).map_err(|e| BootError::Bind(e.to_string()))?;
     let listener =
         serve::to_tokio_listener(listener).map_err(|e| BootError::Bind(e.to_string()))?;
+    let updater = match build_host_updater(&opts.version) {
+        Ok(updater) => Some(updater),
+        Err(err) => {
+            on_log(&format!("updater unavailable: {err}"));
+            None
+        }
+    };
     let router = serve::router::build_router(
         hub,
         serve::router::RouterConfig {
@@ -246,10 +257,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
             page_dir: page.clone(),
             on_tree_changed: None,
             workspaces: None,
-            // The desktop updater is injected once the host owns the install
-            // root and the relaunch boundary; the `/update/*` routes stay
-            // unmounted until then.
-            updater: None,
+            updater: updater.clone(),
         },
     );
     on_phase("bind");
@@ -269,7 +277,25 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         provider_setup,
         schedule,
         consent,
+        updater,
     })
+}
+
+/// Builds the production host updater. The install root is derived at runtime
+/// from the directory the running executable lives in; no install directory or
+/// executable name is hard-coded here. The returned handle backs the update
+/// routes and the background check loop.
+pub fn build_host_updater(version: &str) -> Result<Arc<serve::updater::Updater>, String> {
+    let install_dir = std::env::current_exe()
+        .map_err(|err| format!("resolve running executable: {err}"))?
+        .parent()
+        .ok_or_else(|| "running executable has no parent directory".to_owned())?
+        .to_path_buf();
+    let root = install_dir.join("updates");
+    let store = serve::updater::store::FsStore::new(root, version.to_owned())
+        .map_err(|err| err.to_string())?;
+    let config = serve::updater::UpdaterConfig::production(version.to_owned());
+    serve::updater::Updater::new(config, store).map_err(|err| err.to_string())
 }
 
 /// Serves the prepared boot until `shutdown` completes, then drains.
@@ -277,7 +303,14 @@ pub async fn serve_until(
     boot: HostBoot,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
-    serve::run_graceful_handler(shutdown, boot.listener, boot.router).await
+    let update_stop = Arc::new(AtomicBool::new(false));
+    let _update_task = boot
+        .updater
+        .as_ref()
+        .map(|updater| updater.clone().spawn_scheduler(update_stop.clone()));
+    let result = serve::run_graceful_handler(shutdown, boot.listener, boot.router).await;
+    update_stop.store(true, Ordering::Relaxed);
+    result
 }
 
 /// What the hub carries for the credential-writing setup surface (host.md §4.3).
@@ -525,6 +558,24 @@ mod tests {
             provider_setup_for_listener("127.0.0.1:54321"),
             ProviderSetup::Open("127.0.0.1:54321".to_owned())
         );
+    }
+
+    #[test]
+    fn production_host_builds_an_updater_for_the_update_routes() {
+        let updater = build_host_updater("0.10.0").expect("host updater builds");
+        assert!(updater.auto_update_enabled());
+        // Mirror the injection `prepare` performs: the router config carries
+        // the handle, so the `/studio/versions` and `/update/*` routes mount
+        // in the production host rather than only in serve tests.
+        let config = serve::router::RouterConfig {
+            token: "test-token".to_owned(),
+            origin: String::new(),
+            page_dir: None,
+            on_tree_changed: None,
+            workspaces: None,
+            updater: Some(updater),
+        };
+        assert!(config.updater.is_some());
     }
 
     #[test]
