@@ -49,6 +49,25 @@ fn normalize_lexical(path: &Path) -> PathBuf {
     out
 }
 
+/// Whether two path components match at the same position. Normal segments
+/// compare case-insensitively on Windows, where the volume is case-insensitive
+/// by default; prefixes and root markers stay strict on every platform.
+fn components_match(a: &Component, b: &Component) -> bool {
+    match (a, b) {
+        (Component::Normal(a), Component::Normal(b)) => {
+            #[cfg(windows)]
+            {
+                a.eq_ignore_ascii_case(b)
+            }
+            #[cfg(not(windows))]
+            {
+                a == b
+            }
+        }
+        _ => a == b,
+    }
+}
+
 /// Whether `child` resolves lexically inside `root`, at a segment boundary so
 /// a sibling prefix (`root` vs `root-evil`) cannot match.
 pub fn lexical_within(root: &Path, child: &Path) -> bool {
@@ -60,7 +79,10 @@ pub fn lexical_within(root: &Path, child: &Path) -> bool {
     let root_components: Vec<_> = root.components().collect();
     let child_components: Vec<_> = child.components().collect();
     child_components.len() > root_components.len()
-        && child_components[..root_components.len()] == root_components
+        && child_components[..root_components.len()]
+            .iter()
+            .zip(root_components.iter())
+            .all(|(child, root)| components_match(child, root))
 }
 
 /// Joins a candidate onto the root when it is relative; absolute paths stand.
@@ -179,10 +201,115 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn windows_symlink_creation_needs_privilege_and_is_gated() {
-        // On Windows creating a symlink requires developer mode or elevated
-        // rights; the symlink-escape case is covered under Unix CI and is
-        // recorded as a Windows gap in the PR description.
-        let _ = std::env::temp_dir();
+    fn windows_mixed_case_segment_casing_stays_inside_the_root() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path().join("ws");
+        let nested = root.join("sub").join("deep");
+        std::fs::create_dir_all(&nested).expect("nested dir");
+
+        // NTFS segments compare case-insensitively: the same directory spelled
+        // with different casing must not read as an escape.
+        let mixed = dir.path().join("WS").join("SUB").join("deep");
+        assert!(real_within(&root, &mixed).is_ok());
+
+        // A sibling prefix that merely collides in case still escapes.
+        let sibling = dir.path().join("ws-evil");
+        std::fs::create_dir_all(&sibling).expect("sibling dir");
+        assert!(matches!(
+            real_within(&root, &sibling),
+            Err(PathGuardError::Escapes { .. })
+        ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_verbatim_prefix_absolute_path_cannot_bypass_the_fence() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path().join("ws");
+        std::fs::create_dir_all(&root).expect("root dir");
+        let outside = dir.path().join("secret-outside");
+        std::fs::create_dir_all(&outside).expect("outside dir");
+        let verbatim_outside = std::fs::canonicalize(&outside).expect("canonical outside");
+
+        let err = real_within(&root, &verbatim_outside).expect_err("verbatim outside refused");
+        assert!(matches!(err, PathGuardError::Escapes { .. }), "{err:?}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_bare_drive_and_drive_relative_paths_are_refused() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path().join("ws");
+        std::fs::create_dir_all(&root).expect("root dir");
+        let drive = root
+            .components()
+            .find_map(|comp| match comp {
+                Component::Prefix(_) => Some(comp.as_os_str().to_owned()),
+                _ => None,
+            })
+            .expect("drive prefix");
+
+        let drive_str = drive.to_string_lossy().into_owned();
+        let bare = PathBuf::from(&drive);
+        let drive_relative = PathBuf::from(format!("{drive_str}foo"));
+        for candidate in [bare, drive_relative] {
+            let err = real_within(&root, &candidate).expect_err("drive-relative refused");
+            assert!(
+                matches!(err, PathGuardError::Escapes { .. }),
+                "{candidate:?} {err:?}"
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_junction_leaving_the_root_is_refused_on_the_real_path() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path().join("ws");
+        std::fs::create_dir_all(&root).expect("root dir");
+        let outside = dir.path().join("secret-outside");
+        std::fs::create_dir_all(&outside).expect("outside dir");
+        let link = root.join("link-out");
+
+        let status = std::process::Command::new("cmd")
+            .args(["/D", "/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(&outside)
+            .status()
+            .expect("create junction");
+        if !status.success() {
+            eprintln!(
+                "junction creation unavailable; link-escape covered by the Unix symlink test"
+            );
+            return;
+        }
+
+        let err = real_within(&root, &link).expect_err("junction escape refused");
+        assert!(matches!(err, PathGuardError::Escapes { .. }), "{err:?}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_symlink_outside_escape_is_refused_when_links_are_allowed() {
+        use std::os::windows::fs::symlink_dir;
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path().join("ws");
+        std::fs::create_dir_all(&root).expect("root dir");
+        let outside = dir.path().join("secret-outside");
+        std::fs::create_dir_all(&outside).expect("outside dir");
+        let link = root.join("link-out");
+
+        match symlink_dir(&outside, &link) {
+            Ok(()) => {
+                let err = real_within(&root, &link).expect_err("symlink escape refused");
+                assert!(matches!(err, PathGuardError::Escapes { .. }), "{err:?}");
+            }
+            Err(err) => {
+                // Symlink creation needs developer mode or elevation; the
+                // privilege-free junction test covers real-path link escape.
+                eprintln!("symlink creation unavailable ({err}); recorded as a Windows gap");
+            }
+        }
     }
 }

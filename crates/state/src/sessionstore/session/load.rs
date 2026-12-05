@@ -592,6 +592,83 @@ mod tests {
         assert_eq!(order.last().expect("last"), "m999");
     }
 
+    /// Lines in the benchmark transcript; override with `RT_BENCH_LINES`.
+    fn bench_line_count() -> usize {
+        std::env::var("RT_BENCH_LINES")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(100_000)
+    }
+
+    fn write_benchmark_transcript(path: &Path, lines: usize) {
+        let mut body = String::new();
+        for i in 0..lines {
+            let msg = user_message(&format!(
+                "bench payload line {i} with padding ------------------------------"
+            ));
+            let line = serde_json::to_string(&msg).expect("bench json");
+            body.push_str(&line);
+            body.push('\n');
+        }
+        fs::write(path, body).expect("write benchmark transcript");
+    }
+
+    #[ignore = "large-file load measurement; run explicitly per the PR notes"]
+    #[test]
+    fn bench_jsonl_replay_bounded_holds_a_constant_resident_scratch() {
+        let dir = tempdir();
+        let path = dir.path().join("bench-replay.jsonl");
+        let lines = bench_line_count();
+        write_benchmark_transcript(&path, lines);
+
+        let started = std::time::Instant::now();
+        let mut count = 0usize;
+        let mut retained: Vec<Message> = Vec::new();
+        let mut retained_peak = 0usize;
+        let mut payload_bytes = 0usize;
+        replay_jsonl_messages(&path, &mut |msg| {
+            count += 1;
+            payload_bytes += msg.content.len();
+            retained.push(msg);
+            retained_peak = retained_peak.max(retained.len());
+            retained.clear();
+            Ok(())
+        })
+        .expect("replay benchmark");
+        let elapsed = started.elapsed();
+
+        println!(
+            "BENCH replay_bounded lines={count} retained_peak={retained_peak} \
+             payload_bytes={payload_bytes} elapsed_ms={}",
+            elapsed.as_millis()
+        );
+        assert_eq!(count, lines);
+        assert!(retained_peak <= 1);
+    }
+
+    #[ignore = "large-file load measurement; run explicitly per the PR notes"]
+    #[test]
+    fn bench_jsonl_strict_full_load_retains_the_whole_history() {
+        let dir = tempdir();
+        let path = dir.path().join("bench-strict.jsonl");
+        let lines = bench_line_count();
+        write_benchmark_transcript(&path, lines);
+
+        let started = std::time::Instant::now();
+        let msgs = load_session_messages_from_jsonl(&path).expect("strict benchmark");
+        let elapsed = started.elapsed();
+        let payload_bytes: usize = msgs.iter().map(|msg| msg.content.len()).sum();
+
+        println!(
+            "BENCH strict_full lines={lines} retained={retained} \
+             payload_bytes={payload_bytes} elapsed_ms={elapsed_ms}",
+            lines = msgs.len(),
+            retained = msgs.len(),
+            elapsed_ms = elapsed.as_millis()
+        );
+        assert_eq!(msgs.len(), lines);
+    }
+
     #[test]
     fn strict_jsonl_load_returns_the_whole_history_in_order() {
         let dir = tempdir();

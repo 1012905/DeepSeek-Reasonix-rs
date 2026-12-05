@@ -913,6 +913,95 @@ mod tests {
         assert!(matches!(err, StdioError::InvalidPath { .. }));
     }
 
+    #[test]
+    fn a_normal_relative_path_inside_the_workspace_passes_validation() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path().join("ws");
+        std::fs::create_dir_all(root.join("data")).expect("data dir");
+
+        let opts = StdioOptions {
+            name: "demo".into(),
+            command: "node".into(),
+            dir: "data".into(),
+            args: vec!["--config=data/config.json".into()],
+            workspace_root: root.to_str().unwrap().to_owned(),
+            ..Default::default()
+        };
+        assert!(validate_workspace_paths(&opts).is_ok());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_mixed_case_path_inside_workspace_is_accepted() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path().join("ws");
+        std::fs::create_dir_all(root.join("data")).expect("data dir");
+        let mixed = dir.path().join("WS").join("DATA").join("config.json");
+
+        let opts = StdioOptions {
+            name: "demo".into(),
+            command: "node".into(),
+            args: vec![mixed.to_string_lossy().into_owned()],
+            workspace_root: root.to_str().unwrap().to_owned(),
+            ..Default::default()
+        };
+        assert!(validate_workspace_paths(&opts).is_ok());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_verbatim_prefix_outside_argument_is_refused() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path().join("ws");
+        std::fs::create_dir_all(&root).expect("root dir");
+        let outside = dir.path().join("secret-outside");
+        std::fs::create_dir_all(&outside).expect("outside dir");
+        let verbatim_outside = std::fs::canonicalize(&outside).expect("canonical outside");
+
+        let opts = StdioOptions {
+            name: "demo".into(),
+            command: "node".into(),
+            args: vec![verbatim_outside.to_string_lossy().into_owned()],
+            workspace_root: root.to_str().unwrap().to_owned(),
+            ..Default::default()
+        };
+        let err = validate_workspace_paths(&opts).expect_err("verbatim outside refused");
+        assert!(matches!(err, StdioError::InvalidPath { .. }), "{err:?}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_bare_drive_and_drive_relative_dirs_are_refused() {
+        use std::path::Component;
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path().join("ws");
+        std::fs::create_dir_all(&root).expect("root dir");
+        let drive = root
+            .components()
+            .find_map(|comp| match comp {
+                Component::Prefix(_) => Some(comp.as_os_str().to_owned()),
+                _ => None,
+            })
+            .expect("drive prefix");
+
+        let drive_str = drive.to_string_lossy().into_owned();
+        for dir_arg in [drive_str.clone(), format!("{drive_str}foo")] {
+            let opts = StdioOptions {
+                name: "demo".into(),
+                command: "node".into(),
+                dir: dir_arg.clone(),
+                workspace_root: root.to_str().unwrap().to_owned(),
+                ..Default::default()
+            };
+            let err = validate_workspace_paths(&opts).expect_err("drive-relative refused");
+            assert!(
+                matches!(err, StdioError::InvalidPath { .. }),
+                "{dir_arg:?} {err:?}"
+            );
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn symlink_inside_workspace_pointing_outside_is_refused() {
