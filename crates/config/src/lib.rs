@@ -57,6 +57,7 @@ pub mod observability;
 pub mod paths;
 pub mod peers;
 pub mod plugin;
+pub mod plugin_packages;
 pub mod posture;
 pub mod preserve;
 pub mod preset_upgrade;

@@ -28,9 +28,9 @@ pub use installed::{
     resolve_root,
 };
 pub use process::{
-    CLOSE_WAIT, ENV_PLUGIN_NAME, ENV_PLUGIN_ROOT, ENV_PLUGIN_VERSION, GRACEFUL_CLOSE_WAIT,
-    PLUGIN_ROOT_VAR, STDERR_TAIL_BYTES, SidecarProcess, SpawnError, TailBuffer,
-    resolve_runtime_command, runtime_env,
+    CLOSE_WAIT, DefaultProcessFactory, ENV_PLUGIN_NAME, ENV_PLUGIN_ROOT, ENV_PLUGIN_VERSION,
+    GRACEFUL_CLOSE_WAIT, PLUGIN_ROOT_VAR, ProcessFactory, STDERR_TAIL_BYTES, SidecarProcess,
+    SpawnError, TailBuffer, resolve_runtime_command, runtime_env,
 };
 
 use std::time::Duration;
