@@ -104,14 +104,14 @@ Technical highlights for advanced users.
   OpenAI-compatible endpoint is a config entry, not new code. Optionally run
   two models together (executor + planner) in separate, cache-stable sessions.
 - **Plugin-driven.** MCP servers contribute tools, prompts, and resources;
-  Extension Protocol v1 sidecars can also intercept runtime events, contribute
+  Extension Protocol v2 sidecars can also intercept runtime events, contribute
   Providers and structured UI, and ship versioned plugin packages.
 - **Cache-aware context maintenance.** Startup injects a small stable environment
   summary, stale tool output is snipped/pruned before summary compaction, and the
   built-in tool schema contract is documented for regression review.
-- **Zero-friction distribution.** `CGO_ENABLED=0` single binary; cross-compile
-  to six targets with one command. The result is a fully self-contained static
-  binary — nothing to install on the target machine beyond the binary itself.
+- **Single-binary distribution.** The kernel builds to one `reasonix` binary
+  per supported target; release packaging for the six release triples lives in
+  `scripts/`.
 
 ## Install
 
@@ -184,12 +184,17 @@ cd DeepSeek-Reasonix-rs
 
 #### CLI
 
-The CLI build requires **Go 1.25+**. The module pins a `toolchain` directive;
-keep `GOTOOLCHAIN=auto` so Go downloads the pinned toolchain, or install it.
+The CLI build requires the pinned **Rust 1.99.1** toolchain
+(`rust-toolchain.toml`; `rustup` downloads it on first build).
 
 ```sh
-make build      # -> bin/reasonix(.exe)
-make cross      # -> dist/ (darwin|linux|windows × amd64|arm64)
+cargo build --workspace --release   # -> target/release/reasonix(.exe)
+```
+
+The `reasonix-studio-host` binary builds from the same workspace:
+
+```sh
+cargo build -p reasonix-studio-host --release
 ```
 
 #### Studio
@@ -200,9 +205,9 @@ stable Rust toolchain**; on Linux, cargo also needs the Tauri system libraries
 `librsvg2-dev`).
 
 ```sh
-make studio                        # build and launch the app
-make studio-tauri-test             # frontend build + vitest wire-parity witness
-make studio-tauri-check            # cargo check of the Rust shell
+pnpm -C desktop-tauri tauri dev    # build and launch the app
+pnpm -C desktop-tauri test          # frontend build + vitest wire-parity witness
+cargo check --manifest-path desktop-tauri/src-tauri/Cargo.toml
 ```
 
 Packaging is unsigned locally: `pnpm -C desktop-tauri tauri build` writes the

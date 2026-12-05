@@ -305,22 +305,22 @@ Studio and 1.x signing jobs and smoke tests share the concurrency group `certum-
 
 ### Platform keys
 
-`latest.json` keys `platforms` (and `deltas`) as `<GOOS>-<GOARCH>`, derived from the artifact name by `studio-manifest` and asked for by the running kernel through `runtime.GOOS` and `runtime.GOARCH`.
+`latest.json` keys `platforms` (and `deltas`) as `<os>-<arch>`, derived from the artifact name by `studio-manifest`; the running kernel resolves its own platform the same way.
 
 - The key is the binary's own architecture, not the machine's. An x64 build running under ARM64 emulation asks for `windows-amd64` and keeps updating to the amd64 installer; it is not moved to a native build.
 - Linux ships a `.deb`, an `.rpm` and an `.AppImage` for each of amd64 and arm64 (aarch64), all named `ReasonixStudio-linux-<arch>.<ext>`; the publish job requires all six by name.
 - The `.AppImage` is a download only: no `native_packages` key names it and no client replaces one, so an AppImage user downloads the next one. `scripts/verify-linux-appimage.sh` checks its type marker, its ELF machine, and that extracting it yields the kernel (for the right architecture) and the page.
-- CI and releases use `scripts/verify-linux-package.sh` to read both formats back: package name, architecture, root-owned update payload, every ELF image, and static Go binaries.
+- CI and releases use `scripts/verify-linux-package.sh` to read both formats back: package name, architecture, root-owned update payload, every ELF image, and the Rust kernel binaries.
 - `scripts/linux-install-smoke.sh` runs only with `GITHUB_ACTIONS=true`. It installs and reinstalls the `.deb`, drives its packaged Electron window under Xvfb through a renderer-to-kernel request and second launch, checks normal shell/kernel exit, and uninstalls.
 - ARM64 packaging does not establish compatibility with every UOS/Kylin version. Qualify the target distribution's glibc, GTK/NSS, graphics/session environment and, for `.deb` self-update, apt, pkexec and Polkit. RPM updates remain manual.
 - `native_packages["linux-<arch>"]` is the `.deb` and has to stay that: every installed client hands it to dpkg.
 - The `.rpm` is `native_packages["linux-<arch>-rpm"]`. No shipped client reads it yet, so an `.rpm` install is updated by downloading the new package.
 - The `.rpm` carries no rpm GPG signature, and `dnf install` of a local file does not check one by default.
-- Its integrity rests on HTTPS and the minisign signature beside it. Verify with `minisign -Vm ReasonixStudio-linux-amd64.rpm -P RWR/pYzg75IeRJDyhHJGLGwvQIXX/EbSusBykGrtLdLYSBL7SSzwCxPG`, the key compiled into `internal/platform/update/verify.go`.
+- Its integrity rests on HTTPS and the minisign signature beside it. Verify with `minisign -Vm ReasonixStudio-linux-amd64.rpm -P RWR/pYzg75IeRJDyhHJGLGwvQIXX/EbSusBykGrtLdLYSBL7SSzwCxPG`. The Rust port of the embedded verify key is not present in the kernel gates yet; see `docs/parity/GO-REMOVAL.md`.
 - fpm spells the architecture in an `.rpm` name its own way (`x86_64`, `aarch64`); `desktop/electron/packaging/canonical-artifact-names.js` renames it to the release architecture and fails the build on any spelling left over.
 - When a client tries to install a release whose manifest lacks its key (and, on Linux, a matching `native_packages` key), staging fails with `update.no_package` naming the release page; no other architecture's package is substituted. A missing `deltas` entry means the full package is downloaded.
 
-Linux 验收：CI 与发布流程检查两种包的实际架构、权限与 Go 静态链接；安装测试仅在 `GITHUB_ACTIONS=true` 时运行，覆盖启动、内核通信、第二次启动、重装、正常退出和卸载。UOS／麒麟的具体版本仍需实机验证。
+Linux 验收：CI 与发布流程检查两种包的实际架构、权限与 Rust 静态二进制；安装测试仅在 `GITHUB_ACTIONS=true` 时运行，覆盖启动、内核通信、第二次启动、重装、正常退出和卸载。UOS／麒麟的具体版本仍需实机验证。
 
 A notes upload that fails does not fail `publish`: the step warns, `::warning::release notes for vX.Y.Z were not uploaded`, and the catalog entry is written without a `notes` field. Run the backfill (section 9) afterwards to attach them.
 
