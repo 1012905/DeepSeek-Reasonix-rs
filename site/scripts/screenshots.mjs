@@ -139,7 +139,8 @@ for (const theme of ['dark', 'light']) {
       const sel = section === 'hero' ? '.hero' : `#${section}`;
       const locator = page.locator(sel).first();
       if (await locator.count()) {
-        await locator.scrollIntoViewIfNeeded();
+        const top = await locator.evaluate((el) => el.getBoundingClientRect().top + window.scrollY - 84);
+        await page.evaluate((y) => window.scrollTo(0, Math.max(0, y)), top);
         await page.waitForTimeout(120);
         await page.screenshot({ path: path.join(outDir, `section-${section}-${width}-${theme}.png`) });
       }
