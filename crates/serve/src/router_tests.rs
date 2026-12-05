@@ -313,6 +313,90 @@ async fn route_default_answers_503_and_the_events_fallback_follows() {
     }
 }
 
+/// Hub-level route matrix (ROUTE-001/002/032): drive the real assembled
+/// `build_router` instance, one request per mounted hub route, and pin the
+/// method, status code and refusal envelope. Routes that belong to a runtime
+/// mux this build has not opened fall through to `routeDefault`'s 503; they
+/// are never answered with a faked 2xx.
+#[tokio::test]
+async fn hub_route_matrix_pins_status_code_and_envelope() {
+    let router = router(RouterConfig::default());
+    let cases: &[(&str, &str, StatusCode, Option<&str>)] = &[
+        ("GET", "/runtimes", StatusCode::OK, None),
+        ("GET", "/tree", StatusCode::OK, None),
+        (
+            "GET",
+            "/rt/ghost/",
+            StatusCode::NOT_FOUND,
+            Some(crate::refuse::NOT_FOUND),
+        ),
+        (
+            "GET",
+            "/rt/ghost/tree",
+            StatusCode::NOT_FOUND,
+            Some(crate::refuse::NOT_FOUND),
+        ),
+        (
+            "GET",
+            "/sessions",
+            StatusCode::SERVICE_UNAVAILABLE,
+            Some(NO_RUNTIME_OPEN),
+        ),
+        (
+            "GET",
+            "/status",
+            StatusCode::SERVICE_UNAVAILABLE,
+            Some(NO_RUNTIME_OPEN),
+        ),
+        (
+            "GET",
+            "/events",
+            StatusCode::SERVICE_UNAVAILABLE,
+            Some(NO_RUNTIME_OPEN),
+        ),
+        (
+            "GET",
+            "/events/replay",
+            StatusCode::SERVICE_UNAVAILABLE,
+            Some(NO_RUNTIME_OPEN),
+        ),
+        (
+            "GET",
+            "/definitely-not-a-route",
+            StatusCode::SERVICE_UNAVAILABLE,
+            Some(NO_RUNTIME_OPEN),
+        ),
+    ];
+    for (method, path, want_status, want_code) in cases {
+        let request = axum::extract::Request::builder()
+            .method(Method::from_bytes(method.as_bytes()).expect("method"))
+            .uri(*path)
+            .body(Body::empty())
+            .expect("request");
+        let response = oneshot(router.clone(), request).await;
+        let (status, json) = envelope_of(response).await;
+        assert_eq!(status, *want_status, "{method} {path}");
+        if let Some(code) = want_code {
+            assert_eq!(json["code"], *code, "{method} {path}");
+        }
+    }
+}
+
+/// The two list-shaped hub routes answer an empty JSON array when the hub is
+/// empty (Go `listRuntimes`, `h.tree`): never null, never an object.
+#[tokio::test]
+async fn hub_list_routes_answer_empty_json_arrays() {
+    let router = router(RouterConfig::default());
+    for path in ["/runtimes", "/tree"] {
+        let response = oneshot(router.clone(), request_get(path, None)).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        assert_eq!(body.as_ref(), b"[]\n", "{path}");
+    }
+}
+
 /// The host's own stub of Go's `control.SessionAPI`: enough for the hub to
 /// freeze a runtime the kernel did not build.
 struct HostRuntime;
