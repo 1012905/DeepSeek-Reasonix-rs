@@ -42,6 +42,7 @@ pub mod toolpin;
 pub mod toolresult;
 pub mod types;
 pub mod version;
+pub mod vision;
 pub mod wire;
 
 pub use auth_required::{AuthenticationRequiredError, HttpStatusError, InsufficientScopeError};
@@ -177,7 +178,7 @@ pub use toolpin::{
 };
 pub use toolresult::{
     ImageJudge, MAX_TOOL_RESULT_IMAGE_BYTES, MAX_TOOL_RESULT_IMAGES, ParsedToolResult,
-    ReportedError, ToolResultError, parse_tool_result,
+    ReportedError, ToolResultError, parse_tool_result, parse_tool_result_default,
 };
 pub use types::{ContentBlock, McpRoot, McpTool, ToolCallResult};
 pub use version::{
@@ -189,6 +190,7 @@ pub use version::{
     check_input_bounds, classify_probe_result, client_capabilities, client_meta, connect_era,
     discover_result, initialize_params, negotiated_version, pick_era, with_meta,
 };
+pub use vision::ProductionImageJudge;
 pub use wire::{
     InboundMessage, RpcError, RpcRequest, RpcResponse, ServerReply, ServerResult,
     decode_inbound_message, decode_rpc_response, format_mcp_progress, is_notification_id,

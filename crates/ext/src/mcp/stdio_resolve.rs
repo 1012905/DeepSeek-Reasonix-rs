@@ -98,6 +98,14 @@ pub fn resolve_executable(
     if let Some(found) = look_path(trimmed, &path_list, &pathext) {
         return Ok(found);
     }
+    // A GUI launch can hand the child a stripped PATH; the well-known launcher
+    // locations (node/npm/scoop/cargo/chocolatey/…) are tried as a second pass
+    // (Go `windowsStdioFallbackPATH`). The login-shell PATH probe rides the
+    // host boot slice and is not ported here.
+    #[cfg(windows)]
+    if let Some(found) = look_path_fallback(trimmed, &path_list, &pathext, env) {
+        return Ok(found);
+    }
     Err(StdioError::CommandMissing {
         plugin: plugin.to_string(),
         command: trimmed.to_string(),
@@ -121,6 +129,71 @@ fn look_path(command: &str, path_list: &str, pathext: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+#[cfg(windows)]
+fn look_path_fallback(
+    command: &str,
+    current_path: &str,
+    pathext: &str,
+    env: &[(String, String)],
+) -> Option<PathBuf> {
+    let fallback = fallback_path_dirs(env);
+    if fallback.is_empty() {
+        return None;
+    }
+    let merged = merge_path_lists(current_path, &fallback);
+    look_path(command, &merged, pathext)
+}
+
+#[cfg(windows)]
+fn fallback_path_dirs(env: &[(String, String)]) -> Vec<String> {
+    let program_files = env_value(env, "ProgramFiles").unwrap_or_default();
+    let program_files_x86 = env_value(env, "ProgramFiles(x86)").unwrap_or_default();
+    let user_profile = env_value(env, "USERPROFILE").unwrap_or_default();
+    let local_app_data = {
+        let direct = env_value(env, "LOCALAPPDATA").unwrap_or_default();
+        if direct.is_empty() && !user_profile.is_empty() {
+            format!("{user_profile}\\AppData\\Local")
+        } else {
+            direct
+        }
+    };
+    let app_data = {
+        let direct = env_value(env, "APPDATA").unwrap_or_default();
+        if direct.is_empty() && !user_profile.is_empty() {
+            format!("{user_profile}\\AppData\\Roaming")
+        } else {
+            direct
+        }
+    };
+    let chocolatey = env_value(env, "ChocolateyInstall").unwrap_or_default();
+    let candidates = [
+        format!("{program_files}\\nodejs"),
+        format!("{program_files_x86}\\nodejs"),
+        format!("{local_app_data}\\Programs\\nodejs"),
+        format!("{app_data}\\npm"),
+        format!("{local_app_data}\\Microsoft\\WindowsApps"),
+        format!("{user_profile}\\scoop\\shims"),
+        format!("{user_profile}\\.bun\\bin"),
+        format!("{user_profile}\\.cargo\\bin"),
+        format!("{chocolatey}\\bin"),
+    ];
+    candidates
+        .into_iter()
+        .filter(|dir| !dir.ends_with('\\') && Path::new(dir).is_dir())
+        .collect()
+}
+
+#[cfg(windows)]
+fn merge_path_lists(current: &str, extra: &[String]) -> String {
+    let mut merged: Vec<String> = extra.to_vec();
+    for dir in split_path_list(current) {
+        if !merged.iter().any(|existing| existing == &dir) {
+            merged.push(dir);
+        }
+    }
+    merged.join(";")
 }
 
 #[cfg(windows)]
@@ -269,5 +342,41 @@ mod tests {
         set_env(&mut env, "PATH", "/new");
         assert_eq!(env.len(), 1);
         assert_eq!(env[0].1, "/new");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn fallback_dirs_follow_the_env_anchors_and_skip_missing_roots() {
+        let home = tempfile::tempdir().expect("temp home");
+        let bin = home.path().join(".cargo\\bin");
+        std::fs::create_dir_all(&bin).expect("bin dir");
+        let env = vec![("USERPROFILE".into(), home.path().display().to_string())];
+        let dirs = fallback_path_dirs(&env);
+        assert!(dirs.iter().any(|d| d.ends_with(".cargo\\bin")), "{dirs:?}");
+        assert!(dirs.iter().all(|d| Path::new(d).is_dir()), "{dirs:?}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn bare_command_resolves_through_the_windows_fallback_path() {
+        let home = tempfile::tempdir().expect("temp home");
+        let bin = home.path().join(".cargo\\bin");
+        std::fs::create_dir_all(&bin).expect("bin dir");
+        let shim = bin.join("node.cmd");
+        std::fs::write(&shim, "@echo off\r\n").expect("shim");
+        let env = vec![
+            ("PATH".into(), String::new()),
+            ("USERPROFILE".into(), home.path().display().to_string()),
+        ];
+        let resolved = resolve_executable("demo", "node", None, &env).expect("fallback lookup");
+        // PATHEXT casing can differ from the on-disk name; Windows paths are
+        // case-insensitive, so compare without case.
+        assert!(
+            resolved
+                .as_os_str()
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&shim.as_os_str().to_string_lossy()),
+            "{resolved:?} vs {shim:?}"
+        );
     }
 }

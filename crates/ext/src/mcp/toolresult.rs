@@ -8,9 +8,11 @@
 //! only `structuredContent` is given as its compact JSON.
 //!
 //! The image bytes are decided by decoding and fitting against provider bounds
-//! (`visionimage.Fit`/`DetectMime` in Go). That header reader is not ported in
-//! this lane; the fit step rides the [`ImageJudge`] seam, supplied by the vision
-//! slice. Everything up to the judge — the count cap, the mime allow-list, the
+//! (`visionimage.Fit`/`DetectMime` in Go). The production [`ImageJudge`]
+//! implementation lives in [`super::vision`]: it sniffs the format signature,
+//! reads the header canvas, and enforces the vision side/pixel budget. The
+//! fit step still rides this seam so tests and a host-provided judge can swap
+//! it; everything up to the judge — the count cap, the mime allow-list, the
 //! whitespace normalization, the byte budget and the base64 validation — is
 //! proven against the Go oracle here.
 
@@ -158,6 +160,14 @@ pub fn parse_tool_result(
     Ok(result)
 }
 
+/// Flattens one result body with the production [`ProductionImageJudge`].
+///
+/// This is the production entry point; [`parse_tool_result`] accepts an
+/// injected judge for tests and host overrides.
+pub fn parse_tool_result_default(raw: &[u8]) -> Result<ParsedToolResult, ToolResultError> {
+    parse_tool_result(raw, &super::vision::ProductionImageJudge)
+}
+
 fn push_audio(text: &mut String, mime: &str) {
     let mime = or_default(mime, "audio");
     text.push_str(&format!("[audio: {mime}, not shown]"));
@@ -247,8 +257,7 @@ fn tool_result_image(
         Err(_) => return (String::from("[image omitted: invalid base64]"), None),
     };
 
-    // The declared type is a claim; the bytes decide. The fit reader rides the
-    // seam until the vision slice supplies it.
+    // The declared type is a claim; the bytes decide through the judge.
     let (fitted, fitted_mime) = match judge.fit(&raw, &mime) {
         Ok(pair) => pair,
         Err(failure) => return (format!("[image omitted: {failure}]"), None),
@@ -352,6 +361,33 @@ mod tests {
         assert_eq!(
             result.images,
             vec![format!("data:image/png;base64,{TINY_PNG}")]
+        );
+    }
+
+    #[test]
+    fn production_judge_path_keeps_the_real_png_and_drops_undecodable() {
+        use super::super::vision::ProductionImageJudge;
+
+        let judge = ProductionImageJudge;
+        let res = format!(
+            r#"{{"content":[{item}]}}"#,
+            item = image_item("image/png", TINY_PNG)
+        );
+        let result = parse_tool_result(res.as_bytes(), &judge).expect("parses");
+        assert_eq!(
+            result.images,
+            vec![format!("data:image/png;base64,{TINY_PNG}")]
+        );
+
+        // An SVG payload claimed as PNG: the bytes are refused, not trusted.
+        let garbage = STANDARD.encode(b"<svg xmlns='...'></svg>");
+        let res = format!(r#"{{"content":[{}]}}"#, image_item("image/png", &garbage));
+        let result = parse_tool_result(res.as_bytes(), &judge).expect("parses");
+        assert!(result.images.is_empty());
+        assert!(
+            result.text.contains("accepted image format"),
+            "{:?}",
+            result.text
         );
     }
 
