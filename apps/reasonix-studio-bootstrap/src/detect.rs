@@ -66,14 +66,19 @@ fn name_has_trailing_version(name: &str) -> bool {
     !rest.is_empty() && rest.chars().next().is_some_and(|c| c.is_ascii_digit())
 }
 
+/// The last path segment, splitting on both separators so the classification of
+/// a Windows `UninstallString` does not depend on the host the check runs on.
+fn file_name_any_separator(program: &str) -> &str {
+    program.rsplit(['\\', '/']).next().unwrap_or(program)
+}
+
 fn uninstaller_is_upstream(uninstall: Option<&str>) -> bool {
     let Some(uninstall) = uninstall else {
         return false;
     };
     let program = uninstall_program(uninstall);
-    Path::new(&program)
-        .file_name()
-        .is_some_and(|n| n == UPSTREAM_UNINSTALL_EXE)
+    // Registry installers differ only in case, so compare case-insensitively.
+    file_name_any_separator(&program).eq_ignore_ascii_case(UPSTREAM_UNINSTALL_EXE)
 }
 
 /// Splits an `UninstallString` into the launcher program and its existing
@@ -314,6 +319,23 @@ mod tests {
             r"C:\Program Files\app\uninstall.exe"
         );
         assert_eq!(uninstall_program("msiexec /x {1234} /qn"), "msiexec");
+    }
+
+    #[test]
+    fn upstream_uninstaller_name_is_matched_on_any_host() {
+        for uninstall in [
+            r#""C:\Program Files\Reasonix Studio\Uninstall Reasonix Studio.exe" /S"#,
+            r#""C:/Apps/Uninstall Reasonix Studio.exe" /S"#,
+            "\"/Applications/Reasonix Studio/uninstall reasonix studio.exe\" --quiet",
+        ] {
+            assert!(
+                uninstaller_is_upstream(Some(uninstall)),
+                "not classified as upstream: {uninstall}"
+            );
+        }
+        assert!(!uninstaller_is_upstream(Some(
+            r#""C:\Apps\uninstall.exe" /S"#
+        )));
     }
 
     #[test]
