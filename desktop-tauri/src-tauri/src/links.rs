@@ -13,8 +13,8 @@ mod tests {
     #[test]
     fn only_web_links_leave() {
         assert_eq!(
-            external_target("https://reasonix.io/a?b=1").as_deref(),
-            Some("https://reasonix.io/a?b=1")
+            external_target("https://example.com/a?b=1").as_deref(),
+            Some("https://example.com/a?b=1")
         );
         assert_eq!(
             external_target("http://example.com").as_deref(),
