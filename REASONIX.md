@@ -109,6 +109,43 @@ by a check that ran afterwards. Which rows of this model are ported on which
 platform is recorded in the parity ledger; do not restate a coverage claim
 here that the ledger does not back.
 
+#### Observable today
+
+The bounds below describe what the host can actually observe today; this is
+not a restatement of the invariant, and moving a number here must not move the
+promise.
+
+- The workspace walk covers the workspace and every granted extra root
+  recursively, skipping VCS store directories. It reports `complete` only below
+  50k files in total; over that, or past a walk error, it establishes nothing
+  and the mutation stays unproven.
+- Symlinks are recorded by `lstat`, so a write through one lands outside what
+  the walk compares; confining the resolved target is the sandbox's job.
+- The sandbox confines writes to the workspace, the configured extras, the
+  session temp, and the toolchain caches on macOS and Linux.
+- On Windows, a user-enabled write-restricted token bounds the *creation* of
+  files (create, append, overwrite, `mkdir`, HKCU writes, global git config,
+  writes through links). Deleting or renaming an existing file is not bounded
+  there; with the setting off, nothing the host enforces bounds `Writable`.
+- Caches a command may write can be poisoned for the user's later
+  unsandboxed builds, on every platform.
+- The governed host authorities are a named set: ssh-agent, docker, podman.
+  DBus, Wayland, X11, gpg-agent, keyrings, and arbitrary sockets stay
+  reachable, so the claim is "these endpoints are governed", never "host IPC
+  is isolated".
+
+`stateEpoch` tracks host-observed mutations, not an exact filesystem snapshot;
+unobserved external writers are a gap shared by the whole verification model.
+A captured criterion may be superseded only by authority outside
+execution-mutable state: the current workspace, its tests, and the agent itself
+cannot authorize supersession.
+
+Two gaps follow and are open, not decided: a build that reads `.git` makes VCS
+state VerificationRelevant while the scan skips it, and on Windows a symlink out
+of the workspace is neither observed nor protected. Closing either means
+widening observation or narrowing writability — never widening what a check is
+taken to prove.
+
 ### Sandbox dimensions
 
 `HostProtected` refines into three independent protection dimensions. Their

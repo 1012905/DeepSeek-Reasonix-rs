@@ -12,9 +12,10 @@ The Extension Protocol is the stable wire contract between Reasonix (the **host*
 It is how an installed plugin with a `runtime` block intercepts runtime events, owns replacement strategies, contributes streaming model providers, and publishes structured UI — without ever linking into the host binary.
 
 - Protocol ID: `reasonix.extension.v2`
-- Machine-readable schema: `internal/ext/extension/protocol/schema.generated.json`
+- Machine-readable schema: `docs/EXTENSION_PROTOCOL.schema.json`
 - Method/event/limit/error index: `docs/EXTENSION_PROTOCOL.generated.md`
-  (generated, drift-checked in CI)
+  (generated from the frozen registry; drift-checked by the Rust integration
+  test `protocolgen_rows.rs`)
 - The former Go SDK was retired and is no longer published; this protocol is
   the language-neutral reference for sidecar authors.
 
@@ -156,7 +157,15 @@ reason table lives in the generated index.
 
 Within major version 2, the only permitted evolutions are: new optional fields, new enum values, and new methods. Existing required fields, directions, limits, error reasons, and semantics never change.
 
-The canonical schema and its SHA-256 hash are produced by `cmd/extension-protocol-gen`; CI's `go test ./...` enforces this via the deterministic-generation test (`TestGeneratedArtifactsAreDeterministicAndCommitted`), so any drift — including an accidental semantic change — fails the build.
+The canonical schema, its SHA-256 hash, and the markdown index are generated
+by `reasonix_ext::protocolgen` (`crates/ext/src/protocolgen.rs`).
+
+- The Rust integration test `crates/ext/tests/protocolgen_rows.rs` round-trips
+  `write` and `check` and rejects any byte drift; an accidental semantic change
+  fails the test run.
+- There is no separate generator binary in the Rust tree. The former
+  `cmd/extension-protocol-gen` and its Go deterministic-generation test left
+  with the Go tree (see `docs/parity/GO-REMOVAL.md`).
 
 ## Security model
 

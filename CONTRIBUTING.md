@@ -45,6 +45,7 @@ The two shippable binaries are `reasonix` (`apps/reasonix`) and
 | `crates/testkit` (`reasonix-testkit`) | Test-only helpers; dev- or build-dependency only. |
 | `apps/reasonix` | The `reasonix` binary. |
 | `apps/reasonix-studio-host` | Studio loopback host binary. |
+| `apps/studio-manifest` | Generate the Studio release `latest.json` manifest from built artifacts; hashes release assets and checks the signed delta index. |
 | `xtask` | Repository automation: parity ledger, dependency direction, lint ratchet. |
 | `desktop-tauri/` | Tauri shell and Vue SPA; own npm and Cargo root, excluded from the kernel `Cargo.lock`. |
 | `scripts/` | Release, packaging, credential-leak, golden-record, and CI helper scripts. |
