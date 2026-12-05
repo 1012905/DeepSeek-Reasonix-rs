@@ -63,8 +63,9 @@ import { initMobileNav } from './mobile-nav.js';
 
   /* Copy buttons: one code path for every [data-copy] on the site. */
   const status = document.getElementById('rx-status');
+  const copyLang = document.body.dataset.lang === 'en' ? 'en' : 'zh';
   document.querySelectorAll('[data-copy]').forEach((button) => {
-    const original = button.textContent;
+    const original = button.innerHTML;
     button.addEventListener('click', async () => {
       const value = button.getAttribute('data-copy') || '';
       let ok = false;
@@ -83,11 +84,15 @@ import { initMobileNav } from './mobile-nav.js';
         area.remove();
       }
       button.classList.toggle('copied', ok);
-      button.textContent = ok ? 'Copied' : 'Copy failed';
-      if (status) status.textContent = ok ? '已复制到剪贴板' : '复制失败，请手动选择命令';
+      const okText = copyLang === 'en' ? button.dataset.copyOkEn : button.dataset.copyOkZh;
+      const failText = copyLang === 'en' ? button.dataset.copyFailEn : button.dataset.copyFailZh;
+      button.textContent = ok ? (okText || 'Copied') : (failText || 'Copy failed');
+      if (status) status.textContent = ok
+        ? (copyLang === 'en' ? 'Copied to clipboard' : '已复制到剪贴板')
+        : (copyLang === 'en' ? 'Copy failed; select the text manually' : '复制失败，请手动选择命令');
       setTimeout(() => {
         button.classList.remove('copied');
-        button.textContent = original;
+        button.innerHTML = original;
         if (status) status.textContent = '';
       }, 1600);
     });

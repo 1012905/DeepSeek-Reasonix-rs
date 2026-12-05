@@ -13,15 +13,31 @@ export const siteUrl = 'https://1012905.github.io/DeepSeek-Reasonix-rs/';
 export const registryRepo = 'https://github.com/1012905/reasonix-registry';
 export const registryContributing = `${registryRepo}/blob/main/CONTRIBUTING.md`;
 
+// Product identity is independent from the repository name. Keep the display
+// name and version format in one place so titles, OG tags, buttons and docs nav
+// cannot drift apart.
+export const productName = 'Reasonix Studio (Rust)';
+export const productNameVersion = (version: string) => `Reasonix Studio ${version} (Rust)`;
+export const dataHome = '~/.reasonix-rs';
+export const legacyDataHome = '~/.reasonix';
+export const windowsInstallDir = '%LOCALAPPDATA%\\Programs\\Reasonix Studio (Rust)';
+export const upstreamInstallDir = '%LOCALAPPDATA%\\Programs\\Reasonix Studio';
+
+export const interimVersion = '0.3.0';
+export const interimDate = '2026-11-20';
+export const interimReleaseUrl = `${repo}/releases/tag/studio-v${interimVersion}`;
+
+export const currentVersion = '0.10.0';
+export const currentReleaseUrl = `${repo}/releases/tag/studio-v${currentVersion}`;
+export const currentWithdrawn = false;
+
 export const latestVersion = '0.9.0';
 export const latestTag = `studio-v${latestVersion}`;
 export const latestDate = '2026-12-04';
+export const latestWithdrawn = true;
 export const nextVersion = '0.10.0';
 
 export const releasesUrl = `${repo}/releases`;
-export const latestReleaseUrl = `${repo}/releases/tag/${latestTag}`;
-export const assetUrl = (name: string) =>
-  `${repo}/releases/download/${latestTag}/${name}`;
 
 export const starHistory =
   'https://www.star-history.com/?repos=esengine%2FDeepSeek-Reasonix,1012905%2FDeepSeek-Reasonix-rs&type=date&legend=top-left';

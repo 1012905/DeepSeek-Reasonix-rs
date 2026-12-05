@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const siteRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = path.resolve(siteRoot, '..');
-const PORT = 4401;
+const PORT = Number(process.env.CHECK_PORT || 4401);
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 const HOME = `${ORIGIN}/DeepSeek-Reasonix-rs/`;
 
@@ -31,19 +31,23 @@ if (!chromium) {
   process.exit(1);
 }
 
-const server = spawn(process.execPath, [path.join(siteRoot, 'node_modules/astro/bin/astro.mjs'), 'preview', '--port', String(PORT)], {
-  cwd: siteRoot,
-  stdio: 'ignore',
-});
-process.on('exit', () => server.kill());
+const server = process.env.CHECK_PORT
+  ? null
+  : spawn(process.execPath, [path.join(siteRoot, 'node_modules/astro/bin/astro.mjs'), 'preview', '--port', String(PORT)], {
+      cwd: siteRoot,
+      stdio: 'ignore',
+    });
+process.on('exit', () => server?.kill());
 
-for (let i = 0; i < 40; i += 1) {
+let previewUp = false;
+for (let i = 0; i < 300; i += 1) {
   try {
     const res = await fetch(HOME);
-    if (res.ok) break;
+    if (res.ok) { previewUp = true; break; }
   } catch {}
   await new Promise((r) => setTimeout(r, 500));
 }
+if (!previewUp) throw new Error(`preview did not answer on ${HOME} within 150s`);
 
 const failures = [];
 const pass = (label) => console.log(`ok   ${label}`);
@@ -75,24 +79,38 @@ const browser = await chromium.launch();
   check('first Tab lands on a focusable element', focus.tag === 'A' || focus.tag === 'BUTTON', focus.tag);
   check('focus ring is visible', focus.outline !== 'none' && parseFloat(focus.outlineWidth) > 0, JSON.stringify(focus));
 
-  const copy = page.locator('[data-copy]:visible').first();
+  const copy = page.locator('.qq-copy-btn');
+  await copy.scrollIntoViewIfNeeded();
   await copy.click();
   await page.waitForTimeout(120);
   const copied = (await copy.textContent())?.trim();
-  check('copy button reports success', copied === 'Copied', copied);
+  check('QQ copy button reports success', copied === '已复制', copied);
 
-  const winTab = page.locator('[data-ip-tab="win"]');
-  await winTab.click();
-  const tabState = await page.evaluate(() => ({
-    selected: document.querySelector('[data-ip-tab="win"]')?.getAttribute('aria-selected'),
-    paneHidden: document.querySelector('[data-ip-pane="win"]')?.hasAttribute('hidden'),
-  }));
-  check('install tab switches pane', tabState.selected === 'true' && tabState.paneHidden === false, JSON.stringify(tabState));
-
-  await winTab.focus();
-  await page.keyboard.press('ArrowRight');
-  const wrapped = await page.evaluate(() => document.querySelector('[data-ip-tab].active')?.dataset.ipTab);
-  check('install tabs wrap with arrow keys', wrapped === 'mac', String(wrapped));
+  const install = await page.evaluate(() => {
+    const panel = document.querySelector('#install');
+    const main = panel?.querySelector('.install-main');
+    const card = panel?.querySelector('.install-main-card');
+    return {
+      text: panel?.textContent || '',
+      downloads: panel?.querySelectorAll('a[href*="/releases/download/"]').length ?? -1,
+      tabs: panel?.querySelectorAll('[data-ip-tab]').length ?? -1,
+      legacy: panel?.querySelectorAll('a[href*="releases/tag/studio-v0.3.0"]').length ?? -1,
+      primary: panel?.querySelectorAll('.btn.btn-dark').length ?? -1,
+      mainHref: main?.getAttribute('href') || '',
+      mainText: main?.textContent || '',
+      cardHas03: (card?.innerHTML || '').includes('studio-v0.3.0'),
+      manualOpen: panel?.querySelector('details.manual-steps')?.hasAttribute('open') ?? true,
+    };
+  });
+  check(
+    'install panel has one 0.10.0 CTA and a folded manual path',
+    install.text.includes('0.10.0') && install.text.includes('Legacy') && install.text.includes('已撤包')
+      && install.downloads === 0 && install.tabs === 0 && install.legacy > 0 && install.primary === 1
+      && install.mainHref.includes('/releases/tag/studio-v0.10.0') && !install.mainHref.includes('studio-v0.3.0')
+      && !install.cardHas03 && install.mainText.includes('下载 Reasonix Studio 0.10.0 (Rust) 安装包')
+      && install.manualOpen === false,
+    JSON.stringify(install),
+  );
 
   const headers = await page.evaluate(() =>
     Array.from(document.querySelectorAll('h1,h2'))
@@ -140,7 +158,7 @@ for (const width of [360, 375, 390]) {
   check(`no horizontal scroll at ${width}`, overflow <= 0, `${overflow}px`);
 
   const targets = await page.evaluate(() => {
-    const selector = '.btn, .brand, .nav-menu-toggle, .mobile-nav-close, .ip-tab, [data-copy], .lang-switch a, .theme-switch button, .mobile-nav-links a, .mobile-nav-lang, .foot-cols a';
+    const selector = '.btn, .brand, .nav-menu-toggle, .mobile-nav-close, .ip-tab, [data-copy], .lang-switch a, .theme-switch button, .mobile-nav-links a, .mobile-nav-lang, .foot-cols a, .manual-steps summary';
     return Array.from(document.querySelectorAll(selector))
       .filter((el) => {
         const r = el.getBoundingClientRect();
@@ -152,7 +170,7 @@ for (const width of [360, 375, 390]) {
   check(`controls meet 44px targets (${width})`, targets.length === 0, JSON.stringify(targets.slice(0, 4)));
 
   await page.evaluate(() => { window.location.hash = '#product'; });
-  await page.waitForTimeout(700);
+  await page.waitForTimeout(1600);
   const anchor = await page.evaluate(() => {
     const header = document.querySelector('.nav')?.getBoundingClientRect();
     const target = document.querySelector('#product')?.getBoundingClientRect();
@@ -219,7 +237,7 @@ for (const width of [360, 390]) {
 }
 
 await browser.close();
-server.kill();
+server?.kill();
 
 if (failures.length) {
   console.error(`\ncheck-interactions: ${failures.length} failure(s)`);

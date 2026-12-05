@@ -5,31 +5,20 @@ import SiteHeader from '../components/SiteHeader.astro';
 import SiteFooter from '../components/SiteFooter.astro';
 import {
   repo, upstreamRepo, registryRepo, registryContributing, latestVersion, latestDate,
-  assetUrl, releasesUrl, latestReleaseUrl, starHistory,
-  vscodeMarketplace, openVsx, asset, href, type Lang,
+  releasesUrl, starHistory, productName, productNameVersion, dataHome,
+  windowsInstallDir, upstreamInstallDir, interimVersion, interimReleaseUrl,
+  currentVersion, currentReleaseUrl, vscodeMarketplace, openVsx, asset, href, type Lang,
 } from '../lib/site';
 
 interface Props { lang?: Lang }
 const { lang = 'zh' } = Astro.props as Props;
-const base = import.meta.env.BASE_URL.replace(/\/$/, '');
-
-const macDmg = assetUrl('ReasonixStudio-darwin-arm64.dmg');
-const macZip = assetUrl('ReasonixStudio-darwin-arm64.zip');
-const winExe = assetUrl('ReasonixStudio-windows-amd64-installer.exe');
-const linuxDeb = assetUrl('ReasonixStudio-linux-amd64.deb');
-const linuxRpm = assetUrl('ReasonixStudio-linux-amd64.rpm');
-const linuxAppImage = assetUrl('ReasonixStudio-linux-amd64.AppImage');
-
-const macCmd = `curl -L -o ReasonixStudio.dmg ${macDmg} && open ReasonixStudio.dmg`;
-const linuxCmd = `curl -L -o reasonix-studio.deb ${linuxDeb} && sudo dpkg -i reasonix-studio.deb`;
-const winCmd = `curl.exe -L -o ReasonixStudio-installer.exe ${winExe}`;
 
 const title = lang === 'zh'
-  ? 'Reasonix — 终端、桌面、浏览器、DeepSeek Harness 里都能用的开源编程助手'
-  : 'Reasonix — an open-source coding agent for your terminal, desktop, browser and DeepSeek Harness';
+  ? `${productName} — 终端、桌面、浏览器、DeepSeek Harness 里都能用的开源编程助手`
+  : `${productName} — an open-source coding agent for your terminal, desktop, browser and DeepSeek Harness`;
 const description = lang === 'zh'
-  ? 'Reasonix 是运行在你自己电脑上的开源编程助手。它读取项目、修改文件、运行命令与测试；由你决定每一步是否先询问，改过的文件可以回退。0.9.0 发布，0.10.0 为纯 Rust 线。'
-  : 'Reasonix is an open-source coding agent that runs on your computer. It reads your project, edits files and runs commands and tests; you decide when it asks, and file edits can be rewound. 0.9.0 is released; 0.10.0 is the pure-Rust line.';
+  ? `${productName} 0.10.0 是当前版本。已装 0.3.0 的用户双击安装包即可完成一次性手动升级；0.10.0 之后改用应用内自动更新。数据目录 ${dataHome}，可与上游 Reasonix Studio 并存。`
+  : `${productName} 0.10.0 is the current release. If you are on 0.3.0, double-click the installer for the one-time manual upgrade; from 0.10.0 onward, updates happen in-app. Data lives in ${dataHome}; it coexists with upstream Reasonix Studio.`;
 ---
 
 <Base title={title} description={description} lang={lang} path="">
@@ -52,34 +41,34 @@ const description = lang === 'zh'
           <span class="hero-stamp"><span class="l-en">Kernel cutover</span><span class="l-zh">内核交接</span></span>
         </div>
         <h1 class="reveal" style="--d:0.06s">
-          <span class="l-en">One agent.<br /><span class="hero-dim">Go ends at 0.9.</span><br /><span class="hero-rust">Pure Rust starts at 0.10.</span></span>
-          <span class="l-zh">同一个助手。<br /><span class="hero-dim">Go 止于 0.9。</span><br /><span class="hero-rust">纯 Rust 始于 0.10。</span></span>
+          <span class="l-en">{productName}.<br /><span class="hero-dim">Go ends at 0.9.</span><br /><span class="hero-rust">Pure Rust is here at 0.10.</span></span>
+          <span class="l-zh">{productName}。<br /><span class="hero-dim">Go 止于 0.9。</span><br /><span class="hero-rust">纯 Rust 已到 0.10。</span></span>
         </h1>
         <p class="sub reveal" style="--d:0.1s">
-          <span class="l-en">It reads your project, edits files and runs commands and tests — in your terminal, desktop, browser and DeepSeek Harness. 0.9.0 is the last release with the Go kernel; 0.10.0 is the pure-Rust line and is still in progress.</span>
-          <span class="l-zh">读你的项目、改文件、跑命令和测试——终端、桌面、浏览器与 DeepSeek Harness 接的是同一个本地引擎。0.9.0 是最后一个含 Go 内核的版本；0.10.0 是纯 Rust 线，仍在开发中。</span>
+          <span class="l-en">It reads your project, edits files and runs commands and tests — in your terminal, desktop, browser and DeepSeek Harness. 0.10.0 is current. From 0.3.0 it is a one-time manual upgrade; after that, updates arrive in-app. Data lives in <code>{dataHome}</code>.</span>
+          <span class="l-zh">读你的项目、改文件、跑命令和测试——终端、桌面、浏览器与 DeepSeek Harness 接的是同一个本地引擎。0.10.0 是当前版本。从 0.3.0 过来是一次性手动升级，之后在应用内自动更新。数据在 <code>{dataHome}</code>。</span>
         </p>
         <div class="hero-actions reveal" style="--d:0.14s">
-          <a class="btn btn-dark" href={latestReleaseUrl}>
-            <span class="l-en">Download {latestVersion}</span><span class="l-zh">下载 {latestVersion}</span>
+          <a class="btn btn-dark" href={currentReleaseUrl}>
+            <span class="l-en">Download 0.10.0 installer <span aria-hidden="true">→</span></span><span class="l-zh">下载 0.10.0 安装包 <span aria-hidden="true">→</span></span>
           </a>
           <a class="btn btn-ghost" href={href(lang, 'docs/guide/')}>
             <span class="l-en">Read the guide <span aria-hidden="true">→</span></span><span class="l-zh">读使用指南 <span aria-hidden="true">→</span></span>
           </a>
         </div>
         <p class="hero-note reveal" style="--d:0.16s">
-          <span class="l-en">Your machine · your model account · file edits can be rewound</span>
-          <span class="l-zh">跑在你电脑上 · 用你的模型账号 · 编辑过的文件可回退</span>
+          <span class="l-en">Your machine · your model account · coexist with upstream · <code>{windowsInstallDir}</code></span>
+          <span class="l-zh">跑在你电脑上 · 用你的模型账号 · 可与上游并存 · <code>{windowsInstallDir}</code></span>
         </p>
 
         <figure class="hero-term reveal" style="--d:0.18s">
           <div class="ht-bar">
             <span class="ht-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-            <span class="ht-file">reasonix — 0.10.0-dev</span>
+            <span class="ht-file">reasonix-rs — 0.10.0-dev</span>
             <span class="ht-badge">RUST</span>
           </div>
           <div class="ht-body" aria-hidden="true">
-            <div class="ht-line"><span class="ht-p">$</span> reasonix</div>
+            <div class="ht-line"><span class="ht-p">$</span> reasonix-rs</div>
             <div class="ht-line ht-cmd"><span class="ht-arrow">›</span> <span class="l-en">port the session layer to Rust</span><span class="l-zh">把会话层迁到 Rust</span></div>
             <div class="ht-line"><span class="ht-key">read</span> crates/session/src/lib.rs</div>
             <div class="ht-line"><span class="ht-key">ask</span> <span class="l-en">edit <code>crates/session/src/lib.rs</code>?</span><span class="l-zh">改 <code>crates/session/src/lib.rs</code>？</span> <span class="ht-ok">[y]</span></div>
@@ -97,52 +86,61 @@ const description = lang === 'zh'
         <div class="kernel-rail reveal" style="--d:0.2s">
           <span class="kr-side kr-go"><b>0.9.0</b><span><span class="l-en">Go kernel · last release</span><span class="l-zh">Go 内核 · 最后一代</span></span></span>
           <span class="kr-track" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
-          <span class="kr-side kr-rust"><b>0.10.0</b><span><span class="l-en">Rust kernel · in progress</span><span class="l-zh">Rust 内核 · 开发中</span></span></span>
+          <span class="kr-side kr-rust"><b>0.10.0</b><span><span class="l-en">Rust kernel · current</span><span class="l-zh">Rust 内核 · 当前版本</span></span></span>
         </div>
 
-        <div class="install-panel reveal" id="install" style="--d:0.14s">
-          <div class="ip-head">
-            <span class="ip-title"><span class="l-en">Install Reasonix Studio</span><span class="l-zh">安装 Reasonix Studio</span></span>
-            <span class="ip-meta"><b>{latestVersion}</b> · {latestDate}</span>
-          </div>
-          <div class="ip-tabs" role="tablist" aria-label="Choose your platform">
-            <button type="button" class="ip-tab active" data-ip-tab="mac" role="tab" aria-selected="true" id="ip-tab-mac" aria-controls="ip-pane-mac">macOS</button>
-            <button type="button" class="ip-tab" data-ip-tab="linux" role="tab" aria-selected="false" id="ip-tab-linux" aria-controls="ip-pane-linux" tabindex="-1">Linux</button>
-            <button type="button" class="ip-tab" data-ip-tab="win" role="tab" aria-selected="false" id="ip-tab-win" aria-controls="ip-pane-win" tabindex="-1">Windows</button>
-          </div>
-
-          <div class="ip-pane active" data-ip-pane="mac" role="tabpanel" id="ip-pane-mac" aria-labelledby="ip-tab-mac">
-            <div class="ip-row">
-              <span class="ip-label"><span class="l-en">Apple Silicon · .dmg</span><span class="l-zh">Apple Silicon · .dmg</span></span>
-              <a class="btn btn-dark" href={macDmg}><span class="l-en">Download {latestVersion}</span><span class="l-zh">下载 {latestVersion}</span></a>
+        <div class="install-panel release-dock reveal" id="install" style="--d:0.14s">
+          <div class="release-alert">
+            <div class="ra-copy">
+              <span class="ra-kicker"><span class="l-en">Current release</span><span class="l-zh">当前该装哪个</span></span>
+              <p><span class="l-en"><b>0.10.0 is current. 0.3.0 is legacy, for rollback only. 0.9.0 is withdrawn.</b></span><span class="l-zh"><b>0.10.0 是当前版本。0.3.0 仅作回退（Legacy）；0.9.0 已撤包。</b></span></p>
             </div>
-            <div class="ip-cmd"><code>{macCmd}</code><button type="button" data-copy={macCmd} aria-label="Copy macOS install command">Copy</button></div>
-            <p class="ip-note"><span class="l-en">The 0.9.0 release publishes an Apple Silicon build only; there is no Intel DMG or zip in this tag. <a href={latestReleaseUrl}>All assets →</a></span><span class="l-zh">0.9.0 只发布了 Apple Silicon 构建，本版本没有 Intel 的 DMG 或 zip。<a href={latestReleaseUrl}>全部资产 →</a></span></p>
           </div>
 
-          <div class="ip-pane" data-ip-pane="linux" role="tabpanel" id="ip-pane-linux" aria-labelledby="ip-tab-linux" hidden>
-            <div class="ip-row">
-              <span class="ip-label">Debian / Ubuntu · .deb</span>
-              <a class="btn btn-dark" href={linuxDeb}><span class="l-en">Download {latestVersion}</span><span class="l-zh">下载 {latestVersion}</span></a>
+          <div class="install-main-card">
+            <div class="im-top">
+              <span class="ro-ver">{currentVersion}</span>
+              <span class="pill current"><span class="l-en">Current · Rust</span><span class="l-zh">当前版本 · Rust</span></span>
             </div>
-            <div class="ip-cmd"><code>{linuxCmd}</code><button type="button" data-copy={linuxCmd} aria-label="Copy Linux install command">Copy</button></div>
-            <p class="ip-note"><span class="l-en">Also attached: <a href={linuxRpm}>.rpm</a> and <a href={linuxAppImage}>AppImage</a> for x64. No arm64 package in 0.9.0.</span><span class="l-zh">同时提供 x64 的 <a href={linuxRpm}>.rpm</a> 与 <a href={linuxAppImage}>AppImage</a>。0.9.0 没有 arm64 包。</span></p>
+            <h2 class="install-title"><span class="l-en">Download the Reasonix Studio 0.10.0 (Rust) installer</span><span class="l-zh">下载 Reasonix Studio 0.10.0 (Rust) 安装包</span></h2>
+            <p class="im-hint"><span class="l-en">Already on 0.3.0? Double-click it. The installer backs up your data, uninstalls the old build and imports your sessions.</span><span class="l-zh">已装 0.3.0？双击即可，安装器会自动备份数据、卸载旧版、导入会话。</span></p>
+            <a class="btn btn-dark install-main" href={currentReleaseUrl}>
+              <span class="l-en">Download Reasonix Studio 0.10.0 (Rust) installer <span aria-hidden="true">→</span></span><span class="l-zh">下载 Reasonix Studio 0.10.0 (Rust) 安装包 <span aria-hidden="true">→</span></span>
+            </a>
+            <p class="im-path"><span class="l-en">Windows: <code>{windowsInstallDir}</code> · Data: <code>{dataHome}</code> · coexists with upstream <code>{upstreamInstallDir}</code>.</span><span class="l-zh">Windows 安装到 <code>{windowsInstallDir}</code> · 数据在 <code>{dataHome}</code> · 可与上游 <code>{upstreamInstallDir}</code> 并存。</span></p>
           </div>
 
-          <div class="ip-pane" data-ip-pane="win" role="tabpanel" id="ip-pane-win" aria-labelledby="ip-tab-win" hidden>
-            <div class="ip-row">
-              <span class="ip-label"><span class="l-en">Windows 10+ · x64 installer</span><span class="l-zh">Windows 10+ · x64 安装器</span></span>
-              <a class="btn btn-dark" href={winExe}><span class="l-en">Download {latestVersion}</span><span class="l-zh">下载 {latestVersion}</span></a>
+          <details class="manual-steps">
+            <summary><span class="l-en">Manual steps (rarely needed)</span><span class="l-zh">手动步骤（一般用不到）</span></summary>
+            <ol>
+              <li><span class="l-en">Back up <code>~/.reasonix</code> (Windows: <code>%APPDATA%\reasonix</code>).</span><span class="l-zh">备份 <code>~/.reasonix</code>（Windows 为 <code>%APPDATA%\reasonix</code>）。</span></li>
+              <li><span class="l-en">Uninstall 0.3.0.</span><span class="l-zh">卸载 0.3.0。</span></li>
+              <li><span class="l-en">Install the 0.10.0 package above.</span><span class="l-zh">安装上面的 0.10.0 安装包。</span></li>
+              <li><span class="l-en">On first launch choose Import from 0.3.0.</span><span class="l-zh">首次启动选择“从 0.3.0 导入”。</span></li>
+            </ol>
+            <p><span class="l-en">Full rollback and import detail: <a href={href(lang, 'docs/migrate/')}>migration guide →</a></span><span class="l-zh">完整回退与导入说明：<a href={href(lang, 'docs/migrate/')}>迁移指南 →</a></span></p>
+          </details>
+
+          <div class="legacy-grid">
+            <div class="legacy-item">
+              <div class="ro-top">
+                <span class="ro-ver">{interimVersion}</span>
+                <span class="pill legacy"><span class="l-en">Legacy</span><span class="l-zh">老版本</span></span>
+              </div>
+              <p><span class="l-en">Old users only. Keep this for rollback; do not pick it for a new install.</span><span class="l-zh">只给老用户回退用；新安装不要选它。</span></p>
+              <a class="legacy-link" href={interimReleaseUrl}><span class="l-en">Download 0.3.0 (Legacy) →</span><span class="l-zh">下载 0.3.0（Legacy）→</span></a>
             </div>
-            <div class="ip-cmd"><code>{winCmd}</code><button type="button" data-copy={winCmd} aria-label="Copy Windows download command">Copy</button></div>
-            <p class="ip-note"><span class="l-en">The 0.9.0 installer is <strong>not Authenticode-signed</strong>. It carries a minisign signature and SHA-256 sums, and SmartScreen will warn about an unknown publisher.</span><span class="l-zh">0.9.0 安装包<strong>没有 Authenticode 签名</strong>，只提供 minisign 签名与 SHA-256 校验，SmartScreen 会提示来源不明。</span></p>
+            <div class="legacy-item">
+              <div class="ro-top">
+                <span class="ro-ver">{latestVersion}</span>
+                <span class="pill gone"><span class="l-en">Withdrawn</span><span class="l-zh">已撤包</span></span>
+              </div>
+              <p><span class="l-en">New sessions opened without an input box, and version checks failed. Binaries are delisted.</span><span class="l-zh">新建会话没有输入框，版本检查也失败。二进制已下架。</span></p>
+              <a class="legacy-link" href={href(lang, 'changelog/v0.9.0/')}><span class="l-en">Read the 0.9.0 notes →</span><span class="l-zh">读 0.9.0 说明 →</span></a>
+            </div>
           </div>
 
-          <div class="ip-foot">
-            <span class="l-en">Prefer the terminal? Build the CLI from source (Go 1.25+):</span>
-            <span class="l-zh">更喜欢终端？从源码构建 CLI（需要 Go 1.25+）：</span>
-            <div class="ip-cmd"><code>git clone {repo}.git &amp;&amp; cd DeepSeek-Reasonix-rs &amp;&amp; make build</code><button type="button" data-copy={`git clone ${repo}.git && cd DeepSeek-Reasonix-rs && make build`}>Copy</button></div>
-          </div>
+          <p class="release-note"><span class="l-en"><b>0.3.0 → 0.10.0 is a one-time manual upgrade. From 0.10.0 onward, the app updates itself in-app.</b> Already on 0.9.0? Follow the <a href={href(lang, 'docs/migrate/')}>rollback steps</a>.</span><span class="l-zh"><b>0.3.0 → 0.10.0 是一次性手动升级；0.10.0 之后，应用内自动更新。</b>还在 0.9.0？按<a href={href(lang, 'docs/migrate/')}>回退步骤</a>处理。</span></p>
         </div>
       </div>
     </section>
@@ -176,7 +174,7 @@ const description = lang === 'zh'
             <span class="tag">mcp</span>
             <h3><span class="l-en">MCP tools and prompts</span><span class="l-zh">MCP 工具与提示词</span></h3>
             <p><span class="l-en">Connect outside tools through MCP. Servers contribute tools, prompts and resources; no fork of the agent is needed to add a capability.</span><span class="l-zh">通过 MCP 接外部工具。服务端可提供工具、提示词与资源；增加一种能力不需要改 Agent 本体。</span></p>
-            <code class="feat-chip">$ reasonix mcp add</code>
+            <code class="feat-chip">$ reasonix-rs mcp add</code>
           </div>
           <div class="feat reveal" style="--d:0.06s">
             <span class="tag">extension protocol</span>
@@ -187,7 +185,7 @@ const description = lang === 'zh'
           <div class="feat reveal" style="--d:0.1s">
             <span class="tag">config</span>
             <h3><span class="l-en">Your key, your model account</span><span class="l-zh">你的密钥，你的模型账号</span></h3>
-            <p><span class="l-en">Providers, tools and plugins are declared in <code>reasonix.toml</code>. DeepSeek is a built-in preset; any OpenAI-compatible endpoint is a config entry. You pay the model provider directly.</span><span class="l-zh">Provider、工具与插件都写在 <code>reasonix.toml</code> 里。内置 DeepSeek 预设；任何兼容 OpenAI 接口的服务都只是一条配置。费用直接付给模型提供方。</span></p>
+            <p><span class="l-en">Providers, tools and plugins are declared in <code>reasonix-rs.toml</code>. DeepSeek is a built-in preset; any OpenAI-compatible endpoint is a config entry. You pay the model provider directly.</span><span class="l-zh">Provider、工具与插件都写在 <code>reasonix-rs.toml</code> 里。内置 DeepSeek 预设；任何兼容 OpenAI 接口的服务都只是一条配置。费用直接付给模型提供方。</span></p>
           </div>
         </div>
       </div>
@@ -209,30 +207,30 @@ const description = lang === 'zh'
             </div>
             <h3><span class="l-en">Desktop app · Studio</span><span class="l-zh">桌面端 · Studio</span></h3>
             <p><span class="l-en">A graphical app: several sessions side by side, approvals, settings, in-place updates.</span><span class="l-zh">图形界面：多个会话并排，确认操作、改设置、就地更新。</span></p>
-            <code>Reasonix Studio {latestVersion}</code>
+            <code>{productNameVersion(currentVersion)}</code>
           </div>
           <div class="surf reveal" style="--d:0.06s">
             <div class="surf-art" aria-hidden="true">
               <span class="surf-win cli"><i class="bar"></i><span class="body"><i class="l" style="--w:62%"></i><i class="l" style="--w:44%"></i><i class="l ok" style="--w:70%"></i><i class="l" style="--w:38%"></i><i class="cur"></i></span></span>
             </div>
             <h3><span class="l-en">Terminal</span><span class="l-zh">终端</span></h3>
-            <p><span class="l-en">A full-screen text interface: review changes, approve actions, use slash commands. <code>reasonix run "task"</code> works in scripts.</span><span class="l-zh">全屏文字界面：看改动、确认操作、用斜杠命令；<code>reasonix run "任务"</code> 也能写进脚本。</span></p>
-            <code>reasonix</code>
+            <p><span class="l-en">A full-screen text interface: review changes, approve actions, use slash commands. <code>reasonix-rs run "task"</code> works in scripts.</span><span class="l-zh">全屏文字界面：看改动、确认操作、用斜杠命令；<code>reasonix-rs run "任务"</code> 也能写进脚本。</span></p>
+            <code>reasonix-rs</code>
           </div>
           <div class="surf reveal" style="--d:0.12s">
             <div class="surf-art" aria-hidden="true">
               <span class="surf-win web"><i class="bar url"></i><span class="body"><i class="l" style="--w:72%"></i><i class="l" style="--w:48%"></i><i class="l ok" style="--w:60%"></i><i class="l" style="--w:36%"></i></span></span>
             </div>
             <h3><span class="l-en">Browser</span><span class="l-zh">浏览器</span></h3>
-            <p><span class="l-en">A web page served from your own machine by <code>reasonix web</code>. It binds to localhost; put a token or password in front before sharing it.</span><span class="l-zh">用 <code>reasonix web</code> 在你自己的机器上开网页界面，默认只绑本机；要分享出去，先加令牌或密码。</span></p>
-            <code>reasonix web</code>
+            <p><span class="l-en">A web page served from your own machine by <code>reasonix-rs web</code>. It binds to localhost; put a token or password in front before sharing it.</span><span class="l-zh">用 <code>reasonix-rs web</code> 在你自己的机器上开网页界面，默认只绑本机；要分享出去，先加令牌或密码。</span></p>
+            <code>reasonix-rs web</code>
           </div>
           <div class="surf reveal" style="--d:0.18s">
             <div class="surf-art" aria-hidden="true">
               <span class="surf-win cli"><i class="bar"></i><span class="body"><i class="l" style="--w:56%"></i><i class="l ok" style="--w:72%"></i><i class="l" style="--w:48%"></i><i class="cur"></i></span></span>
             </div>
             <h3><span class="l-en">DeepSeek Harness · dsh</span><span class="l-zh">DeepSeek Harness · dsh</span></h3>
-            <p><span class="l-en">Run Reasonix as a <code>reasonix</code> subagent tool inside dsh, installed as a plugin bundle from this repository. Off until you enable it.</span><span class="l-zh">把 Reasonix 作为 dsh 里的 <code>reasonix</code> 子智能体工具，用本仓库的插件包安装。默认关闭，需手动打开。</span></p>
+            <p><span class="l-en">Run {productName} as a <code>reasonix-rs</code> subagent tool inside dsh, installed as a plugin bundle from this repository. Off until you enable it.</span><span class="l-zh">把 {productName} 作为 dsh 里的 <code>reasonix-rs</code> 子智能体工具，用本仓库的插件包安装。默认关闭，需手动打开。</span></p>
             <code>dsh plugin add …/integrations/dsh-plugin</code>
           </div>
         </div>
@@ -240,11 +238,11 @@ const description = lang === 'zh'
         <div class="editor-note dsh-note reveal">
           <p><span class="l-en"><strong>DeepSeek Harness (dsh): a real surface, with a real permission default.</strong> The bundle in this repository pins the provider and dsh to the same version.</span><span class="l-zh"><strong>DeepSeek Harness（dsh）：正式支持的使用面，权限默认值也是真实的。</strong>本仓库的插件包把 provider 与 dsh 版本锁在一起。</span></p>
           <ul class="dsh-list">
-            <li><span class="l-en"><b>Before you start:</b> Reasonix is installed on the same machine and <code>reasonix setup</code> has run at least once. The provider key is read from Reasonix's own home and cannot be passed in by Harness. <code>reasonix</code> must be on the PATH of the process that runs <code>dsh</code>.</span><span class="l-zh"><b>前置条件：</b>同一台机器已安装 Reasonix，并至少运行过一次 <code>reasonix setup</code>。provider key 只从 Reasonix 自己的 home 读取，Harness 无法传入。运行 <code>dsh</code> 的进程 PATH 上必须有 <code>reasonix</code>。</span></li>
+            <li><span class="l-en"><b>Before you start:</b> {productName} is installed on the same machine and <code>reasonix-rs setup</code> has run at least once. The provider key is read from its own home (<code>{dataHome}</code>) and cannot be passed in by Harness. <code>reasonix-rs</code> must be on the PATH of the process that runs <code>dsh</code>.</span><span class="l-zh"><b>前置条件：</b>同一台机器已安装 {productName}，并至少运行过一次 <code>reasonix-rs setup</code>。provider key 只从它自己的 home（<code>{dataHome}</code>）读取，Harness 无法传入。运行 <code>dsh</code> 的进程 PATH 上必须有 <code>reasonix-rs</code>。</span></li>
             <li><span class="l-en"><b>Install</b> into the profile you use:</span><span class="l-zh"><b>安装</b>到你使用的 profile：</span>
               <div class="ip-cmd"><code>dsh plugin --profile &lt;profile&gt; add github:1012905/DeepSeek-Reasonix-rs#path:/integrations/dsh-plugin</code><button type="button" data-copy="dsh plugin --profile <profile> add github:1012905/DeepSeek-Reasonix-rs#path:/integrations/dsh-plugin">Copy</button></div>
             </li>
-            <li><span class="l-en"><b>It starts off.</b> Open the plugin's page in the DSH Web UI and turn its switch on; the next new session gets the <code>reasonix</code> tool. Restart dsh only if the tool is still missing.</span><span class="l-zh"><b>装完默认是关的。</b>在 DSH Web UI 的插件页打开开关，新会话才会出现 <code>reasonix</code> 工具；若仍没有，再重启 dsh。</span></li>
+            <li><span class="l-en"><b>It starts off.</b> Open the plugin's page in the DSH Web UI and turn its switch on; the next new session gets the <code>reasonix-rs</code> tool. Restart dsh only if the tool is still missing.</span><span class="l-zh"><b>装完默认是关的。</b>在 DSH Web UI 的插件页打开开关，新会话才会出现 <code>reasonix-rs</code> 工具；若仍没有，再重启 dsh。</span></li>
             <li><span class="l-en"><b>Permission default is <code>reject</code>.</b> The subagent can read and search; file writes and commands that need approval are refused. Loosen it yourself in <code>cordis.patch.yml</code>, never in the package.</span><span class="l-zh"><b>权限默认是 <code>reject</code>。</b>子智能体能读能查；写文件与需要审批的命令一律被拒。要放开必须自己在 <code>cordis.patch.yml</code> 里改，不要改插件包。</span></li>
             <li><span class="l-en"><b>Version constraint:</b> the provider version must equal the <code>dsh</code> version. This package pins both at <code>0.2.1-rc.2</code>.</span><span class="l-zh"><b>版本约束：</b>provider 版本必须等于 <code>dsh</code> 版本；本包把两者都 pin 在 <code>0.2.1-rc.2</code>。</span></li>
           </ul>
@@ -255,7 +253,7 @@ const description = lang === 'zh'
         </div>
 
         <div class="editor-note acp-note reveal">
-          <p><span class="l-en"><strong>VS Code extension — an ACP client, not an available surface yet.</strong> It is available once the ACP server wiring lands in this line; the extension does not bundle the CLI. The ACP protocol itself is documented, and other ACP hosts can be wired the same way.</span><span class="l-zh"><strong>VS Code 扩展——是 ACP 客户端，但本线尚不可用。</strong>要等这条版本线的 ACP server 接线完成；扩展不内置 CLI。ACP 协议本身已有文档，其他 ACP 宿主也可按同样方式接入。</span></p>
+          <p><span class="l-en"><strong>VS Code extension — an ACP client, not an available surface yet.</strong> It becomes available once the ACP server wiring lands in this line; it does not bundle the CLI. The ACP server is <code>reasonix-rs acp</code>, and other ACP hosts can use the same command.</span><span class="l-zh"><strong>VS Code 扩展——是 ACP 客户端，但本线尚不可用。</strong>要等这条版本线的 ACP server 接线完成；扩展不内置 CLI。ACP server 是 <code>reasonix-rs acp</code>，其他 ACP 宿主也用同一条命令。</span></p>
           <div class="editor-links">
             <a class="btn btn-ghost" href={vscodeMarketplace} target="_blank" rel="noreferrer">VS Code Marketplace</a>
             <a class="btn btn-ghost" href={openVsx} target="_blank" rel="noreferrer">Open VSX</a>
@@ -303,22 +301,22 @@ const description = lang === 'zh'
       <div class="wrap">
         <div class="sec-head split reveal">
           <span class="kicker"><span class="l-en">Versions</span><span class="l-zh">版本</span></span>
-          <h2><span class="l-en">0.9.0 is out.<br /><span class="em">0.10 is pure Rust.</span></span><span class="l-zh">现在是 0.9.0。<br /><span class="em">0.10 是纯 Rust。</span></span></h2>
+          <h2><span class="l-en">0.10.0 is current.<br /><span class="em">0.3.0 is legacy.</span></span><span class="l-zh">0.10.0 是当前版本。<br /><span class="em">0.3.0 仅作回退。</span></span></h2>
         </div>
         <div class="kernel-split reveal">
           <article class="kernel-plate k-go">
             <div class="kp-top">
               <span class="kp-no">0.9.0</span>
-              <span class="pill now"><span class="l-en">released</span><span class="l-zh">已发布</span></span>
+              <span class="pill gone"><span class="l-en">Withdrawn</span><span class="l-zh">已撤包</span></span>
             </div>
-            <p class="kp-kicker">GO KERNEL / LAST RELEASE</p>
-            <h3><span class="l-en">The last Go kernel.</span><span class="l-zh">最后一代 Go 内核。</span></h3>
-            <p class="kp-copy"><span class="l-en">Still ships the Go kernel while the Rust kernel signs off item by item: 567 of the ledger's 642 rows are signed off, 75 remain in progress.</span><span class="l-zh">仍包含 Go 内核，Rust 内核逐项签收：账本 642 行中已签收 567 行，75 行仍在移植。</span></p>
+            <p class="kp-kicker">GO KERNEL / WITHDRAWN</p>
+            <h3><span class="l-en">0.9.0 withdrawn (binaries delisted).</span><span class="l-zh">0.9.0 已撤包<span class="nb">（二进制下架）</span>。</span></h3>
+            <p class="kp-copy"><span class="l-en">New sessions opened without an input box, and version checks failed. The release is a draft now: binaries are not distributed, while the tag stays for history.</span><span class="l-zh">新建会话没有输入框，版本检查也失败。Release 已转为 draft：二进制不再分发，tag 保留用于历史记录。</span></p>
             <dl class="kp-meta">
               <div><dt><span class="l-en">Released</span><span class="l-zh">发布</span></dt><dd>{latestDate}</dd></div>
-              <div><dt><span class="l-en">Kernel</span><span class="l-zh">内核</span></dt><dd>Go · Rust signing off</dd></div>
+              <div><dt><span class="l-en">Status</span><span class="l-zh">状态</span></dt><dd><span class="l-en">Withdrawn · draft</span><span class="l-zh">已撤包 · draft</span></dd></div>
             </dl>
-            <a class="kp-link" href={latestReleaseUrl}><span class="l-en">Release assets →</span><span class="l-zh">发布资产 →</span></a>
+            <a class="kp-link" href={href(lang, 'changelog/v0.9.0/')}><span class="l-en">Read the 0.9.0 notes →</span><span class="l-zh">读 0.9.0 说明 →</span></a>
           </article>
 
           <div class="kernel-cut" aria-hidden="true"><span>0.9 → 0.10</span></div>
@@ -326,13 +324,13 @@ const description = lang === 'zh'
           <article class="kernel-plate k-rust">
             <div class="kp-top">
               <span class="kp-no">0.10.0</span>
-              <span class="pill next"><span class="l-en">in progress</span><span class="l-zh">开发中</span></span>
+              <span class="pill current"><span class="l-en">Current · Rust</span><span class="l-zh">当前版本 · Rust</span></span>
             </div>
-            <p class="kp-kicker">RUST KERNEL / NEXT</p>
-            <h3><span class="l-en">Pure Rust, no Go source.</span><span class="l-zh">纯 Rust，不再包含 Go 源码。</span></h3>
-            <p class="kp-copy"><span class="l-en">Same four surfaces, one Rust kernel. Not released yet; there is no installer for this line until it ships.</span><span class="l-zh">同样四种使用形态，换一颗纯 Rust 内核。尚未发布；发布前这条线不提供安装包。</span></p>
+            <p class="kp-kicker">RUST KERNEL / CURRENT</p>
+            <h3><span class="l-en">Pure Rust, current release.</span><span class="l-zh">纯 Rust，当前版本。</span></h3>
+            <p class="kp-copy"><span class="l-en">Same four surfaces, one Rust kernel. From 0.3.0 this is a one-time manual upgrade; from 0.10.0 onward the app updates itself in-app.</span><span class="l-zh">同样四种使用形态，换一颗纯 Rust 内核。从 0.3.0 过来是一次性手动升级；0.10.0 之后在应用内自动更新。</span></p>
             <dl class="kp-meta">
-              <div><dt><span class="l-en">Status</span><span class="l-zh">状态</span></dt><dd><span class="l-en">porting · not released</span><span class="l-zh">移植中 · 未发布</span></dd></div>
+              <div><dt><span class="l-en">Status</span><span class="l-zh">状态</span></dt><dd><span class="l-en">Current · Rust</span><span class="l-zh">当前版本 · Rust</span></dd></div>
               <div><dt><span class="l-en">Kernel</span><span class="l-zh">内核</span></dt><dd>Rust</dd></div>
             </dl>
             <a class="kp-link" href={href(lang, 'changelog/')}><span class="l-en">Follow the changelog →</span><span class="l-zh">跟进更新日志 →</span></a>
@@ -348,7 +346,8 @@ const description = lang === 'zh'
           <span class="pill up"><span class="l-en">maintenance</span><span class="l-zh">维护中</span></span>
           <a href={upstreamRepo}><span class="l-en">Upstream source →</span><span class="l-zh">上游源码 →</span></a>
         </div>
-        <p class="ver-note reveal"><span class="l-en">The 567 / 642 figures are from the 0.9.0 release notes. <a href={href(lang, 'changelog/')}>Read the changelog →</a></span><span class="l-zh">567 / 642 这组数字来自 0.9.0 发布说明。<a href={href(lang, 'changelog/')}>查看更新日志 →</a></span></p>
+        <p class="version-legacy reveal"><span class="l-en"><b>0.3.0 — Legacy.</b> Kept for old users who need to roll back; its download sits in the install panel, below the 0.10.0 button.</span><span class="l-zh"><b>0.3.0 — Legacy。</b>只给需要回退的老用户保留；下载入口在安装区 0.10.0 主按钮下方。</span></p>
+        <p class="ver-note reveal"><span class="l-en">0.3.0 → 0.10.0 is a one-time manual upgrade; from 0.10.0 onward the app updates itself in-app. 0.9.0 notes stay online as history, with its binaries withdrawn. <a href={href(lang, 'changelog/')}>Read the changelog →</a></span><span class="l-zh">0.3.0 → 0.10.0 是一次性手动升级；0.10.0 之后应用内自动更新。0.9.0 的发布说明作为历史保留，二进制已撤下。<a href={href(lang, 'changelog/')}>查看更新日志 →</a></span></p>
       </div>
     </section>
 
@@ -358,7 +357,7 @@ const description = lang === 'zh'
       <div class="wrap lineage">
         <span class="kicker"><span class="l-en">Where this site sits</span><span class="l-zh">这个站点是什么</span></span>
         <h2><span class="l-en">The same project, carried forward — <span class="em">not an official release.</span></span><span class="l-zh">同一个项目继续往前走——<span class="em">但不是官方发布。</span></span></h2>
-        <p class="lineage-p"><span class="l-en">Reasonix began as an open-source project by Huahui Yu. This repository, <b>1012905/DeepSeek-Reasonix-rs</b>, continues the same name, the same four surfaces and the same release history while the kernel moves from Go to Rust. It is an independent continuation, not an official release or endorsement by the upstream project; upstream 1.x remains available at <a href={upstreamRepo}>esengine/DeepSeek-Reasonix</a>. <b>0.9.0 is the last release that still contains the Go kernel; 0.10.0 is the pure-Rust line and is not released yet.</b></span><span class="l-zh">Reasonix 最初由 Huahui Yu 以开源项目发起。本仓库 <b>1012905/DeepSeek-Reasonix-rs</b> 沿用同一个名字、同样四种使用形态和同一段发布历史，同时把内核从 Go 迁到 Rust。它是独立的延续，不是上游项目的官方发布或被上游背书；上游 1.x 仍在 <a href={upstreamRepo}>esengine/DeepSeek-Reasonix</a> 提供。<b>0.9.0 是最后一个仍含 Go 内核的版本；0.10.0 是纯 Rust 线，尚未发布。</b></span></p>
+        <p class="lineage-p"><span class="l-en">Reasonix began as an open-source project by Huahui Yu. This repository, <b>1012905/DeepSeek-Reasonix-rs</b>, carries the work forward under an independent product name, <b>{productName}</b>, with its own install and data directories; the repository name stays <b>DeepSeek-Reasonix-rs</b>. It is an independent continuation, not an official release or endorsement by the upstream project; upstream 1.x remains available at <a href={upstreamRepo}>esengine/DeepSeek-Reasonix</a>. <b>0.9.0 is withdrawn; 0.3.0 is legacy, for rollback only; 0.10.0 is current.</b></span><span class="l-zh">Reasonix 最初由 Huahui Yu 以开源项目发起。本仓库 <b>1012905/DeepSeek-Reasonix-rs</b> 以独立产品名 <b>{productName}</b> 继续这项工作，安装目录与数据目录都独立；仓库名仍是 <b>DeepSeek-Reasonix-rs</b>。它是独立的延续，不是上游项目的官方发布或被上游背书；上游 1.x 仍在 <a href={upstreamRepo}>esengine/DeepSeek-Reasonix</a> 提供。<b>0.9.0 已撤包；0.3.0 仅作回退；0.10.0 是当前版本。</b></span></p>
         <dl class="lineage-facts">
           <div><dt><span class="l-en">Licence</span><span class="l-zh">许可</span></dt><dd>GPL-3.0-only</dd></div>
           <div><dt><span class="l-en">Desktop stack</span><span class="l-zh">桌面技术栈</span></dt><dd>Rust + Vue + Tauri</dd></div>
@@ -382,6 +381,60 @@ const description = lang === 'zh'
       </div>
     </section>
 
+    <section id="community">
+      <div class="wrap">
+        <div class="sec-head split reveal">
+          <span class="kicker"><span class="l-en">Community</span><span class="l-zh">社区</span></span>
+          <h2><span class="l-en">Ask in the group. <span class="em">File what repeats.</span></span><span class="l-zh">来群里问。<br /><span class="em">能复现的再开 issue。</span></span></h2>
+          <p><span class="l-en">The QQ group is for install questions, migration notes and day-to-day use. The group is mainly Chinese-speaking; a reproducible bug belongs in GitHub Issues.</span><span class="l-zh">QQ 群用来聊安装、迁移和日常使用。群里主要用中文；能复现的缺陷请开到 GitHub Issues。</span></p>
+        </div>
+
+        <div class="qq-panel reveal">
+          <div class="qq-copy">
+            <span class="qq-kicker">QQ · COMMUNITY</span>
+            <h3><span class="l-zh">DeepSeek-Reasonix-rs 交流群</span><span class="l-en">DeepSeek-Reasonix-rs community group <span class="qq-h3-meta">(QQ, 1127438296)</span></span></h3>
+            <p class="qq-scope">
+              <b>社区群，非上游官方群</b>
+              <span>Community-run · not an upstream official group</span>
+            </p>
+            <div class="qq-id">
+              <span class="qq-id-label"><span class="l-en">Group ID</span><span class="l-zh">群号</span></span>
+              <span class="qq-id-value">1127438296</span>
+              <button
+                type="button"
+                class="qq-copy-btn"
+                data-copy="1127438296"
+                data-copy-ok-zh="已复制"
+                data-copy-ok-en="Copied"
+                data-copy-fail-zh="复制失败"
+                data-copy-fail-en="Copy failed"
+                aria-label="复制群号 / Copy number 1127438296"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></svg>
+                <span class="l-en">Copy number</span><span class="l-zh">复制群号</span>
+              </button>
+            </div>
+            <p class="qq-how"><span class="l-en">Scan the code with mobile QQ, or search the group number in QQ. There is no join short-link to guess.</span><span class="l-zh">用手机 QQ 扫码，或直接在 QQ 里搜索群号。没有可猜的加入短链。</span></p>
+            <div class="qq-links">
+              <a href={`${repo}/issues`}><span class="l-en">GitHub Issues →</span><span class="l-zh">GitHub Issues →</span></a>
+              <a href={`${repo}/blob/studio/CONTRIBUTING.md`}><span class="l-en">Contributing →</span><span class="l-zh">参与贡献 →</span></a>
+            </div>
+          </div>
+          <figure class="qq-figure">
+            <img
+              src={asset('qq-group.png')}
+              width="512"
+              height="512"
+              loading="lazy"
+              decoding="async"
+              alt="DeepSeek-Reasonix-rs 交流群（QQ 群 1127438296）二维码 / QR code for the DeepSeek-Reasonix-rs community group (QQ, 1127438296)"
+            />
+            <figcaption><span class="l-en">Scan with mobile QQ · DeepSeek-Reasonix-rs community group (QQ, 1127438296)</span><span class="l-zh">手机 QQ 扫码 · DeepSeek-Reasonix-rs 交流群（1127438296）</span></figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
     <section id="stars">
       <div class="wrap">
         <a class="star-card reveal" href={starHistory} target="_blank" rel="noreferrer">
@@ -397,7 +450,7 @@ const description = lang === 'zh'
       <h2 class="reveal"><span class="l-en">Try it on a <span class="em">real project.</span></span><span class="l-zh">拿个<span class="em">真项目</span>试试。</span></h2>
       <p class="reveal" style="--d:0.08s"><span class="l-en">GPL-3.0-only · runs locally · your model account.</span><span class="l-zh">GPL-3.0-only · 本地运行 · 你自己的模型账号。</span></p>
       <div class="cta-actions reveal" style="--d:0.14s">
-        <a class="btn btn-dark" href={latestReleaseUrl}><span class="l-en">Download {latestVersion}</span><span class="l-zh">下载 {latestVersion}</span></a>
+        <a class="btn btn-dark" href={currentReleaseUrl}><span class="l-en">Download 0.10.0 installer <span aria-hidden="true">→</span></span><span class="l-zh">下载 0.10.0 安装包 <span aria-hidden="true">→</span></span></a>
         <a class="btn btn-ghost" href={href(lang, 'docs/guide/')}><span class="l-en">Read the guide</span><span class="l-zh">读使用指南</span></a>
         <a class="btn btn-ghost" href={releasesUrl}><span class="l-en">All releases</span><span class="l-zh">全部版本</span></a>
       </div>

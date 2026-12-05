@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 const siteRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = path.resolve(siteRoot, '..');
 const outDir = path.join(siteRoot, '.shots');
-const PORT = 4399;
+const PORT = Number(process.env.SHOT_PORT || 4399);
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 const BASE_PATH = '/DeepSeek-Reasonix-rs/';
 const WIDTHS = [360, 375, 390, 1440];
@@ -89,7 +89,7 @@ function ratio(fg, bg) {
 }
 
 async function waitForServer(url) {
-  for (let i = 0; i < 60; i += 1) {
+  for (let i = 0; i < 300; i += 1) {
     try {
       const res = await fetch(url);
       if (res.ok) return;
@@ -99,11 +99,13 @@ async function waitForServer(url) {
   throw new Error(`preview server did not answer on ${url}`);
 }
 
-const server = spawn(process.execPath, [path.join(siteRoot, 'node_modules/astro/bin/astro.mjs'), 'preview', '--port', String(PORT)], {
-  cwd: siteRoot,
-  stdio: 'ignore',
-});
-process.on('exit', () => server.kill());
+const server = process.env.SHOT_PORT
+  ? null
+  : spawn(process.execPath, [path.join(siteRoot, 'node_modules/astro/bin/astro.mjs'), 'preview', '--port', String(PORT)], {
+      cwd: siteRoot,
+      stdio: 'ignore',
+    });
+process.on('exit', () => server?.kill());
 
 await waitForServer(`${ORIGIN}${BASE_PATH}`);
 mkdirSync(outDir, { recursive: true });
@@ -140,7 +142,7 @@ for (const theme of ['dark', 'light']) {
     // Section-level viewports make the full-page shot reviewable in tools that
     // cap image height. Kept alongside the full-page image.
     const headerH = await page.evaluate(() => document.querySelector('.nav')?.getBoundingClientRect().height || 68);
-    for (const section of ['hero', 'product', 'surfaces', 'screenshots', 'versions', 'lineage', 'registry']) {
+    for (const section of ['hero', 'product', 'surfaces', 'screenshots', 'versions', 'lineage', 'registry', 'community']) {
       const sel = section === 'hero' ? '.hero' : `#${section}`;
       const locator = page.locator(sel).first();
       if (await locator.count()) {
@@ -168,6 +170,30 @@ for (const theme of ['dark', 'light']) {
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.waitForTimeout(120);
       await page.screenshot({ path: path.join(outDir, `docs-guide-${width}-${theme}.png`), fullPage: false });
+      await page.goto(`${ORIGIN}${BASE_PATH}`, { waitUntil: 'networkidle' });
+    }
+
+    // Deliverable-specific evidence: the download status panel and the new
+    // migration page, on the 390px review width.
+    if (width === 390) {
+      const install = page.locator('#install');
+      // Element screenshots still paint the fixed header over the top edge, so
+      // park the panel just below the header before clipping it.
+      const installTop = await install.evaluate((el) => el.getBoundingClientRect().top + window.scrollY);
+      await page.evaluate((y) => window.scrollTo(0, Math.max(0, y)), installTop - headerH - 12);
+      await page.waitForTimeout(150);
+      await install.screenshot({ path: path.join(outDir, `install-status-390-${theme}.png`) });
+
+      await page.goto(`${ORIGIN}${BASE_PATH}docs/migrate/`, { waitUntil: 'networkidle' });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.waitForTimeout(150);
+      await page.screenshot({ path: path.join(outDir, `docs-migrate-390-${theme}.png`) });
+      await page.screenshot({ path: path.join(outDir, `docs-migrate-390-${theme}-full.png`), fullPage: true });
+
+      await page.goto(`${ORIGIN}${BASE_PATH}docs/update/`, { waitUntil: 'networkidle' });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.waitForTimeout(150);
+      await page.screenshot({ path: path.join(outDir, `docs-update-390-${theme}.png`) });
       await page.goto(`${ORIGIN}${BASE_PATH}`, { waitUntil: 'networkidle' });
     }
     results.push({ name, width, theme, overflow: overflow.scrollWidth - overflow.innerWidth });
@@ -207,7 +233,7 @@ for (const theme of ['dark', 'light']) {
 }
 
 await browser.close();
-server.kill();
+server?.kill();
 
 let bad = 0;
 for (const r of results) {

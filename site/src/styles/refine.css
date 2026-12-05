@@ -398,3 +398,14 @@ html.anchored .doc-main .prose > * {
 }
 
 
+
+/* Docs pages load no editorial.css, so keep the same compact product lockup
+   as the home page on phone widths above 360px. */
+@media (max-width: 640px) and (min-width: 361px) {
+  .nav .brand img { width: 28px; height: 28px; border-radius: 8px; }
+  .nav .brand .brand-name {
+    display: inline; font-size: 12px; letter-spacing: -0.025em;
+    white-space: nowrap; font-weight: 600;
+  }
+  .nav .brand .brand-rust { display: inline; color: var(--ink-3); font-weight: 500; }
+}
