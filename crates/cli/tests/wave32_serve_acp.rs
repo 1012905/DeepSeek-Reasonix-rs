@@ -92,5 +92,5 @@ fn acp_rejects_plan_mode() {
 #[test]
 fn acp_clean_argv_routes_to_acp() {
     let out = run(&["acp", "--planner", "off", "--sandbox-network", "on"]);
-    assert!(matches!(out.route, Route::Acp));
+    assert!(matches!(out.route, Route::Acp { .. }));
 }
