@@ -29,6 +29,7 @@ jobs:
   # filter step below and fails toward running them.
   changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       code: ${{ steps.filter.outputs.code }}
       scripts: ${{ steps.filter.outputs.scripts }}
@@ -80,6 +81,7 @@ jobs:
     needs: changes
     if: always() && (github.event_name != 'pull_request' || needs.changes.outputs.scripts != 'false')
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -109,6 +111,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ github.event_name == 'pull_request' && needs.changes.outputs.platform == 'false' && 'ubuntu-latest' || matrix.os }}
+    timeout-minutes: 90
     env:
       RUN_STEPS: ${{ github.event_name != 'pull_request' || (needs.changes.outputs.code != 'false' && (matrix.os == 'ubuntu-latest' || needs.changes.outputs.platform != 'false')) }}
     steps:
@@ -148,6 +151,7 @@ jobs:
   race:
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - name: retired
         run: |
@@ -163,6 +167,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - name: retired
         run: |
@@ -177,6 +182,7 @@ jobs:
     # cheap, and a docs change can break them (the ledger tables are linted).
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -209,6 +215,7 @@ jobs:
   govulncheck:
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: retired
         run: |
