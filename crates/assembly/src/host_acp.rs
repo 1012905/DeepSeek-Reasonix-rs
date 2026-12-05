@@ -22,11 +22,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use reasonix_acp::caps;
 use reasonix_acp::errors::{RpcError, RpcErrorCode};
 use reasonix_acp::frame::{encode_frame, next_frame};
-use reasonix_acp::jsonrpc::{error_frame, success_frame, Envelope};
+use reasonix_acp::jsonrpc::{Envelope, error_frame, success_frame};
 use reasonix_acp::methods::{INITIALIZE, SESSION_LIST, SESSION_LOAD, SESSION_NEW, SESSION_RESUME};
 use reasonix_acp::transport::{
-    ConnectionGovernor, ConnectionLog, EndpointInfo, RecentConnection, ensure_loopback_host,
-    mint_token, remove_endpoint_file, write_endpoint_file, IDLE_TIMEOUT_SECS,
+    ConnectionGovernor, ConnectionLog, EndpointInfo, IDLE_TIMEOUT_SECS, RecentConnection,
+    ensure_loopback_host, mint_token, remove_endpoint_file, write_endpoint_file,
 };
 use reasonix_acp::wire::{SessionInfo, SessionListResult};
 use reasonix_session::hub::Hub;
@@ -215,10 +215,7 @@ fn handshake(stream: &mut TcpStream, token: &str) -> Result<(), ()> {
         }
     }
     let value: Value = serde_json::from_slice(&line).map_err(|_| ())?;
-    let presented = value
-        .get("token")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
+    let presented = value.get("token").and_then(|v| v.as_str()).unwrap_or("");
     if !token_matches(presented, token) {
         return Err(());
     }
@@ -232,10 +229,7 @@ fn handshake(stream: &mut TcpStream, token: &str) -> Result<(), ()> {
 /// one regardless of prefix.
 fn token_matches(presented: &str, expected: &str) -> bool {
     presented.len() == expected.len()
-        && presented
-            .bytes()
-            .zip(expected.bytes())
-            .all(|(a, b)| a == b)
+        && presented.bytes().zip(expected.bytes()).all(|(a, b)| a == b)
 }
 
 fn serve_stream(stream: TcpStream, hub: Arc<Hub>, agent_name: String, agent_version: String) {
@@ -341,9 +335,7 @@ fn writer_method_refusal(hub: &Hub, params: &Option<Value>) -> RpcError {
         .and_then(|p| p.get("sessionId"))
         .and_then(|v| v.as_str())
         .unwrap_or("");
-    if !session_id.is_empty()
-        && hub.runtimes().iter().any(|rt| rt.id == session_id)
-    {
+    if !session_id.is_empty() && hub.runtimes().iter().any(|rt| rt.id == session_id) {
         return RpcError::new(
             RpcErrorCode::SessionLeaseHeld,
             format!(
@@ -371,10 +363,7 @@ mod tests {
     use reasonix_session::hub::HubPaths;
 
     fn test_hub() -> Arc<Hub> {
-        let tmp = std::env::temp_dir().join(format!(
-            "acp-host-{}",
-            std::process::id()
-        ));
+        let tmp = std::env::temp_dir().join(format!("acp-host-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).expect("test state dir");
         Arc::new(Hub::new(HubPaths { state_root: tmp }))
@@ -398,10 +387,7 @@ mod tests {
     #[test]
     fn service_writes_endpoint_listens_and_cleans_up() {
         let hub = test_hub();
-        let state_dir = std::env::temp_dir().join(format!(
-            "acp-host-dir-{}",
-            std::process::id()
-        ));
+        let state_dir = std::env::temp_dir().join(format!("acp-host-dir-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&state_dir);
         let service = AcpServiceHandle::spawn(
             state_dir.clone(),
@@ -413,7 +399,10 @@ mod tests {
 
         let info = read_endpoint_file(&state_dir).expect("endpoint record written");
         assert!(info.endpoint.starts_with("127.0.0.1:"));
-        assert_eq!(info.transport, reasonix_acp::transport::TransportKind::Loopback);
+        assert_eq!(
+            info.transport,
+            reasonix_acp::transport::TransportKind::Loopback
+        );
         assert!(!info.token.is_empty());
 
         let mut stream = connect(&info.endpoint);
@@ -426,9 +415,7 @@ mod tests {
             "method": "session/list",
             "params": { "cwd": "/" }
         });
-        stream
-            .write_all(&encode_frame(&req))
-            .expect("send list");
+        stream.write_all(&encode_frame(&req)).expect("send list");
         let mut buf = Vec::new();
         let mut byte = [0u8; 1];
         loop {
@@ -442,7 +429,13 @@ mod tests {
             }
         }
         let resp: Value = serde_json::from_slice(&buf).expect("list response");
-        assert_eq!(resp["result"]["sessions"].as_array().expect("sessions").len(), 0);
+        assert_eq!(
+            resp["result"]["sessions"]
+                .as_array()
+                .expect("sessions")
+                .len(),
+            0
+        );
 
         service.shutdown();
         assert!(!reasonix_acp::transport::endpoint_file_path(&state_dir).exists());
@@ -451,10 +444,8 @@ mod tests {
     #[test]
     fn wrong_token_is_rejected_at_handshake() {
         let hub = test_hub();
-        let state_dir = std::env::temp_dir().join(format!(
-            "acp-host-reject-{}",
-            std::process::id()
-        ));
+        let state_dir =
+            std::env::temp_dir().join(format!("acp-host-reject-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&state_dir);
         let service = AcpServiceHandle::spawn(
             state_dir,
@@ -468,7 +459,9 @@ mod tests {
         let mut stream = connect(&info.endpoint);
         let wrong = "0000000000000000000000000000000000000000000000000000000000000000";
         let line = serde_json::json!({ "token": wrong });
-        stream.write_all(&encode_frame(&line)).expect("send bad token");
+        stream
+            .write_all(&encode_frame(&line))
+            .expect("send bad token");
         let mut ack = [0u8; 64];
         let n = stream.read(&mut ack).expect("read after reject");
         assert_eq!(n, 0, "mismatched token must close the socket");
@@ -495,10 +488,8 @@ mod tests {
     #[test]
     fn two_clients_can_handshake_concurrently() {
         let hub = test_hub();
-        let state_dir = std::env::temp_dir().join(format!(
-            "acp-host-concurrent-{}",
-            std::process::id()
-        ));
+        let state_dir =
+            std::env::temp_dir().join(format!("acp-host-concurrent-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&state_dir);
         let service = AcpServiceHandle::spawn(
             state_dir,
@@ -523,7 +514,13 @@ mod tests {
             });
             stream.write_all(&encode_frame(&req)).expect("send list");
             let resp = read_one_line(stream);
-            assert_eq!(resp["result"]["sessions"].as_array().expect("sessions").len(), 0);
+            assert_eq!(
+                resp["result"]["sessions"]
+                    .as_array()
+                    .expect("sessions")
+                    .len(),
+                0
+            );
         }
 
         service.shutdown();
@@ -533,10 +530,7 @@ mod tests {
     fn connection_past_the_governor_cap_is_refused() {
         use reasonix_acp::transport::MAX_CONNECTIONS;
         let hub = test_hub();
-        let state_dir = std::env::temp_dir().join(format!(
-            "acp-host-cap-{}",
-            std::process::id()
-        ));
+        let state_dir = std::env::temp_dir().join(format!("acp-host-cap-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&state_dir);
         let service = AcpServiceHandle::spawn(
             state_dir,
@@ -557,7 +551,9 @@ mod tests {
         // it can present a token.
         let mut overflow = connect(&info.endpoint);
         let mut byte = [0u8; 1];
-        let n = overflow.read(&mut byte).expect("read after overflow reject");
+        let n = overflow
+            .read(&mut byte)
+            .expect("read after overflow reject");
         assert_eq!(n, 0, "overflow connection must be closed");
 
         service.shutdown();
@@ -586,10 +582,7 @@ mod tests {
             Arc::new(FixedController),
             None,
         );
-        let state_dir = std::env::temp_dir().join(format!(
-            "acp-host-lease-{}",
-            std::process::id()
-        ));
+        let state_dir = std::env::temp_dir().join(format!("acp-host-lease-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&state_dir);
         let service = AcpServiceHandle::spawn(
             state_dir,

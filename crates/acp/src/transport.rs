@@ -92,7 +92,8 @@ pub fn is_loopback_host(host: &str) -> bool {
     if host.eq_ignore_ascii_case("localhost") {
         return true;
     }
-    host.parse::<std::net::IpAddr>().is_ok_and(|addr| addr.is_loopback())
+    host.parse::<std::net::IpAddr>()
+        .is_ok_and(|addr| addr.is_loopback())
 }
 
 /// Refuses a bind address that is not loopback. The ACP service must never
@@ -338,7 +339,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!(
             "acp-transport-{tag}-{}-{}",
             std::process::id(),
-            suffix.iter().map(|b| format!("{b:02x}")).collect::<String>()
+            suffix
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
         ));
         fs::create_dir_all(&dir).expect("create test state dir");
         dir
@@ -359,7 +363,15 @@ mod tests {
             assert!(is_loopback_host(ok), "{ok} should be loopback");
             ensure_loopback_host(ok).expect("{ok} accepted");
         }
-        for bad in ["", "   ", "0.0.0.0", "10.0.0.5", "192.168.1.2", "[::]:80", "example.com"] {
+        for bad in [
+            "",
+            "   ",
+            "0.0.0.0",
+            "10.0.0.5",
+            "192.168.1.2",
+            "[::]:80",
+            "example.com",
+        ] {
             assert!(!is_loopback_host(bad), "{bad} should not be loopback");
             assert!(ensure_loopback_host(bad).is_err());
         }
@@ -401,10 +413,10 @@ mod tests {
     #[test]
     fn attach_refuses_a_stale_pid() {
         let dir = test_state_dir("stale");
-        write_endpoint_file(&dir, &EndpointInfo::loopback(
-            "127.0.0.1:1".to_owned(),
-            mint_token(),
-        ))
+        write_endpoint_file(
+            &dir,
+            &EndpointInfo::loopback("127.0.0.1:1".to_owned(), mint_token()),
+        )
         .expect("write");
         let err = resolve_attach_target(&dir, &|_| false).expect_err("stale pid");
         assert!(matches!(err, AttachRefusal::StalePid { .. }));

@@ -37,7 +37,10 @@ pub fn run_attach() -> i32 {
 
 fn bridge(target: &EndpointInfo) -> Result<(), i32> {
     let mut stream = TcpStream::connect(&target.endpoint).map_err(|e| {
-        eprintln!("reasonix-rs acp: cannot connect to {}: {e}", target.endpoint);
+        eprintln!(
+            "reasonix-rs acp: cannot connect to {}: {e}",
+            target.endpoint
+        );
         EXIT_UNAVAILABLE
     })?;
     handshake(&mut stream, &target.token).map_err(|e| {
@@ -55,7 +58,9 @@ fn handshake(stream: &mut TcpStream, token: &str) -> Result<(), String> {
     stream
         .write_all(line.as_bytes())
         .map_err(|e| format!("handshake write: {e}"))?;
-    stream.flush().map_err(|e| format!("handshake flush: {e}"))?;
+    stream
+        .flush()
+        .map_err(|e| format!("handshake flush: {e}"))?;
 
     let mut buf = [0u8; 1024];
     let n = stream
