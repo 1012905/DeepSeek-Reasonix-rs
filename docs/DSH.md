@@ -60,7 +60,14 @@ dsh plugin --profile <profile> add @deepseek-ai/dsh-subagent-acp@<dsh version>
 
 `maxDepth: provider-managed` is required: the provider cannot enforce a depth cap in the child, and `dsh` refuses to load the tool row without it.
 
-Optional: if Studio is already running on the same machine and the delegate should reach the host's open sessions instead of a fresh CLI process, set `args: ['acp', '--attach']`. The shim reads the Studio endpoint record, completes the loopback token handshake, and relays stdio to the host. The default row stays the standalone `['acp']` service; this override belongs in your local patch file. See [ACP — Three deployment forms](./ACP.md#three-deployment-forms).
+Optional: if Studio is already running on the same machine and the delegate
+should reach the host's open sessions instead of a fresh CLI process, set
+`args: ['acp', '--attach']`.
+
+The shim reads the Studio endpoint record, completes the loopback token
+handshake, and relays stdio to the host. The default row stays the standalone
+`['acp']` service; this override belongs in your local patch file. See
+[ACP — Three deployment forms](./ACP.md#three-deployment-forms).
 
 ## Ready-made package
 
