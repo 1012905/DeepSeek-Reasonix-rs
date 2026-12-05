@@ -69,7 +69,8 @@ pub trait ExternalRefTokens: Send + Sync {
 /// overridden per run by [`confine_bash`]. `shell`, when set, is the
 /// resolved interpreter; unset resolves lazily. `work_dir`, when non-empty,
 /// is the directory the command runs in; empty uses the process cwd.
-/// `timeout` caps foreground commands; zero means no tool-local cap.
+/// `timeout` caps foreground commands; the unconfined zero-value instance
+/// leaves the cap unset until [`confine_bash`] binds the host cap.
 #[derive(Default, Clone)]
 pub struct BashTool {
     pub spec: Spec,
@@ -764,9 +765,9 @@ fn go_schema() -> Value {
 /// fails closed at execute time.
 ///
 /// `host_timeout` is the configured foreground cap the composition root
-/// resolves from `tools.bash_timeout_seconds`: the config default applies when
-/// unset, an explicit `Duration::ZERO` keeps the existing "no tool-local
-/// deadline" semantics. A per-call `timeout_seconds` only tightens this cap.
+/// resolves from `tools.bash_timeout_seconds`: unset, negative, and explicit
+/// `0` all fall back to the built-in host cap; a positive value overrides it.
+/// A per-call `timeout_seconds` only tightens this cap.
 pub fn confine_bash(
     spec: Spec,
     guard: Option<Arc<dyn super::confine::SessionDataGuardHook>>,
@@ -795,8 +796,7 @@ pub fn unconfined_bash() -> BashTool {
 
 impl BashTool {
     /// Binds the configured foreground host cap (Go `bash.hostTimeout`).
-    /// `Duration::ZERO` keeps the existing uncapped semantics; a per-call
-    /// `timeout_seconds` still only tightens this value.
+    /// A per-call `timeout_seconds` still only tightens this value.
     pub fn with_timeout(mut self, host_timeout: Duration) -> Self {
         self.timeout = host_timeout;
         self
