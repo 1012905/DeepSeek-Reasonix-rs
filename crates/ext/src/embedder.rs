@@ -49,8 +49,15 @@ pub fn host_environ() -> Vec<String> {
 mod tests {
     use super::*;
 
+    /// The registry is process-global, so tests that reset it must not overlap.
+    fn serial() -> std::sync::MutexGuard<'static, ()> {
+        static TEST_LOCK: Mutex<()> = Mutex::new(());
+        TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     #[test]
     fn the_registered_embedder_path_and_environment_round_trip() {
+        let _serial = serial();
         set_embedder(
             "/Applications/Reasonix Studio.app/Contents/MacOS/Studio",
             vec!["A=1".into()],
@@ -64,6 +71,7 @@ mod tests {
 
     #[test]
     fn an_empty_path_clears_the_embedder_but_keeps_the_environment() {
+        let _serial = serial();
         set_embedder("studio-app", vec!["B=2".into()]);
         set_embedder("", Vec::new());
         assert_eq!(embedder_path(), "");
@@ -72,6 +80,7 @@ mod tests {
 
     #[test]
     fn a_second_set_replaces_the_first_registration() {
+        let _serial = serial();
         set_embedder("first", vec!["X=1".into()]);
         set_embedder("second", vec!["Y=2".into(), "Z=3".into()]);
         assert_eq!(embedder_path(), "second");
