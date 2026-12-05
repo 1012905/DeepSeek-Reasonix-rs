@@ -70,6 +70,23 @@ Rules the lint gate enforces:
 - `css-size`, `css-important`: the recorded stylesheet budgets hold, and no `!important` declaration lands.
 - `wire-parity`: each declared kernel-to-desktop pair is compared both directions; a field one side sends and the other cannot read fails, and so does one it reads that nothing sends.
 
+### Build buckets and disk
+
+Every local build points `CARGO_TARGET_DIR` at a bucket under `%TEMP%`: `rt-shared` is the main bucket, and `rt-shared-b` / `rt-shared-c` exist only while two or more
+Rust-heavy lanes compile at the same time. Three buckets is the ceiling; a fourth means the lanes serialize instead. No `target/` directory ever lives inside a
+worktree, and the frontend toolchain (pnpm, vite, vitest) gets no bucket at all.
+
+A bucket stays at or under 15 GB. `[profile.dev]` and `[profile.test]` set `debug = 0` in the root manifest for this reason; when a panic stack needs line numbers
+for one run, pass `-Cdebuginfo=1` through `RUSTFLAGS` for that run rather than re-enabling debug info for everyone.
+
+Local lanes set `CARGO_INCREMENTAL=0` inside a bucket, except the single lane actively editing code, which may keep incremental on in the main bucket. A cargo lock
+wait is normal: wait for it instead of opening a new bucket. Only two waits longer than ten minutes within one wave justify a second bucket, and it is removed once
+that lane lands.
+
+Measure a bucket with `cargo build --workspace` followed by `cargo test --workspace --no-run` under `CARGO_INCREMENTAL=0`, then record the size. At the end of
+every wave record three numbers: free space on `C:`, each bucket's size, and the longest lock wait. Free space stays at or above 50 GB; below that, prune before
+starting anything new.
+
 ## Architecture guarantees
 
 ### Cache-first ordering

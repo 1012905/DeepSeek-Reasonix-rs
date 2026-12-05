@@ -129,3 +129,15 @@ webpki-roots = "1.0.12"
 
 # Dev-only: microbenchmarks for the serve/host hot paths (docs/tech-choice.md).
 criterion = "0.5"
+
+# Build discipline: the shared target buckets stay under a fixed budget, and
+# debug info is the part that costs the most while buying the least here.
+# Local lanes set CARGO_INCREMENTAL=0 across buckets; only the lane actively
+# editing code may keep incremental on, inside the main bucket. When a panic
+# stack really needs line numbers, pass -Cdebuginfo=1 for that one run instead
+# of re-enabling it here.
+[profile.dev]
+debug = 0
+
+[profile.test]
+debug = 0
