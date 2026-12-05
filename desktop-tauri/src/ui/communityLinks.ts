@@ -3,7 +3,7 @@ const REPO = "https://github.com/1012905/DeepSeek-Reasonix-rs";
 export const COMMUNITY = {
   qqName: "DeepSeek-Reasonix-rs 交流群",
   qqNumber: "1127438296",
-  qqJoin: "https://qm.qq.com/q/i59b0z2R8s",
+  qqJoin: "https://qm.qq.com/q/2aEdbOOLW8",
   douyinName: "做游戏的小鱼",
   douyinId: "22703872788",
   author: "1012905",
