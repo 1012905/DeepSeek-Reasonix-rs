@@ -15,7 +15,7 @@
     "host": "node tools/build-host.mjs"
   },
   "dependencies": {
-    "@a2ui/web_core": "0.16.1",
+    "@a2ui/web_core": "0.17.0",
     "@codemirror/commands": "^6.11.2",
     "@codemirror/lang-css": "^6.3.1",
     "@codemirror/lang-go": "^6.0.1",
