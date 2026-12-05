@@ -12,11 +12,12 @@ pub mod state;
 pub mod url;
 
 pub use flow::{
-    AuthorizationOutcome, AuthorizationRequest, AuthorizationServerMetadata, BrowserOpener,
-    DynamicClientRegistration, OAuthError, OAuthHttp, OAuthRequest, ProtectedResourceMetadata,
-    ScriptedHttp, TokenResponse, apply_token_response, build_authorization_url,
-    check_authorization_server, choose_token_endpoint_auth_method, dynamic_registration_body,
-    has_auth_config, oauth_resource_and_issuer, parse_query, persist_authorization, pkce_challenge,
+    AUTHORIZE_REDIRECT_URI, AuthorizationOutcome, AuthorizationRequest,
+    AuthorizationServerMetadata, BrowserOpener, CallbackSource, DynamicClientRegistration,
+    OAuthError, OAuthHttp, OAuthRequest, ProtectedResourceMetadata, ScriptedHttp, TokenResponse,
+    apply_token_response, authorize, build_authorization_url, check_authorization_server,
+    choose_token_endpoint_auth_method, dynamic_registration_body, has_auth_config,
+    oauth_resource_and_issuer, parse_query, persist_authorization, pkce_challenge,
     random_base64url, read_callback, validate_authorization,
 };
 pub use helpers::{
