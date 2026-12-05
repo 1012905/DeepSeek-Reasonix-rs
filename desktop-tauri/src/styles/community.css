@@ -33,3 +33,4 @@
 .comm-author a { font: var(--w-med) var(--fs-ui) var(--mono); color: var(--text); text-decoration: none; }
 .comm-author a:hover { text-decoration: underline; }
 .comm-author a:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.comm-note { margin: -6px 0 14px; font: var(--w-reg) var(--fs-meta) var(--ui); color: var(--muted); }

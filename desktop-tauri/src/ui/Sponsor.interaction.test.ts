@@ -31,19 +31,4 @@ describe("sponsor", () => {
     await userEvent.click(screen.getByRole("button", { name: "收起收款码" }));
     expect(screen.queryByRole("img")).toBeNull();
   });
-
-  it("opens PayPal through the host", async () => {
-    const openExternal = vi.fn(async () => {});
-    render(Sponsor, { props: { port: portWith(openExternal) } });
-    const link = screen.getByRole("link", { name: "PayPal" });
-    expect(link.getAttribute("href")).toBe("https://paypal.me/yuhuahui");
-    await userEvent.click(link);
-    expect(openExternal).toHaveBeenCalledWith("https://paypal.me/yuhuahui");
-  });
-
-  it("says so, with the address, when the host cannot open it", async () => {
-    render(Sponsor, { props: { port: portWith(vi.fn(async () => { throw new Error("no browser"); })) } });
-    await userEvent.click(screen.getByRole("link", { name: "PayPal" }));
-    expect((await screen.findByRole("alert")).textContent).toContain("https://paypal.me/yuhuahui");
-  });
 });

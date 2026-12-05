@@ -205,7 +205,7 @@ export const FEEDBACK_LIMIT = {
   globalBurst: "global_burst",
 } as const;
 
-export const FEEDBACK_REPO_ISSUES = "https://github.com/esengine/DeepSeek-Reasonix/issues/";
+export const FEEDBACK_REPO_ISSUES = "https://github.com/1012905/DeepSeek-Reasonix-rs/issues/";
 
 export const FEEDBACK_NEXT_VERSION = "next";
 

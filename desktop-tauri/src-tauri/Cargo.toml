@@ -4,7 +4,7 @@ version = "0.10.0"
 edition = "2024"
 rust-version = "1.90"
 license = "GPL-3.0-only"
-repository = "https://github.com/esengine/DeepSeek-Reasonix"
+repository = "https://github.com/1012905/DeepSeek-Reasonix-rs"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

@@ -4,7 +4,7 @@ import { t } from "../../../i18n";
 import type { AgentPort } from "../../../port/port";
 import { COMMUNITY, profileUrl } from "../../communityLinks";
 import CopyButton from "../../CopyButton.vue";
-import qrSrc from "../../../assets/qq-group-qr.svg";
+import qrSrc from "../../../assets/qq-group-qr.png";
 import douyinSrc from "../../../assets/douyin-qr.jpg";
 import contributors from "../../../data/contributors.json";
 
@@ -43,7 +43,7 @@ const shown = computed(() => (all.value ? people.value : people.value.slice(0, C
         <span class="comm-how">{{ t("feedback.scan_the_qr_code_with") }}</span>
         <span class="comm-acts">
           <button type="button" class="btn" data-primary data-action="community.join" @click="open(COMMUNITY.qqJoin)">{{ t("feedback.join_the_qq_group") }}</button>
-          <button type="button" class="btn" data-action="community.discord" @click="open(COMMUNITY.discord)">Discord</button>
+          <button type="button" class="btn" data-action="community.discussions" @click="open(COMMUNITY.discussions)">Discussions</button>
           <button type="button" class="btn" data-action="community.issues" @click="open(COMMUNITY.issues)">GitHub issues</button>
         </span>
       </div>
