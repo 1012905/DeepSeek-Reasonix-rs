@@ -9,9 +9,7 @@
 /* Anchor targets must clear the fixed header. */
 section[id], .hero { scroll-margin-top: 84px; }
 
-/* Light-theme muted text is darkened from the upstream 0.6 to clear WCAG AA
-   on white (3.96:1 -> 5.27:1) for captions and footnotes. */
-:root { --ink-3: oklch(0.53 0.008 260); }
+/* Muted ink is now part of the shared token set (tokens.css). */
 
 /* DeepSeek Harness detail block: same surface as the editor note. */
 .dsh-note { text-align: left; }

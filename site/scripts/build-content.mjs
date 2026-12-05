@@ -179,6 +179,11 @@ function renderMarkdown(md, slug) {
   // but the build output must not contain either dead marketing domain as a
   // literal. Escaping only the dot renders and copies the same text.
   html = html.replace(/reasonix\.(io|cn)/gi, 'reasonix&#46;$1');
+  // Wide tables and code blocks become keyboard-focusable scroll regions so
+  // phones can pan them without the page itself scrolling sideways.
+  html = html.replace(/<table([^>]*)>/g, '<div class="table-scroll" role="region" aria-label="Table — 表格" tabindex="0"><table$1>');
+  html = html.replace(/<\/table>/g, '</table></div>');
+  html = html.replace(/<pre>/g, '<pre tabindex="0" role="region" aria-label="Code — 代码">');
   const seen = new Map();
   const headings = [];
   html = html.replace(/<h([2-4])>([\s\S]*?)<\/h\1>/g, (_, level, inner) => {

@@ -1,6 +1,9 @@
 ---
+import '../styles/tokens.css';
 import '../styles/global.css';
 import '../styles/site.css';
+import '../styles/refine.css';
+import interLatin from '@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?url';
 
 interface Props {
   title: string;
@@ -27,7 +30,7 @@ const ogImage = new URL(`${base}/og.png`, origin).href;
 <html lang={lang === 'zh' ? 'zh-CN' : 'en'}>
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>{title}</title>
   <meta name="description" content={description} />
   {noindex && <meta name="robots" content="noindex, nofollow" />}
@@ -35,6 +38,7 @@ const ogImage = new URL(`${base}/og.png`, origin).href;
   <link rel="alternate" hreflang="zh-CN" href={zhHref} />
   <link rel="alternate" hreflang="en" href={enHref} />
   <link rel="alternate" hreflang="x-default" href={zhHref} />
+  <link rel="preload" href={interLatin} as="font" type="font/woff2" crossorigin />
   <link rel="icon" href={`${base}/favicon.svg`} type="image/svg+xml" />
   <link rel="sitemap" href={`${base}/sitemap-index.xml`} />
   <meta name="theme-color" content="#ffffff" />
@@ -60,6 +64,7 @@ const ogImage = new URL(`${base}/og.png`, origin).href;
 </head>
 <body data-motion="rich" data-lang={lang}>
   <slot />
+  <div id="rx-status" class="sr-only" role="status" aria-live="polite"></div>
   <script>
     import '../scripts/site.js';
     import '../scripts/fx.js';

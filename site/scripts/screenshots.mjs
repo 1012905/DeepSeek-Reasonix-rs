@@ -17,7 +17,7 @@ const outDir = path.join(siteRoot, '.shots');
 const PORT = 4399;
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 const BASE_PATH = '/DeepSeek-Reasonix-rs/';
-const WIDTHS = [390, 768, 1440];
+const WIDTHS = [360, 375, 390, 1440];
 
 const candidates = [
   process.env.PLAYWRIGHT_ROOT && path.join(process.env.PLAYWRIGHT_ROOT, 'package.json'),
@@ -125,6 +125,10 @@ for (const theme of ['dark', 'light']) {
     }, theme);
     const page = await context.newPage();
     await page.goto(`${ORIGIN}${BASE_PATH}`, { waitUntil: 'networkidle' });
+    // Review shots should show the real screenshots, not lazy placeholders.
+    await page.evaluate(() => document.querySelectorAll('img[loading="lazy"]').forEach((img) => { img.loading = 'eager'; }));
+    await page.waitForFunction(() => Array.from(document.images).every((img) => img.complete), null, { timeout: 6000 }).catch(() => {});
+    await page.waitForTimeout(200);
 
     const overflow = await page.evaluate(() => ({
       scrollWidth: document.documentElement.scrollWidth,
@@ -135,11 +139,12 @@ for (const theme of ['dark', 'light']) {
 
     // Section-level viewports make the full-page shot reviewable in tools that
     // cap image height. Kept alongside the full-page image.
+    const headerH = await page.evaluate(() => document.querySelector('.nav')?.getBoundingClientRect().height || 68);
     for (const section of ['hero', 'product', 'surfaces', 'screenshots', 'versions', 'lineage', 'registry']) {
       const sel = section === 'hero' ? '.hero' : `#${section}`;
       const locator = page.locator(sel).first();
       if (await locator.count()) {
-        const top = await locator.evaluate((el) => el.getBoundingClientRect().top + window.scrollY - 84);
+        const top = await locator.evaluate((el) => el.getBoundingClientRect().top + window.scrollY) - headerH;
         await page.evaluate((y) => window.scrollTo(0, Math.max(0, y)), top);
         await page.waitForTimeout(120);
         await page.screenshot({ path: path.join(outDir, `section-${section}-${width}-${theme}.png`) });
@@ -147,8 +152,18 @@ for (const theme of ['dark', 'light']) {
     }
     await page.evaluate(() => window.scrollTo(0, 0));
 
-    // Document page at the two requested widths, same themes.
-    if (width === 390 || width === 1440) {
+    // Drawer open state on phones: part of the mobile deliverable, not just
+    // the closed header.
+    if (width <= 390) {
+      await page.locator('[data-mobile-nav-toggle]').click();
+      await page.waitForTimeout(360);
+      await page.screenshot({ path: path.join(outDir, `drawer-${width}-${theme}.png`) });
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(260);
+    }
+
+    // Document page at every requested width, same themes.
+    if (width === 360 || width === 375 || width === 390 || width === 1440) {
       await page.goto(`${ORIGIN}${BASE_PATH}docs/guide/`, { waitUntil: 'networkidle' });
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.waitForTimeout(120);

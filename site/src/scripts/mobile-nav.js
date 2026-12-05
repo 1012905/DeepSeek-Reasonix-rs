@@ -9,6 +9,13 @@ export function initMobileNav() {
     let closeTimer;
     let stateToken = 0;
     let returnFocus = toggle;
+    const pageRegions = Array.from(document.querySelectorAll('main, .site-foot'));
+    const setPageInert = (inert) => {
+      pageRegions.forEach((region) => {
+        if (inert) region.setAttribute('inert', '');
+        else region.removeAttribute('inert');
+      });
+    };
     const focusables = () => Array.from(panel.querySelectorAll(
       'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])',
     )).filter((element) => !element.closest("[hidden]"));
@@ -20,6 +27,7 @@ export function initMobileNav() {
       menu.setAttribute("aria-hidden", "true");
       menu.classList.remove("is-open");
       document.body.classList.remove("mobile-nav-open");
+      setPageInert(false);
       closeTimer = window.setTimeout(() => { menu.hidden = true; }, 220);
       if (restore) returnFocus.focus();
     };
@@ -32,11 +40,13 @@ export function initMobileNav() {
       menu.setAttribute("aria-hidden", "false");
       toggle.setAttribute("aria-expanded", "true");
       document.body.classList.add("mobile-nav-open");
+      setPageInert(true);
       requestAnimationFrame(() => {
         if (token === stateToken && !menu.hidden) menu.classList.add("is-open");
       });
       requestAnimationFrame(() => {
-        if (token === stateToken && !menu.hidden) focusables()[0]?.focus();
+        if (token !== stateToken || menu.hidden) return;
+        (panel.querySelector(".mobile-nav-close") || focusables()[0])?.focus();
       });
     };
 
@@ -66,7 +76,7 @@ export function initMobileNav() {
       if (event.propertyName === "opacity" && !menu.classList.contains("is-open")) menu.hidden = true;
     });
     window.addEventListener("resize", () => {
-      if (window.matchMedia("(min-width: 1101px)").matches && !menu.hidden) close(false);
+      if (window.matchMedia("(min-width: 1181px)").matches && !menu.hidden) close(false);
     }, { passive: true });
   });
 }
