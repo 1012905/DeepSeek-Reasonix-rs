@@ -38,7 +38,6 @@ pub const REGISTERED: &[&str] = &[
     "reasonix-assembly",
     "reasonix",
     "reasonix-studio-host",
-    "studio-manifest",
     TESTKIT,
 ];
 
@@ -168,9 +167,6 @@ pub fn policy(name: &str) -> Policy {
         // CLI frontend.
         "reasonix" => Policy::Allowed(&["reasonix-assembly", "reasonix-cli"]),
         "reasonix-studio-host" => Policy::Allowed(&["reasonix-assembly"]),
-        // Release-tool binary: it serializes the manifest format and links no
-        // kernel crate.
-        "studio-manifest" => Policy::Allowed(&[]),
         // Test-only kit.
         TESTKIT => Policy::Exempt,
         _ => Policy::Unknown,

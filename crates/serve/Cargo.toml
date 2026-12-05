@@ -21,16 +21,24 @@ reasonix-session = { workspace = true }
 # The remembered project list and its locked store (Go state/workspacelist).
 reasonix-state = { workspace = true }
 axum = { workspace = true }
+base64 = { workspace = true }
 bcrypt = { workspace = true }
 bytes = { workspace = true }
+chrono = { workspace = true }
 getrandom = { workspace = true }
 # Session-cookie signature and the PBKDF2 session-key derivation (auth.go).
 hmac = { workspace = true }
 sha2 = { workspace = true }
-# Listen shape (hyper-util is already in the graph through axum): the frozen
-# binding contract needs ReadHeaderTimeout, which axum::serve does not expose.
+# Outbound update catalog/artifact transport: hyper client over rustls with the
+# ring provider and the Mozilla root bundle, the same crypto line the ext gate
+# uses. No reqwest: one HTTP stack in the graph.
+http-body = { workspace = true }
 hyper = "1"
-hyper-util = { version = "0.1", features = ["tokio", "server", "server-auto", "server-graceful", "service", "http1", "http2"] }
+hyper-util = { version = "0.1", features = ["tokio", "client", "client-legacy", "server", "server-auto", "server-graceful", "service", "http1", "http2"] }
+ring = { workspace = true, default-features = false, features = ["std"] }
+rustls = { workspace = true }
+tokio-rustls = { workspace = true }
+webpki-roots = { workspace = true }
 serde = { workspace = true }
 serde_ignored = { workspace = true }
 serde_json = { workspace = true }
