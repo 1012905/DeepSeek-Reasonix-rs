@@ -205,11 +205,15 @@ impl Hub {
             policy: machine.spec.policy.clone(),
             memory: Some(memory),
         });
-        // Go resumes into the named transcript; resume is a later wave, so
-        // the fresh-pin half (Go `SetSessionPath`) pins the file the next
-        // turn writes.
+        // Go resumes into the named transcript: an existing transcript is
+        // loaded through the sessionstore loader and its messages seed this
+        // controller; a not-yet-created path stays a fresh pin.
         if !session_path.is_empty() {
-            ctrl.set_session_path(session_path);
+            ctrl.resume_transcript(session_path)
+                .map_err(|err| HubRefusal::ResumeTranscript {
+                    path: session_path.to_owned(),
+                    message: err.to_string(),
+                })?;
         }
 
         let id = self.next_id();
