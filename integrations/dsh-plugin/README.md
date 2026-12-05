@@ -9,7 +9,7 @@ reviewed: 2026-10-17
 
 English | [中文](#中文)
 
-[Website](https://reasonix.io) · [Documentation](../../docs/DSH.md) · [Source](../../README.md)
+[Website](https://1012905.github.io/DeepSeek-Reasonix-rs/) · [Documentation](../../docs/DSH.md) · [Source](../../README.md)
 
 Use [Reasonix](../../README.md) as a subagent in [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (`dsh`). The package is configuration only: one patch layer that points Harness's `subagent-acp` provider at `reasonix acp` and exposes it to the model as a `reasonix` tool. It contains no code.
 
@@ -21,7 +21,7 @@ Use [Reasonix](../../README.md) as a subagent in [DeepSeek Harness](https://gith
 ## Install
 
 ```sh
-dsh plugin --profile <profile> add github:esengine/DeepSeek-Reasonix#path:/integrations/dsh-plugin
+dsh plugin --profile <profile> add github:1012905/DeepSeek-Reasonix-rs#path:/integrations/dsh-plugin
 ```
 
 The package is not on npm; `pnpm` installs the `integrations/dsh-plugin` subdirectory of this repository (the `path:` selector, see [pnpm package sources](https://pnpm.io/package-sources)).
@@ -69,7 +69,7 @@ The provider version must equal your `dsh` version. This release pins `dsh` 0.2.
 **安装**
 
 ```sh
-dsh plugin --profile <profile> add github:esengine/DeepSeek-Reasonix#path:/integrations/dsh-plugin
+dsh plugin --profile <profile> add github:1012905/DeepSeek-Reasonix-rs#path:/integrations/dsh-plugin
 ```
 
 包不在 npm 上：`pnpm` 通过 `path:` 选择器安装本仓库的 `integrations/dsh-plugin` 子目录（见 [pnpm package sources](https://pnpm.io/package-sources)）。

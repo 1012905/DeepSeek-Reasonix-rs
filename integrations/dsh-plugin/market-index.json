@@ -20,9 +20,9 @@
         "zh": "通过 Agent Client Protocol 把任务委派给 Reasonix。只有配置，没有代码。"
       },
       "author": "Reasonix",
-      "homepage": "https://reasonix.io",
+      "homepage": "https://1012905.github.io/DeepSeek-Reasonix-rs/",
       "repository": {
-        "url": "https://github.com/esengine/DeepSeek-Reasonix",
+        "url": "https://github.com/1012905/DeepSeek-Reasonix-rs",
         "directory": "integrations/dsh-plugin"
       },
       "metadata": {
@@ -45,8 +45,8 @@
           "publishTimestamp": 1795146792,
           "source": {
             "type": "git",
-            "url": "https://github.com/esengine/DeepSeek-Reasonix",
-            "commit": "35ae26cf3522209dd3a94b718651f441c1f67e99",
+            "url": "https://github.com/1012905/DeepSeek-Reasonix-rs",
+            "commit": "aababefae7643d15b4f15982293b5131faa92e50",
             "path": "integrations/dsh-plugin"
           },
           "engines": {
