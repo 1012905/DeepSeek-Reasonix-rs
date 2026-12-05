@@ -1216,6 +1216,8 @@ dependencies = [
  "hyper-util",
  "reasonix-contract",
  "reasonix-core",
+ "regex",
+ "ring",
  "rustls",
  "serde",
  "serde_json",

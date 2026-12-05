@@ -91,6 +91,10 @@ serde = { version = "1", features = ["derive"] }
 serde_ignored = "0.1"
 serde_json = { version = "1", features = ["raw_value"] }
 sha2 = "0.10"
+# Ed25519 verify for the signed registry gate (EXT-047). ring is already in
+# the graph as the rustls crypto provider; the registry verifier reuses its
+# ED25519 algorithm instead of pulling a second signature crate.
+ring = "0.17.14"
 # Test-only: temporary directories for state/contract integration tests
 tempfile = "3"
 thiserror = "2"
