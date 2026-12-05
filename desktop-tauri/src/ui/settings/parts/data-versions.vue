@@ -6,6 +6,7 @@ import { reason } from "../../../i18n/kernel";
 import { HttpError } from "../../../port/http_error";
 import type { UpdateProgress, VersionEntry, VersionHub, VersionNotes } from "../../../port/version";
 import { refreshUpdateWatch } from "../../../state/updatewatch";
+import { shellAppName } from "../../../port/host";
 import { deltaSkippedCopy, failureCopy, releasePage } from "../../versionFailure";
 import { NOTES_LANGUAGE_NAMES, splitNotes } from "../../notesLanguages";
 import LazyMarkdown from "../../LazyMarkdown.vue";
@@ -39,6 +40,7 @@ const props = defineProps<{
   openExternal?: (url: string) => Promise<void>;
 }>();
 
+const appName = shellAppName();
 const hub = ref<VersionHub | null>(null);
 const busy = ref(false);
 const starting = ref("");
@@ -244,6 +246,7 @@ const openInstaller = (version: string) => {
   <p v-else-if="hub === null" class="acct-note">{{ t("about.loading_versions") }}</p>
 
   <div v-else class="vers">
+    <p v-if="appName" class="vbrand">{{ appName }}</p>
     <div class="vnow">
       <span class="cur">{{ hub.current || "dev" }}</span>
       <span class="lb">{{ t(dev ? "about.local_build" : "about.current_version") }}</span>

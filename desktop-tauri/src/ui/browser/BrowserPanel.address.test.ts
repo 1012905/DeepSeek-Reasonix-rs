@@ -31,7 +31,7 @@ describe("reading what was typed into the address bar", () => {
   it("answers the panel's own start page for an empty line", () => {
     expect(normalise("")).toBe(START);
     expect(normalise("   ")).toBe(START);
-    expect(normalise("reasonix://start")).toBe(START);
+    expect(normalise("reasonix-rs://start")).toBe(START);
   });
 
   it("names a page by its host, and the start page by nothing", () => {
