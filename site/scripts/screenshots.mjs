@@ -145,6 +145,15 @@ for (const theme of ['dark', 'light']) {
       }
     }
     await page.evaluate(() => window.scrollTo(0, 0));
+
+    // Document page at the two requested widths, same themes.
+    if (width === 390 || width === 1440) {
+      await page.goto(`${ORIGIN}${BASE_PATH}docs/guide/`, { waitUntil: 'networkidle' });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.waitForTimeout(120);
+      await page.screenshot({ path: path.join(outDir, `docs-guide-${width}-${theme}.png`), fullPage: false });
+      await page.goto(`${ORIGIN}${BASE_PATH}`, { waitUntil: 'networkidle' });
+    }
     results.push({ name, width, theme, overflow: overflow.scrollWidth - overflow.innerWidth });
 
     if (width === 1440) {
