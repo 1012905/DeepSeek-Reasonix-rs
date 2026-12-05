@@ -923,7 +923,7 @@ mod tests {
         std::fs::create_dir_all(&root).expect("root dir");
         let outside = dir.path().join("outside");
         std::fs::create_dir_all(&outside).expect("outside dir");
-        symlink(&outside, &root.join("link")).expect("symlink");
+        symlink(&outside, root.join("link")).expect("symlink");
 
         let opts = StdioOptions {
             name: "demo".into(),
