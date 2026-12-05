@@ -38,6 +38,8 @@ pub mod edit_load;
 pub mod edit_lock;
 pub mod effort;
 pub mod environment;
+pub mod guard;
+pub mod import;
 pub mod language;
 pub mod legacy;
 pub mod legacy_keyring;
@@ -134,6 +136,16 @@ pub use edit_lock::{
     lock_config_files_edits,
 };
 pub use environment::EnvironmentSection;
+pub use guard::{
+    BackupEntryRecord, BackupRecord, CoexistenceReport, GuardError, GuardState, ProbeEntry,
+    ProbeReport, ReadOnlyReason, SchemaVerdict, assess_schema, assert_root_writable,
+    backup_before_migration, coexistence_notice_pending, mark_coexistence_notice_shown,
+    probe_coexistence, probe_root, restore_backup,
+};
+pub use import::{
+    Category, ImportError, ImportOptions, ImportReport, ItemOutcome, PlanItem, detected_sources,
+    plan_import, run_import,
+};
 pub use language::normalize_language;
 pub use legacy::{
     LegacyConfig, LegacyMcpServer, anonymous_mcp_name, is_official_deepseek_openai_endpoint,

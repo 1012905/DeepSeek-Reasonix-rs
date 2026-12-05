@@ -11,11 +11,11 @@ English | [中文](#中文)
 
 [Website](https://1012905.github.io/DeepSeek-Reasonix-rs/) · [Documentation](../../docs/DSH.md) · [Source](../../README.md)
 
-Use [Reasonix](../../README.md) as a subagent in [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (`dsh`). The package is configuration only: one patch layer that points Harness's `subagent-acp` provider at `reasonix acp` and exposes it to the model as a `reasonix` tool. It contains no code.
+Use [Reasonix](../../README.md) as a subagent in [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (`dsh`). The package is configuration only: one patch layer that points Harness's `subagent-acp` provider at `reasonix-rs acp` and exposes it to the model as a `reasonix` tool. It contains no code.
 
 ## Before you install
 
-1. Install Reasonix and run `reasonix setup` once on the same machine. Reasonix reads its provider key from its own home, not from environment variables, so Harness cannot pass one.
+1. Install Reasonix and run `reasonix-rs setup` once on the same machine. Reasonix reads its provider key from its own home, not from environment variables, so Harness cannot pass one.
 2. Make sure `reasonix` is on the `PATH` of the process that runs `dsh`.
 
 ## Install
@@ -38,7 +38,7 @@ An installed plugin starts **off**. Open its page in the DSH Web UI and turn the
 
 | Row | Effect |
 | --- | --- |
-| `subagent-acp-reasonix` | Spawns `reasonix acp` for each delegation; `permission: reject`. |
+| `subagent-acp-reasonix` | Spawns `reasonix-rs acp` for each delegation; `permission: reject`. |
 | `tool-subagent-reasonix` | Adds the `reasonix` tool (`prompt`, `description`, optional `cwd`); `maxDepth: provider-managed`, which the provider requires. |
 
 ## Permissions
@@ -59,11 +59,11 @@ The provider version must equal your `dsh` version. This release pins `dsh` 0.2.
 
 [官网](https://reasonix.io) · [文档](../../docs/DSH.md) · [源码](../../README.md)
 
-把 [Reasonix](https://github.com/esengine/DeepSeek-Reasonix) 作为子智能体接入 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（`dsh`）。本包只有配置，没有代码：一层补丁，让 Harness 的 `subagent-acp` 提供方去启动 `reasonix acp`，并以 `reasonix` 工具的形式暴露给模型。
+把 [Reasonix](https://github.com/esengine/DeepSeek-Reasonix) 作为子智能体接入 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（`dsh`）。本包只有配置，没有代码：一层补丁，让 Harness 的 `subagent-acp` 提供方去启动 `reasonix-rs acp`，并以 `reasonix` 工具的形式暴露给模型。
 
 **安装前**
 
-1. 在同一台机器上安装 Reasonix 并运行一次 `reasonix setup`。Reasonix 只从自己的主目录读取模型密钥，不读环境变量，所以 Harness 无法替它传密钥。
+1. 在同一台机器上安装 Reasonix 并运行一次 `reasonix-rs setup`。Reasonix 只从自己的主目录读取模型密钥，不读环境变量，所以 Harness 无法替它传密钥。
 2. 保证运行 `dsh` 的进程的 `PATH` 里有 `reasonix`。
 
 **安装**

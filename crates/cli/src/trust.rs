@@ -263,7 +263,7 @@ mod tests {
             name: name.to_owned(),
             detail: "runs a command".to_owned(),
             declaration: "hooks.pre_commit".to_owned(),
-            files: vec![".reasonix/hooks.toml".to_owned()],
+            files: vec![".reasonix-rs/hooks.toml".to_owned()],
             digest: "digest-1".to_owned(),
         }
     }

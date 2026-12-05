@@ -116,7 +116,7 @@ Internal (unserialized): roots, loadWarnings (corrupt files recovered in memory 
 - Provider(name): exact-name lookup. ResolveModel(ref) (1401-1417): "provider/model" → that model; provider name → its default model; bare model name → first provider that lists it; handles stand-ins, desktop provider_access retargeting, folded deepseek refs.
 - ResolveModelWithFallback (1423-1450): try ref; then default_model (if different and Configured() and AnswersChat); then first provider with models+key+chat; returns "provider/model", fallback flag.
 - resolveNewSessionChatModel (1465-1523): default_model resolved and Configured → use it; keyless valid default kept for recovery UI; unknown default preserved for CLI error (preserveUnknownDefault); else first chat provider (Configured preferred over keyless); keylessFallback last.
-- Validate (1539-1557) errors verbatim: `unknown model %q (configured: %s)`; `provider %q: base_url is required`; `provider %q: api_key_env %q is invalid; use letters, numbers, and underscores, not a model name`; `provider %q: no stored key for %s in %s; run 'reasonix setup'`.
+- Validate (1539-1557) errors verbatim: `unknown model %q (configured: %s)`; `provider %q: base_url is required`; `provider %q: api_key_env %q is invalid; use letters, numbers, and underscores, not a model name`; `provider %q: no stored key for %s in %s; run 'reasonix-rs setup'`.
 - WriteFile (1370-1379): atomic + fsync'd write so an interrupted write can never truncate the main config (#4615, #4708); user scope resolves config read path first.
 
 ## 6. Example TOML documented schema (reasonix.example.toml, 248 lines, read fully)
@@ -217,7 +217,7 @@ name; display_name (UI label; Name stays identity); kind; base_url; chat_url (le
 - emptyProvidersLine (provider_entry.go:209-214): when user config lists no provider: `providers = []   # every provider removed; without this line the built-in DeepSeek providers return` — absent key reads as fresh install and brings built-in providers back.
 - ModelList: models or [model] (provider_entry.go:153-161); DefaultModel: default or first (163-173).
 - validateProvider errors verbatim (provider_entry.go:175-193): `provider: name is required`; `provider %q: kind is required`; `provider %q: base_url is required`; `provider %q: model is required`; `provider %q: api_key_env %q is not a valid environment variable name`; `provider %q: balance_format %q is not one of %s`; `provider %q: idle_timeout_seconds must be 0 (use the default) or between %d and %d`.
-- kindError (provider_entry.go:236-244): UnconfiguredKind → `%w; run \`reasonix setup\` to add one` (provider.ErrNoProvider); "" kind → `provider %q: kind is required`.
+- kindError (provider_entry.go:236-244): UnconfiguredKind → `%w; run \`reasonix-rs setup\` to add one` (provider.ErrNoProvider); "" kind → `provider %q: kind is required`.
 
 ## 9. Load pipeline (load.go, 1972 lines — READ FULLY)
 

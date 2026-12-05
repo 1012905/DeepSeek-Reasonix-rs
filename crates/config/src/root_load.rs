@@ -198,7 +198,7 @@ mod tests {
         let home_var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
         let binding = binding(&[
             (home_var, &home.path().to_string_lossy()),
-            ("REASONIX_STATE_HOME", &state.path().to_string_lossy()),
+            ("REASONIX_RS_STATE_HOME", &state.path().to_string_lossy()),
         ]);
         std::fs::write(binding.mcp_global_migration_marker_path(), "").unwrap();
         assert!(binding.mcp_global_migration_complete());

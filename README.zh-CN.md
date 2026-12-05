@@ -43,19 +43,19 @@ Reasonix 是一个开源的 AI 编程助手。程序跑在你的电脑上；AI �
 > [!WARNING]
 > 0.9.0 二进制已撤包，请使用 0.10.0 或更高版本。
 
-1. 从本仓库的[发布页](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=studio-v&expanded=true)下载并安装桌面应用 Reasonix Studio。发布流水线会在每个 `studio-v*` 标签上同时打包 Studio 与 `reasonix` CLI；本仓库尚未打出首个标签时，请先[从源码构建](#从源码构建)。
+1. 从本仓库的[发布页](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=studio-v&expanded=true)下载并安装桌面应用 Reasonix Studio。发布流水线会在每个 `studio-v*` 标签上同时打包 Studio 与 `reasonix-rs` CLI；本仓库尚未打出首个标签时，请先[从源码构建](#从源码构建)。
 2. 打开应用，按提示填入模型服务商和密钥。
 3. 打开你的项目文件夹，写下想做的事，例如“给 http 客户端加上失败重试”。
 4. 按你选的档位，该问你的操作它会先停下来问；同意就继续，不同意就拒绝。
 
-更喜欢终端的话，发布归档里带有 `reasonix` CLI（见[安装](#安装)），也可以[从源码构建](#cli)；运行 `reasonix setup` 配好模型，再运行 `reasonix` 即可。详见[快速开始](#快速开始)。
+更喜欢终端的话，发布归档里带有 `reasonix-rs` CLI（见[安装](#安装)），也可以[从源码构建](#cli)；运行 `reasonix-rs setup` 配好模型，再运行 `reasonix-rs` 即可。详见[快速开始](#快速开始)。
 
 ## 四种用法
 
 - **桌面应用（Studio）**：图形界面，适合第一次使用。
-- **终端**：全屏文字界面，也能用 `reasonix run "任务"` 在脚本里运行。
-- **浏览器**：`reasonix web` 在本机打开网页界面。
-- **编辑器**：本 2.x 分支不附带任何打包好的编辑器扩展。任何支持 ACP v1（Agent Client Protocol）的编辑器或宿主都可连接 `reasonix acp`，见 [ACP 编辑器接入](./docs/ACP.md)。
+- **终端**：全屏文字界面，也能用 `reasonix-rs run "任务"` 在脚本里运行。
+- **浏览器**：`reasonix-rs web` 在本机打开网页界面。
+- **编辑器**：本 2.x 分支不附带任何打包好的编辑器扩展。任何支持 ACP v1（Agent Client Protocol）的编辑器或宿主都可连接 `reasonix-rs acp`，见 [ACP 编辑器接入](./docs/ACP.md)。
 
 四种用法背后是同一套程序。下面的内容写给进阶用户和贡献者。
 
@@ -63,7 +63,7 @@ Reasonix 是一个开源的 AI 编程助手。程序跑在你的电脑上；AI �
 
 DeepSeek Harness（`dsh`）可以通过 ACP 把任务交给 Reasonix 作为子智能体去做。本仓库为此发布了一个插件索引：
 
-1. 在运行 `dsh` 的机器上先运行 `reasonix setup`。在 DSH 网页界面打开“自定义插件市场”（插件，更多），再到 Discover 页添加这个索引：`https://raw.githubusercontent.com/1012905/DeepSeek-Reasonix-rs/studio/integrations/dsh-plugin/market-index.json`
+1. 在运行 `dsh` 的机器上先运行 `reasonix-rs setup`。在 DSH 网页界面打开“自定义插件市场”（插件，更多），再到 Discover 页添加这个索引：`https://raw.githubusercontent.com/1012905/DeepSeek-Reasonix-rs/studio/integrations/dsh-plugin/market-index.json`
 2. 从中安装“Reasonix subagent”。
 3. 打开这个插件的页面，把它的开关打开。关着的时候模型没有 `reasonix` 工具，可能改在自己的 shell 里直接运行 `reasonix -p`，看起来像委派，其实不是。
 
@@ -130,7 +130,21 @@ Reasonix 分为两条版本线，调整的原因见[版本路线公告](https://
 每个安装包都附带 `.minisig` 签名，发布页另有 `SHA256SUMS`。安装后 Studio 会在
 应用内自行更新。
 
-同一个发布页也提供 2.x 的 `reasonix` CLI 归档（`darwin|linux|windows × amd64|arm64`）。npm 与 Homebrew 渠道仍属上游 1.x 线——本仓库的 CLI 以发布归档和源码分发；从本线发布到 npm/Homebrew 由 `STUDIO_PUBLISHES_CLI` 门控，等待自有端点（npm 包名与 tap 均属上游）。
+同一个发布页也提供 2.x 的 `reasonix-rs` CLI 归档（`darwin|linux|windows × amd64|arm64`）。npm 与 Homebrew 渠道仍属上游 1.x 线——本仓库的 CLI 以发布归档和源码分发；从本线发布到 npm/Homebrew 由 `STUDIO_PUBLISHES_CLI` 门控，等待自有端点（npm 包名与 tap 均属上游）。
+
+### 数据目录与从旧版本导入
+
+本构建的数据目录在 macOS/Linux 为 `~/.reasonix-rs`，Windows 为
+`%APPDATA%\reasonix-rs`；不与上游 `~/.reasonix` 共用。要把上游或 0.9.0 安装里的
+配置、provider 密钥、会话、MCP 设置和偏好迁过来：
+
+```sh
+reasonix-rs import --from ~/.reasonix --dry-run   # 预演，不写入
+reasonix-rs import --from ~/.reasonix             # 复制到 ~/.reasonix-rs
+```
+
+导入只做复制，源目录保持不动。完整说明、回退到 0.3.0 的数据注意事项与目录对照见
+[迁移说明](./docs/MIGRATION.md)。
 
 ### Reasonix 1.x（上游）
 
@@ -155,7 +169,7 @@ v0.3.3）面向 Reasonix 1.x（`main-v2`）Go 内核：它的宿主测试套件�
 
 对本 Rust 后端已验证的部分：
 
-- 扩展仓库的无头 `smoke:acp` 探针会启动 `reasonix acp`，完成
+- 扩展仓库的无头 `smoke:acp` 探针会启动 `reasonix-rs acp`，完成
   `initialize`、`session/new`、`session/list`、模式与配置项切换、
   `session/close`/`delete` 协商，不发起模型调用；对 release 二进制通过。
 - 扩展宿主路径**未**在本机验证：Webview 聊天、未保存缓冲的文件覆盖、
@@ -165,9 +179,9 @@ v0.3.3）面向 Reasonix 1.x（`main-v2`）Go 内核：它的宿主测试套件�
 
 替代方案：
 
-- 使用终端（`reasonix`、`reasonix run`）、Studio 桌面应用或浏览器界面
-  （`reasonix web`）。
-- 自行基于 `reasonix acp` 编写 ACP v1 客户端，走 stdio NDJSON；线路协议见
+- 使用终端（`reasonix-rs`、`reasonix-rs run`）、Studio 桌面应用或浏览器界面
+  （`reasonix-rs web`）。
+- 自行基于 `reasonix-rs acp` 编写 ACP v1 客户端，走 stdio NDJSON；线路协议见
   [ACP](./docs/ACP.md)。
 - 通过 DeepSeek Harness 以子智能体身份经 ACP 委派给 Reasonix
   （[DSH](./docs/DSH.md)）。
@@ -188,7 +202,7 @@ CLI 构建需要 **Go 1.25+**。模块固定了 `toolchain`，保持 `GOTOOLCHAI
 即可让 Go 自动下载对应工具链，也可以手动安装。
 
 ```sh
-make build      # -> bin/reasonix(.exe)
+make build      # -> bin/reasonix-rs(.exe)
 make cross      # -> dist/（darwin|linux|windows × amd64|arm64）
 ```
 
@@ -223,9 +237,9 @@ make studio-tauri-check           # Rust 外壳的 cargo check
 ### CLI / TUI
 
 ```sh
-reasonix setup                      # 配置 provider 和模型
-reasonix                            # 启动交互式会话
-reasonix run "把 main.go 里的 TODO 实现掉"
+reasonix-rs setup                      # 配置 provider 和模型
+reasonix-rs                            # 启动交互式会话
+reasonix-rs run "把 main.go 里的 TODO 实现掉"
 ```
 
 需要项目指令时，可在交互式会话中运行 `/init`。

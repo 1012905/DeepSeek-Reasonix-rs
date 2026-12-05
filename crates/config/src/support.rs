@@ -62,7 +62,7 @@ pub fn migrate_support_data(legacy_dir: &Path, new_dir: &Path) -> Vec<String> {
 
 /// Copies one file, keeping the mode it had. A file that read as mode 0 gets the
 /// owner-only default rather than an unreadable copy.
-fn copy_file(src: &Path, dst: &Path) -> io::Result<()> {
+pub(crate) fn copy_file(src: &Path, dst: &Path) -> io::Result<()> {
     let info = std::fs::metadata(src)?;
     let body = std::fs::read(src)?;
     if let Some(parent) = dst.parent() {
@@ -100,7 +100,7 @@ fn copy_file(src: &Path, dst: &Path) -> io::Result<()> {
 }
 
 /// Copies a tree, creating the destination with the source's own mode.
-fn copy_dir(src: &Path, dst: &Path) -> io::Result<()> {
+pub(crate) fn copy_dir(src: &Path, dst: &Path) -> io::Result<()> {
     #[cfg_attr(not(unix), allow(unused_variables))]
     let info = std::fs::metadata(src)?;
     let mut entries: Vec<PathBuf> = std::fs::read_dir(src)?

@@ -1,12 +1,12 @@
-//! End-to-end CLI contract tests for the `reasonix` binary.
+//! End-to-end CLI contract tests for the `reasonix-rs` binary.
 //!
-//! These drive the real binary (`CARGO_BIN_EXE_reasonix`), not the library,
+//! These drive the real binary (`CARGO_BIN_EXE_reasonix-rs`), not the library,
 //! so they pin the process-level contract: stdout bytes, stderr, exit codes.
 
 use std::process::Command;
 
 fn reasonix() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_reasonix"))
+    Command::new(env!("CARGO_BIN_EXE_reasonix-rs"))
 }
 
 fn run(args: &[&str]) -> (String, String, Option<i32>) {

@@ -119,6 +119,10 @@ pub enum Route {
         args: Vec<String>,
         flags: ParsedFlags,
     },
+    /// `import`: one-way data import from an upstream/previous install.
+    Import {
+        options: crate::import::ImportCliOptions,
+    },
     /// A generic subcommand whose verb and parsed flags travel together.
     Verb {
         command: String,
@@ -184,6 +188,7 @@ pub fn dispatch(args: &[String], info: &BuildInfo, env: &CliEnv) -> CliOutcome {
         "login" | "whoami" | "logout" => verbs_b::account_command(&cmd, rest),
         "remote" => verbs_b::remote_command(rest, env),
         "plugin" => verbs_a::plugin_command(rest),
+        "import" => import_command(rest),
         "subagent" => verbs_a::subagent_command(rest),
         "doctor" => verbs_a::doctor_command(rest),
         "report" => verbs_b::report_command(rest),
@@ -236,6 +241,28 @@ fn help_command() -> CliOutcome {
 
 fn init_hint() -> CliOutcome {
     CliOutcome::new(format!("{INIT_HINT}\n"), String::new(), 0, Route::Init)
+}
+
+/// `reasonix-rs import [--from <dir>] [--dry-run] [--only <category,...>]`.
+///
+/// Parsing is pure; the copy runs post-dispatch in [`crate::run_with_build_info`].
+fn import_command(rest: &[String]) -> CliOutcome {
+    match crate::import::parse_import_args(rest) {
+        Ok(options) => CliOutcome::new(
+            String::new(),
+            String::new(),
+            0,
+            Route::Import { options },
+        ),
+        Err(message) => CliOutcome::new(
+            String::new(),
+            format!("{message}\n\nusage: reasonix-rs import [--from <dir>] [--dry-run] [--only <category,...>]\n"),
+            crate::exit_codes::USAGE,
+            Route::Unknown {
+                command: "import".to_owned(),
+            },
+        ),
+    }
 }
 
 fn unknown_command(cmd: &str) -> CliOutcome {

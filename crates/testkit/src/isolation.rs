@@ -19,9 +19,9 @@ use crate::testscope::{self, HomeScope};
 /// The variables the isolation clears: an inherited explicit root would
 /// point the test back at the machine's own state.
 const CLEARED: [&str; 3] = [
-    "REASONIX_HOME",
-    "REASONIX_STATE_HOME",
-    "REASONIX_CACHE_HOME",
+    "REASONIX_RS_HOME",
+    "REASONIX_RS_STATE_HOME",
+    "REASONIX_RS_CACHE_HOME",
 ];
 
 /// The prefix of the disposable home.
@@ -218,21 +218,21 @@ mod tests {
     #[test]
     fn the_isolation_clears_the_inherited_root_overrides() {
         let _guard = testscope::serialise_home();
-        set_env("REASONIX_HOME", OsStr::new("/inherited/home"));
-        set_env("REASONIX_STATE_HOME", OsStr::new("/inherited/state"));
-        set_env("REASONIX_CACHE_HOME", OsStr::new("/inherited/cache"));
+        set_env("REASONIX_RS_HOME", OsStr::new("/inherited/home"));
+        set_env("REASONIX_RS_STATE_HOME", OsStr::new("/inherited/state"));
+        set_env("REASONIX_RS_CACHE_HOME", OsStr::new("/inherited/cache"));
         let isolation = isolate_user_state().unwrap();
-        assert!(std::env::var_os("REASONIX_HOME").is_none());
-        assert!(std::env::var_os("REASONIX_STATE_HOME").is_none());
-        assert!(std::env::var_os("REASONIX_CACHE_HOME").is_none());
+        assert!(std::env::var_os("REASONIX_RS_HOME").is_none());
+        assert!(std::env::var_os("REASONIX_RS_STATE_HOME").is_none());
+        assert!(std::env::var_os("REASONIX_RS_CACHE_HOME").is_none());
         drop(isolation);
-        assert_eq!(std::env::var("REASONIX_HOME").unwrap(), "/inherited/home");
+        assert_eq!(std::env::var("REASONIX_RS_HOME").unwrap(), "/inherited/home");
         assert_eq!(
-            std::env::var("REASONIX_STATE_HOME").unwrap(),
+            std::env::var("REASONIX_RS_STATE_HOME").unwrap(),
             "/inherited/state"
         );
         assert_eq!(
-            std::env::var("REASONIX_CACHE_HOME").unwrap(),
+            std::env::var("REASONIX_RS_CACHE_HOME").unwrap(),
             "/inherited/cache"
         );
         for key in CLEARED {

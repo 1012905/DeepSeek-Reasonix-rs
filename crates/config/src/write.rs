@@ -130,7 +130,7 @@ fn resolve_config_access_path(path: &Path, user_config: bool) -> Result<PathBuf,
         .unwrap_or_else(|| PathBuf::from("."));
     if project_root
         .file_name()
-        .is_some_and(|name| name == ".reasonix")
+        .is_some_and(|name| name == ".reasonix-rs")
         && logical
             .file_name()
             .is_some_and(|name| name == "reasonix.toml")
@@ -398,11 +398,11 @@ mod tests {
 
     #[test]
     fn a_nested_project_config_roots_at_the_workspace() {
-        // The `.reasonix/reasonix.toml` spelling roots at the workspace, not at
-        // the `.reasonix` directory.
+        // The `.reasonix-rs/reasonix.toml` spelling roots at the workspace, not at
+        // the `.reasonix-rs` directory.
         let dir = temp_dir("write-nested-root");
-        fs::create_dir_all(dir.join(".reasonix")).unwrap();
-        let path = dir.join(".reasonix").join("reasonix.toml");
+        fs::create_dir_all(dir.join(".reasonix-rs")).unwrap();
+        let path = dir.join(".reasonix-rs").join("reasonix.toml");
         let resolved = resolve_config_write_path(&path, false).expect("resolve");
         assert!(
             resolved.starts_with(fs::canonicalize(&dir).unwrap()) || resolved.starts_with(&dir)

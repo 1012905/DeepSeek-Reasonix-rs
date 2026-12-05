@@ -15,7 +15,7 @@ reviewed: 2026-10-17
 
 ## Purpose
 
-DeepSeek Harness (`dsh`) can delegate a task to any Agent Client Protocol agent through its `subagent-acp` provider. Reasonix speaks ACP with `reasonix acp`, so a Harness agent can hand work to Reasonix as a subagent with no code on either side, only configuration.
+DeepSeek Harness (`dsh`) can delegate a task to any Agent Client Protocol agent through its `subagent-acp` provider. Reasonix speaks ACP with `reasonix-rs acp`, so a Harness agent can hand work to Reasonix as a subagent with no code on either side, only configuration.
 
 The provider pairing was observed on `dsh` 0.2.1-rc.2 and
 `@deepseek-ai/dsh-subagent-acp` 0.2.1-rc.2 with a real model in the child
@@ -24,7 +24,7 @@ what holds against this Rust build.
 
 ## Preconditions
 
-1. Reasonix MUST be installed on the machine that runs `dsh`, and its model provider MUST be set up there: run `reasonix setup` once.
+1. Reasonix MUST be installed on the machine that runs `dsh`, and its model provider MUST be set up there: run `reasonix-rs setup` once.
 2. `reasonix` MUST be reachable by the command you configure (an absolute path is the safest).
 3. The provider key MUST live in Reasonix's own home (`<Reasonix home>/.env`, see [CONFIG_PATHS](./CONFIG_PATHS.md)). Reasonix does not read provider keys from environment variables, so the `env` block of the Harness row cannot supply one.
 4. The provider package version MUST equal the `dsh` version (`dsh --version`). Name it exactly: the `latest` tag points at an old `0.0.1-rc.1` and `next` may resolve to an older pre-release, and `dsh` refuses both as incompatible.
@@ -45,7 +45,7 @@ dsh plugin --profile <profile> add @deepseek-ai/dsh-subagent-acp@<dsh version>
       name: '@deepseek-ai/dsh-subagent-acp'
       config:
         providerName: reasonix
-        command: reasonix
+        command: reasonix-rs
         args: ['acp']
         permission: reject
     - id: tool-subagent-reasonix
@@ -127,7 +127,7 @@ The index entry pins a commit, so it is re-pinned whenever the package changes (
 | `command`, `args` | `subagent-acp` | What `dsh` spawns for every run. `['acp', '--model', '<name>']` selects the child model; `['acp', '--preset', 'delivery']` selects the execution setting. |
 | `cwd` | `subagent-acp` | Child workspace. Omitted: the delegating session's working directory. |
 | `permission` | `subagent-acp` | `reject` (default) or `allow`. See the next section. |
-| `env` | `subagent-acp` | Extra child environment, layered over a credential-scrubbed copy of the parent's. Use it for `REASONIX_HOME` when the child should use a different home. |
+| `env` | `subagent-acp` | Extra child environment, layered over a credential-scrubbed copy of the parent's. Use it for `REASONIX_RS_HOME` when the child should use a different home. |
 | `maxDepth` | `tool-subagent` | MUST be `provider-managed`. |
 
 ## Permission policy
@@ -155,7 +155,7 @@ Choosing `allow` MUST be a deliberate decision to let the Harness agent, and who
 
 ## Limits
 
-1. One fresh `reasonix acp` process per delegation; nothing from the parent conversation crosses, only the prompt text and the workspace path.
+1. One fresh `reasonix-rs acp` process per delegation; nothing from the parent conversation crosses, only the prompt text and the workspace path.
 2. The child accepts no follow-up messages.
 3. Only message text crosses back. The child's reasoning, tool traffic and plans stay in its own session.
 4. `dsh` advertises no filesystem or terminal client capability, so Reasonix reads and writes the workspace directly.

@@ -522,12 +522,12 @@ fn clean_root(root: &Path) -> PathBuf {
 }
 
 /// Go `ProjectConfigPaths`: the root-level `reasonix.toml`, then the nested
-/// `.reasonix/reasonix.toml`, in precedence order.
+/// `.reasonix-rs/reasonix.toml`, in precedence order.
 pub fn project_config_paths(root: &Path) -> Vec<PathBuf> {
     let root = clean_root(root);
     vec![
         root.join(PROJECT_CONFIG_FILE),
-        root.join(".reasonix").join(PROJECT_CONFIG_FILE),
+        root.join(".reasonix-rs").join(PROJECT_CONFIG_FILE),
     ]
 }
 
@@ -1460,7 +1460,7 @@ mod tests {
     fn project_config_path_prefers_root_then_nested_then_root_target() {
         let root = tempfile::tempdir().unwrap();
         let root_level = root.path().join("reasonix.toml");
-        let nested = root.path().join(".reasonix").join("reasonix.toml");
+        let nested = root.path().join(".reasonix-rs").join("reasonix.toml");
 
         assert_eq!(project_config_path(root.path()), root_level);
 

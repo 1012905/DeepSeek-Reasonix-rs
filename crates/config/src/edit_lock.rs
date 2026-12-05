@@ -132,7 +132,7 @@ pub fn config_edit_lock_registry_dir_for(
     let digest = Sha256::digest(identity.as_bytes());
     let suffix = format!("config-edits-{}", short_digest(&digest));
     match home {
-        Some(home) => Ok(home.join(".reasonix").join("locks").join(suffix)),
+        Some(home) => Ok(home.join(".reasonix-rs").join("locks").join(suffix)),
         None => {
             if cfg!(windows) {
                 return Err(EditLockError::HomeUnavailable);
@@ -397,7 +397,7 @@ mod tests {
         let dir = config_edit_lock_registry_dir_for("1000", Some(Path::new("/home/u"))).unwrap();
         let text = dir.to_string_lossy().replace(BACKSLASH, "/");
         assert!(
-            text.starts_with("/home/u/.reasonix/locks/config-edits-"),
+            text.starts_with("/home/u/.reasonix-rs/locks/config-edits-"),
             "{text}"
         );
         let suffix = text.rsplit('-').next().unwrap();
@@ -455,7 +455,7 @@ mod tests {
         )
         .unwrap();
         let text = dir.to_string_lossy().replace(BACKSLASH, "/");
-        assert!(text.starts_with("/home/u/.reasonix/locks/"), "{text}");
+        assert!(text.starts_with("/home/u/.reasonix-rs/locks/"), "{text}");
     }
 
     #[test]

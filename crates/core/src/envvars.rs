@@ -21,19 +21,19 @@ pub struct EnvVarSpec {
 /// The variables the kernel reads, and the desktop-side ones it does not.
 pub const KERNEL_ENV_VARS: &[EnvVarSpec] = &[
     EnvVarSpec {
-        name: "REASONIX_HOME",
+        name: "REASONIX_RS_HOME",
         meaning: "pins the user home: all config, state and cache live under it",
         source: "contract/config storage_roots.go",
         test_only: false,
     },
     EnvVarSpec {
-        name: "REASONIX_STATE_HOME",
+        name: "REASONIX_RS_STATE_HOME",
         meaning: "moves runtime state only: sessions, archives, memory",
         source: "contract/config storage_roots.go",
         test_only: false,
     },
     EnvVarSpec {
-        name: "REASONIX_CACHE_HOME",
+        name: "REASONIX_RS_CACHE_HOME",
         meaning: "pins the cache root; wins over the home's cache directory",
         source: "contract/config storage_roots.go",
         test_only: false,
@@ -296,9 +296,9 @@ mod tests {
     fn the_inventory_holds_every_declared_variable() {
         assert_eq!(KERNEL_ENV_VARS.len(), 36);
         let names: Vec<&str> = KERNEL_ENV_VARS.iter().map(|spec| spec.name).collect();
-        assert!(names.contains(&"REASONIX_HOME"));
-        assert!(names.contains(&"REASONIX_STATE_HOME"));
-        assert!(names.contains(&"REASONIX_CACHE_HOME"));
+        assert!(names.contains(&"REASONIX_RS_HOME"));
+        assert!(names.contains(&"REASONIX_RS_STATE_HOME"));
+        assert!(names.contains(&"REASONIX_RS_CACHE_HOME"));
         assert!(names.contains(&"REASONIX_AGENT_CHILD"));
         assert!(names.contains(&"REASONIX_LANG"));
         assert!(names.contains(&"REASONIX_SYSTEM_LANG"));
@@ -315,7 +315,7 @@ mod tests {
 
     #[test]
     fn declared_variables_are_recognised() {
-        assert!(is_kernel_env_var("REASONIX_HOME"));
+        assert!(is_kernel_env_var("REASONIX_RS_HOME"));
         assert!(is_kernel_env_var("REASONIX_TEST_HOME"));
         assert!(is_kernel_env_var("REASONIX_REMOTE_URL"));
         assert!(is_kernel_env_var("REASONIX_OTEL_ENDPOINT"));
@@ -339,7 +339,7 @@ mod tests {
     fn the_double_underscore_marks_test_only_overrides() {
         assert!(is_test_only_override("REASONIX_BASH_PATH__"));
         assert!(is_test_only_override("REASONIX_PATH__"));
-        assert!(!is_test_only_override("REASONIX_HOME"));
+        assert!(!is_test_only_override("REASONIX_RS_HOME"));
         let test_only: Vec<&str> = KERNEL_ENV_VARS
             .iter()
             .filter(|spec| spec.test_only)

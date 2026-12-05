@@ -36,7 +36,7 @@ pub const REGISTERED: &[&str] = &[
     "reasonix-serve",
     "reasonix-acp",
     "reasonix-assembly",
-    "reasonix",
+    "reasonix-rs",
     "reasonix-studio-host",
     "studio-manifest",
     TESTKIT,
@@ -166,7 +166,7 @@ pub fn policy(name: &str) -> Policy {
         ]),
         // Layer 9: binaries go through assembly; only the CLI binary names the
         // CLI frontend.
-        "reasonix" => Policy::Allowed(&["reasonix-assembly", "reasonix-cli"]),
+        "reasonix-rs" => Policy::Allowed(&["reasonix-assembly", "reasonix-cli"]),
         "reasonix-studio-host" => Policy::Allowed(&["reasonix-assembly"]),
         // Release-tool binary: it serializes the manifest format and links no
         // kernel crate.
@@ -439,7 +439,7 @@ mod tests {
     #[test]
     fn binaries_go_through_assembly_only() {
         let ok = check(&[manifest(
-            "reasonix",
+            "reasonix-rs",
             &[("dependencies", vec!["reasonix-assembly", "reasonix-cli"])],
         )]);
         assert!(ok.violations.is_empty());

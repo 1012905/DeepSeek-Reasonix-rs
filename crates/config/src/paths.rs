@@ -15,9 +15,9 @@ use crate::roots::{RootEnv, RootId};
 /// The variables the root chain reads (storage_roots.go cleanEnvDir plus the
 /// Go `os.User*Dir` probes).
 const ROOT_ENV_KEYS: [&str; 9] = [
-    "REASONIX_HOME",
-    "REASONIX_STATE_HOME",
-    "REASONIX_CACHE_HOME",
+    "REASONIX_RS_HOME",
+    "REASONIX_RS_STATE_HOME",
+    "REASONIX_RS_CACHE_HOME",
     "USERPROFILE",
     "HOME",
     "APPDATA",
@@ -143,38 +143,43 @@ pub fn os_user_cache_dir_in(env: &DirEnv) -> Option<PathBuf> {
     }
 }
 
+/// Windows/AppData folder name for this build's data root.
+const HOME_DIR_NAME_WINDOWS: &str = "reasonix-rs";
+/// POSIX dotfile folder name for this build's data root.
+const HOME_DIR_NAME_UNIX: &str = ".reasonix-rs";
+
 /// The OS cache location for this app (storage_roots.go osCacheBase). It reads
 /// no Reasonix variable on purpose: the locks root has to converge there even
 /// when two instances run under different profiles.
 pub fn os_cache_base_in(env: &DirEnv) -> PathBuf {
     if let Some(dir) = os_user_cache_dir_in(env) {
-        return dir.join("reasonix");
+        return dir.join(HOME_DIR_NAME_WINDOWS);
     }
     if cfg!(windows)
         && let Some(home) = env.home()
     {
-        return home.join("AppData").join("Local").join("reasonix");
+        return home.join("AppData").join("Local").join(HOME_DIR_NAME_WINDOWS);
     }
     PathBuf::new()
 }
 
-/// Where configuration lands when REASONIX_HOME is unset: the roaming profile
+/// Where configuration lands when REASONIX_RS_HOME is unset: the roaming profile
 /// on Windows, a dotfile directory elsewhere (storage_roots.go defaultHomeDir).
 pub fn default_home_dir_in(env: &DirEnv) -> PathBuf {
     if cfg!(windows) {
         if let Some(dir) = user_config_dir_in(env) {
-            return dir.join("reasonix");
+            return dir.join(HOME_DIR_NAME_WINDOWS);
         }
         return match env.home() {
-            Some(home) => home.join("AppData").join("Roaming").join("reasonix"),
+            Some(home) => home.join("AppData").join("Roaming").join(HOME_DIR_NAME_WINDOWS),
             None => PathBuf::new(),
         };
     }
     if let Some(home) = env.home() {
-        return home.join(".reasonix");
+        return home.join(HOME_DIR_NAME_UNIX);
     }
     match user_config_dir_in(env) {
-        Some(dir) => dir.join("reasonix"),
+        Some(dir) => dir.join(HOME_DIR_NAME_WINDOWS),
         None => PathBuf::new(),
     }
 }
@@ -373,17 +378,17 @@ pub fn auto_workspace_dir(config: &Config) -> PathBuf {
 }
 
 /// Go `config.ReasonixHomeDir()`: the data home the root chain resolves (the
-/// REASONIX_HOME pin, else the platform default). Empty when none can.
+/// REASONIX_RS_HOME pin, else the platform default). Empty when none can.
 pub fn reasonix_home_dir() -> PathBuf {
     RootEnv::process().dir(RootId::Home)
 }
 
-/// The state root: REASONIX_STATE_HOME, else the home root.
+/// The state root: REASONIX_RS_STATE_HOME, else the home root.
 pub fn reasonix_state_dir() -> PathBuf {
     RootEnv::process().dir(RootId::State)
 }
 
-/// The cache root: REASONIX_CACHE_HOME, else `<pinned home>/cache`, else the OS
+/// The cache root: REASONIX_RS_CACHE_HOME, else `<pinned home>/cache`, else the OS
 /// cache location.
 pub fn cache_dir() -> PathBuf {
     RootEnv::process().dir(RootId::Cache)
@@ -471,7 +476,7 @@ mod tests {
     fn the_primary_config_file_wins_when_it_exists() {
         let home = home_dir("primary");
         std::fs::write(home.join("config.toml"), "language = \"en\"\n").unwrap();
-        let binding = binding(env_with(&[("REASONIX_HOME", &home.to_string_lossy())]));
+        let binding = binding(env_with(&[("REASONIX_RS_HOME", &home.to_string_lossy())]));
         assert_eq!(
             binding.user_config_load_path(),
             clean_path(&home.join("config.toml"))
@@ -504,7 +509,7 @@ mod tests {
         let home = home_dir("pinned");
         let support = home_dir("pinned-support");
         let env = env_with(&[
-            ("REASONIX_HOME", &home.to_string_lossy()),
+            ("REASONIX_RS_HOME", &home.to_string_lossy()),
             ("USERPROFILE", &support.to_string_lossy()),
             ("HOME", &support.to_string_lossy()),
             ("APPDATA", &support.to_string_lossy()),
@@ -582,7 +587,7 @@ mod tests {
     fn auto_workspace_prefers_the_state_pin() {
         // storage_roots.go: the environment pin outranks the configuration and
         // the root's own default, so the auto workspace follows it.
-        let env = env_with(&[("REASONIX_STATE_HOME", "/state")]);
+        let env = env_with(&[("REASONIX_RS_STATE_HOME", "/state")]);
         let pinned = binding(env).with_storage(&BTreeMap::new());
         assert_eq!(
             pinned.auto_workspace_dir(),
@@ -612,9 +617,9 @@ mod tests {
             PathBuf::from("C:\\Users\\x")
                 .join("AppData")
                 .join("Roaming")
-                .join("reasonix")
+                .join("reasonix-rs")
         } else {
-            PathBuf::from("/h").join(".reasonix")
+            PathBuf::from("/h").join(".reasonix-rs")
         };
         assert_eq!(
             binding(env)
@@ -631,16 +636,16 @@ mod tests {
         let env = env_with(&[
             ("LOCALAPPDATA", "C:\\Users\\u\\AppData\\Local"),
             ("XDG_CACHE_HOME", "/users/u/.cache"),
-            ("REASONIX_HOME", "/ignored"),
-            ("REASONIX_CACHE_HOME", "/ignored"),
+            ("REASONIX_RS_HOME", "/ignored"),
+            ("REASONIX_RS_CACHE_HOME", "/ignored"),
         ]);
         let expected = if cfg!(windows) {
-            PathBuf::from("C:\\Users\\u\\AppData\\Local").join("reasonix")
+            PathBuf::from("C:\\Users\\u\\AppData\\Local").join("reasonix-rs")
         } else if cfg!(target_os = "macos") {
             // macOS reads ~/Library/Caches and the snapshot names no home.
             PathBuf::new()
         } else {
-            PathBuf::from("/users/u/.cache").join("reasonix")
+            PathBuf::from("/users/u/.cache").join("reasonix-rs")
         };
         assert_eq!(os_cache_base_in(&env), expected);
     }
@@ -664,8 +669,8 @@ mod tests {
         let cwd = PathBuf::from(if cfg!(windows) { "C:\\wd" } else { "/wd" });
         let env = DirEnv::with_vars(vars, cwd.clone());
         assert_eq!(env.var("UNRELATED"), "x");
-        assert_eq!(env.var("REASONIX_HOME"), "");
-        assert_eq!(env.var_clean("REASONIX_HOME"), None);
+        assert_eq!(env.var("REASONIX_RS_HOME"), "");
+        assert_eq!(env.var_clean("REASONIX_RS_HOME"), None);
         assert_eq!(
             env.var_clean("UNRELATED"),
             Some(cwd.join("x").to_string_lossy().into_owned())

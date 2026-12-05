@@ -21,7 +21,7 @@ reasonix --dir /path/to/project
 
 Running `reasonix` without a subcommand starts the interactive terminal UI;
 `reasonix tui` is the same command. Without a terminal, for example in a script
-or a pipe, it prints usage instead. Use `reasonix setup` first when no provider
+or a pipe, it prints usage instead. Use `reasonix-rs setup` first when no provider
 is configured.
 
 | Flag | Purpose |
@@ -61,9 +61,9 @@ same way.
 ## Configure providers
 
 ```sh
-reasonix setup                    # manage the user-global config
-reasonix setup --local            # manage ./reasonix.toml
-reasonix setup /path/to/config.toml
+reasonix-rs setup                    # manage the user-global config
+reasonix-rs setup --local            # manage ./reasonix.toml
+reasonix-rs setup /path/to/config.toml
 ```
 
 Local commands use `./reasonix.toml` when present, otherwise an existing
@@ -71,7 +71,7 @@ Local commands use `./reasonix.toml` when present, otherwise an existing
 to `setup --local`, `config compact-ratio --local`, and
 `config reasoning-language --local`.
 
-In an interactive terminal, `reasonix setup` is a staged provider manager. It
+In an interactive terminal, `reasonix-rs setup` is a staged provider manager. It
 lists configured providers and lets you:
 
 - add OpenAI-compatible or Anthropic-compatible providers;
