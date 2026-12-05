@@ -112,8 +112,8 @@ fn required_u64(obj: &serde_json::Map<String, Value>, field: &str) -> Result<u64
     }
 }
 
-/// The platform key this machine can install. Only `windows-x86_64` is part of
-/// the frozen schema; other targets report `unknown` and resolve to no package.
+/// The platform key this machine can install. Unrecognized targets report
+/// `unknown` and resolve to no package.
 pub fn current_platform_key() -> &'static str {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("windows", "x86_64") => "windows-x86_64",
