@@ -1257,9 +1257,11 @@ dependencies = [
  "base64",
  "bcrypt",
  "bytes",
+ "chrono",
  "criterion",
  "getrandom 0.3.4",
  "hmac",
+ "http-body",
  "hyper",
  "hyper-util",
  "reasonix-agent",
@@ -1270,6 +1272,8 @@ dependencies = [
  "reasonix-session",
  "reasonix-state",
  "reasonix-tools",
+ "ring",
+ "rustls",
  "ruzstd",
  "serde",
  "serde_ignored",
@@ -1278,9 +1282,11 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
+ "tokio-rustls",
  "tokio-stream",
  "tower",
  "tracing",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -1659,16 +1665,6 @@ checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "studio-manifest"
-version = "0.10.0"
-dependencies = [
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
 ]
 
 [[package]]

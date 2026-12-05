@@ -3,9 +3,11 @@ run-name: Release Studio ${{ github.ref_name }}
 
 # Studio's release line: a studio-v* tag builds the Tauri shell around the Rust
 # host on each platform, minisign-signs every artifact with the key whose public
-# half is compiled into the client (update.PublicKey), and publishes the
-# rollback catalog as the latest release's versions.json asset. Check-only:
-# nothing here enables automatic installation.
+# half is compiled into the client, and publishes the new Rust client's update
+# catalog as `latest.json` on the release. The retired Go client's
+# `versions.json` index is deliberately NOT published: an old client that
+# cannot read its index stops at a read error instead of auto-upgrading onto a
+# new application identifier. Check-only: nothing here installs automatically.
 on:
   push:
     tags: ['studio-v*']
@@ -269,32 +271,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/studio-release-notes.mjs "release-notes/studio/${VERSION#v}.md" "$RUNNER_TEMP/version-notes.md"
 
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-
-      - name: Build the manifest generator
-        run: cargo build --release -p studio-manifest
-
-      - name: Generate manifest
+      - name: Generate and validate the update catalog (latest.json)
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
-        run: ./target/release/studio-manifest dist "$VERSION" "$TAG"
+          NOTES_URL: https://github.com/${{ github.repository }}/releases/download/${{ needs.resolve.outputs.tag }}/notes.md
+        run: |
+          set -euo pipefail
+          node scripts/studio-update-manifest.mjs dist "$VERSION" "$TAG" "$NOTES_URL" dist/latest.json
+          node scripts/validate-studio-update-manifest.mjs dist/latest.json "$VERSION"
 
-      - name: Publish the GitHub release and the catalog
+      - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           cp "$RUNNER_TEMP/version-notes.md" dist/notes.md
-          # The catalog holder is resolved before this release can take the
-          # latest slot, so the merge reads the catalog that is published now.
-          holder="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2>/dev/null || true)"
-          work="$(mktemp -d)"
-          source=-
-          if [ -n "$holder" ]; then
-            if gh release download "$holder" --repo "$GITHUB_REPOSITORY" --pattern versions.json --dir "$work" 2>/dev/null; then
-              source="$work/versions.json"
-            fi
-          fi
           decided="$(git tag -l 'studio-v*' | bash scripts/studio-release-flags.sh "$TAG" "$CANDIDATE")"
           mapfile -t flags <<<"$decided"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
@@ -304,26 +295,25 @@ jobs:
             gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \
               --title "Reasonix Studio $VERSION" --notes-file dist/notes.md "${flags[@]}"
           fi
-          # A candidate is published so it can be installed from its own
-          # manifest and tested, but it never enters the catalog.
-          if [ "$CANDIDATE" = "true" ]; then
-            echo "$TAG published as a prerelease; the catalog stays at its released version"
-            exit 0
-          fi
-          mkdir -p "$work/next"
-          notes_url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/notes.md"
-          bash scripts/update-versions-index.sh "$source" "$VERSION" "$TAG" studio \
-            "$(date -u +%Y-%m-%dT%H:%M:%SZ)" 20 "$notes_url" > "$work/next/versions.json"
-          jq -e --arg v "$VERSION" '.versions | map(select(.version == $v)) | length == 1' "$work/next/versions.json" >/dev/null
-          # The catalog rides on whichever release holds the latest slot after
-          # this publication: recovering an older tag must not move it.
-          target="$holder"
-          for flag in "${flags[@]}"; do
-            if [ "$flag" = "--latest" ]; then target="$TAG"; fi
-          done
-          if [ -z "$target" ]; then
-            echo "::error::no release holds the latest slot, so the catalog has nowhere to live"
+          echo "$TAG published"
+
+      - name: Post-publish catalog self-check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          latest="https://github.com/$REPO/releases/latest/download/latest.json"
+          legacy_index="https://github.com/$REPO/releases/latest/download/versions.json"
+          # latest.json must parse and report this release's version.
+          curl -fsSL "$latest" -o "$RUNNER_TEMP/latest.json"
+          node scripts/validate-studio-update-manifest.mjs "$RUNNER_TEMP/latest.json" "$VERSION"
+          # The retired Go client's index must NOT be published: a 404 keeps
+          # old clients from auto-upgrading onto the new application identifier.
+          code="$(curl -s -o /dev/null -w '%{http_code}' "$legacy_index")"
+          if [ "$code" != "404" ]; then
+            echo "::error::versions.json must 404, got HTTP $code"
             exit 1
           fi
-          gh release upload "$target" "$work/next/versions.json" --clobber --repo "$GITHUB_REPOSITORY"
-          echo "Studio catalog -> $VERSION on $target"
+          echo "self-check ok: latest.json=$VERSION, versions.json=404"

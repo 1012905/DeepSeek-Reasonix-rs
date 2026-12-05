@@ -68,6 +68,13 @@ mod tests {
         "/memory/proactive",
         "/trajectory",
         "/extensions/surfaces",
+        // Desktop auto-update surface (host-mounted by this crate).
+        "/studio/versions",
+        "/studio/versions/{version}/notes",
+        "/update/install",
+        "/update/cancel",
+        "/update/restart",
+        "/update/health",
     ];
 
     /// Proxy prefixes frozen stale by contract §6 / §8.1: no kernel route in

@@ -1,0 +1,202 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-12-06
+---
+
+# Auto-update
+
+The desktop Studio client can check a fixed release catalog, verify a
+downloaded artifact, stage it, and swap the active copy over a verified
+backup. This document covers the security boundaries, the HTTP surface, the
+release pipeline, and the split between the Rust client's catalog and the
+retired Go client's index.
+
+## Scope and rollout
+
+- Auto-update is on by default, but it only applies to the Rust client from
+  `0.10.0` onward.
+- The jump from the retired `0.3.0` Go build to `0.10.0` stays manual: the
+  application identifier changed, so an automatic upgrade would install a
+  second application rather than replace the first.
+- The first check runs about 30 seconds after startup (after the first
+  screen), then repeats on a 6-hour interval.
+- The interval can be changed or the checker turned off in settings. When
+  auto-update is disabled, the updater makes no background requests and shows
+  no update prompt.
+- There is no telemetry and no third-party update source. Network access for
+  updates follows the system proxy settings.
+
+## Update source and trust boundary
+
+The only catalog the Rust client reads is:
+
+```
+https://github.com/1012905/DeepSeek-Reasonix-rs/releases/latest/download/latest.json
+```
+
+Artifact URLs are dialed only when their host is on the allow-list:
+
+- `github.com`
+- `objects.githubusercontent.com`
+- `release-assets.githubusercontent.com`
+
+Everything else is refused at the boundary before bytes are read. Plain HTTP
+is rejected except for an explicit loopback drill mode that production never
+enables.
+
+### Verification order
+
+An artifact is trusted only after all of these hold:
+
+1. **SHA-256** matches the digest recorded in the catalog. A mismatch
+   refuses the install.
+2. **minisign signature** verifies against the release public key embedded
+   in the client. A missing signature, a wrong key id, a tampered artifact,
+   or a bad signature all refuse the install. The HashEdDSA prehash
+   algorithm is not supported and is refused rather than faked.
+3. **Size** is bounded: the catalog's size claim is enforced, and a hard
+   cap stops oversized downloads regardless of what the catalog says.
+4. The download honors a stall timeout and a cancel flag; a cancelled move
+   removes whatever it staged, leaving no half package behind.
+
+There is no bypass for a failed signature check. The minisign **private**
+key exists only as a CI secret; this repository embeds only its public half.
+If the signing secret were unavailable, a release would fail signing rather
+than ship an unverifiable artifact.
+
+### Install and rollback model
+
+- A verified artifact lands in `staging/`, the active copy moves to
+  `backup/`, and the staged copy takes the active slot. The previous copy is
+  retained for rollback.
+- A failed apply rolls the backup copy back. The previous version is never
+  deleted by a failed update.
+- A downgrade is refused unless the caller explicitly asks for a rollback.
+- Staging, the backup copy, and install slots live under an `updates/`
+  directory beside the running executable; the updater never writes to the
+  old `~/.reasonix` location.
+- Paths are derived at runtime from the current executable rather than
+  hard-coded install directories or executable names.
+
+## HTTP surface
+
+The host injects the updater into the hub router; the frontend calls these
+routes from `desktop-tauri/src/port/sse.ts`.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/studio/versions` | Version hub: current build, latest release, entries, whether a newer one exists. Cached with an `ETag` (`If-None-Match`). |
+| GET | `/studio/versions/{version}/notes` | Release notes for one published version. |
+| POST | `/update/install` | Start a background install for a version. Body `{version, rollback?}`. Answers `202` once the move is under way. |
+| GET | `/update/install` | Poll progress: phase, bytes received/total, failure code and detail. |
+| POST | `/update/cancel` | Stop the running download and clean staging. Body `{version}`. |
+| POST | `/update/restart` | Restart into the verified release once the user allows it. Body `{version, force?}`. The client does not restart silently; with a turn in flight it waits for the turn to finish. |
+| POST | `/update/health` | Report the running version and the last recorded outcome. |
+
+Failure codes ride the typed refusal envelope so the panel can classify
+the cause: network unreachable, interrupted download, bad signature/hash,
+full disk, or no published package. The panel shows a readable reason
+instead of a generic "version information unavailable" message.
+
+## Release pipeline
+
+`.github/workflows/release-studio-tauri.yml` builds the Tauri shell per
+platform, minisign-signs every artifact, and publishes the release.
+
+The update catalog is generated after signing:
+
+- `scripts/studio-update-manifest.mjs` walks the signed artifacts, computes
+  each SHA-256, reads its `.minisig`, and writes `latest.json` in the frozen
+  schema:
+
+  ```json
+  {
+    "version": "0.10.0",
+    "notes": "https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-v0.10.0/notes.md",
+    "pub_date": "2026-12-06T00:00:00Z",
+    "platforms": {
+      "windows-x86_64": {
+        "url": "https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-v0.10.0/ReasonixStudio-windows-amd64-installer.exe",
+        "sha256": "<64-hex>",
+        "signature": "https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-v0.10.0/ReasonixStudio-windows-amd64-installer.exe.minisig",
+        "size": 0
+      }
+    }
+  }
+  ```
+
+  The platform key stays `windows-x86_64`; the artifact file name is read
+  from the actual built product rather than hard-coded.
+- `scripts/validate-studio-update-manifest.mjs` parses the catalog, asserts
+  the version matches the release tag, and checks every platform entry has a
+  URL, digest, signature, and positive size. The job fails before publishing
+  if any check does not hold.
+
+A post-publish self-check re-reads the published assets:
+
+- `latest.json` parses and reports the release version.
+- `versions.json` returns `404`.
+
+## The two manifests: why `versions.json` is deliberately not published
+
+There are two update clients in this project's history:
+
+- **New Rust client** reads `latest.json` on the latest release. That is the
+  catalog this updater consumes.
+- **Retired Go client** (`0.3.0` and earlier) reads `versions.json`, an
+  index of published versions and per-version manifests. That index was the
+  old upgrade/rollback directory.
+
+The Go index parser does **not** filter by channel: the `channel` field is
+deserialized but never read back when deciding what to offer or roll back
+to. Filtering on `"channel": "studio"` therefore cannot stop an old client
+from seeing a newer entry.
+
+Why the index is withheld:
+
+- If `0.10.0` were listed, a `0.3.0` client would be offered the upgrade.
+- The application identifier changed. That upgrade would install a second
+  application instead of replacing the first.
+- The release line therefore does **not** publish a `versions.json` asset at
+  all.
+- An old client that cannot read its index stops at a read error; it is
+  never guided onto the new identifier.
+
+The public `studio-v0.3.0` release (its 17 signed assets, including
+minisigs) is left untouched by this pipeline.
+
+### Restoring old-client upgrades later
+
+To support the Go build again later:
+
+- Restore a `versions.json` index listing only versions the old client may
+  reach.
+- Point each entry's `manifest` at that tag's own `latest.json`.
+- Keep the channel field as a non-filtering record.
+- Add a CI assertion that the index never lists a release the old client
+  must not adopt.
+
+## Boundaries of this change
+
+- The end-to-end drill in this branch used a throwaway minisign keypair
+  against a local static mirror; the private key stayed in a temporary
+  directory and was not committed. A real signed-asset install through the
+  GitHub release path has not been exercised in this PR.
+- The production host builds the `Updater` in `prepare` and injects it into
+  `RouterConfig.updater`; the update routes mount on every host launch. The
+  install root is derived from the running executable's parent directory
+  (`<install-dir>/updates`); no install directory or executable name is
+  hard-coded.
+- The background checker runs one check 30 s after startup, then every 6 h.
+  The master switch defaults on; when off, the loop issues no request. The
+  persisted setting that flips the switch and changes the interval lands with
+  the host settings slice; the kernel exposes the toggle and interval config.
+- Offline or missing-asset answers still carry the running version plus a
+  structured reason; the panel does not degrade to a "no install" state.
+- The successor-process relaunch boundary is owned by the desktop shell. The
+  Rust kernel records the pending relaunch; the shell starts the successor
+  from the current executable path, without hard-coding an executable name.
+- Delta updates are not implemented here; every verified move stages the
+  full artifact.
