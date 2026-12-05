@@ -1,3 +1,10 @@
+---
+owner: @1012905
+backup: @esengine
+status: active
+reviewed: 2026-12-06
+---
+
 # Long-session performance
 
 Numbers below come from `desktop-tauri/src/ui/Transcript.perf.test.ts`, which

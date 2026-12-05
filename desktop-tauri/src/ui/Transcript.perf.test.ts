@@ -60,7 +60,7 @@ async function measureMount(count: number) {
   const items = Array.from({ length: count }, (_, i) => user(i));
   // One warm-up render so JIT/module transform cost is not charged to the median.
   {
-    const warm = render(Transcript, { props: base(items) as never });
+    render(Transcript, { props: base(items) as never });
     await nextTick();
     cleanup();
   }
