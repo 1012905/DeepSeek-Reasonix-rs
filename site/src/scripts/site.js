@@ -15,9 +15,12 @@ import { initMobileNav } from './mobile-nav.js';
   /* Sticky nav shadow */
   const nav = document.querySelector('.nav');
   if (nav) {
-    const onScroll = () => nav.classList.toggle('scrolled', window.scrollY > 12);
-    window.addEventListener('scroll', onScroll, { passive: true });
-    onScroll();
+    const sync = () => {
+      const scrolled = window.scrollY > 12;
+      if (nav.classList.contains('scrolled') !== scrolled) nav.classList.toggle('scrolled', scrolled);
+    };
+    window.addEventListener('scroll', sync, { passive: true });
+    requestAnimationFrame(sync);
   }
 
   /* Terminal playback */
@@ -37,31 +40,47 @@ import { initMobileNav } from './mobile-nav.js';
     setTimeout(fire, 350 + Math.max(0, lines.length - 2) * 520);
   };
 
-  /* Reveal-on-scroll */
+  /* Reveal-on-scroll. IntersectionObserver keeps geometry reads out of the
+     load task; the previous sweep forced a full-document layout at startup. */
   const revealEls = Array.from(document.querySelectorAll('.reveal'));
-  const inView = (el, factor) => el.getBoundingClientRect().top < window.innerHeight * (factor || 0.95);
-  const sweep = () => {
-    revealEls.forEach((el) => {
-      if (!el.classList.contains('in') && inView(el, 0.95)) el.classList.add('in');
-    });
-    if (term && !played && inView(term, 0.85)) playTerm();
-  };
-  let sweepQueued = false;
-  const queueSweep = () => {
-    if (sweepQueued) return;
-    sweepQueued = true;
-    requestAnimationFrame(() => {
-      sweepQueued = false;
-      sweep();
-    });
-  };
-  window.addEventListener('scroll', queueSweep, { passive: true });
-  window.addEventListener('resize', queueSweep, { passive: true });
-  sweep();
-  window.addEventListener('load', queueSweep);
-  setTimeout(sweep, 400);
+  if (revealEls.length) {
+    if ('IntersectionObserver' in window) {
+      /* Observe section containers, not every card: this keeps the observer
+         from forcing skipped content-visibility sections to render. */
+      const groups = new Map();
+      revealEls.forEach((el) => {
+        const host = el.closest('section, .cta, .site-foot') || el;
+        if (!groups.has(host)) groups.set(host, []);
+        groups.get(host).push(el);
+      });
+      const revealObserver = new IntersectionObserver((entries) => {
+        entries.forEach((entry) => {
+          if (!entry.isIntersecting) return;
+          (groups.get(entry.target) || [entry.target]).forEach((el) => el.classList.add('in'));
+          revealObserver.unobserve(entry.target);
+        });
+      }, { rootMargin: '0px 0px -6% 0px', threshold: 0.01 });
+      groups.forEach((_, host) => revealObserver.observe(host));
+    } else {
+      revealEls.forEach((el) => el.classList.add('in'));
+    }
+  }
+
+  if (term) {
+    if ('IntersectionObserver' in window) {
+      const termObserver = new IntersectionObserver((entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        termObserver.disconnect();
+        playTerm();
+      }, { threshold: 0.45 });
+      termObserver.observe(term);
+    } else {
+      playTerm();
+    }
+  }
 
   /* Copy buttons: one code path for every [data-copy] on the site. */
+  const status = document.getElementById('rx-status');
   document.querySelectorAll('[data-copy]').forEach((button) => {
     const original = button.textContent;
     button.addEventListener('click', async () => {
@@ -83,9 +102,11 @@ import { initMobileNav } from './mobile-nav.js';
       }
       button.classList.toggle('copied', ok);
       button.textContent = ok ? 'Copied' : 'Copy failed';
+      if (status) status.textContent = ok ? '已复制到剪贴板' : '复制失败，请手动选择命令';
       setTimeout(() => {
         button.classList.remove('copied');
         button.textContent = original;
+        if (status) status.textContent = '';
       }, 1600);
     });
   });
@@ -136,7 +157,8 @@ import { initMobileNav } from './mobile-nav.js';
 
   /* Docs table of contents: highlight the section in view. */
   const tocLinks = Array.from(document.querySelectorAll('.doc-toc a'));
-  if (tocLinks.length && 'IntersectionObserver' in window) {
+  const tocWanted = window.matchMedia('(min-width: 761px)').matches;
+  if (tocWanted && tocLinks.length && 'IntersectionObserver' in window) {
     const targets = tocLinks
       .map((link) => document.getElementById(decodeURIComponent(link.hash.slice(1))))
       .filter(Boolean);
@@ -148,4 +170,23 @@ import { initMobileNav } from './mobile-nav.js';
     }, { rootMargin: '-90px 0px -70% 0px', threshold: 0 });
     targets.forEach((t) => observer.observe(t));
   }
+  /* Deep links: content-visibility keeps estimated heights, which makes the
+     browser land short of a far target. Render everything, then correct the
+     scroll so the heading sits just below the fixed header. */
+  const settleHash = () => {
+    if (!window.location.hash) {
+      document.documentElement.classList.remove('anchored');
+      return;
+    }
+    document.documentElement.classList.add('anchored');
+    const target = document.getElementById(decodeURIComponent(window.location.hash.slice(1)));
+    if (!target) return;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const header = document.querySelector('.nav')?.getBoundingClientRect().height || 68;
+      const top = target.getBoundingClientRect().top + window.scrollY - header - 18;
+      window.scrollTo({ top: Math.max(0, top), behavior: 'auto' });
+    }));
+  };
+  settleHash();
+  window.addEventListener('hashchange', settleHash);
 })();

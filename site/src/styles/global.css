@@ -2,50 +2,8 @@
 @import '@fontsource-variable/inter';
 @import '@fontsource-variable/jetbrains-mono';
 
-:root {
-  color-scheme: light;
-  --acc-1: #4f9dff;
-  --acc-2: #7a6bff;
-  --acc-3: #c46bff;
-  --accent: oklch(0.55 0.17 257);
-  --accent-deep: oklch(0.48 0.17 257);
-  --accent-line: color-mix(in oklch, var(--accent) 30%, var(--line));
-  --accent-soft: color-mix(in oklch, var(--accent) 8%, var(--bg));
-  --bg: #ffffff;
-  --bg-soft: oklch(0.976 0.0025 247);
-  --ink: oklch(0.21 0.006 260);
-  --ink-2: oklch(0.45 0.008 260);
-  --ink-3: oklch(0.6 0.008 260);
-  --line: oklch(0.905 0.004 247);
-  --card: #ffffff;
-  --term-bg: oklch(0.21 0.006 260);
-  --term-edge: oklch(0.31 0.008 260);
-  --radius: 13px;
-  --radius-sm: 9px;
-  --shadow-1: 0 1px 2px oklch(0.35 0.01 260 / 0.08);
-  --shadow-2: 0 1px 2px oklch(0.35 0.01 260 / 0.06), 0 12px 32px -16px oklch(0.35 0.01 260 / 0.24);
-  --font-sans: "Inter Variable", "Inter", "Helvetica Neue", "PingFang SC", "Microsoft YaHei", sans-serif;
-  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", "SF Mono", Menlo, monospace;
-  --ease: cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --accent: oklch(0.66 0.16 257);
-  --accent-deep: oklch(0.73 0.14 257);
-  --accent-soft: color-mix(in oklch, var(--accent) 16%, var(--bg));
-  --bg: oklch(0.19 0.006 260);
-  --bg-soft: oklch(0.225 0.008 260);
-  --ink: oklch(0.93 0.004 260);
-  --ink-2: oklch(0.78 0.008 260);
-  --ink-3: oklch(0.63 0.008 260);
-  --line: oklch(0.31 0.008 260);
-  --card: oklch(0.222 0.008 260);
-  --term-bg: oklch(0.155 0.005 260);
-  --term-edge: oklch(0.28 0.008 260);
-  --shadow-1: 0 1px 2px oklch(0 0 0 / 0.3);
-  --shadow-2: 0 1px 2px oklch(0 0 0 / 0.28), 0 12px 32px -16px oklch(0 0 0 / 0.6);
-}
+/* Design tokens (colour, spacing, radii, shadows, type, layout) live in
+   tokens.css and are loaded first. This file only consumes them. */
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
 

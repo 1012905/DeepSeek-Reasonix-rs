@@ -108,30 +108,95 @@ const browser = await chromium.launch();
   await context.close();
 }
 
-// --- Mobile: navigation, overflow, touch targets ----------------------------
-{
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+// --- Mobile: navigation, overflow, touch targets, anchors --------------------
+for (const width of [360, 375, 390]) {
+  const context = await browser.newContext({ viewport: { width, height: 844 }, isMobile: true, hasTouch: true });
   const page = await context.newPage();
   await page.goto(HOME, { waitUntil: 'networkidle' });
 
   const toggle = page.locator('.nav-menu-toggle');
-  check('mobile menu button exists', (await toggle.count()) === 1);
+  check(`mobile menu button exists (${width})`, (await toggle.count()) === 1);
   await toggle.click();
   await page.waitForTimeout(150);
   const open = await page.evaluate(() => ({
     expanded: document.querySelector('.nav-menu-toggle')?.getAttribute('aria-expanded'),
     visibleLinks: Array.from(document.querySelectorAll('.mobile-nav-links a')).filter((a) => a.getBoundingClientRect().height > 0).length,
+    focus: document.activeElement?.className,
+    inert: document.querySelector('main')?.hasAttribute('inert'),
   }));
-  check('mobile menu opens with links', open.expanded === 'true' && open.visibleLinks >= 3, JSON.stringify(open));
+  check(`mobile menu opens with links (${width})`, open.expanded === 'true' && open.visibleLinks >= 3, JSON.stringify(open));
+  check(`drawer focuses its close button (${width})`, String(open.focus).includes('mobile-nav-close'), String(open.focus));
+  check(`drawer makes the page inert (${width})`, open.inert === true, String(open.inert));
 
   await page.keyboard.press('Escape');
   await page.waitForTimeout(300);
-  const closed = await page.evaluate(() => document.querySelector('.nav-menu-toggle')?.getAttribute('aria-expanded'));
-  check('mobile menu closes with Escape', closed === 'false', String(closed));
+  const closed = await page.evaluate(() => ({
+    expanded: document.querySelector('.nav-menu-toggle')?.getAttribute('aria-expanded'),
+    inert: document.querySelector('main')?.hasAttribute('inert'),
+  }));
+  check(`mobile menu closes with Escape (${width})`, closed.expanded === 'false' && closed.inert === false, JSON.stringify(closed));
 
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-  check('no horizontal scroll at 390', overflow <= 0, `${overflow}px`);
+  check(`no horizontal scroll at ${width}`, overflow <= 0, `${overflow}px`);
 
+  const targets = await page.evaluate(() => {
+    const selector = '.btn, .brand, .nav-menu-toggle, .mobile-nav-close, .ip-tab, [data-copy], .lang-switch a, .theme-switch button, .mobile-nav-links a, .mobile-nav-lang, .foot-cols a';
+    return Array.from(document.querySelectorAll(selector))
+      .filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
+      })
+      .map((el) => ({ label: el.className || el.tagName, w: Math.round(el.getBoundingClientRect().width), h: Math.round(el.getBoundingClientRect().height) }))
+      .filter((t) => t.h < 44 || t.w < 44);
+  });
+  check(`controls meet 44px targets (${width})`, targets.length === 0, JSON.stringify(targets.slice(0, 4)));
+
+  await page.evaluate(() => { window.location.hash = '#product'; });
+  await page.waitForTimeout(700);
+  const anchor = await page.evaluate(() => {
+    const header = document.querySelector('.nav')?.getBoundingClientRect();
+    const target = document.querySelector('#product')?.getBoundingClientRect();
+    return { gap: Math.round((target?.top || 0) - (header?.bottom || 0)) };
+  });
+  check(`anchor clears the fixed header (${width})`, anchor.gap >= 8 && anchor.gap <= 40, `${anchor.gap}px`);
+
+  await context.close();
+}
+
+// --- Docs: wide tables and code scroll inside the page ----------------------
+for (const width of [360, 390]) {
+  const context = await browser.newContext({ viewport: { width, height: 844 }, isMobile: true, hasTouch: true });
+  const page = await context.newPage();
+  await page.goto(`${HOME}docs/guide/`, { waitUntil: 'networkidle' });
+  // Sections below the fold are content-visibility:auto; bring the first
+  // table and first code block into view before measuring their scroll boxes.
+  const firstTable = page.locator('.table-scroll').first();
+  if (await firstTable.count()) await firstTable.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(150);
+  const tableState = await page.evaluate(() => {
+    const table = document.querySelector('.table-scroll');
+    return {
+      overflow: document.documentElement.scrollWidth - window.innerWidth,
+      tables: document.querySelectorAll('.table-scroll').length,
+      tableScrolls: !!table && table.scrollWidth > table.clientWidth,
+      tableFocusable: table?.tabIndex === 0,
+    };
+  });
+  const firstPre = page.locator('.prose pre').first();
+  if (await firstPre.count()) await firstPre.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(150);
+  const preState = await page.evaluate(() => {
+    const pre = document.querySelector('.prose pre');
+    return {
+      overflow: document.documentElement.scrollWidth - window.innerWidth,
+      preScrolls: !!pre && pre.scrollWidth > pre.clientWidth,
+      preFocusable: pre?.tabIndex === 0,
+    };
+  });
+  const docs = { ...tableState, ...preState };
+  check(`docs tables scroll in place (${width})`, docs.tables > 0 && docs.tableScrolls && docs.tableFocusable, JSON.stringify(docs));
+  check(`docs code scrolls in place (${width})`, docs.preScrolls && docs.preFocusable, JSON.stringify(docs));
+  check(`docs page never scrolls sideways (${width})`, docs.overflow <= 0, `${docs.overflow}px`);
   await context.close();
 }
 
