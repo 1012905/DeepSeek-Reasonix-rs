@@ -74,6 +74,12 @@ export default defineComponent((props: Props) => {
   const sw = useSessionSwitch();
   const flights = new Map<string, ReturnType<HubPort["open"]>>();
   const error = ref("");
+  // The last refused open — a new conversation or a resumed session — and the
+  // target it asked for. A refused open publishes no runtime, so without this
+  // record the empty pane area could only render a dead shell: the card below
+  // names the diagnosable reason and retries the same request. New-conversation
+  // and resume write through this one record, not two failure paths.
+  const openFailure = ref<{ reason: string; root?: string; sessionPath?: string } | null>(null);
   const busy = ref(true);
   const rail = ref(true);
   const railW = ref(widthOf(RAIL));
@@ -162,6 +168,15 @@ export default defineComponent((props: Props) => {
 
   const fail = (e: unknown) => {
     error.value = reason(e);
+  };
+
+  // Shared by the new-conversation and resume open paths: the reason reaches
+  // the errbar through `fail`, and the recorded target lets the empty-state
+  // card retry the same open instead of leaving an untraceable shell.
+  const recordOpenFailure = (e: unknown, target: { root?: string; sessionPath?: string }) => {
+    const shown = reason(e);
+    error.value = shown;
+    openFailure.value = { reason: shown, root: target.root, sessionPath: target.sessionPath };
   };
 
   // Paint is the only writer of documentElement's dataset: theme, contrast,
@@ -286,6 +301,7 @@ export default defineComponent((props: Props) => {
       const list = await props.hub.runtimes();
       await loadTree();
       runtimes.value = list;
+      if (list.length > 0) openFailure.value = null;
       if (!list.some((rt) => rt.id === active.value)) active.value = list[0]?.id ?? "";
       busy.value = false;
       markSettled();
@@ -304,10 +320,11 @@ export default defineComponent((props: Props) => {
     busy.value = true;
     try {
       const rt = await props.hub.open(root ? { root } : {});
+      openFailure.value = null;
       await refresh();
       active.value = rt.id;
     } catch (e) {
-      fail(e);
+      recordOpenFailure(e, { root });
     } finally {
       busy.value = false;
     }
@@ -345,13 +362,24 @@ export default defineComponent((props: Props) => {
         active.value = rt.id;
         sw.landed(ticket);
       }
+      openFailure.value = null;
       await refresh();
     } catch (e) {
-      fail(e);
+      recordOpenFailure(e, target);
     } finally {
       sw.end(ticket);
       busy.value = false;
     }
+  }
+
+  /** Re-run the open that just refused. The recorded target decides whether this
+   *  was a new conversation or a resumed session, so the empty-state card never
+   *  branches on which surface asked; one retry path covers both. */
+  function retryOpen(): void {
+    const failed = openFailure.value;
+    if (!failed) return;
+    if (failed.sessionPath) void openPane({ sessionPath: failed.sessionPath, root: failed.root });
+    else void startConversation(failed.root);
   }
 
   const branchSession = useBranchSession({ panePorts: ports, runtimes, runsRef: runs, openPane });
@@ -637,7 +665,15 @@ export default defineComponent((props: Props) => {
             onReorder: reorderPane,
           }),
           h("div", { class: "panes", "aria-busy": busy.value || sw.pending || undefined }, runtimes.value.length === 0
-            ? [h("div", { class: "panes-empty" }, [
+            ? [openFailure.value
+              ? h("div", { class: "panes-empty", "data-open-failure": "" }, [
+                  h("span", { class: "mk", "aria-hidden": "true" }, [h(StudioIcon, { name: "chat" })]),
+                  h("p", { class: "t" }, t("app.session_open_failed", { reason: openFailure.value.reason })),
+                  h("button", { "data-action": "session.retry", type: "button", "data-primary": "", onClick: retryOpen }, t("common.retry")),
+                  h("button", { "data-action": "session.new", type: "button", onClick: () => void startConversation().catch(fail) }, t("common.start_a_new_session")),
+                  h("button", { "data-action": "workspace.add", type: "button", disabled: adder.busy, onClick: () => adder.add() }, t("app.add_folder")),
+                ])
+              : h("div", { class: "panes-empty" }, [
                 h("span", { class: "mk", "aria-hidden": "true" }, [h(StudioIcon, { name: "chat" })]),
                 h("p", { class: "t" }, t("app.no_session_open")),
                 h("p", { class: "h" }, t("app.you_can_start_without_a")),
