@@ -107,7 +107,7 @@ initialize tolerantly records client capabilities when params parse
 (handshake.go:15-17). authenticate accepts only methodId "reasonix-setup";
 anything else → -32602 ("authenticate: unknown methodId <id>")
 (handshake.go:82-91). Per docs/ACP.md:94-95 the terminal method means a client
-runs reasonix setup and reconnects; it must not send authenticate for it, and
+runs reasonix-rs setup and reconnects; it must not send authenticate for it, and
 provider keys come from <Reasonix home>/.env, never host environment
 variables.
 

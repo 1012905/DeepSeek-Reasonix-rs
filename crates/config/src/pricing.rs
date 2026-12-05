@@ -737,7 +737,7 @@ mod tests {
     /// A binding pinned to a scratch home, so the edit lock stays inside it.
     fn binding(home: &Path) -> RootEnv {
         let mut vars = BTreeMap::new();
-        vars.insert("REASONIX_HOME".to_owned(), path_text(home));
+        vars.insert("REASONIX_RS_HOME".to_owned(), path_text(home));
         RootEnv {
             env: crate::paths::DirEnv::with_vars(vars, home.to_path_buf()),
             stated_home: home.to_path_buf(),

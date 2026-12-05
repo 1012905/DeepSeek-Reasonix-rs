@@ -94,7 +94,7 @@ mod tests {
         env.insert("PASSWORD".to_string(), "fixture-secret".to_string());
         env.insert("API_KEY".to_string(), "fixture-secret".to_string());
         env.insert(
-            "REASONIX_HOME".to_string(),
+            "REASONIX_RS_HOME".to_string(),
             "/home/user/project".to_string(),
         );
         env.insert("TOKEN_REF".to_string(), "${SECRET_REF}".to_string());
@@ -139,7 +139,7 @@ mod tests {
                 .contains("fixture-secret")
         );
         assert_eq!(
-            projected.env.get("REASONIX_HOME").map(String::as_str),
+            projected.env.get("REASONIX_RS_HOME").map(String::as_str),
             Some("/home/user/project")
         );
         assert!(
@@ -179,7 +179,7 @@ mod tests {
 
         assert!(env_keys.contains(&"PASSWORD"));
         assert!(env_keys.contains(&"API_KEY"));
-        assert!(!env_keys.contains(&"REASONIX_HOME"));
+        assert!(!env_keys.contains(&"REASONIX_RS_HOME"));
         assert!(!env_keys.contains(&"TOKEN_REF"));
         assert!(!env_keys.contains(&"PLAIN_REF"));
         assert_eq!(header_keys, vec!["Authorization"]);

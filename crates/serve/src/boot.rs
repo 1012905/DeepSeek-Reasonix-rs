@@ -25,13 +25,13 @@ pub use reasonix_state::sessionstore::legacy_migration::{
 /// layer is ONE file selected by Go `ProjectConfigPath` (paths.md §2): the
 /// root `reasonix.toml` wins whenever a stat on it says anything but
 /// IsNotExist — a broken link counts as present, like Go's Lstat — and only
-/// absence falls through to probing `.reasonix/reasonix.toml`. When neither
+/// absence falls through to probing `.reasonix-rs/reasonix.toml`. When neither
 /// exists the root path stays, as the creation target. It is a fallback, not
 /// a merge: two project files never both contribute.
 fn project_config_path(cwd: &Path) -> PathBuf {
     let candidates = [
         cwd.join("reasonix.toml"),
-        cwd.join(".reasonix").join("reasonix.toml"),
+        cwd.join(".reasonix-rs").join("reasonix.toml"),
     ];
     candidates
         .iter()
@@ -138,9 +138,9 @@ mod tests {
             "language = \"root-marker\"\n",
         )
         .unwrap();
-        fs::create_dir_all(cwd.path().join(".reasonix")).unwrap();
+        fs::create_dir_all(cwd.path().join(".reasonix-rs")).unwrap();
         fs::write(
-            cwd.path().join(".reasonix").join("reasonix.toml"),
+            cwd.path().join(".reasonix-rs").join("reasonix.toml"),
             "language = \"nested-marker\"\n",
         )
         .unwrap();
@@ -151,9 +151,9 @@ mod tests {
     #[test]
     fn a_missing_root_falls_back_to_the_nested_file() {
         let cwd = scratch(".bootnested");
-        fs::create_dir_all(cwd.path().join(".reasonix")).unwrap();
+        fs::create_dir_all(cwd.path().join(".reasonix-rs")).unwrap();
         fs::write(
-            cwd.path().join(".reasonix").join("reasonix.toml"),
+            cwd.path().join(".reasonix-rs").join("reasonix.toml"),
             "language = \"nested-marker\"\n",
         )
         .unwrap();

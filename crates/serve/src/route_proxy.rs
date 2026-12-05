@@ -48,6 +48,7 @@ mod tests {
         "/tree/workspaces/move",
         "/device",
         "/device/leave",
+        "/guard",
         "/rt/{id}/",
         "/rt/{id}/{*rest}",
         // Per-runtime, mounted under the runtime prefix.

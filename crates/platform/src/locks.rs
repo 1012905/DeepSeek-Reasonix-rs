@@ -50,7 +50,7 @@ mod tests {
 
     #[test]
     fn derived_dirs_join_under_injected_root() {
-        let root = Path::new("/run/cache/reasonix");
+        let root = Path::new("/run/cache/reasonix-rs");
         assert_eq!(
             workspace_lease_dir(root),
             Some(root.join(WORKSPACE_LEASE_DIR_NAME))
@@ -67,7 +67,7 @@ mod tests {
 
     #[test]
     fn owned_dirs_match_the_three_lock_subdirs() {
-        let root = Path::new("/run/cache/reasonix");
+        let root = Path::new("/run/cache/reasonix-rs");
         let owned = [
             workspace_lease_dir(root).unwrap(),
             repair_mutation_lock_dir(root).unwrap(),

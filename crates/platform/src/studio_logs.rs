@@ -4,7 +4,7 @@
 //! Studio logs sit beside the window profile, never in the Reasonix home. The
 //! shell owns the OS base directory and the instance segment; this slice lays
 //! them out once both are injected. The kernel cache root itself is resolved
-//! by reasonix-config (REASONIX_CACHE_HOME, pinned-home fallback) and handed in
+//! by reasonix-config (REASONIX_RS_CACHE_HOME, pinned-home fallback) and handed in
 //! by the caller; this slice does not re-derive it.
 
 use std::path::{Path, PathBuf};

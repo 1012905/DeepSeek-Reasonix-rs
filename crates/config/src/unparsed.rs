@@ -668,7 +668,7 @@ mod tests {
     fn pinned_binding(home: &Path) -> RootEnv {
         let mut vars = BTreeMap::new();
         vars.insert(
-            "REASONIX_HOME".to_owned(),
+            "REASONIX_RS_HOME".to_owned(),
             home.to_string_lossy().into_owned(),
         );
         RootEnv {

@@ -1213,7 +1213,7 @@ parseable for upgrade compatibility, but are ignored and removed by a one-time
 migration. The CLI `--max-steps` flag remains the explicit control for one-off
 execution.
 
-`reasonix setup` writes this default config so the CLI is usable out of the box.
+`reasonix-rs setup` writes this default config so the CLI is usable out of the box.
 
 `[ui].cursor_shape` is normalized to `underline`, `block`, or `bar`; empty or
 unknown values fall back to `bar`. It applies to the Bubble Tea CLI/TUI

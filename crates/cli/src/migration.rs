@@ -45,12 +45,40 @@ pub fn should_run_legacy_migration(cmd: &str, doctor_repair: bool) -> bool {
 }
 
 /// Runs the two startup executors in reference order: the v1-era import first,
-/// then the shipped-config upgrade ladder (cli.go:191-198). Either failure is
-/// reported through `warn` and never aborts the process.
+/// then the shipped-config upgrade ladder (cli.go:191-198). A schema-newer
+/// root stays read-only and skips every write; otherwise a pre-migration
+/// snapshot is taken before the import, and a failed import rolls back from it.
+/// Either failure is reported through `warn` and never aborts the process.
 pub fn run_legacy_config_migration(root: &RootEnv, warn: &mut dyn FnMut(&str)) {
+    // Schema guard first: data a newer build wrote must not be rewritten by an
+    // older one. The verdict carries the user-readable reason verbatim.
+    let verdict = reasonix_config::assess_schema(root);
+    if let Some(reason) = verdict.read_only_reason() {
+        warn(&format!("warning: {}", reason.message()));
+        return;
+    }
+
+    // Snapshot before any existing migration executor writes. A failed
+    // snapshot aborts the import rather than migrating without one.
+    let backup = match reasonix_config::backup_before_migration(root) {
+        Ok(record) => record,
+        Err(error) => {
+            warn(&format!(
+                "warning: pre-migration backup failed: {error}; skipping migration"
+            ));
+            return;
+        }
+    };
+
     let probe = platform_keyring_probe();
     if let Err(error) = migrate_legacy_if_needed_for_root(root, &probe) {
         warn(&format!("warning: config migration failed: {error}"));
+        if let Some(record) = &backup
+            && let Err(rollback) = reasonix_config::restore_backup(record)
+        {
+            warn(&format!("warning: rollback failed: {rollback}"));
+        }
+        return;
     }
     if let Err(error) =
         reasonix_config::apply_user_config_upgrades_on_startup(root, &root.user_config_path())

@@ -71,7 +71,11 @@ fn embedded_manifest_carries_build_identity() {
 #[test]
 fn embedded_search_finds_config_paths_through_the_lazy_tool() {
     let tool = docs_tool(None);
-    let results = search(tool.as_ref(), "REASONIX_HOME configuration paths", "auto");
+    let results = search(
+        tool.as_ref(),
+        "REASONIX_RS_HOME configuration paths",
+        "auto",
+    );
 
     assert!(
         results.contains("docs/CONFIG_PATHS.md"),

@@ -442,7 +442,7 @@ not copied from the desktop machine.
 
 ## Editor integrations over ACP
 
-`reasonix acp` exposes Reasonix as an ACP v1 stdio agent for editors and other
+`reasonix-rs acp` exposes Reasonix as an ACP v1 stdio agent for editors and other
 host clients. The dedicated **[ACP editor integration](./ACP.md)** guide covers
 startup, capability negotiation, session lifecycle, independent model/work/
 collaboration/approval controls, client filesystem and terminal capabilities,
@@ -2162,7 +2162,7 @@ Copying does not open the entry or send a message.
 
 ## Two-model collaboration
 
-`reasonix setup` manages providers, model lists, credentials, connection tests,
+`reasonix-rs setup` manages providers, model lists, credentials, connection tests,
 and the default model. It stages changes until Save and exit, and synchronizes
 provider access with the desktop app. See the [CLI reference](./CLI.md#configure-providers).
 Running two models together (executor + planner, separate cache-stable sessions)

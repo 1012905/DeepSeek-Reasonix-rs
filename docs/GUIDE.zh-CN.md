@@ -356,7 +356,7 @@ Goal、由 `todo_write` 工具驱动的实时 Todo 面板、扩展发布的 stat
 
 ## 通过 ACP 接入编辑器
 
-`reasonix acp` 把 Reasonix 作为 ACP v1 stdio agent 提供给编辑器和其他 host 客户端。
+`reasonix-rs acp` 把 Reasonix 作为 ACP v1 stdio agent 提供给编辑器和其他 host 客户端。
 独立的 **[ACP 编辑器接入](./ACP.md)** 文档集中说明启动方式、能力协商、会话生命周期、
 彼此独立的模型/工作/协作/审批控制轴、客户端文件与 terminal 能力、MCP server、权限请求，
 以及 Reasonix 的回合中引导扩展。
@@ -1581,7 +1581,7 @@ Studio 文件面板里，右键文件或文件夹可选择「复制路径」（�
 
 ## 双模型协同
 
-`reasonix setup` 现在统一管理 provider、模型列表、凭据、连接测试和默认模型；所有修改
+`reasonix-rs setup` 现在统一管理 provider、模型列表、凭据、连接测试和默认模型；所有修改
 会暂存到“保存并退出”，并同步维护桌面端 provider access。完整用法见
 [CLI 命令参考](./CLI.zh-CN.md#配置供应商)。若要让两个模型协同（执行器 + 规划器，
 各自独立、缓存稳定的 session），向导后手动在 `reasonix.toml` 加一行即可：

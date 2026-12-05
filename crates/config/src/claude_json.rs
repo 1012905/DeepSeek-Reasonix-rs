@@ -138,7 +138,7 @@ mod tests {
     #[test]
     fn a_pinned_home_never_reaches_the_real_claude_file() {
         let pinned = pinned_home_binding(&[(
-            "REASONIX_HOME",
+            "REASONIX_RS_HOME",
             if cfg!(windows) {
                 "C:\\pinned"
             } else {

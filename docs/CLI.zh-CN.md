@@ -19,7 +19,7 @@ reasonix --dir /path/to/project
 ```
 
 不带子命令运行 `reasonix` 会进入交互式终端界面。尚未配置 provider 时，先运行
-`reasonix setup`。
+`reasonix-rs setup`。
 
 | 参数 | 用途 |
 | --- | --- |
@@ -55,16 +55,16 @@ reasonix upgrade --force          # 重新安装当前正式版
 ## 配置供应商
 
 ```sh
-reasonix setup                    # 管理用户全局配置
-reasonix setup --local            # 管理 ./reasonix.toml
-reasonix setup /path/to/config.toml
+reasonix-rs setup                    # 管理用户全局配置
+reasonix-rs setup --local            # 管理 ./reasonix.toml
+reasonix-rs setup /path/to/config.toml
 ```
 
 本地命令优先使用根目录的 `./reasonix.toml`；仅当它不存在时，使用已有的
 `.reasonix/reasonix.toml`。新建项目配置仍写入根目录。此规则适用于 `setup --local`、
 `config compact-ratio --local` 和 `config reasoning-language --local`。
 
-在交互式终端中，`reasonix setup` 是一个暂存式供应商管理器。它会列出已配置的
+在交互式终端中，`reasonix-rs setup` 是一个暂存式供应商管理器。它会列出已配置的
 provider，并支持：
 
 - 添加 OpenAI-compatible 或 Anthropic-compatible provider；

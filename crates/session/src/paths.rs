@@ -11,42 +11,42 @@
 
 use std::path::{Path, PathBuf};
 
-/// Go `Roots.Dir(home)` for the process binding: `REASONIX_HOME` when set,
+/// Go `Roots.Dir(home)` for the process binding: `REASONIX_RS_HOME` when set,
 /// else the OS default home. Empty when the OS cannot name one.
 pub fn home_root() -> Option<PathBuf> {
-    let pinned = clean_env_dir("REASONIX_HOME");
+    let pinned = clean_env_dir("REASONIX_RS_HOME");
     if !pinned.is_empty() {
         return Some(PathBuf::from(pinned));
     }
     default_home_dir()
 }
 
-/// Go `Roots.Dir(state)` for the process binding: `REASONIX_STATE_HOME`,
+/// Go `Roots.Dir(state)` for the process binding: `REASONIX_RS_STATE_HOME`,
 /// else the home root (state shares home unless relocated).
 pub fn state_root() -> Option<PathBuf> {
-    let pinned = clean_env_dir("REASONIX_STATE_HOME");
+    let pinned = clean_env_dir("REASONIX_RS_STATE_HOME");
     if !pinned.is_empty() {
         return Some(PathBuf::from(pinned));
     }
     home_root()
 }
 
-/// Go `defaultHomeDir`: the roaming-profile `reasonix` folder on Windows,
-/// `~/.reasonix` elsewhere.
+/// Go `defaultHomeDir`: the roaming-profile `reasonix-rs` folder on Windows,
+/// `~/.reasonix-rs` elsewhere.
 fn default_home_dir() -> Option<PathBuf> {
     if cfg!(windows) {
         if let Some(dir) = os_user_config_dir() {
-            return Some(dir.join("reasonix"));
+            return Some(dir.join("reasonix-rs"));
         }
         if let Some(home) = os_user_home_dir() {
-            return Some(home.join("AppData").join("Roaming").join("reasonix"));
+            return Some(home.join("AppData").join("Roaming").join("reasonix-rs"));
         }
         return None;
     }
     if let Some(home) = os_user_home_dir() {
-        return Some(home.join(".reasonix"));
+        return Some(home.join(".reasonix-rs"));
     }
-    os_user_config_dir().map(|dir| dir.join("reasonix"))
+    os_user_config_dir().map(|dir| dir.join("reasonix-rs"))
 }
 
 /// Go `os.UserConfigDir`: `%AppData%` on Windows, XDG else.
@@ -428,15 +428,15 @@ pub fn auto_workspace_dir(state_root: &Path) -> PathBuf {
 /// state root takes the worktrees along; Windows keeps them out of the
 /// roaming profile otherwise.
 pub fn delivery_worktree_dir(state_root: &Path) -> PathBuf {
-    if !clean_env_dir("REASONIX_STATE_HOME").is_empty()
-        || !clean_env_dir("REASONIX_HOME").is_empty()
+    if !clean_env_dir("REASONIX_RS_STATE_HOME").is_empty()
+        || !clean_env_dir("REASONIX_RS_HOME").is_empty()
     {
         return state_root.join("worktrees");
     }
     if cfg!(windows)
         && let Some(base) = env_dir("LocalAppData")
     {
-        return base.join("reasonix").join("worktrees");
+        return base.join("reasonix-rs").join("worktrees");
     }
     state_root.join("worktrees")
 }

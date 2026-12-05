@@ -11,7 +11,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 pub const PROJECT_CONFIG_FILE: &str = "reasonix.toml";
-const NESTED_DIR_NAME: &str = ".reasonix";
+const NESTED_DIR_NAME: &str = ".reasonix-rs";
 
 /// Outcome of a metadata probe, without following symlinks (Go `Lstat`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,7 +77,7 @@ mod tests {
         let root = Path::new("/repo/ws");
         let [primary, nested] = project_config_paths(root);
         assert_eq!(primary, Path::new("/repo/ws/reasonix.toml"));
-        assert_eq!(nested, Path::new("/repo/ws/.reasonix/reasonix.toml"));
+        assert_eq!(nested, Path::new("/repo/ws/.reasonix-rs/reasonix.toml"));
     }
 
     #[test]

@@ -53,6 +53,11 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
     },
     CensusEntry {
         family: "hub",
+        methods: &["GET"],
+        path: "/guard",
+    },
+    CensusEntry {
+        family: "hub",
         methods: &["ANY"],
         path: "/rt/{id}/",
     },
@@ -305,7 +310,7 @@ mod tests {
             vec![
                 ("commands", 6),
                 ("events", 2),
-                ("hub", 6),
+                ("hub", 7),
                 ("memory", 4),
                 ("sessions", 1),
                 ("status", 1),

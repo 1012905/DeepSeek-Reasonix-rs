@@ -26,6 +26,7 @@ pub(crate) mod completion_tree_task;
 pub mod env;
 pub mod exit_codes;
 pub mod flags;
+pub mod import;
 pub mod migration;
 pub mod permission;
 pub mod preset;
@@ -57,6 +58,12 @@ pub fn run_with_build_info(args: &[String], info: BuildInfo) -> i32 {
     let outcome = dispatch(args, &info, &env);
     print!("{}", outcome.stdout);
     eprint!("{}", outcome.stderr);
+    if let Route::Import { options } = &outcome.route {
+        let (stdout, stderr, code) = crate::import::execute(options);
+        print!("{stdout}");
+        eprint!("{stderr}");
+        return code;
+    }
     if let Route::Acp { flags } = &outcome.route {
         // A clean argv starts the stdio ACP service; help and validation
         // failures keep their parse-layer outcome instead of opening the loop.

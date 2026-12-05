@@ -3,7 +3,7 @@
       name: '@deepseek-ai/dsh-subagent-acp'
       config:
         providerName: reasonix
-        command: reasonix
+        command: reasonix-rs
         args: ['acp']
         permission: reject
     - id: tool-subagent-reasonix

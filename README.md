@@ -54,20 +54,20 @@ Download, add a model key, open a project. New here? Start with the Studio deskt
 
 1. Download and install the desktop app, Reasonix Studio, from this
    repository's [releases](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=studio-v&expanded=true) — every `studio-v*` tag packages
-   Studio and the `reasonix` CLI. No tag in this repository yet?
+   Studio and the `reasonix-rs` CLI. No tag in this repository yet?
    [Build from source](#build-from-source).
 2. Open it and enter your model provider and key when asked.
 3. Open your project folder and write what you want, for example "add retry on failure to the http client".
 4. At the level you chose, it stops and asks before anything that needs your say-so. Allow it to continue, or refuse.
 
-Prefer a terminal? The release archives carry the `reasonix` CLI beside the Studio packages (or [build it from source](#cli)); run `reasonix setup` to pick a model, then run `reasonix`. See [Install](#install) and [Quick start](#quick-start).
+Prefer a terminal? The release archives carry the `reasonix-rs` CLI beside the Studio packages (or [build it from source](#cli)); run `reasonix-rs setup` to pick a model, then run `reasonix-rs`. See [Install](#install) and [Quick start](#quick-start).
 
 ## Four ways to use it
 
 - **Desktop app (Studio).** A graphical app; the best place to start.
-- **Terminal.** A full-screen text interface; `reasonix run "task"` also works in scripts.
-- **Browser.** `reasonix web` opens a web interface on your own machine.
-- **Editor.** No packaged editor extension ships with this 2.x line. Any editor or host that speaks ACP v1 (Agent Client Protocol) can connect to `reasonix acp`; see [ACP editor integration](./docs/ACP.md).
+- **Terminal.** A full-screen text interface; `reasonix-rs run "task"` also works in scripts.
+- **Browser.** `reasonix-rs web` opens a web interface on your own machine.
+- **Editor.** No packaged editor extension ships with this 2.x line. Any editor or host that speaks ACP v1 (Agent Client Protocol) can connect to `reasonix-rs acp`; see [ACP editor integration](./docs/ACP.md).
 
 All four are the same program underneath. What follows is for advanced users and contributors.
 
@@ -75,7 +75,7 @@ All four are the same program underneath. What follows is for advanced users and
 
 DeepSeek Harness (`dsh`) can hand a task to Reasonix as a subagent over ACP. This repository publishes a plugin index for it:
 
-1. Run `reasonix setup` on the machine that runs `dsh`. In the DSH Web UI turn on Custom plugin markets (Plugins, More) and add this index in the Discover tab: `https://raw.githubusercontent.com/1012905/DeepSeek-Reasonix-rs/studio/integrations/dsh-plugin/market-index.json`
+1. Run `reasonix-rs setup` on the machine that runs `dsh`. In the DSH Web UI turn on Custom plugin markets (Plugins, More) and add this index in the Discover tab: `https://raw.githubusercontent.com/1012905/DeepSeek-Reasonix-rs/studio/integrations/dsh-plugin/market-index.json`
 2. Install "Reasonix subagent" from it.
 3. Open the plugin's page and turn its switch on. While it is off the model has no `reasonix` tool and may run `reasonix -p` in its own shell, which looks like a delegation and is not one.
 
@@ -119,7 +119,7 @@ Technical highlights for advanced users.
 - **Cache-aware context maintenance.** Startup injects a small stable environment
   summary, stale tool output is snipped/pruned before summary compaction, and the
   built-in tool schema contract is documented for regression review.
-- **Single-binary distribution.** The kernel builds to one `reasonix` binary
+- **Single-binary distribution.** The kernel builds to one `reasonix-rs` binary
   per supported target; release packaging for the six release triples lives in
   `scripts/`.
 
@@ -153,7 +153,7 @@ these artifacts is [documented](./docs/STUDIO_RELEASE.md).
 Every package ships with a `.minisig` signature, and the release carries
 `SHA256SUMS`. Once installed, Studio updates itself in place.
 
-The same release also carries the 2.x `reasonix` CLI as archives for
+The same release also carries the 2.x `reasonix-rs` CLI as archives for
 `darwin|linux|windows × amd64|arm64`.
 
 The npm and Homebrew channels still belong to the upstream 1.x line — this
@@ -161,6 +161,22 @@ repository's CLI ships as release archives and from source. Publishing to
 npm or Homebrew from this line is gated behind `STUDIO_PUBLISHES_CLI` and
 awaits its own endpoints (the npm `reasonix` name and the tap are
 upstream's).
+
+### Data directory and importing from an older install
+
+This build keeps its data under `~/.reasonix-rs` on macOS/Linux and
+`%APPDATA%\reasonix-rs` on Windows; it does not share the upstream
+`~/.reasonix` root. To bring config, provider keys, sessions, MCP settings and
+preferences over from an upstream or 0.9.0 install:
+
+```sh
+reasonix-rs import --from ~/.reasonix --dry-run   # preview, write nothing
+reasonix-rs import --from ~/.reasonix             # copy into ~/.reasonix-rs
+```
+
+The importer copies only; the source directory is left intact. Full details,
+the rollback-to-0.3.0 data note, and the directory map are in
+[Migration](./docs/MIGRATION.md).
 
 ### Reasonix 1.x (upstream)
 
@@ -191,7 +207,7 @@ It is not a supported client for this build.
 
 What was checked against this Rust backend:
 
-- The extension repository's headless `smoke:acp` probe starts `reasonix acp`
+- The extension repository's headless `smoke:acp` probe starts `reasonix-rs acp`
   and negotiates `initialize`, `session/new`, `session/list`, mode and
   config-option switches, and `session/close`/`delete` without a model call;
   it passes against the release binary.
@@ -204,9 +220,9 @@ What was checked against this Rust backend:
 
 Alternatives:
 
-- Use the terminal (`reasonix`, `reasonix run`), the Studio desktop app, or
-  the browser UI (`reasonix web`).
-- Build your own ACP v1 client against `reasonix acp` over stdio NDJSON; the
+- Use the terminal (`reasonix-rs`, `reasonix-rs run`), the Studio desktop app, or
+  the browser UI (`reasonix-rs web`).
+- Build your own ACP v1 client against `reasonix-rs acp` over stdio NDJSON; the
   wire surface is documented in [ACP](./docs/ACP.md).
 - Delegate to Reasonix from DeepSeek Harness as a subagent over ACP
   ([DSH](./docs/DSH.md)).
@@ -228,7 +244,7 @@ The CLI build requires the pinned **Rust 1.99.1** toolchain
 (`rust-toolchain.toml`; `rustup` downloads it on first build).
 
 ```sh
-cargo build --workspace --release   # -> target/release/reasonix(.exe)
+cargo build --workspace --release   # -> target/release/reasonix-rs(.exe)
 ```
 
 The `reasonix-studio-host` binary builds from the same workspace:
@@ -263,9 +279,9 @@ setup is needed.
 ### CLI / TUI
 
 ```sh
-reasonix setup                      # configure a provider and model
-reasonix                            # start an interactive session
-reasonix run "implement the TODOs in main.go"
+reasonix-rs setup                      # configure a provider and model
+reasonix-rs                            # start an interactive session
+reasonix-rs run "implement the TODOs in main.go"
 ```
 
 In an interactive session, run `/init` when you want Reasonix to create project

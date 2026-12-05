@@ -111,19 +111,19 @@ const STATE_ROOT_ENTRIES_FIRST_MOVE: [&str; 4] = ["sessions", "archive", "stats"
 pub const ROOT_TABLE: [StorageRoot; 5] = [
     StorageRoot {
         id: RootId::Home,
-        env: "REASONIX_HOME",
+        env: "REASONIX_RS_HOME",
         relocatable: false,
         owns: &[],
     },
     StorageRoot {
         id: RootId::State,
-        env: "REASONIX_STATE_HOME",
+        env: "REASONIX_RS_STATE_HOME",
         relocatable: true,
         owns: &STATE_ROOT_ENTRIES,
     },
     StorageRoot {
         id: RootId::Cache,
-        env: "REASONIX_CACHE_HOME",
+        env: "REASONIX_RS_CACHE_HOME",
         relocatable: true,
         owns: &[],
     },
@@ -192,7 +192,7 @@ pub fn state_root_entries_early_moves_left() -> Vec<String> {
 #[derive(Debug, Clone, Default)]
 pub struct RootEnv {
     pub env: DirEnv,
-    /// A stated home. It outranks REASONIX_HOME: once a host has worked out
+    /// A stated home. It outranks REASONIX_RS_HOME: once a host has worked out
     /// which home to use, it says so, and one process may serve a second
     /// session that says something else.
     pub stated_home: PathBuf,
@@ -316,14 +316,14 @@ impl RootEnv {
     }
 
     /// The home only insofar as something deliberate holds it there: stated,
-    /// or named by REASONIX_HOME. A caller telling an isolated runtime from a
+    /// or named by REASONIX_RS_HOME. A caller telling an isolated runtime from a
     /// default one reads this, never the resolved home.
     pub fn pinned_home_dir(&self) -> PathBuf {
         if !self.stated_home.as_os_str().is_empty() {
             return self.stated_home.clone();
         }
         self.env
-            .var_clean("REASONIX_HOME")
+            .var_clean("REASONIX_RS_HOME")
             .map(PathBuf::from)
             .unwrap_or_default()
     }
@@ -332,7 +332,7 @@ impl RootEnv {
     /// the home root it otherwise follows.
     pub fn pinned_state_dir(&self) -> PathBuf {
         self.env
-            .var_clean("REASONIX_STATE_HOME")
+            .var_clean("REASONIX_RS_STATE_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| self.pinned_home_dir())
     }
@@ -747,31 +747,81 @@ mod tests {
         for id in [RootId::State, RootId::Cache, RootId::Worktrees] {
             assert!(root_relocatable(id), "{id:?} should be relocatable");
         }
-        assert_eq!(lookup_root(RootId::Home).unwrap().env, "REASONIX_HOME");
+        assert_eq!(lookup_root(RootId::Home).unwrap().env, "REASONIX_RS_HOME");
         assert_eq!(
             lookup_root(RootId::State).unwrap().env,
-            "REASONIX_STATE_HOME"
+            "REASONIX_RS_STATE_HOME"
         );
         assert_eq!(
             lookup_root(RootId::Cache).unwrap().env,
-            "REASONIX_CACHE_HOME"
+            "REASONIX_RS_CACHE_HOME"
         );
         assert_eq!(lookup_root(RootId::Worktrees).unwrap().env, "");
         assert_eq!(lookup_root(RootId::Locks).unwrap().env, "");
     }
 
     #[test]
+    fn default_home_root_uses_the_rs_name_and_never_the_legacy_dotdir() {
+        let binding = if cfg!(windows) {
+            binding(&[
+                ("USERPROFILE", "C:\\Users\\u"),
+                ("APPDATA", "C:\\Users\\u\\AppData\\Roaming"),
+            ])
+        } else {
+            binding(&[("HOME", "/users/u")])
+        };
+        let home = binding.dir(RootId::Home);
+        let label = home.to_string_lossy().into_owned();
+        assert!(
+            label.ends_with("reasonix-rs"),
+            "default home must carry the rs directory name: {label}"
+        );
+        // The legacy bare directory is never this build's own resolved root.
+        assert!(!label.ends_with(".reasonix"));
+        assert_ne!(label, "C:\\Users\\u\\AppData\\Roaming\\reasonix");
+    }
+
+    #[test]
+    fn explicit_rs_home_override_is_respected_and_carries_state_and_cache() {
+        let binding = binding(&[("REASONIX_RS_HOME", "/custom/rs-home")]);
+        assert_eq!(binding.dir(RootId::Home), PathBuf::from("/custom/rs-home"));
+        assert_eq!(binding.dir(RootId::State), PathBuf::from("/custom/rs-home"));
+        assert_eq!(
+            binding.dir(RootId::Cache),
+            PathBuf::from("/custom/rs-home/cache")
+        );
+    }
+
+    #[test]
+    fn the_legacy_reasonix_home_env_var_does_not_redirect_this_root() {
+        // A leftover upstream `REASONIX_HOME` must not be read: this build only
+        // honors `REASONIX_RS_HOME` and otherwise falls back to its own default.
+        let binding = if cfg!(windows) {
+            binding(&[
+                ("REASONIX_HOME", "C:\\legacy\\redirect"),
+                ("USERPROFILE", "C:\\Users\\u"),
+            ])
+        } else {
+            binding(&[("REASONIX_HOME", "/legacy/redirect"), ("HOME", "/users/u")])
+        };
+        let home = binding.dir(RootId::Home);
+        assert!(!home.starts_with("/legacy/redirect"));
+        assert!(!home.starts_with("C:\\legacy\\redirect"));
+        assert!(home.to_string_lossy().contains("reasonix-rs"));
+    }
+
+    #[test]
     fn the_chain_prefers_the_environment_then_the_configuration_then_the_default() {
         // storage_roots_test.go TestRootChainPrefersEnvironmentThenConfigurationThenDefault.
-        let mut b = binding(&[("REASONIX_HOME", "/home/u/.reasonix")]);
+        let mut b = binding(&[("REASONIX_RS_HOME", "/home/u/.reasonix")]);
         assert_eq!(b.dir(RootId::State), PathBuf::from("/home/u/.reasonix"));
         let mut storage = BTreeMap::new();
         storage.insert("state".to_owned(), "/moved/state".to_owned());
-        b = binding(&[("REASONIX_HOME", "/home/u/.reasonix")]).with_storage(&storage);
+        b = binding(&[("REASONIX_RS_HOME", "/home/u/.reasonix")]).with_storage(&storage);
         assert_eq!(b.dir(RootId::State), PathBuf::from("/moved/state"));
         b = binding(&[
-            ("REASONIX_HOME", "/home/u/.reasonix"),
-            ("REASONIX_STATE_HOME", "/pinned/state"),
+            ("REASONIX_RS_HOME", "/home/u/.reasonix"),
+            ("REASONIX_RS_STATE_HOME", "/pinned/state"),
         ])
         .with_storage(&storage);
         assert_eq!(b.dir(RootId::State), PathBuf::from("/pinned/state"));
@@ -783,7 +833,7 @@ mod tests {
         let mut storage = BTreeMap::new();
         storage.insert("home".to_owned(), "/elsewhere".to_owned());
         storage.insert("locks".to_owned(), "/elsewhere".to_owned());
-        let b = binding(&[("REASONIX_HOME", "/home/u/.reasonix")]).with_storage(&storage);
+        let b = binding(&[("REASONIX_RS_HOME", "/home/u/.reasonix")]).with_storage(&storage);
         assert_eq!(b.dir(RootId::Home), PathBuf::from("/home/u/.reasonix"));
         assert_ne!(b.dir(RootId::Locks), PathBuf::from("/elsewhere"));
         assert_eq!(b.configured_root_dir(RootId::Home), PathBuf::new());
@@ -793,15 +843,15 @@ mod tests {
     #[test]
     fn a_pinned_root_names_the_variable_holding_it() {
         // storage_roots_test.go TestPinnedRootNamesTheVariableHoldingIt.
-        let mut b = binding(&[("REASONIX_HOME", "/home/u/.reasonix")]);
+        let mut b = binding(&[("REASONIX_RS_HOME", "/home/u/.reasonix")]);
         assert_eq!(b.pinned_by(RootId::State), "");
         b = binding(&[
-            ("REASONIX_HOME", "/home/u/.reasonix"),
-            ("REASONIX_STATE_HOME", "/pinned"),
+            ("REASONIX_RS_HOME", "/home/u/.reasonix"),
+            ("REASONIX_RS_STATE_HOME", "/pinned"),
         ]);
-        assert_eq!(b.pinned_by(RootId::State), "REASONIX_STATE_HOME");
+        assert_eq!(b.pinned_by(RootId::State), "REASONIX_RS_STATE_HOME");
         assert_eq!(b.pinned_by(RootId::Worktrees), "");
-        assert_eq!(b.pinned_by(RootId::Home), "REASONIX_HOME");
+        assert_eq!(b.pinned_by(RootId::Home), "REASONIX_RS_HOME");
     }
 
     #[test]
@@ -814,7 +864,7 @@ mod tests {
             "${STORAGE_TEST_TARGET}/derived".to_owned(),
         );
         let b = binding(&[
-            ("REASONIX_HOME", "/home/u/.reasonix"),
+            ("REASONIX_RS_HOME", "/home/u/.reasonix"),
             ("STORAGE_TEST_TARGET", "/target"),
         ])
         .with_storage(&storage);
@@ -822,7 +872,7 @@ mod tests {
         let mut storage = BTreeMap::new();
         storage.insert("cache".to_owned(), "~/derived".to_owned());
         let b = binding(&[
-            ("REASONIX_HOME", "/home/u/.reasonix"),
+            ("REASONIX_RS_HOME", "/home/u/.reasonix"),
             ("HOME", "/users/u"),
             ("USERPROFILE", "C:\\Users\\u"),
         ])
@@ -853,23 +903,23 @@ mod tests {
         };
         let b = binding(vars);
         let cache_base = if cfg!(windows) {
-            PathBuf::from("C:\\Users\\u\\AppData\\Local\\reasonix")
+            PathBuf::from("C:\\Users\\u\\AppData\\Local\\reasonix-rs")
         } else if cfg!(target_os = "macos") {
-            PathBuf::from("/users/u/Library/Caches/reasonix")
+            PathBuf::from("/users/u/Library/Caches/reasonix-rs")
         } else {
-            PathBuf::from("/users/u/.cache/reasonix")
+            PathBuf::from("/users/u/.cache/reasonix-rs")
         };
         assert_eq!(b.dir(RootId::Cache), cache_base);
         assert_eq!(b.dir(RootId::Locks), cache_base);
         assert_eq!(b.dir(RootId::State), b.dir(RootId::Home));
         // A pinned home is the one case that takes the cache along.
-        let pinned = binding(&[("REASONIX_HOME", "/pinned/home")]);
+        let pinned = binding(&[("REASONIX_RS_HOME", "/pinned/home")]);
         assert_eq!(
             pinned.dir(RootId::Cache),
             PathBuf::from("/pinned/home/cache")
         );
         // A pinned state root takes the worktrees along.
-        let state_pinned = binding(&[("REASONIX_STATE_HOME", "/pinned/state")]);
+        let state_pinned = binding(&[("REASONIX_RS_STATE_HOME", "/pinned/state")]);
         assert_eq!(
             state_pinned.dir(RootId::Worktrees),
             PathBuf::from("/pinned/state/worktrees")
@@ -883,14 +933,17 @@ mod tests {
         // worktrees root.
         let vars: &[(&str, &str)] = if cfg!(windows) {
             &[
-                ("REASONIX_HOME", "C:\\Users\\u\\reasonix"),
+                ("REASONIX_RS_HOME", "C:\\Users\\u\\reasonix"),
                 ("LOCALAPPDATA", "C:\\Users\\u\\AppData\\Local"),
             ]
         } else if cfg!(target_os = "macos") {
-            &[("REASONIX_HOME", "/home/u/.reasonix"), ("HOME", "/users/u")]
+            &[
+                ("REASONIX_RS_HOME", "/home/u/.reasonix"),
+                ("HOME", "/users/u"),
+            ]
         } else {
             &[
-                ("REASONIX_HOME", "/home/u/.reasonix"),
+                ("REASONIX_RS_HOME", "/home/u/.reasonix"),
                 ("XDG_CACHE_HOME", "/users/u/.cache"),
             ]
         };
@@ -910,14 +963,14 @@ mod tests {
     fn derived_cache_worktree_and_lock_roots_match_the_reference_chain() {
         // storage_roots.go defaultCacheDir / defaultWorktreeDir and the locks
         // root's owned subdirectories, reconciled one by one.
-        // Cache: the REASONIX_CACHE_HOME pin outranks the default; a pinned
+        // Cache: the REASONIX_RS_CACHE_HOME pin outranks the default; a pinned
         // home takes the cache along as <home>/cache; otherwise the OS base.
-        let pinned_cache = binding(&[("REASONIX_CACHE_HOME", "/pinned/cache")]);
+        let pinned_cache = binding(&[("REASONIX_RS_CACHE_HOME", "/pinned/cache")]);
         assert_eq!(
             pinned_cache.dir(RootId::Cache),
             PathBuf::from("/pinned/cache")
         );
-        let pinned_home = binding(&[("REASONIX_HOME", "/pinned/home")]);
+        let pinned_home = binding(&[("REASONIX_RS_HOME", "/pinned/home")]);
         assert_eq!(
             pinned_home.dir(RootId::Cache),
             PathBuf::from("/pinned/home/cache")
@@ -926,7 +979,7 @@ mod tests {
         // Worktrees: a pinned state root takes them along; otherwise non-Windows
         // follows the state root and Windows keeps them out of the roaming
         // profile in the OS cache base.
-        let state_pinned = binding(&[("REASONIX_STATE_HOME", "/pinned/state")]);
+        let state_pinned = binding(&[("REASONIX_RS_STATE_HOME", "/pinned/state")]);
         assert_eq!(
             state_pinned.dir(RootId::Worktrees),
             PathBuf::from("/pinned/state/worktrees")
@@ -1024,7 +1077,7 @@ mod tests {
     fn the_user_config_selection_chain_prefers_the_primary() {
         // paths.go userConfigLoadPath: primary, legacy OS-support, legacy XDG.
         let b = binding(&[
-            ("REASONIX_HOME", "/pinned/home"),
+            ("REASONIX_RS_HOME", "/pinned/home"),
             ("USERPROFILE", "C:\\Users\\u"),
             ("HOME", "/users/u"),
             ("APPDATA", "C:\\Users\\u\\AppData\\Roaming"),
@@ -1087,8 +1140,8 @@ mod tests {
         // rather than writing a line resolution would ignore. The pin names
         // whichever variable the ambient environment actually carries.
         for (id, pin) in [
-            ("state", "REASONIX_STATE_HOME"),
-            ("cache", "REASONIX_CACHE_HOME"),
+            ("state", "REASONIX_RS_STATE_HOME"),
+            ("cache", "REASONIX_RS_CACHE_HOME"),
         ] {
             if std::env::var(pin)
                 .map(|value| !value.trim().is_empty())
@@ -1108,11 +1161,14 @@ mod tests {
     #[test]
     fn a_relocation_and_its_clear_are_round_trips() {
         // storage_roots_test.go TestClearingAStorageDirRestoresTheDefault.
-        if ["REASONIX_STATE_HOME", "REASONIX_HOME"].iter().any(|name| {
-            std::env::var(name)
-                .map(|value| !value.trim().is_empty())
-                .unwrap_or(false)
-        }) {
+        if ["REASONIX_RS_STATE_HOME", "REASONIX_RS_HOME"]
+            .iter()
+            .any(|name| {
+                std::env::var(name)
+                    .map(|value| !value.trim().is_empty())
+                    .unwrap_or(false)
+            })
+        {
             // Under a pinned home the setters refuse by design; that path has
             // its own test above.
             return;
@@ -1184,7 +1240,7 @@ mod tests {
     #[test]
     fn managed_paths_are_files_only() {
         // paths.go ReasonixManagedConfigPaths.
-        let b = binding(&[("REASONIX_HOME", "/pinned/home")]);
+        let b = binding(&[("REASONIX_RS_HOME", "/pinned/home")]);
         let managed = b.managed_config_paths();
         assert_eq!(
             managed.first(),

@@ -51,7 +51,7 @@ impl std::fmt::Display for AdoptionNotice {
 /// `entries` is `StateRootEntriesEarlyMovesLeft` as the caller declares it:
 /// the inventory belongs to reasonix-platform, which this crate cannot reach.
 /// `redirected_roots` is the caller's report that this run pinned
-/// `REASONIX_HOME`/`REASONIX_STATE_HOME`: a scratch run did not ask for the
+/// `REASONIX_RS_HOME`/`REASONIX_RS_STATE_HOME`: a scratch run did not ask for the
 /// production install to be moved into it.
 pub fn adopt_relocated_state_entries(
     home: &Path,

@@ -176,6 +176,10 @@ pub(crate) fn build_router_with_auth(
             "/device/leave",
             post(not_a_device_response).fallback(method_not_allowed_response),
         )
+        .route(
+            "/guard",
+            get(crate::guard::get_guard).fallback(method_not_allowed_response),
+        )
         // Go's pattern "/rt/{id}/" matches the bare prefix and anything
         // under it. "/rt/{id}" without the slash falls to routeDefault,
         // as there. The id is read off the path because the two shapes

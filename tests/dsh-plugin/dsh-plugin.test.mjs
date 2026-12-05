@@ -116,7 +116,7 @@ test("cordis.patch.yml: two rows, reject policy, and the reasonix tool wiring", 
 
   assert.equal(providerRow.name, "@deepseek-ai/dsh-subagent-acp");
   assert.equal(providerRow.config.providerName, "reasonix");
-  assert.equal(providerRow.config.command, "reasonix");
+  assert.equal(providerRow.config.command, "reasonix-rs");
   assert.deepEqual(providerRow.config.args, ["acp"]);
   assert.equal(providerRow.config.permission, "reject");
 

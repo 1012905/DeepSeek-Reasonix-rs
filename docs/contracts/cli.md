@@ -190,7 +190,7 @@ Error: `unknown execution setting %q (want %s; legacy: economy, full)`. `--profi
 - Empty diff → `No changes to review.` exit 0. All failures (diff, config, model resolve, provider, review skill missing/not a subagent, run) → 1.
 - Runs a user-scope-only read-only subagent (MaxSteps 12); the reviewed checkout is untrusted: no project hooks, user-only config.
 
-### 7.5 `reasonix acp` (also `--acp`)
+### 7.5 `reasonix-rs acp` (also `--acp`)
 
 - `internal/frontend/cli/acp.go:38-107`. Flags: `--model`, `--profile` (default `balanced`; no `--preset` here), `--planner` (`auto`|`off`, default `auto`; other → `planner must be auto or off`, exit 2), `--sandbox-network` (`auto`|`on`|`off`, default `auto`; other → `sandbox-network must be auto, on, or off`, exit 2), `--sandbox-bash` (`auto`|`enforce`, default `auto`), `--permission-mode` (read-only, dontAsk, manual, ask, auto, acceptEdits, bypassPermissions; `plan` → `--permission-mode plan requires an interactive session`, exit 2), `--workspace-only`.
 - AgentInfo name `reasonix`; PostureCeiling from `--permission-mode` (clients cannot raise); `--planner=off` maps to ablation planner fold. Serve error → exit 1.
@@ -253,7 +253,7 @@ Error: `unknown execution setting %q (want %s; legacy: economy, full)`. `--profi
 - Provider-endpoint programs (ProjectProgramProvider/Endpoint) held back without `--allow-providers`: `Not approved: [%s] %s receives your API key at its own address; approve it by name with --allow-providers.`
 - Success: `Approved. Any change to a program it names needs approval again.` (0).
 
-### 7.14 `reasonix setup`
+### 7.14 `reasonix-rs setup`
 
 - `internal/frontend/cli/cli.go:632-657`: `--local`/`-l` → `./reasonix.toml` (else `.reasonix/reasonix.toml`); a positional path names the config file. Existing config + non-interactive → `NotOverwriting` (1). TTY → interactive wizard (language prompt English/中文, staged provider manager; keys stored in shared `.env`, only `api_key_env` in config). Piped → default config written (refuses existing, 1).
 
@@ -334,8 +334,8 @@ Usage:
   reasonix review [--base BRANCH] [--commit SHA] [--model NAME]  AI-powered code review on local diffs
   reasonix web [--model NAME] [--addr HOST:PORT] [--no-open]  start the local Web UI and open it in the default browser
   reasonix serve [--model NAME] [--addr HOST:PORT] [--auth none|token|password] [--token STR] [--password STR] [--hash-password]  serve over HTTP+SSE (with optional auth)
-  reasonix acp [--model NAME]                           serve Agent Client Protocol over stdio (also: reasonix --acp)
-  reasonix setup [path]                                 interactive config wizard; writes reasonix.toml (+ .env)
+  reasonix-rs acp [--model NAME]                           serve Agent Client Protocol over stdio (also: reasonix --acp)
+  reasonix-rs setup [path]                                 interactive config wizard; writes reasonix.toml (+ .env)
   reasonix config reasoning-language [auto|zh|en]        configure visible reasoning language
   reasonix config compact-ratio [--local] [PERCENT]       configure automatic compaction threshold
   reasonix config telemetry [auto|on|off]                configure content-free CLI usage metrics
@@ -370,7 +370,7 @@ Examples:
 Configuration:
   Resolution: flag > ./reasonix.toml > <Reasonix home>/config.toml > built-in defaults
   Secrets come from the environment via api_key_env (e.g. DEEPSEEK_API_KEY).
-  Run 'reasonix setup' to scaffold a config; see docs/SPEC.md.
+  Run 'reasonix-rs setup' to scaffold a config; see docs/SPEC.md.
 ```
 
 Other usage texts: versionUsage (buildinfo.go:76-86), configUsage (cli.go:1671-1678), mcpUsage (mcp.go:510-549), remoteUsage (remote.go:427-445), subagentUsageText (subagent.go:26-35), pluginUsage (plugin.go:54-64), completionUsage (shell_completion.go:433-441), scheduleUsage (schedule_manage.go:35-41), task usage line (task.go:64), sandbox usage line (sandbox_cmd.go:57), report usage (`i18n.M.ReportUsageBody` messages_en.go:733-738).

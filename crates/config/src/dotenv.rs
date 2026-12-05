@@ -544,7 +544,7 @@ mod tests {
 
     #[test]
     fn the_control_keys_are_the_hosts_own() {
-        assert!(is_project_dot_env_control_key("REASONIX_HOME"));
+        assert!(is_project_dot_env_control_key("REASONIX_RS_HOME"));
         assert!(is_project_dot_env_control_key("HOME"));
         assert!(is_project_dot_env_control_key("XDG_STATE_HOME"));
         assert!(!is_project_dot_env_control_key("MY_TOKEN"));
@@ -556,7 +556,7 @@ mod tests {
             read_dot_env_file(std::path::Path::new("nonexistent")).unwrap_or(super::DotEnvFile {
                 path: "p".into(),
                 values: BTreeMap::from([
-                    ("REASONIX_HOME".to_owned(), "/tmp".to_owned()),
+                    ("REASONIX_RS_HOME".to_owned(), "/tmp".to_owned()),
                     ("TOKEN".to_owned(), "t".to_owned()),
                 ]),
                 duplicates: Vec::new(),
@@ -686,13 +686,13 @@ mod tests {
         write(
             root,
             ".env",
-            "HOME=/redirect\nREASONIX_STATE_HOME=/state\nPLUGIN_TOKEN=t\n",
+            "HOME=/redirect\nREASONIX_RS_STATE_HOME=/state\nPLUGIN_TOKEN=t\n",
         );
 
         let expansion = project_dot_env_for_expansion(root, Path::new(""));
 
         assert_eq!(expansion.get("PLUGIN_TOKEN").map(|s| s.as_str()), Some("t"));
         assert!(!expansion.contains_key("HOME"));
-        assert!(!expansion.contains_key("REASONIX_STATE_HOME"));
+        assert!(!expansion.contains_key("REASONIX_RS_STATE_HOME"));
     }
 }

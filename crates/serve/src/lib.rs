@@ -15,6 +15,7 @@ pub mod commands;
 pub mod device;
 pub mod eventstream;
 pub mod gate;
+pub mod guard;
 pub mod inprocess;
 pub mod listen;
 pub mod memory;

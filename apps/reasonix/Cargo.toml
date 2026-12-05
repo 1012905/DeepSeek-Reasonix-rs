@@ -1,11 +1,15 @@
 [package]
-name = "reasonix"
+name = "reasonix-rs"
 description = "Config- and plugin-driven coding agent CLI"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+
+[[bin]]
+name = "reasonix-rs"
+path = "src/main.rs"
 
 [dependencies]
 reasonix-assembly.workspace = true

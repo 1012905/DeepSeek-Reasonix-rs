@@ -31,9 +31,9 @@ against the methods and capabilities documented on this page.
 An ACP host should launch one of these commands:
 
 ```sh
-reasonix acp
-reasonix acp --model deepseek-pro
-reasonix acp --preset delivery
+reasonix-rs acp
+reasonix-rs acp --model deepseek-pro
+reasonix-rs acp --preset delivery
 ```
 
 `--model` selects the startup model when the client does not override it.
@@ -42,9 +42,9 @@ reasonix acp --preset delivery
 (`economy` → `light`). Both remain session-configurable after initialization.
 
 Standard output is reserved for ACP messages. Reasonix sends diagnostics to
-standard error, so hosts must not merge the two streams. Run `reasonix setup`
+standard error, so hosts must not merge the two streams. Run `reasonix-rs setup`
 beforehand when no provider is configured; the initialize response also
-advertises a terminal authentication method that launches `reasonix setup`.
+advertises a terminal authentication method that launches `reasonix-rs setup`.
 
 ## Initialize and negotiate capabilities
 
@@ -102,7 +102,7 @@ inside the Reasonix process.
 the selected model has no API key or no provider is configured, per the [ACP schema](https://agentclientprotocol.com/protocol/v1/schema) and
 [authentication](https://agentclientprotocol.com/protocol/v1/authentication) pages:
 
-- the advertised `reasonix-setup` method is of type `terminal`, so a client runs `reasonix setup` interactively and then reconnects; it must not send `authenticate` for it;
+- the advertised `reasonix-setup` method is of type `terminal`, so a client runs `reasonix-rs setup` interactively and then reconnects; it must not send `authenticate` for it;
 - provider keys are read from `<Reasonix home>/.env`, never from the host's environment variables, so an `env` block on the host side cannot supply one.
 
 ## Session lifecycle
@@ -218,7 +218,7 @@ selectors above.
 
 ### Fixing the posture: `--permission-mode`
 
-`reasonix acp --permission-mode <mode>` starts every session in that tool
+`reasonix-rs acp --permission-mode <mode>` starts every session in that tool
 approval posture and makes it the most permissive one a client can select.
 
 - The modes are those of `reasonix run`: `read-only`, `dontAsk`, `manual`/`ask`,
@@ -557,7 +557,7 @@ prefix remains reusable.
 
 ## Client integration checklist
 
-1. Launch `reasonix acp` with separate stdin, stdout, and stderr streams.
+1. Launch `reasonix-rs acp` with separate stdin, stdout, and stderr streams.
 2. Call `initialize` and honor both standard and `_meta` capabilities.
 3. Open sessions with absolute workspace paths and keep their ids isolated.
 4. Process agent-to-client filesystem, terminal, and permission requests while

@@ -1066,14 +1066,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "reasonix"
-version = "0.10.0"
-dependencies = [
- "reasonix-assembly",
- "reasonix-cli",
-]
-
-[[package]]
 name = "reasonix-acp"
 version = "0.10.0"
 dependencies = [
@@ -1235,6 +1227,14 @@ dependencies = [
  "tokio-rustls",
  "tower",
  "webpki-roots",
+]
+
+[[package]]
+name = "reasonix-rs"
+version = "0.10.0"
+dependencies = [
+ "reasonix-assembly",
+ "reasonix-cli",
 ]
 
 [[package]]
