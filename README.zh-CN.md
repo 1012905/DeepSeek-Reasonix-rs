@@ -20,7 +20,7 @@
 </p>
 
 <p align="center"><strong>开源 · GPLv3 · 程序跑在你电脑上，模型自选</strong></p>
-<h3 align="center">终端、桌面、浏览器、编辑器里都能用的 AI 编程助手。</h3>
+<h3 align="center">可在终端、桌面、浏览器以及任意 ACP 宿主中使用的 AI 编程助手。</h3>
 <p align="center">它会读你的项目、改文件、跑命令和测试。每一步先问你，或在你划定的范围内自己做，由你选；它用编辑工具改过的文件可以退回去。第一次用，从桌面应用 Studio 开始。</p>
 <p align="center">维护者：<strong>@1012905</strong>，改自 Huahui Yu 的 Reasonix。</p>
 
@@ -52,7 +52,7 @@ Reasonix 是一个开源的 AI 编程助手。程序跑在你的电脑上；AI �
 - **桌面应用（Studio）**：图形界面，适合第一次使用。
 - **终端**：全屏文字界面，也能用 `reasonix run "任务"` 在脚本里运行。
 - **浏览器**：`reasonix web` 在本机打开网页界面。
-- **编辑器**：VS Code 安装扩展即可；其他支持 ACP（Agent Client Protocol，编辑器接入某个 AI 助手的通用约定）的编辑器，可连接 `reasonix acp`。
+- **编辑器**：本 2.x 分支不附带任何打包好的编辑器扩展。任何支持 ACP v1（Agent Client Protocol）的编辑器或宿主都可连接 `reasonix acp`，见 [ACP 编辑器接入](./docs/ACP.md)。
 
 四种用法背后是同一套程序。下面的内容写给进阶用户和贡献者。
 
@@ -102,7 +102,7 @@ Reasonix 分为两条版本线，调整的原因见[版本路线公告](https://
 
 ## 安装
 
-当前分支是 **Reasonix 2.x**，桌面端是 Reasonix Studio；CLI、Studio 和编辑器集成
+当前分支是 **Reasonix 2.x**，桌面端是 Reasonix Studio；CLI、Studio 和 ACP 宿主
 都运行同一套本地 Reasonix 引擎。
 
 ### Reasonix Studio（2.x）
@@ -136,14 +136,33 @@ brew install esengine/reasonix/reasonix   # macOS
 1.x 桌面端请前往[本仓库站点下载页](https://1012905.github.io/DeepSeek-Reasonix-rs/#install)。
 Windows 安装器使用 Certum 代码签名证书签名。
 
-### VS Code 扩展
+### VS Code 扩展：本分支暂不支持
 
-扩展不内置 CLI，而是启动本机的 `reasonix acp` 后端，并提供原生聊天、编辑器
-上下文、工具调用审批、模型选择和工作区会话。请先安装 1.x CLI。
+本仓库没有为这个 Rust 2.x 分支打包或验证任何 VS Code 扩展。Marketplace 上的
+`SivanLiu.reasonix-agent`（[源码](https://github.com/SivanCola/reasonix-vscode)，
+v0.3.3）面向 Reasonix 1.x（`main-v2`）Go 内核：它的宿主测试套件跑在一个
+1.x 形态的假冒 ACP 服务器上，README 也引导用户安装 1.x npm CLI。
 
-- **VS Code：** [从 Visual Studio Marketplace 安装](https://marketplace.visualstudio.com/items?itemName=SivanLiu.reasonix-agent)
-- **VSCodium / Eclipse Theia：** [从 Open VSX Registry 安装](https://open-vsx.org/extension/SivanLiu/reasonix-agent)
-- **扩展 ID：** `SivanLiu.reasonix-agent` · [源码与使用说明](https://github.com/SivanCola/reasonix-vscode)
+它不是本构建的受支持客户端。
+
+对本 Rust 后端已验证的部分：
+
+- 扩展仓库的无头 `smoke:acp` 探针会启动 `reasonix acp`，完成
+  `initialize`、`session/new`、`session/list`、模式与配置项切换、
+  `session/close`/`delete` 协商，不发起模型调用；对 release 二进制通过。
+- 扩展宿主路径**未**在本机验证：Webview 聊天、未保存缓冲的文件覆盖、
+  VS Code 终端、审批卡片、原生会话恢复/重连、模型/力度选择器。扩展的
+  `test:vscode` 会下载并启动 VS Code Electron 宿主，对接假冒 ACP 服务器，
+  既不能在无头门禁里运行，也不会驱动本后端。
+
+替代方案：
+
+- 使用终端（`reasonix`、`reasonix run`）、Studio 桌面应用或浏览器界面
+  （`reasonix web`）。
+- 自行基于 `reasonix acp` 编写 ACP v1 客户端，走 stdio NDJSON；线路协议见
+  [ACP](./docs/ACP.md)。
+- 通过 DeepSeek Harness 以子智能体身份经 ACP 委派给 Reasonix
+  （[DSH](./docs/DSH.md)）。
 
 ### 从源码构建
 

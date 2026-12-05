@@ -17,6 +17,15 @@ currency, `originalTotals`, identity/official-table valuations,
 `estimatedCost` / `currency` aliases that mirror the selected display valuation.
 See [Billing](./BILLING.md).
 
+## Packaged clients
+
+This 2.x line ships no packaged editor client. The Marketplace
+`SivanLiu.reasonix-agent` VS Code extension targets the Reasonix 1.x Go
+kernel and is not a supported client for this build; see the README's "VS Code
+extension" status section for what was checked and what was not. The supported
+integration surface is ACP v1 over stdio NDJSON: a host client can be built
+against the methods and capabilities documented on this page.
+
 ## Start the agent
 
 An ACP host should launch one of these commands:
@@ -79,10 +88,12 @@ When the client advertises `fs.readTextFile`, `fs.writeTextFile`, or
 unsaved buffers and eligible foreground commands through a client-owned
 terminal. Every file tool takes part — reads, edits and writes alike — so an
 edit applies to what the editor currently shows instead of to the last saved
-copy on disk. A non-UTF-8 file is not eligible: the ACP file methods are
-text-only, so it stays on the local encoding-preserving path and keeps its
-original charset. Without those client capabilities, the normal workspace
-tools run locally inside the Reasonix process.
+copy on disk.
+
+A non-UTF-8 file is not eligible: the ACP file methods are text-only, so it
+stays on the local encoding-preserving path and keeps its original charset.
+Without those client capabilities, the normal workspace tools run locally
+inside the Reasonix process.
 
 
 ### Authentication
@@ -538,9 +549,11 @@ any other slash command.
 
 Steering appends a user-requested message to normal conversation history. It
 does not change the system prompt, tool schemas, tool order, or other stable
-provider-prefix bytes. The next provider request necessarily misses the suffix
-that did not previously exist, just like any normal new user message, while the
-earlier prefix remains reusable.
+provider-prefix bytes.
+
+The next provider request necessarily misses the suffix that did not
+previously exist, just like any normal new user message, while the earlier
+prefix remains reusable.
 
 ## Client integration checklist
 
