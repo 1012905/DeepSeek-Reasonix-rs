@@ -132,8 +132,7 @@ Studio, and ACP hosts all run the same local Reasonix engine.
 
 Download the package for your platform from the latest
 [Studio release](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=studio-v&expanded=true)
-(tagged `studio-v2.*`; candidates such as `-rc.N` are marked as
-pre-releases):
+(tagged `studio-v0.*`; the current release is `studio-v0.10.0`):
 
 | Platform | Package | Architecture |
 | --- | --- | --- |
@@ -146,12 +145,18 @@ pre-releases):
 >
 > This release changes the user-facing identity: app identifier `io.github.1012905.reasonix-rs-studio`, install directory `%LOCALAPPDATA%\Programs\Reasonix Studio (Rust)`, data directory `~/.reasonix-rs`, CLI binary `reasonix-rs`.
 
-No `studio-v*` tag has been cut in this repository yet — until the first
-one, [build from source](#build-from-source). The pipeline that produces
-these artifacts is [documented](./docs/STUDIO_RELEASE.md).
+0.10.0 is the current release; 0.9.0 was withdrawn. 0.3.0 still ships and is
+the only manual bridge: install 0.3.0 first if you need a working build on the
+old `~/.reasonix` layout, then install 0.10.0 over it — the bootstrap installer
+handles the overwrite, keeps a backup, and deletes it once the new build starts.
+The pipeline that produces these artifacts is
+[documented](./docs/STUDIO_RELEASE.md).
 
 Every package ships with a `.minisig` signature, and the release carries
-`SHA256SUMS`. Once installed, Studio updates itself in place.
+`SHA256SUMS`. The Windows installer is not Authenticode-signed yet, so
+SmartScreen warns about an unknown publisher — check the signature or the
+checksum before running it. Once installed, Studio updates itself in place,
+and automatic updates are on by default from 0.10.0.
 
 The same release also carries the 2.x `reasonix-rs` CLI as archives for
 `darwin|linux|windows × amd64|arm64`.

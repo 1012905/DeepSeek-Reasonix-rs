@@ -1,9 +1,10 @@
 {
-  "name": "reasonix",
-  "version": "0.0.0",
-  "description": "Cache-first DeepSeek coding agent for the terminal.",
+  "name": "reasonix-rs",
+  "version": "0.10.0",
+  "private": true,
+  "description": "Rust CLI for Reasonix. Not published on npm yet; install from the release archives.",
   "bin": {
-    "reasonix": "bin/reasonix.js"
+    "reasonix-rs": "bin/reasonix.js"
   },
   "files": [
     "bin/reasonix.js"
@@ -12,13 +13,14 @@
     "node": ">=18"
   },
   "license": "GPL-3.0-only",
-  "homepage": "https://github.com/esengine/DeepSeek-Reasonix#readme",
+  "homepage": "https://1012905.github.io/DeepSeek-Reasonix-rs/",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/esengine/DeepSeek-Reasonix.git"
+    "url": "git+https://github.com/1012905/DeepSeek-Reasonix-rs.git",
+    "directory": "npm/reasonix"
   },
   "bugs": {
-    "url": "https://github.com/esengine/DeepSeek-Reasonix/issues"
+    "url": "https://github.com/1012905/DeepSeek-Reasonix-rs/issues"
   },
   "keywords": [
     "deepseek",
@@ -26,14 +28,7 @@
     "agent",
     "cli",
     "coding-assistant",
-    "tui"
-  ],
-  "optionalDependencies": {
-    "@reasonix/cli-darwin-arm64": "0.0.0",
-    "@reasonix/cli-darwin-x64": "0.0.0",
-    "@reasonix/cli-linux-arm64": "0.0.0",
-    "@reasonix/cli-linux-x64": "0.0.0",
-    "@reasonix/cli-win32-arm64": "0.0.0",
-    "@reasonix/cli-win32-x64": "0.0.0"
-  }
+    "tui",
+    "rust"
+  ]
 }
