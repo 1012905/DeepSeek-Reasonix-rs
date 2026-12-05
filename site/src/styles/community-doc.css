@@ -1,0 +1,116 @@
+/* Doc-page community strip — compact QQ group entry rendered after every
+   document body. Reuses the site design tokens; no external fonts or scripts.
+   Bilingual visibility (.l-zh / .l-en) is owned by global.css. */
+
+.doc-community {
+  margin-top: var(--s-6);
+  padding: 0;
+  scroll-margin-top: var(--header-total);
+}
+
+.dc-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-4) var(--s-5);
+  padding: var(--s-4) var(--s-5);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg-soft);
+}
+
+.dc-qr {
+  flex: none;
+  width: 112px;
+  height: 112px;
+  border-radius: var(--r-sm);
+  background: var(--card);
+  box-shadow: var(--shadow-1);
+}
+
+.dc-body {
+  flex: 1 1 240px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.dc-title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+
+.dc-id {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-2);
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+}
+
+.dc-id-value {
+  font-family: var(--font-mono);
+  font-size: var(--text-base);
+  color: var(--ink);
+}
+
+.dc-scope {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--ink-3);
+}
+
+.dc-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-4);
+  margin-top: var(--s-1);
+}
+
+.dc-join {
+  display: inline-flex;
+  align-items: center;
+  min-height: 38px;
+  padding: 8px 16px;
+  border-radius: var(--r-sm);
+  background: var(--accent);
+  color: #fff;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.dc-join:hover { background: var(--accent-deep); }
+
+.dc-home {
+  display: inline-flex;
+  align-items: center;
+  min-height: 38px;
+  padding: 8px 4px;
+  color: var(--accent);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.dc-home:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+.dc-join:focus-visible,
+.dc-home:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 560px) {
+  .dc-card { padding: var(--s-4); gap: var(--s-3); }
+  .dc-qr { width: 96px; height: 96px; }
+  .dc-body { flex-basis: min(100%, 220px); }
+}

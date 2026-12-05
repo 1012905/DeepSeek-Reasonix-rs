@@ -2,8 +2,9 @@
 import Base from '../layouts/Base.astro';
 import SiteHeader from './SiteHeader.astro';
 import SiteFooter from './SiteFooter.astro';
-import { repo, href, productName, type Lang } from '../lib/site';
+import { repo, href, asset, productName, type Lang } from '../lib/site';
 import type { DocEntry } from '../lib/content';
+import '../styles/community-doc.css';
 
 interface Props { doc: DocEntry; lang?: Lang }
 const { doc, lang = 'zh' } = Astro.props as Props;
@@ -14,6 +15,7 @@ const note = lang === 'zh' ? doc.noteZh : doc.noteEn;
 const missing = lang === 'zh' && !doc.zh.translated;
 const pageTitle = `${title} — ${productName}`;
 const sourceUrl = `${repo}/blob/${doc.branch}/${side.source}`;
+const home = href(lang, '');
 ---
 
 <Base title={pageTitle} description={desc} lang={lang} path={`docs/${doc.slug}/`}>
@@ -44,6 +46,49 @@ const sourceUrl = `${repo}/blob/${doc.branch}/${side.source}`;
         )}
 
         <div class="doc-body prose" data-translation={missing ? 'missing' : 'complete'} set:html={side.html} />
+
+        <section class="doc-community" aria-label="QQ community group">
+          <div class="dc-card">
+            <img
+              class="dc-qr"
+              src={asset('qq-group.png')}
+              width="112"
+              height="112"
+              loading="lazy"
+              decoding="async"
+              alt="DeepSeek-Reasonix-rs 交流群（QQ 群 1127438296）二维码 / QR code for the DeepSeek-Reasonix-rs community group (QQ, 1127438296)"
+            />
+            <div class="dc-body">
+              <h2 class="dc-title">
+                <span class="l-zh">DeepSeek-Reasonix-rs 交流群</span>
+                <span class="l-en">DeepSeek-Reasonix-rs community group</span>
+              </h2>
+              <p class="dc-id">
+                <span><span class="l-en">Group ID</span><span class="l-zh">群号</span></span>
+                <span class="dc-id-value">1127438296</span>
+              </p>
+              <p class="dc-scope">
+                <span class="l-zh">社区群，非上游官方群</span>
+                <span class="l-en">Community-run, not an upstream official group</span>
+              </p>
+              <div class="dc-links">
+                <a
+                  class="dc-join"
+                  href="https://qm.qq.com/q/2aEdbOOLW8"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  <span class="l-zh">加入群聊 →</span>
+                  <span class="l-en">Join the group →</span>
+                </a>
+                <a class="dc-home" href={`${home}#community`}>
+                  <span class="l-zh">返回首页社区 →</span>
+                  <span class="l-en">Back to the community section →</span>
+                </a>
+              </div>
+            </div>
+          </div>
+        </section>
       </article>
 
       <aside class="doc-toc" aria-label="On this page">

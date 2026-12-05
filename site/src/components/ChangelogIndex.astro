@@ -3,7 +3,7 @@ import Base from '../layouts/Base.astro';
 import SiteHeader from './SiteHeader.astro';
 import SiteFooter from './SiteFooter.astro';
 import { loadReleases } from '../lib/content';
-import { repo, currentVersion, currentReleaseUrl, productName, href, type Lang } from '../lib/site';
+import { repo, currentVersion, studioReleasesUrl, productName, href, type Lang } from '../lib/site';
 
 interface Props { lang?: Lang }
 const { lang = 'zh' } = Astro.props as Props;
@@ -26,7 +26,7 @@ const description = lang === 'zh'
         </div>
 
         <div class="log-list">
-          <a class="log-item current" href={currentReleaseUrl} target="_blank" rel="noreferrer">
+          <a class="log-item current" href={studioReleasesUrl} target="_blank" rel="noreferrer">
             <span class="log-ver">{currentVersion}</span>
             <span class="log-sum"><span class="l-en">Current Rust release. Release notes are being prepared; the installer is on the release page.</span><span class="l-zh">当前 Rust 版本。发布说明整理中；安装包在发布页。</span></span>
             <span class="log-go"><span class="l-en">Current · installer →</span><span class="l-zh">当前版本 · 安装包 →</span></span>

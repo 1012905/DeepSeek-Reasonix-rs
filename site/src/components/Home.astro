@@ -7,7 +7,7 @@ import {
   repo, upstreamRepo, registryRepo, registryContributing, latestVersion, latestDate,
   releasesUrl, starHistory, productName, productNameVersion, dataHome,
   windowsInstallDir, upstreamInstallDir, interimVersion, interimReleaseUrl,
-  currentVersion, currentReleaseUrl, vscodeMarketplace, openVsx, asset, href, type Lang,
+  currentVersion, studioReleasesUrl, vscodeMarketplace, openVsx, asset, href, type Lang,
 } from '../lib/site';
 
 interface Props { lang?: Lang }
@@ -49,7 +49,7 @@ const description = lang === 'zh'
           <span class="l-zh">读你的项目、改文件、跑命令和测试——终端、桌面、浏览器与 DeepSeek Harness 接的是同一个本地引擎。0.10.0 是当前版本。从 0.3.0 过来是一次性手动升级，之后在应用内自动更新。数据在 <code>{dataHome}</code>。</span>
         </p>
         <div class="hero-actions reveal" style="--d:0.14s">
-          <a class="btn btn-dark" href={currentReleaseUrl}>
+          <a class="btn btn-dark" href={studioReleasesUrl}>
             <span class="l-en">Download 0.10.0 installer <span aria-hidden="true">→</span></span><span class="l-zh">下载 0.10.0 安装包 <span aria-hidden="true">→</span></span>
           </a>
           <a class="btn btn-ghost" href={href(lang, 'docs/guide/')}>
@@ -104,7 +104,7 @@ const description = lang === 'zh'
             </div>
             <h2 class="install-title"><span class="l-en">Download the Reasonix Studio 0.10.0 (Rust) installer</span><span class="l-zh">下载 Reasonix Studio 0.10.0 (Rust) 安装包</span></h2>
             <p class="im-hint"><span class="l-en">Already on 0.3.0? Double-click it. The installer backs up your data, uninstalls the old build and imports your sessions.</span><span class="l-zh">已装 0.3.0？双击即可，安装器会自动备份数据、卸载旧版、导入会话。</span></p>
-            <a class="btn btn-dark install-main" href={currentReleaseUrl}>
+            <a class="btn btn-dark install-main" href={studioReleasesUrl}>
               <span class="l-en">Download Reasonix Studio 0.10.0 (Rust) installer <span aria-hidden="true">→</span></span><span class="l-zh">下载 Reasonix Studio 0.10.0 (Rust) 安装包 <span aria-hidden="true">→</span></span>
             </a>
             <p class="im-path"><span class="l-en">Windows: <code>{windowsInstallDir}</code> · Data: <code>{dataHome}</code> · coexists with upstream <code>{upstreamInstallDir}</code>.</span><span class="l-zh">Windows 安装到 <code>{windowsInstallDir}</code> · 数据在 <code>{dataHome}</code> · 可与上游 <code>{upstreamInstallDir}</code> 并存。</span></p>
@@ -140,7 +140,7 @@ const description = lang === 'zh'
             </div>
           </div>
 
-          <p class="release-note"><span class="l-en"><b>0.3.0 → 0.10.0 is a one-time manual upgrade. From 0.10.0 onward, the app updates itself in-app.</b> Already on 0.9.0? Follow the <a href={href(lang, 'docs/migrate/')}>rollback steps</a>.</span><span class="l-zh"><b>0.3.0 → 0.10.0 是一次性手动升级；0.10.0 之后，应用内自动更新。</b>还在 0.9.0？按<a href={href(lang, 'docs/migrate/')}>回退步骤</a>处理。</span></p>
+          <p class="release-note"><span class="l-en"><b>0.3.0 → 0.10.0 is a one-time manual upgrade. From 0.10.0 onward, the app updates itself in-app.</b> Already on 0.9.0? Follow the <a href={href(lang, 'docs/migrate/')}>rollback steps</a>. The download button opens this repository's Releases list; once 0.10.0 is published, pick <code>studio-v0.10.0</code> from it.</span><span class="l-zh"><b>0.3.0 → 0.10.0 是一次性手动升级；0.10.0 之后，应用内自动更新。</b>还在 0.9.0？按<a href={href(lang, 'docs/migrate/')}>回退步骤</a>处理。下载按钮打开本仓库的 Releases 列表；0.10.0 发布后，在列表中选择 <code>studio-v0.10.0</code>。</span></p>
         </div>
       </div>
     </section>
@@ -414,8 +414,9 @@ const description = lang === 'zh'
                 <span class="l-en">Copy number</span><span class="l-zh">复制群号</span>
               </button>
             </div>
-            <p class="qq-how"><span class="l-en">Scan the code with mobile QQ, or search the group number in QQ. There is no join short-link to guess.</span><span class="l-zh">用手机 QQ 扫码，或直接在 QQ 里搜索群号。没有可猜的加入短链。</span></p>
+            <p class="qq-how"><span class="l-en">Scan the code with mobile QQ, search the group number in QQ, or use the join link below.</span><span class="l-zh">用手机 QQ 扫码，或直接在 QQ 里搜索群号，也可以点下方链接加入。</span></p>
             <div class="qq-links">
+              <a href="https://qm.qq.com/q/2aEdbOOLW8" target="_blank" rel="noreferrer"><span class="l-en">Join the group →</span><span class="l-zh">加入群聊 →</span></a>
               <a href={`${repo}/issues`}><span class="l-en">GitHub Issues →</span><span class="l-zh">GitHub Issues →</span></a>
               <a href={`${repo}/blob/studio/CONTRIBUTING.md`}><span class="l-en">Contributing →</span><span class="l-zh">参与贡献 →</span></a>
             </div>
@@ -450,7 +451,7 @@ const description = lang === 'zh'
       <h2 class="reveal"><span class="l-en">Try it on a <span class="em">real project.</span></span><span class="l-zh">拿个<span class="em">真项目</span>试试。</span></h2>
       <p class="reveal" style="--d:0.08s"><span class="l-en">GPL-3.0-only · runs locally · your model account.</span><span class="l-zh">GPL-3.0-only · 本地运行 · 你自己的模型账号。</span></p>
       <div class="cta-actions reveal" style="--d:0.14s">
-        <a class="btn btn-dark" href={currentReleaseUrl}><span class="l-en">Download 0.10.0 installer <span aria-hidden="true">→</span></span><span class="l-zh">下载 0.10.0 安装包 <span aria-hidden="true">→</span></span></a>
+        <a class="btn btn-dark" href={studioReleasesUrl}><span class="l-en">Download 0.10.0 installer <span aria-hidden="true">→</span></span><span class="l-zh">下载 0.10.0 安装包 <span aria-hidden="true">→</span></span></a>
         <a class="btn btn-ghost" href={href(lang, 'docs/guide/')}><span class="l-en">Read the guide</span><span class="l-zh">读使用指南</span></a>
         <a class="btn btn-ghost" href={releasesUrl}><span class="l-en">All releases</span><span class="l-zh">全部版本</span></a>
       </div>

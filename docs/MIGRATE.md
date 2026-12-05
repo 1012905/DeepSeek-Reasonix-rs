@@ -10,16 +10,21 @@ Three locations matter:
 
 `0.9.0` is withdrawn, `0.3.0` is legacy (rollback only), and `0.10.0` is current. The rest of this page covers four jobs: upgrading from 0.3.0, importing from upstream, rolling back from 0.9.0, and running products side by side.
 
+The supported upgrade chain is fixed: **0.9.0 is withdrawn** → **0.3.0 is the only manual transition build** → install 0.10.0 over it → delete the backup once the new data is confirmed usable.
+
 ## 1. Upgrade from 0.3.0 to 0.10.0
 
-This is a **one-time manual upgrade**, not an automatic update. If you are on 0.3.0, double-click the 0.10.0 installer:
+This is a **one-time manual upgrade**, not an automatic update. If you are on 0.3.0, double-click the 0.10.0 installer.
 
-1. The installer backs up the old `~/.reasonix` data directory automatically.
-2. The installer uninstalls 0.3.0.
-3. It installs `Reasonix Studio 0.10.0 (Rust)` to `%LOCALAPPDATA%\Programs\Reasonix Studio (Rust)`.
-4. On first launch choose **Import from 0.3.0**; sessions and configuration go into `~/.reasonix-rs`.
+Installing 0.10.0 over 0.3.0 does not replace the old app in place: 0.10.0 installs to its own `%LOCALAPPDATA%\Programs\Reasonix Studio (Rust)` directory. Before installing, the installer backs up the old `~/.reasonix` data directory automatically, then uninstalls 0.3.0; on first launch it imports sessions and configuration from that backup into `~/.reasonix-rs`. The installer proceeds in this order:
+
+1. Backs up the old `~/.reasonix` data directory automatically before installing.
+2. Installs `Reasonix Studio 0.10.0 (Rust)` to `%LOCALAPPDATA%\Programs\Reasonix Studio (Rust)`, then uninstalls 0.3.0.
+3. On first launch choose **Import from 0.3.0**; sessions and configuration go into `~/.reasonix-rs`.
 
 Normally you do not do anything by hand. If the automatic path fails, use the manual steps: back up `~/.reasonix`, uninstall 0.3.0, install 0.10.0, then import on first launch.
+
+The installer's automatic backup of the old data directory stays on disk. Delete it only after the import succeeds and old sessions open normally; do not delete it before the new data in `~/.reasonix-rs` is confirmed usable.
 
 After the upgrade, later releases update in-app; 0.10.0 itself does not arrive automatically from 0.3.0.
 
@@ -81,6 +86,7 @@ Import copies; it does not move. The source is never rewritten. New data lands i
    ```powershell
    reasonix-rs import --from "$env:APPDATA\reasonix.backup-090"
    ```
+7. After the import, open an old conversation to confirm it is complete. Once the new data in `~/.reasonix-rs` is confirmed usable, delete the backup `~/.reasonix.backup-090` (`%APPDATA%\reasonix.backup-090` on Windows). Do not delete it before that confirmation.
 
 The 0.3.0 updater will not be offered 0.10.0; moving from 0.3.0 to 0.10.0 is a one-time manual upgrade. After 0.10.0, updates happen in-app.
 
@@ -94,4 +100,4 @@ The 0.3.0 updater will not be offered 0.10.0; moving from 0.3.0 to 0.10.0 is a o
 - Do not merge the two homes with a symlink, and do not point both products at one directory. The importer copies; the source stays read-only.
 - 0.3.0 and 0.9.0 both use the old `~/.reasonix`, so those two cannot share one home. The supported 0.3.0 → 0.10.0 path uninstalls 0.3.0; only 0.10.0 and upstream `Reasonix Studio` are explicitly supported side by side.
 
-After moving to 0.10.0, remember two paths: the program lives in `%LOCALAPPDATA%\Programs\Reasonix Studio (Rust)`, and data lives in `~/.reasonix-rs`. The old directory appears only during import or rollback.
+After moving to 0.10.0, remember three locations: the program lives in `%LOCALAPPDATA%\Programs\Reasonix Studio (Rust)`, data lives in `~/.reasonix-rs`, and the command-line entry is `reasonix-rs`. The old directory `~/.reasonix` appears only during import or rollback.

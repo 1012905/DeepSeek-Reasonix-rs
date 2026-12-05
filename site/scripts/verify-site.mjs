@@ -235,12 +235,16 @@ for (const homeName of ['index.html', 'en/index.html']) {
   if (!home.includes('reasonix-rs')) fail(homeName, 'reasonix-rs command is missing');
   if (!home.includes('reasonix-rs acp')) fail(homeName, 'ACP command is not reasonix-rs acp');
 
-  // The install panel has exactly one primary CTA, and it points at 0.10.0.
+  // The install panel has exactly one primary CTA, and it points at the
+  // Releases list (the 0.10.0 tag page 404s and latest redirects to legacy).
   const installStart = home.indexOf('id="install"');
   const installEnd = home.indexOf('id="product"');
   const installHtml = installStart >= 0 && installEnd > installStart ? home.slice(installStart, installEnd) : '';
   const mainCta = installHtml.match(/<a[^>]*class="[^"]*install-main[^"]*"[^>]*href="([^"]+)"/i);
-  if (!mainCta || !mainCta[1].includes('/releases/tag/studio-v0.10.0')) fail(homeName, 'main CTA does not point at 0.10.0');
+  if (!mainCta || !mainCta[1].includes('releases?q=studio-v')) fail(homeName, 'main CTA does not point at the Releases list');
+  if (mainCta && mainCta[1].includes('releases/tag/studio-v0.10.0')) fail(homeName, 'main CTA still points at the unpublished 0.10.0 tag page');
+  if (mainCta && mainCta[1].includes('studio-v0.3.0')) fail(homeName, 'main CTA points at the legacy 0.3.0 release');
+  if (/releases\/tag\/studio-v0\.10\.0/.test(home)) fail(homeName, 'a home-page link still points at the unpublished 0.10.0 tag page');
   if (!installHtml.includes('下载 Reasonix Studio 0.10.0 (Rust) 安装包')) fail(homeName, 'main CTA copy is missing');
   const installPrimary = installHtml.match(/class="btn btn-dark/gi) || [];
   if (installPrimary.length !== 1) fail(homeName, `install panel must have one primary CTA, found ${installPrimary.length}`);
@@ -274,11 +278,19 @@ for (const homeName of ['index.html', 'en/index.html']) {
     '社区群，非上游官方群',
     'qq-group.png',
     'data-copy="1127438296"',
+    'https://qm.qq.com/q/2aEdbOOLW8',
   ]) {
     if (!home.includes(needle)) fail(homeName, `missing QQ community fact: ${needle}`);
   }
+  const qqJoin = home.match(/<a[^>]*href="https:\/\/qm\.qq\.com\/q\/2aEdbOOLW8"[^>]*>/i);
+  if (!qqJoin || !/target="_blank"/.test(qqJoin[0]) || !/rel="noreferrer"/.test(qqJoin[0])) {
+    fail(homeName, 'QQ join link must open in a new tab with rel="noreferrer"');
+  }
   if (home.includes('1093562660')) fail(homeName, 'uses the upstream official group number');
-  if (/qm\.qq\.com/i.test(home)) fail(homeName, 'invented a QQ join short-link');
+  if (home.includes('qm.qq.com/q/i59b0z2R8s')) fail(homeName, 'join link points at the upstream official group');
+  if (home.includes('没有可猜的加入短链') || home.includes('no join short-link to guess')) {
+    fail(homeName, 'still claims there is no join short-link');
+  }
 }
 
 // Root language is Chinese and the old English title is no longer the title.
@@ -314,6 +326,9 @@ if (!existsSync(path.join(dist, 'en/changelog/v0.9.0/index.html'))) fail('change
 const log09 = htmlByPath.get('changelog/v0.9.0/index.html') || '';
 if (!/Withdrawn|已撤包/.test(log09)) fail('changelog/v0.9.0', 'missing Withdrawn marker');
 if (!log09.includes('studio-v0.9.0')) fail('changelog/v0.9.0', 'tag note missing');
+if (!existsSync(path.join(dist, 'changelog/v0.3.0/index.html'))) fail('changelog', 'v0.3.0 zh page missing');
+const log03 = htmlByPath.get('changelog/v0.3.0/index.html') || '';
+if (!/Legacy|老版本/.test(log03)) fail('changelog/v0.3.0', 'missing Legacy marker');
 const logIndex = htmlByPath.get('changelog/index.html') || '';
 if (!/Withdrawn|已撤包/.test(logIndex)) fail('changelog/index.html', '0.9.0 row is not marked withdrawn');
 if (!/Current · installer|当前版本 · 安装包/.test(logIndex)) fail('changelog/index.html', '0.10.0 is not marked current');
