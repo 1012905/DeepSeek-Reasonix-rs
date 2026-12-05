@@ -11,7 +11,7 @@ use crate::enums::{
     UIRequestKind, UISeverity, UISurfaceKind, UITone,
 };
 
-/// SHA-256 of the frozen protocol schema (`schema.generated.json`).
+/// SHA-256 of the frozen protocol schema (`docs/EXTENSION_PROTOCOL.schema.json`).
 pub const SCHEMA_HASH: &str =
     "sha256:a0716fcfa8aab0f67a5c2299c4e6fa1573378e44c6050633a930d6d736f35fd7";
 

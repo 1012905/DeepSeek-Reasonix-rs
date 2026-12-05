@@ -1,18 +1,34 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-12-05
+---
+
 # Official Theme Asset Provenance
 
-All eight official Reasonix themes ship with **original** artwork generated procedurally
-from scratch with the scripts in `scripts/official-theme-art/` (numpy + Pillow, fixed seeds,
-fully reproducible). The visual *direction* was inspired by the MIT-licensed
-[Codex-Dream-Skin](https://github.com/Fei-Away/Codex-Dream-Skin) concept gallery, but:
+All eight official Reasonix themes ship with **original** artwork generated
+procedurally from scratch with the scripts in `scripts/official-theme-art/`
+(numpy + Pillow, fixed seeds, fully reproducible).
 
-- **No pixels, layouts, UI mockery, text, logos or watermarks were copied** from the reference
-  project or any third party. Every background is re-authored code output.
-- All depicted people are **original fictional adults** drawn by the generator: an illustrated
-  muse (Rose Dawn), a lucky programmer mascot (Fortune Forge), a reader (Sage Breeze), an anime
-  adult (Spark Notebook), a silhouette muse (Violet Starlight), a digital performer (Cyan Stage)
-  and a gentleman (Noir Gold). Crimson Horizon contains no people.
-- Backgrounds contain no windows, sidebars, cards, buttons, inputs or readable text, and are
-  stripped of EXIF/author metadata.
+The visual *direction* was inspired by the MIT-licensed
+[Codex-Dream-Skin](https://github.com/Fei-Away/Codex-Dream-Skin) concept gallery,
+but:
+
+- **No pixels, layouts, UI mockery, text, logos or watermarks were copied** from
+  the reference project or any third party. Every background is re-authored code
+  output.
+- All depicted people are **original fictional adults** drawn by the generator.
+  Crimson Horizon contains no people. The cast is:
+  - Rose Dawn: an illustrated muse.
+  - Fortune Forge: a lucky programmer mascot.
+  - Sage Breeze: a reader.
+  - Spark Notebook: an anime adult.
+  - Violet Starlight: a silhouette muse.
+  - Cyan Stage: a digital performer.
+  - Noir Gold: a gentleman.
+- Backgrounds contain no windows, sidebars, cards, buttons, inputs or readable
+  text, and are stripped of EXIF/author metadata.
 
 Assets are released under GPL-3.0-only as part of the Reasonix repository,
 © Reasonix Contributors. Human review: Reasonix Contributors (release PR review).
