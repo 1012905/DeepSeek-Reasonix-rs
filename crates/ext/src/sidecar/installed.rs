@@ -271,7 +271,17 @@ pub fn load_runtime_packages(home: &Path) -> Result<RuntimePackages, InstallStat
         if !installed.enabled {
             continue;
         }
-        let root = resolve_root(home, &installed.root);
+        let resolved = resolve_root(home, &installed.root);
+        let root = match reasonix_core::pathguard::real_within(home, &resolved) {
+            Ok(()) => resolved,
+            Err(err) => {
+                result.warnings.push(format!(
+                    "{}: plugin root escapes the Reasonix home: {err}",
+                    installed.name
+                ));
+                continue;
+            }
+        };
         let manifest_path = root.join(NATIVE_MANIFEST);
         let manifest = match read_manifest(&manifest_path) {
             Ok(manifest) => manifest,
@@ -431,5 +441,35 @@ mod tests {
         };
         assert_eq!(package.version(), "1.0.0");
         assert_eq!(package.runtime_env().root, "/opt/alpha");
+    }
+
+    #[test]
+    fn a_root_leaving_the_home_is_skipped_with_a_warning() {
+        let dir = std::env::temp_dir().join(format!("reasonix-ext-escape-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = json!({
+            "version": 1,
+            "plugins": [{
+                "name": "rogue",
+                "root": "../../etc/rogue",
+                "version": "1.0.0",
+                "enabled": true
+            }]
+        });
+        std::fs::write(
+            dir.join(STATE_FILE),
+            serde_json::to_vec(&state).expect("state json"),
+        )
+        .unwrap();
+
+        let packages = load_runtime_packages(&dir).unwrap();
+        assert!(packages.packages.is_empty());
+        assert!(
+            packages.warnings.iter().any(|w| w.contains("escapes")),
+            "{:?}",
+            packages.warnings
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -17,6 +17,7 @@ pub mod filepath;
 pub mod fileutil;
 pub mod hostwrite;
 pub mod i18n;
+pub mod pathguard;
 pub mod secrets;
 pub mod shellparse;
 pub mod shellparse_analysis;

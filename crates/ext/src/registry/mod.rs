@@ -1058,4 +1058,102 @@ mod tests {
             assert_eq!(request.accept, "application/json");
         }
     }
+
+    #[test]
+    fn a_signature_from_a_foreign_key_is_rejected() {
+        let signer = throwaway_keypair();
+        let other = throwaway_keypair();
+        let good = index_json(&[entry_json(
+            "demo",
+            "1.0.0",
+            &[("skills/demo/plugin.json", b"content")],
+            "0.1.0",
+            &["any"],
+            false,
+        )]);
+        let sig = sign(&signer.key_pair, good.as_bytes());
+        let mut routes = BTreeMap::new();
+        routes.insert(
+            REGISTRY_INDEX_URL.to_string(),
+            TransportResponse {
+                status: 200,
+                etag: None,
+                location: None,
+                body: good.into_bytes(),
+            },
+        );
+        routes.insert(
+            format!("{REGISTRY_INDEX_URL}.minisig"),
+            TransportResponse {
+                status: 200,
+                etag: None,
+                location: None,
+                body: sig,
+            },
+        );
+        // The verifier holds the other key's public half: the signature did not
+        // come from this release key, so the index must not be trusted.
+        let client = Client::with_origin(
+            StubTransport::new(routes),
+            REGISTRY_INDEX_URL,
+            REGISTRY_CONTENT_URL,
+            "1.0.0",
+            verifier_for(&other.pub_text),
+        );
+        let err = client.list().expect_err("foreign key must be refused");
+        assert!(matches!(err, RegistryError::BadSignature(_)), "{err:?}");
+    }
+
+    #[test]
+    fn resolve_never_downgrades_to_an_older_listed_row() {
+        let throwaway = throwaway_keypair();
+        let entries = [
+            entry_json(
+                "demo",
+                "2.0.0",
+                &[("skills/demo/plugin.json", b"new")],
+                "0.1.0",
+                &["any"],
+                false,
+            ),
+            entry_json(
+                "demo",
+                "1.0.0",
+                &[("skills/demo/plugin.json", b"old")],
+                "0.1.0",
+                &["any"],
+                false,
+            ),
+        ];
+        let good = index_json(&entries);
+        let sig = sign(&throwaway.key_pair, good.as_bytes());
+        let mut routes = BTreeMap::new();
+        routes.insert(
+            REGISTRY_INDEX_URL.to_string(),
+            TransportResponse {
+                status: 200,
+                etag: None,
+                location: None,
+                body: good.into_bytes(),
+            },
+        );
+        routes.insert(
+            format!("{REGISTRY_INDEX_URL}.minisig"),
+            TransportResponse {
+                status: 200,
+                etag: None,
+                location: None,
+                body: sig,
+            },
+        );
+        let client = Client::with_origin(
+            StubTransport::new(routes),
+            REGISTRY_INDEX_URL,
+            REGISTRY_CONTENT_URL,
+            "1.0.0",
+            verifier_for(&throwaway.pub_text),
+        );
+        let entry = client.resolve("demo", "").expect("resolve");
+        assert_eq!(entry.version, "2.0.0", "selection must not downgrade");
+    }
 }
