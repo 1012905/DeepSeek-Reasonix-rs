@@ -31,39 +31,143 @@ pub(crate) struct CensusEntry {
 /// extension surfaces).
 pub(crate) static CENSUS: &[CensusEntry] = &[
     // hub mux (hub.go:542-550)
-    CensusEntry { family: "hub", methods: &["GET", "POST"], path: "/runtimes" },
-    CensusEntry { family: "hub", methods: &["POST"], path: "/runtimes/{id}/close" },
-    CensusEntry { family: "hub", methods: &["GET"], path: "/device" },
-    CensusEntry { family: "hub", methods: &["POST"], path: "/device/leave" },
-    CensusEntry { family: "hub", methods: &["ANY"], path: "/rt/{id}/" },
-    CensusEntry { family: "hub", methods: &["ANY"], path: "/rt/{id}/{*rest}" },
+    CensusEntry {
+        family: "hub",
+        methods: &["GET", "POST"],
+        path: "/runtimes",
+    },
+    CensusEntry {
+        family: "hub",
+        methods: &["POST"],
+        path: "/runtimes/{id}/close",
+    },
+    CensusEntry {
+        family: "hub",
+        methods: &["GET"],
+        path: "/device",
+    },
+    CensusEntry {
+        family: "hub",
+        methods: &["POST"],
+        path: "/device/leave",
+    },
+    CensusEntry {
+        family: "hub",
+        methods: &["ANY"],
+        path: "/rt/{id}/",
+    },
+    CensusEntry {
+        family: "hub",
+        methods: &["ANY"],
+        path: "/rt/{id}/{*rest}",
+    },
     // tree (hub_tree.go:30, 34-36)
-    CensusEntry { family: "tree", methods: &["GET"], path: "/tree" },
-    CensusEntry { family: "tree", methods: &["POST"], path: "/tree/workspaces" },
-    CensusEntry { family: "tree", methods: &["POST"], path: "/tree/workspaces/remove" },
-    CensusEntry { family: "tree", methods: &["POST"], path: "/tree/workspaces/move" },
+    CensusEntry {
+        family: "tree",
+        methods: &["GET"],
+        path: "/tree",
+    },
+    CensusEntry {
+        family: "tree",
+        methods: &["POST"],
+        path: "/tree/workspaces",
+    },
+    CensusEntry {
+        family: "tree",
+        methods: &["POST"],
+        path: "/tree/workspaces/remove",
+    },
+    CensusEntry {
+        family: "tree",
+        methods: &["POST"],
+        path: "/tree/workspaces/move",
+    },
     // per-runtime session list (sessions_list.go)
-    CensusEntry { family: "sessions", methods: &["GET"], path: "/sessions" },
+    CensusEntry {
+        family: "sessions",
+        methods: &["GET"],
+        path: "/sessions",
+    },
     // event stream + replay (routes.go:47, 50)
-    CensusEntry { family: "events", methods: &["GET"], path: "/events" },
-    CensusEntry { family: "events", methods: &["GET"], path: "/events/replay" },
+    CensusEntry {
+        family: "events",
+        methods: &["GET"],
+        path: "/events",
+    },
+    CensusEntry {
+        family: "events",
+        methods: &["GET"],
+        path: "/events/replay",
+    },
     // memory suggestions + proactive settings (memory_suggest.go)
-    CensusEntry { family: "memory", methods: &["GET"], path: "/memory/suggestions" },
-    CensusEntry { family: "memory", methods: &["POST"], path: "/memory/suggestions/accept" },
-    CensusEntry { family: "memory", methods: &["POST"], path: "/memory/suggestions/dismiss" },
-    CensusEntry { family: "memory", methods: &["GET", "POST"], path: "/memory/proactive" },
+    CensusEntry {
+        family: "memory",
+        methods: &["GET"],
+        path: "/memory/suggestions",
+    },
+    CensusEntry {
+        family: "memory",
+        methods: &["POST"],
+        path: "/memory/suggestions/accept",
+    },
+    CensusEntry {
+        family: "memory",
+        methods: &["POST"],
+        path: "/memory/suggestions/dismiss",
+    },
+    CensusEntry {
+        family: "memory",
+        methods: &["GET", "POST"],
+        path: "/memory/proactive",
+    },
     // turn command verbs (routes.go:29, 46-47, 63)
-    CensusEntry { family: "commands", methods: &["POST"], path: "/submit" },
-    CensusEntry { family: "commands", methods: &["POST"], path: "/cancel" },
-    CensusEntry { family: "commands", methods: &["POST"], path: "/new" },
-    CensusEntry { family: "commands", methods: &["POST"], path: "/approve" },
-    CensusEntry { family: "commands", methods: &["POST"], path: "/answer" },
-    CensusEntry { family: "commands", methods: &["POST"], path: "/rewind/commit" },
+    CensusEntry {
+        family: "commands",
+        methods: &["POST"],
+        path: "/submit",
+    },
+    CensusEntry {
+        family: "commands",
+        methods: &["POST"],
+        path: "/cancel",
+    },
+    CensusEntry {
+        family: "commands",
+        methods: &["POST"],
+        path: "/new",
+    },
+    CensusEntry {
+        family: "commands",
+        methods: &["POST"],
+        path: "/approve",
+    },
+    CensusEntry {
+        family: "commands",
+        methods: &["POST"],
+        path: "/answer",
+    },
+    CensusEntry {
+        family: "commands",
+        methods: &["POST"],
+        path: "/rewind/commit",
+    },
     // runtime status snapshot (routes.go:89)
-    CensusEntry { family: "status", methods: &["GET"], path: "/status" },
+    CensusEntry {
+        family: "status",
+        methods: &["GET"],
+        path: "/status",
+    },
     // wire log: trajectory replay + extension surfaces
-    CensusEntry { family: "wirelog", methods: &["GET"], path: "/trajectory" },
-    CensusEntry { family: "wirelog", methods: &["GET"], path: "/extensions/surfaces" },
+    CensusEntry {
+        family: "wirelog",
+        methods: &["GET"],
+        path: "/trajectory",
+    },
+    CensusEntry {
+        family: "wirelog",
+        methods: &["GET"],
+        path: "/extensions/surfaces",
+    },
 ];
 
 #[cfg(test)]
@@ -140,8 +244,7 @@ mod tests {
 
     #[test]
     fn census_covers_every_production_registration() {
-        let mut from_census: Vec<String> =
-            CENSUS.iter().map(|e| e.path.to_owned()).collect();
+        let mut from_census: Vec<String> = CENSUS.iter().map(|e| e.path.to_owned()).collect();
         from_census.sort();
         let from_source = source_registrations();
         assert_eq!(
@@ -153,15 +256,16 @@ mod tests {
 
     #[test]
     fn per_family_counts_match_the_frozen_matrix() {
-        let mut counts: Vec<(&str, usize)> = CENSUS
-            .iter()
-            .fold(Vec::<(&str, usize)>::new(), |mut acc, entry| {
-                match acc.iter_mut().find(|(family, _)| *family == entry.family) {
-                    Some((_, count)) => *count += 1,
-                    None => acc.push((entry.family, 1)),
-                }
-                acc
-            });
+        let mut counts: Vec<(&str, usize)> =
+            CENSUS
+                .iter()
+                .fold(Vec::<(&str, usize)>::new(), |mut acc, entry| {
+                    match acc.iter_mut().find(|(family, _)| *family == entry.family) {
+                        Some((_, count)) => *count += 1,
+                        None => acc.push((entry.family, 1)),
+                    }
+                    acc
+                });
         counts.sort_by_key(|(family, _)| *family);
         // The matrix this wave freezes: eight families, twenty-six mounted
         // registrations. New families land here as their runtime slices do.
@@ -304,10 +408,8 @@ mod tests {
                 axum::http::StatusCode::METHOD_NOT_ALLOWED,
                 "{family} {method_label} {path} must be 405"
             );
-            let envelope: serde_json::Value =
-                serde_json::from_str(&body).unwrap_or_else(|e| {
-                    panic!("{family} {path} 405 body is not JSON ({e}): {body}")
-                });
+            let envelope: serde_json::Value = serde_json::from_str(&body)
+                .unwrap_or_else(|e| panic!("{family} {path} 405 body is not JSON ({e}): {body}"));
             assert_eq!(
                 envelope["code"],
                 crate::refuse::METHOD_NOT_ALLOWED,
