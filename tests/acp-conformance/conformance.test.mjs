@@ -45,12 +45,15 @@ const conforms = (a) => assert.deepEqual(wireProblems(a.wire), [], a.stderr());
 // Whether `session/prompt` is served in this build, probed once per run. A
 // `-32601` method-not-found means the turn machine is still absent; any other
 // answer (result or another error) means the method is wired and the case runs.
+// The probe runs on its own throwaway agent so its turn's updates do not mix
+// into the case agent's update/permission records.
 let promptServed;
-async function promptTurnServed(a) {
+async function promptTurnServed() {
   if (promptServed === undefined) {
-    const { sessionId } = await a.conn.newSession({ cwd: a.work, mcpServers: [] });
+    const probe = await agent();
+    const { sessionId } = await probe.conn.newSession({ cwd: probe.work, mcpServers: [] });
     try {
-      await a.conn.prompt({ sessionId, prompt: text("probe") });
+      await probe.conn.prompt({ sessionId, prompt: text("probe") });
       promptServed = true;
     } catch (err) {
       promptServed = err?.code !== -32601;
@@ -61,8 +64,8 @@ async function promptTurnServed(a) {
 
 // Skips a turn-driven case while the prompt method is unavailable. Returns
 // true when the test body must not run.
-async function skipUnlessPromptLive(ctx, a) {
-  if (await promptTurnServed(a)) return false;
+async function skipUnlessPromptLive(ctx) {
+  if (await promptTurnServed()) return false;
   ctx.skip(PROMPT_GAP);
   return true;
 }
@@ -80,7 +83,7 @@ describe("the agent speaks ACP as the official SDK and schema define it", () => 
 
   it("runs a turn: a streamed answer with message ids, usage, and a stop reason", async (ctx) => {
     const a = await agent();
-    if (await skipUnlessPromptLive(ctx, a)) return;
+    if (await skipUnlessPromptLive(ctx)) return;
     const { sessionId } = await a.conn.newSession({ cwd: a.work, mcpServers: [] });
     const done = await a.conn.prompt({ sessionId, prompt: text("say hi") });
     assert.equal(done.stopReason, "end_turn");
@@ -98,7 +101,7 @@ describe("the agent speaks ACP as the official SDK and schema define it", () => 
 describe("the session lifecycle", () => {
   it("lists, resumes, loads, closes and deletes a session", async (ctx) => {
     const a = await agent();
-    if (await skipUnlessPromptLive(ctx, a)) return;
+    if (await skipUnlessPromptLive(ctx)) return;
     const { sessionId } = await a.conn.newSession({ cwd: a.work, mcpServers: [] });
     await a.conn.prompt({ sessionId, prompt: text("first") });
 
@@ -122,7 +125,7 @@ describe("the session lifecycle", () => {
 
   it("refuses an unknown session with a JSON-RPC error and keeps serving", async (ctx) => {
     const a = await agent();
-    if (await skipUnlessPromptLive(ctx, a)) return;
+    if (await skipUnlessPromptLive(ctx)) return;
     await assert.rejects(a.conn.prompt({ sessionId: "no-such-session", prompt: text("hi") }), (e) => typeof e.code === "number");
     const { sessionId } = await a.conn.newSession({ cwd: a.work, mcpServers: [] });
     assert.equal((await a.conn.prompt({ sessionId, prompt: text("still alive") })).stopReason, "end_turn");
@@ -159,7 +162,7 @@ describe("session options", () => {
 describe("cancelling", () => {
   it("ends a running turn with stopReason cancelled when the client cancels the session", async (ctx) => {
     const a = await agent({ script: () => ({ text: "slow", delayMs: 5000 }) });
-    if (await skipUnlessPromptLive(ctx, a)) return;
+    if (await skipUnlessPromptLive(ctx)) return;
     const { sessionId } = await a.conn.newSession({ cwd: a.work, mcpServers: [] });
     const turn = a.conn.prompt({ sessionId, prompt: text("take your time") });
     await new Promise((r) => setTimeout(r, 400));
@@ -170,7 +173,7 @@ describe("cancelling", () => {
 
   it("ends only the request named by $/cancel_request", async (ctx) => {
     const a = await agent({ script: () => ({ text: "slow", delayMs: 5000 }) });
-    if (await skipUnlessPromptLive(ctx, a)) return;
+    if (await skipUnlessPromptLive(ctx)) return;
     const { sessionId } = await a.conn.newSession({ cwd: a.work, mcpServers: [] });
     const answered = a.rpc("session/prompt", { sessionId, prompt: text("take your time") }, "to-cancel");
     await new Promise((r) => setTimeout(r, 400));
@@ -188,7 +191,7 @@ describe("tool calls and permission", () => {
 
   it("asks before a write, runs it when the client allows it, and reports the call's life", async (ctx) => {
     const a = await agent({ script: writes });
-    if (await skipUnlessPromptLive(ctx, a)) return;
+    if (await skipUnlessPromptLive(ctx)) return;
     const { sessionId } = await a.conn.newSession({ cwd: a.work, mcpServers: [] });
     const done = await a.conn.prompt({ sessionId, prompt: text("write a note") });
     assert.equal(done.stopReason, "end_turn");
@@ -207,7 +210,7 @@ describe("tool calls and permission", () => {
   it("does not run the write when the client rejects it, and still ends the turn", async (ctx) => {
     const a = await agent({ script: writes });
     a.onPermission((request) => ({ outcome: { outcome: "selected", optionId: request.options.find((o) => o.kind === "reject_once").optionId } }));
-    if (await skipUnlessPromptLive(ctx, a)) return;
+    if (await skipUnlessPromptLive(ctx)) return;
     const { sessionId } = await a.conn.newSession({ cwd: a.work, mcpServers: [] });
     const done = await a.conn.prompt({ sessionId, prompt: text("write a note") });
     assert.equal(done.stopReason, "end_turn");
@@ -220,7 +223,7 @@ describe("tool calls and permission", () => {
   it("ends the turn as cancelled when the client cancels the permission prompt", async (ctx) => {
     const a = await agent({ script: writes });
     a.onPermission(() => ({ outcome: { outcome: "cancelled" } }));
-    if (await skipUnlessPromptLive(ctx, a)) return;
+    if (await skipUnlessPromptLive(ctx)) return;
     const { sessionId } = await a.conn.newSession({ cwd: a.work, mcpServers: [] });
     const done = await a.conn.prompt({ sessionId, prompt: text("write a note") });
     assert.ok(["cancelled", "end_turn"].includes(done.stopReason), `got ${done.stopReason}`);
