@@ -79,3 +79,37 @@ fn complete_protocol_valid_cword_routes_through() {
     let out = run(&["completion", "__complete", "1", "reasonix", "run"]);
     assert_eq!(out.code, 0);
 }
+
+/// Each shell registers its own completion function: bash/zsh use the
+/// `_reasonix_completion` callback, fish uses `__reasonix_completion`.
+#[test]
+fn completion_scripts_register_the_shell_function_name() {
+    let bash = run(&["completion", "bash"]).stdout;
+    assert!(bash.contains("_reasonix_completion"));
+    let zsh = run(&["completion", "zsh"]).stdout;
+    assert!(zsh.contains("_reasonix_completion"));
+    let fish = run(&["completion", "fish"]).stdout;
+    assert!(fish.contains("__reasonix_completion"));
+}
+
+/// The hidden protocol lists static subcommand candidates for the current
+/// token; the dynamic model/session slices stay empty behind the provider.
+#[test]
+fn complete_protocol_lists_static_subcommand_candidates() {
+    let out = run(&["completion", "__complete", "1", "reasonix", "co"]);
+    assert_eq!(out.code, 0);
+    assert_eq!(out.stdout, "config\ncompletion\n");
+}
+
+/// `__complete` is intercepted before shell matching: it never emits a
+/// completion script, and a missing cword answers usage exit 2.
+#[test]
+fn complete_protocol_is_not_a_shell_script() {
+    let out = run(&["completion", "__complete", "1", "reasonix", "zzz"]);
+    assert_eq!(out.code, 0);
+    assert!(out.stdout.is_empty());
+
+    let missing_cword = run(&["completion", "__complete"]);
+    assert_eq!(missing_cword.code, 2);
+    assert!(missing_cword.stdout.is_empty());
+}

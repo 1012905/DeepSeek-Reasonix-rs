@@ -907,6 +907,63 @@ mod tests {
     }
 
     #[test]
+    fn derived_cache_worktree_and_lock_roots_match_the_reference_chain() {
+        // storage_roots.go defaultCacheDir / defaultWorktreeDir and the locks
+        // root's owned subdirectories, reconciled one by one.
+        // Cache: the REASONIX_CACHE_HOME pin outranks the default; a pinned
+        // home takes the cache along as <home>/cache; otherwise the OS base.
+        let pinned_cache = binding(&[("REASONIX_CACHE_HOME", "/pinned/cache")]);
+        assert_eq!(
+            pinned_cache.dir(RootId::Cache),
+            PathBuf::from("/pinned/cache")
+        );
+        let pinned_home = binding(&[("REASONIX_HOME", "/pinned/home")]);
+        assert_eq!(
+            pinned_home.dir(RootId::Cache),
+            PathBuf::from("/pinned/home/cache")
+        );
+
+        // Worktrees: a pinned state root takes them along; otherwise non-Windows
+        // follows the state root and Windows keeps them out of the roaming
+        // profile in the OS cache base.
+        let state_pinned = binding(&[("REASONIX_STATE_HOME", "/pinned/state")]);
+        assert_eq!(
+            state_pinned.dir(RootId::Worktrees),
+            PathBuf::from("/pinned/state/worktrees")
+        );
+
+        let vars: &[(&str, &str)] = if cfg!(windows) {
+            &[
+                ("USERPROFILE", "C:\\Users\\u"),
+                ("LOCALAPPDATA", "C:\\Users\\u\\AppData\\Local"),
+            ]
+        } else if cfg!(target_os = "macos") {
+            &[("HOME", "/users/u")]
+        } else {
+            &[("HOME", "/users/u"), ("XDG_CACHE_HOME", "/users/u/.cache")]
+        };
+        let b = binding(vars);
+        let cache_base = b.dir(RootId::Cache);
+        #[cfg(windows)]
+        assert_eq!(b.dir(RootId::Worktrees), cache_base.join("worktrees"));
+        #[cfg(not(windows))]
+        assert_eq!(
+            b.dir(RootId::Worktrees),
+            b.dir(RootId::State).join("worktrees")
+        );
+
+        // Locks converge on the OS cache and own exactly the three lock dirs.
+        assert_eq!(b.dir(RootId::Locks), cache_base);
+        let locks = b.dir(RootId::Locks);
+        assert_eq!(b.workspace_lease_dir(), locks.join("workspace-leases"));
+        assert_eq!(
+            b.repair_mutation_lock_dir(),
+            locks.join("repair-mutation-locks")
+        );
+        assert_eq!(b.memory_lock_dir(), locks.join("memory-store-locks"));
+    }
+
+    #[test]
     fn an_unresolvable_home_leaves_the_credentials_path_empty() {
         assert_eq!(binding(&[]).user_credentials_path(), PathBuf::new());
     }
