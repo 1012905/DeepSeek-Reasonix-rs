@@ -65,8 +65,9 @@ pub use registry::{
     CODE_MCP_TOOL_DISABLED, CODE_MCP_TOOL_HELD, CODE_TOOL_DISABLED, CapabilityAliased,
     ContractEntry, DisableConflict, FEATURE_DEFERRED_MCP, FEATURE_GOAL_MODE, FEATURE_PLAN_STEPS,
     FEATURE_TURN_EXIT, HeldMcp, HeldMcpClass, HostRequired, MCP_NAME_PREFIX, McpBinding,
-    McpMetadata, Registry, ResolveCall, approval_scope_of, feature_label, held_mcp_refusal_for,
-    is_connection_name, mcp_binding_aliases, mcp_binding_for, portable_mcp_part, split_mcp_name,
+    McpDestructiveHint, McpMetadata, McpServerAuthorized, Registry, ResolveCall, approval_scope_of,
+    feature_label, held_mcp_refusal_for, is_connection_name, mcp_binding_aliases, mcp_binding_for,
+    mcp_destructive_hint_of, mcp_server_authorized_of, portable_mcp_part, split_mcp_name,
 };
 pub use resolved::{CallResolver, ResolvedCall, ResolvedCommit, TargetArgsReader};
 pub use schema::canonicalize_schema;
