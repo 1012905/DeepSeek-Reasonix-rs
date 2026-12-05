@@ -67,7 +67,7 @@ fn parse_deny_rules(ss: &[&str]) -> Vec<Rule> {
 
 /// A set of rules plus the writer fallback mode. It is the pure, I/O-free
 /// heart of the permission layer.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Policy {
     /// The fallback decision for writer tools when no rule matches. Read-only
     /// tools always fall back to Allow.
@@ -88,6 +88,24 @@ pub struct Policy {
     /// Puts a call that repeats external text to a person when only Mode
     /// allows it.
     pub ask_on_origin: bool,
+}
+
+impl Default for Policy {
+    /// The zero-value policy falls back to Ask, not Allow: a `..Default::default()`
+    /// spread must not hand out an approving posture. Rules start empty and every
+    /// other flag starts disabled.
+    fn default() -> Self {
+        Policy {
+            mode: Decision::Ask,
+            allow: Vec::new(),
+            ask: Vec::new(),
+            deny: Vec::new(),
+            session_allow: Vec::new(),
+            allow_dynamic_bash: false,
+            read_only: false,
+            ask_on_origin: false,
+        }
+    }
 }
 
 impl Policy {

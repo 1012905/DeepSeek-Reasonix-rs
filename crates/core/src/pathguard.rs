@@ -92,11 +92,12 @@ pub fn real_within(root: &Path, candidate: &Path) -> Result<(), PathGuardError> 
             candidate: candidate.display().to_string(),
             reason: err.to_string(),
         })?;
-        let real_cand = std::fs::canonicalize(&resolved).map_err(|err| PathGuardError::Unreadable {
-            root: root.display().to_string(),
-            candidate: candidate.display().to_string(),
-            reason: err.to_string(),
-        })?;
+        let real_cand =
+            std::fs::canonicalize(&resolved).map_err(|err| PathGuardError::Unreadable {
+                root: root.display().to_string(),
+                candidate: candidate.display().to_string(),
+                reason: err.to_string(),
+            })?;
         if !lexical_within(&real_root, &real_cand) {
             return Err(PathGuardError::Escapes {
                 root: root.display().to_string(),
@@ -136,10 +137,16 @@ mod tests {
         assert!(real_within(&root, &nested).is_ok());
 
         let escaped = real_within(&root, &outside).expect_err("outside refused");
-        assert!(matches!(escaped, PathGuardError::Escapes { .. }), "{escaped:?}");
-        let dotdot = real_within(&root, Path::new("../../elsewhere"))
-            .expect_err("dotdot escape refused");
-        assert!(matches!(dotdot, PathGuardError::Escapes { .. }), "{dotdot:?}");
+        assert!(
+            matches!(escaped, PathGuardError::Escapes { .. }),
+            "{escaped:?}"
+        );
+        let dotdot =
+            real_within(&root, Path::new("../../elsewhere")).expect_err("dotdot escape refused");
+        assert!(
+            matches!(dotdot, PathGuardError::Escapes { .. }),
+            "{dotdot:?}"
+        );
     }
 
     #[test]

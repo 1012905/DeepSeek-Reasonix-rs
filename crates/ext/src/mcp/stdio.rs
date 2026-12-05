@@ -152,12 +152,10 @@ fn guard_invalid(
 ) -> StdioError {
     match err {
         reasonix_core::pathguard::PathGuardError::Escapes { .. }
-        | reasonix_core::pathguard::PathGuardError::Unreadable { .. } => {
-            StdioError::InvalidPath {
-                plugin: plugin.to_owned(),
-                message,
-            }
-        }
+        | reasonix_core::pathguard::PathGuardError::Unreadable { .. } => StdioError::InvalidPath {
+            plugin: plugin.to_owned(),
+            message,
+        },
     }
 }
 

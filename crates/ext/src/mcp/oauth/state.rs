@@ -79,7 +79,10 @@ impl std::fmt::Debug for OAuthState {
             .field("registration_endpoint", &self.registration_endpoint)
             .field("client_id", &self.client_id)
             .field("client_secret", &"[redacted]")
-            .field("token_endpoint_auth_method", &self.token_endpoint_auth_method)
+            .field(
+                "token_endpoint_auth_method",
+                &self.token_endpoint_auth_method,
+            )
             .field("scope", &self.scope)
             .field("access_token", &"[redacted]")
             .field("refresh_token", &"[redacted]")

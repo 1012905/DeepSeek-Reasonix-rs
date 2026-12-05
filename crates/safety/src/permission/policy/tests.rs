@@ -416,3 +416,16 @@ fn empty_or_unknown_mode_defaults_to_ask_not_allow() {
         Decision::Ask
     );
 }
+
+#[test]
+fn the_derived_default_policy_does_not_allow() {
+    // The `Default` zero value must not land on Allow: any
+    // `Policy::default()` / `..Default::default()` path gets Ask.
+    let p = Policy::default();
+    assert_ne!(p.mode, Decision::Allow);
+    assert_eq!(p.mode, Decision::Ask);
+    assert_ne!(
+        p.decide("write_file", false, &raw(r#"{"path":"/a"}"#)),
+        Decision::Allow
+    );
+}
