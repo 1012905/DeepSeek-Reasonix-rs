@@ -25,6 +25,7 @@ pub mod dependency;
 pub mod dispatch;
 pub mod dto_fields;
 pub mod effectscope;
+pub mod embedder;
 pub mod enums;
 pub mod error;
 pub mod file_compensate;

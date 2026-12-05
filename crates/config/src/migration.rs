@@ -85,6 +85,7 @@ pub enum MigrationError {
 /// key a file did bring.
 pub fn migrate_legacy_if_needed_for_root(
     binding: &RootEnv,
+    probe: &dyn crate::legacy_keyring::KeyringProbe,
 ) -> Result<Option<MigrationResult>, MigrationError> {
     if !binding.pinned_home_dir().as_os_str().is_empty() {
         return Ok(None);
@@ -92,10 +93,7 @@ pub fn migrate_legacy_if_needed_for_root(
     // Legacy credential root first (migrate.go:95): the file/keyring import
     // runs before the config lookup, and its error is carried across the
     // early returns below so a store failure cannot lose a key a file brought.
-    let cred = crate::legacy_keyring::migrate_legacy_credentials_for_root(
-        binding,
-        &crate::legacy_keyring::UnavailableProbe,
-    );
+    let cred = crate::legacy_keyring::migrate_legacy_credentials_for_root(binding, probe);
     let cred_err = cred.err().map(|error| MigrationError::Credentials {
         message: error.to_string(),
     });
@@ -900,7 +898,9 @@ mod tests {
         std::fs::create_dir_all(&home).unwrap();
         std::fs::write(home.join("credentials"), "DEEPSEEK_API_KEY=sk-old-creds\n").unwrap();
 
-        let result = migrate_legacy_if_needed_for_root(&binding).unwrap();
+        let result =
+            migrate_legacy_if_needed_for_root(&binding, &crate::legacy_keyring::UnavailableProbe)
+                .unwrap();
         assert!(result.is_none(), "existing config skips the config import");
         assert!(env_file_has_value(
             &binding.user_credentials_path(),
@@ -920,7 +920,9 @@ mod tests {
         std::fs::create_dir_all(&home).unwrap();
         std::fs::write(home.join("credentials"), "DEEPSEEK_API_KEY=sk-pinned\n").unwrap();
 
-        let result = migrate_legacy_if_needed_for_root(&pinned).unwrap();
+        let result =
+            migrate_legacy_if_needed_for_root(&pinned, &crate::legacy_keyring::UnavailableProbe)
+                .unwrap();
         assert!(result.is_none());
         assert!(!env_file_has_value(
             &pinned.user_credentials_path(),
@@ -944,9 +946,10 @@ mod tests {
         )
         .unwrap();
 
-        let result = migrate_legacy_if_needed_for_root(&binding)
-            .unwrap()
-            .expect("a legacy source migrates");
+        let result =
+            migrate_legacy_if_needed_for_root(&binding, &crate::legacy_keyring::UnavailableProbe)
+                .unwrap()
+                .expect("a legacy source migrates");
         assert!(
             result.from.ends_with("reasonix.toml"),
             "from = {}",
@@ -967,9 +970,10 @@ mod tests {
         )
         .unwrap();
 
-        let result = migrate_legacy_if_needed_for_root(&binding)
-            .unwrap()
-            .expect("the legacy json migrates");
+        let result =
+            migrate_legacy_if_needed_for_root(&binding, &crate::legacy_keyring::UnavailableProbe)
+                .unwrap()
+                .expect("the legacy json migrates");
         assert!(result.key_to_env);
         assert!(
             result

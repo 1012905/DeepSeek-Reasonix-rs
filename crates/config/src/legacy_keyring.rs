@@ -69,6 +69,21 @@ impl KeyringProbe for UnavailableProbe {
     }
 }
 
+/// Adapts a closure to the probe seam, so a platform-backed backend can hand
+/// its outcomes to migration without config depending on the platform crate.
+pub struct FnProbe<F>(pub F)
+where
+    F: Fn(&str) -> ProbeOutcome + Send + Sync;
+
+impl<F> KeyringProbe for FnProbe<F>
+where
+    F: Fn(&str) -> ProbeOutcome + Send + Sync,
+{
+    fn probe(&self, key: &str) -> ProbeOutcome {
+        (self.0)(key)
+    }
+}
+
 /// Why the credential import could not finish. Each variant names the step
 /// the disk refused, never a sentence a caller has to read.
 #[derive(Debug, thiserror::Error)]

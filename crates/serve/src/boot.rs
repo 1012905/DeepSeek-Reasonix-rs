@@ -55,7 +55,11 @@ pub fn load_config(cwd: &Path) -> Result<Config, ConfigError> {
     // The layered load runs the whole post-merge chain internally: provider/
     // plugin and desktop access merge, legacy step-limit normalization, and the
     // unresolvable project default-model restore (load.go loadForRoot tail).
-    let config = Config::load(&layered)?;
+    let mut config = Config::load(&layered)?;
+    // Construct the root-bound credential resolver after the layered load,
+    // before any provider launches (load.go:213).
+    let binding = reasonix_config::RootEnv::process();
+    reasonix_config::resolve_root_provider_credentials(&binding, &mut config);
     arm_secrets(&config);
     Ok(config)
 }

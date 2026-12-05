@@ -19,6 +19,7 @@ use crate::credential_source::{
     env_file_value, shadowed_credential_sources,
 };
 use crate::model::Config;
+use crate::roots::{RootEnv, RootId};
 
 /// Repeatedly resolves credential slots for one config build. The candidate
 /// stores are computed once at construction so multiple provider entries
@@ -39,6 +40,26 @@ impl CredentialResolver {
         let candidates =
             credential_source_candidates(root, store.as_deref().unwrap_or(Path::new("")), home_env);
         Self { store, candidates }
+    }
+
+    /// Builds the resolver bound to a root's global credentials store. The
+    /// root workspace supplies the project `.env` candidate; an empty root
+    /// resolves through the store only.
+    pub fn for_root(binding: &RootEnv) -> Self {
+        let store = binding.user_credentials_path();
+        let store = if store.as_os_str().is_empty() {
+            None
+        } else {
+            Some(store)
+        };
+        let root = binding.auto_workspace_dir();
+        let home_env = binding.dir(RootId::Home);
+        let home_env = if home_env.as_os_str().is_empty() {
+            None
+        } else {
+            Some(home_env)
+        };
+        Self::new(store, &root, home_env.as_deref())
     }
 
     /// Resolves `key` from the global credential store only
@@ -100,12 +121,21 @@ pub fn resolve_provider_credentials(cfg: &mut Config, resolver: &CredentialResol
     }
 }
 
+/// Builds the root-bound resolver and resolves every provider entry against it
+/// (load.go:213: the resolver is constructed once per boot, after the layered
+/// config load, before any provider launches).
+pub fn resolve_root_provider_credentials(binding: &RootEnv, cfg: &mut Config) {
+    let resolver = CredentialResolver::for_root(binding);
+    resolve_provider_credentials(cfg, &resolver);
+}
+
 #[cfg(test)]
 mod tests {
     use super::{CredentialResolver, resolve_provider_credentials};
     use crate::credential_source::CredentialSourceKind;
     use crate::model::Config;
     use crate::provider::ProviderEntry;
+    use crate::roots::RootEnv;
     use std::path::PathBuf;
 
     fn provider(name: &str, api_key_env: &str) -> ProviderEntry {
@@ -116,6 +146,26 @@ mod tests {
             api_key_env: api_key_env.to_owned(),
             ..ProviderEntry::default()
         }
+    }
+
+    #[test]
+    fn the_root_bound_resolver_reads_the_home_credentials_store() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".env"), "RELAY_KEY=from-home-store\n").unwrap();
+        let binding = RootEnv::for_home(&dir.path().to_string_lossy());
+
+        let resolver = CredentialResolver::for_root(&binding);
+        let mut cfg = Config::builtin_defaults();
+        cfg.providers = vec![provider("relay", "RELAY_KEY")];
+
+        resolve_provider_credentials(&mut cfg, &resolver);
+
+        assert_eq!(cfg.providers[0].resolved_api_key, "from-home-store");
+        let source = cfg.providers[0]
+            .resolved_source
+            .as_ref()
+            .expect("source tagged");
+        assert_eq!(source.kind, CredentialSourceKind::Credentials);
     }
 
     #[test]

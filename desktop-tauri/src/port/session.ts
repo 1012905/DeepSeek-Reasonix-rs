@@ -399,6 +399,9 @@ export interface SessionUsage {
   cacheUnknown?: number;
   workMs: number;
   sources: SourceUsage[];
+  // Pricing-ledger per-currency totals the kernel already summed; absent on
+  // kernels older than the fields (ACP-016).
+  originalTotals?: import("./wire").Money[];
   // The first executor request in these totals, which it is also in.
   coldStart?: ColdStartUsage;
 }

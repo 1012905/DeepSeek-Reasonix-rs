@@ -15,7 +15,7 @@ import { computed, ref, watch } from "vue";
 import { t } from "../../i18n";
 import { money, tokens } from "../../i18n/format";
 import type { CurrencyAmount } from "../../state/session_types";
-import { DEFAULT_CURRENCY } from "../../state/usage";
+import { DEFAULT_CURRENCY, ledgerBuckets } from "../../state/usage";
 import { warmCacheRate } from "../../state/overview";
 import type { SessionUsage } from "../../port/session";
 import { MASK, since, useHidesAmounts, useWallet } from "../wallet";
@@ -69,7 +69,7 @@ const read = () => {
       const quote = st.sessionCostQuote;
       // One bucket per currency, joined across sources. Two currencies never
       // meet: they are not addends, and there is no rate here to relate them.
-      cost.value = (st.sessionUsage?.sources ?? []).reduce<CurrencyAmount[]>((all, s) => {
+      const sourceCost = (st.sessionUsage?.sources ?? []).reduce<CurrencyAmount[]>((all, s) => {
         const raw = s.cost?.selected?.amount ?? s.cost?.original.amount ?? "";
         const amount = Number(raw);
         const currency = s.cost?.selected?.currency || s.cost?.original.currency || "";
@@ -77,6 +77,9 @@ const read = () => {
         const at = all.findIndex((c) => c.currency === currency);
         return at < 0 ? [...all, { currency, amount }] : all.map((c, i) => (i === at ? { ...c, amount: c.amount + amount } : c));
       }, []);
+      // The pricing-ledger block, when present, is the kernel's own
+      // per-currency aggregate: it stands in for summing the per-source quotes.
+      cost.value = ledgerBuckets(st.sessionUsage ?? {}) ?? sourceCost;
       estimated.value = !!quote?.estimated;
       coverage.value = quote?.coverage ?? (quote?.costComplete ? "complete" : "none");
       incompleteReason.value = quote?.incompleteReason ?? "";

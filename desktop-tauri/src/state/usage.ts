@@ -88,12 +88,42 @@ function spentOf(u: Usage): CurrencyAmount | null {
   return { currency, amount };
 }
 
+// The pricing-ledger per-currency totals carried on an aggregate usage block
+// (ACP-016). Valid finite amounts in a non-blank currency; null when the block
+// is absent or carries no usable bucket, so the caller falls back to the
+// per-round quote instead.
+export function ledgerBuckets(u: Pick<Usage, "originalTotals">): CurrencyAmount[] | null {
+  const raw = u.originalTotals;
+  if (!raw || raw.length === 0) return null;
+  const buckets: CurrencyAmount[] = [];
+  for (const money of raw) {
+    const amount = Number(money.amount);
+    const currency = money.currency?.trim();
+    if (!currency || !Number.isFinite(amount)) continue;
+    buckets.push({ currency, amount });
+  }
+  return buckets.length > 0 ? buckets : null;
+}
+
 // foldUsage folds one billed round into the session's running metrics. It lives
 // here, not in the reducer, because every line of it is about money, tokens and
 // what the round was sampled against.
 export function foldUsage(m: Metrics, u: Usage): Metrics {
   const src = u.source || "executor";
   const spent = spentOf(u);
+  const ledger = ledgerBuckets(u);
+  // The ledger block, when present, is the kernel's own per-currency aggregate:
+  // it stands in for the per-round quote on this event. An event with neither
+  // carries no money bucket at all.
+  const buckets = ledger ?? (spent ? [spent] : []);
+  let cost = m.cost;
+  let turn = m.turn;
+  let bySource = m.bySource;
+  for (const bucket of buckets) {
+    cost = addCurrency(cost, bucket.currency, bucket.amount);
+    turn = addCurrency(turn, bucket.currency, bucket.amount);
+    bySource = { ...bySource, [src]: addCurrency(bySource[src] ?? [], bucket.currency, bucket.amount) };
+  }
   const d = u.cacheDiagnostics;
   const cov = quoteCoverage(u.costQuote);
   return {
@@ -101,10 +131,8 @@ export function foldUsage(m: Metrics, u: Usage): Metrics {
     hit: m.hit + u.cacheHitTokens,
     miss: m.miss + u.cacheMissTokens,
     out: m.out + u.completionTokens,
-    bySource: spent
-      ? { ...m.bySource, [src]: addCurrency(m.bySource[src] ?? [], spent.currency, spent.amount) }
-      : m.bySource,
-    cost: spent ? addCurrency(m.cost, spent.currency, spent.amount) : m.cost,
+    bySource,
+    cost,
     // Diagnostics describe the round that just billed, so they replace rather
     // than accumulate. A round that carried none leaves the last answer
     // standing instead of blanking the block mid-turn.
@@ -120,7 +148,10 @@ export function foldUsage(m: Metrics, u: Usage): Metrics {
     // reason alone: coverage stays short, and why it is short has to stay too.
     incompleteReason: cov === "complete" ? m.incompleteReason : u.costQuote?.incompleteReason || m.incompleteReason,
     alt: altAmount(u.costQuote) ?? m.alt,
-    turn: spent ? addCurrency(m.turn, spent.currency, spent.amount) : m.turn,
+    turn,
     rounds: sampleRound(m.rounds, u.totalTokens),
+    ledgerTotals: ledger ?? m.ledgerTotals,
+    displayComplete: u.displayComplete ?? m.displayComplete,
+    aggregateMode: u.aggregateMode ?? m.aggregateMode,
   };
 }

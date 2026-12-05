@@ -8,7 +8,28 @@
 //! build and stays host/assembly-owned.
 
 use reasonix_config::RootEnv;
+use reasonix_config::legacy_keyring::{FnProbe, ProbeOutcome, ProbeStatus};
 use reasonix_config::migration::migrate_legacy_if_needed_for_root;
+
+/// Adapts the platform keyring backend to the config probe seam. The platform
+/// owns the per-OS FFI; config only speaks the four-state outcome, so this
+/// closure is the single place the two sides meet (PATHS-012, CONFIG-020).
+fn platform_keyring_probe() -> FnProbe<impl Fn(&str) -> ProbeOutcome + Send + Sync> {
+    FnProbe(|key: &str| match reasonix_platform::keyring::probe(key) {
+        reasonix_platform::keyring::KeyringState::Found(value) => ProbeOutcome {
+            status: ProbeStatus::Found,
+            value,
+        },
+        reasonix_platform::keyring::KeyringState::Absent => ProbeOutcome {
+            status: ProbeStatus::Absent,
+            value: String::new(),
+        },
+        reasonix_platform::keyring::KeyringState::Unavailable => ProbeOutcome {
+            status: ProbeStatus::Error,
+            value: String::new(),
+        },
+    })
+}
 
 /// `isDoctorRepairCommand` (cli.go:167-169): `doctor repair` already owns its
 /// legacy config, so the top-level import must not run for it.
@@ -27,7 +48,8 @@ pub fn should_run_legacy_migration(cmd: &str, doctor_repair: bool) -> bool {
 /// then the shipped-config upgrade ladder (cli.go:191-198). Either failure is
 /// reported through `warn` and never aborts the process.
 pub fn run_legacy_config_migration(root: &RootEnv, warn: &mut dyn FnMut(&str)) {
-    if let Err(error) = migrate_legacy_if_needed_for_root(root) {
+    let probe = platform_keyring_probe();
+    if let Err(error) = migrate_legacy_if_needed_for_root(root, &probe) {
         warn(&format!("warning: config migration failed: {error}"));
     }
     if let Err(error) =
