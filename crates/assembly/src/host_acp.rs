@@ -73,7 +73,6 @@ struct ServiceInner {
 pub struct AcpServiceHandle {
     inner: Arc<ServiceInner>,
     endpoint: String,
-    listener: Arc<TcpListener>,
     thread: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -116,7 +115,6 @@ impl AcpServiceHandle {
         Ok(Self {
             inner,
             endpoint,
-            listener,
             thread: Mutex::new(Some(thread)),
         })
     }
@@ -140,10 +138,10 @@ impl AcpServiceHandle {
         // A dummy loopback connection wakes the blocked accept() so the loop can
         // observe the shutdown flag instead of waiting for a real peer.
         let _ = TcpStream::connect(&self.endpoint);
-        if let Ok(mut slot) = self.thread.lock() {
-            if let Some(thread) = slot.take() {
-                let _ = thread.join();
-            }
+        if let Ok(mut slot) = self.thread.lock()
+            && let Some(thread) = slot.take()
+        {
+            let _ = thread.join();
         }
     }
 }
