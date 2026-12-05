@@ -152,7 +152,7 @@ pub fn quote_usage(sink: &dyn Sink, e: &Event) -> Option<CostQuote> {
         return Some(existing);
     }
     sink.quote_usage(e)
-        .or_else(|| super::costquote::ensure_cost_quote(e, None))
+        .or_else(|| super::costquote::ensure_cost_quote(e, None, None))
 }
 
 /// Reads the current accounting owner without changing it (Go
@@ -231,7 +231,7 @@ mod tests {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .push("UsageQuote");
-            ensure_cost_quote(e, None)
+            ensure_cost_quote(e, None, None)
         }
 
         fn capture_usage_scope(&self) -> Option<Arc<dyn Any + Send + Sync>> {

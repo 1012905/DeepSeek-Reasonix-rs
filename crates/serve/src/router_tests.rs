@@ -1,7 +1,31 @@
 use super::*;
 use crate::gate::{GateInput, RefusalCode};
 use crate::test_support::tempdir;
+use bytes::Bytes;
+use reasonix_contract::eventwire::event::Event;
+use reasonix_contract::eventwire::tool::Tool;
+use reasonix_contract::eventwire::usage::Usage;
 use reasonix_session::hub::HubPaths;
+use std::time::Duration;
+
+/// Parses one SSE frame's `id:`/`data:` lines, returning the optional seq and
+/// the decoded JSON value. The frame bytes ride the real encoder, so this only
+/// checks the wire shape, it never rebuilds an event by hand.
+fn sse_frame(chunk: &[u8]) -> (Option<i64>, serde_json::Value) {
+    let text = String::from_utf8_lossy(chunk);
+    let mut seq = None;
+    let mut data: Option<&str> = None;
+    for line in text.split('\n') {
+        if let Some(rest) = line.strip_prefix("id: ") {
+            seq = rest.trim().parse().ok();
+        } else if let Some(rest) = line.strip_prefix("data: ") {
+            data = Some(rest);
+        }
+    }
+    let data = data.expect("an SSE frame carries a data line");
+    let value: serde_json::Value = serde_json::from_str(data).expect("frame data is JSON");
+    (seq, value)
+}
 
 fn router(cfg: RouterConfig) -> Router {
     let tmp = tempdir();
@@ -827,4 +851,134 @@ fn routine_success_drops_to_debug_but_failures_stay_info() {
     assert_eq!(routine_level(true, 400), tracing::Level::INFO);
     assert_eq!(routine_level(true, 500), tracing::Level::INFO);
     assert_eq!(routine_level(false, 200), tracing::Level::INFO);
+}
+
+/// SSE-001: an adopted runtime emits internal events through the real
+/// `build_router` assembly, and the online SSE frames carry the rebuilt
+/// kind→payload, the recoverable-frame numbering, and a payload that
+/// round-trips back through the contract decoder. The model/agent are test
+/// doubles; the router, broadcaster, encoder and SSE transport are the real
+/// ones.
+#[tokio::test]
+async fn adopted_runtime_emits_internal_events_to_sse_frames() {
+    use tokio_stream::StreamExt as _;
+
+    let tmp = tempdir();
+    let hub = Arc::new(Hub::new(HubPaths {
+        state_root: tmp.path().to_path_buf(),
+    }));
+    let bc = Arc::new(crate::broadcaster::Broadcaster::new());
+    hub.adopt(
+        reasonix_session::model::RuntimeId("r1".to_owned()),
+        Arc::new(HostRuntime),
+        Some(bc.clone()),
+    );
+    let app = build_router(hub.clone(), RouterConfig::default());
+
+    // Live stream through the real router middleware and SSE transport.
+    let response = oneshot(app.clone(), request_get("/rt/r1/events", None)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers().get(CONTENT_TYPE),
+        Some(&HeaderValue::from_static("text/event-stream"))
+    );
+    let mut stream = response.into_body().into_data_stream();
+
+    let connected = tokio::time::timeout(Duration::from_secs(2), stream.next())
+        .await
+        .expect("connect frame timed out")
+        .expect("stream ended early")
+        .expect("frame bytes");
+    assert_eq!(connected, Bytes::from_static(b": connected\n\n"));
+
+    // The internal turn's events, the way the kernel sink emits them, now that
+    // the live subscriber is attached.
+    bc.emit(Event {
+        kind: "text".to_owned(),
+        text: "hello".to_owned(),
+        ..Event::default()
+    });
+    bc.emit(Event {
+        kind: "tool_result".to_owned(),
+        tool: Some(Tool {
+            id: "t1".to_owned(),
+            name: "bash".to_owned(),
+            ..Tool::default()
+        }),
+        ..Event::default()
+    });
+    bc.emit(Event {
+        kind: "usage".to_owned(),
+        model_ref: "deepseek/deepseek-v4-flash".to_owned(),
+        usage: Some(Usage {
+            prompt_tokens: 1200,
+            completion_tokens: 300,
+            ..Usage::default()
+        }),
+        ..Event::default()
+    });
+    bc.emit(Event {
+        kind: "turn_done".to_owned(),
+        ..Event::default()
+    });
+
+    let mut seen: Vec<(String, Option<i64>, Event)> = Vec::new();
+    loop {
+        let chunk = tokio::time::timeout(Duration::from_secs(2), stream.next())
+            .await
+            .expect("frame timed out")
+            .expect("stream ended early")
+            .expect("frame bytes");
+        let (seq, value) = sse_frame(&chunk);
+        // The payload must rebuild as a contract Event under deny_unknown_fields.
+        let event: Event = serde_json::from_value(value).expect("frame decodes under the contract");
+        seen.push((event.kind.clone(), seq, event));
+        if seen.last().expect("frame").0 == "turn_done" {
+            break;
+        }
+    }
+
+    let kinds: Vec<&str> = seen.iter().map(|(kind, _, _)| kind.as_str()).collect();
+    assert_eq!(kinds, ["text", "tool_result", "usage", "turn_done"]);
+    // Droppable deltas carry no `id:`; recoverable frames number 1..=3 in order.
+    let numbering: Vec<(String, Option<i64>)> = seen
+        .iter()
+        .map(|(kind, seq, _)| (kind.clone(), *seq))
+        .collect();
+    assert_eq!(
+        numbering,
+        [
+            ("text".to_owned(), None),
+            ("tool_result".to_owned(), Some(1)),
+            ("usage".to_owned(), Some(2)),
+            ("turn_done".to_owned(), Some(3)),
+        ]
+    );
+    // The usage payload rebuilt from its wire frame carries the token facts.
+    let usage = &seen[2].2.usage.as_ref().expect("usage frame carries usage");
+    assert_eq!(usage.prompt_tokens, 1200);
+    assert_eq!(usage.completion_tokens, 300);
+    assert_eq!(seen[1].2.tool.as_ref().expect("tool frame").id, "t1");
+
+    // Replay endpoint: the numbered frames the live stream held, in order,
+    // with the same payloads and numbering. A resume cursor reads the numbered
+    // log; a bare attach owes only pending prompts, not the history.
+    let replay = oneshot(app, request_get("/rt/r1/events/replay?lastEventId=0", None)).await;
+    let body = axum::body::to_bytes(replay.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(json["complete"], true);
+    assert_eq!(json["watermark"], 3);
+    let frames = json["frames"].as_array().expect("frames array");
+    assert_eq!(frames.len(), 3);
+    let replay_kinds: Vec<&str> = frames
+        .iter()
+        .map(|f| f["kind"].as_str().expect("kind"))
+        .collect();
+    assert_eq!(replay_kinds, ["tool_result", "usage", "turn_done"]);
+    for (i, frame) in frames.iter().enumerate() {
+        let event: Event = serde_json::from_value(frame.clone()).expect("replay frame decodes");
+        assert_eq!(event.seq, i as i64 + 1);
+    }
 }

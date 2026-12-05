@@ -3,6 +3,7 @@
 use crate::eventwire::guardian::Guardian;
 use crate::eventwire::lease::WorkspaceLease;
 use crate::eventwire::util;
+use crate::pricing::RateCard;
 use serde::{Deserialize, Serialize};
 
 /// The JSON-friendly form shared by event frontends. Field names, omitempty
@@ -179,6 +180,11 @@ pub struct Event {
     pub graph: Option<crate::agentgraph::Delta>,
     #[serde(default, skip_serializing_if = "util::is_zero")]
     pub seq: i64,
+    /// Internal rate card the provider/boot layer attached before the event
+    /// reached the sink. It never rides the wire: `skip_serializing` keeps the
+    /// frontend manifest frozen, mirroring Go's non-wire `event.Event.Pricing`.
+    #[serde(skip)]
+    pub pricing: Option<RateCard>,
 }
 
 /// Content-free quality summary of a finished turn.
