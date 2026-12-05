@@ -1139,6 +1139,7 @@ dependencies = [
  "axum",
  "reasonix-agent",
  "reasonix-core",
+ "reasonix-ext",
  "reasonix-platform",
  "reasonix-serve",
  "reasonix-session",

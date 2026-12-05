@@ -15,6 +15,7 @@ use crate::abi::Tool;
 use crate::assembly;
 use crate::builtin;
 use crate::builtin::confine::SessionDataGuardHook;
+use crate::builtin::extension::{ExtensionHost, ExtensionTool, RuntimeTool, mint_declared};
 use crate::builtin::memory::MemoryStore;
 use crate::registry::Registry;
 
@@ -240,4 +241,80 @@ pub fn step_of(name: &str, env: &WireEnv) -> Option<u16> {
         }
     }
     None
+}
+
+/// Registers one installed extension runtime's declared tools onto a live
+/// registry (Go `bindExtensionTools`). Declarations go through the same
+/// name-minting and over-long decision as the card layer; the optional host
+/// seam backs dispatch. Returns the minted model-visible names in declaration
+/// order.
+pub fn register_extension_declarations(
+    registry: &Registry,
+    plugin_id: &str,
+    decls: &[RuntimeTool],
+    host: Option<Arc<dyn ExtensionHost>>,
+) -> Vec<String> {
+    let minted = mint_declared(plugin_id, decls);
+    let names = minted.iter().map(|minted| minted.name.clone()).collect();
+    for mint in minted {
+        let card = Arc::new(ExtensionTool::new(
+            mint.name,
+            mint.plugin_id,
+            mint.decl,
+            host.clone(),
+        ));
+        registry.add(card);
+    }
+    names
+}
+
+#[cfg(test)]
+mod extension_wiring_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn decl(name: &str) -> RuntimeTool {
+        RuntimeTool {
+            name: name.to_owned(),
+            description: format!("the {name} tool"),
+            input_schema: json!({"type": "object"}),
+            read_only: true,
+        }
+    }
+
+    #[test]
+    fn declared_extension_tools_land_in_the_live_registry() {
+        let registry = assemble_registry("");
+        let names = register_extension_declarations(
+            &registry,
+            "acme",
+            &[decl("search"), decl("fetch")],
+            None,
+        );
+
+        assert_eq!(names, vec!["ext__acme__search", "ext__acme__fetch"]);
+        let live = registry.names();
+        assert!(live.contains(&"ext__acme__search".to_owned()));
+        assert!(live.contains(&"ext__acme__fetch".to_owned()));
+        let card = registry.get("ext__acme__search").expect("registered card");
+        assert_eq!(card.name(), "ext__acme__search");
+    }
+
+    #[test]
+    fn over_long_declarations_are_not_offered() {
+        let registry = assemble_registry("");
+        let over_long = "x".repeat(65);
+        let names = register_extension_declarations(&registry, "acme", &[decl(&over_long)], None);
+        assert!(
+            names.is_empty(),
+            "over-long names are dropped before registration"
+        );
+        assert!(
+            registry.names().is_empty()
+                || !registry
+                    .names()
+                    .iter()
+                    .any(|n| n.starts_with("ext__acme__"))
+        );
+    }
 }

@@ -183,7 +183,13 @@ fn hub_opening(state_root: &std::path::Path, spec: RuntimeSpec, kit: Arc<PaneKit
         HubPaths {
             state_root: state_root.to_path_buf(),
         },
-        HubOptions { spec, kit },
+        HubOptions {
+            spec,
+            kit,
+            extension_surfaces: None,
+            legacy_migration: None,
+            legacy_listings: None,
+        },
     )
 }
 
@@ -537,6 +543,9 @@ async fn an_open_runtime_without_a_state_root_keeps_the_transcript_in_memory() {
         HubOptions {
             spec: spec(&base, &workspace),
             kit: pane,
+            extension_surfaces: None,
+            legacy_migration: None,
+            legacy_listings: None,
         },
     );
     hub.open_runtime(OpenRuntimeRequest {
@@ -1258,4 +1267,92 @@ async fn a_fresh_open_sends_no_history_to_the_provider() {
         .map(|(_, c)| c.as_str())
         .collect();
     assert_eq!(user_messages, vec!["fresh question"]);
+}
+
+use reasonix_contract::eventwire::extension::ExtensionSurface;
+use reasonix_session::seams::{
+    ExtensionSurfaceProvider, LegacyListingsMount, LegacyMigrationRunner,
+};
+
+struct FakeSurfaceProvider;
+
+impl ExtensionSurfaceProvider for FakeSurfaceProvider {
+    fn surfaces(&self) -> Vec<ExtensionSurface> {
+        vec![ExtensionSurface {
+            code: "card-a".into(),
+            plugin_id: "alpha".into(),
+            surface_id: "card-a".into(),
+            ..Default::default()
+        }]
+    }
+}
+
+struct FakeMigrationRunner {
+    calls: Arc<Mutex<usize>>,
+}
+
+impl LegacyMigrationRunner for FakeMigrationRunner {
+    fn migrate_legacy_sessions(&self) -> Result<usize, String> {
+        *self.calls.lock().unwrap() += 1;
+        Ok(3)
+    }
+}
+
+struct FakeListingsMount {
+    calls: Arc<Mutex<usize>>,
+}
+
+impl LegacyListingsMount for FakeListingsMount {
+    fn mount_legacy_listings(&self) {
+        *self.calls.lock().unwrap() += 1;
+    }
+}
+
+#[tokio::test]
+async fn hub_installs_extension_surface_migration_and_listings_seams_on_the_controller() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let base = serve_responses(vec![chunked_sse(&[
+        &text_frame("answer"),
+        &usage_frame(5, 1, "stop"),
+        "[DONE]",
+    ])])
+    .await;
+
+    let runner_calls = Arc::new(Mutex::new(0));
+    let runner = Arc::new(FakeMigrationRunner {
+        calls: runner_calls.clone(),
+    });
+    let mount_calls = Arc::new(Mutex::new(0));
+    let mount = Arc::new(FakeListingsMount {
+        calls: mount_calls.clone(),
+    });
+
+    let hub = Hub::with_options(
+        HubPaths {
+            state_root: tmp.path().to_path_buf(),
+        },
+        HubOptions {
+            spec: spec(&base, &workspace),
+            kit: PaneKit::shared(),
+            extension_surfaces: Some(Arc::new(FakeSurfaceProvider)),
+            legacy_migration: Some(runner),
+            legacy_listings: Some(mount),
+        },
+    );
+    hub.open_runtime(OpenRuntimeRequest {
+        root: workspace.to_string_lossy().into_owned(),
+        ..OpenRuntimeRequest::default()
+    })
+    .expect("runtime opened");
+    let ctrl = hub.turn_controller(RuntimeId("r1".into())).unwrap();
+
+    let listed = ctrl.extension_surfaces();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].plugin_id, "alpha");
+    assert_eq!(ctrl.run_legacy_migration().unwrap(), 3);
+    ctrl.mount_legacy_listings();
+    assert_eq!(*runner_calls.lock().unwrap(), 1);
+    assert_eq!(*mount_calls.lock().unwrap(), 1);
 }

@@ -7,7 +7,7 @@
 //! holder preserves the Go nil-callback semantics: the controller proceeds
 //! without the cross-layer side effect.
 
-use reasonix_contract::eventwire::extension::ExtensionSurface;
+pub use reasonix_contract::eventwire::extension::ExtensionSurface;
 use reasonix_contract::provider::Message;
 use reasonix_state::sessioninbox::{InboxItemMeta, PromptEnvelope};
 

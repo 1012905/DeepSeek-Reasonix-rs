@@ -187,11 +187,21 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         allow_write_roots: config.sandbox.allow_write.clone(),
         ..reasonix_session::hub::RuntimeSpec::default()
     };
+    // The ext host UI hub owns the live surface history; the controller reads
+    // it through the surface seam (Go `SetExtensionUI`). The adapter keeps the
+    // session crate below the ext lane.
+    let ext_hub = Arc::new(reasonix_ext::uihub::Hub::new(
+        reasonix_ext::uihub::Options::default(),
+    ));
+    let ext_surfaces = Arc::new(crate::ext_surface::ExtHubSurfaceProvider::new(ext_hub));
     let hub = Arc::new(Hub::with_options(
         hub_paths,
         reasonix_session::hub::HubOptions {
             spec,
             kit: Arc::new(crate::emit::PaneKit::with_approval(false, Some(approval))),
+            extension_surfaces: Some(ext_surfaces),
+            legacy_migration: None,
+            legacy_listings: None,
         },
     ));
     on_phase("hub");
