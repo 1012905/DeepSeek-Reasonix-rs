@@ -5,9 +5,21 @@
 use std::path::{Path, PathBuf};
 
 pub use reasonix_config::{self, Config, ConfigError, auto_workspace_dir, user_config_path};
+// Installed-plugin package overlay, reached through this frontend like the
+// rest of configuration so the composition root keeps one dependency direction.
+pub use reasonix_config::plugin_packages::{
+    self as plugin_packages, InstalledPackage, PackageMcpServer, PackageOverlay,
+    merge_installed_packages,
+};
+// Boot-lane legacy session migration and the background legacy-listings mount,
+// re-exported for the assembly boot orchestrator.
 /// The language the kernel speaks, reached through this frontend like
 /// configuration so the composition root keeps one dependency direction.
 pub use reasonix_core::i18n;
+pub use reasonix_state::sessionstore::legacy_listings::{LegacyListings, acquire_legacy_listings};
+pub use reasonix_state::sessionstore::legacy_migration::{
+    migrate_legacy_sessions, migrate_legacy_sessions_from_config_dir,
+};
 
 /// Go `config.Load()`: the user config, then the project config. The project
 /// layer is ONE file selected by Go `ProjectConfigPath` (paths.md §2): the

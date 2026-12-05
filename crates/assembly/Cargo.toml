@@ -15,6 +15,7 @@ reasonix-platform.workspace = true
 # The host's schedule ticker takes the machine-wide file lock and re-reads the
 # kernel language through the same primitives the reference host calls.
 reasonix-core.workspace = true
+reasonix-ext.workspace = true
 reasonix-serve.workspace = true
 reasonix-session.workspace = true
 sha2.workspace = true

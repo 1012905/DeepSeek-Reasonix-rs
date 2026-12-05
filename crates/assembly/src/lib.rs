@@ -9,7 +9,9 @@
 
 #![forbid(unsafe_code)]
 
+pub mod boot;
 pub mod emit;
+pub mod ext_surface;
 pub mod grants;
 pub mod host;
 pub mod host_disk;

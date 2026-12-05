@@ -23,6 +23,7 @@ use reasonix_tools::{Registry, wiring::WireEnv};
 use crate::controller::BroadcasterHandle;
 use crate::model::{HubRefusal, OpenRuntimeRequest, RuntimeId, RuntimeSummary};
 use crate::paths::session_dir_for;
+use crate::seams::{ExtensionSurfaceProvider, LegacyListingsMount, LegacyMigrationRunner};
 use crate::turns::{TurnController, TurnControllerParts};
 
 use super::{Hub, RuntimeSlot, runtime_summary};
@@ -108,6 +109,13 @@ pub trait RuntimeKitFactory: Send + Sync {
 pub struct HubOptions {
     pub spec: RuntimeSpec,
     pub kit: Arc<dyn RuntimeKitFactory>,
+    /// The ext uihub surface provider installed on every opened controller
+    /// (Go `SetExtensionUI`). `None` leaves the read accessor empty.
+    pub extension_surfaces: Option<Arc<dyn ExtensionSurfaceProvider>>,
+    /// The one-time legacy v0.x migration runner the boot lane installs.
+    pub legacy_migration: Option<Arc<dyn LegacyMigrationRunner>>,
+    /// The background legacy-listings frontend mount the serve/boot lane installs.
+    pub legacy_listings: Option<Arc<dyn LegacyListingsMount>>,
 }
 
 impl Hub {
@@ -214,6 +222,18 @@ impl Hub {
                     path: session_path.to_owned(),
                     message: err.to_string(),
                 })?;
+        }
+        // Hub-level collaborators install on every opened controller: the ext
+        // surface provider (Go `SetExtensionUI`), the legacy migration runner
+        // and the legacy-listings mount. A `None` slot leaves the seam a no-op.
+        if let Some(provider) = &machine.extension_surfaces {
+            ctrl.set_extension_surfaces(provider.clone());
+        }
+        if let Some(runner) = &machine.legacy_migration {
+            ctrl.set_legacy_migration_runner(runner.clone());
+        }
+        if let Some(mount) = &machine.legacy_listings {
+            ctrl.set_legacy_listings_mount(mount.clone());
         }
 
         let id = self.next_id();
