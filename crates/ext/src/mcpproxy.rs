@@ -137,6 +137,19 @@ impl MCPProxySet {
             .clone()
     }
 
+    /// Cancels every in-flight call across every proxy without closing the
+    /// proxies (Go `CancelInFlightMCP`): pending backends abort their reads;
+    /// replacement and close still own the full drain afterwards.
+    pub fn cancel_in_flight(&self) {
+        let proxies: Vec<Arc<MCPProxy>> = {
+            let proxies = self.proxies.lock().unwrap();
+            proxies.values().cloned().collect()
+        };
+        for proxy in proxies {
+            proxy.cancel_in_flight();
+        }
+    }
+
     /// Closes and drains every proxy in the set; the first close failure wins.
     pub fn close(&self) -> Result<(), McpProxyError> {
         let proxies: Vec<Arc<MCPProxy>> = {
@@ -291,5 +304,51 @@ mod tests {
         set.close().expect("draining the set succeeds");
         assert!(backend_a.closed.load(AtomicOrdering::SeqCst));
         assert!(backend_b.closed.load(AtomicOrdering::SeqCst));
+    }
+
+    #[test]
+    fn the_sweep_cancels_in_flight_calls_on_every_proxy() {
+        let set = MCPProxySet::new();
+        let blocking = |server: &str| {
+            Arc::new(FakeMCP {
+                blocks: true,
+                entered: Arc::new(AtomicBool::new(false)),
+                observed_cancel: Arc::new(AtomicBool::new(false)),
+                ..FakeMCP::new(server, b"blocked")
+            })
+        };
+        let backend_a = blocking("filesystem");
+        let backend_b = blocking("memory");
+        let proxy_a = set.get("filesystem");
+        let proxy_b = set.get("memory");
+        proxy_a.replace(backend_a.clone(), 1).unwrap();
+        proxy_b.replace(backend_b.clone(), 1).unwrap();
+
+        let entered_a = backend_a.entered.clone();
+        let entered_b = backend_b.entered.clone();
+        let observed_a = backend_a.observed_cancel.clone();
+        let observed_b = backend_b.observed_cancel.clone();
+        let worker_a = {
+            let proxy = proxy_a.clone();
+            std::thread::spawn(move || {
+                let _ = proxy.call("read", b"{}");
+            })
+        };
+        let worker_b = {
+            let proxy = proxy_b.clone();
+            std::thread::spawn(move || {
+                let _ = proxy.call("read", b"{}");
+            })
+        };
+
+        while !entered_a.load(AtomicOrdering::SeqCst) || !entered_b.load(AtomicOrdering::SeqCst) {
+            std::thread::yield_now();
+        }
+        set.cancel_in_flight();
+        worker_a.join().expect("cancelled call returns");
+        worker_b.join().expect("cancelled call returns");
+
+        assert!(observed_a.load(AtomicOrdering::SeqCst));
+        assert!(observed_b.load(AtomicOrdering::SeqCst));
     }
 }

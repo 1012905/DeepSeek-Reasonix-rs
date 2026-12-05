@@ -245,3 +245,27 @@ fn turn_done_acknowledges_every_active_item() {
     assert!(ctrl.active_inbox_items().is_empty());
     assert!(ctrl.inbox_snapshot().items.unwrap_or_default().is_empty());
 }
+
+#[test]
+fn orphaned_in_flight_items_record_the_recovery_counter_on_snapshot() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let store = Arc::new(
+        sessioninbox::Store::open(
+            &tmp.path().join("session.jsonl"),
+            sessioninbox::Limits::default(),
+        )
+        .expect("open inbox"),
+    );
+    let receipt = store.enqueue(followup("orphan")).expect("admit");
+    store.claim_item(&receipt.item_id).expect("claim in-flight");
+
+    let ctrl = build_controller();
+    ctrl.set_inbox(store);
+
+    let before = sessioninbox::metrics().recovered;
+    ctrl.inbox_snapshot();
+    assert!(
+        sessioninbox::metrics().recovered > before,
+        "an orphaned in-flight item recovered on snapshot records the recovery counter"
+    );
+}

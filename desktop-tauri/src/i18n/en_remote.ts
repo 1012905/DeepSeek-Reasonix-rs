@@ -169,9 +169,9 @@ export const EN_REMOTE: Record<string, string> = {
   "当前网络访问不到 Reasonix 远程服务，可能是网络受限或服务暂时中断。请切换网络后重新连接。":
     "This network can't reach the Reasonix remote service. It may be restricted, or the service may be briefly down. Switch networks and reconnect.",
   "此网址不能使用远程中转": "This address can't use the relay",
-  "打开 reasonix.io": "Open reasonix.io",
-  "远程中转拒绝了当前网页的来源。请从 reasonix.io 打开 Web Studio 后再连接。":
-    "The relay rejected this page's origin. Open Web Studio from reasonix.io, then connect.",
+  "打开项目主页": "Open the project home",
+  "远程中转拒绝了当前网页的来源。请从项目主页打开 Web Studio 后再连接。":
+    "The relay rejected this page's origin. Open Web Studio from the project home, then connect.",
   "尝试次数过多": "Too many attempts",
   "请求过于频繁。请等待 {n} 秒后重新连接。": "Too many requests. Wait {n} seconds, then reconnect.",
   "请求过于频繁。请稍等片刻后重新连接。": "Too many requests. Wait a moment, then reconnect.",

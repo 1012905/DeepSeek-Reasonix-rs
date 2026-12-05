@@ -824,7 +824,7 @@ export const KERNEL: Messages = {
   "kernel.use_a_literal_delete_path": { zh: "请使用授权目录内的字面删除路径，不要使用变量、展开、通配符或未知管道输入", en: "Use a literal delete path inside a granted directory, without variables, expansions, globs or unknown pipeline input" },
   "kernel.use_the_absolute_path_of": { zh: "需要一个已存在的文件夹的绝对路径", en: "Use the absolute path of a folder that exists." },
   "kernel.user_messages": { zh: "用户消息", en: "User messages" },
-  "kernel.verify_your_account_email_at": { zh: "请先在 id.reasonix.io 验证账号邮箱，再发布或评价", en: "Verify your account email at id.reasonix.io before publishing or voting" },
+  "kernel.verify_your_account_email_at": { zh: "请先在浏览器中验证账号邮箱，再发布或评价", en: "Verify your account email in the browser before publishing or voting" },
   "kernel.waiting_for_you": { zh: "等待你的输入", en: "Waiting for you" },
   "kernel.what_an_enabled_project_mcp": { zh: "一个已启用的项目 MCP 服务要启动的内容变了，本次没有运行，需要查看命令后重新启用", en: "What an enabled project MCP server would start has changed; it did not run this time - review the command and enable it again" },
   "kernel.what_is_being_created_is": { zh: "要创建的内容和你确认的预览不一致", en: "What is being created is not what you confirmed" },

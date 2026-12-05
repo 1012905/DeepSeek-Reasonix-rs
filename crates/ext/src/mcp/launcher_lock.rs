@@ -8,12 +8,17 @@
 //! subprocess step is injected: pinning the wrong artifact is a security
 //! failure, and the rules have to be testable without a registry.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
+use chrono::Utc;
+use reasonix_core::filelock;
+use reasonix_core::fileutil::atomic_write_file;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::lifecycle::Spec;
-use super::security::hex_sha256;
+use super::security::{hex_sha256, workspace_fingerprint};
 
 /// A package whose artifact can change under the same name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +69,185 @@ pub trait LauncherStore {
         server: &str,
         locator: &str,
     ) -> Result<Option<LauncherLock>, String>;
+}
+
+/// On-disk record for one pinned launcher. Keys match Go `mcplaunch.LauncherLock`
+/// (`internal/ext/mcplaunch/launch.go:50`) so a state file written by either
+/// side reads on the other.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct LockRecord {
+    server: String,
+    #[serde(rename = "workspace_fingerprint")]
+    workspace: String,
+    locator: String,
+    #[serde(rename = "resolved_version")]
+    resolved_version: String,
+    #[serde(rename = "content_sha256")]
+    content_sha256: String,
+    #[serde(default)]
+    updated_at: String,
+}
+
+impl From<LockRecord> for LauncherLock {
+    fn from(record: LockRecord) -> Self {
+        Self {
+            server: record.server,
+            workspace: record.workspace,
+            locator: record.locator,
+            resolved_version: record.resolved_version,
+            content_sha256: record.content_sha256,
+        }
+    }
+}
+
+/// State file format version, matching Go `StoreVersion`.
+pub const STORE_VERSION: i64 = 1;
+
+/// State file name, matching Go `StateFilename` (`mcp-security.json`).
+pub const STATE_FILENAME: &str = "mcp-security.json";
+
+/// Whole durable state. Legacy per-tool receipts are deliberately not retained
+/// or consulted, mirroring the Go `State` slice this row keeps.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct StoreState {
+    version: i64,
+    #[serde(default, rename = "launcher_locks")]
+    launcher_locks: Vec<LockRecord>,
+}
+
+/// Bounded wait for the cross-process state lock (Go `2*time.Second`).
+const STATE_LOCK_WAIT: Duration = Duration::from_secs(2);
+
+/// File-backed [`LauncherStore`]: launcher locks persist under the Reasonix
+/// home state file, and every compare-and-save takes the `<state>.lock`
+/// cross-process lock first. The OS lock itself (flock on Unix, `LockFileEx`
+/// on Windows) is owned and tested by `reasonix_core::filelock`; this type is
+/// the MCP slice's read/upsert seam over it.
+#[derive(Debug, Clone)]
+pub struct PersistentLauncherStore {
+    path: PathBuf,
+    workspace_fingerprint: String,
+}
+
+impl PersistentLauncherStore {
+    /// Resolve the state file path for a Reasonix home; empty home yields an
+    /// empty path (an absent state directory keeps the zero, unconfined mode).
+    pub fn state_path(reasonix_home: &str) -> PathBuf {
+        Path::new(reasonix_home.trim()).join(STATE_FILENAME)
+    }
+
+    /// New store over `reasonix_home`, scoped to the fingerprint of `workspace`.
+    pub fn new(reasonix_home: &str, workspace: &str) -> Self {
+        Self {
+            path: Self::state_path(reasonix_home),
+            workspace_fingerprint: workspace_fingerprint(workspace),
+        }
+    }
+
+    /// The sidecar lock file that arbitrates concurrent writers across
+    /// processes.
+    fn lock_path(&self) -> PathBuf {
+        PathBuf::from(format!("{}.lock", self.path.display()))
+    }
+
+    fn load(&self) -> Result<StoreState, String> {
+        let body = match std::fs::read(&self.path) {
+            Ok(body) => body,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(StoreState {
+                    version: STORE_VERSION,
+                    ..Default::default()
+                });
+            }
+            Err(err) => return Err(format!("read MCP launcher state: {err}")),
+        };
+        let state: StoreState = serde_json::from_slice(&body)
+            .map_err(|err| format!("parse MCP launcher state: {err}"))?;
+        if state.version != 0 && state.version != STORE_VERSION {
+            return Err(format!(
+                "unsupported MCP launcher state version {}",
+                state.version
+            ));
+        }
+        Ok(state)
+    }
+
+    /// Compare-and-save under the cross-process lock: load, mutate, publish
+    /// atomically.
+    fn persist(&self, update: impl FnOnce(&mut StoreState)) -> Result<(), String> {
+        if self.path.as_os_str().is_empty() {
+            return Err("MCP launcher state path is unavailable".to_owned());
+        }
+        let _guard = filelock::acquire(&self.lock_path(), STATE_LOCK_WAIT)
+            .map_err(|err| format!("acquire MCP launcher state lock: {err}"))?;
+        let mut state = self.load()?;
+        update(&mut state);
+        state.version = STORE_VERSION;
+        let body = serde_json::to_vec_pretty(&state)
+            .map_err(|err| format!("encode MCP launcher state: {err}"))?;
+        atomic_write_file(&self.path, &body, 0o600)
+            .map_err(|err| format!("write MCP launcher state: {err}"))
+    }
+
+    /// Upsert one pinned lock for this workspace. A record missing any of the
+    /// four identity fields is refused before the file is touched.
+    pub fn put_launcher_lock(&self, lock: &LauncherLock) -> Result<(), String> {
+        let server = lock.server.trim();
+        let locator = lock.locator.trim();
+        let resolved_version = lock.resolved_version.trim();
+        let content_sha256 = lock.content_sha256.trim();
+        if server.is_empty()
+            || locator.is_empty()
+            || resolved_version.is_empty()
+            || content_sha256.is_empty()
+        {
+            return Err("incomplete MCP launcher lock".to_owned());
+        }
+        let record = LockRecord {
+            server: server.to_owned(),
+            workspace: self.workspace_fingerprint.clone(),
+            locator: locator.to_owned(),
+            resolved_version: resolved_version.to_owned(),
+            content_sha256: content_sha256.to_owned(),
+            updated_at: Utc::now().to_rfc3339(),
+        };
+        self.persist(|state| {
+            if let Some(existing) = state.launcher_locks.iter_mut().find(|candidate| {
+                candidate.server == record.server
+                    && candidate.locator == record.locator
+                    && candidate.workspace == record.workspace
+            }) {
+                *existing = record.clone();
+            } else {
+                state.launcher_locks.push(record);
+            }
+        })
+    }
+}
+
+impl LauncherStore for PersistentLauncherStore {
+    fn workspace_fingerprint(&self) -> String {
+        self.workspace_fingerprint.clone()
+    }
+
+    fn get_launcher_lock(
+        &self,
+        server: &str,
+        locator: &str,
+    ) -> Result<Option<LauncherLock>, String> {
+        let state = self.load()?;
+        let server = server.trim();
+        let locator = locator.trim();
+        Ok(state
+            .launcher_locks
+            .into_iter()
+            .find(|record| {
+                record.server.trim() == server
+                    && record.locator.trim() == locator
+                    && record.workspace == self.workspace_fingerprint
+            })
+            .map(LauncherLock::from))
+    }
 }
 
 /// Body cap for one PyPI metadata read: a registry answer is not trusted to be
@@ -1294,5 +1478,168 @@ mod tests {
             ),
             "Go marshals a control rune as four hex digits, so a quote cannot move the digest"
         );
+    }
+
+    #[test]
+    fn a_persistent_store_round_trips_upserts_and_scopes_by_workspace() {
+        let home = tempfile::tempdir().expect("temp home");
+        let store =
+            PersistentLauncherStore::new(home.path().to_str().expect("home utf8"), "/ws/one");
+        let locator = digest_text("some-server");
+        let pinned = LauncherLock {
+            server: "docs".to_owned(),
+            workspace: store.workspace_fingerprint(),
+            locator: locator.clone(),
+            resolved_version: "some-server@1.0.0".to_owned(),
+            content_sha256: "sha".to_owned(),
+        };
+        store.put_launcher_lock(&pinned).expect("stored");
+
+        let loaded = store
+            .get_launcher_lock("docs", &locator)
+            .expect("read")
+            .expect("lock present");
+        assert_eq!(loaded.resolved_version, "some-server@1.0.0");
+        assert_eq!(loaded.content_sha256, "sha");
+
+        // An upsert on the same server/locator replaces the record rather than
+        // duplicating it.
+        let upgraded = LauncherLock {
+            resolved_version: "some-server@1.1.0".to_owned(),
+            content_sha256: "sha2".to_owned(),
+            ..pinned.clone()
+        };
+        store.put_launcher_lock(&upgraded).expect("upserted");
+        let reloaded = store
+            .get_launcher_lock("docs", &locator)
+            .expect("read")
+            .expect("lock still present");
+        assert_eq!(reloaded.resolved_version, "some-server@1.1.0");
+        assert_eq!(reloaded.content_sha256, "sha2");
+
+        // A store bound to another workspace does not see this workspace's lock.
+        let other =
+            PersistentLauncherStore::new(home.path().to_str().expect("home utf8"), "/ws/two");
+        assert!(
+            other
+                .get_launcher_lock("docs", &locator)
+                .expect("read")
+                .is_none()
+        );
+        assert!(
+            store
+                .get_launcher_lock("docs", "absent-locator")
+                .expect("read")
+                .is_none()
+        );
+
+        // A record missing an identity field is refused before the write.
+        let incomplete = LauncherLock {
+            resolved_version: String::new(),
+            ..pinned
+        };
+        assert!(store.put_launcher_lock(&incomplete).is_err());
+    }
+
+    #[test]
+    fn the_state_file_persists_a_versioned_record_on_disk() {
+        let home = tempfile::tempdir().expect("temp home");
+        let store =
+            PersistentLauncherStore::new(home.path().to_str().expect("home utf8"), "/ws/one");
+        let locator = digest_text("some-server");
+        store
+            .put_launcher_lock(&LauncherLock {
+                server: "docs".to_owned(),
+                workspace: store.workspace_fingerprint(),
+                locator: locator.clone(),
+                resolved_version: "some-server@1.0.0".to_owned(),
+                content_sha256: "sha".to_owned(),
+            })
+            .expect("stored");
+
+        let body = std::fs::read(store_path(&home)).expect("state file written");
+        let state: StoreState = serde_json::from_slice(&body).expect("state decodes");
+        assert_eq!(state.version, STORE_VERSION);
+        assert_eq!(state.launcher_locks.len(), 1);
+        let record = &state.launcher_locks[0];
+        assert_eq!(record.server, "docs");
+        assert_eq!(record.locator, locator);
+        assert!(
+            !record.updated_at.is_empty(),
+            "the record stamps its save time"
+        );
+    }
+
+    #[test]
+    fn a_held_state_lock_blocks_a_second_writer_until_release() {
+        let home = tempfile::tempdir().expect("temp home");
+        let store =
+            PersistentLauncherStore::new(home.path().to_str().expect("home utf8"), "/ws/one");
+        let held = filelock::try_acquire(&store.lock_path()).expect("first lock held");
+
+        let contended = store.put_launcher_lock(&LauncherLock {
+            server: "docs".to_owned(),
+            workspace: store.workspace_fingerprint(),
+            locator: digest_text("some-server"),
+            resolved_version: "some-server@1.0.0".to_owned(),
+            content_sha256: "sha".to_owned(),
+        });
+        assert!(
+            contended.is_err(),
+            "a second writer waits on the cross-process lock and refuses the save"
+        );
+
+        drop(held);
+        store
+            .put_launcher_lock(&LauncherLock {
+                server: "docs".to_owned(),
+                workspace: store.workspace_fingerprint(),
+                locator: digest_text("some-server"),
+                resolved_version: "some-server@1.0.0".to_owned(),
+                content_sha256: "sha".to_owned(),
+            })
+            .expect("the save proceeds after release");
+    }
+
+    #[test]
+    fn connect_with_store_applies_the_stored_lock_before_recording() {
+        use super::super::lifecycle::Host;
+
+        struct MemoryStore {
+            held: Option<LauncherLock>,
+        }
+        impl LauncherStore for MemoryStore {
+            fn workspace_fingerprint(&self) -> String {
+                "workspace-fp".to_owned()
+            }
+            fn get_launcher_lock(
+                &self,
+                _server: &str,
+                _locator: &str,
+            ) -> Result<Option<LauncherLock>, String> {
+                Ok(self.held.clone())
+            }
+        }
+
+        let spec = Spec {
+            name: "docs".to_owned(),
+            command: "npx".to_owned(),
+            args: args(&["-y", "some-server"]),
+            ..Default::default()
+        };
+        let held = lock("docs", "workspace-fp", "L", "some-server@1.0.0", "sha");
+        let mut host = Host::new();
+        host.connect_with_store(spec, Some(&MemoryStore { held: Some(held) }))
+            .expect("connect applies the stored lock");
+
+        let recorded = host.get("docs").expect("server recorded");
+        assert_eq!(
+            recorded.spec.launch_args,
+            args(&["-y", "--offline", "some-server@1.0.0"])
+        );
+    }
+
+    fn store_path(home: &tempfile::TempDir) -> PathBuf {
+        PersistentLauncherStore::state_path(home.path().to_str().expect("home utf8"))
     }
 }

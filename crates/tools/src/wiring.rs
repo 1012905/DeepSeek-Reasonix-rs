@@ -14,6 +14,7 @@ use std::sync::Arc;
 use crate::abi::Tool;
 use crate::assembly;
 use crate::builtin;
+use crate::builtin::confine::SessionDataGuardHook;
 use crate::builtin::memory::MemoryStore;
 use crate::registry::Registry;
 
@@ -54,6 +55,9 @@ pub struct WireEnv {
     /// `toolEnvironment.readRoots`, `workspace.go:84-97`). Empty keeps the
     /// readers unconfined, mirroring Go's nil `readRoots`.
     pub read_roots: Vec<String>,
+    /// The session-data guard bound onto the writer family (Go
+    /// `env.sessionGuard`). `None` keeps Go's zero value: unconfined.
+    pub session_guard: Option<Arc<dyn SessionDataGuardHook>>,
 }
 
 impl Default for WireEnv {
@@ -64,6 +68,7 @@ impl Default for WireEnv {
             memory_policy: MemoryToolPolicy::default(),
             protect_views: true,
             read_roots: Vec::new(),
+            session_guard: None,
         }
     }
 }
@@ -77,6 +82,7 @@ impl std::fmt::Debug for WireEnv {
             .field("memory_policy", &self.memory_policy)
             .field("protect_views", &self.protect_views)
             .field("read_roots", &self.read_roots)
+            .field("session_guard", &self.session_guard.is_some())
             .finish()
     }
 }
@@ -117,7 +123,7 @@ pub fn step_tools(id: &str, env: &WireEnv) -> Vec<Arc<dyn Tool>> {
             if !env.workspace_root.is_empty() {
                 tools.extend(builtin::confine_writers(
                     std::slice::from_ref(&env.workspace_root),
-                    None,
+                    env.session_guard.clone(),
                     None,
                 ));
             }
