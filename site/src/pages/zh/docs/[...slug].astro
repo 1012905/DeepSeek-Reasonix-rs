@@ -1,11 +1,12 @@
 ---
-import DocPage from '../../../components/DocPage.astro';
+import Alias from '../../../layouts/Alias.astro';
+import { href } from '../../../lib/site';
 import { loadDocs } from '../../../lib/content';
 
 export function getStaticPaths() {
-  return loadDocs().map((doc) => ({ params: { slug: doc.slug }, props: { doc } }));
+  return loadDocs().map((doc) => ({ params: { slug: doc.slug }, props: { slug: doc.slug } }));
 }
 
-const { doc } = Astro.props;
+const { slug } = Astro.props;
 ---
-<DocPage doc={doc} lang="zh" />
+<Alias to={href('zh', `docs/${slug}/`)} title={`已迁移到 /docs/${slug}/ — Reasonix`} />

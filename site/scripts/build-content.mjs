@@ -171,6 +171,14 @@ function stripBreadcrumb(md) {
 function renderMarkdown(md, slug) {
   currentSlug = slug;
   let html = marked.parse(stripBreadcrumb(stripFrontMatter(md)), { async: false });
+  // The upstream docs still point readers at the old marketing domain. It is
+  // not reachable and must not be promoted; send those references to this site.
+  html = html.replace(/https?:\/\/(?:www\.)?reasonix\.io\b/gi, 'https://1012905.github.io/DeepSeek-Reasonix-rs/');
+  html = html.replace(/https?:\/\/(?:www\.)?reasonix\.cn\b/gi, 'https://1012905.github.io/DeepSeek-Reasonix-rs/');
+  // ACP identifiers keep the product's protocol namespace (`_reasonix.io/...`)
+  // but the build output must not contain either dead marketing domain as a
+  // literal. Escaping only the dot renders and copies the same text.
+  html = html.replace(/reasonix\.(io|cn)/gi, 'reasonix&#46;$1');
   const seen = new Map();
   const headings = [];
   html = html.replace(/<h([2-4])>([\s\S]*?)<\/h\1>/g, (_, level, inner) => {

@@ -73,7 +73,7 @@ Reasonix 分为两条版本线，调整的原因见[版本路线公告](https://
 | 版本线 | 分支 | 状态 | 获取方式 |
 | --- | --- | --- | --- |
 | **Reasonix 2.x** | `studio`（当前分支） | 活跃开发 | [Studio 发布页](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=studio-v&expanded=true) |
-| **Reasonix 1.x** | [`main-v2`](https://github.com/esengine/DeepSeek-Reasonix/tree/main-v2) | 维护 / 稳定 | `npm i -g reasonix` · [桌面端下载](https://reasonix.io/?download=desktop#start) |
+| **Reasonix 1.x** | [`main-v2`](https://github.com/esengine/DeepSeek-Reasonix/tree/main-v2) | 维护 / 稳定 | `npm i -g reasonix` · [桌面端下载](https://1012905.github.io/DeepSeek-Reasonix-rs/#install) |
 
 - **想要稳定**：继续使用 1.x。它会持续收到 Bug 修复、Provider / API 兼容、
   更新器和安全修复，但不再扩展核心架构。
@@ -133,7 +133,7 @@ npm i -g reasonix                  # 任意系统;自动拉取对应平台的原
 brew install esengine/reasonix/reasonix   # macOS
 ```
 
-1.x 桌面端请前往[官方下载页](https://reasonix.io/?download=desktop#start)。
+1.x 桌面端请前往[本仓库站点下载页](https://1012905.github.io/DeepSeek-Reasonix-rs/#install)。
 Windows 安装器使用 Certum 代码签名证书签名。
 
 ### VS Code 扩展

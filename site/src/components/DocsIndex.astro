@@ -6,7 +6,7 @@ import { loadDocs } from '../lib/content';
 import { repo, href, type Lang } from '../lib/site';
 
 interface Props { lang?: Lang }
-const { lang = 'en' } = Astro.props as Props;
+const { lang = 'zh' } = Astro.props as Props;
 const docs = loadDocs();
 const title = lang === 'zh' ? '文档 — Reasonix' : 'Documentation — Reasonix';
 const description = lang === 'zh'

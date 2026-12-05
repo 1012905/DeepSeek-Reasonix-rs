@@ -6,28 +6,28 @@ import { href } from '../lib/site';
 ---
 
 <Base
-  title="Page not found — Reasonix"
-  description="The page you are looking for does not exist."
-  lang="en"
+  title="页面不存在 — Reasonix"
+  description="你访问的页面不存在。"
+  lang="zh"
   path="404/"
   noindex
 >
-  <SiteHeader lang="en" path="" />
+  <SiteHeader lang="zh" path="" />
   <main class="hero" style="padding-bottom:120px">
     <div class="wrap">
       <div class="eyebrow">404</div>
-      <h1><span class="l-en">This page went <span class="grad">cold.</span></span><span class="l-zh">这一页<span class="grad">冷掉了</span>。</span></h1>
+      <h1><span class="l-zh">这一页<span class="grad">冷掉了</span>。</span><span class="l-en">This page went <span class="grad">cold.</span></span></h1>
       <p class="sub">
-        <span class="l-en">The page you are looking for does not exist. The session is still warm.</span>
         <span class="l-zh">你找的页面不存在——但会话还热着。</span>
+        <span class="l-en">The page you are looking for does not exist. The session is still warm.</span>
       </p>
-      <p class="sub" lang="zh-CN" style="margin-top:8px;font-size:14px;opacity:.8">页面不存在 / Page not found.</p>
+      <p class="sub" style="margin-top:8px;font-size:14px;opacity:.8">页面不存在 / Page not found.</p>
       <div class="hero-cta">
-        <a class="btn btn-dark" href={href('en', '')}>Back to home</a>
-        <a class="btn btn-ghost" href={href('en', 'docs/')}>Read the docs</a>
-        <a class="btn btn-ghost" href={href('zh', '')}>中文首页</a>
+        <a class="btn btn-dark" href={href('zh', '')}>回中文首页</a>
+        <a class="btn btn-ghost" href={href('zh', 'docs/')}>读文档</a>
+        <a class="btn btn-ghost" href={href('en', '')}>English home</a>
       </div>
     </div>
   </main>
-  <SiteFooter lang="en" />
+  <SiteFooter lang="zh" />
 </Base>

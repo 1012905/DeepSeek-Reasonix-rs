@@ -6,7 +6,7 @@ import { repo, href, type Lang } from '../lib/site';
 import type { ReleaseEntry } from '../lib/content';
 
 interface Props { release: ReleaseEntry; lang?: Lang }
-const { release, lang = 'en' } = Astro.props as Props;
+const { release, lang = 'zh' } = Astro.props as Props;
 const side = lang === 'en' && release.en ? release.en : release.zh;
 const missing = lang === 'en' && !release.en;
 const title = lang === 'zh'

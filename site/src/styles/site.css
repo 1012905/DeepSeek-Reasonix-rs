@@ -13,6 +13,20 @@ section[id], .hero { scroll-margin-top: 84px; }
    on white (3.96:1 -> 5.27:1) for captions and footnotes. */
 :root { --ink-3: oklch(0.53 0.008 260); }
 
+/* DeepSeek Harness detail block: same surface as the editor note. */
+.dsh-note { text-align: left; }
+.dsh-note > p { font-size: 15px; }
+.dsh-list {
+  list-style: none; display: grid; gap: 12px;
+  margin: 16px 0 0; padding: 0;
+  font-size: 14px; line-height: 1.65; color: var(--ink-2);
+}
+.dsh-list li { position: relative; padding-left: 18px; }
+.dsh-list li::before { content: "—"; position: absolute; left: 0; color: var(--accent); }
+.dsh-list b { color: var(--ink); font-weight: 600; }
+.dsh-list .ip-cmd { margin-top: 8px; }
+.acp-note { margin-top: 22px; }
+
 /* Language switch is a pair of links here, not JS buttons. */
 .lang-switch a {
   display: inline-flex;

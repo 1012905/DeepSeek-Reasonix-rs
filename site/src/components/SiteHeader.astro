@@ -1,5 +1,5 @@
 ---
-import { repo, href, alternate, type Lang } from '../lib/site';
+import { repo, href, alternate, registryRepo, type Lang } from '../lib/site';
 
 type ActiveItem = 'product' | 'docs' | 'changelog';
 
@@ -10,7 +10,7 @@ interface Props {
   scrolled?: boolean;
 }
 
-const { lang = 'en', path = '', active, scrolled = false } = Astro.props as Props;
+const { lang = 'zh', path = '', active, scrolled = false } = Astro.props as Props;
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 const home = href(lang, '');
 
@@ -42,6 +42,9 @@ const langHref = alternate(lang, path);
           <span class="l-zh">{item.zh}</span>
         </a>
       ))}
+      <a class="nav-registry" href={registryRepo} target="_blank" rel="noreferrer">
+        <span class="l-en">Registry <span aria-hidden="true">↗</span></span><span class="l-zh">Registry <span aria-hidden="true">↗</span></span>
+      </a>
     </nav>
     <a
       class="nav-github"
@@ -56,8 +59,8 @@ const langHref = alternate(lang, path);
       <span class="nav-github-label">GitHub</span>
     </a>
     <div class="lang-switch" role="group" aria-label="Language">
-      <a href={lang === 'en' ? undefined : langHref} class:list={[{ active: lang === 'en' }]} data-lang-link="en" aria-current={lang === 'en' ? 'true' : undefined}>EN</a>
       <a href={lang === 'zh' ? undefined : langHref} class:list={[{ active: lang === 'zh' }]} data-lang-link="zh" aria-current={lang === 'zh' ? 'true' : undefined}>中文</a>
+      <a href={lang === 'en' ? undefined : langHref} class:list={[{ active: lang === 'en' }]} data-lang-link="en" aria-current={lang === 'en' ? 'true' : undefined}>EN</a>
     </div>
     <div class="theme-switch" role="group" aria-label="Theme">
       <button type="button" data-theme="system" class="active" aria-label="System theme"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg></button>
@@ -98,6 +101,7 @@ const langHref = alternate(lang, path);
             <span class="l-zh">{item.zh}</span>
           </a>
         ))}
+        <a href={registryRepo} target="_blank" rel="noreferrer">Registry</a>
       </nav>
       <div class="mobile-nav-actions">
         <a class="mobile-nav-github" href={repo} target="_blank" rel="noreferrer">

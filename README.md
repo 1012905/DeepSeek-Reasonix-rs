@@ -78,7 +78,7 @@ Reasonix ships on two lines. See the [version roadmap announcement](https://gith
 | Line | Branch | Status | Get it |
 | --- | --- | --- | --- |
 | **Reasonix 2.x** | `studio` (this branch) | Active development | [Studio releases](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=studio-v&expanded=true) |
-| **Reasonix 1.x** | [`main-v2`](https://github.com/esengine/DeepSeek-Reasonix/tree/main-v2) | Maintenance / stable | `npm i -g reasonix` · [desktop download](https://reasonix.io/?download=desktop#start) |
+| **Reasonix 1.x** | [`main-v2`](https://github.com/esengine/DeepSeek-Reasonix/tree/main-v2) | Maintenance / stable | `npm i -g reasonix` · [desktop download](https://1012905.github.io/DeepSeek-Reasonix-rs/#install) |
 
 - **Want something stable?** Stay on 1.x. It keeps receiving bug fixes,
   provider/API compatibility, updater and security fixes; its core architecture
@@ -158,7 +158,7 @@ brew install esengine/reasonix/reasonix   # macOS
 ```
 
 The 1.x desktop app is on the
-[official download page](https://reasonix.io/?download=desktop#start). Windows
+[download page for this repository](https://1012905.github.io/DeepSeek-Reasonix-rs/#install). Windows
 installers are code-signed with a Certum code-signing certificate.
 
 ### VS Code extension

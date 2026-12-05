@@ -6,7 +6,7 @@ import { loadReleases } from '../lib/content';
 import { repo, nextVersion, href, type Lang } from '../lib/site';
 
 interface Props { lang?: Lang }
-const { lang = 'en' } = Astro.props as Props;
+const { lang = 'zh' } = Astro.props as Props;
 const releases = loadReleases();
 const title = lang === 'zh' ? '更新日志 — Reasonix' : 'Changelog — Reasonix';
 const description = lang === 'zh'

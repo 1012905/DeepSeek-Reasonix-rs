@@ -135,7 +135,7 @@ for (const theme of ['dark', 'light']) {
 
     // Section-level viewports make the full-page shot reviewable in tools that
     // cap image height. Kept alongside the full-page image.
-    for (const section of ['hero', 'product', 'surfaces', 'screenshots', 'versions', 'lineage']) {
+    for (const section of ['hero', 'product', 'surfaces', 'screenshots', 'versions', 'lineage', 'registry']) {
       const sel = section === 'hero' ? '.hero' : `#${section}`;
       const locator = page.locator(sel).first();
       if (await locator.count()) {

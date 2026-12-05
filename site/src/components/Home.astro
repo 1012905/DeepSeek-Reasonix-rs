@@ -3,13 +3,13 @@ import Base from '../layouts/Base.astro';
 import SiteHeader from '../components/SiteHeader.astro';
 import SiteFooter from '../components/SiteFooter.astro';
 import {
-  repo, upstreamRepo, upstreamSite, latestVersion, latestDate, nextVersion,
+  repo, upstreamRepo, registryRepo, registryContributing, latestVersion, latestDate, nextVersion,
   assetUrl, releasesUrl, latestReleaseUrl, starHistory,
   vscodeMarketplace, openVsx, asset, href, type Lang,
 } from '../lib/site';
 
 interface Props { lang?: Lang }
-const { lang = 'en' } = Astro.props as Props;
+const { lang = 'zh' } = Astro.props as Props;
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 
 const macDmg = assetUrl('ReasonixStudio-darwin-arm64.dmg');
@@ -24,8 +24,8 @@ const linuxCmd = `curl -L -o reasonix-studio.deb ${linuxDeb} && sudo dpkg -i rea
 const winCmd = `curl.exe -L -o ReasonixStudio-installer.exe ${winExe}`;
 
 const title = lang === 'zh'
-  ? 'Reasonix — 终端、桌面、浏览器、编辑器里都能用的开源编程助手'
-  : 'Reasonix — an open-source coding agent for your terminal, desktop, browser and editor';
+  ? 'Reasonix — 终端、桌面、浏览器、DeepSeek Harness 里都能用的开源编程助手'
+  : 'Reasonix — an open-source coding agent for your terminal, desktop, browser and DeepSeek Harness';
 const description = lang === 'zh'
   ? 'Reasonix 是运行在你自己电脑上的开源编程助手。它读取项目、修改文件、运行命令与测试；由你决定每一步是否先询问，改过的文件可以回退。0.9.0 发布，0.10.0 为纯 Rust 线。'
   : 'Reasonix is an open-source coding agent that runs on your computer. It reads your project, edits files and runs commands and tests; you decide when it asks, and file edits can be rewound. 0.9.0 is released; 0.10.0 is the pure-Rust line.';
@@ -42,8 +42,8 @@ const description = lang === 'zh'
           <span class="l-zh">开源 · GPL-3.0-only · 程序跑在你电脑上，模型自选</span>
         </div>
         <h1 class="reveal" style="--d:0.06s">
-          <span class="l-en">An open-source <span class="tt">coding agent</span><br />for your terminal, desktop,<br />browser and editor.</span>
-          <span class="l-zh" style="font-size:0.82em"><span style="white-space:nowrap">终端、</span><span style="white-space:nowrap">桌面、</span><span style="white-space:nowrap">浏览器、</span><span style="white-space:nowrap">编辑器里</span><span style="white-space:nowrap">都能用的</span> <span class="tt" style="white-space:nowrap">AI 编程助手</span>。</span>
+          <span class="l-en">An open-source <span class="tt">coding agent</span><br />for your terminal, desktop,<br />browser and DeepSeek Harness.</span>
+          <span class="l-zh" style="font-size:0.78em"><span style="white-space:nowrap">终端、</span><span style="white-space:nowrap">桌面、</span><span style="white-space:nowrap">浏览器、</span><span style="white-space:nowrap">DeepSeek Harness</span><span style="white-space:nowrap">里都能用的</span> <span class="tt" style="white-space:nowrap">AI 编程助手</span>。</span>
         </h1>
         <p class="sub reveal" style="--d:0.1s">
           <span class="l-en">It reads your project, edits files and runs commands and tests. Have it ask before each step, or work on its own within limits you set. Files its edit tools changed can be rewound.</span>
@@ -150,7 +150,7 @@ const description = lang === 'zh'
         <div class="sec-head split reveal">
           <span class="kicker"><span class="l-en">Surfaces</span><span class="l-zh">使用形态</span></span>
           <h2><span class="l-en">Four ways to use it. <span class="em">Same program.</span></span><span class="l-zh">四种用法，<span class="em">同一套程序。</span></span></h2>
-          <p><span class="l-en">Desktop, terminal, browser and editor all talk to the same local engine.</span><span class="l-zh">桌面、终端、浏览器与编辑器，接的都是同一个本地引擎。</span></p>
+          <p><span class="l-en">Desktop, terminal, browser and DeepSeek Harness all talk to the same local engine.</span><span class="l-zh">桌面、终端、浏览器与 DeepSeek Harness，接的都是同一个本地引擎。</span></p>
         </div>
         <div class="surf-grid">
           <div class="surf reveal">
@@ -179,16 +179,33 @@ const description = lang === 'zh'
           </div>
           <div class="surf reveal" style="--d:0.18s">
             <div class="surf-art" aria-hidden="true">
-              <span class="surf-win ide"><i class="bar"></i><span class="body"><span class="tree"><i></i><i></i><i></i><i></i></span><span class="main"><i class="l" style="--w:70%"></i><i class="l add" style="--w:52%"></i><i class="l add" style="--w:44%"></i><i class="l" style="--w:64%"></i></span></span></span>
+              <span class="surf-win cli"><i class="bar"></i><span class="body"><i class="l" style="--w:56%"></i><i class="l ok" style="--w:72%"></i><i class="l" style="--w:48%"></i><i class="cur"></i></span></span>
             </div>
-            <h3><span class="l-en">Editor · ACP</span><span class="l-zh">编辑器 · ACP</span></h3>
-            <p><span class="l-en">VS Code and VSCodium through the extension; other ACP hosts launch <code>reasonix acp</code> directly. The extension does not bundle the CLI.</span><span class="l-zh">VS Code 与 VSCodium 装扩展即可；其他支持 ACP 的宿主直接启动 <code>reasonix acp</code>。扩展不内置 CLI。</span></p>
-            <code>reasonix acp</code>
+            <h3><span class="l-en">DeepSeek Harness · dsh</span><span class="l-zh">DeepSeek Harness · dsh</span></h3>
+            <p><span class="l-en">Run Reasonix as a <code>reasonix</code> subagent tool inside dsh, installed as a plugin bundle from this repository. Off until you enable it.</span><span class="l-zh">把 Reasonix 作为 dsh 里的 <code>reasonix</code> 子智能体工具，用本仓库的插件包安装。默认关闭，需手动打开。</span></p>
+            <code>dsh plugin add …/integrations/dsh-plugin</code>
           </div>
         </div>
 
-        <div class="editor-note reveal">
-          <p><span class="l-en"><strong>Editor support is an ACP client, and still moving.</strong> The extension starts your local <code>reasonix acp</code> backend and needs a configured CLI. Check it against your workflow before relying on it.</span><span class="l-zh"><strong>编辑器支持是一个 ACP 客户端，仍在演进。</strong>扩展会启动本机的 <code>reasonix acp</code> 后端，并要求 CLI 已配置好；依赖它之前，请先按你的工作流验证。</span></p>
+        <div class="editor-note dsh-note reveal">
+          <p><span class="l-en"><strong>DeepSeek Harness (dsh): a real surface, with a real permission default.</strong> The bundle in this repository pins the provider and dsh to the same version.</span><span class="l-zh"><strong>DeepSeek Harness（dsh）：正式支持的使用面，权限默认值也是真实的。</strong>本仓库的插件包把 provider 与 dsh 版本锁在一起。</span></p>
+          <ul class="dsh-list">
+            <li><span class="l-en"><b>Before you start:</b> Reasonix is installed on the same machine and <code>reasonix setup</code> has run at least once. The provider key is read from Reasonix's own home and cannot be passed in by Harness. <code>reasonix</code> must be on the PATH of the process that runs <code>dsh</code>.</span><span class="l-zh"><b>前置条件：</b>同一台机器已安装 Reasonix，并至少运行过一次 <code>reasonix setup</code>。provider key 只从 Reasonix 自己的 home 读取，Harness 无法传入。运行 <code>dsh</code> 的进程 PATH 上必须有 <code>reasonix</code>。</span></li>
+            <li><span class="l-en"><b>Install</b> into the profile you use:</span><span class="l-zh"><b>安装</b>到你使用的 profile：</span>
+              <div class="ip-cmd"><code>dsh plugin --profile &lt;profile&gt; add github:1012905/DeepSeek-Reasonix-rs#path:/integrations/dsh-plugin</code><button type="button" data-copy="dsh plugin --profile <profile> add github:1012905/DeepSeek-Reasonix-rs#path:/integrations/dsh-plugin">Copy</button></div>
+            </li>
+            <li><span class="l-en"><b>It starts off.</b> Open the plugin's page in the DSH Web UI and turn its switch on; the next new session gets the <code>reasonix</code> tool. Restart dsh only if the tool is still missing.</span><span class="l-zh"><b>装完默认是关的。</b>在 DSH Web UI 的插件页打开开关，新会话才会出现 <code>reasonix</code> 工具；若仍没有，再重启 dsh。</span></li>
+            <li><span class="l-en"><b>Permission default is <code>reject</code>.</b> The subagent can read and search; file writes and commands that need approval are refused. Loosen it yourself in <code>cordis.patch.yml</code>, never in the package.</span><span class="l-zh"><b>权限默认是 <code>reject</code>。</b>子智能体能读能查；写文件与需要审批的命令一律被拒。要放开必须自己在 <code>cordis.patch.yml</code> 里改，不要改插件包。</span></li>
+            <li><span class="l-en"><b>Version constraint:</b> the provider version must equal the <code>dsh</code> version. This package pins both at <code>0.2.1-rc.2</code>.</span><span class="l-zh"><b>版本约束：</b>provider 版本必须等于 <code>dsh</code> 版本；本包把两者都 pin 在 <code>0.2.1-rc.2</code>。</span></li>
+          </ul>
+          <div class="editor-links">
+            <a class="btn btn-ghost" href={`${repo}/blob/studio/docs/DSH.md`} target="_blank" rel="noreferrer"><span class="l-en">dsh integration doc →</span><span class="l-zh">dsh 接入文档 →</span></a>
+            <a class="btn btn-ghost" href={`${repo}/tree/studio/integrations/dsh-plugin`} target="_blank" rel="noreferrer"><span class="l-en">Plugin package →</span><span class="l-zh">插件包 →</span></a>
+          </div>
+        </div>
+
+        <div class="editor-note acp-note reveal">
+          <p><span class="l-en"><strong>VS Code extension — an ACP client, not an available surface yet.</strong> It is available once the ACP server wiring lands in this line; the extension does not bundle the CLI. The ACP protocol itself is documented, and other ACP hosts can be wired the same way.</span><span class="l-zh"><strong>VS Code 扩展——是 ACP 客户端，但本线尚不可用。</strong>要等这条版本线的 ACP server 接线完成；扩展不内置 CLI。ACP 协议本身已有文档，其他 ACP 宿主也可按同样方式接入。</span></p>
           <div class="editor-links">
             <a class="btn btn-ghost" href={vscodeMarketplace} target="_blank" rel="noreferrer">VS Code Marketplace</a>
             <a class="btn btn-ghost" href={openVsx} target="_blank" rel="noreferrer">Open VSX</a>
@@ -256,7 +273,7 @@ const description = lang === 'zh'
             <span role="cell"><b><span class="l-en">1.x (upstream)</span><span class="l-zh">1.x（上游）</span></b></span>
             <span role="cell"><span class="pill up"><span class="l-en">maintenance</span><span class="l-zh">维护中</span></span></span>
             <span role="cell"><span class="l-en">Original upstream line, MIT</span><span class="l-zh">上游原有版本线，MIT</span></span>
-            <span role="cell"><a href={upstreamSite}><span class="l-en">reasonix.io →</span><span class="l-zh">reasonix.io →</span></a></span>
+            <span role="cell"><a href={upstreamRepo}><span class="l-en">Upstream source →</span><span class="l-zh">上游源码 →</span></a></span>
           </div>
         </div>
         <p class="ver-note reveal"><span class="l-en">0.9.0 is the last release that still contains the Go kernel: 567 of the ledger's 642 rows are signed off, and 75 remain in progress (0.9.0 release notes). <a href={href(lang, 'changelog/')}>Read the changelog →</a></span><span class="l-zh">0.9.0 是最后一个仍含 Go 内核的版本：账本 642 行中已签收 567 行，75 行仍在移植（见 0.9.0 发布说明）。<a href={href(lang, 'changelog/')}>查看更新日志 →</a></span></p>
@@ -273,8 +290,22 @@ const description = lang === 'zh'
         <dl class="lineage-facts">
           <div><dt><span class="l-en">Licence</span><span class="l-zh">许可</span></dt><dd>GPL-3.0-only</dd></div>
           <div><dt><span class="l-en">Desktop stack</span><span class="l-zh">桌面技术栈</span></dt><dd>Rust + Vue + Tauri</dd></div>
-          <div><dt><span class="l-en">Upstream site</span><span class="l-zh">上游官网</span></dt><dd><a href={upstreamRepo}>{'esengine/DeepSeek-Reasonix'}</a></dd></div>
+          <div><dt><span class="l-en">Upstream repo</span><span class="l-zh">上游仓库</span></dt><dd><a href={upstreamRepo}>{'esengine/DeepSeek-Reasonix'}</a></dd></div>
           <div><dt><span class="l-en">Source</span><span class="l-zh">源码</span></dt><dd><a href={repo}>{'1012905/DeepSeek-Reasonix-rs'}</a></dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <section id="registry">
+      <div class="wrap lineage">
+        <span class="kicker"><span class="l-en">Registry</span><span class="l-zh">内容注册表</span></span>
+        <h2><span class="l-en">Community content, <span class="em">signed before it ships.</span></span><span class="l-zh">社区内容，<span class="em">签名之后才发布。</span></span></h2>
+        <p class="lineage-p"><span class="l-en">Community skills, themes, MCP servers and plugins are stored in <a href={registryRepo}>1012905/reasonix-registry</a>, a separate content repository. Every addition is reviewed as a pull request before it lands. The published index is minisign-signed, and both the index and its signature are release assets — this registry is a content store, not a download mirror and not the host of this site. Start with <a href={registryContributing}>CONTRIBUTING.md</a> if you want to add something.</span><span class="l-zh">社区 skills、主题、MCP 服务器与插件存放在独立的内容仓库 <a href={registryRepo}>1012905/reasonix-registry</a> 中。每一项内容都先通过 Pull Request 审核，才会进入仓库。对外发布的索引带 minisign 签名，索引与签名都是 release 资产——它只是内容仓，不是下载镜像，也不托管本站。想贡献内容，请先读 <a href={registryContributing}>CONTRIBUTING.md</a>。</span></p>
+        <dl class="lineage-facts">
+          <div><dt><span class="l-en">Contents</span><span class="l-zh">内容</span></dt><dd>skills · themes · MCP · plugins</dd></div>
+          <div><dt><span class="l-en">Review</span><span class="l-zh">审核</span></dt><dd><span class="l-en">pull request</span><span class="l-zh">Pull Request</span></dd></div>
+          <div><dt><span class="l-en">Index</span><span class="l-zh">索引</span></dt><dd><span class="l-en">minisign-signed release asset</span><span class="l-zh">minisign 签名的 release 资产</span></dd></div>
+          <div><dt><span class="l-en">Repository</span><span class="l-zh">仓库</span></dt><dd><a href={registryRepo}>{'1012905/reasonix-registry'}</a></dd></div>
         </dl>
       </div>
     </section>

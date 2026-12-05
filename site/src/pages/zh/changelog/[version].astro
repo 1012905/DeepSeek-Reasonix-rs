@@ -1,14 +1,15 @@
 ---
-import ChangelogEntry from '../../../components/ChangelogEntry.astro';
+import Alias from '../../../layouts/Alias.astro';
+import { href } from '../../../lib/site';
 import { loadReleases } from '../../../lib/content';
 
 export function getStaticPaths() {
   return loadReleases().map((release) => ({
     params: { version: `v${release.version}` },
-    props: { release },
+    props: { version: release.version },
   }));
 }
 
-const { release } = Astro.props;
+const { version } = Astro.props;
 ---
-<ChangelogEntry release={release} lang="zh" />
+<Alias to={href('zh', `changelog/v${version}/`)} title={`已迁移到 v${version} 更新日志 — Reasonix`} />

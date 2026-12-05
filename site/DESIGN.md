@@ -19,7 +19,7 @@ release or an upstream endorsement.
    pure-Rust line and is not released. Upstream 1.x is linked, not hidden.
 4. **Stay in the Reasonix lineage** — same wordmark, Inter + JetBrains Mono, blue→violet accent,
    light/dark via `data-theme`, terminal-flavoured microcopy (`$` kickers). A visitor arriving from
-   `reasonix.io` should recognise the family immediately.
+   `the upstream marketing domain` should recognise the family immediately.
 5. **Work without JavaScript for reading** — every page is statically rendered; JS only adds copy
    feedback, tab switching, theme persistence, mobile navigation and reveal motion.
 
@@ -139,13 +139,13 @@ never the only signal. Focus rings use the accent colour with a 3px offset ring,
 ## 7. What was borrowed, from whom, and why it fits
 
 Baseline: the upstream `website` branch snapshot (`site/` at upstream commit `a150cdd5`). The live
-`https://reasonix.io/` was fetched by the research sub-agent through its fetch backend, but local DNS
-for `reasonix.io` does not resolve from this machine, so the source snapshot — not the live DOM — is
+`https://the upstream marketing domain/` was fetched by the research sub-agent through its fetch backend, but local DNS
+for `the upstream marketing domain` does not resolve from this machine, so the source snapshot — not the live DOM — is
 the authoritative baseline here. No upstream copy was invented.
 
 | Source | Borrowed | Not borrowed | Why it fits Reasonix |
 | --- | --- | --- | --- |
-| Upstream `reasonix.io` snapshot | Brand wordmark and SVG assets, H1 sentence, Inter + JetBrains Mono, blue→violet accent, `data-theme` light/dark, `$` kicker, honesty about versions | Account, login, community, skills, remote routes and their components/data | Continuation, not a rebrand: a visitor from the upstream site must land in the same visual family. The removed routes all depended on upstream workers/identity. |
+| Upstream `the upstream marketing domain` snapshot | Brand wordmark and SVG assets, H1 sentence, Inter + JetBrains Mono, blue→violet accent, `data-theme` light/dark, `$` kicker, honesty about versions | Account, login, community, skills, remote routes and their components/data | Continuation, not a rebrand: a visitor from the upstream site must land in the same visual family. The removed routes all depended on upstream workers/identity. |
 | [zed.dev](https://zed.dev) | The idea that credibility comes from a real plan → edit → test → checkpoint trace, framed as product UI | The dense multi-panel hero mockup (Rust file + git + agent thread + comments) | Reasonix's differentiator is the same loop. We cannot ship a fabricated trace, so the loop is shown with real screenshots in section 6 instead of an invented animation. |
 | [bun.sh](https://bun.sh) | Install command as the above-fold visual anchor, OS tabs, visible copy button; claims carry caveats instead of decorative benchmarks | Four benchmark blocks and speed charts | The product has no benchmark suite to cite, so the page states what is verifiable (asset list, signing status, kernel line) and omits performance numbers entirely. |
 | [tauri.app](https://tauri.app) | Tabs inside one command block (shell/PM there, OS here); command text as the artefact | Thin four-card feature row that delegates substance to docs | Reasonix ships per-OS binaries with different caveats (no Intel mac, no arm64 Linux, unsigned Windows installer); tabs are the honest way to show that. Our cards carry their own command or number. |
@@ -180,7 +180,7 @@ plain external link, so no third-party script loads on our origin.
 
 ## 10. Known weak points
 
-- The live `reasonix.io` could not be fetched from this machine (DNS), so "same tone as upstream" is
+- The live `the upstream marketing domain` could not be fetched from this machine (DNS), so "same tone as upstream" is
   argued from the source snapshot, not a side-by-side of the live site.
 - The four-surface cards still use the upstream CSS window illustrations; only the screenshot
   gallery is real product imagery. This is deliberate (no fake CLI/editor screenshots exist), but it

@@ -14,10 +14,10 @@ export default defineConfig({
   build: { assets: 'static' },
   integrations: [
     sitemap({
-      // Only pages that exist in this repository are listed. The account,
-      // community and remote surfaces of the upstream site are not part of
-      // this deployment.
-      filter: (page) => !/\/404\/?$/.test(page),
+      // Chinese is served from the root; /en/ is the English mirror. The /zh/
+      // pages are noindex redirect aliases for old links and must not appear in
+      // the sitemap.
+      filter: (page) => !/\/404\/?$/.test(page) && !/\/zh(\/|$)/.test(page),
     }),
   ],
 });
