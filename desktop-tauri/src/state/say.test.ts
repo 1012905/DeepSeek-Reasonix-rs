@@ -128,6 +128,28 @@ describe("a line typed while the model is writing", () => {
   });
 });
 
+describe("streamed deltas append incrementally", () => {
+  it("reuses the list and the open card across consecutive deltas", () => {
+    let items = appendText([], "first ", "text");
+    const list = items;
+    const card = items[0];
+    items = appendText(items, "second", "text");
+    expect(items).toBe(list);
+    expect(items[0]).toBe(card);
+    expect((card as Extract<Item, { t: "say" }>).text).toBe("first second");
+  });
+
+  it("does not copy the transcript list per chunk through the reducer", () => {
+    let s = reduce(initialState, ev("turn_started"));
+    s = reduce(s, ev("text", { text: "chunk 1" }));
+    const list = s.items;
+    s = reduce(s, ev("text", { text: " chunk 2" }));
+    expect(s.items).toBe(list);
+    const card = s.items.find((i) => i.t === "say") as Extract<Item, { t: "say" }>;
+    expect(card.text).toBe("chunk 1 chunk 2");
+  });
+});
+
 describe("where a thought ends", () => {
   const run = (...events: SessionEvent[]) => events.reduce(reduce, initialState);
   const say = (s: ReturnType<typeof run>) => s.items.find((i) => i.t === "say") as Extract<Item, { t: "say" }>;

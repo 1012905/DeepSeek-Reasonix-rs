@@ -184,8 +184,12 @@ const holdsWait = new Set<string>([
 // bumps it. Wrapping the switch keeps that rule in one place instead of on each
 // of its two dozen returns.
 export function reduce(s: SessionState, ev: SessionEvent): SessionState {
-  const next = foldStall(apply(measureInteractions(s, ev), ev), ev);
-  if (next.items === s.items) return next;
+  // initialState is a shared singleton. The streamed hot path appends onto the
+  // working array in place, so a first delta must not touch that singleton's
+  // array; after this first touch the working array is owned by this generation.
+  const fresh = s.items === initialState.items ? { ...s, items: [...s.items] } : s;
+  const next = foldStall(apply(measureInteractions(fresh, ev), ev), ev);
+  if (next.items === fresh.items) return next;
   const streamed = ev.kind === "text" || ev.kind === "reasoning";
   const bumped = streamed ? next : { ...next, revision: next.revision + 1 };
   return { ...bumped, ...entering(s, bumped, ev) };
