@@ -371,6 +371,13 @@ mod tests {
         TcpStream::connect(endpoint).expect("connect to loopback service")
     }
 
+    /// The handshake reply is a fixed two-field document; parsing it into a
+    /// closed struct keeps the socket bytes out of a free-form value tree.
+    #[derive(serde::Deserialize)]
+    struct HandshakeAck {
+        ok: bool,
+    }
+
     fn handshake_client(stream: &mut TcpStream, token: &str) {
         let line = serde_json::json!({ "token": token });
         stream
@@ -378,8 +385,9 @@ mod tests {
             .expect("send handshake");
         let mut ack = [0u8; 256];
         let n = stream.read(&mut ack).expect("read ack");
-        let resp: Value = serde_json::from_slice(&ack[..n]).expect("ack json");
-        assert_eq!(resp["ok"], serde_json::json!(true));
+        let resp: HandshakeAck =
+            serde_json::from_slice(&ack[..n]).expect("handshake ack is a closed document");
+        assert!(resp.ok);
     }
 
     #[test]
