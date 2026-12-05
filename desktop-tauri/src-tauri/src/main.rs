@@ -4,6 +4,7 @@
 
 mod badge;
 mod boot;
+mod branding;
 mod bridge;
 mod browser;
 mod capture;
@@ -43,6 +44,12 @@ use tauri::Manager;
 use tauri_plugin_window_state::StateFlags;
 
 fn main() {
+    for arg in std::env::args().skip(1) {
+        if arg == "--version" || arg == "-V" {
+            println!("{}", branding::DISPLAY_NAME);
+            std::process::exit(0);
+        }
+    }
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -91,7 +98,7 @@ fn main() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("building the Reasonix Studio shell");
+        .expect("building the Reasonix Studio (Rust) shell");
     app.run(|app, event| match event {
         tauri::RunEvent::Exit => {
             shortcut::close(app);

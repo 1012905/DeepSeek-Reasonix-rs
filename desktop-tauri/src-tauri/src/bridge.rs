@@ -83,10 +83,10 @@ const TEMPLATE: &str = r#"(() => {
     fireDrag("drop", e.payload.position, typed(["Files"]));
     for (const listener of dropListeners) listener(paths);
   });
-  onEvent("reasonix://drag-enter", (e) => fireDrag("dragover", e.payload.position, typed(e.payload.types || [])));
-  onEvent("reasonix://drag-over", (e) => fireDrag("dragover", e.payload.position, typed(e.payload.types || [])));
-  onEvent("reasonix://drag-leave", () => fireDrag("dragleave", null, typed(["Files"])));
-  onEvent("reasonix://drag-drop", (e) => {
+  onEvent("reasonix-rs://drag-enter", (e) => fireDrag("dragover", e.payload.position, typed(e.payload.types || [])));
+  onEvent("reasonix-rs://drag-over", (e) => fireDrag("dragover", e.payload.position, typed(e.payload.types || [])));
+  onEvent("reasonix-rs://drag-leave", () => fireDrag("dragleave", null, typed(["Files"])));
+  onEvent("reasonix-rs://drag-drop", (e) => {
     const dt = new DataTransfer();
     for (const entry of e.payload.entries || []) dt.setData(entry[0], entry[1]);
     fireDrag("drop", e.payload.position, dt);
@@ -96,6 +96,7 @@ const TEMPLATE: &str = r#"(() => {
     shell: "tauri",
     platform: __PLATFORM__,
     titleBar: __TITLEBAR__,
+    appName: __APPNAME__,
     setUnreadBadge: (unread) => invoke("set_unread_badge", { unread: unread === true }),
     syncTheme: (mode, scheme) => {
       invoke("sync_theme", { mode: text(mode), scheme: text(scheme) }).catch(() => {});
@@ -181,6 +182,7 @@ pub fn script(facts: &Facts<'_>) -> String {
         .replace("__ORIGIN__", &js(&facts.origin))
         .replace("__SAVED__", &js(facts.saved))
         .replace("__PLATFORM__", &js(&facts.platform))
+        .replace("__APPNAME__", &js(&crate::branding::DISPLAY_NAME))
         .replace(
             "__TITLEBAR__",
             if facts.title_bar { "true" } else { "false" },
@@ -205,7 +207,7 @@ mod tests {
         assert!(script.contains(r#"platform: "windows""#));
         assert!(script.contains("titleBar: true"));
         assert!(script.contains(r#""rx-theme":"dark\"</script>""#));
-        for placeholder in ["__ORIGIN__", "__SAVED__", "__PLATFORM__", "__TITLEBAR__"] {
+        for placeholder in ["__ORIGIN__", "__SAVED__", "__PLATFORM__", "__TITLEBAR__", "__APPNAME__"] {
             assert!(!script.contains(placeholder), "{placeholder} is filled");
         }
     }

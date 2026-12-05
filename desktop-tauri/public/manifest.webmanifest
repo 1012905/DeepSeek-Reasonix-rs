@@ -1,7 +1,7 @@
 {
-  "name": "Reasonix Studio",
+  "name": "Reasonix Studio (Rust)",
   "short_name": "Reasonix",
-  "description": "Control Reasonix Studio from this device",
+  "description": "Control Reasonix Studio (Rust) from this device",
   "id": "./",
   "start_url": "./",
   "scope": "./",

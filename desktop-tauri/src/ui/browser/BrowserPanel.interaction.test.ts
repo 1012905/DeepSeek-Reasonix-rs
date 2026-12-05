@@ -157,7 +157,7 @@ describe("the browser column", () => {
     expect(back().attributes("disabled")).toBeUndefined();
     await back().trigger("click");
     await flushPromises();
-    expect((wrapper.get("form.baddr input").element as HTMLInputElement).value).toBe("reasonix://start");
+    expect((wrapper.get("form.baddr input").element as HTMLInputElement).value).toBe("reasonix-rs://start");
     wrapper.unmount();
   });
 

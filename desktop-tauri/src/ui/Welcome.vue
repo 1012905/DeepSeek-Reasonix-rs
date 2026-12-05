@@ -113,7 +113,7 @@ function zoomOnTitleBar(e: MouseEvent) {
     <div class="oobe-scene">
       <div class="oobe-lockup">
         <img class="oobe-mark" :src="logoWordmark" alt="Reasonix" draggable="false" />
-        <h1 class="oobe-brand" aria-label="Reasonix Studio"><span :style="UI_FACE">studio</span></h1>
+        <h1 class="oobe-brand" aria-label="Reasonix Studio (Rust)"><span :style="UI_FACE">studio</span></h1>
       </div>
       <p class="oobe-sub"><span :style="UI_FACE">coding agent</span></p>
 

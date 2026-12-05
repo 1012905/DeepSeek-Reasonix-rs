@@ -17,7 +17,7 @@ export interface BrowserPanelProps {
 
 /** The page a manual browser starts on. Reasonix owns this scheme, so it never
  *  reaches the network as something to load. */
-export const START = "reasonix://start";
+export const START = "reasonix-rs://start";
 
 /** normalise turns what someone typed into an address, or null when it cannot
  *  be one. A path on disk is refused rather than read as a host named by its
@@ -25,7 +25,7 @@ export const START = "reasonix://start";
 export function normalise(value: string): string | null {
   const raw = value.trim();
   if (!raw) return START;
-  if (/^reasonix:\/\//i.test(raw)) return START;
+  if (/^reasonix-rs:\/\//i.test(raw)) return START;
   if (/^(?:[a-z]:[\\/]|\\\\|\/)/i.test(raw)) return null;
   const local = /^(?:localhost|127(?:\.\d+){3}|10(?:\.\d+){3}|192\.168(?:\.\d+){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d+){2}|\[::1\]|[^./:]+)(?::\d+)?(?:\/|$)/i.test(raw);
   const candidate = local ? `http://${raw}` : /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`;

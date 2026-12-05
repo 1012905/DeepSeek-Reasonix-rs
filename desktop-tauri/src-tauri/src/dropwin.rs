@@ -194,7 +194,7 @@ impl IDropTarget_Impl for DropTarget_Impl {
             // SAFETY: as above.
             unsafe { *self.mode.get() = Mode::Data(formats) };
             self.emit(
-                "reasonix://drag-enter",
+                "reasonix-rs://drag-enter",
                 serde_json::json!({ "types": types, "position": position(point) }),
             );
         }
@@ -222,7 +222,7 @@ impl IDropTarget_Impl for DropTarget_Impl {
                     serde_json::json!({ "position": position(point) }),
                 ),
                 Mode::Data(_) => self.emit(
-                    "reasonix://drag-over",
+                    "reasonix-rs://drag-over",
                     serde_json::json!({ "position": position(point) }),
                 ),
                 Mode::Nothing => {}
@@ -236,7 +236,7 @@ impl IDropTarget_Impl for DropTarget_Impl {
         // SAFETY: as above.
         match unsafe { &*self.mode.get() } {
             Mode::Files => self.emit("tauri://drag-leave", serde_json::Value::Null),
-            Mode::Data(_) => self.emit("reasonix://drag-leave", serde_json::Value::Null),
+            Mode::Data(_) => self.emit("reasonix-rs://drag-leave", serde_json::Value::Null),
             Mode::Nothing => {}
         }
         Ok(())
@@ -272,7 +272,7 @@ impl IDropTarget_Impl for DropTarget_Impl {
                     })
                     .collect();
                 self.emit(
-                    "reasonix://drag-drop",
+                    "reasonix-rs://drag-drop",
                     serde_json::json!({ "entries": entries, "position": position(point) }),
                 );
             }
