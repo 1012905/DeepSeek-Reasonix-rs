@@ -183,6 +183,8 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
             },
             ..reasonix_session::hub::MemoryToolPolicy::default()
         },
+        changed_files_protected: config.tools.changed_files_protected(),
+        allow_write_roots: config.sandbox.allow_write.clone(),
         ..reasonix_session::hub::RuntimeSpec::default()
     };
     let hub = Arc::new(Hub::with_options(
