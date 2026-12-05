@@ -16,7 +16,14 @@ const LEDGER_REL: &str = "docs/parity/LEDGER.md";
 
 const HEADER: [&str; 6] = ["ID", "Area", "Reference", "Rust", "Status", "Evidence"];
 
-pub const STATUSES: [&str; 5] = ["todo", "wip", "done", "blocked", "intentional-break"];
+pub const STATUSES: [&str; 6] = [
+    "todo",
+    "wip",
+    "done",
+    "blocked",
+    "deferred",
+    "intentional-break",
+];
 
 /// One ledger table row.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,6 +163,21 @@ pub fn validate(md: &str) -> Vec<Violation> {
                     violations.push((
                         line_no,
                         format!("blocked row {} needs a reason in Evidence", row.id()),
+                    ));
+                }
+            }
+            // A deferred row is knowingly out of the current release: it must
+            // say why and which release picks it up, so "deferred" can never
+            // become a quiet synonym for "forgotten".
+            "deferred" => {
+                if evidence_missing || !evidence.contains("target ") {
+                    violations.push((
+                        line_no,
+                        format!(
+                            "deferred row {} needs a reason and a target release \
+                             (\"target <version>\") in Evidence",
+                            row.id()
+                        ),
                     ));
                 }
             }
@@ -299,6 +321,32 @@ mod tests {
                 .iter()
                 .any(|(_, msg)| msg.contains("needs a reason"))
         );
+    }
+
+    #[test]
+    fn deferred_requires_a_reason_and_target() {
+        let header = concat!(
+            "| ID | Area | Reference | Rust | Status | Evidence |\n",
+            "|---|---|---|---|---|---|\n",
+        );
+        let bare = format!("{header}| X-001 | X | a | b | deferred | pending |\n");
+        assert!(
+            validate(&bare)
+                .iter()
+                .any(|(_, msg)| msg.contains("target release"))
+        );
+        let no_target = format!(
+            "{header}| X-001 | X | a | b | deferred | the platform update slice is absent |\n"
+        );
+        assert!(
+            validate(&no_target)
+                .iter()
+                .any(|(_, msg)| msg.contains("target release"))
+        );
+        let complete = format!(
+            "{header}| X-001 | X | a | b | deferred | the platform update slice is absent; target 0.11.0 |\n"
+        );
+        assert!(validate(&complete).is_empty());
     }
 
     #[test]
