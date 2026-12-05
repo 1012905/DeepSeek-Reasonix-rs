@@ -490,6 +490,11 @@ pub struct SessionInfo {
     #[serde(rename = "sessionId")]
     pub session_id: String,
     pub cwd: String,
+    #[serde(
+        rename = "additionalDirectories",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub additional_directories: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(rename = "updatedAt", skip_serializing_if = "Option::is_none")]

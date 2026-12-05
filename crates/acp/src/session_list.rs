@@ -101,6 +101,7 @@ fn meta_to_info(meta: AcpSessionMeta) -> SessionInfo {
     SessionInfo {
         session_id: meta.session_id,
         cwd: meta.cwd,
+        additional_directories: None,
         title: meta.title,
         updated_at: (!meta.updated_at.is_empty()).then_some(meta.updated_at),
         meta: None,
@@ -153,6 +154,7 @@ mod tests {
         SessionInfo {
             session_id: id.to_owned(),
             cwd: cwd.to_owned(),
+            additional_directories: None,
             title: None,
             updated_at: (!updated.is_empty()).then(|| updated.to_owned()),
             meta: None,

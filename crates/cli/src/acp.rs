@@ -3,39 +3,32 @@
 //! This is the runtime seam the pure `reasonix-acp` protocol crate leaves open:
 //! an NDJSON JSON-RPC 2.0 frame loop over stdin/stdout, an in-process session
 //! table, and the handlers that dispatch the handshake, session lifecycle,
-//! mode, and config-option calls into the protocol decision tables.
+//! mode, config-option, and prompt calls into the agent crate's turn machine.
 //!
-//! Scope of this slice:
-//! * `initialize`, `authenticate`, `session/new`, `session/list`,
-//!   `session/set_mode`, `session/set_config_option`, `session/close`,
-//!   `session/delete`, `session/cancel`, and the vendor
-//!   `_reasonix.io/session/status` snapshot.
-//! * `session/load` / `session/resume` reconnect a session already held in
-//!   this process. On-disk transcript persistence, the replay burst, and the
-//!   controller/tool kernel are **not migrated**: an unknown id answers the
-//!   protocol's unknown-session error; a persisted branch would answer an
-//!   explicit internal error rather than a null stub.
-//!
-//! Unregistered methods fall through to `-32601 method not found`. No handler
-//! in this module returns a null result for an unimplemented capability.
+//! The reader thread drains stdin; a worker thread serializes request
+//! handling; a writer thread owns stdout. Outbound `session/request_permission`
+//! requests are correlated by id on the reader thread and woken on reply.
+//! Cancellation (`session/cancel` and `$/cancel_request`) reaches the running
+//! turn directly from the reader thread so it is never queued behind a blocked
+//! handler.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{Read as _, Write as _};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use reasonix_acp::cancel::flight_key;
 use reasonix_acp::caps::{authenticate, initialize_result};
 use reasonix_acp::dirs_vet::{self, ExtraRootVetter, ROOT_NOT_DIRECTORY, RootRefusal};
-use reasonix_acp::dispatch::{
-    Dispatcher, NotificationHandler, RequestHandler, Route as DispatchRoute,
-};
 use reasonix_acp::errors::RpcError;
 use reasonix_acp::frame::next_frame;
 use reasonix_acp::jsonrpc::{DispatchFrame, Envelope, classify, error_frame, success_frame};
 use reasonix_acp::lifecycle::{self, validate_session_id};
+use reasonix_acp::message_ids::MessageIds;
 use reasonix_acp::methods::{
     AUTHENTICATE, INITIALIZE, SESSION_CANCEL, SESSION_CLOSE, SESSION_DELETE, SESSION_LIST,
-    SESSION_LOAD, SESSION_NEW, SESSION_RESUME, SESSION_SET_CONFIG_OPTION, SESSION_SET_MODE,
-    SESSION_STATUS,
+    SESSION_LOAD, SESSION_NEW, SESSION_PROMPT, SESSION_RESUME, SESSION_SET_CONFIG_OPTION,
+    SESSION_SET_MODE, SESSION_STATUS,
 };
 use reasonix_acp::session_cancel::handle_cancel;
 use reasonix_acp::session_config_option::{ConfigAxis, ConfigBackend, apply_option, find_option};
@@ -45,6 +38,10 @@ use reasonix_acp::session_mode::{ModeBackend, ModeDecisionContext, apply_mode, d
 use reasonix_acp::session_open::{
     LiveOpen, OpenBranch, PersistedOpen, decide_open, session_modes_state,
 };
+use reasonix_acp::session_prompt::{
+    AdmissionGate, PromptOutcome, admit, classify_run, empty_prompt_error, flatten_prompt,
+    stop_reason, turn_failed_error,
+};
 use reasonix_acp::status::{
     ReasonixFinalReadiness, ReasonixSessionStatus, ReasonixStatusGoal, ReasonixStatusUsage,
     ReasonixTurnOutcome, STATUS_SCHEMA_VERSION, SessionSandboxState, SessionStatusParams,
@@ -53,15 +50,19 @@ use reasonix_acp::status::{
 use reasonix_acp::tool_approval::{
     build_option as approval_build_option, normalize_mode as approval_normalize, starting_posture,
 };
+use reasonix_acp::update::{SessionUpdate, build_usage_update};
+use reasonix_acp::update_sink::FlightRegistry;
 use reasonix_acp::wire::{
-    SessionCloseResult, SessionConfigOption, SessionConfigSelectOption, SessionDeleteResult,
-    SessionIdParams, SessionInfo, SessionListParams, SessionListResult, SessionNewParams,
-    SessionNewResult, SessionOpenParams, SessionOpenResult, SessionSetModeParams,
-    SetSessionConfigOptionParams, SetSessionConfigOptionResult, require_absolute_cwd,
-    validate_mcp_server,
+    ContentBlock, SessionCloseResult, SessionConfigOption, SessionConfigSelectOption,
+    SessionDeleteResult, SessionIdParams, SessionInfo, SessionListParams, SessionListResult,
+    SessionNewParams, SessionNewResult, SessionOpenParams, SessionOpenResult, SessionPromptParams,
+    SessionPromptResult, SessionSetModeParams, SetSessionConfigOptionParams,
+    SetSessionConfigOptionResult, StopReason, require_absolute_cwd, validate_mcp_server,
 };
+use reasonix_config::Config;
 use serde_json::Value;
 
+use crate::acp_runtime::{AgentRuntime, Outbound, PendingCall, build_runtime};
 use crate::build_info::BuildInfo;
 use crate::flags::ParsedFlags;
 use crate::permission::{ApprovalMode, parse_permission_mode};
@@ -69,25 +70,60 @@ use crate::preset::parse_runtime_profile;
 
 // ---- In-process session state ------------------------------------------------
 
-/// One live session held in this process. The kernel controller, transcript
-/// file, and event stream are not attached in this slice; the fields below are
-/// exactly what the advertised ACP surface reads and mutates.
-#[derive(Debug, Clone)]
-struct SessionEntry {
-    cwd: String,
-    additional_dirs: Vec<String>,
-    mode_id: String,
-    work_mode: String,
-    tool_approval: String,
+/// One live session held in this process. The runtime agent, transcript, and
+/// event sink are assembled lazily on the first prompt; the fields below are the
+/// advertised ACP surface plus the seam handles that assembly attaches to.
+pub(crate) struct SessionEntry {
+    pub(crate) session_id: String,
+    pub(crate) cwd: String,
+    pub(crate) additional_dirs: Vec<String>,
+    pub(crate) mode_id: String,
+    pub(crate) work_mode: String,
+    pub(crate) tool_approval: String,
+    pub(crate) model_ref: Option<String>,
+    pub(crate) runtime: Mutex<Option<Arc<AgentRuntime>>>,
+    pub(crate) ids: Mutex<MessageIds>,
+    pub(crate) turn_seq: Mutex<u64>,
+    pub(crate) pending_calls: Mutex<VecDeque<PendingCall>>,
+    pub(crate) message_id: Arc<Mutex<Option<String>>>,
+    pub(crate) busy: AtomicBool,
 }
 
-struct Inner {
-    sessions: BTreeMap<String, SessionEntry>,
+impl Clone for SessionEntry {
+    fn clone(&self) -> Self {
+        Self {
+            session_id: self.session_id.clone(),
+            cwd: self.cwd.clone(),
+            additional_dirs: self.additional_dirs.clone(),
+            mode_id: self.mode_id.clone(),
+            work_mode: self.work_mode.clone(),
+            tool_approval: self.tool_approval.clone(),
+            model_ref: self.model_ref.clone(),
+            runtime: Mutex::new(self.runtime.lock().ok().and_then(|slot| slot.clone())),
+            ids: Mutex::new(self.ids.lock().expect("ids lock").clone()),
+            turn_seq: Mutex::new(*self.turn_seq.lock().expect("turn seq lock")),
+            pending_calls: Mutex::new(
+                self.pending_calls
+                    .lock()
+                    .expect("pending calls lock")
+                    .clone(),
+            ),
+            message_id: self.message_id.clone(),
+            busy: AtomicBool::new(self.busy.load(Ordering::SeqCst)),
+        }
+    }
+}
+
+pub(crate) struct Inner {
+    pub(crate) sessions: BTreeMap<String, SessionEntry>,
     /// Startup permission-mode ceiling; empty means uncapped.
     ceiling: String,
     /// Default work profile carried from `--profile`.
     work_mode: String,
     status_sequence: u64,
+    /// In-flight prompt flights, keyed by normalized request id, mapped to the
+    /// session they drive so `$/cancel_request` can reach the turn.
+    active_flights: Mutex<BTreeMap<String, String>>,
 }
 
 impl Inner {
@@ -103,13 +139,21 @@ impl Inner {
             .ok_or_else(|| reasonix_acp::extensions::unknown_session(method, id))
     }
 
-    /// The advertised selectors for a session: the work-mode axis and the
-    /// tool-approval axis. Model/effort/composition selectors need the resolved
-    /// provider kernel, which this slice does not attach.
-    fn config_options(entry: &SessionEntry, ceiling: &str) -> Vec<SessionConfigOption> {
+    /// The advertised selectors for a session: work mode, tool approval, and
+    /// model.
+    fn config_options(
+        entry: &SessionEntry,
+        ceiling: &str,
+        config: &Config,
+    ) -> Vec<SessionConfigOption> {
+        let current_model = entry
+            .model_ref
+            .clone()
+            .unwrap_or_else(|| config.default_model.clone());
         vec![
             work_mode_option(&entry.work_mode),
             approval_build_option(&entry.tool_approval, ceiling),
+            model_option(config, &current_model),
         ]
     }
 }
@@ -125,12 +169,17 @@ impl SessionIdSource for RandomId {
     }
 }
 
+fn random_prefix() -> String {
+    let mut bytes = [0u8; 6];
+    let _ = getrandom::fill(&mut bytes);
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 // ---- Flag resolution ---------------------------------------------------------
 
 fn ceiling_from_flags(flags: &ParsedFlags) -> String {
     let raw = flags.value("permission-mode").unwrap_or("");
     if raw.trim().is_empty() {
-        // No startup ceiling: uncapped, matching the reference factory default.
         return String::new();
     }
     let Ok(mode) = parse_permission_mode(raw) else {
@@ -175,10 +224,32 @@ fn work_mode_option(current: &str) -> SessionConfigOption {
     }
 }
 
+fn model_option(config: &Config, current: &str) -> SessionConfigOption {
+    let mut options = Vec::new();
+    for provider in &config.providers {
+        for model in provider.model_list() {
+            let value = format!("{}/{}", provider.name, model);
+            options.push(SessionConfigSelectOption {
+                value,
+                name: model,
+                description: None,
+            });
+        }
+    }
+    SessionConfigOption {
+        id: "model".to_owned(),
+        name: "Model".to_owned(),
+        description: None,
+        category: Some("model".to_owned()),
+        r#type: "select".to_owned(),
+        current_value: current.to_owned(),
+        options,
+    }
+}
+
 // ---- Handler seams ------------------------------------------------------------
 
-/// Records a mode change onto the in-memory entry. The plan/goal controller
-/// setters are no-ops until the kernel controller attaches.
+/// Records a mode change onto the in-memory entry.
 struct EntryModeBackend<'a> {
     entry: &'a mut SessionEntry,
 }
@@ -195,9 +266,9 @@ impl ModeBackend for EntryModeBackend<'_> {
     }
 }
 
-/// Config-backend seam handed to `apply_option`. The advertised axes
-/// (work mode, tool approval) record their value on the entry outside this
-/// seam; composition/model/effort axes report their kernel-missing error.
+/// Config-backend seam handed to `apply_option`. The model axis records its
+/// selection on the entry after the backend call; composition/effort axes
+/// report their unmigrated error.
 struct EntryConfigBackend;
 
 impl ConfigBackend for EntryConfigBackend {
@@ -205,7 +276,7 @@ impl ConfigBackend for EntryConfigBackend {
         Err("agent composition backend is not migrated in this build".to_owned())
     }
     fn switch_model(&mut self, _value: &str) -> Result<(), String> {
-        Err("model switch backend is not migrated in this build".to_owned())
+        Ok(())
     }
     fn switch_effort(&mut self, _value: &str) -> Result<(), String> {
         Err("effort switch backend is not migrated in this build".to_owned())
@@ -247,66 +318,76 @@ impl ExtraRootVetter for FsRootVetter {
     }
 }
 
-struct Shared {
-    inner: Mutex<Inner>,
-    agent_version: String,
+pub(crate) struct Shared {
+    pub(crate) inner: Mutex<Inner>,
+    pub(crate) config: Arc<Config>,
+    pub(crate) flights: FlightRegistry,
+    pub(crate) outbound: Arc<Outbound>,
+    pub(crate) runtime: Arc<tokio::runtime::Runtime>,
+    pub(crate) agent_version: String,
 }
 
-struct Req {
-    shared: Arc<Shared>,
-    method: &'static str,
-}
-
-struct Notify {
-    shared: Arc<Shared>,
-}
-
-impl RequestHandler for Req {
-    fn call(&self, params: Option<Value>) -> Result<Value, RpcError> {
-        let mut inner = self.shared.inner.lock().unwrap();
-        match self.method {
-            INITIALIZE => {
-                let result = initialize_result("reasonix", &self.shared.agent_version);
-                Ok(serde_json::to_value(result).expect("initialize result serializes"))
-            }
-            AUTHENTICATE => {
-                let result = authenticate(params.as_ref())?;
-                Ok(serde_json::to_value(result).expect("authenticate result serializes"))
-            }
-            SESSION_NEW => Ok(session_new(&mut inner, params)?),
-            SESSION_LOAD | SESSION_RESUME => {
-                let replay = self.method == SESSION_LOAD;
-                Ok(session_open(&mut inner, params, self.method, replay)?)
-            }
-            SESSION_LIST => Ok(session_list(&inner, params)?),
-            SESSION_SET_MODE => Ok(session_set_mode(&mut inner, params)?),
-            SESSION_SET_CONFIG_OPTION => Ok(session_set_config_option(&mut inner, params)?),
-            SESSION_CLOSE => Ok(session_close(&mut inner, params)?),
-            SESSION_DELETE => Ok(session_delete(&mut inner, params)?),
-            SESSION_STATUS => Ok(session_status(&mut inner, params)?),
-            other => Err(RpcError::method_not_found(other)),
+fn handle_request(
+    shared: &Arc<Shared>,
+    method: &str,
+    params: Option<Value>,
+) -> Result<Value, RpcError> {
+    let mut inner = shared.inner.lock().expect("inner lock");
+    match method {
+        INITIALIZE => {
+            let result = initialize_result("reasonix", &shared.agent_version);
+            Ok(serde_json::to_value(result).expect("initialize result serializes"))
         }
-    }
-}
-
-impl NotificationHandler for Notify {
-    fn call(&self, params: Option<Value>) {
-        let mut inner = self.shared.inner.lock().unwrap();
-        handle_cancel(params.as_ref(), &mut *inner);
+        AUTHENTICATE => {
+            let result = authenticate(params.as_ref())?;
+            Ok(serde_json::to_value(result).expect("authenticate result serializes"))
+        }
+        SESSION_NEW => Ok(session_new(&mut inner, &shared.config, params)?),
+        SESSION_LOAD | SESSION_RESUME => {
+            let replay = method == SESSION_LOAD;
+            Ok(session_open(&mut inner, shared, params, method, replay)?)
+        }
+        SESSION_LIST => Ok(session_list(&inner, params)?),
+        SESSION_SET_MODE => Ok(session_set_mode(&mut inner, params)?),
+        SESSION_SET_CONFIG_OPTION => Ok(session_set_config_option(
+            &mut inner,
+            &shared.config,
+            params,
+        )?),
+        SESSION_CLOSE => Ok(session_close(&mut inner, params)?),
+        SESSION_DELETE => Ok(session_delete(&mut inner, params)?),
+        SESSION_STATUS => Ok(session_status(&mut inner, params)?),
+        other => Err(RpcError::method_not_found(other)),
     }
 }
 
 impl reasonix_acp::session_cancel::CancelRegistry for Inner {
     fn abort(&mut self, id: &str) -> bool {
-        // No in-flight turn exists in this slice; report whether the session
-        // was known so the silent drop matches the reference contract.
-        self.sessions.contains_key(id)
+        let Some(entry) = self.sessions.get(id) else {
+            return false;
+        };
+        if let Some(runtime) = entry.runtime.lock().expect("runtime lock").as_ref() {
+            runtime.agent.cancel();
+        }
+        true
     }
 }
 
 // ---- Handlers -----------------------------------------------------------------
 
-fn session_new(inner: &mut Inner, params: Option<Value>) -> Result<Value, RpcError> {
+fn load_config() -> Config {
+    let path = reasonix_config::paths::user_config_path();
+    if path.as_os_str().is_empty() {
+        return Config::default();
+    }
+    Config::load(&[path]).unwrap_or_default()
+}
+
+fn session_new(
+    inner: &mut Inner,
+    config: &Config,
+    params: Option<Value>,
+) -> Result<Value, RpcError> {
     let params: SessionNewParams = serde_json::from_value(params.clone().unwrap_or(Value::Null))
         .map_err(|e| RpcError::invalid_params(format!("session/new: {e}")))?;
 
@@ -327,12 +408,21 @@ fn session_new(inner: &mut Inner, params: Option<Value>) -> Result<Value, RpcErr
     let mut source = RandomId;
     let session_id = new_session_id(&mut source);
     let tool_approval = starting_posture(&inner.ceiling);
+    let ids = MessageIds::with_prefix(&random_prefix()).expect("message prefix is valid hex");
     let entry = SessionEntry {
+        session_id: session_id.clone(),
         cwd,
         additional_dirs: dirs,
         mode_id: reasonix_acp::session_open::MODE_NORMAL.to_owned(),
         work_mode: inner.work_mode.clone(),
         tool_approval,
+        model_ref: None,
+        runtime: Mutex::new(None),
+        ids: Mutex::new(ids),
+        turn_seq: Mutex::new(0),
+        pending_calls: Mutex::new(VecDeque::new()),
+        message_id: Arc::new(Mutex::new(None)),
+        busy: AtomicBool::new(false),
     };
     inner.sessions.insert(session_id.clone(), entry);
     let entry = inner
@@ -342,7 +432,7 @@ fn session_new(inner: &mut Inner, params: Option<Value>) -> Result<Value, RpcErr
         .clone();
 
     let modes = session_modes_state(None);
-    let config_options = Inner::config_options(&entry, &inner.ceiling);
+    let config_options = Inner::config_options(&entry, &inner.ceiling, config);
     let result = SessionNewResult {
         session_id,
         models: None,
@@ -354,6 +444,7 @@ fn session_new(inner: &mut Inner, params: Option<Value>) -> Result<Value, RpcErr
 
 fn session_open(
     inner: &mut Inner,
+    shared: &Shared,
     params: Option<Value>,
     method: &str,
     replay: bool,
@@ -371,9 +462,6 @@ fn session_open(
             additional_directories: entry.additional_dirs.clone(),
             current_mode_id: entry.mode_id.clone(),
         });
-    // No on-disk transcript store exists in this build, so the persisted
-    // snapshot seam is empty. Persisted recovery and the replay burst are
-    // marked unmigrated rather than answered with a null stub.
     let persisted: Option<PersistedOpen> = None;
     let request_dirs = params.additional_directories.clone().unwrap_or_default();
     let decision = decide_open(
@@ -389,7 +477,19 @@ fn session_open(
         OpenBranch::Live => {
             let entry = inner.require(method, &params.session_id)?.clone();
             let modes = session_modes_state(Some(&entry.mode_id));
-            let config_options = Inner::config_options(&entry, &inner.ceiling);
+            let config_options = Inner::config_options(&entry, &inner.ceiling, &shared.config);
+            let replay_updates = if replay {
+                build_replay_updates(&entry)
+            } else {
+                Vec::new()
+            };
+            if !replay_updates.is_empty() {
+                reasonix_acp::update_sink::publish(
+                    shared.outbound.as_ref(),
+                    &params.session_id,
+                    replay_updates,
+                );
+            }
             let result = SessionOpenResult {
                 models: None,
                 modes: Some(modes),
@@ -407,6 +507,43 @@ fn session_open(
     }
 }
 
+/// Rebuilds the transcript burst for a live session being reloaded, from a
+/// cloned entry so the handler's `inner` guard is not re-entered.
+fn build_replay_updates(entry: &SessionEntry) -> Vec<SessionUpdate> {
+    let Some(runtime) = entry.runtime.lock().expect("runtime lock").clone() else {
+        return Vec::new();
+    };
+    let messages = runtime.session.snapshot();
+    let mut ids = entry.ids.lock().expect("ids lock");
+    let replayed: Vec<String> = messages.iter().map(|_| ids.replayed()).collect();
+
+    let mut updates = Vec::new();
+    for (message, message_id) in messages.iter().zip(replayed) {
+        let block = ContentBlock {
+            block_type: "text".to_owned(),
+            text: Some(message.content.clone()),
+            ..Default::default()
+        };
+        let update = if message.role.as_str() == "user" {
+            SessionUpdate::UserMessageChunk {
+                message_id: Some(message_id),
+                content: block,
+                metadata: None,
+            }
+        } else if message.role.as_str() == "assistant" {
+            SessionUpdate::AgentMessageChunk {
+                message_id: Some(message_id),
+                content: block,
+                metadata: None,
+            }
+        } else {
+            continue;
+        };
+        updates.push(update);
+    }
+    updates
+}
+
 fn session_list(inner: &Inner, params: Option<Value>) -> Result<Value, RpcError> {
     let params: SessionListParams =
         serde_json::from_value(params.clone().unwrap_or(Value::Null))
@@ -419,6 +556,8 @@ fn session_list(inner: &Inner, params: Option<Value>) -> Result<Value, RpcError>
         .map(|(id, entry)| SessionInfo {
             session_id: id.clone(),
             cwd: entry.cwd.clone(),
+            additional_directories: (!entry.additional_dirs.is_empty())
+                .then(|| entry.additional_dirs.clone()),
             title: None,
             updated_at: None,
             meta: None,
@@ -461,7 +600,11 @@ fn session_set_mode(inner: &mut Inner, params: Option<Value>) -> Result<Value, R
     Ok(Value::Object(serde_json::Map::new()))
 }
 
-fn session_set_config_option(inner: &mut Inner, params: Option<Value>) -> Result<Value, RpcError> {
+fn session_set_config_option(
+    inner: &mut Inner,
+    config: &Config,
+    params: Option<Value>,
+) -> Result<Value, RpcError> {
     let params: SetSessionConfigOptionParams =
         serde_json::from_value(params.clone().unwrap_or(Value::Null))
             .map_err(|e| RpcError::invalid_params(format!("session/set_config_option: {e}")))?;
@@ -470,7 +613,7 @@ fn session_set_config_option(inner: &mut Inner, params: Option<Value>) -> Result
     let ceiling = inner.ceiling.clone();
     let option = {
         let entry = inner.require_mut("session/set_config_option", &params.session_id)?;
-        let options = Inner::config_options(entry, &ceiling);
+        let options = Inner::config_options(entry, &ceiling, config);
         find_option(&options, &params.config_id)
             .cloned()
             .ok_or_else(|| lifecycle::unknown_config_option(&params.config_id))?
@@ -488,14 +631,16 @@ fn session_set_config_option(inner: &mut Inner, params: Option<Value>) -> Result
     match axis {
         ConfigAxis::WorkMode => entry.work_mode = normalize_work_mode(&params.value),
         ConfigAxis::ToolApproval => entry.tool_approval = approval_normalize(&params.value),
-        ConfigAxis::AgentComposition | ConfigAxis::Model | ConfigAxis::ThoughtLevel => {
-            // Backend reported unmigrated above; keep the entry unchanged.
+        ConfigAxis::Model => {
+            entry.model_ref = Some(params.value.clone());
+            *entry.runtime.lock().expect("runtime lock") = None;
         }
+        ConfigAxis::AgentComposition | ConfigAxis::ThoughtLevel => {}
         ConfigAxis::Unsupported => {}
     }
     let entry = entry.clone();
 
-    let config_options = Inner::config_options(&entry, &ceiling);
+    let config_options = Inner::config_options(&entry, &ceiling, config);
     let result = SetSessionConfigOptionResult { config_options };
     Ok(serde_json::to_value(result).expect("config option result serializes"))
 }
@@ -504,7 +649,6 @@ fn session_close(inner: &mut Inner, params: Option<Value>) -> Result<Value, RpcE
     let params: SessionIdParams = serde_json::from_value(params.clone().unwrap_or(Value::Null))
         .map_err(|e| RpcError::invalid_params(format!("session/close: {e}")))?;
     validate_session_id("session/close", &params.session_id)?;
-    // Closing an unknown valid id is a silent success, matching the reference.
     inner.sessions.remove(&params.session_id);
     Ok(serde_json::to_value(SessionCloseResult::default()).expect("close result serializes"))
 }
@@ -513,8 +657,6 @@ fn session_delete(inner: &mut Inner, params: Option<Value>) -> Result<Value, Rpc
     let params: SessionIdParams = serde_json::from_value(params.clone().unwrap_or(Value::Null))
         .map_err(|e| RpcError::invalid_params(format!("session/delete: {e}")))?;
     validate_session_id("session/delete", &params.session_id)?;
-    // In-process entry removal. Transcript/sidecar filesystem removal belongs
-    // to the persisted store, which is not migrated in this slice.
     inner.sessions.remove(&params.session_id);
     Ok(serde_json::to_value(SessionDeleteResult::default()).expect("delete result serializes"))
 }
@@ -546,36 +688,245 @@ fn session_status(inner: &mut Inner, params: Option<Value>) -> Result<Value, Rpc
     Ok(serde_json::to_value(status).expect("status snapshot serializes"))
 }
 
+// ---- Prompt turn --------------------------------------------------------------
+
+fn session_prompt(
+    shared: &Arc<Shared>,
+    params: Option<Value>,
+    request_id: &Value,
+) -> Result<Value, RpcError> {
+    let params: SessionPromptParams = serde_json::from_value(params.clone().unwrap_or(Value::Null))
+        .map_err(|e| RpcError::invalid_params(format!("session/prompt: {e}")))?;
+    validate_session_id("session/prompt", &params.session_id)?;
+    let prompt = flatten_prompt(&params.prompt);
+    if prompt.text.trim().is_empty() {
+        return Err(empty_prompt_error());
+    }
+
+    let flight_key = flight_key(request_id);
+    let outcome_holder = Arc::new(Mutex::new(PromptOutcome::EndTurn));
+    let error_holder = Arc::new(Mutex::new(None::<String>));
+
+    shared.flights.run(request_id, true, || {
+        let runtime: Arc<AgentRuntime>;
+        let turn_seq: u64;
+        {
+            let inner = shared.inner.lock().expect("inner lock");
+            let entry = inner.require("session/prompt", &params.session_id)?;
+            let admission = AdmissionGate {
+                active: entry.busy.load(Ordering::SeqCst),
+                deleted: false,
+                maintenance: false,
+                pending_config: false,
+            };
+            admit(&admission)?;
+
+            if entry.runtime.lock().expect("runtime lock").is_none() {
+                let runtime_assembled = build_runtime(shared, entry)?;
+                *entry.runtime.lock().expect("runtime lock") = Some(runtime_assembled);
+            }
+            runtime = entry
+                .runtime
+                .lock()
+                .expect("runtime lock")
+                .clone()
+                .expect("runtime present after assembly");
+            entry.busy.store(true, Ordering::SeqCst);
+            turn_seq = *entry.turn_seq.lock().expect("turn seq lock") + 1;
+            *entry.turn_seq.lock().expect("turn seq lock") = turn_seq;
+            let message_id = entry.ids.lock().expect("ids lock").live(1, turn_seq);
+            *entry.message_id.lock().expect("message id lock") = message_id;
+        }
+
+        shared
+            .inner
+            .lock()
+            .expect("inner lock")
+            .active_flights
+            .lock()
+            .expect("active flights lock")
+            .insert(flight_key.clone(), params.session_id.clone());
+
+        let cancelled_before = shared.flights.is_cancelled(&flight_key);
+        let outcome = shared.runtime.block_on(runtime.agent.run(&prompt.text));
+        let failed = outcome.is_err();
+        if let Err(err) = &outcome {
+            *error_holder.lock().expect("error holder lock") = Some(err.to_string());
+        }
+
+        {
+            let inner = shared.inner.lock().expect("inner lock");
+            if let Some(entry) = inner.sessions.get(&params.session_id) {
+                entry.busy.store(false, Ordering::SeqCst);
+                *entry.message_id.lock().expect("message id lock") = None;
+            }
+        }
+        shared
+            .inner
+            .lock()
+            .expect("inner lock")
+            .active_flights
+            .lock()
+            .expect("active flights lock")
+            .remove(&flight_key);
+
+        let cancelled = matches!(&outcome, Err(reasonix_agent::TurnError::Cancelled))
+            || matches!(
+                &outcome,
+                Err(reasonix_agent::TurnError::Provider(p))
+                    if matches!(p, reasonix_provider::ProviderError::Cancelled)
+            )
+            || cancelled_before
+            || shared.flights.is_cancelled(&flight_key);
+        let classified = classify_run(failed, cancelled);
+        if let Ok(out) = outcome
+            && let Some(usage) = out.usage
+            && let Some(update) =
+                build_usage_update(usage.total_tokens, usage.total_tokens.max(1), None)
+        {
+            reasonix_acp::update_sink::publish(
+                shared.outbound.as_ref(),
+                &params.session_id,
+                vec![update],
+            );
+        }
+        *outcome_holder.lock().expect("outcome holder lock") = classified;
+        Ok(Value::Null)
+    })?;
+
+    let outcome = *outcome_holder.lock().expect("outcome holder lock");
+    match outcome {
+        PromptOutcome::TurnFailed => {
+            let message = error_holder
+                .lock()
+                .expect("error holder lock")
+                .take()
+                .unwrap_or_else(|| "turn failed".to_owned());
+            Err(turn_failed_error(&message))
+        }
+        _ => {
+            let result = SessionPromptResult {
+                stop_reason: stop_reason(outcome).unwrap_or(StopReason::EndTurn),
+                meta: None,
+            };
+            Ok(serde_json::to_value(result).expect("prompt result serializes"))
+        }
+    }
+}
+
+fn cancel_session(shared: &Shared, session_id: &str) {
+    let inner = shared.inner.lock().expect("inner lock");
+    let Some(entry) = inner.sessions.get(session_id) else {
+        return;
+    };
+    if let Some(runtime) = entry.runtime.lock().expect("runtime lock").as_ref() {
+        runtime.agent.cancel();
+    }
+}
+
+fn cancel_request(shared: &Shared, params: Option<&Value>) {
+    shared.flights.cancel(params);
+    let session_id = shared
+        .inner
+        .lock()
+        .expect("inner lock")
+        .active_flights
+        .lock()
+        .expect("active flights lock")
+        .get(&flight_key(&params_request_id(params)))
+        .cloned();
+    if let Some(session_id) = session_id {
+        cancel_session(shared, &session_id);
+    }
+}
+
+fn params_request_id(params: Option<&Value>) -> Value {
+    params
+        .and_then(|value| value.get("requestId").cloned())
+        .unwrap_or(Value::Null)
+}
+
 // ---- Frame loop ---------------------------------------------------------------
+
+enum Job {
+    Request {
+        id: Value,
+        method: String,
+        params: Option<Value>,
+    },
+}
 
 /// Runs the ACP stdio service until stdin closes. Returns the process exit
 /// code: 0 on a clean EOF, 1 on an unrecoverable framing error.
 pub fn run(flags: &ParsedFlags, info: &BuildInfo) -> i32 {
+    let config = Arc::new(load_config());
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => Arc::new(runtime),
+        Err(err) => {
+            let _ = err;
+            return 1;
+        }
+    };
+
+    let (write_tx, write_rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    let outbound = Arc::new(Outbound::new(write_tx.clone()));
     let shared = Arc::new(Shared {
         inner: Mutex::new(Inner {
             sessions: BTreeMap::new(),
             ceiling: ceiling_from_flags(flags),
             work_mode: work_mode_from_flags(flags),
             status_sequence: 0,
+            active_flights: Mutex::new(BTreeMap::new()),
         }),
+        config,
+        flights: FlightRegistry::new(),
+        outbound,
+        runtime,
         agent_version: info.version.clone(),
     });
 
-    let mut dispatcher = Dispatcher::default();
-    register(&mut dispatcher, &shared);
+    let (job_tx, job_rx) = std::sync::mpsc::channel::<Job>();
+
+    let writer_handle = std::thread::spawn(move || {
+        let stdout = std::io::stdout();
+        let mut writer = stdout.lock();
+        for frame in write_rx {
+            let _ = writer.write_all(&frame);
+            let _ = writer.flush();
+        }
+    });
+
+    let worker_shared = shared.clone();
+    let worker_tx = write_tx.clone();
+    let worker_handle = std::thread::spawn(move || {
+        while let Ok(job) = job_rx.recv() {
+            match job {
+                Job::Request { id, method, params } => {
+                    let result = if method == SESSION_PROMPT {
+                        session_prompt(&worker_shared, params, &id)
+                    } else {
+                        handle_request(&worker_shared, &method, params)
+                    };
+                    let frame = match result {
+                        Ok(value) => success_frame(&id, &value),
+                        Err(error) => error_frame(Some(&id), &error),
+                    };
+                    let _ = worker_tx.send(frame);
+                }
+            }
+        }
+    });
 
     let stdin = std::io::stdin();
-    let stdout = std::io::stdout();
     let mut reader = std::io::BufReader::new(stdin.lock());
-    let mut writer = stdout.lock();
     let mut pending: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 64 << 10];
 
-    loop {
+    let exit_code = 'outer: loop {
         let read = match reader.read(&mut chunk) {
-            Ok(0) => break,
+            Ok(0) => break 0,
             Ok(n) => n,
-            Err(_) => break,
+            Err(_) => break 1,
         };
         pending.extend_from_slice(&chunk[..read]);
 
@@ -584,99 +935,71 @@ pub fn run(flags: &ParsedFlags, info: &BuildInfo) -> i32 {
                 Ok(Some(frame)) => {
                     let consumed = frame.consumed;
                     if !frame.is_empty() {
-                        dispatch_frame(frame.line, &dispatcher, &mut writer);
+                        dispatch_frame(&shared, &job_tx, &write_tx, frame.line);
                     }
                     pending.drain(..consumed);
                 }
                 Ok(None) => break,
                 Err(_) => {
-                    // A line past the 32 MiB budget stops the loop; the reference
-                    // writes no error frame for a framing overflow.
-                    return 1;
+                    break 'outer 1;
                 }
             }
         }
-    }
+    };
 
-    0
+    drop(job_tx);
+    drop(write_tx);
+    let _ = worker_handle.join();
+    let _ = writer_handle.join();
+    exit_code
 }
 
-fn register(dispatcher: &mut Dispatcher, shared: &Arc<Shared>) {
-    for method in [
-        INITIALIZE,
-        AUTHENTICATE,
-        SESSION_NEW,
-        SESSION_LOAD,
-        SESSION_RESUME,
-        SESSION_LIST,
-        SESSION_SET_MODE,
-        SESSION_SET_CONFIG_OPTION,
-        SESSION_CLOSE,
-        SESSION_DELETE,
-        SESSION_STATUS,
-    ] {
-        dispatcher.register_request(
-            method,
-            Box::new(Req {
-                shared: shared.clone(),
-                method,
-            }),
-        );
-    }
-    dispatcher.register_notification(
-        SESSION_CANCEL,
-        Box::new(Notify {
-            shared: shared.clone(),
-        }),
-    );
-}
-
-fn dispatch_frame(line: &[u8], dispatcher: &Dispatcher, writer: &mut std::io::StdoutLock<'_>) {
+fn dispatch_frame(
+    shared: &Arc<Shared>,
+    job_tx: &std::sync::mpsc::Sender<Job>,
+    write_tx: &std::sync::mpsc::Sender<Vec<u8>>,
+    line: &[u8],
+) {
     let envelope = match Envelope::from_slice(line) {
         Ok(envelope) => envelope,
         Err(_) => {
-            let _ = write_frame(writer, &error_frame(None, &RpcError::parse_error()));
+            let _ = write_tx.send(error_frame(None, &RpcError::parse_error()));
             return;
         }
     };
 
     match classify(&envelope) {
         DispatchFrame::Request { id, method, params } => {
-            let result = match dispatcher.route(&method) {
-                DispatchRoute::Request(handler) => handler.call(params),
-                DispatchRoute::Notification(_) => Err(RpcError::invalid_request()),
-                DispatchRoute::NotFound => Err(RpcError::method_not_found(&method)),
-            };
-            let frame = match result {
-                Ok(value) => success_frame(&id, &value),
-                Err(error) => error_frame(Some(&id), &error),
-            };
-            let _ = write_frame(writer, &frame);
+            let _ = job_tx.send(Job::Request { id, method, params });
         }
         DispatchFrame::Notification { method, params } => {
-            if let DispatchRoute::Notification(handler) = dispatcher.route(&method) {
-                handler.call(params);
+            if method == SESSION_CANCEL {
+                handle_session_cancel(shared, params.as_ref());
             }
-            // Unregistered notifications are dropped, matching the reference.
         }
-        DispatchFrame::CancelRequest { .. } => {
-            // No in-flight async request exists in this slice; the cancellation
-            // set has nothing to reach.
+        DispatchFrame::CancelRequest { params } => {
+            cancel_request(shared, params.as_ref());
         }
-        DispatchFrame::Response { .. } => {
-            // This build does not issue outbound requests, so no reply is
-            // correlated here.
+        DispatchFrame::Response { id, result, error } => {
+            shared.outbound.resolve(id, result, error);
         }
         DispatchFrame::InvalidRequest => {
-            let _ = write_frame(
-                writer,
-                &error_frame(envelope.id.as_ref(), &RpcError::invalid_request()),
-            );
+            let _ = write_tx.send(error_frame(
+                envelope.id.as_ref(),
+                &RpcError::invalid_request(),
+            ));
         }
     }
 }
 
-fn write_frame(writer: &mut std::io::StdoutLock<'_>, frame: &[u8]) -> std::io::Result<()> {
-    writer.write_all(frame)?;
-    writer.flush()
+fn handle_session_cancel(shared: &Shared, params: Option<&Value>) {
+    let mut inner = shared.inner.lock().expect("inner lock");
+    handle_cancel(params, &mut *inner);
+    if let Some(session_id) = params.and_then(|value| value.get("sessionId"))
+        && let Some(id) = session_id.as_str()
+        && let Some(entry) = inner.sessions.get(id)
+        && let Some(runtime) = entry.runtime.lock().expect("runtime lock").as_ref()
+    {
+        runtime.agent.cancel();
+    }
 }
