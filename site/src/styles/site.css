@@ -145,6 +145,43 @@ section[id], .hero { scroll-margin-top: 84px; }
   color: var(--ink-2);
 }
 
+/* A release that is no longer downloadable is a status panel, not a CTA. */
+.withdraw-panel { border-color: var(--rust-line); }
+.withdraw-body {
+  display: grid;
+  gap: 10px;
+  padding: 20px 22px 22px;
+}
+.withdraw-badge {
+  justify-self: start;
+  padding: 3px 8px;
+  border: 1px solid var(--rust-line);
+  background: var(--rust-soft);
+  color: var(--rust);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.withdraw-title {
+  font-size: clamp(1.25rem, 2.4vw, 1.6rem);
+  line-height: 1.2;
+  letter-spacing: -0.025em;
+}
+.withdraw-copy {
+  max-width: 62ch;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.7;
+}
+.withdraw-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 4px;
+}
+
 /* ---------- Real screenshots ---------- */
 .shot-hero { margin-top: 8px; }
 .shot-hero figure,
@@ -351,6 +388,7 @@ figcaption {
   color: var(--ink-2);
 }
 .doc-notice strong { color: var(--ink); }
+.log-withdrawn { border-color: var(--rust-line); border-left-color: var(--rust); background: var(--rust-soft); }
 .doc-toc {
   position: sticky;
   top: 92px;
@@ -439,7 +477,22 @@ figcaption {
 }
 .log-item:hover { background: var(--bg-soft); }
 .log-ver { font-family: var(--font-mono); font-size: 15px; font-weight: 600; color: var(--accent); }
-.log-date { font-family: var(--font-mono); font-size: 11px; color: var(--ink-3); }
+.log-item.withdrawn .log-ver { color: var(--rust); }
+.log-badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 6px;
+  border: 1px solid var(--rust-line);
+  background: var(--rust-soft);
+  color: var(--rust);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  vertical-align: 1px;
+}
+.log-date { margin-left: 8px; font-family: var(--font-mono); font-size: 11px; color: var(--ink-3); }
 .log-sum { font-size: 13.5px; line-height: 1.65; color: var(--ink-2); }
 .log-go { font-size: 12.5px; color: var(--ink-3); white-space: nowrap; }
 .log-detail-head { padding: 118px 0 0; }
@@ -497,4 +550,19 @@ figcaption {
   }
   .reveal { opacity: 1 !important; transform: none !important; }
   .star-card:hover, .doc-card:hover { transform: none; }
+}
+
+.log-item.recommended { border-left: 3px solid var(--ok); }
+.log-badge.rec {
+  color: var(--ok);
+  background: color-mix(in oklab, var(--ok) 10%, var(--bg));
+  border-color: color-mix(in oklab, var(--ok) 30%, var(--line));
+}
+
+.log-item.current { border-left: 3px solid var(--accent); }
+.log-item.legacy { opacity: .78; }
+.log-badge.legacy {
+  color: var(--ink-3);
+  background: var(--bg-soft);
+  border-color: var(--line);
 }

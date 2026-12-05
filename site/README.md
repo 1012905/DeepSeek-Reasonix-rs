@@ -22,9 +22,9 @@ site and its docs/changelog rendering.
 
 | Input | Output | Script |
 | --- | --- | --- |
-| `../docs/*.md` (six guides) | `.generated/docs.json`, rendered at `/docs/…` and `/zh/docs/…` | `scripts/build-content.mjs` |
+| `../docs/*.md` (seven guides) | `.generated/docs.json`, rendered at `/docs/…` and `/zh/docs/…` | `scripts/build-content.mjs` |
 | `../release-notes/studio/*.md` (0.x only) | `.generated/releases.json`, rendered at `/changelog/…` and `/zh/changelog/…` | `scripts/build-content.mjs` |
-| `src/pages/**` | `dist/` (27 pages, sitemap, robots, 404) | `astro build` |
+| `src/pages/**` | `dist/` (43 pages, sitemap, robots, 404) | `astro build` |
 
 No upstream worker, account service or release API is called at build time. The build is
 self-contained: `npm ci` plus the repository checkout.

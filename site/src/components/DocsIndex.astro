@@ -3,15 +3,15 @@ import Base from '../layouts/Base.astro';
 import SiteHeader from './SiteHeader.astro';
 import SiteFooter from './SiteFooter.astro';
 import { loadDocs } from '../lib/content';
-import { repo, href, type Lang } from '../lib/site';
+import { repo, href, productName, type Lang } from '../lib/site';
 
 interface Props { lang?: Lang }
 const { lang = 'zh' } = Astro.props as Props;
 const docs = loadDocs();
-const title = lang === 'zh' ? '文档 — Reasonix' : 'Documentation — Reasonix';
+const title = lang === 'zh' ? `文档 — ${productName}` : `Documentation — ${productName}`;
 const description = lang === 'zh'
-  ? 'Reasonix 的使用指南、CLI 参考、ACP 编辑器接入、扩展、配置路径与版本线迁移。'
-  : 'The Reasonix guide, CLI reference, ACP editor integration, extensions, configuration paths and the move between release lines.';
+  ? `${productName} 的使用指南、CLI 参考、ACP 编辑器接入、扩展、配置路径、迁移与自动更新。`
+  : `The ${productName} guide, CLI reference, ACP editor integration, extensions, configuration paths, migration and updates.`;
 ---
 
 <Base title={title} description={description} lang={lang} path="docs/">
@@ -21,7 +21,7 @@ const description = lang === 'zh'
       <div class="wrap">
         <span class="kicker"><span class="l-en">Documentation</span><span class="l-zh">文档</span></span>
         <h1><span class="l-en">Install, configure, and run coding work locally.</span><span class="l-zh">在本地安装、配置并运行编码任务。</span></h1>
-        <p class="lede"><span class="l-en">These pages are rendered from the repository's own Markdown at build time, so the site and the source cannot drift apart silently. Six documents are published here; the rest of <code>docs/</code> stays in the repository.</span><span class="l-zh">这些页面在构建时直接渲染仓库里的 Markdown，站点与源码不会悄悄分叉。这里发布六份文档，<code>docs/</code> 里的其余内容仍留在仓库中。</span></p>
+        <p class="lede"><span class="l-en">These pages are rendered from the repository's own Markdown at build time, so the site and the source cannot drift apart silently. Seven documents are published here; migration and update steps are written for this repository, not copied from upstream.</span><span class="l-zh">这些页面在构建时直接渲染仓库里的 Markdown，站点与源码不会悄悄分叉。这里发布七份文档；迁移与更新步骤按本仓库的实际路径编写，不从上游照抄。</span></p>
 
         <div class="docs-cards">
           {docs.map((doc) => (

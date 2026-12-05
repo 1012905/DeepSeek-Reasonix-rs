@@ -1,5 +1,5 @@
 ---
-import { repo, upstreamRepo, upstreamSiteSnapshot, registryRepo, starHistory, href, type Lang } from '../lib/site';
+import { repo, upstreamRepo, upstreamSiteSnapshot, registryRepo, starHistory, productName, href, type Lang } from '../lib/site';
 
 interface Props { lang?: Lang }
 const { lang = 'zh' } = Astro.props as Props;
@@ -11,7 +11,7 @@ const year = 2026;
 <footer class="site-foot">
   <div class="wrap foot-main">
     <div class="foot-brand">
-      <a class="brand" href={home}><img src={`${base}/logo.svg`} width="1152" height="217" alt="Reasonix" /><span>Reasonix</span></a>
+      <a class="brand" href={home}><img src={`${base}/favicon.svg`} width="28" height="28" alt="" /><span class="brand-name">Reasonix Studio <span class="brand-rust">(Rust)</span></span></a>
       <p><span class="l-en">An open-source coding agent for your terminal, desktop, browser and DeepSeek Harness.</span><span class="l-zh">终端、桌面、浏览器、DeepSeek Harness 里都能用的开源编程助手。</span></p>
     </div>
     <nav class="foot-cols" aria-label="Footer">
@@ -20,10 +20,11 @@ const year = 2026;
         <a href={`${home}#install`}><span class="l-en">Install</span><span class="l-zh">安装</span></a>
         <a href={href(lang, 'docs/')}><span class="l-en">Documentation</span><span class="l-zh">文档</span></a>
         <a href={href(lang, 'changelog/')}><span class="l-en">Changelog</span><span class="l-zh">更新日志</span></a>
-        <a href={`${repo}/releases`}><span class="l-en">Releases</span><span class="l-zh">版本下载</span></a>
+        <a href={`${repo}/releases`}><span class="l-en">Releases</span><span class="l-zh">版本发布</span></a>
       </div>
       <div>
         <span class="foot-h"><span class="l-en">Project</span><span class="l-zh">项目</span></span>
+        <a href={`${home}#community`}><span class="l-en">DeepSeek-Reasonix-rs community group (QQ, 1127438296)</span><span class="l-zh">DeepSeek-Reasonix-rs 交流群</span></a>
         <a href={repo}>GitHub</a>
         <a href={`${repo}/issues`}><span class="l-en">Issues</span><span class="l-zh">问题反馈</span></a>
         <a href={registryRepo}><span class="l-en">Registry (signed content)</span><span class="l-zh">Registry（签名内容）</span></a>
@@ -39,7 +40,7 @@ const year = 2026;
     </nav>
   </div>
   <div class="wrap foot-legal">
-    <p><span class="l-en">© {year} Reasonix contributors. The product source in this repository is GPL-3.0-only. The site is adapted from the MIT-licensed upstream website source snapshot (<a href={upstreamSiteSnapshot}>esengine/DeepSeek-Reasonix @ a150cdd5</a>) and remains MIT; the two licences cover different trees and are not combined.</span><span class="l-zh">© {year} Reasonix 贡献者。本仓库产品源码采用 GPL-3.0-only。本站改写自 MIT 许可的上游 website 分支源码快照（<a href={upstreamSiteSnapshot}>esengine/DeepSeek-Reasonix @ a150cdd5</a>），站点部分继续采用 MIT；两者覆盖不同目录，不混合授权。</span></p>
+    <p><span class="l-en">© {year} {productName} contributors. The product source in this repository is GPL-3.0-only. The site is adapted from the MIT-licensed upstream website source snapshot (<a href={upstreamSiteSnapshot}>esengine/DeepSeek-Reasonix @ a150cdd5</a>) and remains MIT; the two licences cover different trees and are not combined.</span><span class="l-zh">© {year} {productName} 贡献者。本仓库产品源码采用 GPL-3.0-only。本站改写自 MIT 许可的上游 website 分支源码快照（<a href={upstreamSiteSnapshot}>esengine/DeepSeek-Reasonix @ a150cdd5</a>），站点部分继续采用 MIT；两者覆盖不同目录，不混合授权。</span></p>
     <p class="foot-note"><span class="l-en">An independent continuation, not an official release or endorsement by the upstream project. Upstream 1.x source remains at esengine/DeepSeek-Reasonix.</span><span class="l-zh">独立的接力项目，不是上游项目的官方发布，也不代表上游背书；上游 1.x 源码仍在 esengine/DeepSeek-Reasonix 维护。</span></p>
   </div>
 </footer>

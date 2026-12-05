@@ -64,29 +64,40 @@ const DOCS = [
     zh: null,
     titleEn: 'Configuration paths',
     titleZh: '配置路径',
-    descEn: 'Where Reasonix keeps config, secrets, sessions, memory and caches on each platform.',
-    descZh: 'Reasonix 在各平台保存配置、密钥、会话、记忆与缓存的位置。',
+    descEn: 'Where Reasonix Studio (Rust) keeps config, secrets, sessions, memory and caches on each platform.',
+    descZh: 'Reasonix Studio (Rust) 在各平台保存配置、密钥、会话、记忆与缓存的位置。',
   },
   {
-    slug: 'migrating',
-    file: 'MIGRATING.md',
-    zh: null,
-    titleEn: 'Moving between lines',
-    titleZh: '版本线迁移',
-    descEn: 'What the 1.x and 2.x lines share, and how to run both without losing sessions.',
-    descZh: '1.x 与 2.x 共享什么，以及如何在同一台机器上并存而不丢会话。',
-    noteEn:
-      'This page was written for the 2.x line. The shared-home, session and configuration rules still apply, but the version numbers it mentions are upstream’s.',
-    noteZh:
-      '本页写于 2.x 版本线时期。共享 home、会话与配置的规则仍然适用，但文中的版本号属于上游。',
+    slug: 'migrate',
+    file: 'MIGRATE.md',
+    zh: 'MIGRATE.zh-CN.md',
+    titleEn: 'Migrating to Reasonix Studio (Rust)',
+    titleZh: '迁移到 Reasonix Studio (Rust)',
+    descEn: 'Import sessions from upstream, recover from the withdrawn 0.9.0 build, and run both products side by side.',
+    descZh: '从上游导入会话与配置、从已撤包的 0.9.0 回退，以及让两个产品并存而不互相覆盖。',
+    // These pages live on the site branch until the migration line lands their
+    // repository copies; the source link must not point at a missing file.
+    branch: 'website',
+  },
+  {
+    slug: 'update',
+    file: 'UPDATE.md',
+    zh: 'UPDATE.zh-CN.md',
+    titleEn: 'Updates',
+    titleZh: '自动更新',
+    descEn: 'Where updates come from, how signatures are checked, what happens when an update fails, and how to roll back by hand.',
+    descZh: '更新来自哪里、如何验签、更新失败时会发生什么，以及怎样手动回退。',
+    // This page lives on the site branch until the migration line lands its
+    // repository copy; the source link must not point at a missing file.
+    branch: 'website',
   },
 ];
 
 // Published releases of this repository, newest first. Dates come from the
 // GitHub releases API and are pinned here so the build stays offline.
 const RELEASES = [
-  { version: '0.9.0', date: '2026-12-04' },
-  { version: '0.3.0', date: '2026-11-20' },
+  { version: '0.9.0', date: '2026-12-04', withdrawn: true },
+  { version: '0.3.0', date: '2026-11-20', legacy: true },
   { version: '0.2.0', date: '2026-11-20' },
   { version: '0.1.0', date: '2026-11-19' },
 ];
@@ -168,6 +179,62 @@ function stripBreadcrumb(md) {
   return kept.join('\n');
 }
 
+// The published docs were inherited from the upstream line. Keep their
+// substance, but make the site's own identity and paths consistent at render
+// time: this repository ships `reasonix-rs`, stores data in ~/.reasonix-rs and
+// calls the product Reasonix Studio (Rust).
+const DOC_TERMS = [
+  ['Reasonix Studio (Rust)', 'Reasonix Studio (Rust)'],
+  ['Reasonix Studio', 'Reasonix Studio'],
+  ['DeepSeek-Reasonix-rs', 'DeepSeek-Reasonix-rs'],
+  ['DeepSeek-Reasonix', 'DeepSeek-Reasonix'],
+  ['Reasonix 1.x', 'Reasonix 1.x'],
+  ['Reasonix 2.x', 'Reasonix 2.x'],
+];
+const VERSIONED_UPSTREAM = /Reasonix v[12]\.[0-9][0-9.]*/g;
+
+function normalizeDocHtml(html, slug) {
+  // Keep the legacy backup path available to the migration page only. Every
+  // other page must use the current data directory.
+  if (!['migrate', 'update'].includes(slug)) {
+    html = html.replace(/~\/\.reasonix(?!-rs)/g, '~/.reasonix-rs');
+    html = html.replace(/%APPDATA%\\reasonix/gi, '%USERPROFILE%\\.reasonix-rs');
+    html = html.replace(/%AppData%\\reasonix/gi, '%USERPROFILE%\\.reasonix-rs');
+  }
+  html = html.replace(/\.reasonix\/reasonix\.toml/g, '.reasonix-rs/reasonix-rs.toml');
+  html = html.replace(/reasonix\.toml/g, 'reasonix-rs.toml');
+
+  // Command examples: `reasonix acp`, `reasonix run`, config subcommands and
+  // the bare TUI invocation all become `reasonix-rs`. Package names and
+  // upstream install recipes are left alone.
+  html = html.replace(
+    /(?<![\w./-])reasonix(?=[ \t]+(?:acp|run|setup|web|mcp|plugin|config|import|upgrade|update|serve|session|trust|doctor|review|report|tui|--|-[a-z]))/g,
+    'reasonix-rs',
+  );
+  html = html.replace(/<code>reasonix<\/code>/g, '<code>reasonix-rs</code>');
+  html = html.replace(/(^|\n)([ \t]*)(?:\$ )?reasonix(?=[ \t]*(?:\n|<\/code>|<br))/g, (m) =>
+    m.replace(/reasonix$/, 'reasonix-rs'),
+  );
+
+  // Product prose. Protect upstream history and repository names first, then
+  // expand the remaining bare product name. Existing full names are protected
+  // so the replacement is idempotent.
+  const held = [];
+  const hold = (value) => {
+    const token = `@@RXTERM${held.length}@@`;
+    held.push(value);
+    return token;
+  };
+  html = html.replace(VERSIONED_UPSTREAM, (m) => hold(m));
+  for (const [term, value] of DOC_TERMS) {
+    html = html.replaceAll(term, hold(value));
+  }
+  html = html.replace(/\bReasonix\b/g, 'Reasonix Studio (Rust)');
+  html = html.replace(/@@RXTERM(\d+)@@/g, (_, i) => held[Number(i)]);
+
+  return html;
+}
+
 function renderMarkdown(md, slug) {
   currentSlug = slug;
   let html = marked.parse(stripBreadcrumb(stripFrontMatter(md)), { async: false });
@@ -179,6 +246,7 @@ function renderMarkdown(md, slug) {
   // but the build output must not contain either dead marketing domain as a
   // literal. Escaping only the dot renders and copies the same text.
   html = html.replace(/reasonix\.(io|cn)/gi, 'reasonix&#46;$1');
+  html = normalizeDocHtml(html, slug);
   // Wide tables and code blocks become keyboard-focusable scroll regions so
   // phones can pan them without the page itself scrolling sideways.
   html = html.replace(/<table([^>]*)>/g, '<div class="table-scroll" role="region" aria-label="Table — 表格" tabindex="0"><table$1>');
@@ -240,6 +308,7 @@ function buildDocs() {
       titleZh: doc.titleZh,
       descEn: doc.descEn,
       descZh: doc.descZh,
+      branch: doc.branch || 'studio',
       noteEn: doc.noteEn || null,
       noteZh: doc.noteZh || null,
       en,
@@ -272,7 +341,11 @@ function buildReleases() {
       date: entry.date,
       tag: `studio-v${entry.version}`,
       source: `release-notes/studio/${entry.version}.md`,
-      releaseUrl: `${repo}/releases/tag/studio-v${entry.version}`,
+      withdrawn: Boolean(entry.withdrawn),
+      legacy: Boolean(entry.legacy),
+      releaseUrl: entry.withdrawn
+        ? `${repo}/releases`
+        : `${repo}/releases/tag/studio-v${entry.version}`,
       summaryZh: summarize(parts.zh),
       summaryEn: parts.en ? summarize(parts.en) : null,
       zh: { html: zh.html, headings: zh.headings.filter((h) => h.level === 2) },

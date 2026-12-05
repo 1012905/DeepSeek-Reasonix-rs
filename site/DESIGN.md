@@ -11,19 +11,19 @@ upstream endorsement.
 
 ## 1. Design goals
 
-1. **Answer "what is this" above the fold** — one Chinese sentence, then a real install command for
-   the visitor's OS. No carousel, no signup.
+1. **Answer "what is this" above the fold** — one Chinese sentence, then an honest release status
+   and the route to Releases. No carousel, no signup.
 2. **Prove it is a product, not a landing page for a product** — real screenshots from the
-   repository's Playwright baselines, real release assets, real version numbers.
-3. **Be honest about the fork** — 0.9.0 is the last release containing the Go kernel, 0.10.0 is the
-   pure-Rust line and is not released. The upstream repository is linked, not hidden.
+   repository's Playwright baselines, real release history, real version numbers.
+3. **Be honest about the fork** — 0.9.0 was the last release containing the Go kernel and is now
+   withdrawn; 0.3.0 is legacy (rollback only); 0.10.0 is the current pure-Rust line. The upstream repository is linked, not hidden.
 4. **Stay in the Reasonix lineage** — same wordmark, Inter + JetBrains Mono, blue→violet accent,
    light/dark via `data-theme`, terminal-flavoured microcopy (`$` kickers). A visitor arriving from
    the former upstream site should recognise the family immediately.
 5. **Chinese is the default reading language** — `/` is zh-CN, `/en/` is the English mirror, and the
    old `/zh/…` paths stay as 200 canonical aliases rather than 404s.
 6. **Work without JavaScript for reading** — every page is statically rendered; JS only adds copy
-   feedback, tab switching, theme persistence, mobile navigation and hash correction. Scroll
+   feedback, theme persistence, mobile navigation and hash correction. Scroll
    entrances are CSS view-timelines, not a JS observer.
 7. **Give the 0.9→0.10 cutover one unmistakable image** — a three-line manifesto, a terminal slab
    labelled `0.10.0-dev`, and a vertical seam between a dim Go past and a rust-coloured Rust future.
@@ -36,9 +36,10 @@ routes existed upstream and were removed rather than restyled.
 
 | Path | Purpose | Language pair |
 | --- | --- | --- |
-| `/` | Landing page: value prop, install, four surfaces, capability grid, screenshots, versions, lineage, Registry, Star History | `/en/` |
+| `/` | Landing page: value prop, release status, four surfaces, capability grid, screenshots, versions, lineage, Registry, Community, Star History | `/en/` |
 | `/docs/` | Doc index generated from `docs/*.md` | `/en/docs/` |
-| `/docs/guide/` … `/docs/migrating/` | Rendered guides (GUIDE, CLI, ACP, EXTENSIONS, CONFIG_PATHS, MIGRATING) | `/en/docs/…` |
+| `/docs/guide/` … `/docs/migrate/` | Rendered guides (GUIDE, CLI, ACP, EXTENSIONS, CONFIG_PATHS, MIGRATE) | `/en/docs/…` |
+| `/docs/update/` | Auto-update path: Releases source, minisign/SHA-256, failure behaviour, manual rollback, platform limits | `/en/docs/update/` |
 | `/changelog/` | Index of the 0.x line only; 2.x is an archive link to the upstream repository | `/en/changelog/` |
 | `/changelog/v0.9.0/` … | One page per release note in `release-notes/studio/` (0.x only) | `/en/changelog/…` |
 | `/zh/…` | 200 alias pages: `noindex, follow`, self-canonical to the new path, meta refresh | shares layout |
@@ -54,17 +55,18 @@ Landing-page order is fixed and intentional:
 
 1. eyebrow (open source · GPL-3.0-only · local)
 2. H1 value proposition, Chinese first
-3. install panel — macOS / Linux / Windows tabs, copy button, per-OS caveats
+3. release status — 0.9.0 withdrawn, reason, Releases link (no 0.9.0 asset downloads)
 4. four surfaces — Desktop (Studio) / Terminal (`reasonix`) / Browser (`reasonix web`) /
    DeepSeek Harness (`dsh` plugin); VS Code is a separate ACP-client line, not a shipped surface
 5. capability differences — cache-aware context, permission levels, checkpoints, MCP, extension
    protocol, bring-your-own model key
 6. real screenshots — five win32 baselines with captions
-7. versions — 0.9.0 today, 0.10.0 pure Rust, 1.x upstream maintenance
+7. versions — 0.10.0 current Rust, 0.3.0 legacy rollback, 0.9.0 withdrawn, 1.x upstream maintenance
 8. lineage — where this site sits, licence boundary
 9. Registry — signed community content repository, reviewed by PR
-10. Star History — external link, no embedded chart script
-11. footer — GPL product / MIT site attribution, upstream repo, star history
+10. Community — bilingual QQ group entry (ID, QR asset, copy control), explicitly not an upstream official group
+11. Star History — external link, no embedded chart script
+12. footer — GPL product / MIT site attribution, upstream repo, star history
 
 ## 3. Grid, spacing and tokens
 
@@ -210,7 +212,7 @@ scroll regions.
 - Below-the-fold sections use `content-visibility: auto` with a remembered intrinsic size, so the
   first layout only covers the hero and the rest is laid out as it approaches the viewport.
 - The 390 hero is a composition, not a reduced desktop: copy at 39.8px, full-width CTAs, a
-  full-width terminal slab with real paths, then a stacked kernel rail and install dock. The ghost
+  full-width terminal slab with real paths, then a stacked kernel rail and release-status dock. The ghost
   numerals are cropped by design; the three-line manifesto stays intact at 360.
 
 ## 8. What was borrowed, from whom, and where it is used
@@ -272,10 +274,10 @@ Earlier references remain in force, with their scope narrowed by the new composi
   must be 0).
 - `npm run shots` → 360 / 375 / 390 / 1440 in both themes plus drawer-open shots; horizontal
   overflow `0px` at every width; contrast table above all AA.
-- `npm run check:interact` → first Tab focusable, visible focus ring, copy success state, install tab
-  switching + arrow-key wrap, drawer open/focus/inert/Escape at 360/375/390, 44px controls, anchor
+- `npm run check:interact` → first Tab focusable, visible focus ring, copy success state, withdrawn
+  release panel with no 0.9.0 download, drawer open/focus/inert/Escape at 360/375/390, 44px controls, anchor
   clearance, table/code in-place scrolling, reduced-motion behaviour.
-- Lighthouse 13.7.0, mobile preset, final reports on the shipped build:
+- Lighthouse 13.7.0, mobile preset, idle-host baseline from PR #279 (re-measure the 0.10 rebuild on an idle host; the local workstation was CPU-saturated during the final pass):
   **home 0.99 Performance / 1.00 Accessibility**, TBT 100 ms, LCP 1.5 s;
   **docs guide 0.97 / 1.00**, TBT 50 ms, LCP 2.1 s. Reports:
   `site-review/lighthouse-mobile-home.report.*` and `.../lighthouse-mobile-docs.report.*`.

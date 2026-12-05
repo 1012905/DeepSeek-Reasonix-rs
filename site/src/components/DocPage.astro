@@ -2,7 +2,7 @@
 import Base from '../layouts/Base.astro';
 import SiteHeader from './SiteHeader.astro';
 import SiteFooter from './SiteFooter.astro';
-import { repo, href, type Lang } from '../lib/site';
+import { repo, href, productName, type Lang } from '../lib/site';
 import type { DocEntry } from '../lib/content';
 
 interface Props { doc: DocEntry; lang?: Lang }
@@ -12,8 +12,8 @@ const title = lang === 'zh' ? doc.titleZh : doc.titleEn;
 const desc = lang === 'zh' ? doc.descZh : doc.descEn;
 const note = lang === 'zh' ? doc.noteZh : doc.noteEn;
 const missing = lang === 'zh' && !doc.zh.translated;
-const pageTitle = `${title} — Reasonix`;
-const sourceUrl = `${repo}/blob/studio/${side.source}`;
+const pageTitle = `${title} — ${productName}`;
+const sourceUrl = `${repo}/blob/${doc.branch}/${side.source}`;
 ---
 
 <Base title={pageTitle} description={desc} lang={lang} path={`docs/${doc.slug}/`}>
@@ -39,7 +39,7 @@ const sourceUrl = `${repo}/blob/studio/${side.source}`;
             <strong><span class="l-en">This page has no Chinese translation yet.</span><span class="l-zh">本页暂无中文译文。</span></strong>
             <span class="l-en"> The English original is shown below; the language switch stays on the same document.</span>
             <span class="l-zh">下面显示英文原文；语言切换仍停留在同一份文档。</span>
-            <a href={`${repo}/blob/studio/${doc.en.source}`}><span class="l-en">Read the source</span><span class="l-zh">查看原文</span></a>
+            <a href={`${repo}/blob/${doc.branch}/${doc.en.source}`}><span class="l-en">Read the source</span><span class="l-zh">查看原文</span></a>
           </div>
         )}
 

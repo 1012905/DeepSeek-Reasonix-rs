@@ -87,8 +87,15 @@ for (const file of htmlFiles) {
   const titleText = title ? title[1].trim() : '';
   if (!titleText) pageIssues.push('missing or empty <title>');
   else {
+    if (!/Reasonix Studio(?: \d+\.\d+\.\d+)? \(Rust\)/.test(titleText)) pageIssues.push('title does not use the product name');
     if (titles.has(titleText)) pageIssues.push(`duplicate title with ${titles.get(titleText)}`);
     else titles.set(titleText, name);
+  }
+  if (!alias) {
+    const siteName = html.match(/<meta\s+property="og:site_name"\s+content="([^"]+)"/i);
+    if (!siteName || siteName[1] !== 'Reasonix Studio (Rust)') pageIssues.push('og:site_name is not the product name');
+    const ogAlt = html.match(/<meta\s+property="og:image:alt"\s+content="([^"]+)"/i);
+    if (!ogAlt || !ogAlt[1].includes('Reasonix Studio (Rust)')) pageIssues.push('og:image:alt does not use the product name');
   }
 
   if (!alias && !/<meta\s+name="description"\s+content="[^"]+"/i.test(html)) pageIssues.push('missing meta description');
@@ -165,7 +172,7 @@ for (const file of htmlFiles) {
     if (desc && !CJK.test(desc[1])) pageIssues.push('zh page description has no Chinese text');
     const h1 = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
     const h1Text = h1 ? text(h1[1]) : '';
-    if (h1 && !CJK.test(h1Text) && !/^Reasonix \d/.test(h1Text)) pageIssues.push('zh page h1 has no Chinese text');
+    if (h1 && !CJK.test(h1Text) && !/^Reasonix Studio \d/.test(h1Text) && !/^Reasonix \d/.test(h1Text)) pageIssues.push('zh page h1 has no Chinese text');
     const translation = html.match(/data-translation="([^"]+)"/);
     if (translation && translation[1] === 'missing' && !/暂无中文译文|本页暂无中文/.test(html)) {
       pageIssues.push('untranslated doc without a Chinese notice');
@@ -190,13 +197,13 @@ else {
   const xml = readFileSync(sitemap, 'utf8');
   const locs = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
   if (!locs.length) fail('sitemap-0.xml', 'no <loc> entries');
-  if (locs.length !== 26) fail('sitemap-0.xml', `expected 26 URLs, found ${locs.length}`);
+  if (locs.length !== 28) fail('sitemap-0.xml', `expected 28 URLs, found ${locs.length}`);
   for (const loc of locs) {
     if (!loc.startsWith(ORIGIN)) fail('sitemap-0.xml', `wrong origin/base: ${loc}`);
     if (/\/zh(\/|$)/.test(loc)) fail('sitemap-0.xml', `legacy alias in sitemap: ${loc}`);
     if (/\/404\//.test(loc)) fail('sitemap-0.xml', `404 in sitemap: ${loc}`);
   }
-  for (const required of [ORIGIN, `${ORIGIN}en/`, `${ORIGIN}docs/guide/`, `${ORIGIN}en/docs/guide/`]) {
+  for (const required of [ORIGIN, `${ORIGIN}en/`, `${ORIGIN}docs/guide/`, `${ORIGIN}en/docs/guide/`, `${ORIGIN}docs/update/`, `${ORIGIN}en/docs/update/`, `${ORIGIN}docs/migrate/`, `${ORIGIN}en/docs/migrate/`]) {
     if (!locs.includes(required)) fail('sitemap-0.xml', `missing ${required}`);
   }
   notes.push(`sitemap: ${locs.length} URLs (zh root + en/ mirror)`);
@@ -210,12 +217,43 @@ else if (!readFileSync(robots, 'utf8').includes(`${ORIGIN}sitemap-index.xml`)) {
 // Product requirements that are easy to lose in a refactor.
 for (const homeName of ['index.html', 'en/index.html']) {
   const home = htmlByPath.get(homeName) || '';
-  for (const id of ['install', 'product', 'surfaces', 'screenshots', 'versions', 'lineage', 'registry', 'stars']) {
+  for (const id of ['install', 'product', 'surfaces', 'screenshots', 'versions', 'lineage', 'registry', 'community', 'stars']) {
     if (!home.includes(`id="${id}"`)) fail(homeName, `missing section #${id}`);
   }
   const tabs = [...home.matchAll(/data-ip-tab="([^"]+)"/g)].map((m) => m[1]);
-  if (tabs.length !== 3) fail(homeName, `expected 3 install tabs, found ${tabs.length}`);
-  if (!home.includes('data-copy')) fail(homeName, 'install commands have no copy control');
+  if (tabs.length !== 0) fail(homeName, `platform download tabs should be gone, found ${tabs.length}`);
+  if (!home.includes('0.10.0 是当前版本')) fail(homeName, '0.10.0 is not marked current');
+  if (!home.includes('0.3.0 仅作回退')) fail(homeName, '0.3.0 is not marked legacy/rollback');
+  if (!home.includes('0.9.0 已撤包')) fail(homeName, '0.9.0 withdrawal is not stated');
+  if (!home.includes('新建会话没有输入框，版本检查也失败')) fail(homeName, 'withdrawal reason is missing');
+  if (!home.includes('安装器会自动备份数据、卸载旧版、导入会话')) fail(homeName, 'one-click upgrade promise is missing');
+  if (!home.includes('手动步骤（一般用不到）')) fail(homeName, 'manual fallback is not folded/labelled');
+  if (!home.includes('0.3.0 → 0.10.0 是一次性手动升级；0.10.0 之后，应用内自动更新')) fail(homeName, 'one-time upgrade / in-app update distinction is missing');
+  if (!home.includes('%LOCALAPPDATA%\\Programs\\Reasonix Studio (Rust)')) fail(homeName, 'new Windows install directory is missing');
+  if (!home.includes('~/.reasonix-rs')) fail(homeName, 'new data directory is missing');
+  if (!home.includes('Reasonix Studio (Rust)')) fail(homeName, 'product name is missing');
+  if (!home.includes('reasonix-rs')) fail(homeName, 'reasonix-rs command is missing');
+  if (!home.includes('reasonix-rs acp')) fail(homeName, 'ACP command is not reasonix-rs acp');
+
+  // The install panel has exactly one primary CTA, and it points at 0.10.0.
+  const installStart = home.indexOf('id="install"');
+  const installEnd = home.indexOf('id="product"');
+  const installHtml = installStart >= 0 && installEnd > installStart ? home.slice(installStart, installEnd) : '';
+  const mainCta = installHtml.match(/<a[^>]*class="[^"]*install-main[^"]*"[^>]*href="([^"]+)"/i);
+  if (!mainCta || !mainCta[1].includes('/releases/tag/studio-v0.10.0')) fail(homeName, 'main CTA does not point at 0.10.0');
+  if (!installHtml.includes('下载 Reasonix Studio 0.10.0 (Rust) 安装包')) fail(homeName, 'main CTA copy is missing');
+  const installPrimary = installHtml.match(/class="btn btn-dark/gi) || [];
+  if (installPrimary.length !== 1) fail(homeName, `install panel must have one primary CTA, found ${installPrimary.length}`);
+  const mainCardStart = installHtml.indexOf('install-main-card');
+  const manualStart = installHtml.indexOf('manual-steps');
+  const mainCard = mainCardStart >= 0 && manualStart > mainCardStart ? installHtml.slice(mainCardStart, manualStart) : '';
+  if (mainCard.includes('studio-v0.3.0')) fail(homeName, '0.3.0 release link appears in the main CTA/card');
+  if (!installHtml.includes('href="https://github.com/1012905/DeepSeek-Reasonix-rs/releases/tag/studio-v0.3.0"')) fail(homeName, 'legacy 0.3.0 link is missing');
+  if (!installHtml.includes('Legacy')) fail(homeName, '0.3.0 is not labelled Legacy');
+  if (/<details[^>]*class="[^"]*manual-steps[^"]*"[^>]*\sopen(?:\s|>)/i.test(installHtml)) fail(homeName, 'manual steps are open by default');
+  if (!home.includes('https://github.com/1012905/DeepSeek-Reasonix-rs/releases')) fail(homeName, 'no Releases fallback link');
+  if (/releases\/download\/studio-v0\.9\.0|releases\/tag\/studio-v0\.9\.0/.test(home)) fail(homeName, 'links to a 0.9.0 release asset or tag');  if (home.includes('Download 0.9.0') || home.includes('下载 0.9.0')) fail(homeName, 'still offers a 0.9.0 download');
+  if (!home.includes('data-copy')) fail(homeName, 'no copy control');
   if (!home.includes('screenshots/shell-dark.png')) fail(homeName, 'no real product screenshot');
   if (!/src="[^"]*screenshots\/shell-dark\.png"[^>]*loading="lazy"/.test(home)) fail(homeName, 'screenshot not lazy-loaded');
   for (const needle of [
@@ -228,8 +266,19 @@ for (const homeName of ['index.html', 'en/index.html']) {
   }
   if (!/ACP client/i.test(home) || !/available once/i.test(home)) {
     fail(homeName, 'VS Code is not labelled as an unavailable ACP client');
+  }  if (home.includes('Editor · ACP') || home.includes('编辑器 · ACP')) fail(homeName, 'VS Code still listed as a supported surface');
+  for (const needle of [
+    '1127438296',
+    'DeepSeek-Reasonix-rs 交流群',
+    'DeepSeek-Reasonix-rs community group (QQ, 1127438296)',
+    '社区群，非上游官方群',
+    'qq-group.png',
+    'data-copy="1127438296"',
+  ]) {
+    if (!home.includes(needle)) fail(homeName, `missing QQ community fact: ${needle}`);
   }
-  if (home.includes('Editor · ACP') || home.includes('编辑器 · ACP')) fail(homeName, 'VS Code still listed as a supported surface');
+  if (home.includes('1093562660')) fail(homeName, 'uses the upstream official group number');
+  if (/qm\.qq\.com/i.test(home)) fail(homeName, 'invented a QQ join short-link');
 }
 
 // Root language is Chinese and the old English title is no longer the title.
@@ -262,12 +311,39 @@ for (const [alias, target] of aliasExpectations) {
 
 if (!existsSync(path.join(dist, 'changelog/v0.9.0/index.html'))) fail('changelog', 'v0.9.0 zh page missing');
 if (!existsSync(path.join(dist, 'en/changelog/v0.9.0/index.html'))) fail('changelog', 'v0.9.0 en page missing');
+const log09 = htmlByPath.get('changelog/v0.9.0/index.html') || '';
+if (!/Withdrawn|已撤包/.test(log09)) fail('changelog/v0.9.0', 'missing Withdrawn marker');
+if (!log09.includes('studio-v0.9.0')) fail('changelog/v0.9.0', 'tag note missing');
+const logIndex = htmlByPath.get('changelog/index.html') || '';
+if (!/Withdrawn|已撤包/.test(logIndex)) fail('changelog/index.html', '0.9.0 row is not marked withdrawn');
+if (!/Current · installer|当前版本 · 安装包/.test(logIndex)) fail('changelog/index.html', '0.10.0 is not marked current');
+if (!/Legacy|老版本/.test(logIndex)) fail('changelog/index.html', '0.3.0 is not marked legacy');
 if (!existsSync(path.join(dist, '404.html'))) fail('404.html', 'missing');
 
 const docPages = [...htmlByPath.keys()].filter((n) => /^docs\/[^/]+\/index\.html$/.test(n));
-if (docPages.length !== 6) fail('docs', `expected 6 zh doc pages, found ${docPages.length}`);
+if (docPages.length !== 7) fail('docs', `expected 7 zh doc pages, found ${docPages.length}`);
 const enDocPages = [...htmlByPath.keys()].filter((n) => /^en\/docs\/[^/]+\/index\.html$/.test(n));
-if (enDocPages.length !== 6) fail('en/docs', `expected 6 en doc pages, found ${enDocPages.length}`);
+if (enDocPages.length !== 7) fail('en/docs', `expected 7 en doc pages, found ${enDocPages.length}`);
+
+const updateZh = htmlByPath.get('docs/update/index.html') || '';
+const updateEn = htmlByPath.get('en/docs/update/index.html') || '';
+for (const [name, html, needles] of [
+  ['docs/update/index.html', updateZh, ['本仓库的 Releases', '0.10.0 是当前版本', '0.3.0', 'Legacy', '0.9.0 已撤包', '一次性手动升级', '应用内自动更新', 'minisign', 'SHA-256', '失败与回退', 'DeepSeek-Reasonix-rs 交流群', '非上游官方群']],
+  ['en/docs/update/index.html', updateEn, ['releases come from', '0.10.0 is current', '0.3.0', 'Legacy', '0.9.0', 'one-time manual upgrade', 'in-app updates', 'minisign', 'SHA-256', 'Failure and rollback', 'DeepSeek-Reasonix-rs community group (QQ, 1127438296)', 'not an upstream official group']],
+]) {
+  if (!html) fail(name, 'update page missing');
+  for (const needle of needles) if (!html.includes(needle)) fail(name, `missing update fact: ${needle}`);
+}
+
+const migrateZh = htmlByPath.get('docs/migrate/index.html') || '';
+const migrateEn = htmlByPath.get('en/docs/migrate/index.html') || '';
+for (const [name, html, needles] of [
+  ['docs/migrate/index.html', migrateZh, ['从 0.3.0 升级到 0.10.0', '从上游 Reasonix Studio 导入', '从已撤包的 0.9.0 回退到 0.3.0', 'reasonix-rs import --from ~/.reasonix', '%LOCALAPPDATA%\\Programs\\Reasonix Studio (Rust)', '~/.reasonix-rs', '一次性手动升级', '0.3.0 的更新器不会被喂 0.10.0', '应用内自动更新', 'identifier 已经变过']],
+  ['en/docs/migrate/index.html', migrateEn, ['Upgrade from 0.3.0 to 0.10.0', 'Import from upstream Reasonix Studio', 'Roll back from the withdrawn 0.9.0 to 0.3.0', 'reasonix-rs import --from ~/.reasonix', '%LOCALAPPDATA%\\Programs\\Reasonix Studio (Rust)', '~/.reasonix-rs', 'one-time manual upgrade', 'The 0.3.0 updater will not be offered 0.10.0', 'updates happen in-app', 'identifier already changed']],
+]) {
+  if (!html) fail(name, 'migration page missing');
+  for (const needle of needles) if (!html.includes(needle)) fail(name, `missing migration fact: ${needle}`);
+}
 
 // No leftover upstream identity in the pages this fork authors. Documentation
 // may legitimately link to upstream source when describing the 1.x line.
@@ -276,6 +352,38 @@ for (const [name, html] of htmlByPath) {
   const stray = html.match(/https:\/\/github\.com\/esengine\/DeepSeek-Reasonix\/releases/g);
   if (stray) fail(name, 'links to upstream release downloads');
 }
+
+// Product-identity boundaries for the built output.
+const legacyPathOutsideMigrate = [];
+const bareAcp = [];
+const oldIdentifier = [];
+for (const [name, html] of htmlByPath) {
+  if (html.includes('com.esengine.reasonix-studio')) oldIdentifier.push(name);
+  if (/(?<![\w-])reasonix\s+acp/.test(html)) bareAcp.push(name);
+  const legacyPathAllowed = new Set([
+    'index.html', 'en/index.html',
+    'docs/update/index.html', 'en/docs/update/index.html',
+    'docs/migrate/index.html', 'en/docs/migrate/index.html',
+  ]);
+  if (/~\/\.reasonix(?!-rs)/.test(html) && !legacyPathAllowed.has(name)) {
+    legacyPathOutsideMigrate.push(name);
+  }
+}
+if (oldIdentifier.length) fail('identity', `old bundle identifier remains: ${oldIdentifier.join(', ')}`);
+if (bareAcp.length) fail('commands', `bare \`reasonix acp\` remains: ${bareAcp.join(', ')}`);
+if (legacyPathOutsideMigrate.length) fail('paths', `~/.reasonix appears outside the migration page: ${legacyPathOutsideMigrate.join(', ')}`);
+notes.push('old bundle identifier: 0 (must be 0)');
+notes.push('bare `reasonix acp`: 0 (must be 0)');
+notes.push('`~/.reasonix` outside legacy-context pages: 0 (must be 0)');
+
+// The 0.9.0 release is a draft; no built page may keep a binary download link.
+const withdrawnAssetHits = [];
+for (const [name, html] of htmlByPath) {
+  const hits = html.match(/releases\/download\/studio-v0\.9\.0/g);
+  if (hits) withdrawnAssetHits.push(`${name} (${hits.length})`);
+}
+if (withdrawnAssetHits.length) fail('0.9.0 assets', `download links remain: ${withdrawnAssetHits.join(', ')}`);
+notes.push('studio-v0.9.0 download links: 0 (must be 0)');
 
 notes.push(`reasonix.io links: ${reasonixIoLinks} (must be 0)`);
 notes.push(`reasonix.io occurrences in output: ${reasonixIoRaw} (must be 0)`);

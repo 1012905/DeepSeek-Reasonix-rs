@@ -16,6 +16,7 @@ export type DocEntry = {
   titleZh: string;
   descEn: string;
   descZh: string;
+  branch: string;
   noteEn: string | null;
   noteZh: string | null;
   en: DocSide;
@@ -27,6 +28,8 @@ export type ReleaseEntry = {
   date: string;
   tag: string;
   source: string;
+  withdrawn: boolean;
+  legacy?: boolean;
   releaseUrl: string;
   summaryZh: string;
   summaryEn: string | null;
