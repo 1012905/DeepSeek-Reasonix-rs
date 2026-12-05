@@ -13,6 +13,7 @@
 
 pub mod account;
 pub mod acp;
+pub mod acp_attach;
 pub mod acp_runtime;
 pub mod approval;
 pub mod build_info;
@@ -61,6 +62,9 @@ pub fn run_with_build_info(args: &[String], info: BuildInfo) -> i32 {
         // A clean argv starts the stdio ACP service; help and validation
         // failures keep their parse-layer outcome instead of opening the loop.
         if outcome.code == 0 && !flags.help {
+            if flags.bool("attach") {
+                return acp_attach::run_attach();
+            }
             return acp::run(flags, &info);
         }
     }

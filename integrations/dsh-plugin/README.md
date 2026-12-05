@@ -41,6 +41,16 @@ An installed plugin starts **off**. Open its page in the DSH Web UI and turn the
 | `subagent-acp-reasonix` | Spawns `reasonix acp` for each delegation; `permission: reject`. |
 | `tool-subagent-reasonix` | Adds the `reasonix` tool (`prompt`, `description`, optional `cwd`); `maxDepth: provider-managed`, which the provider requires. |
 
+## Optional: connect to the running Studio
+
+The bundled row spawns a fresh `reasonix acp` process for each delegation. If Studio is already running on the same machine and you want the delegate to reach the host's open sessions instead, override the args in your own `cordis.patch.yml`:
+
+```yaml
+args: ['acp', '--attach']
+```
+
+The shim reads the Studio endpoint record, completes the loopback token handshake, and relays stdio to the host. The bundled patch layer keeps the standalone `['acp']` default; the attach override lives in your local patch file.
+
 ## Permissions
 
 - `permission: reject` is the default. Every approval card Reasonix raises is declined, so the child can read and research but cannot write files or run commands that need approval.
@@ -81,6 +91,16 @@ dsh plugin --profile <profile> add github:1012905/DeepSeek-Reasonix-rs#path:/int
 - 开关和两个组件都显示 Running 才算生效。在运行中的 `dsh web` 里直接打开就够了，下一个新会话里就有 `reasonix` 工具（在 `dsh` 0.2.1-rc.2 上实测）；仍然没有再重启 `dsh`。
 - 没打开时，模型可能改在自己的 shell 里直接运行 `reasonix -p`。
 - 这看起来像委派，其实不是：没有子智能体，下面的权限策略也不起作用。
+
+**可选：连接正在运行的 Studio**
+
+补丁层默认每次委派都启动一个新的 `reasonix acp` 进程。如果同一台机器上 Studio 已经在运行、希望子智能体连接宿主已打开的会话，可以在你自己的 `cordis.patch.yml` 里覆盖参数：
+
+```yaml
+args: ['acp', '--attach']
+```
+
+shim 读取 Studio 端点记录、完成回环 token 握手，并把 stdio 转发到宿主。补丁层保持独立 `['acp']` 默认；attach 覆盖只写在本地补丁文件中。
 
 **权限**
 
