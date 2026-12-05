@@ -32,6 +32,10 @@ allow = [
     "Unicode-3.0",
     "Unicode-DFS-2016",
     "Zlib",
+    # The workspace's own members carry GPL-3.0-only (root Cargo.toml
+    # workspace.package); every third-party dependency above stays on the
+    # permissive list.
+    "GPL-3.0-only",
 ]
 confidence-threshold = 0.93
 
