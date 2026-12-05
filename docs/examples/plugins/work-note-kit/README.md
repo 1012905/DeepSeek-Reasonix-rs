@@ -81,16 +81,18 @@ reasonix plugin remove work-note-kit --yes
 
 ## Verify the host path
 
-```sh
-go test ./internal/assembly/boot/ -run '^TestEffectWorkNotePromptExampleLifecycle$' -count=1
-```
+This package has no automated lifecycle test in the Rust workspace yet; the
+Go-era boot effect test was not ported. Verify the host path manually:
 
-1. The effect test uses the real approved-plan installer and `boot.Build`. It
-   checks copied templates, source-edit isolation, replacement preview/application,
-   disable/enable/removal, qualified naming beside a project-owned short command,
-   and rendered arguments in actual provider user messages.
-2. The provider is scripted. This proves host routing and substitution, not a
-   live model's handoff quality or a public market publication.
+1. Install the package and confirm `plugin show` lists the two prompts and no
+   runtime or executable contribution.
+2. Invoke both templates in an interactive session (see "Run the exercise"),
+   checking the rendered arguments reach the model turn unchanged.
+3. Reinstall with `--replace`, then disable, enable, and remove, checking the
+   prompt names disappear and return in fresh sessions each time.
+
+This manual routing check does not prove a live model's handoff quality or a
+public market publication.
 
 | Observation | Check |
 | --- | --- |

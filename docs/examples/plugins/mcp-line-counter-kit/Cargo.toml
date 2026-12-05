@@ -1,0 +1,17 @@
+[package]
+name = "line-counter-server"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Standalone example sidecar. It is intentionally not a member of the kernel
+# Cargo workspace; `cargo test` here runs only this crate's exercise tests.
+
+[workspace]
+
+[[bin]]
+name = "line-counter"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1"
