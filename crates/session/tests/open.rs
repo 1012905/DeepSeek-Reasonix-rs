@@ -19,6 +19,7 @@ use reasonix_session::hub::{
 use reasonix_session::model::{HubRefusal, OpenRuntimeRequest, RuntimeId};
 use reasonix_state::memory::{Activation, Memory, Store};
 use reasonix_tools::abi::CallContext;
+use reasonix_tools::builtin::WriteFileTool;
 use serde_json::json;
 
 /// HTTP/1.1 chunked SSE response around the given data frames.
@@ -873,4 +874,120 @@ fn off_memory_policy_keeps_forget_but_omits_remember() {
     let ctrl = hub.turn_controller(RuntimeId("r1".into())).unwrap();
     assert!(ctrl.agent().registry().get("remember").is_none());
     assert!(ctrl.agent().registry().get("forget").is_some());
+}
+
+/// `tools.protect_changed_files=false` skips the shared changed-file views
+/// record; the default (unset) keeps it bound (Go `bindFileViews` gated on
+/// `cfg.Tools.ChangedFilesProtected()`).
+#[test]
+fn the_protect_toggle_threads_into_the_opened_registry_views() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+
+    let protected = hub_opening(
+        tmp.path(),
+        spec("http://127.0.0.1:9", &workspace),
+        PaneKit::shared(),
+    );
+    protected
+        .open_runtime(OpenRuntimeRequest {
+            root: workspace.to_string_lossy().into_owned(),
+            ..OpenRuntimeRequest::default()
+        })
+        .expect("runtime opened");
+    let ctrl = protected.turn_controller(RuntimeId("r1".into())).unwrap();
+    let write = ctrl.agent().registry().get("write_file").unwrap();
+    let tool = write
+        .as_any()
+        .downcast_ref::<WriteFileTool>()
+        .expect("concrete write_file");
+    assert!(
+        tool.views.is_some(),
+        "the protected-on default forks one shared views record"
+    );
+
+    let mut opted_out = spec("http://127.0.0.1:9", &workspace);
+    opted_out.changed_files_protected = false;
+    let unprotected = hub_opening(tmp.path(), opted_out, PaneKit::shared());
+    unprotected
+        .open_runtime(OpenRuntimeRequest {
+            root: workspace.to_string_lossy().into_owned(),
+            ..OpenRuntimeRequest::default()
+        })
+        .expect("runtime opened");
+    let ctrl = unprotected.turn_controller(RuntimeId("r1".into())).unwrap();
+    let write = ctrl.agent().registry().get("write_file").unwrap();
+    let tool = write
+        .as_any()
+        .downcast_ref::<WriteFileTool>()
+        .expect("concrete write_file");
+    assert!(
+        tool.views.is_none(),
+        "protect_changed_files=false leaves the writers without a shared views record"
+    );
+}
+
+/// The session-data guard built from the hub's state root refuses a write
+/// into Reasonix's own session store, even when that target sits inside the
+/// workspace write roots; an explicit `allow_write` root is the sanctioned
+/// escape hatch (Go `env.sessionGuard` bound through `confineWrite`).
+#[test]
+fn the_opened_registry_binds_the_session_data_guard() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    // The workspace covers the state root, so workspace confinement passes
+    // and the guard is the boundary that refuses.
+    let sessions = tmp.path().join("sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let target = sessions.join("evil.json");
+
+    let hub = hub_opening(
+        tmp.path(),
+        spec("http://127.0.0.1:9", tmp.path()),
+        PaneKit::shared(),
+    );
+    hub.open_runtime(OpenRuntimeRequest {
+        root: tmp.path().to_string_lossy().into_owned(),
+        ..OpenRuntimeRequest::default()
+    })
+    .expect("runtime opened");
+    let ctrl = hub.turn_controller(RuntimeId("r1".into())).unwrap();
+    let write = ctrl.agent().registry().get("write_file").unwrap();
+    let refused = write
+        .execute(
+            &CallContext::new(),
+            &json!({
+                "path": target.to_string_lossy(),
+                "content": "agent must not write here"
+            }),
+        )
+        .expect_err("the session-data guard refuses the store write");
+    assert!(
+        refused.to_string().contains("session/state data"),
+        "refusal names the session-store boundary: {refused}"
+    );
+    assert!(!target.exists(), "refused write landed nothing on disk");
+
+    // The allow_write entry stays the escape hatch: the same target through a
+    // spec that lists the sessions root is not guarded.
+    let mut allowed = spec("http://127.0.0.1:9", tmp.path());
+    allowed.allow_write_roots = vec![sessions.to_string_lossy().into_owned()];
+    let open = hub_opening(tmp.path(), allowed, PaneKit::shared());
+    open.open_runtime(OpenRuntimeRequest {
+        root: tmp.path().to_string_lossy().into_owned(),
+        ..OpenRuntimeRequest::default()
+    })
+    .expect("runtime opened");
+    let ctrl = open.turn_controller(RuntimeId("r1".into())).unwrap();
+    let write = ctrl.agent().registry().get("write_file").unwrap();
+    write
+        .execute(
+            &CallContext::new(),
+            &json!({
+                "path": target.to_string_lossy(),
+                "content": "allowed raw access"
+            }),
+        )
+        .expect("an allow_write root permits the write");
+    assert!(target.exists());
 }

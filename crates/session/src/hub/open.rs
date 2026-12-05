@@ -37,7 +37,7 @@ pub struct MemoryRuntimeOptions {
 
 /// The resolved construction inputs one runtime is built from (Go
 /// `boot.Options`' provider/prompt/workspace subset, handed over typed).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct RuntimeSpec {
     /// Provider base endpoint, e.g. `https://api.deepseek.com/v1`.
     pub endpoint: String,
@@ -55,6 +55,31 @@ pub struct RuntimeSpec {
     pub policy: reasonix_safety::permission::Policy,
     pub memory_policy: reasonix_tools::wiring::MemoryToolPolicy,
     pub memory_options: MemoryRuntimeOptions,
+    /// Resolved `tools.protect_changed_files`: the writers share one
+    /// changed-file views record unless the config opts out (Go
+    /// `cfg.Tools.ChangedFilesProtected()`); unset resolves to protected on,
+    /// so the zero value keeps that default.
+    pub changed_files_protected: bool,
+    /// `[sandbox] allow_write` roots the session-data guard honors as the
+    /// sanctioned escape hatch (Go `cfg.AllowWriteRoots()`).
+    pub allow_write_roots: Vec<String>,
+}
+
+impl Default for RuntimeSpec {
+    fn default() -> Self {
+        Self {
+            endpoint: String::new(),
+            api_key: String::new(),
+            model: String::new(),
+            system_prompt: String::new(),
+            workspace_root: String::new(),
+            policy: reasonix_safety::permission::Policy::default(),
+            memory_policy: reasonix_tools::wiring::MemoryToolPolicy::default(),
+            memory_options: MemoryRuntimeOptions::default(),
+            changed_files_protected: true,
+            allow_write_roots: Vec::new(),
+        }
+    }
 }
 
 /// What one open needs from the host beside the spec: the runtime's event
@@ -164,7 +189,14 @@ impl Hub {
                 ..AgentConfig::default()
             },
             provider,
-            registry: open_registry(memory.clone(), &root, memory_policy),
+            registry: open_registry(
+                memory.clone(),
+                &root,
+                memory_policy,
+                &self.paths.state_root,
+                &machine.spec.allow_write_roots,
+                machine.spec.changed_files_protected,
+            ),
             sink: kit.sink,
             workspace_root: root.clone(),
             session_dir,
@@ -261,15 +293,24 @@ fn open_registry(
     memory: Arc<crate::memory::FilesystemMemoryStore>,
     root: &str,
     memory_policy: reasonix_tools::wiring::MemoryToolPolicy,
+    state_root: &std::path::Path,
+    allow_write_roots: &[String],
+    protect_views: bool,
 ) -> Arc<Registry> {
+    // Go `resolveToolEnvironment`: the guard is built once for the state root
+    // and the explicit allow_write entries; an empty state root stays
+    // unconfined.
+    let guard = Arc::new(reasonix_tools::builtin::SessionDataGuard::new(
+        &state_root.to_string_lossy(),
+        allow_write_roots,
+    ));
     let env = WireEnv {
         workspace_root: root.to_owned(),
         memory_store: Some(memory),
         memory_policy,
-        // Config resolution for tools.protect_changed_files lands with the
-        // config slice; keep the Go default (unset = protected on) meanwhile.
-        protect_views: true,
+        protect_views,
         read_roots: Vec::new(),
+        session_guard: Some(guard),
     };
     Arc::new(reasonix_tools::wiring::assemble_registry_with_env(&env))
 }
