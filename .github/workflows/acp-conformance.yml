@@ -2,9 +2,10 @@ name: acp-conformance
 
 # The agent is driven over stdio by the official ACP TypeScript SDK, and every
 # message it writes is held to the schema that SDK ships. Not a required check:
-# it runs when the ACP surface or the harness changes, and on request. The Rust
-# `acp` CLI verb is still unmigrated, so this gate cannot pass until that verb
-# lands (tracked as a capability gap).
+# it runs when the ACP surface or the harness changes, and on request. The
+# handshake, lifecycle, mode, and config-option surface runs here; cases that
+# depend on the still-unattached turn kernel are skipped by a response probe in
+# conformance.test.mjs and run for real again once session/prompt answers.
 on:
   pull_request:
     branches: [studio]

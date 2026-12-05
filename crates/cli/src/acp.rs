@@ -24,6 +24,7 @@ use std::io::{Read as _, Write as _};
 use std::sync::{Arc, Mutex};
 
 use reasonix_acp::caps::{authenticate, initialize_result};
+use reasonix_acp::dirs_vet::{self, ExtraRootVetter, ROOT_NOT_DIRECTORY, RootRefusal};
 use reasonix_acp::dispatch::{
     Dispatcher, NotificationHandler, RequestHandler, Route as DispatchRoute,
 };
@@ -41,7 +42,6 @@ use reasonix_acp::session_config_option::{ConfigAxis, ConfigBackend, apply_optio
 use reasonix_acp::session_id::{SessionIdSource, new_session_id};
 use reasonix_acp::session_list::{merge_sessions, validate_list_params};
 use reasonix_acp::session_mode::{ModeBackend, ModeDecisionContext, apply_mode, decide_mode};
-use reasonix_acp::session_new::vet_additional_dirs;
 use reasonix_acp::session_open::{
     LiveOpen, OpenBranch, PersistedOpen, decide_open, session_modes_state,
 };
@@ -218,6 +218,35 @@ impl ConfigBackend for EntryConfigBackend {
     }
 }
 
+/// Filesystem-backed extra-root vetter for the live slice: a declared folder
+/// must exist and be a directory. The richer workspace-root rules (protected,
+/// owned, covered, too broad) belong to the config/grant runtime and stay
+/// unmigrated here; existence and directory shape are checked against the FS.
+struct FsRootVetter;
+
+impl ExtraRootVetter for FsRootVetter {
+    fn vet_extra_root(
+        &self,
+        _cwd: &str,
+        dir: &str,
+        _existing: &[String],
+    ) -> Result<String, RootRefusal> {
+        let metadata = std::fs::metadata(dir).map_err(|_| RootRefusal {
+            code: ROOT_NOT_DIRECTORY.to_owned(),
+        })?;
+        if !metadata.is_dir() {
+            return Err(RootRefusal {
+                code: ROOT_NOT_DIRECTORY.to_owned(),
+            });
+        }
+        std::fs::canonicalize(dir)
+            .map_err(|_| RootRefusal {
+                code: ROOT_NOT_DIRECTORY.to_owned(),
+            })
+            .map(|path| path.to_string_lossy().into_owned())
+    }
+}
+
 struct Shared {
     inner: Mutex<Inner>,
     agent_version: String,
@@ -285,9 +314,9 @@ fn session_new(inner: &mut Inner, params: Option<Value>) -> Result<Value, RpcErr
     require_absolute_cwd("session/new", &cwd)?;
 
     let dirs = params.additional_directories.clone().unwrap_or_default();
-    vet_additional_dirs(&dirs).map_err(|err| {
+    dirs_vet::vet_additional_dirs(&cwd, &dirs, &FsRootVetter).map_err(|err| {
         RpcError::invalid_params(err.message.clone())
-            .with_data(serde_json::json!({"code": err.data_code}))
+            .with_data(serde_json::json!({"code": err.code}))
     })?;
 
     for spec in params.mcp_servers.clone().unwrap_or_default() {

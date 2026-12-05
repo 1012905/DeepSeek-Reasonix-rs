@@ -42,6 +42,19 @@ const RESPONSES = {
 export const REASONIX_BIN = process.env.REASONIX_BIN;
 if (!REASONIX_BIN) throw new Error("set REASONIX_BIN to a built reasonix binary");
 
+// Windows keeps a killed child's cwd/handle on the temp dir for a short moment;
+// retry the cleanup instead of failing the test on a transient lock.
+async function removeDir(target) {
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    try { rmSync(target, { recursive: true, force: true }); return; }
+    catch (err) {
+      if (err.code !== "EBUSY" && err.code !== "EPERM") throw err;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+  rmSync(target, { recursive: true, force: true });
+}
+
 // Starts `reasonix acp` against a scripted model and records every line it
 // writes, so a test can hold the raw wire to the official schema as well as to
 // the SDK's own parsing.
@@ -56,6 +69,7 @@ export async function startAgent({ script = (n) => ({ text: `answer ${n}` }), co
     stdio: ["pipe", "pipe", "pipe"],
   });
   let stderr = "";
+  const exited = new Promise((resolve) => child.on("exit", resolve));
   child.stderr.on("data", (d) => (stderr += d));
   const wire = { out: [], inn: [] };
   let pending = "";
@@ -107,8 +121,9 @@ export async function startAgent({ script = (n) => ({ text: `answer ${n}` }), co
     async stop() {
       child.kill();
       await model.close();
-      rmSync(home, { recursive: true, force: true });
-      rmSync(work, { recursive: true, force: true });
+      await exited;
+      await removeDir(home);
+      await removeDir(work);
     },
   };
 }

@@ -123,6 +123,13 @@ the exact tree to restore.
 
 ## Open follow-ups
 
+- ACP live slice: the stdio loop serves initialize, session lifecycle,
+  modes, and config-option options.
+- The `session/prompt` turn (the controller/tool kernel from `crates/agent`)
+  and the provider-kernel model selector are not attached yet.
+- The conformance harness probes `session/prompt` and skips turn-driven cases
+  while it answers `-32601`; the ACP session/prompt lane removes the
+  probe-skips once the turn machine lands.
 - A Rust coverage gate over the sensitive crates, replacing `covergate`.
 - A Rust call-graph frontend-parity gate, replacing the retired `go/types`
   one.
