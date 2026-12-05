@@ -228,7 +228,7 @@ export const EN_KERNEL: Record<string, string> = {
   "来源内容在确认后发生了变化，请重新查看": "The source changed after you confirmed - look at it again",
   "这个标为主题的包还会安装主题以外的内容，已拒绝安装": "This package is listed as a theme but would install more than themes, so nothing was installed",
   "登录账号后才能发布或评价": "Sign in to publish or vote",
-  "请先在 id.reasonix.io 验证账号邮箱，再发布或评价": "Verify your account email at id.reasonix.io before publishing or voting",
+  "请先在浏览器中验证账号邮箱，再发布或评价": "Verify your account email in the browser before publishing or voting",
   "这个名称已被其他发布者使用，请换一个名称": "That name belongs to another publisher - pick another one",
   "这个版本号已经发布过，请换一个版本号": "That version is already published - use another version",
   "请求太频繁，请稍等一分钟再试": "Too many requests - wait a minute and try again",

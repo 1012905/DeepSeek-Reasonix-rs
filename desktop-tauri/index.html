@@ -3,10 +3,6 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <link rel="preconnect" href="https://id.reasonix.io" crossorigin />
-    <link rel="preconnect" href="https://remote.reasonix.io" crossorigin />
-    <link rel="dns-prefetch" href="//id.reasonix.io" />
-    <link rel="dns-prefetch" href="//remote.reasonix.io" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
@@ -63,15 +59,19 @@
         };
       }
 
-      // A cloud connection otherwise waits for the whole application bundle
-      // before its first cross-origin round trip. Start the one-time grant as
-      // soon as the HTML is parsed so it overlaps JS/CSS download and parse.
+      // The one-time grant starts before the bundle so it overlaps JS/CSS parse.
+      // Its origin is build-configured (VITE_REMOTE_AUTH_URL); an unconfigured
+      // build skips the grant and marks the state unavailable, not pending.
+      window.__rxRemoteAuthState = "unavailable";
       window.__rxRemoteBootstrap = (function () {
         try {
           var device = new URLSearchParams(window.location.search).get("device");
           if (!device) return null;
+          var base = "%VITE_REMOTE_AUTH_URL%".replace(/\/+$/, "");
+          if (!base || base.charAt(0) === "%") return null;
           performance.mark("reasonix:remote:start");
-          return fetch("https://id.reasonix.io/me/remote-grants", {
+          window.__rxRemoteAuthState = "pending";
+          return fetch(base + "/me/remote-grants", {
             method: "POST",
             credentials: "include",
             headers: { "content-type": "application/json" },
