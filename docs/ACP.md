@@ -46,6 +46,87 @@ standard error, so hosts must not merge the two streams. Run `reasonix-rs setup`
 beforehand when no provider is configured; the initialize response also
 advertises a terminal authentication method that launches `reasonix-rs setup`.
 
+## Three deployment forms
+
+An ACP host only speaks stdio, but Reasonix can expose that stdio-shaped
+surface in three arrangements:
+
+1. **Standalone stdio service** — `reasonix-rs acp` with no attach flag. The
+   editor spawns a fresh CLI process that owns its own session table and agent
+   runtime in-process. This is the historical default and is unchanged.
+2. **Attach to a running Studio** — `reasonix-rs acp --attach`. A stdio shim
+   resolves the Studio endpoint record in the Reasonix state home, completes the
+   per-launch token handshake over loopback, then relays stdin/stdout ↔ socket
+   byte-for-byte. The shim owns no ACP state; every frame passes through
+   untouched.
+3. **Studio-hosted loopback service** — when `[desktop] acp_enabled = true`, the
+   Studio host binds `127.0.0.1` on a random port, mints a fresh 32-byte token
+   per launch, writes the endpoint record, and accepts attach shims. The Studio
+   settings page shows the service state, the endpoint, active connections, and
+   the recent connection list.
+
+### Endpoint record
+
+The host writes `acp.json` in the Reasonix state home. Permissions are 0600 on
+Unix; on Windows the inherited ACL is stripped and restricted to the current
+user (best-effort):
+
+```json
+{
+  "version": 1,
+  "transport": "loopback",
+  "endpoint": "127.0.0.1:54321",
+  "token": "64 hex characters",
+  "pid": 12345,
+  "startedAt": 1733500000
+}
+```
+
+No provider key, model, or other secret rides in this record; the token alone
+gates loopback peers. The file is removed when the service is disabled or the
+host exits.
+
+### Security posture
+
+- Binds `127.0.0.1` only; a non-loopback bind address is refused before the
+  listener opens. There is no cross-host network reachability.
+- The token is regenerated on every launch; a missing or mismatched token closes
+  the connection at handshake.
+- Concurrent inbound connections are capped at 4; idle connections are reclaimed
+  after 300 seconds without frames.
+- The attach shim tells a live host apart from a stale record: a missing file
+  reports the service as not running; a record whose pid has exited reports a
+  stale pid explicitly.
+- A session already driven by Studio cannot be driven a second time over ACP:
+  the second writer receives the lease-held refusal (`-32022`,
+  `busy.session_in_use`).
+- Permissions follow the existing defaults: `permission: reject` and the
+  existing approval channel. Approval requests raised over the ACP surface appear
+  in the Studio host.
+
+### Editor configuration
+
+Standalone (fresh CLI process):
+
+```json
+{
+  "reasonix.command": ["reasonix-rs", "acp"]
+}
+```
+
+Attach to the running Studio instead:
+
+```json
+{
+  "reasonix.command": ["reasonix-rs", "acp", "--attach"]
+}
+```
+
+Attach works only on the same machine, while Studio is running. In this slice
+the attach surface answers `initialize` and `session/list`; Studio sessions
+already open appear in that list, and a second writer to one is refused.
+Opening a brand-new session from the ACP attach side is wired in a follow-up.
+
 ## Initialize and negotiate capabilities
 
 Clients should call `initialize` before opening a session. Reasonix advertises

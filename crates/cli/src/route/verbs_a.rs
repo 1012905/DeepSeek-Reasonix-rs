@@ -97,6 +97,11 @@ pub(crate) fn acp_command(rest: &[String]) -> CliOutcome {
     if let Some(err) = &flags.error {
         return CliOutcome::new(String::new(), format!("{ERROR_PREFIX} {err}\n"), 2, route());
     }
+    // `--attach` bridges to a running Studio; the standalone-service flag
+    // validations below do not apply to the shim.
+    if flags.bool("attach") {
+        return CliOutcome::new(String::new(), String::new(), 0, route());
+    }
 
     let planner = flags.value("planner").unwrap_or("auto");
     if !matches!(planner, "" | "auto" | "off") {

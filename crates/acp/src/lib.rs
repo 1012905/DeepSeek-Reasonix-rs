@@ -72,6 +72,7 @@ pub mod status_telemetry;
 pub mod terminal;
 pub mod terminal_runner;
 pub mod tool_admission;
+pub mod transport;
 pub mod tool_approval;
 pub mod update;
 pub mod update_sink;
