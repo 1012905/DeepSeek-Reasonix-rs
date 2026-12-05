@@ -50,6 +50,9 @@ pub struct RouterConfig {
     /// Test override for the workspace-list context; production resolves it
     /// from the process environment (`WorkspaceListContext::from_process`).
     pub workspaces: Option<WorkspaceListContext>,
+    /// The desktop updater. `None` leaves the `/studio/versions` and
+    /// `/update/*` routes unmounted, as the serve-CLI shape has no install.
+    pub updater: Option<Arc<crate::updater::Updater>>,
 }
 
 impl std::fmt::Debug for RouterConfig {
@@ -73,6 +76,7 @@ pub(crate) struct RouterState {
     pub(crate) on_tree_changed: Option<Arc<dyn Fn() + Send + Sync>>,
     pub(crate) wire_logs: Arc<WireLogs>,
     pub(crate) workspaces: WorkspaceListContext,
+    pub(crate) updater: Option<Arc<crate::updater::Updater>>,
 }
 
 /// One wire log per open runtime (Go `Server.wire`): the writer remembers what
@@ -130,9 +134,10 @@ pub(crate) fn build_router_with_auth(
         on_tree_changed: cfg.on_tree_changed.clone(),
         wire_logs: Arc::new(WireLogs::default()),
         workspaces,
+        updater: cfg.updater.clone(),
     };
 
-    let routes = Router::new()
+    let mut routes = Router::new()
         .route(
             "/runtimes",
             get(list_runtimes)
@@ -174,7 +179,13 @@ pub(crate) fn build_router_with_auth(
         // carry different parameter counts.
         .route("/rt/{id}/", any(route_runtime))
         .route("/rt/{id}/{*rest}", any(route_runtime))
-        .fallback(route_default)
+        .fallback(route_default);
+
+    if state.updater.is_some() {
+        routes = routes.merge(crate::updater::routes::updater_routes());
+    }
+
+    let routes = routes
         // Go mounts the two muxes through `hostOnly(hostMux, mux)` — the
         // innermost layer, so a paired device never reaches the window's own.
         .layer(middleware::from_fn(crate::reach::host_only_split))

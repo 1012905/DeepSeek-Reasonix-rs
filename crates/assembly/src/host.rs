@@ -246,6 +246,10 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
             page_dir: page.clone(),
             on_tree_changed: None,
             workspaces: None,
+            // The desktop updater is injected once the host owns the install
+            // root and the relaunch boundary; the `/update/*` routes stay
+            // unmounted until then.
+            updater: None,
         },
     );
     on_phase("bind");

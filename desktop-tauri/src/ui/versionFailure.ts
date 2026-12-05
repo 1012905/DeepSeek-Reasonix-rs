@@ -29,6 +29,19 @@ export function failureCopy(p: UpdateProgress, current: string): FailureCopy {
         why: t("about.after_the_restart_current_is", { current }),
         manual: true,
       };
+    case "update.install_rejected":
+      return {
+        title: t("about.switching_to_v_failed", { v }),
+        why: t("about.the_running_version_was_not"),
+        manual: true,
+      };
+    case "update.host_rejected":
+    case "update.too_large":
+      return {
+        title: t("about.downloading_v_was_interrupted", { v }),
+        why: t("about.the_connection_dropped_or_timed"),
+        manual: false,
+      };
   }
   return { title: t("about.switching_to_v_failed", { v }), why: t("about.the_running_version_was_not"), manual: false };
 }
@@ -53,7 +66,8 @@ export function deltaSkippedCopy(code: string): string {
   return t("about.updating_only_the_changed_parts");
 }
 
-// The release page carries every platform's full installer.
+// The release page carries every platform's full installer. This repository
+// only: the updater never points at the upstream project.
 export function releasePage(v: string): string {
   return `https://github.com/1012905/DeepSeek-Reasonix-rs/releases/tag/studio-v${v.replace(/^v/, "")}`;
 }

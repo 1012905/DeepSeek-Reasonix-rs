@@ -1257,9 +1257,11 @@ dependencies = [
  "base64",
  "bcrypt",
  "bytes",
+ "chrono",
  "criterion",
  "getrandom 0.3.4",
  "hmac",
+ "http-body",
  "hyper",
  "hyper-util",
  "reasonix-agent",
@@ -1270,6 +1272,8 @@ dependencies = [
  "reasonix-session",
  "reasonix-state",
  "reasonix-tools",
+ "ring",
+ "rustls",
  "ruzstd",
  "serde",
  "serde_ignored",
@@ -1278,9 +1282,11 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
+ "tokio-rustls",
  "tokio-stream",
  "tower",
  "tracing",
+ "webpki-roots",
 ]
 
 [[package]]
