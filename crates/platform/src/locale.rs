@@ -27,8 +27,11 @@ unsafe extern "system" {
     fn GetLocaleInfoW(locale: u32, lctype: u32, buffer: *mut u16, buffer_len: i32) -> i32;
 }
 
+#[cfg(windows)]
 const LOCALE_USER_DEFAULT: u32 = 0x0400;
+#[cfg(windows)]
 const LOCALE_SISO639LANGNAME: u32 = 0x0059;
+#[cfg(windows)]
 const LOCALE_SISO3166CTRYNAME: u32 = 0x005A;
 
 /// Reads the per-user default locale as a `lang-CC` tag (for example

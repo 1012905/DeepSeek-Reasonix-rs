@@ -139,7 +139,7 @@ mod windows {
         let mut target = wide(&target(service, account));
         let mut user = wide(account);
         let mut blob = secret.as_bytes().to_vec();
-        let mut cred = CredentialW {
+        let cred = CredentialW {
             flags: 0,
             kind: CRED_TYPE_GENERIC,
             target_name: target.as_mut_ptr(),
@@ -158,7 +158,7 @@ mod windows {
         };
         // SAFETY: `target`, `user`, and `blob` outlive the call; the credential
         // copies what it needs.
-        let ok = unsafe { CredWriteW(&mut cred, 0) };
+        let ok = unsafe { CredWriteW(&cred, 0) };
         if ok == 0 {
             // SAFETY: readable after a failed write.
             Err(format!("credential write failed: {}", unsafe {
