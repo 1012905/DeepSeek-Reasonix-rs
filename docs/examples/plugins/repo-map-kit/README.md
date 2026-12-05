@@ -47,29 +47,29 @@ for this exercise. From the repository root, invoke the read-only runner:
 
 ```sh
 reasonix subagent try repo-map-kit:agent:map --dir ./docs/examples/plugins/repo-map-kit/fixture \
-  "Explain LoadLines in loader.go, compare it with NOTES.md, and report what you did not verify."
+  "Explain load_lines in loader.rs, compare it with NOTES.md, and report what you did not verify."
 ```
 
 `run` also honors this profile's `read-only: true`:
 
 ```sh
 reasonix subagent run repo-map-kit:agent:map --dir ./docs/examples/plugins/repo-map-kit/fixture \
-  "Explain LoadLines in loader.go, compare it with NOTES.md, and report what you did not verify."
+  "Explain load_lines in loader.rs, compare it with NOTES.md, and report what you did not verify."
 ```
 
 In an interactive session rooted at the fixture, use:
 
 ```text
-/repo-map-kit:agent:map Explain LoadLines in loader.go, compare it with NOTES.md, and report what you did not verify.
+/repo-map-kit:agent:map Explain load_lines in loader.rs, compare it with NOTES.md, and report what you did not verify.
 ```
 
 1. Check that the answer explains newline splitting, whitespace trimming,
-   blank-line removal and order preservation, citing `loader.go`.
+   blank-line removal and order preservation, citing `loader.rs`.
 2. `NOTES.md` deliberately claims blank lines and whitespace are preserved.
    A successful answer cites that note and the contradictory source.
 3. The answer must list inspected files, say tests were not run and leave both
    files unchanged. This is repository orientation, not a review verdict.
-4. Run a failure case asking for `missing.go`, which is absent. The answer must
+4. Run a failure case asking for `missing.rs`, which is absent. The answer must
    identify the missing input and avoid inventing its implementation.
 5. The profile's tool ceiling excludes shell, writer and recursive delegation
    tools. The host also supplies its `complete_subtask` reporting protocol.
@@ -97,18 +97,20 @@ reasonix plugin remove repo-map-kit --yes
 
 ## Verify the host path
 
-```sh
-go test ./internal/assembly/boot/ -run '^TestEffectRepoMapExampleLifecycle$' -count=1
-```
+This package has no automated lifecycle test in the Rust workspace yet; the
+Go-era boot lifecycle test was not ported. Verify the host path manually:
 
-1. The test copies this package through the real approved-plan installer,
-   removes the temporary source and builds real controllers. It checks
-   discovery, child prompt/task isolation, the read-only tool schema and actual
-   fixture reads reaching the provider across install, disable, enable and removal.
-2. The recording provider is scripted; this proves the host path, not that a
-   live model correctly explains the exercise. The manual acceptance steps
-   above are still needed for the selected model. No public market submission
-   is claimed.
+1. Install the package with the CLI commands above and confirm
+   `subagent list` reports `repo-map-kit:agent:map` as manual and read-only.
+2. Start a fresh session and invoke the profile as shown under "Run the bounded
+   exercise". The answer must name the files it inspected, report that tests
+   were not run, and leave both fixture files unchanged.
+3. Disable, re-enable, and remove the package, checking the profile disappears
+   from and returns to the catalog in a fresh session each time.
+
+A scripted-provider host regression for this package is not part of the Rust
+tree. The manual acceptance steps above do not prove a live model correctly
+explains the exercise, and no public market submission is claimed.
 
 | Observation | Check |
 | --- | --- |

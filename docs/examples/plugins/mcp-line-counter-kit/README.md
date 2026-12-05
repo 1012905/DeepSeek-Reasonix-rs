@@ -7,29 +7,37 @@ reviewed: 2026-10-01
 
 # A local stdio MCP package
 
-This native plugin bundles a small Go MCP server. It exposes one tool,
+This native plugin bundles a small Rust MCP server. It exposes one tool,
 `count_lines`, that counts lines in text supplied by its caller. It does not
 read files, write files, use credentials, or access the network.
 
-The server uses only the Go standard library; it is separate from the Reasonix extension
-SDK and declares no extension runtime, skills, hooks, or themes.
+The server depends only on `serde_json`; it is separate from the Reasonix
+extension SDK and declares no extension runtime, skills, hooks, or themes.
 
 ## Build and check the server
 
-From this example directory, with Go installed:
+From this example directory, with a Rust toolchain (`cargo`) installed:
 
 ```sh
+cargo test
+cargo build --release
+```
+
+Place the release binary in `bin/` so the manifest can find it:
+
+```sh
+# Windows (PowerShell)
+New-Item -ItemType Directory -Force bin
+Copy-Item target\release\line-counter.exe bin\line-counter.exe
+
+# macOS / Linux
 mkdir -p bin
-go test main.go main_test.go
-go build -o bin/line-counter.exe main.go
+install -m 755 target/release/line-counter bin/line-counter.exe
 ```
 
 The same output filename works on macOS, Linux, and Windows: `.exe` is a
-required suffix on Windows and an ordinary filename suffix elsewhere.
-
-In PowerShell, create the directory with
-`New-Item -ItemType Directory -Force bin`, then run the same Go commands.
-Build on the machine that will run the server; a binary for another OS or
+required suffix on Windows and an ordinary filename suffix elsewhere. Build
+on the machine that will run the server; a binary for another OS or
 architecture cannot be launched there.
 
 The manifest's `${REASONIX_PLUGIN_ROOT}` points at the installed or linked
@@ -81,7 +89,7 @@ reasonix plugin install . --link --replace --yes
 ```
 
 Keep the source directory in place while linked. Rebuild the binary after
-editing Go source.
+editing the Rust source.
 
 Restart the Reasonix session to load the new binary;
 changing an executable on disk does not replace a child already running.
@@ -119,8 +127,8 @@ CRLF input follows the same count
 because the separator is the newline character. This is a record count,
 not a word count or a count of visual wrapped lines.
 
-Ordinary model configuration and tool authorization still apply. The
-offline tests use a scripted provider and do not establish that a live
+Ordinary model configuration and tool authorization still apply. This crate's
+unit checks and the host's in-process peer tests do not establish that a live
 model chose the right tool or interpreted a user's task correctly.
 
 ## Disable, restore, and remove
@@ -149,12 +157,12 @@ on stderr: a banner or debug print on stdout corrupts the JSON-RPC stream.
 Malformed JSON, unknown methods, and invalid tool arguments receive JSON-RPC
 errors.
 
-The input scanner has a 1 MiB limit. The process exits with a stderr
-diagnostic when reading or writing the stream fails.
+The example processes one newline-delimited request per line. The process
+exits with a stderr diagnostic when reading or writing the stream fails.
 
-The host regression builds this exact server offline, copies the package
-through an approved install plan, deletes the original source, and checks
-discovery and tool output at the provider boundary across its lifecycle.
+The Rust host-side MCP lifecycle coverage lives in `crates/ext/tests` against
+an in-process peer; it does not bundle this example server. Verify this
+package's connection and tool call manually as described above.
 
-These tests validate the local package path; they do not publish an MCP
-registry entry or verify a downloadable release for every platform.
+This example does not publish an MCP registry entry or verify a downloadable
+release for every platform.

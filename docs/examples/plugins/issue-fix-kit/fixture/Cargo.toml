@@ -1,0 +1,10 @@
+[package]
+name = "issue-fix-fixture"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Standalone exercise fixture. It is intentionally not a member of the kernel
+# Cargo workspace: `cargo test` here runs only this crate's exercise tests.
+
+[workspace]

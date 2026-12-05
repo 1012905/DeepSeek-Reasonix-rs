@@ -45,13 +45,16 @@ reasonix plugin show review-context-kit
    history, subject to normal context management.
 4. Create a new session with `/new`. The next user turn receives a fresh copy
    of the reference. Installation alone does not send a provider request.
-5. The repository effect test records actual provider requests through
-   `boot.Build`; it checks the newest user message on each turn, including
-   session rotation. A live model's review quality requires separate evaluation.
+5. This package has no automated lifecycle test in the Rust workspace yet;
+   the Go-era boot effect test was not ported. Verify delivery manually:
 
-```sh
-go test ./internal/assembly/boot/ -run '^TestEffectReviewContextExampleLifecycle$' -count=1
-```
+   - Send a first prompt in a new session and confirm the reference text
+     reaches that turn's user message inside
+     `<hook-context event="SessionStart">`.
+   - Resend in the same session to check no second copy is appended.
+   - Use `/new` to confirm a fresh copy arrives in the next session.
+
+   A live model's review quality requires separate evaluation.
 
 ## Edit and replace
 

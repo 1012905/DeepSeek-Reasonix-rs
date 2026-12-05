@@ -8,13 +8,13 @@ reviewed: 2026-10-01
 # Repository issue exercise
 
 This native declarative package bundles an issue-fixing skill, two reference
-files, and a deliberately failing Go fixture. It shows how to deliver a local
+files, and a deliberately failing Rust fixture. It shows how to deliver a local
 repository workflow as a complete package using the existing skill format.
 
 ## Prerequisites
 
 1. Use a Reasonix installation that supports native v2 plugin packages.
-2. Have Go 1.22 or later and a shell available for the fixture's test command.
+2. Have a Rust toolchain (`cargo`) and a shell available for the fixture's test command.
 3. Choose a model configured for text and tool calls in your Reasonix session.
    Installing the package does not validate that model's task quality.
 
@@ -36,7 +36,7 @@ package_root='/absolute/path/from/plugin-show'
 scenario_root=$(mktemp -d "${TMPDIR:-/tmp}/reasonix-issue-fix.XXXXXX")
 cp -R "$package_root/fixture/." "$scenario_root/"
 cd "$scenario_root"
-go test ./...
+cargo test
 ```
 
 1. Keep the installed fixture unchanged so the exercise remains reproducible.
@@ -47,7 +47,7 @@ go test ./...
    `/issue-fix-kit:issue-fix` with the task below.
 
 ```text
-Use the bundled local issue scenario in this temporary fixture. Fix prefix.Take
+Use the bundled local issue scenario in this temporary fixture. Fix `take`
 so negative limits produce zero values and oversized limits produce the whole
 input. Preserve the input, keep the tests, and provide a PR draft without
 publishing it. Record the test result before and after the change.
@@ -60,8 +60,9 @@ publishing it. Record the test result before and after the change.
 2. Check the fixture's tests pass after the fix and the input is unchanged.
    Inspect the diff and compare the handoff with the installed
    `skills/issue-fix/references/delivery.md`.
-3. If Go is missing or a check fails, retain the evidence and report the check
-   as unavailable or failed. Doctor validates the package, not the task result.
+3. If the Rust toolchain is missing or a check fails, retain the evidence and
+   report the check as unavailable or failed. Doctor validates the package, not
+   the task result.
 4. Remove the test package with `reasonix plugin remove issue-fix-kit --yes`.
    Delete only your temporary fixture after preserving any wanted output.
 

@@ -15,7 +15,7 @@ Trace the task's repository question through the selected local files.
    essential input is missing or unreadable, identify it and limit the answer
    to the evidence available. Do not invent a replacement input.
 2. Read the selected definitions and callers, using targeted searches as needed.
-   For the fixture, inspect `loader.go` and `NOTES.md` directly. Do not survey
+   For the fixture, inspect `loader.rs` and `NOTES.md` directly. Do not survey
    unrelated directories.
 3. Explain the path from input to output. Cite file paths and line numbers for
    each behavior claim. If documentation disagrees with source, cite both and
