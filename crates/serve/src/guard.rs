@@ -78,6 +78,12 @@ mod tests {
         };
         assert!(status.read_only);
         assert_eq!(status.found, Some(99));
-        assert!(status.message.as_ref().unwrap().contains("newer Reasonix version"));
+        assert!(
+            status
+                .message
+                .as_ref()
+                .unwrap()
+                .contains("newer Reasonix version")
+        );
     }
 }

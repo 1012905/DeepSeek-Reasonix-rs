@@ -937,7 +937,10 @@ mod tests {
                 ("LOCALAPPDATA", "C:\\Users\\u\\AppData\\Local"),
             ]
         } else if cfg!(target_os = "macos") {
-            &[("REASONIX_RS_HOME", "/home/u/.reasonix"), ("HOME", "/users/u")]
+            &[
+                ("REASONIX_RS_HOME", "/home/u/.reasonix"),
+                ("HOME", "/users/u"),
+            ]
         } else {
             &[
                 ("REASONIX_RS_HOME", "/home/u/.reasonix"),
@@ -1158,11 +1161,14 @@ mod tests {
     #[test]
     fn a_relocation_and_its_clear_are_round_trips() {
         // storage_roots_test.go TestClearingAStorageDirRestoresTheDefault.
-        if ["REASONIX_RS_STATE_HOME", "REASONIX_RS_HOME"].iter().any(|name| {
-            std::env::var(name)
-                .map(|value| !value.trim().is_empty())
-                .unwrap_or(false)
-        }) {
+        if ["REASONIX_RS_STATE_HOME", "REASONIX_RS_HOME"]
+            .iter()
+            .any(|name| {
+                std::env::var(name)
+                    .map(|value| !value.trim().is_empty())
+                    .unwrap_or(false)
+            })
+        {
             // Under a pinned home the setters refuse by design; that path has
             // its own test above.
             return;

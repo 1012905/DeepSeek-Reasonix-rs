@@ -232,18 +232,15 @@ impl CoexistenceReport {
 /// Probes a same-machine install and process coexistence. Process names and
 /// install candidates are supplied by the caller so this stays testable and
 /// platform-neutral.
-pub fn probe_coexistence(
-    running: &[String],
-    install_candidates: &[PathBuf],
-) -> CoexistenceReport {
+pub fn probe_coexistence(running: &[String], install_candidates: &[PathBuf]) -> CoexistenceReport {
     let other_installed = install_candidates
         .iter()
         .any(|path| !path.as_os_str().is_empty() && path.exists());
     let other_running = running.iter().any(|name| {
         let normalized = name.trim().to_ascii_lowercase();
-        UPSTREAM_BINARY_NAMES.iter().any(|upstream| {
-            normalized == *upstream || normalized == format!("{upstream}.exe")
-        })
+        UPSTREAM_BINARY_NAMES
+            .iter()
+            .any(|upstream| normalized == *upstream || normalized == format!("{upstream}.exe"))
     });
     CoexistenceReport {
         other_installed,
@@ -399,10 +396,12 @@ pub fn restore_backup(record: &BackupRecord) -> Result<(), GuardError> {
             backup: record.dir.to_string_lossy().into_owned(),
             message: error.to_string(),
         })?,
-        Err(error) => return Err(GuardError::Rollback {
-            backup: record.dir.to_string_lossy().into_owned(),
-            message: error.to_string(),
-        }),
+        Err(error) => {
+            return Err(GuardError::Rollback {
+                backup: record.dir.to_string_lossy().into_owned(),
+                message: error.to_string(),
+            });
+        }
     };
     if manifest.manifest_schema > MANIFEST_SCHEMA {
         return Err(GuardError::Rollback {
@@ -555,7 +554,10 @@ mod tests {
         let mut vars = BTreeMap::new();
         #[cfg(windows)]
         {
-            vars.insert("USERPROFILE".to_owned(), home.to_string_lossy().into_owned());
+            vars.insert(
+                "USERPROFILE".to_owned(),
+                home.to_string_lossy().into_owned(),
+            );
             vars.insert("APPDATA".to_owned(), config.to_string_lossy().into_owned());
             vars.insert(
                 "LOCALAPPDATA".to_owned(),
@@ -640,7 +642,9 @@ mod tests {
         let root = home(&binding);
         std::fs::write(root.join("config.toml"), "language = \"en\"\n").unwrap();
 
-        let first = backup_before_migration(&binding).unwrap().expect("first backup");
+        let first = backup_before_migration(&binding)
+            .unwrap()
+            .expect("first backup");
         let second = backup_before_migration(&binding).unwrap();
         assert!(second.is_none(), "second run must not snapshot again");
         assert_eq!(backup_dirs(&root).len(), 1, "no duplicate backup directory");
@@ -657,17 +661,16 @@ mod tests {
         let report = probe_root(&binding);
         assert!(report.entries.iter().any(|e| e.rel == "legacy/config.json"));
         let record = backup_before_migration(&binding).unwrap();
-        assert!(record.is_some(), "an unreadable legacy source must not abort backup");
+        assert!(
+            record.is_some(),
+            "an unreadable legacy source must not abort backup"
+        );
     }
 
     #[test]
     fn a_newer_config_schema_enters_read_only_and_refuses_writes() {
         let (binding, _keep) = setup();
-        std::fs::write(
-            home(&binding).join("config.toml"),
-            "config_version = 99\n",
-        )
-        .unwrap();
+        std::fs::write(home(&binding).join("config.toml"), "config_version = 99\n").unwrap();
 
         let verdict = assess_schema(&binding);
         let reason = verdict.read_only_reason().expect("read-only verdict");
@@ -730,10 +733,7 @@ mod tests {
 
     #[test]
     fn the_own_host_binary_name_is_not_an_upstream_process() {
-        let report = probe_coexistence(
-            &["reasonix-studio-host.exe".to_owned()],
-            &[],
-        );
+        let report = probe_coexistence(&["reasonix-studio-host.exe".to_owned()], &[]);
         assert!(!report.other_running);
         assert!(!report.present());
     }

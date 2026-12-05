@@ -158,7 +158,10 @@ pub fn os_cache_base_in(env: &DirEnv) -> PathBuf {
     if cfg!(windows)
         && let Some(home) = env.home()
     {
-        return home.join("AppData").join("Local").join(HOME_DIR_NAME_WINDOWS);
+        return home
+            .join("AppData")
+            .join("Local")
+            .join(HOME_DIR_NAME_WINDOWS);
     }
     PathBuf::new()
 }
@@ -171,7 +174,10 @@ pub fn default_home_dir_in(env: &DirEnv) -> PathBuf {
             return dir.join(HOME_DIR_NAME_WINDOWS);
         }
         return match env.home() {
-            Some(home) => home.join("AppData").join("Roaming").join(HOME_DIR_NAME_WINDOWS),
+            Some(home) => home
+                .join("AppData")
+                .join("Roaming")
+                .join(HOME_DIR_NAME_WINDOWS),
             None => PathBuf::new(),
         };
     }

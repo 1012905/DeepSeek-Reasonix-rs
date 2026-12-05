@@ -248,15 +248,12 @@ fn init_hint() -> CliOutcome {
 /// Parsing is pure; the copy runs post-dispatch in [`crate::run_with_build_info`].
 fn import_command(rest: &[String]) -> CliOutcome {
     match crate::import::parse_import_args(rest) {
-        Ok(options) => CliOutcome::new(
-            String::new(),
-            String::new(),
-            0,
-            Route::Import { options },
-        ),
+        Ok(options) => CliOutcome::new(String::new(), String::new(), 0, Route::Import { options }),
         Err(message) => CliOutcome::new(
             String::new(),
-            format!("{message}\n\nusage: reasonix-rs import [--from <dir>] [--dry-run] [--only <category,...>]\n"),
+            format!(
+                "{message}\n\nusage: reasonix-rs import [--from <dir>] [--dry-run] [--only <category,...>]\n"
+            ),
             crate::exit_codes::USAGE,
             Route::Unknown {
                 command: "import".to_owned(),

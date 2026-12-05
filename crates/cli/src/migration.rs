@@ -63,7 +63,9 @@ pub fn run_legacy_config_migration(root: &RootEnv, warn: &mut dyn FnMut(&str)) {
     let backup = match reasonix_config::backup_before_migration(root) {
         Ok(record) => record,
         Err(error) => {
-            warn(&format!("warning: pre-migration backup failed: {error}; skipping migration"));
+            warn(&format!(
+                "warning: pre-migration backup failed: {error}; skipping migration"
+            ));
             return;
         }
     };

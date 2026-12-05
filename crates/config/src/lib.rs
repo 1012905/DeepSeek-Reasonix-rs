@@ -138,7 +138,7 @@ pub use edit_lock::{
 pub use environment::EnvironmentSection;
 pub use guard::{
     BackupEntryRecord, BackupRecord, CoexistenceReport, GuardError, GuardState, ProbeEntry,
-    ProbeReport, ReadOnlyReason, SchemaVerdict, assess_schema, assert_root_writable,
+    ProbeReport, ReadOnlyReason, SchemaVerdict, assert_root_writable, assess_schema,
     backup_before_migration, coexistence_notice_pending, mark_coexistence_notice_shown,
     probe_coexistence, probe_root, restore_backup,
 };

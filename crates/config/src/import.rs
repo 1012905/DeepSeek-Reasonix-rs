@@ -346,7 +346,10 @@ mod tests {
         let mut vars = BTreeMap::new();
         #[cfg(windows)]
         {
-            vars.insert("USERPROFILE".to_owned(), home.to_string_lossy().into_owned());
+            vars.insert(
+                "USERPROFILE".to_owned(),
+                home.to_string_lossy().into_owned(),
+            );
             vars.insert("APPDATA".to_owned(), home.to_string_lossy().into_owned());
             vars.insert(
                 "LOCALAPPDATA".to_owned(),
@@ -356,7 +359,10 @@ mod tests {
         #[cfg(not(windows))]
         {
             vars.insert("HOME".to_owned(), home.to_string_lossy().into_owned());
-            vars.insert("XDG_CONFIG_HOME".to_owned(), home.to_string_lossy().into_owned());
+            vars.insert(
+                "XDG_CONFIG_HOME".to_owned(),
+                home.to_string_lossy().into_owned(),
+            );
             vars.insert(
                 "XDG_CACHE_HOME".to_owned(),
                 home.join("cache").to_string_lossy().into_owned(),
@@ -394,7 +400,13 @@ mod tests {
         assert!(report.imported_count() >= 4);
         assert!(dest_root.join("config.toml").exists());
         assert!(dest_root.join(".env").exists());
-        assert!(dest_root.join("sessions").join("sess-1").join("rec-1.jsonl").exists());
+        assert!(
+            dest_root
+                .join("sessions")
+                .join("sess-1")
+                .join("rec-1.jsonl")
+                .exists()
+        );
         // Source is untouched by the copy.
         assert_eq!(
             fs::read_to_string(src.join("config.toml")).unwrap(),
@@ -465,10 +477,18 @@ mod tests {
             .skipped
             .iter()
             .any(|item| item.category == Category::Config);
-        assert!(config_skipped, "config category should be held back: {report:?}");
+        assert!(
+            config_skipped,
+            "config category should be held back: {report:?}"
+        );
         assert!(!dest.dir(RootId::Home).join("config.toml").exists());
         // Non-config history still imports.
-        assert!(report.imported.iter().any(|item| item.category == Category::Sessions));
+        assert!(
+            report
+                .imported
+                .iter()
+                .any(|item| item.category == Category::Sessions)
+        );
     }
 
     #[test]
@@ -487,7 +507,12 @@ mod tests {
         assert_eq!(second.imported.len(), 0);
         assert!(second.skipped_count() >= first_imported);
         // Destination layout unchanged after the second pass.
-        assert!(dest.dir(RootId::Home).join("sessions").join("sess-1").exists());
+        assert!(
+            dest.dir(RootId::Home)
+                .join("sessions")
+                .join("sess-1")
+                .exists()
+        );
     }
 
     #[test]

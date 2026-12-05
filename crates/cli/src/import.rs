@@ -76,11 +76,13 @@ pub fn execute(opts: &ImportCliOptions) -> (String, String, i32) {
         Some(dir) => std::path::PathBuf::from(dir),
         None => match reasonix_config::detected_sources().into_iter().next() {
             Some(first) => first,
-            None => return (
-                String::new(),
-                "no source install found; pass --from <dir>\n".to_owned(),
-                crate::exit_codes::USAGE,
-            ),
+            None => {
+                return (
+                    String::new(),
+                    "no source install found; pass --from <dir>\n".to_owned(),
+                    crate::exit_codes::USAGE,
+                );
+            }
         },
     };
 

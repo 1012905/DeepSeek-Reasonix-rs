@@ -226,7 +226,10 @@ mod tests {
         assert!(std::env::var_os("REASONIX_RS_STATE_HOME").is_none());
         assert!(std::env::var_os("REASONIX_RS_CACHE_HOME").is_none());
         drop(isolation);
-        assert_eq!(std::env::var("REASONIX_RS_HOME").unwrap(), "/inherited/home");
+        assert_eq!(
+            std::env::var("REASONIX_RS_HOME").unwrap(),
+            "/inherited/home"
+        );
         assert_eq!(
             std::env::var("REASONIX_RS_STATE_HOME").unwrap(),
             "/inherited/state"
