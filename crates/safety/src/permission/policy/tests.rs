@@ -396,3 +396,23 @@ fn compound_bash_decisions() {
     // carry yet; the AST engine slice unignores these.
     let _ = cmd_args("git status");
 }
+
+#[test]
+fn empty_or_unknown_mode_defaults_to_ask_not_allow() {
+    // An empty or unrecognized permission mode string must not land on Allow:
+    // the conservative fallback for an unmatched writer is Ask.
+    assert_eq!(Policy::new("", &[], &[], &[]).mode, Decision::Ask);
+    assert_eq!(Policy::new("nope", &[], &[], &[]).mode, Decision::Ask);
+
+    let p = Policy::new("", &[], &[], &[]);
+    // A declared reader still defaults to Allow.
+    assert_eq!(
+        p.decide("grep", true, &raw(r#"{"pattern":"x"}"#)),
+        Decision::Allow
+    );
+    // An unmatched writer falls back to the Ask mode, not to Allow.
+    assert_eq!(
+        p.decide("write_file", false, &raw(r#"{"path":"/a"}"#)),
+        Decision::Ask
+    );
+}

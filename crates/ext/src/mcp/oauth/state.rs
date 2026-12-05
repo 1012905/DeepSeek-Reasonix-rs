@@ -30,7 +30,7 @@ pub const OAUTH_STATE_VERSION: i32 = 1;
 pub const OAUTH_EXPIRY_MARGIN_SECONDS: i64 = 30;
 
 /// Reasonix-owned authorization state for one MCP server.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OAuthState {
     #[serde(default)]
     pub version: i32,
@@ -66,6 +66,27 @@ pub struct OAuthState {
         deserialize_with = "deserialize_timestamp"
     )]
     pub expiry: Option<DateTime<Utc>>,
+}
+
+impl std::fmt::Debug for OAuthState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OAuthState")
+            .field("version", &self.version)
+            .field("resource", &self.resource)
+            .field("issuer", &self.issuer)
+            .field("authorization_endpoint", &self.authorization_endpoint)
+            .field("token_endpoint", &self.token_endpoint)
+            .field("registration_endpoint", &self.registration_endpoint)
+            .field("client_id", &self.client_id)
+            .field("client_secret", &"[redacted]")
+            .field("token_endpoint_auth_method", &self.token_endpoint_auth_method)
+            .field("scope", &self.scope)
+            .field("access_token", &"[redacted]")
+            .field("refresh_token", &"[redacted]")
+            .field("token_type", &self.token_type)
+            .field("expiry", &self.expiry)
+            .finish()
+    }
 }
 
 /// Writes a timestamp the way the Go wire format does: RFC 3339 in UTC.
@@ -337,6 +358,24 @@ mod tests {
         assert_eq!(loaded.resource, "https://mcp.example.test");
         assert_eq!(loaded.client_id, "cid");
         assert_eq!(loaded.access_token, "token");
+    }
+
+    #[test]
+    fn debug_output_redacts_tokens_and_client_secret() {
+        let state = OAuthState {
+            version: 1,
+            resource: "https://mcp.example.test".to_owned(),
+            client_id: "cid".to_owned(),
+            client_secret: "supersecret-client-secret".to_owned(),
+            access_token: "access-token-abc-123".to_owned(),
+            refresh_token: "refresh-token-xyz-789".to_owned(),
+            ..OAuthState::default()
+        };
+        let debug = format!("{state:?}");
+        assert!(!debug.contains("supersecret-client-secret"));
+        assert!(!debug.contains("access-token-abc-123"));
+        assert!(!debug.contains("refresh-token-xyz-789"));
+        assert!(debug.contains("cid"), "non-secret identity still renders");
     }
 
     #[test]

@@ -13,7 +13,7 @@
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc::{self, Sender};
@@ -118,43 +118,6 @@ impl Default for StdioOptions {
     }
 }
 
-/// Lexically normalizes a path, collapsing `.` and `..` without touching the
-/// filesystem. A leading absolute prefix (Windows drive, root) is preserved.
-fn normalize_lexical(path: &Path) -> PathBuf {
-    let mut parts: Vec<std::ffi::OsString> = Vec::new();
-    for comp in path.components() {
-        match comp {
-            Component::RootDir | Component::Prefix(_) => {
-                parts.push(comp.as_os_str().to_os_string());
-            }
-            Component::CurDir => {}
-            Component::ParentDir => {
-                parts.pop();
-            }
-            Component::Normal(seg) => parts.push(seg.to_os_string()),
-        }
-    }
-    let mut out = PathBuf::new();
-    for part in parts {
-        out.push(part);
-    }
-    out
-}
-
-/// Whether `child` resolves lexically inside `root`, at a segment boundary so
-/// a sibling prefix (`root` vs `root-evil`) cannot match.
-fn is_within(root: &Path, child: &Path) -> bool {
-    let root = normalize_lexical(root);
-    let child = normalize_lexical(child);
-    if child == root {
-        return true;
-    }
-    let root_components: Vec<_> = root.components().collect();
-    let child_components: Vec<_> = child.components().collect();
-    child_components.len() > root_components.len()
-        && child_components[..root_components.len()] == root_components
-}
-
 /// The path token carried by an argument, if the argument names a path rather
 /// than a flag or bare identifier. `--key=value` is inspected at the value; a
 /// token with a directory separator or a leading `~` counts as a path. Bare
@@ -180,9 +143,28 @@ fn resolve_under(root: &Path, candidate: &Path) -> PathBuf {
     }
 }
 
+/// Maps a guard refusal to the plugin's typed path error. An unreadable
+/// candidate is refused too: the host cannot prove it stays inside.
+fn guard_invalid(
+    plugin: &str,
+    message: String,
+    err: reasonix_core::pathguard::PathGuardError,
+) -> StdioError {
+    match err {
+        reasonix_core::pathguard::PathGuardError::Escapes { .. }
+        | reasonix_core::pathguard::PathGuardError::Unreadable { .. } => {
+            StdioError::InvalidPath {
+                plugin: plugin.to_owned(),
+                message,
+            }
+        }
+    }
+}
+
 /// Refuses a `dir` or argument path that escapes the workspace root. An empty
 /// workspace root keeps the inherited cwd and skips containment, mirroring the
-/// unconfined zero value.
+/// unconfined zero value. The lexical check is followed by a real-path check
+/// so a symlink pointing outside the root cannot slip past segment matching.
 fn validate_workspace_paths(options: &StdioOptions) -> Result<(), StdioError> {
     let root = Path::new(options.workspace_root.as_str());
     if root.as_os_str().is_empty() {
@@ -190,31 +172,33 @@ fn validate_workspace_paths(options: &StdioOptions) -> Result<(), StdioError> {
     }
     if !options.dir.trim().is_empty() {
         let resolved = resolve_under(root, Path::new(options.dir.as_str()));
-        if !is_within(root, &resolved) {
-            return Err(StdioError::InvalidPath {
-                plugin: options.name.clone(),
-                message: format!(
+        reasonix_core::pathguard::real_within(root, &resolved).map_err(|err| {
+            guard_invalid(
+                &options.name,
+                format!(
                     "working directory {} escapes the workspace root {}",
                     options.dir,
                     root.display()
                 ),
-            });
-        }
+                err,
+            )
+        })?;
     }
     for arg in &options.args {
         let Some(token) = path_token(arg) else {
             continue;
         };
         let resolved = resolve_under(root, Path::new(token));
-        if !is_within(root, &resolved) {
-            return Err(StdioError::InvalidPath {
-                plugin: options.name.clone(),
-                message: format!(
+        reasonix_core::pathguard::real_within(root, &resolved).map_err(|err| {
+            guard_invalid(
+                &options.name,
+                format!(
                     "argument {arg} escapes the workspace root {}",
                     root.display()
                 ),
-            });
-        }
+                err,
+            )
+        })?;
     }
     Ok(())
 }
@@ -903,5 +887,54 @@ mod tests {
         assert_eq!(progress_key(Some(&json!({"progressToken": "t1"}))), "t1");
         assert_eq!(progress_key(Some(&json!({"progressToken": 7}))), "7");
         assert_eq!(progress_key(Some(&json!({}))), "");
+    }
+
+    #[test]
+    fn escaping_dir_and_argument_paths_are_refused_before_spawn() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path().to_str().unwrap().to_owned();
+
+        let opts = StdioOptions {
+            name: "demo".into(),
+            command: "node".into(),
+            dir: "../../etc".into(),
+            workspace_root: root.clone(),
+            ..Default::default()
+        };
+        let err = validate_workspace_paths(&opts).expect_err("dir escape refused");
+        assert!(matches!(err, StdioError::InvalidPath { .. }));
+
+        let opts = StdioOptions {
+            name: "demo".into(),
+            command: "node".into(),
+            args: vec!["--config".into(), "/etc/passwd".into()],
+            workspace_root: root,
+            ..Default::default()
+        };
+        let err = validate_workspace_paths(&opts).expect_err("arg escape refused");
+        assert!(matches!(err, StdioError::InvalidPath { .. }));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_inside_workspace_pointing_outside_is_refused() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path().join("ws");
+        std::fs::create_dir_all(&root).expect("root dir");
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(&outside).expect("outside dir");
+        symlink(&outside, &root.join("link")).expect("symlink");
+
+        let opts = StdioOptions {
+            name: "demo".into(),
+            command: "node".into(),
+            dir: "link".into(),
+            workspace_root: root.to_str().unwrap().to_owned(),
+            ..Default::default()
+        };
+        let err = validate_workspace_paths(&opts).expect_err("symlink escape refused");
+        assert!(matches!(err, StdioError::InvalidPath { .. }));
     }
 }

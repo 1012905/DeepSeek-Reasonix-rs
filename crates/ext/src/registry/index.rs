@@ -448,6 +448,14 @@ mod tests {
     }
 
     #[test]
+    fn rejects_negative_or_non_integer_file_size() {
+        let bad = fixture_index().replace("\"size\": 12", "\"size\": -1");
+        assert!(parse_index(bad.as_bytes()).is_err());
+        let bad = fixture_index().replace("\"size\": 12", "\"size\": \"12\"");
+        assert!(parse_index(bad.as_bytes()).is_err());
+    }
+
+    #[test]
     fn too_new_follows_the_go_admission_rules() {
         assert!(too_new("1.0.0", "0.9.0"));
         assert!(!too_new("1.0.0", "1.0.0"));
