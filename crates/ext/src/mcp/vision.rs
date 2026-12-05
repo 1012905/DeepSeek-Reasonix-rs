@@ -25,12 +25,7 @@ const MAX_DECODE_PIXELS: u64 = 50_000_000;
 
 /// Mime types a provider request may carry (mirrors the tool-result allow
 /// list; the judge never accepts a format outside this set).
-const ACCEPTED: [&str; 4] = [
-    "image/jpeg",
-    "image/png",
-    "image/gif",
-    "image/webp",
-];
+const ACCEPTED: [&str; 4] = ["image/jpeg", "image/png", "image/gif", "image/webp"];
 
 /// Names the media type the bytes actually are, or `""` when they are not one
 /// of the four accepted formats. It reads the content signature, never the
@@ -42,7 +37,11 @@ pub fn detect_mime(raw: &[u8]) -> &'static str {
     if raw.len() >= 3 && raw[0] == 0xFF && raw[1] == 0xD8 && raw[2] == 0xFF {
         return "image/jpeg";
     }
-    if raw.len() >= 6 && &raw[..3] == b"GIF" && (raw[3] == b'8' && raw[4] == b'7' || raw[4] == b'9') && raw[5] == b'a' {
+    if raw.len() >= 6
+        && &raw[..3] == b"GIF"
+        && (raw[3] == b'8' && raw[4] == b'7' || raw[4] == b'9')
+        && raw[5] == b'a'
+    {
         return "image/gif";
     }
     if raw.len() >= 12 && &raw[..4] == b"RIFF" && &raw[8..12] == b"WEBP" {
@@ -154,7 +153,8 @@ fn webp_dimensions(raw: &[u8]) -> Option<(u32, u32)> {
                 return None;
             }
             let width = u32::from_le_bytes([raw[data + 8], raw[data + 9], raw[data + 10], 0]) + 1;
-            let height = u32::from_le_bytes([raw[data + 11], raw[data + 12], raw[data + 13], 0]) + 1;
+            let height =
+                u32::from_le_bytes([raw[data + 11], raw[data + 12], raw[data + 13], 0]) + 1;
             Some((width, height))
         }
         // VP8L lossless packs width/height into 14-bit LE words; the lossless
@@ -174,10 +174,15 @@ impl ImageJudge for ProductionImageJudge {
     fn fit(&self, raw: &[u8], _declared_mime: &str) -> Result<(Vec<u8>, String), String> {
         let mime = detect_mime(raw);
         if mime.is_empty() {
-            return Err("image does not fit the vision budget: bytes are not an accepted image format".to_owned());
+            return Err(
+                "image does not fit the vision budget: bytes are not an accepted image format"
+                    .to_owned(),
+            );
         }
         if !ACCEPTED.contains(&mime) {
-            return Err(format!("image does not fit the vision budget: no decoder for {mime} here"));
+            return Err(format!(
+                "image does not fit the vision budget: no decoder for {mime} here"
+            ));
         }
         let Some((width, height)) = header_dimensions(raw, mime) else {
             return Err(format!(
@@ -260,7 +265,9 @@ mod tests {
     #[test]
     fn garbage_bytes_are_refused_behind_a_failure_phrase() {
         let judge = ProductionImageJudge;
-        let err = judge.fit(b"not an image at all", "image/png").expect_err("refused");
+        let err = judge
+            .fit(b"not an image at all", "image/png")
+            .expect_err("refused");
         assert!(err.contains("accepted image format"), "{err}");
     }
 

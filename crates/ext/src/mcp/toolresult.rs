@@ -164,9 +164,7 @@ pub fn parse_tool_result(
 ///
 /// This is the production entry point; [`parse_tool_result`] accepts an
 /// injected judge for tests and host overrides.
-pub fn parse_tool_result_default(
-    raw: &[u8],
-) -> Result<ParsedToolResult, ToolResultError> {
+pub fn parse_tool_result_default(raw: &[u8]) -> Result<ParsedToolResult, ToolResultError> {
     parse_tool_result(raw, &super::vision::ProductionImageJudge)
 }
 
@@ -386,7 +384,11 @@ mod tests {
         let res = format!(r#"{{"content":[{}]}}"#, image_item("image/png", &garbage));
         let result = parse_tool_result(res.as_bytes(), &judge).expect("parses");
         assert!(result.images.is_empty());
-        assert!(result.text.contains("accepted image format"), "{:?}", result.text);
+        assert!(
+            result.text.contains("accepted image format"),
+            "{:?}",
+            result.text
+        );
     }
 
     #[test]

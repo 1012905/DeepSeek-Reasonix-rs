@@ -350,15 +350,9 @@ mod tests {
         let home = tempfile::tempdir().expect("temp home");
         let bin = home.path().join(".cargo\\bin");
         std::fs::create_dir_all(&bin).expect("bin dir");
-        let env = vec![(
-            "USERPROFILE".into(),
-            home.path().display().to_string(),
-        )];
+        let env = vec![("USERPROFILE".into(), home.path().display().to_string())];
         let dirs = fallback_path_dirs(&env);
-        assert!(
-            dirs.iter().any(|d| d.ends_with(".cargo\\bin")),
-            "{dirs:?}"
-        );
+        assert!(dirs.iter().any(|d| d.ends_with(".cargo\\bin")), "{dirs:?}");
         assert!(dirs.iter().all(|d| Path::new(d).is_dir()), "{dirs:?}");
     }
 
@@ -372,10 +366,7 @@ mod tests {
         std::fs::write(&shim, "@echo off\r\n").expect("shim");
         let env = vec![
             ("PATH".into(), String::new()),
-            (
-                "USERPROFILE".into(),
-                home.path().display().to_string(),
-            ),
+            ("USERPROFILE".into(), home.path().display().to_string()),
         ];
         let resolved = resolve_executable("demo", "node", None, &env).expect("fallback lookup");
         // PATHEXT casing can differ from the on-disk name; Windows paths are
