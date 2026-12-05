@@ -25,6 +25,12 @@ updates:
       # call it. Revisit when upstream fixes the range implementation.
       - dependency-name: "jsdom"
         update-types: ["version-update:semver-major"]
+      # vue-tsc 3.3.14 (the type-check driver `npm run typecheck` uses)
+      # imports `typescript/lib/tsc`, which TypeScript 7 no longer exports, so
+      # the loader throws ERR_PACKAGE_PATH_NOT_EXPORTED before any check runs.
+      # Re-enable once vue-tsc ships TypeScript 7 support.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
     groups:
       npm:
         patterns: ["*"]
