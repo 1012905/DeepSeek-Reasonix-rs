@@ -47,6 +47,7 @@ pub mod rawjson;
 pub mod receipt_store;
 pub mod recovery_policy;
 pub mod redact;
+pub mod registry;
 pub mod replace;
 pub mod rpcwire;
 pub mod runtime;
