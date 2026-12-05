@@ -1136,7 +1136,7 @@ fn write_history_transcript(path: &std::path::Path, rows: &[(&str, &str)]) {
 }
 
 #[tokio::test]
-async fn resumed_history_reaches_the_provider_request_in_order() {
+async fn opening_a_saved_transcript_replays_it_into_the_first_request() {
     let tmp = tempfile::tempdir().expect("tmp");
     let workspace = tmp.path().join("proj");
     std::fs::create_dir_all(&workspace).unwrap();
