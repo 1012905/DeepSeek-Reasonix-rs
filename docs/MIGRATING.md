@@ -68,7 +68,7 @@ Where 1.x keeps a conversation depends on the 1.x version that last saved it.
 | `--yolo`, `--permission-mode yolo` or `bypassPermissions` | Yolo. In 1.x these meant `workspace-write`; in 2.x they skip ordinary approval prompts. |
 | `reasonix run`, `serve`, `web`, `acp`, `mcp`, `setup`, `doctor` | Same names |
 | `reasonix bot` | Not in 2.x. The `[bot]` config section stays for 1.x. |
-| VS Code extension | Starts the `reasonix` found on `PATH`, so it runs whichever line's CLI comes first there. |
+| VS Code extension | The packaged extension targets 1.x and is not supported on this 2.x line; it starts whatever `reasonix` is first on `PATH`. ACP v1 hosts can connect to `reasonix acp` directly. |
 
 ## Behaviour that differs from 1.x
 

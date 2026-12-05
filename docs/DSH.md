@@ -17,7 +17,10 @@ reviewed: 2026-10-17
 
 DeepSeek Harness (`dsh`) can delegate a task to any Agent Client Protocol agent through its `subagent-acp` provider. Reasonix speaks ACP with `reasonix acp`, so a Harness agent can hand work to Reasonix as a subagent with no code on either side, only configuration.
 
-Verified against `dsh` 0.2.1-rc.2 and `@deepseek-ai/dsh-subagent-acp` 0.2.1-rc.2, with a real DeepSeek model in the Reasonix child.
+The provider pairing was observed on `dsh` 0.2.1-rc.2 and
+`@deepseek-ai/dsh-subagent-acp` 0.2.1-rc.2 with a real model in the child
+(1.x kernel, 2026-10-18). See [Verification status](#verification-status) for
+what holds against this Rust build.
 
 ## Preconditions
 
@@ -75,6 +78,31 @@ An installed plugin starts **off**. Open its page in the DSH Web UI and turn its
 - Turning the switch on in a running `dsh web` is enough: the next new session has the `reasonix` tool (observed on `dsh` 0.2.1-rc.2, 2026-10-18). Restart `dsh` only if it is still missing.
 - While it is off the model has no `reasonix` tool and may run `reasonix -p` in its own shell instead.
 - That looks like a delegation and is not one: there is no subagent, no `reasonix` tool call, and no permission policy applies.
+
+## Verification status
+
+Offline (no DSH host required): the bundle manifest, the two
+`cordis.patch.yml` rows, the market-index version/engine pin, and the entry
+paths are checked by `tests/dsh-plugin/dsh-plugin.test.mjs`
+(`node --test tests/dsh-plugin/dsh-plugin.test.mjs`). The ACP-side reject
+behavior — a declined permission call runs no write — is covered by the
+`acp-conformance` permission cases.
+
+Host-only steps below were **not** re-run in a DSH host against this Rust
+build on this machine:
+
+1. Install from this repository:
+   `dsh plugin --profile <profile> add github:1012905/DeepSeek-Reasonix-rs#path:/integrations/dsh-plugin`
+2. Open the plugin's page in the DSH Web UI and turn the switch on.
+3. Confirm the switch and both components (`subagent-acp-reasonix`,
+   `tool-subagent-reasonix`) read Running.
+4. Start a new session and confirm the model sees a `reasonix` tool.
+5. Under `permission: reject`, a delegated task can read and research; every
+   write or approval-gated command is declined and the child writes no file.
+
+These steps were last observed on `dsh` 0.2.1-rc.2 against the 1.x kernel
+(2026-10-18). Repeating them in a DSH host against this Rust build is a
+manual check on a machine that runs `dsh`.
 
 ## Finding it in Discover
 

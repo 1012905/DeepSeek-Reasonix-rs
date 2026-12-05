@@ -20,7 +20,7 @@
 </p>
 
 <p align="center"><strong>Open source · GPLv3 · runs on your computer, model of your choice</strong></p>
-<h3 align="center">An open-source coding agent for your terminal, desktop, browser and editor.</h3>
+<h3 align="center">An open-source coding agent for your terminal, desktop, browser, and any ACP host.</h3>
 <p align="center">It reads your project, edits files and runs commands and tests. Have it ask before each step, or work on its own within limits you set. Files its edit tools changed can be rewound. New here? Start with the Studio desktop app.</p>
 <p align="center">Maintained by <strong>@1012905</strong>. Adapted from Reasonix by <strong>Huahui Yu</strong>.</p>
 
@@ -57,7 +57,7 @@ Prefer a terminal? The release archives carry the `reasonix` CLI beside the Stud
 - **Desktop app (Studio).** A graphical app; the best place to start.
 - **Terminal.** A full-screen text interface; `reasonix run "task"` also works in scripts.
 - **Browser.** `reasonix web` opens a web interface on your own machine.
-- **Editor.** Install the extension in VS Code; other editors that support ACP (Agent Client Protocol, a common way for an editor to connect to an AI assistant) can connect to `reasonix acp`.
+- **Editor.** No packaged editor extension ships with this 2.x line. Any editor or host that speaks ACP v1 (Agent Client Protocol) can connect to `reasonix acp`; see [ACP editor integration](./docs/ACP.md).
 
 All four are the same program underneath. What follows is for advanced users and contributors.
 
@@ -116,7 +116,7 @@ Technical highlights for advanced users.
 ## Install
 
 This branch is **Reasonix 2.x**. Its desktop app is Reasonix Studio; the CLI,
-Studio, and editor integrations all run the same local Reasonix engine.
+Studio, and ACP hosts all run the same local Reasonix engine.
 
 ### Reasonix Studio (2.x)
 
@@ -161,15 +161,36 @@ The 1.x desktop app is on the
 [download page for this repository](https://1012905.github.io/DeepSeek-Reasonix-rs/#install). Windows
 installers are code-signed with a Certum code-signing certificate.
 
-### VS Code extension
+### VS Code extension: not supported on this line
 
-The extension does not bundle the CLI; it starts your local `reasonix acp`
-backend and adds native chat, editor context, tool-call approvals, model
-selection, and workspace sessions. Install the 1.x CLI first.
+No VS Code extension for this Rust 2.x line is shipped or validated in this
+repository. The Marketplace extension `SivanLiu.reasonix-agent`
+([source](https://github.com/SivanCola/reasonix-vscode), v0.3.3) targets the
+Reasonix 1.x (`main-v2`) Go kernel: its host test suite runs against a
+main-v2-shaped fake ACP server, and its README directs users to the 1.x npm
+CLI. It is not a supported client for this build.
 
-- **VS Code:** [install from Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=SivanLiu.reasonix-agent)
-- **VSCodium / Eclipse Theia:** [install from Open VSX Registry](https://open-vsx.org/extension/SivanLiu/reasonix-agent)
-- **Extension ID:** `SivanLiu.reasonix-agent` · [source and usage guide](https://github.com/SivanCola/reasonix-vscode)
+What was checked against this Rust backend:
+
+- The extension repository's headless `smoke:acp` probe starts `reasonix acp`
+  and negotiates `initialize`, `session/new`, `session/list`, mode and
+  config-option switches, and `session/close`/`delete` without a model call;
+  it passes against the release binary.
+- The extension-host path was **not** exercised here: webview chat, the
+  unsaved-buffer filesystem overlay, VS Code terminals, approval cards,
+  native session resume/reconnect, and the model/effort pickers. The
+  extension's `test:vscode` suite downloads and launches a VS Code Electron
+  host against the fake ACP server, so it neither runs on a headless gate nor
+  drives this backend.
+
+Alternatives:
+
+- Use the terminal (`reasonix`, `reasonix run`), the Studio desktop app, or
+  the browser UI (`reasonix web`).
+- Build your own ACP v1 client against `reasonix acp` over stdio NDJSON; the
+  wire surface is documented in [ACP](./docs/ACP.md).
+- Delegate to Reasonix from DeepSeek Harness as a subagent over ACP
+  ([DSH](./docs/DSH.md)).
 
 ### Build from source
 
