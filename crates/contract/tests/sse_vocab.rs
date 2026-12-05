@@ -1,6 +1,5 @@
 //! Parity between the Rust event vocabularies and the `vocab` section of
-//! `eventwire_manifest.json`, which `go run ./tools/wiremanifest` reads off
-//! the kernel's own constant declarations. Both directions, as for the wire
+//! the committed `eventwire_manifest.json`. Both directions, as for the wire
 //! types: a value the kernel emits and Rust has not ported is a frontend that
 //! renders nothing, and a value Rust carries that the kernel no longer emits
 //! is a branch no request can ever take.

@@ -225,8 +225,7 @@ CLI 进阶用法和详细配置见 **[CLI 命令参考](./docs/CLI.zh-CN.md)**�
   [2.x 路线图](./docs/ROADMAP.md)
 - **扩展开发：** [扩展概览](./docs/EXTENSIONS.md) ·
   [插件包与 Manifest v1](./docs/PLUGIN_PACKAGES.md) ·
-  [Extension Protocol](./docs/EXTENSION_PROTOCOL.md) ·
-  [Go SDK 与 starter](./sdk/go/README.md)
+  [Extension Protocol](./docs/EXTENSION_PROTOCOL.md)
 
 ## Star 趋势
 

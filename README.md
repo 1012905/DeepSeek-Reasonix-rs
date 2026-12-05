@@ -247,8 +247,7 @@ For advanced CLI usage and configuration, see the **[CLI reference](./docs/CLI.m
   [2.x roadmap](./docs/ROADMAP.md)
 - **Extension development:** [Skills](./docs/SKILLS.md) · [Extensions](./docs/EXTENSIONS.md) ·
   [Plugin packages and Manifest v1](./docs/PLUGIN_PACKAGES.md) ·
-  [Extension Protocol](./docs/EXTENSION_PROTOCOL.md) ·
-  [Go SDK and starter](./sdk/go/README.md)
+  [Extension Protocol](./docs/EXTENSION_PROTOCOL.md)
 
 ## Star History
 

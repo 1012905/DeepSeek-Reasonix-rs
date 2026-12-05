@@ -15,7 +15,8 @@ It is how an installed plugin with a `runtime` block intercepts runtime events, 
 - Machine-readable schema: `internal/ext/extension/protocol/schema.generated.json`
 - Method/event/limit/error index: `docs/EXTENSION_PROTOCOL.generated.md`
   (generated, drift-checked in CI)
-- Go SDK (implements everything below): `sdk/go`
+- The former Go SDK was retired and is no longer published; this protocol is
+  the language-neutral reference for sidecar authors.
 
 This document is the prose companion to the generated index. Where they
 disagree, the generated schema wins.

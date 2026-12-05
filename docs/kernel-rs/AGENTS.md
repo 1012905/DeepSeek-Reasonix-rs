@@ -66,7 +66,7 @@
 - `reference/**`：只读 oracle。
 - `desktop/frontend-next/**`、`desktop/electron/**`：React/Electron 前端，保留。
 - `workers/**`：Cloudflare Workers，保留。
-- `sdk/go/**`：Go SDK，保留；Rust SDK 是可选后续项。
+- `sdk/go/**`：Go SDK 已随 Go 内核退役，不再发布；Rust SDK 是可选后续项。
 - `tools/**`：仓库 lint/coverage/price 工具，保留或后续单独移植。
 - `desktop/cmd/**`：签名、manifest、update-helper 等发布工具，保留或后续单独移植。
 - `cmd/e2ebench/**`：基准测试工具，保留在 reference 侧；不要为了它把 Go 内核带入产品。

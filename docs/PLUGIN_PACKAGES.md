@@ -12,25 +12,26 @@ and code extensions behind one installable unit.
 
 For a copyable local package and the community review path, see the
 [community author guide](MARKET_AUTHOR_GUIDE.md).
-The [multi-file skill example](../examples/release-note-kit/README.md) shows
+The [multi-file skill example](examples/plugins/release-note-kit/README.md) shows
 how a plugin keeps a required reference file with its skill.
-For an issue-to-PR-draft exercise with a deliberately failing local fixture,
-see the [repository workflow example](../examples/issue-fix-kit/README.md).
-For a packaged read-only subagent, local inputs and lifecycle verification,
-see the [repository orientation example](../examples/repo-map-kit/README.md).
-For a frontend task with a brief, sample data, and browser acceptance steps,
-see the [local interface example](../examples/frontend-page-kit/README.md).
 
-The [API documentation example](../examples/api-notes-kit/README.md) adds local
+For an issue-to-PR-draft exercise with a deliberately failing local fixture,
+see the [repository workflow example](examples/plugins/issue-fix-kit/README.md).
+For a packaged read-only subagent, local inputs and lifecycle verification,
+see the [repository orientation example](examples/plugins/repo-map-kit/README.md).
+For a frontend task with a brief, sample data, and browser acceptance steps,
+see the [local interface example](examples/plugins/frontend-page-kit/README.md).
+
+The [API documentation example](examples/plugins/api-notes-kit/README.md) adds local
 OpenAPI inputs, a reference checker, and a source-linked guide format.
 
-The [stdio MCP example](../examples/mcp-line-counter-kit/README.md) bundles a
+The [stdio MCP example](examples/plugins/mcp-line-counter-kit/README.md) bundles a
 local Go server with build, connection, tool-call, and lifecycle checks.
 
 The [Studio theme author guide](THEME_AUTHOR_GUIDE.md) uses a copyable pure-theme
 package, the current token vocabulary, and Appearance activation and cleanup.
 
-The [compatible command example](../examples/command-notes-kit/README.md) shows
+The [compatible command example](examples/plugins/command-notes-kit/README.md) shows
 a copied Claude- or Codex-format package, qualified command names, argument
 substitution, and the disable, re-enable and removal checks.
 
@@ -371,7 +372,7 @@ earlier conversation messages keep context that was already sent.
 Plugin hook execution is explicit:
 
 - A hook with `contextFile` reads that package-relative file directly; it
-  does not run a command. The [session-start context example](../examples/review-context-kit/README.md)
+  does not run a command. The [session-start context example](examples/plugins/review-context-kit/README.md)
   includes a complete package, copy/link instructions, and provider-boundary
   verification of first-turn delivery and session rotation.
 - When `args` is present, including `"args": []`, the hook uses **exec form**.
@@ -477,14 +478,14 @@ New resource types:
     with the plugin;
   - any other file listed under `themes` is ignored.
 
-The [native prompt example](../examples/work-note-kit/README.md) shows a
+The [native prompt example](examples/plugins/work-note-kit/README.md) shows a
 template-only package, nested names, argument substitution, and the
 install/update/disable/remove lifecycle without a compiler or sidecar.
 
 The `runtime` block declares a code extension — a sidecar process Reasonix
 launches and talks to over the Extension Protocol (JSON-RPC 2.0 over stdio;
-see `docs/EXTENSION_PROTOCOL.generated.md` for the method index and
-`sdk/go/README.md` for the Go SDK):
+see `docs/EXTENSION_PROTOCOL.generated.md` for the method index; the former
+Go SDK is retired, target the protocol directly):
 
 - `command`/`args`/`env` are **exec form only** — the command is the
   executable (never shell-interpreted); `${REASONIX_PLUGIN_ROOT}` expands to

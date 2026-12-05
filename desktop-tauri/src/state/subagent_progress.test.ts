@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { initialState, reduce, type Item, type SessionEvent } from "./session";
 import prefixSource from "../e2e/fixtures/subagent_progress_prefix.txt?raw";
+import rust from "../../../crates/contract/src/eventwire/vocab.rs?raw";
 import { SUBAGENT_PROGRESS_PREFIX } from "./fold";
 import { railOf } from "../ui/panels/derive";
 
@@ -62,6 +63,7 @@ describe("a background sub-agent after its dispatching call has answered", () =>
 describe("the reserved prefix", () => {
   it("is the kernel's", () => {
     expect(prefixSource.match(/SubagentProgressPrefix\s*=\s*"([^"]+)"/)?.[1]).toBe(SUBAGENT_PROGRESS_PREFIX);
+    expect(rust.match(/PREFIX:\s*&str\s*=\s*"([^"]+)"/)?.[1]).toBe(SUBAGENT_PROGRESS_PREFIX);
   });
 });
 

@@ -6,36 +6,36 @@
 agent:
   - changed-files:
       - any-glob-to-any-file:
-          - 'internal/runtime/agent/**'
-          - 'internal/session/control/**'
+          - 'crates/agent/**'
+          - 'crates/session/**'
 
 mcp:
   - changed-files:
       - any-glob-to-any-file:
-          - 'internal/ext/plugin/**'
-          - 'internal/codegraph/**'
+          - 'crates/ext/**'
 
 config:
   - changed-files:
       - any-glob-to-any-file:
-          - 'internal/contract/config/**'
-          - 'internal/assembly/boot/**'
+          - 'crates/config/**'
+          - 'crates/assembly/**'
 
 provider:
   - changed-files:
       - any-glob-to-any-file:
-          - 'internal/contract/provider/**'
+          - 'crates/provider/**'
 
 skills:
   - changed-files:
       - any-glob-to-any-file:
-          - 'internal/ext/skill/**'
-          - 'internal/contract/tool/**'
+          - 'crates/ext/**'
+          - 'crates/tools/**'
 
 tui:
   - changed-files:
       - any-glob-to-any-file:
-          - 'internal/frontend/cli/**'
+          - 'crates/tui/**'
+          - 'crates/cli/**'
 
 desktop:
   - changed-files:
@@ -45,5 +45,5 @@ desktop:
 updater:
   - changed-files:
       - any-glob-to-any-file:
-          - 'internal/platform/update/**'
+          - 'crates/platform/**'
           - '.github/workflows/release*.yml'

@@ -5,7 +5,7 @@ everything you need to get started.
 
 ## Prerequisites
 
-- **Go 1.26+** — the version `go.mod` requires
+- **Rust stable toolchain** (rustup; the version `rust-toolchain.toml` pins)
 - **Git** — for version control
 - **Node.js 24+ and pnpm 10** (optional) — only if you work on Studio
   (`desktop-tauri/`)
@@ -15,53 +15,52 @@ everything you need to get started.
 ```bash
 git clone https://github.com/esengine/DeepSeek-Reasonix.git
 cd DeepSeek-Reasonix
-go build ./cmd/reasonix    # builds the CLI binary
-go test ./...              # runs the full test suite
+cargo build -p reasonix    # builds the CLI binary
+cargo test --workspace     # runs the full kernel test suite
 ```
 
 ## Project structure
 
 | Directory | Purpose |
 |-----------|---------|
-| `cmd/reasonix` | CLI entry point |
-| `internal/runtime/agent` | Agent loop, session, coordinator |
-| `internal/frontend/cli` | TUI, subcommands, setup wizard |
-| `internal/session/control` | Transport-agnostic controller |
-| `internal/contract/config` | TOML configuration loading |
-| `internal/tools/builtin` | Built-in tools (bash, read_file, …) |
-| `internal/contract/provider` | Model-backend abstraction |
-| `internal/model/openai` | OpenAI-compatible provider |
-| `internal/ext/plugin` | MCP client (stdio + HTTP) |
-| `internal/contract/event` | Typed event stream |
-| `internal/ext/hook` | Shell hooks (PreToolUse, …) |
-| `internal/state/memory` | REASONIX.md hierarchy + auto-memory |
-| `internal/ext/skill` | Skill discovery from Markdown |
-| `internal/safety/sandbox` | OS-level sandboxing |
-| `internal/frontend/serve` | HTTP/SSE server frontend |
-| `internal/state/checkpoint` | Snapshot-based rewind |
+| `apps/reasonix` | CLI entry point (composition root binary) |
+| `crates/cli` | Command-line frontend: routing, flags, exit codes |
+| `crates/agent` | Agent loop: turns, approvals, budget, cancellation, delegation |
+| `crates/session` | Session orchestration above the agent loop |
+| `crates/serve` | HTTP/SSE loopback frontend |
+| `crates/contract` | Frozen wire and data contracts for the kernel |
+| `crates/config` | TOML configuration loading, layering, and precedence |
+| `crates/tools` | Built-in tool catalog: schemas, approval, output limits |
+| `crates/provider` | Model-backend adapters with streaming and tool-call support |
+| `crates/ext` | Extensions: MCP, plugins, skills, hooks, themes |
+| `crates/state` | SQLite-backed session state: schema, migrations, leases, checkpoints |
+| `crates/safety` | Security invariants: path rules, shell AST safety, redaction, SSRF guards |
+| `crates/platform` | OS-facing platform primitives: process, signal, log, crash, app identity |
+| `crates/assembly` | Composition root wiring the kernel into runnable binaries |
+| `apps/reasonix-studio-host` | Studio kernel host behind a loopback socket |
+| `apps/studio-manifest` | Studio release `latest.json` manifest generator |
 | `desktop-tauri/` | Studio: the Tauri shell and the Vue SPA it serves (own npm + Cargo roots) |
 | `docs/` | Engineering spec, migration guide |
 
 ### Dependency direction
 
 ```
-cli → {agent, plugin, config} → {tool, provider}
+cli → {agent, ext, config} → {tools, provider}
 ```
 
-Built-in subpackages import their parent to self-register via `init()`.
-Parents never import children.
+The crate layering is enforced by `cargo xtask deps`; parents never import
+children.
 
 ## Development workflow
 
 ### Building
 
 ```bash
-make build          # go build ./...
-make test           # go test ./...
-make vet            # go vet ./...
-make fmt            # gofmt -w .
-make hooks          # install git hooks (pre-push: go vet)
-make cross          # cross-compile for all 6 targets
+make build          # cargo build --release -p reasonix
+make test           # cargo test --workspace
+make lint           # cargo clippy --workspace --all-targets -- -D warnings + cargo xtask lint
+make fmt            # cargo fmt --all
+make hooks          # install git hooks (pre-push runs fmt and clippy)
 ```
 
 ### Isolated development environment
@@ -74,9 +73,9 @@ desktop tab state — so the two builds never interfere:
 **CLI**
 
 ```bash
-REASONIX_HOME=/tmp/reasonix-dev go run ./cmd/reasonix
+REASONIX_HOME=/tmp/reasonix-dev cargo run -p reasonix
 # or after building:
-#   REASONIX_HOME=/tmp/reasonix-dev ./bin/reasonix
+#   REASONIX_HOME=/tmp/reasonix-dev ./target/release/reasonix
 ```
 
 **Studio**
@@ -106,40 +105,28 @@ For these changes:
 - Keep system prompt changes low-frequency and require explicit review.
 - Say in the PR what the change does to the provider-visible prefix, and why
   that cost is worth paying.
-- Prefer focused guard tests near the changed surface; `scripts/cache-guard.sh`
-  remains the broader release-level cache-hit check.
+- Prefer focused guard tests near the changed surface. The broader release-level
+  cache-hit check has no Rust gate yet (tracked as a capability gap).
 
 ### Running tests
 
 ```bash
-go test ./...                           # all tests
-go test ./internal/runtime/agent/ -v            # verbose, one package
-go test ./internal/tools/builtin/ -run TestGrep  # one test
+cargo test --workspace                              # all tests
+cargo test -p reasonix-agent                         # one crate, verbose with -v
+cargo test -p reasonix-tools grep                    # one test name filter
 ```
 
-`testenv.IsolateUserState` installs a disposable user home and config-edit lock
-scope. Default-path tests can clear `REASONIX_HOME` without losing the test
-registry, while explicitly isolated Reasonix homes retain their own locks.
-
-`REASONIX_TEST_HOME` carries the scope to helper subprocesses. A helper that
-skips the isolation guard must install the inherited home with
-`testscope.InstallHome` before running tests.
-
-The environment variable alone cannot activate a test scope. Production
-executables still use the OS account's home for shared config locks.
-
-The guard removes its scratch home on normal completion. Scratch homes are
-created under the original home, so an interrupted run can still leave
-`.reasonix-test-home-*` directories; this is separate from persistent
-config-edit locks in the real `.reasonix/locks` directory.
+Shared test utilities live in `crates/testkit`; test-only code must never be
+linked into shipped binaries.
 
 ### Code style
 
-- `gofmt` is enforced by CI — format before committing
-- Follow existing patterns: wrap errors with `fmt.Errorf("...: %w", err)`
-- Library code never calls `os.Exit` or prints to stdout/stderr
-- Only `cli/` and `main/` decide exit codes and user-facing messages
-- Exported identifiers must have doc comments
+- `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings`
+  are enforced by CI — format and lint before committing
+- Follow existing patterns: propagate errors with `thiserror`/`anyhow` and `?`
+- Library code never calls `std::process::exit` or prints to stdout/stderr
+- Only the CLI and `main` binaries decide exit codes and user-facing messages
+- Public items must have doc comments
 
 ### Commit messages
 
@@ -148,47 +135,47 @@ Follow [Conventional Commits](https://www.conventionalcommits.org/):
 ```
 feat(glob): add ** recursive pattern support
 fix: replace silent error discards with structured logging
-test(event): add comprehensive unit tests for event package
+test(event): add comprehensive unit tests for event crate
 docs: add CONTRIBUTING.md
-ci: add golangci-lint and govulncheck
+ci: wire cargo clippy and the advisory scan
 ```
 
 ## Adding a new built-in tool
 
-1. Create `internal/tools/builtin/mytool.go`
-2. Implement the `tool.Tool` interface: `Name()`, `Description()`, `Schema()`, `ReadOnly()`, `Execute()`
-3. Register via `func init() { tool.RegisterBuiltin(myTool{}) }`
-4. Add tests in `internal/tools/builtin/builtin_test.go` or a separate `mytool_test.go`
-5. The tool is automatically available — `main` blank-imports `builtin`
+1. Add the tool under `crates/tools/src/builtin/`
+2. Implement the tool trait the catalog expects: name, description, schema,
+   read-only flag, execution
+3. Register it in the built-in catalog
+4. Add tests beside the implementation or in the crate's `tests/` directory
+5. The tool is available once the catalog registers it
 
 ## Adding a new model provider
 
-(For MCP tool servers see `internal/ext/plugin` instead — that's a different layer.)
+(For MCP tool servers see `crates/ext` instead — that's a different layer.)
 
-1. Create `internal/contract/provider/myprovider/`
-2. Implement `provider.Provider`: `Name()`, `Stream()`
-3. Register via `func init() { provider.Register("mykind", New) }`
+1. Add the adapter under `crates/provider/src/`
+2. Implement the provider trait: name, streaming
+3. Register the adapter under its config `kind`
 4. The provider is available from config with `kind = "mykind"`
 
 ## Adding i18n strings
 
-1. Add the field to `internal/base/i18n/i18n.go` (`Messages` struct)
-2. Add the value in `internal/base/i18n/messages_en.go` and `messages_zh.go`
-3. The `TestCatalogsComplete` test will fail if you miss a locale
+1. Add the field to the shared catalog in `crates/core/src/i18n.rs`
+2. Add the value for each supported locale
+3. The catalog-completeness test fails if you miss a locale
 
 ## Submitting changes
 
 This repository carries a single line: `studio` (2.x — Reasonix Studio;
-Rust + Vue + Tauri is the target stack with Go kept through the transition).
-The upstream 1.x line lives on
+Rust + Vue + Tauri). The upstream 1.x line lives on
 [esengine/DeepSeek-Reasonix `main-v2`](https://github.com/esengine/DeepSeek-Reasonix/tree/main-v2)
 and takes its fixes there, not here.
 
 1. Fork the repository
 2. Create a feature branch from `studio`
 3. Make your changes with tests
-4. Ensure `go test ./...` passes
-5. Ensure `gofmt -l .` shows no changes
+4. Ensure `cargo test --workspace` passes
+5. Ensure `cargo fmt --all --check` shows no changes
 6. Submit a pull request to that same branch
 
 ## Pull request policy
@@ -226,7 +213,7 @@ Open an issue on GitHub with:
 - Which line (1.x or 2.x) and the exact version
 - Steps to reproduce
 - Expected vs actual behavior
-- Go version and OS
+- Rust version and OS
 - Relevant logs or error messages
 
 ## License
