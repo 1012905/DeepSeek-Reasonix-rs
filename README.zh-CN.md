@@ -43,7 +43,7 @@ Reasonix 是一个开源的 AI 编程助手。程序跑在你的电脑上；AI �
 > [!WARNING]
 > 0.9.0 二进制已撤包，请使用 0.10.0 或更高版本。
 
-1. 从本仓库的[发布页](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=studio-v&expanded=true)下载并安装桌面应用 Reasonix Studio。发布流水线会在每个 `studio-v*` 标签上同时打包 Studio 与 `reasonix-rs` CLI；本仓库尚未打出首个标签时，请先[从源码构建](#从源码构建)。
+1. 从本仓库的[发布页](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=Reasonix+Studio)下载并安装桌面应用 Reasonix Studio。发布流水线会在每个 `studio-v0.*` 标签上同时打包 Studio 与 `reasonix-rs` CLI；当前版本是 0.10.0。
 2. 打开应用，按提示填入模型服务商和密钥。
 3. 打开你的项目文件夹，写下想做的事，例如“给 http 客户端加上失败重试”。
 4. 按你选的档位，该问你的操作它会先停下来问；同意就继续，不同意就拒绝。
@@ -75,7 +75,7 @@ Reasonix 分为两条版本线，调整的原因见[版本路线公告](https://
 
 | 版本线 | 分支 | 状态 | 获取方式 |
 | --- | --- | --- | --- |
-| **Reasonix 2.x** | `studio`（当前分支） | 活跃开发 | [Studio 发布页](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=studio-v&expanded=true) |
+| **Reasonix 2.x** | `studio`（当前分支） | 活跃开发 | [Studio 发布页](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=Reasonix+Studio) |
 | **Reasonix 1.x** | [`main-v2`](https://github.com/esengine/DeepSeek-Reasonix/tree/main-v2) | 维护 / 稳定 | `npm i -g reasonix` · [桌面端下载](https://1012905.github.io/DeepSeek-Reasonix-rs/#install) |
 
 - **想要稳定**：继续使用 1.x。它会持续收到 Bug 修复、Provider / API 兼容、
@@ -110,7 +110,7 @@ Reasonix 分为两条版本线，调整的原因见[版本路线公告](https://
 
 ### Reasonix Studio（2.x）
 
-从最新的 [Studio 发布](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=studio-v&expanded=true)
+从最新的 [Studio 发布](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=Reasonix+Studio)
 下载对应平台的安装包（标签为 `studio-v2.*`；`-rc.N` 等候选版本标为预发布）：
 
 | 平台 | 安装包 | 架构 |

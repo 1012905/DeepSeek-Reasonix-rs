@@ -53,7 +53,7 @@ Download, add a model key, open a project. New here? Start with the Studio deskt
 > The 0.9.0 binaries have been withdrawn; please use 0.10.0 or a later release.
 
 1. Download and install the desktop app, Reasonix Studio, from this
-   repository's [releases](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=studio-v&expanded=true) — every `studio-v*` tag packages
+   repository's [releases](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=Reasonix+Studio) — every `studio-v*` tag packages
    Studio and the `reasonix-rs` CLI. No tag in this repository yet?
    [Build from source](#build-from-source).
 2. Open it and enter your model provider and key when asked.
@@ -87,7 +87,7 @@ Reasonix ships on two lines. See the [version roadmap announcement](https://gith
 
 | Line | Branch | Status | Get it |
 | --- | --- | --- | --- |
-| **Reasonix 2.x** | `studio` (this branch) | Active development | [Studio releases](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=studio-v&expanded=true) |
+| **Reasonix 2.x** | `studio` (this branch) | Active development | [Studio releases](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=Reasonix+Studio) |
 | **Reasonix 1.x** | [`main-v2`](https://github.com/esengine/DeepSeek-Reasonix/tree/main-v2) | Maintenance / stable | `npm i -g reasonix` · [desktop download](https://1012905.github.io/DeepSeek-Reasonix-rs/#install) |
 
 - **Want something stable?** Stay on 1.x. It keeps receiving bug fixes,
@@ -131,7 +131,7 @@ Studio, and ACP hosts all run the same local Reasonix engine.
 ### Reasonix Studio (2.x)
 
 Download the package for your platform from the latest
-[Studio release](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=studio-v&expanded=true)
+[Studio release](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=Reasonix+Studio)
 (tagged `studio-v0.*`; the current release is `studio-v0.10.0`):
 
 | Platform | Package | Architecture |
