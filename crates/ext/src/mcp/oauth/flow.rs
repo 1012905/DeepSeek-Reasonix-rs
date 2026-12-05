@@ -30,6 +30,10 @@ pub const CLIENT_NAME: &str = "Reasonix";
 pub enum OAuthError {
     #[error("MCP OAuth: browser opener is required")]
     NoBrowserOpener,
+    #[error("MCP OAuth: opening the authorization page: {0}")]
+    BrowserOpen(String),
+    #[error("MCP OAuth client registration: {0}")]
+    Registration(String),
     #[error("MCP OAuth is only available for HTTP transports")]
     NotHttpTransport,
     #[error("MCP OAuth is unavailable while explicit authentication is configured")]
@@ -704,9 +708,194 @@ pub fn persist_authorization(
     save_oauth_state_if_generation_unchanged(state_dir, generation, state)
 }
 
+/// The loopback redirect URI the native flow hands the authorization server.
+///
+/// The real flow holds an ephemeral local listener; the seam exposes the URI so
+/// a test peer can replay the callback instead of binding a socket.
+pub const AUTHORIZE_REDIRECT_URI: &str = "http://127.0.0.1:0/oauth/callback";
+
+/// Injected source of the loopback callback query.
+///
+/// The production implementation answers a local HTTP listener; tests supply a
+/// scripted query that matches the expectation the flow reports.
+pub trait CallbackSource {
+    /// Waits for the browser callback carrying the expected state and issuer.
+    fn wait(&self, expect: &CallbackExpectation) -> Result<BTreeMap<String, String>, OAuthError>;
+}
+
+/// Fetches a JSON document across the candidate well-known URLs.
+///
+/// A transport failure on every candidate maps to the discovery error; a body
+/// that arrived but does not parse maps to the metadata error.
+fn discover_json<T: serde::de::DeserializeOwned>(
+    http: &dyn OAuthHttp,
+    urls: &[String],
+    discovery: impl Fn(String) -> OAuthError,
+    metadata: impl Fn(String) -> OAuthError,
+) -> Result<T, OAuthError> {
+    let mut last_message = String::new();
+    let mut got_body = false;
+    for url in urls {
+        match http.get_json(url) {
+            Ok(body) => match serde_json::from_str::<T>(&body) {
+                Ok(value) => return Ok(value),
+                Err(err) => {
+                    got_body = true;
+                    last_message = err.to_string();
+                }
+            },
+            Err(err) => last_message = err,
+        }
+    }
+    Err(if got_body {
+        metadata(last_message)
+    } else {
+        discovery(last_message)
+    })
+}
+
+/// Runs the RFC 9728 / RFC 8414 / RFC 7591 / RFC 7636 authorization-code flow
+/// end to end over injected peers.
+///
+/// The order mirrors `internal/ext/plugin/oauth.go` `AuthorizeHTTPMCP`: validate
+/// the request, discover the protected resource, resolve the resource and
+/// issuer, discover and check the authorization server, register a client,
+/// build the PKCE state, open the browser, read and validate the callback,
+/// exchange the code for a token, apply it, and persist under the generation
+/// guard. No real socket, browser, or network peer is touched.
+pub fn authorize(
+    request: &AuthorizationRequest,
+    http: &dyn OAuthHttp,
+    opener: &dyn BrowserOpener,
+    callback: &dyn CallbackSource,
+) -> Result<AuthorizationOutcome, OAuthError> {
+    validate_authorization(request)?;
+    let endpoint = parse_secure_oauth_url(&request.endpoint, true)
+        .map_err(|err| OAuthError::Endpoint(err.to_string()))?;
+
+    let resource_meta: ProtectedResourceMetadata = discover_json(
+        http,
+        &protected_resource_metadata_urls(&endpoint),
+        OAuthError::ResourceDiscovery,
+        OAuthError::ResourceMetadata,
+    )?;
+    let (resource, issuer) = oauth_resource_and_issuer(&resource_meta, &endpoint)?;
+
+    let auth_meta: AuthorizationServerMetadata = discover_json(
+        http,
+        &authorization_server_metadata_urls(&issuer),
+        OAuthError::AuthorizationServerDiscovery,
+        OAuthError::AuthorizationServer,
+    )?;
+    check_authorization_server(&auth_meta, false)?;
+
+    if auth_meta.registration_endpoint.trim().is_empty() {
+        return Err(OAuthError::NoDynamicRegistration);
+    }
+    let method =
+        choose_token_endpoint_auth_method(&auth_meta.token_endpoint_auth_methods_supported);
+    let redirect_uri = AUTHORIZE_REDIRECT_URI;
+    let dcr_body = dynamic_registration_body(redirect_uri, &method);
+    let dcr_raw = http
+        .post_json(&auth_meta.registration_endpoint, &dcr_body)
+        .map_err(OAuthError::Registration)?;
+    let registration: DynamicClientRegistration = serde_json::from_str(&dcr_raw)
+        .map_err(|err| OAuthError::Registration(format!("decode registration: {err}")))?;
+    if registration.client_id.trim().is_empty() {
+        return Err(OAuthError::NoClientId);
+    }
+    let registered_method = if registration.token_endpoint_auth_method.trim().is_empty() {
+        method
+    } else {
+        registration.token_endpoint_auth_method.clone()
+    };
+
+    let verifier = random_base64url(64).map_err(OAuthError::Token)?;
+    let state = random_base64url(32).map_err(OAuthError::Token)?;
+    let scope = if request.challenged_scope.trim().is_empty() {
+        resource_meta.scopes_supported.join(" ")
+    } else {
+        request.challenged_scope.trim().to_owned()
+    };
+
+    let authorization_endpoint = parse_secure_oauth_url(&auth_meta.authorization_endpoint, true)
+        .map_err(|err| OAuthError::AuthorizationServer(err.to_string()))?;
+    let authorization_url = build_authorization_url(
+        &authorization_endpoint,
+        &registration.client_id,
+        redirect_uri,
+        &state,
+        &verifier,
+        &resource,
+        &scope,
+    );
+    opener
+        .open(&authorization_url)
+        .map_err(OAuthError::BrowserOpen)?;
+
+    let expect = CallbackExpectation {
+        state: state.clone(),
+        issuer: auth_meta.issuer.clone(),
+        iss_required: auth_meta.authorization_response_iss_parameter_supported,
+    };
+    let query = callback.wait(&expect)?;
+    let code = read_callback(&query, &expect)?;
+
+    let mut form: Vec<(&str, String)> = vec![
+        ("grant_type", "authorization_code".to_owned()),
+        ("code", code),
+        ("redirect_uri", redirect_uri.to_owned()),
+        ("code_verifier", verifier),
+        ("client_id", registration.client_id.clone()),
+        ("resource", resource.clone()),
+    ];
+    if registered_method == "client_secret_post" && !registration.client_secret.is_empty() {
+        form.push(("client_secret", registration.client_secret.clone()));
+    }
+    let encoded = form
+        .iter()
+        .map(|(key, value)| format!("{}={}", percent_encode(key), percent_encode(value)))
+        .collect::<Vec<_>>()
+        .join("&");
+    let token_raw = http
+        .post_form(&auth_meta.token_endpoint, &encoded)
+        .map_err(OAuthError::Token)?;
+    let token: TokenResponse =
+        serde_json::from_str(&token_raw).map_err(|err| OAuthError::Token(err.to_string()))?;
+    if !token.error.trim().is_empty() {
+        return Err(OAuthError::TokenRejected);
+    }
+    if token.access_token.trim().is_empty() {
+        return Err(OAuthError::TokenMissingAccessToken);
+    }
+
+    let mut oauth_state = OAuthState {
+        version: 1,
+        resource,
+        issuer: auth_meta.issuer,
+        authorization_endpoint: auth_meta.authorization_endpoint,
+        token_endpoint: auth_meta.token_endpoint,
+        registration_endpoint: auth_meta.registration_endpoint,
+        client_id: registration.client_id,
+        client_secret: registration.client_secret,
+        token_endpoint_auth_method: registered_method,
+        scope,
+        ..OAuthState::default()
+    };
+    apply_token_response(&mut oauth_state, &token, chrono::Utc::now());
+    persist_authorization(&request.state_dir, &request.generation, &oauth_state)
+        .map_err(|err| OAuthError::Token(err.to_string()))?;
+
+    Ok(AuthorizationOutcome {
+        state: oauth_state,
+        authorization_url,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mcp::oauth::state;
     use crate::mcp::oauth::url::parse_oauth_url;
 
     fn request() -> AuthorizationRequest {
@@ -958,5 +1147,206 @@ mod tests {
         )
         .expect("answer");
         assert_eq!(peer.seen().len(), 1);
+    }
+
+    struct FakeOpener {
+        urls: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl BrowserOpener for FakeOpener {
+        fn open(&self, url: &str) -> Result<(), String> {
+            self.urls.lock().expect("opener mutex").push(url.to_owned());
+            Ok(())
+        }
+    }
+
+    struct FakeCallback {
+        expectations: std::sync::Mutex<Vec<CallbackExpectation>>,
+        code: String,
+        state_override: Option<String>,
+    }
+
+    impl CallbackSource for FakeCallback {
+        fn wait(
+            &self,
+            expect: &CallbackExpectation,
+        ) -> Result<BTreeMap<String, String>, OAuthError> {
+            self.expectations
+                .lock()
+                .expect("callback mutex")
+                .push(expect.clone());
+            let mut query = BTreeMap::new();
+            query.insert(
+                "state".to_owned(),
+                self.state_override
+                    .clone()
+                    .unwrap_or_else(|| expect.state.clone()),
+            );
+            if expect.iss_required {
+                query.insert("iss".to_owned(), expect.issuer.clone());
+            }
+            query.insert("code".to_owned(), self.code.clone());
+            Ok(query)
+        }
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn scripted_flow() -> (
+        Vec<(String, Result<String, String>)>,
+        ScriptedHttp,
+        FakeOpener,
+        FakeCallback,
+        AuthorizationRequest,
+    ) {
+        let answers = vec![
+            (
+                "https://mcp.example.test/.well-known/oauth-protected-resource/mcp".to_owned(),
+                Ok(r#"{"resource":"https://mcp.example.test/mcp","authorization_servers":["https://auth.example.test"],"scopes_supported":["mcp:connect"]}"#.to_owned()),
+            ),
+            (
+                "https://auth.example.test/.well-known/oauth-authorization-server".to_owned(),
+                Ok(r#"{"issuer":"https://auth.example.test","authorization_endpoint":"https://auth.example.test/authorize","token_endpoint":"https://auth.example.test/token","registration_endpoint":"https://auth.example.test/register","code_challenge_methods_supported":["S256"],"token_endpoint_auth_methods_supported":["none"],"authorization_response_iss_parameter_supported":true}"#.to_owned()),
+            ),
+            (
+                "https://auth.example.test/register".to_owned(),
+                Ok(r#"{"client_id":"cid-1"}"#.to_owned()),
+            ),
+            (
+                "https://auth.example.test/token".to_owned(),
+                Ok(r#"{"access_token":"at-1","refresh_token":"rt-1","token_type":"Bearer","expires_in":3600,"scope":"mcp:connect"}"#.to_owned()),
+            ),
+        ];
+        let peer = ScriptedHttp::new(answers.clone());
+        let opener = FakeOpener {
+            urls: std::sync::Mutex::new(Vec::new()),
+        };
+        let callback = FakeCallback {
+            expectations: std::sync::Mutex::new(Vec::new()),
+            code: "auth-code-1".to_owned(),
+            state_override: None,
+        };
+        let request = AuthorizationRequest {
+            endpoint: "https://mcp.example.test/mcp".to_owned(),
+            transport: "http".to_owned(),
+            state_dir: tempfile::tempdir()
+                .expect("temp dir")
+                .path()
+                .to_string_lossy()
+                .into_owned(),
+            generation: "gen-1".to_owned(),
+            ..AuthorizationRequest::default()
+        };
+        (answers, peer, opener, callback, request)
+    }
+
+    #[test]
+    fn the_authorize_runner_discovers_registers_opens_exchanges_and_persists() {
+        let (_answers, peer, opener, callback, request) = scripted_flow();
+        state::save_oauth_generation(&request.state_dir, "gen-1").expect("generation");
+
+        let outcome = authorize(&request, &peer, &opener, &callback).expect("authorize");
+
+        let urls = opener.urls.lock().expect("opener mutex").clone();
+        assert_eq!(urls.len(), 1);
+        let authorization_url = urls[0].clone();
+        assert!(authorization_url.contains("client_id=cid-1"));
+        assert!(authorization_url.contains("code_challenge_method=S256"));
+        assert!(
+            authorization_url
+                .contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A0%2Foauth%2Fcallback")
+        );
+        assert!(authorization_url.contains("resource=https%3A%2F%2Fmcp.example.test%2Fmcp"));
+        assert!(authorization_url.contains("scope=mcp%3Aconnect"));
+
+        let seen = peer.seen();
+        assert!(
+            matches!(&seen[0], OAuthRequest::Get { url } if url.ends_with("/oauth-protected-resource/mcp"))
+        );
+        assert!(
+            matches!(&seen[1], OAuthRequest::Get { url } if url.ends_with("/oauth-authorization-server"))
+        );
+        assert!(
+            matches!(&seen[2], OAuthRequest::PostJson { url, .. } if url == "https://auth.example.test/register")
+        );
+        let token_form = match &seen[3] {
+            OAuthRequest::PostForm { url, form } if url == "https://auth.example.test/token" => {
+                form.clone()
+            }
+            other => panic!("expected token POST form, got {other:?}"),
+        };
+        assert!(token_form.contains("grant_type=authorization_code"));
+        assert!(token_form.contains("code=auth-code-1"));
+        assert!(token_form.contains("client_id=cid-1"));
+        assert!(token_form.contains("resource=https%3A%2F%2Fmcp.example.test%2Fmcp"));
+        assert!(token_form.contains("code_verifier="));
+
+        let expectations = callback
+            .expectations
+            .lock()
+            .expect("callback mutex")
+            .clone();
+        assert_eq!(expectations.len(), 1);
+        assert!(expectations[0].iss_required);
+        assert_eq!(expectations[0].issuer, "https://auth.example.test");
+
+        assert_eq!(outcome.state.access_token, "at-1");
+        assert_eq!(outcome.state.refresh_token, "rt-1");
+        assert_eq!(outcome.state.client_id, "cid-1");
+        assert_eq!(outcome.state.issuer, "https://auth.example.test");
+        assert_eq!(outcome.state.scope, "mcp:connect");
+        assert!(outcome.state.expiry.is_some());
+        assert_eq!(outcome.authorization_url, authorization_url);
+
+        let stored = state::load_oauth_state(&request.state_dir).expect("stored state");
+        assert_eq!(stored.access_token, "at-1");
+        assert_eq!(stored.client_id, "cid-1");
+    }
+
+    #[test]
+    fn a_token_response_carrying_an_error_is_rejected_before_persistence() {
+        let (answers, _peer, opener, callback, request) = scripted_flow();
+        let rejected = ScriptedHttp::new(
+            answers
+                .into_iter()
+                .map(|(url, answer)| {
+                    if url == "https://auth.example.test/token" {
+                        (url, Ok(r#"{"error":"invalid_grant"}"#.to_owned()))
+                    } else {
+                        (url, answer)
+                    }
+                })
+                .collect(),
+        );
+        let result = authorize(&request, &rejected, &opener, &callback);
+        assert_eq!(result, Err(OAuthError::TokenRejected));
+        assert!(
+            state::load_oauth_state(&request.state_dir)
+                .expect("no stored state")
+                .access_token
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_protected_resource_that_cannot_be_discovered_refuses_the_flow() {
+        let peer = ScriptedHttp::new(Vec::new());
+        let opener = FakeOpener {
+            urls: std::sync::Mutex::new(Vec::new()),
+        };
+        let callback = FakeCallback {
+            expectations: std::sync::Mutex::new(Vec::new()),
+            code: "code".to_owned(),
+            state_override: None,
+        };
+        let request = AuthorizationRequest {
+            endpoint: "https://mcp.example.test/mcp".to_owned(),
+            transport: "http".to_owned(),
+            state_dir: "state".to_owned(),
+            ..AuthorizationRequest::default()
+        };
+        assert!(matches!(
+            authorize(&request, &peer, &opener, &callback),
+            Err(OAuthError::ResourceDiscovery(_))
+        ));
     }
 }
