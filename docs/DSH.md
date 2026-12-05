@@ -60,6 +60,8 @@ dsh plugin --profile <profile> add @deepseek-ai/dsh-subagent-acp@<dsh version>
 
 `maxDepth: provider-managed` is required: the provider cannot enforce a depth cap in the child, and `dsh` refuses to load the tool row without it.
 
+Optional: if Studio is already running on the same machine and the delegate should reach the host's open sessions instead of a fresh CLI process, set `args: ['acp', '--attach']`. The shim reads the Studio endpoint record, completes the loopback token handshake, and relays stdio to the host. The default row stays the standalone `['acp']` service; this override belongs in your local patch file. See [ACP — Three deployment forms](./ACP.md#three-deployment-forms).
+
 ## Ready-made package
 
 The same two rows ship as a Harness bundle in this repository, `integrations/dsh-plugin`, so steps 1 and 2 can be one command. It is not on npm; `pnpm` installs the subdirectory through its `path:` selector (see [pnpm package sources](https://pnpm.io/package-sources)):

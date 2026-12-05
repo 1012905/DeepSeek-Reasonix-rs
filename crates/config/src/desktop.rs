@@ -100,6 +100,10 @@ pub struct DesktopSection {
     pub welcomed: bool,
     pub expand_thinking: bool,
     pub reasoning_display_mode: String,
+    /// Whether the Studio host exposes the loopback ACP service for editor
+    /// attach. Nil/false keeps the service off; only the loopback interface is
+    /// ever bound.
+    pub acp_enabled: Option<bool>,
 }
 
 impl Default for DesktopSection {
@@ -136,6 +140,7 @@ impl Default for DesktopSection {
             welcomed: false,
             expand_thinking: false,
             reasoning_display_mode: String::new(),
+            acp_enabled: None,
         }
     }
 }
@@ -325,6 +330,11 @@ impl Config {
     /// Whether startup runs an update check; absent = on.
     pub fn desktop_check_updates(&self) -> bool {
         self.desktop.check_updates.unwrap_or(true)
+    }
+
+    /// Whether the Studio host exposes its loopback ACP service; absent = off.
+    pub fn desktop_acp_enabled(&self) -> bool {
+        self.desktop.acp_enabled.unwrap_or(false)
     }
 
     /// The desktop theme: dark|light|auto.
