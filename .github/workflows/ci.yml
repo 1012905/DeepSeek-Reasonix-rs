@@ -276,7 +276,12 @@ jobs:
 
   lint:
     needs: changes
-    if: always() && (github.event_name != 'pull_request' || needs.changes.outputs.code != 'false')
+    # `lint` is a required context, and a job skipped at job level reports a
+    # "skipped" conclusion that the ruleset does not accept. Docs-only pull
+    # requests therefore ran no `lint` check at all and could never merge.
+    # The job always runs now: repo standards and the workflow contracts are
+    # cheap, and a docs change can break them (the ledger tables are linted).
+    if: always()
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
