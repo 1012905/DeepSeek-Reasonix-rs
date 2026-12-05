@@ -40,30 +40,12 @@ import { initMobileNav } from './mobile-nav.js';
     setTimeout(fire, 350 + Math.max(0, lines.length - 2) * 520);
   };
 
-  /* Reveal-on-scroll. IntersectionObserver keeps geometry reads out of the
-     load task; the previous sweep forced a full-document layout at startup. */
+  /* Reveal-on-scroll is a CSS view-timeline now (see global.css). Only engines
+     without view timelines need the class fallback, and they get it in one
+     synchronous pass — no IntersectionObserver on content-visibility hosts. */
   const revealEls = Array.from(document.querySelectorAll('.reveal'));
-  if (revealEls.length) {
-    if ('IntersectionObserver' in window) {
-      /* Observe section containers, not every card: this keeps the observer
-         from forcing skipped content-visibility sections to render. */
-      const groups = new Map();
-      revealEls.forEach((el) => {
-        const host = el.closest('section, .cta, .site-foot') || el;
-        if (!groups.has(host)) groups.set(host, []);
-        groups.get(host).push(el);
-      });
-      const revealObserver = new IntersectionObserver((entries) => {
-        entries.forEach((entry) => {
-          if (!entry.isIntersecting) return;
-          (groups.get(entry.target) || [entry.target]).forEach((el) => el.classList.add('in'));
-          revealObserver.unobserve(entry.target);
-        });
-      }, { rootMargin: '0px 0px -6% 0px', threshold: 0.01 });
-      groups.forEach((_, host) => revealObserver.observe(host));
-    } else {
-      revealEls.forEach((el) => el.classList.add('in'));
-    }
+  if (revealEls.length && !(window.CSS && CSS.supports('animation-timeline: view()'))) {
+    revealEls.forEach((el) => el.classList.add('in'));
   }
 
   if (term) {

@@ -1,9 +1,10 @@
 ---
 import Base from '../layouts/Base.astro';
+import '../styles/editorial.css';
 import SiteHeader from '../components/SiteHeader.astro';
 import SiteFooter from '../components/SiteFooter.astro';
 import {
-  repo, upstreamRepo, registryRepo, registryContributing, latestVersion, latestDate, nextVersion,
+  repo, upstreamRepo, registryRepo, registryContributing, latestVersion, latestDate,
   assetUrl, releasesUrl, latestReleaseUrl, starHistory,
   vscodeMarketplace, openVsx, asset, href, type Lang,
 } from '../lib/site';
@@ -34,21 +35,70 @@ const description = lang === 'zh'
 <Base title={title} description={description} lang={lang} path="">
   <SiteHeader lang={lang} path="" />
   <main>
-    <section class="hero">
+    <section class="hero hero-cut">
+      <div class="hero-field" aria-hidden="true">
+        <span class="hero-ghost hero-ghost--go">0.9</span>
+        <span class="hero-ghost hero-ghost--rust">0.10</span>
+        <span class="hero-seam"></span>
+        <span class="hero-scan"></span>
+      </div>
       <div class="wrap">
-        <div class="eyebrow reveal">
-          <span class="dot"></span>
-          <span class="l-en">Open source · GPL-3.0-only · runs on your computer, model of your choice</span>
-          <span class="l-zh">开源 · GPL-3.0-only · 程序跑在你电脑上，模型自选</span>
+        <div class="hero-eyebrow reveal">
+          <span class="eyebrow">
+            <span class="dot"></span>
+            <span class="l-en">Open source · GPL-3.0-only · local engine</span>
+            <span class="l-zh">开源 · GPL-3.0-only · 本地引擎</span>
+          </span>
+          <span class="hero-stamp"><span class="l-en">Kernel cutover</span><span class="l-zh">内核交接</span></span>
         </div>
         <h1 class="reveal" style="--d:0.06s">
-          <span class="l-en">An open-source <span class="tt">coding agent</span><br />for your terminal, desktop,<br />browser and DeepSeek Harness.</span>
-          <span class="l-zh" style="font-size:0.78em"><span style="white-space:nowrap">终端、</span><span style="white-space:nowrap">桌面、</span><span style="white-space:nowrap">浏览器、</span><span style="white-space:nowrap">DeepSeek Harness</span><span style="white-space:nowrap">里都能用的</span> <span class="tt" style="white-space:nowrap">AI 编程助手</span>。</span>
+          <span class="l-en">One agent.<br /><span class="hero-dim">Go ends at 0.9.</span><br /><span class="hero-rust">Pure Rust starts at 0.10.</span></span>
+          <span class="l-zh">同一个助手。<br /><span class="hero-dim">Go 止于 0.9。</span><br /><span class="hero-rust">纯 Rust 始于 0.10。</span></span>
         </h1>
         <p class="sub reveal" style="--d:0.1s">
-          <span class="l-en">It reads your project, edits files and runs commands and tests. Have it ask before each step, or work on its own within limits you set. Files its edit tools changed can be rewound.</span>
-          <span class="l-zh">它读你的项目、改文件、跑命令和测试。每一步先问你，或在你划定的范围内自己做，由你选；它用编辑工具改过的文件可以退回去。</span>
+          <span class="l-en">It reads your project, edits files and runs commands and tests — in your terminal, desktop, browser and DeepSeek Harness. 0.9.0 is the last release with the Go kernel; 0.10.0 is the pure-Rust line and is still in progress.</span>
+          <span class="l-zh">读你的项目、改文件、跑命令和测试——终端、桌面、浏览器与 DeepSeek Harness 接的是同一个本地引擎。0.9.0 是最后一个含 Go 内核的版本；0.10.0 是纯 Rust 线，仍在开发中。</span>
         </p>
+        <div class="hero-actions reveal" style="--d:0.14s">
+          <a class="btn btn-dark" href={latestReleaseUrl}>
+            <span class="l-en">Download {latestVersion}</span><span class="l-zh">下载 {latestVersion}</span>
+          </a>
+          <a class="btn btn-ghost" href={href(lang, 'docs/guide/')}>
+            <span class="l-en">Read the guide <span aria-hidden="true">→</span></span><span class="l-zh">读使用指南 <span aria-hidden="true">→</span></span>
+          </a>
+        </div>
+        <p class="hero-note reveal" style="--d:0.16s">
+          <span class="l-en">Your machine · your model account · file edits can be rewound</span>
+          <span class="l-zh">跑在你电脑上 · 用你的模型账号 · 编辑过的文件可回退</span>
+        </p>
+
+        <figure class="hero-term reveal" style="--d:0.18s">
+          <div class="ht-bar">
+            <span class="ht-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="ht-file">reasonix — 0.10.0-dev</span>
+            <span class="ht-badge">RUST</span>
+          </div>
+          <div class="ht-body" aria-hidden="true">
+            <div class="ht-line"><span class="ht-p">$</span> reasonix</div>
+            <div class="ht-line ht-cmd"><span class="ht-arrow">›</span> <span class="l-en">port the session layer to Rust</span><span class="l-zh">把会话层迁到 Rust</span></div>
+            <div class="ht-line"><span class="ht-key">read</span> crates/session/src/lib.rs</div>
+            <div class="ht-line"><span class="ht-key">ask</span> <span class="l-en">edit <code>crates/session/src/lib.rs</code>?</span><span class="l-zh">改 <code>crates/session/src/lib.rs</code>？</span> <span class="ht-ok">[y]</span></div>
+            <div class="ht-line"><span class="ht-key">edit</span> crates/session/src/lib.rs</div>
+            <div class="ht-line"><span class="ht-key">test</span> cargo test -p reasonix-session</div>
+            <div class="ht-line"><span class="ht-key">rewind</span> <span class="l-en">edits available</span><span class="l-zh">改动可回退</span></div>
+            <div class="ht-line"><span class="ht-caret"></span></div>
+          </div>
+          <figcaption class="ht-foot">
+            <span><span class="l-en">Session excerpt · illustrative</span><span class="l-zh">会话片段 · 示意</span></span>
+            <span>permission: ask</span>
+          </figcaption>
+        </figure>
+
+        <div class="kernel-rail reveal" style="--d:0.2s">
+          <span class="kr-side kr-go"><b>0.9.0</b><span><span class="l-en">Go kernel · last release</span><span class="l-zh">Go 内核 · 最后一代</span></span></span>
+          <span class="kr-track" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+          <span class="kr-side kr-rust"><b>0.10.0</b><span><span class="l-en">Rust kernel · in progress</span><span class="l-zh">Rust 内核 · 开发中</span></span></span>
+        </div>
 
         <div class="install-panel reveal" id="install" style="--d:0.14s">
           <div class="ip-head">
@@ -106,36 +156,36 @@ const description = lang === 'zh'
         </div>
         <div class="feat-grid">
           <div class="feat reveal">
-            <span class="tag">01 / cache</span>
+            <span class="tag">cache</span>
             <h3><span class="l-en">Cache-aware context</span><span class="l-zh">缓存友好的上下文</span></h3>
             <p><span class="l-en">A small stable startup summary is injected once, stale tool output is snipped before compaction, and the built-in tool schema is part of the contract — so long sessions stop re-sending the whole world to the model.</span><span class="l-zh">启动时只注入一小段稳定的环境摘要；压缩前先裁掉过期的工具输出；内置工具 schema 也纳入契约。长会话不会把整个世界反复重发。</span></p>
             <code class="feat-chip">stable prefix · pruned tool output</code>
           </div>
           <div class="feat reveal" style="--d:0.06s">
-            <span class="tag">02 / permissions</span>
+            <span class="tag">permissions</span>
             <h3><span class="l-en">Permission levels</span><span class="l-zh">权限分档</span></h3>
             <p><span class="l-en">Ask before every write and command, or let everyday actions run on their own. Your forbid rules always hold. On macOS and Linux, commands also run in a sandbox that limits where they can write.</span><span class="l-zh">每次写文件、跑命令都先问你，或让日常操作自动放行。你设的禁止规则始终有效。macOS 和 Linux 上，命令还跑在沙箱里，可写的位置受限。</span></p>
             <code class="feat-chip">$ allow edit internal/net/client.go? [y/n/always]</code>
           </div>
           <div class="feat reveal" style="--d:0.04s">
-            <span class="tag">03 / checkpoints</span>
+            <span class="tag">checkpoints</span>
             <h3><span class="l-en">Rewind file edits</span><span class="l-zh">文件改动可回退</span></h3>
             <p><span class="l-en">A snapshot is saved before each file change, outside git. Rewind by conversation turn without touching your commit history. Only files changed by its edit tools are covered, not what a shell command did.</span><span class="l-zh">改文件前先存快照（不走 git），按对话轮次回退，不动提交历史。只覆盖编辑工具改的文件，命令行命令造成的改动不在内。</span></p>
           </div>
           <div class="feat reveal" style="--d:0.1s">
-            <span class="tag">04 / mcp</span>
+            <span class="tag">mcp</span>
             <h3><span class="l-en">MCP tools and prompts</span><span class="l-zh">MCP 工具与提示词</span></h3>
             <p><span class="l-en">Connect outside tools through MCP. Servers contribute tools, prompts and resources; no fork of the agent is needed to add a capability.</span><span class="l-zh">通过 MCP 接外部工具。服务端可提供工具、提示词与资源；增加一种能力不需要改 Agent 本体。</span></p>
             <code class="feat-chip">$ reasonix mcp add</code>
           </div>
           <div class="feat reveal" style="--d:0.06s">
-            <span class="tag">05 / extension protocol</span>
+            <span class="tag">extension protocol</span>
             <h3><span class="l-en">Extension Protocol v1</span><span class="l-zh">扩展协议 v1</span></h3>
             <p><span class="l-en">Plugin packages can also ship an out-of-process sidecar: intercept runtime events, contribute streaming providers and structured UI, and publish versioned packages. The contract is versioned, not implied.</span><span class="l-zh">插件包还可以带独立 Sidecar：拦截运行时事件、提供流式 Provider 与结构化 UI，并以带版本的包发布。契约有版本号，不靠猜。</span></p>
             <code class="feat-chip">reasonix-plugin.json · sidecar</code>
           </div>
           <div class="feat reveal" style="--d:0.1s">
-            <span class="tag">06 / config</span>
+            <span class="tag">config</span>
             <h3><span class="l-en">Your key, your model account</span><span class="l-zh">你的密钥，你的模型账号</span></h3>
             <p><span class="l-en">Providers, tools and plugins are declared in <code>reasonix.toml</code>. DeepSeek is a built-in preset; any OpenAI-compatible endpoint is a config entry. You pay the model provider directly.</span><span class="l-zh">Provider、工具与插件都写在 <code>reasonix.toml</code> 里。内置 DeepSeek 预设；任何兼容 OpenAI 接口的服务都只是一条配置。费用直接付给模型提供方。</span></p>
           </div>
@@ -253,30 +303,52 @@ const description = lang === 'zh'
       <div class="wrap">
         <div class="sec-head split reveal">
           <span class="kicker"><span class="l-en">Versions</span><span class="l-zh">版本</span></span>
-          <h2><span class="l-en">0.9.0 today. <span class="em">0.10.0 is the pure-Rust line.</span></span><span class="l-zh">现在是 0.9.0，<span class="em">0.10.0 是纯 Rust 线。</span></span></h2>
+          <h2><span class="l-en">0.9.0 is out.<br /><span class="em">0.10 is pure Rust.</span></span><span class="l-zh">现在是 0.9.0。<br /><span class="em">0.10 是纯 Rust。</span></span></h2>
         </div>
-        <div class="ver-table reveal" role="table" aria-label="Reasonix version lines">
-          <div role="row" class="vr head"><span role="columnheader">Line</span><span role="columnheader">Status</span><span role="columnheader">Kernel</span><span role="columnheader">Get it</span></div>
-          <div role="row" class="vr">
-            <span role="cell"><b>{latestVersion}</b><small>{latestDate}</small></span>
-            <span role="cell"><span class="pill now"><span class="l-en">released</span><span class="l-zh">已发布</span></span></span>
-            <span role="cell"><span class="l-en">Go kernel, Rust kernel signing off</span><span class="l-zh">Go 内核，Rust 内核逐项签收</span></span>
-            <span role="cell"><a href={latestReleaseUrl}><span class="l-en">Release assets →</span><span class="l-zh">发布资产 →</span></a></span>
-          </div>
-          <div role="row" class="vr">
-            <span role="cell"><b>{nextVersion}</b></span>
-            <span role="cell"><span class="pill next"><span class="l-en">in progress</span><span class="l-zh">开发中</span></span></span>
-            <span role="cell"><span class="l-en">Pure Rust, no Go source</span><span class="l-zh">纯 Rust，不再包含 Go 源码</span></span>
-            <span role="cell"><span class="l-en">Not released yet</span><span class="l-zh">尚未发布</span></span>
-          </div>
-          <div role="row" class="vr">
-            <span role="cell"><b><span class="l-en">1.x (upstream)</span><span class="l-zh">1.x（上游）</span></b></span>
-            <span role="cell"><span class="pill up"><span class="l-en">maintenance</span><span class="l-zh">维护中</span></span></span>
-            <span role="cell"><span class="l-en">Original upstream line, MIT</span><span class="l-zh">上游原有版本线，MIT</span></span>
-            <span role="cell"><a href={upstreamRepo}><span class="l-en">Upstream source →</span><span class="l-zh">上游源码 →</span></a></span>
-          </div>
+        <div class="kernel-split reveal">
+          <article class="kernel-plate k-go">
+            <div class="kp-top">
+              <span class="kp-no">0.9.0</span>
+              <span class="pill now"><span class="l-en">released</span><span class="l-zh">已发布</span></span>
+            </div>
+            <p class="kp-kicker">GO KERNEL / LAST RELEASE</p>
+            <h3><span class="l-en">The last Go kernel.</span><span class="l-zh">最后一代 Go 内核。</span></h3>
+            <p class="kp-copy"><span class="l-en">Still ships the Go kernel while the Rust kernel signs off item by item: 567 of the ledger's 642 rows are signed off, 75 remain in progress.</span><span class="l-zh">仍包含 Go 内核，Rust 内核逐项签收：账本 642 行中已签收 567 行，75 行仍在移植。</span></p>
+            <dl class="kp-meta">
+              <div><dt><span class="l-en">Released</span><span class="l-zh">发布</span></dt><dd>{latestDate}</dd></div>
+              <div><dt><span class="l-en">Kernel</span><span class="l-zh">内核</span></dt><dd>Go · Rust signing off</dd></div>
+            </dl>
+            <a class="kp-link" href={latestReleaseUrl}><span class="l-en">Release assets →</span><span class="l-zh">发布资产 →</span></a>
+          </article>
+
+          <div class="kernel-cut" aria-hidden="true"><span>0.9 → 0.10</span></div>
+
+          <article class="kernel-plate k-rust">
+            <div class="kp-top">
+              <span class="kp-no">0.10.0</span>
+              <span class="pill next"><span class="l-en">in progress</span><span class="l-zh">开发中</span></span>
+            </div>
+            <p class="kp-kicker">RUST KERNEL / NEXT</p>
+            <h3><span class="l-en">Pure Rust, no Go source.</span><span class="l-zh">纯 Rust，不再包含 Go 源码。</span></h3>
+            <p class="kp-copy"><span class="l-en">Same four surfaces, one Rust kernel. Not released yet; there is no installer for this line until it ships.</span><span class="l-zh">同样四种使用形态，换一颗纯 Rust 内核。尚未发布；发布前这条线不提供安装包。</span></p>
+            <dl class="kp-meta">
+              <div><dt><span class="l-en">Status</span><span class="l-zh">状态</span></dt><dd><span class="l-en">porting · not released</span><span class="l-zh">移植中 · 未发布</span></dd></div>
+              <div><dt><span class="l-en">Kernel</span><span class="l-zh">内核</span></dt><dd>Rust</dd></div>
+            </dl>
+            <a class="kp-link" href={href(lang, 'changelog/')}><span class="l-en">Follow the changelog →</span><span class="l-zh">跟进更新日志 →</span></a>
+          </article>
         </div>
-        <p class="ver-note reveal"><span class="l-en">0.9.0 is the last release that still contains the Go kernel: 567 of the ledger's 642 rows are signed off, and 75 remain in progress (0.9.0 release notes). <a href={href(lang, 'changelog/')}>Read the changelog →</a></span><span class="l-zh">0.9.0 是最后一个仍含 Go 内核的版本：账本 642 行中已签收 567 行，75 行仍在移植（见 0.9.0 发布说明）。<a href={href(lang, 'changelog/')}>查看更新日志 →</a></span></p>
+
+        <div class="kernel-upstream reveal">
+          <span class="ku-no">1.x</span>
+          <div class="ku-copy">
+            <strong><span class="l-en">Upstream line, still maintained</span><span class="l-zh">上游维护线仍在</span></strong>
+            <span><span class="l-en">The original upstream line, MIT. This repository is an independent continuation, not an official release.</span><span class="l-zh">上游原有版本线，MIT。本仓库是独立延续，不是官方发布。</span></span>
+          </div>
+          <span class="pill up"><span class="l-en">maintenance</span><span class="l-zh">维护中</span></span>
+          <a href={upstreamRepo}><span class="l-en">Upstream source →</span><span class="l-zh">上游源码 →</span></a>
+        </div>
+        <p class="ver-note reveal"><span class="l-en">The 567 / 642 figures are from the 0.9.0 release notes. <a href={href(lang, 'changelog/')}>Read the changelog →</a></span><span class="l-zh">567 / 642 这组数字来自 0.9.0 发布说明。<a href={href(lang, 'changelog/')}>查看更新日志 →</a></span></p>
       </div>
     </section>
 
