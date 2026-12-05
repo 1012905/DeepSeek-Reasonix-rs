@@ -131,6 +131,36 @@ pub enum InboxRefusal {
     Other,
 }
 
+/// Why resuming an on-disk transcript into a freshly built controller failed
+/// (Go: the open-time `LoadSession` failure). The identity is the variant;
+/// the path names the transcript the open requested.
+#[derive(Debug)]
+pub enum ResumeTranscriptError {
+    /// The transcript existed but the load chain could not decode it.
+    Load {
+        path: String,
+        source: reasonix_state::sessionstore::session::LoadError,
+    },
+}
+
+impl std::fmt::Display for ResumeTranscriptError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Load { path, source } => {
+                write!(f, "could not resume transcript {path}: {source}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ResumeTranscriptError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Load { source, .. } => Some(source),
+        }
+    }
+}
+
 /// How one submitted turn ended (Go `finishGuardedTurn`'s `done` event,
 /// minus the unported checkpoint/inbox fields). The same facts land on the
 /// wire as the `turn_done` event.
@@ -943,6 +973,36 @@ impl TurnController {
     /// `SetSessionPath`, the fresh-pin half of `Resume`).
     pub fn set_session_path(&self, path: &str) {
         *self.session_path.lock().expect("path lock") = path.to_owned();
+    }
+
+    /// Resumes an existing on-disk transcript into this controller's
+    /// conversation state (Go `Controller.Resume`'s load half): the existing
+    /// loader replays the event log with the JSONL checkpoint fallback, the
+    /// decoded messages seed the fresh session, and auto-save pins to the same
+    /// path. The call reads only; nothing on disk is rewritten at open. A path
+    /// with no transcript yet stays a fresh pin ([`Self::set_session_path`]).
+    ///
+    /// Sidecars a Go resume also restores — goal state, guardian session,
+    /// interrupted-turn and deferred conversation recovery — ride other lanes
+    /// (SESS-051) and are not part of this slice.
+    pub fn resume_transcript(&self, path: &str) -> Result<(), ResumeTranscriptError> {
+        if !std::path::Path::new(path).exists() {
+            self.set_session_path(path);
+            return Ok(());
+        }
+        let loaded =
+            reasonix_state::sessionstore::session::load_session(path).map_err(|source| {
+                ResumeTranscriptError::Load {
+                    path: path.to_owned(),
+                    source,
+                }
+            })?;
+        let messages = loaded.snapshot();
+        if !messages.is_empty() {
+            self.session.replace(messages);
+        }
+        self.set_session_path(path);
+        Ok(())
     }
 
     /// Replaces where new transcripts land (Go `SetSessionDir`).

@@ -991,3 +991,271 @@ fn the_opened_registry_binds_the_session_data_guard() {
         .expect("an allow_write root permits the write");
     assert!(target.exists());
 }
+
+// ---------------------------------------------------------------------------
+// Resume: opening an existing transcript carries its history into the request
+// the provider receives (Go `Controller.Resume`).
+// ---------------------------------------------------------------------------
+
+/// Records the raw request bodies the canned server receives, in arrival order.
+#[derive(Default)]
+struct BodyRecorder {
+    bodies: Mutex<Vec<Vec<u8>>>,
+}
+
+impl BodyRecorder {
+    fn shared() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    fn bodies(&self) -> Vec<Vec<u8>> {
+        self.bodies.lock().expect("body lock").clone()
+    }
+}
+
+/// Reads one HTTP/1.1 request body from `sock`, decoding either the
+/// Content-Length framing or the chunked transfer encoding the client uses.
+async fn read_request_body(sock: &mut tokio::net::TcpStream) -> Vec<u8> {
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    loop {
+        match sock.read_exact(&mut byte).await {
+            Ok(_) => head.push(byte[0]),
+            Err(_) => return Vec::new(),
+        }
+        if head.ends_with(b"\r\n\r\n") {
+            break;
+        }
+    }
+    let head_text = String::from_utf8_lossy(&head);
+    let chunked = head_text.lines().any(|line| {
+        line.to_ascii_lowercase().starts_with("transfer-encoding:") && line.contains("chunked")
+    });
+    if chunked {
+        return read_chunked_body(sock).await;
+    }
+    let len = head_text
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("Content-Length:")
+                .and_then(|v| v.trim().parse::<usize>().ok())
+        })
+        .unwrap_or(0);
+    let mut body = vec![0u8; len];
+    if len > 0 {
+        let _ = sock.read_exact(&mut body).await;
+    }
+    body
+}
+
+/// Reads a chunked HTTP body: `<hex-size>\r\n<data>\r\n` chunks until the
+/// zero-size terminator.
+async fn read_chunked_body(sock: &mut tokio::net::TcpStream) -> Vec<u8> {
+    let mut body = Vec::new();
+    loop {
+        let mut line = Vec::new();
+        let mut byte = [0u8; 1];
+        loop {
+            match sock.read_exact(&mut byte).await {
+                Ok(_) => line.push(byte[0]),
+                Err(_) => return body,
+            }
+            if line.ends_with(b"\r\n") {
+                break;
+            }
+        }
+        let Ok(size) = usize::from_str_radix(String::from_utf8_lossy(&line).trim(), 16) else {
+            return body;
+        };
+        if size == 0 {
+            break;
+        }
+        let mut chunk = vec![0u8; size];
+        let _ = sock.read_exact(&mut chunk).await;
+        body.extend_from_slice(&chunk);
+        let mut crlf = [0u8; 2];
+        let _ = sock.read_exact(&mut crlf).await;
+    }
+    body
+}
+
+/// Canned server that stashes each request body for provider-boundary
+/// inspection, answering with the next canned response.
+async fn serve_recording(responses: Vec<Vec<u8>>, bodies: Arc<BodyRecorder>) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        for response in responses {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                break;
+            };
+            let body = read_request_body(&mut sock).await;
+            bodies.bodies.lock().expect("body lock").push(body);
+            let _ = sock.write_all(&response).await;
+            let _ = sock.shutdown().await;
+        }
+    });
+    format!("http://{addr}")
+}
+
+/// The `(role, content)` pairs one recorded request body carried to the model.
+fn request_messages(body: &[u8]) -> Vec<(String, String)> {
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(body) else {
+        return Vec::new();
+    };
+    let Some(msgs) = value["messages"].as_array() else {
+        return Vec::new();
+    };
+    msgs.iter()
+        .map(|m| {
+            let role = m["role"].as_str().unwrap_or_default().to_owned();
+            let content = match &m["content"] {
+                serde_json::Value::String(s) => s.clone(),
+                serde_json::Value::Array(parts) => parts
+                    .iter()
+                    .filter_map(|p| p["text"].as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                _ => String::new(),
+            };
+            (role, content)
+        })
+        .collect()
+}
+
+/// Writes a plain-JSONL transcript the loader reads through its checkpoint
+/// fallback.
+fn write_history_transcript(path: &std::path::Path, rows: &[(&str, &str)]) {
+    let mut body = String::new();
+    for (role, content) in rows {
+        let line = serde_json::json!({ "role": role, "content": content }).to_string();
+        body.push_str(&line);
+        body.push('\n');
+    }
+    std::fs::write(path, body).expect("write history transcript");
+}
+
+#[tokio::test]
+async fn resumed_history_reaches_the_provider_request_in_order() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+
+    let history = [
+        ("user", "history question one"),
+        ("assistant", "history answer one"),
+        ("user", "history question two"),
+        ("assistant", "history answer two"),
+    ];
+    let transcript = tmp.path().join("resumed.jsonl");
+    write_history_transcript(&transcript, &history);
+
+    let recorder = BodyRecorder::shared();
+    let base = serve_recording(
+        vec![chunked_sse(&[
+            &text_frame("follow-up done"),
+            &usage_frame(7, 3, "stop"),
+            "[DONE]",
+        ])],
+        recorder.clone(),
+    )
+    .await;
+
+    let hub = hub_opening(tmp.path(), spec(&base, &workspace), PaneKit::shared());
+    hub.open_runtime(OpenRuntimeRequest {
+        root: workspace.to_string_lossy().into_owned(),
+        session_path: transcript.to_string_lossy().into_owned(),
+        ..OpenRuntimeRequest::default()
+    })
+    .expect("runtime opened");
+    let ctrl = hub.turn_controller(RuntimeId("r1".into())).unwrap();
+
+    // The in-memory conversation already carries the resumed history before
+    // the first new turn runs.
+    let snapshot = ctrl.session().snapshot();
+    assert_eq!(snapshot.len(), 4, "resumed transcript seeds the session");
+    assert_eq!(snapshot[0].content, "history question one");
+    assert_eq!(snapshot[3].content, "history answer two");
+
+    ctrl.submit("follow-up please")
+        .await
+        .expect("turn admitted");
+
+    // The provider-boundary request carries the four historical messages in
+    // their on-disk order, ahead of the new user turn — nothing summarized or
+    // dropped.
+    let bodies = recorder.bodies();
+    assert_eq!(bodies.len(), 1, "one request reached the provider");
+    let messages = request_messages(&bodies[0]);
+    let contents: Vec<&str> = messages.iter().map(|(_, c)| c.as_str()).collect();
+    for (_, expected) in history {
+        let position = contents
+            .iter()
+            .position(|c| c.to_string() == expected.to_string())
+            .expect("history message reached the provider");
+        assert!(position > 0, "history is not the system prefix");
+    }
+    let order: Vec<usize> = history
+        .iter()
+        .map(|(_, expected)| {
+            contents
+                .iter()
+                .position(|c| c.to_string() == expected.to_string())
+                .expect("history message present")
+        })
+        .collect();
+    assert!(
+        order.windows(2).all(|w| w[0] < w[1]),
+        "history reaches the request in disk order: {order:?}"
+    );
+    let last = messages
+        .last()
+        .expect("a request carries at least one message");
+    assert_eq!(last.0, "user");
+    assert_eq!(last.1, "follow-up please");
+}
+
+#[tokio::test]
+async fn a_fresh_open_sends_no_history_to_the_provider() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+
+    let recorder = BodyRecorder::shared();
+    let base = serve_recording(
+        vec![chunked_sse(&[
+            &text_frame("fresh answer"),
+            &usage_frame(7, 3, "stop"),
+            "[DONE]",
+        ])],
+        recorder.clone(),
+    )
+    .await;
+
+    let fresh_path = tmp.path().join("fresh.jsonl");
+    let hub = hub_opening(tmp.path(), spec(&base, &workspace), PaneKit::shared());
+    hub.open_runtime(OpenRuntimeRequest {
+        root: workspace.to_string_lossy().into_owned(),
+        session_path: fresh_path.to_string_lossy().into_owned(),
+        ..OpenRuntimeRequest::default()
+    })
+    .expect("runtime opened");
+    let ctrl = hub.turn_controller(RuntimeId("r1".into())).unwrap();
+
+    ctrl.submit("fresh question").await.expect("turn admitted");
+
+    let bodies = recorder.bodies();
+    assert_eq!(bodies.len(), 1, "one request reached the provider");
+    let messages = request_messages(&bodies[0]);
+    let serialized = serde_json::to_string(&messages).expect("serialize messages");
+    // No resumed history rides a fresh open: the only user message is the
+    // just-submitted one.
+    assert!(!serialized.contains("history question"));
+    assert!(!serialized.contains("history answer"));
+    let user_messages: Vec<&str> = messages
+        .iter()
+        .filter(|(role, _)| role == "user")
+        .map(|(_, c)| c.as_str())
+        .collect();
+    assert_eq!(user_messages, vec!["fresh question"]);
+}

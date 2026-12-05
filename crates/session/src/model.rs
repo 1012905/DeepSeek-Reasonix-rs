@@ -237,6 +237,9 @@ pub enum HubRefusal {
     /// The provider config the spec carries cannot build a client
     /// (Go: the open catch-all for a pane the kernel could not build).
     ProviderConfig { message: String },
+    /// The named existing transcript could not be loaded for resume (Go: the
+    /// open-time `LoadSession` failure). No runtime was published.
+    ResumeTranscript { path: String, message: String },
 }
 
 impl fmt::Display for HubRefusal {
@@ -256,6 +259,9 @@ impl fmt::Display for HubRefusal {
                 write!(f, "runtime {id} is already driving this session")
             }
             HubRefusal::ProviderConfig { message } => f.write_str(message),
+            HubRefusal::ResumeTranscript { path, message } => {
+                write!(f, "could not resume transcript {path}: {message}")
+            }
         }
     }
 }
