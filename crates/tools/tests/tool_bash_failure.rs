@@ -108,11 +108,7 @@ fn explicit_zero_timeout_stays_uncapped_and_a_quick_command_completes() {
 
     // Zero is the existing "no tool-local deadline" identity: the quick
     // command completes under it instead of being clamped to a default cap.
-    let quick = if cfg!(windows) {
-        "echo reasonix-ok".to_owned()
-    } else {
-        "echo reasonix-ok".to_owned()
-    };
+    let quick = "echo reasonix-ok";
     let result = tool
         .execute_detailed(&CallContext::new(), &json!({"command": quick}))
         .expect("uncapped quick command completes");
