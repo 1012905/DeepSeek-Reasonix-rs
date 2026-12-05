@@ -27,7 +27,7 @@ use crate::rawjson::RawJson;
 use crate::redact::redact_error_text;
 use crate::rpcwire::{Conn, ConnOptions, HandlerResponse, RpcHandlerError};
 use crate::sidecar::installed::{CapabilityRef, InstalledRuntimePackage};
-use crate::sidecar::process::{CLOSE_WAIT, SidecarProcess, SpawnError};
+use crate::sidecar::process::{CLOSE_WAIT, ProcessFactory, SidecarProcess, SpawnError};
 use crate::sidecar::{StartupFailure, startup_failure};
 
 /// Budget for the `extension/initialize` round trip.
@@ -69,6 +69,8 @@ pub struct ClientOptions {
     pub write_stall_bound: Option<Duration>,
     /// Observer told once when a started sidecar dies unexpectedly.
     pub on_crash: Option<OnCrashHook>,
+    /// Injected process factory; `None` uses the real OS spawn.
+    pub factory: Option<Arc<dyn ProcessFactory>>,
 }
 
 impl Default for ClientOptions {
@@ -84,6 +86,7 @@ impl Default for ClientOptions {
             handshake_timeout: None,
             write_stall_bound: None,
             on_crash: None,
+            factory: None,
         }
     }
 }
@@ -214,13 +217,23 @@ impl Client {
             .runtime
             .as_ref()
             .ok_or(ClientError::NoRuntime)?;
-        let process = match SidecarProcess::spawn(
-            package.plugin_id(),
-            runtime,
-            &package.runtime_env(),
-            &package.root,
-            &runtime.env,
-        ) {
+        let spawned = match options.factory.as_ref() {
+            Some(factory) => factory.spawn(
+                package.plugin_id(),
+                runtime,
+                &package.runtime_env(),
+                &package.root,
+                &runtime.env,
+            ),
+            None => SidecarProcess::spawn(
+                package.plugin_id(),
+                runtime,
+                &package.runtime_env(),
+                &package.root,
+                &runtime.env,
+            ),
+        };
+        let process = match spawned {
             Ok(process) => Arc::new(process),
             Err(err) => {
                 let stage = spawn_stage(&err);
@@ -476,6 +489,17 @@ impl Client {
     /// The validated initialize result, once the handshake completed.
     pub fn handshake_result(&self) -> Option<InitializeResult> {
         self.init_result.lock().expect("client mutex").clone()
+    }
+
+    /// The tool names this sidecar advertised at handshake, for host-side
+    /// registration. Empty before a successful handshake.
+    pub fn tool_names(&self) -> Vec<String> {
+        self.init_result
+            .lock()
+            .expect("client mutex")
+            .as_ref()
+            .map(|result| result.tools.clone())
+            .unwrap_or_default()
     }
 
     /// The handshake phase this connection observes.
@@ -950,6 +974,51 @@ mod tests {
         assert_eq!(
             crate::intercept::default_timeout_ms(InterceptEvent::SessionStart),
             30_000
+        );
+    }
+
+    #[derive(Default)]
+    struct RecordingFactory {
+        calls: Mutex<Vec<String>>,
+    }
+
+    impl ProcessFactory for RecordingFactory {
+        fn spawn(
+            &self,
+            name: &str,
+            _runtime: &RuntimeSpec,
+            _env: &crate::sidecar::installed::RuntimeEnv,
+            _root: &std::path::Path,
+            _manifest_env: &std::collections::BTreeMap<String, String>,
+        ) -> Result<SidecarProcess, SpawnError> {
+            self.calls
+                .lock()
+                .expect("factory mutex")
+                .push(name.to_owned());
+            Err(SpawnError::Empty)
+        }
+    }
+
+    #[test]
+    fn injected_factory_is_consulted_instead_of_the_os_spawn() {
+        let recording = Arc::new(RecordingFactory::default());
+        let factory: Arc<dyn ProcessFactory> = recording.clone();
+        let mut options = options();
+        options.factory = Some(factory);
+
+        let err = Client::start(
+            &package(Some(RuntimeSpec {
+                command: "/nonexistent/binary".into(),
+                ..RuntimeSpec::default()
+            })),
+            &options,
+        )
+        .unwrap_err();
+
+        assert!(matches!(err, ClientError::Startup(_)), "{err:?}");
+        assert_eq!(
+            recording.calls.lock().expect("factory mutex").as_slice(),
+            &["alpha".to_owned()]
         );
     }
 }

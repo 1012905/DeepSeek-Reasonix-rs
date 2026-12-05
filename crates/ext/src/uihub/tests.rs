@@ -146,6 +146,46 @@ fn publish_emits_status_and_surface_events() {
 }
 
 #[test]
+fn two_installed_extensions_expose_surfaces_in_stable_order() {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let hub = hub_with_emit(Arc::clone(&events));
+
+    let alpha = hub.handler_for("alpha");
+    alpha
+        .publish(publish_params(
+            UISurfaceKind::Card,
+            "card-a",
+            "{\"title\":\"Alpha\"}",
+        ))
+        .unwrap();
+    let beta = hub.handler_for("beta");
+    beta.publish(publish_params(
+        UISurfaceKind::Card,
+        "card-b",
+        "{\"title\":\"Beta\"}",
+    ))
+    .unwrap();
+
+    let surfaces = hub.surfaces();
+    assert_eq!(surfaces.len(), 2);
+    assert_eq!(surfaces[0].plugin_id, "alpha");
+    assert_eq!(surfaces[0].surface_id, "card-a");
+    assert_eq!(surfaces[1].plugin_id, "beta");
+    assert_eq!(surfaces[1].surface_id, "card-b");
+
+    // Repeated reads keep the same order: the enumeration is keyed, not arrival
+    // ordered.
+    let again = hub.surfaces();
+    assert_eq!(
+        again
+            .iter()
+            .map(|s| s.plugin_id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["alpha", "beta"]
+    );
+}
+
+#[test]
 fn stale_generation_and_unbound_session_are_silent_drops() {
     let events = Arc::new(Mutex::new(Vec::new()));
     let hub = hub_with_emit(Arc::clone(&events));

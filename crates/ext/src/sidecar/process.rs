@@ -169,6 +169,40 @@ fn env_key_equal(a: &str, b: &str) -> bool {
     }
 }
 
+/// Spawns one sidecar process.
+///
+/// The production factory shells out to the OS via `SidecarProcess::spawn`; an
+/// alternate host or test can inject a factory that records the launch or swaps
+/// the peer without changing the handshake gate, RPC transport, or teardown
+/// path. The returned handle owns the protocol pipes and the reaper exactly as
+/// the production spawn does.
+pub trait ProcessFactory: Send + Sync {
+    fn spawn(
+        &self,
+        name: &str,
+        runtime: &RuntimeSpec,
+        env: &RuntimeEnv,
+        root: &Path,
+        manifest_env: &BTreeMap<String, String>,
+    ) -> Result<SidecarProcess, SpawnError>;
+}
+
+/// The production factory: a real OS child process.
+pub struct DefaultProcessFactory;
+
+impl ProcessFactory for DefaultProcessFactory {
+    fn spawn(
+        &self,
+        name: &str,
+        runtime: &RuntimeSpec,
+        env: &RuntimeEnv,
+        root: &Path,
+        manifest_env: &BTreeMap<String, String>,
+    ) -> Result<SidecarProcess, SpawnError> {
+        SidecarProcess::spawn(name, runtime, env, root, manifest_env)
+    }
+}
+
 /// A bounded ring holding the most recent stderr bytes.
 ///
 /// Writes never block the child: a reader thread drains the pipe, and only the
