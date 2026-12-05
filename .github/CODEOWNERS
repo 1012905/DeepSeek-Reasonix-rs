@@ -10,8 +10,9 @@
 
 # User-facing guides and references.
 /docs/                                    @SivanCola @esengine
+# Relocated sample plugin kits retain their original example ownership.
+/docs/examples/plugins/                   @esengine @SivanCola
 /docs/THEME_AUTHOR_GUIDE.md                @esengine @SivanCola
-/sdk/                                     @SivanCola @esengine
 /README.md                                @SivanCola @esengine
 /README.zh-CN.md                          @SivanCola @esengine
 /SECURITY.md                              @SivanCola @esengine

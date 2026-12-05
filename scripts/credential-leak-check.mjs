@@ -6,7 +6,7 @@
 // store — that means the suite reached past its sandbox. The difference between
 // the two is whether the value appears anywhere in the test sources.
 //
-//   node scripts/credential-leak-check.mjs [./package/...]
+//   node scripts/credential-leak-check.mjs [crate]
 //
 // Exit 0 clean, 1 leaked. Values are never printed; a short digest identifies
 // them across runs so a fix can be verified against the same finding.
@@ -16,7 +16,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 
-const PKG = process.argv[2] ?? "./internal/contract/config/";
+const PKG = process.argv[2] ?? "reasonix-config";
 
 // Anything shaped like a provider token. Deliberately loose: a false positive
 // costs one look at the fixtures, a false negative costs a leaked key.
@@ -30,7 +30,7 @@ function collectSources(dir, out = []) {
     const p = join(dir, name);
     if (statSync(p).isDirectory()) {
       if (name !== "node_modules" && name !== ".git") collectSources(p, out);
-    } else if (/\.(go|ts|tsx|js|mjs|json|toml|ya?ml)$/.test(name)) {
+    } else if (/\.(rs|ts|tsx|js|mjs|json|toml|ya?ml)$/.test(name)) {
       out.push(p);
     }
   }
@@ -52,7 +52,7 @@ for (const file of collectSources(".")) {
 
 let output = "";
 try {
-  output = execFileSync("go", ["test", PKG, "-count=1"], {
+  output = execFileSync("cargo", ["test", "-p", PKG, "--", "--nocapture"], {
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
     stdio: ["ignore", "pipe", "pipe"],
@@ -69,7 +69,7 @@ for (const line of output.split("\n")) {
   }
 }
 
-console.log(`package:  ${PKG}`);
+console.log(`crate:   ${PKG}`);
 console.log(`fixtures: ${fixtures.size} credential-shaped literals found in repo sources`);
 
 if (leaked.size === 0) {

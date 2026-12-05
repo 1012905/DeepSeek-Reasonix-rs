@@ -2,8 +2,9 @@
 //!
 //! Ports the cross-language rules of `tools/repolint` that outlive the Go tree
 //! (see `docs/parity/GO-REMOVAL.md`): codeowners, css-important, css-size,
-//! doc-language, doc-owner, doc-prose, release-note, stray-file. The rules whose
-//! subject was Go source are retired with it and are not reproduced here.
+//! doc-language, doc-owner, doc-prose, file-size, release-note, stray-file. The
+//! rules whose subject was Go source are retired with it and are not reproduced
+//! here.
 
 mod baseline;
 mod rules;
@@ -22,6 +23,7 @@ pub const RULES: &[&str] = &[
     "doc-language",
     "doc-owner",
     "doc-prose",
+    "file-size",
     "release-note",
     "stray-file",
     "wire-parity",

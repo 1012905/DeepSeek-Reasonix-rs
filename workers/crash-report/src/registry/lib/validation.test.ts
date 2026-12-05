@@ -77,10 +77,10 @@ describe("PublishSchema source", () => {
     }
   });
 
-  // Shared with internal/ext/installsource/names_test.go so both sides agree.
+  // Shared package-name resolution cases, kept alongside the worker port.
   it("matches the shared package spec cases", () => {
     const cases = JSON.parse(
-      readFileSync(new URL("../../../../../internal/ext/installsource/testdata/package_specs.json", import.meta.url), "utf8"),
+      readFileSync(new URL("./fixtures/package_specs.json", import.meta.url), "utf8"),
     ) as { accept: string[]; reject: string[] };
     for (const source of cases.reject) {
       expect(parse({ kind: "mcp", source }).success, source).toBe(false);

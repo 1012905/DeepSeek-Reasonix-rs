@@ -39,7 +39,7 @@ Current areas:
 | Machine-read | `REASONIX.md`, `AGENTS.md`, `CLAUDE.md`, `.github/`, `.reasonix/`, skill and guardian prompts, `docs/EXTENSION_PROTOCOL.generated.md` | none (CODEOWNERS) | 320 |
 | Release note | `release-notes/` | none (published verbatim) | 200 per item |
 
-The class table lives in `tools/repolint/docs.go`. Change both together.
+The class table lives in `xtask/src/lint/rules.rs`. Change both together.
 
 ## 3. Header (`doc-owner`)
 
@@ -94,4 +94,4 @@ Sections are reviewed by the owner. The gate checks header, width and language o
 | --- | --- |
 | C1 | A document describing removed behavior MUST be deleted in the change that removes it. |
 | C2 | Git history is the archive. Do not add `archive/` directories. |
-| C3 | Existing violations are recorded in `tools/repolint/baseline.json` and may only go down. |
+| C3 | Existing violations are recorded in `xtask/lint-baseline.json` and may only go down. |

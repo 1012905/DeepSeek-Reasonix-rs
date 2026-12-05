@@ -14,9 +14,9 @@
 //!
 //! ## Residual (not ported)
 //!
-//! - The stdlib-only SDK DTO mirror (`sdk/go/types_generated.go`): a Go
-//!   reflection walk over the Go type registry with per-type enum prefixes,
-//!   with no Rust type registry to walk.
+//! - The former stdlib-only Go SDK DTO mirror: a reflection walk over the Go
+//!   type registry with per-type enum prefixes, retired with the Go SDK; there
+//!   is no Rust type registry to walk.
 
 use crate::enums::{
     ContentEncoding, Direction, InterceptDecision, InterceptEvent, ProviderChunkType,
@@ -35,8 +35,6 @@ pub const SCHEMA_ARTIFACT_PATH: &str = "docs/EXTENSION_PROTOCOL.schema.json";
 pub const HASH_ARTIFACT_PATH: &str = "docs/EXTENSION_PROTOCOL.schema.sha256";
 /// The committed markdown index artifact path.
 pub const MARKDOWN_ARTIFACT_PATH: &str = "docs/EXTENSION_PROTOCOL.generated.md";
-/// The SDK DTO mirror artifact path (residual: not generated in Rust).
-pub const SDK_TYPES_ARTIFACT_PATH: &str = "sdk/go/types_generated.go";
 
 /// JSON Schema dialect of the generated document, matching Go
 /// `protocol.SchemaDraft202012`.

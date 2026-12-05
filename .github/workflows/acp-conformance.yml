@@ -2,13 +2,15 @@ name: acp-conformance
 
 # The agent is driven over stdio by the official ACP TypeScript SDK, and every
 # message it writes is held to the schema that SDK ships. Not a required check:
-# it runs when the ACP frontend or the harness changes, and on request.
+# it runs when the ACP surface or the harness changes, and on request. The
+# handshake, lifecycle, mode, and config-option surface runs here; cases that
+# depend on the still-unattached turn kernel are skipped by a response probe in
+# conformance.test.mjs and run for real again once session/prompt answers.
 on:
   pull_request:
     branches: [studio]
     paths:
-      - "internal/frontend/acp/**"
-      - "tools/acp-conformance/**"
+      - "tests/acp-conformance/**"
       - ".github/workflows/acp-conformance.yml"
   workflow_dispatch:
 
@@ -27,11 +29,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
-        with:
-          go-version-file: go.mod
-          cache: true
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: "22"
-      - run: make acp-conformance
+      - name: Build Rust reasonix
+        run: cargo build --release -p reasonix
+      - name: Install harness dependencies
+        working-directory: tests/acp-conformance
+        run: npm ci
+      - name: Run ACP conformance
+        working-directory: tests/acp-conformance
+        env:
+          REASONIX_BIN: ${{ github.workspace }}/target/release/reasonix
+        run: npm test

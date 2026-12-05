@@ -1,9 +1,9 @@
-//! DTO field identity registry for the SDK mirror (EXT-045).
+//! DTO field identity registry for the protocol mirror (EXT-045).
 //!
-//! The Go kernel walks its type registry by reflection to render
-//! `sdk/go/types_generated.go`; the Rust port has no reflection registry, so
-//! this module declares the SDK DTO field ids and their source classification
-//! explicitly and cross-checks them against the frozen protocol descriptors.
+//! The Go kernel walked its type registry by reflection to render its SDK DTO
+//! mirror; the Rust port has no reflection registry, so this module declares
+//! the SDK DTO field ids and their source classification explicitly and
+//! cross-checks them against the frozen protocol descriptors.
 //! Lookup of an unknown field id (or DTO) returns a typed error rather than a
 //! silent miss.
 

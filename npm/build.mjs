@@ -8,13 +8,17 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..");
 const STAGE = join(HERE, ".stage");
 
+// npm optional packages per platform. Cross-target cargo builds and the npm
+// binary packaging layout are not wired yet (capability gap): the cargo build
+// below produces the host-platform binary only, so the staged per-platform
+// packages carry that host artifact as a dry-run placeholder.
 const TARGETS = [
-  { node: "darwin-arm64", goos: "darwin", goarch: "arm64" },
-  { node: "darwin-x64", goos: "darwin", goarch: "amd64" },
-  { node: "linux-arm64", goos: "linux", goarch: "arm64" },
-  { node: "linux-x64", goos: "linux", goarch: "amd64" },
-  { node: "win32-arm64", goos: "windows", goarch: "arm64" },
-  { node: "win32-x64", goos: "windows", goarch: "amd64" },
+  { node: "darwin-arm64", os: "darwin", cpu: "arm64" },
+  { node: "darwin-x64", os: "darwin", cpu: "x64" },
+  { node: "linux-arm64", os: "linux", cpu: "arm64" },
+  { node: "linux-x64", os: "linux", cpu: "x64" },
+  { node: "win32-arm64", os: "win32", cpu: "arm64" },
+  { node: "win32-x64", os: "win32", cpu: "x64" },
 ];
 
 const tag = process.argv[2] ?? process.env.GITHUB_REF_NAME;
@@ -24,44 +28,33 @@ if (!tag) {
 }
 // npm ships on its own `npm-v*` tag; also accept a bare `v*`.
 const version = tag.replace(/^(npm-)?v/, "");
-const binaryVersion = `v${version}`;
 const publish = process.argv.includes("--publish");
 const candidateSha = execFileSync("git", ["rev-parse", "HEAD"], {
   cwd: ROOT,
   encoding: "utf8",
 }).trim();
-const gitCommit = candidateSha.slice(0, 12);
-// Real UTC build clock for version --verbose/--json (not VCS commit time).
-const buildTimeUTC = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
 
 rmSync(STAGE, { recursive: true, force: true });
 mkdirSync(STAGE, { recursive: true });
+
+// Build the host Rust CLI once; the per-platform stages copy this artifact.
+const targetDir = process.env.CARGO_TARGET_DIR || join(ROOT, "target");
+const hostExe = process.platform === "win32" ? "reasonix.exe" : "reasonix";
+execFileSync("cargo", ["build", "--release", "-p", "reasonix"], {
+  cwd: ROOT,
+  stdio: "inherit",
+});
+const hostBinary = join(targetDir, "release", hostExe);
 
 const subPackages = [];
 for (const t of TARGETS) {
   const name = `@reasonix/cli-${t.node}`;
   const dir = join(STAGE, `cli-${t.node}`);
-  const exe = t.goos === "windows" ? "reasonix.exe" : "reasonix";
+  const exe = t.os === "win32" ? "reasonix.exe" : "reasonix";
   mkdirSync(join(dir, "bin"), { recursive: true });
 
-  console.log(`build ${t.goos}/${t.goarch} -> ${name}`);
-  execFileSync(
-    "go",
-    [
-      "build",
-      "-trimpath",
-      "-ldflags",
-      `-s -w -X main.version=${binaryVersion} -X main.gitCommit=${gitCommit} -X main.buildTimeUTC=${buildTimeUTC} -X reasonix/internal/tools/productdocs.linkedVersion=${binaryVersion} -X reasonix/internal/tools/productdocs.linkedRevision=${candidateSha}`,
-      "-o",
-      join(dir, "bin", exe),
-      "./cmd/reasonix",
-    ],
-    {
-      cwd: ROOT,
-      stdio: "inherit",
-      env: { ...process.env, CGO_ENABLED: "0", GOOS: t.goos, GOARCH: t.goarch },
-    },
-  );
+  console.log(`stage ${t.os}/${t.cpu} -> ${name} (host artifact placeholder)`);
+  cpSync(hostBinary, join(dir, "bin", exe));
 
   writeFileSync(
     join(dir, "package.json"),
@@ -70,8 +63,8 @@ for (const t of TARGETS) {
         name,
         version,
         description: `reasonix prebuilt binary for ${t.node}.`,
-        os: [t.goos === "windows" ? "win32" : t.goos],
-        cpu: [t.goarch === "amd64" ? "x64" : "arm64"],
+        os: [t.os],
+        cpu: [t.cpu],
         files: ["bin/"],
         license: "MIT",
         repository: {

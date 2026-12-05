@@ -114,37 +114,32 @@ cold prefix after install/reload and remains cacheable afterwards. A strategy
 that injects timestamps, random values, session IDs, or other per-turn data
 into the system prompt, tool schemas, context prefix, or provider request can
 destroy cache reuse; dynamic data should stay in the current turn tail when
-possible. Maintainers can measure host overhead with:
-
-```bash
-go test ./internal/ext/extension/... -run '^$' -bench 'Extension|Dispatch' -benchmem
-```
+possible. No Rust host-overhead benchmark ships yet; that is an open gap.
 
 ## Developing an extension
 
-Start with the complete
-[`starterextension`](../sdk/go/examples/starterextension/README.md) package.
-It keeps the manifest, Sidecar source, cross-platform build commands, linked
-installation, and first observable intercept in one directory. The normal
+The former Go `starterextension` sample was retired with the Go SDK. The
+declarative plugin kits under `docs/examples/plugins/` show the manifest
+shape; code sidecars are authored directly against the protocol. The normal
 development loop is:
 
 1. Add `apiVersion: "reasonix.io/plugin/v2"` to `reasonix-plugin.json` and
    declare `contributes` and (optionally) `runtime` — see
    [Plugin Packages](./PLUGIN_PACKAGES.md#manifest-v2-extensions).
-2. Implement the Sidecar. The [Go SDK](../sdk/go/README.md) (standard library
-   only) handles transport, handshake, sequencing, content references, and
-   shutdown; the [wire contract](./EXTENSION_PROTOCOL.md) and
+2. Implement the Sidecar against the protocol yourself. The
+   [wire contract](./EXTENSION_PROTOCOL.md) and
    [generated method index](./EXTENSION_PROTOCOL.generated.md) are the
-   language-neutral references.
+   language-neutral references; no supported language SDK ships in this
+   repository.
 3. Build the runtime binary, preview its trust and capabilities with
    `reasonix plugin install /path/to/plugin --dry-run`, then install it with
    `--link --yes`.
 4. Validate with `reasonix plugin doctor <name>`, run `/reload` while idle,
    and exercise the contributed intercept, Provider, UI action, or resource.
 
-SDK releases use immutable `sdk/go/vX.Y.Z` tags. The first public version is
-`sdk/go/v1.0.0`; until that tag exists, use the starter from a source checkout
-instead of relying on an unversioned module.
+The former Go SDK was retired and is no longer published; there are no SDK
+version tags. Sidecar code must track the frozen protocol version documented
+in [EXTENSION_PROTOCOL.md](./EXTENSION_PROTOCOL.md).
 
 ## Compatibility
 

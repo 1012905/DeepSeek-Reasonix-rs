@@ -53,7 +53,8 @@ when the subject itself is deleted, and the reason is recorded here.
 | `gofmt`, `go vet`, `go build`, `golangci-lint` | Go source | retire with the subject; Rust keeps `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings` (already required in `kernel`) |
 | `go test ./...`, `-race`, Windows shards | Go source | retire with the subject; replaced by `cargo test --workspace` on the same three OSes (new required contexts) |
 | `govulncheck` | Go modules | replaced by `cargo deny check advisories` in a job that keeps the `govulncheck` context name and reports the same class of finding (vulnerable dependency) |
-| repolint: Go-source rules (essay, banner, marker, commented-code, narrative, file-size, function-size, complexity, struct-state, refusal-path, error-text, claude-dialect, orphan, process-input, window-state, import layering, layer-order) | Go source | retire with the subject; these rules have no Rust counterpart and none is claimed |
+| repolint: Go-source rules (essay, banner, marker, commented-code, narrative, function-size, complexity, struct-state, refusal-path, error-text, claude-dialect, orphan, process-input, window-state, import layering, layer-order) | Go source | retire with the subject; these rules have no Rust counterpart and none is claimed |
+| repolint: `file-size` | Go source line counts | ported to `cargo xtask lint` (`xtask/src/lint/rules.rs`); baseline `limits.file-size=486` |
 | repolint: repo-wide rules (stray-file, codeowners, doc-owner, doc-prose, doc-language, release-note) | repo, docs, CODEOWNERS | port to `cargo xtask lint` with `xtask/lint-baseline.json`; the ratchet semantics (recorded debt, new debt fails, `--only`/`--changed`, `--update` needs `--allow-widen` to raise) are preserved |
 | repolint: `css-size`, `css-important` | `desktop-tauri/src/styles` | port to `cargo xtask lint`; both budgets are carried into the same baseline |
 | repolint: `build-artifact`, `temp-dir`, `flat-view` | Go commands, Go test AST, Go AST | retire with the subject: cargo writes into `target/`, so no command drops a binary at the root; the other two are `go/ast` analyses of Go source |
@@ -122,6 +123,13 @@ the exact tree to restore.
 
 ## Open follow-ups
 
+- ACP live slice: the stdio loop serves initialize, session lifecycle,
+  modes, and config-option options.
+- The `session/prompt` turn (the controller/tool kernel from `crates/agent`)
+  and the provider-kernel model selector are not attached yet.
+- The conformance harness probes `session/prompt` and skips turn-driven cases
+  while it answers `-32601`; the ACP session/prompt lane removes the
+  probe-skips once the turn machine lands.
 - A Rust coverage gate over the sensitive crates, replacing `covergate`.
 - A Rust call-graph frontend-parity gate, replacing the retired `go/types`
   one.

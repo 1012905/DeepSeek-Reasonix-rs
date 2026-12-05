@@ -4,8 +4,9 @@
     "css-important": 116,
     "css-size": 8706,
     "doc-language": 0,
-    "doc-owner": 59,
-    "doc-prose": 5953,
+    "doc-owner": 55,
+    "doc-prose": 5930,
+    "file-size": 486,
     "release-note": 666,
     "stray-file": 0
   },
@@ -247,9 +248,6 @@
       "doc-owner": 1,
       "doc-prose": 1
     },
-    "internal/runtime/guardian/guardian_policy.md": {
-      "doc-prose": 1
-    },
     "release-notes/studio/0.3.0.md": {
       "release-note": 5
     },
@@ -318,27 +316,15 @@
       "doc-prose": 1,
       "release-note": 28
     },
-    "sdk/go/README.md": {
-      "doc-owner": 1,
-      "doc-prose": 10
-    },
-    "sdk/go/examples/starterextension/README.md": {
-      "doc-owner": 1
-    },
-    "tools/trajectory/README.md": {
-      "doc-owner": 1,
-      "doc-prose": 11
-    },
-    "tools/workgroupassay/README.md": {
-      "doc-owner": 1,
-      "doc-prose": 1
-    },
     "workers/accounts/README.md": {
       "doc-owner": 1,
       "doc-prose": 4
     },
     "workers/remote/README.md": {
       "doc-owner": 1
+    },
+    "workers/crash-report/src/index.ts": {
+      "file-size": 486
     }
   }
 }
