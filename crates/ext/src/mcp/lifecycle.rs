@@ -9,6 +9,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
 
+use super::launcher_lock::{LauncherStore, apply_stored_launcher_lock};
 use crate::mcp::naming::{normalize_name, tool_prefix};
 
 /// Finite call deadline when neither context nor config supplies one (ms).
@@ -416,9 +417,28 @@ impl Host {
 
     /// Adds a connected server, refusing a duplicate name by identity.
     pub fn connect(&mut self, spec: Spec) -> Result<(), LifecycleError> {
+        self.connect_with_store(spec, None)
+    }
+
+    /// Adds a connected server, first applying any stored launcher lock from
+    /// `store` (Go `applyStoredLauncherLock` at the start seam). A `None`
+    /// store keeps the ordinary start; a lock lookup failure refuses the
+    /// connect in the launch phase.
+    pub fn connect_with_store(
+        &mut self,
+        spec: Spec,
+        store: Option<&dyn LauncherStore>,
+    ) -> Result<(), LifecycleError> {
         if self.closed {
             return Err(LifecycleError::HostClosed);
         }
+        let server = spec.name.clone();
+        let spec =
+            apply_stored_launcher_lock(spec, store).map_err(|err| LifecycleError::Startup {
+                server,
+                phase: "launch",
+                detail: err.to_string(),
+            })?;
         if self.servers.contains_key(&spec.name) {
             return Err(LifecycleError::ServerAlreadyConnected(spec.name.clone()));
         }
