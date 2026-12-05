@@ -954,9 +954,12 @@ fn finalization_nudge(stop: &StopCause) -> String {
             "This task has reached its {axis} budget. {CLOSE} Use the evidence already collected \
              and label what is still uncertain; the user can continue in the next message."
         ),
-        StopCause::MaxSteps { key, .. } => format!(
-            "Your tool-call round limit ({key}) has been reached. {CLOSE} The user can increase \
-             {key} or continue in the next turn if more work is needed."
+        // The round limit is not a user-tunable key any more: the retired
+        // `max_steps` knob has no setting in the UI and the loader strips it,
+        // so the nudge must not tell the model the user can raise it.
+        StopCause::MaxSteps { .. } => format!(
+            "Your tool-call round limit has been reached. {CLOSE} Continue in the next turn if \
+             more work is needed."
         ),
         StopCause::Final => CLOSE.to_owned(),
     }

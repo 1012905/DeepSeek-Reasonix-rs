@@ -1294,16 +1294,25 @@ behavior. The escape-prompt and broader OS support are Phase 1's remainder (§9)
 
 ## 7. Code Style
 
-- `gofmt` + `go vet` must be clean; package names lowercase; exported
-  identifiers documented; comments explain *why*, not *what*.
+- `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D
+  warnings` must be clean; crate names lowercase; public items documented;
+  comments explain *why*, not *what*. `cargo xtask lint` adds the repo-specific
+  standards on top.
 - No premature generalization. Prefer clear and direct.
 
 ## 8. Distribution
 
-- Build: `CGO_ENABLED=0 go build -ldflags "-s -w -X main.version=$(VERSION)" -o reasonix ./cmd/reasonix`
+- Build: `cargo build --release -p reasonix`.
 - Cross matrix: `darwin|linux|windows` × `amd64|arm64`.
-- Version injected via ldflags (`git describe --tags --always`).
-- Install: prebuilt binary / `go install` / future `brew tap`.
+- Version and commit injected at compile time through `REASONIX_VERSION` /
+  `REASONIX_GIT_COMMIT` (see `crates/cli/src/build_info.rs`); the release line
+  derives them from `git describe --tags --always`.
+- Install: prebuilt binary / `cargo install --path crates/cli` / future `brew tap`.
+
+Up to 0.9.x the kernel was a Go program built with
+`CGO_ENABLED=0 go build -ldflags "-s -w -X main.version=$(VERSION)"`. The Go tree
+no longer exists, so the recipe is recorded here only to keep older reports
+readable.
 
 ## 9. Roadmap (not in current scope)
 
