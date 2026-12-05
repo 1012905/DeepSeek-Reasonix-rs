@@ -1,168 +1,176 @@
 # Contributing to Reasonix
 
 Thank you for your interest in contributing to Reasonix! This guide covers
-everything you need to get started.
+everything you need to get started with the Rust kernel and the Tauri shell.
 
 ## Prerequisites
 
-- **Rust stable toolchain** (rustup; the version `rust-toolchain.toml` pins)
-- **Git** — for version control
-- **Node.js 24+ and pnpm 10** (optional) — only if you work on Studio
-  (`desktop-tauri/`)
+- **Rust toolchain 1.99.1**, pinned by `rust-toolchain.toml`; `rustfmt` and
+  `clippy` ship with the pinned components. Install via `rustup`; the
+  toolchain auto-downloads on first build.
+- **Git** for version control.
+- **Node 24 and pnpm 10** — optional, only needed to build or test
+  `desktop-tauri/`.
 
 ## Getting started
 
 ```bash
-git clone https://github.com/esengine/DeepSeek-Reasonix.git
-cd DeepSeek-Reasonix
-cargo build -p reasonix    # builds the CLI binary
-cargo test --workspace     # runs the full kernel test suite
+cargo build --workspace
+cargo test --workspace
 ```
+
+The two shippable binaries are `reasonix` (`apps/reasonix`) and
+`reasonix-studio-host` (`apps/reasonix-studio-host`).
 
 ## Project structure
 
-| Directory | Purpose |
-|-----------|---------|
-| `apps/reasonix` | CLI entry point (composition root binary) |
-| `crates/cli` | Command-line frontend: routing, flags, exit codes |
-| `crates/agent` | Agent loop: turns, approvals, budget, cancellation, delegation |
-| `crates/session` | Session orchestration above the agent loop |
-| `crates/serve` | HTTP/SSE loopback frontend |
-| `crates/contract` | Frozen wire and data contracts for the kernel |
-| `crates/config` | TOML configuration loading, layering, and precedence |
-| `crates/tools` | Built-in tool catalog: schemas, approval, output limits |
-| `crates/provider` | Model-backend adapters with streaming and tool-call support |
-| `crates/ext` | Extensions: MCP, plugins, skills, hooks, themes |
-| `crates/state` | SQLite-backed session state: schema, migrations, leases, checkpoints |
-| `crates/safety` | Security invariants: path rules, shell AST safety, redaction, SSRF guards |
-| `crates/platform` | OS-facing platform primitives: process, signal, log, crash, app identity |
-| `crates/assembly` | Composition root wiring the kernel into runnable binaries |
-| `apps/reasonix-studio-host` | Studio kernel host behind a loopback socket |
-| `apps/studio-manifest` | Studio release `latest.json` manifest generator |
-| `desktop-tauri/` | Studio: the Tauri shell and the Vue SPA it serves (own npm + Cargo roots) |
-| `docs/` | Engineering spec, migration guide |
+| Path | Purpose |
+| --- | --- |
+| `crates/core` (`reasonix-core`) | Foundational primitives: encoding, file lock/path/util, envvars, i18n, secrets, shell AST, VCS. |
+| `crates/contract` (`reasonix-contract`) | Frozen wire and data contracts: event envelopes, provider and tool surfaces, error codes, pricing book. |
+| `crates/platform` (`reasonix-platform`) | OS-facing primitives: process/signal, logs, crash report, handles, locks, path cleaning, probe, repair. |
+| `crates/config` (`reasonix-config`) | TOML schema, defaults, layering, path roots. |
+| `crates/safety` (`reasonix-safety`) | Path validation, shell AST rules, redaction, egress/redirect guards, permission decisions, sandbox seam. |
+| `crates/state` (`reasonix-state`) | Session store, SQLite surface, checkpoints, memory, inbox, history and usage catalogs. |
+| `crates/provider` (`reasonix-provider`) | OpenAI-compatible client: request encoding, SSE decode, usage normalization, typed error classification. |
+| `crates/tools` (`reasonix-tools`) | Tool ABI: `Tool` trait, capability traits, registry, typed refusal identities, built-in tools. |
+| `crates/ext` (`reasonix-ext`) | MCP clients, plugins, skills, hooks, themes, Extension Protocol v2 surface. |
+| `crates/agent` (`reasonix-agent`) | Turn spine, approval, seams, request composition, window projection and fold, cancellation, sink, stream. |
+| `crates/session` (`reasonix-session`) | Hub read side and controller write side: workspaces, listings, turn control and steering, adjudication, memory. |
+| `crates/tui` (`reasonix-tui`) | Terminal frontend. |
+| `crates/serve` (`reasonix-serve`) | HTTP/SSE loopback frontend: gate, refusal envelope, broadcaster, SSE, hub routes. |
+| `crates/acp` (`reasonix-acp`) | ACP protocol surface: frame codecs, JSON-RPC, capabilities, wire DTOs, lifecycle, dispatch. |
+| `crates/cli` (`reasonix-cli`) | CLI entry: subcommand routing, flags, exit codes. |
+| `crates/assembly` (`reasonix-assembly`) | Composition root wiring configuration, providers, tools, sessions, and frontends. |
+| `crates/testkit` (`reasonix-testkit`) | Test-only helpers; dev- or build-dependency only. |
+| `apps/reasonix` | The `reasonix` binary. |
+| `apps/reasonix-studio-host` | Studio loopback host binary. |
+| `xtask` | Repository automation: parity ledger, dependency direction, lint ratchet. |
+| `desktop-tauri/` | Tauri shell and Vue SPA; own npm and Cargo root, excluded from the kernel `Cargo.lock`. |
+| `scripts/` | Release, packaging, credential-leak, golden-record, and CI helper scripts. |
+| `docs/` | Contracts, ADRs, design notes, and the parity ledger. |
 
 ### Dependency direction
 
-```
-cli → {agent, ext, config} → {tools, provider}
-```
-
-The crate layering is enforced by `cargo xtask deps`; parents never import
-children.
+The crate dependency graph and the reason for each edge are fixed in
+`docs/adr/0001-crate-layout.md` §4.2. `cargo xtask deps --check` enforces it:
+lower crates reach no kernel crate, `reasonix-testkit` is usable only as a
+dev- or build-dependency, and `reasonix-studio-host` must not reach
+`reasonix-cli`.
 
 ## Development workflow
 
-### Building
+### Build
 
 ```bash
-make build          # cargo build --release -p reasonix
-make test           # cargo test --workspace
-make lint           # cargo clippy --workspace --all-targets -- -D warnings + cargo xtask lint
-make fmt            # cargo fmt --all
-make hooks          # install git hooks (pre-push runs fmt and clippy)
+cargo build --workspace
+cargo build -p reasonix
 ```
 
-### Isolated development environment
+All build output lives under `target/`; no binary lands at the repo root.
 
-A source-built binary shares no on-disk state with a stable release when launched
-with `REASONIX_HOME` set. This gives each build its own self-contained directory
-tree — config, credentials, sessions, cache, skills, commands, hooks, and
-desktop tab state — so the two builds never interfere:
-
-**CLI**
+### Run tests
 
 ```bash
-REASONIX_HOME=/tmp/reasonix-dev cargo run -p reasonix
-# or after building:
-#   REASONIX_HOME=/tmp/reasonix-dev ./target/release/reasonix
+cargo test --workspace
+cargo test -p reasonix-tools
+cargo test -p reasonix-tools builtin_grep
+cargo test -p reasonix-cli --test bare
 ```
 
-**Studio**
+- The first command runs the whole workspace.
+- The second limits the run to one crate by package name.
+- The third runs one test binary inside that crate, filtered by name prefix.
+- The fourth runs one integration test target (`crates/<crate>/tests/`).
+
+Isolated user-state fixtures and mock providers come from
+`reasonix-testkit` (`Isolation`, `HomeScope`); it is a dev-dependency and is
+never linked into a shipped binary.
+
+### Quality gates
+
+Run these before pushing; CI runs the same set over the kernel workspace:
 
 ```bash
-REASONIX_HOME=/tmp/reasonix-dev-isolated make studio
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo xtask parity --check
+cargo xtask deps --check
+cargo xtask lint
 ```
 
-On Windows, use `$env:REASONIX_HOME` in PowerShell or `set REASONIX_HOME=` in
-Command Prompt; the binary extension is `.exe`.
+- `parity --check` validates `docs/parity/LEDGER.md`; the ledger is the source
+  of truth for what the Rust kernel actually does.
+- `deps --check` enforces the crate direction graph above.
+- `lint` is a ratchet over `xtask/lint-baseline.json`: recorded debt is
+  tolerated, new debt fails. `--update` records the current findings; raising
+  a recorded budget needs `--allow-widen` with a justification in the PR.
 
-The directory is empty on first launch; the app behaves exactly like a fresh
-install. Every subsequent write — config saves, credential storage, session
-logs — stays under `REASONIX_HOME`. Legacy migration, OS-home convention
-directory scanning, and all other fallback paths are skipped so no production
-data leaks in or out.
+### Isolated dev environment
+
+Point the state root at a throwaway directory for local runs and tests:
+`REASONIX_STATE_HOME` (otherwise `REASONIX_HOME`, otherwise the platform
+default). Do not develop against a real user state root.
 
 ### Cache-first review gate
 
-Reasonix treats high prompt-cache hit rate as product behavior. Changes that
-touch provider-visible system prompt construction, memory prefix, output styles,
-skill index behavior, default tool surfaces, tool schemas, provider request
-serialization, compaction, or MCP/tool registration need explicit cache review.
+Any change to the system prompt, tool schemas, or config composition checks
+the prefix is byte-stable across a retry, the same transcript produces the
+same request, and wall-clock metadata stays out of the transport. See
+`REASONIX.md` §Cache-first ordering.
 
-For these changes:
+The broader release-level cache-hit check has no Rust gate yet (tracked as a
+capability gap).
 
-- Keep system prompt changes low-frequency and require explicit review.
-- Say in the PR what the change does to the provider-visible prefix, and why
-  that cost is worth paying.
-- Prefer focused guard tests near the changed surface. The broader release-level
-  cache-hit check has no Rust gate yet (tracked as a capability gap).
+## Code style
 
-### Running tests
+- Library crates define typed errors with `thiserror`; the app binaries own
+  process exit codes and user-facing output.
+- No `println!` or `eprintln!` in a library crate; output belongs to the CLI
+  or app binary.
+- Comments follow `REASONIX.md` §Comments: default none, state the current
+  constraint, English, short.
+- Identifiers and comments are English.
+- Unsafe code: the default is `#![forbid(unsafe_code)]`. `reasonix-platform`
+  and `reasonix-testkit` use `deny` for their allowed cases; any other
+  exception lands under review.
 
-```bash
-cargo test --workspace                              # all tests
-cargo test -p reasonix-agent                         # one crate, verbose with -v
-cargo test -p reasonix-tools grep                    # one test name filter
+## Making changes
+
+### Adding a built-in tool
+
+Implement the `Tool` trait in `crates/tools/src/builtin/` and register it in
+the tools registry. The wire contract lives in `docs/contracts/tools.md`.
+
+### Adding or changing a provider
+
+Provider transport lives in `crates/provider`; the pricing book is
+`reasonix-contract::pricing::rates`. Append a price generation, never edit an
+existing one.
+
+### Adding i18n strings
+
+1. Add the field to the shared catalog in `crates/core/src/i18n.rs`.
+2. Add the value for each supported locale.
+3. The catalog-completeness test fails if you miss a locale.
+
+### Updating parity
+
+A behavior change needs a matching row in `docs/parity/LEDGER.md`, with
+evidence on a `done` row. `cargo xtask parity --check` validates the row set.
+
+## Commit messages
+
+Use [Conventional Commits](https://www.conventionalcommits.org/):
+
+```
+type(scope): summary
 ```
 
-Shared test utilities live in `crates/testkit`; test-only code must never be
-linked into shipped binaries.
-
-### Code style
-
-- `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings`
-  are enforced by CI — format and lint before committing
-- Follow existing patterns: propagate errors with `thiserror`/`anyhow` and `?`
-- Library code never calls `std::process::exit` or prints to stdout/stderr
-- Only the CLI and `main` binaries decide exit codes and user-facing messages
-- Public items must have doc comments
-
-### Commit messages
-
-Follow [Conventional Commits](https://www.conventionalcommits.org/):
-
-```
-feat(glob): add ** recursive pattern support
-fix: replace silent error discards with structured logging
-test(event): add comprehensive unit tests for event crate
-docs: add CONTRIBUTING.md
-ci: wire cargo clippy and the advisory scan
-```
-
-## Adding a new built-in tool
-
-1. Add the tool under `crates/tools/src/builtin/`
-2. Implement the tool trait the catalog expects: name, description, schema,
-   read-only flag, execution
-3. Register it in the built-in catalog
-4. Add tests beside the implementation or in the crate's `tests/` directory
-5. The tool is available once the catalog registers it
-
-## Adding a new model provider
-
-(For MCP tool servers see `crates/ext` instead — that's a different layer.)
-
-1. Add the adapter under `crates/provider/src/`
-2. Implement the provider trait: name, streaming
-3. Register the adapter under its config `kind`
-4. The provider is available from config with `kind = "mykind"`
-
-## Adding i18n strings
-
-1. Add the field to the shared catalog in `crates/core/src/i18n.rs`
-2. Add the value for each supported locale
-3. The catalog-completeness test fails if you miss a locale
+`type` is `feat`, `fix`, `refactor`, `docs`, `test`, `chore`, or `perf`. The
+body explains **why** the change was made, and links the issue when there is
+one.
 
 ## Submitting changes
 
@@ -171,53 +179,16 @@ Rust + Vue + Tauri). The upstream 1.x line lives on
 [esengine/DeepSeek-Reasonix `main-v2`](https://github.com/esengine/DeepSeek-Reasonix/tree/main-v2)
 and takes its fixes there, not here.
 
-1. Fork the repository
-2. Create a feature branch from `studio`
-3. Make your changes with tests
-4. Ensure `cargo test --workspace` passes
-5. Ensure `cargo fmt --all --check` shows no changes
-6. Submit a pull request to that same branch
-
-## Pull request policy
-
-**Related changes.** If you have several related changes of one pattern, a
-tracking issue plus one pull request is easiest to review.
-
-**Issue first for features.** A change that adds behaviour rather than fixing a
-defect should link an issue the maintainers have agreed to before the work
-starts. A fix for a reproducible defect may open directly, with the failing test
-in the PR. Documentation-only and test-only PRs are reviewed at lower priority.
-
-**Review tiers.**
-
-- Changes under the `sensitive:` paths declared in `REASONIX.md` get a full
-  review plus a security review, regardless of author.
-- Every PR carries the four sections of the PR template: Cause, Blast radius,
-  Neighbouring behaviours tested, Why this layer.
-- The new test must fail without the change.
-- A UI change (`desktop-tauri/src` or the website pages) fills the
-  template's UI section: screenshots before and after, light and dark, wide
-  and phone width.
-- The same section carries the line "Entries moved, hidden or removed".
-- Hiding or removing a visible control needs a linked issue and a release-notes
-  line naming it, and updates `docs/STUDIO_PARITY.md` for a 1.x feature.
-- Review holds these; no check reads them.
-
-**Transparency.** The PR template has an optional checkbox for disclosing AI
-assistance. It is for transparency only and does not change how a change is
-reviewed.
+- Branch from `studio`; keep the diff to files the change touches.
+- The gates above pass locally.
+- The PR description carries Cause, Blast radius, Neighbouring behaviours
+  tested, and Why this layer.
+- One force-push per review round; amend review feedback instead of stacking
+  fix-up commits.
 
 ## Reporting issues
 
-Open an issue on GitHub with:
-- Which line (1.x or 2.x) and the exact version
-- Steps to reproduce
-- Expected vs actual behavior
-- Rust version and OS
-- Relevant logs or error messages
-
-## License
-
-This project is licensed under GPL-3.0-only; see `LICENSE` and `NOTICE`. By
-contributing, you agree that your contributions are licensed under the same
-terms.
+For a bug, include the reproduction steps, session state, model and provider
+configuration, and the relevant log. For a feature request, describe the
+problem, the constraint that makes the current behavior wrong, and the
+behavior you expect.
