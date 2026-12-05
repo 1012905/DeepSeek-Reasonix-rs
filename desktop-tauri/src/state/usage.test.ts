@@ -216,3 +216,47 @@ describe("a session's money keeps the currency it was billed in", () => {
     expect(m.coverage).toBe("incomplete");
   });
 });
+
+describe("pricing-ledger aggregate block (ACP-016)", () => {
+  it("folds the ledger's per-currency totals when the round carries no quote", () => {
+    const u = round({
+      costQuote: undefined,
+      originalTotals: [
+        { amount: "1.00", currency: "USD" },
+        { amount: "2.50", currency: "CNY" },
+      ],
+      displayComplete: true,
+      aggregateMode: "currency_buckets",
+    });
+    const m = fold(u);
+    expect(m.cost).toEqual([
+      { currency: "USD", amount: 1 },
+      { currency: "CNY", amount: 2.5 },
+    ]);
+    expect(m.ledgerTotals).toEqual([
+      { currency: "USD", amount: 1 },
+      { currency: "CNY", amount: 2.5 },
+    ]);
+    expect(m.displayComplete).toBe(true);
+    expect(m.aggregateMode).toBe("currency_buckets");
+  });
+
+  it("ignores blank currencies and non-finite ledger amounts", () => {
+    const u = round({
+      costQuote: undefined,
+      originalTotals: [
+        { amount: "1.00", currency: "USD" },
+        { amount: "abc", currency: "CNY" },
+        { amount: "2.00", currency: "  " },
+      ],
+    });
+    const m = fold(u);
+    expect(m.cost).toEqual([{ currency: "USD", amount: 1 }]);
+  });
+
+  it("falls back to the per-round quote when the ledger block is absent", () => {
+    const m = fold(round());
+    expect(m.cost).toEqual([{ currency: "USD", amount: 0.0021 }]);
+    expect(m.ledgerTotals).toBeUndefined();
+  });
+});

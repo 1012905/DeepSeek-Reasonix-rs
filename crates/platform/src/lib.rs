@@ -10,6 +10,8 @@
 pub mod crashreport;
 pub mod fatallog;
 pub mod handle;
+pub mod keyring;
+pub mod locale;
 pub mod locks;
 pub mod packagegrant;
 pub mod probe;

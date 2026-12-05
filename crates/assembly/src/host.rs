@@ -117,6 +117,13 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     }
     on_phase("page");
 
+    // modhost embedder (HOST-002): the Studio app exe the embedded module host
+    // resolves against, plus the environment this host read at start.
+    reasonix_ext::embedder::set_embedder(
+        &opts.app_exe.to_string_lossy(),
+        std::env::vars().map(|(k, v)| format!("{k}={v}")).collect(),
+    );
+
     // The one-time config upgrades land with the config upgrade machine.
     on_phase("config-upgrade");
     let config =
@@ -352,7 +359,11 @@ pub fn kernel_language(config: &serve::boot::Config) -> String {
 }
 
 pub fn kernel_language_from(config: &serve::boot::Config, env: &dyn Fn(&str) -> String) -> String {
-    serve::boot::i18n::detect_language_with(&config.language, env, String::new)
+    serve::boot::i18n::detect_language_with(
+        &config.language,
+        env,
+        reasonix_platform::locale::machine_language,
+    )
 }
 
 /// Whether the tray icon is up, read from the user's own file at call time

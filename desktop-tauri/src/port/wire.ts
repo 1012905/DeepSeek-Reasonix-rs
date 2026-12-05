@@ -230,6 +230,14 @@ export interface Usage {
   currency?: string;
   currencyCode?: string;
   costQuote?: CostQuote;
+  // Pricing-ledger aggregate block (contract pricing ledger): per-currency
+  // totals the kernel already summed. Absent on kernels older than the fields.
+  originalTotals?: Money[];
+  // Whether a requested single-currency display exists for the aggregate.
+  displayComplete?: boolean;
+  // How the aggregate was priced, e.g. "currency_buckets": provenance the
+  // panel reads, never a worked-backward state.
+  aggregateMode?: string;
 }
 
 export interface Approval {

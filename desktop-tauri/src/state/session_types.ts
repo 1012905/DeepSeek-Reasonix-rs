@@ -122,6 +122,14 @@ export interface Metrics {
   // unbounded array in the reducer.
   turn: CurrencyAmount[];
   rounds: number[];
+  // The kernel's own per-currency ledger totals for the aggregate, when the
+  // usage block carried them (ACP-016). Absent means the event had no ledger
+  // block; the per-round quote buckets are the baseline instead.
+  ledgerTotals?: CurrencyAmount[];
+  // Whether a requested single-currency display exists for the aggregate, and
+  // how the aggregate was priced; provenance read, never worked backward.
+  displayComplete?: boolean;
+  aggregateMode?: string;
 }
 
 export interface Waiting {
