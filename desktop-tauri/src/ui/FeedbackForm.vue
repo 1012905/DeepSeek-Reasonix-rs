@@ -1,7 +1,7 @@
 <script lang="ts">
 import { defineComponent, type VNodeChild } from "vue";
 
-export const SECURITY_URL = "https://github.com/esengine/DeepSeek-Reasonix/security/policy";
+export const SECURITY_URL = "https://github.com/1012905/DeepSeek-Reasonix-rs/security/policy";
 
 const Node = defineComponent({ props: ["value"], setup(props) { return () => props.value as VNodeChild; } });
 </script>

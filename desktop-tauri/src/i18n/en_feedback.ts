@@ -49,8 +49,8 @@ export const EN_FEEDBACK: Record<string, string> = {
   "再写一条": "Write another",
   "只有被我们登记为议题的反馈才会公开":
     "It becomes public only if we file it as an issue",
-  "如果登记为 GitHub 议题，你的文字、昵称和截图会发布在 esengine/DeepSeek-Reasonix 仓库，任何人都看得到；不登记就不会公开。你会在这里收到回执，登记后还会看到议题链接，我们也可能在这里回复或向你提问。":
-    "If we file it as a GitHub issue, your text, nickname and screenshots are posted in the esengine/DeepSeek-Reasonix repository, where anyone can read them; if we do not, it stays private. You will see a receipt here and, once filed, the issue link, and we may reply or ask you questions here.",
+  "如果登记为 GitHub 议题，你的文字、昵称和截图会发布在 1012905/DeepSeek-Reasonix-rs 仓库，任何人都看得到；不登记就不会公开。你会在这里收到回执，登记后还会看到议题链接，我们也可能在这里回复或向你提问。":
+    "If we file it as a GitHub issue, your text, nickname and screenshots are posted in the 1012905/DeepSeek-Reasonix-rs repository, where anyone can read them; if we do not, it stays private. You will see a receipt here and, once filed, the issue link, and we may reply or ask you questions here.",
   "请不要在文字或截图里写入密钥、账号密码、聊天记录或私有代码：一旦公开就收不回来。":
     "Do not put secrets, passwords, chats or private code in the text or in screenshots: once public it cannot be taken back.",
   "发现的是安全漏洞？请不要在这里提交，{link}。": "Found a security vulnerability? Do not post it here; {link}.",

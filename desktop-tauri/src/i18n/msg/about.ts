@@ -6,6 +6,7 @@ export const ABOUT: Messages = {
   "about.a_session_written_by_a": { zh: "较新版本写入的会话在旧版本中暂时无法打开，升级回去后即可恢复。", en: " A session written by a newer version will not open on an older one until you upgrade again." },
   "about.after_the_restart_current_is": { zh: "重启后运行的仍是 {current}：新版本没能替换已安装的文件，已恢复原版本。常见原因是装在 Program Files 或其他磁盘，或文件被安全软件占用。下载完整安装包安装一次即可，之后的更新会恢复正常。", en: "After the restart {current} is still running: the new version could not replace the installed files, so the previous one was restored. This usually means Studio is installed under Program Files or on another drive, or security software held a file. Install the full package once and updates work again after that." },
   "about.an_earlier_version": { zh: "更早的版本", en: "An earlier version" },
+  "about.own_repo_and_community_group": { zh: "本仓库独立延续自上游 esengine/DeepSeek-Reasonix；QQ 群为 reasonix-rs 社区群，非上游官方群。", en: "This repository continues independently from the upstream esengine/DeepSeek-Reasonix; the QQ group is a reasonix-rs community group, not an upstream official group." },
   "about.cancel_download": { zh: "取消下载", en: "Cancel download" },
   "about.cannot_reach_the_version_index": { zh: "无法连接版本目录", en: "Cannot reach the version index" },
   "about.clear_it_now": { zh: "现在清除", en: "Clear it now" },

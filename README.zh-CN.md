@@ -40,6 +40,9 @@ Reasonix 是一个开源的 AI 编程助手。程序跑在你的电脑上；AI �
 
 下载、填模型密钥、打开项目。第一次用，从桌面应用 Studio 开始。
 
+> [!WARNING]
+> 0.9.0 二进制已撤包，请使用 0.10.0 或更高版本。
+
 1. 从本仓库的[发布页](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=studio-v&expanded=true)下载并安装桌面应用 Reasonix Studio。发布流水线会在每个 `studio-v*` 标签上同时打包 Studio 与 `reasonix` CLI；本仓库尚未打出首个标签时，请先[从源码构建](#从源码构建)。
 2. 打开应用，按提示填入模型服务商和密钥。
 3. 打开你的项目文件夹，写下想做的事，例如“给 http 客户端加上失败重试”。
@@ -81,7 +84,7 @@ Reasonix 分为两条版本线，调整的原因见[版本路线公告](https://
 
 1.x 中有价值的修复、测试和行为会逐项 review，适合新架构的会迁移或重新实现到 2.x。
 
-- [从 1.x 迁移到 2.x](./docs/MIGRATING.md)（英文）：两条线共用哪些数据，以及如何在同一台
+- [从 1.x 迁移到 2.x](./docs/MIGRATION.md)（随 0.10.0 提供，英文）：两条线共用哪些数据，以及如何在同一台
   机器上同时使用而不丢会话。
 - [2.x 路线图](./docs/ROADMAP.md)（英文）：2.x 还要交付什么、如何发布、哪些决定尚未做出。
 
@@ -115,6 +118,11 @@ Reasonix 分为两条版本线，调整的原因见[版本路线公告](https://
 | macOS | `.dmg` 或 `.zip` | Apple Silicon（`arm64`）/ Intel（`amd64`） |
 | Windows | 安装器 `-installer.exe` 或便携 `.zip` | x64 |
 | Linux | `.deb`、`.rpm` 或 `.AppImage`（只提供下载） | x64（`amd64`）/ ARM64（`arm64`，aarch64） |
+
+> [!NOTE]
+> 从 0.9.0（含上游原版）无法自动升级：请重装 0.10.0，首次启动走导入向导，或运行 `reasonix-rs import --from ~/.reasonix` 迁移旧配置与会话。
+>
+> 本版用户态身份已变更：identifier `io.github.1012905.reasonix-rs-studio`，安装目录 `%LOCALAPPDATA%\Programs\Reasonix Studio (Rust)`，数据目录 `~/.reasonix-rs`，CLI 二进制 `reasonix-rs`。
 
 本仓库尚未打出首个 `studio-v*` 标签——在那之前请[从源码构建](#从源码构建)；产出
 这些产物的流水线已在[文档](./docs/STUDIO_RELEASE.md)中说明。
@@ -240,7 +248,7 @@ CLI 进阶用法和详细配置见 **[CLI 命令参考](./docs/CLI.zh-CN.md)**�
 - **工程与迁移：** [规格](./docs/SPEC.md) ·
   [任务合约与暂停策略](./docs/TASK_CONTRACT.md) ·
   [工具合约](./docs/TOOL_CONTRACT.md) ·
-  [从 1.x 迁移到 2.x](./docs/MIGRATING.md) ·
+  [从 1.x 迁移到 2.x](./docs/MIGRATION.md) ·
   [2.x 路线图](./docs/ROADMAP.md)
 - **扩展开发：** [扩展概览](./docs/EXTENSIONS.md) ·
   [插件包与 Manifest v1](./docs/PLUGIN_PACKAGES.md) ·
@@ -262,7 +270,7 @@ CLI 进阶用法和详细配置见 **[CLI 命令参考](./docs/CLI.zh-CN.md)**�
 
 下面这些朋友的工作塑造了 Reasonix 今天的样子 —— 当前按 commit 数统计的前 20 名贡献者。
 完整贡献者列表在
-[GitHub](https://github.com/esengine/DeepSeek-Reasonix/graphs/contributors?all=1)。
+[GitHub](https://github.com/1012905/DeepSeek-Reasonix-rs/graphs/contributors?all=1)。
 
 <!-- reasonix-top-contributors:start -->
 | Contributor | Contributor | Contributor | Contributor |
@@ -277,8 +285,8 @@ CLI 进阶用法和详细配置见 **[CLI 命令参考](./docs/CLI.zh-CN.md)**�
 特别感谢 [**Bernardxu123**](https://github.com/Bernardxu123) 设计的项目 logo和开场视频。
 
 <p align="center">
-  <a href="https://github.com/esengine/DeepSeek-Reasonix/graphs/contributors">
-    <img src="https://contrib.rocks/image?repo=esengine/DeepSeek-Reasonix&max=100&columns=12" alt="esengine/DeepSeek-Reasonix 贡献者" width="860"/>
+  <a href="https://github.com/1012905/DeepSeek-Reasonix-rs/graphs/contributors">
+    <img src="https://contrib.rocks/image?repo=1012905/DeepSeek-Reasonix-rs&max=100&columns=12" alt="1012905/DeepSeek-Reasonix-rs 贡献者" width="860"/>
   </a>
 </p>
 
@@ -289,5 +297,5 @@ CLI 进阶用法和详细配置见 **[CLI 命令参考](./docs/CLI.zh-CN.md)**�
 <p align="center">
   <sub>GPL-3.0-only —— 见 <a href="./LICENSE">LICENSE</a> 与 <a href="./NOTICE">NOTICE</a></sub>
   <br/>
-  <sub>由 <a href="https://github.com/esengine/DeepSeek-Reasonix/graphs/contributors">esengine/DeepSeek-Reasonix</a> 社区共建</sub>
+  <sub>由 <a href="https://github.com/1012905/DeepSeek-Reasonix-rs/graphs/contributors">1012905/DeepSeek-Reasonix-rs</a> 社区共建</sub>
 </p>

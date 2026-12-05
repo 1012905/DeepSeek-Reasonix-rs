@@ -49,6 +49,9 @@ You pick the model: a DeepSeek preset is built in, any OpenAI-compatible service
 
 Download, add a model key, open a project. New here? Start with the Studio desktop app.
 
+> [!WARNING]
+> The 0.9.0 binaries have been withdrawn; please use 0.10.0 or a later release.
+
 1. Download and install the desktop app, Reasonix Studio, from this
    repository's [releases](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=studio-v&expanded=true) — every `studio-v*` tag packages
    Studio and the `reasonix` CLI. No tag in this repository yet?
@@ -96,7 +99,7 @@ Reasonix ships on two lines. See the [version roadmap announcement](https://gith
 Valuable fixes, tests and behaviour from 1.x are reviewed one by one and ported
 or reimplemented on 2.x where they fit the new architecture.
 
-- [Moving from 1.x to 2.x](./docs/MIGRATING.md): what the two lines share, and
+- [Moving from 1.x to 2.x](./docs/MIGRATION.md) (provided with 0.10.0): what the two lines share, and
   how to run both on one machine without losing sessions.
 - [2.x roadmap](./docs/ROADMAP.md): what 2.x still has to deliver, how it ships,
   and the decisions still open.
@@ -137,6 +140,11 @@ pre-releases):
 | macOS | `.dmg` or `.zip` | Apple Silicon (`arm64`) / Intel (`amd64`) |
 | Windows | Installer `-installer.exe` or portable `.zip` | x64 |
 | Linux | `.deb`, `.rpm`, or `.AppImage` (download only) | x64 (`amd64`) / ARM64 (`arm64`, aarch64) |
+
+> [!NOTE]
+> There is no automatic upgrade from 0.9.0 (including the upstream build): reinstall 0.10.0 and use the first-launch import wizard, or run `reasonix-rs import --from ~/.reasonix` to migrate your previous config and sessions.
+>
+> This release changes the user-facing identity: app identifier `io.github.1012905.reasonix-rs-studio`, install directory `%LOCALAPPDATA%\Programs\Reasonix Studio (Rust)`, data directory `~/.reasonix-rs`, CLI binary `reasonix-rs`.
 
 No `studio-v*` tag has been cut in this repository yet — until the first
 one, [build from source](#build-from-source). The pipeline that produces
@@ -280,7 +288,7 @@ For advanced CLI usage and configuration, see the **[CLI reference](./docs/CLI.m
 - **Agent presets:** [Session Agent compositions](./docs/AGENT_COMPOSITIONS.md)
 - **Engineering & migration:** [Spec](./docs/SPEC.md) ·
   [Task contracts & pause policy](./docs/TASK_CONTRACT.md) ·
-  [Tool contract](./docs/TOOL_CONTRACT.md) · [Moving from 1.x to 2.x](./docs/MIGRATING.md) ·
+  [Tool contract](./docs/TOOL_CONTRACT.md) · [Moving from 1.x to 2.x](./docs/MIGRATION.md) ·
   [2.x roadmap](./docs/ROADMAP.md)
 - **Extension development:** [Skills](./docs/SKILLS.md) · [Extensions](./docs/EXTENSIONS.md) ·
   [Plugin packages and Manifest v1](./docs/PLUGIN_PACKAGES.md) ·
@@ -302,7 +310,7 @@ For advanced CLI usage and configuration, see the **[CLI reference](./docs/CLI.m
 
 A small list of folks whose work has shaped Reasonix the most — the current top
 20 contributors by commit count. The full contributor graph is on
-[GitHub](https://github.com/esengine/DeepSeek-Reasonix/graphs/contributors?all=1).
+[GitHub](https://github.com/1012905/DeepSeek-Reasonix-rs/graphs/contributors?all=1).
 
 <!-- reasonix-top-contributors:start -->
 | Contributor | Contributor | Contributor | Contributor |
@@ -317,8 +325,8 @@ A small list of folks whose work has shaped Reasonix the most — the current to
 Special thanks to [**Bernardxu123**](https://github.com/Bernardxu123) for designing the project logo and intro video.
 
 <p align="center">
-  <a href="https://github.com/esengine/DeepSeek-Reasonix/graphs/contributors">
-    <img src="https://contrib.rocks/image?repo=esengine/DeepSeek-Reasonix&max=100&columns=12" alt="Contributors to esengine/DeepSeek-Reasonix" width="860"/>
+  <a href="https://github.com/1012905/DeepSeek-Reasonix-rs/graphs/contributors">
+    <img src="https://contrib.rocks/image?repo=1012905/DeepSeek-Reasonix-rs&max=100&columns=12" alt="Contributors to 1012905/DeepSeek-Reasonix-rs" width="860"/>
   </a>
 </p>
 
@@ -329,5 +337,5 @@ Special thanks to [**Bernardxu123**](https://github.com/Bernardxu123) for design
 <p align="center">
   <sub>GPL-3.0-only — see <a href="./LICENSE">LICENSE</a> and <a href="./NOTICE">NOTICE</a></sub>
   <br/>
-  <sub>Built by the community at <a href="https://github.com/esengine/DeepSeek-Reasonix/graphs/contributors">esengine/DeepSeek-Reasonix</a></sub>
+  <sub>Built by the community at <a href="https://github.com/1012905/DeepSeek-Reasonix-rs/graphs/contributors">1012905/DeepSeek-Reasonix-rs</a></sub>
 </p>

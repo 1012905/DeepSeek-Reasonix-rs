@@ -60,6 +60,7 @@ const open = (url: string) => { void home.value.openExternal(url).catch(() => {}
           <span class="comm-k">{{ t("app.author_and_maintainer") }}</span>
           <a :href="COMMUNITY.authorUrl" data-action="community.author" @click.prevent="open(COMMUNITY.authorUrl)">{{ COMMUNITY.author }}</a>
         </div>
+        <p class="comm-note">{{ t("about.own_repo_and_community_group") }}</p>
         <Community :port="home" />
       </Group>
 

@@ -1,16 +1,15 @@
-const REPO = "https://github.com/esengine/DeepSeek-Reasonix";
+const REPO = "https://github.com/1012905/DeepSeek-Reasonix-rs";
 
 export const COMMUNITY = {
-  qqName: "DeepSeek-Reasonix官方群",
-  qqNumber: "1093562660",
+  qqName: "DeepSeek-Reasonix-rs 交流群",
+  qqNumber: "1127438296",
   qqJoin: "https://qm.qq.com/q/i59b0z2R8s",
   douyinName: "做游戏的小鱼",
   douyinId: "22703872788",
-  author: "esengine",
-  authorUrl: "https://github.com/esengine",
-  discord: "https://discord.gg/XF78rEME2D",
-  paypal: "https://paypal.me/yuhuahui",
+  author: "1012905",
+  authorUrl: "https://github.com/1012905",
   issues: `${REPO}/issues`,
+  discussions: `${REPO}/discussions`,
   contributors: `${REPO}/graphs/contributors`,
 } as const;
 
