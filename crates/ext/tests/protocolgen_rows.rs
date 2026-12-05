@@ -2,7 +2,7 @@
 //! markdown index and hash artifact round-trip through `write` and `check`, and
 //! `check` rejects any byte drift while naming the drifted path.
 
-use reasonix_ext::protocolgen::{check, generate, write};
+use reasonix_ext::protocolgen::{HASH_ARTIFACT_PATH, check, generate, write};
 use reasonix_ext::stability::SCHEMA_HASH;
 
 #[test]
@@ -43,7 +43,7 @@ fn the_hash_artifact_carries_the_pinned_schema_hash() {
     let artifacts = generate().expect("registry valid");
     let hash_artifact = artifacts
         .iter()
-        .find(|artifact| artifact.path.ends_with("schema_hash.generated.go"))
+        .find(|artifact| artifact.path == HASH_ARTIFACT_PATH)
         .expect("hash artifact present");
     let rendered = String::from_utf8_lossy(&hash_artifact.data);
     assert!(rendered.contains(SCHEMA_HASH));

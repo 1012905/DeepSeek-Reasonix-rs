@@ -101,8 +101,8 @@ pub enum Route {
         args: Vec<String>,
         flags: ParsedFlags,
     },
-    /// `--acp` / `acp`.
-    Acp,
+    /// `--acp` / `acp`; the parsed flags travel to the stdio ACP service loop.
+    Acp { flags: ParsedFlags },
     /// `init` hint.
     Init,
     /// `help` / `--help` / `-h`.
