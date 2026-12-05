@@ -24,7 +24,7 @@ fn acp_shortcut_routes_to_acp() {
     let (cmd, _) = normalize(&["--acp"]);
     assert_eq!(cmd, "acp");
     let out = run(&["--acp"]);
-    assert_eq!(out.route, Route::Acp);
+    assert!(matches!(out.route, Route::Acp { .. }));
 }
 
 /// CLI-012: leading flags travel into `run` only when both parsers read the

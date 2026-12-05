@@ -12,6 +12,7 @@
 #![forbid(unsafe_code)]
 
 pub mod account;
+pub mod acp;
 pub mod approval;
 pub mod build_info;
 pub mod completion;
@@ -55,5 +56,12 @@ pub fn run_with_build_info(args: &[String], info: BuildInfo) -> i32 {
     let outcome = dispatch(args, &info, &env);
     print!("{}", outcome.stdout);
     eprint!("{}", outcome.stderr);
+    if let Route::Acp { flags } = &outcome.route {
+        // A clean argv starts the stdio ACP service; help and validation
+        // failures keep their parse-layer outcome instead of opening the loop.
+        if outcome.code == 0 && !flags.help {
+            return acp::run(flags, &info);
+        }
+    }
     outcome.code
 }

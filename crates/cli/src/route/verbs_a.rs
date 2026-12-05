@@ -83,15 +83,19 @@ pub(crate) fn serve_command(web: bool, rest: &[String]) -> CliOutcome {
 // acp (CLI-026).
 // ---------------------------------------------------------------------------
 
-/// `reasonix acp`: flag set, enum validations, and plan refusal.
+/// `reasonix acp`: flag set, enum validations, and plan refusal. A clean
+/// argv routes to the ACP stdio service; the loop itself starts in
+/// [`crate::acp`] after this parse-validation layer returns.
 pub(crate) fn acp_command(rest: &[String]) -> CliOutcome {
     let flags = parse_flags(&acp_specs(), rest);
-    let route = Route::Acp;
+    let route = || Route::Acp {
+        flags: flags.clone(),
+    };
     if flags.help {
-        return CliOutcome::new(String::new(), String::new(), 0, route);
+        return CliOutcome::new(String::new(), String::new(), 0, route());
     }
     if let Some(err) = &flags.error {
-        return CliOutcome::new(String::new(), format!("{ERROR_PREFIX} {err}\n"), 2, route);
+        return CliOutcome::new(String::new(), format!("{ERROR_PREFIX} {err}\n"), 2, route());
     }
 
     let planner = flags.value("planner").unwrap_or("auto");
@@ -100,7 +104,7 @@ pub(crate) fn acp_command(rest: &[String]) -> CliOutcome {
             String::new(),
             format!("{ERROR_PREFIX} {ACP_PLANNER_ERROR}\n"),
             2,
-            route,
+            route(),
         );
     }
     let network = flags.value("sandbox-network").unwrap_or("auto");
@@ -109,7 +113,7 @@ pub(crate) fn acp_command(rest: &[String]) -> CliOutcome {
             String::new(),
             format!("{ERROR_PREFIX} {ACP_NETWORK_ERROR}\n"),
             2,
-            route,
+            route(),
         );
     }
     let bash = flags.value("sandbox-bash").unwrap_or("auto");
@@ -118,20 +122,20 @@ pub(crate) fn acp_command(rest: &[String]) -> CliOutcome {
             String::new(),
             format!("{ERROR_PREFIX} {ACP_BASH_ERROR}\n"),
             2,
-            route,
+            route(),
         );
     }
 
     let profile = flags.value("profile").unwrap_or("");
     if let Err(err) = preset::parse_runtime_profile(profile) {
-        return CliOutcome::new(String::new(), format!("{ERROR_PREFIX} {err}\n"), 2, route);
+        return CliOutcome::new(String::new(), format!("{ERROR_PREFIX} {err}\n"), 2, route());
     }
 
     let mode_raw = flags.value("permission-mode").unwrap_or("");
     let mode = match parse_permission_mode(mode_raw) {
         Ok(mode) => mode,
         Err(err) => {
-            return CliOutcome::new(String::new(), format!("{ERROR_PREFIX} {err}\n"), 2, route);
+            return CliOutcome::new(String::new(), format!("{ERROR_PREFIX} {err}\n"), 2, route());
         }
     };
     if mode.plan {
@@ -139,16 +143,11 @@ pub(crate) fn acp_command(rest: &[String]) -> CliOutcome {
             String::new(),
             format!("{ERROR_PREFIX} {PLAN_REQUIRES_INTERACTIVE}\n"),
             2,
-            route,
+            route(),
         );
     }
 
-    CliOutcome::new(
-        String::new(),
-        crate::route::unmigrated_notice("acp"),
-        2,
-        route,
-    )
+    CliOutcome::new(String::new(), String::new(), 0, Route::Acp { flags })
 }
 
 // ---------------------------------------------------------------------------
