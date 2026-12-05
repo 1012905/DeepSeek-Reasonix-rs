@@ -1,10 +1,5 @@
 // Shared site constants. Change the repository identity here, not in pages.
 export const repo = 'https://github.com/1012905/DeepSeek-Reasonix-rs';
-export const upstreamRepo = 'https://github.com/esengine/DeepSeek-Reasonix';
-// The site source snapshot this fork was adapted from. Reasonix.io is not a
-// reachable dependency and is never linked from the published site.
-export const upstreamSiteCommit = 'a150cdd5afc900da5c1cccedc10b5a3b3ad3026b';
-export const upstreamSiteSnapshot = `${upstreamRepo}/tree/${upstreamSiteCommit}`;
 export const siteUrl = 'https://1012905.github.io/DeepSeek-Reasonix-rs/';
 
 // Signed content registry: community skills, themes, MCP servers and plugins.
@@ -32,9 +27,10 @@ export const currentWithdrawn = false;
 
 // Single source for every primary download CTA. The 0.10.0 release tag does
 // not exist yet (its tag page 404s), and /releases/latest redirects to the
-// legacy 0.3.0 tag, so neither can be the main button. The filtered Releases
-// list returns 200 and will list 0.10.0 once it is published.
-export const studioReleasesUrl = `${repo}/releases?q=studio-v`;
+// legacy 0.3.0 tag, so neither can be the main button. Releases are titled
+// `Reasonix Studio 0.10.0 (Rust)` from 0.10.0 onward, so the list is filtered
+// by that title: it returns 200 before publication and lists 0.10.0 after.
+export const studioReleasesUrl = `${repo}/releases?q=Reasonix+Studio`;
 
 export const latestVersion = '0.9.0';
 export const latestTag = `studio-v${latestVersion}`;

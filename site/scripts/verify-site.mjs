@@ -241,9 +241,11 @@ for (const homeName of ['index.html', 'en/index.html']) {
   const installEnd = home.indexOf('id="product"');
   const installHtml = installStart >= 0 && installEnd > installStart ? home.slice(installStart, installEnd) : '';
   const mainCta = installHtml.match(/<a[^>]*class="[^"]*install-main[^"]*"[^>]*href="([^"]+)"/i);
-  if (!mainCta || !mainCta[1].includes('releases?q=studio-v')) fail(homeName, 'main CTA does not point at the Releases list');
+  if (!mainCta || !mainCta[1].includes('releases?q=Reasonix+Studio')) fail(homeName, 'main CTA does not point at the Reasonix Studio Releases list');
+  if (mainCta && mainCta[1].includes('releases?q=studio-v')) fail(homeName, 'main CTA still uses the retired tag-prefix filter');
   if (mainCta && mainCta[1].includes('releases/tag/studio-v0.10.0')) fail(homeName, 'main CTA still points at the unpublished 0.10.0 tag page');
   if (mainCta && mainCta[1].includes('studio-v0.3.0')) fail(homeName, 'main CTA points at the legacy 0.3.0 release');
+  if (home.includes('q=studio-v')) fail(homeName, 'a home-page link still uses the retired releases filter');
   if (/releases\/tag\/studio-v0\.10\.0/.test(home)) fail(homeName, 'a home-page link still points at the unpublished 0.10.0 tag page');
   if (!installHtml.includes('下载 Reasonix Studio 0.10.0 (Rust) 安装包')) fail(homeName, 'main CTA copy is missing');
   const installPrimary = installHtml.match(/class="btn btn-dark/gi) || [];
@@ -360,13 +362,17 @@ for (const [name, html, needles] of [
   for (const needle of needles) if (!html.includes(needle)) fail(name, `missing migration fact: ${needle}`);
 }
 
-// No leftover upstream identity in the pages this fork authors. Documentation
-// may legitimately link to upstream source when describing the 1.x line.
+// No page may keep an upstream identity link or the retired release filter.
+const upstreamPages = [];
+const retiredFilterPages = [];
 for (const [name, html] of htmlByPath) {
-  if (name !== 'index.html' && name !== 'en/index.html' && !name.startsWith('changelog/') && !name.startsWith('en/changelog/')) continue;
-  const stray = html.match(/https:\/\/github\.com\/esengine\/DeepSeek-Reasonix\/releases/g);
-  if (stray) fail(name, 'links to upstream release downloads');
+  if (html.includes('esengine/DeepSeek-Reasonix')) upstreamPages.push(name);
+  if (html.includes('q=studio-v')) retiredFilterPages.push(name);
 }
+if (upstreamPages.length) fail('upstream links', `pages link to the upstream repository: ${upstreamPages.join(', ')}`);
+if (retiredFilterPages.length) fail('releases filter', `pages still use q=studio-v: ${retiredFilterPages.join(', ')}`);
+notes.push(`upstream repository links: ${upstreamPages.length} (must be 0)`);
+notes.push(`q=studio-v occurrences: ${retiredFilterPages.length} (must be 0)`);
 
 // Product-identity boundaries for the built output.
 const legacyPathOutsideMigrate = [];

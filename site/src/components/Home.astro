@@ -4,7 +4,7 @@ import '../styles/editorial.css';
 import SiteHeader from '../components/SiteHeader.astro';
 import SiteFooter from '../components/SiteFooter.astro';
 import {
-  repo, upstreamRepo, registryRepo, registryContributing, latestVersion, latestDate,
+  repo, registryRepo, registryContributing, latestVersion, latestDate,
   releasesUrl, starHistory, productName, productNameVersion, dataHome,
   windowsInstallDir, upstreamInstallDir, interimVersion, interimReleaseUrl,
   currentVersion, studioReleasesUrl, vscodeMarketplace, openVsx, asset, href, type Lang,
@@ -344,7 +344,6 @@ const description = lang === 'zh'
             <span><span class="l-en">The original upstream line, MIT. This repository is an independent continuation, not an official release.</span><span class="l-zh">上游原有版本线，MIT。本仓库是独立延续，不是官方发布。</span></span>
           </div>
           <span class="pill up"><span class="l-en">maintenance</span><span class="l-zh">维护中</span></span>
-          <a href={upstreamRepo}><span class="l-en">Upstream source →</span><span class="l-zh">上游源码 →</span></a>
         </div>
         <p class="version-legacy reveal"><span class="l-en"><b>0.3.0 — Legacy.</b> Kept for old users who need to roll back; its download sits in the install panel, below the 0.10.0 button.</span><span class="l-zh"><b>0.3.0 — Legacy。</b>只给需要回退的老用户保留；下载入口在安装区 0.10.0 主按钮下方。</span></p>
         <p class="ver-note reveal"><span class="l-en">0.3.0 → 0.10.0 is a one-time manual upgrade; from 0.10.0 onward the app updates itself in-app. 0.9.0 notes stay online as history, with its binaries withdrawn. <a href={href(lang, 'changelog/')}>Read the changelog →</a></span><span class="l-zh">0.3.0 → 0.10.0 是一次性手动升级；0.10.0 之后应用内自动更新。0.9.0 的发布说明作为历史保留，二进制已撤下。<a href={href(lang, 'changelog/')}>查看更新日志 →</a></span></p>
@@ -357,11 +356,11 @@ const description = lang === 'zh'
       <div class="wrap lineage">
         <span class="kicker"><span class="l-en">Where this site sits</span><span class="l-zh">这个站点是什么</span></span>
         <h2><span class="l-en">The same project, carried forward — <span class="em">not an official release.</span></span><span class="l-zh">同一个项目继续往前走——<span class="em">但不是官方发布。</span></span></h2>
-        <p class="lineage-p"><span class="l-en">Reasonix began as an open-source project by Huahui Yu. This repository, <b>1012905/DeepSeek-Reasonix-rs</b>, carries the work forward under an independent product name, <b>{productName}</b>, with its own install and data directories; the repository name stays <b>DeepSeek-Reasonix-rs</b>. It is an independent continuation, not an official release or endorsement by the upstream project; upstream 1.x remains available at <a href={upstreamRepo}>esengine/DeepSeek-Reasonix</a>. <b>0.9.0 is withdrawn; 0.3.0 is legacy, for rollback only; 0.10.0 is current.</b></span><span class="l-zh">Reasonix 最初由 Huahui Yu 以开源项目发起。本仓库 <b>1012905/DeepSeek-Reasonix-rs</b> 以独立产品名 <b>{productName}</b> 继续这项工作，安装目录与数据目录都独立；仓库名仍是 <b>DeepSeek-Reasonix-rs</b>。它是独立的延续，不是上游项目的官方发布或被上游背书；上游 1.x 仍在 <a href={upstreamRepo}>esengine/DeepSeek-Reasonix</a> 提供。<b>0.9.0 已撤包；0.3.0 仅作回退；0.10.0 是当前版本。</b></span></p>
+        <p class="lineage-p"><span class="l-en">Reasonix began as an open-source project by Huahui Yu. This repository, <b>1012905/DeepSeek-Reasonix-rs</b>, carries the work forward under an independent product name, <b>{productName}</b>, with its own install and data directories; the repository name stays <b>DeepSeek-Reasonix-rs</b>. It is an independent continuation, not an official release or endorsement by the upstream project; the upstream 1.x line is maintained separately by its original project. <b>0.9.0 is withdrawn; 0.3.0 is legacy, for rollback only; 0.10.0 is current.</b></span><span class="l-zh">Reasonix 最初由 Huahui Yu 以开源项目发起。本仓库 <b>1012905/DeepSeek-Reasonix-rs</b> 以独立产品名 <b>{productName}</b> 继续这项工作，安装目录与数据目录都独立；仓库名仍是 <b>DeepSeek-Reasonix-rs</b>。它是独立的延续，不是上游项目的官方发布或被上游背书；上游 1.x 线由原项目独立维护。<b>0.9.0 已撤包；0.3.0 仅作回退；0.10.0 是当前版本。</b></span></p>
         <dl class="lineage-facts">
           <div><dt><span class="l-en">Licence</span><span class="l-zh">许可</span></dt><dd>GPL-3.0-only</dd></div>
           <div><dt><span class="l-en">Desktop stack</span><span class="l-zh">桌面技术栈</span></dt><dd>Rust + Vue + Tauri</dd></div>
-          <div><dt><span class="l-en">Upstream repo</span><span class="l-zh">上游仓库</span></dt><dd><a href={upstreamRepo}>{'esengine/DeepSeek-Reasonix'}</a></dd></div>
+          <div><dt><span class="l-en">Upstream line</span><span class="l-zh">上游版本线</span></dt><dd><span class="l-en">1.x, maintained separately</span><span class="l-zh">1.x，独立维护</span></dd></div>
           <div><dt><span class="l-en">Source</span><span class="l-zh">源码</span></dt><dd><a href={repo}>{'1012905/DeepSeek-Reasonix-rs'}</a></dd></div>
         </dl>
       </div>

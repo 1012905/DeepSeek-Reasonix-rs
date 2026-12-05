@@ -43,7 +43,7 @@ You pick the model: a DeepSeek preset is built in, any OpenAI-compatible service
 Download, add a model key, open a project. New here? Start with the Studio desktop app.
 
 1. Download and install the desktop app, Reasonix Studio, from this
-   repository's [releases](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=studio-v&expanded=true) — every `studio-v*` tag packages
+   repository's [releases](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=Reasonix+Studio) — every `studio-v*` tag packages
    Studio and the `reasonix` CLI. No tag in this repository yet?
    [Build from source](#build-from-source).
 2. Open it and enter your model provider and key when asked.
@@ -77,21 +77,21 @@ Reasonix ships on two lines. See the [version roadmap announcement](https://gith
 
 | Line | Branch | Status | Get it |
 | --- | --- | --- | --- |
-| **Reasonix 2.x** | `studio` (this branch) | Active development | [Studio releases](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=studio-v&expanded=true) |
+| **Reasonix 0.x** | `studio` (this branch) | Active development | [Studio releases](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=Reasonix+Studio) |
 | **Reasonix 1.x** | [`main-v2`](https://github.com/esengine/DeepSeek-Reasonix/tree/main-v2) | Maintenance / stable | `npm i -g reasonix` · [desktop download](https://1012905.github.io/DeepSeek-Reasonix-rs/#install) |
 
 - **Want something stable?** Stay on 1.x. It keeps receiving bug fixes,
   provider/API compatibility, updater and security fixes; its core architecture
   is no longer being extended.
-- **Want the new architecture?** Use 2.x Reasonix Studio. It is still moving
+- **Want the new architecture?** Use 0.x Reasonix Studio. It is still moving
   quickly; reports are welcome.
 
 Valuable fixes, tests and behaviour from 1.x are reviewed one by one and ported
-or reimplemented on 2.x where they fit the new architecture.
+or reimplemented on 0.x where they fit the new architecture.
 
-- [Moving from 1.x to 2.x](./docs/MIGRATING.md): what the two lines share, and
+- [Moving from 1.x to 0.x](./docs/MIGRATING.md): what the two lines share, and
   how to run both on one machine without losing sessions.
-- [2.x roadmap](./docs/ROADMAP.md): what 2.x still has to deliver, how it ships,
+- [0.x roadmap](./docs/ROADMAP.md): what 0.x still has to deliver, how it ships,
   and the decisions still open.
 
 ## Features
@@ -115,14 +115,14 @@ Technical highlights for advanced users.
 
 ## Install
 
-This branch is **Reasonix 2.x**. Its desktop app is Reasonix Studio; the CLI,
+This branch is **Reasonix 0.x**. Its desktop app is Reasonix Studio; the CLI,
 Studio, and editor integrations all run the same local Reasonix engine.
 
-### Reasonix Studio (2.x)
+### Reasonix Studio (0.x)
 
 Download the package for your platform from the latest
-[Studio release](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=studio-v&expanded=true)
-(tagged `studio-v2.*`; candidates such as `-rc.N` are marked as
+[Studio release](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=Reasonix+Studio)
+(tagged `studio-v0.*`; candidates such as `-rc.N` are marked as
 pre-releases):
 
 | Platform | Package | Architecture |
@@ -138,7 +138,7 @@ these artifacts is [documented](./docs/STUDIO_RELEASE.md).
 Every package ships with a `.minisig` signature, and the release carries
 `SHA256SUMS`. Once installed, Studio updates itself in place.
 
-The same release also carries the 2.x `reasonix` CLI as archives for
+The same release also carries the 0.x `reasonix` CLI as archives for
 `darwin|linux|windows × amd64|arm64`.
 
 The npm and Homebrew channels still belong to the upstream 1.x line — this
@@ -173,7 +173,7 @@ selection, and workspace sessions. Install the 1.x CLI first.
 
 ### Build from source
 
-Clone this repository; `studio` is its only line and builds 2.x (the upstream
+Clone this repository; `studio` is its only line and builds 0.x (the upstream
 1.x line lives on
 [esengine/DeepSeek-Reasonix](https://github.com/esengine/DeepSeek-Reasonix)):
 
@@ -243,8 +243,8 @@ For advanced CLI usage and configuration, see the **[CLI reference](./docs/CLI.m
 - **Agent presets:** [Session Agent compositions](./docs/AGENT_COMPOSITIONS.md)
 - **Engineering & migration:** [Spec](./docs/SPEC.md) ·
   [Task contracts & pause policy](./docs/TASK_CONTRACT.md) ·
-  [Tool contract](./docs/TOOL_CONTRACT.md) · [Moving from 1.x to 2.x](./docs/MIGRATING.md) ·
-  [2.x roadmap](./docs/ROADMAP.md)
+  [Tool contract](./docs/TOOL_CONTRACT.md) · [Moving from 1.x to 0.x](./docs/MIGRATING.md) ·
+  [0.x roadmap](./docs/ROADMAP.md)
 - **Extension development:** [Skills](./docs/SKILLS.md) · [Extensions](./docs/EXTENSIONS.md) ·
   [Plugin packages and Manifest v1](./docs/PLUGIN_PACKAGES.md) ·
   [Extension Protocol](./docs/EXTENSION_PROTOCOL.md) ·
