@@ -214,8 +214,9 @@ pub use toml_doc::parse_toml_doc;
 pub use tools::{ShellSection, ToolsSection};
 pub use ui::UiSection;
 pub use unparsed::{
-    RECOVERED_DEFAULTS, RECOVERED_SNAPSHOT, UnparsedFile, as_unparsed_file, as_unparsed_json,
-    last_key_at, line_at, line_of_offset, position_at, read_config_text, repair_escapes,
+    RECOVERED_DEFAULTS, RECOVERED_SNAPSHOT, RepairError, UnparsedFile, as_unparsed_file,
+    as_unparsed_json, last_key_at, line_at, line_of_offset, position_at, read_config_text,
+    repair_escapes, repair_unparsed_config,
 };
 pub use workspace_grants::{
     GrantError, GrantStore, ProjectGrant, Rule, WorkspaceTrust, append_missing, parse_rule,
