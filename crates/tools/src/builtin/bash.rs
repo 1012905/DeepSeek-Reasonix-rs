@@ -112,6 +112,50 @@ impl std::error::Error for BashError {
     }
 }
 
+/// Upper bound on the stdout/stderr tail appended to a model-visible bash
+/// failure body. The runner already retains at most
+/// [`crate::shell::OUTPUT_TAIL_MAX_BYTES`] in the structured execution record;
+/// the failure body keeps this shorter tail so one failed command cannot flood
+/// the model context, while still showing the last lines the model needs to
+/// diagnose the exit, launch failure, or timeout.
+pub const FAILURE_OUTPUT_TAIL_MAX_BYTES: usize = 4 << 10;
+
+impl BashError {
+    /// The model-visible failure body: the typed message plus the bounded tail
+    /// of the combined stdout/stderr collected before the failure.
+    ///
+    /// A launch failure never reached the shell, so `output` is empty and the
+    /// body is the message alone; a timeout or non-zero exit keeps whatever
+    /// partial output the child wrote. The tail is cut at
+    /// [`FAILURE_OUTPUT_TAIL_MAX_BYTES`] bytes with an explicit truncation
+    /// marker rather than silently dropping the head.
+    pub fn failure_body(&self) -> String {
+        let trimmed = self.output.trim();
+        if trimmed.is_empty() {
+            return self.message.clone();
+        }
+        let tail = bounded_failure_tail(trimmed, FAILURE_OUTPUT_TAIL_MAX_BYTES);
+        format!("{}\n\n--- captured output ---\n{}", self.message, tail)
+    }
+}
+
+/// Keeps the last `max_bytes` of `output`, char-boundary safe, prefixing an
+/// ellipsis and the cut count when the head was dropped.
+fn bounded_failure_tail(output: &str, max_bytes: usize) -> String {
+    if output.len() <= max_bytes {
+        return output.to_owned();
+    }
+    let end = output.len();
+    let start = end.saturating_sub(max_bytes);
+    let mut cut = start;
+    while cut > 0 && !output.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    let kept = &output[cut..end];
+    let dropped = end - kept.len();
+    format!("…[truncated {dropped} bytes]\n{kept}")
+}
+
 /// The failure behind `err` when the bash tool produced it, with the record
 /// and output a caller owes the model.
 pub fn bash_error<'a>(
@@ -718,9 +762,15 @@ fn go_schema() -> Value {
 /// confine.go `ConfineBash`: the bash built-in bound to a sandbox spec,
 /// overriding the unconfined instance. An enforcing spec without a backend
 /// fails closed at execute time.
+///
+/// `host_timeout` is the configured foreground cap the composition root
+/// resolves from `tools.bash_timeout_seconds`: the config default applies when
+/// unset, an explicit `Duration::ZERO` keeps the existing "no tool-local
+/// deadline" semantics. A per-call `timeout_seconds` only tightens this cap.
 pub fn confine_bash(
     spec: Spec,
     guard: Option<Arc<dyn super::confine::SessionDataGuardHook>>,
+    host_timeout: Duration,
 ) -> BashTool {
     let shell = if !spec.shell.path.is_empty() {
         Some(spec.shell.clone())
@@ -731,14 +781,26 @@ pub fn confine_bash(
         spec,
         shell,
         guard,
+        timeout: host_timeout,
         ..BashTool::default()
     }
 }
 
 /// The unconfined instance a composition root overrides, mirroring the Go
-/// init-time registration.
+/// init-time registration. The host cap is bound through [`confine_bash`]; the
+/// zero-value instance keeps no tool-local deadline.
 pub fn unconfined_bash() -> BashTool {
     BashTool::default()
+}
+
+impl BashTool {
+    /// Binds the configured foreground host cap (Go `bash.hostTimeout`).
+    /// `Duration::ZERO` keeps the existing uncapped semantics; a per-call
+    /// `timeout_seconds` still only tightens this value.
+    pub fn with_timeout(mut self, host_timeout: Duration) -> Self {
+        self.timeout = host_timeout;
+        self
+    }
 }
 
 #[cfg(test)]

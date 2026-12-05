@@ -516,6 +516,22 @@ fn failure_outcome(err: &(dyn std::error::Error + Send + Sync + 'static)) -> Too
         .downcast_ref::<reasonix_tools::Refusal>()
         .map(|r| r.code.clone())
         .unwrap_or_default();
+    // A bash failure carries the collected stdout/stderr beside the typed
+    // message: drop only the bare Display line and the model never sees a
+    // failed command's output. Launch failures kept no output; timeouts keep
+    // the partial output the child wrote.
+    if let Some(bash) = reasonix_tools::builtin::bash::bash_error(err) {
+        let body = bash.failure_body();
+        let (body, raw) = bound_plain_output(&body);
+        return ToolOutcome {
+            output: body,
+            raw_output: raw,
+            executed: true,
+            err_msg: bash.message.lines().next().unwrap_or_default().to_owned(),
+            refusal_code,
+            ..ToolOutcome::default()
+        };
+    }
     let raw_err = format!("error: {err}");
     let (body, raw) = bound_plain_output(&raw_err);
     ToolOutcome {

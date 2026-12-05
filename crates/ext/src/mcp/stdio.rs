@@ -13,6 +13,7 @@
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc::{self, Sender};
@@ -24,6 +25,7 @@ use serde_json::{Value, json};
 
 use super::cancellation::{CANCELLED_METHOD, CancelCause, INITIALIZE_METHOD, cancel_request};
 use super::naming::mcp_roots;
+use super::overrides::{CodegraphSlot, reserve_codegraph_slot};
 use super::seam::TransportError;
 use super::stdio_resolve;
 use super::types::McpRoot;
@@ -60,6 +62,10 @@ pub enum StdioError {
         command: String,
         message: String,
     },
+    #[error("stdio plugin {plugin:?}: {message}")]
+    InvalidPath { plugin: String, message: String },
+    #[error("stdio plugin {plugin:?}: {message}")]
+    SlotExhausted { plugin: String, message: String },
     #[error("stdio plugin {plugin:?}: pipes were not created")]
     NoPipes { plugin: String },
 }
@@ -112,6 +118,107 @@ impl Default for StdioOptions {
     }
 }
 
+/// Lexically normalizes a path, collapsing `.` and `..` without touching the
+/// filesystem. A leading absolute prefix (Windows drive, root) is preserved.
+fn normalize_lexical(path: &Path) -> PathBuf {
+    let mut parts: Vec<std::ffi::OsString> = Vec::new();
+    for comp in path.components() {
+        match comp {
+            Component::RootDir | Component::Prefix(_) => {
+                parts.push(comp.as_os_str().to_os_string());
+            }
+            Component::CurDir => {}
+            Component::ParentDir => {
+                parts.pop();
+            }
+            Component::Normal(seg) => parts.push(seg.to_os_string()),
+        }
+    }
+    let mut out = PathBuf::new();
+    for part in parts {
+        out.push(part);
+    }
+    out
+}
+
+/// Whether `child` resolves lexically inside `root`, at a segment boundary so
+/// a sibling prefix (`root` vs `root-evil`) cannot match.
+fn is_within(root: &Path, child: &Path) -> bool {
+    let root = normalize_lexical(root);
+    let child = normalize_lexical(child);
+    if child == root {
+        return true;
+    }
+    let root_components: Vec<_> = root.components().collect();
+    let child_components: Vec<_> = child.components().collect();
+    child_components.len() > root_components.len()
+        && child_components[..root_components.len()] == root_components
+}
+
+/// The path token carried by an argument, if the argument names a path rather
+/// than a flag or bare identifier. `--key=value` is inspected at the value; a
+/// token with a directory separator or a leading `~` counts as a path. Bare
+/// package specifiers (`codebase-memory-mcp@latest`), flags and numbers are
+/// left untouched because they do not name a filesystem location.
+fn path_token(arg: &str) -> Option<&str> {
+    let value = arg.rsplit_once('=').map(|(_, v)| v).unwrap_or(arg);
+    let value = value.trim();
+    if value.is_empty() || value.starts_with('-') {
+        return None;
+    }
+    if value.contains('/') || value.contains('\\') || value.starts_with('~') {
+        return Some(value);
+    }
+    None
+}
+
+fn resolve_under(root: &Path, candidate: &Path) -> PathBuf {
+    if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else {
+        root.join(candidate)
+    }
+}
+
+/// Refuses a `dir` or argument path that escapes the workspace root. An empty
+/// workspace root keeps the inherited cwd and skips containment, mirroring the
+/// unconfined zero value.
+fn validate_workspace_paths(options: &StdioOptions) -> Result<(), StdioError> {
+    let root = Path::new(options.workspace_root.as_str());
+    if root.as_os_str().is_empty() {
+        return Ok(());
+    }
+    if !options.dir.trim().is_empty() {
+        let resolved = resolve_under(root, Path::new(options.dir.as_str()));
+        if !is_within(root, &resolved) {
+            return Err(StdioError::InvalidPath {
+                plugin: options.name.clone(),
+                message: format!(
+                    "working directory {} escapes the workspace root {}",
+                    options.dir,
+                    root.display()
+                ),
+            });
+        }
+    }
+    for arg in &options.args {
+        let Some(token) = path_token(arg) else {
+            continue;
+        };
+        let resolved = resolve_under(root, Path::new(token));
+        if !is_within(root, &resolved) {
+            return Err(StdioError::InvalidPath {
+                plugin: options.name.clone(),
+                message: format!(
+                    "argument {arg} escapes the workspace root {}",
+                    root.display()
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
 /// One live stdio MCP connection.
 ///
 /// Dropping it kills the child's process tree; `close` performs the bounded
@@ -135,6 +242,10 @@ pub struct StdioTransport {
     stderr: Arc<TailBuffer>,
     progress: Arc<Mutex<Option<ProgressSink>>>,
     closed: AtomicBool,
+    /// Reserved CodeGraph instance slot; `None` for every other plugin. Held
+    /// for the transport's lifetime and released by `Drop`, so a close,
+    /// spawn failure after acquire, or a panic frees the permit exactly once.
+    _slot: Option<CodegraphSlot>,
 }
 
 impl std::fmt::Debug for StdioTransport {
@@ -159,6 +270,15 @@ impl StdioTransport {
                 plugin: options.name.clone(),
             });
         }
+        validate_workspace_paths(&options)?;
+        // Reserve the CodeGraph instance slot before launching. The slot rides
+        // the transport and releases on Drop; a later launch failure drops the
+        // local `slot` and frees the permit.
+        let slot =
+            reserve_codegraph_slot(&options.name).map_err(|err| StdioError::SlotExhausted {
+                plugin: options.name.clone(),
+                message: err.to_string(),
+            })?;
         let env = stdio_resolve::build_env(&options.env);
         let work_dir = stdio_resolve::working_dir(
             &options.dir,
@@ -242,6 +362,7 @@ impl StdioTransport {
             stderr,
             progress,
             closed: AtomicBool::new(false),
+            _slot: slot,
         })
     }
 
