@@ -65,6 +65,7 @@ export const APP: Messages = {
   "app.new_session_n": { zh: "新会话 {n}", en: "New session {n}" },
   "app.workspaces": { zh: "工作区", en: "Workspaces" },
   "app.no_session_open": { zh: "没有打开的会话", en: "No session open" },
+  "app.session_open_failed": { zh: "会话创建失败：{reason}", en: "Could not open the session: {reason}" },
   "app.nothing_matches": { zh: "没有匹配的会话、设置或操作", en: "Nothing matches" },
   "app.nothing_matches_2": { zh: "没有匹配的项", en: "Nothing matches" },
   "app.open_a_session_first_to": { zh: "请先打开一个会话，再查看它的文件。", en: "Open a session first to browse its files." },

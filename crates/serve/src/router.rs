@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use reasonix_session::hub::Hub;
-use reasonix_session::model::{OpenRuntimeRequest, SessionRow};
+use reasonix_session::model::{HubRefusal, OpenRuntimeRequest, SessionRow};
 use serde::Serialize;
 use tower::{Layer, Service};
 
@@ -29,7 +29,10 @@ use crate::auth::{
     AuthGate, HostGated, csrf_guard_middleware, host_guard_middleware, mutation_gate_middleware,
 };
 use crate::gate::{GateDecision, LoopbackGate};
-use crate::refuse::{NO_RUNTIME_OPEN, Reason, RefuseError, not_found, refuse_response, write_err};
+use crate::refuse::{
+    MISSING_FIELD, NO_RUNTIME_OPEN, Reason, RefuseError, SESSION_IN_USE, SESSION_OPEN_FAILED,
+    WORKSPACE_FOLDER_MISSING, WORKSPACE_NONE, not_found, refuse_response, write_err,
+};
 use crate::workspace_list::WorkspaceListContext;
 
 /// What the host decides once for the whole hub (docs/contract.md S3: the
@@ -344,6 +347,48 @@ async fn list_runtimes(State(state): State<RouterState>) -> Response {
     write_json(&state.hub.runtimes())
 }
 
+/// Map a typed hub refusal onto its own wire envelope. The variant is the
+/// identity the caller branches on (docs/contract.md §4.1): collapsing every
+/// refusal to a plain 500 prose string dropped that identity, so the window
+/// could neither classify the failure nor translate it, and a refused open
+/// left an empty shell with nothing actionable. `UnsupportedInThisBuild` and
+/// `ProviderConfig` stay the 500 catch-all (`http.Error` shape), matching Go's
+/// openRuntime catch-all; every variant that names a reachable cause carries
+/// its parity code and status.
+fn open_refusal(err: HubRefusal) -> RefuseError {
+    let prose = err.to_string();
+    match err {
+        HubRefusal::UnsupportedInThisBuild | HubRefusal::ProviderConfig { .. } => {
+            RefuseError::Plain(prose)
+        }
+        HubRefusal::MissingField { field } => RefuseError::Coded {
+            status: StatusCode::BAD_REQUEST,
+            reason: Reason::new(MISSING_FIELD, prose).with_param("field", (*field).to_owned()),
+        },
+        HubRefusal::WorkspaceMissing { ref path } => RefuseError::Coded {
+            status: StatusCode::NOT_FOUND,
+            reason: Reason::new(WORKSPACE_FOLDER_MISSING, prose).with_param("path", path.clone()),
+        },
+        HubRefusal::NoWorkspace => RefuseError::Coded {
+            status: StatusCode::CONFLICT,
+            reason: Reason::new(WORKSPACE_NONE, prose),
+        },
+        HubRefusal::AlreadyOpen { ref id } => RefuseError::Coded {
+            status: StatusCode::CONFLICT,
+            reason: Reason::new(SESSION_IN_USE, prose).with_param("id", id.clone()),
+        },
+        HubRefusal::ResumeTranscript { ref path, ref message } => RefuseError::Coded {
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+            reason: Reason::new(SESSION_OPEN_FAILED, prose)
+                .with_param("path", path.clone())
+                .with_param("detail", message.clone()),
+        },
+        // The enum is non-exhaustive: a variant added in another crate keeps the
+        // 500 catch-all rather than leaking an unmatched match here.
+        _ => RefuseError::Plain(prose),
+    }
+}
+
 /// Go `openRuntime`: the catch-all refusal (writeErr 500, http.Error shape)
 /// is what a pane the kernel could not build deserves — 409 dressed a missing
 /// transcript as a held one. The decode runs under the same 64KiB cap and
@@ -369,10 +414,7 @@ async fn open_runtime(State(state): State<RouterState>, request: Request) -> Res
             }
             write_json(&summary)
         }
-        Err(refusal) => write_err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &RefuseError::Plain(refusal.to_string()),
-        ),
+        Err(refusal) => write_err(StatusCode::INTERNAL_SERVER_ERROR, &open_refusal(refusal)),
     }
 }
 

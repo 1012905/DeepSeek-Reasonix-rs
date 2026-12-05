@@ -39,6 +39,8 @@ pub const SESSION_TITLE_SAVE_FAILED: &str = "session.title_save_failed";
 pub const WORKSPACE_LIMIT_REACHED: &str = "workspace.limit_reached";
 /// A workspace folder the client named is missing or not a directory.
 pub const WORKSPACE_FOLDER_MISSING: &str = "workspace.folder_missing";
+/// No workspace is open in this build, so a session has nowhere to open in.
+pub const WORKSPACE_NONE: &str = "workspace.none";
 
 /// Codes this slice's routes and gates answer with; each is contract-stable
 /// like the block above.
