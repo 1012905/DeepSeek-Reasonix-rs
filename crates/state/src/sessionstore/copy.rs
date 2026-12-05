@@ -185,4 +185,48 @@ mod tests {
         assert!(Path::new(&second).exists());
         assert_eq!(std::fs::read_to_string(&src).unwrap(), source_before);
     }
+
+    #[test]
+    fn the_copy_carries_the_source_snapshot_and_no_lock_or_lease_sidecar() {
+        // session_lease.go copySessionForWriting: the duplicate captures the
+        // transcript as of the load, starts with no lease or lock sidecars of
+        // its own, and the source is only read.
+        let dir = tempdir();
+        let src = source_session(&dir, "mimo-pro", "Refactor");
+
+        let copied = copy_session_for_writing(src.to_str().unwrap()).unwrap();
+        let copy_path = Path::new(&copied);
+
+        let source_messages: Vec<String> = load_session(src.to_str().unwrap())
+            .unwrap()
+            .snapshot()
+            .into_iter()
+            .map(|message| message.content)
+            .collect();
+        let copy_messages: Vec<String> = load_session(&copied)
+            .unwrap()
+            .snapshot()
+            .into_iter()
+            .map(|message| message.content)
+            .collect();
+        assert_eq!(copy_messages, source_messages);
+
+        let copy_stem = copy_path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or_default();
+        for entry in std::fs::read_dir(dir.path()).unwrap().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.starts_with(copy_stem) {
+                continue;
+            }
+            // The released `.jsonl.lock` file is retained after the unlock
+            // (Go keeps lock files outliving their use); what the copy must
+            // not carry over is the source's lease sidecar.
+            assert!(
+                !name.ends_with(".lease.lock") && !name.ends_with(".lease.json"),
+                "copy must not carry a lease sidecar: {name}"
+            );
+        }
+    }
 }

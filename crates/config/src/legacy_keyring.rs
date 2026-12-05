@@ -126,7 +126,8 @@ pub fn migrate_legacy_credentials_for_root(
     }
 
     if !need_keyring.is_empty() {
-        let outcomes = lookup_batch(binding, probe, &need_keyring);
+        let start = std::time::Instant::now();
+        let outcomes = lookup_batch(binding, probe, &need_keyring, &|| start.elapsed());
         for key in &need_keyring {
             let Some(outcome) = outcomes.get(key) else {
                 continue;
@@ -157,13 +158,29 @@ pub fn migrate_legacy_credentials_for_root(
 
 /// Probes one batch under the shared budget, storing any found secret
 /// in-process (credentials_keyring_helper.go `lookupLegacyKeyringBatch`).
+///
+/// `elapsed` reports time since the batch started; once it reaches the
+/// one-second budget the remaining keys answer `Timeout` without reaching the
+/// probe, so a slow backend cannot stall the launch. The clock is injected so
+/// tests advance it without sleeping.
 fn lookup_batch(
     binding: &RootEnv,
     probe: &dyn KeyringProbe,
     keys: &[String],
+    elapsed: &dyn Fn() -> Duration,
 ) -> BTreeMap<String, ProbeOutcome> {
     let mut out: BTreeMap<String, ProbeOutcome> = BTreeMap::new();
     for key in keys {
+        if elapsed() >= LEGACY_KEYRING_LOOKUP_TIMEOUT {
+            out.insert(
+                key.clone(),
+                ProbeOutcome {
+                    status: ProbeStatus::Timeout,
+                    value: String::new(),
+                },
+            );
+            continue;
+        }
         let outcome = probe.probe(key);
         match outcome.status {
             ProbeStatus::Found => {
@@ -540,6 +557,43 @@ mod tests {
 
         migrate_legacy_credentials_for_root(&binding, &UnavailableProbe).unwrap();
         assert!(!legacy_keyring_migration_done(&binding, "RELAY_KEY"));
+    }
+
+    #[test]
+    fn keys_after_the_one_second_budget_answer_timeout_without_probing() {
+        let (binding, _keep) = setup();
+        let elapsed = std::sync::Arc::new(Mutex::new(Duration::ZERO));
+        let calls = std::sync::Arc::new(Mutex::new(Vec::new()));
+
+        struct BudgetProbe {
+            calls: std::sync::Arc<Mutex<Vec<String>>>,
+            elapsed: std::sync::Arc<Mutex<Duration>>,
+        }
+        impl KeyringProbe for BudgetProbe {
+            fn probe(&self, key: &str) -> ProbeOutcome {
+                self.calls.lock().unwrap().push(key.to_owned());
+                *self.elapsed.lock().unwrap() =
+                    LEGACY_KEYRING_LOOKUP_TIMEOUT + Duration::from_millis(1);
+                ProbeOutcome {
+                    status: ProbeStatus::Absent,
+                    value: String::new(),
+                }
+            }
+        }
+        let probe = BudgetProbe {
+            calls: calls.clone(),
+            elapsed: elapsed.clone(),
+        };
+        let keys: Vec<String> = ["KEY_A", "KEY_B"]
+            .iter()
+            .map(|key| key.to_string())
+            .collect();
+
+        let outcomes = lookup_batch(&binding, &probe, &keys, &|| *elapsed.lock().unwrap());
+
+        assert_eq!(*calls.lock().unwrap(), vec!["KEY_A".to_owned()]);
+        assert_eq!(outcomes["KEY_A"].status, ProbeStatus::Absent);
+        assert_eq!(outcomes["KEY_B"].status, ProbeStatus::Timeout);
     }
 
     #[test]
