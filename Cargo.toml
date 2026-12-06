@@ -9,6 +9,7 @@
 resolver = "3"
 members = [
     "apps/reasonix",
+    "apps/reasonix-studio-bootstrap",
     "apps/reasonix-studio-host",
     "crates/acp",
     "crates/agent",

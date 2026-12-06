@@ -152,6 +152,19 @@ jobs:
       - name: Build the Tauri bundles
         run: pnpm -C desktop-tauri tauri build --bundles ${{ matrix.bundles }}
 
+      # The Windows bootstrap migrates 0.3.0 / 0.9.0 installs onto the Rust
+      # target. It ships beside the NSIS installer and rides the same minisign
+      # signing loop; it is a one-time migration path, not an updater target,
+      # so studio-manifest does not list it in latest.json.
+      - name: Build the Windows bootstrap installer
+        if: matrix.platform == 'windows'
+        run: |
+          set -euo pipefail
+          cargo build --release -p reasonix-studio-bootstrap
+          mkdir -p dist
+          cp target/release/reasonix-studio-bootstrap.exe \
+            "dist/ReasonixStudio-windows-$ARCH-bootstrap.exe"
+
       # studio-manifest resolves artifacts by the ReasonixStudio-<os>-<arch>
       # naming rule, so each bundle is collected under the name the updater
       # reads; the macOS zip carries the .app the bundle swap extracts.

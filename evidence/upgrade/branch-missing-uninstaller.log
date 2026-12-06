@@ -1,0 +1,13 @@
+=== branch-missing-uninstaller ===
+command: same as main flow; legacy uninstall.exe renamed to uninstall.exe.missing
+START=2026-12-06T08:17:19.7083055+08:00
+END=2026-12-06T08:17:21.9962941+08:00
+BOOTSTRAP_EXIT=4
+
+--- STDOUT ---
+
+--- STDERR ---
+Bootstrap stopped at Uninstall: uninstaller missing for Reasonix Studio: uninstaller executable not found: C:\drill0100\legacy\uninstall.exe. Please uninstall Reasonix Studio manually and retry; do not install over a half-removed old product.
+Backup retained at: C:\drill0100\home\.reasonix-rs\backup-20261206-001721
+No partial install was completed. Resolve the message above, then retry.
+

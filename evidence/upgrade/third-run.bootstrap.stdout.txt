@@ -1,0 +1,10 @@
+Reasonix Studio bootstrap finished.
+Detected:
+  - Reasonix Studio 2.59.0 2.59.0
+  - Reasonix Studio 0.3.0
+Backup: C:\drill0100\home\.reasonix-rs\backup-20261206-081641
+Removed legacy:
+  - Reasonix Studio
+Import: 2 imported, 0 skipped, 0 failed
+Target health: launched
+Backup deleted; reclaimed 344 bytes.

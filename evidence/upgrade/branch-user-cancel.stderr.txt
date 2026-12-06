@@ -1,0 +1,2 @@
+flag provided but not defined: -bogus-flag
+usage: reasonix-studio-bootstrap [--keep-old] [--no-import] [--dry-run] [/S] [--remove-upstream] [--no-launch] [--keep-backup] [--installer path] [--home dir]
