@@ -14,6 +14,7 @@ pub mod emit;
 pub mod ext_surface;
 pub mod grants;
 pub mod host;
+pub mod host_acp;
 pub mod host_disk;
 pub mod host_notify;
 pub mod host_schedule;

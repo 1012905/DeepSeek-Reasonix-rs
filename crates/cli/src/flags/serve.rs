@@ -74,6 +74,7 @@ pub(crate) fn acp_specs() -> Vec<FlagSpec> {
         string("sandbox-bash"),
         string("permission-mode"),
         boolean("workspace-only"),
+        boolean("attach"),
     ]
 }
 

@@ -1069,6 +1069,7 @@ dependencies = [
 name = "reasonix-acp"
 version = "0.10.0"
 dependencies = [
+ "getrandom 0.3.4",
  "serde",
  "serde_json",
  "thiserror",
@@ -1096,12 +1097,14 @@ name = "reasonix-assembly"
 version = "0.10.0"
 dependencies = [
  "axum",
+ "reasonix-acp",
  "reasonix-agent",
  "reasonix-core",
  "reasonix-ext",
  "reasonix-platform",
  "reasonix-serve",
  "reasonix-session",
+ "serde",
  "serde_json",
  "sha2",
  "thiserror",
