@@ -6,6 +6,13 @@
 // numbers are read from a local run and recorded in the PR Evidence section;
 // the assertions below only guard the invariants those numbers depend on
 // (bounded mounted slice, incremental path not slower than the copy baseline).
+//
+// Recorded 2026-12-06, Windows 11 / Node 22 / vitest 5.1.2 / jsdom:
+//   5000 messages  -> 74.5 ms median mount, 6 mounted groups, 114 DOM nodes
+//   20000 messages -> 77.1 ms median mount, 6 mounted groups, 114 DOM nodes
+//   1000 streamed deltas over a 5000-message history:
+//     production 0.59 ms vs full-copy-per-token 42.9 ms (73x).
+// These are jsdom JavaScript costs, not webview paint or process RSS.
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { nextTick, ref } from "vue";
 import { cleanup, render } from "@testing-library/vue";
