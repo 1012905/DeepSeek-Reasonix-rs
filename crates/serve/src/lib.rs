@@ -21,6 +21,7 @@ pub mod listen;
 pub mod memory;
 pub mod page;
 pub mod password;
+pub mod provider_setup;
 pub mod reach;
 pub mod refuse;
 #[cfg(test)]

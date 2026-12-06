@@ -69,7 +69,7 @@ The provider version must equal your `dsh` version. This release pins `dsh` 0.2.
 
 [官网](https://reasonix.io) · [文档](../../docs/DSH.md) · [源码](../../README.md)
 
-把 [Reasonix](https://github.com/esengine/DeepSeek-Reasonix) 作为子智能体接入 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（`dsh`）。本包只有配置，没有代码：一层补丁，让 Harness 的 `subagent-acp` 提供方去启动 `reasonix-rs acp`，并以 `reasonix` 工具的形式暴露给模型。
+把 [Reasonix](https://github.com/1012905/DeepSeek-Reasonix-rs) 作为子智能体接入 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（`dsh`）。本包只有配置，没有代码：一层补丁，让 Harness 的 `subagent-acp` 提供方去启动 `reasonix-rs acp`，并以 `reasonix` 工具的形式暴露给模型。
 
 **安装前**
 

@@ -14,7 +14,7 @@ import Pane from "./Pane.vue";
 import Chrome from "./Chrome.vue";
 import Settings from "./Settings.vue";
 import Sidebar from "./Sidebar.vue";
-import Onboarding from "./Onboarding.vue";
+import Onboarding, { type OnboardingStep } from "./Onboarding.vue";
 import Welcome from "./Welcome.vue";
 import { firstRunScreen } from "./firstRunScreen";
 import StudioIcon from "./StudioIcon.vue";
@@ -24,7 +24,7 @@ import Remotes from "./remote/Remotes.vue";
 import RemoteAsk from "./remote/RemoteAsk.vue";
 import type { PaneReport } from "./panetypes";
 import type { PaneView } from "../state/paneview";
-import type { AgentPort } from "../port/port";
+import type { AgentPort, ProviderSetup } from "../port/port";
 import type { RemoteAsk as RemoteAskQuestion } from "../port/remote";
 import { useFirstRunRead, useLaunchHealth } from "./launchhealth";
 import { onRoomWidth } from "./viewport";
@@ -123,12 +123,21 @@ export default defineComponent((props: Props) => {
   const forceGuide = ref(false);
   const deferred = ref(false);
   const welcomeSeen = ref<boolean | undefined>(undefined);
-  const setup = ref<boolean | undefined>(undefined);
-  const firstSettled = computed(() => welcomeSeen.value !== undefined && setup.value !== undefined);
+  // The raw host setup answer: an object when the host answered, null when it
+  // could not be reached, 404'd, or the body would not parse.
+  const setupState = ref<ProviderSetup | null | undefined>(undefined);
+  // The final setup verdict. When the host answers, its verdict wins; when it
+  // cannot answer, the model list falls back to: an empty or unavailable list
+  // means nothing is configured yet, so the guide still has to run.
+  const setupRequired = ref<boolean | undefined>(undefined);
+  // Which guide step to open on: the normal flow starts at the welcome, while
+  // the failure card's "configure model" jumps straight to connect.
+  const guideStep = ref<OnboardingStep>("welcome");
+  const firstSettled = computed(() => welcomeSeen.value !== undefined && setupRequired.value !== undefined);
   const screen = computed(() => firstRunScreen({
     settled: firstSettled.value,
     deferred: deferred.value,
-    setupRequired: setup.value === true,
+    setupRequired: setupRequired.value === true,
     forceGuide: forceGuide.value,
     welcomed: welcomeSeen.value === true,
   }));
@@ -206,6 +215,31 @@ export default defineComponent((props: Props) => {
   function closeSettings() {
     settingsOpen.value = false;
     settingsAt.value = undefined;
+  }
+
+  /** The host could not answer setup, so read the model list instead. An empty
+   *  or unavailable list means no model is configured yet; a populated list
+   *  means the machine is usable. */
+  async function applySetupFallback(): Promise<void> {
+    const port = machinePort.value;
+    if (!port) {
+      setupRequired.value = true;
+      return;
+    }
+    try {
+      const list = await port.models();
+      setupRequired.value = list.length === 0;
+    } catch {
+      setupRequired.value = true;
+    }
+  }
+
+  /** The failure card's way back to onboarding: open the guide straight on the
+   *  connect step, where the person adds a model service. */
+  function openGuideForSetup() {
+    deferred.value = false;
+    guideStep.value = "connect";
+    forceGuide.value = true;
   }
 
   function openRemotes() {
@@ -515,8 +549,15 @@ export default defineComponent((props: Props) => {
   // at mount rather than on every tree change. A machine that cannot answer is
   // treated as one that has been here before: the sequence must never be what
   // stands between someone and their session.
-  useFirstRunRead(machinePort, (v) => { setup.value = !!v?.required; }, (seen) => { welcomeSeen.value = seen; });
-  useLaunchHealth(machinePort, () => (setup.value ? { required: true } : null), welcomeSeen);
+  useFirstRunRead(machinePort, (v) => {
+    setupState.value = v;
+    if (v) {
+      setupRequired.value = v.required;
+      return;
+    }
+    void applySetupFallback();
+  }, (seen) => { welcomeSeen.value = seen; });
+  useLaunchHealth(machinePort, setupState, welcomeSeen);
   useFeedbackUnread(
     computed(() => (!FEEDBACK_RETIRED && machineRt.value ? machinePort.value : null)),
     computed(() => machineRt.value?.id ?? ""),
@@ -669,7 +710,8 @@ export default defineComponent((props: Props) => {
               ? h("div", { class: "panes-empty", "data-open-failure": "" }, [
                   h("span", { class: "mk", "aria-hidden": "true" }, [h(StudioIcon, { name: "chat" })]),
                   h("p", { class: "t" }, t("app.session_open_failed", { reason: openFailure.value.reason })),
-                  h("button", { "data-action": "session.retry", type: "button", "data-primary": "", onClick: retryOpen }, t("common.retry")),
+                  h("button", { "data-action": "setup.configure-model", type: "button", "data-primary": "", onClick: openGuideForSetup }, t("app.configure_model")),
+                  h("button", { "data-action": "session.retry", type: "button", onClick: retryOpen }, t("common.retry")),
                   h("button", { "data-action": "session.new", type: "button", onClick: () => void startConversation().catch(fail) }, t("common.start_a_new_session")),
                   h("button", { "data-action": "workspace.add", type: "button", disabled: adder.busy, onClick: () => adder.add() }, t("app.add_folder")),
                 ])
@@ -786,6 +828,7 @@ export default defineComponent((props: Props) => {
       screen.value === "guide" ? h(Onboarding, {
         hub: props.hub,
         port: guidePort.value ?? machinePort.value,
+        initialStep: guideStep.value,
         onDone: (result: { projectRoot?: string }) => void finishGuide(result),
         onError: fail,
         onOpenSettings: (at?: string) => { deferred.value = true; openSettings(at); },

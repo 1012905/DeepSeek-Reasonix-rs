@@ -15,6 +15,8 @@ export interface OnboardingProps {
   /** Leave for the model-service settings, at the anchor named when there is
    *  one. The guide is the wrong place to edit an advanced endpoint. */
   onOpenSettings?: (at?: string) => void;
+  /** The step the guide opens on; defaults to the welcome introduction. */
+  initialStep?: OnboardingStep;
 }
 
 export type OnboardingStep = "welcome" | "connect" | "model" | "project";
@@ -50,7 +52,7 @@ import { acknowledgeLaunch, readCrashes, type LaunchCrashes } from "./onboarding
 
 const props = defineProps<OnboardingProps>();
 
-const step = ref<OnboardingStep>("welcome");
+const step = ref<OnboardingStep>(props.initialStep ?? "welcome");
 const back = ref(false);
 // Whether this window can open a workspace at all. Asked before the folder step
 // is offered: a kernel without the route leaves a question that can only be

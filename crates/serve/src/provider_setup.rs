@@ -1,0 +1,370 @@
+//! Host-level provider setup read/write (the onboarding gate).
+//!
+//! A clean profile — a fresh install or an upgraded import that still names no
+//! usable model — must land on the onboarding guide rather than an empty shell
+//! whose only failure card offers no way to add a model. `GET /provider-setup`
+//! reports whether a usable provider/model is configured; `POST /provider-setup`
+//! persists the chosen provider/model reference and routes any supplied key to
+//! the secure credential store. A key is never written into the config file.
+//!
+//! This is the host-level (hub mux) surface, not a per-runtime route: the guide
+//! asks for setup state before any runtime exists.
+
+use std::path::Path;
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::{Request, State};
+use axum::http::StatusCode;
+use axum::response::Response;
+use axum::routing::get;
+use serde::Deserialize;
+use serde::Serialize;
+
+use reasonix_config::Config;
+
+use crate::refuse::{Reason, RefuseError, decode_body, refuse_response, write_err};
+use crate::router::{RouterState, write_json};
+
+/// The onboarding setup verdict, matching the frontend `ProviderSetup` shape.
+#[derive(Default, Serialize, PartialEq, Eq, Debug)]
+struct ProviderSetupBody {
+    /// Whether the window must send the person through the setup guide.
+    required: bool,
+    /// The runtime started with no provider at all: there is no model whose key
+    /// could be missing.
+    #[serde(rename = "noProvider", skip_serializing_if = "Option::is_none")]
+    no_provider: Option<bool>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    provider: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    model: String,
+    #[serde(rename = "modelRef", skip_serializing_if = "String::is_empty")]
+    model_ref: String,
+    #[serde(rename = "keyEnv", skip_serializing_if = "String::is_empty")]
+    key_env: String,
+}
+
+/// A small setup failure, mapped to a response by the handler. Kept out of the
+/// response body itself so the fallible core does not carry a large `Response`
+/// in its `Err` slot.
+#[derive(Debug)]
+enum SetupError {
+    MissingField(String),
+    BadValue,
+    ConfigUnavailable,
+    KeyStoreUnavailable,
+    StoreWrite(String),
+}
+
+fn setup_error_response(error: SetupError) -> Response {
+    match error {
+        SetupError::MissingField(field) => crate::refuse::missing_field(&field),
+        SetupError::BadValue => {
+            crate::refuse::bad_value("provider or model", &["plain identifier"])
+        }
+        SetupError::ConfigUnavailable => refuse_response(
+            StatusCode::NOT_IMPLEMENTED,
+            &Reason::new(
+                "provider_setup.config_unavailable",
+                "no writable user config resolved in this profile",
+            ),
+        ),
+        SetupError::KeyStoreUnavailable => refuse_response(
+            StatusCode::NOT_IMPLEMENTED,
+            &Reason::new(
+                "provider_setup.key_store_unavailable",
+                "no secure credential store resolved; the provider and model were saved",
+            ),
+        ),
+        SetupError::StoreWrite(message) => write_err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &RefuseError::Plain(message),
+        ),
+    }
+}
+
+/// The setup verdict for a loaded config: a reference that resolves onto an
+/// entry with a wire kind and endpoint counts as configured; anything else
+/// requires setup.
+fn verdict(config: &Config) -> ProviderSetupBody {
+    let Some(entry) = config.resolve_model(&config.default_model) else {
+        return ProviderSetupBody {
+            required: true,
+            no_provider: Some(true),
+            ..Default::default()
+        };
+    };
+    let usable = !entry.base_url.trim().is_empty() && !entry.kind.trim().is_empty();
+    let reference = format!("{}/{}", entry.name, entry.model);
+    if !usable {
+        return ProviderSetupBody {
+            required: true,
+            no_provider: Some(false),
+            provider: entry.name,
+            model: entry.model,
+            model_ref: reference,
+            ..Default::default()
+        };
+    }
+    ProviderSetupBody {
+        required: false,
+        no_provider: Some(false),
+        provider: entry.name,
+        model: entry.model,
+        model_ref: reference,
+        key_env: entry.api_key_env,
+    }
+}
+
+fn load_config(path: &Path) -> Config {
+    if path.as_os_str().is_empty() {
+        return Config::builtin_defaults();
+    }
+    Config::load(&[path.to_path_buf()]).unwrap_or_else(|_| Config::builtin_defaults())
+}
+
+fn read_verdict(config_path: &Path) -> ProviderSetupBody {
+    verdict(&load_config(config_path))
+}
+
+pub(crate) fn provider_setup_routes() -> Router<RouterState> {
+    Router::new().route(
+        "/provider-setup",
+        get(get_setup).post(post_setup).fallback(wrong_method),
+    )
+}
+
+async fn wrong_method() -> Response {
+    crate::refuse::method_not_allowed()
+}
+
+async fn get_setup(State(state): State<RouterState>) -> Response {
+    write_json(&read_verdict(&state.config_path))
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ProviderSetupPost {
+    provider: String,
+    model: String,
+    #[serde(rename = "apiKey")]
+    api_key: Option<String>,
+}
+
+async fn post_setup(State(state): State<RouterState>, request: Request<Body>) -> Response {
+    let body = match decode_body::<ProviderSetupPost>(request.into_body()).await {
+        Ok(body) => body,
+        Err(_) => return crate::refuse::bad_body(),
+    };
+    match apply_setup(&state.config_path, &state.credentials_path, &body) {
+        Ok(verdict) => write_json(&verdict),
+        Err(error) => setup_error_response(error),
+    }
+}
+
+/// Applies a setup write: persists the provider/model reference, then routes
+/// any supplied key to the secure credential store. Returns the refreshed
+/// verdict.
+fn apply_setup(
+    config_path: &Path,
+    credentials_path: &Path,
+    body: &ProviderSetupPost,
+) -> Result<ProviderSetupBody, SetupError> {
+    let provider = body.provider.trim().to_owned();
+    let model = body.model.trim().to_owned();
+    let api_key = body.api_key.as_ref().map(|key| key.trim().to_owned());
+    let has_key = api_key.as_deref().is_some_and(|key| !key.is_empty());
+
+    if provider.is_empty() && model.is_empty() && !has_key {
+        return Err(SetupError::MissingField("provider".to_owned()));
+    }
+    if config_path.as_os_str().is_empty() {
+        return Err(SetupError::ConfigUnavailable);
+    }
+
+    if !provider.is_empty() && !model.is_empty() {
+        persist_default_model(config_path, &provider, &model)?;
+    }
+
+    if has_key {
+        // A key needs a provider to allocate its credential slot. The key only
+        // ever lands in the secure store, never in the config file.
+        if provider.is_empty() {
+            return Err(SetupError::MissingField("provider".to_owned()));
+        }
+        if credentials_path.as_os_str().is_empty() {
+            return Err(SetupError::KeyStoreUnavailable);
+        }
+        let slot = credential_slot(config_path, &provider);
+        reasonix_config::set_credential(
+            credentials_path,
+            &slot,
+            api_key.as_deref().unwrap_or_default(),
+            None,
+        )
+        .map_err(|error| SetupError::StoreWrite(error.to_string()))?;
+    }
+
+    Ok(read_verdict(config_path))
+}
+
+/// The credential slot a provider's key lives in: the entry's own declared
+/// slot when one exists, else the slot derived from the provider name.
+fn credential_slot(config_path: &Path, provider: &str) -> String {
+    let config = load_config(config_path);
+    if let Some(entry) = config.provider(provider)
+        && !entry.api_key_env.trim().is_empty()
+    {
+        return entry.api_key_env.clone();
+    }
+    reasonix_config::api_key_env_for(provider)
+}
+
+/// Persists the chosen `provider/model` as the top-level `default_model`
+/// reference, touching only that line and leaving every other config byte
+/// intact.
+fn persist_default_model(
+    config_path: &Path,
+    provider: &str,
+    model: &str,
+) -> Result<(), SetupError> {
+    if provider.contains(['"', '\\', '\n', '\r']) || model.contains(['"', '\\', '\n', '\r']) {
+        return Err(SetupError::BadValue);
+    }
+    let reference = format!("{provider}/{model}");
+    let existing = std::fs::read_to_string(config_path).unwrap_or_default();
+    let line = format!("default_model = {}\n", toml_basic_string(&reference));
+    let updated =
+        reasonix_config::surgery::replace_toml_top_level_field(&existing, "default_model", &line);
+    reasonix_config::write_config_file(config_path, updated.as_bytes(), true)
+        .map_err(|error| SetupError::StoreWrite(error.to_string()))
+}
+
+/// Minimal TOML basic-string quoting for an already-validated identifier.
+fn toml_basic_string(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len() + 2);
+    escaped.push('"');
+    for ch in value.chars() {
+        match ch {
+            '\\' => escaped.push_str("\\\\"),
+            '"' => escaped.push_str("\\\""),
+            other => escaped.push(other),
+        }
+    }
+    escaped.push('"');
+    escaped
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paths(tmp: &tempfile::TempDir) -> (std::path::PathBuf, std::path::PathBuf) {
+        (tmp.path().join("config.toml"), tmp.path().join(".env"))
+    }
+
+    fn write_config(tmp: &tempfile::TempDir, content: &str) -> std::path::PathBuf {
+        let path = tmp.path().join("config.toml");
+        std::fs::write(&path, content).expect("test fixture write");
+        path
+    }
+
+    #[test]
+    fn an_empty_config_requires_setup() {
+        let config = Config::builtin_defaults();
+        let body = verdict(&config);
+        assert!(body.required);
+        assert_eq!(body.no_provider, Some(true));
+        assert!(body.provider.is_empty());
+        assert!(body.model.is_empty());
+    }
+
+    #[test]
+    fn a_configured_usable_entry_does_not_require_setup() {
+        let tmp = crate::test_support::tempdir();
+        let config_path = write_config(
+            &tmp,
+            r#"
+default_model = "deepseek/flash"
+
+[[providers]]
+name = "deepseek"
+kind = "openai"
+base_url = "https://api.deepseek.com"
+models = ["flash"]
+api_key_env = "DEEPSEEK_API_KEY"
+"#,
+        );
+        let body = read_verdict(&config_path);
+        assert!(!body.required);
+        assert_eq!(body.provider, "deepseek");
+        assert_eq!(body.model, "flash");
+        assert_eq!(body.model_ref, "deepseek/flash");
+        assert_eq!(body.key_env, "DEEPSEEK_API_KEY");
+    }
+
+    #[test]
+    fn an_entry_without_an_endpoint_still_requires_setup() {
+        let tmp = crate::test_support::tempdir();
+        let config_path = write_config(
+            &tmp,
+            r#"
+default_model = "relay/m"
+
+[[providers]]
+name = "relay"
+kind = ""
+base_url = ""
+models = ["m"]
+api_key_env = "RELAY_API_KEY"
+"#,
+        );
+        let body = read_verdict(&config_path);
+        assert!(body.required);
+        assert_eq!(body.no_provider, Some(false));
+    }
+
+    #[test]
+    fn read_verdict_on_a_missing_config_reports_required() {
+        let tmp = crate::test_support::tempdir();
+        let (config_path, _) = paths(&tmp);
+        let body = read_verdict(&config_path);
+        assert!(body.required);
+        assert_eq!(body.no_provider, Some(true));
+    }
+
+    #[test]
+    fn apply_setup_persists_provider_model_and_key_in_the_secure_store() {
+        let tmp = crate::test_support::tempdir();
+        let (config_path, credentials_path) = paths(&tmp);
+        let body = ProviderSetupPost {
+            provider: "deepseek".to_owned(),
+            model: "flash".to_owned(),
+            api_key: Some("sk-test-123".to_owned()),
+        };
+        apply_setup(&config_path, &credentials_path, &body).expect("apply setup");
+
+        let config_text = std::fs::read_to_string(&config_path).unwrap();
+        assert!(
+            config_text.contains("default_model = \"deepseek/flash\""),
+            "config = {config_text:?}"
+        );
+        // The key lives in the credential store, not the config file.
+        assert!(!config_text.contains("sk-test-123"));
+        let env_text = std::fs::read_to_string(&credentials_path).unwrap();
+        assert!(
+            env_text.contains("DEEPSEEK_API_KEY=sk-test-123"),
+            "env = {env_text:?}"
+        );
+    }
+
+    #[test]
+    fn apply_setup_without_provider_and_model_refuses_a_missing_field() {
+        let tmp = crate::test_support::tempdir();
+        let (config_path, credentials_path) = paths(&tmp);
+        let body = ProviderSetupPost::default();
+        let error = apply_setup(&config_path, &credentials_path, &body).unwrap_err();
+        assert!(matches!(error, SetupError::MissingField(_)));
+    }
+}

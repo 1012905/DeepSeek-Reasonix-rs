@@ -49,6 +49,7 @@ mod tests {
         "/device",
         "/device/leave",
         "/guard",
+        "/provider-setup",
         "/rt/{id}/",
         "/rt/{id}/{*rest}",
         // Per-runtime, mounted under the runtime prefix.

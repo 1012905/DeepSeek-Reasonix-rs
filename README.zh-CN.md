@@ -135,7 +135,7 @@ Reasonix 分为两条版本线，调整的原因见[版本路线公告](https://
 ### 数据目录与从旧版本导入
 
 本构建的数据目录在 macOS/Linux 为 `~/.reasonix-rs`，Windows 为
-`%APPDATA%\reasonix-rs`；不与上游 `~/.reasonix` 共用。要把上游或 0.9.0 安装里的
+`%USERPROFILE%\.reasonix-rs`；不与上游 `~/.reasonix` 共用。要把上游或 0.9.0 安装里的
 配置、provider 密钥、会话、MCP 设置和偏好迁过来：
 
 ```sh
