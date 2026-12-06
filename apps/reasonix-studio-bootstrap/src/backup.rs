@@ -86,11 +86,18 @@ pub fn plan_sources(env: &BootEnv) -> Vec<SourceSpec> {
     ]
 }
 
+/// Planned backup root for the current UTC stamp, without creating anything.
+/// Used by the pre-overwrite confirmation prompt to show the destination
+/// before any directory is touched.
+pub fn planned_backup_root(env: &BootEnv) -> PathBuf {
+    let stamp = Utc::now().format("%Y%m%d-%H%M%S").to_string();
+    env.data_root.join(format!("backup-{stamp}"))
+}
+
 /// Copies every existing source into a fresh `backup-<UTC>` directory and
 /// verifies the copied tree matches the source counts.
 pub fn create_backup(env: &BootEnv) -> Result<BackupOutcome, BackupError> {
-    let stamp = Utc::now().format("%Y%m%d-%H%M%S").to_string();
-    let root = env.data_root.join(format!("backup-{stamp}"));
+    let root = planned_backup_root(env);
     fs::create_dir_all(&root).map_err(|err| BackupError::CreateRoot {
         path: root.clone(),
         err: err.to_string(),

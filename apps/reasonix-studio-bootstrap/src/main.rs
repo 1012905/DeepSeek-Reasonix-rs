@@ -11,8 +11,8 @@
 //! recorded in `~/.reasonix-rs/upgrade.log`.
 //!
 //! Flags: `--keep-old`, `--no-import`, `--dry-run`, `/S` (silent),
-//! `--remove-upstream`, `--no-launch`, `--keep-backup`, `--installer <path>`,
-//! `--home <dir>`.
+//! `--remove-upstream`, `--no-launch`, `--keep-backup`, `--yes`,
+//! `--installer <path>`, `--home <dir>`.
 //!
 //! Release lane: the Windows release job builds this binary and collects it as
 //! `ReasonixStudio-windows-amd64-bootstrap.exe` beside the NSIS installer, on
@@ -24,6 +24,7 @@
 mod args;
 mod backup;
 mod cleanup;
+mod confirm;
 mod detect;
 mod env;
 mod flow;
@@ -119,6 +120,7 @@ fn print_failure(failure: &FlowFailure) {
 
 fn failure_exit_code(failure: &FlowFailure) -> u8 {
     match failure.stage {
+        Stage::Confirm => 6,
         Stage::Backup => 3,
         Stage::Uninstall => 4,
         Stage::Install => 5,

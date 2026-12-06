@@ -9,10 +9,11 @@ use std::path::PathBuf;
 use chrono::Utc;
 
 use crate::args::Args;
-use crate::backup::{create_backup, verify_against_manifest};
+use crate::backup::{create_backup, planned_backup_root, verify_against_manifest};
 use crate::cleanup::{
     HealthState, RetainReason, delete_backup, deletion_decision, remove_legacy_residuals,
 };
+use crate::confirm::{ConfirmPrompt, RealPrompt, needs_confirmation};
 use crate::detect::{InstallEntry, ProductKind, RegistrySource, WindowsRegistry, scan};
 use crate::env::BootEnv;
 use crate::import::{ImportGate, ImportSummary, resolve_cli, run_import_sources};
@@ -30,6 +31,7 @@ const TARGET_VERSION: &str = env!("CARGO_PKG_VERSION");
 #[allow(dead_code)]
 pub enum Stage {
     Detect,
+    Confirm,
     Backup,
     Uninstall,
     Install,
@@ -65,7 +67,14 @@ pub enum FlowOutcome {
 }
 
 pub fn run(args: &Args, env: &BootEnv) -> FlowOutcome {
-    run_with_runner(args, env, &WindowsRegistry, &RealRunner, &RealProbe)
+    run_with_runner(
+        args,
+        env,
+        &WindowsRegistry,
+        &RealRunner,
+        &RealProbe,
+        &RealPrompt,
+    )
 }
 
 pub fn run_with_runner(
@@ -74,6 +83,7 @@ pub fn run_with_runner(
     registry: &dyn RegistrySource,
     runner: &dyn CommandRunner,
     probe: &dyn HealthProbe,
+    prompter: &dyn ConfirmPrompt,
 ) -> FlowOutcome {
     let entries = scan(registry, &env.programs_dir);
 
@@ -102,6 +112,30 @@ pub fn run_with_runner(
         })
         .map(|e| format!("{} {}", e.row.display_name, e.row.display_version))
         .collect();
+
+    // Confirmation gate runs before any directory or registry change. In an
+    // interactive TTY, without `--yes`, a cancel exits 6 with zero side effects.
+    let legacy_desc = legacy
+        .iter()
+        .map(|e| {
+            e.row
+                .install_location
+                .as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| e.row.display_name.clone())
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    if needs_confirmation(args.yes, args.keep_old, !legacy.is_empty()) {
+        let planned = planned_backup_root(env);
+        if !prompter.proceed(&legacy_desc, &planned) {
+            return FlowOutcome::Failed(FlowFailure {
+                stage: Stage::Confirm,
+                message: "cancelled by user".to_string(),
+                backup_root: None,
+            });
+        }
+    }
 
     let backup = match create_backup(env) {
         Ok(backup) => backup,
@@ -298,12 +332,14 @@ pub fn run_with_runner(
 mod tests {
     use super::*;
     use crate::cleanup::HealthState;
+    use crate::confirm::ConfirmPrompt;
     use crate::detect::RegRow;
     use crate::install::target_install_dir;
     use crate::launch::HealthError;
     use crate::target::{CLI_BIN, TARGET_APP_EXE_NAME};
     use crate::uninstall::{CommandOutput, CommandRunner};
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     struct EmptyRegistry;
 
@@ -313,9 +349,51 @@ mod tests {
         }
     }
 
+    struct LegacyRegistry(PathBuf);
+
+    impl RegistrySource for LegacyRegistry {
+        fn rows(&self) -> Vec<RegRow> {
+            vec![RegRow {
+                display_name: "Reasonix Studio".to_string(),
+                display_version: "0.3.0".to_string(),
+                publisher: String::new(),
+                install_location: Some(self.0.parent().unwrap().to_path_buf()),
+                uninstall_string: Some(format!("\"{}\" /S", self.0.display())),
+            }]
+        }
+    }
+
+    struct AlwaysPrompt(bool);
+
+    impl ConfirmPrompt for AlwaysPrompt {
+        fn proceed(&self, _legacy: &str, _backup: &Path) -> bool {
+            self.0
+        }
+    }
+
+    struct PanicPrompt {
+        called: AtomicBool,
+    }
+
+    impl PanicPrompt {
+        fn new() -> Self {
+            Self {
+                called: AtomicBool::new(false),
+            }
+        }
+    }
+
+    impl ConfirmPrompt for PanicPrompt {
+        fn proceed(&self, _legacy: &str, _backup: &Path) -> bool {
+            self.called.store(true, Ordering::SeqCst);
+            panic!("prompt must not be consulted when --yes is set");
+        }
+    }
+
     struct ScriptedRunner {
         import_stdout: String,
         import_code: i32,
+        cleanup_dir: Option<PathBuf>,
     }
 
     impl CommandRunner for ScriptedRunner {
@@ -325,6 +403,11 @@ mod tests {
             _args: &[String],
             _env: &[(String, String)],
         ) -> Result<CommandOutput, String> {
+            if program.contains("uninstall")
+                && let Some(dir) = &self.cleanup_dir
+            {
+                let _ = std::fs::remove_dir_all(dir);
+            }
             if program.contains(CLI_BIN) {
                 Ok(CommandOutput {
                     code: self.import_code,
@@ -399,11 +482,19 @@ mod tests {
         let runner = ScriptedRunner {
             import_stdout: "imported: 1\nskipped: 0\nfailed: 0\nsessions: 1\n".to_string(),
             import_code: 0,
+            cleanup_dir: None,
         };
         let probe = StaticProbe(HealthState::Launched);
         let args = args_for(&installer, false, false);
 
-        let report = match run_with_runner(&args, &env, &EmptyRegistry, &runner, &probe) {
+        let report = match run_with_runner(
+            &args,
+            &env,
+            &EmptyRegistry,
+            &runner,
+            &probe,
+            &AlwaysPrompt(true),
+        ) {
             FlowOutcome::Success(report) => report,
             other => panic!("expected success, got {other:?}"),
         };
@@ -440,11 +531,19 @@ mod tests {
         let runner = ScriptedRunner {
             import_stdout: "imported: 0\nskipped: 0\nfailed: 1\nsessions: 1\n".to_string(),
             import_code: 0,
+            cleanup_dir: None,
         };
         let probe = StaticProbe(HealthState::Launched);
         let args = args_for(&installer, false, false);
 
-        let report = match run_with_runner(&args, &env, &EmptyRegistry, &runner, &probe) {
+        let report = match run_with_runner(
+            &args,
+            &env,
+            &EmptyRegistry,
+            &runner,
+            &probe,
+            &AlwaysPrompt(true),
+        ) {
             FlowOutcome::Success(report) => report,
             other => panic!("expected success report, got {other:?}"),
         };
@@ -474,11 +573,19 @@ mod tests {
         let runner = ScriptedRunner {
             import_stdout: "imported: 1\nskipped: 0\nfailed: 0\nsessions: 1\n".to_string(),
             import_code: 0,
+            cleanup_dir: None,
         };
         let probe = StaticProbe(HealthState::Launched);
         let args = args_for(&installer, true, false);
 
-        let report = match run_with_runner(&args, &env, &EmptyRegistry, &runner, &probe) {
+        let report = match run_with_runner(
+            &args,
+            &env,
+            &EmptyRegistry,
+            &runner,
+            &probe,
+            &AlwaysPrompt(true),
+        ) {
             FlowOutcome::Success(report) => report,
             other => panic!("expected success report, got {other:?}"),
         };
@@ -508,11 +615,19 @@ mod tests {
         let runner = ScriptedRunner {
             import_stdout: "imported: 1\nskipped: 0\nfailed: 0\nsessions: 1\n".to_string(),
             import_code: 0,
+            cleanup_dir: None,
         };
         let probe = StaticProbe(HealthState::Failed);
         let args = args_for(&installer, false, false);
 
-        let report = match run_with_runner(&args, &env, &EmptyRegistry, &runner, &probe) {
+        let report = match run_with_runner(
+            &args,
+            &env,
+            &EmptyRegistry,
+            &runner,
+            &probe,
+            &AlwaysPrompt(true),
+        ) {
             FlowOutcome::Success(report) => report,
             other => panic!("expected success report, got {other:?}"),
         };
@@ -526,5 +641,102 @@ mod tests {
                 .as_ref()
                 .is_some_and(|r| r.contains("health check"))
         );
+    }
+
+    fn seed_legacy_uninstaller(tmp: &std::path::Path) -> PathBuf {
+        let legacy_dir = tmp.join("legacy");
+        std::fs::create_dir_all(&legacy_dir).unwrap();
+        let uninstall = legacy_dir.join("uninstall.exe");
+        std::fs::write(&uninstall, b"x").unwrap();
+        uninstall
+    }
+
+    #[test]
+    fn cancel_before_overwrite_leaves_disk_and_registry_untouched() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let home = tmp.path().join("home");
+        let env = env_for(&home);
+        std::fs::create_dir_all(env.home.join(".reasonix").join("sessions")).unwrap();
+        std::fs::write(env.home.join(".reasonix").join("s1.json"), b"{}").unwrap();
+        let uninstall = seed_legacy_uninstaller(tmp.path());
+
+        let registry = LegacyRegistry(uninstall);
+        let runner = ScriptedRunner {
+            import_stdout: String::new(),
+            import_code: 0,
+            cleanup_dir: None,
+        };
+        let probe = StaticProbe(HealthState::Launched);
+        let args = Args {
+            installer: None,
+            ..Default::default()
+        };
+
+        let outcome = run_with_runner(
+            &args,
+            &env,
+            &registry,
+            &runner,
+            &probe,
+            &AlwaysPrompt(false),
+        );
+        match outcome {
+            FlowOutcome::Failed(f) => {
+                assert_eq!(f.stage, Stage::Confirm);
+                assert!(f.backup_root.is_none());
+            }
+            other => panic!("expected cancel failure, got {other:?}"),
+        }
+
+        let backups: Vec<_> = std::fs::read_dir(&env.data_root)
+            .map_err(|_| ())
+            .map(|r| {
+                r.filter_map(|e| e.ok())
+                    .filter(|e| e.file_name().to_string_lossy().starts_with("backup-"))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        assert!(backups.is_empty(), "no backup directory created");
+        assert!(!target_install_dir(&env).exists(), "target dir untouched");
+        assert!(
+            !env.data_root.join("upgrade.log").exists(),
+            "no upgrade log"
+        );
+    }
+
+    #[test]
+    fn yes_flag_skips_the_prompt() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let home = tmp.path().join("home");
+        let env = env_for(&home);
+        let installer = tmp.path().join("setup.exe");
+        stage_source_and_target(&env, &installer);
+        let uninstall = seed_legacy_uninstaller(tmp.path());
+        let legacy_dir = uninstall.parent().unwrap().to_path_buf();
+        let registry = LegacyRegistry(uninstall);
+
+        let runner = ScriptedRunner {
+            import_stdout: "imported: 1\nskipped: 0\nfailed: 0\nsessions: 1\n".to_string(),
+            import_code: 0,
+            cleanup_dir: Some(legacy_dir),
+        };
+        let probe = StaticProbe(HealthState::Launched);
+        let prompt = PanicPrompt::new();
+        let args = Args {
+            installer: Some(installer.to_path_buf()),
+            yes: true,
+            ..Default::default()
+        };
+
+        let report = match run_with_runner(&args, &env, &registry, &runner, &probe, &prompt) {
+            FlowOutcome::Success(r) => r,
+            other => panic!("expected success, got {other:?}"),
+        };
+
+        assert!(
+            !prompt.called.load(Ordering::SeqCst),
+            "prompt must not be consulted with --yes"
+        );
+        assert!(report.backup_deleted);
     }
 }

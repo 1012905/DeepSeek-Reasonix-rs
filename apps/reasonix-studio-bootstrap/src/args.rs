@@ -20,6 +20,8 @@ pub struct Args {
     pub no_launch: bool,
     /// Keep the backup directory even when the deletion gate passes.
     pub keep_backup: bool,
+    /// Skip the interactive overwrite confirmation (CI and unattended runs).
+    pub yes: bool,
     /// Explicit path to the 0.10.0 bundle; defaults to the sibling installer.
     pub installer: Option<PathBuf>,
     /// Override the home directory (tests and isolated runs).
@@ -37,7 +39,7 @@ pub enum ParseError {
 }
 
 pub const USAGE: &str = "usage: reasonix-studio-bootstrap [--keep-old] [--no-import] \
-[--dry-run] [/S] [--remove-upstream] [--no-launch] [--keep-backup] \
+[--dry-run] [/S] [--remove-upstream] [--no-launch] [--keep-backup] [--yes] \
 [--installer path] [--home dir]";
 
 pub fn parse<I: IntoIterator<Item = String>>(argv: I) -> Result<Args, ParseError> {
@@ -70,6 +72,7 @@ pub fn parse<I: IntoIterator<Item = String>>(argv: I) -> Result<Args, ParseError
             "remove-upstream" => args.remove_upstream = bool_value(name, inline, &mut it)?,
             "no-launch" => args.no_launch = bool_value(name, inline, &mut it)?,
             "keep-backup" => args.keep_backup = bool_value(name, inline, &mut it)?,
+            "yes" => args.yes = bool_value(name, inline, &mut it)?,
             "installer" => args.installer = Some(PathBuf::from(text_value(name, inline, &mut it)?)),
             "home" => args.home = Some(PathBuf::from(text_value(name, inline, &mut it)?)),
             _ => return Err(ParseError::Undefined(name.to_string())),

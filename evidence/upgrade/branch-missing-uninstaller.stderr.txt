@@ -1,3 +1,3 @@
 Bootstrap stopped at Uninstall: uninstaller missing for Reasonix Studio: uninstaller executable not found: C:\drill0100\legacy\uninstall.exe. Please uninstall Reasonix Studio manually and retry; do not install over a half-removed old product.
-Backup retained at: C:\drill0100\home\.reasonix-rs\backup-20261206-001721
+Backup retained at: C:\drill0100\home\.reasonix-rs\backup-20261206-081023
 No partial install was completed. Resolve the message above, then retry.

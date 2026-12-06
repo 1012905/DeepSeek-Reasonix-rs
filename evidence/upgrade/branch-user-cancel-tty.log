@@ -1,0 +1,54 @@
+# User-cancel branch — TTY confirmation gate (third round)
+
+## Gate behavior (implemented in `reasonix-studio-bootstrap`)
+
+- New `--yes` flag: skip the pre-overwrite prompt.
+- When stdin is an interactive TTY, `--yes` is not set, and a legacy install
+  will be removed, the bootstrap prints
+  `将覆盖 <legacy path>，旧版数据备份到 <backup path>，继续？[y/N] ` and
+  reads one stdin line. Any answer other than `y` / `Y` (including an empty
+  Enter) cancels with **exit code 6** (Stage `Confirm`) before any directory
+  or registry change is made.
+- Non-TTY stdin, or `--yes`, proceeds without prompting (CI does not hang).
+
+## Automated verification
+
+- Unit tests (cargo test -p reasonix-studio-bootstrap):
+  - `cancel_before_overwrite_leaves_disk_and_registry_untouched`: a legacy
+    row is registered, the scripted prompt returns `false`; the outcome is
+    Stage `Confirm`, backup root `None`; no `backup-*` directory is created,
+    the target install dir does not exist, no `upgrade.log` is written, and
+    the registry/runner are untouched.
+  - `yes_flag_skips_the_prompt`: `--yes` reaches the success path without
+    invoking the prompt (panicking prompter, called flag stays false).
+
+## Real-binary TTY attempt in this environment
+
+The drill automation runs with redirected stdin (`[Console]::IsInputRedirected`
+= true). Two ways to feed an interactive answer were attempted:
+
+1. `WriteConsoleInputW` against the stdin handle: a redirected pipe does not
+   accept console input records, so the injected `n` / Enter never reached the
+   bootstrap's `ReadLine`; the process stayed blocked on the prompt.
+2. A ConPTY (`CreatePseudoConsole`) launcher compiled from source:
+   `CreatePseudoConsole` returned `E_INVALIDARG (0x80070057)` in this sandbox,
+   so a pseudo-terminal could not be allocated.
+
+The bootstrap was launched against the present legacy 0.3.0 row, reached the
+confirmation prompt, and was terminated by the harness on timeout. Post-hoc
+inspection showed **zero side effects**:
+
+- No `backup-*` directory under the drill data root.
+- Target install dir absent; no `upgrade.log` written.
+- Legacy 0.3.0 registry row intact; 310 legacy files unchanged.
+
+## Verification status
+
+- **Exit code 6 was not captured from the real binary in this headless
+  environment** (no usable TTY/PTY to answer the prompt interactively). The
+  exit-6 cancel decision and the zero-side-effect guarantee are covered by
+  the `cancel_before_overwrite_leaves_disk_and_registry_untouched` unit test
+  and the `Stage::Confirm => 6` mapping in `main.rs`.
+- This is an environment-limited verification gap. A real interactive console
+  session should re-run `reasonix-studio-bootstrap` without `--yes`, answer
+  `n`, and confirm exit code 6 before signing off Gate A item 4 end to end.
