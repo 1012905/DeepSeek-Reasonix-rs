@@ -143,20 +143,16 @@ Download the package for your platform from the latest
 > [!NOTE]
 > There is no automatic upgrade from 0.9.0 (including the upstream build): reinstall 0.10.0 and use the first-launch import wizard, or run `reasonix-rs import --from ~/.reasonix` to migrate your previous config and sessions.
 >
-> This release changes the user-facing identity: app identifier `io.github.1012905.reasonix-rs-studio`, install directory `%LOCALAPPDATA%\Programs\Reasonix Studio (Rust)`, data directory `~/.reasonix-rs`, CLI binary `reasonix-rs`.
+> This release changes the user-facing identity: app identifier `io.github.1012905.reasonix-rs-studio`, install directory `%LOCALAPPDATA%\Reasonix Studio (Rust)`, data directory `~/.reasonix-rs`, CLI binary `reasonix-rs`.
 
-0.10.0 is the current release; 0.9.0 was withdrawn. 0.3.0 still ships and is
-the only manual bridge: install 0.3.0 first if you need a working build on the
-old `~/.reasonix` layout, then install 0.10.0 over it — the bootstrap installer
-handles the overwrite, keeps a backup, and deletes it once the new build starts.
-The pipeline that produces these artifacts is
-[documented](./docs/STUDIO_RELEASE.md).
+0.10.0 is current and 0.9.0 is withdrawn. 0.3.0 is the only manual bridge:
+install it first for a working build on the old `~/.reasonix` layout, then
+0.10.0 over it — the bootstrap installer overwrites, keeps a backup, and
+removes it once the new build starts. Pipeline: [docs](./docs/STUDIO_RELEASE.md).
 
-Every package ships with a `.minisig` signature, and the release carries
-`SHA256SUMS`. The Windows installer is not Authenticode-signed yet, so
-SmartScreen warns about an unknown publisher — check the signature or the
-checksum before running it. Once installed, Studio updates itself in place,
-and automatic updates are on by default from 0.10.0.
+Every package carries a `.minisig` signature and the release has `SHA256SUMS`.
+The Windows installer is not Authenticode-signed yet, so SmartScreen warns;
+check the signature or checksum. Studio updates itself in place, on by default.
 
 The same release also carries the 2.x `reasonix-rs` CLI as archives for
 `darwin|linux|windows × amd64|arm64`.
