@@ -122,7 +122,7 @@ Reasonix 分为两条版本线，调整的原因见[版本路线公告](https://
 > [!NOTE]
 > 从 0.9.0（含上游原版）无法自动升级：请重装 0.10.0，首次启动走导入向导，或运行 `reasonix-rs import --from ~/.reasonix` 迁移旧配置与会话。
 >
-> 本版用户态身份已变更：identifier `io.github.1012905.reasonix-rs-studio`，安装目录 `%LOCALAPPDATA%\Programs\Reasonix Studio (Rust)`，数据目录 `~/.reasonix-rs`，CLI 二进制 `reasonix-rs`。
+> 本版用户态身份已变更：identifier `io.github.1012905.reasonix-rs-studio`，安装目录 `%LOCALAPPDATA%\Reasonix Studio (Rust)`，数据目录 `~/.reasonix-rs`，CLI 二进制 `reasonix-rs`。
 
 本仓库尚未打出首个 `studio-v*` 标签——在那之前请[从源码构建](#从源码构建)；产出
 这些产物的流水线已在[文档](./docs/STUDIO_RELEASE.md)中说明。
