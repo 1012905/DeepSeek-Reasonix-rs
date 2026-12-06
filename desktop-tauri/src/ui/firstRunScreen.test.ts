@@ -30,4 +30,14 @@ describe("the first-run surface decision", () => {
   it("is the application for a configured machine that has met the app", () => {
     expect(screen({})).toBe("app");
   });
+
+  it("lands on the guide when no provider or model is configured", () => {
+    // A clean profile — fresh install or upgraded import with no usable model —
+    // must not fall through to an empty shell: the setup guide is owed.
+    expect(screen({ setupRequired: true, welcomed: false })).toBe("guide");
+  });
+
+  it("does not open the guide once a provider and model are configured", () => {
+    expect(screen({ setupRequired: false, welcomed: true })).toBe("app");
+  });
 });

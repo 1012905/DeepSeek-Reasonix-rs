@@ -166,7 +166,7 @@ upstream's).
 ### Data directory and importing from an older install
 
 This build keeps its data under `~/.reasonix-rs` on macOS/Linux and
-`%APPDATA%\reasonix-rs` on Windows; it does not share the upstream
+`%USERPROFILE%\.reasonix-rs` on Windows; it does not share the upstream
 `~/.reasonix` root. To bring config, provider keys, sessions, MCP settings and
 preferences over from an upstream or 0.9.0 install:
 

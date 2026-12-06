@@ -80,6 +80,9 @@ pub(crate) struct RouterState {
     pub(crate) wire_logs: Arc<WireLogs>,
     pub(crate) workspaces: WorkspaceListContext,
     pub(crate) updater: Option<Arc<crate::updater::Updater>>,
+    /// The user config and credential store the setup endpoint reads and writes.
+    pub(crate) config_path: PathBuf,
+    pub(crate) credentials_path: PathBuf,
 }
 
 /// One wire log per open runtime (Go `Server.wire`): the writer remembers what
@@ -138,6 +141,8 @@ pub(crate) fn build_router_with_auth(
         wire_logs: Arc::new(WireLogs::default()),
         workspaces,
         updater: cfg.updater.clone(),
+        config_path: reasonix_config::user_config_path(),
+        credentials_path: reasonix_config::user_credentials_path(),
     };
 
     let mut routes = Router::new()
@@ -187,6 +192,8 @@ pub(crate) fn build_router_with_auth(
         .route("/rt/{id}/", any(route_runtime))
         .route("/rt/{id}/{*rest}", any(route_runtime))
         .fallback(route_default);
+
+    routes = routes.merge(crate::provider_setup::provider_setup_routes());
 
     if state.updater.is_some() {
         routes = routes.merge(crate::updater::routes::updater_routes());

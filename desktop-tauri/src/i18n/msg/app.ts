@@ -24,6 +24,7 @@ export const APP: Messages = {
   "app.closing_stops_it": { zh: "，关闭将使其停止", en: " — closing stops it" },
   "app.comfortable": { zh: "宽松", en: "Comfortable" },
   "app.compact": { zh: "紧凑", en: "Compact" },
+  "app.configure_model": { zh: "配置模型", en: "Configure model" },
   "app.copy_response": { zh: "复制回复", en: "Copy response" },
   "app.copy_this_answer": { zh: "复制这段回答", en: "Copy this answer" },
   "app.could_not_read_the_shell": { zh: "无法读取 shell 配置。", en: "Could not read the shell config." },

@@ -66,6 +66,11 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["ANY"],
         path: "/rt/{id}/{*rest}",
     },
+    CensusEntry {
+        family: "hub",
+        methods: &["GET", "POST"],
+        path: "/provider-setup",
+    },
     // tree (hub_tree.go:30, 34-36)
     CensusEntry {
         family: "tree",
@@ -303,14 +308,14 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: nine families, thirty-two mounted
+        // The matrix this wave freezes: nine families, thirty-three mounted
         // registrations. New families land here as their runtime slices do.
         assert_eq!(
             counts,
             vec![
                 ("commands", 6),
                 ("events", 2),
-                ("hub", 7),
+                ("hub", 8),
                 ("memory", 4),
                 ("sessions", 1),
                 ("status", 1),
