@@ -1,0 +1,2 @@
+Bootstrap stopped at Backup: cannot create backup root C:\drill0100\fullhome\.reasonix-rs\backup-20261206-001832: 拒绝访问。 (os error 5)
+No partial install was completed. Resolve the message above, then retry.

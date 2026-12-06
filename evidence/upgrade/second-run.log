@@ -1,0 +1,50 @@
+[2026-12-06T08:53:40.9361021+08:00] SECOND RUN main flow started
+[2026-12-06T08:53:47.7164640+08:00] STEP1 install 0.3.0 exit=0 dir=C:\drill0100\legacy
+[2026-12-06T08:53:58.1220235+08:00] STEP2 legacy GUI pid=81784
+
+   Id ProcessName          Path
+   -- -----------          ----
+81784 reasonix-studio      C:\drill0100\legacy\reasonix-studio.exe
+82436 reasonix-studio-host C:\drill0100\legacy\bin\reasonix-studio-host.exe
+
+
+[2026-12-06T08:54:30.3561349+08:00] STEP3 bootstrap start bundle=C:\Users\10129\AppData\Local\Temp\rt-shared\release\bundle\nsis\Reasonix Studio (Rust)_0.10.0_x64-setup.exe
+[2026-12-06T08:54:33.5910468+08:00] STEP3 bootstrap exit=5
+Bootstrap stopped at Install: installer exited with 1: operable program or batch file.
+Backup retained at: C:\drill0100\home\.reasonix-rs\backup-20261206-005433
+No partial install was completed. Resolve the message above, then retry.
+
+[2026-12-06T08:57:07.9547466+08:00] STEP3 bootstrap start bundle=C:\Users\10129\AppData\Local\Temp\rt-shared\release\bundle\nsis\Reasonix Studio (Rust)_0.10.0_x64-setup.exe
+[2026-12-06T08:57:14.8822711+08:00] STEP3 bootstrap exit=5
+Bootstrap stopped at Install: target install directory missing after install: C:\drill0100\home\AppData\Local\Reasonix Studio (Rust)
+Backup retained at: C:\drill0100\home\.reasonix-rs\backup-20261206-005709
+No partial install was completed. Resolve the message above, then retry.
+
+[2026-12-06T08:58:37.2035653+08:00] STEP3 bootstrap start bundle=C:\Users\10129\AppData\Local\Temp\rt-shared\release\bundle\nsis\Reasonix Studio (Rust)_0.10.0_x64-setup.exe
+[2026-12-06T08:58:44.5357388+08:00] STEP3 bootstrap exit=5
+Bootstrap stopped at Install: target install directory missing after install: C:\drill0100\home\AppData\Local\Reasonix Studio (Rust)
+Backup retained at: C:\drill0100\home\.reasonix-rs\backup-20261206-005839
+No partial install was completed. Resolve the message above, then retry.
+
+[2026-12-06T09:00:31.6383776+08:00] STEP3 bootstrap start bundle=C:\Users\10129\AppData\Local\Temp\rt-shared\release\bundle\nsis\Reasonix Studio (Rust)_0.10.0_x64-setup.exe
+[2026-12-06T09:14:48.5247807+08:00] STEP3 bootstrap exit=0
+Reasonix Studio bootstrap finished.
+Detected:
+  - Reasonix Studio 2.59.0 2.59.0
+  - Reasonix Studio 0.3.0
+Backup: C:\drill0100\home\.reasonix-rs\backup-20261206-010033
+Removed legacy:
+  - Reasonix Studio
+Import: 2 imported, 0 skipped, 0 failed
+Target health: launched
+Backup deleted; reclaimed 381 bytes.
+
+
+[2026-12-06T09:16:00+08:00] On-disk verification (final green run)
+1. Legacy removed: C:\drill0100\legacy absent; HKCU legacy "Reasonix Studio 0.3.0" uninstall row gone. PASS
+2. Target install: C:\drill0100\home\AppData\Local\Reasonix Studio (Rust) with reasonix-studio.exe 14,588,928 B; bin\reasonix-rs.exe 18,504,704 B; bin\reasonix-studio-host.exe 29,410,304 B. PASS (dir layout = Tauri 2.13 currentUser default, no Programs segment; see drill-log.md deviation D6)
+3. Imported data: C:\drill0100\home\.reasonix-rs\config.json 69 B; sessions\drill-migrated-001\rec-1.jsonl 145 B. PASS
+4. Backup cleanup: no backup-* dir under .reasonix-rs; upgrade.log backup_deleted=true. PASS
+5. upgrade.log fields: timestamp, old_versions, new_version, imported=2, backup_path, freed_bytes=381; zero session-body matches. PASS
+6. Target launch: probe-spawned reasonix-studio.exe (pid 85416) + host (pid 74240) alive at check; window did not surface in screen capture; imported session verified on disk only, UI list not visually confirmed. PARTIAL
+Real ~/.reasonix file count: baseline 34, after drill 34 (unchanged).

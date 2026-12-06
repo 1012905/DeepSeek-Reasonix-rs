@@ -24,10 +24,14 @@ pub enum InstallError {
     TargetMissing { dir: PathBuf },
 }
 
+/// Resolves the bundle to install: explicit path wins, otherwise the sibling
+/// release artifact next to the bootstrap executable.
 pub fn target_install_dir(env: &BootEnv) -> PathBuf {
-    env.local_appdata
-        .join("Programs")
-        .join(TARGET_INSTALL_DIR_NAME)
+    // Tauri 2.13's currentUser NSIS default is `$LOCALAPPDATA\<productName>`
+    // (no `Programs` segment), and its `/D=` switch is an unquoted NSIS
+    // exception that std::process::Command cannot emit for a spaced path; the
+    // bootstrap therefore tracks the installer's own default directory.
+    env.local_appdata.join(TARGET_INSTALL_DIR_NAME)
 }
 
 /// Resolves the bundle to install: explicit path wins, otherwise the sibling
@@ -79,12 +83,12 @@ pub fn run_installer(
     } else {
         (
             installer.to_string_lossy().into_owned(),
-            vec!["/S".to_string(), format!("/D={}", target_dir.display())],
+            vec!["/S".to_string()],
         )
     };
 
     let result = runner
-        .run(&program, &args)
+        .run(&program, &args, &[])
         .map_err(|detail| InstallError::InstallFailed { code: -1, detail })?;
     if result.code != 0 {
         return Err(InstallError::InstallFailed {
@@ -134,7 +138,12 @@ mod tests {
     }
 
     impl CommandRunner for ScriptedRunner {
-        fn run(&self, program: &str, args: &[String]) -> Result<CommandOutput, String> {
+        fn run(
+            &self,
+            program: &str,
+            args: &[String],
+            _env: &[(String, String)],
+        ) -> Result<CommandOutput, String> {
             self.calls
                 .lock()
                 .unwrap()
@@ -182,8 +191,8 @@ mod tests {
 
         run_installer(&installer, &env, &runner).expect("install succeeds");
         let calls = runner.calls.lock().unwrap();
-        let (_, args) = &calls[0];
+        let (program, args) = &calls[0];
+        assert_eq!(program.as_str(), installer.to_str().unwrap());
         assert!(args.contains(&"/S".to_string()));
-        assert!(args.iter().any(|a| a.starts_with("/D=")));
     }
 }

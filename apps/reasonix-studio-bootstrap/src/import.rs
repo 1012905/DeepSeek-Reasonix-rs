@@ -47,23 +47,28 @@ pub fn resolve_cli(target_dir: &Path) -> Option<PathBuf> {
     None
 }
 
-/// Runs `reasonix-rs import --from <backup>` and parses its count report.
+/// Runs `reasonix-rs import --from <source>` and parses its count report.
+///
+/// `source_dir` points at one backed-up legacy root (a `backup-<stamp>/<label>`
+/// subdir), because the CLI reads its importable entries directly under the
+/// source root rather than one level deeper.
 pub fn run_import(
     cli: &Path,
-    backup_root: &Path,
+    source_dir: &Path,
     dry_run: bool,
+    env: &[(String, String)],
     runner: &dyn CommandRunner,
 ) -> Result<ImportSummary, ImportError> {
     let mut args = vec![
         "import".to_string(),
         "--from".to_string(),
-        backup_root.to_string_lossy().into_owned(),
+        source_dir.to_string_lossy().into_owned(),
     ];
     if dry_run {
         args.push("--dry-run".to_string());
     }
     let result = runner
-        .run(cli.to_string_lossy().as_ref(), &args)
+        .run(cli.to_string_lossy().as_ref(), &args, env)
         .map_err(|detail| ImportError::ImportFailed { code: -1, detail })?;
     if result.code != 0 {
         return Err(ImportError::ImportFailed {
@@ -72,6 +77,46 @@ pub fn run_import(
         });
     }
     Ok(parse_report(&result.stdout))
+}
+
+/// Imports every backed-up legacy root that survived the backup, one CLI
+/// invocation per existing label subdir, and merges the per-source counts.
+pub fn run_import_sources(
+    cli: &Path,
+    backup_root: &Path,
+    labels: &[String],
+    dry_run: bool,
+    env: &[(String, String)],
+    runner: &dyn CommandRunner,
+) -> Result<ImportSummary, ImportError> {
+    let mut merged = ImportSummary::default();
+    let mut any = false;
+    for label in labels {
+        let source = backup_root.join(label);
+        if !source.is_dir() {
+            continue;
+        }
+        any = true;
+        let summary = run_import(cli, &source, dry_run, env, runner)?;
+        merged.imported += summary.imported;
+        merged.skipped += summary.skipped;
+        merged.failed += summary.failed;
+        if let (Some(a), Some(b)) = (merged.reported_source, summary.reported_source) {
+            merged.reported_source = Some(a + b);
+        }
+        if merged.reported_source.is_none() {
+            merged.reported_source = summary.reported_source;
+        }
+        merged.raw.push_str(&summary.raw);
+        merged.raw.push('\n');
+    }
+    if !any {
+        return Err(ImportError::ImportFailed {
+            code: -1,
+            detail: "no backed-up legacy source directory was found".to_string(),
+        });
+    }
+    Ok(merged)
 }
 
 /// The deletion gate derived from the import report.
@@ -102,6 +147,11 @@ fn parse_report(stdout: &str) -> ImportSummary {
         ..Default::default()
     };
     for line in stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("Imported") || trimmed.starts_with("Dry run:") {
+            parse_cli_line(trimmed, &mut summary);
+            continue;
+        }
         let Some((key, value)) = line.split_once(':').or_else(|| line.split_once('=')) else {
             continue;
         };
@@ -119,6 +169,48 @@ fn parse_report(stdout: &str) -> ImportSummary {
         }
     }
     summary
+}
+
+/// Parses the CLI's own report line:
+/// `Imported 4 (1 skipped, 0 failed) from <dir>.` or the dry-run variant
+/// `Dry run: 4 entries would be imported (1 skipped, 0 failed).`
+fn parse_cli_line(line: &str, summary: &mut ImportSummary) {
+    let Some(open) = line.find('(') else {
+        return;
+    };
+    let Some(close) = line.find(')') else {
+        return;
+    };
+    let before = &line[..open];
+    let imported = first_usize(before);
+    let inside = &line[open + 1..close];
+    let paren: Vec<usize> = all_usize(inside);
+    summary.imported = imported;
+    summary.skipped = paren.first().copied().unwrap_or(0);
+    summary.failed = paren.get(1).copied().unwrap_or(0);
+}
+
+fn first_usize(text: &str) -> usize {
+    all_usize(text).first().copied().unwrap_or(0)
+}
+
+fn all_usize(text: &str) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut digits = String::new();
+    for ch in text.chars() {
+        if ch.is_ascii_digit() {
+            digits.push(ch);
+        } else if !digits.is_empty() {
+            if let Ok(n) = digits.parse::<usize>() {
+                out.push(n);
+            }
+            digits.clear();
+        }
+    }
+    if let Ok(n) = digits.parse::<usize>() {
+        out.push(n);
+    }
+    out
 }
 
 fn tail(stderr: &str) -> String {
@@ -152,7 +244,12 @@ mod tests {
     }
 
     impl CommandRunner for ScriptedRunner {
-        fn run(&self, _program: &str, _args: &[String]) -> Result<CommandOutput, String> {
+        fn run(
+            &self,
+            _program: &str,
+            _args: &[String],
+            _env: &[(String, String)],
+        ) -> Result<CommandOutput, String> {
             Ok(self.output.clone())
         }
     }
@@ -164,6 +261,7 @@ mod tests {
             Path::new("reasonix-rs"),
             Path::new("backup"),
             false,
+            &[],
             &runner,
         )
         .expect("import runs");
@@ -172,6 +270,26 @@ mod tests {
         assert_eq!(summary.failed, 0);
         assert_eq!(summary.reported_source, Some(5));
         assert_eq!(gate(&summary, 5), ImportGate::Pass);
+    }
+
+    #[test]
+    fn parses_the_real_cli_import_report_line() {
+        let stdout = "Imported 3 (1 skipped, 0 failed) from C:\\drill\\backup\\dot-reasonix.\n";
+        let summary = parse_report(stdout);
+        assert_eq!(summary.imported, 3);
+        assert_eq!(summary.skipped, 1);
+        assert_eq!(summary.failed, 0);
+        // The CLI publishes no source total; the gate falls back to the manifest count.
+        assert_eq!(summary.reported_source, None);
+    }
+
+    #[test]
+    fn parses_the_real_cli_dry_run_line() {
+        let stdout = "Dry run: 2 entries would be imported (3 skipped, 1 failed).\n";
+        let summary = parse_report(stdout);
+        assert_eq!(summary.imported, 2);
+        assert_eq!(summary.skipped, 3);
+        assert_eq!(summary.failed, 1);
     }
 
     #[test]
@@ -205,6 +323,7 @@ mod tests {
             Path::new("reasonix-rs"),
             Path::new("backup"),
             false,
+            &[],
             &runner,
         )
         .unwrap_err();

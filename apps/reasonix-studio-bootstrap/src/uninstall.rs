@@ -32,20 +32,33 @@ pub struct CommandOutput {
 }
 
 /// Process boundary so the uninstall logic can be exercised without touching a
-/// real machine.
+/// real machine. `env` carries pinned variables for the child (e.g. the
+/// `REASONIX_RS_HOME` data root); an empty slice inherits the parent block.
 pub trait CommandRunner {
-    fn run(&self, program: &str, args: &[String]) -> Result<CommandOutput, String>;
+    fn run(
+        &self,
+        program: &str,
+        args: &[String],
+        env: &[(String, String)],
+    ) -> Result<CommandOutput, String>;
 }
 
 /// Spawns child processes through `std::process::Command`.
 pub struct RealRunner;
 
 impl CommandRunner for RealRunner {
-    fn run(&self, program: &str, args: &[String]) -> Result<CommandOutput, String> {
-        let output = std::process::Command::new(program)
-            .args(args)
-            .output()
-            .map_err(|err| err.to_string())?;
+    fn run(
+        &self,
+        program: &str,
+        args: &[String],
+        env: &[(String, String)],
+    ) -> Result<CommandOutput, String> {
+        let mut command = std::process::Command::new(program);
+        command.args(args);
+        for (key, value) in env {
+            command.env(key, value);
+        }
+        let output = command.output().map_err(|err| err.to_string())?;
         Ok(CommandOutput {
             code: output.status.code().unwrap_or(-1),
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -58,6 +71,7 @@ impl CommandRunner for RealRunner {
 pub fn uninstall_entry(
     entry: &InstallEntry,
     runner: &dyn CommandRunner,
+    env: &[(String, String)],
 ) -> Result<(), UninstallError> {
     let name = entry.row.display_name.clone();
     let uninstall = entry.row.uninstall_string.as_deref().ok_or_else(|| {
@@ -99,13 +113,14 @@ pub fn uninstall_entry(
         (program, vec!["/S".to_string()])
     };
 
-    let result = runner
-        .run(&program, &args)
-        .map_err(|detail| UninstallError::UninstallFailed {
-            name: name.clone(),
-            code: -1,
-            detail,
-        })?;
+    let result =
+        runner
+            .run(&program, &args, env)
+            .map_err(|detail| UninstallError::UninstallFailed {
+                name: name.clone(),
+                code: -1,
+                detail,
+            })?;
 
     if result.code != 0 {
         return Err(UninstallError::UninstallFailed {
@@ -163,7 +178,12 @@ mod tests {
     }
 
     impl CommandRunner for ScriptedRunner {
-        fn run(&self, program: &str, args: &[String]) -> Result<CommandOutput, String> {
+        fn run(
+            &self,
+            program: &str,
+            args: &[String],
+            _env: &[(String, String)],
+        ) -> Result<CommandOutput, String> {
             self.calls
                 .lock()
                 .unwrap()
@@ -187,7 +207,7 @@ mod tests {
 
     #[test]
     fn missing_uninstall_string_is_a_typed_missing_failure() {
-        let err = uninstall_entry(&entry(None, None), &ScriptedRunner::new(0)).unwrap_err();
+        let err = uninstall_entry(&entry(None, None), &ScriptedRunner::new(0), &[]).unwrap_err();
         assert!(matches!(err, UninstallError::UninstallerMissing { .. }));
     }
 
@@ -198,7 +218,7 @@ mod tests {
         std::fs::write(&exe, b"dummy").unwrap();
         let uninstall = format!(r#""{}" /S"#, exe.display());
         let runner = ScriptedRunner::new(1603);
-        let err = uninstall_entry(&entry(Some(&uninstall), None), &runner).unwrap_err();
+        let err = uninstall_entry(&entry(Some(&uninstall), None), &runner, &[]).unwrap_err();
         match err {
             UninstallError::UninstallFailed { code, .. } => assert_eq!(code, 1603),
             other => panic!("expected UninstallFailed, got {other:?}"),

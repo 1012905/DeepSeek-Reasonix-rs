@@ -15,7 +15,7 @@ use crate::cleanup::{
 };
 use crate::detect::{InstallEntry, ProductKind, RegistrySource, WindowsRegistry, scan};
 use crate::env::BootEnv;
-use crate::import::{ImportGate, ImportSummary, resolve_cli, run_import};
+use crate::import::{ImportGate, ImportSummary, resolve_cli, run_import_sources};
 use crate::install::{locate_installer, run_installer, target_install_dir};
 use crate::launch::{HealthProbe, RealProbe};
 use crate::uninstall::{CommandRunner, RealRunner, uninstall_entry};
@@ -77,6 +77,14 @@ pub fn run_with_runner(
 ) -> FlowOutcome {
     let entries = scan(registry, &env.programs_dir);
 
+    // Pin this migration's data root for every child (the CLI importer and the
+    // target shell), so imported records land in `.reasonix-rs` even when the
+    // ambient profile would otherwise resolve the Windows roaming default.
+    let child_env: Vec<(String, String)> = vec![(
+        "REASONIX_RS_HOME".to_string(),
+        env.data_root.to_string_lossy().into_owned(),
+    )];
+
     let legacy: Vec<&InstallEntry> = entries
         .iter()
         .filter(|e| e.kind == ProductKind::OursLegacy)
@@ -129,7 +137,7 @@ pub fn run_with_runner(
             selected.extend(upstream);
         }
         for entry in selected {
-            if let Err(err) = uninstall_entry(entry, runner) {
+            if let Err(err) = uninstall_entry(entry, runner, &child_env) {
                 return FlowOutcome::Failed(FlowFailure {
                     stage: Stage::Uninstall,
                     message: format!(
@@ -177,17 +185,32 @@ pub fn run_with_runner(
         import_gate = ImportGate::CountMismatch;
     } else {
         match resolve_cli(&target_dir) {
-            Some(cli) => match run_import(&cli, &backup.root, args.dry_run, runner) {
-                Ok(summary) => {
-                    import_gate = crate::import::gate(&summary, backup.manifest.total_files);
-                    import = Some(summary);
+            Some(cli) => {
+                let labels: Vec<String> = backup
+                    .manifest
+                    .sources
+                    .iter()
+                    .map(|source| source.label.clone())
+                    .collect();
+                match run_import_sources(
+                    &cli,
+                    &backup.root,
+                    &labels,
+                    args.dry_run,
+                    &child_env,
+                    runner,
+                ) {
+                    Ok(summary) => {
+                        import_gate = crate::import::gate(&summary, backup.manifest.total_files);
+                        import = Some(summary);
+                    }
+                    Err(err) => {
+                        warnings.push(format!("import failed: {err}"));
+                        import = None;
+                        import_gate = ImportGate::FailedRecords;
+                    }
                 }
-                Err(err) => {
-                    warnings.push(format!("import failed: {err}"));
-                    import = None;
-                    import_gate = ImportGate::FailedRecords;
-                }
-            },
+            }
             None => {
                 warnings.push("reasonix-rs CLI not found; import was not run".to_string());
                 import = None;
@@ -296,7 +319,12 @@ mod tests {
     }
 
     impl CommandRunner for ScriptedRunner {
-        fn run(&self, program: &str, _args: &[String]) -> Result<CommandOutput, String> {
+        fn run(
+            &self,
+            program: &str,
+            _args: &[String],
+            _env: &[(String, String)],
+        ) -> Result<CommandOutput, String> {
             if program.contains(CLI_BIN) {
                 Ok(CommandOutput {
                     code: self.import_code,

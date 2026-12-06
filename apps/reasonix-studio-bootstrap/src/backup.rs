@@ -63,6 +63,12 @@ pub enum BackupError {
 }
 
 /// The legacy data trees this migration preserves, in backup order.
+///
+/// The 0.3.0 line wrote its record in three possible roots: the v0.x dotdir
+/// `~/.reasonix`, the roaming profile `%APPDATA%\reasonix`, and the local
+/// profile `%LOCALAPPDATA%\reasonix`. Every existing root is backed up; the
+/// importer walks the ones that survived, so a machine that used only one
+/// layout still migrates.
 pub fn plan_sources(env: &BootEnv) -> Vec<SourceSpec> {
     vec![
         SourceSpec {
@@ -70,12 +76,12 @@ pub fn plan_sources(env: &BootEnv) -> Vec<SourceSpec> {
             path: env.home.join(".reasonix"),
         },
         SourceSpec {
-            label: "roaming-studio",
-            path: env.appdata.join("Reasonix Studio"),
+            label: "local-reasonix",
+            path: env.local_appdata.join("reasonix"),
         },
         SourceSpec {
-            label: "local-studio",
-            path: env.local_appdata.join("Reasonix Studio"),
+            label: "roaming-reasonix",
+            path: env.appdata.join("reasonix"),
         },
     ]
 }
@@ -368,11 +374,11 @@ mod tests {
             b"session",
         )
         .unwrap();
-        fs::create_dir_all(home.join("AppData").join("Roaming").join("Reasonix Studio")).unwrap();
+        fs::create_dir_all(home.join("AppData").join("Roaming").join("reasonix")).unwrap();
         fs::write(
             home.join("AppData")
                 .join("Roaming")
-                .join("Reasonix Studio")
+                .join("reasonix")
                 .join("state.bin"),
             b"state",
         )

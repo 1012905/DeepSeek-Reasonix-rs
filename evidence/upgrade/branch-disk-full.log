@@ -1,0 +1,12 @@
+=== branch-disk-full ===
+command: reasonix-studio-bootstrap.exe /S --home C:\drill0100\fullhome --installer "<0.10.0 setup>" --no-launch (write-denied home)
+START=2026-12-06T08:18:29.9852489+08:00
+END=2026-12-06T08:18:32.5951462+08:00
+BOOTSTRAP_EXIT=3
+
+--- STDOUT ---
+
+--- STDERR ---
+Bootstrap stopped at Backup: cannot create backup root C:\drill0100\fullhome\.reasonix-rs\backup-20261206-001832: 拒绝访问。 (os error 5)
+No partial install was completed. Resolve the message above, then retry.
+

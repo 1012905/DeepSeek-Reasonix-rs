@@ -1,0 +1,12 @@
+=== branch-user-cancel ===
+command: reasonix-studio-bootstrap.exe --bogus-flag --home C:\drill0100\home --installer "<0.10.0 setup>" (non-interactive abort path)
+START=2026-12-06T08:17:46.5396061+08:00
+END=2026-12-06T08:17:46.7094890+08:00
+BOOTSTRAP_EXIT=2
+
+--- STDOUT ---
+
+--- STDERR ---
+flag provided but not defined: -bogus-flag
+usage: reasonix-studio-bootstrap [--keep-old] [--no-import] [--dry-run] [/S] [--remove-upstream] [--no-launch] [--keep-backup] [--installer path] [--home dir]
+
