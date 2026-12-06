@@ -73,6 +73,7 @@ pub mod terminal;
 pub mod terminal_runner;
 pub mod tool_admission;
 pub mod tool_approval;
+pub mod transport;
 pub mod update;
 pub mod update_sink;
 pub mod usage;

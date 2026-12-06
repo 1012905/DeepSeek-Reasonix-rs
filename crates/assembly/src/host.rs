@@ -33,6 +33,8 @@ pub struct HostBoot {
     /// The desktop updater backing the `/studio/versions` and `/update/*`
     /// routes; present on every production host launch.
     pub updater: Option<Arc<serve::updater::Updater>>,
+    /// Loopback ACP service for editor attach, when enabled in config.
+    pub acp: Option<crate::host_acp::AcpServiceHandle>,
 }
 
 pub struct HostBootOptions {
@@ -217,6 +219,35 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     ));
     on_phase("hub");
 
+    // The loopback ACP service lets an editor's stdio-only ACP client attach to
+    // this running Studio instead of spawning a separate CLI. Off unless the
+    // desktop setting enables it; bind failures stay on the log and never block
+    // the host boot.
+    let acp = if config.desktop_acp_enabled() {
+        // The advertised agent name follows the running executable's stem; the
+        // rename lane owns the installed binary name, so this code does not pin
+        // a brand literal.
+        let agent_name = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()))
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| "reasonix".to_owned());
+        match crate::host_acp::AcpServiceHandle::spawn(
+            serve::boot::reasonix_config::reasonix_state_dir(),
+            hub.clone(),
+            agent_name,
+            opts.version.clone(),
+        ) {
+            Ok(handle) => Some(handle),
+            Err(e) => {
+                on_log(&format!("ACP service failed to start: {e}"));
+                None
+            }
+        }
+    } else {
+        None
+    };
+
     // Runtime adoption lands with the open machine.
     on_phase("adopt");
 
@@ -278,6 +309,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         schedule,
         consent,
         updater,
+        acp,
     })
 }
 
@@ -310,6 +342,9 @@ pub async fn serve_until(
         .map(|updater| updater.clone().spawn_scheduler(update_stop.clone()));
     let result = serve::run_graceful_handler(shutdown, boot.listener, boot.router).await;
     update_stop.store(true, Ordering::Relaxed);
+    if let Some(acp) = boot.acp {
+        acp.shutdown();
+    }
     result
 }
 
