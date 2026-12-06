@@ -9,9 +9,9 @@ try {
   binary = require.resolve(`${pkg}/bin/${exe}`);
 } catch {
   console.error(
-    `reasonix: no prebuilt binary for ${process.platform}-${process.arch}.\n` +
-      `Install the matching optional package (${pkg}), or build from source:\n` +
-      `  https://github.com/esengine/DeepSeek-Reasonix`,
+    `reasonix-rs: no prebuilt binary for ${process.platform}-${process.arch}.\n` +
+      `This npm channel is not published yet; download the CLI archive from\n` +
+      `  https://github.com/1012905/DeepSeek-Reasonix-rs/releases`,
   );
   process.exit(1);
 }

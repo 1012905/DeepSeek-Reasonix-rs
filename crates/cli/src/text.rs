@@ -38,7 +38,7 @@ pub const MINTTY_CONSOLE_HINT: &str = "The Reasonix terminal UI needs a Windows 
 
 /// `i18n.M.StandaloneConsoleHint` — a console this process owns alone was opened
 /// by a double-click; point the person at Studio and wait for Enter.
-pub const STANDALONE_CONSOLE_HINT: &str = "This is the Reasonix command-line tool; run it from a terminal such as PowerShell.\nFor the desktop app, install Reasonix Studio (ReasonixStudio-windows-amd64-installer.exe):\n  https://github.com/esengine/DeepSeek-Reasonix/releases?q=studio-v&expanded=true\n\nPress Enter to close this window.\n";
+pub const STANDALONE_CONSOLE_HINT: &str = "This is the Reasonix command-line tool; run it from a terminal such as PowerShell.\nFor the desktop app, install Reasonix Studio (Rust) from:\n  https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=Reasonix+Studio\n\nPress Enter to close this window.\n";
 
 /// `i18n.M.UsageBody` — the top-level usage text printed by `help`/`--help`/`-h`
 /// and by usage errors. Hidden verbs (`remote`, `plugin`, `docs-manifest`,

@@ -53,7 +53,7 @@ Download, add a model key, open a project. New here? Start with the Studio deskt
 > The 0.9.0 binaries have been withdrawn; please use 0.10.0 or a later release.
 
 1. Download and install the desktop app, Reasonix Studio, from this
-   repository's [releases](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=studio-v&expanded=true) — every `studio-v*` tag packages
+   repository's [releases](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=Reasonix+Studio) — every `studio-v*` tag packages
    Studio and the `reasonix-rs` CLI. No tag in this repository yet?
    [Build from source](#build-from-source).
 2. Open it and enter your model provider and key when asked.
@@ -87,7 +87,7 @@ Reasonix ships on two lines. See the [version roadmap announcement](https://gith
 
 | Line | Branch | Status | Get it |
 | --- | --- | --- | --- |
-| **Reasonix 2.x** | `studio` (this branch) | Active development | [Studio releases](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=studio-v&expanded=true) |
+| **Reasonix 2.x** | `studio` (this branch) | Active development | [Studio releases](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=Reasonix+Studio) |
 | **Reasonix 1.x** | [`main-v2`](https://github.com/esengine/DeepSeek-Reasonix/tree/main-v2) | Maintenance / stable | `npm i -g reasonix` · [desktop download](https://1012905.github.io/DeepSeek-Reasonix-rs/#install) |
 
 - **Want something stable?** Stay on 1.x. It keeps receiving bug fixes,
@@ -131,9 +131,8 @@ Studio, and ACP hosts all run the same local Reasonix engine.
 ### Reasonix Studio (2.x)
 
 Download the package for your platform from the latest
-[Studio release](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=studio-v&expanded=true)
-(tagged `studio-v2.*`; candidates such as `-rc.N` are marked as
-pre-releases):
+[Studio release](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=Reasonix+Studio)
+(tagged `studio-v0.*`; the current release is `studio-v0.10.0`):
 
 | Platform | Package | Architecture |
 | --- | --- | --- |
@@ -144,14 +143,16 @@ pre-releases):
 > [!NOTE]
 > There is no automatic upgrade from 0.9.0 (including the upstream build): reinstall 0.10.0 and use the first-launch import wizard, or run `reasonix-rs import --from ~/.reasonix` to migrate your previous config and sessions.
 >
-> This release changes the user-facing identity: app identifier `io.github.1012905.reasonix-rs-studio`, install directory `%LOCALAPPDATA%\Programs\Reasonix Studio (Rust)`, data directory `~/.reasonix-rs`, CLI binary `reasonix-rs`.
+> This release changes the user-facing identity: app identifier `io.github.1012905.reasonix-rs-studio`, install directory `%LOCALAPPDATA%\Reasonix Studio (Rust)`, data directory `~/.reasonix-rs`, CLI binary `reasonix-rs`.
 
-No `studio-v*` tag has been cut in this repository yet — until the first
-one, [build from source](#build-from-source). The pipeline that produces
-these artifacts is [documented](./docs/STUDIO_RELEASE.md).
+0.10.0 is current and 0.9.0 is withdrawn. 0.3.0 is the only manual bridge:
+install it first for a working build on the old `~/.reasonix` layout, then
+0.10.0 over it — the bootstrap installer overwrites, keeps a backup, and
+removes it once the new build starts. Pipeline: [docs](./docs/STUDIO_RELEASE.md).
 
-Every package ships with a `.minisig` signature, and the release carries
-`SHA256SUMS`. Once installed, Studio updates itself in place.
+Every package carries a `.minisig` signature and the release has `SHA256SUMS`.
+The Windows installer is not Authenticode-signed yet, so SmartScreen warns;
+check the signature or checksum. Studio updates itself in place, on by default.
 
 The same release also carries the 2.x `reasonix-rs` CLI as archives for
 `darwin|linux|windows × amd64|arm64`.

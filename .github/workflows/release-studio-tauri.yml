@@ -306,7 +306,7 @@ jobs:
             gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
           else
             gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \
-              --title "Reasonix Studio (Rust) $VERSION" --notes-file dist/notes.md "${flags[@]}"
+              --title "Reasonix Studio $VERSION (Rust)" --notes-file dist/notes.md "${flags[@]}"
           fi
           echo "$TAG published"
 
