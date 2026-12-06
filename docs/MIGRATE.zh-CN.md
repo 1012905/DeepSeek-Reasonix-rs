@@ -4,8 +4,8 @@ Reasonix Studio (Rust) 是独立产品：安装目录、应用标识和数据目
 
 先分清三组位置：
 
-- 上游 `Reasonix Studio` / 1.x：程序在 `%LOCALAPPDATA%\Programs\Reasonix Studio`，数据在 `~/.reasonix`（Windows 为 `%APPDATA%\reasonix`）。
-- `Reasonix Studio (Rust)` 0.10.0：程序在 `%LOCALAPPDATA%\Programs\Reasonix Studio (Rust)`，数据在 `~/.reasonix-rs`。
+- 上游 `Reasonix Studio` / 1.x：程序装在上游自己的安装目录（与本产品不同），数据在 `~/.reasonix`（Windows 为 `%APPDATA%\reasonix`）。
+- `Reasonix Studio (Rust)` 0.10.0：程序在 `%LOCALAPPDATA%\Reasonix Studio (Rust)`，数据在 `~/.reasonix-rs`。
 - 0.9.0 / 0.3.0 旧版：使用旧安装器路径；0.3.0 是 Legacy（仅回退），数据在旧目录 `~/.reasonix`。
 
 `0.9.0` 已撤包，`0.3.0` 仅作回退（Legacy），`0.10.0` 是当前版本。下面按四件事说明：从 0.3.0 升级、从上游导入、从 0.9.0 回退、以及两个产品并存。
@@ -16,15 +16,15 @@ Reasonix Studio (Rust) 是独立产品：安装目录、应用标识和数据目
 
 这是**一次性手动升级**，不是自动更新。已装 0.3.0 的用户直接双击 0.10.0 安装包。
 
-这里的“覆盖安装”不是把旧应用原地替换：0.10.0 装到独立的 `%LOCALAPPDATA%\Programs\Reasonix Studio (Rust)` 目录；安装前先自动备份旧的 `~/.reasonix` 数据目录，随后卸载 0.3.0；首次启动时从备份导入会话和配置到 `~/.reasonix-rs`。安装器按下面的顺序处理：
+这里的“覆盖安装”不是把旧应用原地替换：0.10.0 装到独立的 `%LOCALAPPDATA%\Reasonix Studio (Rust)` 目录；安装前先自动备份旧的 `~/.reasonix` 数据目录，随后卸载 0.3.0；首次启动时从备份导入会话和配置到 `~/.reasonix-rs`。安装器按下面的顺序处理：
 
 1. 安装前自动备份旧的 `~/.reasonix` 数据目录。
-2. 安装 `Reasonix Studio 0.10.0 (Rust)` 到 `%LOCALAPPDATA%\Programs\Reasonix Studio (Rust)`，随后卸载 0.3.0。
+2. 安装 `Reasonix Studio 0.10.0 (Rust)` 到 `%LOCALAPPDATA%\Reasonix Studio (Rust)`，随后卸载 0.3.0。
 3. 首次启动选择“从 0.3.0 导入”，会话和配置进入 `~/.reasonix-rs`。
 
 正常情况不需要手动做任何一步。若自动流程失败，才按手动步骤：先备份 `~/.reasonix`，卸载 0.3.0，安装 0.10.0，首启时导入。
 
-安装器自动备份的旧数据目录会保留在磁盘上。导入成功、旧会话能正常打开之后，再删除该备份；确认新数据在 `~/.reasonix-rs` 可用之前，先不要删除。
+安装器自动备份的旧数据目录会保留在磁盘上。导入成功、旧会话能正常打开之后，再删除该备份；确认新数据在 `~/.reasonix-rs` 可用之前，先不要删除。我们的自动流程会在新版本启动成功后删除这份备份；手动重装时由用户决定，确认新版本能打开会话后再删。
 
 升级完成后，后续版本改为应用内自动更新；0.10.0 本身不会自动从 0.3.0 升上来。
 
@@ -36,7 +36,7 @@ Reasonix Studio (Rust) 是独立产品：安装目录、应用标识和数据目
 
 1. 退出上游 `Reasonix Studio`，也退出所有还在跑的 `reasonix` 进程。
 2. 先备份上游数据目录。macOS / Linux 执行 `cp -R ~/.reasonix ~/.reasonix.upstream-backup`；Windows 在 PowerShell 执行 `Copy-Item "$env:APPDATA\reasonix" "$env:APPDATA\reasonix.upstream-backup" -Recurse`。
-3. 安装 `Reasonix Studio (Rust) 0.10.0`。安装目录是 `%LOCALAPPDATA%\Programs\Reasonix Studio (Rust)`，不会覆盖上游的 `%LOCALAPPDATA%\Programs\Reasonix Studio`。
+3. 安装 `Reasonix Studio (Rust) 0.10.0`，安装目录是 `%LOCALAPPDATA%\Reasonix Studio (Rust)`，不会覆盖上游自己的安装目录。
 4. 第一次启动时选择“从上游导入”。向导会读取上游数据目录，把会话、配置和凭据复制到 `~/.reasonix-rs`。
 5. 打开一个旧会话确认内容完整。上游目录仍然保留，可以随时回退。
 
@@ -94,10 +94,10 @@ reasonix-rs import --from "$env:APPDATA\reasonix"
 
 `Reasonix Studio (Rust)` 和上游 `Reasonix Studio` 可以同时安装、同时运行：
 
-- 安装目录不同：上游是 `%LOCALAPPDATA%\Programs\Reasonix Studio`，新产品是 `%LOCALAPPDATA%\Programs\Reasonix Studio (Rust)`。
+- 安装目录不同：上游装在上游自己的目录，新产品是 `%LOCALAPPDATA%\Reasonix Studio (Rust)`。
 - 数据目录不同：上游继续用 `~/.reasonix`，新产品用 `~/.reasonix-rs`。
 - 应用标识不同：0.9.0 的 identifier 已经变过，不能把 0.9.0 原地升级成 0.10.0；需要重新安装，再通过导入器取回数据。
 - 不要用符号链接把两个数据目录合并，也不要把同一个目录同时指给两个产品。导入器做的是复制，来源目录保持只读。
 - 0.3.0 和 0.9.0 都使用旧的 `~/.reasonix`，这两者不能共用同一份数据。0.3.0 到 0.10.0 的受支持路径会卸载 0.3.0；只有 0.10.0 与上游 `Reasonix Studio` 是明确支持的并存组合。
 
-升级到 0.10.0 之后，日常只需要记住三个位置：程序在 `%LOCALAPPDATA%\Programs\Reasonix Studio (Rust)`，数据在 `~/.reasonix-rs`，命令行入口是 `reasonix-rs`。旧目录 `~/.reasonix` 只在导入或回退时出现。
+升级到 0.10.0 之后，日常只需要记住三个位置：程序在 `%LOCALAPPDATA%\Reasonix Studio (Rust)`，数据在 `~/.reasonix-rs`，命令行入口是 `reasonix-rs`。旧目录 `~/.reasonix` 只在导入或回退时出现。

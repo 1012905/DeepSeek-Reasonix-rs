@@ -19,7 +19,7 @@
 已装 0.3.0 的用户，双击 0.10.0 安装包即可。安装器会：
 
 1. 安装前自动备份旧的 `~/.reasonix` 数据目录。
-2. 安装 `Reasonix Studio 0.10.0 (Rust)` 到 `%LOCALAPPDATA%\Programs\Reasonix Studio (Rust)`，随后卸载 0.3.0。
+2. 安装 `Reasonix Studio 0.10.0 (Rust)` 到 `%LOCALAPPDATA%\Reasonix Studio (Rust)`，随后卸载 0.3.0。
 3. 首次启动时导入会话和配置到 `~/.reasonix-rs`。
 
 这是一次性手动升级，不是自动更新。安装完成后，0.10.0 与上游 `Reasonix Studio` 可以并存，数据目录互不覆盖。
@@ -69,7 +69,7 @@
 
 ## 平台限制
 
-- **Windows x64**：发布 0.10.0 安装包、0.3.0 Legacy；0.9.0 已撤下。0.10.0 装到 `%LOCALAPPDATA%\Programs\Reasonix Studio (Rust)`，之后应用内更新。
+- **Windows x64**：发布 0.10.0 安装包、0.3.0 Legacy；0.9.0 已撤下。0.10.0 装到 `%LOCALAPPDATA%\Reasonix Studio (Rust)`，之后应用内更新。
 - **macOS Apple Silicon**：发布 0.10.0 安装包、0.3.0 Legacy；0.9.0 已撤下。0.10.0 首次手动安装，之后应用内更新；没有 Intel 构建。
 - **Linux x64**：发布 0.10.0 安装包、0.3.0 Legacy；0.9.0 已撤下。0.10.0 首次手动安装，之后应用内更新；没有 arm64 包。
 

@@ -15,8 +15,7 @@ export const productName = 'Reasonix Studio (Rust)';
 export const productNameVersion = (version: string) => `Reasonix Studio ${version} (Rust)`;
 export const dataHome = '~/.reasonix-rs';
 export const legacyDataHome = '~/.reasonix';
-export const windowsInstallDir = '%LOCALAPPDATA%\\Programs\\Reasonix Studio (Rust)';
-export const upstreamInstallDir = '%LOCALAPPDATA%\\Programs\\Reasonix Studio';
+export const windowsInstallDir = '%LOCALAPPDATA%\\Reasonix Studio (Rust)';
 
 export const interimVersion = '0.3.0';
 export const interimDate = '2026-11-20';
