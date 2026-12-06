@@ -1,0 +1,13 @@
+=== main-flow ===
+command: reasonix-studio-bootstrap.exe /S --home C:\drill0100\home --installer "<0.10.0 setup>" --no-launch
+START=2026-12-06T08:12:50.7233027+08:00
+END=2026-12-06T08:13:00.2466530+08:00
+BOOTSTRAP_EXIT=5
+
+--- STDOUT ---
+
+--- STDERR ---
+Bootstrap stopped at Install: target install directory missing after install: C:\drill0100\home\AppData\Local\Programs\Reasonix Studio (Rust)
+Backup retained at: C:\drill0100\home\.reasonix-rs\backup-20261206-001253
+No partial install was completed. Resolve the message above, then retry.
+

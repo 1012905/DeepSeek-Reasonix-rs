@@ -1,0 +1,125 @@
+# Third-round upgrade drill (0.3.0 -> 0.10.0, #308)
+
+Date: 2026-12-06 (Asia/Shanghai). Bootstrap and bundle rebuilt from the current
+#308 working tree. The 0.10.0 bundle is a local **unsigned-local-drill**
+artifact; it must not be published to the GitHub Release.
+
+## Artifacts
+
+- Bundle: `Reasonix Studio (Rust)_0.10.0_x64-setup.exe`, 31,298,316 B,
+  built 2026-12-06 15:32:56, unsigned.
+- Bootstrap: `reasonix-studio-bootstrap.exe` (release), rebuilt this round
+  with the `--yes` / TTY pre-overwrite confirmation gate.
+- Drill home: `C:\drill0100\home`; legacy install: `C:\drill0100\legacy`.
+  Child processes inherited redirected `USERPROFILE` / `HOME` / `APPDATA` /
+  `LOCALAPPDATA` / `HOMEDRIVE` / `HOMEPATH` pointing at the drill home. The
+  real `%USERPROFILE%\.reasonix` was not touched (final file count 34).
+- Invocation: `/S --yes --home "C:\drill0100\home" --installer <bundle>`.
+
+## Main flow — six checks
+
+Bootstrap stdout:
+
+```
+Reasonix Studio bootstrap finished.
+Detected:
+  - Reasonix Studio 2.59.0 2.59.0
+  - Reasonix Studio 0.3.0
+Backup: C:\drill0100\home\.reasonix-rs\backup-20261206-081641
+Removed legacy:
+  - Reasonix Studio
+Import: 2 imported, 0 skipped, 0 failed
+Target health: launched
+Backup deleted; reclaimed 344 bytes.
+```
+
+1. **Legacy 0.3.0 uninstalled — PASS.** `C:\drill0100\legacy` no longer
+   exists; the HKCU `Reasonix Studio 0.3.0` uninstall row is gone. Stdout
+   records `Removed legacy: Reasonix Studio`.
+2. **New version landed — PASS.** Install dir
+   `C:\drill0100\home\AppData\Local\Reasonix Studio (Rust)`:
+   - `reasonix-studio.exe` 14,611,968 B
+   - `uninstall.exe` 83,701 B
+   - `bin\reasonix-rs.exe` 18,504,704 B
+   - `bin\reasonix-studio-host.exe` 29,410,304 B
+   HKCU uninstall row `Reasonix Studio (Rust) 0.10.0` points at the drill
+   install dir. The real upstream `Reasonix Studio 2.59.0` row was left
+   untouched.
+3. **Import — PASS.** `2 imported, 0 skipped, 0 failed`. Data root
+   `C:\drill0100\home\.reasonix-rs`:
+   - `config.json` 43 B
+   - `sessions\drill-migrated-001\rec-1.jsonl` 138 B
+4. **Backup cleanup — PASS.** No `backup-*` directory remains under the data
+   root; `backup_deleted: true`; `freed_bytes: 344`.
+5. **`upgrade.log` five fields — PASS.**
+   ```
+   { "timestamp": "2026-12-06T08:16:47Z",
+     "old_versions": ["Reasonix Studio 0.3.0"],
+     "new_version": "0.10.0",
+     "imported": 2,
+     "backup_path": "C:\\drill0100\\home\\.reasonix-rs\\backup-20261206-081641",
+     "freed_bytes": 344,
+     "backup_deleted": true,
+     "keep_reason": null }
+   ```
+6. **0.10.0 launched and imported session visible — PARTIAL.** The health
+   probe reported `launched`; `reasonix-studio` PID 12912 exposed
+   `MainWindowTitle = "Reasonix Studio 0.10.0 (Rust)"` (hwnd 526394). After
+   `ShowWindow(SW_RESTORE)` / `BringWindowToTop` / `SetForegroundWindow`,
+   the captured frame still shows only the desktop wallpaper — the WebView2
+   surface did not paint in this headless session. The machine CLI
+   `reasonix-rs session list --json --dir <data root>` returns
+   `{"schema_version":1,"command":"session.list","sessions":[]}`; the imported
+   record is present on disk but is not enumerated by the list interface.
+   **UI 未显形，以磁盘为准.**
+
+> Note: the bootstrap direct-child exit code was not captured by the launch
+> wrapper because the probe-spawned target grandchild keeps the redirected
+> stdout/stderr handles open; the run outcome is `Success` per the report,
+> `upgrade.log`, and the on-disk state above.
+
+## Failure branches (rerun this round)
+
+### Missing uninstaller — exit 4
+
+Legacy 0.3.0 installed, `uninstall.exe` renamed to
+`uninstall.exe.missing`, then bootstrap ran `/S --yes`.
+
+- Exit code: **4** (Uninstall stage, typed `uninstaller missing`).
+- Legacy untouched: 310 files before and after; HKCU 0.3.0 row intact.
+- Backup retained at
+  `C:\drill0100\home\.reasonix-rs\backup-20261206-081023`; no target install
+  dir was created.
+- Stderr:
+  ```
+  Bootstrap stopped at Uninstall: uninstaller missing for Reasonix Studio:
+  uninstaller executable not found: C:\drill0100\legacy\uninstall.exe.
+  Please uninstall Reasonix Studio manually and retry; do not install over a
+  half-removed old product.
+  Backup retained at: ...\backup-20261206-081023
+  No partial install was completed.
+  ```
+
+### Disk full / backup root unwritable — exit 3
+
+Home redirected to `C:\drill0100\fullhome`, which had a Deny Write ACL for
+the current user; bootstrap ran `/S --yes`.
+
+- Exit code: **3** (Backup stage, typed `backup root access denied`).
+- Legacy untouched: 310 files; HKCU 0.3.0 row intact.
+- No backup directory was created under the denied home.
+- Stderr:
+  ```
+  Bootstrap stopped at Backup: cannot create backup root
+  C:\drill0100\fullhome\.reasonix-rs\backup-20261206-081046: 拒绝访问。
+  (os error 5)
+  No partial install was completed.
+  ```
+
+### User cancel — see `branch-user-cancel-tty.log`
+
+## Real-profile isolation check
+
+`%USERPROFILE%\.reasonix` file count before and after the drill: **34**
+(unchanged). The two pre-existing 0-byte lock files were left as-is; no real
+profile file was created, modified, or deleted.

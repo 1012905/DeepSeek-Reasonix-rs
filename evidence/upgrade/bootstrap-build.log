@@ -1,0 +1,12 @@
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling autocfg v1.5.1
+   Compiling thiserror v2.0.21
+   Compiling windows-link v0.2.1
+   Compiling num-traits v0.2.19
+   Compiling syn v3.0.10
+   Compiling chrono v0.4.45
+   Compiling thiserror-impl v2.0.21
+   Compiling reasonix-studio-bootstrap v0.10.0 (C:\Users\10129\Desktop\Projects\DeepSeek-Reasonix-rs\.worktrees\setup\apps\reasonix-studio-bootstrap)
+    Finished `release` profile [optimized] target(s) in 13.16s
