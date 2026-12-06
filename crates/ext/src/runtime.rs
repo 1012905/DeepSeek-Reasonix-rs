@@ -557,8 +557,10 @@ impl PublishGate {
             let mut state = self.state.lock().expect("publish gate mutex");
             state.draining.remove(&generation);
         }
-        self.fire_drain_cancels(generation);
+        // The receipt is the durable record of the timeout, so it lands before
+        // the cancels fire: anyone woken by a cancel can already read it.
         self.record_timeout(generation);
+        self.fire_drain_cancels(generation);
         self.metrics.drains.fetch_add(1, Ordering::Relaxed);
     }
 
@@ -566,8 +568,8 @@ impl PublishGate {
     pub fn sweep_and_force_expire(&self) -> Vec<u64> {
         let expired = self.sweep_expired_drains();
         for generation in &expired {
-            self.fire_drain_cancels(*generation);
             self.record_timeout(*generation);
+            self.fire_drain_cancels(*generation);
             self.metrics.drains.fetch_add(1, Ordering::Relaxed);
         }
         expired
