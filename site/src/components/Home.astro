@@ -6,7 +6,7 @@ import SiteFooter from '../components/SiteFooter.astro';
 import {
   repo, registryRepo, registryContributing, latestVersion, latestDate,
   releasesUrl, starHistory, productName, productNameVersion, dataHome,
-  windowsInstallDir, upstreamInstallDir, interimVersion, interimReleaseUrl,
+  windowsInstallDir, interimVersion, interimReleaseUrl,
   currentVersion, studioReleasesUrl, vscodeMarketplace, openVsx, asset, href, type Lang,
 } from '../lib/site';
 
@@ -107,7 +107,7 @@ const description = lang === 'zh'
             <a class="btn btn-dark install-main" href={studioReleasesUrl}>
               <span class="l-en">Download Reasonix Studio 0.10.0 (Rust) installer <span aria-hidden="true">→</span></span><span class="l-zh">下载 Reasonix Studio 0.10.0 (Rust) 安装包 <span aria-hidden="true">→</span></span>
             </a>
-            <p class="im-path"><span class="l-en">Windows: <code>{windowsInstallDir}</code> · Data: <code>{dataHome}</code> · coexists with upstream <code>{upstreamInstallDir}</code>.</span><span class="l-zh">Windows 安装到 <code>{windowsInstallDir}</code> · 数据在 <code>{dataHome}</code> · 可与上游 <code>{upstreamInstallDir}</code> 并存。</span></p>
+            <p class="im-path"><span class="l-en">Windows: <code>{windowsInstallDir}</code> · Data: <code>{dataHome}</code> · each product keeps its own install directory.</span><span class="l-zh">Windows 安装到 <code>{windowsInstallDir}</code> · 数据在 <code>{dataHome}</code> · 与上游各用各的安装目录。</span></p>
           </div>
 
           <details class="manual-steps">

@@ -19,7 +19,7 @@ There is no separate update server, app-store listing, npm channel or third-part
 If you are on 0.3.0, double-click the 0.10.0 installer. It will:
 
 1. Back up the old `~/.reasonix` data directory automatically before installing.
-2. Install `Reasonix Studio 0.10.0 (Rust)` to `%LOCALAPPDATA%\Programs\Reasonix Studio (Rust)`, then uninstall 0.3.0.
+2. Install `Reasonix Studio 0.10.0 (Rust)` to `%LOCALAPPDATA%\Reasonix Studio (Rust)`, then uninstall 0.3.0.
 3. Import sessions and configuration into `~/.reasonix-rs` on first launch.
 
 This is a one-time manual upgrade, not an automatic update. After it finishes, 0.10.0 coexists with upstream `Reasonix Studio`; the data directories stay separate.
@@ -69,7 +69,7 @@ There is no “downgrade” button in the app. To roll back to 0.3.0:
 
 ## Platform limits
 
-- **Windows x64**: ships the 0.10.0 installer and 0.3.0 Legacy; 0.9.0 is delisted. 0.10.0 installs to `%LOCALAPPDATA%\Programs\Reasonix Studio (Rust)`; in-app updates after that.
+- **Windows x64**: ships the 0.10.0 installer and 0.3.0 Legacy; 0.9.0 is delisted. 0.10.0 installs to `%LOCALAPPDATA%\Reasonix Studio (Rust)`; in-app updates after that.
 - **macOS Apple Silicon**: ships the 0.10.0 installer and 0.3.0 Legacy; 0.9.0 is delisted. First 0.10.0 install is manual; in-app updates after that. No Intel build.
 - **Linux x64**: ships the 0.10.0 installer and 0.3.0 Legacy; 0.9.0 is delisted. First 0.10.0 install is manual; in-app updates after that. No arm64 package.
 

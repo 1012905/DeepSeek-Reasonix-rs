@@ -229,7 +229,7 @@ for (const homeName of ['index.html', 'en/index.html']) {
   if (!home.includes('安装器会自动备份数据、卸载旧版、导入会话')) fail(homeName, 'one-click upgrade promise is missing');
   if (!home.includes('手动步骤（一般用不到）')) fail(homeName, 'manual fallback is not folded/labelled');
   if (!home.includes('0.3.0 → 0.10.0 是一次性手动升级；0.10.0 之后，应用内自动更新')) fail(homeName, 'one-time upgrade / in-app update distinction is missing');
-  if (!home.includes('%LOCALAPPDATA%\\Programs\\Reasonix Studio (Rust)')) fail(homeName, 'new Windows install directory is missing');
+  if (!home.includes('%LOCALAPPDATA%\\Reasonix Studio (Rust)')) fail(homeName, 'new Windows install directory is missing');
   if (!home.includes('~/.reasonix-rs')) fail(homeName, 'new data directory is missing');
   if (!home.includes('Reasonix Studio (Rust)')) fail(homeName, 'product name is missing');
   if (!home.includes('reasonix-rs')) fail(homeName, 'reasonix-rs command is missing');
@@ -355,8 +355,8 @@ for (const [name, html, needles] of [
 const migrateZh = htmlByPath.get('docs/migrate/index.html') || '';
 const migrateEn = htmlByPath.get('en/docs/migrate/index.html') || '';
 for (const [name, html, needles] of [
-  ['docs/migrate/index.html', migrateZh, ['从 0.3.0 升级到 0.10.0', '从上游 Reasonix Studio 导入', '从已撤包的 0.9.0 回退到 0.3.0', 'reasonix-rs import --from ~/.reasonix', '%LOCALAPPDATA%\\Programs\\Reasonix Studio (Rust)', '~/.reasonix-rs', '一次性手动升级', '0.3.0 的更新器不会被喂 0.10.0', '应用内自动更新', 'identifier 已经变过']],
-  ['en/docs/migrate/index.html', migrateEn, ['Upgrade from 0.3.0 to 0.10.0', 'Import from upstream Reasonix Studio', 'Roll back from the withdrawn 0.9.0 to 0.3.0', 'reasonix-rs import --from ~/.reasonix', '%LOCALAPPDATA%\\Programs\\Reasonix Studio (Rust)', '~/.reasonix-rs', 'one-time manual upgrade', 'The 0.3.0 updater will not be offered 0.10.0', 'updates happen in-app', 'identifier already changed']],
+  ['docs/migrate/index.html', migrateZh, ['从 0.3.0 升级到 0.10.0', '从上游 Reasonix Studio 导入', '从已撤包的 0.9.0 回退到 0.3.0', 'reasonix-rs import --from ~/.reasonix', '%LOCALAPPDATA%\\Reasonix Studio (Rust)', '~/.reasonix-rs', '一次性手动升级', '0.3.0 的更新器不会被喂 0.10.0', '应用内自动更新', 'identifier 已经变过', '确认新版本能打开会话后再删']],
+  ['en/docs/migrate/index.html', migrateEn, ['Upgrade from 0.3.0 to 0.10.0', 'Import from upstream Reasonix Studio', 'Roll back from the withdrawn 0.9.0 to 0.3.0', 'reasonix-rs import --from ~/.reasonix', '%LOCALAPPDATA%\\Reasonix Studio (Rust)', '~/.reasonix-rs', 'one-time manual upgrade', 'The 0.3.0 updater will not be offered 0.10.0', 'updates happen in-app', 'identifier already changed', 'only after the new build opens your sessions']],
 ]) {
   if (!html) fail(name, 'migration page missing');
   for (const needle of needles) if (!html.includes(needle)) fail(name, `missing migration fact: ${needle}`);
@@ -365,14 +365,20 @@ for (const [name, html, needles] of [
 // No page may keep an upstream identity link or the retired release filter.
 const upstreamPages = [];
 const retiredFilterPages = [];
+const oldInstallDirPages = [];
 for (const [name, html] of htmlByPath) {
   if (html.includes('esengine/DeepSeek-Reasonix')) upstreamPages.push(name);
   if (html.includes('q=studio-v')) retiredFilterPages.push(name);
+  // The Tauri currentUser install lands directly under %LOCALAPPDATA%; the
+  // extra Programs segment was never accurate and must not come back.
+  if (html.includes('Programs' + '\\Reasonix Studio')) oldInstallDirPages.push(name);
 }
 if (upstreamPages.length) fail('upstream links', `pages link to the upstream repository: ${upstreamPages.join(', ')}`);
 if (retiredFilterPages.length) fail('releases filter', `pages still use q=studio-v: ${retiredFilterPages.join(', ')}`);
+if (oldInstallDirPages.length) fail('install dir', `pages still use the Programs\\ install path: ${oldInstallDirPages.join(', ')}`);
 notes.push(`upstream repository links: ${upstreamPages.length} (must be 0)`);
 notes.push(`q=studio-v occurrences: ${retiredFilterPages.length} (must be 0)`);
+notes.push(`programs-segment install path occurrences: ${oldInstallDirPages.length} (must be 0)`);
 
 // Product-identity boundaries for the built output.
 const legacyPathOutsideMigrate = [];
