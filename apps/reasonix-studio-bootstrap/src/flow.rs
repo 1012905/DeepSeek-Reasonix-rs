@@ -185,7 +185,7 @@ pub fn run_with_runner(
         remove_legacy_residuals(&env.programs_dir);
     }
 
-    // Step 4: install the 0.10.0 target.
+    // Step 4: install the Rust target.
     let bootstrap_dir = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|p| p.to_path_buf()))

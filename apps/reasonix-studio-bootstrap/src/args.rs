@@ -22,7 +22,7 @@ pub struct Args {
     pub keep_backup: bool,
     /// Skip the interactive overwrite confirmation (CI and unattended runs).
     pub yes: bool,
-    /// Explicit path to the 0.10.0 bundle; defaults to the sibling installer.
+    /// Explicit path to the Rust bundle; defaults to the sibling installer.
     pub installer: Option<PathBuf>,
     /// Override the home directory (tests and isolated runs).
     pub home: Option<PathBuf>,

@@ -1,6 +1,6 @@
 {
   "name": "reasonix-rs",
-  "version": "0.10.0",
+  "version": "1.0.0",
   "private": true,
   "description": "Rust CLI for Reasonix. Not published on npm yet; install from the release archives.",
   "bin": {

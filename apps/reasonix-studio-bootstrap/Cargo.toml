@@ -1,6 +1,6 @@
 [package]
 name = "reasonix-studio-bootstrap"
-description = "Pre-0.10.0 bootstrap installer: detect, back up, remove legacy Studio, install the Rust target, import sessions"
+description = "Bootstrap installer: detect, back up, remove legacy Studio, install the Rust target, import sessions"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

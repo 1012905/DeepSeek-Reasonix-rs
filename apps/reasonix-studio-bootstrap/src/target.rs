@@ -1,14 +1,14 @@
-//! Identity of the 0.10.0 Rust target and the legacy lines it replaces.
+//! Identity of the Rust target and the legacy lines it replaces.
 //!
 //! These values are the post-rebrand contract: the 0.3.0 / 0.9.0 line shipped
 //! under `com.esengine.reasonix-studio` / `Reasonix Studio`, while the Rust
 //! target uses its own identifier and product name, so same-identifier
 //! in-place upgrade is impossible and this bootstrap is the migration path.
 
-/// 0.10.0 target product name shown in the registry and the start menu.
+/// Rust target product name shown in the registry and the start menu.
 pub const TARGET_PRODUCT_NAME: &str = "Reasonix Studio (Rust)";
 
-/// 0.10.0 target bundle identifier (release contract; not read from the
+/// Rust target bundle identifier (release contract; not read from the
 /// registry at detection time).
 #[allow(dead_code)]
 pub const TARGET_IDENTIFIER: &str = "io.github.1012905.reasonix-rs-studio";

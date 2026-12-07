@@ -1,7 +1,7 @@
 //! Reasonix Studio Rust bootstrap installer.
 //!
 //! Migrates a machine carrying the 0.3.0 / 0.9.0 legacy Studio line onto the
-//! 0.10.0 Rust target without a manual uninstall: detect, back up, remove
+//! Rust target without a manual uninstall: detect, back up, remove
 //! legacy, install target, import sessions, launch, verify, then clean up.
 //!
 //! Flow order is fixed: detect → backup → uninstall → install → import →

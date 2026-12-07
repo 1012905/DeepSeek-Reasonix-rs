@@ -4,7 +4,7 @@
 //
 // Schema (frozen for the Rust updater):
 // {
-//   "version": "0.10.0",
+//   "version": "1.0.0",
 //   "notes": "<notes.md release asset URL>",
 //   "pub_date": "<UTC RFC3339>",
 //   "platforms": {
@@ -22,11 +22,14 @@
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join, basename } from "node:path";
+import { studioVersion } from "./release-version.mjs";
 
-const [dist, version, tag, notesUrl, out] = process.argv.slice(2);
+const [dist, versionArg, tag, notesUrl, out] = process.argv.slice(2);
+// The shipped version is read from tauri.conf.json as the single source; the
+// positional argument stays available for explicit overrides in CI.
+const version = versionArg || studioVersion();
 for (const [name, value] of [
   ["dist", dist],
-  ["version", version],
   ["tag", tag],
   ["notes-url", notesUrl],
   ["out", out],

@@ -8,12 +8,16 @@
 //   node scripts/validate-studio-update-manifest.mjs <manifest-path> <expected-version>
 
 import { readFileSync } from "node:fs";
+import { studioVersion } from "./release-version.mjs";
 
-const [manifestPath, expectedVersion] = process.argv.slice(2);
-if (!manifestPath || !expectedVersion) {
-  console.error("usage: validate-studio-update-manifest.mjs <manifest-path> <expected-version>");
+const [manifestPath, expectedVersionArg] = process.argv.slice(2);
+if (!manifestPath) {
+  console.error("usage: validate-studio-update-manifest.mjs <manifest-path> [expected-version]");
   process.exit(2);
 }
+// Default to the shipped version read from tauri.conf.json; an explicit
+// positional override stays available for tag-driven CI checks.
+const expectedVersion = expectedVersionArg || studioVersion();
 
 let manifest;
 try {
