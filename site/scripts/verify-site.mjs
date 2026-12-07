@@ -197,7 +197,7 @@ else {
   const xml = readFileSync(sitemap, 'utf8');
   const locs = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
   if (!locs.length) fail('sitemap-0.xml', 'no <loc> entries');
-  if (locs.length !== 28) fail('sitemap-0.xml', `expected 28 URLs, found ${locs.length}`);
+  if (locs.length !== 30) fail('sitemap-0.xml', `expected 30 URLs, found ${locs.length}`);
   for (const loc of locs) {
     if (!loc.startsWith(ORIGIN)) fail('sitemap-0.xml', `wrong origin/base: ${loc}`);
     if (/\/zh(\/|$)/.test(loc)) fail('sitemap-0.xml', `legacy alias in sitemap: ${loc}`);
