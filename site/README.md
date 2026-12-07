@@ -16,7 +16,7 @@ site and its docs/changelog rendering.
   `favicon.svg`, `og.png`) and the product screenshots come from the upstream/this repository and are
   used with attribution; the footer links both licences.
 - Nothing on the site is an official upstream release page. 0.9.0 is described as the last release
-  that still contains the Go kernel; 0.10.0 is the pure-Rust line and is not released.
+  that still contains the Go kernel; 1.0.0 is the current pure-Rust line.
 
 ## What is generated
 

@@ -16,7 +16,7 @@ upstream endorsement.
 2. **Prove it is a product, not a landing page for a product** — real screenshots from the
    repository's Playwright baselines, real release history, real version numbers.
 3. **Be honest about the fork** — 0.9.0 was the last release containing the Go kernel and is now
-   withdrawn; 0.3.0 is legacy (rollback only); 0.10.0 is the current pure-Rust line. The upstream repository is linked, not hidden.
+   withdrawn; 0.3.0 is legacy (rollback only); 1.0.0 is the current pure-Rust line. The upstream repository is linked, not hidden.
 4. **Stay in the Reasonix lineage** — same wordmark, Inter + JetBrains Mono, blue→violet accent,
    light/dark via `data-theme`, terminal-flavoured microcopy (`$` kickers). A visitor arriving from
    the former upstream site should recognise the family immediately.
@@ -25,8 +25,8 @@ upstream endorsement.
 6. **Work without JavaScript for reading** — every page is statically rendered; JS only adds copy
    feedback, theme persistence, mobile navigation and hash correction. Scroll
    entrances are CSS view-timelines, not a JS observer.
-7. **Give the 0.9→0.10 cutover one unmistakable image** — a three-line manifesto, a terminal slab
-   labelled `0.10.0-dev`, and a vertical seam between a dim Go past and a rust-coloured Rust future.
+7. **Give the 0.9→1.0 cutover one unmistakable image** — a three-line manifesto, a terminal slab
+   labelled `1.0.0-dev`, and a vertical seam between a dim Go past and a rust-coloured Rust future.
    The static screenshot must carry the idea before any motion.
 
 Non-goals: accounts, pricing, community forum, telemetry, any call to an upstream service. Those
@@ -61,7 +61,7 @@ Landing-page order is fixed and intentional:
 5. capability differences — cache-aware context, permission levels, checkpoints, MCP, extension
    protocol, bring-your-own model key
 6. real screenshots — five win32 baselines with captions
-7. versions — 0.10.0 current Rust, 0.3.0 legacy rollback, 0.9.0 withdrawn, 1.x upstream maintenance
+7. versions — 1.0.0 current Rust, 0.3.0 legacy rollback, 0.9.0 withdrawn, 1.x upstream maintenance
 8. lineage — where this site sits, licence boundary
 9. Registry — signed community content repository, reviewed by PR
 10. Community — bilingual QQ group entry (ID, QR asset, copy control), explicitly not an upstream official group
@@ -140,7 +140,7 @@ light is derived from it. Accent ramp retained from upstream: `#4f9dff` → `#7a
 | `--kernel-bg` | `oklch(0.16 0.008 260)` | same |
 
 **Two signals, one meaning.** Blue remains the interaction/accent colour inherited from upstream.
-Rust orange is reserved for the 0.10 cutover: the third hero line, the `0.10.0` plate, the vertical
+Rust orange is reserved for the 1.0 cutover: the third hero line, the `1.0.0` plate, the vertical
 seam, the section index `em`, and the closing CTA. It is not a second brand colour sprinkled on
 buttons. `--rust-bright` is the on-ink variant; using `--rust` on the near-black band failed WCAG
 (3.67:1), so the ink bands use the brighter mix while light-surface text keeps the darker one.
@@ -224,14 +224,14 @@ authoritative baseline here. No upstream copy was invented.
 The 2026-12 visual pass started from a deliberate reference sweep: Awwwards' design-of-the-day
 index and evaluation criteria, Godly's recent design feed, Land-book's landing-page index (Hatypo
 Studio, Trustly, Granola), and Framer/Webflow developer-tool templates. The result is **one primary
-signature** (the 0.9→0.10 cutover) plus **one supporting device** (numbered index rails), not a
+signature** (the 0.9→1.0 cutover) plus **one supporting device** (numbered index rails), not a
 collection of effects.
 
 | Source | Technique borrowed | Where it is used | Not borrowed |
 | --- | --- | --- | --- |
 | [ExpertCode — Framplates](https://framplates.com/expertcode) | Terminal as the hero's second mass; a **finished frame is readable before any playback**; mono type on warm/dark surfaces; the agent loop is shown as plan → edit → test → merge | Hero terminal slab: `read / ask / edit / test / rewind` rows, a static completed state, a caret as the only motion. The text is labelled “会话片段 · 示意”, not presented as a recorded run. | Course catalogue, pricing, ASCII sunrise, replay button, Claude/Codex branding |
 | [shadcn API hero with terminal](https://www.shadcn-ui-blocks.com/blocks/marketing-pro/developers-sections/api-hero-with-terminal) | Honest command/output shape: the terminal shows the actual kind of data the product handles, not invented benchmark numbers | The hero transcript uses real crate paths (`crates/session/src/lib.rs`) and the real test command (`cargo test -p reasonix-session`); no pass counts, latency or tokens are invented. | Request/response tabs, API-key form, marketing metrics |
-| [Webflow Developers — Mike Birkey](https://www.mikebirkey.com/project/webflow) | Structural grid rails and mono labels as the page's skeleton; a technical surface can be editorial rather than card-heavy | Hero seam at 56.5%, 1px section rules, `$` kickers, huge outlined `0.9 / 0.10` ghosts, section index `01–08`; Product rows are flat ledger entries. | Webflow's logo-grid cascade, nav structure, enterprise messaging |
+| [Webflow Developers — Mike Birkey](https://www.mikebirkey.com/project/webflow) | Structural grid rails and mono labels as the page's skeleton; a technical surface can be editorial rather than card-heavy | Hero seam at 56.5%, 1px section rules, `$` kickers, huge outlined `0.9 / 1.0` ghosts, section index `01–08`; Product rows are flat ledger entries. | Webflow's logo-grid cascade, nav structure, enterprise messaging |
 | [Land-book — Hatypo Studio](https://land-book.com/) | Oversized, tightly-set headline against generous whitespace; `[01]` index labels; one dense mosaic block as contrast to the open hero | The three-line hero manifesto, the section counters, and the dense two-column Product ledger directly after the open hero. | Portfolio grid, project thumbnails, agency tone |
 | [Godly — engineering/measurement grid](https://godly.website/) | Visible measurement lines and a technical coordinate grid used as depth, not decoration; line weight carries the brand | Hero background: 64px horizontal rules, a 1px cutover seam, 56/44px page grid, dashed kernel rail. No line-art logo or oversized illustration is copied. | Blue wireframe letterforms, art-project layouts, WebGL |
 | [Awwwards evaluation criteria](https://www.awwwards.com/about-evaluation/) | Design 40 / usability 30 discipline: a signature is only worth it if the page still reads and performs | One signature + one support device; the ink bands reuse the same tokens; all motion has a static state and a reduced-motion state. | Award-bait scroll-jacking, cursor effects, autoplay reels |
@@ -277,7 +277,7 @@ Earlier references remain in force, with their scope narrowed by the new composi
 - `npm run check:interact` → first Tab focusable, visible focus ring, copy success state, withdrawn
   release panel with no 0.9.0 download, drawer open/focus/inert/Escape at 360/375/390, 44px controls, anchor
   clearance, table/code in-place scrolling, reduced-motion behaviour.
-- Lighthouse 13.7.0, mobile preset, idle-host baseline from PR #279 (re-measure the 0.10 rebuild on an idle host; the local workstation was CPU-saturated during the final pass):
+- Lighthouse 13.7.0, mobile preset, idle-host baseline from PR #279 (re-measure the 1.0 rebuild on an idle host; the local workstation was CPU-saturated during the final pass):
   **home 0.99 Performance / 1.00 Accessibility**, TBT 100 ms, LCP 1.5 s;
   **docs guide 0.97 / 1.00**, TBT 50 ms, LCP 2.1 s. Reports:
   `site-review/lighthouse-mobile-home.report.*` and `.../lighthouse-mobile-docs.report.*`.
@@ -298,7 +298,7 @@ Earlier references remain in force, with their scope narrowed by the new composi
 - The hero terminal is a **labelled illustrative session** (“会话片段 · 示意”), not a recorded
   product run. It uses real crate paths and the real test command shape, but it does not claim
   elapsed time, pass counts or token counts.
-- The giant `0.9 / 0.10` ghost numerals and section indices are decorative (`aria-hidden` on the
+- The giant `0.9 / 1.0` ghost numerals and section indices are decorative (`aria-hidden` on the
   field; counters are CSS-generated). Their contrast is intentionally below text thresholds because
   they are not information-bearing; the same facts are in the H1, plates and index labels.
 - Dark mode is verified by screenshot and computed contrast, not by a designer's eye on a calibrated
