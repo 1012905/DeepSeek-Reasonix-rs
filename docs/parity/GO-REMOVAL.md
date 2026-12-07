@@ -59,9 +59,9 @@ when the subject itself is deleted, and the reason is recorded here.
 | repolint: `css-size`, `css-important` | `desktop-tauri/src/styles` | port to `cargo xtask lint`; both budgets are carried into the same baseline |
 | repolint: `build-artifact`, `temp-dir`, `flat-view` | Go commands, Go test AST, Go AST | retire with the subject: cargo writes into `target/`, so no command drops a binary at the root; the other two are `go/ast` analyses of Go source |
 | repolint: `wire-parity` | Go structs vs desktop TS | port to `cargo xtask lint` with the pairs re-declared against the Rust wire structs; the two directions (sends-but-unreadable, reads-but-unsent) are preserved |
-| repolint: `frontend-parity` | `go/types` controller ports vs frontends | retire: the analysis is `go/types`-based and its subject becomes Rust; no equivalent is claimed, recorded as a known hole until a Rust call-graph gate exists |
+| repolint: `frontend-parity` | `go/types` controller ports vs frontends | replaced by `cargo xtask ports`: a static set comparison of serve `.route(...)` registrations against the `desktop-tauri/src/port` call sites; the undriven-route baseline only shrinks. A true call-graph gate remains a later follow-up |
 | repolint: `refusal-family`, `tag-parity`, `wireconstants` | Rust/TS refusal codes vs Go | retire the Go half, keep the Rust-side typed-code tests that already pin the identities |
-| `covergate` | coverage floors on sensitive Go packages | retire with the subject; the Rust counterpart is a new gate over `crates/safety`, `crates/platform` and `crates/ext` coverage and is a follow-up, not part of this plan |
+| `covergate` | coverage floors on sensitive Go packages | replaced by `cargo xtask coverage --check` over `crates/safety`, `crates/platform` and `crates/ext`, fed by the scheduled `coverage` workflow's LCOV report and the floors in `xtask/coverage-baseline.json` |
 | `pricecheck` | vendor pages vs `internal/contract/pricing/rates.go` | port to `cargo xtask pricecheck` against `crates/contract/src/pricing/rates.rs`; stays out of CI, as today |
 | `make acp-conformance` | drives the Go `bin/reasonix` | repoint at the Rust `target/release/reasonix` binary |
 | `make lint-go`, `lint-install`, `lint-cross`, `lint-update`, `coverage-gate` | Go toolchain | delete the targets; `make lint` becomes `cargo xtask lint` plus clippy |
@@ -130,6 +130,3 @@ the exact tree to restore.
 - The conformance harness probes `session/prompt` and skips turn-driven cases
   while it answers `-32601`; the ACP session/prompt lane removes the
   probe-skips once the turn machine lands.
-- A Rust coverage gate over the sensitive crates, replacing `covergate`.
-- A Rust call-graph frontend-parity gate, replacing the retired `go/types`
-  one.

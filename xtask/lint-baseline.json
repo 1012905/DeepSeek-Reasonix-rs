@@ -4,26 +4,26 @@
     "css-important": 116,
     "css-size": 8706,
     "doc-language": 0,
-    "doc-owner": 55,
-    "doc-prose": 5930,
+    "doc-owner": 54,
+    "doc-prose": 5850,
     "file-size": 486,
-    "release-note": 666,
-    "stray-file": 0
+    "release-note": 5,
+    "stray-file": 0,
+    "wire-parity": 0
   },
   "files": {
     ".github/CODEOWNERS": {
       "codeowners": 1
     },
     "CONTRIBUTING.md": {
-      "doc-owner": 1,
-      "doc-prose": 1
+      "doc-owner": 1
     },
     "OPEN_QUESTIONS.md": {
       "doc-owner": 1,
       "doc-prose": 14
     },
     "REASONIX.md": {
-      "doc-prose": 90
+      "doc-prose": 38
     },
     "SECURITY.md": {
       "doc-owner": 1,
@@ -47,7 +47,7 @@
     },
     "docs/ACP.md": {
       "doc-owner": 1,
-      "doc-prose": 13
+      "doc-prose": 12
     },
     "docs/BILLING.md": {
       "doc-owner": 1,
@@ -85,7 +85,7 @@
       "doc-prose": 6
     },
     "docs/PLUGIN_PACKAGES.md": {
-      "doc-prose": 102
+      "doc-prose": 99
     },
     "docs/REASONING_LANGUAGE.md": {
       "doc-owner": 1,
@@ -105,10 +105,6 @@
     "docs/SPEC.md": {
       "doc-owner": 1,
       "doc-prose": 325
-    },
-    "docs/THEME_ASSETS.md": {
-      "doc-owner": 1,
-      "doc-prose": 2
     },
     "docs/THEME_PACK.md": {
       "doc-owner": 1,
@@ -222,7 +218,7 @@
     },
     "docs/parity/LEDGER.md": {
       "doc-owner": 1,
-      "doc-prose": 10
+      "doc-prose": 9
     },
     "docs/profile-config.md": {
       "doc-owner": 1
@@ -251,80 +247,15 @@
     "release-notes/studio/0.3.0.md": {
       "release-note": 5
     },
-    "release-notes/studio/2.0.0.md": {
-      "release-note": 29
-    },
-    "release-notes/studio/2.1.0.md": {
-      "release-note": 25
-    },
-    "release-notes/studio/2.10.0.md": {
-      "release-note": 46
-    },
-    "release-notes/studio/2.11.0.md": {
-      "doc-prose": 1,
-      "release-note": 75
-    },
-    "release-notes/studio/2.12.0.md": {
-      "doc-prose": 3,
-      "release-note": 35
-    },
-    "release-notes/studio/2.13.0.md": {
-      "release-note": 23
-    },
-    "release-notes/studio/2.14.0.md": {
-      "doc-prose": 3,
-      "release-note": 53
-    },
-    "release-notes/studio/2.14.1.md": {
-      "release-note": 7
-    },
-    "release-notes/studio/2.15.0.md": {
-      "doc-prose": 4,
-      "release-note": 43
-    },
-    "release-notes/studio/2.16.0.md": {
-      "doc-prose": 3,
-      "release-note": 47
-    },
-    "release-notes/studio/2.17.0.md": {
-      "doc-prose": 4,
-      "release-note": 26
-    },
-    "release-notes/studio/2.2.0.md": {
-      "release-note": 26
-    },
-    "release-notes/studio/2.3.0.md": {
-      "release-note": 30
-    },
-    "release-notes/studio/2.4.0.md": {
-      "release-note": 45
-    },
-    "release-notes/studio/2.5.0.md": {
-      "release-note": 29
-    },
-    "release-notes/studio/2.6.0.md": {
-      "release-note": 31
-    },
-    "release-notes/studio/2.7.0.md": {
-      "release-note": 26
-    },
-    "release-notes/studio/2.8.0.md": {
-      "doc-prose": 1,
-      "release-note": 37
-    },
-    "release-notes/studio/2.9.0.md": {
-      "doc-prose": 1,
-      "release-note": 28
-    },
     "workers/accounts/README.md": {
       "doc-owner": 1,
       "doc-prose": 4
     },
-    "workers/remote/README.md": {
-      "doc-owner": 1
-    },
     "workers/crash-report/src/index.ts": {
       "file-size": 486
+    },
+    "workers/remote/README.md": {
+      "doc-owner": 1
     }
   }
 }

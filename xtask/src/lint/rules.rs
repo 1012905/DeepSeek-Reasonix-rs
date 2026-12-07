@@ -910,10 +910,21 @@ fn change_reference(text: &str) -> bool {
     false
 }
 
+/// Archived Go-era notes under `release-notes/<line>/archive/` are history,
+/// not maintained release candidates, so the doc rules do not lint them.
+fn is_archived_note(rel: &str) -> bool {
+    rel.strip_prefix("release-notes/")
+        .is_some_and(|rest| rest.split('/').next() == Some("archive") || rest.contains("/archive/"))
+}
+
 fn check_docs(root: &Path, files: &[String], owners: Option<&[OwnerRule]>) -> Vec<Finding> {
     let mut out = Vec::new();
     for rel in files {
-        if !rel.ends_with(".md") || rel.starts_with("benchmarks/") || has_skip_segment(rel) {
+        if !rel.ends_with(".md")
+            || rel.starts_with("benchmarks/")
+            || has_skip_segment(rel)
+            || is_archived_note(rel)
+        {
             continue;
         }
         let Ok(data) = fs::read_to_string(root.join(rel)) else {
