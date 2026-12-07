@@ -27,7 +27,7 @@ import type { PaneView } from "../state/paneview";
 import type { AgentPort, ProviderSetup } from "../port/port";
 import type { RemoteAsk as RemoteAskQuestion } from "../port/remote";
 import { useFirstRunRead, useLaunchHealth } from "./launchhealth";
-import { onRoomWidth } from "./viewport";
+import { folded, onFolds, onRoomWidth } from "./viewport";
 import { useAddWorkspace } from "./addws";
 import { useEscape } from "./dismiss";
 import { onShowsSessionTabsChange, showsSessionTabs } from "../state/prefs";
@@ -81,7 +81,11 @@ export default defineComponent((props: Props) => {
   // and resume write through this one record, not two failure paths.
   const openFailure = ref<{ reason: string; root?: string; sessionPath?: string } | null>(null);
   const busy = ref(true);
-  const rail = ref(true);
+  // A phone-width window turns the workspace rail into a drawer: it starts
+  // folded off canvas until the nav toggle opens it, and closes once a session
+  // is picked.
+  const narrow = ref(folded("phone"));
+  const rail = ref(!narrow.value);
   const railW = ref(widthOf(RAIL));
   // The column a docked browser occupies. A remembered width like the rail's,
   // not zero: the docked grid reads it as `--dock-open`, and a pane docked at
@@ -242,6 +246,14 @@ export default defineComponent((props: Props) => {
     forceGuide.value = true;
   }
 
+  /** Put the guide off for this launch: the deferred branch in firstRunScreen
+   *  lands on the application without waiting for a configured provider. */
+  function deferGuide() {
+    deferred.value = true;
+    welcomeSeen.value = true;
+    forceGuide.value = false;
+  }
+
   function openRemotes() {
     remotesOpen.value = true;
   }
@@ -318,6 +330,28 @@ export default defineComponent((props: Props) => {
     }
   }
 
+  /** Re-read the host's setup verdict after the guide ends. The boot-time read
+   *  answers once at mount; a guide that just saved a provider has to be judged
+   *  against the fresh answer, or a now-configured machine lands back here. */
+  async function refreshSetup(): Promise<void> {
+    const port = machinePort.value;
+    if (!port) {
+      setupRequired.value = true;
+      return;
+    }
+    try {
+      const v = await port.providerSetup();
+      setupState.value = v;
+      if (v) {
+        setupRequired.value = v.required;
+        return;
+      }
+      await applySetupFallback();
+    } catch {
+      await applySetupFallback();
+    }
+  }
+
   /** The guide is over. It may have opened a project, which is a runtime this
    *  window did not have before, so the list is re-read rather than trusted. */
   async function finishGuide(result: { projectRoot?: string }): Promise<void> {
@@ -325,6 +359,7 @@ export default defineComponent((props: Props) => {
     deferred.value = false;
     welcomeSeen.value = true;
     await refresh();
+    await refreshSetup();
     if (result.projectRoot && runtimes.value.length === 0) {
       await startConversation();
     }
@@ -371,9 +406,17 @@ export default defineComponent((props: Props) => {
       // Re-clicking an open conversation returns its pane to the reading view,
       // the way opening it fresh lands there.
       requestView(held.id, "flow");
+      closeRailOnNarrow();
       return;
     }
     await openPane({ sessionPath: path });
+    closeRailOnNarrow();
+  }
+
+  // On a phone-width window the rail is a drawer over the main area; picking a
+  // conversation puts the composer back in reach, so the drawer folds away.
+  function closeRailOnNarrow() {
+    if (narrow.value) rail.value = false;
   }
 
   /** Opening a pane by workspace and session file. A branch lands here with the
@@ -544,6 +587,7 @@ export default defineComponent((props: Props) => {
   let stopTabs: (() => void) | undefined;
   let stopAsk: (() => void) | undefined;
   let stopTerminal: (() => void) | undefined;
+  let stopFolds: (() => void) | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
   // The guide is a first-run question this machine answers, so it is asked once
   // at mount rather than on every tree change. A machine that cannot answer is
@@ -579,6 +623,12 @@ export default defineComponent((props: Props) => {
     // The docked column may take at most half the room it is drawn in, and the
     // room moves with the window.
     stopRoom = onRoomWidth((width) => { dockMaxW.value = dockMax(width); });
+    stopFolds = onFolds((folds) => {
+      const phone = folds.split(" ").includes("phone");
+      narrow.value = phone;
+      // The drawer starts folded on a phone-width window; the nav toggle opens it.
+      if (phone) rail.value = false;
+    });
     stopTree = props.hub.onTreeChanged(() => { void refresh(); });
     stopTabs = onShowsSessionTabsChange(() => { sessionTabs.value = showsSessionTabs(); });
     // The one subscription a first connect depends on: a question nobody renders
@@ -604,6 +654,7 @@ export default defineComponent((props: Props) => {
     stopTabs?.();
     stopAsk?.();
     stopTerminal?.();
+    stopFolds?.();
     if (timer) clearInterval(timer);
   });
 
@@ -759,6 +810,12 @@ export default defineComponent((props: Props) => {
               })),
         ]),
       ]),
+      narrow.value && rail.value ? h("button", {
+        class: "railveil",
+        type: "button",
+        "aria-label": t("common.close"),
+        onClick: () => { rail.value = false; },
+      }) : null,
       adder.pathOpen ? h("div", { class: "fbk-veil" }, [
         h("form", { class: "fbk", onSubmit: (e: Event) => { e.preventDefault(); const input = (e.target as HTMLFormElement).querySelector("input"); adder.addPath(input?.value ?? ""); } }, [
           h("label", { class: "fbk-hd" }, [h("span", t("app.add_folder"))]),
@@ -832,6 +889,7 @@ export default defineComponent((props: Props) => {
         onDone: (result: { projectRoot?: string }) => void finishGuide(result),
         onError: fail,
         onOpenSettings: (at?: string) => { deferred.value = true; openSettings(at); },
+        onDefer: deferGuide,
       }) : null,
       // A machine already configured but never met: the opening scene, not the
       // key guide. Its start opens the guide; its skip marks the welcome seen.

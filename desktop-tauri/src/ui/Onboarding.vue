@@ -15,6 +15,9 @@ export interface OnboardingProps {
   /** Leave for the model-service settings, at the anchor named when there is
    *  one. The guide is the wrong place to edit an advanced endpoint. */
   onOpenSettings?: (at?: string) => void;
+  /** Put the guide off for this launch: the window goes to the application
+   *  without recording that setup is finished. */
+  onDefer?: () => void;
   /** The step the guide opens on; defaults to the welcome introduction. */
   initialStep?: OnboardingStep;
 }
@@ -210,6 +213,11 @@ async function finish() {
 }
 
 function skip() {
+  if (props.onDefer) {
+    void props.port.markWelcomed().catch(() => {});
+    leave(() => props.onDefer!());
+    return;
+  }
   void finish();
 }
 

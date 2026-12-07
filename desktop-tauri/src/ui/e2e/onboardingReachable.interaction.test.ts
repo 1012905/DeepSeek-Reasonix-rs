@@ -6,12 +6,11 @@
 // key step and the model step, and the "go configure the model service instead"
 // route calls the window's handler with the provider anchor.
 //
-// One thing this file found and records rather than fixes: the guide's own
-// `onOpenSettings` route ("去连接", ConnectNote) is only reachable from the model
-// or project step *while no endpoint has answered*. Every route into those steps
-// in the shipped component sets `found`, so the offer is never drawn. See the
-// last test — it asserts the gap as it stands and will start failing when the
-// route becomes reachable, which is the point.
+// The guide's own `onOpenSettings` route ("去连接", ConnectNote) is only
+// reachable from the model or project step *while no endpoint has answered*.
+// Every route into those steps in the shipped component sets `found`, so the
+// offer is never drawn; the reachable escape route is the deferred skip, which
+// the last test asserts lands on the deferred handler rather than the done one.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mount, type VueWrapper } from "@vue/test-utils";
 import { nextTick } from "vue";
@@ -38,6 +37,7 @@ interface GuideOptions {
   onDone?: (result: { projectRoot?: string }) => void;
   onError?: (e: unknown) => void;
   onOpenSettings?: (at?: string) => void;
+  onDefer?: () => void;
 }
 
 const guide = (opts: GuideOptions = {}) => {
@@ -50,6 +50,7 @@ const guide = (opts: GuideOptions = {}) => {
       onDone: opts.onDone ?? (() => {}),
       onError: opts.onError ?? (() => {}),
       onOpenSettings: opts.onOpenSettings,
+      onDefer: opts.onDefer,
     },
     attachTo: document.body,
   });
@@ -165,44 +166,20 @@ describe("the first-run guide a new person lands on", () => {
     expect(port.markWelcomed).toBeTruthy();
   });
 
-  // ── The gap ────────────────────────────────────────────────────────────────
-  //
-  // Onboarding.vue builds `offer` (which renders ConnectNote, whose button calls
-  // `props.onOpenSettings("providers")`) only when `!found.value`, on the model
-  // or project step. But `found` is set by `connect()` — the only way into the
-  // model step — and the project step is reached from `start()`, which returns
-  // early unless `found` is set. So in the shipped component the offer can never
-  // be non-null, and `onOpenSettings` is dead code from the guide's own screen.
-  // The route a person actually has into the provider settings is the palette
-  // and the panes' own connect note, not the guide.
-  it("never offers its own 'go connect instead' route, because every path to that step already found an endpoint", async () => {
+  // The guide's reachable escape is the deferred skip: it must leave for the
+  // deferred handler so firstRunScreen's deferred branch can land on the app,
+  // instead of walking the completed-guide path that never re-read setup.
+  it("routes the guide's own skip through the deferred escape rather than the done handler", async () => {
     boot();
-    const openSettings = vi.fn();
-    const { wrapper } = guide({ onOpenSettings: openSettings });
+    const onDefer = vi.fn();
+    const onDone = vi.fn();
+    const { wrapper } = guide({ onDefer, onDone });
     await finishSettle();
 
-    expect(wrapper.find('[data-action="onboarding.reopen"]').exists()).toBe(false);
+    await wrapper.get('[data-action="onboarding.skip"]').trigger("click");
+    await settle(300);
 
-    await wrapper.get('[data-action="onboarding.begin"]').trigger("click");
-    await finishSettle();
-    // The step that already asks for a key deliberately has no second "connect".
-    expect(wrapper.find('[data-action="onboarding.reopen"]').exists()).toBe(false);
-
-    await wrapper.get("#onb-key").setValue("sk-test");
-    await wrapper.get('[data-action="onboarding.connect"]').trigger("click");
-    await settle(900);
-    await finishSettle();
-    expect(cardStep(wrapper)).toBe("model");
-    // Found is set by the connect that got here, so the note is still absent.
-    expect(wrapper.find('[data-action="onboarding.reopen"]').exists()).toBe(false);
-
-    await wrapper.get('[data-action="onboarding.start"]').trigger("click");
-    await settle(200);
-    await finishSettle();
-    expect(cardStep(wrapper)).toBe("project");
-    expect(wrapper.find('[data-action="onboarding.reopen"]').exists()).toBe(false);
-
-    // Nothing on the guide's own screen ever reached the handler.
-    expect(openSettings).not.toHaveBeenCalled();
+    expect(onDefer).toHaveBeenCalledTimes(1);
+    expect(onDone).not.toHaveBeenCalled();
   });
 });
