@@ -290,8 +290,8 @@ jobs:
           NOTES_URL: https://github.com/${{ github.repository }}/releases/download/${{ needs.resolve.outputs.tag }}/notes.md
         run: |
           set -euo pipefail
-          node scripts/studio-update-manifest.mjs dist "$VERSION" "$TAG" "$NOTES_URL" dist/latest.json
-          node scripts/validate-studio-update-manifest.mjs dist/latest.json "$VERSION"
+          node scripts/studio-update-manifest.mjs dist "${VERSION#v}" "$TAG" "$NOTES_URL" dist/latest.json
+          node scripts/validate-studio-update-manifest.mjs dist/latest.json "${VERSION#v}"
 
       - name: Publish the GitHub release
         env:
@@ -321,10 +321,12 @@ jobs:
           legacy_index="https://github.com/$REPO/releases/latest/download/versions.json"
           # latest.json must parse and report this release's version.
           curl -fsSL "$latest" -o "$RUNNER_TEMP/latest.json"
-          node scripts/validate-studio-update-manifest.mjs "$RUNNER_TEMP/latest.json" "$VERSION"
+          node scripts/validate-studio-update-manifest.mjs "$RUNNER_TEMP/latest.json" "${VERSION#v}"
           # The retired Go client's index must NOT be published: a 404 keeps
           # old clients from auto-upgrading onto the new application identifier.
-          code="$(curl -s -o /dev/null -w '%{http_code}' "$legacy_index")"
+          # Redirects are followed: a missing asset answers 302 to its own path
+          # first, and only the followed request lands on the 404.
+          code="$(curl -sL -o /dev/null -w '%{http_code}' "$legacy_index")"
           if [ "$code" != "404" ]; then
             echo "::error::versions.json must 404, got HTTP $code"
             exit 1
