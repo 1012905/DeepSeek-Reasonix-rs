@@ -51,7 +51,6 @@ import WorkbenchExplorerHead from "../WorkbenchExplorerHead.vue";
 import WorkbenchFileBar, { type FileMode } from "../WorkbenchFileBar.vue";
 import { documentView, sourceView } from "../document/registry";
 import { documentState, type DocumentViewState } from "../document/viewState";
-import DocumentPreview from "../document/DocumentPreview.vue";
 import WorkbenchFileMenu, { type FileMenu } from "./WorkbenchFileMenu.vue";
 import WorkbenchFileTree from "../WorkbenchFileTree.vue";
 import WorkbenchGit from "./WorkbenchGit.vue";
@@ -60,6 +59,7 @@ import WorkbenchState from "../WorkbenchState.vue";
 import WorkbenchTabOverflow from "../WorkbenchTabOverflow.vue";
 import WorkbenchTerminals from "../terminal/WorkbenchTerminals.vue";
 import type { TextContextMenuRequest } from "../../port/host";
+import DocumentPreview from "../document/DocumentPreview.vue";
 
 const props = defineProps<WorkbenchPanelProps>();
 
