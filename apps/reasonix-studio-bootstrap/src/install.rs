@@ -1,4 +1,4 @@
-//! Installation of the 0.10.0 Rust target into its own install directory.
+//! Installation of the Rust target into its own install directory.
 //!
 //! The installer is either passed explicitly or resolved beside the bootstrap
 //! executable. Silent flags match the installer packaging: NSIS `/S /D=…`,

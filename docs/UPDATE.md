@@ -16,8 +16,8 @@ retired Go client's index.
 ## Scope and rollout
 
 - Auto-update is on by default, but it only applies to the Rust client from
-  `0.10.0` onward.
-- The jump from the retired `0.3.0` Go build to `0.10.0` stays manual: the
+  this release onward.
+- The jump from the retired `0.3.0` Go build to the `1.0.0` Rust release stays manual: the
   application identifier changed, so an automatic upgrade would install a
   second application rather than replace the first.
 - The first check runs about 30 seconds after startup (after the first
@@ -113,14 +113,14 @@ The update catalog is generated after signing:
 
   ```json
   {
-    "version": "0.10.0",
-    "notes": "https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-v0.10.0/notes.md",
-    "pub_date": "2026-12-06T00:00:00Z",
+    "version": "1.0.0",
+    "notes": "https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-v1.0.0/notes.md",
+    "pub_date": "2026-12-07T00:00:00Z",
     "platforms": {
       "windows-x86_64": {
-        "url": "https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-v0.10.0/ReasonixStudio-windows-amd64-installer.exe",
+        "url": "https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-v1.0.0/ReasonixStudio-windows-amd64-installer.exe",
         "sha256": "<64-hex>",
-        "signature": "https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-v0.10.0/ReasonixStudio-windows-amd64-installer.exe.minisig",
+        "signature": "https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-v1.0.0/ReasonixStudio-windows-amd64-installer.exe.minisig",
         "size": 0
       }
     }
@@ -156,7 +156,7 @@ from seeing a newer entry.
 
 Why the index is withheld:
 
-- If `0.10.0` were listed, a `0.3.0` client would be offered the upgrade.
+- If this Rust release were listed, a `0.3.0` client would be offered the upgrade.
 - The application identifier changed. That upgrade would install a second
   application instead of replacing the first.
 - The release line therefore does **not** publish a `versions.json` asset at

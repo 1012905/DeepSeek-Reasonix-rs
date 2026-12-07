@@ -14,7 +14,7 @@ use crate::target::{
 pub enum ProductKind {
     /// Our 0.3.0 / 0.9.0 legacy line; removable by default.
     OursLegacy,
-    /// The 0.10.0 Rust target already installed.
+    /// The Rust target already installed.
     OursTarget,
     /// Upstream esengine original; untouched unless `--remove-upstream`.
     Upstream,

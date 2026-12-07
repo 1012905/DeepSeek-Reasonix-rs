@@ -50,7 +50,7 @@ You pick the model: a DeepSeek preset is built in, any OpenAI-compatible service
 Download, add a model key, open a project. New here? Start with the Studio desktop app.
 
 > [!WARNING]
-> The 0.9.0 binaries have been withdrawn; please use 0.10.0 or a later release.
+> The 0.9.0 binaries have been withdrawn; please use 1.0.0 or a later release.
 
 1. Download and install the desktop app, Reasonix Studio, from this
    repository's [releases](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=Reasonix+Studio) — every `studio-v*` tag packages
@@ -99,7 +99,7 @@ Reasonix ships on two lines. See the [version roadmap announcement](https://gith
 Valuable fixes, tests and behaviour from 1.x are reviewed one by one and ported
 or reimplemented on 2.x where they fit the new architecture.
 
-- [Moving from 1.x to 2.x](./docs/MIGRATION.md) (provided with 0.10.0): what the two lines share, and
+- [Moving from 1.x to 2.x](./docs/MIGRATION.md) (provided with 1.0.0): what the two lines share, and
   how to run both on one machine without losing sessions.
 - [2.x roadmap](./docs/ROADMAP.md): what 2.x still has to deliver, how it ships,
   and the decisions still open.
@@ -132,7 +132,7 @@ Studio, and ACP hosts all run the same local Reasonix engine.
 
 Download the package for your platform from the latest
 [Studio release](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=Reasonix+Studio)
-(tagged `studio-v0.*`; the current release is `studio-v0.10.0`):
+(tagged `studio-v*`; the current release is `studio-v1.0.0`):
 
 | Platform | Package | Architecture |
 | --- | --- | --- |
@@ -141,13 +141,13 @@ Download the package for your platform from the latest
 | Linux | `.deb`, `.rpm`, or `.AppImage` (download only) | x64 (`amd64`) / ARM64 (`arm64`, aarch64) |
 
 > [!NOTE]
-> There is no automatic upgrade from 0.9.0 (including the upstream build): reinstall 0.10.0 and use the first-launch import wizard, or run `reasonix-rs import --from ~/.reasonix` to migrate your previous config and sessions.
+> There is no automatic upgrade from 0.9.0 (including the upstream build): reinstall 1.0.0 and use the first-launch import wizard, or run `reasonix-rs import --from ~/.reasonix` to migrate your previous config and sessions.
 >
 > This release changes the user-facing identity: app identifier `io.github.1012905.reasonix-rs-studio`, install directory `%LOCALAPPDATA%\Reasonix Studio (Rust)`, data directory `~/.reasonix-rs`, CLI binary `reasonix-rs`.
 
-0.10.0 is current and 0.9.0 is withdrawn. 0.3.0 is the only manual bridge:
+1.0.0 is current and 0.9.0 is withdrawn. 0.3.0 is the only manual bridge:
 install it first for a working build on the old `~/.reasonix` layout, then
-0.10.0 over it — the bootstrap installer overwrites, keeps a backup, and
+1.0.0 over it — the bootstrap installer overwrites, keeps a backup, and
 removes it once the new build starts. Pipeline: [docs](./docs/STUDIO_RELEASE.md).
 
 Every package carries a `.minisig` signature and the release has `SHA256SUMS`.
