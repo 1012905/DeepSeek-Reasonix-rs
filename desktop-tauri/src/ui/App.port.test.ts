@@ -90,4 +90,15 @@ describe("window and conversation Vue port contracts", () => {
     expect(app).toContain("sw.cancel()");
     expect(app).toContain("startConversation(root)");
   });
+  it("App failure card renders a primary configure-model button that opens the setup guide", () => {
+    // The session-open failure card must offer a way to add a model instead of
+    // leaving retry/new-session/add-folder as the only actions. The button lives
+    // in the `openFailure` empty pane and hands off to the onboarding guide.
+    const app = script("App");
+    expect(app).toContain('"data-open-failure"');
+    expect(app).toContain('"setup.configure-model"');
+    expect(app).toContain('"app.configure_model"');
+    expect(app).toContain('"data-primary"');
+    expect(app).toContain("openGuideForSetup");
+  });
 });
