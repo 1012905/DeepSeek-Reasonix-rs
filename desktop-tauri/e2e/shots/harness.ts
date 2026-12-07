@@ -25,6 +25,12 @@ export interface Shot {
   pack?: "tide";
   /** Leave the preferences sheet open for the shot. */
   settingsOpen?: boolean;
+  /** Open the preferences sheet on this section instead of the home page. */
+  settingsSection?: string;
+  /** Drive the onboarding guide to this step instead of leaving it. */
+  guideStep?: "welcome" | "connect" | "model" | "project";
+  /** Render the shell in a phone-width viewport (390×844). */
+  narrow?: boolean;
 }
 
 /**
@@ -39,6 +45,17 @@ export const SHOTS: Shot[] = [
   { name: "shell-bg-pack-dark", theme: "dark", pack: "tide" },
   { name: "preferences-dark", theme: "dark", settingsOpen: true },
   { name: "preferences-light", theme: "light", settingsOpen: true },
+  // Guide steps: welcome, connect, model, project.
+  { name: "guide-welcome-light", theme: "light", guideStep: "welcome" },
+  { name: "guide-connect-light", theme: "light", guideStep: "connect" },
+  { name: "guide-model-light", theme: "light", guideStep: "model" },
+  { name: "guide-project-light", theme: "light", guideStep: "project" },
+  // Representative settings pages beyond the preferences home.
+  { name: "settings-model-light", theme: "light", settingsSection: "model" },
+  { name: "settings-network-light", theme: "light", settingsSection: "network" },
+  // Phone-width shell and a session flow with tool cards.
+  { name: "narrow-shell-light", theme: "light", narrow: true },
+  { name: "session-flow-light", theme: "light" },
 ];
 
 /**
@@ -46,9 +63,14 @@ export const SHOTS: Shot[] = [
  * language/theme, and a freeze stylesheet. The function is serialized into the
  * page context, so it closes over nothing from this module.
  */
-export async function installBootScript(page: Page, theme: ShotTheme): Promise<void> {
+export async function installBootScript(
+  page: Page,
+  theme: ShotTheme,
+  opts: { configured?: boolean } = {},
+): Promise<void> {
+  const configured = opts.configured ?? true;
   await page.addInitScript(
-    ({ theme, lang, fixed }: { theme: ShotTheme; lang: string; fixed: string }) => {
+    ({ theme, lang, fixed, configured }: { theme: ShotTheme; lang: string; fixed: string; configured: boolean }) => {
       // Freeze the clock: relative timestamps do not drift between runs.
       const FIXED = Date.parse(fixed);
       const RealDate = Date;
@@ -75,11 +97,12 @@ export async function installBootScript(page: Page, theme: ShotTheme): Promise<v
       };
 
       // Persisted preferences the boot reads before first paint. The configured
-      // flag is a fixture seam that keeps the first-run guide off the shell shot.
+      // flag is a fixture seam that keeps the first-run guide off the shell shot;
+      // guide shots leave it unset so the onboarding stage stays up.
       try {
         localStorage.setItem("rx-theme", theme);
         localStorage.setItem("rx-lang", lang);
-        localStorage.setItem("rx-mock-configured", "1");
+        if (configured) localStorage.setItem("rx-mock-configured", "1");
       } catch {
         /* storage unavailable: defaults stand */
       }
@@ -105,7 +128,7 @@ export async function installBootScript(page: Page, theme: ShotTheme): Promise<v
       if (document.documentElement) inject();
       else document.addEventListener("DOMContentLoaded", inject);
     },
-    { theme, lang: "en", fixed: FIXED_TIME },
+    { theme, lang: "en", fixed: FIXED_TIME, configured },
   );
 }
 
@@ -149,6 +172,28 @@ export async function openSettings(page: Page): Promise<void> {
 export async function closeSettings(page: Page): Promise<void> {
   await page.locator('[data-action="settings.close"]').click();
   await page.waitForSelector(".prefs", { state: "detached", timeout: 10_000 });
+  await settle(page);
+}
+
+/** Drive the onboarding guide to a named step. The welcome step is where the
+ *  boot lands; each further step follows the same controls a person uses. */
+export async function driveGuideStep(page: Page, step: NonNullable<Shot["guideStep"]>): Promise<void> {
+  if (step === "welcome") return;
+  await page.locator('[data-action="onboarding.begin"]').click();
+  await settle(page);
+  if (step === "connect") return;
+  await page.locator("#onb-key").fill("sk-shot-fixture");
+  await page.locator('[data-action="onboarding.connect"]').click();
+  await settle(page);
+  if (step === "model") return;
+  await page.locator('[data-action="onboarding.start"]').click();
+  await settle(page);
+}
+
+/** Open the preferences sheet and jump to one section page. */
+export async function openSection(page: Page, section: string): Promise<void> {
+  await openSettings(page);
+  await page.locator(`[data-action="settings.section"][data-value="${section}"]`).first().click();
   await settle(page);
 }
 

@@ -129,7 +129,8 @@ const SHELL_HINT: Record<string, string> = {
 
 const tagHint = (tool: Tool) => {
   const ex = tool.execution;
-  return ex?.kind === "shell" && ex.shell ? SHELL_HINT[ex.shell] : undefined;
+  const hint = ex?.kind === "shell" && ex.shell ? SHELL_HINT[ex.shell] : undefined;
+  return hint ? t(hint) : undefined;
 };
 
 // Only the categories the spec gives a colour to; the rest stay neutral.
@@ -312,7 +313,7 @@ export const ToolCard = defineComponent({
     // A write's payload streams as arguments, and the provider only reports how
     // many characters have landed; the JSON is unparseable until the last one.
     const streaming = computed(() => props.running && !props.tool.args && (props.tool.argChars ?? 0) > 0);
-    const arg = computed(() => (props.tool.name === "todo_write" ? "" : streaming.value ? `${tokens(props.tool.argChars!)} 字符` : shortArgs(props.tool.args ?? "")));
+    const arg = computed(() => (props.tool.name === "todo_write" ? "" : streaming.value ? t("{n} 字符", { n: tokens(props.tool.argChars!) }) : shortArgs(props.tool.args ?? "")));
     const bad = computed(() => toolFailed(props.tool));
     const badLabel = computed(() => toolFailureLabel(props.tool));
     const refusal = computed(() => toolRefusalReason(props.tool));
