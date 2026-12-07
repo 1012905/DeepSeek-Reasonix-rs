@@ -17,8 +17,8 @@ const title = lang === 'zh'
   ? `${productName} — 终端、桌面、浏览器、DeepSeek Harness 里都能用的开源编程助手`
   : `${productName} — an open-source coding agent for your terminal, desktop, browser and DeepSeek Harness`;
 const description = lang === 'zh'
-  ? `${productName} 0.10.0 是当前版本。已装 0.3.0 的用户双击安装包即可完成一次性手动升级；0.10.0 之后改用应用内自动更新。数据目录 ${dataHome}，可与上游 Reasonix Studio 并存。`
-  : `${productName} 0.10.0 is the current release. If you are on 0.3.0, double-click the installer for the one-time manual upgrade; from 0.10.0 onward, updates happen in-app. Data lives in ${dataHome}; it coexists with upstream Reasonix Studio.`;
+  ? `${productName} 1.0.0 是当前版本。已装 0.3.0 的用户双击安装包即可完成一次性手动升级；1.0.0 之后改用应用内自动更新。数据目录 ${dataHome}，可与上游 Reasonix Studio 并存。`
+  : `${productName} 1.0.0 is the current release. If you are on 0.3.0, double-click the installer for the one-time manual upgrade; from 1.0.0 onward, updates happen in-app. Data lives in ${dataHome}; it coexists with upstream Reasonix Studio.`;
 ---
 
 <Base title={title} description={description} lang={lang} path="">
@@ -27,7 +27,7 @@ const description = lang === 'zh'
     <section class="hero hero-cut">
       <div class="hero-field" aria-hidden="true">
         <span class="hero-ghost hero-ghost--go">0.9</span>
-        <span class="hero-ghost hero-ghost--rust">0.10</span>
+        <span class="hero-ghost hero-ghost--rust">1.0</span>
         <span class="hero-seam"></span>
         <span class="hero-scan"></span>
       </div>
@@ -41,16 +41,16 @@ const description = lang === 'zh'
           <span class="hero-stamp"><span class="l-en">Kernel cutover</span><span class="l-zh">内核交接</span></span>
         </div>
         <h1 class="reveal" style="--d:0.06s">
-          <span class="l-en">{productName}.<br /><span class="hero-dim">Go ends at 0.9.</span><br /><span class="hero-rust">Pure Rust is here at 0.10.</span></span>
-          <span class="l-zh">{productName}。<br /><span class="hero-dim">Go 止于 0.9。</span><br /><span class="hero-rust">纯 Rust 已到 0.10。</span></span>
+          <span class="l-en">{productName}.<br /><span class="hero-dim">Go ends at 0.9.</span><br /><span class="hero-rust">Pure Rust is here at 1.0.</span></span>
+          <span class="l-zh">{productName}。<br /><span class="hero-dim">Go 止于 0.9。</span><br /><span class="hero-rust">纯 Rust 已到 1.0。</span></span>
         </h1>
         <p class="sub reveal" style="--d:0.1s">
-          <span class="l-en">It reads your project, edits files and runs commands and tests — in your terminal, desktop, browser and DeepSeek Harness. 0.10.0 is current. From 0.3.0 it is a one-time manual upgrade; after that, updates arrive in-app. Data lives in <code>{dataHome}</code>.</span>
-          <span class="l-zh">读你的项目、改文件、跑命令和测试——终端、桌面、浏览器与 DeepSeek Harness 接的是同一个本地引擎。0.10.0 是当前版本。从 0.3.0 过来是一次性手动升级，之后在应用内自动更新。数据在 <code>{dataHome}</code>。</span>
+          <span class="l-en">It reads your project, edits files and runs commands and tests — in your terminal, desktop, browser and DeepSeek Harness. 1.0.0 is current. From 0.3.0 it is a one-time manual upgrade; after that, updates arrive in-app. Data lives in <code>{dataHome}</code>.</span>
+          <span class="l-zh">读你的项目、改文件、跑命令和测试——终端、桌面、浏览器与 DeepSeek Harness 接的是同一个本地引擎。1.0.0 是当前版本。从 0.3.0 过来是一次性手动升级，之后在应用内自动更新。数据在 <code>{dataHome}</code>。</span>
         </p>
         <div class="hero-actions reveal" style="--d:0.14s">
           <a class="btn btn-dark" href={studioReleasesUrl}>
-            <span class="l-en">Download 0.10.0 installer <span aria-hidden="true">→</span></span><span class="l-zh">下载 0.10.0 安装包 <span aria-hidden="true">→</span></span>
+            <span class="l-en">Download 1.0.0 installer <span aria-hidden="true">→</span></span><span class="l-zh">下载 1.0.0 安装包 <span aria-hidden="true">→</span></span>
           </a>
           <a class="btn btn-ghost" href={href(lang, 'docs/guide/')}>
             <span class="l-en">Read the guide <span aria-hidden="true">→</span></span><span class="l-zh">读使用指南 <span aria-hidden="true">→</span></span>
@@ -64,7 +64,7 @@ const description = lang === 'zh'
         <figure class="hero-term reveal" style="--d:0.18s">
           <div class="ht-bar">
             <span class="ht-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-            <span class="ht-file">reasonix-rs — 0.10.0-dev</span>
+            <span class="ht-file">reasonix-rs — 1.0.0-dev</span>
             <span class="ht-badge">RUST</span>
           </div>
           <div class="ht-body" aria-hidden="true">
@@ -86,14 +86,14 @@ const description = lang === 'zh'
         <div class="kernel-rail reveal" style="--d:0.2s">
           <span class="kr-side kr-go"><b>0.9.0</b><span><span class="l-en">Go kernel · last release</span><span class="l-zh">Go 内核 · 最后一代</span></span></span>
           <span class="kr-track" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
-          <span class="kr-side kr-rust"><b>0.10.0</b><span><span class="l-en">Rust kernel · current</span><span class="l-zh">Rust 内核 · 当前版本</span></span></span>
+          <span class="kr-side kr-rust"><b>1.0.0</b><span><span class="l-en">Rust kernel · current</span><span class="l-zh">Rust 内核 · 当前版本</span></span></span>
         </div>
 
         <div class="install-panel release-dock reveal" id="install" style="--d:0.14s">
           <div class="release-alert">
             <div class="ra-copy">
               <span class="ra-kicker"><span class="l-en">Current release</span><span class="l-zh">当前该装哪个</span></span>
-              <p><span class="l-en"><b>0.10.0 is current. 0.3.0 is legacy, for rollback only. 0.9.0 is withdrawn.</b></span><span class="l-zh"><b>0.10.0 是当前版本。0.3.0 仅作回退（Legacy）；0.9.0 已撤包。</b></span></p>
+              <p><span class="l-en"><b>1.0.0 is current. 0.3.0 is legacy, for rollback only. 0.9.0 is withdrawn.</b></span><span class="l-zh"><b>1.0.0 是当前版本。0.3.0 仅作回退（Legacy）；0.9.0 已撤包。</b></span></p>
             </div>
           </div>
 
@@ -102,10 +102,10 @@ const description = lang === 'zh'
               <span class="ro-ver">{currentVersion}</span>
               <span class="pill current"><span class="l-en">Current · Rust</span><span class="l-zh">当前版本 · Rust</span></span>
             </div>
-            <h2 class="install-title"><span class="l-en">Download the Reasonix Studio 0.10.0 (Rust) installer</span><span class="l-zh">下载 Reasonix Studio 0.10.0 (Rust) 安装包</span></h2>
+            <h2 class="install-title"><span class="l-en">Download the Reasonix Studio 1.0.0 (Rust) installer</span><span class="l-zh">下载 Reasonix Studio 1.0.0 (Rust) 安装包</span></h2>
             <p class="im-hint"><span class="l-en">Already on 0.3.0? Double-click it. The installer backs up your data, uninstalls the old build and imports your sessions.</span><span class="l-zh">已装 0.3.0？双击即可，安装器会自动备份数据、卸载旧版、导入会话。</span></p>
             <a class="btn btn-dark install-main" href={studioReleasesUrl}>
-              <span class="l-en">Download Reasonix Studio 0.10.0 (Rust) installer <span aria-hidden="true">→</span></span><span class="l-zh">下载 Reasonix Studio 0.10.0 (Rust) 安装包 <span aria-hidden="true">→</span></span>
+              <span class="l-en">Download Reasonix Studio 1.0.0 (Rust) installer <span aria-hidden="true">→</span></span><span class="l-zh">下载 Reasonix Studio 1.0.0 (Rust) 安装包 <span aria-hidden="true">→</span></span>
             </a>
             <p class="im-path"><span class="l-en">Windows: <code>{windowsInstallDir}</code> · Data: <code>{dataHome}</code> · each product keeps its own install directory.</span><span class="l-zh">Windows 安装到 <code>{windowsInstallDir}</code> · 数据在 <code>{dataHome}</code> · 与上游各用各的安装目录。</span></p>
           </div>
@@ -115,7 +115,7 @@ const description = lang === 'zh'
             <ol>
               <li><span class="l-en">Back up <code>~/.reasonix</code> (Windows: <code>%APPDATA%\reasonix</code>).</span><span class="l-zh">备份 <code>~/.reasonix</code>（Windows 为 <code>%APPDATA%\reasonix</code>）。</span></li>
               <li><span class="l-en">Uninstall 0.3.0.</span><span class="l-zh">卸载 0.3.0。</span></li>
-              <li><span class="l-en">Install the 0.10.0 package above.</span><span class="l-zh">安装上面的 0.10.0 安装包。</span></li>
+              <li><span class="l-en">Install the 1.0.0 package above.</span><span class="l-zh">安装上面的 1.0.0 安装包。</span></li>
               <li><span class="l-en">On first launch choose Import from 0.3.0.</span><span class="l-zh">首次启动选择“从 0.3.0 导入”。</span></li>
             </ol>
             <p><span class="l-en">Full rollback and import detail: <a href={href(lang, 'docs/migrate/')}>migration guide →</a></span><span class="l-zh">完整回退与导入说明：<a href={href(lang, 'docs/migrate/')}>迁移指南 →</a></span></p>
@@ -140,7 +140,7 @@ const description = lang === 'zh'
             </div>
           </div>
 
-          <p class="release-note"><span class="l-en"><b>0.3.0 → 0.10.0 is a one-time manual upgrade. From 0.10.0 onward, the app updates itself in-app.</b> Already on 0.9.0? Follow the <a href={href(lang, 'docs/migrate/')}>rollback steps</a>. The download button opens this repository's Releases list; once 0.10.0 is published, pick <code>studio-v0.10.0</code> from it.</span><span class="l-zh"><b>0.3.0 → 0.10.0 是一次性手动升级；0.10.0 之后，应用内自动更新。</b>还在 0.9.0？按<a href={href(lang, 'docs/migrate/')}>回退步骤</a>处理。下载按钮打开本仓库的 Releases 列表；0.10.0 发布后，在列表中选择 <code>studio-v0.10.0</code>。</span></p>
+          <p class="release-note"><span class="l-en"><b>0.3.0 → 1.0.0 is a one-time manual upgrade. From 1.0.0 onward, the app updates itself in-app.</b> Already on 0.9.0? Follow the <a href={href(lang, 'docs/migrate/')}>rollback steps</a>. The download button opens this repository's Releases list; once 1.0.0 is published, pick <code>studio-v1.0.0</code> from it.</span><span class="l-zh"><b>0.3.0 → 1.0.0 是一次性手动升级；1.0.0 之后，应用内自动更新。</b>还在 0.9.0？按<a href={href(lang, 'docs/migrate/')}>回退步骤</a>处理。下载按钮打开本仓库的 Releases 列表；1.0.0 发布后，在列表中选择 <code>studio-v1.0.0</code>。</span></p>
         </div>
       </div>
     </section>
@@ -301,7 +301,7 @@ const description = lang === 'zh'
       <div class="wrap">
         <div class="sec-head split reveal">
           <span class="kicker"><span class="l-en">Versions</span><span class="l-zh">版本</span></span>
-          <h2><span class="l-en">0.10.0 is current.<br /><span class="em">0.3.0 is legacy.</span></span><span class="l-zh">0.10.0 是当前版本。<br /><span class="em">0.3.0 仅作回退。</span></span></h2>
+          <h2><span class="l-en">1.0.0 is current.<br /><span class="em">0.3.0 is legacy.</span></span><span class="l-zh">1.0.0 是当前版本。<br /><span class="em">0.3.0 仅作回退。</span></span></h2>
         </div>
         <div class="kernel-split reveal">
           <article class="kernel-plate k-go">
@@ -319,16 +319,16 @@ const description = lang === 'zh'
             <a class="kp-link" href={href(lang, 'changelog/v0.9.0/')}><span class="l-en">Read the 0.9.0 notes →</span><span class="l-zh">读 0.9.0 说明 →</span></a>
           </article>
 
-          <div class="kernel-cut" aria-hidden="true"><span>0.9 → 0.10</span></div>
+          <div class="kernel-cut" aria-hidden="true"><span>0.9 → 1.0</span></div>
 
           <article class="kernel-plate k-rust">
             <div class="kp-top">
-              <span class="kp-no">0.10.0</span>
+              <span class="kp-no">1.0.0</span>
               <span class="pill current"><span class="l-en">Current · Rust</span><span class="l-zh">当前版本 · Rust</span></span>
             </div>
             <p class="kp-kicker">RUST KERNEL / CURRENT</p>
             <h3><span class="l-en">Pure Rust, current release.</span><span class="l-zh">纯 Rust，当前版本。</span></h3>
-            <p class="kp-copy"><span class="l-en">Same four surfaces, one Rust kernel. From 0.3.0 this is a one-time manual upgrade; from 0.10.0 onward the app updates itself in-app.</span><span class="l-zh">同样四种使用形态，换一颗纯 Rust 内核。从 0.3.0 过来是一次性手动升级；0.10.0 之后在应用内自动更新。</span></p>
+            <p class="kp-copy"><span class="l-en">Same four surfaces, one Rust kernel. From 0.3.0 this is a one-time manual upgrade; from 1.0.0 onward the app updates itself in-app.</span><span class="l-zh">同样四种使用形态，换一颗纯 Rust 内核。从 0.3.0 过来是一次性手动升级；1.0.0 之后在应用内自动更新。</span></p>
             <dl class="kp-meta">
               <div><dt><span class="l-en">Status</span><span class="l-zh">状态</span></dt><dd><span class="l-en">Current · Rust</span><span class="l-zh">当前版本 · Rust</span></dd></div>
               <div><dt><span class="l-en">Kernel</span><span class="l-zh">内核</span></dt><dd>Rust</dd></div>
@@ -345,8 +345,8 @@ const description = lang === 'zh'
           </div>
           <span class="pill up"><span class="l-en">maintenance</span><span class="l-zh">维护中</span></span>
         </div>
-        <p class="version-legacy reveal"><span class="l-en"><b>0.3.0 — Legacy.</b> Kept for old users who need to roll back; its download sits in the install panel, below the 0.10.0 button.</span><span class="l-zh"><b>0.3.0 — Legacy。</b>只给需要回退的老用户保留；下载入口在安装区 0.10.0 主按钮下方。</span></p>
-        <p class="ver-note reveal"><span class="l-en">0.3.0 → 0.10.0 is a one-time manual upgrade; from 0.10.0 onward the app updates itself in-app. 0.9.0 notes stay online as history, with its binaries withdrawn. <a href={href(lang, 'changelog/')}>Read the changelog →</a></span><span class="l-zh">0.3.0 → 0.10.0 是一次性手动升级；0.10.0 之后应用内自动更新。0.9.0 的发布说明作为历史保留，二进制已撤下。<a href={href(lang, 'changelog/')}>查看更新日志 →</a></span></p>
+        <p class="version-legacy reveal"><span class="l-en"><b>0.3.0 — Legacy.</b> Kept for old users who need to roll back; its download sits in the install panel, below the 1.0.0 button.</span><span class="l-zh"><b>0.3.0 — Legacy。</b>只给需要回退的老用户保留；下载入口在安装区 1.0.0 主按钮下方。</span></p>
+        <p class="ver-note reveal"><span class="l-en">0.3.0 → 1.0.0 is a one-time manual upgrade; from 1.0.0 onward the app updates itself in-app. 0.9.0 notes stay online as history, with its binaries withdrawn. <a href={href(lang, 'changelog/')}>Read the changelog →</a></span><span class="l-zh">0.3.0 → 1.0.0 是一次性手动升级；1.0.0 之后应用内自动更新。0.9.0 的发布说明作为历史保留，二进制已撤下。<a href={href(lang, 'changelog/')}>查看更新日志 →</a></span></p>
       </div>
     </section>
 
@@ -356,7 +356,7 @@ const description = lang === 'zh'
       <div class="wrap lineage">
         <span class="kicker"><span class="l-en">Where this site sits</span><span class="l-zh">这个站点是什么</span></span>
         <h2><span class="l-en">The same project, carried forward — <span class="em">not an official release.</span></span><span class="l-zh">同一个项目继续往前走——<span class="em">但不是官方发布。</span></span></h2>
-        <p class="lineage-p"><span class="l-en">Reasonix began as an open-source project by Huahui Yu. This repository, <b>1012905/DeepSeek-Reasonix-rs</b>, carries the work forward under an independent product name, <b>{productName}</b>, with its own install and data directories; the repository name stays <b>DeepSeek-Reasonix-rs</b>. It is an independent continuation, not an official release or endorsement by the upstream project; the upstream 1.x line is maintained separately by its original project. <b>0.9.0 is withdrawn; 0.3.0 is legacy, for rollback only; 0.10.0 is current.</b></span><span class="l-zh">Reasonix 最初由 Huahui Yu 以开源项目发起。本仓库 <b>1012905/DeepSeek-Reasonix-rs</b> 以独立产品名 <b>{productName}</b> 继续这项工作，安装目录与数据目录都独立；仓库名仍是 <b>DeepSeek-Reasonix-rs</b>。它是独立的延续，不是上游项目的官方发布或被上游背书；上游 1.x 线由原项目独立维护。<b>0.9.0 已撤包；0.3.0 仅作回退；0.10.0 是当前版本。</b></span></p>
+        <p class="lineage-p"><span class="l-en">Reasonix began as an open-source project by Huahui Yu. This repository, <b>1012905/DeepSeek-Reasonix-rs</b>, carries the work forward under an independent product name, <b>{productName}</b>, with its own install and data directories; the repository name stays <b>DeepSeek-Reasonix-rs</b>. It is an independent continuation, not an official release or endorsement by the upstream project; the upstream 1.x line is maintained separately by its original project. <b>0.9.0 is withdrawn; 0.3.0 is legacy, for rollback only; 1.0.0 is current.</b></span><span class="l-zh">Reasonix 最初由 Huahui Yu 以开源项目发起。本仓库 <b>1012905/DeepSeek-Reasonix-rs</b> 以独立产品名 <b>{productName}</b> 继续这项工作，安装目录与数据目录都独立；仓库名仍是 <b>DeepSeek-Reasonix-rs</b>。它是独立的延续，不是上游项目的官方发布或被上游背书；上游 1.x 线由原项目独立维护。<b>0.9.0 已撤包；0.3.0 仅作回退；1.0.0 是当前版本。</b></span></p>
         <dl class="lineage-facts">
           <div><dt><span class="l-en">Licence</span><span class="l-zh">许可</span></dt><dd>GPL-3.0-only</dd></div>
           <div><dt><span class="l-en">Desktop stack</span><span class="l-zh">桌面技术栈</span></dt><dd>Rust + Vue + Tauri</dd></div>
@@ -450,7 +450,7 @@ const description = lang === 'zh'
       <h2 class="reveal"><span class="l-en">Try it on a <span class="em">real project.</span></span><span class="l-zh">拿个<span class="em">真项目</span>试试。</span></h2>
       <p class="reveal" style="--d:0.08s"><span class="l-en">GPL-3.0-only · runs locally · your model account.</span><span class="l-zh">GPL-3.0-only · 本地运行 · 你自己的模型账号。</span></p>
       <div class="cta-actions reveal" style="--d:0.14s">
-        <a class="btn btn-dark" href={studioReleasesUrl}><span class="l-en">Download 0.10.0 installer <span aria-hidden="true">→</span></span><span class="l-zh">下载 0.10.0 安装包 <span aria-hidden="true">→</span></span></a>
+        <a class="btn btn-dark" href={studioReleasesUrl}><span class="l-en">Download 1.0.0 installer <span aria-hidden="true">→</span></span><span class="l-zh">下载 1.0.0 安装包 <span aria-hidden="true">→</span></span></a>
         <a class="btn btn-ghost" href={href(lang, 'docs/guide/')}><span class="l-en">Read the guide</span><span class="l-zh">读使用指南</span></a>
         <a class="btn btn-ghost" href={releasesUrl}><span class="l-en">All releases</span><span class="l-zh">全部版本</span></a>
       </div>

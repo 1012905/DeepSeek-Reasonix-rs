@@ -96,6 +96,7 @@ const DOCS = [
 // Published releases of this repository, newest first. Dates come from the
 // GitHub releases API and are pinned here so the build stays offline.
 const RELEASES = [
+  { version: '1.0.0', date: '2026-12-07' },
   { version: '0.9.0', date: '2026-12-04', withdrawn: true },
   { version: '0.3.0', date: '2026-11-20', legacy: true },
   { version: '0.2.0', date: '2026-11-20' },

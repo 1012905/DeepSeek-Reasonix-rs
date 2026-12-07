@@ -222,13 +222,13 @@ for (const homeName of ['index.html', 'en/index.html']) {
   }
   const tabs = [...home.matchAll(/data-ip-tab="([^"]+)"/g)].map((m) => m[1]);
   if (tabs.length !== 0) fail(homeName, `platform download tabs should be gone, found ${tabs.length}`);
-  if (!home.includes('0.10.0 是当前版本')) fail(homeName, '0.10.0 is not marked current');
+  if (!home.includes('1.0.0 是当前版本')) fail(homeName, '1.0.0 is not marked current');
   if (!home.includes('0.3.0 仅作回退')) fail(homeName, '0.3.0 is not marked legacy/rollback');
   if (!home.includes('0.9.0 已撤包')) fail(homeName, '0.9.0 withdrawal is not stated');
   if (!home.includes('新建会话没有输入框，版本检查也失败')) fail(homeName, 'withdrawal reason is missing');
   if (!home.includes('安装器会自动备份数据、卸载旧版、导入会话')) fail(homeName, 'one-click upgrade promise is missing');
   if (!home.includes('手动步骤（一般用不到）')) fail(homeName, 'manual fallback is not folded/labelled');
-  if (!home.includes('0.3.0 → 0.10.0 是一次性手动升级；0.10.0 之后，应用内自动更新')) fail(homeName, 'one-time upgrade / in-app update distinction is missing');
+  if (!home.includes('0.3.0 → 1.0.0 是一次性手动升级；1.0.0 之后，应用内自动更新')) fail(homeName, 'one-time upgrade / in-app update distinction is missing');
   if (!home.includes('%LOCALAPPDATA%\\Reasonix Studio (Rust)')) fail(homeName, 'new Windows install directory is missing');
   if (!home.includes('~/.reasonix-rs')) fail(homeName, 'new data directory is missing');
   if (!home.includes('Reasonix Studio (Rust)')) fail(homeName, 'product name is missing');
@@ -236,18 +236,18 @@ for (const homeName of ['index.html', 'en/index.html']) {
   if (!home.includes('reasonix-rs acp')) fail(homeName, 'ACP command is not reasonix-rs acp');
 
   // The install panel has exactly one primary CTA, and it points at the
-  // Releases list (the 0.10.0 tag page 404s and latest redirects to legacy).
+  // Releases list (the 1.0.0 tag page 404s and latest redirects to legacy).
   const installStart = home.indexOf('id="install"');
   const installEnd = home.indexOf('id="product"');
   const installHtml = installStart >= 0 && installEnd > installStart ? home.slice(installStart, installEnd) : '';
   const mainCta = installHtml.match(/<a[^>]*class="[^"]*install-main[^"]*"[^>]*href="([^"]+)"/i);
   if (!mainCta || !mainCta[1].includes('releases?q=Reasonix+Studio')) fail(homeName, 'main CTA does not point at the Reasonix Studio Releases list');
   if (mainCta && mainCta[1].includes('releases?q=studio-v')) fail(homeName, 'main CTA still uses the retired tag-prefix filter');
-  if (mainCta && mainCta[1].includes('releases/tag/studio-v0.10.0')) fail(homeName, 'main CTA still points at the unpublished 0.10.0 tag page');
+  if (mainCta && mainCta[1].includes('releases/tag/studio-v1.0.0')) fail(homeName, 'main CTA still points at the unpublished 1.0.0 tag page');
   if (mainCta && mainCta[1].includes('studio-v0.3.0')) fail(homeName, 'main CTA points at the legacy 0.3.0 release');
   if (home.includes('q=studio-v')) fail(homeName, 'a home-page link still uses the retired releases filter');
-  if (/releases\/tag\/studio-v0\.10\.0/.test(home)) fail(homeName, 'a home-page link still points at the unpublished 0.10.0 tag page');
-  if (!installHtml.includes('下载 Reasonix Studio 0.10.0 (Rust) 安装包')) fail(homeName, 'main CTA copy is missing');
+  if (/releases\/tag\/studio-v1\.0\.0/.test(home)) fail(homeName, 'a home-page link still points at the unpublished 1.0.0 tag page');
+  if (!installHtml.includes('下载 Reasonix Studio 1.0.0 (Rust) 安装包')) fail(homeName, 'main CTA copy is missing');
   const installPrimary = installHtml.match(/class="btn btn-dark/gi) || [];
   if (installPrimary.length !== 1) fail(homeName, `install panel must have one primary CTA, found ${installPrimary.length}`);
   const mainCardStart = installHtml.indexOf('install-main-card');
@@ -333,7 +333,7 @@ const log03 = htmlByPath.get('changelog/v0.3.0/index.html') || '';
 if (!/Legacy|老版本/.test(log03)) fail('changelog/v0.3.0', 'missing Legacy marker');
 const logIndex = htmlByPath.get('changelog/index.html') || '';
 if (!/Withdrawn|已撤包/.test(logIndex)) fail('changelog/index.html', '0.9.0 row is not marked withdrawn');
-if (!/Current · installer|当前版本 · 安装包/.test(logIndex)) fail('changelog/index.html', '0.10.0 is not marked current');
+if (!/Current · installer|当前版本 · 安装包/.test(logIndex)) fail('changelog/index.html', '1.0.0 is not marked current');
 if (!/Legacy|老版本/.test(logIndex)) fail('changelog/index.html', '0.3.0 is not marked legacy');
 if (!existsSync(path.join(dist, '404.html'))) fail('404.html', 'missing');
 
@@ -345,8 +345,8 @@ if (enDocPages.length !== 7) fail('en/docs', `expected 7 en doc pages, found ${e
 const updateZh = htmlByPath.get('docs/update/index.html') || '';
 const updateEn = htmlByPath.get('en/docs/update/index.html') || '';
 for (const [name, html, needles] of [
-  ['docs/update/index.html', updateZh, ['本仓库的 Releases', '0.10.0 是当前版本', '0.3.0', 'Legacy', '0.9.0 已撤包', '一次性手动升级', '应用内自动更新', 'minisign', 'SHA-256', '失败与回退', 'DeepSeek-Reasonix-rs 交流群', '非上游官方群']],
-  ['en/docs/update/index.html', updateEn, ['releases come from', '0.10.0 is current', '0.3.0', 'Legacy', '0.9.0', 'one-time manual upgrade', 'in-app updates', 'minisign', 'SHA-256', 'Failure and rollback', 'DeepSeek-Reasonix-rs community group (QQ, 1127438296)', 'not an upstream official group']],
+  ['docs/update/index.html', updateZh, ['本仓库的 Releases', '1.0.0 是当前版本', '0.3.0', 'Legacy', '0.9.0 已撤包', '一次性手动升级', '应用内自动更新', 'minisign', 'SHA-256', '失败与回退', 'DeepSeek-Reasonix-rs 交流群', '非上游官方群']],
+  ['en/docs/update/index.html', updateEn, ['releases come from', '1.0.0 is current', '0.3.0', 'Legacy', '0.9.0', 'one-time manual upgrade', 'in-app updates', 'minisign', 'SHA-256', 'Failure and rollback', 'DeepSeek-Reasonix-rs community group (QQ, 1127438296)', 'not an upstream official group']],
 ]) {
   if (!html) fail(name, 'update page missing');
   for (const needle of needles) if (!html.includes(needle)) fail(name, `missing update fact: ${needle}`);
@@ -355,8 +355,8 @@ for (const [name, html, needles] of [
 const migrateZh = htmlByPath.get('docs/migrate/index.html') || '';
 const migrateEn = htmlByPath.get('en/docs/migrate/index.html') || '';
 for (const [name, html, needles] of [
-  ['docs/migrate/index.html', migrateZh, ['从 0.3.0 升级到 0.10.0', '从上游 Reasonix Studio 导入', '从已撤包的 0.9.0 回退到 0.3.0', 'reasonix-rs import --from ~/.reasonix', '%LOCALAPPDATA%\\Reasonix Studio (Rust)', '~/.reasonix-rs', '一次性手动升级', '0.3.0 的更新器不会被喂 0.10.0', '应用内自动更新', 'identifier 已经变过', '确认新版本能打开会话后再删']],
-  ['en/docs/migrate/index.html', migrateEn, ['Upgrade from 0.3.0 to 0.10.0', 'Import from upstream Reasonix Studio', 'Roll back from the withdrawn 0.9.0 to 0.3.0', 'reasonix-rs import --from ~/.reasonix', '%LOCALAPPDATA%\\Reasonix Studio (Rust)', '~/.reasonix-rs', 'one-time manual upgrade', 'The 0.3.0 updater will not be offered 0.10.0', 'updates happen in-app', 'identifier already changed', 'only after the new build opens your sessions']],
+  ['docs/migrate/index.html', migrateZh, ['从 0.3.0 升级到 1.0.0', '从上游 Reasonix Studio 导入', '从已撤包的 0.9.0 回退到 0.3.0', 'reasonix-rs import --from ~/.reasonix', '%LOCALAPPDATA%\\Reasonix Studio (Rust)', '~/.reasonix-rs', '一次性手动升级', '0.3.0 的更新器不会被喂 1.0.0', '应用内自动更新', 'identifier 已经变过', '确认新版本能打开会话后再删']],
+  ['en/docs/migrate/index.html', migrateEn, ['Upgrade from 0.3.0 to 1.0.0', 'Import from upstream Reasonix Studio', 'Roll back from the withdrawn 0.9.0 to 0.3.0', 'reasonix-rs import --from ~/.reasonix', '%LOCALAPPDATA%\\Reasonix Studio (Rust)', '~/.reasonix-rs', 'one-time manual upgrade', 'The 0.3.0 updater will not be offered 1.0.0', 'updates happen in-app', 'identifier already changed', 'only after the new build opens your sessions']],
 ]) {
   if (!html) fail(name, 'migration page missing');
   for (const needle of needles) if (!html.includes(needle)) fail(name, `missing migration fact: ${needle}`);

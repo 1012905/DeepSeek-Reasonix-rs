@@ -21,21 +21,21 @@ export const interimVersion = '0.3.0';
 export const interimDate = '2026-11-20';
 export const interimReleaseUrl = `${repo}/releases/tag/studio-v${interimVersion}`;
 
-export const currentVersion = '0.10.0';
+export const currentVersion = '1.0.0';
 export const currentWithdrawn = false;
 
-// Single source for every primary download CTA. The 0.10.0 release tag does
-// not exist yet (its tag page 404s), and /releases/latest redirects to the
-// legacy 0.3.0 tag, so neither can be the main button. Releases are titled
-// `Reasonix Studio 0.10.0 (Rust)` from 0.10.0 onward, so the list is filtered
-// by that title: it returns 200 before publication and lists 0.10.0 after.
+// Single source for every primary download CTA. The 1.0.0 release tag may not
+// exist yet at build time (its tag page 404s), and /releases/latest redirects
+// to the legacy 0.3.0 tag, so neither can be the main button. Releases are
+// titled `Reasonix Studio 1.0.0 (Rust)`, so the list is filtered by that
+// title: it returns 200 before publication and lists 1.0.0 after.
 export const studioReleasesUrl = `${repo}/releases?q=Reasonix+Studio`;
 
 export const latestVersion = '0.9.0';
 export const latestTag = `studio-v${latestVersion}`;
 export const latestDate = '2026-12-04';
 export const latestWithdrawn = true;
-export const nextVersion = '0.10.0';
+export const nextVersion = '1.0.0';
 
 export const releasesUrl = `${repo}/releases`;
 

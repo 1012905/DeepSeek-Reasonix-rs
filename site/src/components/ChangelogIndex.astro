@@ -10,8 +10,8 @@ const { lang = 'zh' } = Astro.props as Props;
 const releases = loadReleases();
 const title = lang === 'zh' ? `更新日志 — ${productName}` : `Changelog — ${productName}`;
 const description = lang === 'zh'
-  ? `${productName} 0.x 版本线的发布说明，取自仓库 release-notes/studio。0.10.0 是当前版本；0.3.0 仅作回退（Legacy）；0.9.0 已撤包。`
-  : `Release notes for the ${productName} 0.x line, read from release-notes/studio in the repository. 0.10.0 is current; 0.3.0 is legacy, for rollback only; 0.9.0 is withdrawn.`;
+  ? `${productName} Rust 版本线的发布说明，取自仓库 release-notes/studio。1.0.0 是当前版本；0.3.0 仅作回退（Legacy）；0.9.0 已撤包。`
+  : `Release notes for the ${productName} Rust line, read from release-notes/studio in the repository. 1.0.0 is current; 0.3.0 is legacy, for rollback only; 0.9.0 is withdrawn.`;
 ---
 
 <Base title={title} description={description} lang={lang} path="changelog/">

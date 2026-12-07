@@ -19,7 +19,7 @@
   --accent-glow: color-mix(in oklab, var(--accent) 12%, transparent);
   --ok: oklch(0.52 0.14 150);
 
-  /* Rust line: the second, warmer signal used only for the 0.10 cutover. */
+  /* Rust line: the second, warmer signal used only for the 1.0 cutover. */
   --rust: oklch(0.55 0.18 38);
   --rust-bright: oklch(0.76 0.16 50);
   --rust-soft: color-mix(in oklab, var(--rust) 10%, var(--bg));

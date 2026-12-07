@@ -1,6 +1,6 @@
 /* ==========================================================================
    Reasonix — editorial layer
-   The visual signature: a kernel-cutover hero (Go 0.9 → Rust 0.10), numbered
+   The visual signature: a kernel-cutover hero (Go 0.9 → Rust 1.0), numbered
    section rails, flat ledger-style feature rows, and two full-bleed ink bands
    (versions, closing CTA). Loaded last; it sets composition, not new widgets.
    ========================================================================== */
@@ -1078,7 +1078,7 @@ section[id] { padding-top: clamp(88px, 9vw, 138px); }
 .foot-inner .brand .brand-rust,
 .foot-brand .brand .brand-rust { display: inline; }
 
-/* ---------- 0.10 one-click install panel ---------- */
+/* ---------- 1.0 one-click install panel ---------- */
 .release-dock .release-alert {
   background: color-mix(in oklab, var(--accent) 7%, var(--bg));
   border-bottom-color: var(--accent-line);
