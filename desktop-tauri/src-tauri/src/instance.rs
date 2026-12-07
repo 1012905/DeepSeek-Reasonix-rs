@@ -21,9 +21,17 @@ const SHOW: &str = "show";
 /// Protocol probe a second launch sends to prove the holder speaks this
 /// protocol, not merely that something owns the loopback port (B-03).
 const PROBE: &str = "probe";
+/// Line-protocol header the holder echoes in its probe reply. The reply is a
+/// plain text line (`HEADER/VERSION <pid> <port>`), not serialized data: the
+/// second launch parses fixed whitespace-separated tokens by hand, so the
+/// socket bytes are never handed to a deserialization routine (CodeQL
+/// `deserialization-of-user-controlled-data`).
+const PROBE_HEADER: &str = "REASONIX-INSTANCE";
 /// Protocol version echoed back in the probe reply, so an unrelated listener
 /// speaking a different dialect cannot be mistaken for this holder.
-const PROTOCOL_VERSION: u64 = 1;
+const PROBE_VERSION: u64 = 1;
+/// Upper bound on one probe reply line; anything longer is a non-speaking peer.
+const PROBE_REPLY_MAX: usize = 256;
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(500);
 
 static HELD: Mutex<Option<Instance>> = Mutex::new(None);
@@ -111,9 +119,8 @@ impl Instance {
                 match &buf[..n] {
                     b"show" => on_show(),
                     b"probe" => {
-                        let reply = format!(
-                            "{{\"protocol\":{PROTOCOL_VERSION},\"pid\":{pid},\"port\":{port}}}\n"
-                        );
+                        let reply =
+                            format!("{PROBE_HEADER}/{PROBE_VERSION} {pid} {port}\n");
                         let _ = stream.write_all(reply.as_bytes());
                     }
                     _ => {}
@@ -200,10 +207,11 @@ pub fn ask_to_show(port: u16) -> bool {
 /// The port of the launch that holds the profile, when that launch is alive.
 ///
 /// Alive is a protocol verdict, not a TCP one: a second launch sends a `probe`
-/// and accepts only a reply that parses as this protocol's JSON and echoes the
-/// lock's own pid and port. A port held by an unrelated program that accepts
-/// connections but speaks no instance protocol cannot be mistaken for a live
-/// holder (B-03).
+/// and accepts only a fixed line-protocol reply that echoes the lock's own pid
+/// and port. A port held by an unrelated program that accepts connections but
+/// speaks no instance protocol cannot be mistaken for a live holder (B-03).
+/// The reply line is parsed by hand into whitespace-separated tokens; no
+/// deserialization routine touches the socket bytes.
 fn live_port(path: &Path) -> Option<u16> {
     let text = std::fs::read_to_string(path).ok()?;
     let value: serde_json::Value = serde_json::from_str(&text).ok()?;
@@ -222,20 +230,50 @@ fn live_port(path: &Path) -> Option<u16> {
     .ok()?;
     stream.set_read_timeout(Some(CONNECT_TIMEOUT)).ok()?;
     stream.write_all(PROBE.as_bytes()).ok()?;
-    let mut buf = [0u8; 256];
-    let n = stream.read(&mut buf).ok()?;
-    if n == 0 {
+    probe_reply_port(&mut stream, lock_pid, port)
+}
+
+/// Parses one fixed line-protocol probe reply from the holder socket.
+///
+/// Expected shape: `REASONIX-INSTANCE/1 <pid> <port>`. The line is capped at
+/// [`PROBE_REPLY_MAX`] bytes, split on whitespace, and each numeric token is
+/// parsed directly; anything else — wrong header, version, token count, pid or
+/// port mismatch, non-numeric token, or over-long line — is rejected as a
+/// non-speaking peer.
+fn probe_reply_port(
+    stream: &mut TcpStream,
+    lock_pid: u64,
+    lock_port: u16,
+) -> Option<u16> {
+    let mut buf = [0u8; PROBE_REPLY_MAX];
+    let mut total = 0usize;
+    loop {
+        if total >= buf.len() {
+            return None;
+        }
+        let n = stream.read(&mut buf[total..]).ok()?;
+        if n == 0 {
+            return None;
+        }
+        total += n;
+        if buf[..total].contains(&b'\n') {
+            break;
+        }
+    }
+    let newline = buf[..total].iter().position(|byte| *byte == b'\n')?;
+    let text = std::str::from_utf8(&buf[..newline]).ok()?;
+    let mut parts = text.split_whitespace();
+    let header = parts.next()?;
+    let reply_pid = parts.next()?.parse::<u64>().ok()?;
+    let reply_port = parts.next()?.parse::<u16>().ok()?;
+    if parts.next().is_some() {
         return None;
     }
-    let reply: serde_json::Value = serde_json::from_slice(&buf[..n]).ok()?;
-    reply
-        .get("protocol")?
-        .as_u64()?
-        .eq(&PROTOCOL_VERSION)
-        .then_some(())?;
-    reply.get("pid")?.as_u64()?.eq(&lock_pid).then_some(())?;
-    reply.get("port")?.as_u64()?.eq(&lock_port).then_some(())?;
-    Some(port)
+    let expected_header = format!("{PROBE_HEADER}/{PROBE_VERSION}");
+    if header != expected_header || reply_pid != lock_pid || reply_port != lock_port {
+        return None;
+    }
+    Some(reply_port)
 }
 
 /// Keeps the lock for as long as the process lives.
@@ -400,7 +438,7 @@ mod tests {
                 let mut buf = [0u8; 32];
                 let _ = stream.read(&mut buf);
                 let _ = stream.write_all(
-                    format!("{{\"protocol\":1,\"pid\":99999,\"port\":{port}}}\n").as_bytes(),
+                    format!("{PROBE_HEADER}/{PROBE_VERSION} 99999 {port}\n").as_bytes(),
                 );
             }
         });
@@ -411,6 +449,31 @@ mod tests {
             format!("{{\"pid\":{},\"port\":{port}}}", std::process::id()),
         )
         .expect("rewrite lock");
+        assert!(live_port(&dir.join(LOCK_NAME)).is_none());
+        holder.release();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_reply_in_the_old_json_dialect_is_not_a_live_holder() {
+        let dir = crate::scratch("instance-probe-json-dialect");
+        let holder = acquire(&dir).expect("claims");
+        let port = holder.port;
+        // A speaker that still answers the retired JSON probe body: the second
+        // launch parses the fixed line protocol only, so this reply must be
+        // rejected even though the pid and port match.
+        let listener = holder.listener.try_clone().expect("clone");
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let mut buf = [0u8; 32];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(
+                    format!("{{\"protocol\":1,\"pid\":{},\"port\":{port}}}\n", std::process::id())
+                        .as_bytes(),
+                );
+            }
+        });
         assert!(live_port(&dir.join(LOCK_NAME)).is_none());
         holder.release();
         let _ = std::fs::remove_dir_all(&dir);

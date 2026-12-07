@@ -7,10 +7,12 @@
 //! the target on its own default directory, the bootstrap clears that state key
 //! so the next install resolves cleanly.
 
+#[cfg(windows)]
 use crate::target::TARGET_PRODUCT_NAME;
 
 /// Publisher segment of the persisted state key; matches the Tauri bundle
-/// `publisher` in `tauri.conf.json`.
+/// `publisher` in `tauri.conf.json`. Windows registry state only.
+#[cfg(windows)]
 const TARGET_PUBLISHER: &str = "github";
 
 /// The persisted install-directory state key, native registry spelling.

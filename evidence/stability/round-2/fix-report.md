@@ -24,10 +24,22 @@ Round-1 red reports (original repro and raw output):
 - `cargo test -p reasonix-serve --lib`: 313 passed, 0 failed (x3).
 - `cargo test -p reasonix-session`: green.
 - `cargo test -p reasonix-studio-bootstrap`: 41 unit + 3 CLI, 0 failed (x3).
-- Shell workspace `cargo test`: 130 passed, 0 failed (x3).
+- Shell workspace `cargo test`: 131 passed, 0 failed.
 - Shell workspace `cargo clippy --all-targets -- -D warnings`: clean (exit 0).
+- `cargo check -p reasonix-studio-bootstrap --all-targets --target x86_64-unknown-linux-gnu`: clean (exit 0); the root workspace cannot cross-check on this host (no `x86_64-linux-gnu-gcc`), so every `cfg(windows)`/`cfg(unix)` branch was paired by hand and verified against the Windows host build.
 - `cargo run -q -p xtask -- lint`: clean, 1724 baselined findings.
 - No `--update` raised a lint or coverage baseline; no assertion was loosened.
+
+## Follow-up to the round-1 commit (PR #331 CI red)
+
+- Linux compile: `registry.rs` exposed a Windows-only import
+  `TARGET_PRODUCT_NAME` and const `TARGET_PUBLISHER` on the non-Windows leg;
+  both are now under `#[cfg(windows)]`, Windows behavior unchanged.
+- CodeQL `deserialization-of-user-controlled-data` on the probe reply: the
+  socket bytes were handed to `serde_json::from_slice`. The probe reply is now
+  the fixed line protocol described under B-03; socket bytes are parsed by hand
+  with a 256 B cap, and only the local lock file (written by this process) is
+  read as JSON.
 
 ## C-07 (P1) — published bootstrap drifted from tagged source
 
@@ -76,15 +88,22 @@ Round-1 red reports (original repro and raw output):
   mistaken for a live holder, refusing launch. Red reference: §T1.3b.
 - Root cause: `live_port` only opened a loopback TCP connection; any listener
   that accepts counts as alive.
-- Fix: the holder's show socket speaks a small protocol. A `probe` command
-  elicits `{"protocol":1,"pid":<pid>,"port":<port>}`.
-- Fix: `live_port` sends `probe`, reads the reply, and accepts the holder only
-  when the JSON parses, `protocol == 1`, and pid and port echo the lock.
-- Fix: a non-speaking listener, EOF, timeout, or mismatched reply is stale.
+- Fix: the holder's show socket speaks a small line protocol. A `probe`
+  command elicits `REASONIX-INSTANCE/1 <pid> <port>\n`.
+- Fix: `live_port` sends `probe`, reads one reply line capped at 256 B, and
+  accepts the holder only when the hand-parsed header/version match and pid
+  and port echo the lock.
+- Fix: no deserialization routine touches the socket bytes; the lock file
+  itself remains local trusted JSON written by this process. This also clears
+  the CodeQL `deserialization-of-user-controlled-data` finding on the reply.
+- Fix: a non-speaking listener, EOF, timeout, over-long line, wrong header,
+  non-numeric token, or mismatched reply is stale.
 - Green-after:
   `instance::tests::a_port_held_by_a_non_speaking_listener_is_not_a_live_holder`.
 - Green-after:
   `instance::tests::a_probe_reply_with_a_mismatched_pid_is_not_a_live_holder`.
+- Green-after:
+  `instance::tests::a_reply_in_the_old_json_dialect_is_not_a_live_holder`.
 - Existing `a_lock_left_by_a_dead_launch_is_taken_over` still passes.
 
 ## B-02 (P2) — stale lock residue after force kill
