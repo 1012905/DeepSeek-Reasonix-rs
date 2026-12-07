@@ -270,6 +270,11 @@ mod tests {
         path
     }
 
+    #[cfg(unix)]
+    fn link_config(target: &std::path::Path, link: &std::path::Path) {
+        std::os::unix::fs::symlink(target, link).expect("unix symlink");
+    }
+
     #[test]
     fn an_empty_config_requires_setup() {
         let config = Config::builtin_defaults();
@@ -366,5 +371,57 @@ api_key_env = "RELAY_API_KEY"
         let body = ProviderSetupPost::default();
         let error = apply_setup(&config_path, &credentials_path, &body).unwrap_err();
         assert!(matches!(error, SetupError::MissingField(_)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn apply_setup_writes_through_a_config_symlink_and_keeps_the_link() {
+        let tmp = crate::test_support::tempdir();
+        let target = tmp.path().join("real-config.toml");
+        std::fs::write(&target, "old = 1\n").unwrap();
+        let config_path = tmp.path().join("config.toml");
+        link_config(&target, &config_path);
+        let credentials_path = tmp.path().join(".env");
+        let body = ProviderSetupPost {
+            provider: "deepseek".to_owned(),
+            model: "flash".to_owned(),
+            api_key: Some("sk-test-123".to_owned()),
+        };
+        apply_setup(&config_path, &credentials_path, &body).expect("apply setup");
+
+        // The user's link is preserved; the body lands on its resolved target.
+        assert!(
+            std::fs::symlink_metadata(&config_path)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        let target_text = std::fs::read_to_string(&target).unwrap();
+        assert!(
+            target_text.contains("default_model = \"deepseek/flash\""),
+            "target = {target_text:?}"
+        );
+        // The key never rides the config file, even through a link.
+        assert!(!target_text.contains("sk-test-123"));
+        let env_text = std::fs::read_to_string(&credentials_path).unwrap();
+        assert!(env_text.contains("DEEPSEEK_API_KEY=sk-test-123"));
+    }
+
+    #[test]
+    fn apply_setup_creates_missing_parent_directories_for_the_config() {
+        let tmp = crate::test_support::tempdir();
+        let config_path = tmp.path().join("nested").join("deep").join("config.toml");
+        let credentials_path = tmp.path().join(".env");
+        let body = ProviderSetupPost {
+            provider: "deepseek".to_owned(),
+            model: "flash".to_owned(),
+            api_key: None,
+        };
+        apply_setup(&config_path, &credentials_path, &body).expect("apply setup");
+        let text = std::fs::read_to_string(&config_path).unwrap();
+        assert!(
+            text.contains("default_model = \"deepseek/flash\""),
+            "config = {text:?}"
+        );
     }
 }
