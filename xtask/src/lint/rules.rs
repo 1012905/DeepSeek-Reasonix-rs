@@ -40,6 +40,7 @@ pub fn collect(root: &Path) -> Result<Vec<Finding>, String> {
     out.extend(check_css(root));
     out.extend(check_codeowners(&files, owners.as_deref()));
     out.extend(check_docs(root, &files, owners.as_deref()));
+    out.extend(super::rust::check(&files, root));
     out.extend(check_wire_parity(root));
     Ok(out)
 }

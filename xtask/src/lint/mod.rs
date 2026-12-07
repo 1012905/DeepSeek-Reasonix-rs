@@ -8,6 +8,7 @@
 
 mod baseline;
 mod rules;
+mod rust;
 mod wireparity;
 mod wireparity_table;
 
@@ -18,12 +19,15 @@ use std::process::ExitCode;
 /// starts at zero on `--update`, so a new rule cannot arrive with debt.
 pub const RULES: &[&str] = &[
     "codeowners",
+    "commented-code",
+    "complexity",
     "css-important",
     "css-size",
     "doc-language",
     "doc-owner",
     "doc-prose",
     "file-size",
+    "function-size",
     "release-note",
     "stray-file",
     "wire-parity",

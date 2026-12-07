@@ -10,6 +10,7 @@ mod browser;
 mod capture;
 mod client;
 mod commands;
+mod config_guard;
 mod credential;
 #[cfg(windows)]
 mod dropwin;

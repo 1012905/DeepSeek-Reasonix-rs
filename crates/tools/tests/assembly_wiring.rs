@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use reasonix_tools::abi::CallContext;
 use reasonix_tools::assembly;
@@ -515,6 +516,42 @@ fn bash_is_registered_in_the_production_registry() {
         !bash.read_only(),
         "bash mutates the workspace, so it is not read-only"
     );
+}
+
+#[test]
+fn a_zero_configured_timeout_falls_back_to_the_host_cap() {
+    // No configured cap (WireEnv::default carries ZERO): the assembled bash
+    // tool must still carry the built-in host cap, so a hung command gets a
+    // deadline instead of an unbounded `try_wait`. A zero entry is never an
+    // "uncapped" identity.
+    let registry = assemble_registry_with_env(&WireEnv::default());
+    let bash = registry.get("bash").expect("bash registered");
+    let tool = bash
+        .as_any()
+        .downcast_ref::<builtin::BashTool>()
+        .expect("the bash card is the concrete tool");
+    assert!(
+        !tool.timeout.is_zero(),
+        "the assembled bash tool must bind a non-zero host cap"
+    );
+    assert_eq!(tool.timeout, builtin::DEFAULT_HOST_TIMEOUT);
+}
+
+#[test]
+fn a_configured_non_zero_timeout_wins_over_the_host_cap() {
+    // A positive configured value overrides the built-in cap; the assembly
+    // passes it through unchanged instead of clamping to the default.
+    let env = WireEnv {
+        bash_timeout: Duration::from_secs(45),
+        ..env()
+    };
+    let registry = assemble_registry_with_env(&env);
+    let bash = registry.get("bash").expect("bash registered");
+    let tool = bash
+        .as_any()
+        .downcast_ref::<builtin::BashTool>()
+        .expect("the bash card is the concrete tool");
+    assert_eq!(tool.timeout, Duration::from_secs(45));
 }
 
 #[test]

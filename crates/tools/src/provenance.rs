@@ -94,7 +94,10 @@ impl ProvenanceSink {
         if !p.external() {
             return;
         }
-        let mut first = self.inner.lock().expect("provenance sink mutex");
+        let mut first = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
         if first.as_ref().is_none_or(|f| !f.external()) {
             *first = Some(p);
         }
@@ -104,7 +107,7 @@ impl ProvenanceSink {
     pub fn origin(&self) -> Option<Provenance> {
         self.inner
             .lock()
-            .expect("provenance sink mutex")
+            .unwrap_or_else(|poison| poison.into_inner())
             .clone()
             .filter(Provenance::external)
     }

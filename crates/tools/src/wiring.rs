@@ -10,6 +10,7 @@
 #![forbid(unsafe_code)]
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::abi::{CallContext, Tool, ToolResult};
 use crate::assembly;
@@ -59,6 +60,12 @@ pub struct WireEnv {
     /// The session-data guard bound onto the writer family (Go
     /// `env.sessionGuard`). `None` keeps Go's zero value: unconfined.
     pub session_guard: Option<Arc<dyn SessionDataGuardHook>>,
+    /// Configured foreground cap bound onto the bash tool (Go
+    /// `cfg.Tools.BashTimeoutSeconds`), resolved to a `Duration` by the host
+    /// composition root. `Duration::ZERO` means "unset": the assembled tool
+    /// falls back to the built-in host cap rather than running without a
+    /// deadline.
+    pub bash_timeout: Duration,
 }
 
 impl Default for WireEnv {
@@ -70,6 +77,7 @@ impl Default for WireEnv {
             protect_views: true,
             read_roots: Vec::new(),
             session_guard: None,
+            bash_timeout: Duration::ZERO,
         }
     }
 }
@@ -84,6 +92,7 @@ impl std::fmt::Debug for WireEnv {
             .field("protect_views", &self.protect_views)
             .field("read_roots", &self.read_roots)
             .field("session_guard", &self.session_guard.is_some())
+            .field("bash_timeout", &self.bash_timeout)
             .finish()
     }
 }
@@ -103,6 +112,24 @@ impl WireEnv {
         self.protect_views = protect.unwrap_or(true);
         self
     }
+
+    /// Binds the configured bash foreground cap. A zero entry stays the
+    /// unset identity: the assembled tool resolves the built-in host cap, so
+    /// a command can never wait on an unbounded `try_wait`.
+    pub fn with_bash_timeout(mut self, timeout: Duration) -> Self {
+        self.bash_timeout = timeout;
+        self
+    }
+
+    /// The foreground cap the bash tool carries: a configured positive value
+    /// wins; zero (unset) falls back to the built-in host cap.
+    fn resolved_bash_timeout(&self) -> Duration {
+        if self.bash_timeout.is_zero() {
+            builtin::DEFAULT_HOST_TIMEOUT
+        } else {
+            self.bash_timeout
+        }
+    }
 }
 
 /// The tools this crate registers for one assembly step.
@@ -120,13 +147,17 @@ pub fn step_tools(id: &str, env: &WireEnv) -> Vec<Arc<dyn Tool>> {
             let mut tools = builtin::confine_readers(&[], &env.read_roots);
             tools.extend(builtin::web_tools());
             // Go `init` `RegisterBuiltin(bash{})`: the shell tool registers
-            // with the plain builtin batch (step 2 addBuiltins). The host
-            // composition root overrides confinement later; the zero-value
-            // instance here carries the session guard and workspace root the
-            // env resolved, matching the other confined built-ins.
+            // with the plain builtin batch (step 2 addBuiltins). The batch
+            // binds the configured foreground cap here: an unset (zero) entry
+            // falls back to the built-in host cap, so the assembled tool
+            // always carries a deadline rather than waiting on an unbounded
+            // `try_wait`. The session guard and workspace root match the
+            // other confined built-ins; the host composition root overrides
+            // confinement later.
             tools.push(Arc::new(builtin::BashTool {
                 guard: env.session_guard.clone(),
                 work_dir: env.workspace_root.clone(),
+                timeout: env.resolved_bash_timeout(),
                 ..builtin::BashTool::default()
             }));
             tools.push(Arc::new(builtin::ctxfold::CompressTool));

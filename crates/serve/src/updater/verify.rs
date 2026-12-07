@@ -97,7 +97,10 @@ fn parse_public_key(text: &str) -> Result<PublicKey, VerifyError> {
             "public key: bad algorithm".into(),
         ));
     }
-    let key_id = u64::from_le_bytes(raw[2..10].try_into().unwrap());
+    let key_id_bytes: [u8; 8] = raw[2..10]
+        .try_into()
+        .map_err(|_| VerifyError::BadSignature("public key: bad key id length".into()))?;
+    let key_id = u64::from_le_bytes(key_id_bytes);
     let mut bytes = [0u8; 32];
     bytes.copy_from_slice(&raw[10..42]);
     Ok(PublicKey { key_id, bytes })
@@ -137,7 +140,10 @@ fn parse_signature(text: &[u8]) -> Result<ParsedSignature, VerifyError> {
         return Err(VerifyError::BadSignature("signature: bad length".into()));
     }
     let algo = u16::from_le_bytes([raw_sig[0], raw_sig[1]]);
-    let key_id = u64::from_le_bytes(raw_sig[2..10].try_into().unwrap());
+    let key_id_bytes: [u8; 8] = raw_sig[2..10]
+        .try_into()
+        .map_err(|_| VerifyError::BadSignature("signature: bad key id length".into()))?;
+    let key_id = u64::from_le_bytes(key_id_bytes);
     let mut signature = [0u8; 64];
     signature.copy_from_slice(&raw_sig[10..74]);
 
