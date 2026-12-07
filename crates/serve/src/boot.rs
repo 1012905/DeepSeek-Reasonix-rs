@@ -49,6 +49,11 @@ fn project_config_path(cwd: &Path) -> PathBuf {
 /// Missing files are skipped by the loader; the layering treats `paths[0]`
 /// as the user layer and the rest as project layers.
 pub fn load_config(cwd: &Path) -> Result<Config, ConfigError> {
+    // Arming writes process-wide globals, so tests that load a config have to
+    // take turns with the ones that assert on the armed value. The lock is
+    // test-only: production loads run on one boot thread and hold no lock.
+    #[cfg(test)]
+    let _serial = test_env_lock();
     let layered: Vec<PathBuf> = std::iter::once(user_config_path())
         .chain(std::iter::once(project_config_path(cwd)))
         .collect();
@@ -70,6 +75,15 @@ pub fn load_config(cwd: &Path) -> Result<Config, ConfigError> {
 /// build.go arms the same globals).
 pub fn arm_secrets(config: &Config) {
     reasonix_tools::builtin::set_protect_sensitive_files(config.secrets.protect_sensitive_files);
+}
+
+/// The test-only lock that serializes every serve test touching the armed
+/// secrets global: `load_config` writes it, and the assertion test below reads
+/// it. Poisoning is ignored — a panicking test must not wedge the others.
+#[cfg(test)]
+fn test_env_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
 /// How long a desktop approval or ask prompt blocks. The reference leaves the
@@ -116,6 +130,7 @@ mod tests {
     // loaded value reaches the tools global, default off.
     #[test]
     fn a_configured_secrets_toggle_arms_the_read_denylists() {
+        let _serial = test_env_lock();
         reasonix_tools::builtin::set_protect_sensitive_files(false);
         arm_secrets(&Config {
             secrets: reasonix_config::SecretsSection {

@@ -197,6 +197,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
             ..reasonix_session::hub::MemoryToolPolicy::default()
         },
         changed_files_protected: config.tools.changed_files_protected(),
+        bash_timeout: config.tools.bash_timeout_duration(),
         allow_write_roots: config.sandbox.allow_write.clone(),
         ..reasonix_session::hub::RuntimeSpec::default()
     };
@@ -597,7 +598,7 @@ mod tests {
 
     #[test]
     fn production_host_builds_an_updater_for_the_update_routes() {
-        let updater = build_host_updater("0.10.0").expect("host updater builds");
+        let updater = build_host_updater("1.0.0").expect("host updater builds");
         assert!(updater.auto_update_enabled());
         // Mirror the injection `prepare` performs: the router config carries
         // the handle, so the `/studio/versions` and `/update/*` routes mount
@@ -751,6 +752,26 @@ mod tests {
         let cleaned = reasonix_session::paths::clean(&base.to_string_lossy());
         let suffix = hex(&Sha256::digest(cleaned.as_bytes())[..8]);
         assert_eq!(id, format!("io.reasonix.studio.{}", suffix));
+    }
+
+    #[test]
+    fn a_home_without_the_marker_hashes_the_spelling() {
+        // OPEN_QUESTIONS §8: the frozen dependency policy keeps this crate
+        // from reaching state's walk-through-nearest-existing-ancestor
+        // resolution. When the marker file is absent the identity hashes the
+        // cleaned spelling instead of resolving through an existing ancestor.
+        // The shell creates the home on first launch, so this branch is a
+        // narrow fallback; the behavior is pinned so a later wider resolution
+        // changes this test on purpose.
+        let base = tmp_dir("no-marker");
+        let missing = base.join("never-created-home");
+        let spelled = missing.to_string_lossy().into_owned();
+        let cleaned = reasonix_session::paths::clean(&spelled);
+        let suffix = hex(&Sha256::digest(cleaned.as_bytes())[..8]);
+        assert_eq!(
+            instance_id_for(&spelled),
+            format!("io.reasonix.studio.{}", suffix)
+        );
     }
 
     #[test]

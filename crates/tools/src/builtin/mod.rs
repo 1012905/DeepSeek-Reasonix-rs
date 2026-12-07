@@ -62,8 +62,8 @@ pub use ask::{
     ASK_TOOL_NAME, ASK_UNRESOLVED, AskTool, ask_tool, schema_value as ask_schema_value,
 };
 pub use bash::{
-    BASH_TOOL_STEER, BashError, BashTool, ExternalRefTokens, bash_error, confine_bash,
-    descriptor_from_shell, unconfined_bash,
+    BASH_TOOL_STEER, BashError, BashTool, DEFAULT_HOST_TIMEOUT, ExternalRefTokens, bash_error,
+    confine_bash, descriptor_from_shell, unconfined_bash,
 };
 pub use bash_cmdline::{CODE_COMMAND_LINE_TOO_LONG, check_command_line, command_line_units};
 pub use bash_env::{

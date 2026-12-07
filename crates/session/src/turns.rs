@@ -1065,13 +1065,20 @@ impl TurnController {
             return;
         }
         admission.cancel_requested = true;
-        if let Some(memory) = &self.memory {
-            memory.clear_auto_memory_writes();
-        }
+        // Arm the turn token before tearing down pending approvals. Dropping
+        // the broker's reply sender wakes a parked gate early (std mpsc
+        // reports Disconnected); if that turn thread races ahead before the
+        // token is armed, its post-batch and loop-top cancellation checks
+        // read `false` and leak another model round. Go shares one cancelled
+        // context, so the gate wake and the loop stop observe the same source;
+        // arming the token first reproduces that ordering here.
+        self.agent.cancel();
         if let Some(broker) = &self.broker {
             broker.cancel_pending();
         }
-        self.agent.cancel();
+        if let Some(memory) = &self.memory {
+            memory.clear_auto_memory_writes();
+        }
     }
 
     /// Ends one running tool call without ending the turn (Go

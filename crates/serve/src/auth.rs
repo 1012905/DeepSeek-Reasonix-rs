@@ -503,11 +503,11 @@ async fn handle_token_bootstrap(request: Request, gate: &AuthGate) -> Response {
         token: String,
     }
     let mut de = serde_json::Deserializer::from_slice(&body);
-    let parsed = BootstrapBody::deserialize(&mut de);
-    if parsed.is_err() || de.end().is_err() {
-        return crate::refuse::bad_body();
-    }
-    if !constant_time_eq(parsed.unwrap().token.as_bytes(), gate.token.as_bytes()) {
+    let parsed = match BootstrapBody::deserialize(&mut de) {
+        Ok(body) if de.end().is_ok() => body,
+        _ => return crate::refuse::bad_body(),
+    };
+    if !constant_time_eq(parsed.token.as_bytes(), gate.token.as_bytes()) {
         return deny();
     }
     let mut response = Response::builder()

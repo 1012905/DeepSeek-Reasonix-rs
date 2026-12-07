@@ -157,6 +157,20 @@ mod tests {
     }
 
     #[test]
+    fn redirected_stdin_is_treated_unsupervised_under_the_conservative_narrowing() {
+        // OPEN_QUESTIONS §7: this tree cannot probe the Windows handle type or
+        // a Unix mode bit beyond std's `IsTerminal`. A regular file and a
+        // character device (`host < notes`, `host < /dev/null`) are read to
+        // EOF and exit cleanly rather than watched as a parent lease; only a
+        // pipe/socket (and the unnamed fallback) earn Supervised. This pins
+        // that deliberate narrowing so a later precise FFI classification
+        // changes the test on purpose.
+        assert_eq!(lease_for(StdinKind::File), Lease::Unsupervised);
+        assert_eq!(lease_for(StdinKind::CharacterDevice), Lease::Unsupervised);
+        assert_eq!(lease_for(StdinKind::Terminal), Lease::Unsupervised);
+    }
+
+    #[test]
     fn a_pipe_and_a_socket_are_watched() {
         assert_eq!(lease_for(StdinKind::Pipe), Lease::Supervised);
         assert_eq!(lease_for(StdinKind::Socket), Lease::Supervised);

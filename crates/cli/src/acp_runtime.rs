@@ -354,6 +354,9 @@ pub(crate) fn build_runtime(
 
     let mut wire_env = WireEnv::new(entry.cwd.clone());
     wire_env.read_roots = entry.additional_dirs.clone();
+    // The configured foreground cap reaches the bash tool; an unset or zero
+    // entry resolves to the built-in host cap in the assembly layer.
+    wire_env.bash_timeout = config.tools.bash_timeout_duration();
     let registry = assemble_registry_with_env(&wire_env);
     // Extension/MCP contributions merge after the built-in batch. The ACP
     // lane has no ext snapshot yet; the MCP lifecycle seam fills this in a

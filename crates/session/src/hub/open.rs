@@ -12,6 +12,7 @@
 //! in serve and assembly.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use reasonix_agent::approval::ApprovalConfig;
 use reasonix_agent::config::AgentConfig;
@@ -64,6 +65,11 @@ pub struct RuntimeSpec {
     /// `cfg.Tools.ChangedFilesProtected()`); unset resolves to protected on,
     /// so the zero value keeps that default.
     pub changed_files_protected: bool,
+    /// Resolved `tools.bash_timeout_seconds` as a `Duration` (Go
+    /// `cfg.Tools.BashTimeoutSeconds`). `Duration::ZERO` means unset: the
+    /// assembled bash tool falls back to the built-in host cap instead of
+    /// running without a deadline.
+    pub bash_timeout: Duration,
     /// `[sandbox] allow_write` roots the session-data guard honors as the
     /// sanctioned escape hatch (Go `cfg.AllowWriteRoots()`).
     pub allow_write_roots: Vec<String>,
@@ -85,6 +91,7 @@ impl Default for RuntimeSpec {
             memory_policy: reasonix_tools::wiring::MemoryToolPolicy::default(),
             memory_options: MemoryRuntimeOptions::default(),
             changed_files_protected: true,
+            bash_timeout: Duration::ZERO,
             allow_write_roots: Vec::new(),
             external_tools: Vec::new(),
         }
@@ -212,6 +219,7 @@ impl Hub {
                 &self.paths.state_root,
                 &machine.spec.allow_write_roots,
                 machine.spec.changed_files_protected,
+                machine.spec.bash_timeout,
                 &machine.spec.external_tools,
             ),
             sink: kit.sink,
@@ -322,6 +330,7 @@ fn first_non_empty<'a>(values: &[&'a str]) -> Option<&'a str> {
 /// Steps whose tools need a process, provider or config source (extension
 /// loading, the capability proxy, the catalog gate) stay empty here and land
 /// with the slices that own those hosts.
+#[allow(clippy::too_many_arguments)]
 fn open_registry(
     memory: Arc<crate::memory::FilesystemMemoryStore>,
     root: &str,
@@ -329,6 +338,7 @@ fn open_registry(
     state_root: &std::path::Path,
     allow_write_roots: &[String],
     protect_views: bool,
+    bash_timeout: Duration,
     external_tools: &[ExternalToolDescriptor],
 ) -> Arc<Registry> {
     // Go `resolveToolEnvironment`: the guard is built once for the state root
@@ -345,6 +355,7 @@ fn open_registry(
         protect_views,
         read_roots: Vec::new(),
         session_guard: Some(guard),
+        bash_timeout,
     };
     let registry = reasonix_tools::wiring::assemble_registry_with_env(&env);
     // The ext/MCP contributions land after the built-in batch; an empty list

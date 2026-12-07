@@ -46,10 +46,12 @@ impl FilesystemMemoryStore {
     }
 
     pub fn system_prompt(&self, base: &str) -> String {
-        memory::compose(
-            base,
-            &self.runtime.prompt.lock().expect("memory prompt lock").set,
-        )
+        let prompt = self
+            .runtime
+            .prompt
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        memory::compose(base, &prompt.set)
     }
 
     pub fn queue_memory_note(&self, note: &str) {
@@ -57,7 +59,11 @@ impl FilesystemMemoryStore {
     }
 
     pub(crate) fn reload_prompt(&self) {
-        let mut prompt = self.runtime.prompt.lock().expect("memory prompt lock");
+        let mut prompt = self
+            .runtime
+            .prompt
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
         let set = memory::load(prompt.set.load_options());
         prompt.set = Arc::new(set);
     }

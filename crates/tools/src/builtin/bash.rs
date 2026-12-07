@@ -33,6 +33,17 @@ use crate::shell::{
     Verification, duration_ms,
 };
 
+/// Built-in foreground host cap in seconds. Mirrors the config default
+/// (`reasonix_config::tools::DEFAULT_BASH_TIMEOUT_SECONDS = 120`); the tools
+/// crate stays below config, so the same value lives here as the assembly
+/// fallback when no configured cap reaches the batch.
+pub const DEFAULT_HOST_TIMEOUT_SECONDS: u64 = 120;
+
+/// Built-in foreground host cap as a `Duration`: the bound an assembled bash
+/// tool carries when the configuration reaches no explicit positive value.
+/// A zero configured entry must never become an uncapped deadline.
+pub const DEFAULT_HOST_TIMEOUT: Duration = Duration::from_secs(DEFAULT_HOST_TIMEOUT_SECONDS);
+
 /// An abstract "prefer the dedicated tools" loses to a runnable Get-Content
 /// line, so the steer states what read_file returns and what those line
 /// numbers buy (Go `bashToolSteer`; the named tools are read_file,

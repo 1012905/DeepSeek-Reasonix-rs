@@ -12,6 +12,7 @@ mod deps;
 mod ledger;
 mod lint;
 mod manifest;
+mod panic_stats;
 mod ports;
 mod release;
 
@@ -27,6 +28,7 @@ fn main() -> ExitCode {
             "lint" => lint::run(rest),
             "ports" => ports::run(rest),
             "release" => release::run(rest),
+            "panic-stats" => panic_stats::run(rest),
             _ => usage(),
         },
         None => usage(),
@@ -34,6 +36,6 @@ fn main() -> ExitCode {
 }
 
 fn usage() -> ExitCode {
-    eprintln!("usage: cargo xtask <parity|deps|lint|ports|release|coverage> [--check]");
+    eprintln!("usage: cargo xtask <parity|deps|lint|ports|release|coverage|panic-stats> [--check]");
     ExitCode::FAILURE
 }
