@@ -23,6 +23,7 @@
 
 mod args;
 mod backup;
+mod build_info;
 mod cleanup;
 mod confirm;
 mod detect;
@@ -31,6 +32,7 @@ mod flow;
 mod import;
 mod install;
 mod launch;
+mod registry;
 mod target;
 mod uninstall;
 mod upgrade_log;
@@ -51,6 +53,10 @@ fn main() -> ExitCode {
     };
 
     let env = env::BootEnv::resolve(args.home.as_deref());
+    if args.build_info {
+        println!("{}", build_info::BuildInfo::from_build().render());
+        return ExitCode::SUCCESS;
+    }
     match flow::run(&args, &env) {
         FlowOutcome::Success(report) => {
             print_report(&report);

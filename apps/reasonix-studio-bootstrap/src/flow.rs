@@ -17,8 +17,9 @@ use crate::confirm::{ConfirmPrompt, RealPrompt, needs_confirmation};
 use crate::detect::{InstallEntry, ProductKind, RegistrySource, WindowsRegistry, scan};
 use crate::env::BootEnv;
 use crate::import::{ImportGate, ImportSummary, resolve_cli, run_import_sources};
-use crate::install::{locate_installer, run_installer, target_install_dir};
+use crate::install::{self, locate_installer, run_installer, target_install_dir};
 use crate::launch::{HealthProbe, RealProbe};
+use crate::registry;
 use crate::uninstall::{CommandRunner, RealRunner, uninstall_entry};
 use crate::upgrade_log::{UpgradeRecord, append_record};
 
@@ -186,6 +187,7 @@ pub fn run_with_runner(
     }
 
     // Step 4: install the Rust target.
+    let mut warnings = Vec::new();
     let bootstrap_dir = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|p| p.to_path_buf()))
@@ -210,8 +212,29 @@ pub fn run_with_runner(
 
     let target_dir = target_install_dir(env);
 
+    // The installer remembers its chosen directory in a state key an uninstall
+    // can leave behind; clear it so a later reinstall resolves to the default
+    // rather than reviving a deleted custom path (C-05).
+    if let Err(detail) = registry::clear_target_install_state() {
+        warnings.push(format!(
+            "could not clear the persisted install-directory state: {detail}"
+        ));
+    }
+    // A dropped sidecar or an over-long installed path surfaces here rather
+    // than silently leaving a partial bundle behind (C-01).
+    for missing in install::missing_critical_files(&target_dir) {
+        warnings.push(format!(
+            "packaged file missing after install: {missing}; the install directory may be too long"
+        ));
+    }
+    for long in install::audit_long_paths(&target_dir) {
+        warnings.push(format!(
+            "install path reaches the Windows path-length limit: {}",
+            long.display()
+        ));
+    }
+
     // Step 5: import sessions and config before first launch.
-    let mut warnings = Vec::new();
     let import: Option<ImportSummary>;
     let import_gate: ImportGate;
     if args.no_import {

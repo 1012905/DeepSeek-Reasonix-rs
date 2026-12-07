@@ -52,6 +52,7 @@ struct ProviderSetupBody {
 enum SetupError {
     MissingField(String),
     BadValue,
+    BadValueField { field: String, detail: String },
     ConfigUnavailable,
     KeyStoreUnavailable,
     StoreWrite(String),
@@ -63,6 +64,12 @@ fn setup_error_response(error: SetupError) -> Response {
         SetupError::BadValue => {
             crate::refuse::bad_value("provider or model", &["plain identifier"])
         }
+        SetupError::BadValueField { field, detail } => refuse_response(
+            StatusCode::BAD_REQUEST,
+            &Reason::new("request.bad_value", detail)
+                .with_param("field", field)
+                .with_param("detail", "invalid credential value"),
+        ),
         SetupError::ConfigUnavailable => refuse_response(
             StatusCode::NOT_IMPLEMENTED,
             &Reason::new(
@@ -183,6 +190,30 @@ fn apply_setup(
         return Err(SetupError::ConfigUnavailable);
     }
 
+    // The active provider's previous credential slot, captured before the
+    // reference changes. Once the new reference is persisted, a slot no entry
+    // declares any more is an orphan from the old provider and is pruned from
+    // the store (A-F3); a slot another remaining entry still uses stays put.
+    let previous_slot = {
+        let current = load_config(config_path);
+        let prev_name = current
+            .default_model
+            .split('/')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        if prev_name.is_empty() {
+            None
+        } else {
+            let slot = current
+                .provider(&prev_name)
+                .map(|entry| entry.api_key_env.clone())
+                .unwrap_or_else(|| reasonix_config::api_key_env_for(&prev_name));
+            (!slot.trim().is_empty()).then_some(slot)
+        }
+    };
+
     if !provider.is_empty() && !model.is_empty() {
         persist_default_model(config_path, &provider, &model)?;
     }
@@ -203,10 +234,44 @@ fn apply_setup(
             api_key.as_deref().unwrap_or_default(),
             None,
         )
-        .map_err(|error| SetupError::StoreWrite(error.to_string()))?;
+        .map_err(|error| match error {
+            reasonix_config::CredentialError::NewlineValue(_) => SetupError::BadValueField {
+                field: "apiKey".to_owned(),
+                detail: "the API key must not contain a line break".to_owned(),
+            },
+            reasonix_config::CredentialError::InvalidKey(_) => SetupError::BadValueField {
+                field: "apiKey".to_owned(),
+                detail: "the credential slot is not a usable environment variable".to_owned(),
+            },
+            other => SetupError::StoreWrite(other.to_string()),
+        })?;
     }
 
+    prune_orphaned_slot(config_path, credentials_path, previous_slot.as_deref());
+
     Ok(read_verdict(config_path))
+}
+
+/// Removes the previous active provider's credential slot when no provider
+/// entry in the refreshed config still declares it (A-F3). A missing store or
+/// a still-declared slot is left untouched; this is best-effort housekeeping,
+/// never a failure of the setup write.
+fn prune_orphaned_slot(config_path: &Path, credentials_path: &Path, previous_slot: Option<&str>) {
+    let Some(slot) = previous_slot.filter(|slot| !slot.trim().is_empty()) else {
+        return;
+    };
+    if credentials_path.as_os_str().is_empty() {
+        return;
+    }
+    let next = load_config(config_path);
+    let still_declared = next
+        .providers
+        .iter()
+        .any(|entry| entry.api_key_env.trim() == slot);
+    if still_declared {
+        return;
+    }
+    let _ = reasonix_config::remove_credential_from_file(credentials_path, slot);
 }
 
 /// The credential slot a provider's key lives in: the entry's own declared
@@ -423,5 +488,89 @@ api_key_env = "RELAY_API_KEY"
             text.contains("default_model = \"deepseek/flash\""),
             "config = {text:?}"
         );
+    }
+
+    #[test]
+    fn a_key_with_a_line_break_is_a_400_bad_value_not_a_store_failure() {
+        let tmp = crate::test_support::tempdir();
+        let (config_path, credentials_path) = paths(&tmp);
+        let body = ProviderSetupPost {
+            provider: "deepseek".to_owned(),
+            model: "flash".to_owned(),
+            api_key: Some("sk-line\nbreak".to_owned()),
+        };
+        let error = apply_setup(&config_path, &credentials_path, &body).unwrap_err();
+        match error {
+            SetupError::BadValueField { field, .. } => assert_eq!(field, "apiKey"),
+            other => panic!("expected a 400 bad-value field, got {other:?}"),
+        }
+        // The rejected key never reached the store.
+        assert!(
+            !credentials_path.exists()
+                || !std::fs::read_to_string(&credentials_path)
+                    .unwrap_or_default()
+                    .contains("sk-line")
+        );
+    }
+
+    #[test]
+    fn switching_provider_prunes_the_old_active_providers_orphan_slot() {
+        let tmp = crate::test_support::tempdir();
+        let (config_path, credentials_path) = paths(&tmp);
+        std::fs::write(&config_path, "default_model = \"custom-relay/m\"\n")
+            .expect("fixture config");
+        std::fs::write(&credentials_path, "CUSTOM_RELAY_API_KEY=old-secret\n")
+            .expect("fixture env");
+
+        let body = ProviderSetupPost {
+            provider: "deepseek".to_owned(),
+            model: "flash".to_owned(),
+            api_key: Some("sk-new-123".to_owned()),
+        };
+        apply_setup(&config_path, &credentials_path, &body).expect("apply setup");
+
+        let env_text = std::fs::read_to_string(&credentials_path).unwrap();
+        // The orphan slot's active assignment is gone; the store may leave its
+        // cleared tombstone marker behind, which is the removed state.
+        assert!(
+            !env_text.contains("CUSTOM_RELAY_API_KEY="),
+            "orphan old slot must be pruned, env = {env_text:?}"
+        );
+        assert!(env_text.contains("DEEPSEEK_API_KEY=sk-new-123"));
+    }
+
+    #[test]
+    fn a_slot_still_declared_by_a_remaining_entry_is_kept_on_switch() {
+        let tmp = crate::test_support::tempdir();
+        let (config_path, credentials_path) = paths(&tmp);
+        std::fs::write(
+            &config_path,
+            r#"
+default_model = "relay/m"
+
+[[providers]]
+name = "relay"
+kind = "openai"
+base_url = "https://relay.example"
+models = ["m"]
+api_key_env = "RELAY_API_KEY"
+"#,
+        )
+        .expect("fixture config");
+        std::fs::write(&credentials_path, "RELAY_API_KEY=shared-secret\n").expect("fixture env");
+
+        let body = ProviderSetupPost {
+            provider: "deepseek".to_owned(),
+            model: "flash".to_owned(),
+            api_key: Some("sk-new-123".to_owned()),
+        };
+        apply_setup(&config_path, &credentials_path, &body).expect("apply setup");
+
+        let env_text = std::fs::read_to_string(&credentials_path).unwrap();
+        assert!(
+            env_text.contains("RELAY_API_KEY=shared-secret"),
+            "a declared slot must survive the switch, env = {env_text:?}"
+        );
+        assert!(env_text.contains("DEEPSEEK_API_KEY=sk-new-123"));
     }
 }

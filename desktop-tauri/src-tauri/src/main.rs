@@ -109,8 +109,14 @@ fn main() {
         }
         tauri::RunEvent::ExitRequested { api, code, .. } => {
             // Before the handshake the window is not the kernel's, so the
-            // launch decides for itself whether it goes on (host.md §7.5).
-            if code.is_none() && !app.state::<boot::Lease>().handshaken.load(Ordering::SeqCst) {
+            // launch decides for itself whether it goes on (host.md §7.5). A
+            // rejected second instance leaves on purpose and is never held back.
+            let lease = app.state::<boot::Lease>();
+            if boot::should_prevent_exit(
+                lease.handshaken.load(Ordering::SeqCst),
+                code,
+                lease.already_running.load(Ordering::SeqCst),
+            ) {
                 api.prevent_exit();
             }
         }

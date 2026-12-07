@@ -8,8 +8,13 @@
 use std::path::{Path, PathBuf};
 
 use crate::env::BootEnv;
-use crate::target::{TARGET_APP_EXE_NAME, TARGET_INSTALL_DIR_NAME};
+use crate::target::{CLI_BIN, HOST_BIN, TARGET_APP_EXE_NAME, TARGET_INSTALL_DIR_NAME};
 use crate::uninstall::CommandRunner;
+
+/// Windows `MAX_PATH` is 260 characters; a packaged file whose full path
+/// reaches that limit can be silently skipped by the installer (C-01). The
+/// audit keeps one character of slack for a trailing name.
+const PATH_LENGTH_LIMIT: usize = 259;
 
 /// Release artifact name the bootstrap looks for beside itself.
 pub const SIBLING_INSTALLER: &str = "ReasonixStudio-windows-amd64-installer.exe";
@@ -102,6 +107,58 @@ pub fn run_installer(
         return Err(InstallError::TargetMissing { dir: target_dir });
     }
     Ok(())
+}
+
+/// Sidecar files an install must leave beside the app executable; a missing
+/// one names a dropped package (often a path so long the installer skipped it).
+fn critical_files() -> [(&'static str, &'static str); 2] {
+    [(HOST_BIN, "kernel host sidecar"), (CLI_BIN, "CLI importer")]
+}
+
+/// Names of critical packaged files absent from the installed directory.
+pub fn missing_critical_files(target_dir: &Path) -> Vec<String> {
+    critical_files()
+        .into_iter()
+        .filter_map(|(file, role)| {
+            let candidate = target_dir.join(format!("{file}.exe"));
+            let present = candidate.exists() || target_dir.join(file).exists();
+            (!present).then(|| format!("{file} ({role})"))
+        })
+        .collect()
+}
+
+/// Installed entries whose full path reaches the Windows path-length limit
+/// (C-01). Long paths are a warning the installer surfaced late, not a claim
+/// this build supports over-length paths.
+pub fn audit_long_paths(target_dir: &Path) -> Vec<PathBuf> {
+    let mut long = Vec::new();
+    let Ok(entries) = walk(target_dir) else {
+        return long;
+    };
+    for entry in entries {
+        if entry.to_string_lossy().chars().count() > PATH_LENGTH_LIMIT {
+            long.push(entry);
+        }
+    }
+    long
+}
+
+fn walk(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(current) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&current) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            out.push(path.clone());
+            if path.is_dir() {
+                stack.push(path);
+            }
+        }
+    }
+    Ok(out)
 }
 
 fn tail(stderr: &str) -> String {
