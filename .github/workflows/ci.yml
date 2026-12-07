@@ -186,8 +186,26 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+
       - name: repo standards
         run: cargo xtask lint
+
+      - name: controller-port parity
+        run: cargo xtask ports
+
+      - name: release bookkeeping
+        run: cargo xtask release
+
+      # Supply-chain policy: advisories, yanked crates, wildcards, licenses and
+      # registries per deny.toml. cargo-deny is installed as a prebuilt binary
+      # so the job does not build the advisory toolchain itself.
+      - name: install cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      - name: cargo deny check
+        run: cargo deny check
 
       # Workflow contracts: every workflow this branch restructured or that
       # reaches release/signing machinery. actionlint parses the expressions
@@ -206,6 +224,7 @@ jobs:
             .github/workflows/release-studio-tauri.yml \
             .github/workflows/deploy-remote.yml \
             .github/workflows/ci.yml \
+            .github/workflows/coverage.yml \
             .github/workflows/pr-gate-and-labels.yml \
             .github/workflows/issue-labels.yml
 

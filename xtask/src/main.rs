@@ -7,10 +7,13 @@
 
 #![forbid(unsafe_code)]
 
+mod coverage;
 mod deps;
 mod ledger;
 mod lint;
 mod manifest;
+mod ports;
+mod release;
 
 use std::process::ExitCode;
 
@@ -18,9 +21,12 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.split_first() {
         Some((cmd, rest)) => match cmd.as_str() {
+            "coverage" => coverage::run(rest),
             "parity" => ledger::run(rest),
             "deps" => deps::run(rest),
             "lint" => lint::run(rest),
+            "ports" => ports::run(rest),
+            "release" => release::run(rest),
             _ => usage(),
         },
         None => usage(),
@@ -28,6 +34,6 @@ fn main() -> ExitCode {
 }
 
 fn usage() -> ExitCode {
-    eprintln!("usage: cargo xtask <parity|deps|lint> [--check]");
+    eprintln!("usage: cargo xtask <parity|deps|lint|ports|release|coverage> [--check]");
     ExitCode::FAILURE
 }

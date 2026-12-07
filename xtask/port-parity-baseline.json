@@ -1,0 +1,6 @@
+{
+  "note": "Host controller routes no desktop-tauri/src/port module drives yet (audit B4). The diff only shrinks: a newly undriven host route fails `cargo xtask ports`; remove an entry here once a caller lands. `/guard` exposes the guard status, which the shell does not read through this port layer yet.",
+  "undriven": [
+    "/guard"
+  ]
+}

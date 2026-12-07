@@ -57,7 +57,10 @@ cargo xtask lint
 - `cargo xtask parity --check` validates `docs/parity/LEDGER.md`: malformed rows, duplicate IDs, unknown statuses, and done/blocked/break rows without evidence. The ledger is the source of truth for rewrite progress.
 - `cargo xtask deps --check` enforces the crate direction graph from ADR-0001 §4.2, including the forbidden reach `reasonix-studio-host -> reasonix-cli`.
 - `cargo xtask lint` is the standards ratchet over `xtask/lint-baseline.json`: recorded debt is tolerated, new debt fails. `--changed` or `--only <paths>` narrows the universe; `--update` records the current findings, and raising a recorded budget needs `--allow-widen` with a justification in the PR.
-- `cargo deny check` applies the dependency, license, and advisory policy from `deny.toml`; the CI advisory scan is not wired yet (see `docs/parity/GO-REMOVAL.md`).
+- `cargo xtask ports` compares the controller routes mounted in `crates/serve/src` against the ports the `desktop-tauri/src/port` shell drives; a host route no caller drives fails unless recorded in `xtask/port-parity-baseline.json`, which only shrinks.
+- `cargo xtask release` checks the three release identities agree: the workspace package version, the Tauri shell version, and the release note for that version. It never tags a release or creates a GitHub release.
+- `cargo xtask coverage --check` holds `reasonix-safety`, `reasonix-platform`, and `reasonix-ext` to the line-coverage floors in `xtask/coverage-baseline.json`; the instrumented report is produced by the scheduled `coverage` workflow (`cargo llvm-cov --lcov`).
+- `cargo deny check` applies the dependency, license, advisory, and registry policy from `deny.toml`; the scan runs in the CI `lint` job.
 
 Rules the lint gate enforces:
 
@@ -354,8 +357,8 @@ exist.
 | `build-artifact` | Blocked commands dropping a binary at the repo root. | Replaced by the cargo convention: all build output lives in `target/`; no gate needed. |
 | `temp-dir` | Go test AST analysis of temporary directories. | Retired; Rust tests use `tempfile` and `reasonix-testkit`; no AST gate. |
 | `flat-view` | Go AST analysis of flat package views. | Retired; unguarded. |
-| `frontend-parity` | `go/types` matrix of controller ports the frontends drive. | Retired: no Rust call-graph gate exists. Recorded as a known hole until one does (GO-REMOVAL open follow-ups). |
-| coverage gate (`covergate`) | Held sensitive Go packages to their recorded coverage floors. | Retired with the subject. A Rust coverage gate over `reasonix-safety`, `reasonix-platform`, and `reasonix-ext` is a follow-up, not present today. |
+| `frontend-parity` | `go/types` matrix of controller ports the frontends drive. | Replaced by `cargo xtask ports`: a static route-vs-call set comparison; the recorded undriven-route baseline only shrinks. |
+| coverage gate (`covergate`) | Held sensitive Go packages to their recorded coverage floors. | Replaced by `cargo xtask coverage --check` over `reasonix-safety`, `reasonix-platform`, and `reasonix-ext`, fed by the scheduled `coverage` workflow's LCOV report. |
 
 Retired gates: `gofmt`, `go vet`, `golangci-lint`, `go test -race`, the
 Windows and race shards, the `sdk (os)` matrix, `govulncheck`, the Makefile
