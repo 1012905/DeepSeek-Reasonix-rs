@@ -182,8 +182,8 @@ jobs:
           bootstrap="dist/ReasonixStudio-windows-$ARCH-bootstrap.exe"
           info="$("$bootstrap" --build-info)"
           echo "bootstrap build-info: $info"
-          version="$(printf '%s' "$info" | sed -n 's/^version=//p')"
-          commit="$(printf '%s' "$info" | sed -n 's/^commit=//p')"
+          version="$(printf '%s' "$info" | sed -n 's/^version=\([^ ]*\).*/\1/p')"
+          commit="$(printf '%s' "$info" | sed -n 's/.*commit=\([0-9a-fA-F]\{7,\}\).*/\1/p')"
           if [ "$version" != "${EXPECTED_VERSION#v}" ]; then
             echo "::error::bootstrap version ($version) does not match release version (${EXPECTED_VERSION#v})"
             exit 1
