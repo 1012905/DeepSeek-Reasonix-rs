@@ -14,9 +14,6 @@ import Pane from "./Pane.vue";
 import Chrome from "./Chrome.vue";
 import Settings from "./Settings.vue";
 import Sidebar from "./Sidebar.vue";
-import Onboarding, { type OnboardingStep } from "./Onboarding.vue";
-import Welcome from "./Welcome.vue";
-import { firstRunScreen } from "./firstRunScreen";
 import StudioIcon from "./StudioIcon.vue";
 import PaneTabs from "./PaneTabs.vue";
 import ToastStack from "./ToastStack.vue";
@@ -24,9 +21,10 @@ import Remotes from "./remote/Remotes.vue";
 import RemoteAsk from "./remote/RemoteAsk.vue";
 import type { PaneReport } from "./panetypes";
 import type { PaneView } from "../state/paneview";
-import type { AgentPort, ProviderSetup } from "../port/port";
 import type { RemoteAsk as RemoteAskQuestion } from "../port/remote";
-import { useFirstRunRead, useLaunchHealth } from "./launchhealth";
+import { useFirstRun } from "./useFirstRun";
+import { useToasts } from "./useToasts";
+import FirstRunHost from "./FirstRunHost.vue";
 import { folded, onFolds, onRoomWidth } from "./viewport";
 import { useAddWorkspace } from "./addws";
 import { useEscape } from "./dismiss";
@@ -73,7 +71,7 @@ export default defineComponent((props: Props) => {
   const active = ref(savedActivePane());
   const sw = useSessionSwitch();
   const flights = new Map<string, ReturnType<HubPort["open"]>>();
-  const error = ref("");
+  const { error, fail, clearError, setError } = useToasts();
   // The last refused open — a new conversation or a resumed session — and the
   // target it asked for. A refused open publishes no runtime, so without this
   // record the empty pane area could only render a dead shell: the card below
@@ -118,33 +116,6 @@ export default defineComponent((props: Props) => {
   const feedbackUnread = ref(0);
   const adder = useAddWorkspace(props.hub, loadTree, (e) => { error.value = reason(e); });
 
-  // The guide runs before the window has a pane, so it is handed the window's
-  // own port rather than a pane's: the welcome flag and the model-service read
-  // belong to this machine, and there is no session yet to ask.
-  const guidePort = ref<AgentPort | null>(null);
-  // The welcome scene asked to open the guide; the person put the guide off for
-  // this launch. Both are memory-only: the next start asks the machine again.
-  const forceGuide = ref(false);
-  const deferred = ref(false);
-  const welcomeSeen = ref<boolean | undefined>(undefined);
-  // The raw host setup answer: an object when the host answered, null when it
-  // could not be reached, 404'd, or the body would not parse.
-  const setupState = ref<ProviderSetup | null | undefined>(undefined);
-  // The final setup verdict. When the host answers, its verdict wins; when it
-  // cannot answer, the model list falls back to: an empty or unavailable list
-  // means nothing is configured yet, so the guide still has to run.
-  const setupRequired = ref<boolean | undefined>(undefined);
-  // Which guide step to open on: the normal flow starts at the welcome, while
-  // the failure card's "configure model" jumps straight to connect.
-  const guideStep = ref<OnboardingStep>("welcome");
-  const firstSettled = computed(() => welcomeSeen.value !== undefined && setupRequired.value !== undefined);
-  const screen = computed(() => firstRunScreen({
-    settled: firstSettled.value,
-    deferred: deferred.value,
-    setupRequired: setupRequired.value === true,
-    forceGuide: forceGuide.value,
-    welcomed: welcomeSeen.value === true,
-  }));
   // Pulses are counters, not flags: two presses of the same key must land twice.
   // The bar belongs to a pane, so this only asks; the focused pane answers it.
   const findPulse = ref(0);
@@ -178,10 +149,6 @@ export default defineComponent((props: Props) => {
     for (const ws of tree.value) for (const s of ws.sessions) rows.push(s);
     return rows;
   });
-
-  const fail = (e: unknown) => {
-    error.value = reason(e);
-  };
 
   // Shared by the new-conversation and resume open paths: the reason reaches
   // the errbar through `fail`, and the recorded target lets the empty-state
@@ -219,39 +186,6 @@ export default defineComponent((props: Props) => {
   function closeSettings() {
     settingsOpen.value = false;
     settingsAt.value = undefined;
-  }
-
-  /** The host could not answer setup, so read the model list instead. An empty
-   *  or unavailable list means no model is configured yet; a populated list
-   *  means the machine is usable. */
-  async function applySetupFallback(): Promise<void> {
-    const port = machinePort.value;
-    if (!port) {
-      setupRequired.value = true;
-      return;
-    }
-    try {
-      const list = await port.models();
-      setupRequired.value = list.length === 0;
-    } catch {
-      setupRequired.value = true;
-    }
-  }
-
-  /** The failure card's way back to onboarding: open the guide straight on the
-   *  connect step, where the person adds a model service. */
-  function openGuideForSetup() {
-    deferred.value = false;
-    guideStep.value = "connect";
-    forceGuide.value = true;
-  }
-
-  /** Put the guide off for this launch: the deferred branch in firstRunScreen
-   *  lands on the application without waiting for a configured provider. */
-  function deferGuide() {
-    deferred.value = true;
-    welcomeSeen.value = true;
-    forceGuide.value = false;
   }
 
   function openRemotes() {
@@ -330,41 +264,6 @@ export default defineComponent((props: Props) => {
     }
   }
 
-  /** Re-read the host's setup verdict after the guide ends. The boot-time read
-   *  answers once at mount; a guide that just saved a provider has to be judged
-   *  against the fresh answer, or a now-configured machine lands back here. */
-  async function refreshSetup(): Promise<void> {
-    const port = machinePort.value;
-    if (!port) {
-      setupRequired.value = true;
-      return;
-    }
-    try {
-      const v = await port.providerSetup();
-      setupState.value = v;
-      if (v) {
-        setupRequired.value = v.required;
-        return;
-      }
-      await applySetupFallback();
-    } catch {
-      await applySetupFallback();
-    }
-  }
-
-  /** The guide is over. It may have opened a project, which is a runtime this
-   *  window did not have before, so the list is re-read rather than trusted. */
-  async function finishGuide(result: { projectRoot?: string }): Promise<void> {
-    forceGuide.value = false;
-    deferred.value = false;
-    welcomeSeen.value = true;
-    await refresh();
-    await refreshSetup();
-    if (result.projectRoot && runtimes.value.length === 0) {
-      await startConversation();
-    }
-  }
-
   const readAll = async (): Promise<void> => {
     try {
       const list = await props.hub.runtimes();
@@ -398,6 +297,18 @@ export default defineComponent((props: Props) => {
       busy.value = false;
     }
   }
+
+  // First-run state machine: setup verdict, deferred/forced guide, the welcome
+  // scene. It owns its boot-time setup reads and reaches back through the shell's
+  // refresh / new-conversation / settings actions.
+  const firstRun = useFirstRun(machinePort, {
+    refresh,
+    startConversation,
+    onError: fail,
+    openSettings,
+    runtimes,
+  });
+  const { screen, guidePort, welcomeSeen, guideStep, finishGuide, deferGuide, openGuideForSetup, openGuideSettings, startGuide, setGuidePort } = firstRun;
 
   async function openSession(path: string): Promise<void> {
     const held = runtimes.value.find((rt) => rt.sessionPath === path);
@@ -520,7 +431,7 @@ export default defineComponent((props: Props) => {
   // sees, not a silent no-op; an open sheet closes before the pane answers.
   function openFiles() {
     if (!activePort.value) {
-      error.value = t("app.open_a_session_first_to");
+      setError(t("app.open_a_session_first_to"));
       return;
     }
     closeSettings();
@@ -589,19 +500,6 @@ export default defineComponent((props: Props) => {
   let stopTerminal: (() => void) | undefined;
   let stopFolds: (() => void) | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
-  // The guide is a first-run question this machine answers, so it is asked once
-  // at mount rather than on every tree change. A machine that cannot answer is
-  // treated as one that has been here before: the sequence must never be what
-  // stands between someone and their session.
-  useFirstRunRead(machinePort, (v) => {
-    setupState.value = v;
-    if (v) {
-      setupRequired.value = v.required;
-      return;
-    }
-    void applySetupFallback();
-  }, (seen) => { welcomeSeen.value = seen; });
-  useLaunchHealth(machinePort, setupState, welcomeSeen);
   useFeedbackUnread(
     computed(() => (!FEEDBACK_RETIRED && machineRt.value ? machinePort.value : null)),
     computed(() => machineRt.value?.id ?? ""),
@@ -619,7 +517,7 @@ export default defineComponent((props: Props) => {
     // The pack behind the window is read once here: paint's own watcher only
     // re-reads it when a local runtime appears, which is after this.
     reloadThemes();
-    guidePort.value = machinePort.value;
+    setGuidePort(machinePort.value);
     // The docked column may take at most half the room it is drawn in, and the
     // room moves with the window.
     stopRoom = onRoomWidth((width) => { dockMaxW.value = dockMax(width); });
@@ -828,13 +726,13 @@ export default defineComponent((props: Props) => {
       ]) : null,
       error.value ? h("div", { class: "errbar", role: "alert" }, [
         h("span", error.value),
-        h("button", { type: "button", "aria-label": t("common.close"), onClick: () => { error.value = ""; } }, h(StudioIcon, { name: "close" })),
+        h("button", { type: "button", "aria-label": t("common.close"), onClick: clearError }, h(StudioIcon, { name: "close" })),
       ]) : null,
       FEEDBACK_RETIRED || !feedback.value ? null : h(Feedback, {
         port: machinePort.value,
         tab: feedback.value,
         onClose: () => { feedback.value = null; },
-        onError: (message: string) => { error.value = message; },
+        onError: (message: string) => { setError(message); },
         onUnread: (n: number) => { feedbackUnread.value = n; },
         unread: feedbackUnread.value,
       }),
@@ -882,22 +780,19 @@ export default defineComponent((props: Props) => {
       // The second half of the Escape chord: the first press arms the stop, and
       // this is the only thing that says so on screen.
       h(StopHint, { armed: stopArmed.value }),
-      screen.value === "guide" ? h(Onboarding, {
+      h(FirstRunHost, {
+        screen: screen.value,
         hub: props.hub,
         port: guidePort.value ?? machinePort.value,
-        initialStep: guideStep.value,
+        guideStep: guideStep.value,
+        welcomed: welcomeSeen.value === true,
         onDone: (result: { projectRoot?: string }) => void finishGuide(result),
         onError: fail,
-        onOpenSettings: (at?: string) => { deferred.value = true; openSettings(at); },
+        onOpenSettings: openGuideSettings,
         onDefer: deferGuide,
-      }) : null,
-      // A machine already configured but never met: the opening scene, not the
-      // key guide. Its start opens the guide; its skip marks the welcome seen.
-      screen.value === "welcome" ? h(Welcome, {
-        seen: welcomeSeen.value === true,
-        onStart: () => { forceGuide.value = true; },
+        onStart: startGuide,
         onSkip: () => void finishGuide({}),
-      }) : null,
+      }),
       // Drawn last: a connect is blocked on this answer, so nothing the window
       // can draw may land over the question it is waiting for.
       ask ? h(RemoteAsk, { ask, onDecide: answerRemote }) : null,

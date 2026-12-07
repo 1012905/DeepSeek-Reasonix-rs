@@ -1,5 +1,5 @@
 <script lang="ts">
-import { computed, defineComponent, h, nextTick, onMounted, onUnmounted, ref, watch, type Ref, type VNodeChild } from "vue";
+import { computed, defineAsyncComponent, defineComponent, h, nextTick, onMounted, onUnmounted, ref, Suspense, watch, type Ref, type VNodeChild } from "vue";
 import { t } from "../i18n";
 import type { AgentPort, ApprovalVerdict, Checkpoint, RewindPlan, RewindResult, RewindScope } from "../port/port";
 import type { ExtensionSurface } from "../port/wire";
@@ -20,7 +20,9 @@ import SayCard, { type ReplyActions } from "./cards/SayCard.vue";
 import ToolCardSafe from "./cards/ToolCardSafe.vue";
 import Boundary from "./Boundary.vue";
 import Await from "./Await.vue";
-import ChartCard from "./chart/ChartCard.vue";
+// The chart renderer loads with the first settled chart call, not with the
+// transcript shell.
+const ChartCard = defineAsyncComponent(() => import("./chart/ChartCard.vue"));
 import { chartOfTool } from "./chart/spec";
 import UserCard from "./cards/UserCard.vue";
 import WorkedLine from "./cards/WorkedLine.vue";
@@ -303,7 +305,7 @@ export default defineComponent((props: Props) => {
         });
         const chart = inActivity ? null : chartOfTool(item.tool);
         return chart
-          ? h(Boundary, { retryKey: item.tool.args, fallback: toolCard }, () => h(ChartCard, { spec: chart, callId: item.tool.id }))
+          ? h(Boundary, { retryKey: item.tool.args, fallback: toolCard }, () => h(Suspense, { fallback: () => toolCard }, () => h(ChartCard, { spec: chart, callId: item.tool.id })))
           : toolCard;
       }
       case "reads":

@@ -80,7 +80,7 @@ describe("the workbench panel", () => {
     // A file with a document view lands in it, and the bar offers the source back.
     expect(container.querySelector('[data-action="workbench.mode"][data-value="document"]')).not.toBeNull();
     expect(container.querySelector(".document-preview")).not.toBeNull();
-    await waitFor(() => expect(container.querySelector("iframe.document-html")).not.toBeNull());
+    expect(container.querySelector("iframe.document-html")).not.toBeNull();
   });
 
   it("takes a file link once and reports the file it put on screen", async () => {
