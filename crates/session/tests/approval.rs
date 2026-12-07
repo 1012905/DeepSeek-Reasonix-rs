@@ -4,6 +4,7 @@
 //! executed, and the unanswered path is refused with a typed identity.
 //! The seam-level oracles live in `crates/agent/tests/approval.rs`.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -56,6 +57,10 @@ fn usage_frame(prompt: i64, completion: i64, finish: &str) -> String {
 }
 
 async fn serve_responses(responses: Vec<Vec<u8>>) -> String {
+    serve_counted_responses(responses, Arc::new(AtomicUsize::new(0))).await
+}
+
+async fn serve_counted_responses(responses: Vec<Vec<u8>>, requests: Arc<AtomicUsize>) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -65,6 +70,7 @@ async fn serve_responses(responses: Vec<Vec<u8>>) -> String {
             };
             let mut buf = vec![0u8; 65536];
             let _ = sock.read(&mut buf).await;
+            requests.fetch_add(1, Ordering::SeqCst);
             sock.write_all(&response).await.ok();
             sock.shutdown().await.ok();
         }
@@ -401,6 +407,67 @@ async fn cancellation_invalidates_the_prompt_and_its_late_session_answer() {
         rec.events_of("approval_request").len(),
         2,
         "the second call needed its own live prompt"
+    );
+}
+
+/// Regression: cancelling a pending approval must arm the turn token before
+/// the broker drops the pending reply. If the broker teardown wakes the gate
+/// first, the turn can race past the post-batch and loop-top cancellation
+/// checks (still reading the token as unset) and leak another model round;
+/// that stale round consumes a scripted response the next turn expected,
+/// which wedges the controller. The cancelled turn issues exactly one
+/// provider request (the one that produced the gated call).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancel_arms_the_turn_token_before_tearing_down_pending_approval() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let target = dir.path().join("cancelled-no-leak.txt");
+    let requests = Arc::new(AtomicUsize::new(0));
+    let base = serve_counted_responses(
+        vec![chunked_sse(&[
+            &tool_call_frame(0, "call_1", "write_file", &write_args(&target)),
+            &usage_frame(10, 8, "tool_calls"),
+            "[DONE]",
+        ])],
+        requests.clone(),
+    )
+    .await;
+    let rec = Recorder::shared();
+    let ctrl = controller(
+        &base,
+        rec.clone(),
+        Some(ApprovalConfig {
+            mode: mode::ASK,
+            timeout: Duration::from_secs(30),
+        }),
+    );
+    let submit_ctrl = ctrl.clone();
+    let first = tokio::spawn(async move { submit_ctrl.submit("write it").await });
+    let id = loop {
+        let reqs = rec.events_of("approval_request");
+        if let Some(a) = reqs.first().and_then(|e| e.approval.as_ref()) {
+            break a.id.clone();
+        }
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    };
+
+    ctrl.cancel();
+    let receipt = first.await.expect("turn task").expect("admitted");
+    assert!(receipt.cancelled, "the turn was cancelled: {receipt:?}");
+    assert!(!target.exists(), "cancellation prevented the write");
+    assert_eq!(
+        requests.load(Ordering::SeqCst),
+        1,
+        "the cancelled turn must not leak a continuation model round"
+    );
+    assert!(
+        rec.events_of("notice").iter().any(|event| {
+            event
+                .decision_receipt
+                .as_ref()
+                .is_some_and(|r| r.id == id && r.outcome == "cancelled")
+        }),
+        "the cancelled prompt carries its host cause: {:?}",
+        rec.events_of("notice")
     );
 }
 
