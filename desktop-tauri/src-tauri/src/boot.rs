@@ -42,6 +42,9 @@ pub struct Lease {
     /// Whether the kernel has spoken. Before that the window is not the
     /// kernel's, so closing it does not end the launch (host.md §7.5).
     pub handshaken: AtomicBool,
+    /// This launch is a rejected second instance: it found a holder and asked
+    /// to leave. Its exit must not be held back by the pre-handshake guard.
+    pub already_running: AtomicBool,
 }
 
 impl Lease {
@@ -61,6 +64,14 @@ impl Lease {
 /// window is not the kernel's, so the launch decides for itself.
 pub fn quits_on_window_close(handshaken: bool) -> bool {
     handshaken
+}
+
+/// Whether an exit request must be held back. The pre-handshake guard keeps a
+/// launch alive when its only window closes before the kernel has spoken; an
+/// explicit leave — a rejected second instance, or an exit that carries a code
+/// — is never held back (B-01).
+pub fn should_prevent_exit(handshaken: bool, code: Option<i32>, already_running: bool) -> bool {
+    code.is_none() && !handshaken && !already_running
 }
 
 /// The kernel's page is the only window, so closing it ends the launch and
@@ -105,7 +116,13 @@ fn run(app: &AppHandle) {
     };
     if let Some(held) = held {
         // Another launch owns this profile: it raises its own window, and
-        // this one leaves without spawning a kernel of its own.
+        // this one leaves without spawning a kernel of its own. Mark the leave
+        // explicit first so the pre-handshake exit guard cannot hold this
+        // second instance open (B-01). This launch acquired no lock and opened
+        // no log, so there is no lease to drain.
+        app.state::<Lease>()
+            .already_running
+            .store(true, Ordering::SeqCst);
         instance::ask_to_show(held.port);
         already_running_notice(app);
         app.exit(0);
@@ -606,6 +623,17 @@ mod tests {
     fn the_window_ends_the_launch_only_after_the_handshake() {
         assert!(!quits_on_window_close(false));
         assert!(quits_on_window_close(true));
+    }
+
+    #[test]
+    fn a_rejected_second_instance_is_never_held_back_by_the_guard() {
+        // Pre-handshake, a plain last-window close is held back...
+        assert!(should_prevent_exit(false, None, false));
+        // ...but an explicit second-instance leave, or any exit carrying a code,
+        // proceeds deterministically (B-01).
+        assert!(!should_prevent_exit(false, None, true));
+        assert!(!should_prevent_exit(false, Some(0), false));
+        assert!(!should_prevent_exit(true, None, false));
     }
 
     #[test]

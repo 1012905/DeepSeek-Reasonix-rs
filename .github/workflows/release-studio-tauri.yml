@@ -158,12 +158,40 @@ jobs:
       # so studio-manifest does not list it in latest.json.
       - name: Build the Windows bootstrap installer
         if: matrix.platform == 'windows'
+        env:
+          REASONIX_GIT_COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
           cargo build --release -p reasonix-studio-bootstrap
           mkdir -p dist
           cp target/release/reasonix-studio-bootstrap.exe \
             "dist/ReasonixStudio-windows-$ARCH-bootstrap.exe"
+
+      # Guardrail (C-07): the shipped bootstrap must be the binary built from
+      # this tagged source. Its compiled-in identity is printed by
+      # `--build-info`; a stale, reused, or hand-picked artifact reports a
+      # version or commit that does not match and fails the release before any
+      # artifact is signed or uploaded.
+      - name: Verify the bootstrap matches the tagged source
+        if: matrix.platform == 'windows'
+        env:
+          EXPECTED_VERSION: ${{ needs.resolve.outputs.version }}
+          EXPECTED_COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          bootstrap="dist/ReasonixStudio-windows-$ARCH-bootstrap.exe"
+          info="$("$bootstrap" --build-info)"
+          echo "bootstrap build-info: $info"
+          version="$(printf '%s' "$info" | sed -n 's/^version=//p')"
+          commit="$(printf '%s' "$info" | sed -n 's/^commit=//p')"
+          if [ "$version" != "${EXPECTED_VERSION#v}" ]; then
+            echo "::error::bootstrap version ($version) does not match release version (${EXPECTED_VERSION#v})"
+            exit 1
+          fi
+          if [ -z "$commit" ] || [ "$commit" = "unknown" ] || [ "$commit" != "$EXPECTED_COMMIT" ]; then
+            echo "::error::bootstrap commit ($commit) does not match tagged commit $EXPECTED_COMMIT"
+            exit 1
+          fi
 
       # studio-manifest resolves artifacts by the ReasonixStudio-<os>-<arch>
       # naming rule, so each bundle is collected under the name the updater

@@ -13,7 +13,7 @@ use crate::updater::manifest::{current_platform_key, parse};
 use crate::updater::store::{FsStore, InstallSystem, StoreError};
 use crate::updater::transport::{digest_hex, host_allowed, validate_url};
 use crate::updater::verify::verify_with;
-use crate::updater::{Phase, Updater, UpdaterConfig, downgrade_refused};
+use crate::updater::{InstallStartError, Phase, Updater, UpdaterConfig, downgrade_refused};
 
 // ---------------------------------------------------------------------------
 // minisign fixtures: a throwaway keypair the embedded release key never sees.
@@ -515,6 +515,37 @@ async fn a_catalog_without_this_platform_records_no_package_and_keeps_the_copy()
             .next()
             .is_none()
     );
+}
+
+#[tokio::test]
+async fn a_second_concurrent_install_is_refused_while_the_first_is_starting() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut config = UpdaterConfig::production("0.10.0".to_owned());
+    config.catalog_url = "http://127.0.0.1:1/latest.json".to_owned();
+    config.allow_http_loopback = true;
+    let store = FsStore::new(dir.path().to_path_buf(), "0.10.0".to_owned()).expect("store");
+    let updater = Updater::new(config, store).expect("updater");
+
+    // Both calls run on this thread before the spawned install task is polled,
+    // so the first still holds the pre-spawn `starting` flag (B-04 race).
+    updater
+        .start_install("0.10.1", false)
+        .expect("first install starts");
+    let second = updater.start_install("0.10.1", false);
+    assert!(
+        matches!(second, Err(InstallStartError::Running)),
+        "the second concurrent install must be refused 409, got {second:?}"
+    );
+
+    // Let the background task record its catalog failure; the slot frees again.
+    for _ in 0..250 {
+        let progress = updater.progress();
+        if matches!(progress.phase, Phase::Error) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(updater.progress().phase, Phase::Error);
 }
 
 #[test]

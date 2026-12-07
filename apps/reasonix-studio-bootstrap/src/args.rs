@@ -26,6 +26,8 @@ pub struct Args {
     pub installer: Option<PathBuf>,
     /// Override the home directory (tests and isolated runs).
     pub home: Option<PathBuf>,
+    /// Print the compiled-in build identity and exit, without touching the machine.
+    pub build_info: bool,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -75,6 +77,7 @@ pub fn parse<I: IntoIterator<Item = String>>(argv: I) -> Result<Args, ParseError
             "yes" => args.yes = bool_value(name, inline, &mut it)?,
             "installer" => args.installer = Some(PathBuf::from(text_value(name, inline, &mut it)?)),
             "home" => args.home = Some(PathBuf::from(text_value(name, inline, &mut it)?)),
+            "build-info" | "version" | "V" => args.build_info = bool_value(name, inline, &mut it)?,
             _ => return Err(ParseError::Undefined(name.to_string())),
         }
     }

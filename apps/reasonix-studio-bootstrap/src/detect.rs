@@ -120,6 +120,7 @@ pub fn scan(registry: &dyn RegistrySource, programs_dir: &Path) -> Vec<InstallEn
     let mut entries: Vec<InstallEntry> = registry
         .rows()
         .into_iter()
+        .filter(row_dir_exists)
         .map(|row| InstallEntry {
             kind: classify(&row),
             row,
@@ -145,6 +146,17 @@ pub fn scan(registry: &dyn RegistrySource, programs_dir: &Path) -> Vec<InstallEn
         });
     }
     entries
+}
+
+/// A registry row whose recorded install directory no longer exists is stale
+/// residue from an uninstall: it must not be acted on, and it must not point a
+/// later reinstall at a deleted custom path (C-05). Rows with no location are
+/// kept; the uninstaller string is still their evidence.
+fn row_dir_exists(row: &RegRow) -> bool {
+    match &row.install_location {
+        Some(location) => location.exists(),
+        None => true,
+    }
 }
 
 fn programs_dir_entries(programs_dir: &Path) -> Vec<PathBuf> {
@@ -343,5 +355,52 @@ mod tests {
         assert!(is_msi_uninstall(Some("msiexec /x {1234} /qn")));
         assert!(!is_msi_uninstall(Some(r#""C:\app\uninstall.exe" /S"#)));
         assert!(!is_msi_uninstall(None));
+    }
+
+    struct FakeRegistry(Vec<RegRow>);
+    impl RegistrySource for FakeRegistry {
+        fn rows(&self) -> Vec<RegRow> {
+            self.0.clone()
+        }
+    }
+
+    #[test]
+    fn a_row_pointing_at_a_deleted_directory_is_dropped() {
+        let missing =
+            std::env::temp_dir().join(format!("reasonix-bootstrap-missing-{}", std::process::id()));
+        let existing = std::env::temp_dir().join(format!(
+            "reasonix-bootstrap-existing-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&existing).expect("fixture dir");
+        let rows = vec![
+            RegRow {
+                display_name: "Legacy Missing".into(),
+                install_location: Some(missing.clone()),
+                uninstall_string: Some("u".into()),
+                ..Default::default()
+            },
+            RegRow {
+                display_name: "Legacy Present".into(),
+                install_location: Some(existing.clone()),
+                uninstall_string: Some("u".into()),
+                ..Default::default()
+            },
+            RegRow {
+                display_name: "Legacy UninstallOnly".into(),
+                install_location: None,
+                uninstall_string: Some("u".into()),
+                ..Default::default()
+            },
+        ];
+        let temp = std::env::temp_dir();
+        let names: Vec<String> = scan(&FakeRegistry(rows), &temp)
+            .into_iter()
+            .map(|entry| entry.row.display_name)
+            .collect();
+        assert!(!names.contains(&"Legacy Missing".to_string()));
+        assert!(names.contains(&"Legacy Present".to_string()));
+        assert!(names.contains(&"Legacy UninstallOnly".to_string()));
+        let _ = std::fs::remove_dir_all(&existing);
     }
 }

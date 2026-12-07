@@ -33,5 +33,8 @@ pub const DATA_ROOT_DIR: &str = ".reasonix-rs";
 /// CLI binary that owns the `import --from` contract.
 pub const CLI_BIN: &str = "reasonix-rs";
 
+/// Kernel host sidecar the shell spawns beside the app executable.
+pub const HOST_BIN: &str = "reasonix-studio-host.exe";
+
 /// Upstream uninstaller executable name (Electron/NSIS packaging).
 pub const UPSTREAM_UNINSTALL_EXE: &str = "Uninstall Reasonix Studio.exe";

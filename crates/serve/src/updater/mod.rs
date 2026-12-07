@@ -122,6 +122,10 @@ struct Inner {
     error: Option<String>,
     cancel: Arc<AtomicBool>,
     last: Option<LastResult>,
+    /// The install task has been scheduled but has not moved the phase into a
+    /// busy state yet. Held under the lock so two concurrent `/update/install`
+    /// requests cannot both win the check-then-spawn race (B-04).
+    starting: bool,
 }
 
 /// The shared updater state: one install move at a time, plus the catalog
@@ -305,16 +309,21 @@ impl Updater {
     }
 
     /// Starts the install move in the background; answers once it is under way.
+    ///
+    /// The `starting` flag is set under the same lock that checks the phase, so
+    /// two concurrent requests cannot both pass the check before either spawns
+    /// (B-04 single-flight: one target/version install at a time).
     pub fn start_install(
         self: &Arc<Self>,
         target: &str,
         rollback: bool,
     ) -> Result<(), InstallStartError> {
         {
-            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            if busy(inner.phase) {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if busy(inner.phase) || inner.starting {
                 return Err(InstallStartError::Running);
             }
+            inner.starting = true;
         }
         let updater = self.clone();
         let target = target.to_owned();
@@ -416,12 +425,14 @@ impl Updater {
         let manifest = match self.catalog(false).await {
             Ok(manifest) => manifest,
             Err(err) => {
+                self.clear_starting();
                 self.record_failed(target.to_owned(), err.code(), &err.to_string());
                 return;
             }
         };
         let platform = current_platform_key();
         let Some(asset) = manifest.platforms.get(platform).cloned() else {
+            self.clear_starting();
             self.record_failed(
                 target.to_owned(),
                 "update.no_package",
@@ -431,6 +442,7 @@ impl Updater {
         };
         let current = self.install.current_version();
         if downgrade_refused(target, &current, rollback) {
+            self.clear_starting();
             self.record_failed(
                 target.to_owned(),
                 "update.install_rejected",
@@ -439,6 +451,7 @@ impl Updater {
             return;
         }
 
+        self.clear_starting();
         self.set_phase(Phase::Downloading, target, 0, asset.size);
         let staging = self.staging_path(target);
         let cancel = self.cancel_flag();
@@ -537,6 +550,13 @@ impl Updater {
             .unwrap_or_else(|e| e.into_inner())
             .cancel
             .clone()
+    }
+
+    /// Drops the pre-spawn `starting` flag once the task owns a real phase or
+    /// has refused to start; a later request may only queue after this releases.
+    fn clear_starting(&self) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.starting = false;
     }
 
     fn set_phase(&self, phase: Phase, version: &str, received: u64, total: u64) {

@@ -177,7 +177,8 @@ fn json_params(entries: &[(&str, Value)]) -> JsonMap<String, Value> {
 }
 
 /// Renders the envelope exactly as Go `refuse` writes it: JSON with the
-/// encoder's trailing newline, `application/json; charset=utf-8`.
+/// encoder's trailing newline, `application/json; charset=utf-8`, and
+/// `nosniff` so a client never sniffs the refusal body into another type.
 pub fn refuse_response(status: StatusCode, reason: &Reason) -> Response {
     let mut body = serde_json::to_vec(reason).unwrap_or_default();
     body.push(b'\n');
@@ -185,6 +186,10 @@ pub fn refuse_response(status: StatusCode, reason: &Reason) -> Response {
     headers.insert(
         CONTENT_TYPE,
         HeaderValue::from_static("application/json; charset=utf-8"),
+    );
+    headers.insert(
+        axum::http::header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
     );
     raw_response(status, headers, Bytes::from(body))
 }
@@ -396,6 +401,20 @@ mod tests {
         assert_eq!(json["code"], NOT_FOUND);
         assert_eq!(json["params"]["kind"], "runtime");
         assert_eq!(json["params"]["name"], "r9");
+    }
+
+    #[tokio::test]
+    async fn json_envelope_carries_nosniff() {
+        let response = refuse_response(
+            StatusCode::BAD_REQUEST,
+            &Reason::new(BAD_VALUE, "that value is not accepted"),
+        );
+        assert_eq!(
+            response
+                .headers()
+                .get(axum::http::header::X_CONTENT_TYPE_OPTIONS),
+            Some(&HeaderValue::from_static("nosniff"))
+        );
     }
 
     #[tokio::test]
