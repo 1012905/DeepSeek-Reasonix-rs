@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { liveGraceMinutes, LIVE_GRACE_CHOICES, onLiveGraceChange, onOpenSessionLimitChange, openSessionLimit, runningMessageIntent, setLiveGraceMinutes, setOpenSessionLimit, setRunningMessageIntent, onPlanProgressChange, setShowsPlanProgress, showsPlanProgress } from "./prefs";
+import { liveGraceMinutes, LIVE_GRACE_CHOICES, onLiveGraceChange, onOpenSessionLimitChange, openSessionLimit, runningMessageIntent, setLiveGraceMinutes, setOpenSessionLimit, setRunningMessageIntent, onPlanProgressChange, setShowsPlanProgress, showsPlanProgress, onStatusBarChange, setShowsStatusBar, showsStatusBar } from "./prefs";
 
 beforeEach(() => localStorage.clear());
 afterEach(() => { vi.restoreAllMocks(); setRunningMessageIntent("steer"); localStorage.clear(); });
@@ -128,5 +128,40 @@ describe("how many sessions stay open as tabs", () => {
     stop();
     setOpenSessionLimit(4);
     expect(heard).toBe(1);
+  });
+});
+
+describe("composer status bar visibility", () => {
+  it("is shown by default; only an explicit off hides it, and the choice persists", () => {
+    expect(showsStatusBar()).toBe(true);
+    localStorage.setItem("rx-status-bar", "off");
+    expect(showsStatusBar()).toBe(false);
+    setShowsStatusBar(true);
+    expect(showsStatusBar()).toBe(true);
+    expect(localStorage.getItem("rx-status-bar")).toBe("on");
+    setShowsStatusBar(false);
+    expect(showsStatusBar()).toBe(false);
+    expect(localStorage.getItem("rx-status-bar")).toBe("off");
+  });
+
+  it("notifies subscribers and drops them on unsubscribe", () => {
+    const heard = vi.fn();
+    const stop = onStatusBarChange(heard);
+    setShowsStatusBar(true);
+    stop();
+    setShowsStatusBar(false);
+    expect(heard).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays usable when storage is unavailable", () => {
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("unavailable"); });
+    const set = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("unavailable"); });
+    try {
+      expect(showsStatusBar()).toBe(true);
+      expect(() => setShowsStatusBar(false)).not.toThrow();
+      expect(showsStatusBar()).toBe(true);
+    } finally {
+      set.mockRestore();
+    }
   });
 });

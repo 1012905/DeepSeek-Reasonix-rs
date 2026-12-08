@@ -104,9 +104,11 @@
       "quote",
       "restore",
       "running",
+      "samples",
       "side",
       "sidePanel",
       "status",
+      "traj",
       "workspace",
       "worktreeTarget"
     ],

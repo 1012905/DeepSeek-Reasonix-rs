@@ -51,10 +51,38 @@ export class MockPort extends MockWorkspace implements AgentPort {
     goalStatus: "stopped",
     cwd: "~/projects/DeepSeek-Reasonix/.reasonix/sessions",
     workspaceRoot: "~/projects/DeepSeek-Reasonix",
-    used: 0,
+    used: 24160,
     window: 128000,
-    cacheHit: 0,
-    cacheMiss: 0,
+    cacheHit: 90,
+    cacheMiss: 10,
+    // Replay snapshot the fixture hands a fresh shell: the same ledger shape a
+    // real session's status channel carries, so the composer status line has
+    // figures to render in screenshots without a backend. The numbers are
+    // fixture replay only — see evidence/stability/status-bar/report.md.
+    sessionUsage: {
+      requests: 15,
+      promptTokens: 110400,
+      completionTokens: 13200,
+      cacheHit: 90,
+      cacheMiss: 10,
+      workMs: 42000,
+      sources: [
+        {
+          source: "executor",
+          requests: 15,
+          promptTokens: 110400,
+          completionTokens: 13200,
+          cacheHit: 90,
+          cacheMiss: 10,
+          cost: {
+            original: { amount: "0.12", currency: "CNY" },
+            estimated: false,
+            costComplete: true,
+          },
+        },
+      ],
+      originalTotals: [{ amount: "0.12", currency: "CNY" }],
+    },
   };
 
   private session: SessionEntry | null = null;
