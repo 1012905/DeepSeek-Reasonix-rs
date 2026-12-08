@@ -4,6 +4,8 @@
 
 #![forbid(unsafe_code)]
 
+use std::sync::Arc;
+
 use super::confine::{SessionTempSource, real_path};
 use super::pathgo;
 use crate::refusal::Refusal;
@@ -256,6 +258,73 @@ pub fn resolve_write_paths(
         }
     }
     Ok(ResolvedWritePaths { paths, ambiguous })
+}
+
+/// A [`crate::abi::WritePathResolver`] over the writer that holds it: the
+/// `path` argument, or `source_path` + `destination_path` for the move tool.
+/// The admission check asks this before hooks and source reads, so a call is
+/// refused for a path it would have written without running at all (Go
+/// `WritePathResolver` on `writeFile`/`moveFile` and the delete family).
+pub struct WriterPaths {
+    pub work_dir: String,
+    pub roots: Vec<String>,
+    pub session_temp: Option<Arc<dyn SessionTempSource>>,
+    pub move_: bool,
+}
+
+impl WriterPaths {
+    /// The resolver a single-path writer carries.
+    pub fn single(
+        work_dir: &str,
+        roots: &[String],
+        session_temp: Option<Arc<dyn SessionTempSource>>,
+    ) -> Self {
+        Self {
+            work_dir: work_dir.to_owned(),
+            roots: roots.to_vec(),
+            session_temp,
+            move_: false,
+        }
+    }
+
+    /// The resolver the move tool carries: two targets, source first.
+    pub fn moving(
+        work_dir: &str,
+        roots: &[String],
+        session_temp: Option<Arc<dyn SessionTempSource>>,
+    ) -> Self {
+        Self {
+            move_: true,
+            ..Self::single(work_dir, roots, session_temp)
+        }
+    }
+}
+
+impl crate::abi::Capability for WriterPaths {}
+
+impl crate::abi::WritePathResolver for WriterPaths {
+    fn write_paths(&self, args: &serde_json::Value) -> Result<Vec<String>, String> {
+        // The move tool names its source `source_path`; every other writer
+        // names its target `path` (write_paths.go `ResolveWritePaths`).
+        let path_key = if self.move_ { "source_path" } else { "path" };
+        let path = args.get(path_key).and_then(serde_json::Value::as_str);
+        let destination = if self.move_ {
+            args.get("destination_path")
+                .and_then(serde_json::Value::as_str)
+        } else {
+            None
+        };
+        resolve_write_paths(
+            &self.work_dir,
+            self.session_temp.as_deref(),
+            &self.roots,
+            path,
+            destination,
+            self.move_,
+        )
+        .map(|resolved| resolved.paths)
+        .map_err(|err| err.to_string())
+    }
 }
 
 #[cfg(test)]

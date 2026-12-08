@@ -356,6 +356,7 @@ fn open_registry(
         read_roots: Vec::new(),
         session_guard: Some(guard),
         bash_timeout,
+        ..WireEnv::default()
     };
     let registry = reasonix_tools::wiring::assemble_registry_with_env(&env);
     // The ext/MCP contributions land after the built-in batch; an empty list

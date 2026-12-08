@@ -12,13 +12,97 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::abi::{CallContext, Tool, ToolResult};
+use crate::abi::{CallContext, Capability, CapabilitySet, Tool, ToolResult};
 use crate::assembly;
 use crate::builtin;
-use crate::builtin::confine::SessionDataGuardHook;
+use crate::builtin::confine::{ManagedConfigHook, SessionDataGuardHook, SessionTempSource};
 use crate::builtin::extension::{ExtensionHost, ExtensionTool, RuntimeTool, mint_declared};
 use crate::builtin::memory::MemoryStore;
-use crate::registry::Registry;
+use crate::registry::{
+    BindMcpFn, HeldMcp, McpBinding, McpDestructiveHint, McpMetadata, McpPackageMetadata,
+    McpServerAuthorized, McpVisibleMetadata, Registry,
+};
+
+/// The call facts a host reads off the assembled live registry before a call
+/// runs — roots, reach, the paths a writer will write, and the target-access
+/// check (tools.md §1.12). Built by [`assemble_registry_with_env`], so the
+/// session drives one object for both admission and dispatch.
+#[derive(Clone)]
+pub struct AssembledTools {
+    registry: Arc<Registry>,
+    wire: WireEnv,
+}
+
+impl AssembledTools {
+    /// The live registry this assembly holds.
+    pub fn registry(&self) -> &Registry {
+        &self.registry
+    }
+
+    /// The construction inputs, so a caller can build the same policy the
+    /// tools were assembled under.
+    pub fn wire(&self) -> &WireEnv {
+        &self.wire
+    }
+
+    /// The directories one call acts under, read off the assembled tool.
+    pub fn roots(&self, name: &str, args: &serde_json::Value) -> Vec<crate::roots::Root> {
+        self.registry
+            .get(name)
+            .map(|tool| crate::roots::roots_of(tool.as_ref(), args))
+            .unwrap_or_default()
+    }
+
+    /// The reach one assembled call claims (tools.md §1.10).
+    pub fn reach(&self, name: &str) -> u8 {
+        self.registry
+            .get(name)
+            .map_or(crate::registry::REACH_UNSTATED, |tool| {
+                crate::registry::reach_of(tool.as_ref())
+            })
+    }
+
+    /// Whether the call writes paths its own arguments name.
+    pub fn writes_named_paths(&self, name: &str) -> bool {
+        self.registry
+            .get(name)
+            .is_some_and(|tool| crate::abi::writes_named_paths(tool.as_ref()))
+    }
+
+    /// The paths a writer declares before it runs; `None` when the tool is no
+    /// such writer or the call cannot say.
+    pub fn declared_write_paths(
+        &self,
+        name: &str,
+        _ctx: &CallContext,
+        args: &serde_json::Value,
+    ) -> Option<Result<Vec<String>, String>> {
+        self.registry
+            .get(name)
+            .and_then(|tool| crate::abi::write_paths_of(tool.as_ref(), args))
+    }
+
+    /// The target-access check for the policy the tools were assembled under
+    /// (Go `Workspace.TargetAccessCheck`).
+    pub fn target_access(&self) -> crate::builtin::target_access::TargetAccessCheck {
+        self.wire.target_access()
+    }
+
+    /// Runs the assembled admission check for one call.
+    pub fn admit(
+        &self,
+        name: &str,
+        ctx: &CallContext,
+        args: &serde_json::Value,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        match self.registry.get(name) {
+            Some(tool) => self.target_access().check(tool.as_ref(), ctx, args),
+            None => Err(Box::new(std::io::Error::other(format!(
+                "tool {name} is not registered"
+            )))),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum MemoryMode {
@@ -57,15 +141,30 @@ pub struct WireEnv {
     /// `toolEnvironment.readRoots`, `workspace.go:84-97`). Empty keeps the
     /// readers unconfined, mirroring Go's nil `readRoots`.
     pub read_roots: Vec<String>,
+    /// Read roots a call may never touch (Go `Workspace.ForbidReadRoots`),
+    /// checked by the assembled target-access policy.
+    pub forbid_read_roots: Vec<String>,
     /// The session-data guard bound onto the writer family (Go
     /// `env.sessionGuard`). `None` keeps Go's zero value: unconfined.
     pub session_guard: Option<Arc<dyn SessionDataGuardHook>>,
+    /// The managed-config escape hatch bound onto the writer family and the
+    /// target-access policy (Go `Workspace.ManagedConfig`). `None` keeps Go's
+    /// zero value: no config file is writable outside the roots.
+    pub managed_config: Option<Arc<dyn ManagedConfigHook>>,
+    /// The session temp source the writers expand `$TMPDIR` through and the
+    /// target-access refusals point at (Go `Workspace.SessionTemp`).
+    pub session_temp: Option<Arc<dyn SessionTempSource>>,
     /// Configured foreground cap bound onto the bash tool (Go
     /// `cfg.Tools.BashTimeoutSeconds`), resolved to a `Duration` by the host
     /// composition root. `Duration::ZERO` means "unset": the assembled tool
     /// falls back to the built-in host cap rather than running without a
     /// deadline.
     pub bash_timeout: Duration,
+    /// Execution authority the host applies to every MCP adapter (permission,
+    /// sandbox and safety gates, Go `bindMCPRuntime`). Applied at assembly,
+    /// so adapters registered through [`register_external_tools`],
+    /// [`bind_mcp_server`] or a later catalog swap all run through it.
+    pub mcp_execution_authority: Option<BindMcpFn>,
 }
 
 impl Default for WireEnv {
@@ -76,8 +175,12 @@ impl Default for WireEnv {
             memory_policy: MemoryToolPolicy::default(),
             protect_views: true,
             read_roots: Vec::new(),
+            forbid_read_roots: Vec::new(),
             session_guard: None,
+            managed_config: None,
+            session_temp: None,
             bash_timeout: Duration::ZERO,
+            mcp_execution_authority: None,
         }
     }
 }
@@ -91,8 +194,15 @@ impl std::fmt::Debug for WireEnv {
             .field("memory_policy", &self.memory_policy)
             .field("protect_views", &self.protect_views)
             .field("read_roots", &self.read_roots)
+            .field("forbid_read_roots", &self.forbid_read_roots)
             .field("session_guard", &self.session_guard.is_some())
+            .field("managed_config", &self.managed_config.is_some())
+            .field("session_temp", &self.session_temp.is_some())
             .field("bash_timeout", &self.bash_timeout)
+            .field(
+                "mcp_execution_authority",
+                &self.mcp_execution_authority.is_some(),
+            )
             .finish()
     }
 }
@@ -130,6 +240,50 @@ impl WireEnv {
             self.bash_timeout
         }
     }
+
+    /// Binds the read roots and the read-forbidden list the assembled readers
+    /// and the target-access policy share (Go `Workspace.ReadRoots` /
+    /// `ForbidReadRoots`).
+    pub fn with_read_roots(
+        mut self,
+        read_roots: Vec<String>,
+        forbid_read_roots: Vec<String>,
+    ) -> Self {
+        self.read_roots = read_roots;
+        self.forbid_read_roots = forbid_read_roots;
+        self
+    }
+
+    /// Binds the execution authority every MCP adapter runs through (Go
+    /// `bindMCPRuntime`): permission, approval and sandbox gates wrap the
+    /// adapter once, so both an already-registered catalog and a later
+    /// `tools/list_changed` swap carry it.
+    pub fn with_mcp_execution_authority(mut self, bind: BindMcpFn) -> Self {
+        self.mcp_execution_authority = Some(bind);
+        self
+    }
+
+    /// The write roots the target-access policy checks writers against: the
+    /// configured roots, or the workspace root when none were named (Go
+    /// `TargetAccessCheck`'s `len(roots)==0 && Dir!=""` branch).
+    fn write_roots(&self) -> Vec<String> {
+        if !self.workspace_root.is_empty() {
+            vec![self.workspace_root.clone()]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// The admission policy the assembled tools were built under.
+    pub fn target_access(&self) -> builtin::target_access::TargetAccessCheck {
+        builtin::target_access::TargetAccessCheck::new(
+            self.write_roots(),
+            self.read_roots.clone(),
+            self.forbid_read_roots.clone(),
+            self.session_guard.clone(),
+        )
+        .with_hooks(self.managed_config.clone(), self.session_temp.clone())
+    }
 }
 
 /// The tools this crate registers for one assembly step.
@@ -144,7 +298,7 @@ pub fn step_tools(id: &str, env: &WireEnv) -> Vec<Arc<dyn Tool>> {
         // readers, and the two host-free context cards the builtin batch
         // carries (fold-on-demand compress and the budget reporter).
         "builtins" => {
-            let mut tools = builtin::confine_readers(&[], &env.read_roots);
+            let mut tools = builtin::confine_readers_in(&env.workspace_root, &[], &env.read_roots);
             tools.extend(builtin::web_tools());
             // Go `init` `RegisterBuiltin(bash{})`: the shell tool registers
             // with the plain builtin batch (step 2 addBuiltins). The batch
@@ -163,10 +317,12 @@ pub fn step_tools(id: &str, env: &WireEnv) -> Vec<Arc<dyn Tool>> {
             tools.push(Arc::new(builtin::ctxfold::CompressTool));
             tools.push(Arc::new(builtin::contextbudget::ContextBudgetTool));
             if !env.workspace_root.is_empty() {
-                tools.extend(builtin::confine_writers(
+                tools.extend(builtin::confine_writers_in(
+                    &env.workspace_root,
+                    env.session_temp.clone(),
                     std::slice::from_ref(&env.workspace_root),
                     env.session_guard.clone(),
-                    None,
+                    env.managed_config.clone(),
                 ));
             }
             tools
@@ -175,7 +331,7 @@ pub fn step_tools(id: &str, env: &WireEnv) -> Vec<Arc<dyn Tool>> {
         // media lands in the image slot, ahead of present_files, as Go orders
         // the image readers before file presentation.
         "image_present_views_peers_setting_systemone_advisor_websearch_fetchchain" => {
-            let mut tools = builtin::media_tools();
+            let mut tools = builtin::media_tools_in(&env.workspace_root);
             tools.push(Arc::new(builtin::agentstate::ViewImageTool::new(None)));
             tools.push(builtin::present_files_tool());
             tools.push(Arc::new(builtin::conditional::WebSearchTool::new(None)));
@@ -251,9 +407,14 @@ pub fn assembled_tools(env: &WireEnv) -> Vec<Arc<dyn Tool>> {
     tools
 }
 
-/// Builds the registry a runtime drives: the frozen order, one pass.
+/// Builds the registry a runtime drives: the frozen order, one pass. The MCP
+/// execution authority is bound before the walk, so every MCP adapter the
+/// walk or a later catalog swap registers carries it (Go `bindMCPRuntime`).
 pub fn assemble_registry_with_env(env: &WireEnv) -> Registry {
     let registry = Registry::new();
+    if let Some(bind) = env.mcp_execution_authority.clone() {
+        registry.bind_mcp_runtime(bind);
+    }
     for tool in assembled_tools(env) {
         registry.add(tool);
     }
@@ -264,6 +425,17 @@ pub fn assemble_registry_with_env(env: &WireEnv) -> Registry {
         builtin::fork_file_views(&registry);
     }
     registry
+}
+
+/// Builds the assembled live registry together with the construction inputs
+/// the host needs for admission. The MCP execution authority is bound before
+/// the walk, so every MCP adapter the walk or a later catalog swap registers
+/// carries it (Go `bindMCPRuntime`).
+pub fn assemble_tools_with_env(env: &WireEnv) -> AssembledTools {
+    AssembledTools {
+        registry: Arc::new(assemble_registry_with_env(env)),
+        wire: env.clone(),
+    }
 }
 
 pub fn assemble_registry(workspace_root: &str) -> Registry {
@@ -309,17 +481,81 @@ pub fn register_extension_declarations(
     names
 }
 
+/// The host identity of one MCP tool, in the plain-data shape this crate
+/// accepts from the host composition root. The ext crate owns the catalog
+/// snapshot; this type is its tools-side twin, so neither crate depends on the
+/// other. The identity is what [`crate::registry::mcp_binding_for`] reads back
+/// into a [`McpBinding`] once the card is live.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ExternalMcpIdentity {
+    pub package: String,
+    pub server: String,
+    pub raw_name: String,
+    pub visible_name: String,
+}
+
+/// The MCP annotation hints one tool carries, plus whether the user
+/// authorized its server for this session (tools.md §1.7). Hints are
+/// capabilities the approval catalog and the safety gate read; they never
+/// appear in the schema or in a name table.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct McpToolAnnotation {
+    /// The server's own `destructiveHint`.
+    pub destructive: bool,
+    /// Whether the user authorized this server's calls for the session.
+    pub server_authorized: bool,
+}
+
 /// A tool an extension package or MCP server contributes to the runtime
 /// registry. The descriptor crosses the crate boundary as plain data so the
 /// tools crate does not depend on the ext crate; the production constructor
 /// maps the ext snapshot onto this shape before merging.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct ExternalToolDescriptor {
     /// The model-visible tool name: `mcp__<server>__<tool>` for MCP-backed
-    /// tools, `ext__<plugin>__<tool>` for package tools.
+    /// tools (minted by [`ExternalToolDescriptor::mcp_tool`]), `ext__<plugin>__<tool>`
+    /// for package tools.
     pub name: String,
     pub description: String,
     pub schema: serde_json::Value,
+    /// The MCP host identity, when this contribution is one server's tool.
+    /// `None` is a package contribution with no host identity.
+    pub mcp: Option<ExternalMcpIdentity>,
+    /// Annotation hints and the server authorization; ignored when `mcp` is
+    /// `None`.
+    pub annotation: McpToolAnnotation,
+    /// Whether the contribution itself declares read-only. The destructive
+    /// hint is separate: a reading MCP tool is still authorized per server.
+    pub read_only: bool,
+}
+
+impl ExternalToolDescriptor {
+    /// One MCP server's tool. The canonical name is minted here with the same
+    /// rule the host catalog uses (Go `ModelToolName`), so a catalog entry and
+    /// a registry entry can never disagree about the name.
+    pub fn mcp_tool(
+        server: &str,
+        raw_name: &str,
+        package: &str,
+        description: impl Into<String>,
+        schema: serde_json::Value,
+        annotation: McpToolAnnotation,
+        read_only: bool,
+    ) -> Self {
+        Self {
+            name: builtin::conditional::mcp_model_tool_name(server, raw_name),
+            description: description.into(),
+            schema,
+            mcp: Some(ExternalMcpIdentity {
+                package: package.to_owned(),
+                server: server.to_owned(),
+                raw_name: raw_name.to_owned(),
+                visible_name: raw_name.to_owned(),
+            }),
+            annotation,
+            read_only,
+        }
+    }
 }
 
 /// Adapter card over one external contribution: identity and schema come from
@@ -329,6 +565,54 @@ struct ExternalToolCard {
     name: String,
     description: String,
     schema: serde_json::Value,
+    mcp: Option<ExternalMcpIdentity>,
+    annotation: McpToolAnnotation,
+    read_only: bool,
+}
+
+impl ExternalToolCard {
+    fn from_descriptor(descriptor: &ExternalToolDescriptor) -> Self {
+        Self {
+            name: descriptor.name.clone(),
+            description: descriptor.description.clone(),
+            schema: descriptor.schema.clone(),
+            mcp: descriptor.mcp.clone(),
+            annotation: descriptor.annotation,
+            read_only: descriptor.read_only,
+        }
+    }
+
+    fn capabilities(&self) -> CapabilitySet {
+        let Some(identity) = &self.mcp else {
+            return CapabilitySet::default();
+        };
+        // One identity object, stored once per trait the host probes: the
+        // capability set dispatches by the trait-object type, so a single
+        // `Arc<dyn McpMetadata>` entry would not answer a package or visible
+        // lookup.
+        let identity = Arc::new(CardMcpIdentity {
+            identity: identity.clone(),
+        });
+        CapabilitySet::default()
+            .with("mcp", identity.clone() as Arc<dyn McpMetadata>)
+            .with(
+                "mcp_visible_name",
+                identity.clone() as Arc<dyn McpVisibleMetadata>,
+            )
+            .with("mcp_package", identity as Arc<dyn McpPackageMetadata>)
+            .with(
+                "mcp_destructive_hint",
+                Arc::new(CardDestructiveHint {
+                    destructive: self.annotation.destructive,
+                }) as Arc<dyn McpDestructiveHint>,
+            )
+            .with(
+                "mcp_server_authorized",
+                Arc::new(CardServerAuthorized {
+                    authorized: self.annotation.server_authorized,
+                }) as Arc<dyn McpServerAuthorized>,
+            )
+    }
 }
 
 impl Tool for ExternalToolCard {
@@ -351,11 +635,74 @@ impl Tool for ExternalToolCard {
     }
 
     fn read_only(&self) -> bool {
-        false
+        self.read_only
+    }
+
+    fn capabilities(&self) -> CapabilitySet {
+        ExternalToolCard::capabilities(self)
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
         self
+    }
+}
+
+/// The MCP identity a card advertises; `McpMetadata` plus the visible and
+/// package names, all one capability object so a card cannot publish half an
+/// identity.
+struct CardMcpIdentity {
+    identity: ExternalMcpIdentity,
+}
+
+impl Capability for CardMcpIdentity {}
+
+impl McpMetadata for CardMcpIdentity {
+    fn mcp_server_name(&self) -> String {
+        self.identity.server.clone()
+    }
+
+    fn mcp_raw_tool_name(&self) -> String {
+        self.identity.raw_name.clone()
+    }
+}
+
+impl McpVisibleMetadata for CardMcpIdentity {
+    fn mcp_visible_tool_name(&self) -> String {
+        if self.identity.visible_name.is_empty() {
+            self.identity.raw_name.clone()
+        } else {
+            self.identity.visible_name.clone()
+        }
+    }
+}
+
+impl McpPackageMetadata for CardMcpIdentity {
+    fn mcp_package_name(&self) -> String {
+        self.identity.package.clone()
+    }
+}
+
+struct CardDestructiveHint {
+    destructive: bool,
+}
+
+impl Capability for CardDestructiveHint {}
+
+impl McpDestructiveHint for CardDestructiveHint {
+    fn mcp_destructive_hint(&self) -> bool {
+        self.destructive
+    }
+}
+
+struct CardServerAuthorized {
+    authorized: bool,
+}
+
+impl Capability for CardServerAuthorized {}
+
+impl McpServerAuthorized for CardServerAuthorized {
+    fn mcp_server_authorized(&self) -> bool {
+        self.authorized
     }
 }
 
@@ -373,17 +720,178 @@ impl std::fmt::Display for ExternalDispatchUnbound {
 
 impl std::error::Error for ExternalDispatchUnbound {}
 
+/// One tool of an MCP server's published catalog, in the plain-data shape the
+/// host hands over. The host owns the wire and the client; this crate owns the
+/// registry entry.
+#[derive(Clone, Debug)]
+pub struct McpServerTool {
+    pub raw_name: String,
+    pub visible_name: String,
+    pub description: String,
+    pub schema: serde_json::Value,
+    pub read_only: bool,
+    pub destructive: bool,
+}
+
+impl McpServerTool {
+    /// A tool with the server's raw name, the visible name defaulting to it.
+    pub fn new(
+        raw_name: impl Into<String>,
+        description: impl Into<String>,
+        schema: serde_json::Value,
+    ) -> Self {
+        let raw_name = raw_name.into();
+        Self {
+            visible_name: raw_name.clone(),
+            raw_name,
+            description: description.into(),
+            schema,
+            read_only: false,
+            destructive: false,
+        }
+    }
+
+    /// Binds a visible name that differs from the raw one.
+    pub fn with_visible_name(mut self, visible_name: impl Into<String>) -> Self {
+        self.visible_name = visible_name.into();
+        self
+    }
+
+    /// The server's `readOnlyHint`.
+    pub fn read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
+        self
+    }
+
+    /// The server's `destructiveHint`.
+    pub fn destructive(mut self, destructive: bool) -> Self {
+        self.destructive = destructive;
+        self
+    }
+}
+
+/// One MCP server's catalog, definition policy and authorization, as the host
+/// publishes it on connect and again on every `tools/list_changed` swap. The
+/// tools are the registrable definitions; [`Self::disabled`] and [`Self::held`]
+/// are policy records about tools that may not be registered at all.
+#[derive(Clone, Debug, Default)]
+pub struct McpServerBinding {
+    pub server: String,
+    pub package: String,
+    pub server_authorized: bool,
+    pub tools: Vec<McpServerTool>,
+    /// Configuration-disabled definitions for this server
+    /// (Go `replaceDisabledMCP`).
+    pub disabled: Vec<McpBinding>,
+    /// Definitions withheld until the user re-approves them (Go
+    /// `replaceHeldMCP`).
+    pub held: Vec<HeldMcp>,
+}
+
+impl McpServerBinding {
+    /// A binding for one server, unauthorized until the host says otherwise.
+    pub fn new(server: impl Into<String>) -> Self {
+        Self {
+            server: server.into(),
+            ..Self::default()
+        }
+    }
+
+    pub fn with_package(mut self, package: impl Into<String>) -> Self {
+        self.package = package.into();
+        self
+    }
+
+    pub fn authorized(mut self, authorized: bool) -> Self {
+        self.server_authorized = authorized;
+        self
+    }
+
+    pub fn with_tool(mut self, tool: McpServerTool) -> Self {
+        self.tools.push(tool);
+        self
+    }
+
+    pub fn with_disabled(mut self, disabled: Vec<McpBinding>) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn with_held(mut self, held: Vec<HeldMcp>) -> Self {
+        self.held = held;
+        self
+    }
+
+    /// The namespace this server's tools occupy (`mcp__<server>__`).
+    pub fn prefix(&self) -> String {
+        builtin::conditional::mcp_tool_prefix(&self.server)
+    }
+
+    /// The descriptors this binding would register, in catalog order. A tool
+    /// with an empty raw name is skipped: the host cannot address it.
+    pub fn descriptors(&self) -> Vec<ExternalToolDescriptor> {
+        self.tools
+            .iter()
+            .filter(|tool| !tool.raw_name.trim().is_empty())
+            .map(|tool| {
+                let mut descriptor = ExternalToolDescriptor::mcp_tool(
+                    &self.server,
+                    &tool.raw_name,
+                    &self.package,
+                    tool.description.clone(),
+                    tool.schema.clone(),
+                    McpToolAnnotation {
+                        destructive: tool.destructive,
+                        server_authorized: self.server_authorized,
+                    },
+                    tool.read_only,
+                );
+                if !tool.visible_name.is_empty()
+                    && let Some(identity) = descriptor.mcp.as_mut()
+                {
+                    identity.visible_name = tool.visible_name.clone();
+                }
+                descriptor
+            })
+            .collect()
+    }
+}
+
+/// Swaps one server's catalog onto the live registry — the connect half of the
+/// host's catalog lifecycle (Go `bindExtensionTools`' MCP sibling and
+/// `replaceDisabledMCP`/`replaceHeldMCP`). Policy lands first, so a refusal is
+/// already in place while the definitions swap; the namespace is replaced
+/// rather than appended, so a `tools/list_changed` refresh can never leave a
+/// withdrawn tool behind. Returns the number of tools registered.
+pub fn bind_mcp_server(registry: &Registry, binding: &McpServerBinding) -> usize {
+    let server = binding.server.trim();
+    if server.is_empty() {
+        return 0;
+    }
+    registry.replace_disabled_mcp(server, &binding.disabled);
+    registry.replace_held_mcp(server, &binding.held);
+    let cards: Vec<Arc<dyn Tool>> = binding
+        .descriptors()
+        .iter()
+        .map(|descriptor| Arc::new(ExternalToolCard::from_descriptor(descriptor)) as Arc<dyn Tool>)
+        .collect();
+    registry.replace_prefix(&binding.prefix(), &cards)
+}
+
+/// The `mcp__<server>__` namespace a server's tools occupy.
+pub fn mcp_server_prefix(server: &str) -> String {
+    builtin::conditional::mcp_tool_prefix(server)
+}
+
 /// Merges external (extension/MCP) contributions onto a live registry (Go
 /// `bindExtensionTools`' MCP sibling). An empty slice leaves the registry
 /// unchanged: a runtime with no configured server advertises no external
-/// tools.
+/// tools. MCP-backed descriptors keep their host identity, annotation hints and
+/// server authorization, so aliases, the destructive hint and the disable/held
+/// refusal all answer on the live registry.
 pub fn register_external_tools(registry: &Registry, external: &[ExternalToolDescriptor]) {
     for descriptor in external {
-        registry.add(Arc::new(ExternalToolCard {
-            name: descriptor.name.clone(),
-            description: descriptor.description.clone(),
-            schema: descriptor.schema.clone(),
-        }));
+        registry.add(Arc::new(ExternalToolCard::from_descriptor(descriptor)));
     }
 }
 
