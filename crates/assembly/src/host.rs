@@ -130,7 +130,14 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         std::env::vars().map(|(k, v)| format!("{k}={v}")).collect(),
     );
 
-    // The one-time config upgrades land with the config upgrade machine.
+    // The one-time config upgrades run before the load: the 3..6 version
+    // ladder, the shipped desktop posture release, and the provider-key ledger.
+    // A failure is logged and the tolerant load continues, exactly like the
+    // CLI's startup migration lane.
+    match serve::boot::upgrade_user_config() {
+        Ok(_changed) => {}
+        Err(error) => on_log(&format!("warning: config upgrade failed: {error}")),
+    }
     on_phase("config-upgrade");
     let config =
         serve::boot::load_config(&opts.cwd).map_err(|e| BootError::Config(e.to_string()))?;

@@ -70,6 +70,9 @@ pub struct LayerDelta {
     pub notifications: Option<PartialNotifications>,
     pub skills: Option<PartialSkills>,
     pub statusline: Option<PartialStatusline>,
+    /// `[bot]`: declared, never acted on by this build, carried so a save does
+    /// not drop the 1.x gateway's table (config.go Bot; passthrough.go).
+    pub bot: Option<BTreeMap<String, toml::Value>>,
     pub permissions: Option<PartialPermissions>,
     pub sandbox: Option<PartialSandbox>,
     pub billing: Option<PartialBilling>,
@@ -136,6 +139,11 @@ impl LayerDelta {
         }
         if let Some(sandbox) = &self.sandbox {
             sandbox.apply(&mut config.sandbox, project_scope);
+        }
+        // `[bot]` is a declared passthrough table, not a user-global: the
+        // reference decodes it from whichever layer names it.
+        if let Some(bot) = &self.bot {
+            config.bot = bot.clone();
         }
         if !project_scope {
             if let Some(value) = &self.auto_submit {

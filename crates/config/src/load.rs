@@ -135,7 +135,7 @@ impl Config {
     /// The fields stay in the agent schema for decoder and cross-version desktop
     /// compatibility only; a stale hidden value must not override the adaptive
     /// progress policy.
-    fn normalize_legacy_step_limits(&mut self) {
+    pub(crate) fn normalize_legacy_step_limits(&mut self) {
         let found = self.agent.max_steps != 0 || self.agent.planner_max_steps != 0;
         self.agent.max_steps = 0;
         self.agent.planner_max_steps = 0;
@@ -167,7 +167,7 @@ impl Config {
 }
 
 /// Re-merges the list sections across sources by name (load.go).
-fn apply_merged_lists(config: &mut Config, sources: &[(EntrySource, DeclaredLists)]) {
+pub(crate) fn apply_merged_lists(config: &mut Config, sources: &[(EntrySource, DeclaredLists)]) {
     let provider_sources: Vec<(EntrySource, Vec<crate::provider::ProviderEntry>)> = sources
         .iter()
         .filter(|(_, declared)| declared.providers_defined)
@@ -218,13 +218,13 @@ fn is_blank_path(path: &Path) -> bool {
     }
 }
 
-enum LayerOutcome {
+pub(crate) enum LayerOutcome {
     Missing,
     Invalid(String),
     Decoded(String),
 }
 
-fn decode_layer(path: &Path, user_config: bool) -> LayerOutcome {
+pub(crate) fn decode_layer(path: &Path, user_config: bool) -> LayerOutcome {
     // path_access.go resolveConfigReadPath: resolve the symlink and apply the
     // project-root confinement before any bytes are read, so a repository link
     // cannot point the loader outside the workspace.

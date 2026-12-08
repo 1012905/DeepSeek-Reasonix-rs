@@ -69,7 +69,9 @@ pub fn bring_config_forward(cfg: &mut Config) {
 /// `normalizeEffortConfig` (effort.go:310).
 pub fn normalize_config_for_edit(cfg: &mut Config) -> bool {
     normalize_plugin_command_lines(cfg);
+    normalize_legacy_effort(cfg);
     let mut changed = normalize_retired_auto_plan(cfg);
+    changed = normalize_retired_multi_threshold_compaction(cfg) || changed;
     normalize_legacy_mcp_tiers(&mut cfg.plugins);
     changed = migrate_system_one_to_decision_role(cfg) || changed;
     changed = upgrade_shipped_presets(cfg) || changed;
@@ -81,7 +83,31 @@ pub fn normalize_config_for_edit(cfg: &mut Config) -> bool {
     changed
 }
 
-fn normalize_plugin_command_lines(cfg: &mut Config) {
+/// Migrates the retired DeepSeek `effort = "off"` (the old `/thinking off`)
+/// to the provider default, so a config written by an older version keeps
+/// loading instead of erroring on a value the provider no longer accepts
+/// (load.go:392 `normalizeLegacyEffort`).
+pub fn normalize_legacy_effort(cfg: &mut Config) {
+    for entry in &mut cfg.providers {
+        if entry.effort.trim().eq_ignore_ascii_case("off") {
+            entry.effort.clear();
+        }
+    }
+}
+
+/// Fills the retired multi-threshold compaction key with the built-in ratio
+/// when it is absent or non-positive (load.go:724
+/// `normalizeRetiredMultiThresholdCompaction`). A stale zero must not divide
+/// by zero in the compaction policy.
+pub fn normalize_retired_multi_threshold_compaction(cfg: &mut Config) -> bool {
+    if cfg.agent.compact_ratio > 0.0 {
+        return false;
+    }
+    cfg.agent.compact_ratio = Config::builtin_defaults().agent.compact_ratio;
+    true
+}
+
+pub(crate) fn normalize_plugin_command_lines(cfg: &mut Config) {
     for entry in &mut cfg.plugins {
         let (normalized, _) = normalize_plugin_command_line(entry);
         *entry = normalized;
@@ -257,6 +283,31 @@ mod tests {
         assert_eq!(loaded.agent.auto_plan, "off");
         assert!(loaded.agent.auto_plan_classifier.is_empty());
         assert!(loaded.unparsed().is_none());
+    }
+
+    #[test]
+    fn the_edit_list_clears_the_retired_deepseek_effort_and_compaction_floor() {
+        // load.go normalizeLegacyEffort: the retired `/thinking off` value is
+        // the provider default, so a config written by an older version loads.
+        // load.go normalizeRetiredMultiThresholdCompaction: a zero ratio is
+        // filled with the built-in ratio rather than left to divide by zero.
+        let dir = TempDir::new().expect("tempdir");
+        let path = write(
+            dir.path(),
+            "user.toml",
+            concat!(
+                "[agent]\n",
+                "compact_ratio = 0.0\n",
+                "[[providers]]\n",
+                "name = \"deepseek\"\n",
+                "base_url = \"https://api.deepseek.com\"\n",
+                "model = \"deepseek-flash\"\n",
+                "effort = \"off\"\n",
+            ),
+        );
+        let loaded = Config::load_for_edit_strict(&path).expect("well-formed layer");
+        assert_eq!(loaded.providers[0].effort, "");
+        assert_eq!(loaded.agent.compact_ratio, 0.90);
     }
 
     #[test]
