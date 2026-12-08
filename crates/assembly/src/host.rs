@@ -44,7 +44,8 @@ pub struct HostBootOptions {
     /// everything when this is empty.
     pub token: String,
     /// The shell's executable (host.md §1.2 `-studio-app`); empty for an
-    /// unpackaged launch.
+    /// unpackaged launch. The binary registers it as the modhost embedder
+    /// (`register_embedder`) before it calls this boot.
     pub app_exe: PathBuf,
     /// Startup phase transitions, in the frozen 12-phase order.
     pub on_phase: Arc<dyn Fn(&str) + Send + Sync>,
@@ -69,6 +70,24 @@ pub enum BootError {
     Bind(String),
     #[error("{0}")]
     Serve(String),
+}
+
+/// Go `modhost.SetEmbedder`: names the application binary this host runs inside
+/// and the environment the host read at start (host.md §1.2). The binary calls
+/// this before its boot; an empty path clears the registration, and an empty
+/// environment means the child inherits the parent's.
+pub fn register_embedder(app_exe: &Path, environ: Vec<String>) {
+    reasonix_ext::embedder::set_embedder(&app_exe.to_string_lossy(), environ);
+}
+
+/// The embedder this process registered: empty for a launch that named none.
+pub fn registered_embedder() -> String {
+    reasonix_ext::embedder::embedder_path()
+}
+
+/// The environment registered beside the embedder; empty when inherited.
+pub fn registered_environ() -> Vec<String> {
+    reasonix_ext::embedder::host_environ()
 }
 
 fn runtime_policy(config: &serve::boot::Config) -> Policy {
@@ -123,12 +142,8 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     }
     on_phase("page");
 
-    // modhost embedder (HOST-002): the Studio app exe the embedded module host
-    // resolves against, plus the environment this host read at start.
-    reasonix_ext::embedder::set_embedder(
-        &opts.app_exe.to_string_lossy(),
-        std::env::vars().map(|(k, v)| format!("{k}={v}")).collect(),
-    );
+    // The modhost embedder (HOST-002) is registered by the binary before this
+    // boot runs: Go's `modhost.SetEmbedder` sits in `main`, not in a builder.
 
     // The one-time config upgrades run before the load: the 3..6 version
     // ladder, the shipped desktop posture release, and the provider-key ledger.
