@@ -138,6 +138,14 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         Ok(_changed) => {}
         Err(error) => on_log(&format!("warning: config upgrade failed: {error}")),
     }
+    // The workspace MCP backfill (`migrateMCPConfigForCLIWorkspace`,
+    // cli.go:200-206): the launch cwd's project servers are lifted into the
+    // user config once, before this profile's load reads it. A completed
+    // marker makes every later launch a no-op; a failure stays on the log.
+    match crate::workspace_mcp::backfill_workspace_mcp_for_cwd(&opts.cwd) {
+        Ok(_) => {}
+        Err(error) => on_log(&format!("warning: MCP config migration failed: {error}")),
+    }
     on_phase("config-upgrade");
     let config =
         serve::boot::load_config(&opts.cwd).map_err(|e| BootError::Config(e.to_string()))?;

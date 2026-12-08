@@ -36,6 +36,11 @@ pub struct CliEnv {
     pub agent_child: bool,
     /// Piped stdin text; empty when stdin is a terminal or closed.
     pub stdin_text: String,
+    /// Dynamic completion source behind `__complete`. The parse layer never
+    /// opens a config or a session store itself: the process entry installs
+    /// [`crate::completion::runtime_values_for_process`], tests inject their
+    /// own, and `None` answers the static tree only.
+    pub completion: Option<crate::completion::CompletionValues>,
 }
 
 impl CliEnv {
@@ -53,7 +58,15 @@ impl CliEnv {
             owns_console_alone: false,
             agent_child,
             stdin_text: String::new(),
+            completion: None,
         }
+    }
+
+    /// Attaches the host's dynamic completion source (Go
+    /// `runtimeCompletionValues`); the process entry does this once.
+    pub fn with_completion(mut self, source: crate::completion::CompletionValues) -> Self {
+        self.completion = Some(source);
+        self
     }
 
     /// Both streams are terminals: the interactive branch.
@@ -65,6 +78,7 @@ impl CliEnv {
             owns_console_alone: false,
             agent_child: false,
             stdin_text: String::new(),
+            completion: None,
         }
     }
 
@@ -77,6 +91,7 @@ impl CliEnv {
             owns_console_alone: false,
             agent_child: false,
             stdin_text: String::new(),
+            completion: None,
         }
     }
 }
@@ -202,8 +217,8 @@ pub fn dispatch(args: &[String], info: &BuildInfo, env: &CliEnv) -> CliOutcome {
         "upgrade" | "update" => verbs_b::upgrade_command(rest, &cmd),
         "version" => version_command(rest, info, true),
         "--version" | "-v" => version_command(&[], info, false),
-        "completion" => verbs_b::completion_command(rest),
-        "docs-manifest" => verbs_b::docs_manifest_command(rest),
+        "completion" => verbs_b::completion_command(rest, env),
+        "docs-manifest" => verbs_b::docs_manifest_command(rest, info),
         "help" | "--help" | "-h" => help_command(),
         "schedule" => schedule_command(rest, env),
         "sandbox" => sandbox_command(rest),
