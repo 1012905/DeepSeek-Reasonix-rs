@@ -457,7 +457,7 @@ mod tests {
     fn a_malformed_project_mcp_json_warns_but_does_not_fail_the_load() {
         let dir = TempDir::new().unwrap();
         let root = dir.path().to_path_buf();
-        std::fs::write(root.join(".mcp.json"), "{ not json").unwrap();
+        std::fs::write(root.join(".mcp.json"), "not json").unwrap();
 
         let binding = binding(&[]);
         let mut cfg = Config::default();

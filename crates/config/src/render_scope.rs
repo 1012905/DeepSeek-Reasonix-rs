@@ -329,6 +329,23 @@ fn render_ui_delta(buf: &mut String, c: &UiSection, d: &UiSection) {
 
 fn render_agent_delta(buf: &mut String, c: &AgentSection, d: &AgentSection) {
     let mut section = String::new();
+    render_agent_prompt_delta(&mut section, c, d);
+    render_agent_model_delta(&mut section, c, d);
+    render_agent_subagent_delta(&mut section, c, d);
+    if c.output_style != d.output_style && !c.output_style.is_empty() {
+        section.push_str(&format!(
+            "output_style = {}\n",
+            quote_toml_string(&c.output_style)
+        ));
+    }
+    if !section.is_empty() {
+        buf.push_str("[agent]\n");
+        buf.push_str(&section);
+        buf.push('\n');
+    }
+}
+
+fn render_agent_prompt_delta(section: &mut String, c: &AgentSection, d: &AgentSection) {
     if !c.system_prompt.trim().is_empty() && c.system_prompt != d.system_prompt {
         section.push_str(&format!(
             "system_prompt = {}\n",
@@ -341,6 +358,9 @@ fn render_agent_delta(buf: &mut String, c: &AgentSection, d: &AgentSection) {
             quote_toml_string(&c.system_prompt_file)
         ));
     }
+}
+
+fn render_agent_model_delta(section: &mut String, c: &AgentSection, d: &AgentSection) {
     if c.temperature != d.temperature {
         section.push_str(&format!("temperature = {}\n", format_float(c.temperature)));
     }
@@ -364,24 +384,18 @@ fn render_agent_delta(buf: &mut String, c: &AgentSection, d: &AgentSection) {
             render_string_array(&c.plan_mode_read_only_commands)
         ));
     }
-    if c.web_search_model != d.web_search_model && !c.web_search_model.is_empty() {
-        section.push_str(&format!(
-            "web_search_model = {}\n",
-            quote_toml_string(&c.web_search_model)
-        ));
+    for (value, default, name) in [
+        (&c.web_search_model, &d.web_search_model, "web_search_model"),
+        (&c.title_model, &d.title_model, "title_model"),
+        (&c.planner_model, &d.planner_model, "planner_model"),
+    ] {
+        if value != default && !value.is_empty() {
+            section.push_str(&format!("{name} = {}\n", quote_toml_string(value)));
+        }
     }
-    if c.title_model != d.title_model && !c.title_model.is_empty() {
-        section.push_str(&format!(
-            "title_model = {}\n",
-            quote_toml_string(&c.title_model)
-        ));
-    }
-    if c.planner_model != d.planner_model && !c.planner_model.is_empty() {
-        section.push_str(&format!(
-            "planner_model = {}\n",
-            quote_toml_string(&c.planner_model)
-        ));
-    }
+}
+
+fn render_agent_subagent_delta(section: &mut String, c: &AgentSection, d: &AgentSection) {
     if c.subagent_model != d.subagent_model && !c.subagent_model.is_empty() {
         section.push_str(&format!(
             "subagent_model = {}\n",
@@ -409,17 +423,6 @@ fn render_agent_delta(buf: &mut String, c: &AgentSection, d: &AgentSection) {
     if c.max_subagent_depth != d.max_subagent_depth {
         section.push_str(&format!("max_subagent_depth = {}\n", c.max_subagent_depth));
     }
-    if c.output_style != d.output_style && !c.output_style.is_empty() {
-        section.push_str(&format!(
-            "output_style = {}\n",
-            quote_toml_string(&c.output_style)
-        ));
-    }
-    if !section.is_empty() {
-        buf.push_str("[agent]\n");
-        buf.push_str(&section);
-        buf.push('\n');
-    }
 }
 
 fn render_providers_delta(buf: &mut String, c: &[ProviderEntry], d: &[ProviderEntry]) {
@@ -437,6 +440,14 @@ fn render_providers_delta(buf: &mut String, c: &[ProviderEntry], d: &[ProviderEn
 /// fields (`resolved_api_key`, `resolved_source`) are never written.
 fn render_provider_entry(buf: &mut String, provider: &ProviderEntry) {
     buf.push_str("[[providers]]\n");
+    render_provider_identity(buf, provider);
+    render_provider_transport(buf, provider);
+    render_provider_pricing(buf, provider);
+    render_provider_capabilities(buf, provider);
+    render_provider_reasoning(buf, provider);
+}
+
+fn render_provider_identity(buf: &mut String, provider: &ProviderEntry) {
     buf.push_str(&format!("name = {}\n", quote_toml_string(&provider.name)));
     buf.push_str(&format!("kind = {}\n", quote_toml_string(&provider.kind)));
     buf.push_str(&format!(
@@ -504,6 +515,9 @@ fn render_provider_entry(buf: &mut String, provider: &ProviderEntry) {
     if provider.preset_version > 0 {
         buf.push_str(&format!("preset_version = {}\n", provider.preset_version));
     }
+}
+
+fn render_provider_transport(buf: &mut String, provider: &ProviderEntry) {
     if !provider.headers.is_empty() {
         buf.push_str(&format!(
             "headers = {}\n",
@@ -549,6 +563,9 @@ fn render_provider_entry(buf: &mut String, provider: &ProviderEntry) {
             provider.max_output_tokens
         ));
     }
+}
+
+fn render_provider_pricing(buf: &mut String, provider: &ProviderEntry) {
     if provider.idle_timeout_seconds > 0 {
         buf.push_str(&format!(
             "idle_timeout_seconds = {}\n",
@@ -579,6 +596,9 @@ fn render_provider_entry(buf: &mut String, provider: &ProviderEntry) {
             quote_toml_string(provider.billing_mode.trim())
         ));
     }
+}
+
+fn render_provider_capabilities(buf: &mut String, provider: &ProviderEntry) {
     if !provider.thinking.is_empty() {
         buf.push_str(&format!(
             "thinking = {}\n",
@@ -621,6 +641,9 @@ fn render_provider_entry(buf: &mut String, provider: &ProviderEntry) {
     if let Some(web_search) = provider.web_search {
         buf.push_str(&format!("web_search = {web_search}\n"));
     }
+}
+
+fn render_provider_reasoning(buf: &mut String, provider: &ProviderEntry) {
     if !provider.reasoning_protocol.is_empty() {
         buf.push_str(&format!(
             "reasoning_protocol = {}\n",
