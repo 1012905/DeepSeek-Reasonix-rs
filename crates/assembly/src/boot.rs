@@ -206,9 +206,9 @@ pub fn plan(input: BootInput, probe: &BootProbe) -> Result<BootOutcome, BootErro
     if let Some(entry) = config.resolve_model(&reference) {
         let selected = entry.model.clone();
         spec.provider_ref = format!("{}/{}", entry.name, selected);
-        let descriptor = crate::provider_meta::descriptor_for(&entry, &selected);
-        spec.answers = reasonix_contract::provider::answers_for_kind(&entry.kind);
-        spec.pricing = crate::provider_meta::rate_card_for(&descriptor);
+        let descriptor = reasonix_serve::provider_meta::descriptor_for(&entry, &selected);
+        spec.answers = reasonix_serve::provider_meta::answers_for_kind(&entry.kind);
+        spec.pricing = reasonix_serve::provider_meta::rate_card_for(&descriptor);
         if !entry.base_url.trim().is_empty() {
             spec.endpoint = entry.base_url.trim().to_owned();
         }
@@ -216,7 +216,10 @@ pub fn plan(input: BootInput, probe: &BootProbe) -> Result<BootOutcome, BootErro
         if !balance_url.is_empty() {
             spec.wallet = Some(reasonix_session::hub::RuntimeWallet {
                 url: balance_url.to_owned(),
-                format: crate::provider_meta::wallet_format(balance_url, &entry.balance_format),
+                format: reasonix_serve::provider_meta::wallet_format(
+                    balance_url,
+                    &entry.balance_format,
+                ),
                 api_key: spec.api_key.clone(),
                 display_currency: config.billing.display_currency.clone(),
             });
@@ -236,8 +239,8 @@ pub fn plan(input: BootInput, probe: &BootProbe) -> Result<BootOutcome, BootErro
         &input.workspace_root,
     );
 
-    // 9. LaunchMcp: bind the host MCP surface — the stable proxies and the
-    //    catalog gate — on the wall clock. The configured servers themselves
+    // 9. LaunchMcp: bind the host MCP surface 鈥?the stable proxies and the
+    //    catalog gate 鈥?on the wall clock. The configured servers themselves
     //    still come up through the launcher once the transports exist.
     probe.record(BootStage::LaunchMcp);
     let mcp = std::sync::Arc::new(crate::mcp_host::McpHostAssembly::new());

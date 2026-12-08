@@ -9,6 +9,11 @@ use reasonix_config::ProviderEntry;
 use reasonix_contract::pricing::rates::RateCard;
 use reasonix_provider::Descriptor;
 
+/// The job one configured provider kind answers (Go `config.AnswersFor`).
+pub fn answers_for_kind(kind: &str) -> reasonix_contract::provider::Answers {
+    reasonix_contract::provider::answers_for_kind(kind)
+}
+
 /// The descriptor for one resolved model of `entry` (Go `descriptorFor`).
 pub fn descriptor_for(entry: &ProviderEntry, model: &str) -> Descriptor {
     let price = entry.price_for_model(model);

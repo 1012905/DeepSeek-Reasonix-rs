@@ -21,7 +21,6 @@ pub mod host_schedule;
 pub mod host_telemetry;
 pub mod host_tray;
 pub mod mcp_host;
-pub mod provider_meta;
 pub mod schedule;
 pub mod workspace_mcp;
 
