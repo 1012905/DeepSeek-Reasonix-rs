@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 pub mod auth;
+pub mod balance;
 pub mod bind;
 pub mod boot;
 pub mod broadcaster;
@@ -23,6 +24,7 @@ pub mod page;
 pub mod password;
 pub mod provider_setup;
 pub mod reach;
+pub mod readmodels;
 pub mod refuse;
 #[cfg(test)]
 mod route_census;

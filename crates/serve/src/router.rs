@@ -408,6 +408,15 @@ fn open_refusal(err: HubRefusal) -> RefuseError {
                 .with_param("path", path.clone())
                 .with_param("detail", message.clone()),
         },
+        HubRefusal::AnswersMismatch {
+            ref model_ref,
+            has,
+            want,
+        } => RefuseError::AnswersMismatch {
+            has,
+            want,
+            model_ref: model_ref.clone(),
+        },
         // The enum is non-exhaustive: a variant added in another crate keeps the
         // 500 catch-all rather than leaking an unmatched match here.
         _ => RefuseError::Plain(prose),
@@ -537,6 +546,11 @@ pub(crate) fn runtime_routes(
             reasonix_config::user_config_path(),
         ))
         .merge(crate::commands::command_routes(ctrl.clone()))
+        .merge(crate::readmodels::readmodel_routes(
+            ctrl.clone(),
+            reasonix_config::user_config_path(),
+        ))
+        .merge(crate::balance::balance_routes(ctrl.clone()))
         .merge(crate::status::status_routes(ctrl.clone()))
         .merge(crate::wirelog::trajectory_routes(
             wire.clone(),

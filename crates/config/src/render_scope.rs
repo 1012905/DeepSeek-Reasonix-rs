@@ -435,6 +435,43 @@ fn render_providers_delta(buf: &mut String, c: &[ProviderEntry], d: &[ProviderEn
     }
 }
 
+/// The per-model declarations the desktop writes (`providers.model_overrides`):
+/// the reader resolves them after the entry defaults, and a save that dropped
+/// them would silently forget every declared context window.
+fn render_provider_model_overrides(buf: &mut String, provider: &ProviderEntry) {
+    for (model, over) in &provider.model_overrides {
+        buf.push_str(&format!(
+            "[providers.model_overrides.{}]\n",
+            render_toml_key_part(model)
+        ));
+        if !over.reasoning_protocol.is_empty() {
+            buf.push_str(&format!(
+                "reasoning_protocol = {}\n",
+                quote_toml_string(&over.reasoning_protocol)
+            ));
+        }
+        if !over.supported_efforts.is_empty() {
+            buf.push_str(&format!(
+                "supported_efforts = {}\n",
+                render_string_array(&over.supported_efforts)
+            ));
+        }
+        if !over.default_effort.is_empty() {
+            buf.push_str(&format!(
+                "default_effort = {}\n",
+                quote_toml_string(&over.default_effort)
+            ));
+        }
+        if let Some(vision) = over.vision {
+            buf.push_str(&format!("vision = {vision}\n"));
+        }
+        buf.push_str(&format!("context_window = {}\n", over.context_window));
+        if over.max_output_tokens > 0 {
+            buf.push_str(&format!("max_output_tokens = {}\n", over.max_output_tokens));
+        }
+    }
+}
+
 /// Plain `[[providers]]` body (`render_providers.go renderProviderEntryPlain`):
 /// every persisted field the entry declares, no annotations. Runtime-only
 /// fields (`resolved_api_key`, `resolved_source`) are never written.
@@ -663,10 +700,7 @@ fn render_provider_reasoning(buf: &mut String, provider: &ProviderEntry) {
         ));
     }
     if !provider.model_overrides.is_empty() {
-        buf.push_str(&format!(
-            "model_overrides = {}\n",
-            render_model_overrides(&provider.model_overrides)
-        ));
+        render_provider_model_overrides(buf, provider);
     }
     if provider.no_proxy {
         buf.push_str("no_proxy = true\n");
@@ -718,54 +752,6 @@ fn render_pricing_map(prices: &BTreeMap<String, crate::provider::Pricing>) -> St
             "{} = {}",
             quote_toml_string(model),
             render_pricing_inline(price)
-        ));
-    }
-    if parts.is_empty() {
-        return "{}".to_owned();
-    }
-    format!("{{ {} }}", parts.join(", "))
-}
-
-fn render_model_overrides(
-    overrides: &BTreeMap<String, crate::provider::ProviderModelOverride>,
-) -> String {
-    let mut parts = Vec::new();
-    for (model, entry) in overrides {
-        if model.is_empty() || entry == &crate::provider::ProviderModelOverride::default() {
-            continue;
-        }
-        let mut fields = Vec::new();
-        if !entry.reasoning_protocol.is_empty() {
-            fields.push(format!(
-                "reasoning_protocol = {}",
-                quote_toml_string(&entry.reasoning_protocol)
-            ));
-        }
-        if !entry.supported_efforts.is_empty() {
-            fields.push(format!(
-                "supported_efforts = {}",
-                render_string_array(&entry.supported_efforts)
-            ));
-        }
-        if !entry.default_effort.is_empty() {
-            fields.push(format!(
-                "default_effort = {}",
-                quote_toml_string(&entry.default_effort)
-            ));
-        }
-        if let Some(vision) = entry.vision {
-            fields.push(format!("vision = {vision}"));
-        }
-        if entry.context_window > 0 {
-            fields.push(format!("context_window = {}", entry.context_window));
-        }
-        if entry.max_output_tokens > 0 {
-            fields.push(format!("max_output_tokens = {}", entry.max_output_tokens));
-        }
-        parts.push(format!(
-            "{} = {{ {} }}",
-            quote_toml_string(model),
-            fields.join(", ")
         ));
     }
     if parts.is_empty() {
@@ -1288,5 +1274,32 @@ mod tests {
         ];
         let kept = plugins_for_scope(&plugins, RenderScope::Project);
         assert_eq!(kept.len(), 2);
+    }
+
+    #[test]
+    fn provider_model_overrides_survive_the_user_and_project_renders() {
+        let mut c = Config::default();
+        c.providers.push(ProviderEntry {
+            name: "vendor".to_owned(),
+            model_overrides: BTreeMap::from([(
+                "M".to_owned(),
+                crate::provider::ProviderModelOverride {
+                    context_window: 4096,
+                    ..Default::default()
+                },
+            )]),
+            ..ProviderEntry::default()
+        });
+
+        let user = render_toml_for_scope(&c, RenderScope::User, "/tmp/reasonix.toml");
+        assert!(user.contains("[providers.model_overrides.M]"), "{user}");
+        let reloaded: Config = toml::from_str(&user).expect("user render reloads");
+        assert_eq!(
+            reloaded.providers[0].model_overrides["M"].context_window,
+            4096
+        );
+
+        let delta = render_toml_project_delta(&c);
+        assert!(delta.contains("[providers.model_overrides.M]"), "{delta}");
     }
 }

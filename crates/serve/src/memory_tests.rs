@@ -216,20 +216,47 @@ async fn proactive_validates_requests_and_recovers_malformed_config_only_on_get(
     assert_eq!(json["mode"], "ask");
     assert_eq!(std::fs::read_to_string(&config).unwrap(), original);
     let (status, bytes) = send(app, Method::POST, "/memory/proactive", r#"{"mode":"off"}"#).await;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(status, StatusCode::CONFLICT);
     let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(json["code"], "memory.proactive_save_failed");
+    assert_eq!(
+        json["code"], "config.unparsed",
+        "a config the kernel could not read keeps one code across every panel"
+    );
+    assert_eq!(
+        json["params"]["path"].as_str().unwrap(),
+        std::fs::canonicalize(&config).unwrap().to_string_lossy()
+    );
+    assert_eq!(json["params"]["line"], 1);
     assert_eq!(std::fs::read_to_string(&config).unwrap(), original);
 }
 
+/// The memory read failure that had no producer outside a mock now reaches the
+/// boundary from a real store: a memories directory that cannot be listed is
+/// its own code, not `not_found` and not the panel's generic rejection.
 #[tokio::test]
-async fn memory_routes_refuse_wrong_methods_and_missing_runtime() {
-    let (_tmp, memory, config) = fixture();
-    let router = app(Some(Arc::new(memory)), config.clone());
-    let (status, _) = send(router, Method::POST, "/memory/suggestions", "").await;
-    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
-    let (status, bytes) = send(app(None, config), Method::GET, "/memory/suggestions", "").await;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+async fn an_unlistable_memories_directory_keeps_its_own_code() {
+    let (tmp, memory, config) = fixture();
+    let id = suggest(&memory);
+    // The store still points at `memory/`; replace the directory with a file
+    // so the next listing fails the way a permission error does.
+    let memories = tmp.path().join("memory");
+    std::fs::create_dir_all(&memories).unwrap();
+    std::fs::rename(&memories, tmp.path().join("memory-moved")).unwrap();
+    std::fs::write(&memories, "not a directory").unwrap();
+    let app = app(Some(Arc::new(memory)), config);
+    let (status, bytes) = send(
+        app,
+        Method::POST,
+        "/memory/suggestions/accept",
+        &serde_json::json!({"id": id}).to_string(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(json["code"], "memory.store_unavailable");
+    assert_eq!(json["code"], "memory.directory_unreadable");
+    assert!(
+        json.get("params").is_none(),
+        "Go's memory read reason carries the code and the kernel's message only"
+    );
+    assert!(!json["error"].as_str().unwrap().is_empty());
 }

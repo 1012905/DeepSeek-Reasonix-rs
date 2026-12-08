@@ -11,6 +11,9 @@ publish.workspace = true
 axum.workspace = true
 # The host ACP loopback service speaks the shared protocol types and frames.
 reasonix-acp.workspace = true
+reasonix-contract.workspace = true
+reasonix-config.workspace = true
+reasonix-provider.workspace = true
 # The emit chain hands the turn machine its side of the composed pipeline.
 reasonix-agent.workspace = true
 reasonix-platform.workspace = true

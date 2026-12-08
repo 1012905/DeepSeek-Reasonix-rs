@@ -40,6 +40,23 @@ pub struct MemoryRuntimeOptions {
     pub instructions_unverified: bool,
 }
 
+/// The provider-declared wallet a `/balance` read consults (Go
+/// `control.Balance` over `billing.Store` with the active provider entry).
+/// `None` means the provider declares no wallet and the route answers 204.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RuntimeWallet {
+    /// The declared balance URL (Go `ProviderEntry.BalanceURL`).
+    pub url: String,
+    /// The declared response shape (Go `ProviderEntry.BalanceFormat`); empty
+    /// falls back to the shape the vendor host implies.
+    pub format: String,
+    /// The credential the read presents.
+    pub api_key: String,
+    /// The preference balance lines are rendered in (Go
+    /// `DisplayForCurrency(bc.DisplayCurrency())`).
+    pub display_currency: String,
+}
+
 /// The resolved construction inputs one runtime is built from (Go
 /// `boot.Options`' provider/prompt/workspace subset, handed over typed).
 #[derive(Debug, Clone)]
@@ -51,6 +68,19 @@ pub struct RuntimeSpec {
     pub api_key: String,
     /// The configured model; a request naming one overrides it.
     pub model: String,
+    /// The canonical `provider/model` reference the config resolved. `/context/
+    /// window` writes the declaration against this model's override, not the
+    /// endpoint (Go `currentModelRef`).
+    pub provider_ref: String,
+    /// Which job the configured wire answers (Go `config.AnswersFor`). A
+    /// decision-only wire refuses a conversation open with
+    /// `model.decision_only` instead of failing inside the client.
+    pub answers: reasonix_contract::provider::Answers,
+    /// The rate card the configured provider descriptor declares (Go
+    /// `AgentConfig.Pricing` = `entry.Price`). `None` keeps quotes unpriced.
+    pub pricing: Option<reasonix_contract::pricing::rates::RateCard>,
+    /// The provider-declared wallet `/balance` reads. `None` answers 204.
+    pub wallet: Option<RuntimeWallet>,
     /// The cache-stable system prompt the transcript opens with.
     pub system_prompt: String,
     /// The workspace a request without a root falls back to.
@@ -85,6 +115,10 @@ impl Default for RuntimeSpec {
             endpoint: String::new(),
             api_key: String::new(),
             model: String::new(),
+            provider_ref: String::new(),
+            answers: reasonix_contract::provider::Answers::default(),
+            pricing: None,
+            wallet: None,
             system_prompt: String::new(),
             workspace_root: String::new(),
             policy: reasonix_safety::permission::Policy::default(),
@@ -156,6 +190,16 @@ impl Hub {
         let model = first_non_empty(&[req.model.as_str(), machine.spec.model.as_str()])
             .ok_or(HubRefusal::MissingField { field: "model" })?
             .to_owned();
+        // A wire that answers the decision job cannot open a conversation
+        // (Go `NewProviderWithProxy`'s AnswersMismatchError): the refusal
+        // keeps its identity instead of surfacing as a decorator failure.
+        if machine.spec.answers != reasonix_contract::provider::Answers::Chat {
+            return Err(HubRefusal::AnswersMismatch {
+                model_ref: model,
+                has: machine.spec.answers,
+                want: reasonix_contract::provider::Answers::Chat,
+            });
+        }
         let endpoint = machine.spec.endpoint.trim();
         if endpoint.is_empty() {
             return Err(HubRefusal::MissingField { field: "endpoint" });
@@ -209,6 +253,7 @@ impl Hub {
             config: AgentConfig {
                 model_ref: model.clone(),
                 system_prompt: machine.spec.system_prompt.clone(),
+                pricing: machine.spec.pricing,
                 ..AgentConfig::default()
             },
             provider,
@@ -230,6 +275,12 @@ impl Hub {
             policy: machine.spec.policy.clone(),
             memory: Some(memory),
         });
+        if let Some(wallet) = machine.spec.wallet.clone() {
+            ctrl.set_wallet(wallet);
+        }
+        if !machine.spec.provider_ref.is_empty() {
+            ctrl.set_provider_ref(&machine.spec.provider_ref);
+        }
         // Go resumes into the named transcript: an existing transcript is
         // loaded through the sessionstore loader and its messages seed this
         // controller; a not-yet-created path stays a fresh pin.
