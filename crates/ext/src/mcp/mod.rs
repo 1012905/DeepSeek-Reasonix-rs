@@ -8,6 +8,7 @@ pub mod auth_required;
 pub mod cache;
 pub mod cancellation;
 pub mod catalog;
+pub mod catalog_gate;
 pub mod composition;
 pub mod deferred;
 pub mod elicit;
@@ -26,6 +27,7 @@ pub mod oauth;
 pub mod overrides;
 pub mod projection;
 pub mod prompts;
+pub mod proxy;
 pub mod reconnect;
 pub mod registration_scope;
 pub mod resources;
@@ -60,6 +62,10 @@ pub use catalog::{
     TOOL_LIST_REFRESH_ATTEMPTS, ToolCatalog, TtlRefresh, build_tool_catalog, clamp_tool_list_ttl,
     next_tool_refresh_delay_ms, read_all_pages, read_tool_catalog, tool_catalog_fingerprint,
     tool_catalog_payload_json, tool_list_refresh_timeout_ms,
+};
+pub use catalog_gate::{
+    CatalogCell, CatalogChanged, CatalogRead, CatalogReader, RefreshScheduler, RefreshWait,
+    ThreadScheduler, ThreadWait, TimerStop, ToolListGate, ToolListSubscription, ToolListWatch,
 };
 pub use composition::{
     CompositionError, CompositionGuardSet, CompositionToolGuard, composition_process_root,
@@ -130,6 +136,7 @@ pub use prompts::{
     Prompt, PromptArg, flatten_prompt_messages, list_prompts, positional_arguments, prompt_command,
     prompt_get_params,
 };
+pub use proxy::{HostedClient, ProxyError, ServerHost, ServerProxy};
 pub use reconnect::{CLOSE_WAIT_BUDGET_MS, DEFAULT_DIAL_BUDGET_MS, ReconnectingTransport};
 pub use registration_scope::{
     ClientRegistry, HostClientRef, RecordState, RegistrationScope, RegistrationScopeAborted,
@@ -151,9 +158,9 @@ pub use security::{
     safety_drift_message, workspace_fingerprint,
 };
 pub use session::{
-    CODE_SESSION_EXPIRED, FreshSessionProbe, ProgressSink, ProgressTransport, ProtocolVersioned,
-    RedialGate, Session, SessionError, SessionExpiredProbe, declares_tool_list_changed,
-    format_timeout, raw_tool_name, resolve_call_timeout,
+    CODE_SESSION_EXPIRED, FreshSessionProbe, ProbeRecovery, ProgressSink, ProgressTransport,
+    ProtocolVersioned, RedialGate, Session, SessionError, SessionExpiredProbe, TaskFollow,
+    declares_tool_list_changed, format_timeout, raw_tool_name, resolve_call_timeout,
 };
 pub use sse::{LegacySseConfig, LegacySseTransport, SSE_REPLY_QUEUE_BOUND};
 pub use startup::{
