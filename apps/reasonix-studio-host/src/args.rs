@@ -1,8 +1,11 @@
 //! Host flags with Go `flag`-package semantics for the frozen flag set
 //! (docs/contracts/host.md §1.2): `-name value`, `-name=value`, bool flags
-//! that never consume the next token, and exit 2 on an undefined flag.
+//! that never consume the next token, base-prefixed integers, and exit 2 on an
+//! undefined flag.
 
 use std::path::PathBuf;
+
+const BIN: &str = "reasonix-studio-host";
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Args {
@@ -18,6 +21,97 @@ pub struct Args {
     pub strip_package_grants: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Text,
+    Bool,
+    Int,
+}
+
+/// One flag of the frozen set, in the order Go declares them. The table is the
+/// single statement of the set: the parser, the usage line, and the parity test
+/// all read it, so a flag added in one place cannot be missing from another.
+pub struct Flag {
+    pub name: &'static str,
+    pub kind: Kind,
+    pub usage: &'static str,
+}
+
+pub const FLAGS: &[Flag] = &[
+    Flag {
+        name: "page",
+        kind: Kind::Text,
+        usage: "directory holding the built Studio page",
+    },
+    Flag {
+        name: "instance-id",
+        kind: Kind::Bool,
+        usage: "print the Studio instance this data home belongs to, and exit",
+    },
+    Flag {
+        name: "studio-version",
+        kind: Kind::Text,
+        usage: "the Studio build this host is serving",
+    },
+    Flag {
+        name: "studio-app",
+        kind: Kind::Text,
+        usage: "the application executable this host runs inside",
+    },
+    Flag {
+        name: "studio-app-pid",
+        kind: Kind::Int,
+        usage: "the process id of that application",
+    },
+    Flag {
+        name: "cua-driver",
+        kind: Kind::Text,
+        usage: "the pinned CUA Driver executable",
+    },
+    Flag {
+        name: "computer-abort-socket",
+        kind: Kind::Text,
+        usage: "the private Studio CUA interruption endpoint",
+    },
+    Flag {
+        name: "computer-socket",
+        kind: Kind::Text,
+        usage: "the private embedded CUA socket owned by Studio",
+    },
+    Flag {
+        name: "crash-dir",
+        kind: Kind::Text,
+        usage: "the directory a fatal runtime error is written to",
+    },
+    Flag {
+        name: "strip-package-grants",
+        kind: Kind::Bool,
+        usage: "remove app-package grants from the directory -studio-app runs from, \
+                print what changed, and exit",
+    },
+];
+
+/// The usage line, built from the same table the parser reads: one synopsis
+/// line, then what each flag means.
+pub fn usage() -> String {
+    let mut line = format!("usage: {BIN}");
+    for flag in FLAGS {
+        match flag.kind {
+            Kind::Bool => line.push_str(&format!(" [-{}]", flag.name)),
+            Kind::Text | Kind::Int => line.push_str(&format!(" [-{} value]", flag.name)),
+        }
+    }
+    for flag in FLAGS {
+        match flag.kind {
+            Kind::Bool => line.push_str(&format!("\n  -{}  {}", flag.name, flag.usage)),
+            Kind::Text | Kind::Int => {
+                line.push_str(&format!("\n  -{} value  {}", flag.name, flag.usage))
+            }
+        }
+    }
+    line
+}
+
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum ParseError {
     #[error("flag provided but not defined: -{0}")]
@@ -27,10 +121,6 @@ pub enum ParseError {
     #[error("invalid value \"{1}\" for -{0}")]
     BadValue(String, String),
 }
-
-pub const USAGE: &str = "usage: reasonix-studio-host [-page dir] [-instance-id] \
-[-studio-version v] [-studio-app exe] [-studio-app-pid pid] [-cua-driver exe] \
-[-computer-abort-socket path] [-computer-socket path] [-crash-dir dir] [-strip-package-grants]";
 
 /// Parses argv the way Go's flag package does for this set: one or two leading
 /// dashes, parsing stops at the first non-flag argument, `--` ends the flags.
@@ -52,36 +142,44 @@ pub fn parse<I: IntoIterator<Item = String>>(argv: I) -> Result<Args, ParseError
             Some((n, v)) => (n, Some(v.to_string())),
             None => (body, None),
         };
-        match name {
-            "instance-id" => args.instance_id = bool_value(name, inline, &mut it)?,
-            "strip-package-grants" => {
-                args.strip_package_grants = bool_value(name, inline, &mut it)?
+        let Some(flag) = FLAGS.iter().find(|flag| flag.name == name) else {
+            return Err(ParseError::Undefined(name.to_string()));
+        };
+        match flag.kind {
+            Kind::Bool => {
+                let value = bool_value(name, inline)?;
+                match name {
+                    "instance-id" => args.instance_id = value,
+                    "strip-package-grants" => args.strip_package_grants = value,
+                    _ => return Err(ParseError::Undefined(name.to_string())),
+                }
             }
-            "page" => args.page = PathBuf::from(text_value(name, inline, &mut it)?),
-            "studio-version" => args.studio_version = text_value(name, inline, &mut it)?,
-            "studio-app" => args.studio_app = PathBuf::from(text_value(name, inline, &mut it)?),
-            "studio-app-pid" => {
-                args.studio_app_pid = text_value(name, inline, &mut it)?
-                    .parse::<i64>()
-                    .map_err(|_| ParseError::BadValue(name.to_string(), "pid".to_string()))?
+            Kind::Text => {
+                let value = text_value(name, inline, &mut it)?;
+                match name {
+                    "page" => args.page = PathBuf::from(&value),
+                    "studio-version" => args.studio_version = value,
+                    "studio-app" => args.studio_app = PathBuf::from(&value),
+                    "cua-driver" => args.cua_driver = PathBuf::from(&value),
+                    "computer-abort-socket" => args.computer_abort_socket = value,
+                    "computer-socket" => args.computer_socket = value,
+                    "crash-dir" => args.crash_dir = PathBuf::from(&value),
+                    _ => return Err(ParseError::Undefined(name.to_string())),
+                }
             }
-            "cua-driver" => args.cua_driver = PathBuf::from(text_value(name, inline, &mut it)?),
-            "computer-abort-socket" => {
-                args.computer_abort_socket = text_value(name, inline, &mut it)?
+            Kind::Int => {
+                let value = int_value(name, inline, &mut it)?;
+                match name {
+                    "studio-app-pid" => args.studio_app_pid = value,
+                    _ => return Err(ParseError::Undefined(name.to_string())),
+                }
             }
-            "computer-socket" => args.computer_socket = text_value(name, inline, &mut it)?,
-            "crash-dir" => args.crash_dir = PathBuf::from(text_value(name, inline, &mut it)?),
-            _ => return Err(ParseError::Undefined(name.to_string())),
         }
     }
     Ok(args)
 }
 
-fn bool_value<I: Iterator<Item = String>>(
-    name: &str,
-    inline: Option<String>,
-    _it: &mut I,
-) -> Result<bool, ParseError> {
+fn bool_value(name: &str, inline: Option<String>) -> Result<bool, ParseError> {
     match inline {
         Some(v) => match v.as_str() {
             "true" | "1" | "t" | "T" | "TRUE" | "True" => Ok(true),
@@ -105,12 +203,111 @@ fn text_value<I: Iterator<Item = String>>(
     }
 }
 
+fn int_value<I: Iterator<Item = String>>(
+    name: &str,
+    inline: Option<String>,
+    it: &mut I,
+) -> Result<i64, ParseError> {
+    let text = text_value(name, inline, it)?;
+    crate::goflag::parse_int(&text).ok_or_else(|| ParseError::BadValue(name.to_string(), text))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn argv(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// The reference set, copied from `cmd/reasonix-studio-host/main.go` at
+    /// studio-v0.9.0: name, kind, and the usage string Go's `flag` prints.
+    const REFERENCE: &[(&str, Kind, &str)] = &[
+        (
+            "page",
+            Kind::Text,
+            "directory holding the built Studio page",
+        ),
+        (
+            "instance-id",
+            Kind::Bool,
+            "print the Studio instance this data home belongs to, and exit",
+        ),
+        (
+            "studio-version",
+            Kind::Text,
+            "the Studio build this host is serving",
+        ),
+        (
+            "studio-app",
+            Kind::Text,
+            "the application executable this host runs inside",
+        ),
+        (
+            "studio-app-pid",
+            Kind::Int,
+            "the process id of that application",
+        ),
+        ("cua-driver", Kind::Text, "the pinned CUA Driver executable"),
+        (
+            "computer-abort-socket",
+            Kind::Text,
+            "the private Studio CUA interruption endpoint",
+        ),
+        (
+            "computer-socket",
+            Kind::Text,
+            "the private embedded CUA socket owned by Studio",
+        ),
+        (
+            "crash-dir",
+            Kind::Text,
+            "the directory a fatal runtime error is written to",
+        ),
+        (
+            "strip-package-grants",
+            Kind::Bool,
+            "remove app-package grants from the directory -studio-app runs from, \
+             print what changed, and exit",
+        ),
+    ];
+
+    #[test]
+    fn the_flag_set_is_the_reference_table() {
+        assert_eq!(
+            FLAGS.len(),
+            REFERENCE.len(),
+            "the set gained or lost a flag"
+        );
+        for (flag, (name, kind, usage)) in FLAGS.iter().zip(REFERENCE) {
+            assert_eq!(flag.name, *name);
+            assert_eq!(flag.kind, *kind, "{name}");
+            assert_eq!(flag.usage, *usage, "{name}");
+        }
+    }
+
+    #[test]
+    fn every_declared_flag_is_live() {
+        // A table entry with no setter would parse without changing anything;
+        // comparing `Args::default()` after one flag is what catches it.
+        for flag in FLAGS {
+            let value = match flag.kind {
+                Kind::Bool => "true",
+                Kind::Int => "1",
+                Kind::Text => "value",
+            };
+            let parsed = parse(argv(&[&format!("-{}", flag.name), value])).unwrap();
+            assert_ne!(parsed, Args::default(), "flag {} is inert", flag.name);
+        }
+    }
+
+    #[test]
+    fn the_usage_line_names_every_flag() {
+        let line = usage();
+        assert!(line.starts_with("usage: reasonix-studio-host"));
+        for flag in FLAGS {
+            assert!(line.contains(&format!("-{}", flag.name)), "{line}");
+        }
     }
 
     #[test]
@@ -125,6 +322,26 @@ mod tests {
         let a = parse(argv(&["-page=dist", "-studio-app-pid=42"])).unwrap();
         assert_eq!(a.page, PathBuf::from("dist"));
         assert_eq!(a.studio_app_pid, 42);
+    }
+
+    #[test]
+    fn an_integer_is_read_like_go_with_its_base_prefix() {
+        for (text, want) in [
+            ("42", 42),
+            ("0x10", 16),
+            ("010", 8),
+            ("0b101", 5),
+            ("+7", 7),
+        ] {
+            let a = parse(argv(&["-studio-app-pid", text])).unwrap();
+            assert_eq!(a.studio_app_pid, want, "{text}");
+        }
+        for text in ["zero", "0x", "1.5"] {
+            assert_eq!(
+                parse(argv(&["-studio-app-pid", text])).unwrap_err(),
+                ParseError::BadValue("studio-app-pid".to_owned(), text.to_owned())
+            );
+        }
     }
 
     #[test]
@@ -156,5 +373,15 @@ mod tests {
     fn a_positional_argument_stops_flag_parsing() {
         let a = parse(argv(&["schedule", "exec", "-page", "x"])).unwrap();
         assert_eq!(a, Args::default());
+        let b = parse(argv(&["-page", "x", "trailing", "-bogus"])).unwrap();
+        assert_eq!(b.page, PathBuf::from("x"));
+    }
+
+    #[test]
+    fn a_bare_dash_is_a_positional_and_double_dash_ends_the_flags() {
+        assert_eq!(parse(argv(&["-"])).unwrap(), Args::default());
+        assert_eq!(parse(argv(&["--", "-page", "x"])).unwrap(), Args::default());
+        let a = parse(argv(&["-page", "x", "--", "-bogus"])).unwrap();
+        assert_eq!(a.page, PathBuf::from("x"));
     }
 }

@@ -9,7 +9,9 @@
 //!
 //! The order is the contract: a handoff child's argv belongs to the update
 //! machinery, and parsing it as host flags would die on an undefined flag
-//! while the parent reads EOF.
+//! while the parent reads EOF. Any argv whose first token is a handoff
+//! argument is claimed by that handoff, so a malformed one answers there
+//! instead of in the flag parser (§8.3).
 
 /// The macOS bundle-swap handoff argument (Go `macUpdateHandoffArg`).
 pub const MAC_HANDOFF_ARG: &str = "--reasonix-mac-update-handoff";
@@ -88,6 +90,22 @@ mod tests {
         assert_eq!(classify(&argv(&["exec", "schedule"])), Precedence::Host);
         assert_eq!(classify(&argv(&[])), Precedence::Host);
         assert_eq!(classify(&argv(&["-page", "dist"])), Precedence::Host);
+    }
+
+    #[test]
+    fn a_handoff_with_the_wrong_argument_count_is_still_claimed() {
+        // Go's predicates are arity-shaped (the tree handoff is exactly two
+        // tokens); claiming the mode instead of falling through keeps a
+        // malformed handoff argv out of the host's flag parser (§8.3).
+        assert_eq!(
+            classify(&argv(&[TREE_HANDOFF_ARG])),
+            Precedence::TreeHandoff
+        );
+        assert_eq!(
+            classify(&argv(&[TREE_HANDOFF_ARG, "a", "b"])),
+            Precedence::TreeHandoff
+        );
+        assert_eq!(classify(&argv(&[MAC_HANDOFF_ARG])), Precedence::MacHandoff);
     }
 
     #[test]

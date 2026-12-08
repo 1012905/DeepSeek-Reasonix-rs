@@ -83,6 +83,128 @@ fn an_update_handoff_never_reaches_the_flag_parser() {
     }
 }
 
+/// One staged-tree plan, as the updater writes it beside the staged tree
+/// (Go `update.WriteTreeHandoff`).
+fn tree_plan(name: &str, relaunch: &str) -> std::path::PathBuf {
+    let dir = scratch(name);
+    let plan = dir.join("stage.handoff.json");
+    std::fs::write(
+        &plan,
+        serde_json::json!({
+            "version": "v2",
+            "installDir": "C:/Studio",
+            "stagingDir": "C:/stage",
+            "backupDir": "C:/Studio/.reasonix-update",
+            "files": [{"path": "app.exe", "sha256": "aa"}],
+            "relaunch": relaunch,
+            "waitPids": [42],
+        })
+        .to_string(),
+    )
+    .expect("write the plan");
+    plan
+}
+
+#[test]
+fn a_tree_handoff_reads_its_plan_before_it_answers() {
+    // The swap body belongs to the update platform slice (§8.3), so the child
+    // cannot install anything yet; what it must do is resolve its own argv and
+    // answer instead of dying on the host flag parser.
+    let plan = tree_plan("tree-plan", "");
+    let out = Command::new(bin())
+        .arg("--reasonix-tree-handoff")
+        .arg(&plan)
+        .output()
+        .expect("spawn");
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("tree handoff: the staged-tree swap is not ported"),
+        "{err}"
+    );
+    assert!(!err.contains("flag provided but not defined"), "{err}");
+}
+
+#[test]
+fn a_tree_handoff_that_cannot_relaunch_says_which_step_failed() {
+    let plan = tree_plan("tree-relaunch", "C:/no-such-install/Reasonix Studio.exe");
+    let out = Command::new(bin())
+        .arg("--reasonix-tree-handoff")
+        .arg(&plan)
+        .output()
+        .expect("spawn");
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("tree handoff: relaunch:"), "{err}");
+}
+
+#[test]
+fn a_tree_handoff_naming_no_plan_is_a_usage_answer() {
+    let out = Command::new(bin())
+        .arg("--reasonix-tree-handoff")
+        .output()
+        .expect("spawn");
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("usage: reasonix-studio-host --reasonix-tree-handoff <plan>"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_tree_handoff_plan_missing_its_fields_is_refused() {
+    let dir = scratch("tree-incomplete");
+    let plan = dir.join("stage.handoff.json");
+    std::fs::write(&plan, "{}").unwrap();
+    let out = Command::new(bin())
+        .arg("--reasonix-tree-handoff")
+        .arg(&plan)
+        .output()
+        .expect("spawn");
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("is incomplete"), "{err}");
+}
+
+#[test]
+fn a_mac_handoff_reads_its_own_flag_set() {
+    // The child's argv is the update's, not this host's: a missing required
+    // field is a handoff answer (2), and a legacy path argument is undefined
+    // for the handoff's own flag set.
+    let incomplete = Command::new(bin())
+        .args(["--reasonix-mac-update-handoff", "-to-version", "v2"])
+        .output()
+        .expect("spawn");
+    assert_eq!(incomplete.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&incomplete.stderr);
+    assert!(
+        err.contains("macOS update handoff: missing required handoff arguments"),
+        "{err}"
+    );
+
+    let unknown = Command::new(bin())
+        .args([
+            "--reasonix-mac-update-handoff",
+            "-to-version",
+            "v2",
+            "-created-at",
+            "2026-07-28T00:00:00Z",
+            "-transaction-id",
+            &"a".repeat(64),
+            "-old-app",
+            "/tmp/Unrelated.app",
+        ])
+        .output()
+        .expect("spawn");
+    assert_eq!(unknown.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&unknown.stderr);
+    assert!(
+        err.contains("flag provided but not defined: -old-app"),
+        "{err}"
+    );
+}
+
 #[test]
 fn an_ordinary_launch_is_not_taken_over_by_a_handoff() {
     let out = Command::new(bin())
