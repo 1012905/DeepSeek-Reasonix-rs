@@ -21,6 +21,7 @@ pub mod fanout;
 pub mod goal;
 pub mod hub;
 pub mod listing;
+pub mod maintenance;
 pub mod memory;
 mod memory_prompt;
 #[cfg(test)]

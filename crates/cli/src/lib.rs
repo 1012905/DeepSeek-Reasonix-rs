@@ -17,6 +17,7 @@ pub mod acp_attach;
 pub mod acp_runtime;
 pub mod approval;
 pub mod build_info;
+pub mod catalogs;
 pub mod completion;
 pub mod completion_tree;
 pub(crate) mod completion_tree_doctor;
@@ -36,6 +37,7 @@ pub mod report_review_setup;
 pub mod route;
 pub mod session_copy;
 pub mod session_query;
+pub mod sessions_maintenance;
 pub mod text;
 pub mod trust;
 pub mod upgrade;
@@ -64,6 +66,24 @@ pub fn run_with_build_info(args: &[String], info: BuildInfo) -> i32 {
     eprint!("{}", outcome.stderr);
     if let Route::Import { options } = &outcome.route {
         let (stdout, stderr, code) = crate::import::execute(options);
+        print!("{stdout}");
+        eprint!("{stderr}");
+        return code;
+    }
+    if let Route::SessionsMaintenance { verb, flags } = &outcome.route
+        && outcome.code == 0
+        && !flags.help
+    {
+        let (stdout, stderr, code) = crate::sessions_maintenance::execute(verb, flags);
+        print!("{stdout}");
+        eprint!("{stderr}");
+        return code;
+    }
+    if let Route::Catalogs { catalog, flags } = &outcome.route
+        && outcome.code == 0
+        && !flags.help
+    {
+        let (stdout, stderr, code) = crate::catalogs::execute(catalog, flags);
         print!("{stdout}");
         eprint!("{stderr}");
         return code;
