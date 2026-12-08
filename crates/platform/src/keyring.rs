@@ -1,11 +1,16 @@
 //! Per-OS credential backend behind the legacy-keyring probe seam
 //! (PATHS-012, CONFIG-020).
 //!
-//! Windows reads the Credential Manager through advapi32. The Linux Secret
-//! Service backend is a cfg-gated stub in this build: this lane cannot verify
-//! a D-Bus secret service on the host here, so it answers [`KeyringState::Unavailable`]
-//! rather than [`KeyringState::Absent`], and a refused lookup never writes a
-//! migration marker. A real Secret Service probe mirrors
+//! Windows reads the Credential Manager through advapi32. Only
+//! `ERROR_NOT_FOUND` is a confirmed absence; any other refusal — including
+//! `ERROR_NO_SUCH_LOGON_SESSION`, where the store exists but this session
+//! cannot open it — answers [`KeyringState::Unavailable`], so a refused lookup
+//! never writes a migration marker.
+//!
+//! The macOS Security-framework keychain and the Linux Secret Service backend
+//! are not ported in this lane: both answer [`KeyringState::Unavailable`] rather
+//! than [`KeyringState::Absent`], and migration keeps retrying instead of
+//! declaring the secret gone. A real Linux probe mirrors
 //! `credentials_keyring_unix.go` (`org.freedesktop.secrets`, login collection).
 
 /// The keyring service the reference stores Reasonix secrets under.
@@ -46,6 +51,37 @@ pub fn probe_service(service: &str, account: &str) -> KeyringState {
     }
 }
 
+/// Seeds one real credential for a migration test. Hidden: production code
+/// writes secrets through the credential store, never through the probe helper.
+/// Gated to tests (`cfg(test)`) and the `keyring-test` feature.
+#[cfg(any(test, feature = "keyring-test"))]
+#[doc(hidden)]
+pub fn store_for_test(account: &str, secret: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        windows::store(SERVICE, account, secret)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (account, secret);
+        Err("the credential store is unavailable on this platform".to_owned())
+    }
+}
+
+/// Removes a credential seeded by [`store_for_test`]. A missing entry is benign.
+#[cfg(any(test, feature = "keyring-test"))]
+#[doc(hidden)]
+pub fn erase_for_test(account: &str) {
+    #[cfg(windows)]
+    {
+        windows::erase(SERVICE, account);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = account;
+    }
+}
+
 #[cfg(windows)]
 mod windows {
     use super::KeyringState;
@@ -54,7 +90,6 @@ mod windows {
     #[allow(dead_code)] // used by the test-only store/erase roundtrip
     const CRED_PERSIST_ENTERPRISE: u32 = 3;
     const ERROR_NOT_FOUND: u32 = 1168;
-    const ERROR_NO_SUCH_LOGON_SESSION: u32 = 1312;
 
     #[repr(C)]
     struct FileTime {
@@ -115,10 +150,7 @@ mod windows {
         if ok == 0 {
             // SAFETY: the thread-local last error is readable after a failed call.
             let err = unsafe { GetLastError() };
-            return match err {
-                ERROR_NOT_FOUND | ERROR_NO_SUCH_LOGON_SESSION => KeyringState::Absent,
-                _ => KeyringState::Unavailable,
-            };
+            return classify_read_error(err);
         }
         // SAFETY: `cred` is non-null and owned until `CredFree`; the blob slice
         // points into it and is copied before release.
@@ -133,7 +165,18 @@ mod windows {
         }
     }
 
-    #[cfg(test)]
+    /// Only `ERROR_NOT_FOUND` is a confirmed absence. A logon-session failure
+    /// means the store is there but this session cannot read it: retry, never
+    /// mark the key absent.
+    pub(super) fn classify_read_error(code: u32) -> KeyringState {
+        if code == ERROR_NOT_FOUND {
+            KeyringState::Absent
+        } else {
+            KeyringState::Unavailable
+        }
+    }
+
+    #[cfg(any(test, feature = "keyring-test"))]
     #[allow(unsafe_code)]
     pub(crate) fn store(service: &str, account: &str, secret: &str) -> Result<(), String> {
         let mut target = wide(&target(service, account));
@@ -169,7 +212,7 @@ mod windows {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "keyring-test"))]
     #[allow(unsafe_code)]
     pub(crate) fn erase(service: &str, account: &str) {
         let target = wide(&target(service, account));
@@ -182,6 +225,20 @@ mod windows {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn only_not_found_is_an_absent_verdict() {
+        assert_eq!(windows::classify_read_error(1168), KeyringState::Absent);
+        // ERROR_NO_SUCH_LOGON_SESSION (1312): the store exists but this
+        // session cannot open it. Reporting Absent here would write a false
+        // marker and lose the legacy secret.
+        assert_eq!(
+            windows::classify_read_error(1312),
+            KeyringState::Unavailable
+        );
+        assert_eq!(windows::classify_read_error(5), KeyringState::Unavailable);
+    }
 
     #[cfg(windows)]
     #[test]

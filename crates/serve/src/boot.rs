@@ -21,6 +21,7 @@ pub use reasonix_state::sessionstore::legacy_migration::{
     migrate_legacy_sessions, migrate_legacy_sessions_from_config_dir,
 };
 
+pub use reasonix_config::FlagOverrides;
 pub use reasonix_config::root_load::LoadForRootOptions;
 
 /// Go `config.Load()`: the whole `loadForRoot` pipeline — user and project
@@ -28,14 +29,24 @@ pub use reasonix_config::root_load::LoadForRootOptions;
 /// known good snapshot), dotenv expansion, the non-TOML MCP sources, the edit
 /// normalizers, bring-forward, and provider credential resolution.
 pub fn load_config(cwd: &Path) -> Result<Config, ConfigError> {
+    load_config_with_flags(cwd, &FlagOverrides::default())
+}
+
+/// The boot load with the flag layer applied last (CONFIG-001): the caller's
+/// command-line values outrank the user and project files.
+pub fn load_config_with_flags(cwd: &Path, flags: &FlagOverrides) -> Result<Config, ConfigError> {
     // Arming writes process-wide globals, so tests that load a config have to
     // take turns with the ones that assert on the armed value. The lock is
     // test-only: production loads run on one boot thread and hold no lock.
     #[cfg(test)]
     let _serial = test_env_lock();
     let binding = reasonix_config::RootEnv::process();
-    let config =
-        reasonix_config::root_load::load_for_root(&binding, cwd, LoadForRootOptions::default());
+    let config = reasonix_config::root_load::load_for_root_with_flags(
+        &binding,
+        cwd,
+        LoadForRootOptions::default(),
+        flags,
+    );
     arm_secrets(&config);
     Ok(config)
 }
@@ -191,6 +202,52 @@ mod tests {
         .unwrap();
         let config = load_config(cwd.path()).unwrap();
         assert_eq!(config.agent.compact_ratio, 0.90);
+    }
+
+    #[test]
+    fn a_flag_model_outranks_the_project_file_at_boot() {
+        let cwd = scratch(".bootflagmodel");
+        fs::write(
+            cwd.path().join("reasonix.toml"),
+            "default_model = \"project-model\"\n",
+        )
+        .unwrap();
+        let flags = FlagOverrides {
+            model: Some("flag-model".to_owned()),
+            ..FlagOverrides::default()
+        };
+
+        let config = load_config_with_flags(cwd.path(), &flags).unwrap();
+        assert_eq!(config.default_model, "flag-model");
+        // The same project file wins when no flag carries a value.
+        let plain = load_config(cwd.path()).unwrap();
+        assert_eq!(plain.default_model, "project-model");
+    }
+
+    #[test]
+    fn a_flag_effort_reaches_the_boot_resolution() {
+        let cwd = scratch(".bootflag-effort");
+        fs::write(
+            cwd.path().join("reasonix.toml"),
+            r#"[[providers]]
+name = "boot-flag-gw"
+kind = "openai"
+base_url = "https://flag.example/v1"
+models = ["m"]
+effort = "low"
+"#,
+        )
+        .unwrap();
+        let flags = FlagOverrides {
+            effort: Some("high".to_owned()),
+            ..FlagOverrides::default()
+        };
+
+        let config = load_config_with_flags(cwd.path(), &flags).unwrap();
+        let entry = config
+            .resolve_model("boot-flag-gw/m")
+            .expect("project provider reaches boot");
+        assert_eq!(entry.effort, "high");
     }
 
     #[test]

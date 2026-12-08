@@ -23,6 +23,8 @@ toml = { workspace = true }
 [dev-dependencies]
 # OPT-016 evidence: layered load against the per-layer direct decode.
 criterion = { workspace = true }
+# PATHS-012: the real Windows Credential Manager roundtrip behind migration.
+reasonix-platform = { workspace = true, features = ["keyring-test"] }
 tempfile = { workspace = true }
 
 [[bench]]
