@@ -16,6 +16,17 @@ use crate::uninstall::CommandRunner;
 /// audit keeps one character of slack for a trailing name.
 const PATH_LENGTH_LIMIT: usize = 259;
 
+/// Install-directory path length at which the bootstrap refuses to proceed
+/// before the installer runs. A custom install root past this length makes the
+/// packaged `page/` and `bin/` entries reach `MAX_PATH`, so the installer
+/// would silently drop resources instead of completing (C-01).
+const LONG_DIR_LIMIT: usize = 200;
+
+/// Directory holding the bundled frontend dist (hashed JS/CSS/fonts/KaTeX and
+/// editor resources), shipped beside the shell under `page/` per the Tauri
+/// bundle resources map.
+const WEB_ASSETS_DIR: &str = "page";
+
 /// Release artifact name the bootstrap looks for beside itself.
 pub const SIBLING_INSTALLER: &str = "ReasonixStudio-windows-amd64-installer.exe";
 
@@ -29,6 +40,8 @@ pub enum InstallError {
     TargetMissing { dir: PathBuf },
     #[error("refusing to install into an invalid target directory: {dir}")]
     InvalidTargetDir { dir: PathBuf },
+    #[error("target directory is not writable: {dir}: {detail}")]
+    TargetNotWritable { dir: PathBuf, detail: String },
 }
 
 /// Resolves the bundle to install: explicit path wins, otherwise the sibling
@@ -141,9 +154,10 @@ fn critical_entries() -> [Critical; 3] {
 /// with its role so a missing package can be named instead of reported as a
 /// generic failure. The primary location is the shipped `bin/` layout; the
 /// install root is tolerated as a legacy fallback so an older layout is not
-/// misread as a drop.
+/// misread as a drop. The bundled frontend dist under `page/` must also be
+/// present and non-empty: a dropped resource tree is a partial install (C-01).
 pub fn missing_critical_files(target_dir: &Path) -> Vec<String> {
-    critical_entries()
+    let mut missing: Vec<String> = critical_entries()
         .into_iter()
         .filter_map(|entry| {
             let primary = target_dir.join(&entry.rel);
@@ -153,7 +167,23 @@ pub fn missing_critical_files(target_dir: &Path) -> Vec<String> {
             let present = exists_long(&primary) || leaf.is_some_and(|p| exists_long(&p));
             (!present).then(|| format!("{} ({})", entry.rel, entry.role))
         })
-        .collect()
+        .collect();
+
+    if !web_assets_present(target_dir) {
+        missing.push(format!("{WEB_ASSETS_DIR}/ (bundled frontend resources)"));
+    }
+    missing
+}
+
+/// Whether the bundled frontend resource directory exists and holds at least
+/// one entry. An empty `page/` means the hashed JS/CSS/font/KaTeX/editor
+/// resources were dropped during install.
+fn web_assets_present(target_dir: &Path) -> bool {
+    let dir = target_dir.join(WEB_ASSETS_DIR);
+    let Ok(mut entries) = std::fs::read_dir(long_path(&dir)) else {
+        return false;
+    };
+    entries.next().is_some()
 }
 
 /// Installed entries whose full path reaches the Windows path-length limit
@@ -249,6 +279,34 @@ pub fn validate_target_dir(dir: &Path) -> Result<(), InstallError> {
             dir: dir.to_path_buf(),
         });
     }
+    // A custom root this long pushes packaged `page/` and `bin/` entries past
+    // MAX_PATH; refuse before the installer can silently drop resources (C-01).
+    if raw.chars().count() > LONG_DIR_LIMIT {
+        return Err(InstallError::InvalidTargetDir {
+            dir: dir.to_path_buf(),
+        });
+    }
+    Ok(())
+}
+
+/// Probes whether `dir` can actually receive new files before the installer
+/// writes anything. A read-only directory or an ACL-denied location fails here
+/// instead of producing an empty tree with an orphaned uninstall row and
+/// shortcuts (R3-B-06). The probe creates and immediately removes a throwaway
+/// file; any residual probe file is cleaned up on the next write attempt.
+pub fn probe_writable(dir: &Path) -> Result<(), InstallError> {
+    if !dir.exists() {
+        std::fs::create_dir_all(dir).map_err(|err| InstallError::TargetNotWritable {
+            dir: dir.to_path_buf(),
+            detail: err.to_string(),
+        })?;
+    }
+    let probe = dir.join(format!(".reasonix-write-probe-{}", std::process::id()));
+    std::fs::write(&probe, b"probe").map_err(|err| InstallError::TargetNotWritable {
+        dir: dir.to_path_buf(),
+        detail: err.to_string(),
+    })?;
+    let _ = std::fs::remove_file(&probe);
     Ok(())
 }
 
@@ -364,9 +422,16 @@ mod tests {
     fn critical_files_are_probed_in_the_bin_layout() {
         let tmp = tempfile::tempdir().expect("temp dir");
         let root = tmp.path();
-        assert_eq!(missing_critical_files(root).len(), 3);
+        // app exe, bin host, bin cli, and the page/ resource tree.
+        assert_eq!(missing_critical_files(root).len(), 4);
 
         std::fs::create_dir_all(root.join("bin")).unwrap();
+        std::fs::create_dir_all(root.join(WEB_ASSETS_DIR)).unwrap();
+        std::fs::write(
+            root.join(WEB_ASSETS_DIR).join("index.html"),
+            b"<!doctype html>",
+        )
+        .unwrap();
         std::fs::write(root.join(TARGET_APP_EXE_NAME), b"app").unwrap();
         std::fs::write(root.join("bin").join(HOST_BIN), b"host").unwrap();
         std::fs::write(root.join("bin").join(format!("{CLI_BIN}.exe")), b"cli").unwrap();
@@ -377,9 +442,43 @@ mod tests {
     fn the_root_fallback_layout_still_counts_as_present() {
         let tmp = tempfile::tempdir().expect("temp dir");
         let root = tmp.path();
+        std::fs::create_dir_all(root.join(WEB_ASSETS_DIR)).unwrap();
+        std::fs::write(
+            root.join(WEB_ASSETS_DIR).join("index.html"),
+            b"<!doctype html>",
+        )
+        .unwrap();
         std::fs::write(root.join(TARGET_APP_EXE_NAME), b"app").unwrap();
         std::fs::write(root.join(HOST_BIN), b"host").unwrap();
         std::fs::write(root.join(format!("{CLI_BIN}.exe")), b"cli").unwrap();
         assert!(missing_critical_files(root).is_empty());
+    }
+
+    #[test]
+    fn an_empty_page_dir_counts_as_a_dropped_resource_tree() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join(WEB_ASSETS_DIR)).unwrap();
+        std::fs::create_dir_all(root.join("bin")).unwrap();
+        std::fs::write(root.join(TARGET_APP_EXE_NAME), b"app").unwrap();
+        std::fs::write(root.join("bin").join(HOST_BIN), b"host").unwrap();
+        std::fs::write(root.join("bin").join(format!("{CLI_BIN}.exe")), b"cli").unwrap();
+        let missing = missing_critical_files(root);
+        assert_eq!(missing.len(), 1);
+        assert!(missing[0].contains(WEB_ASSETS_DIR));
+    }
+
+    #[test]
+    fn a_fresh_writable_dir_passes_the_probe_and_creates_nested_parents() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let ok = tmp.path().join("target");
+        probe_writable(&ok).expect("fresh writable dir passes");
+        assert!(
+            !ok.join(format!(".reasonix-write-probe-{}", std::process::id()))
+                .exists()
+        );
+
+        let nested = tmp.path().join("nope").join("target");
+        probe_writable(&nested).expect("missing nested parents are created");
     }
 }

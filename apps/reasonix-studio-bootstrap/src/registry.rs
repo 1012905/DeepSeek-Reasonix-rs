@@ -63,28 +63,21 @@ pub fn clear_target_install_state() -> Result<(), String> {
 pub fn persisted_install_dir() -> Option<PathBuf> {
     #[cfg(windows)]
     {
-        let output = std::process::Command::new("reg")
-            .arg("query")
-            .arg(state_key())
-            .arg("/v")
-            .arg("InstallDir")
-            .output()
-            .ok()?;
-        let text = String::from_utf8_lossy(&output.stdout);
-        for line in text.lines() {
-            let trimmed = line.trim();
-            if !trimmed.starts_with("InstallDir") {
-                continue;
+        // Tauri's currentUser installer writes the directory to the key's
+        // **default** value (`(Default)`, queried with `/ve`), not to a named
+        // `InstallDir` value. Older builds may have used the named value, so
+        // that shape is kept as a fallback (R3-B-05).
+        for value_arg in [vec!["/ve"], vec!["/v", "InstallDir"]] {
+            let output = std::process::Command::new("reg")
+                .arg("query")
+                .arg(state_key())
+                .args(&value_arg)
+                .output()
+                .ok()?;
+            let text = String::from_utf8_lossy(&output.stdout);
+            if let Some(dir) = state_dir_from_output(&text) {
+                return Some(dir);
             }
-            let mut parts = trimmed.split_whitespace();
-            parts.next(); // name
-            parts.next(); // REG_SZ / REG_EXPAND_SZ type marker
-            let value = parts.collect::<Vec<_>>().join(" ");
-            let value = value.trim_matches('"');
-            if value.is_empty() {
-                return None;
-            }
-            return Some(PathBuf::from(value));
         }
         None
     }
@@ -92,6 +85,31 @@ pub fn persisted_install_dir() -> Option<PathBuf> {
     {
         None
     }
+}
+
+/// Extracts the recorded directory from a `reg query` stdout blob.
+///
+/// Matches either the default value line (`(Default)`) or the legacy named
+/// `InstallDir` line; the type marker (`REG_SZ`) is skipped and the remainder
+/// joined back into a single path (it may contain spaces).
+#[cfg(windows)]
+fn state_dir_from_output(text: &str) -> Option<PathBuf> {
+    for line in text.lines() {
+        let trimmed = line.trim();
+        let mut parts = trimmed.split_whitespace();
+        let Some(name) = parts.next() else { continue };
+        if name != "(Default)" && name != "InstallDir" {
+            continue;
+        }
+        parts.next(); // REG_SZ / REG_EXPAND_SZ type marker
+        let value = parts.collect::<Vec<_>>().join(" ");
+        let value = value.trim_matches('"');
+        if value.is_empty() {
+            continue;
+        }
+        return Some(PathBuf::from(value));
+    }
+    None
 }
 
 #[cfg(test)]
@@ -110,5 +128,34 @@ mod tests {
     #[test]
     fn non_windows_clear_is_a_noop_ok() {
         assert!(clear_target_install_state().is_ok());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn state_dir_reads_the_default_value_first() {
+        let blob = "HKEY_CURRENT_USER\\Software\\github\\Reasonix Studio (Rust)\n\n    (Default)    REG_SZ    C:\\Users\\demo\\AppData\\Local\\Programs\\Reasonix Studio (Rust)";
+        assert_eq!(
+            state_dir_from_output(blob),
+            Some(PathBuf::from(
+                r"C:\Users\demo\AppData\Local\Programs\Reasonix Studio (Rust)"
+            ))
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn state_dir_falls_back_to_the_named_installdir_value() {
+        let blob = "HKEY_CURRENT_USER\\Software\\github\\Reasonix Studio (Rust)\n\n    InstallDir    REG_SZ    D:\\Reasonix Studio";
+        assert_eq!(
+            state_dir_from_output(blob),
+            Some(PathBuf::from(r"D:\Reasonix Studio"))
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn state_dir_ignores_other_values_and_empty_default() {
+        let blob = "HKEY_CURRENT_USER\\Software\\github\\Reasonix Studio (Rust)\n\n    (Default)    REG_SZ    \n    UninstallString    REG_SZ    C:\\uninstall.exe";
+        assert!(state_dir_from_output(blob).is_none());
     }
 }

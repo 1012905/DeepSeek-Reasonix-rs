@@ -1504,7 +1504,9 @@ body { background: var(--page) !important; }
 }
 
 .onb-stage {
-  position: relative;
+  position: fixed;
+  inset: 0;
+  z-index: 90;
   isolation: isolate;
   overflow: auto;
   background: radial-gradient(ellipse 64% 48% at 78% 4%, var(--studio-light-primary), transparent 72%), radial-gradient(ellipse 46% 38% at 9% 84%, var(--studio-light-secondary), transparent 74%), radial-gradient(ellipse 42% 32% at 92% 88%, var(--studio-light-warm), transparent 76%), var(--page);

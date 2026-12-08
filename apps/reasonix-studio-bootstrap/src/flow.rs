@@ -220,6 +220,18 @@ pub fn run_with_runner(
         });
     }
 
+    // A non-writable target (e.g. `C:\Program Files` without elevation) must
+    // fail visibly before the installer writes any uninstall row or shortcut;
+    // otherwise it leaves an orphaned registry entry over an empty tree
+    // (R3-B-06).
+    if let Err(err) = install::probe_writable(&target_dir) {
+        return FlowOutcome::Failed(FlowFailure {
+            stage: Stage::Install,
+            message: err.to_string(),
+            backup_root: Some(backup.root.clone()),
+        });
+    }
+
     // A persisted install-directory key whose directory is gone or incomplete
     // is stale: do not let the installer revive it (C-05). Clear it before the
     // install resolves its own default, and record the cleanup as a warning.
@@ -533,6 +545,8 @@ mod tests {
         std::fs::write(installer, b"setup").unwrap();
         let target = target_install_dir(env);
         std::fs::create_dir_all(target.join("bin")).unwrap();
+        std::fs::create_dir_all(target.join("page")).unwrap();
+        std::fs::write(target.join("page").join("index.html"), b"<!doctype html>").unwrap();
         std::fs::write(target.join("bin").join(format!("{CLI_BIN}.exe")), b"cli").unwrap();
         std::fs::write(target.join("bin").join(crate::target::HOST_BIN), b"host").unwrap();
         std::fs::write(target.join(TARGET_APP_EXE_NAME), b"app").unwrap();
