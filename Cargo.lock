@@ -1067,7 +1067,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-acp"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "getrandom 0.3.4",
  "serde",
@@ -1077,7 +1077,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-agent"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "getrandom 0.3.4",
  "reasonix-contract",
@@ -1094,7 +1094,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-assembly"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "axum",
  "reasonix-acp",
@@ -1113,7 +1113,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-cli"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "getrandom 0.3.4",
  "reasonix-acp",
@@ -1130,7 +1130,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-config"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "base64",
  "chrono",
@@ -1149,7 +1149,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-contract"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "reasonix-core",
  "serde",
@@ -1160,7 +1160,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-core"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "caseless",
  "encoding_rs",
@@ -1175,7 +1175,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-ext"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "base64",
  "bytes",
@@ -1202,7 +1202,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-platform"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "chrono",
  "reasonix-core",
@@ -1215,7 +1215,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-provider"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "bytes",
  "http-body",
@@ -1234,7 +1234,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-rs"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "reasonix-assembly",
  "reasonix-cli",
@@ -1242,7 +1242,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-safety"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "getrandom 0.3.4",
  "reasonix-core",
@@ -1254,7 +1254,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-serve"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "axum",
  "base64",
@@ -1294,7 +1294,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-session"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "base64",
  "bytes",
@@ -1317,7 +1317,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-state"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "base64",
  "cap-fs-ext",
@@ -1346,7 +1346,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-studio-bootstrap"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "chrono",
  "tempfile",
@@ -1355,7 +1355,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-studio-host"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "getrandom 0.3.4",
  "reasonix-assembly",
@@ -1368,11 +1368,11 @@ dependencies = [
 
 [[package]]
 name = "reasonix-testkit"
-version = "1.0.2"
+version = "1.0.3"
 
 [[package]]
 name = "reasonix-tools"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "encoding_rs",
  "getrandom 0.3.4",
@@ -1390,7 +1390,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-tui"
-version = "1.0.2"
+version = "1.0.3"
 
 [[package]]
 name = "regex"
@@ -2258,7 +2258,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "xtask"
-version = "1.0.2"
+version = "1.0.3"
 
 [[package]]
 name = "yaml-rust2"
