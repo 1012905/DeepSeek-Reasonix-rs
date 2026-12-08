@@ -6,12 +6,16 @@
 //! `Host.ReplaceServerBackend`) that the reference boot sequence binds once the
 //! process and network transports exist.
 //!
+//! The desktop launch runs that stage ([`launch`]) and keeps the result in
+//! `host::HostBoot`, so the subscription to catalog changes is taken at launch
+//! rather than by whichever pane happens to ask first.
+//!
 //! Everything here is a *binding*: the state machines live in `reasonix-ext`
 //! and are driven by fakes there. This module is the one place a running host
 //! chooses a real clock, so a caller cannot build a [`ToolListWatch`] that
 //! silently never re-reads because nobody armed its `ttlMs` timer.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use reasonix_ext::mcp::catalog_gate::{
     CatalogCell, CatalogChanged, CatalogReader, RefreshScheduler, RefreshWait, ThreadScheduler,
@@ -21,12 +25,32 @@ use reasonix_ext::mcp::lifecycle::Spec;
 use reasonix_ext::mcp::notifications::SharedRouter;
 use reasonix_ext::mcp::proxy::{HostedClient, ProxyError, ServerHost};
 use reasonix_ext::mcp::registration_scope::RegistrationScope;
+use reasonix_serve::sink::Event;
+
+use crate::emit::PaneKit;
+
+/// The kind a catalog change is announced under. The ext status ledger owns
+/// the literal, so the frame a pane reads and the event that ledger emits can
+/// never drift apart.
+pub const MCP_SURFACE_READY: &str = reasonix_ext::mcp::status::KIND_MCP_SURFACE_READY;
+
+/// The `LaunchMcp` stage of the desktop launch: the host's MCP surface bound to
+/// the wall clock, and the panes its catalog changes are republished to.
+///
+/// The boot lane builds the same host ([`McpHostAssembly::new`]); the desktop
+/// host additionally owns the panes, because the kit is what mints them.
+pub fn launch(kit: &Arc<PaneKit>) -> Arc<McpHostAssembly> {
+    let assembly = Arc::new(McpHostAssembly::new());
+    assembly.follow_panes(kit.panes());
+    assembly
+}
 
 /// The host's MCP surface over one process-wide server host.
 pub struct McpHostAssembly {
     host: Arc<ServerHost>,
     scheduler: Arc<dyn RefreshScheduler>,
     wait: Arc<dyn RefreshWait>,
+    link: Mutex<Option<ToolListSubscription>>,
 }
 
 impl Default for McpHostAssembly {
@@ -49,11 +73,34 @@ impl McpHostAssembly {
             host: ServerHost::new(),
             scheduler,
             wait,
+            link: Mutex::new(None),
         }
     }
 
     pub fn host(&self) -> Arc<ServerHost> {
         self.host.clone()
+    }
+
+    /// Makes this host republish every catalog change to the panes a launch
+    /// minted, so a pane refetches the MCP surface it is showing (Go
+    /// `publishToolListChange`).
+    ///
+    /// One link per host, taken at launch: a second call is a no-op rather than
+    /// a second subscriber, and the host keeps the subscription until it
+    /// closes. A closed host hands back `None` and no announcement happens.
+    pub fn follow_panes(&self, panes: Arc<crate::emit::PaneBus>) {
+        let mut link = self.link.lock().expect("surface link mutex");
+        if link.is_some() {
+            return;
+        }
+        *link = self.host.subscribe_tool_list_changes(Arc::new(
+            move |_: &Spec, _: &[reasonix_ext::mcp::catalog::CatalogTool]| {
+                panes.announce(Event {
+                    kind: MCP_SURFACE_READY.to_owned(),
+                    ..Event::default()
+                });
+            },
+        ));
     }
 
     /// Registers a host-wide subscriber to catalog changes. `None` means the
@@ -374,5 +421,36 @@ mod tests {
             "with no hint ever seen there is no retry to arm"
         );
         assembly.close();
+    }
+
+    #[test]
+    fn the_launch_takes_one_pane_link_and_a_second_call_changes_nothing() {
+        let kit = Arc::new(crate::emit::PaneKit::with_approval(false, None));
+        let assembly = launch(&kit);
+        assert_eq!(
+            assembly.host().gate().subscriber_count(),
+            1,
+            "the launch subscribes the pane bus at boot, not on first notice"
+        );
+
+        // A later caller cannot smuggle in a second subscriber: the link is
+        // part of the launch, not of every pane that opens.
+        assembly.follow_panes(kit.panes());
+        assert_eq!(assembly.host().gate().subscriber_count(), 1);
+
+        assembly.close();
+        assert_eq!(assembly.host().gate().subscriber_count(), 0);
+    }
+
+    #[test]
+    fn a_closed_host_links_no_pane() {
+        let assembly = McpHostAssembly::new();
+        assembly.close();
+        assembly.follow_panes(crate::emit::PaneBus::new());
+        assert_eq!(
+            assembly.host().gate().subscriber_count(),
+            0,
+            "a closed host has no catalog left to announce"
+        );
     }
 }

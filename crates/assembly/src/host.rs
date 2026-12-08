@@ -35,6 +35,9 @@ pub struct HostBoot {
     pub updater: Option<Arc<serve::updater::Updater>>,
     /// Loopback ACP service for editor attach, when enabled in config.
     pub acp: Option<crate::host_acp::AcpServiceHandle>,
+    /// The launch's MCP surface (MCP-028/035): the stable per-server proxies,
+    /// the catalog gate, and the panes each catalog change is republished to.
+    pub mcp: Arc<crate::mcp_host::McpHostAssembly>,
 }
 
 pub struct HostBootOptions {
@@ -223,11 +226,16 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         reasonix_ext::uihub::Options::default(),
     ));
     let ext_surfaces = Arc::new(crate::ext_surface::ExtHubSurfaceProvider::new(ext_hub));
+    let kit = Arc::new(crate::emit::PaneKit::with_approval(false, Some(approval)));
+    // The MCP stage of the launch (Go `boot.Build`'s `LaunchMcp`): one host per
+    // process, built before a runtime can open, so a catalog change that lands
+    // later already has panes to be republished to.
+    let mcp = crate::mcp_host::launch(&kit);
     let hub = Arc::new(Hub::with_options(
         hub_paths,
         reasonix_session::hub::HubOptions {
             spec,
-            kit: Arc::new(crate::emit::PaneKit::with_approval(false, Some(approval))),
+            kit: kit.clone(),
             extension_surfaces: Some(ext_surfaces),
             legacy_migration: None,
             legacy_listings: None,
@@ -326,6 +334,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         consent,
         updater,
         acp,
+        mcp,
     })
 }
 
@@ -361,6 +370,10 @@ pub async fn serve_until(
     if let Some(acp) = boot.acp {
         acp.shutdown();
     }
+    // The MCP host closes after the routes stop: no pane can ask it for a
+    // surface once the listener is gone, and every server proxy releases its
+    // transport here rather than at process exit.
+    boot.mcp.close();
     result
 }
 
