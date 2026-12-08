@@ -35,7 +35,7 @@ export const STEPS: ReadonlyArray<readonly [OnboardingStep, string]> = [
 </script>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { t } from "../i18n";
 import { reason } from "../i18n/kernel";
 import type { ProviderProbe, ProviderSetup, Protocol } from "../port/port";
@@ -80,6 +80,56 @@ const kind = ref("");
 const model = ref("");
 const projectRoot = ref("");
 const crashes = ref<LaunchCrashes | null>(null);
+
+// Focus trap for the guide layer: while it is open, Tab cycles only inside the
+// stage, Escape leaves the guide, and focus returns to whatever opened it once
+// the layer unmounts. Without this the 131 background controls stayed in the
+// Tab order behind the overlay (R3-C-02).
+const stageRef = ref<HTMLElement | null>(null);
+let previousFocus: Element | null = null;
+
+const FOCUSABLE_SELECTOR =
+  'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+
+function focusables(): HTMLElement[] {
+  const root = stageRef.value;
+  if (!root) return [];
+  return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (el) => !el.hasAttribute("disabled")
+  );
+}
+
+function focusFirst(): void {
+  const els = focusables();
+  (els[0] ?? stageRef.value)?.focus();
+}
+
+function trapTab(e: KeyboardEvent): void {
+  const els = focusables();
+  if (els.length === 0) {
+    e.preventDefault();
+    return;
+  }
+  const first = els[0];
+  const last = els[els.length - 1];
+  const active = document.activeElement as HTMLElement | null;
+  if (e.shiftKey && active === first) {
+    e.preventDefault();
+    last.focus();
+  } else if (!e.shiftKey && active === last) {
+    e.preventDefault();
+    first.focus();
+  }
+}
+
+function onStageKeydown(e: KeyboardEvent): void {
+  if (e.key === "Escape") {
+    e.preventDefault();
+    skip();
+    return;
+  }
+  if (e.key === "Tab") trapTab(e);
+}
 
 const steps = computed(() => (canProject.value ? STEPS : STEPS.filter(([id]) => id !== "project")));
 const at = computed(() => steps.value.findIndex(([id]) => id === step.value));
@@ -283,11 +333,19 @@ useFirstRunRead(() => props.port, (v) => { setup.value = v; }, (v) => { welcomed
 useLaunchHealth(() => props.port, setup, welcomed);
 
 onMounted(() => {
+  previousFocus = document.activeElement;
+  focusFirst();
   void props.port.protocols().then((items) => { catalog.value = items; }).catch(() => { catalog.value = []; });
   void props.hub.hostCapabilities()
     .then((caps) => { canProject.value = caps.addWorkspace; })
     .catch(() => { canProject.value = true; });
   void readCrashes(props.port).then((got) => { crashes.value = got; });
+});
+
+onBeforeUnmount(() => {
+  if (previousFocus instanceof HTMLElement && document.contains(previousFocus)) {
+    previousFocus.focus();
+  }
 });
 
 // The key field is where the first thing worth typing goes, so it takes focus
@@ -299,7 +357,15 @@ watch(step, (now) => {
 </script>
 
 <template>
-  <div class="onb-stage" :data-leaving="leaving ? '' : undefined">
+  <div
+    ref="stageRef"
+    class="onb-stage"
+    role="dialog"
+    aria-modal="true"
+    :aria-label="t('onboarding.set_up_reasonix')"
+    :data-leaving="leaving ? '' : undefined"
+    @keydown="onStageKeydown"
+  >
     <header class="onb-brandbar">
       <span class="onb-lockup">
         <span class="onb-brandsub" aria-hidden="true">studio</span>
