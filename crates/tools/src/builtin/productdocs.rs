@@ -345,7 +345,13 @@ fn blank_metadata_header(source: &str) -> String {
     if lines.is_empty() || !lines[0].trim().eq("---") {
         return source.to_owned();
     }
-    let Some(end) = lines.iter().skip(1).position(|l| l.trim().eq("---")) else {
+    let Some(end) = lines
+        .iter()
+        .enumerate()
+        .skip(1)
+        .find(|(_, line)| line.trim().eq("---"))
+        .map(|(index, _)| index)
+    else {
         return source.to_owned();
     };
     let mut out = source.as_bytes().to_vec();
@@ -929,6 +935,17 @@ mod tests {
             ),
         ];
         load_catalog(&entries).expect("sample catalog loads")
+    }
+
+    #[test]
+    fn an_ownership_fence_does_not_add_a_section() {
+        let catalog = load_catalog(&[(
+            "FENCED.md".to_owned(),
+            "---\nowner: docs\nbackup: docs\nstatus: active\n---\n\n# Title\n\nBody\n".to_owned(),
+        )])
+        .expect("fenced catalog loads");
+        assert_eq!(catalog.docs.len(), 1);
+        assert_eq!(catalog.sections.len(), 1, "the fence is not a section");
     }
 
     #[test]
