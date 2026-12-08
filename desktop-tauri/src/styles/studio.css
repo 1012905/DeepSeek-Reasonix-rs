@@ -259,7 +259,7 @@ body { background: var(--page); }
   line-height: 9px; letter-spacing: .21em; text-transform: uppercase;
   font-variation-settings: "wght" 650, "opsz" 12;
 }
-.onb-shell { width: min(640px, calc(100% - 48px)); margin: 0 auto; flex: 1 1 auto; min-height: 0; max-height: 100%; display: grid; grid-template-columns: minmax(0, 1fr); overflow-y: auto; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); box-shadow: 0 24px 70px -48px rgb(0 0 0 / .52); }
+.onb-shell { width: min(640px, calc(100% - 48px)); margin: auto; flex: none; min-height: 0; max-height: 100%; display: grid; grid-template-columns: minmax(0, 1fr); overflow-y: auto; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); box-shadow: 0 24px 70px -48px rgb(0 0 0 / .52); }
 .onb {
   position: relative;
   width: auto;

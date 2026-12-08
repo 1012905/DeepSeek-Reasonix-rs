@@ -279,9 +279,12 @@ Round-1 red reports (original repro and raw output):
 - Red-before: at 900×600 the welcome title and CTA leave the viewport; at
   1200×800 the action buttons leave the viewport; the card needed ~1000 px
   height. Red reference: `C-lifecycle-ui.md` §T4.3, shots `03/04/05`.
-- Fix: `.onb-shell` grows to fill the stage (`flex: 1 1 auto`, `min-height: 0`,
-  `max-height: 100%`) and scrolls vertically (`overflow-y: auto`) instead of
-  clipping; horizontal centering stays via `margin: 0 auto`.
+- Fix: `.onb-shell` keeps its baseline `flex: none` sizing and `margin: auto`
+  centering.
+- Fix: it gains `min-height: 0`, `max-height: 100%`, and switches from
+  `overflow: clip` to `overflow-y: auto`. A taller card now caps to the
+  stage and scrolls internally instead of overflowing the short viewport; at a
+  normal viewport the card geometry matches the prior baseline.
 - Fix: a `max-height: 700px` viewport query trims the welcome padding and the
   demo/drop minimum heights so the CTA stays reachable in short windows.
 - Green-after: `vue-tsc` clean; vitest 2289 passed; `vite build` exit 0.
