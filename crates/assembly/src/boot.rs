@@ -108,6 +108,9 @@ pub struct BootOutcome {
     pub config: Config,
     pub overlay: PackageOverlay,
     pub hub_options: HubOptions,
+    /// The host MCP surface the `LaunchMcp` stage bound: stable per-server
+    /// proxies, the catalog gate, and the clock its refresh runs on.
+    pub mcp: Arc<crate::mcp_host::McpHostAssembly>,
     /// The stage identities in the order this run executed them.
     pub recorded: Vec<&'static str>,
 }
@@ -205,9 +208,11 @@ pub fn plan(input: BootInput, probe: &BootProbe) -> Result<BootOutcome, BootErro
         &input.workspace_root,
     );
 
-    // 9. LaunchMcp: the MCP launcher brings configured servers up; in this
-    //    slice the launcher seam carries no live servers yet.
+    // 9. LaunchMcp: bind the host MCP surface — the stable proxies and the
+    //    catalog gate — on the wall clock. The configured servers themselves
+    //    still come up through the launcher once the transports exist.
     probe.record(BootStage::LaunchMcp);
+    let mcp = std::sync::Arc::new(crate::mcp_host::McpHostAssembly::new());
 
     // 10. OpenEventBusMirror: the kit factory mints the broadcaster and sink per
     //     runtime; the mirror replay rides the kit the host installed.
@@ -230,6 +235,7 @@ pub fn plan(input: BootInput, probe: &BootProbe) -> Result<BootOutcome, BootErro
         config,
         overlay,
         hub_options,
+        mcp,
         recorded: probe.order(),
     })
 }
@@ -275,6 +281,43 @@ mod tests {
         let expected: Vec<&'static str> = BootStage::ORDER.iter().map(|s| s.as_str()).collect();
         assert_eq!(outcome.recorded, expected);
         assert_eq!(probe.order(), expected);
+    }
+
+    #[test]
+    fn the_launch_mcp_stage_binds_a_host_that_accepts_a_catalog_subscriber() {
+        let probe = BootProbe::new();
+        let base = std::env::temp_dir().join("reasonix-boot-mcp");
+        std::fs::create_dir_all(&base).expect("scratch base");
+        let workspace = base.join("ws");
+        std::fs::create_dir_all(&workspace).expect("scratch workspace");
+
+        let outcome = plan(
+            BootInput {
+                workspace_root: workspace.to_string_lossy().into_owned(),
+                spec: spec(),
+                kit: Some(kit()),
+                ..BootInput::default()
+            },
+            &probe,
+        )
+        .expect("boot plans");
+
+        assert!(!outcome.mcp.host().is_closed());
+        let subscription = outcome
+            .mcp
+            .subscribe_tool_list_changes(std::sync::Arc::new(
+                |_: &reasonix_ext::mcp::lifecycle::Spec,
+                 _: &[reasonix_ext::mcp::catalog::CatalogTool]| {},
+            ))
+            .expect("the launch stage bound a live catalog gate");
+        assert_eq!(
+            outcome.mcp.host().gate().subscriber_count(),
+            1,
+            "a subscriber registered through the boot outcome reaches the host gate"
+        );
+        subscription.unsubscribe();
+        outcome.mcp.close();
+        assert!(outcome.mcp.host().is_closed());
     }
 
     #[test]
