@@ -154,7 +154,7 @@ pub enum Route {
     /// `sessions reindex|diagnose|cleanup`.
     SessionsMaintenance { verb: String, flags: ParsedFlags },
     /// `catalogs reindex <catalog>`.
-    Catalogs { catalog: String, args: Vec<String> },
+    Catalogs { catalog: String, flags: ParsedFlags },
     /// `completion <shell>`.
     Completion { shell: String },
     /// Command the dispatch table does not know.
