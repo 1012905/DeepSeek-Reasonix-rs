@@ -173,6 +173,39 @@ fn programs_dir_entries(programs_dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Whether `candidate` names a newer dotted version than `baseline`.
+///
+/// Segments are compared numerically, padded to the same length; a segment
+/// that is not a number reads as zero. This guards against installing an older
+/// installer over a newer target (B-05): a downgrade must be refused, not
+/// silently allowed to overwrite the newer install.
+pub fn version_is_newer(candidate: &str, baseline: &str) -> bool {
+    let parse = |v: &str| -> Vec<u64> {
+        v.trim()
+            .trim_start_matches('v')
+            .split('.')
+            .map(|seg| {
+                seg.chars()
+                    .take_while(|c| c.is_ascii_digit())
+                    .collect::<String>()
+                    .parse::<u64>()
+                    .unwrap_or(0)
+            })
+            .collect()
+    };
+    let a = parse(candidate);
+    let b = parse(baseline);
+    let len = a.len().max(b.len());
+    for i in 0..len {
+        let av = a.get(i).copied().unwrap_or(0);
+        let bv = b.get(i).copied().unwrap_or(0);
+        if av != bv {
+            return av > bv;
+        }
+    }
+    false
+}
+
 /// Registry source used on Windows: reads the Uninstall keys through
 /// `reg.exe`, the only registry accessor available without a new dependency.
 #[cfg(windows)]
@@ -348,6 +381,16 @@ mod tests {
         assert!(!uninstaller_is_upstream(Some(
             r#""C:\Apps\uninstall.exe" /S"#
         )));
+    }
+
+    #[test]
+    fn version_compare_is_numeric_and_pads_segments() {
+        assert!(version_is_newer("1.0.1", "1.0.0"));
+        assert!(version_is_newer("1.1", "1.0.9"));
+        assert!(!version_is_newer("1.0.0", "1.0.1"));
+        assert!(!version_is_newer("1.0.1", "1.0.1"));
+        assert!(!version_is_newer("0.9.0", "1.0.0"));
+        assert!(version_is_newer("v1.0.2", "1.0.1"));
     }
 
     #[test]
