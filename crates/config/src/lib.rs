@@ -38,6 +38,7 @@ pub mod edit_load;
 pub mod edit_lock;
 pub mod effort;
 pub mod environment;
+pub mod flags;
 pub mod guard;
 pub mod import;
 pub mod known_keys;
@@ -140,6 +141,7 @@ pub use edit_lock::{
     lock_config_files_edits,
 };
 pub use environment::EnvironmentSection;
+pub use flags::FlagOverrides;
 pub use guard::{
     BackupEntryRecord, BackupRecord, CoexistenceReport, GuardError, GuardState, ProbeEntry,
     ProbeReport, ReadOnlyReason, SchemaVerdict, assert_root_writable, assess_schema,

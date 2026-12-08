@@ -147,8 +147,12 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         Err(error) => on_log(&format!("warning: MCP config migration failed: {error}")),
     }
     on_phase("config-upgrade");
+    // The flag-aware load entry: the studio host carries no argv flags of its
+    // own, so this layer is empty, but the production boot uses the same path
+    // a flag-carrying frontend fills.
     let config =
-        serve::boot::load_config(&opts.cwd).map_err(|e| BootError::Config(e.to_string()))?;
+        serve::boot::load_config_with_flags(&opts.cwd, &serve::boot::FlagOverrides::default())
+            .map_err(|e| BootError::Config(e.to_string()))?;
     on_phase("config");
 
     // Every entry point points the catalogue before anything renders; a host

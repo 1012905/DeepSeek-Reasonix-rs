@@ -155,6 +155,10 @@ pub struct Config {
     /// stripped by the load normalizer (load.go `normalizeLegacyAgentStepLimits`).
     #[serde(skip)]
     pub ignored_legacy_step_limits: bool,
+    /// The `--effort` flag layer (CONFIG-001), applied when a model resolves.
+    /// Never decoded from TOML.
+    #[serde(skip)]
+    pub effort_override: Option<String>,
 }
 
 impl Default for Config {
@@ -211,6 +215,7 @@ impl Config {
             ignored_project_default_model: String::new(),
             system_prompt_file_source: SystemPromptFileSource::Unknown,
             ignored_legacy_step_limits: false,
+            effort_override: None,
         }
     }
 

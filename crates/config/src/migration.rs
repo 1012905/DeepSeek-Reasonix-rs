@@ -87,13 +87,23 @@ pub fn migrate_legacy_if_needed_for_root(
     binding: &RootEnv,
     probe: &dyn crate::legacy_keyring::KeyringProbe,
 ) -> Result<Option<MigrationResult>, MigrationError> {
+    migrate_legacy_if_needed_at_root(binding, Path::new("."), probe)
+}
+
+/// The root-explicit startup migration: the credential step reads the project
+/// layer at `root`, matching `MigrateLegacyConfigIfNeededForRoot(root)`.
+pub fn migrate_legacy_if_needed_at_root(
+    binding: &RootEnv,
+    root: &Path,
+    probe: &dyn crate::legacy_keyring::KeyringProbe,
+) -> Result<Option<MigrationResult>, MigrationError> {
     if !binding.pinned_home_dir().as_os_str().is_empty() {
         return Ok(None);
     }
     // Legacy credential root first (migrate.go:95): the file/keyring import
     // runs before the config lookup, and its error is carried across the
     // early returns below so a store failure cannot lose a key a file brought.
-    let cred = crate::legacy_keyring::migrate_legacy_credentials_for_root(binding, probe);
+    let cred = crate::legacy_keyring::migrate_legacy_credentials_at_root(binding, root, probe);
     let cred_err = cred.err().map(|error| MigrationError::Credentials {
         message: error.to_string(),
     });
@@ -905,6 +915,50 @@ mod tests {
         assert!(env_file_has_value(
             &binding.user_credentials_path(),
             "DEEPSEEK_API_KEY"
+        ));
+    }
+
+    #[test]
+    fn the_startup_migration_reads_the_project_layer_at_the_passed_root() {
+        use crate::legacy_keyring::{KeyringProbe, ProbeOutcome, ProbeStatus};
+
+        struct WorkspaceProbe;
+        impl KeyringProbe for WorkspaceProbe {
+            fn probe(&self, key: &str) -> ProbeOutcome {
+                if key == "WORKSPACE_KEY" {
+                    ProbeOutcome {
+                        status: ProbeStatus::Found,
+                        value: "sk-workspace".to_owned(),
+                    }
+                } else {
+                    ProbeOutcome {
+                        status: ProbeStatus::Absent,
+                        value: String::new(),
+                    }
+                }
+            }
+        }
+
+        let (binding, tmp) = setup();
+        let workspace = tmp.path().join("workspace");
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::write(
+            workspace.join("reasonix.toml"),
+            r#"[[providers]]
+name = "workspace-gw"
+kind = "openai"
+base_url = "https://workspace.example/v1"
+models = ["m"]
+api_key_env = "WORKSPACE_KEY"
+"#,
+        )
+        .unwrap();
+
+        migrate_legacy_if_needed_at_root(&binding, &workspace, &WorkspaceProbe).unwrap();
+
+        assert!(env_file_has_value(
+            &binding.user_credentials_path(),
+            "WORKSPACE_KEY"
         ));
     }
 

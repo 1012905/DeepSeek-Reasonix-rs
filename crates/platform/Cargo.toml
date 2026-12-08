@@ -18,5 +18,10 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
 
+[features]
+# Test-only write/delete hook so a migration test can seed the real Credential
+# Manager. Never enabled by a production binary.
+keyring-test = []
+
 [dev-dependencies]
 tempfile = { workspace = true }

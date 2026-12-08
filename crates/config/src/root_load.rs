@@ -56,6 +56,22 @@ impl Default for LoadForRootOptions {
 /// back to the last verified snapshot then built-in defaults and is never
 /// rewritten; a project file is dropped for this workspace.
 pub fn load_for_root(binding: &RootEnv, root: &Path, options: LoadForRootOptions) -> Config {
+    load_for_root_with_flags(
+        binding,
+        root,
+        options,
+        &crate::flags::FlagOverrides::default(),
+    )
+}
+
+/// The same root load with the flag layer applied last (CONFIG-001): every
+/// command-line value outranks what the user and project files resolved.
+pub fn load_for_root_with_flags(
+    binding: &RootEnv,
+    root: &Path,
+    options: LoadForRootOptions,
+    flags: &crate::flags::FlagOverrides,
+) -> Config {
     let credentials_path = binding.user_credentials_path();
     let expansion: BTreeMap<String, String> = if options.with_project {
         crate::dotenv::project_dot_env_for_expansion(root, &credentials_path)
@@ -206,6 +222,9 @@ pub fn load_for_root(binding: &RootEnv, root: &Path, options: LoadForRootOptions
     };
     let resolver = CredentialResolver::new(store, root, home_env.as_deref());
     resolve_provider_credentials(&mut config, &resolver);
+
+    // 30. The flag layer is last: no file may outrank a command-line value.
+    config.apply_flags(flags);
     config
 }
 
@@ -583,6 +602,66 @@ mod tests {
             claude,
             root,
         }
+    }
+
+    #[test]
+    fn the_flag_layer_is_applied_last_in_the_root_pipeline() {
+        let fixture = fixture();
+        let binding = root_binding(&fixture.home, &fixture.state, &fixture.claude);
+        std::fs::write(
+            binding.user_config_path(),
+            r#"default_model = "user-model"
+[[providers]]
+name = "flag-gw"
+kind = "openai"
+base_url = "https://flag.example/v1"
+models = ["m"]
+effort = "low"
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            fixture.root.join("reasonix.toml"),
+            r#"default_model = "project-model"
+"#,
+        )
+        .unwrap();
+
+        let flags = crate::flags::FlagOverrides {
+            model: Some("flag-model".to_owned()),
+            effort: Some("high".to_owned()),
+        };
+        let cfg = load_for_root_with_flags(
+            &binding,
+            &fixture.root,
+            LoadForRootOptions::default(),
+            &flags,
+        );
+
+        // The flag outranks the project file, and its effort reaches every
+        // resolution of the user-declared provider.
+        assert_eq!(cfg.default_model, "flag-model");
+        let entry = cfg.resolve_model("flag-gw/m").expect("user provider");
+        assert_eq!(entry.effort, "high");
+    }
+
+    #[test]
+    fn without_flags_the_root_pipeline_keeps_the_project_model() {
+        let fixture = fixture();
+        let binding = root_binding(&fixture.home, &fixture.state, &fixture.claude);
+        std::fs::write(
+            binding.user_config_path(),
+            "default_model = \"user-model\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            fixture.root.join("reasonix.toml"),
+            "default_model = \"project-model\"\n",
+        )
+        .unwrap();
+
+        let cfg = load_for_root(&binding, &fixture.root, LoadForRootOptions::default());
+        assert_eq!(cfg.default_model, "project-model");
     }
 
     #[test]

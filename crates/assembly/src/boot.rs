@@ -83,6 +83,8 @@ impl BootStage {
 pub struct CommandLineView {
     /// Command-line model override, if the flag was set.
     pub model: Option<String>,
+    /// Command-line reasoning-effort override, if the flag was set.
+    pub effort: Option<String>,
     /// Requested resume session, if the flag was set.
     pub session: Option<String>,
     /// Explicit config path, if the flag was set.
@@ -168,10 +170,24 @@ pub fn plan(input: BootInput, probe: &BootProbe) -> Result<BootOutcome, BootErro
         .filter(|v| !v.is_empty())
         .map(str::to_owned);
 
-    // 2. LoadConfig: the layered user/project load; bad layers fall back.
+    // 2. LoadConfig: the layered user/project load with the flag layer last;
+    //    bad layers fall back.
     probe.record(BootStage::LoadConfig);
-    let mut config = reasonix_serve::boot::load_config(std::path::Path::new(&input.workspace_root))
-        .map_err(|err| BootError::stage(BootStage::LoadConfig, err.to_string()))?;
+    let flags = reasonix_serve::boot::FlagOverrides {
+        model: model_override.clone(),
+        effort: input
+            .command_line
+            .effort
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned),
+    };
+    let mut config = reasonix_serve::boot::load_config_with_flags(
+        std::path::Path::new(&input.workspace_root),
+        &flags,
+    )
+    .map_err(|err| BootError::stage(BootStage::LoadConfig, err.to_string()))?;
 
     // 3. ResolveRoots: the home/state roots the store and schedule read.
     probe.record(BootStage::ResolveRoots);
@@ -404,6 +420,50 @@ mod tests {
         );
         assert!(delta.contains("[[plugins]]"));
         assert!(delta.contains("name = \"memory\""));
+    }
+
+    #[test]
+    fn the_command_line_model_and_effort_form_the_config_flag_layer() {
+        let probe = BootProbe::new();
+        let base = std::env::temp_dir().join("reasonix-boot-flags");
+        std::fs::create_dir_all(&base).expect("scratch base");
+        let workspace = base.join("ws");
+        std::fs::create_dir_all(&workspace).expect("scratch workspace");
+        std::fs::write(
+            workspace.join("reasonix.toml"),
+            r#"default_model = "project-model"
+[[providers]]
+name = "boot-flag-gw"
+kind = "openai"
+base_url = "https://flag.example/v1"
+models = ["m"]
+effort = "low"
+"#,
+        )
+        .unwrap();
+
+        let outcome = plan(
+            BootInput {
+                command_line: CommandLineView {
+                    model: Some("boot-flag".to_owned()),
+                    effort: Some("high".to_owned()),
+                    ..CommandLineView::default()
+                },
+                workspace_root: workspace.to_string_lossy().into_owned(),
+                spec: spec(),
+                kit: Some(kit()),
+                ..BootInput::default()
+            },
+            &probe,
+        )
+        .expect("boot plans");
+
+        assert_eq!(outcome.config.default_model, "boot-flag");
+        let entry = outcome
+            .config
+            .resolve_model("boot-flag-gw/m")
+            .expect("project provider reaches the load");
+        assert_eq!(entry.effort, "high");
     }
 
     #[test]
