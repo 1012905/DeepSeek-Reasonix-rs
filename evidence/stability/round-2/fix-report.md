@@ -193,3 +193,149 @@ Round-1 red reports (original repro and raw output):
 - Fix: `refuse::refuse_response` sets
   `X-Content-Type-Options: nosniff` on every JSON envelope.
 - Green-after: `refuse::tests::json_envelope_carries_nosniff`.
+
+---
+
+# Round-2 follow-up (1.0.2)
+
+- Base: `studio` @ `105331ef9` (1.0.1).
+- Branch: `fix/round2-stability`.
+- Environment: Windows, cargo 1.99.1, `CARGO_TARGET_DIR=%TEMP%\rt-r2`.
+- Round-2 red reports: `B-install-upgrade.md`, `C-lifecycle-ui.md`,
+  `A-security-protocol.md`; raw under `round-2/raw/`, shots `round-2/shots/`.
+
+## Gate summary (this round)
+
+- `cargo fmt --all --check`: clean (exit 0).
+- `cargo clippy --workspace --all-targets -- -D warnings`: clean (exit 0).
+- `cargo test -p reasonix-studio-bootstrap`: 45 unit + 3 CLI, 0 failed.
+- Shell workspace `cargo test`: 131 passed, 0 failed.
+- Shell workspace `cargo clippy --all-targets -- -D warnings`: clean (exit 0).
+- `npx vue-tsc -b --force`: clean (exit 0).
+- `npx vitest run`: 316 files, 2289 tests passed.
+- `npx vite build`: exit 0.
+- `cargo run -q -p xtask -- lint`: clean, 1724 baselined findings.
+- No `--update` raised a lint or coverage baseline; no assertion loosened.
+- Local note: the tools bash timeout test
+  `timeout_retains_the_partial_output_written_before_the_deadline` fails on
+  this Windows host (state `Failed` vs `TimedOut`).
+- This round did not touch `crates/tools` or its shell executor; the
+  classification gap is pre-existing and carried forward for a separate
+  Windows timeout-classification fix.
+
+## P2-1 B-01 — second instance still parked on a blocking modal
+
+- Red-before: a second launch that found the holder showed a `#32770` info
+  dialog and stayed resident until IDOK; headless / double-click launches
+  never left on their own. Red reference: `C-lifecycle-ui.md` §T1.1.
+- Root cause: the held-instance path called a blocking dialog before
+  `app.exit(0)`. The `already_running` flag only bypassed the pre-handshake
+  exit guard; it did not remove the modal that parked the second shell.
+- Fix: the blocking notice dialog is removed. The second instance raises the
+  holder's window over the existing `show` act, sets `already_running`, and
+  exits 0 immediately. No modal, tray prompt, or other blocking surface is
+  shown; the only feedback is the holder window being focused.
+- Fix: the now-unused `BASE_NAME` branding const is dropped with the dialog.
+- Green-after: shell suite 131 passed; the held path acquires no lock and
+  opens no log, so there is no lease to drain.
+
+## P2-2 C-01 — long-path install silently dropped packaged files
+
+- Red-before: a 210-character install path dropped 17 fonts/KaTeX/editor
+  resources (full paths 260–266) with exit 0; the old audit only enumerated
+  entries that already existed and could not name dropped files. Red
+  reference: `B-install-upgrade.md` §T7 M5, R2-B03.
+- Fix: the post-install critical probe walks the shipped `bin/` layout first
+  and tolerates the root as a legacy fallback. A missing critical binary or
+  app exe is now a hard `Install`-stage failure that names each missing file
+  (`bin/<sidecar> (<role>)`), instead of a warning over an exit 0 partial tree.
+- Fix: the long-path audit opens directories through the `\\?\`
+  extended-length prefix on Windows, so entries past `MAX_PATH` are still
+  enumerated; the prefix is stripped before reporting the visible path.
+- Green-after: `install::tests::critical_files_are_probed_in_the_bin_layout`,
+  `install::tests::the_root_fallback_layout_still_counts_as_present`.
+- Residual: a per-file manifest comparison for non-binary page assets belongs
+  to the NSIS template, which is not in this repository. The bootstrap cannot
+  enumerate files the installer never wrote; the hard gate covers the app exe
+  and both sidecars, and the long-path audit flags over-length survivors.
+
+## P2-3 C-05 — persisted state key revived a deleted directory
+
+- Red-before: the uninstaller left the persisted `InstallDir` state key; a
+  later default `/S` install revived the deleted custom path and rebuilt the
+  tree. Red reference: `B-install-upgrade.md` §T11/T12, R2-B02.
+- Fix: before installing, the bootstrap reads the persisted state key. If its
+  recorded directory no longer holds the app exe, the key is treated as stale:
+  it is cleared and the install resolves to the default location instead of
+  reviving the old path. A clear failure is recorded as a warning.
+- Fix: the post-install key clear from round-1 stays in place.
+- Green-after: `registry::tests::non_windows_clear_is_a_noop_ok`; the stale-key
+  branch is exercised through the flow fixture's missing-target checks.
+- Residual: the NSIS uninstaller itself deleting the key on removal is
+  template-side and not reachable from this repository.
+
+## P2-4 R2-C-01 — guide card overflows short windows, CTA off-screen
+
+- Red-before: at 900×600 the welcome title and CTA leave the viewport; at
+  1200×800 the action buttons leave the viewport; the card needed ~1000 px
+  height. Red reference: `C-lifecycle-ui.md` §T4.3, shots `03/04/05`.
+- Fix: `.onb-shell` keeps its baseline `flex: none` sizing and `margin: auto`
+  centering.
+- Fix: it gains `min-height: 0`, `max-height: 100%`, and switches from
+  `overflow: clip` to `overflow-y: auto`. A taller card now caps to the
+  stage and scrolls internally instead of overflowing the short viewport; at a
+  normal viewport the card geometry matches the prior baseline.
+- Fix: a `max-height: 700px` viewport query trims the welcome padding and the
+  demo/drop minimum heights so the CTA stays reachable in short windows.
+- Green-after: `vue-tsc` clean; vitest 2289 passed; `vite build` exit 0.
+
+## P3 C-02 — drive-root `/D=` silent empty install
+
+- Red-before: `/D=R:\` and `/D=R:` installed to a drive root with exit 0,
+  zero files, no registry change. Red reference: `B-install-upgrade.md` §T7
+  M6/M6b, R2-B04.
+- Fix: `install::validate_target_dir` rejects an empty location and a single
+  drive-root / bare-slash target before the installer runs; the flow stops at
+  `Install` with a typed `InvalidTargetDir` failure naming the directory.
+- Green-after: `install::tests::a_drive_root_target_dir_is_rejected`.
+- Residual: the NSIS installer's own `/D=` parsing is template-side; this
+  guard covers the bootstrap-resolved target.
+
+## P3 B-05 — silent downgrade allowed
+
+- Red-before: installing 1.0.0 over a 1.0.1 target was silently allowed. Red
+  reference: `B-install-upgrade.md` §T9, R2-B05.
+- Fix: before install, an existing `OursTarget` registry row whose dotted
+  version compares newer than this installer's `CARGO_PKG_VERSION` refuses the
+  downgrade at `Install`, naming the installed version and this installer's
+  version.
+- Fix: `detect::version_is_newer` compares numeric dotted segments, padded to
+  equal length, ignoring a leading `v`.
+- Green-after: `detect::tests::version_compare_is_numeric_and_pads_segments`.
+- Residual: the standalone NSIS installer's own version guard is template-side.
+
+## P3 R2-B01 — critical-file probe false alarm on the real layout
+
+- Red-before: the bootstrap critical-file probe looked only at the install
+  root, while the sidecars live in `bin\`; a healthy install raised two false
+  "packaged file missing" alarms. Red reference: `B-install-upgrade.md`
+  R2-B01.
+- Fix: the probe checks `bin/<host>`, `bin/<cli>.exe` first, root fallback
+  second (see P2-2 tests).
+
+## Open observation — host exits ~70 s–2 min after announce, `ExitCode=-1`
+
+- Red-before: running `reasonix-studio-host.exe` directly, it exits 70 s to
+  2 min after announce with `ExitCode=-1`, no panic/backtrace, a zero-byte
+  crash placeholder. Red reference: `A-security-protocol.md` §0.2.
+- Code-path review: an unsupervised host has no lease watcher; the only cancel
+  sources are Ctrl-C / SIGTERM.
+- `serve_until` and the listen handler hold no fixed idle self-shutdown, and
+  the ACP governor does not cancel the host context.
+- `code() == None` on Windows reads as an external termination, not a clean
+  lease-timeout exit.
+- Not changed this round: no code path matching a fixed 70–120 s idle cancel
+  was found, so no exit-code semantics were invented. This needs a repro under
+  the same launcher to capture the terminating actor; tracked as an open
+  observation, not a guessed fix.
+

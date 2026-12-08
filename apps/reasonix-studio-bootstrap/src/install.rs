@@ -27,6 +27,8 @@ pub enum InstallError {
     InstallFailed { code: i32, detail: String },
     #[error("target install directory missing after install: {dir}")]
     TargetMissing { dir: PathBuf },
+    #[error("refusing to install into an invalid target directory: {dir}")]
+    InvalidTargetDir { dir: PathBuf },
 }
 
 /// Resolves the bundle to install: explicit path wins, otherwise the sibling
@@ -109,35 +111,64 @@ pub fn run_installer(
     Ok(())
 }
 
-/// Sidecar files an install must leave beside the app executable; a missing
-/// one names a dropped package (often a path so long the installer skipped it).
-fn critical_files() -> [(&'static str, &'static str); 2] {
-    [(HOST_BIN, "kernel host sidecar"), (CLI_BIN, "CLI importer")]
+/// A packaged entry the post-install gate must see. `rel` is the bundle
+/// layout the Tauri NSIS installer ships: the shell app at the install root,
+/// both sidecars under `bin/` (B-01 round-2: the earlier probe looked only at
+/// the root and raised false "packaged file missing" alarms on a healthy tree).
+struct Critical {
+    rel: String,
+    role: &'static str,
 }
 
-/// Names of critical packaged files absent from the installed directory.
+fn critical_entries() -> [Critical; 3] {
+    [
+        Critical {
+            rel: TARGET_APP_EXE_NAME.to_owned(),
+            role: "shell app",
+        },
+        Critical {
+            rel: format!("bin/{HOST_BIN}"),
+            role: "kernel host sidecar",
+        },
+        Critical {
+            rel: format!("bin/{CLI_BIN}.exe"),
+            role: "CLI importer",
+        },
+    ]
+}
+
+/// Names of critical packaged files absent from the installed directory, each
+/// with its role so a missing package can be named instead of reported as a
+/// generic failure. The primary location is the shipped `bin/` layout; the
+/// install root is tolerated as a legacy fallback so an older layout is not
+/// misread as a drop.
 pub fn missing_critical_files(target_dir: &Path) -> Vec<String> {
-    critical_files()
+    critical_entries()
         .into_iter()
-        .filter_map(|(file, role)| {
-            let candidate = target_dir.join(format!("{file}.exe"));
-            let present = candidate.exists() || target_dir.join(file).exists();
-            (!present).then(|| format!("{file} ({role})"))
+        .filter_map(|entry| {
+            let primary = target_dir.join(&entry.rel);
+            let leaf = Path::new(&entry.rel)
+                .file_name()
+                .map(|name| target_dir.join(name));
+            let present = exists_long(&primary) || leaf.is_some_and(|p| exists_long(&p));
+            (!present).then(|| format!("{} ({})", entry.rel, entry.role))
         })
         .collect()
 }
 
 /// Installed entries whose full path reaches the Windows path-length limit
-/// (C-01). Long paths are a warning the installer surfaced late, not a claim
-/// this build supports over-length paths.
+/// (C-01). The walk opens directories through the `\\?\` extended-length
+/// prefix so entries past `MAX_PATH` are still enumerated; without it the
+/// parent read itself can fail and long files would be invisible to the audit.
 pub fn audit_long_paths(target_dir: &Path) -> Vec<PathBuf> {
     let mut long = Vec::new();
     let Ok(entries) = walk(target_dir) else {
         return long;
     };
     for entry in entries {
-        if entry.to_string_lossy().chars().count() > PATH_LENGTH_LIMIT {
-            long.push(entry);
+        let visible = strip_long_prefix(&entry);
+        if visible.to_string_lossy().chars().count() > PATH_LENGTH_LIMIT {
+            long.push(visible);
         }
     }
     long
@@ -147,7 +178,7 @@ fn walk(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(current) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&current) else {
+        let Ok(entries) = std::fs::read_dir(long_path(&current)) else {
             continue;
         };
         for entry in entries.flatten() {
@@ -159,6 +190,66 @@ fn walk(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
         }
     }
     Ok(out)
+}
+
+/// On Windows, open and stat through the `\\?\` extended-length prefix so a
+/// path over 260 characters still resolves. Non-Windows hosts keep the path
+/// as-is; the bootstrap's migration target is Windows-only.
+#[cfg(windows)]
+fn long_path(path: &Path) -> PathBuf {
+    let raw = path.as_os_str().to_string_lossy().replace('/', "\\");
+    if raw.starts_with(r"\\?\") {
+        PathBuf::from(raw)
+    } else {
+        PathBuf::from(format!(r"\\?\{raw}"))
+    }
+}
+
+#[cfg(not(windows))]
+fn long_path(path: &Path) -> PathBuf {
+    path.to_path_buf()
+}
+
+#[cfg(windows)]
+fn strip_long_prefix(path: &Path) -> PathBuf {
+    let raw = path.as_os_str().to_string_lossy();
+    PathBuf::from(raw.strip_prefix(r"\\?\").unwrap_or(raw.as_ref()))
+}
+
+#[cfg(not(windows))]
+fn strip_long_prefix(path: &Path) -> PathBuf {
+    path.to_path_buf()
+}
+
+fn exists_long(path: &Path) -> bool {
+    long_path(path).exists()
+}
+
+/// Validates a proposed install target before the installer runs. A drive
+/// root (`R:\`, `R:/`) or an empty location cannot hold the packaged layout;
+/// accepting it has produced silent empty installs (C-02).
+pub fn validate_target_dir(dir: &Path) -> Result<(), InstallError> {
+    let raw = dir.as_os_str().to_string_lossy().trim().to_string();
+    if raw.is_empty() {
+        return Err(InstallError::InvalidTargetDir {
+            dir: dir.to_path_buf(),
+        });
+    }
+    let as_path = Path::new(&raw);
+    let components: Vec<_> = as_path.components().collect();
+    // A Windows drive root is a single `RootDir` component (e.g. `R:\`); a
+    // UNC share root or a bare slash is rejected the same way.
+    let drive_root = components.len() == 1
+        && matches!(
+            components[0],
+            std::path::Component::RootDir | std::path::Component::Prefix(_)
+        );
+    if drive_root || raw.ends_with(['\\', '/']) && components.len() <= 2 {
+        return Err(InstallError::InvalidTargetDir {
+            dir: dir.to_path_buf(),
+        });
+    }
+    Ok(())
 }
 
 fn tail(stderr: &str) -> String {
@@ -251,5 +342,44 @@ mod tests {
         let (program, args) = &calls[0];
         assert_eq!(program.as_str(), installer.to_str().unwrap());
         assert!(args.contains(&"/S".to_string()));
+    }
+
+    #[test]
+    fn a_drive_root_target_dir_is_rejected() {
+        for root in [
+            Path::new("R:\\"),
+            Path::new("R:/"),
+            Path::new("C:\\"),
+            Path::new("/"),
+        ] {
+            assert!(
+                validate_target_dir(root).is_err(),
+                "must reject drive root {root:?}"
+            );
+        }
+        assert!(validate_target_dir(Path::new(r"C:\Apps\Reasonix")).is_ok());
+    }
+
+    #[test]
+    fn critical_files_are_probed_in_the_bin_layout() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let root = tmp.path();
+        assert_eq!(missing_critical_files(root).len(), 3);
+
+        std::fs::create_dir_all(root.join("bin")).unwrap();
+        std::fs::write(root.join(TARGET_APP_EXE_NAME), b"app").unwrap();
+        std::fs::write(root.join("bin").join(HOST_BIN), b"host").unwrap();
+        std::fs::write(root.join("bin").join(format!("{CLI_BIN}.exe")), b"cli").unwrap();
+        assert!(missing_critical_files(root).is_empty());
+    }
+
+    #[test]
+    fn the_root_fallback_layout_still_counts_as_present() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let root = tmp.path();
+        std::fs::write(root.join(TARGET_APP_EXE_NAME), b"app").unwrap();
+        std::fs::write(root.join(HOST_BIN), b"host").unwrap();
+        std::fs::write(root.join(format!("{CLI_BIN}.exe")), b"cli").unwrap();
+        assert!(missing_critical_files(root).is_empty());
     }
 }

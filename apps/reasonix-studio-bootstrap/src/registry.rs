@@ -9,6 +9,7 @@
 
 #[cfg(windows)]
 use crate::target::TARGET_PRODUCT_NAME;
+use std::path::PathBuf;
 
 /// Publisher segment of the persisted state key; matches the Tauri bundle
 /// `publisher` in `tauri.conf.json`. Windows registry state only.
@@ -50,6 +51,46 @@ pub fn clear_target_install_state() -> Result<(), String> {
     #[cfg(not(windows))]
     {
         Ok(())
+    }
+}
+
+/// The install directory the persisted state key records, if any.
+///
+/// The installer remembers its chosen directory here so a later reinstall can
+/// resume it. When that directory was deleted or left incomplete, the key is
+/// stale: the install must not reuse it, and the key should be cleared before
+/// the new install resolves its own default (C-05).
+pub fn persisted_install_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        let output = std::process::Command::new("reg")
+            .arg("query")
+            .arg(state_key())
+            .arg("/v")
+            .arg("InstallDir")
+            .output()
+            .ok()?;
+        let text = String::from_utf8_lossy(&output.stdout);
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if !trimmed.starts_with("InstallDir") {
+                continue;
+            }
+            let mut parts = trimmed.split_whitespace();
+            parts.next(); // name
+            parts.next(); // REG_SZ / REG_EXPAND_SZ type marker
+            let value = parts.collect::<Vec<_>>().join(" ");
+            let value = value.trim_matches('"');
+            if value.is_empty() {
+                return None;
+            }
+            return Some(PathBuf::from(value));
+        }
+        None
+    }
+    #[cfg(not(windows))]
+    {
+        None
     }
 }
 

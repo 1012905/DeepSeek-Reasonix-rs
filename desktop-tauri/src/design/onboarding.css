@@ -129,3 +129,12 @@
 @media (prefers-reduced-motion: reduce) {
   .onb-drop[data-over], .onb-chosen, .onb-stage[data-leaving] .onb-shell, .compose[data-rise] { animation: none !important; }
 }
+
+/* Short windows (e.g. 900x600): keep the guide CTA reachable without forcing
+   the tall demo/drop fixtures; the card itself scrolls as a backstop. */
+@media (max-height: 700px) {
+  .onb { padding: 22px 26px 22px; }
+  .onb-welcome { padding: 14px 0 6px; gap: 10px; }
+  .onb-demo .demo-run { min-height: 0; }
+  .onb-drop { min-height: 110px; padding: 14px; }
+}

@@ -120,11 +120,15 @@ fn run(app: &AppHandle) {
         // explicit first so the pre-handshake exit guard cannot hold this
         // second instance open (B-01). This launch acquired no lock and opened
         // no log, so there is no lease to drain.
+        //
+        // The second instance shows no modal: a blocking dialog would park it
+        // on an unrelated message box until the person dismissed it. The only
+        // feedback is the holder's own window being raised (the `show` act),
+        // and this launch exits on a single code.
         app.state::<Lease>()
             .already_running
             .store(true, Ordering::SeqCst);
         instance::ask_to_show(held.port);
-        already_running_notice(app);
         app.exit(0);
         return;
     }
@@ -514,21 +518,6 @@ fn open_window(
 
 fn chinese() -> bool {
     sys_locale::get_locale().is_some_and(|l| l.to_ascii_lowercase().starts_with("zh"))
-}
-
-/// A second launch of the same profile asks the holder to raise its window,
-/// then tells the person why this launch left without starting a kernel.
-fn already_running_notice(app: &AppHandle) {
-    let body = if chinese() {
-        format!("{} 已在运行，已切换到已有窗口。", branding::DISPLAY_NAME)
-    } else {
-        format!("{} is already running; switching to the existing window.", branding::DISPLAY_NAME)
-    };
-    app.dialog()
-        .message(body)
-        .title(branding::BASE_NAME)
-        .kind(MessageDialogKind::Info)
-        .blocking_show();
 }
 
 fn fail(app: &AppHandle, logs: Option<&Logs>, why: &str) {

@@ -188,6 +188,56 @@ pub fn run_with_runner(
 
     // Step 4: install the Rust target.
     let mut warnings = Vec::new();
+    let target_dir = target_install_dir(env);
+
+    // Downgrade guard (B-05): an existing newer target must not be overwritten
+    // by an older installer. The bootstrap only migrates the legacy line onto
+    // the current target; rolling back to an older target is refused here.
+    if let Some(row) = entries
+        .iter()
+        .find(|e| e.kind == ProductKind::OursTarget)
+        .map(|e| &e.row)
+        && crate::detect::version_is_newer(&row.display_version, TARGET_VERSION)
+    {
+        return FlowOutcome::Failed(FlowFailure {
+            stage: Stage::Install,
+            message: format!(
+                "refusing downgrade: installed {} ({}) is newer than this installer ({}); \
+                 uninstall the newer version manually before installing an older one",
+                row.display_name, row.display_version, TARGET_VERSION
+            ),
+            backup_root: Some(backup.root.clone()),
+        });
+    }
+
+    // The installer must not land on a drive root or an empty location; those
+    // accept the silent install and leave an empty tree (C-02).
+    if let Err(err) = install::validate_target_dir(&target_dir) {
+        return FlowOutcome::Failed(FlowFailure {
+            stage: Stage::Install,
+            message: err.to_string(),
+            backup_root: Some(backup.root.clone()),
+        });
+    }
+
+    // A persisted install-directory key whose directory is gone or incomplete
+    // is stale: do not let the installer revive it (C-05). Clear it before the
+    // install resolves its own default, and record the cleanup as a warning.
+    if let Some(persisted) = registry::persisted_install_dir() {
+        let stale = !persisted.join(crate::target::TARGET_APP_EXE_NAME).exists();
+        if stale {
+            if let Err(detail) = registry::clear_target_install_state() {
+                warnings.push(format!(
+                    "stale persisted install directory {persisted:?} could not be cleared: {detail}"
+                ));
+            } else {
+                warnings.push(format!(
+                    "ignored stale persisted install directory {persisted:?}; reinstalling to the default location"
+                ));
+            }
+        }
+    }
+
     let bootstrap_dir = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|p| p.to_path_buf()))
@@ -220,12 +270,19 @@ pub fn run_with_runner(
             "could not clear the persisted install-directory state: {detail}"
         ));
     }
-    // A dropped sidecar or an over-long installed path surfaces here rather
-    // than silently leaving a partial bundle behind (C-01).
-    for missing in install::missing_critical_files(&target_dir) {
-        warnings.push(format!(
-            "packaged file missing after install: {missing}; the install directory may be too long"
-        ));
+    // A dropped sidecar or app binary is a hard failure: the install did not
+    // leave a complete bundle, so stop before import or launch and name the
+    // missing files instead of exiting 0 over a partial tree (C-01).
+    let missing = install::missing_critical_files(&target_dir);
+    if !missing.is_empty() {
+        return FlowOutcome::Failed(FlowFailure {
+            stage: Stage::Install,
+            message: format!(
+                "critical packaged files missing after install: {}",
+                missing.join("; ")
+            ),
+            backup_root: Some(backup.root.clone()),
+        });
     }
     for long in install::audit_long_paths(&target_dir) {
         warnings.push(format!(
@@ -477,6 +534,7 @@ mod tests {
         let target = target_install_dir(env);
         std::fs::create_dir_all(target.join("bin")).unwrap();
         std::fs::write(target.join("bin").join(format!("{CLI_BIN}.exe")), b"cli").unwrap();
+        std::fs::write(target.join("bin").join(crate::target::HOST_BIN), b"host").unwrap();
         std::fs::write(target.join(TARGET_APP_EXE_NAME), b"app").unwrap();
         target
     }
