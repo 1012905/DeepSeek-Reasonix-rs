@@ -82,3 +82,6 @@ desktop-tauri/test-results/
 desktop-tauri/playwright-report/
 # per-agent parallel worktrees (each is its own checkout on its own branch)
 .worktrees/
+
+# Agent parity working reports (kept outside the repo)
+.parity-report.md
