@@ -459,6 +459,45 @@ fn render_providers_delta(buf: &mut String, c: &[ProviderEntry], d: &[ProviderEn
                 provider.idle_timeout_seconds
             ));
         }
+        render_provider_model_overrides(buf, provider);
+        buf.push('\n');
+    }
+}
+
+/// The per-model declarations the desktop writes (`providers.model_overrides`):
+/// the reader resolves them after the entry defaults, and a save that dropped
+/// them would silently forget every declared context window.
+fn render_provider_model_overrides(buf: &mut String, provider: &ProviderEntry) {
+    for (model, over) in &provider.model_overrides {
+        buf.push_str(&format!(
+            "[providers.model_overrides.{}]\n",
+            render_toml_key_part(model)
+        ));
+        if !over.reasoning_protocol.is_empty() {
+            buf.push_str(&format!(
+                "reasoning_protocol = {}\n",
+                quote_toml_string(&over.reasoning_protocol)
+            ));
+        }
+        if !over.supported_efforts.is_empty() {
+            buf.push_str(&format!(
+                "supported_efforts = {}\n",
+                render_string_array(&over.supported_efforts)
+            ));
+        }
+        if !over.default_effort.is_empty() {
+            buf.push_str(&format!(
+                "default_effort = {}\n",
+                quote_toml_string(&over.default_effort)
+            ));
+        }
+        if let Some(vision) = over.vision {
+            buf.push_str(&format!("vision = {vision}\n"));
+        }
+        buf.push_str(&format!("context_window = {}\n", over.context_window));
+        if over.max_output_tokens > 0 {
+            buf.push_str(&format!("max_output_tokens = {}\n", over.max_output_tokens));
+        }
         buf.push('\n');
     }
 }
@@ -689,6 +728,7 @@ pub fn render_toml_for_scope(
             if !provider.name.is_empty() {
                 out.push_str(&format!("name = {}\n", quote_toml_string(&provider.name)));
             }
+            render_provider_model_overrides(&mut out, provider);
             out.push('\n');
         }
     }
@@ -895,5 +935,32 @@ mod tests {
         ];
         let kept = plugins_for_scope(&plugins, RenderScope::Project);
         assert_eq!(kept.len(), 2);
+    }
+
+    #[test]
+    fn provider_model_overrides_survive_the_user_and_project_renders() {
+        let mut c = Config::default();
+        c.providers.push(ProviderEntry {
+            name: "vendor".to_owned(),
+            model_overrides: BTreeMap::from([(
+                "M".to_owned(),
+                crate::provider::ProviderModelOverride {
+                    context_window: 4096,
+                    ..Default::default()
+                },
+            )]),
+            ..ProviderEntry::default()
+        });
+
+        let user = render_toml_for_scope(&c, RenderScope::User, "/tmp/reasonix.toml");
+        assert!(user.contains("[providers.model_overrides.M]"), "{user}");
+        let reloaded: Config = toml::from_str(&user).expect("user render reloads");
+        assert_eq!(
+            reloaded.providers[0].model_overrides["M"].context_window,
+            4096
+        );
+
+        let delta = render_toml_project_delta(&c);
+        assert!(delta.contains("[providers.model_overrides.M]"), "{delta}");
     }
 }

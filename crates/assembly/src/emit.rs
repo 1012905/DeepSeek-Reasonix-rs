@@ -20,7 +20,12 @@ use reasonix_session::hub::{RuntimeKit, RuntimeKitFactory};
 /// sit in Go's order when their machines migrate — the goal FSM and the
 /// pricing context boot resolves.
 pub fn turn_emit_pipeline(broadcaster: Arc<Broadcaster>, mark_diffs: bool) -> Arc<dyn AgentSink> {
+    // Go build.go:239: mark_embedded_diffs(goal_tee(coalesce(sync(
+    // cost_quote_sink(broadcaster))))). The cost quote sits innermost: it
+    // prices the usage event the agent stamped with `AgentConfig.pricing`
+    // before coalescing can merge or drop it.
     let terminal: Arc<dyn sink::Sink> = broadcaster;
+    let terminal = sink::cost_quote_sink(terminal, None);
     let pipeline = sink::coalesce(sink::sync_sink(terminal), sink::DEFAULT_STREAM_DELTA_WINDOW);
     let pipeline = sink::mark_embedded_diffs(pipeline, mark_diffs);
     Arc::new(sink::PipelineSink::new(pipeline))

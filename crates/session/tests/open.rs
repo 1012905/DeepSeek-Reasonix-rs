@@ -453,6 +453,23 @@ async fn open_refusals_carry_the_real_failure_identities() {
         Err(HubRefusal::MissingField { field: "model" })
     );
 
+    // A wire whose declared job is the decision engine cannot open a
+    // conversation: the refusal is the typed mismatch, not a decorator error.
+    let mut wrong_job = spec("http://127.0.0.1:1", &workspace);
+    wrong_job.answers = reasonix_contract::provider::Answers::Decision;
+    let hub = hub_opening(tmp.path(), wrong_job, pane.clone());
+    assert_eq!(
+        hub.open_runtime(OpenRuntimeRequest {
+            root: workspace.to_string_lossy().into_owned(),
+            ..OpenRuntimeRequest::default()
+        }),
+        Err(HubRefusal::AnswersMismatch {
+            model_ref: "m".to_owned(),
+            has: reasonix_contract::provider::Answers::Decision,
+            want: reasonix_contract::provider::Answers::Chat,
+        })
+    );
+
     // No workspace anywhere on an empty hub (Go workspace.none).
     let mut no_workspace = spec("http://127.0.0.1:1", &workspace);
     no_workspace.workspace_root = String::new();

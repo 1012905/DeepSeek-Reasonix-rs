@@ -191,6 +191,19 @@ pub struct TurnController {
     agent: Arc<Agent>,
     session: Arc<Session>,
     sink: Arc<dyn Sink>,
+    /// The registry the agent executes against; `/context` sizes its tool
+    /// surface the way the request pipeline does.
+    registry: Arc<reasonix_tools::Registry>,
+    /// The canonical task list the turn's tool results record (Go:
+    /// `Agent.CanonicalTodoState`; `/todos` only formats it).
+    todos: Arc<crate::todo_state::TodoTracker>,
+    /// The provider-declared wallet `/balance` reads. `None` answers 204.
+    /// Set at open time by the construction root (the provider entry it
+    /// resolved), so the parts every test builds need not carry it.
+    wallet: Mutex<Option<crate::hub::RuntimeWallet>>,
+    /// The canonical `provider/model` ref the open resolved (Go
+    /// `currentModelRef`); `/context/window` writes against its model.
+    provider_ref: Mutex<String>,
     workspace_root: String,
     session_dir: Arc<Mutex<String>>,
     label: String,
@@ -270,10 +283,15 @@ impl TurnController {
             config.system_prompt = memory.system_prompt(&config.system_prompt);
         }
         let session = Arc::new(Session::new(&config.system_prompt));
+        // The canonical task list rides the tool results: the agent records
+        // the state where the tool executes in Go, and this build records it
+        // at the one sink every tool event passes through.
+        let todos = Arc::new(crate::todo_state::TodoTracker::new());
+        let sink: Arc<dyn Sink> = Arc::new(crate::todo_state::TodoSink::new(sink, todos.clone()));
         let agent = Arc::new(Agent::new(
             config,
             provider,
-            registry,
+            registry.clone(),
             session.clone(),
             sink.clone(),
         ));
@@ -337,6 +355,10 @@ impl TurnController {
             agent,
             session,
             sink,
+            registry,
+            todos,
+            wallet: Mutex::new(None),
+            provider_ref: Mutex::new(String::new()),
             workspace_root,
             session_dir: Arc::new(Mutex::new(session_dir)),
             label,
@@ -374,6 +396,51 @@ impl TurnController {
     /// The memory runtime shared with the registry and both approval gates.
     pub fn memory(&self) -> Option<&Arc<crate::memory::FilesystemMemoryStore>> {
         self.memory.as_ref()
+    }
+
+    /// The canonical task list (Go `Controller.Todos` = the agent's
+    /// `CanonicalTodoState`, formatted by `/todos`).
+    pub fn todos(&self) -> Vec<reasonix_tools::builtin::plan_evidence::TodoItem> {
+        self.todos.snapshot()
+    }
+
+    /// Where the prompt's tokens went (Go `Controller.ContextBreakdown`).
+    pub fn context_view(&self) -> crate::context_view::ContextView {
+        crate::context_view::context_view(&self.agent, &self.registry)
+    }
+
+    /// The provider-declared wallet `/balance` reads (Go:
+    /// `Controller.Balance` reads the active provider entry's wallet).
+    pub fn wallet(&self) -> Option<crate::hub::RuntimeWallet> {
+        self.wallet.lock().expect("wallet lock").clone()
+    }
+
+    /// Installs the wallet the open resolved from its provider entry.
+    pub fn set_wallet(&self, wallet: crate::hub::RuntimeWallet) {
+        *self.wallet.lock().expect("wallet lock") = Some(wallet);
+    }
+
+    /// The canonical `provider/model` ref this runtime runs on (Go
+    /// `currentModelRef`), or the bare model when the open named only one.
+    pub fn model_ref(&self) -> String {
+        let reference = self.provider_ref.lock().expect("model ref lock").clone();
+        if reference.is_empty() {
+            self.label().to_owned()
+        } else {
+            reference
+        }
+    }
+
+    /// Records the canonical ref the open resolved.
+    pub fn set_provider_ref(&self, reference: &str) {
+        *self.provider_ref.lock().expect("model ref lock") = reference.to_owned();
+    }
+
+    /// The composed sink this controller shares with its agent. Host
+    /// emitters that record their own tool work answer through it, so the
+    /// canonical task list sees the same execution the model does.
+    pub fn emit_sink(&self) -> Arc<dyn Sink> {
+        self.sink.clone()
     }
 
     pub fn last_memory_recall(&self) -> Option<Arc<reasonix_state::memory::RecallResult>> {
@@ -1001,6 +1068,10 @@ impl TurnController {
         if !messages.is_empty() {
             self.session.replace(messages);
         }
+        // Go `rebuildTodoState` rebuilds the canonical list from the loaded
+        // tool calls and their successful results, so `/todos` after a resume
+        // serves the plan the transcript recorded.
+        self.todos.rebuild(&self.session.snapshot());
         self.set_session_path(path);
         Ok(())
     }

@@ -81,7 +81,7 @@ pub fn arm_secrets(config: &Config) {
 /// secrets global: `load_config` writes it, and the assertion test below reads
 /// it. Poisoning is ignored — a panicking test must not wedge the others.
 #[cfg(test)]
-fn test_env_lock() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn test_env_lock() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     LOCK.lock().unwrap_or_else(|poison| poison.into_inner())
 }

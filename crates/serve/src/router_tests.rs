@@ -982,3 +982,26 @@ async fn adopted_runtime_emits_internal_events_to_sse_frames() {
         assert_eq!(event.seq, i as i64 + 1);
     }
 }
+
+/// The open refusal for a decision-only wire reaches the boundary as the
+/// typed answers identity: 409 with the model's ref and both jobs, not the
+/// 500 catch-all.
+#[tokio::test]
+async fn a_decision_only_wire_is_a_409_answers_refusal() {
+    use reasonix_contract::provider::Answers;
+    let mapped = open_refusal(HubRefusal::AnswersMismatch {
+        model_ref: "vendor/planner".to_owned(),
+        has: Answers::Decision,
+        want: Answers::Chat,
+    });
+    let response = write_err(StatusCode::INTERNAL_SERVER_ERROR, &mapped);
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let raw = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .expect("body");
+    let json: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    assert_eq!(json["code"], "model.decision_only");
+    assert_eq!(json["params"]["model"], "vendor/planner");
+    assert_eq!(json["params"]["has"], "decision");
+    assert_eq!(json["params"]["want"], "chat");
+}

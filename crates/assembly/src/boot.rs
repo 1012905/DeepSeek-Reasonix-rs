@@ -191,6 +191,34 @@ pub fn plan(input: BootInput, probe: &BootProbe) -> Result<BootOutcome, BootErro
     if let Some(model) = model_override {
         spec.model = model;
     }
+    // The resolved provider descriptor is what the runtime prices with and
+    // what `/balance` reads (Go `descriptorFor` + `AgentConfig.Pricing =
+    // entry.Price`). The spec's own model may be empty: the config default
+    // is the model a build starts on.
+    let reference = if spec.model.trim().is_empty() {
+        config.default_model.clone()
+    } else {
+        spec.model.clone()
+    };
+    if let Some(entry) = config.resolve_model(&reference) {
+        let selected = entry.model.clone();
+        spec.provider_ref = format!("{}/{}", entry.name, selected);
+        let descriptor = crate::provider_meta::descriptor_for(&entry, &selected);
+        spec.answers = reasonix_contract::provider::answers_for_kind(&entry.kind);
+        spec.pricing = crate::provider_meta::rate_card_for(&descriptor);
+        if !entry.base_url.trim().is_empty() {
+            spec.endpoint = entry.base_url.trim().to_owned();
+        }
+        let balance_url = entry.balance_url.trim();
+        if !balance_url.is_empty() {
+            spec.wallet = Some(reasonix_session::hub::RuntimeWallet {
+                url: balance_url.to_owned(),
+                format: crate::provider_meta::wallet_format(balance_url, &entry.balance_format),
+                api_key: spec.api_key.clone(),
+                display_currency: config.billing.display_currency.clone(),
+            });
+        }
+    }
 
     // 7. AssembleToolRegistry: the per-run registry is assembled per open from
     //    the spec's policy inputs; this stage records them onto the spec.

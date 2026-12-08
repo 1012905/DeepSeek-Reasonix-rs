@@ -237,6 +237,15 @@ pub enum HubRefusal {
     /// The provider config the spec carries cannot build a client
     /// (Go: the open catch-all for a pane the kernel could not build).
     ProviderConfig { message: String },
+    /// The configured wire answers a different job than a conversation
+    /// (Go `config.AnswersMismatchError`): a decision-only wire refuses
+    /// with `model.decision_only` instead of building a client that cannot
+    /// answer.
+    AnswersMismatch {
+        model_ref: String,
+        has: reasonix_contract::provider::Answers,
+        want: reasonix_contract::provider::Answers,
+    },
     /// The named existing transcript could not be loaded for resume (Go: the
     /// open-time `LoadSession` failure). No runtime was published.
     ResumeTranscript { path: String, message: String },
@@ -259,6 +268,16 @@ impl fmt::Display for HubRefusal {
                 write!(f, "runtime {id} is already driving this session")
             }
             HubRefusal::ProviderConfig { message } => f.write_str(message),
+            HubRefusal::AnswersMismatch {
+                model_ref,
+                has,
+                want,
+            } => write!(
+                f,
+                "{model_ref} answers {} but this job wants {}",
+                has.as_str(),
+                want.as_str()
+            ),
             HubRefusal::ResumeTranscript { path, message } => {
                 write!(f, "could not resume transcript {path}: {message}")
             }

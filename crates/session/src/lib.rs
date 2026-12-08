@@ -14,6 +14,7 @@
 
 pub mod adjudication;
 pub mod conflict_diagnostic;
+pub mod context_view;
 pub mod controller;
 pub mod execution;
 pub mod fanout;
@@ -33,8 +34,10 @@ pub mod recovery_applier;
 pub mod rewind;
 pub mod seams;
 pub mod title;
+pub mod todo_state;
 pub mod tree;
 pub mod turns;
+pub mod wallet;
 pub use reasonix_state::workspacelist;
 
 /// Shared scratch space for tests. The workspace target directory is used
