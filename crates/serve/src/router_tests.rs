@@ -616,6 +616,86 @@ async fn host_guard_rejects_a_rebound_host_when_auth_is_off() {
     assert_eq!(json["code"], crate::refuse::HOST_REJECTED);
 }
 
+/// A request the device gate has already marked as a paired device's.
+fn request_as_device(method: Method, path: &str) -> Request<Body> {
+    let mut request = axum::extract::Request::builder()
+        .method(method)
+        .uri(path)
+        .body(Body::empty())
+        .unwrap();
+    crate::reach::mark_device_reach(&mut request, "d1", 1);
+    request
+}
+
+// ROUTE-016's router-level point: the host-only table is judged before routing,
+// so a route this build has not mounted still answers the frozen 404 instead of
+// falling through to routeDefault or a 405.
+#[tokio::test]
+async fn a_device_is_refused_at_the_router_door_for_existing_and_unmounted_host_only_routes() {
+    let cases = [
+        (Method::GET, "/git/push"),
+        (Method::GET, "/feedback/board/me"),
+        (Method::GET, "/terminals"),
+        (Method::GET, "/terminals/shells"),
+        (Method::GET, "/terminals/t1/stream"),
+    ];
+    for (method, path) in cases {
+        let label = format!("{method} {path}");
+        let (status, json) = envelope_of(
+            oneshot(
+                router(RouterConfig::default()),
+                request_as_device(method, path),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{label} is host-only");
+        assert_eq!(json["code"], crate::refuse::DEVICE_HOST_ONLY, "{label}");
+        assert_eq!(json["error"], "a paired device cannot use this", "{label}");
+    }
+}
+
+// The door keeps the three reaches apart: the window's own route and the
+// pane's host-only routes refuse a device, while a kernel route still answers
+// it. The runtime dispatch repeats the host-only judgement for the pane prefix,
+// and a device asking for a kernel route there is forwarded (and only then
+// misses the runtime).
+#[tokio::test]
+async fn the_router_door_keeps_device_reach_off_the_window_and_the_pane_prefix() {
+    let r = router(RouterConfig::default());
+    let (status, json) = envelope_of(
+        oneshot(
+            r.clone(),
+            request_as_device(Method::GET, "/studio/versions"),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(json["code"], crate::refuse::DEVICE_HOST_ONLY);
+
+    let (status, json) = envelope_of(
+        oneshot(
+            r.clone(),
+            request_as_device(Method::GET, "/rt/r1/terminals"),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(json["code"], crate::refuse::DEVICE_HOST_ONLY);
+
+    let (status, json) =
+        envelope_of(oneshot(r.clone(), request_as_device(Method::GET, "/rt/r1/status")).await)
+            .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(json["code"], crate::refuse::NOT_FOUND);
+    assert_eq!(json["params"]["kind"], "runtime");
+
+    let response = oneshot(r, request_as_device(Method::GET, "/runtimes")).await;
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
 #[tokio::test]
 async fn watch_tree_writes_trigger_after_a_2xx_only() {
     use std::sync::atomic::{AtomicUsize, Ordering};

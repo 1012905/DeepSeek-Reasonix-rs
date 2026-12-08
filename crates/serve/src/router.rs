@@ -104,9 +104,9 @@ impl WireLogs {
 
 /// Assembles the hub router with the Go middleware order, outermost first:
 /// loopback gate -> log -> auth -> hostGuard -> withPage -> csrfGuard ->
-/// mutationGate -> watchTreeWrites -> hostOnly(hostMux, mux) -> routes, with
-/// the panic catch (OPT-003) wrapped around everything net/http would have
-/// recovered.
+/// mutationGate -> watchTreeWrites -> hostOnly(hostMux, mux) ->
+/// refuseDeviceBeforeForwarding -> routes, with the panic catch (OPT-003)
+/// wrapped around everything net/http would have recovered.
 pub fn build_router(hub: Arc<Hub>, cfg: RouterConfig) -> Router {
     let token = cfg.token.trim().to_owned();
     let auth = Arc::new(match AuthGate::none(&token) {
@@ -129,6 +129,11 @@ pub(crate) fn build_router_with_auth(
     cfg: RouterConfig,
     auth: Arc<AuthGate>,
 ) -> Router {
+    // Go `hubServe` records `ln.Addr()` on the shared allowlist before it
+    // serves; the loopback origin is this build's listener address.
+    if let Some(authority) = crate::auth::origin_authority(&cfg.origin) {
+        auth.hosts().listen_on(&authority);
+    }
     let workspaces = cfg
         .workspaces
         .clone()
@@ -200,8 +205,14 @@ pub(crate) fn build_router_with_auth(
     }
 
     let routes = routes
-        // Go mounts the two muxes through `hostOnly(hostMux, mux)` — the
-        // innermost layer, so a paired device never reaches the window's own.
+        // Go's handlers each open with `refuseDevice`, and the proxy in front
+        // of a remote pane repeats it; this table guard is the one place every
+        // mounted and future handler inherits the same judgement.
+        .layer(middleware::from_fn(
+            crate::reach::refuse_device_before_forwarding,
+        ))
+        // Go mounts the two muxes through `hostOnly(hostMux, mux)`, so a
+        // paired device never reaches the window's own.
         .layer(middleware::from_fn(crate::reach::host_only_split))
         .layer(middleware::from_fn_with_state(
             state.clone(),
@@ -493,6 +504,11 @@ pub(crate) async fn runtime_sessions(State((hub, root)): State<(Arc<Hub>, String
 /// Go's `http.StripPrefix("/rt/"+ID, Server.routes())` freezes it — the
 /// runtime routes stay unprefixed.
 async fn route_runtime(State(state): State<RouterState>, request: Request) -> Response {
+    // Go `refuseDeviceBeforeForwarding` sits in front of a pane's proxy, which
+    // forwards with the host's own credential; this dispatch is that seam.
+    if let Some(refusal) = crate::reach::device_refusal(&request) {
+        return refusal;
+    }
     let path = request.uri().path().trim_start_matches("/rt/");
     let id = path.split('/').next().unwrap_or("");
     let Some(runtime) = state.hub.runtimes().into_iter().find(|rt| rt.id == id) else {

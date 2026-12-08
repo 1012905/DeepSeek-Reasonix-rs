@@ -5,7 +5,7 @@
 //! `password.rs` and is dispatched from here.
 
 use std::collections::HashSet;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Mutex;
 
 use axum::body::Body;
@@ -793,25 +793,63 @@ pub fn safe_method(method: &Method) -> bool {
 // Host allowlist (host_guard.go).
 // ---------------------------------------------------------------------------
 
+/// This machine's interface addresses as IP literals (Go `net.InterfaceAddrs`).
+/// A wildcard bind answers for these and never for a name a resolver could
+/// point here. A failed enumeration answers none: the wildcard bind then
+/// admits only loopback, which is the direction that cannot leak.
+fn local_interface_addresses() -> Vec<IpAddr> {
+    match if_addrs::get_if_addrs() {
+        Ok(interfaces) => interfaces
+            .into_iter()
+            .map(|interface| interface.addr.ip())
+            .collect(),
+        Err(err) => {
+            tracing::warn!(
+                "serve: interface enumeration failed: {err}; only loopback Host headers pass the host guard"
+            );
+            Vec::new()
+        }
+    }
+}
+
+/// The seam Go keeps as its package-level `interfaceAddrs` variable; tests
+/// replace it to pin the wildcard-bind expansion without touching a real NIC.
+type InterfaceAddresses = Box<dyn Fn() -> Vec<IpAddr> + Send + Sync>;
+
 /// Which Host headers an auth-disabled serve answers (Go `hostAllowlist`).
-#[derive(Debug, Default)]
 pub struct HostAllowlist {
     names: Mutex<HashSet<String>>,
+    interface_addresses: InterfaceAddresses,
+}
+
+impl Default for HostAllowlist {
+    fn default() -> Self {
+        Self {
+            names: Mutex::new(HashSet::new()),
+            interface_addresses: Box::new(local_interface_addresses),
+        }
+    }
+}
+
+impl std::fmt::Debug for HostAllowlist {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HostAllowlist")
+            .field("names", &self.names)
+            .finish_non_exhaustive()
+    }
 }
 
 impl HostAllowlist {
     /// Go `ListenOn`: records the address serve is bound to. A wildcard bind
-    /// answers for this machine's interface addresses as IP literals — std has
-    /// no interface enumeration, so a wildcard bind records nothing beyond a
-    /// warning and the loopback hosts every desktop bind already admits.
+    /// answers for this machine's interface addresses as IP literals, never
+    /// for a name a resolver could point here.
     pub fn listen_on(&self, addr: &str) {
         let host = host_only_name(addr);
-        match host.parse::<std::net::IpAddr>() {
+        match host.parse::<IpAddr>() {
             Ok(ip) if ip.is_unspecified() => {
-                tracing::warn!(
-                    "serve: wildcard bind interface enumeration is not implemented; \
-                     only loopback Host headers pass the host guard"
-                );
+                for interface in (self.interface_addresses)() {
+                    self.allow_inner(&interface.to_string());
+                }
             }
             _ => self.allow_inner(&host),
         }
@@ -845,6 +883,20 @@ impl HostAllowlist {
             .unwrap_or_else(|e| e.into_inner())
             .contains(&host)
     }
+}
+
+/// The host:port an origin names — what a listener records for the allowlist
+/// (Go `ListenOn(ln.Addr().String())`). No path, query, fragment, or userinfo.
+pub(crate) fn origin_authority(origin: &str) -> Option<String> {
+    let (_scheme, rest) = origin.split_once("://")?;
+    let authority = rest
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("")
+        .rsplit('@')
+        .next()
+        .unwrap_or("");
+    (!authority.is_empty()).then(|| authority.to_owned())
 }
 
 /// Go `hostOnlyName`: the host of a hostport, lowercased, brackets trimmed.
@@ -958,6 +1010,59 @@ mod tests {
         assert!(hosts.admits("proxy.example.com:443"));
         assert!(hosts.admits(""));
         assert!(!hosts.admits("0.0.0.0:8080"));
+    }
+
+    fn allowlist_with_interfaces(addresses: Vec<IpAddr>) -> HostAllowlist {
+        HostAllowlist {
+            names: Mutex::new(HashSet::new()),
+            interface_addresses: Box::new(move || addresses.clone()),
+        }
+    }
+
+    // A wildcard bind answers the machine's own addresses as literals only.
+    // A DNS-rebound name that resolves to one of them is still refused.
+    #[test]
+    fn a_wildcard_bind_admits_interface_literals_and_no_name() {
+        let hosts = allowlist_with_interfaces(vec![
+            "192.168.1.20".parse().unwrap(),
+            "10.0.0.5".parse().unwrap(),
+        ]);
+        hosts.listen_on("0.0.0.0:8080");
+        assert!(hosts.admits("192.168.1.20:8080"));
+        assert!(hosts.admits("10.0.0.5"));
+        assert!(!hosts.admits("evil.example:8080"));
+        assert!(!hosts.admits("192.168.1.20.evil.example:8080"));
+        assert!(hosts.admits("127.0.0.1:8080"));
+    }
+
+    #[test]
+    fn a_failed_enumeration_leaves_only_loopback() {
+        let hosts = allowlist_with_interfaces(Vec::new());
+        hosts.listen_on("[::]:9000");
+        assert!(hosts.admits("[::1]:9000"));
+        assert!(!hosts.admits("192.168.1.20:9000"));
+    }
+
+    #[test]
+    fn an_explicit_bind_records_that_address_alone() {
+        let hosts = allowlist_with_interfaces(vec!["192.168.1.20".parse().unwrap()]);
+        hosts.listen_on("10.0.0.5:8080");
+        assert!(hosts.admits("10.0.0.5:8080"));
+        assert!(!hosts.admits("192.168.1.20:8080"));
+    }
+
+    #[test]
+    fn origin_authority_names_the_host_and_port_only() {
+        assert_eq!(
+            origin_authority("http://127.0.0.1:8787"),
+            Some("127.0.0.1:8787".to_owned())
+        );
+        assert_eq!(
+            origin_authority("http://user@[::1]:8787/index?q=1"),
+            Some("[::1]:8787".to_owned())
+        );
+        assert_eq!(origin_authority("127.0.0.1:8787"), None);
+        assert_eq!(origin_authority("http:///nohost"), None);
     }
 
     #[test]

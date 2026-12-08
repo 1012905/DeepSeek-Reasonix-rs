@@ -28,6 +28,9 @@ bcrypt = { workspace = true }
 bytes = { workspace = true }
 chrono = { workspace = true }
 getrandom = { workspace = true }
+# The host guard's wildcard-bind expansion (host_guard.go `net.InterfaceAddrs`):
+# every local interface IP becomes an allowed Host, and no name does.
+if-addrs = "0.16"
 # Session-cookie signature and the PBKDF2 session-key derivation (auth.go).
 hmac = { workspace = true }
 sha2 = { workspace = true }
