@@ -130,7 +130,6 @@ async fn boot_prices_the_runtime_and_a_real_turn_quotes_with_it() {
         .hub_options
         .spec
         .pricing
-        .clone()
         .expect("the provider's descriptor priced the runtime");
     assert_eq!(card.input, 2.0);
     assert_eq!(card.output, 8.0);
