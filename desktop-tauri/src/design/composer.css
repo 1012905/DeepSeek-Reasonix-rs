@@ -192,3 +192,36 @@
 .compose .refine-card > footer .btn { height: 32px; padding: 0 14px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--raised); color: var(--text); font: var(--w-med) var(--fs-ui)/1 var(--ui); }
 .compose .refine-card > footer .btn[data-primary] { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); }
 .compose .refine-card > footer .btn[data-weak] { height: 24px; padding: 0 10px; border-color: transparent; border-radius: var(--r-pill); background: transparent; color: var(--muted); font: var(--w-med) var(--fs-meta)/1 var(--ui); }
+
+/* Composer status bar: a thin secondary-grey line of runtime readings under the
+ * input. It sits as its own row, so its presence never changes the textarea's
+ * width; the textarea already fills the card's width and this row adds none. */
+.compose .statusbar {
+  display: flex; align-items: center; gap: 7px 9px; flex-wrap: wrap;
+  margin: 8px 1px 0; padding: 0 1px;
+  color: var(--faint); font: var(--w-reg) var(--fs-meta) var(--ui);
+  white-space: nowrap; -webkit-user-select: none; user-select: none;
+}
+.statusbar .sb-sep { color: var(--hair); }
+.statusbar > span { display: inline-flex; align-items: baseline; gap: 5px; }
+.statusbar b {
+  color: var(--muted); font: var(--w-med) var(--fs-meta) var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.statusbar .sb-speed .u { color: var(--faint); margin-left: 1px; }
+.statusbar .sb-eye {
+  flex: none; margin-left: auto; display: inline-flex; align-items: center;
+  border: 0; padding: 2px; background: transparent; color: var(--faint);
+  cursor: pointer; border-radius: var(--r-xs);
+}
+.statusbar .sb-eye:hover { color: var(--muted); background: var(--overlay); }
+.statusbar .sb-eye .studio-icon { width: 13px; height: 13px; }
+
+/* Below a 1200px viewport only the context fill and the session cost stay on
+ * the line; the throughput, cache and turn figures hide here but keep their
+ * tooltips and the overview panels as their details path. A viewport media
+ * query measures the screen rather than the composer card, which also acts as
+ * a `conversation` container and would always read narrow. */
+@media (max-width: 1200px) {
+  .statusbar .sb-speed, .statusbar .sb-cache, .statusbar .sb-turns { display: none; }
+}

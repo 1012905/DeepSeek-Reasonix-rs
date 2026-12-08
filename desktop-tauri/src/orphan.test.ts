@@ -192,7 +192,6 @@ const KNOWN_ORPHANS = new Map<string, string>([
   ["src/ui/roots.ts", "nothing imports it — Where Studio's user inputs are found, once"],
   ["src/ui/settings-intents.ts", "nothing imports it — What people type when they look for a setting, and where it lives"],
   ["src/ui/sidebaropen.ts", "nothing imports it — Picking a conversation that is already on screen brings it back into view"],
-  ["src/ui/speed.ts", "nothing imports it — Seconds until the latest measured round's first output"],
   ["src/ui/stable.ts", "only ui/usePaneCallbacks.ts imports it, itself unreached — A function whose identity never changes and which always runs the latest one"],
   ["src/ui/storageTally.ts", "nothing imports it — exports STORAGE_TALLY_TTL, STORAGE_TALLY_DELAY, storageTotal"],
   ["src/ui/testkit.ts", "nothing imports it — What jsdom does not implement and the components under test really call"],

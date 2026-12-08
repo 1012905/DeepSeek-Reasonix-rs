@@ -564,6 +564,8 @@ export default defineComponent((props: PaneProps) => {
         workspace: workspace.value,
         pulse: props.pulse,
         draftKey: draft.value,
+        traj: traj.value.rows,
+        samples: s.value.outWindow,
       }),
       h("div", { class: "composenotes" }, [
         props.failure ?? null,

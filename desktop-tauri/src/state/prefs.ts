@@ -160,6 +160,40 @@ export function setNavRailMode(mode: NavRailMode): void {
   navRailListeners.forEach((fn) => fn());
 }
 
+// Whether the thin status line under the composer is drawn: throughput, cache,
+// context, turns and session cost. On unless this machine turned it off; the
+// choice rides localStorage like the other composer presentation choices.
+const STATUS_BAR_KEY = "rx-status-bar";
+const statusBarListeners = new Set<() => void>();
+
+export function showsStatusBar(): boolean {
+  try {
+    return localStorage.getItem(STATUS_BAR_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
+
+export function onStatusBarChange(fn: () => void): () => void {
+  statusBarListeners.add(fn);
+  return () => {
+    statusBarListeners.delete(fn);
+  };
+}
+
+export function setShowsStatusBar(on: boolean): void {
+  try {
+    localStorage.setItem(STATUS_BAR_KEY, on ? "on" : "off");
+  } catch {
+    /* the choice holds for this window and is forgotten on the next */
+  }
+  statusBarListeners.forEach((fn) => fn());
+}
+
+export function useStatusBarVisible() {
+  return useExternal(onStatusBarChange, showsStatusBar);
+}
+
 const COMPOSER_HINT_KEY = "rx-composer-hint";
 const composerHintListeners = new Set<() => void>();
 

@@ -7,6 +7,9 @@ import { t } from "../i18n";
 import { reason } from "../i18n/kernel";
 import PasteKeep, { keepPasteAsFile, type PasteChip } from "./pastekeep.vue";
 import type { AgentPort, ChipCall, SessionStatus, WorkspaceGit, WorkspaceInfo } from "../port/port";
+import type { TrajRow } from "../state/trajectory";
+import type { Sample } from "../port/tokens";
+import StatusBar from "./StatusBar.vue";
 import { Picker } from "./Menu.vue";
 import BranchChip from "./BranchChip.vue";
 import WorktreeChip from "./WorktreeChip.vue";
@@ -75,6 +78,8 @@ interface Props {
   onTreeChanged?: (git: WorkspaceGit) => void;
   pulse?: number;
   draftKey?: string;
+  traj?: TrajRow[];
+  samples?: Sample[];
 }
 
 export default defineComponent((props: Props) => {
@@ -455,8 +460,9 @@ export default defineComponent((props: Props) => {
               disabled: submitting.value || stopping.value || adding || failed || !hasDraft || !!worktree.stage, "aria-busy": submitting.value, onClick: send }, [h("span", { class: "ic", "aria-hidden": "true" }, [h(ArrowUp)]), h("span", sendLabel)]),
           ]),
         ]),
+        h(StatusBar, { status, running, traj: props.traj ?? [], samples: props.samples ?? [] }),
       ]),
     ];
   };
-}, { name: "Composer", props: ["worktreeTarget", "onWorktreePhase", "fresh", "port", "status", "running", "queued", "quote", "restore", "inject", "focus", "onSubmit", "onChanged", "onStopped", "onError", "onSettings", "side", "onSide", "sidePanel", "queueStrip", "changeCount", "countElsewhere", "git", "workspace", "onTreeChanged", "pulse", "draftKey"] });
+}, { name: "Composer", props: ["worktreeTarget", "onWorktreePhase", "fresh", "port", "status", "running", "queued", "quote", "restore", "inject", "focus", "onSubmit", "onChanged", "onStopped", "onError", "onSettings", "side", "onSide", "sidePanel", "queueStrip", "changeCount", "countElsewhere", "git", "workspace", "onTreeChanged", "pulse", "draftKey", "traj", "samples"] });
 </script>

@@ -30,4 +30,10 @@ describe("generation speed summary", () => {
     const start: TrajRow = { seq: 2, at: 3, kind: "turn_started", payload: [], subs: [] };
     expect(speedOf([round(2, 80), start, { ...round(3, 90), seq: 3 }])).toMatchObject({ output: 90, modelSeconds: 3, average: 30 });
   });
+
+  it("refuses an implausible average above the 1000 tok/s ceiling", () => {
+    // 200 tokens in 0.1s measures 2000 tok/s; that is a replay or timing defect,
+    // not a throughput claim, so the summary refuses it rather than rounding it.
+    expect(speedOf([round(0.1, 200)]).average).toBe(0);
+  });
 });
