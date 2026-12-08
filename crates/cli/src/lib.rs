@@ -24,6 +24,7 @@ pub(crate) mod completion_tree_plugin;
 pub(crate) mod completion_tree_remote;
 pub(crate) mod completion_tree_subagent;
 pub(crate) mod completion_tree_task;
+pub mod docs_manifest;
 pub mod env;
 pub mod exit_codes;
 pub mod flags;
@@ -49,7 +50,9 @@ pub use route::{CliEnv, CliOutcome, Route, dispatch};
 /// compatibility, `version` accepts its own flags, and everything else routes
 /// by subcommand name.
 pub fn run_with_build_info(args: &[String], info: BuildInfo) -> i32 {
-    let env = CliEnv::detected();
+    let env = CliEnv::detected().with_completion(completion::CompletionValues::new(
+        completion::runtime_values_for_process,
+    ));
     let (cmd, _) = flags::normalize_command(args);
     let doctor_repair = migration::is_doctor_repair_command(args);
     if migration::should_run_legacy_migration(&cmd, doctor_repair) {

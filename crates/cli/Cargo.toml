@@ -14,6 +14,7 @@ reasonix-config = { workspace = true }
 reasonix-contract = { workspace = true }
 reasonix-platform = { workspace = true }
 reasonix-provider = { workspace = true }
+reasonix-session = { workspace = true }
 reasonix-state = { workspace = true }
 reasonix-tools = { workspace = true }
 getrandom = { workspace = true }

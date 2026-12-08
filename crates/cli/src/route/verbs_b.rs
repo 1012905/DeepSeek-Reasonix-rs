@@ -2,6 +2,7 @@
 //! `upgrade`/`update`, `review`, `setup`, `login`/`whoami`/`logout`,
 //! `remote`, `trust`.
 
+use crate::build_info::BuildInfo;
 use crate::flags::{ParsedFlags, parse, review_specs};
 use crate::route::{CliEnv, CliOutcome, Route};
 use crate::text::*;
@@ -204,7 +205,7 @@ complete -c reasonix -a '(__reasonix_completion)'
 ";
 
 /// `reasonix completion bash|zsh|fish` plus the hidden `__complete` protocol.
-pub(crate) fn completion_command(rest: &[String]) -> CliOutcome {
+pub(crate) fn completion_command(rest: &[String], env: &CliEnv) -> CliOutcome {
     if rest.is_empty() {
         return CliOutcome::new(
             format!("{COMPLETION_USAGE}\n"),
@@ -227,7 +228,7 @@ pub(crate) fn completion_command(rest: &[String]) -> CliOutcome {
         );
     }
     if first == "__complete" {
-        return complete_protocol(&rest[1..]);
+        return complete_protocol(&rest[1..], env);
     }
     if rest.len() != 1 {
         return CliOutcome::new(
@@ -268,7 +269,7 @@ pub(crate) fn completion_command(rest: &[String]) -> CliOutcome {
 }
 
 /// Hidden completion protocol: `__complete <cword> <words...>`.
-fn complete_protocol(args: &[String]) -> CliOutcome {
+fn complete_protocol(args: &[String], env: &CliEnv) -> CliOutcome {
     let Some(cword) = args.first() else {
         return CliOutcome::new(
             String::new(),
@@ -300,12 +301,15 @@ fn complete_protocol(args: &[String]) -> CliOutcome {
         );
     }
     let words: Vec<String> = args[1..].to_vec();
-    let candidates = crate::completion::candidates(
-        crate::completion_tree::root_spec(),
-        cword,
-        &words,
-        &crate::completion::empty_dynamic,
-    );
+    // The host's provider/session inventories ride `CliEnv`; without one the
+    // static tree still answers (Go `emptyDynamicCompletionValues`).
+    let source = env.completion.clone();
+    let dynamic = move |kind: crate::completion::ValueKind| match &source {
+        Some(values) => values.values(kind),
+        None => crate::completion::empty_dynamic(kind),
+    };
+    let candidates =
+        crate::completion::candidates(crate::completion_tree::root_spec(), cword, &words, &dynamic);
     let stdout = if candidates.is_empty() {
         String::new()
     } else {
@@ -326,34 +330,150 @@ fn complete_protocol(args: &[String]) -> CliOutcome {
 // ---------------------------------------------------------------------------
 
 /// `reasonix docs-manifest [--verify-source DIR] [--expect-version V] [--expect-revision R]`.
-pub(crate) fn docs_manifest_command(rest: &[String]) -> CliOutcome {
+///
+/// The reference is an undocumented release diagnostic (`docs_manifest.go:17-69`):
+/// it prints the embedded corpus manifest as one JSON line and refuses (exit 1)
+/// when the corpus build version disagrees with the CLI's own stamp or when
+/// `--verify-source` finds a different corpus on disk.
+pub(crate) fn docs_manifest_command(rest: &[String], info: &BuildInfo) -> CliOutcome {
+    let route = || verb_route("docs-manifest", "", rest.to_vec(), ParsedFlags::default());
+    let mut verify_source: Option<String> = None;
+    let mut expect_version: Option<String> = None;
+    let mut expect_revision: Option<String> = None;
+
     let mut i = 0;
     while i < rest.len() {
         let arg = rest[i].as_str();
-        match arg {
-            "--verify-source" | "--expect-version" | "--expect-revision" => {
-                i += 1;
-            }
-            _ if arg.starts_with("--verify-source=")
-                || arg.starts_with("--expect-version=")
-                || arg.starts_with("--expect-revision=") => {}
+        let (flag, inline) = match arg.split_once('=') {
+            Some((name, value)) if name.starts_with("--") => (name, Some(value.to_owned())),
+            _ => (arg, None),
+        };
+        let slot = match flag {
+            "--verify-source" => &mut verify_source,
+            "--expect-version" => &mut expect_version,
+            "--expect-revision" => &mut expect_revision,
             _ => {
                 return CliOutcome::new(
                     String::new(),
                     format!("{DOCS_MANIFEST_FLAGS_ONLY}\n"),
                     2,
-                    verb_route("docs-manifest", "", rest.to_vec(), ParsedFlags::default()),
+                    route(),
                 );
             }
-        }
+        };
+        let value = match inline {
+            Some(value) => value,
+            None => match rest.get(i + 1) {
+                Some(next) => {
+                    i += 1;
+                    next.clone()
+                }
+                None => {
+                    return CliOutcome::new(
+                        String::new(),
+                        format!(
+                            "{}\n",
+                            DOCS_MANIFEST_FLAG_NEEDS_ARGUMENT.replace("%s", flag)
+                        ),
+                        2,
+                        route(),
+                    );
+                }
+            },
+        };
+        *slot = Some(value);
         i += 1;
     }
-    CliOutcome::new(
-        String::new(),
-        crate::route::unmigrated_notice("docs-manifest"),
-        2,
-        verb_route("docs-manifest", "", rest.to_vec(), ParsedFlags::default()),
-    )
+
+    let manifest = match crate::docs_manifest::embedded_docs_manifest() {
+        Ok(manifest) => manifest,
+        Err(error) => {
+            return CliOutcome::new(
+                String::new(),
+                format!("{}\n", DOCS_MANIFEST_LOAD_EMBEDDED.replace("%s", &error)),
+                1,
+                route(),
+            );
+        }
+    };
+    let cli_version = info.version.trim();
+    if manifest.version != cli_version {
+        return CliOutcome::new(
+            String::new(),
+            format!(
+                "{}\n",
+                DOCS_MANIFEST_VERSION_MISMATCH
+                    .replace("%q", &format!("{:?}", manifest.version))
+                    .replace("%q", &format!("{cli_version:?}"))
+            ),
+            1,
+            route(),
+        );
+    }
+    if let Some(expected) = expect_version.as_deref().map(str::trim)
+        && !expected.is_empty()
+        && manifest.version != expected
+    {
+        return CliOutcome::new(
+            String::new(),
+            format!(
+                "{}\n",
+                DOCS_MANIFEST_EXPECT_VERSION
+                    .replace("%q", &format!("{:?}", manifest.version))
+                    .replace("%q", &format!("{expected:?}"))
+            ),
+            1,
+            route(),
+        );
+    }
+    if let Some(expected) = expect_revision.as_deref().map(str::trim)
+        && !expected.is_empty()
+        && manifest.revision != expected
+    {
+        return CliOutcome::new(
+            String::new(),
+            format!(
+                "{}\n",
+                DOCS_MANIFEST_EXPECT_REVISION
+                    .replace("%q", &format!("{:?}", manifest.revision))
+                    .replace("%q", &format!("{expected:?}"))
+            ),
+            1,
+            route(),
+        );
+    }
+    if let Some(source_root) = verify_source.as_deref().map(str::trim)
+        && !source_root.is_empty()
+    {
+        let source =
+            match crate::docs_manifest::source_docs_manifest(std::path::Path::new(source_root)) {
+                Ok(source) => source,
+                Err(error) => {
+                    return CliOutcome::new(
+                        String::new(),
+                        format!("{}\n", DOCS_MANIFEST_LOAD_SOURCE.replace("%s", &error)),
+                        1,
+                        route(),
+                    );
+                }
+            };
+        if manifest.digest != source.digest
+            || manifest.documents != source.documents
+            || manifest.sections != source.sections
+        {
+            let message = DOCS_MANIFEST_SOURCE_MISMATCH
+                .replace("{source}", source_root)
+                .replace("{digest}", &manifest.digest)
+                .replace("{documents}", &manifest.documents.to_string())
+                .replace("{sections}", &manifest.sections.to_string())
+                .replace("{source_digest}", &source.digest)
+                .replace("{source_documents}", &source.documents.to_string())
+                .replace("{source_sections}", &source.sections.to_string());
+            return CliOutcome::new(String::new(), format!("{message}\n"), 1, route());
+        }
+    }
+
+    CliOutcome::new(format!("{}\n", manifest.json()), String::new(), 0, route())
 }
 
 // ---------------------------------------------------------------------------

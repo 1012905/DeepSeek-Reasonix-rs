@@ -320,6 +320,14 @@ in your shell's completion directory.";
 // ---------------------------------------------------------------------------
 
 pub const DOCS_MANIFEST_FLAGS_ONLY: &str = "error: docs-manifest accepts flags only";
+pub const DOCS_MANIFEST_FLAG_NEEDS_ARGUMENT: &str = "flag needs an argument: -%s";
+pub const DOCS_MANIFEST_LOAD_EMBEDDED: &str = "error: load embedded documentation: %s";
+pub const DOCS_MANIFEST_VERSION_MISMATCH: &str =
+    "error: docs build version %q does not match CLI version %q";
+pub const DOCS_MANIFEST_EXPECT_VERSION: &str = "error: docs build version %q, expected %q";
+pub const DOCS_MANIFEST_EXPECT_REVISION: &str = "error: docs source revision %q, expected %q";
+pub const DOCS_MANIFEST_LOAD_SOURCE: &str = "error: load source documentation: %s";
+pub const DOCS_MANIFEST_SOURCE_MISMATCH: &str = "error: embedded docs do not match {source}: embedded={digest}/{documents}/{sections} source={source_digest}/{source_documents}/{source_sections}";
 
 // ---------------------------------------------------------------------------
 // upgrade (upgrade.go:75-145).

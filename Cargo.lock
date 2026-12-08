@@ -1122,6 +1122,7 @@ dependencies = [
  "reasonix-contract",
  "reasonix-platform",
  "reasonix-provider",
+ "reasonix-session",
  "reasonix-state",
  "reasonix-tools",
  "serde_json",
