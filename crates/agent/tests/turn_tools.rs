@@ -260,3 +260,61 @@ async fn a_read_only_batch_runs_and_a_malformed_argument_echoes_the_schema() {
         broken.content
     );
 }
+
+/// A directory link under another name, so one directory answers to two
+/// spellings on every platform (`/var` vs `/private/var`, an 8.3 short name
+/// vs its long form).
+fn dir_link(target: &std::path::Path, link: &std::path::Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(target, link).unwrap();
+}
+
+/// The bound read root and the read target name one directory under two
+/// spellings; admission decides on the directory, not on the spelling.
+#[tokio::test]
+async fn a_read_root_spelled_through_a_link_still_reaches_the_tool() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let scope = dir.path().join("scope");
+    let alias = dir.path().join("alias");
+    std::fs::create_dir_all(&scope).unwrap();
+    dir_link(&scope, &alias);
+    let file = scope.join("note.txt");
+    std::fs::write(&file, "linked notes").expect("write");
+
+    let read_args = format!(
+        r#"{{"path":"{}"}}"#,
+        file.to_string_lossy().replace('\\', "/")
+    );
+    let base = serve_responses(vec![
+        chunked_sse(&[
+            &tool_call_frame(0, "call_1", "read_file", &read_args),
+            &usage_frame(20, 15, "tool_calls"),
+            "[DONE]",
+        ]),
+        chunked_sse(&[
+            &text_frame("I read the file."),
+            &usage_frame(40, 6, "stop"),
+            "[DONE]",
+        ]),
+    ])
+    .await;
+    let Fixture {
+        agent,
+        recorder: _,
+        session,
+    } = fixture(&base, registry_with_readers()).await;
+    agent.set_target_access(read_policy(&alias));
+
+    agent.run("read note.txt").await.expect("turn");
+
+    let msgs = session.snapshot();
+    assert_eq!(msgs.len(), 4, "{msgs:?}");
+    assert!(
+        msgs[2].content.contains("linked notes"),
+        "the admitted read reached the tool: {}",
+        msgs[2].content
+    );
+    assert!(msgs[2].tool_failure.is_none());
+}

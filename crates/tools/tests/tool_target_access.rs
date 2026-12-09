@@ -288,3 +288,82 @@ fn non_file_calls_are_admitted_without_a_path_policy() {
     );
     assert_eq!(roots.len(), 1, "bash still declares where it runs");
 }
+
+/// A directory link under another name, so one directory answers to two
+/// spellings on every platform (`/var` vs `/private/var`, an 8.3 short name
+/// vs its long form).
+fn dir_link(target: &std::path::Path, link: &std::path::Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(target, link).unwrap();
+}
+
+#[test]
+fn assembled_admission_admits_a_read_root_spelled_through_a_link() {
+    // The bound read root and the read target name one directory under two
+    // spellings; admission decides on the directory, not on the spelling.
+    let dir = workspace();
+    let scope = dir.path().join("scope");
+    let other = dir.path().join("other");
+    let alias = dir.path().join("alias");
+    std::fs::create_dir_all(&scope).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+    dir_link(&scope, &alias);
+    std::fs::write(scope.join("note.txt"), "ok").unwrap();
+
+    let env = wire(&dir).with_read_roots(vec![alias.to_string_lossy().into_owned()], Vec::new());
+    let assembled = assemble_tools_with_env(&env);
+
+    let inside = alias.join("note.txt").to_string_lossy().into_owned();
+    assembled
+        .admit("read_file", &CallContext::new(), &json!({"path": inside}))
+        .expect("a root reached through a link names the directory it resolves to");
+
+    // A sibling of the directory the root names stays outside it.
+    let sibling = other.join("evil.txt").to_string_lossy().into_owned();
+    let error = assembled
+        .admit("read_file", &CallContext::new(), &json!({"path": sibling}))
+        .expect_err("a sibling of the linked directory is not inside the root");
+    assert!(
+        error.to_string().contains("workspace.read_outside_scope"),
+        "the refusal keeps its typed code: {error}"
+    );
+
+    // A link inside the root that leaves it is still an escape.
+    let escape = scope.join("out");
+    dir_link(&other, &escape);
+    let escaped = escape.join("evil.txt").to_string_lossy().into_owned();
+    let error = assembled
+        .admit("read_file", &CallContext::new(), &json!({"path": escaped}))
+        .expect_err("a link inside the root that leaves it is still an escape");
+    assert!(
+        error.to_string().contains("workspace.read_outside_scope"),
+        "the refusal keeps its typed code: {error}"
+    );
+}
+
+#[test]
+fn assembled_admission_refuses_a_forbidden_root_spelled_through_a_link() {
+    // The deny list resolves too: a forbidden root reached through a link
+    // while the target is spelled through the directory it names is the same
+    // directory, and an unresolved deny root is a read nobody refuses.
+    let dir = workspace();
+    let hidden = dir.path().join("hidden");
+    let alias = dir.path().join("alias");
+    std::fs::create_dir_all(&hidden).unwrap();
+    dir_link(&hidden, &alias);
+    std::fs::write(hidden.join("note.txt"), "secret").unwrap();
+
+    let env = wire(&dir).with_read_roots(Vec::new(), vec![alias.to_string_lossy().into_owned()]);
+    let assembled = assemble_tools_with_env(&env);
+
+    let path = hidden.join("note.txt").to_string_lossy().into_owned();
+    let error = assembled
+        .admit("read_file", &CallContext::new(), &json!({"path": path}))
+        .expect_err("the forbidden directory is forbidden under either spelling");
+    assert!(
+        error.to_string().contains("workspace.read_forbidden"),
+        "the refusal keeps its typed code: {error}"
+    );
+}

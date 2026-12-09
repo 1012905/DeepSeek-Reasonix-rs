@@ -21,7 +21,9 @@ use crate::abi::{
 };
 use crate::builtin::confine::SessionTempSource;
 use crate::builtin::confine::WriteHooks;
-use crate::builtin::confine::{ManagedConfigHook, SessionDataGuardHook, confine_write};
+use crate::builtin::confine::{
+    ManagedConfigHook, SessionDataGuardHook, confine_write, real_read_roots, real_roots,
+};
 use crate::builtin::editsource::check_read_target_access;
 use crate::refusal::Refusal;
 
@@ -73,6 +75,15 @@ pub struct TargetAccessCheck {
 impl TargetAccessCheck {
     /// Binds one policy. Empty write roots keep writers confined to nothing —
     /// the caller passes the workspace root when no roots were configured.
+    ///
+    /// The read roots and the deny list are resolved here so a root and a
+    /// target naming one directory under two spellings (`/var` vs
+    /// `/private/var`, an 8.3 short name vs its long form) compare as one
+    /// directory. The tool family already resolves its own; the walk and glob
+    /// paths compare per entry against those, so this binder is the only
+    /// place left that held them raw. Resolving the deny list can only add
+    /// matches, and the target stays fully resolved on every check, so a link
+    /// inside a root that leaves it is still refused.
     pub fn new(
         write_roots: Vec<String>,
         read_roots: Vec<String>,
@@ -81,8 +92,8 @@ impl TargetAccessCheck {
     ) -> Self {
         Self {
             write_roots,
-            read_roots,
-            forbid_read_roots,
+            read_roots: real_read_roots(&read_roots),
+            forbid_read_roots: real_roots(&forbid_read_roots),
             session_guard,
             managed_config: None,
             session_temp: None,
