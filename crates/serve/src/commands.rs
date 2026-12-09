@@ -372,6 +372,7 @@ mod tests {
     use reasonix_agent::config::AgentConfig;
     use reasonix_agent::sink::Sink;
     use reasonix_contract::eventwire::event::Event;
+    use reasonix_contract::memory_recall::MemoryRecallAudit;
     use reasonix_provider::config::{ClientConfig, build_client};
     use reasonix_session::turns::TurnControllerParts;
     use reasonix_tools::Registry;
@@ -401,6 +402,8 @@ mod tests {
 
     impl Sink for BlackHole {
         fn emit(&self, _e: Event) {}
+
+        fn record_memory_recall(&self, _a: MemoryRecallAudit) {}
     }
 
     fn command_router(ctrl: Option<Arc<TurnController>>) -> axum::Router {

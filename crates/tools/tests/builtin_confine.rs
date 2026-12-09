@@ -10,8 +10,9 @@ use std::sync::Arc;
 
 use reasonix_tools::abi::{CallContext, Tool};
 use reasonix_tools::builtin::{
-    CODE_WRITE_OUTSIDE_SCOPE, GlobTool, GrepTool, ListDirTool, ReadFileTool, confine, confine_read,
-    confine_scope, confine_write_side_resolved, real_roots, within,
+    CODE_WRITE_OUTSIDE_SCOPE, FORBID_UNRESOLVED, GlobTool, GrepTool, ListDirTool, ReadFileTool,
+    confine, confine_read, confine_resolved, confine_scope, confine_write_side_resolved,
+    real_forbid_roots, real_roots, within,
 };
 
 fn testdir(label: &str) -> (tempfile::TempDir, String) {
@@ -220,6 +221,29 @@ fn test_confine_read_exact_file_root() {
     let forbid_roots = real_roots(std::slice::from_ref(&secret));
     assert!(confine_read(&forbid_roots, &secret));
     assert!(!confine_read(&forbid_roots, &visible));
+    drop(dir_g);
+}
+
+#[test]
+fn test_a_deny_root_the_host_cannot_resolve_denies_every_read() {
+    let deny_all = vec![FORBID_UNRESOLVED.to_owned()];
+    assert!(confine_read(
+        &deny_all,
+        &format!("{}visible{}ok.txt", sep(), sep())
+    ));
+    assert!(confine_read(&deny_all, "no-such-target-at-all"));
+    assert!(confine_resolved(
+        &deny_all,
+        &format!("{}visible", sep()),
+        false
+    ));
+}
+
+#[test]
+fn test_real_forbid_roots_keeps_one_entry_per_configured_root() {
+    let (dir_g, dir) = testdir("forbid-keep");
+    let configured = vec![dir.clone(), format!("{dir}{}missing", sep())];
+    assert_eq!(real_forbid_roots(&configured).len(), configured.len());
     drop(dir_g);
 }
 

@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use reasonix_agent::{Agent, AgentConfig, Gate, GateVerdict, Sink};
 use reasonix_contract::eventwire::event::Event;
+use reasonix_contract::memory_recall::MemoryRecallAudit;
 use reasonix_provider::config::{ClientConfig, build_client};
 use reasonix_provider::{Provider, ProviderError};
 use reasonix_state::sessionstore::Session;
@@ -206,6 +207,10 @@ impl Sink for AcpSink {
         let updates = updates_for(&agent_event, &context);
         publish(self.shared.outbound.as_ref(), &self.session_id, updates);
     }
+
+    // The ACP session/update vocabulary carries no memory-recall channel, so
+    // this terminal sink drops the audit deliberately.
+    fn record_memory_recall(&self, _a: MemoryRecallAudit) {}
 }
 
 /// Permission gate: read-only calls pass through; every other call goes through

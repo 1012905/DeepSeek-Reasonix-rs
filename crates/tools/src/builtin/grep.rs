@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use regex::Regex;
 use serde_json::Value;
 
-use super::confine::{confine_read, confine_scope, real_roots};
+use super::confine::{confine_read, confine_scope, real_forbid_roots};
 use super::gitignore::Rules;
 use std::sync::Arc;
 
@@ -625,7 +625,7 @@ pub fn confine_search(_rg_path: Option<String>, forbid_roots: &[String]) -> Grep
         net_roots: Vec::new(),
         work_dir: String::new(),
         rg: String::new(),
-        forbid_roots: real_roots(forbid_roots),
+        forbid_roots: real_forbid_roots(forbid_roots),
         read_roots: Vec::new(),
     }
 }

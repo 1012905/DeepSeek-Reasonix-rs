@@ -219,6 +219,7 @@ mod tests {
     use reasonix_agent::config::AgentConfig;
     use reasonix_agent::sink::Sink;
     use reasonix_contract::eventwire::event::Event;
+    use reasonix_contract::memory_recall::MemoryRecallAudit;
     use reasonix_provider::config::{ClientConfig, build_client};
     use reasonix_session::turns::TurnControllerParts;
     use serde_json::Value;
@@ -228,6 +229,8 @@ mod tests {
 
     impl Sink for BlackHole {
         fn emit(&self, _e: Event) {}
+
+        fn record_memory_recall(&self, _a: MemoryRecallAudit) {}
     }
 
     /// A controller pointed at a closed port: nothing here reaches a

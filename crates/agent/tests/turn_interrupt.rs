@@ -181,7 +181,7 @@ async fn a_truncated_tool_call_is_dropped_and_named_by_the_host_fact() {
     // says so (Go: classifyResponseBoundary + recordTruncationFact).
     let dir = tempfile::tempdir().expect("tmp");
     let readable = dir.path().join("ok.txt");
-    std::fs::write(&readable, "ok").expect("write");
+    std::fs::write(&readable, "the-readable-body").expect("write");
     let good_args = format!(
         r#"{{"path":"{}"}}"#,
         readable.to_string_lossy().replace('\\', "/")
@@ -213,7 +213,11 @@ async fn a_truncated_tool_call_is_dropped_and_named_by_the_host_fact() {
     // The complete call ran normally and the half-written one never did.
     assert_eq!(msgs[2].role.as_str(), "tool");
     assert_eq!(msgs[2].tool_call_id, "call_1");
-    assert!(msgs[2].content.contains("ok"));
+    assert!(
+        msgs[2].content.contains("the-readable-body"),
+        "{}",
+        msgs[2].content
+    );
     // The host fact rides the round tail, after the tool results (Go: the
     // recordTruncationFact arm of runToolLoop — never between a tool
     // result and its call).

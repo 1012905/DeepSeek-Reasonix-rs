@@ -11,10 +11,14 @@ use reasonix_contract::eventwire::event::Event;
 use reasonix_contract::memory_recall::MemoryRecallAudit;
 
 /// Consumes a turn's events. `emit` must not block indefinitely.
+///
+/// `record_memory_recall` has no default: a wrapper that forgets to forward
+/// it must not compile, and a terminal sink that drops it says so where the
+/// decision is made.
 pub trait Sink: Send + Sync {
     fn emit(&self, e: Event);
 
-    fn record_memory_recall(&self, _a: MemoryRecallAudit) {}
+    fn record_memory_recall(&self, a: MemoryRecallAudit);
 }
 
 /// Adapts a plain function (Go `FuncSink`).
@@ -30,6 +34,8 @@ impl<F: Fn(Event) + Send + Sync> Sink for FuncSink<F> {
     fn emit(&self, e: Event) {
         (self.0)(e);
     }
+
+    fn record_memory_recall(&self, _a: MemoryRecallAudit) {}
 }
 
 /// Drops every event (Go `Discard`).
@@ -37,6 +43,8 @@ pub struct Discard;
 
 impl Sink for Discard {
     fn emit(&self, _e: Event) {}
+
+    fn record_memory_recall(&self, _a: MemoryRecallAudit) {}
 }
 
 /// Wire names of the event kinds this crate emits (Go `eventwire/kinds.go`;

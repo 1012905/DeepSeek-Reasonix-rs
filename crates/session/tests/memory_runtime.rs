@@ -7,6 +7,7 @@ use reasonix_agent::approval::{ApprovalConfig, mode};
 use reasonix_agent::config::AgentConfig;
 use reasonix_agent::sink::{Sink, kind};
 use reasonix_contract::eventwire::event::Event;
+use reasonix_contract::memory_recall::MemoryRecallAudit;
 use reasonix_provider::config::{ClientConfig, build_client};
 use reasonix_session::memory::FilesystemMemoryStore;
 use reasonix_session::turns::{TurnController, TurnControllerParts};
@@ -198,6 +199,8 @@ impl Sink for Recorder {
     fn emit(&self, event: Event) {
         self.events.lock().expect("events").push(event);
     }
+
+    fn record_memory_recall(&self, _a: MemoryRecallAudit) {}
 }
 
 async fn controller(

@@ -72,6 +72,9 @@ pub struct WriteHooks {
 /// unconfined. An unresolvable target passes: the caller's normal error path
 /// handles it, mimicking the tmpfs semantics the bubblewrap sandbox provides.
 pub fn confine_read(forbid_roots: &[String], target: &str) -> bool {
+    if denies_everything(forbid_roots) {
+        return true;
+    }
     let protect = secretpaths::protect_sensitive_files();
     let credentials = PROTECT_CREDENTIAL_FILES;
     if forbid_roots.is_empty() && !protect && !credentials {
@@ -87,6 +90,9 @@ pub fn confine_read(forbid_roots: &[String], target: &str) -> bool {
 /// `confineRead` for a path already free of symlinks (confine.go
 /// `confineResolved`).
 pub fn confine_resolved(forbid_roots: &[String], abs: &str, protect: bool) -> bool {
+    if denies_everything(forbid_roots) {
+        return true;
+    }
     if credential_read_path(abs) {
         return true;
     }
@@ -94,6 +100,15 @@ pub fn confine_resolved(forbid_roots: &[String], abs: &str, protect: bool) -> bo
         return true;
     }
     forbid_roots.iter().any(|r| within_fold(r, abs))
+}
+
+/// The marker [`real_forbid_roots`] binds for an entry it could not resolve.
+/// It is not a path — no target sits under it — so the deny checks read it as
+/// "this policy denies everything" instead of comparing it.
+pub const FORBID_UNRESOLVED: &str = "\u{0}forbid-unresolved";
+
+fn denies_everything(forbid_roots: &[String]) -> bool {
+    forbid_roots.iter().any(|r| r == FORBID_UNRESOLVED)
 }
 
 fn sensitive_read_path(abs: &str) -> bool {
@@ -245,6 +260,17 @@ pub fn real_read_roots(roots: &[String]) -> Vec<String> {
         return vec![format!("{}\u{0}unresolved", pathgo::separator())];
     }
     resolved
+}
+
+/// Deny-side roots. An entry the host cannot resolve is a protection it
+/// cannot clear, so dropping it would turn a configured deny rule into an
+/// absent one; [`FORBID_UNRESOLVED`] stands in and the deny checks refuse
+/// every read under a policy carrying it.
+pub fn real_forbid_roots(roots: &[String]) -> Vec<String> {
+    roots
+        .iter()
+        .map(|r| real_path(r).unwrap_or_else(|_| FORBID_UNRESOLVED.to_owned()))
+        .collect()
 }
 
 /// confine.go `confine`: an error when target resolves outside every root.

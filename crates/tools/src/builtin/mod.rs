@@ -82,10 +82,10 @@ pub use bashrun::{
 };
 pub use codeindex::CodeIndexTool;
 pub use confine::{
-    CODE_READ_OUTSIDE_SCOPE, ManagedConfigHook, SessionDataGuardHook, SessionTempSource,
-    WriteHooks, confine, confine_opened, confine_read, confine_resolved, confine_scope,
-    confine_write, read_outside_scope, real_path, real_read_roots, real_roots, under_session_temp,
-    within, within_fold,
+    CODE_READ_OUTSIDE_SCOPE, FORBID_UNRESOLVED, ManagedConfigHook, SessionDataGuardHook,
+    SessionTempSource, WriteHooks, confine, confine_opened, confine_read, confine_resolved,
+    confine_scope, confine_write, read_outside_scope, real_forbid_roots, real_path,
+    real_read_roots, real_roots, under_session_temp, within, within_fold,
 };
 pub use deleterange::DeleteRangeTool;
 pub use deletesymbol::DeleteSymbolTool;
@@ -183,7 +183,7 @@ pub fn confine_readers_in(
     forbid_roots: &[String],
     read_roots: &[String],
 ) -> Vec<Arc<dyn Tool>> {
-    let rs = real_roots(forbid_roots);
+    let rs = real_forbid_roots(forbid_roots);
     let rr = real_read_roots(read_roots);
     let wd = work_dir.to_owned();
     vec![
