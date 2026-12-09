@@ -14,6 +14,9 @@ use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
+use reasonix_contract::event::{
+    DomainEvent, Kind, Payload, TextDelta, ToolProgress as ProgressFrame,
+};
 use reasonix_contract::eventwire::event::Event;
 use reasonix_contract::eventwire::tool::Tool;
 
@@ -77,29 +80,30 @@ struct CoalesceState {
 /// never merge into another's (Go `deltaKey`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 struct DeltaKey {
-    kind: String,
+    kind: Option<Kind>,
     source: String,
     tool_id: String,
 }
 
 impl DeltaKey {
-    /// Rebuilds the merged event from the key and the accumulated payload.
+    /// Rebuilds the merged event from the key and the accumulated payload,
+    /// through the internal kind switch like any other producer.
     fn event(&self, payload: String) -> Event {
-        let mut e = Event {
-            kind: self.kind.clone(),
-            source: self.source.clone(),
-            ..Event::default()
-        };
-        if self.kind == "tool_progress" {
-            e.tool = Some(Tool {
+        let kind = self.kind.expect("a buffered delta names a known kind");
+        let chunk = match kind {
+            Kind::Text => Payload::Text(TextDelta { text: payload }),
+            Kind::Reasoning => Payload::Reasoning(TextDelta { text: payload }),
+            Kind::CompactionProgress => Payload::CompactionProgress(TextDelta { text: payload }),
+            Kind::ToolProgress => Payload::ToolProgress(ProgressFrame {
                 id: self.tool_id.clone(),
+                channel: String::new(),
                 output: payload,
-                ..Tool::default()
-            });
-        } else {
-            e.text = payload;
-        }
-        e
+            }),
+            _ => unreachable!("stream_delta admits only delta kinds"),
+        };
+        DomainEvent::new(chunk)
+            .with_source(self.source.clone())
+            .into_wire()
     }
 }
 
@@ -108,8 +112,9 @@ impl DeltaKey {
 /// sub-agent's status channel sets name, parentId and a rate — fails the
 /// zero-probe, as does any event carrying an extra field.
 fn stream_delta(e: &Event) -> Option<(DeltaKey, String)> {
+    let kind = Kind::from_wire_name(&e.kind)?;
     let mut key = DeltaKey {
-        kind: e.kind.clone(),
+        kind: Some(kind),
         source: e.source.clone(),
         tool_id: String::new(),
     };
@@ -117,12 +122,12 @@ fn stream_delta(e: &Event) -> Option<(DeltaKey, String)> {
     probe.source = String::new();
     let payload;
     let mut probe_tool = false;
-    match e.kind.as_str() {
-        "text" | "reasoning" | "compaction_progress" => {
+    match kind {
+        Kind::Text | Kind::Reasoning | Kind::CompactionProgress => {
             payload = e.text.clone();
             probe.text = String::new();
         }
-        "tool_progress" => {
+        Kind::ToolProgress => {
             let tool = e.tool.as_ref()?;
             key.tool_id = tool.id.clone();
             payload = tool.output.clone();
@@ -134,7 +139,7 @@ fn stream_delta(e: &Event) -> Option<(DeltaKey, String)> {
         }
         _ => return None,
     }
-    if payload.is_empty() || (e.kind == "tool_progress" && key.tool_id.is_empty()) {
+    if payload.is_empty() || (kind == Kind::ToolProgress && key.tool_id.is_empty()) {
         return None;
     }
     // The zero probe (Go `Event{Kind: e.Kind}`). The wire models a tool frame
