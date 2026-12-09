@@ -763,6 +763,8 @@ pub(crate) mod testing {
         fn emit(&self, e: Event) {
             self.events.lock().expect("recorder lock").push(e);
         }
+
+        fn record_memory_recall(&self, _a: reasonix_contract::memory_recall::MemoryRecallAudit) {}
     }
 }
 

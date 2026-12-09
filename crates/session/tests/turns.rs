@@ -144,6 +144,8 @@ impl Sink for RunningAtDone {
             *self.running.lock().expect("running lock") = Some(running);
         }
     }
+
+    fn record_memory_recall(&self, _a: MemoryRecallAudit) {}
 }
 
 #[derive(Default)]
@@ -162,6 +164,8 @@ impl Sink for CancelAtDone {
                 Some(controller.cancel_requested());
         }
     }
+
+    fn record_memory_recall(&self, _a: MemoryRecallAudit) {}
 }
 
 /// One controller over the canned endpoint with the standard fixtures.
@@ -271,9 +275,13 @@ async fn a_cancelled_provider_turn_keeps_its_projection_without_repeating_the_au
         let ctrl = ctrl.clone();
         async move { ctrl.submit("Explain the quartz cache").await }
     });
-    while recorder.recalls.lock().expect("recalls").is_empty() {
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while recorder.recalls.lock().expect("recalls").is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the memory recall never reached the sink");
     ctrl.cancel();
     assert!(first.await.expect("join").expect("turn").cancelled);
     assert_eq!(recorder.recalls.lock().expect("recalls").len(), 1);

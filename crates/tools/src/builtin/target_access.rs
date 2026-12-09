@@ -22,7 +22,7 @@ use crate::abi::{
 use crate::builtin::confine::SessionTempSource;
 use crate::builtin::confine::WriteHooks;
 use crate::builtin::confine::{
-    ManagedConfigHook, SessionDataGuardHook, confine_write, real_read_roots, real_roots,
+    ManagedConfigHook, SessionDataGuardHook, confine_write, real_forbid_roots, real_read_roots,
 };
 use crate::builtin::editsource::check_read_target_access;
 use crate::refusal::Refusal;
@@ -93,7 +93,7 @@ impl TargetAccessCheck {
         Self {
             write_roots,
             read_roots: real_read_roots(&read_roots),
-            forbid_read_roots: real_roots(&forbid_read_roots),
+            forbid_read_roots: real_forbid_roots(&forbid_read_roots),
             session_guard,
             managed_config: None,
             session_temp: None,
