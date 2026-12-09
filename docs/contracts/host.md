@@ -342,7 +342,7 @@ No intentional breaks in this area. Notes for the Rust implementation:
 | HOST-025 | Host | Launch workspace: userChoseDir rules, remembered fallback, auto created last, never home | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §6.1 |
 | HOST-026 | Host | serve-workspaces.json: launch project wins over remembered order | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §6.1 |
 | HOST-027 | Host | Kernel language: top-level language + REASONIX_SYSTEM_LANG matrix; /appearance live-switch | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §6.2 |
-| HOST-028 | Host | Telemetry consent: strict user-config re-read per ping; project config cannot enable; AllowMarketInstallReport release-only | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §6.3 |
+| HOST-028 | Host | Telemetry consent: strict user-config re-read per ping; project config cannot enable; AllowMarketInstallReport release-only | apps/reasonix-studio-host | done | telemetry reporter + local-endpoint tests (LEDGER HOST-028, 2026-12-09) |
 | HOST-029 | Host | Tray: IconLive re-read (DesktopTray != off); fold from tracker; ApplyTrayPrefs noop | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §6.4 |
 | HOST-030 | Host | Notifications wrap every runtime live; disk watch says a low volume once, honours both switches, 5 min cadence | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §6.5 |
 | HOST-031 | Host | Install/update typed-nil guards: nil unless version+exe+pid stated; layout follows stated application | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §6.6 |

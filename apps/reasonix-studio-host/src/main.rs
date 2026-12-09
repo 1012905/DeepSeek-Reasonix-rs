@@ -21,6 +21,7 @@ mod lease;
 mod phases;
 mod precedence;
 mod shell;
+mod telemetry;
 
 use lastline::LastLine;
 use std::io::Write;
@@ -266,7 +267,24 @@ async fn host_run(
         p.mark(phases::ANNOUNCE);
     }
 
-    match reasonix_assembly::host::serve_until(boot, cancel.cancelled_owned()).await {
+    // The reporter starts only after the shell has its handshake: a slow ingest
+    // must never sit between the parent and the origin/token it is waiting for.
+    let telemetry = telemetry::start(telemetry::Options::production(
+        boot.consent.clone(),
+        reasonix_assembly::host_telemetry::user_config_path(),
+        reasonix_assembly::host_telemetry::telemetry_state_dir(),
+        kernel_version().to_owned(),
+        {
+            let log = log.clone();
+            Arc::new(move |msg: &str| log_line(&log, msg))
+        },
+    ));
+
+    let served = reasonix_assembly::host::serve_until(boot, cancel.cancelled_owned()).await;
+    if let Some(telemetry) = telemetry {
+        telemetry.shutdown().await;
+    }
+    match served {
         Ok(()) => 0,
         Err(e) => {
             log_line(&log, &e.to_string());

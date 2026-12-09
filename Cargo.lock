@@ -1381,13 +1381,20 @@ dependencies = [
 name = "reasonix-studio-host"
 version = "1.0.3"
 dependencies = [
+ "bytes",
  "getrandom 0.3.4",
+ "http-body",
+ "hyper",
+ "hyper-util",
  "reasonix-assembly",
+ "rustls",
  "serde",
  "serde_json",
  "thiserror",
  "tokio",
+ "tokio-rustls",
  "tokio-util",
+ "webpki-roots",
 ]
 
 [[package]]
