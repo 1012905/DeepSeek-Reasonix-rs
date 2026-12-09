@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - studio
+      - main
     paths:
       - '.github/workflows/update-star-history.yml'
       - 'scripts/update-star-history.mjs'

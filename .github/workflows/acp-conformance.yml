@@ -8,7 +8,7 @@ name: acp-conformance
 # conformance.test.mjs and run for real again once session/prompt answers.
 on:
   pull_request:
-    branches: [studio]
+    branches: [main]
     paths:
       - "tests/acp-conformance/**"
       - ".github/workflows/acp-conformance.yml"

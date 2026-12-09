@@ -5,16 +5,16 @@ name: CI
 # studio-tauri.yml.
 on:
   push:
-    branches: [studio]
+    branches: [main]
   pull_request:
-    branches: [studio]
+    branches: [main]
 
 permissions:
   contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/studio' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
 
 jobs:
   # Cheap path gate for pull requests. PRs confined to docs/release-notes
@@ -155,7 +155,7 @@ jobs:
     steps:
       - name: retired
         run: |
-          echo "race: retired with the Go tree; no Rust -race equivalent. Disposition: https://github.com/1012905/DeepSeek-Reasonix-rs/blob/studio/docs/parity/GO-REMOVAL.md"
+          echo "race: retired with the Go tree; no Rust -race equivalent. Disposition: https://github.com/1012905/DeepSeek-Reasonix-rs/blob/main/docs/parity/GO-REMOVAL.md"
 
   # Retired with the Go tree: the Go SDK stops being published. The per-OS
   # check names stay as required-context stubs; each leg prints the
@@ -171,7 +171,7 @@ jobs:
     steps:
       - name: retired
         run: |
-          echo "sdk: retired with the Go tree; the Go SDK stops being published. Disposition: https://github.com/1012905/DeepSeek-Reasonix-rs/blob/studio/docs/parity/GO-REMOVAL.md"
+          echo "sdk: retired with the Go tree; the Go SDK stops being published. Disposition: https://github.com/1012905/DeepSeek-Reasonix-rs/blob/main/docs/parity/GO-REMOVAL.md"
 
   lint:
     needs: changes
@@ -238,4 +238,4 @@ jobs:
     steps:
       - name: retired
         run: |
-          echo "govulncheck: retired with the Go tree; the Rust advisory scan follows once the dependency graph is clean. Disposition: https://github.com/1012905/DeepSeek-Reasonix-rs/blob/studio/docs/parity/GO-REMOVAL.md"
+          echo "govulncheck: retired with the Go tree; the Rust advisory scan follows once the dependency graph is clean. Disposition: https://github.com/1012905/DeepSeek-Reasonix-rs/blob/main/docs/parity/GO-REMOVAL.md"
