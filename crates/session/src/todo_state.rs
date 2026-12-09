@@ -14,6 +14,7 @@ use std::sync::Mutex;
 
 use reasonix_agent::sink::Sink;
 use reasonix_contract::eventwire::event::Event;
+use reasonix_contract::memory_recall::MemoryRecallAudit;
 use reasonix_contract::provider::{Message, Role};
 use reasonix_tools::builtin::plan_evidence::{
     TodoItem, advance_serial_todo, match_step, match_step_id, todo_status,
@@ -173,6 +174,10 @@ impl Sink for TodoSink {
     fn emit(&self, event: Event) {
         self.tracker.observe_event(&event);
         self.inner.emit(event);
+    }
+
+    fn record_memory_recall(&self, audit: MemoryRecallAudit) {
+        self.inner.record_memory_recall(audit);
     }
 }
 
