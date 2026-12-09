@@ -139,3 +139,45 @@ async fn a_bound_policy_admits_the_write_under_its_roots() {
     let written = std::fs::read_to_string(&target).expect("the admitted call wrote the file");
     assert_eq!(written, "admitted");
 }
+
+/// A directory link under another name, so one directory answers to two
+/// spellings on every platform (`/var` vs `/private/var`, an 8.3 short name
+/// vs its long form).
+fn dir_link(target: &std::path::Path, link: &std::path::Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(target, link).unwrap();
+}
+
+/// The bound root and the write target name one directory under two
+/// spellings; admission decides on the directory, not on the spelling.
+#[tokio::test]
+async fn a_bound_policy_admits_a_root_spelled_through_a_link() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let workspace = dir.path().join("proj");
+    let alias = dir.path().join("alias");
+    std::fs::create_dir_all(&workspace).unwrap();
+    dir_link(&workspace, &alias);
+    let target = alias.join("note.txt");
+    let base = one_write_round(&write_call(&target, "admitted")).await;
+    let Fixture { agent, session, .. } = fixture(&base, writer_registry(&workspace)).await;
+    agent.set_target_access(Arc::new(AssembledCheck(TargetAccessCheck::new(
+        vec![alias.to_string_lossy().into_owned()],
+        Vec::new(),
+        Vec::new(),
+        None,
+    ))));
+
+    agent.run("write the note").await.expect("turn");
+
+    let msgs = session.snapshot();
+    assert!(
+        msgs[2].tool_failure.is_none(),
+        "a root reached through a link names the directory it resolves to: {}",
+        msgs[2].content
+    );
+    let written = std::fs::read_to_string(workspace.join("note.txt"))
+        .expect("the admitted call wrote through the link");
+    assert_eq!(written, "admitted");
+}
