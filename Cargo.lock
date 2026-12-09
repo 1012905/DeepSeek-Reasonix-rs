@@ -1208,6 +1208,7 @@ dependencies = [
  "hyper-util",
  "reasonix-contract",
  "reasonix-core",
+ "reasonix-provider",
  "regex",
  "ring",
  "rustls",
