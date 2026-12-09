@@ -24,6 +24,22 @@ fn wire(root: &tempfile::TempDir) -> WireEnv {
     WireEnv::new(root.path().to_string_lossy().into_owned())
 }
 
+/// The directory a spelling names, in the form a declared write path carries:
+/// resolved to the physical directory, without Windows' verbatim `\\?\`
+/// prefix. `canonical_write_path` resolves existing ancestors, so a root
+/// reached through `/var` vs `/private/var` or an 8.3 short name vs its long
+/// form declares the directory and not the spelling the caller happened to
+/// use; the writers themselves keep the caller's spelling for what they write.
+fn physical(path: &std::path::Path) -> std::path::PathBuf {
+    let resolved = std::fs::canonicalize(path).expect("resolvable directory");
+    std::path::PathBuf::from(
+        resolved
+            .to_string_lossy()
+            .trim_start_matches(r"\\?\")
+            .to_owned(),
+    )
+}
+
 #[test]
 fn assembled_readers_declare_the_workspace_root_and_local_read_reach() {
     // Go `workspaceRoots` behind every reader's `RootsFor`: the call acts
@@ -87,7 +103,7 @@ fn assembled_writers_declare_the_paths_they_will_write_before_running() {
     let dir = workspace();
     let env = wire(&dir);
     let assembled = assemble_tools_with_env(&env);
-    let target = dir.path().join("src").join("main.rs");
+    let target = physical(dir.path()).join("src").join("main.rs");
 
     for name in [
         "write_file",
@@ -122,8 +138,9 @@ fn assembled_writers_declare_the_paths_they_will_write_before_running() {
     }
 
     // The move tool declares both targets, source first (Go `movePaths`).
-    let source = dir.path().join("a.txt").to_string_lossy().into_owned();
-    let destination = dir.path().join("b.txt").to_string_lossy().into_owned();
+    let real = physical(dir.path());
+    let source = real.join("a.txt").to_string_lossy().into_owned();
+    let destination = real.join("b.txt").to_string_lossy().into_owned();
     let declared = assembled
         .declared_write_paths(
             "move_file",
@@ -133,6 +150,55 @@ fn assembled_writers_declare_the_paths_they_will_write_before_running() {
         .expect("move_file declares its writes")
         .expect("both targets resolve");
     assert_eq!(declared, vec![source, destination]);
+}
+
+#[test]
+fn writers_declare_the_directory_the_root_resolves_to_under_two_spellings() {
+    // The workspace root is bound through a link, so the root and the
+    // directory it names are two spellings of one directory. A declaration
+    // compared against the root's own spelling passes only where the machine
+    // has no alias (`/var` vs `/private/var`, an 8.3 short name vs its long
+    // form); under an alias it must answer for the directory, not the
+    // spelling.
+    let dir = workspace();
+    let real = dir.path().join("real");
+    let alias = dir.path().join("alias");
+    std::fs::create_dir_all(&real).unwrap();
+    dir_link(&real, &alias);
+    let target = physical(&real).join("src").join("main.rs");
+    assert_ne!(
+        alias.join("src").join("main.rs"),
+        target,
+        "the link must give the directory a second spelling, or this asserts nothing"
+    );
+
+    let env = WireEnv::new(alias.to_string_lossy().into_owned());
+    let assembled = assemble_tools_with_env(&env);
+
+    for name in [
+        "write_file",
+        "edit_file",
+        "multi_edit",
+        "delete_range",
+        "delete_symbol",
+        "notebook_edit",
+    ] {
+        let args = json!({
+            "path": "src/main.rs",
+            "content": "fn main() {}\n",
+            "edits": [],
+            "new_string": "",
+        });
+        let declared = assembled
+            .declared_write_paths(name, &CallContext::new(), &args)
+            .unwrap_or_else(|| panic!("{name} must resolve its write target"))
+            .unwrap_or_else(|message| panic!("{name}: {message}"));
+        assert_eq!(
+            declared,
+            vec![target.to_string_lossy().into_owned()],
+            "{name} declares the directory the root names, not the spelling it was bound under"
+        );
+    }
 }
 
 #[test]
