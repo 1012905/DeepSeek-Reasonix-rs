@@ -1,0 +1,41 @@
+# A v1-era `reasonix.toml` as the 1.x line wrote it: same tables, older
+# markers. Everything here is intentionally legacy — a retired MCP startup
+# tier, an alias spelling, a provider-wide currency name, a cleartext DoH
+# endpoint, and two keys/tables this build does not model. The import test
+# pins what survives and what is named before it is dropped.
+config_version = 5
+default_model = "gw/gpt-5"
+language = "zh"
+
+[ui]
+close_behavior = "tray"
+
+[desktop]
+currency = "CNY"
+
+[[providers]]
+name = "mimo-pro"
+kind = "openai"
+base_url = "https://relay.example/v1"
+api_key_env = "RELAY_KEY"
+models = ["mimo-v2.5-pro"]
+price = { input = 2.0, output = 4.0, currency = "RMB" }
+
+[[providers]]
+name = "gateway"
+api_base = "https://gw.example/v1"
+key_env = "GW_KEY"
+model = "gpt-5"
+chat_endpoint = "https://gw.example/chat"
+
+[[plugins]]
+name = "search"
+command = "npx -y search-mcp"
+tier = "always"
+
+[network]
+dns = ["1.1.1.1"]
+doh = "http://1.1.1.1/dns-query"
+
+[future]
+flag = true

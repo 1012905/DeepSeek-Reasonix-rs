@@ -10,6 +10,7 @@
 #![forbid(unsafe_code)]
 
 pub mod agentcomposition;
+pub mod event;
 pub mod gojson;
 pub mod provider;
 

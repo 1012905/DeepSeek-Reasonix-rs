@@ -6,7 +6,7 @@ name: dsh-plugin
 # stay manual and are listed in docs/DSH.md.
 on:
   pull_request:
-    branches: [studio]
+    branches: [main]
     paths:
       - "integrations/dsh-plugin/**"
       - "tests/dsh-plugin/**"

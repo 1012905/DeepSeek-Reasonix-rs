@@ -101,6 +101,77 @@ fn complete_protocol_lists_static_subcommand_candidates() {
     assert_eq!(out.stdout, "config\ncompletion\n");
 }
 
+/// The hidden protocol takes its dynamic candidates from the host-installed
+/// source (Go `runtimeCompletionValues`): model refs complete after `--model`
+/// and inline, session branch ids complete after a session flag.
+#[test]
+fn complete_protocol_uses_the_host_dynamic_source() {
+    use reasonix_cli::completion::{CompletionValues, ValueKind};
+
+    let env = CliEnv::pipe().with_completion(CompletionValues::new(|kind| match kind {
+        ValueKind::ModelValue => vec![
+            "deepseek/deepseek-chat".to_owned(),
+            "mimo/mimo-v2".to_owned(),
+        ],
+        ValueKind::SessionValue => vec!["alpha-session".to_owned(), "beta-session".to_owned()],
+        _ => Vec::new(),
+    }));
+    let run_env = |argv: &[&str]| {
+        let owned: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
+        reasonix_cli::dispatch(&owned, &info(), &env)
+    };
+
+    let out = run_env(&[
+        "completion",
+        "__complete",
+        "3",
+        "reasonix",
+        "run",
+        "--model",
+        "deep",
+    ]);
+    assert_eq!(out.code, 0);
+    assert_eq!(out.stdout, "deepseek/deepseek-chat\n");
+
+    let out = run_env(&["completion", "__complete", "1", "reasonix", "--model=mi"]);
+    assert_eq!(out.code, 0);
+    assert_eq!(out.stdout, "--model=mimo/mimo-v2\n");
+
+    let out = run_env(&["completion", "__complete", "2", "reasonix", "--resume", "b"]);
+    assert_eq!(out.code, 0);
+    assert_eq!(out.stdout, "beta-session\n");
+
+    // A value no candidate matches stays empty rather than echoing the prefix.
+    let out = run_env(&[
+        "completion",
+        "__complete",
+        "3",
+        "reasonix",
+        "run",
+        "--model",
+        "zz",
+    ]);
+    assert_eq!(out.code, 0);
+    assert!(out.stdout.is_empty());
+}
+
+/// Without a host source the dynamic slices stay empty; the static tree still
+/// answers, so a bare `__complete` remains usable.
+#[test]
+fn complete_protocol_without_a_host_source_keeps_dynamic_slices_empty() {
+    let out = run(&[
+        "completion",
+        "__complete",
+        "3",
+        "reasonix",
+        "run",
+        "--model",
+        "deep",
+    ]);
+    assert_eq!(out.code, 0);
+    assert!(out.stdout.is_empty());
+}
+
 /// `__complete` is intercepted before shell matching: it never emits a
 /// completion script, and a missing cword answers usage exit 2.
 #[test]

@@ -235,6 +235,115 @@ pub fn writes_named_paths(tool: &dyn Tool) -> bool {
         .is_some_and(|w| w.writes_named_paths())
 }
 
+/// A tool whose call reads one path named by its arguments (Go
+/// `tool.ReadTargeter`). Readers with a single cheap target implement it; a
+/// search that scans many files does not, and is checked through
+/// [`ReadPathResolver`] instead.
+pub trait ReadTargeter: Capability {
+    /// The path a call with `args` reads, or an empty string when the
+    /// arguments name none.
+    fn read_target(&self, args: &Value) -> String;
+}
+
+/// The path this call reads, or an empty string when the tool declares none
+/// (Go `reader.ReadTarget(args)`).
+pub fn read_target_of(tool: &dyn Tool, args: &Value) -> String {
+    tool.capabilities()
+        .get::<dyn ReadTargeter>()
+        .map_or_else(String::new, |r| r.read_target(args))
+}
+
+/// A [`ReadTargeter`] over one argument name — the shape `read_file` and
+/// `grep` declare (Go `pathArg(args, "path")`).
+pub struct SinglePathReadTarget {
+    pub key: &'static str,
+}
+
+impl Capability for SinglePathReadTarget {}
+
+impl ReadTargeter for SinglePathReadTarget {
+    fn read_target(&self, args: &Value) -> String {
+        args.get(self.key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    }
+}
+
+/// A writer whose target paths can be resolved before the call runs (Go
+/// `tool.WritePathResolver`). The admission check asks this *before* hooks and
+/// source reads, so a call can be refused for a path it would have written
+/// without running at all. An `Err` means the call cannot say which paths it
+/// targets — the checker refuses rather than guessing a whole-workspace lease.
+pub trait WritePathResolver: Capability {
+    fn write_paths(&self, args: &Value) -> Result<Vec<String>, String>;
+}
+
+/// The paths this writer would write, or `None` when the tool is no such
+/// writer. `Some(Err(_))` is the "cannot say" case (Go's `(nil, err)`).
+pub fn write_paths_of(tool: &dyn Tool, args: &Value) -> Option<Result<Vec<String>, String>> {
+    tool.capabilities()
+        .get::<dyn WritePathResolver>()
+        .map(|w| w.write_paths(args))
+}
+
+/// A writer that separates the paths it must read (the existing file an edit
+/// rewrites, the source of a move) from the ones it only writes (Go
+/// `tool.ReadPathResolver`). Writers without it conservatively require read
+/// access to every write target.
+pub trait ReadPathResolver: Capability {
+    fn read_paths(&self, ctx: &CallContext, args: &Value) -> Result<Vec<String>, String>;
+}
+
+/// The paths this call reads, or `None` when the tool declares none (Go
+/// `reader.ReadPaths(ctx, args)`).
+pub fn read_paths_of(
+    tool: &dyn Tool,
+    ctx: &CallContext,
+    args: &Value,
+) -> Option<Result<Vec<String>, String>> {
+    tool.capabilities()
+        .get::<dyn ReadPathResolver>()
+        .map(|r| r.read_paths(ctx, args))
+}
+
+/// A [`ReadPathResolver`] over one argument name: the existing file an edit
+/// rewrites, the source of a move (Go `writeFile.ReadPaths`,
+/// `moveFile.ReadPaths`). A missing argument reads nothing.
+pub struct SinglePathReadPaths {
+    pub key: &'static str,
+}
+
+impl Capability for SinglePathReadPaths {}
+
+impl ReadPathResolver for SinglePathReadPaths {
+    fn read_paths(&self, _ctx: &CallContext, args: &Value) -> Result<Vec<String>, String> {
+        let path = args
+            .get(self.key)
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if path.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(vec![path.to_owned()])
+    }
+}
+
+/// A writer that renames the read-policy refusal for its own action: an edit
+/// that may not read the file it overwrites says "cannot overwrite", not
+/// "cannot read" (Go `tool.ReadRefusalFormatter`).
+pub trait ReadRefusalFormatter: Capability {
+    fn format_read_refusal(&self, refusal: Refusal) -> Refusal;
+}
+
+/// The formatter's refusal when the tool has one, the original otherwise.
+pub fn format_read_refusal(tool: &dyn Tool, refusal: Refusal) -> Refusal {
+    match tool.capabilities().get::<dyn ReadRefusalFormatter>() {
+        Some(formatter) => formatter.format_read_refusal(refusal),
+        None => refusal,
+    }
+}
+
 /// The change a call would make, for display and preimage capture. Read-only
 /// tools preview nothing: there is no write to approve.
 pub fn preview_change(

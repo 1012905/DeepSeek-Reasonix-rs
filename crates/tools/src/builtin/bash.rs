@@ -24,9 +24,10 @@ use super::bash_pipestatus::PipeStatusProbe;
 use super::bashrun::{CancelToken, RunError, go_duration_text, run_foreground};
 use super::confine::SessionTempSource;
 use super::grep::timeout as tool_timeout;
-use crate::abi::{CallContext, Tool, ToolResult};
+use crate::abi::{CallContext, CapabilitySet, Tool, ToolResult};
 use crate::progress::progress_from;
 use crate::refusal::Refusal;
+use crate::roots::{RootUser, WorkspaceRoots};
 use crate::shell::DetailedExecutor;
 use crate::shell::{
     DetailedResult, MutationRisk, ShellExecution, ShellName, ShellPhase, ShellState, ShellVersion,
@@ -730,6 +731,15 @@ impl Tool for BashTool {
         // are all reachable). Conservative even when a particular command
         // happens to be read-only — the batch decision cannot tell.
         false
+    }
+
+    fn capabilities(&self) -> CapabilitySet {
+        CapabilitySet::default().with(
+            "roots",
+            Arc::new(WorkspaceRoots {
+                work_dir: self.work_dir.clone(),
+            }) as Arc<dyn RootUser>,
+        )
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

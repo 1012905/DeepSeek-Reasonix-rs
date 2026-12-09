@@ -50,12 +50,9 @@ pub enum UpgradeError {
     /// The edit lock could not be taken, so another writer is in the file.
     #[error("lock config edits: {message}")]
     Lock { message: String },
-    /// The upgrade had to change a provider entry, and the save that preserves
-    /// a table this model does not carry is the patched user save (CONFIG-030).
-    #[error(
-        "config {path:?}: the upgrade rewrites provider entries, which the patched user save does not carry yet"
-    )]
-    ProviderRewriteUnported { path: String },
+    /// The provider-key ledger could not be read or written.
+    #[error("provider key ledger: {message}")]
+    ProviderKeys { message: String },
     /// The upgraded document could not be written.
     #[error("save config {path:?}: {message}")]
     Save { path: String, message: String },
@@ -120,6 +117,18 @@ fn official_vendor_prices(
         }
     }
     prices
+}
+
+/// The vendor's current list prices for the models an import has to seed: the
+/// v1-era line left its custom MiMo entries unpriced, and a legacy entry that
+/// never declared a rate is meant to bill at the vendor's own table
+/// (load.go:1054 `applyLegacyMimoCatalog` fills `mimoDomesticPrices`).
+pub(crate) fn official_vendor_prices_for(
+    vendor: &str,
+    currency: &str,
+    models: &[&str],
+) -> BTreeMap<String, Pricing> {
+    official_vendor_prices(vendor, currency, models)
 }
 
 /// The official regional table a currency selects. Anything but a CNY spelling
@@ -375,20 +384,45 @@ fn reset_deep_seek_official_pricing(
     }
 }
 
+/// The in-memory price table speaks ISO codes. A file may carry the displayed
+/// symbol (the renderer writes `¥`), and a v1-era file may carry `RMB`, so a
+/// read folds both back to `CNY`; the writer renders the symbol again. Without
+/// this fold, an import written out and read back changes its currency spelling
+/// while meaning the same money.
+pub fn normalize_provider_price_currencies(c: &mut Config) {
+    for entry in &mut c.providers {
+        if let Some(price) = entry.price.as_mut() {
+            let code = normalize_currency(&price.currency);
+            if !code.is_empty() {
+                price.currency = code;
+            }
+        }
+        for price in entry.prices.values_mut() {
+            let code = normalize_currency(&price.currency);
+            if !code.is_empty() {
+                price.currency = code;
+            }
+        }
+    }
+}
+
 /// The v6 freeze: every entry states the currency its list prices are in, and
 /// the mode it is billed under, so a later display switch cannot move them.
 pub fn freeze_provider_billing_currencies(c: &mut Config) {
     for entry in &mut c.providers {
         if !entry.billing_currency.trim().is_empty() {
             entry.billing_currency = normalize_currency(&entry.billing_currency);
-            continue;
+        } else {
+            let frozen = entry.provider_billing_currency();
+            if !frozen.is_empty() {
+                entry.billing_currency = frozen;
+            } else if official_provider_kind(entry) == "deepseek" {
+                entry.billing_currency = "USD".to_owned();
+            }
         }
-        let frozen = entry.provider_billing_currency();
-        if !frozen.is_empty() {
-            entry.billing_currency = frozen;
-        } else if official_provider_kind(entry) == "deepseek" {
-            entry.billing_currency = "USD".to_owned();
-        }
+        // The mode is recorded even when the currency was already frozen: a
+        // rendered file that wrote only its currency must read back with the
+        // mode it bills under, or a re-import would not be idempotent.
         if entry.billing_mode.trim().is_empty() {
             entry.billing_mode = if is_mimo_token_plan_provider(entry) {
                 BILLING_MODE_SUBSCRIPTION_EQUIVALENT.to_owned()
@@ -514,96 +548,34 @@ pub fn apply_versioned_gates(c: &mut Config, from: i64) {
     c.config_version = LAST_UPGRADE_CONFIG_VERSION;
 }
 
-/// A TOML basic string. The values the ladder writes are ASCII, but a key this
-/// build once wrote with a different spelling must not become a parse error.
-fn quoted(value: &str) -> String {
-    let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
-    format!("\"{escaped}\"")
-}
-
-/// The keys the ladder owns at the top level and inside a plain table. A value
-/// the render no longer emits is dropped rather than written empty, which is how
-/// the reference's patched save treats a gone key.
-fn upgrade_document(body: &str, before: &Config, after: &Config) -> String {
-    let mut text = body.to_owned();
-    if after.config_version != before.config_version {
-        text = crate::surgery::replace_toml_top_level_field(
-            &text,
-            "config_version",
-            &format!("config_version = {}\n", after.config_version),
-        );
-    }
-    if after.sandbox.bash != before.sandbox.bash {
-        text = crate::surgery::upsert_toml_section_key(
-            &text,
-            "sandbox",
-            "bash",
-            &format!("bash = {}", quoted(&after.sandbox.bash)),
-        );
-    }
-    if after.agent.auto_plan != before.agent.auto_plan {
-        text = crate::surgery::upsert_toml_section_key(
-            &text,
-            "agent",
-            "auto_plan",
-            &format!("auto_plan = {}", quoted(&after.agent.auto_plan)),
-        );
-    }
-    if after.agent.auto_plan_classifier != before.agent.auto_plan_classifier {
-        text = if after.agent.auto_plan_classifier.is_empty() {
-            crate::surgery::remove_toml_section_key(&text, "agent", "auto_plan_classifier")
-        } else {
-            crate::surgery::upsert_toml_section_key(
-                &text,
-                "agent",
-                "auto_plan_classifier",
-                &format!(
-                    "auto_plan_classifier = {}",
-                    quoted(&after.agent.auto_plan_classifier)
-                ),
-            )
-        };
-    }
-    if after.billing.display_currency != before.billing.display_currency {
-        text = if after.billing.display_currency.is_empty() {
-            crate::surgery::remove_toml_section_key(&text, "billing", "display_currency")
-        } else {
-            crate::surgery::upsert_toml_section_key(
-                &text,
-                "billing",
-                "display_currency",
-                &format!(
-                    "display_currency = {}",
-                    quoted(&after.billing.display_currency)
-                ),
-            )
-        };
-    }
-    text
-}
-
-/// Reads, upgrades and writes one user config. `changed` says the file was
-/// rewritten.
-pub fn apply_versioned_upgrades(path: &Path, from: i64) -> Result<bool, UpgradeError> {
+/// Reads, upgrades and writes one user config through the edit-load chain
+/// (`applyVersionedUpgrades`, pricing.go:272-292): `LoadForEdit`, the gates,
+/// the version marker, `SaveTo`.
+pub fn apply_versioned_upgrades(
+    binding: &RootEnv,
+    path: &Path,
+    from: i64,
+) -> Result<bool, UpgradeError> {
     if from >= LAST_UPGRADE_CONFIG_VERSION {
         return Ok(false);
     }
-    let body = read_config_text(path)?;
-    let mut config = decode_config(path, &body)?;
-    let before = config.clone();
-    apply_versioned_gates(&mut config, from);
-    if before.providers != config.providers {
-        return Err(UpgradeError::ProviderRewriteUnported {
+    let mut config = Config::load_for_edit(path);
+    if let Some(unparsed) = config.unparsed() {
+        // A file that does not parse is never rewritten by an upgrade; the
+        // snapshot in memory stays a snapshot (LoadForEdit + SaveTo refuses).
+        return Err(UpgradeError::Decode {
             path: path.to_string_lossy().into_owned(),
+            message: unparsed.to_string(),
         });
     }
-    let upgraded = upgrade_document(&body, &before, &config);
-    crate::write::write_config_file(path, upgraded.as_bytes(), true).map_err(|error| {
-        UpgradeError::Save {
+    apply_versioned_gates(&mut config, from);
+    config.config_version = LAST_UPGRADE_CONFIG_VERSION;
+    config
+        .save_to_in(binding, path)
+        .map_err(|error| UpgradeError::Save {
             path: path.to_string_lossy().into_owned(),
             message: error.to_string(),
-        }
-    })?;
+        })?;
     Ok(true)
 }
 
@@ -613,8 +585,7 @@ pub fn apply_versioned_upgrades(path: &Path, from: i64) -> Result<bool, UpgradeE
 ///
 /// The order is the reference's: stat, lock, re-stat in case a first startup won
 /// the race, decode the header, apply the ladder, release the shipped desktop
-/// posture. `reconcileProviderKeys` — the provider-key ledger's own row — is not
-/// called yet, so the returned bool covers the two steps this crate owns.
+/// posture, reconcile the provider-key ledger.
 pub fn apply_user_config_upgrades_on_startup(
     binding: &RootEnv,
     path: &Path,
@@ -630,13 +601,19 @@ pub fn apply_user_config_upgrades_on_startup(
         return Ok(false);
     }
     let header = decode_config(path, &read_config_text(path)?)?;
-    let upgraded = apply_versioned_upgrades(path, header.config_version)?;
+    let upgraded = apply_versioned_upgrades(binding, path, header.config_version)?;
     let released = crate::posture::release_shipped_desktop_posture(path).map_err(|error| {
         UpgradeError::Posture {
             message: error.to_string(),
         }
     })?;
-    Ok(upgraded || released)
+    let declared =
+        crate::provider_kept_keys::reconcile_provider_keys(binding, path).map_err(|error| {
+            UpgradeError::ProviderKeys {
+                message: error.to_string(),
+            }
+        })?;
+    Ok(upgraded || released || declared)
 }
 
 /// statConfigPath: an absent file is an answer, not an error.
@@ -1132,7 +1109,8 @@ mod tests {
             &dir,
             "config_version = 6\ndefault_model = \"deepseek-flash\"\n",
         );
-        assert!(!apply_versioned_upgrades(&path, 6).expect("no upgrade"));
+        let home = binding(&dir);
+        assert!(!apply_versioned_upgrades(&home, &path, 6).expect("no upgrade"));
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
             "config_version = 6\ndefault_model = \"deepseek-flash\"\n"
@@ -1143,8 +1121,10 @@ mod tests {
     fn an_upgrade_writes_only_the_keys_the_ladder_changed() {
         let dir = scratch("scalar-write");
         let body = concat!(
+            "# a person's comment survives the ladder\n",
             "config_version = 4\n",
             "default_model = \"gateway/kept\"\n",
+            "future_key = \"untouched\"\n",
             "\n",
             "[agent]\n",
             "auto_plan = \"auto\"\n",
@@ -1161,41 +1141,112 @@ mod tests {
             "billing_mode = \"payg\"\n",
         );
         let path = config_in(&dir, body);
-        assert!(apply_versioned_upgrades(&path, 4).expect("upgrade"));
+        let home = binding(&dir);
+        assert!(apply_versioned_upgrades(&home, &path, 4).expect("upgrade"));
         let after = std::fs::read_to_string(&path).unwrap();
         assert!(after.contains("config_version = 6\n"));
-        assert!(after.contains("auto_plan = \"off\""));
+        // The v5 renderer drops both retired keys rather than writing the
+        // default, so an older binary also reads the manual-only default.
+        assert!(!after.contains("auto_plan"));
         assert!(!after.contains("auto_plan_classifier"));
-        assert!(after.contains("display_currency = \"CNY\""));
+        // The v6 gate's display currency is a normalized view of the raw
+        // `[desktop] currency`, which the patched save leaves in place.
         // Everything this build has no reason to touch keeps its bytes.
         assert!(after.contains("default_model = \"gateway/kept\""));
-        assert!(after.contains("max_steps = 40"));
+        assert!(after.contains("future_key = \"untouched\""));
+        assert!(after.contains("# a person's comment survives the ladder"));
+        // Retired step limits are stripped from a user save rather than carried
+        // as a setting nothing honours (preserve.go retiredUserConfigKeys).
+        assert!(
+            !after.contains("max_steps"),
+            "retired step limit kept:\n{after}"
+        );
         assert!(after.contains("currency = \"cny\""));
         assert!(after.contains("base_url = \"https://gateway.example.com/v1\""));
     }
 
     #[test]
-    fn a_provider_rewrite_refuses_rather_than_marking_the_version() {
-        // from < 3 resets the official DeepSeek table onto the entry. Writing a
-        // version marker over a file whose prices were not persisted would tell
-        // every later startup the ladder already ran.
+    fn a_provider_rewrite_persists_the_defaults_under_the_version_marker() {
+        // from < 3 resets the official DeepSeek table onto the entry. The version
+        // marker may only advance because the patched save carried the prices into
+        // the file (CONFIG-030's patch-then-verify), not just into memory.
         let dir = scratch("provider-write");
         let body = concat!(
             "config_version = 2\n",
+            "\n",
             "[[providers]]\n",
             "name = \"deepseek\"\n",
             "base_url = \"https://api.deepseek.com\"\n",
             "model = \"deepseek-flash\"\n",
+            "balance_format = \"deepseek\"\n",
         );
         let path = config_in(&dir, body);
-        let error = apply_versioned_upgrades(&path, 2).unwrap_err();
+        let home = binding(&dir);
+        assert!(apply_versioned_upgrades(&home, &path, 2).expect("upgrade"));
+        let after = std::fs::read_to_string(&path).unwrap();
+        assert!(after.contains("config_version = 6\n"));
         assert!(
-            matches!(error, UpgradeError::ProviderRewriteUnported { .. }),
-            "error = {error:?}"
+            after.contains("price = {"),
+            "the reset price must reach the file, got:\n{after}"
         );
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), body);
+        assert!(after.contains("balance_format = \"deepseek\""));
+        // The marker now stops a second run from resetting a price the person
+        // edited afterwards.
+        assert!(!apply_versioned_upgrades(&home, &path, 6).expect("already current"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), after);
     }
 
+    #[test]
+    fn the_startup_ladder_advances_every_version_below_six_and_stops() {
+        for from in 0..6 {
+            let dir = scratch(&format!("ladder-{from}"));
+            let body = format!(
+                "config_version = {from}\n\
+                 [desktop]\n\
+                 currency = \"cny\"\n\
+                 [[providers]]\n\
+                 name = \"deepseek\"\n\
+                 base_url = \"https://api.deepseek.com\"\n\
+                 model = \"deepseek-flash\"\n"
+            );
+            let path = config_in(&dir, &body);
+            let home = binding(&dir);
+            assert!(
+                apply_user_config_upgrades_on_startup(&home, &path).expect("ladder"),
+                "version {from} must advance"
+            );
+            let after = std::fs::read_to_string(&path).unwrap();
+            assert!(
+                after.contains("config_version = 6\n"),
+                "version {from} did not reach the top:\n{after}"
+            );
+            if from < DEEPSEEK_PRICING_RESET_CONFIG_VERSION {
+                assert!(
+                    after.contains("price = {"),
+                    "the v3 price reset was not persisted for version {from}:\n{after}"
+                );
+            }
+            // The ladder is one-shot: the marker stops a second run.
+            assert!(
+                !apply_user_config_upgrades_on_startup(&home, &path).expect("second run"),
+                "version {from} ran the ladder twice"
+            );
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), after);
+        }
+    }
+
+    #[test]
+    fn the_startup_ladder_writes_the_retired_auto_plan_default_once() {
+        let dir = scratch("ladder-auto-plan");
+        let body =
+            "config_version = 4\n[agent]\nauto_plan = \"auto\"\nauto_plan_classifier = \"small\"\n";
+        let path = config_in(&dir, body);
+        let home = binding(&dir);
+        assert!(apply_user_config_upgrades_on_startup(&home, &path).expect("ladder"));
+        let after = std::fs::read_to_string(&path).unwrap();
+        assert!(after.contains("config_version = 6\n"));
+        assert!(!after.contains("auto_plan"), "{after}");
+    }
     #[test]
     fn the_startup_chain_answers_nothing_for_a_file_that_is_not_there() {
         let dir = scratch("startup-absent");

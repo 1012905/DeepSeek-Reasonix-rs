@@ -616,6 +616,142 @@ async fn host_guard_rejects_a_rebound_host_when_auth_is_off() {
     assert_eq!(json["code"], crate::refuse::HOST_REJECTED);
 }
 
+/// A request the device gate has already marked as a paired device's.
+fn request_as_device(method: Method, path: &str) -> Request<Body> {
+    let mut request = axum::extract::Request::builder()
+        .method(method)
+        .uri(path)
+        .body(Body::empty())
+        .unwrap();
+    crate::reach::mark_device_reach(&mut request, "d1", 1);
+    request
+}
+
+// ROUTE-016's router-level point: the host-only table is judged before routing,
+// so a route this build has not mounted still answers the frozen 404 instead of
+// falling through to routeDefault or a 405.
+#[tokio::test]
+async fn a_device_is_refused_at_the_router_door_for_existing_and_unmounted_host_only_routes() {
+    let cases = [
+        (Method::GET, "/git/push"),
+        (Method::GET, "/feedback/board/me"),
+        (Method::GET, "/terminals"),
+        (Method::GET, "/terminals/shells"),
+        (Method::GET, "/terminals/t1/stream"),
+    ];
+    for (method, path) in cases {
+        let label = format!("{method} {path}");
+        let (status, json) = envelope_of(
+            oneshot(
+                router(RouterConfig::default()),
+                request_as_device(method, path),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{label} is host-only");
+        assert_eq!(json["code"], crate::refuse::DEVICE_HOST_ONLY, "{label}");
+        assert_eq!(json["error"], "a paired device cannot use this", "{label}");
+    }
+}
+
+// The door keeps the three reaches apart: the window's own route and the
+// pane's host-only routes refuse a device, while a kernel route still answers
+// it. The runtime dispatch repeats the host-only judgement for the pane prefix,
+// and a device asking for a kernel route there is forwarded (and only then
+// misses the runtime).
+#[tokio::test]
+async fn the_router_door_keeps_device_reach_off_the_window_and_the_pane_prefix() {
+    let r = router(RouterConfig::default());
+    let (status, json) = envelope_of(
+        oneshot(
+            r.clone(),
+            request_as_device(Method::GET, "/studio/versions"),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(json["code"], crate::refuse::DEVICE_HOST_ONLY);
+
+    let (status, json) = envelope_of(
+        oneshot(
+            r.clone(),
+            request_as_device(Method::GET, "/rt/r1/terminals"),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(json["code"], crate::refuse::DEVICE_HOST_ONLY);
+
+    let (status, json) =
+        envelope_of(oneshot(r.clone(), request_as_device(Method::GET, "/rt/r1/status")).await)
+            .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(json["code"], crate::refuse::NOT_FOUND);
+    assert_eq!(json["params"]["kind"], "runtime");
+
+    let response = oneshot(r, request_as_device(Method::GET, "/runtimes")).await;
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+// The update family is the capability's own: a host that owns no install
+// registers none of it, and a mounted family sits behind the same door.
+#[tokio::test]
+async fn the_update_family_answers_only_for_a_host_that_owns_an_install() {
+    let (status, json) = envelope_of(
+        oneshot(
+            router(RouterConfig::default()),
+            request_get("/update/install", None),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "a nil capability must not register the family"
+    );
+    assert_eq!(json["code"], crate::refuse::NO_RUNTIME_OPEN);
+
+    let state = tempdir();
+    let store =
+        crate::updater::store::FsStore::new(state.path().join("updates"), "9.9.9".to_owned())
+            .expect("install layout");
+    let updater = crate::updater::Updater::new(
+        crate::updater::UpdaterConfig::production("9.9.9".to_owned()),
+        store,
+    )
+    .expect("updater");
+    let r = router(RouterConfig {
+        token: "tkn".to_owned(),
+        updater: Some(updater),
+        ..RouterConfig::default()
+    });
+    let mut request = request_get("/update/install", None);
+    request.headers_mut().insert(
+        axum::http::header::COOKIE,
+        format!("{}=tkn", crate::gate::TOKEN_COOKIE)
+            .try_into()
+            .expect("a cookie value"),
+    );
+    let (status, json) = envelope_of(oneshot(r.clone(), request).await).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["phase"], "idle", "the progress projection: {json}");
+    assert_eq!(json["version"], "");
+
+    // A paired device never reaches the window's own routes, mounted or not.
+    let mut request = request_as_device(Method::POST, "/update/health");
+    request.headers_mut().insert(
+        axum::http::header::CONTENT_TYPE,
+        axum::http::HeaderValue::from_static("application/json"),
+    );
+    let (status, json) = envelope_of(oneshot(r, request).await).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(json["code"], crate::refuse::DEVICE_HOST_ONLY);
+}
+
 #[tokio::test]
 async fn watch_tree_writes_trigger_after_a_2xx_only() {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -981,4 +1117,27 @@ async fn adopted_runtime_emits_internal_events_to_sse_frames() {
         let event: Event = serde_json::from_value(frame.clone()).expect("replay frame decodes");
         assert_eq!(event.seq, i as i64 + 1);
     }
+}
+
+/// The open refusal for a decision-only wire reaches the boundary as the
+/// typed answers identity: 409 with the model's ref and both jobs, not the
+/// 500 catch-all.
+#[tokio::test]
+async fn a_decision_only_wire_is_a_409_answers_refusal() {
+    use reasonix_contract::provider::Answers;
+    let mapped = open_refusal(HubRefusal::AnswersMismatch {
+        model_ref: "vendor/planner".to_owned(),
+        has: Answers::Decision,
+        want: Answers::Chat,
+    });
+    let response = write_err(StatusCode::INTERNAL_SERVER_ERROR, &mapped);
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let raw = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .expect("body");
+    let json: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    assert_eq!(json["code"], "model.decision_only");
+    assert_eq!(json["params"]["model"], "vendor/planner");
+    assert_eq!(json["params"]["has"], "decision");
+    assert_eq!(json["params"]["want"], "chat");
 }

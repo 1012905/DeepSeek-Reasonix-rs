@@ -7,12 +7,18 @@
 //! sidecar's crash fails its streams — there is never a fallback to a
 //! different provider for a plugin ref.
 
+mod delivery;
+pub mod port;
 pub mod stream;
+
+pub use port::{ExtensionProvider, ExtensionProviders, ExtensionStream};
 
 use crate::dispatch::{ClientError, Slot};
 use crate::provider::{ProviderDescriptor, StreamChunkParams, StreamEndParams, StreamOpenParams};
 use crate::runtime::PublishGate;
+use delivery::Deliveries;
 use std::collections::BTreeMap;
+use std::fmt;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -99,6 +105,44 @@ pub enum Selection {
     Extension(ProviderHandle),
 }
 
+/// Why a provider stream could not be opened.
+#[derive(Debug)]
+pub enum OpenError {
+    /// No live sidecar connection serves the plugin.
+    Unavailable,
+    /// The owning sidecar ended unexpectedly.
+    Crashed { plugin: String },
+    /// The sidecar answered `accepted: false`.
+    Declined { plugin: String, stream_id: String },
+    /// The connection call itself failed; its typed reason travels untouched.
+    Client(ClientError),
+}
+
+impl fmt::Display for OpenError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unavailable => f.write_str("extension provider is unavailable"),
+            Self::Crashed { plugin } => write!(f, "extension sidecar {plugin} crashed"),
+            Self::Declined { plugin, stream_id } => {
+                write!(
+                    f,
+                    "extension {plugin} declined provider stream {stream_id:?}"
+                )
+            }
+            Self::Client(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for OpenError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Client(error) => Some(&**error),
+            _ => None,
+        }
+    }
+}
+
 enum CatalogSlot {
     Fetching,
     Fetched(Vec<ProviderDescriptor>),
@@ -112,6 +156,7 @@ pub struct Resolver {
     catalog: Mutex<BTreeMap<String, CatalogSlot>>,
     catalog_fetching: Condvar,
     streams: Mutex<stream::StreamTable>,
+    deliveries: Arc<Deliveries>,
     gate: Arc<PublishGate>,
 }
 
@@ -170,6 +215,7 @@ impl Resolver {
             catalog: Mutex::new(BTreeMap::new()),
             catalog_fetching: Condvar::new(),
             streams: Mutex::new(stream::StreamTable::default()),
+            deliveries: Arc::new(Deliveries::default()),
             gate: Arc::new(PublishGate::new()),
         })
     }
@@ -177,6 +223,11 @@ impl Resolver {
     /// The gate whose published generation decides which stream traffic is stale.
     pub fn gate(&self) -> &Arc<PublishGate> {
         &self.gate
+    }
+
+    /// The delivery queues the port streams pull from.
+    pub(crate) fn deliveries(&self) -> &Arc<Deliveries> {
+        &self.deliveries
     }
 
     /// The base catalog minus claim-replaced entries plus every reachable
@@ -294,22 +345,21 @@ impl Resolver {
 
     /// Opens a stream on the owning sidecar of a resolved handle.
     ///
-    /// The stream is registered before the open call returns, so a sidecar may
-    /// legitimately deliver chunks while `stream/open` is still in flight.
+    /// The stream and its delivery queue are registered before the open call
+    /// returns, so a sidecar may legitimately deliver chunks while
+    /// `stream/open` is still in flight.
     pub fn open(
         &self,
         handle: &ProviderHandle,
         request: crate::provider::ProviderRequest,
-    ) -> Result<String, ClientError> {
+    ) -> Result<String, OpenError> {
         let client = self
             .live_client(&handle.plugin_id)
-            .ok_or_else(|| std::io::Error::other("extension provider is unavailable"))?;
+            .ok_or(OpenError::Unavailable)?;
         if client.crashed() {
-            return Err(std::io::Error::other(format!(
-                "extension sidecar {} crashed",
-                handle.plugin_id
-            ))
-            .into());
+            return Err(OpenError::Crashed {
+                plugin: handle.plugin_id.clone(),
+            });
         }
         let stream_id = new_stream_id();
         let params = StreamOpenParams {
@@ -326,27 +376,21 @@ impl Resolver {
             .lock()
             .expect("stream mutex")
             .register(&stream_id);
+        self.deliveries.open(&stream_id);
         match client.stream_open(params) {
             Ok(true) => Ok(stream_id),
             Ok(false) => {
-                self.streams
-                    .lock()
-                    .expect("stream mutex")
-                    .remove(&stream_id);
+                self.forget_stream(&stream_id);
                 client.stream_cancel(&stream_id);
-                Err(std::io::Error::other(format!(
-                    "extension {} declined provider stream {stream_id:?}",
-                    handle.plugin_id
-                ))
-                .into())
+                Err(OpenError::Declined {
+                    plugin: handle.plugin_id.clone(),
+                    stream_id,
+                })
             }
             Err(err) => {
-                self.streams
-                    .lock()
-                    .expect("stream mutex")
-                    .remove(&stream_id);
+                self.forget_stream(&stream_id);
                 client.stream_cancel(&stream_id);
-                Err(err)
+                Err(OpenError::Client(err))
             }
         }
     }
@@ -365,17 +409,42 @@ impl Resolver {
         if self.gate.is_stale(generation) {
             return stream::Routing::Ignored(stream::Ignored::StaleGeneration);
         }
-        self.streams.lock().expect("stream mutex").chunk(params)
+        let routing = self.streams.lock().expect("stream mutex").chunk(params);
+        if let stream::Routing::Routed(routed) = &routing {
+            self.deliveries.push(&params.stream_id, routed);
+        }
+        routing
     }
 
     /// Routes one `stream/end`, freezing the terminal boundary.
     pub fn route_end(&self, params: &StreamEndParams) -> stream::Routing {
-        self.streams.lock().expect("stream mutex").end(params)
+        let routing = self.streams.lock().expect("stream mutex").end(params);
+        if let stream::Routing::Routed(routed) = &routing {
+            self.deliveries.push(&params.stream_id, routed);
+        }
+        routing
     }
 
     /// Fails every stream whose frozen boundary still misses a chunk.
-    pub fn expire_gaps(&self) -> Vec<stream::Routed> {
-        self.streams.lock().expect("stream mutex").expire_gaps()
+    pub fn expire_gaps(&self) -> Vec<(String, stream::Routed)> {
+        let expired = self.streams.lock().expect("stream mutex").expire_gaps();
+        for (stream_id, routed) in &expired {
+            self.deliveries.push(stream_id, routed);
+        }
+        expired
+    }
+
+    /// Stops one in-flight stream: routing, delivery, and the sidecar call.
+    pub fn cancel_stream(&self, plugin: &str, stream_id: &str) {
+        self.forget_stream(stream_id);
+        if let Some(client) = self.live_client(plugin) {
+            client.stream_cancel(stream_id);
+        }
+    }
+
+    fn forget_stream(&self, stream_id: &str) {
+        self.streams.lock().expect("stream mutex").remove(stream_id);
+        self.deliveries.close(stream_id);
     }
 
     fn live_client(&self, plugin: &str) -> Option<Arc<dyn ProviderClient>> {

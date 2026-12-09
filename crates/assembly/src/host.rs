@@ -22,8 +22,10 @@ pub struct HostBoot {
     pub token: String,
     pub router: axum::Router,
     pub page: Option<PathBuf>,
-    /// The tag the kernel catalogue speaks for this launch (host.md §6.2).
-    pub language: String,
+    /// The live kernel language handle (host.md §6.2): the tag this launch
+    /// resolved, and the cell `POST /appearance` switches in place so a running
+    /// host observes the new tag without a restart.
+    pub language: Arc<serve::appearance::KernelLanguage>,
     /// The setup-surface verdict for the listener this boot bound (host.md §4.3).
     pub provider_setup: ProviderSetup,
     /// The schedule ticker's gate for this launch (host.md §6.5).
@@ -31,10 +33,14 @@ pub struct HostBoot {
     /// What this launch may report (host.md §6.3).
     pub consent: crate::host_telemetry::StudioConsent,
     /// The desktop updater backing the `/studio/versions` and `/update/*`
-    /// routes; present on every production host launch.
+    /// routes; `None` — the typed nil — for a launch that stated no install,
+    /// which mounts none of them.
     pub updater: Option<Arc<serve::updater::Updater>>,
     /// Loopback ACP service for editor attach, when enabled in config.
     pub acp: Option<crate::host_acp::AcpServiceHandle>,
+    /// The launch's MCP surface (MCP-028/035): the stable per-server proxies,
+    /// the catalog gate, and the panes each catalog change is republished to.
+    pub mcp: Arc<crate::mcp_host::McpHostAssembly>,
 }
 
 pub struct HostBootOptions {
@@ -44,7 +50,8 @@ pub struct HostBootOptions {
     /// everything when this is empty.
     pub token: String,
     /// The shell's executable (host.md §1.2 `-studio-app`); empty for an
-    /// unpackaged launch.
+    /// unpackaged launch. The binary registers it as the modhost embedder
+    /// (`register_embedder`) before it calls this boot.
     pub app_exe: PathBuf,
     /// Startup phase transitions, in the frozen 12-phase order.
     pub on_phase: Arc<dyn Fn(&str) + Send + Sync>,
@@ -57,6 +64,52 @@ pub struct HostBootOptions {
     /// The kernel build version (host.md §6.3): a development build grants the
     /// market-install report to nobody.
     pub version: String,
+    /// The install this launch may update (host.md §6.6). `None` is the typed
+    /// nil: no launch that cannot name its build, application, and process gets
+    /// one, so the hub cannot register install routes for it.
+    pub install: Option<HostInstall>,
+}
+
+/// The install a launch may update (host.md §6.6): the build the shell stated
+/// and the directory the stated application runs from. A value is evidence all
+/// three were stated; it is never derived from this process's own executable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostInstall {
+    version: String,
+    application_dir: PathBuf,
+}
+
+impl HostInstall {
+    /// Go `shellIdentity.stated()` gating `studioInstall`/`studioUpdateHost`:
+    /// version, application, and a live pid, or nil.
+    pub fn stated(version: &str, application: &Path, pid: i64) -> Option<Self> {
+        let version = version.trim();
+        if version.is_empty() || application.as_os_str().is_empty() || pid <= 0 {
+            return None;
+        }
+        let application_dir = application
+            .parent()
+            .filter(|dir| !dir.as_os_str().is_empty())?;
+        Some(Self {
+            version: version.to_owned(),
+            application_dir: application_dir.to_path_buf(),
+        })
+    }
+
+    /// The build this install belongs to, as the shell stated it.
+    pub fn version(&self) -> &str {
+        &self.version
+    }
+
+    pub fn application_dir(&self) -> &Path {
+        &self.application_dir
+    }
+
+    /// Go `update.At(shell.exe, update.StudioLine())`: the install tree sits
+    /// beside the stated application, never beside the process applying it.
+    pub fn root(&self) -> PathBuf {
+        self.application_dir.join("updates")
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -69,6 +122,24 @@ pub enum BootError {
     Bind(String),
     #[error("{0}")]
     Serve(String),
+}
+
+/// Go `modhost.SetEmbedder`: names the application binary this host runs inside
+/// and the environment the host read at start (host.md §1.2). The binary calls
+/// this before its boot; an empty path clears the registration, and an empty
+/// environment means the child inherits the parent's.
+pub fn register_embedder(app_exe: &Path, environ: Vec<String>) {
+    reasonix_ext::embedder::set_embedder(&app_exe.to_string_lossy(), environ);
+}
+
+/// The embedder this process registered: empty for a launch that named none.
+pub fn registered_embedder() -> String {
+    reasonix_ext::embedder::embedder_path()
+}
+
+/// The environment registered beside the embedder; empty when inherited.
+pub fn registered_environ() -> Vec<String> {
+    reasonix_ext::embedder::host_environ()
 }
 
 fn runtime_policy(config: &serve::boot::Config) -> Policy {
@@ -123,22 +194,53 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     }
     on_phase("page");
 
-    // modhost embedder (HOST-002): the Studio app exe the embedded module host
-    // resolves against, plus the environment this host read at start.
-    reasonix_ext::embedder::set_embedder(
-        &opts.app_exe.to_string_lossy(),
-        std::env::vars().map(|(k, v)| format!("{k}={v}")).collect(),
-    );
+    // The modhost embedder (HOST-002) is registered by the binary before this
+    // boot runs: Go's `modhost.SetEmbedder` sits in `main`, not in a builder.
 
-    // The one-time config upgrades land with the config upgrade machine.
+    // The one-time config upgrades run before the load: the 3..6 version
+    // ladder, the shipped desktop posture release, and the provider-key ledger.
+    // A failure is logged and the tolerant load continues, exactly like the
+    // CLI's startup migration lane.
+    match serve::boot::upgrade_user_config() {
+        Ok(_changed) => {}
+        Err(error) => on_log(&format!("warning: config upgrade failed: {error}")),
+    }
+    // The workspace MCP backfill (`migrateMCPConfigForCLIWorkspace`,
+    // cli.go:200-206): the launch cwd's project servers are lifted into the
+    // user config once, before this profile's load reads it. A completed
+    // marker makes every later launch a no-op; a failure stays on the log.
+    match crate::workspace_mcp::backfill_workspace_mcp_for_cwd(&opts.cwd) {
+        Ok(_) => {}
+        Err(error) => on_log(&format!("warning: MCP config migration failed: {error}")),
+    }
     on_phase("config-upgrade");
-    let config =
-        serve::boot::load_config(&opts.cwd).map_err(|e| BootError::Config(e.to_string()))?;
+    // The flag-aware load entry: the studio host carries no argv flags of its
+    // own, so this layer is empty, but the production boot uses the same path
+    // a flag-carrying frontend fills.
+    let mut config =
+        serve::boot::load_config_with_flags(&opts.cwd, &serve::boot::FlagOverrides::default())
+            .map_err(|e| BootError::Config(e.to_string()))?;
+    // The installed extension packages (load.go step 20): the installer's
+    // state beneath the home is mapped onto the config here, before any
+    // catalogue, pane or runtime reads it. A package that will not read is a
+    // warning on the log, never a boot stopper.
+    let overlay = serve::boot::overlay_installed_packages_for_root(
+        &mut config,
+        &serve::boot::reasonix_config::RootEnv::process(),
+        &opts.cwd.to_string_lossy(),
+    );
+    for warning in &overlay.warnings {
+        on_log(&format!("warning: {warning}"));
+    }
     on_phase("config");
 
     // Every entry point points the catalogue before anything renders; a host
     // that skips it answers in the machine's language instead of the setting's.
-    let language = kernel_language(&config);
+    // The handle stays live: `POST /appearance` swaps its tag in place.
+    let language = std::sync::Arc::new(serve::appearance::KernelLanguage::new(
+        &config.language,
+        std::sync::Arc::new(|preference: &str| kernel_language_preference(preference)),
+    ));
 
     // Per-runtime sink wrappers land with the agent slice: emit::turn_emit_pipeline
     // composes the chain once per runtime and hands the turn machine its side.
@@ -208,11 +310,16 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         reasonix_ext::uihub::Options::default(),
     ));
     let ext_surfaces = Arc::new(crate::ext_surface::ExtHubSurfaceProvider::new(ext_hub));
+    let kit = Arc::new(crate::emit::PaneKit::with_approval(false, Some(approval)));
+    // The MCP stage of the launch (Go `boot.Build`'s `LaunchMcp`): one host per
+    // process, built before a runtime can open, so a catalog change that lands
+    // later already has panes to be republished to.
+    let mcp = crate::mcp_host::launch(&kit);
     let hub = Arc::new(Hub::with_options(
         hub_paths,
         reasonix_session::hub::HubOptions {
             spec,
-            kit: Arc::new(crate::emit::PaneKit::with_approval(false, Some(approval))),
+            kit: kit.clone(),
             extension_surfaces: Some(ext_surfaces),
             legacy_migration: None,
             legacy_listings: None,
@@ -274,13 +381,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     let origin = serve::loopback_origin(&listener).map_err(|e| BootError::Bind(e.to_string()))?;
     let listener =
         serve::to_tokio_listener(listener).map_err(|e| BootError::Bind(e.to_string()))?;
-    let updater = match build_host_updater(&opts.version) {
-        Ok(updater) => Some(updater),
-        Err(err) => {
-            on_log(&format!("updater unavailable: {err}"));
-            None
-        }
-    };
+    let updater = host_updater(opts.install.as_ref(), on_log.as_ref());
     let router = serve::router::build_router(
         hub,
         serve::router::RouterConfig {
@@ -290,6 +391,9 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
             on_tree_changed: None,
             workspaces: None,
             updater: updater.clone(),
+            language: Some(language.clone()),
+            config_path: None,
+            config_binding: None,
         },
     );
     on_phase("bind");
@@ -311,23 +415,33 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         consent,
         updater,
         acp,
+        mcp,
     })
 }
 
-/// Builds the production host updater. The install root is derived at runtime
-/// from the directory the running executable lives in; no install directory or
-/// executable name is hard-coded here. The returned handle backs the update
-/// routes and the background check loop.
-pub fn build_host_updater(version: &str) -> Result<Arc<serve::updater::Updater>, String> {
-    let install_dir = std::env::current_exe()
-        .map_err(|err| format!("resolve running executable: {err}"))?
-        .parent()
-        .ok_or_else(|| "running executable has no parent directory".to_owned())?
-        .to_path_buf();
-    let root = install_dir.join("updates");
-    let store = serve::updater::store::FsStore::new(root, version.to_owned())
+/// The updater the hub receives: none at all unless the shell stated an
+/// install, and one anchored on the stated application's directory when it did.
+fn host_updater(
+    install: Option<&HostInstall>,
+    on_log: &dyn Fn(&str),
+) -> Option<Arc<serve::updater::Updater>> {
+    let install = install?;
+    match build_host_updater(install) {
+        Ok(updater) => Some(updater),
+        Err(err) => {
+            on_log(&format!("updater unavailable: {err}"));
+            None
+        }
+    }
+}
+
+/// Builds the production host updater at the stated install. The layout root
+/// and the reported build both come from what the shell named; nothing here
+/// reads this process's own executable.
+pub fn build_host_updater(install: &HostInstall) -> Result<Arc<serve::updater::Updater>, String> {
+    let store = serve::updater::store::FsStore::new(install.root(), install.version().to_owned())
         .map_err(|err| err.to_string())?;
-    let config = serve::updater::UpdaterConfig::production(version.to_owned());
+    let config = serve::updater::UpdaterConfig::production(install.version().to_owned());
     serve::updater::Updater::new(config, store).map_err(|err| err.to_string())
 }
 
@@ -346,6 +460,10 @@ pub async fn serve_until(
     if let Some(acp) = boot.acp {
         acp.shutdown();
     }
+    // The MCP host closes after the routes stop: no pane can ask it for a
+    // surface once the listener is gone, and every server proxy releases its
+    // transport here rather than at process exit.
+    boot.mcp.close();
     result
 }
 
@@ -435,6 +553,16 @@ pub fn kernel_language_from(config: &serve::boot::Config, env: &dyn Fn(&str) -> 
     serve::boot::i18n::detect_language_with(
         &config.language,
         env,
+        reasonix_platform::locale::machine_language,
+    )
+}
+
+/// The same matrix for one raw top-level setting, as the live appearance
+/// switch resolves it (`POST /appearance` with `language`).
+pub fn kernel_language_preference(preference: &str) -> String {
+    serve::boot::i18n::detect_language_with(
+        preference,
+        |key| std::env::var(key).unwrap_or_default(),
         reasonix_platform::locale::machine_language,
     )
 }
@@ -597,21 +725,85 @@ mod tests {
     }
 
     #[test]
-    fn production_host_builds_an_updater_for_the_update_routes() {
-        let updater = build_host_updater("1.0.0").expect("host updater builds");
-        assert!(updater.auto_update_enabled());
-        // Mirror the injection `prepare` performs: the router config carries
-        // the handle, so the `/studio/versions` and `/update/*` routes mount
-        // in the production host rather than only in serve tests.
-        let config = serve::router::RouterConfig {
-            token: "test-token".to_owned(),
-            origin: String::new(),
-            page_dir: None,
-            on_tree_changed: None,
-            workspaces: None,
-            updater: Some(updater),
+    fn an_install_exists_only_for_a_host_that_states_all_three() {
+        let app = if cfg!(windows) {
+            "C:\\apps\\studio\\Reasonix Studio.exe"
+        } else {
+            "/apps/studio/reasonix-studio"
         };
-        assert!(config.updater.is_some());
+        for (name, version, application, pid) in [
+            ("nothing", "", "", 0),
+            ("version only", "9.9.9", "", 0),
+            ("application only", "", app, 0),
+            ("process only", "", "", 4242),
+            ("a blank version", "   ", app, 4242),
+            ("no process", "9.9.9", app, 0),
+            ("a process before launch", "9.9.9", app, -1),
+        ] {
+            assert_eq!(
+                HostInstall::stated(version, Path::new(application), pid),
+                None,
+                "{name} owned an install it cannot honour"
+            );
+        }
+        let install =
+            HostInstall::stated(" 9.9.9 ", Path::new(app), 4242).expect("all three stated");
+        assert_eq!(install.version(), "9.9.9");
+    }
+
+    #[test]
+    fn the_install_layout_follows_the_stated_application() {
+        let base = tmp_dir("stated-install");
+        let application = base.join(if cfg!(windows) {
+            "Reasonix Studio.exe"
+        } else {
+            "reasonix-studio"
+        });
+        let install = HostInstall::stated("9.9.9", &application, 4242).expect("stated");
+        assert_eq!(install.application_dir(), base);
+        assert_eq!(install.root(), base.join("updates"));
+
+        let updater =
+            build_host_updater(&install).expect("an updater builds at the stated application");
+        assert_eq!(updater.current_version(), "9.9.9");
+        for slot in ["current", "backup", "staging"] {
+            assert!(
+                base.join("updates").join(slot).is_dir(),
+                "{slot} lives beside the stated application"
+            );
+        }
+        // This process is a resource inside the application: an install anchored
+        // on its own directory would swap the wrong tree.
+        let here = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(|dir| dir.join("updates")));
+        assert_ne!(Some(install.root()), here);
+    }
+
+    #[test]
+    fn the_hub_receives_no_updater_without_a_stated_install() {
+        let logged = std::sync::Mutex::new(Vec::new());
+        let log = |msg: &str| {
+            logged
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(msg.to_owned())
+        };
+        assert!(
+            host_updater(None, &log).is_none(),
+            "a nil install must not reach RouterConfig.updater"
+        );
+        assert!(logged.lock().unwrap().is_empty(), "silence, not a warning");
+
+        let base = tmp_dir("nil-updater");
+        let application = base.join(if cfg!(windows) {
+            "Studio.exe"
+        } else {
+            "studio"
+        });
+        let install = HostInstall::stated("1.0.0", &application, 7).expect("stated");
+        let updater = host_updater(Some(&install), &log).expect("a stated install owns one");
+        assert_eq!(updater.current_version(), "1.0.0");
     }
 
     #[test]
@@ -956,26 +1148,41 @@ mod tests {
 
     #[test]
     fn the_kernel_language_follows_the_setting_then_the_shell_environment() {
-        // host.md §6.2 with REASONIX_SYSTEM_LANG armed by the shell: the
-        // top-level setting wins, and only an unset one falls to the environment.
-        let system = |setting: &str, lang: &str| {
+        // host.md §6.2, the six rows of the matrix verbatim. The desktop
+        // setting dresses the shell only; it is held to a different value here
+        // so a read of it would change the answer.
+        let system = |setting: &str, system_lang: &str, reasonix_lang: &str, locale: &str| {
             let config = serve::boot::Config {
                 language: setting.to_string(),
+                desktop: serve::boot::reasonix_config::DesktopSection {
+                    language: "en".to_string(),
+                    ..Default::default()
+                },
                 ..Default::default()
             };
             let env = |k: &str| -> String {
                 match k {
-                    "REASONIX_SYSTEM_LANG" => "zh-CN".to_string(),
-                    "REASONIX_LANG" => lang.to_string(),
+                    "REASONIX_SYSTEM_LANG" => system_lang.to_string(),
+                    "REASONIX_LANG" => reasonix_lang.to_string(),
+                    "LC_ALL" => locale.to_string(),
                     _ => String::new(),
                 }
             };
             kernel_language_from(&config, &env)
         };
-        assert_eq!(system("auto", ""), "zh");
-        assert_eq!(system("en", ""), "en");
-        assert_eq!(system("auto", "en"), "en");
-        assert_eq!(system("zh-TW", "en"), "zh-TW");
+        // system              | desktop | REASONIX_LANG | locale | want
+        // zh-Hans-CN          | auto    | —             | —      | zh
+        assert_eq!(system("auto", "zh-Hans-CN", "", ""), "zh");
+        // zh-Hant-TW          | auto    | —             | —      | zh-TW
+        assert_eq!(system("auto", "zh-Hant-TW", "", ""), "zh-TW");
+        // zh-Hans-CN          | en      | —             | —      | en
+        assert_eq!(system("en", "zh-Hans-CN", "", ""), "en");
+        // zh-Hans-CN          | auto    | en-US         | —      | en
+        assert_eq!(system("auto", "zh-Hans-CN", "en-US", ""), "en");
+        // en-US               | zh      | en            | —      | zh
+        assert_eq!(system("zh", "en-US", "en", ""), "zh");
+        // zh-Hans-CN          | auto    | —             | C      | en
+        assert_eq!(system("auto", "zh-Hans-CN", "", "C"), "en");
     }
 
     #[test]

@@ -12,7 +12,11 @@ use serde_json::Value;
 use super::confine::{confine_opened, confine_read, confine_scope};
 use super::editsource::FileViewsHook;
 use super::network::{ResolvedPath, resolve_readable_path};
-use crate::abi::{CallContext, Tool, ToolResult};
+use crate::abi::{
+    CallContext, CapabilitySet, ReadTargeter, SinglePathReadTarget, Tool, ToolResult,
+};
+use crate::registry::{LocalReadReach, ReachDeclarer};
+use crate::roots::{RootUser, WorkDirRoots};
 
 const READ_FILE_BINARY_PEEK: usize = 8 * 1024;
 const READ_FILE_DETECT_SAMPLE: usize = 256 * 1024;
@@ -515,6 +519,19 @@ impl Tool for ReadFileTool {
 
     fn read_only(&self) -> bool {
         true
+    }
+
+    fn capabilities(&self) -> CapabilitySet {
+        CapabilitySet::default()
+            .with(
+                "roots",
+                Arc::new(WorkDirRoots::exact(&self.work_dir, "path")) as Arc<dyn RootUser>,
+            )
+            .with("reach", Arc::new(LocalReadReach) as Arc<dyn ReachDeclarer>)
+            .with(
+                "read_target",
+                Arc::new(SinglePathReadTarget { key: "path" }) as Arc<dyn ReadTargeter>,
+            )
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

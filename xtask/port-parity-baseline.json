@@ -1,6 +1,7 @@
 {
-  "note": "Host controller routes no desktop-tauri/src/port module drives yet (audit B4). The diff only shrinks: a newly undriven host route fails `cargo xtask ports`; remove an entry here once a caller lands. `/guard` exposes the guard status, which the shell does not read through this port layer yet.",
+  "note": "Host controller routes no desktop-tauri/src/port module drives yet (audit B4). The diff only shrinks: a newly undriven host route fails `cargo xtask ports`; remove an entry here once a caller lands. `/guard` exposes the guard status, which the shell does not read through this port layer yet. `/appearance/wallpaper/:param` is a browser image URL returned by GET /appearance, so it has no port-layer fetch caller by design.",
   "undriven": [
-    "/guard"
+    "/guard",
+    "/appearance/wallpaper/:param"
   ]
 }

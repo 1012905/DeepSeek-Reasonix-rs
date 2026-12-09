@@ -222,12 +222,23 @@ impl Tool for RenderChartTool {
 
 // --- read_video tool ----------------------------------------------------------
 
-/// The `read_video` tool (Go `readVideo`).
-#[derive(Debug, Default, Clone, Copy)]
-pub struct ReadVideoTool;
+/// The `read_video` tool (Go `readVideo`). `work_dir` resolves the video path
+/// and lets the call name the folder it acts under (Go `readVideo.workDir`).
+#[derive(Debug, Default, Clone)]
+pub struct ReadVideoTool {
+    pub work_dir: String,
+}
 
 pub fn read_video_tool() -> Arc<dyn Tool> {
-    Arc::new(ReadVideoTool)
+    Arc::new(ReadVideoTool::default())
+}
+
+/// The instance bound to a workspace root: relative video paths resolve
+/// against it and `read_video` declares the folder its call acts under.
+pub fn read_video_tool_in(work_dir: &str) -> Arc<dyn Tool> {
+    Arc::new(ReadVideoTool {
+        work_dir: work_dir.to_owned(),
+    })
 }
 
 impl Tool for ReadVideoTool {
@@ -249,12 +260,13 @@ impl Tool for ReadVideoTool {
         if parsed.path.is_empty() {
             return Err(invalid_err("path is required"));
         }
+        let path = super::network::resolve_in(&self.work_dir, &parsed.path);
         let Some(host) = video_host_from(ctx) else {
             return Err(ffmpeg_missing().into());
         };
 
-        let demuxer = host.sniff(&parsed.path)?;
-        let info = host.probe(&demuxer, &parsed.path)?;
+        let demuxer = host.sniff(&path)?;
+        let info = host.probe(&demuxer, &path)?;
 
         let (frames, capped) = normalize_frame_count(parsed.frames);
         let from = parsed.start.unwrap_or(0.0).max(0.0);
@@ -269,7 +281,7 @@ impl Tool for ReadVideoTool {
         let mut lines: Vec<String> = Vec::new();
         let mut failed: Vec<String> = Vec::new();
         for (i, at) in times.iter().enumerate() {
-            match host.frame(&demuxer, &parsed.path, *at) {
+            match host.frame(&demuxer, &path, *at) {
                 Ok(_jpeg) => {
                     images += 1;
                     lines.push(format!("[frame {}/{} at {at:.1}fs]", i + 1, times.len()));
@@ -285,13 +297,13 @@ impl Tool for ReadVideoTool {
         if images == 0 {
             return Err(Refusal::code(
                 CODE_VIDEO_DECODE_FAILED,
-                format!("no frame could be read from {}", parsed.path),
+                format!("no frame could be read from {path}"),
             )
             .into());
         }
 
         Ok(render_video_summary(
-            &parsed.path,
+            &path,
             &info,
             images,
             times.len(),
@@ -305,6 +317,14 @@ impl Tool for ReadVideoTool {
 
     fn read_only(&self) -> bool {
         true
+    }
+
+    fn capabilities(&self) -> crate::abi::CapabilitySet {
+        crate::abi::CapabilitySet::default().with(
+            "roots",
+            Arc::new(crate::roots::WorkDirRoots::exact(&self.work_dir, "path"))
+                as Arc<dyn crate::roots::RootUser>,
+        )
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -355,7 +375,13 @@ pub fn render_video_summary(
 
 /// The media face for one composition root.
 pub fn media_tools() -> Vec<Arc<dyn Tool>> {
-    vec![render_chart_tool(), read_video_tool()]
+    media_tools_in("")
+}
+
+/// The media cards bound to a workspace root; `read_video` resolves relative
+/// paths through it and names its root.
+pub fn media_tools_in(work_dir: &str) -> Vec<Arc<dyn Tool>> {
+    vec![render_chart_tool(), read_video_tool_in(work_dir)]
 }
 
 #[cfg(test)]
@@ -365,7 +391,7 @@ mod tests {
     #[test]
     fn schemas_are_valid_json() {
         let _ = RenderChartTool.schema();
-        let _ = ReadVideoTool.schema();
+        let _ = ReadVideoTool::default().schema();
     }
 
     #[test]

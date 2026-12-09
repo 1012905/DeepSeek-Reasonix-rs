@@ -51,6 +51,7 @@ pub mod receipt;
 pub mod resolver;
 pub mod secretpaths;
 pub mod settings;
+pub mod target_access;
 pub mod walk;
 pub mod writeatomic;
 pub mod writefile;
@@ -156,8 +157,8 @@ pub use settings::{
 };
 pub use writefile::WriteFileTool;
 pub use writepaths::{
-    ERR_WRITE_PATH_REQUIRED, SESSION_TEMP_ENV_KEYS, canonical_write_path, canonical_writer_path,
-    resolve_session_temp, resolve_write_paths,
+    ERR_WRITE_PATH_REQUIRED, SESSION_TEMP_ENV_KEYS, WriterPaths, canonical_write_path,
+    canonical_writer_path, resolve_session_temp, resolve_write_paths,
 };
 
 use std::sync::Arc;
@@ -170,33 +171,46 @@ use crate::abi::Tool;
 /// [`confine_search`] so it can carry the sandbox spec for its ripgrep
 /// subprocess.
 pub fn confine_readers(forbid_roots: &[String], read_roots: &[String]) -> Vec<Arc<dyn Tool>> {
+    confine_readers_in("", forbid_roots, read_roots)
+}
+
+/// [`confine_readers`] with the workspace root threaded in: relative paths
+/// resolve against it and each reader can name the folder its call acts under
+/// (TOOL-007, Go `readFile.workDir`). An empty `work_dir` keeps the
+/// unconfined instances the Go `init` registers.
+pub fn confine_readers_in(
+    work_dir: &str,
+    forbid_roots: &[String],
+    read_roots: &[String],
+) -> Vec<Arc<dyn Tool>> {
     let rs = real_roots(forbid_roots);
     let rr = real_read_roots(read_roots);
+    let wd = work_dir.to_owned();
     vec![
         Arc::new(ReadFileTool {
             net_roots: Vec::new(),
-            work_dir: String::new(),
+            work_dir: wd.clone(),
             forbid_roots: rs.clone(),
             read_roots: rr.clone(),
             views: None,
         }),
         Arc::new(ListDirTool {
             net_roots: Vec::new(),
-            work_dir: String::new(),
+            work_dir: wd.clone(),
             forbid_roots: rs.clone(),
             read_roots: rr.clone(),
         }),
         Arc::new(GlobTool {
             net_roots: Vec::new(),
-            work_dir: String::new(),
+            work_dir: wd.clone(),
             forbid_roots: rs.clone(),
             read_roots: rr.clone(),
         }),
         Arc::new(CodeIndexTool {
             net_roots: Vec::new(),
-            work_dir: String::new(),
-            forbid_roots: rs.clone(),
-            read_roots: rr.clone(),
+            work_dir: wd,
+            forbid_roots: rs,
+            read_roots: rr,
         }),
     ]
 }
@@ -213,50 +227,80 @@ pub fn confine_writers(
     guard: Option<Arc<dyn SessionDataGuardHook>>,
     managed: Option<Arc<dyn ManagedConfigHook>>,
 ) -> Vec<Arc<dyn Tool>> {
+    confine_writers_in("", None, roots, guard, managed)
+}
+
+/// [`confine_writers`] with the workspace root and the session-temp source
+/// threaded in: relative paths resolve against the root, `$TMPDIR` scratch
+/// spellings expand, and each writer can name the folder its call acts under
+/// (TOOL-007). Empty `work_dir` keeps the unconfined instances.
+pub fn confine_writers_in(
+    work_dir: &str,
+    session_temp: Option<Arc<dyn SessionTempSource>>,
+    roots: &[String],
+    guard: Option<Arc<dyn SessionDataGuardHook>>,
+    managed: Option<Arc<dyn ManagedConfigHook>>,
+) -> Vec<Arc<dyn Tool>> {
     let rs = real_roots(roots);
     let guard = guard.clone();
     let managed = managed.clone();
+    let wd = work_dir.to_owned();
+    let temp = session_temp.clone();
     vec![
         Arc::new(WriteFileTool {
             roots: rs.clone(),
             guard: guard.clone(),
             managed: managed.clone(),
+            session_temp: temp.clone(),
+            work_dir: wd.clone(),
             ..WriteFileTool::default()
         }),
         Arc::new(EditFileTool {
             roots: rs.clone(),
             guard: guard.clone(),
             managed: managed.clone(),
+            session_temp: temp.clone(),
+            work_dir: wd.clone(),
             ..EditFileTool::default()
         }),
         Arc::new(MultiEditTool {
             roots: rs.clone(),
             guard: guard.clone(),
             managed: managed.clone(),
+            session_temp: temp.clone(),
+            work_dir: wd.clone(),
             ..MultiEditTool::default()
         }),
         Arc::new(MoveFileTool {
             roots: rs.clone(),
             guard: guard.clone(),
             managed: managed.clone(),
+            session_temp: temp.clone(),
+            work_dir: wd.clone(),
             ..MoveFileTool::default()
         }),
         Arc::new(NotebookEditTool {
             roots: rs.clone(),
             guard: guard.clone(),
             managed: managed.clone(),
+            session_temp: temp.clone(),
+            work_dir: wd.clone(),
             ..NotebookEditTool::default()
         }),
         Arc::new(DeleteRangeTool {
             roots: rs.clone(),
             guard: guard.clone(),
             managed: managed.clone(),
+            session_temp: temp.clone(),
+            work_dir: wd.clone(),
             ..DeleteRangeTool::default()
         }),
         Arc::new(DeleteSymbolTool {
             roots: rs,
             guard,
             managed,
+            session_temp: temp,
+            work_dir: wd,
             ..DeleteSymbolTool::default()
         }),
     ]
@@ -372,9 +416,9 @@ pub use computer::{
 pub use host_subject::host_subject_args;
 pub use media::{
     READ_VIDEO_DESCRIPTION, READ_VIDEO_TOOL_NAME, RENDER_CHART_DESCRIPTION, RENDER_CHART_TOOL_NAME,
-    ReadVideoTool, RenderChartTool, VideoHost, VideoInfo, media_tools, normalize_frame_count,
-    read_video_tool, render_chart_tool, render_video_summary, sample_times, video_demuxer,
-    video_host_from,
+    ReadVideoTool, RenderChartTool, VideoHost, VideoInfo, media_tools, media_tools_in,
+    normalize_frame_count, read_video_tool, read_video_tool_in, render_chart_tool,
+    render_video_summary, sample_times, video_demuxer, video_host_from,
 };
 pub use plan::{
     CODE_PLAN_MODE_ACTIVE, COMPLETE_STEP_DESCRIPTION, COMPLETE_STEP_TOOL_NAME, CompleteStepTool,

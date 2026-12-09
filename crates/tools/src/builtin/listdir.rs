@@ -9,7 +9,11 @@ use super::confine::{confine_read, confine_scope};
 use super::network::resolve_readable_path;
 use super::pathgo;
 use super::walk::{WalkEntry, WalkFlow, walk_dir};
-use crate::abi::{CallContext, Tool, ToolResult};
+use std::sync::Arc;
+
+use crate::abi::{CallContext, CapabilitySet, Tool, ToolResult};
+use crate::registry::{LocalReadReach, ReachDeclarer};
+use crate::roots::{RootUser, WorkDirRoots};
 
 /// The ls tool. Scopes mirror Go's listDir fields.
 pub struct ListDirTool {
@@ -181,6 +185,16 @@ impl Tool for ListDirTool {
 
     fn read_only(&self) -> bool {
         true
+    }
+
+    fn capabilities(&self) -> CapabilitySet {
+        CapabilitySet::default()
+            .with(
+                "roots",
+                Arc::new(WorkDirRoots::with_default(&self.work_dir, "path", "."))
+                    as Arc<dyn RootUser>,
+            )
+            .with("reach", Arc::new(LocalReadReach) as Arc<dyn ReachDeclarer>)
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

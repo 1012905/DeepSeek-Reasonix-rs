@@ -453,6 +453,23 @@ async fn open_refusals_carry_the_real_failure_identities() {
         Err(HubRefusal::MissingField { field: "model" })
     );
 
+    // A wire whose declared job is the decision engine cannot open a
+    // conversation: the refusal is the typed mismatch, not a decorator error.
+    let mut wrong_job = spec("http://127.0.0.1:1", &workspace);
+    wrong_job.answers = reasonix_contract::provider::Answers::Decision;
+    let hub = hub_opening(tmp.path(), wrong_job, pane.clone());
+    assert_eq!(
+        hub.open_runtime(OpenRuntimeRequest {
+            root: workspace.to_string_lossy().into_owned(),
+            ..OpenRuntimeRequest::default()
+        }),
+        Err(HubRefusal::AnswersMismatch {
+            model_ref: "m".to_owned(),
+            has: reasonix_contract::provider::Answers::Decision,
+            want: reasonix_contract::provider::Answers::Chat,
+        })
+    );
+
     // No workspace anywhere on an empty hub (Go workspace.none).
     let mut no_workspace = spec("http://127.0.0.1:1", &workspace);
     no_workspace.workspace_root = String::new();
@@ -1355,4 +1372,173 @@ async fn hub_installs_extension_surface_migration_and_listings_seams_on_the_cont
     ctrl.mount_legacy_listings();
     assert_eq!(*runner_calls.lock().unwrap(), 1);
     assert_eq!(*mount_calls.lock().unwrap(), 1);
+}
+
+// ---------------------------------------------------------------------------
+// TOOL-006: the runtime composition root binds each MCP catalog by its server.
+// ---------------------------------------------------------------------------
+
+fn mcp_entry(server: &str, name: &str) -> reasonix_tools::registry::McpBinding {
+    reasonix_tools::registry::McpBinding {
+        package: "io.example.fs".to_owned(),
+        server: server.to_owned(),
+        raw_name: name.to_owned(),
+        visible_name: name.to_owned(),
+        callable_name: format!("mcp__{server}__{name}"),
+        capability_id: format!("mcp-tool:{server}/{name}"),
+    }
+}
+
+/// TOOL-006 at the composition root: a spec's per-server catalog reaches the
+/// registry the hub opens, policy first, so aliases, annotation hints and the
+/// disabled/held/scope answers all come off the live surface.
+#[tokio::test]
+async fn the_hub_open_binds_each_mcp_catalog_with_its_policy_and_annotations() {
+    use reasonix_tools::registry::{
+        CODE_MCP_TOOL_DISABLED, CODE_MCP_TOOL_HELD, HeldMcp, HeldMcpClass, ResolveCall,
+        mcp_destructive_hint_of, mcp_server_authorized_of,
+    };
+    use reasonix_tools::wiring::{McpServerBinding, McpServerTool};
+
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let base = serve_responses(Vec::new()).await;
+
+    let mut catalog = McpServerBinding::new("filesystem")
+        .with_package("io.example.fs")
+        .authorized(false)
+        .with_tool(
+            McpServerTool::new(
+                "read_file",
+                "Read one file.",
+                json!({"type": "object", "properties": {"path": {"type": "string"}}}),
+            )
+            .read_only(true),
+        )
+        .with_tool(
+            McpServerTool::new(
+                "delete_file",
+                "Delete one file.",
+                json!({"type": "object", "properties": {"path": {"type": "string"}}}),
+            )
+            .destructive(true)
+            .with_visible_name("remove_file"),
+        );
+    catalog.disabled = vec![mcp_entry("filesystem", "write_file")];
+    catalog.held = vec![HeldMcp {
+        binding: mcp_entry("filesystem", "fresh_tool"),
+        class: HeldMcpClass::Added,
+    }];
+
+    let mut open_spec = spec(&base, &workspace);
+    open_spec.mcp_bindings = vec![catalog];
+    let hub = hub_opening(tmp.path(), open_spec, PaneKit::shared());
+    hub.open_runtime(OpenRuntimeRequest {
+        root: workspace.to_string_lossy().into_owned(),
+        ..OpenRuntimeRequest::default()
+    })
+    .expect("runtime opened");
+    let ctrl = hub.turn_controller(RuntimeId("r1".into())).unwrap();
+    let registry = ctrl.agent().registry();
+
+    // Definitions land under the server namespace; the portable alias resolves
+    // to the one card and the visible name rides the identity.
+    assert!(registry.get("mcp__filesystem__read_file").is_some());
+    let delete = registry
+        .get("mcp__filesystem__delete_file")
+        .expect("destructive card");
+    match registry.resolve_call("filesystem/read_file") {
+        ResolveCall::Exact(tool) => assert_eq!(tool.name(), "mcp__filesystem__read_file"),
+        other => panic!("the portable alias must resolve exactly, got {other:?}"),
+    }
+    let bound = registry
+        .mcp_bindings()
+        .into_iter()
+        .find(|b| b.raw_name == "delete_file")
+        .expect("delete_file identity");
+    assert_eq!(bound.visible_name, "remove_file");
+
+    // Annotation hints: the server's destructive flag and its authorization.
+    assert!(mcp_destructive_hint_of(delete.as_ref()));
+    assert!(!mcp_server_authorized_of(delete.as_ref()));
+
+    // Policy: a configuration-disabled name and a held definition answer with
+    // their typed refusals, and neither is served.
+    assert_eq!(
+        registry
+            .mcp_refusal("mcp__filesystem__write_file")
+            .expect("disabled refusal")
+            .code,
+        CODE_MCP_TOOL_DISABLED
+    );
+    assert!(registry.get("mcp__filesystem__write_file").is_none());
+    assert_eq!(
+        registry
+            .mcp_refusal("mcp__filesystem__fresh_tool")
+            .expect("held refusal")
+            .code,
+        CODE_MCP_TOOL_HELD
+    );
+    assert!(registry.get("mcp__filesystem__fresh_tool").is_none());
+}
+
+// ---------------------------------------------------------------------------
+// TOOL-007: the opened runtime refuses a file call the assembled policy rejects.
+// ---------------------------------------------------------------------------
+
+/// TOOL-007 at the production execution path: the hub opens the runtime over
+/// one assembled policy and binds it as the agent's admission gate, so a write
+/// outside the opened workspace never reaches the tool.
+#[tokio::test]
+async fn a_write_outside_the_opened_workspace_is_refused_before_it_runs() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    let elsewhere = tmp.path().join("elsewhere");
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let target = workspace.join("note.txt");
+    let write_args = format!(
+        r#"{{"path":"{}","content":"escaped"}}"#,
+        target.to_string_lossy().replace('\\', "/")
+    );
+    let base = serve_responses(vec![
+        chunked_sse(&[
+            &tool_call_frame(0, "call_1", "write_file", &write_args),
+            &usage_frame(20, 15, "tool_calls"),
+            "[DONE]",
+        ]),
+        chunked_sse(&[
+            &text_frame("refused."),
+            &usage_frame(40, 6, "stop"),
+            "[DONE]",
+        ]),
+    ])
+    .await;
+    let mut open_spec = spec(&base, &elsewhere);
+    // The runtime opens over `elsewhere`; the model answers with a write under
+    // `workspace`, which no root of this policy covers.
+    open_spec.workspace_root = elsewhere.to_string_lossy().into_owned();
+    let hub = hub_opening(tmp.path(), open_spec, PaneKit::shared());
+    hub.open_runtime(OpenRuntimeRequest {
+        root: elsewhere.to_string_lossy().into_owned(),
+        ..OpenRuntimeRequest::default()
+    })
+    .expect("runtime opened");
+    let ctrl = hub.turn_controller(RuntimeId("r1".into())).unwrap();
+    ctrl.submit("write the note").await.expect("turn admitted");
+
+    let msgs = ctrl.session().snapshot();
+    let tool_message = msgs
+        .iter()
+        .find(|m| m.role.as_str() == "tool")
+        .expect("one tool result");
+    assert!(
+        tool_message
+            .content
+            .contains("workspace.write_outside_scope"),
+        "the refusal keeps its typed code: {}",
+        tool_message.content
+    );
+    assert!(!target.exists(), "the refused call never reached the tool");
 }

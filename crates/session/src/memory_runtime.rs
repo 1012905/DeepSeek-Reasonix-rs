@@ -274,6 +274,13 @@ impl FilesystemMemoryStore {
         id: &str,
         edited: Option<Memory>,
     ) -> Result<PathBuf, MemorySuggestionError> {
+        // A write into a store that cannot be read is not a write we can
+        // complete: listing the active facts first surfaces the store's own
+        // typed read failure (directory or fact) instead of an I/O error from
+        // the attempt, and leaves the suggestion in place.
+        self.store
+            .list_active()
+            .map_err(MemorySuggestionError::Store)?;
         let suggestion = self
             .runtime
             .book

@@ -533,6 +533,31 @@ impl RootEnv {
         paths
     }
 
+    /// The credentials store the startup chain uses (`REASONIX_CREDENTIALS_STORE`
+    /// first, then the user config's own `credentials_store`, normalized).
+    /// credentials.go:136-147 `credentialsStoreMode`.
+    pub fn credentials_store_mode(&self) -> String {
+        let env = self.env.var("REASONIX_CREDENTIALS_STORE").trim();
+        if !env.is_empty() {
+            return crate::credentials::normalize_credential_store_mode(env)
+                .as_str()
+                .to_owned();
+        }
+        #[derive(Default, serde::Deserialize)]
+        struct Partial {
+            #[serde(default)]
+            credentials_store: String,
+        }
+        let raw = std::fs::read_to_string(self.user_config_load_path())
+            .ok()
+            .and_then(|text| toml::from_str::<Partial>(&text).ok())
+            .map(|partial| partial.credentials_store)
+            .unwrap_or_default();
+        crate::credentials::normalize_credential_store_mode(&raw)
+            .as_str()
+            .to_owned()
+    }
+
     /// The user file a load actually reads (paths.go userConfigLoadPath): the
     /// primary when it exists, else the legacy OS-support copy, else the first
     /// legacy XDG candidate that exists. A reader of one table must use this so

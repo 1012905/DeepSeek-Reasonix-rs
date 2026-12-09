@@ -11,6 +11,31 @@ use support::{
     tool_call_frame, usage_frame,
 };
 
+/// A read policy over the fixture directory, so readers reach the tool.
+struct ReadCheck(reasonix_tools::builtin::target_access::TargetAccessCheck);
+
+impl reasonix_agent::seams::TargetAccessSeam for ReadCheck {
+    fn check(
+        &self,
+        tool: &dyn reasonix_tools::abi::Tool,
+        ctx: &reasonix_tools::abi::CallContext,
+        args: &serde_json::Value,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        self.0.check(tool, ctx, args)
+    }
+}
+
+fn read_policy(dir: &std::path::Path) -> std::sync::Arc<ReadCheck> {
+    std::sync::Arc::new(ReadCheck(
+        reasonix_tools::builtin::target_access::TargetAccessCheck::new(
+            Vec::new(),
+            vec![dir.to_string_lossy().into_owned()],
+            Vec::new(),
+            None,
+        ),
+    ))
+}
+
 /// A data frame that is not JSON at all (Go: StreamDecodeError).
 fn garbage_frame() -> String {
     "this is not json".to_owned()
@@ -178,6 +203,7 @@ async fn a_truncated_tool_call_is_dropped_and_named_by_the_host_fact() {
     ])
     .await;
     let Fixture { agent, session, .. } = fixture(&base, registry_with_readers()).await;
+    agent.set_target_access(read_policy(dir.path()));
 
     agent.run("read a lot").await.expect("turn");
     let msgs = session.snapshot();

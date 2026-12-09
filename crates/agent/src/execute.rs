@@ -81,6 +81,10 @@ pub struct BatchInputs<'a> {
     pub registry: &'a reasonix_tools::Registry,
     pub sink: &'a dyn Sink,
     pub gate: Option<&'a dyn crate::seams::Gate>,
+    /// The target-access admission the composition root bound (Go:
+    /// `Options.CheckTargetAccess`). `None` keeps the fail-closed
+    /// unconfigured refusal rather than running a file call unconfined.
+    pub admission: Option<&'a dyn crate::seams::TargetAccessSeam>,
     pub asker: Option<Arc<dyn crate::seams::Asker>>,
     pub memory: Option<Arc<dyn reasonix_tools::builtin::memory::MemoryRuntime>>,
     /// The live conversation tools may read whole and mine for the addresses
@@ -179,6 +183,17 @@ pub fn execute_batch(calls: &mut [ToolCall], inputs: &BatchInputs<'_>) -> BatchE
             }
             Segment::Serial { index } => {
                 if prepare(calls, inputs, &outcomes, index).is_none() {
+                    // Admission refused or failed this call before it ran (the
+                    // gate or the target check). Go's serial batch still
+                    // records the outcome and opens the mutation barrier on a
+                    // failed change, so later mutations are skipped rather
+                    // than run against a half-known state.
+                    let failed = outcomes.lock().expect("batch lock")[index]
+                        .as_ref()
+                        .is_some_and(ToolOutcome::failed);
+                    if failed && !read_only_of(inputs.registry, &calls[index]) {
+                        *barrier.lock().expect("barrier lock") = true;
+                    }
                     continue;
                 }
                 if *barrier.lock().expect("barrier lock")
@@ -340,12 +355,59 @@ fn prepare(
             return None;
         }
     }
+    // The target check runs after the permission gate and before anything
+    // dispatches (Go `applyTargetAccess`): a parallel segment never reaches
+    // `execute_one`, so admission must happen here.
+    if let Some(outcome) = admission_outcome(inputs, &tool, &ctx, &args) {
+        outcomes.lock().expect("batch lock")[index] = Some(outcome);
+        return None;
+    }
     Some(PreparedCall {
         index,
         tool,
         args,
         ctx,
     })
+}
+
+/// Runs the target-access admission for one call (Go `applyTargetAccess`):
+/// the installed policy, or the fail-closed unconfigured refusal when the
+/// session bound none. A tool that reaches no path passes either way.
+fn admission_outcome(
+    inputs: &BatchInputs<'_>,
+    tool: &Arc<dyn Tool>,
+    ctx: &CallContext,
+    args: &Value,
+) -> Option<ToolOutcome> {
+    let Some(checked) = inputs
+        .admission
+        .map(|seam| seam.check(tool.as_ref(), ctx, args))
+    else {
+        let refusal =
+            reasonix_tools::builtin::target_access::unconfigured_file_access(tool.as_ref())?;
+        return Some(refused_outcome(&refusal.to_string(), &refusal.code));
+    };
+    match checked {
+        Ok(()) => None,
+        Err(err) => match err.downcast_ref::<reasonix_tools::Refusal>() {
+            Some(refusal) => Some(refused_outcome(&refusal.to_string(), &refusal.code)),
+            // Go sets only the error text when the check cannot resolve the
+            // call's target: the call did not run, but it was not refused, so
+            // the batch barrier counts it as a failed change.
+            None => Some(failed_outcome(&err.to_string())),
+        },
+    }
+}
+
+/// A call the admission could not resolve: the target it names cannot be
+/// determined, so it must not run on a guess (Go: the non-refusal
+/// `applyTargetAccess` error).
+fn failed_outcome(message: &str) -> ToolOutcome {
+    ToolOutcome {
+        output: message.to_owned(),
+        err_msg: message.lines().next().unwrap_or_default().to_owned(),
+        ..ToolOutcome::default()
+    }
 }
 
 /// Runs one parallel read-only segment (Go: `runParallel`), collecting by
@@ -427,9 +489,9 @@ fn deferred_after_decision() -> ToolOutcome {
 }
 
 /// Executes one call end to end (Go: `executeOne` — the spine's stages:
-/// resolve, refuse the unknown, gate, parse, run, bound). `already_gated`
-/// is true when [`prepare`] admitted this call, so the answer is not
-/// requested twice for one call.
+/// resolve, refuse the unknown, gate, admit, parse, run, bound).
+/// `already_gated` is true when [`prepare`] admitted this call (permission
+/// gate and target access), so neither is asked twice for one call.
 fn execute_one(call: &ToolCall, inputs: &BatchInputs<'_>, already_gated: bool) -> ToolOutcome {
     if inputs.cancel.is_some_and(|c| c.is_cancelled()) || inputs.stops.is_stopped(&call.id) {
         return ToolOutcome {
@@ -462,6 +524,9 @@ fn execute_one(call: &ToolCall, inputs: &BatchInputs<'_>, already_gated: bool) -
                 &verdict.refusal_code,
             );
         }
+    }
+    if !already_gated && let Some(outcome) = admission_outcome(inputs, &tool, &ctx, &args) {
+        return outcome;
     }
     // The previewed edit target pins the observer's preimage/after capture
     // (Go `observeBeforeMutation`/`observeAfterMutation`). Read-only tools

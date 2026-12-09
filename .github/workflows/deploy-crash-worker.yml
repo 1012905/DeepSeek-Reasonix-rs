@@ -5,7 +5,7 @@ name: Deploy crash worker
 # would fail on the missing secret. Set CLOUDFLARE_API_TOKEN, then restore
 # the push trigger below:
 #   push:
-#     branches: [studio]
+#     branches: [main]
 #     paths: ['workers/crash-report/**', '.github/workflows/deploy-crash-worker.yml']
 on:
   workflow_dispatch:

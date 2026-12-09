@@ -184,8 +184,9 @@ impl StreamTable {
         self.drain(&params.stream_id)
     }
 
-    /// Fails every stream whose frozen boundary still misses a chunk.
-    pub fn expire_gaps(&mut self) -> Vec<Routed> {
+    /// Fails every stream whose frozen boundary still misses a chunk, naming
+    /// the stream with each released terminal so the caller can deliver it.
+    pub fn expire_gaps(&mut self) -> Vec<(String, Routed)> {
         let ids: Vec<String> = self
             .streams
             .iter()
@@ -201,7 +202,7 @@ impl StreamTable {
                 )));
             }
             if let Routing::Routed(routed) = self.finished(&id) {
-                out.push(routed);
+                out.push((id, routed));
             }
         }
         out
@@ -386,7 +387,8 @@ mod tests {
         assert_eq!(table.next_seq("s1"), Some(2));
         let expired = table.expire_gaps();
         assert_eq!(expired.len(), 1);
-        let Some(Terminal::Interrupted(message)) = expired[0].terminal.clone() else {
+        assert_eq!(expired[0].0, "s1");
+        let Some(Terminal::Interrupted(message)) = expired[0].1.terminal.clone() else {
             panic!("expected an interruption");
         };
         assert_eq!(message, "extension provider stream missing chunk 2 of 3");

@@ -58,6 +58,18 @@ pub enum MigrationError {
     /// A legacy file exists but is not the document its line wrote.
     #[error("parse legacy config {path}: {message}")]
     Parse { path: String, message: String },
+    /// The document declares a schema version this build does not read. A
+    /// newer line wrote the file, and importing it into an older model would
+    /// silently drop or reinterpret keys the newer build owns.
+    #[error(
+        "legacy config {path} declares config version {found}; \
+         this build reads versions 0 through {supported}"
+    )]
+    UnknownVersion {
+        path: String,
+        found: i64,
+        supported: i64,
+    },
     /// The config directory could not be created.
     #[error("create config dir: {message}")]
     CreateDir { message: String },
@@ -87,13 +99,23 @@ pub fn migrate_legacy_if_needed_for_root(
     binding: &RootEnv,
     probe: &dyn crate::legacy_keyring::KeyringProbe,
 ) -> Result<Option<MigrationResult>, MigrationError> {
+    migrate_legacy_if_needed_at_root(binding, Path::new("."), probe)
+}
+
+/// The root-explicit startup migration: the credential step reads the project
+/// layer at `root`, matching `MigrateLegacyConfigIfNeededForRoot(root)`.
+pub fn migrate_legacy_if_needed_at_root(
+    binding: &RootEnv,
+    root: &Path,
+    probe: &dyn crate::legacy_keyring::KeyringProbe,
+) -> Result<Option<MigrationResult>, MigrationError> {
     if !binding.pinned_home_dir().as_os_str().is_empty() {
         return Ok(None);
     }
     // Legacy credential root first (migrate.go:95): the file/keyring import
     // runs before the config lookup, and its error is carried across the
     // early returns below so a store failure cannot lose a key a file brought.
-    let cred = crate::legacy_keyring::migrate_legacy_credentials_for_root(binding, probe);
+    let cred = crate::legacy_keyring::migrate_legacy_credentials_at_root(binding, root, probe);
     let cred_err = cred.err().map(|error| MigrationError::Credentials {
         message: error.to_string(),
     });
@@ -276,6 +298,14 @@ pub fn legacy_toml_paths(binding: &RootEnv, dest: &Path, home: &Path) -> Vec<Pat
 
 /// Imports the newest v1-era TOML the install still holds, then moves what sat
 /// beside it. The first candidate that exists settles the question.
+///
+/// The document is read through `legacy_toml::read_legacy_toml`: the array
+/// sections are taken wholesale (a v1-era file's providers and plugins are the
+/// user's, not a layer to merge), the legacy normalizers run once so the
+/// destination holds normalized state, and every field this build does not
+/// model is named in the notice before it is dropped. A malformed document is
+/// `Parse`; a document from a newer schema is `UnknownVersion` and nothing is
+/// written at all.
 pub fn migrate_legacy_toml_if_needed(
     binding: &RootEnv,
     dest: &Path,
@@ -291,13 +321,8 @@ pub fn migrate_legacy_toml_if_needed(
         if !info.is_file() {
             continue;
         }
-        let mut cfg = Config::builtin_defaults();
-        merge_toml_layer(&mut cfg, &src)?;
-        cfg.config_version = Config::builtin_defaults().config_version;
-        if cfg.desktop.close_behavior.trim().is_empty() && !cfg.ui.close_behavior.trim().is_empty()
-        {
-            cfg.desktop.close_behavior = cfg.desktop_close_behavior().to_owned();
-        }
+        let imported = crate::legacy_toml::read_legacy_toml(&src)?;
+        let cfg = imported.config;
         write_config(&cfg, dest)?;
         let legacy_dir = src.parent().unwrap_or(Path::new("")).to_path_buf();
         let new_dir = dest.parent().unwrap_or(Path::new("")).to_path_buf();
@@ -305,34 +330,19 @@ pub fn migrate_legacy_toml_if_needed(
             from: path_text(&src),
             to: path_text(dest),
             plugins: cfg.plugins.len(),
+            warnings: imported.warnings,
             ..Default::default()
         };
         if !same_path(&legacy_dir, &new_dir) {
-            res.warnings = crate::support::migrate_support_data(&legacy_dir, &new_dir);
+            res.warnings.extend(crate::support::migrate_support_data(
+                binding,
+                &legacy_dir,
+                &new_dir,
+            ));
         }
         return Ok(Some(res));
     }
     Ok(None)
-}
-
-/// Applies one TOML file's declared keys onto `cfg`, refusing a file that does
-/// not parse rather than merging a half-read one.
-fn merge_toml_layer(cfg: &mut Config, path: &Path) -> Result<(), MigrationError> {
-    let display = path_text(path);
-    let body = reasonix_core::fileencoding::read_file_utf8(path).map_err(|error| {
-        MigrationError::Parse {
-            path: display.clone(),
-            message: error.to_string(),
-        }
-    })?;
-    let text = String::from_utf8_lossy(&body).into_owned();
-    let delta: crate::delta::LayerDelta =
-        toml::from_str(&text).map_err(|error| MigrationError::Parse {
-            path: display,
-            message: error.to_string(),
-        })?;
-    delta.apply(cfg, false);
-    Ok(())
 }
 
 fn path_text(path: &Path) -> String {
@@ -905,6 +915,50 @@ mod tests {
         assert!(env_file_has_value(
             &binding.user_credentials_path(),
             "DEEPSEEK_API_KEY"
+        ));
+    }
+
+    #[test]
+    fn the_startup_migration_reads_the_project_layer_at_the_passed_root() {
+        use crate::legacy_keyring::{KeyringProbe, ProbeOutcome, ProbeStatus};
+
+        struct WorkspaceProbe;
+        impl KeyringProbe for WorkspaceProbe {
+            fn probe(&self, key: &str) -> ProbeOutcome {
+                if key == "WORKSPACE_KEY" {
+                    ProbeOutcome {
+                        status: ProbeStatus::Found,
+                        value: "sk-workspace".to_owned(),
+                    }
+                } else {
+                    ProbeOutcome {
+                        status: ProbeStatus::Absent,
+                        value: String::new(),
+                    }
+                }
+            }
+        }
+
+        let (binding, tmp) = setup();
+        let workspace = tmp.path().join("workspace");
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::write(
+            workspace.join("reasonix.toml"),
+            r#"[[providers]]
+name = "workspace-gw"
+kind = "openai"
+base_url = "https://workspace.example/v1"
+models = ["m"]
+api_key_env = "WORKSPACE_KEY"
+"#,
+        )
+        .unwrap();
+
+        migrate_legacy_if_needed_at_root(&binding, &workspace, &WorkspaceProbe).unwrap();
+
+        assert!(env_file_has_value(
+            &binding.user_credentials_path(),
+            "WORKSPACE_KEY"
         ));
     }
 

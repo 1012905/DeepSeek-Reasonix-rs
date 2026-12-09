@@ -3,6 +3,7 @@
 //! `docs/contracts/provider-message.md`; client, streaming, retry,
 //! usage and vendor dialects belong to the M3 provider-client contract.
 
+mod answers;
 mod local_metadata;
 mod message;
 mod normalize;
@@ -12,6 +13,7 @@ mod tool_call;
 mod vendor;
 mod video;
 
+pub use answers::{Answers, answers_for_kind};
 pub use local_metadata::{
     DecisionReceipt, InterruptedToolSummary, InterruptedTurnRecovery, MemoryCitation,
     ToolExecution, ToolFailure, UnavailableImage, Via,
@@ -34,7 +36,7 @@ pub use tool_call::{ARGUMENT_ENVELOPE_UNWRAPPED, ArgumentNormalization, ToolCall
 pub use vendor::{
     MINIMAX_FLASH_EFFORTS, is_deepseek_endpoint, is_longcat_endpoint, is_minimax_endpoint,
     is_minimax_flash, is_native_anthropic, is_ollama_cloud_endpoint, is_token_rhythm_endpoint,
-    is_zhipu_endpoint,
+    is_zhipu_endpoint, url_host,
 };
 pub use video::{
     VIDEO_FAILED_NOTE, VIDEO_NOT_SENT_NOTE, VIDEO_SHOWN_NOTE, VideoPart, VideoRef, safe_video_name,

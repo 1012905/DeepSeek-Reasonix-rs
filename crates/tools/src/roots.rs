@@ -124,3 +124,119 @@ pub fn missing_root(
 pub fn stat_path(path: &str) -> Result<std::fs::Metadata, std::io::Error> {
     std::fs::metadata(Path::new(path))
 }
+
+/// Reads one string argument by name; a body that is not an object, or a
+/// field of another type, names nothing (Go `builtin.pathArg`).
+pub fn path_arg(args: &Value, key: &str) -> String {
+    args.get(key)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// A [`RootUser`] over the project folder: the path argument (defaulted when
+/// it is empty) decides whether the project folder is the folder this call
+/// acts under (Go `workspaceRoots` behind every built-in `RootsFor`).
+pub struct WorkDirRoots {
+    pub work_dir: String,
+    pub path_key: &'static str,
+    pub default_path: &'static str,
+}
+
+impl WorkDirRoots {
+    /// Roots for a reader whose path argument defaults to `.` (ls, grep).
+    pub fn with_default(
+        work_dir: &str,
+        path_key: &'static str,
+        default_path: &'static str,
+    ) -> Self {
+        Self {
+            work_dir: work_dir.to_owned(),
+            path_key,
+            default_path,
+        }
+    }
+
+    /// Roots for a tool whose path argument names nothing when absent
+    /// (read_file, glob, code_index, the writers).
+    pub fn exact(work_dir: &str, path_key: &'static str) -> Self {
+        Self::with_default(work_dir, path_key, "")
+    }
+}
+
+impl Capability for WorkDirRoots {}
+
+impl RootUser for WorkDirRoots {
+    fn roots_for(&self, args: &Value) -> Vec<Root> {
+        let mut path = path_arg(args, self.path_key);
+        if path.is_empty() {
+            path = self.default_path.to_owned();
+        }
+        workspace_roots(&self.work_dir, &path)
+    }
+}
+
+/// A [`RootUser`] for a tool that always acts in the project folder: a shell
+/// runs there whatever the command spells (Go `workspaceRoots(workDir, "")`).
+/// External folders a granted token names are a separate capability the alias
+/// resolver would add; without it only the project folder is named.
+pub struct WorkspaceRoots {
+    pub work_dir: String,
+}
+
+impl Capability for WorkspaceRoots {}
+
+impl RootUser for WorkspaceRoots {
+    fn roots_for(&self, _args: &Value) -> Vec<Root> {
+        workspace_roots(&self.work_dir, "")
+    }
+}
+
+/// The project folder one call acts under, unless the path is an absolute
+/// one outside it: that call names a folder of its own and does not need the
+/// project folder to exist (Go `builtin.workspaceRoots`).
+pub fn workspace_roots(work_dir: &str, path: &str) -> Vec<Root> {
+    if work_dir.is_empty() {
+        return Vec::new();
+    }
+    if crate::builtin::pathgo::is_abs(path) {
+        match crate::builtin::pathgo::rel(work_dir, path) {
+            Ok(rel) if is_local_rel(&rel) => {}
+            _ => return Vec::new(),
+        }
+    }
+    vec![Root {
+        kind: RootKind::Workspace,
+        path: work_dir.to_owned(),
+        display: work_dir.to_owned(),
+    }]
+}
+
+/// The external folder a granted token names, else the project folder (Go
+/// `builtin.pathRoots`). `resolver` is the session's read-root alias table;
+/// `None` is the Go nil resolver, which only ever answers the workspace root.
+pub fn path_roots(
+    work_dir: &str,
+    resolver: Option<&crate::builtin::resolver::PathResolver>,
+    path: &str,
+) -> Vec<Root> {
+    if let Some(resolved) = resolver.and_then(|r| r.resolve(path)) {
+        return vec![Root {
+            kind: RootKind::External,
+            path: resolved.root,
+            display: resolved.display_root,
+        }];
+    }
+    workspace_roots(work_dir, path)
+}
+
+/// Go `filepath.IsLocal`: a relative path that stays inside its base. An
+/// empty path, an absolute one, a `..` element or a volume prefix is not
+/// local.
+fn is_local_rel(rel: &str) -> bool {
+    let rel = rel.trim();
+    if rel.is_empty() || crate::builtin::pathgo::is_abs(rel) {
+        return false;
+    }
+    !rel.split(['/', '\\']).any(|part| part == "..")
+}

@@ -48,13 +48,15 @@ pub fn should_run_legacy_migration(cmd: &str, doctor_repair: bool) -> bool {
 /// then the shipped-config upgrade ladder (cli.go:191-198). A schema-newer
 /// root stays read-only and skips every write; otherwise a pre-migration
 /// snapshot is taken before the import, and a failed import rolls back from it.
-/// Either failure is reported through `warn` and never aborts the process.
-pub fn run_legacy_config_migration(root: &RootEnv, warn: &mut dyn FnMut(&str)) {
+/// Either failure is reported through `say` and never aborts the process; a
+/// completed import's notice (`MigrationResult::Notice`) travels the same way,
+/// because it is the only place the user learns what moved.
+pub fn run_legacy_config_migration(root: &RootEnv, say: &mut dyn FnMut(&str)) {
     // Schema guard first: data a newer build wrote must not be rewritten by an
     // older one. The verdict carries the user-readable reason verbatim.
     let verdict = reasonix_config::assess_schema(root);
     if let Some(reason) = verdict.read_only_reason() {
-        warn(&format!("warning: {}", reason.message()));
+        say(&format!("warning: {}", reason.message()));
         return;
     }
 
@@ -63,7 +65,7 @@ pub fn run_legacy_config_migration(root: &RootEnv, warn: &mut dyn FnMut(&str)) {
     let backup = match reasonix_config::backup_before_migration(root) {
         Ok(record) => record,
         Err(error) => {
-            warn(&format!(
+            say(&format!(
                 "warning: pre-migration backup failed: {error}; skipping migration"
             ));
             return;
@@ -71,19 +73,23 @@ pub fn run_legacy_config_migration(root: &RootEnv, warn: &mut dyn FnMut(&str)) {
     };
 
     let probe = platform_keyring_probe();
-    if let Err(error) = migrate_legacy_if_needed_for_root(root, &probe) {
-        warn(&format!("warning: config migration failed: {error}"));
-        if let Some(record) = &backup
-            && let Err(rollback) = reasonix_config::restore_backup(record)
-        {
-            warn(&format!("warning: rollback failed: {rollback}"));
+    match migrate_legacy_if_needed_for_root(root, &probe) {
+        Ok(Some(result)) => say(&result.notice()),
+        Ok(None) => {}
+        Err(error) => {
+            say(&format!("warning: config migration failed: {error}"));
+            if let Some(record) = &backup
+                && let Err(rollback) = reasonix_config::restore_backup(record)
+            {
+                say(&format!("warning: rollback failed: {rollback}"));
+            }
+            return;
         }
-        return;
     }
     if let Err(error) =
         reasonix_config::apply_user_config_upgrades_on_startup(root, &root.user_config_path())
     {
-        warn(&format!("warning: config upgrade failed: {error}"));
+        say(&format!("warning: config upgrade failed: {error}"));
     }
 }
 
@@ -93,6 +99,103 @@ mod tests {
 
     fn args(items: &[&str]) -> Vec<String> {
         items.iter().copied().map(str::to_owned).collect()
+    }
+
+    /// A temp-root binding: home, config and cache all stay under one
+    /// disposable directory, so the import never touches the real profile.
+    fn scratch() -> (RootEnv, tempfile::TempDir, std::path::PathBuf) {
+        use reasonix_config::paths::DirEnv;
+        use std::collections::BTreeMap;
+        use std::path::PathBuf;
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let config = tmp.path().join("config");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&config).unwrap();
+        let mut vars = BTreeMap::new();
+        #[cfg(windows)]
+        {
+            vars.insert(
+                "USERPROFILE".to_owned(),
+                home.to_string_lossy().into_owned(),
+            );
+            vars.insert("APPDATA".to_owned(), config.to_string_lossy().into_owned());
+            vars.insert(
+                "LOCALAPPDATA".to_owned(),
+                config.join("cache").to_string_lossy().into_owned(),
+            );
+            vars.insert(
+                "REASONIX_RS_STATE_HOME".to_owned(),
+                tmp.path().join("state").to_string_lossy().into_owned(),
+            );
+        }
+        #[cfg(not(windows))]
+        {
+            vars.insert("HOME".to_owned(), home.to_string_lossy().into_owned());
+            vars.insert(
+                "XDG_CONFIG_HOME".to_owned(),
+                config.to_string_lossy().into_owned(),
+            );
+            vars.insert(
+                "XDG_CACHE_HOME".to_owned(),
+                config.join("cache").to_string_lossy().into_owned(),
+            );
+            vars.insert(
+                "REASONIX_RS_STATE_HOME".to_owned(),
+                tmp.path().join("state").to_string_lossy().into_owned(),
+            );
+        }
+        let binding = RootEnv {
+            env: DirEnv::with_vars(vars, home.clone()),
+            stated_home: PathBuf::new(),
+            configured: Vec::new(),
+        };
+        (binding, tmp, home)
+    }
+
+    #[test]
+    fn a_completed_import_reaches_the_callback_as_its_notice() {
+        let (binding, _tmp, home) = scratch();
+        std::fs::create_dir_all(home.join(".reasonix")).unwrap();
+        std::fs::write(
+            home.join(".reasonix").join("reasonix.toml"),
+            "config_version = 5\ndefault_model = \"deepseek-flash\"\n",
+        )
+        .unwrap();
+
+        let mut lines = Vec::new();
+        run_legacy_config_migration(&binding, &mut |line| lines.push(line.to_owned()));
+
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("migrated your previous configuration")),
+            "the user learns what moved: {lines:?}"
+        );
+        assert!(binding.user_config_path().exists());
+    }
+
+    #[test]
+    fn a_future_schema_version_is_a_warning_and_writes_nothing() {
+        let (binding, _tmp, home) = scratch();
+        std::fs::create_dir_all(home.join(".reasonix")).unwrap();
+        std::fs::write(
+            home.join(".reasonix").join("reasonix.toml"),
+            "config_version = 13\ndefault_model = \"deepseek-flash\"\n",
+        )
+        .unwrap();
+
+        let mut lines = Vec::new();
+        run_legacy_config_migration(&binding, &mut |line| lines.push(line.to_owned()));
+
+        assert!(
+            lines.iter().any(|line| line.contains("config version 13")),
+            "{lines:?}"
+        );
+        assert!(
+            !binding.user_config_path().exists(),
+            "a newer line's file is never imported"
+        );
     }
 
     #[test]

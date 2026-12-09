@@ -129,7 +129,8 @@ pub enum RefuseError {
     Coded { status: StatusCode, reason: Reason },
     /// A memory read failure keeps its granularity (fail.go `memoryReadReason`):
     /// a directory that could not be listed is not one unreadable fact file.
-    MemoryRead { code: &'static str },
+    /// `message` is the kernel's own account (Go `err.Error()`).
+    MemoryRead { code: &'static str, message: String },
     /// A config file the kernel could not read keeps its code wherever it
     /// surfaces (409 `config.unparsed`, fail.go `unparsedConfigReason`).
     UnparsedConfig {
@@ -138,10 +139,19 @@ pub enum RefuseError {
         excerpt: String,
         repair: String,
         recovered: String,
+        /// The kernel's own account of the parse failure (Go `err.Error()`),
+        /// carried for the reader and never matched on.
+        message: String,
     },
     /// A model misplaced between the decision and conversation jobs
-    /// (409 `model.decision_only` | `model.not_decision_source`).
-    AnswersMismatch { decision: bool, model_ref: String },
+    /// (409 `model.decision_only` | `model.not_decision_source`). `has` and
+    /// `want` are the typed jobs; the variant stays the identity, the two
+    /// labels are the diagnosis the reader needs.
+    AnswersMismatch {
+        has: reasonix_contract::provider::Answers,
+        want: reasonix_contract::provider::Answers,
+        model_ref: String,
+    },
     /// Anything else: `http.Error` text with the caller's fallback status.
     Plain(String),
 }
@@ -224,9 +234,9 @@ fn raw_response(status: StatusCode, headers: HeaderMap, body: Bytes) -> Response
 /// caller's fallback status.
 pub fn write_err(fallback: StatusCode, err: &RefuseError) -> Response {
     match err {
-        RefuseError::MemoryRead { code } => refuse_response(
+        RefuseError::MemoryRead { code, message } => refuse_response(
             StatusCode::INTERNAL_SERVER_ERROR,
-            &Reason::new(code, err.to_string()),
+            &Reason::new(code, message.clone()),
         ),
         RefuseError::Coded { status, reason } => refuse_response(*status, reason),
         RefuseError::UnparsedConfig {
@@ -235,9 +245,10 @@ pub fn write_err(fallback: StatusCode, err: &RefuseError) -> Response {
             excerpt,
             repair,
             recovered,
+            message,
         } => refuse_response(
             StatusCode::CONFLICT,
-            &Reason::new("config.unparsed", err.to_string())
+            &Reason::new("config.unparsed", message.clone())
                 .with_param("path", path.clone())
                 .with_param("line", *line)
                 .with_param("excerpt", excerpt.clone())
@@ -245,17 +256,23 @@ pub fn write_err(fallback: StatusCode, err: &RefuseError) -> Response {
                 .with_param("recovered", recovered.clone()),
         ),
         RefuseError::AnswersMismatch {
-            decision,
+            has,
+            want,
             model_ref,
         } => {
-            let code = if *decision {
+            let code = if *has == reasonix_contract::provider::Answers::Decision
+                && *want == reasonix_contract::provider::Answers::Chat
+            {
                 MODEL_DECISION_ONLY
             } else {
                 MODEL_NOT_DECISION
             };
             refuse_response(
                 StatusCode::CONFLICT,
-                &Reason::new(code, err.to_string()).with_param("model", model_ref.clone()),
+                &Reason::new(code, err.to_string())
+                    .with_param("model", model_ref.clone())
+                    .with_param("has", has.as_str())
+                    .with_param("want", want.as_str()),
             )
         }
         RefuseError::Plain(message) => http_error(fallback, message),
@@ -345,6 +362,7 @@ pub fn bad_content_type() -> Response {
 /// does — a client sending a field this build does not have is not saying
 /// what it thinks it is saying. Trailing bytes after the first value are
 /// tolerated, as Go's single `Decode` tolerates them.
+#[allow(clippy::result_large_err)] // the typed boundary error is shared, not boxed per call
 pub async fn decode_body<T: serde::de::DeserializeOwned>(body: Body) -> Result<T, RefuseError> {
     let raw = axum::body::to_bytes(body, BODY_LIMIT)
         .await
@@ -352,6 +370,7 @@ pub async fn decode_body<T: serde::de::DeserializeOwned>(body: Body) -> Result<T
     decode_json(&raw)
 }
 
+#[allow(clippy::result_large_err)] // the typed boundary error is shared, not boxed per call
 pub fn decode_json<T: serde::de::DeserializeOwned>(raw: &[u8]) -> Result<T, RefuseError> {
     let mut unknown = false;
     let mut de = serde_json::Deserializer::from_slice(raw);
@@ -451,6 +470,85 @@ mod tests {
         );
         let (_, body) = body_of(response).await;
         assert_eq!(body, "runtime open is not part of this build\n");
+    }
+
+    /// The memory read boundary keeps the kernel's two identities apart and
+    /// writes the 500 the caller passed, not the 409 the config cohort uses.
+    #[tokio::test]
+    async fn write_err_keeps_a_fact_read_and_a_directory_read_apart() {
+        for (code, message) in [
+            (
+                "memory.directory_unreadable",
+                "read memory directory /m: denied",
+            ),
+            ("memory.fact_unreadable", "read memory fact /m/a.md: denied"),
+        ] {
+            let err = RefuseError::MemoryRead {
+                code,
+                message: message.to_owned(),
+            };
+            let (status, body) = body_of(write_err(StatusCode::INTERNAL_SERVER_ERROR, &err)).await;
+            assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+            let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(json["code"], code);
+            assert_eq!(json["error"], message);
+            assert_eq!(json["params"], serde_json::Value::Null);
+        }
+    }
+
+    /// The two decision/conversation identities are selected by the typed
+    /// jobs, never by matching the kernel's prose.
+    #[tokio::test]
+    async fn write_err_selects_the_answers_code_from_the_jobs() {
+        use reasonix_contract::provider::Answers;
+        let decision_only = RefuseError::AnswersMismatch {
+            has: Answers::Decision,
+            want: Answers::Chat,
+            model_ref: "vendor/planner".to_owned(),
+        };
+        let (status, body) =
+            body_of(write_err(StatusCode::INTERNAL_SERVER_ERROR, &decision_only)).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(json["code"], "model.decision_only");
+        assert_eq!(json["params"]["model"], "vendor/planner");
+        assert_eq!(json["params"]["has"], "decision");
+        assert_eq!(json["params"]["want"], "chat");
+
+        let not_decision = RefuseError::AnswersMismatch {
+            has: Answers::Chat,
+            want: Answers::Decision,
+            model_ref: "vendor/chat".to_owned(),
+        };
+        let (status, body) =
+            body_of(write_err(StatusCode::INTERNAL_SERVER_ERROR, &not_decision)).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(json["code"], "model.not_decision_source");
+    }
+
+    /// The unparsed-config refusal is a 409 with the file's coordinates and the
+    /// repair the loader knows, not a bare 500.
+    #[tokio::test]
+    async fn write_err_unparsed_config_names_the_file_and_the_repair() {
+        let err = RefuseError::UnparsedConfig {
+            path: "/w/reasonix.toml".to_owned(),
+            line: 7,
+            excerpt: "model = [".to_owned(),
+            repair: "close the array".to_owned(),
+            recovered: "defaults".to_owned(),
+            message: "TOML parse error at line 7".to_owned(),
+        };
+        let (status, body) = body_of(write_err(StatusCode::INTERNAL_SERVER_ERROR, &err)).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(json["code"], "config.unparsed");
+        assert_eq!(json["error"], "TOML parse error at line 7");
+        assert_eq!(json["params"]["path"], "/w/reasonix.toml");
+        assert_eq!(json["params"]["line"], 7);
+        assert_eq!(json["params"]["excerpt"], "model = [");
+        assert_eq!(json["params"]["repair"], "close the array");
+        assert_eq!(json["params"]["recovered"], "defaults");
     }
 
     #[test]

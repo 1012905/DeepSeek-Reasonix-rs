@@ -71,6 +71,27 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET", "POST"],
         path: "/provider-setup",
     },
+    // appearance.go: the window's scales and the wallpaper assets.
+    CensusEntry {
+        family: "hub",
+        methods: &["GET", "POST"],
+        path: "/appearance",
+    },
+    CensusEntry {
+        family: "hub",
+        methods: &["DELETE", "POST"],
+        path: "/appearance/wallpaper",
+    },
+    CensusEntry {
+        family: "hub",
+        methods: &["POST"],
+        path: "/appearance/wallpaper/scene",
+    },
+    CensusEntry {
+        family: "hub",
+        methods: &["GET"],
+        path: "/appearance/wallpaper/{name}",
+    },
     // model sources: catalog, list, save, probe (providers.go:42-44, 47-48)
     CensusEntry {
         family: "providers",
@@ -182,6 +203,27 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         family: "status",
         methods: &["GET"],
         path: "/status",
+    },
+    // runtime read models: todos, wallet balance, context window (routes.go:82-90)
+    CensusEntry {
+        family: "readmodels",
+        methods: &["GET"],
+        path: "/todos",
+    },
+    CensusEntry {
+        family: "readmodels",
+        methods: &["GET"],
+        path: "/balance",
+    },
+    CensusEntry {
+        family: "readmodels",
+        methods: &["GET"],
+        path: "/context",
+    },
+    CensusEntry {
+        family: "readmodels",
+        methods: &["POST"],
+        path: "/context/window",
     },
     // wire log: trajectory replay + extension surfaces
     CensusEntry {
@@ -324,16 +366,17 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: ten families, thirty-six mounted
+        // The matrix this wave freezes: ten families, forty-five mounted
         // registrations. New families land here as their runtime slices do.
         assert_eq!(
             counts,
             vec![
                 ("commands", 6),
                 ("events", 2),
-                ("hub", 8),
+                ("hub", 12),
                 ("memory", 4),
                 ("providers", 3),
+                ("readmodels", 4),
                 ("sessions", 1),
                 ("status", 1),
                 ("tree", 4),

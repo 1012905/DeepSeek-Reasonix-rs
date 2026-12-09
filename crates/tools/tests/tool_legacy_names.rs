@@ -21,7 +21,20 @@ use reasonix_tools::builtin::legacy_names::{
     subagent_always_hidden_tools, subagent_hooks_fire, subagent_job_tools, subagent_meta_tools,
     subagent_recursive_tools, task_profile_from_args,
 };
+use reasonix_tools::wiring::assemble_registry;
 use serde_json::json;
+
+#[test]
+fn the_assembled_result_tool_publishes_the_recognized_prose() {
+    // Surface 7's production call site: the sentence the model reads off the
+    // assembled `read_subagent_result` card is the recognized constant, not a
+    // second copy that can drift from the contract.
+    let registry = assemble_registry("C:/work/space");
+    let tool = registry
+        .get("read_subagent_result")
+        .expect("the result tool is assembled");
+    assert_eq!(tool.description(), READ_SUBAGENT_RESULT_DESCRIPTION);
+}
 
 #[test]
 fn four_legacy_names_are_recognized_and_never_namespaced() {

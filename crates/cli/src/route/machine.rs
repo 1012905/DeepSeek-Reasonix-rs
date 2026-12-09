@@ -3,11 +3,13 @@
 //!
 //! The reference builds these around `sessionstore`/`jobs`/`hook` backends;
 //! this layer decides the operation matrix, option validation, error
-//! identities, exit codes, and the wire JSON shape. Record payloads render from
-//! empty collections until the store anchors migrate; tests assert envelopes,
-//! field names/order, and redaction boundaries, not backend data.
+//! identities, exit codes, and the wire JSON shape. Session/hook/task record
+//! payloads render from empty collections until their store anchors migrate;
+//! tests assert envelopes, field names/order, and redaction boundaries, not
+//! backend data. The maintenance verbs and catalog rebuilds parse here and run
+//! through [`crate::sessions_maintenance`] and [`crate::catalogs`].
 
-use crate::flags::ParsedFlags;
+use crate::flags::{FlagKind, FlagSpec, ParsedFlags, parse};
 use crate::route::{CliOutcome, Route};
 use crate::text::*;
 
@@ -525,6 +527,33 @@ fn task_machine(operation: &str, args: &[String]) -> CliOutcome {
 
 const MAINTENANCE_VERBS: [&str; 3] = ["reindex", "diagnose", "cleanup"];
 
+const MAINTENANCE_DIR: FlagSpec = FlagSpec {
+    name: "dir",
+    short: None,
+    kind: FlagKind::StringArray,
+    optional_value: false,
+};
+const MAINTENANCE_JSON: FlagSpec = FlagSpec {
+    name: "json",
+    short: None,
+    kind: FlagKind::Bool,
+    optional_value: false,
+};
+const MAINTENANCE_APPLY: FlagSpec = FlagSpec {
+    name: "apply",
+    short: None,
+    kind: FlagKind::Bool,
+    optional_value: false,
+};
+
+fn maintenance_specs(verb: &str) -> Vec<FlagSpec> {
+    let mut specs = vec![MAINTENANCE_DIR, MAINTENANCE_JSON];
+    if verb == "cleanup" {
+        specs.push(MAINTENANCE_APPLY);
+    }
+    specs
+}
+
 /// `reasonix sessions ...`: maintenance verbs route here; anything else falls
 /// through to the session machine interface.
 pub(crate) fn sessions_command(rest: &[String]) -> CliOutcome {
@@ -534,44 +563,26 @@ pub(crate) fn sessions_command(rest: &[String]) -> CliOutcome {
     if !MAINTENANCE_VERBS.contains(&verb.as_str()) {
         return session_command(rest);
     }
-    let mut flags = ParsedFlags::default();
-    let mut i = 1;
-    while i < rest.len() {
-        let arg = rest[i].as_str();
-        match arg {
-            "--json" => {
-                flags.values.push(("json".to_owned(), "true".to_owned()));
-            }
-            "--apply" if verb == "cleanup" => {
-                flags.values.push(("apply".to_owned(), "true".to_owned()));
-            }
-            "--dir" => {
-                let Some(next) = rest.get(i + 1) else {
-                    return maintenance_usage(&flags, verb);
-                };
-                flags.values.push(("dir".to_owned(), next.clone()));
-                i += 1;
-            }
-            _ => {
-                if arg.starts_with("--dir=") {
-                    let value = arg.split_once('=').map(|(_, v)| v).unwrap_or_default();
-                    flags.values.push(("dir".to_owned(), value.to_owned()));
-                } else {
-                    return maintenance_usage(&flags, verb);
-                }
-            }
-        }
-        i += 1;
+    let flags = parse(&maintenance_specs(verb), &rest[1..], true);
+    let route = Route::SessionsMaintenance {
+        verb: verb.clone(),
+        flags: flags.clone(),
+    };
+    if flags.help {
+        return CliOutcome::new(
+            format!("{SESSIONS_MAINTENANCE_USAGE}\n"),
+            String::new(),
+            0,
+            route,
+        );
     }
-    CliOutcome::new(
-        String::new(),
-        crate::route::unmigrated_notice(&format!("sessions {verb}")),
-        2,
-        Route::SessionsMaintenance {
-            verb: verb.clone(),
-            flags,
-        },
-    )
+    if let Some(error) = &flags.error {
+        return CliOutcome::new(String::new(), format!("{ERROR_PREFIX} {error}\n"), 2, route);
+    }
+    if !flags.positionals.is_empty() {
+        return maintenance_usage(&flags, verb);
+    }
+    CliOutcome::new(String::new(), String::new(), 0, route)
 }
 
 fn maintenance_usage(flags: &ParsedFlags, verb: &str) -> CliOutcome {
@@ -597,7 +608,7 @@ pub(crate) fn catalogs_command(rest: &[String]) -> CliOutcome {
             2,
             Route::Catalogs {
                 catalog: String::new(),
-                args: rest.to_vec(),
+                flags: ParsedFlags::default(),
             },
         );
     }
@@ -609,17 +620,30 @@ pub(crate) fn catalogs_command(rest: &[String]) -> CliOutcome {
             2,
             Route::Catalogs {
                 catalog,
-                args: rest[1..].to_vec(),
+                flags: ParsedFlags::default(),
             },
         );
     }
-    CliOutcome::new(
-        String::new(),
-        crate::route::unmigrated_notice(&format!("catalogs reindex {catalog}")),
-        2,
-        Route::Catalogs {
-            catalog,
-            args: rest[1..].to_vec(),
-        },
-    )
+    let specs = if catalog == "history" {
+        vec![MAINTENANCE_DIR, MAINTENANCE_JSON]
+    } else {
+        vec![MAINTENANCE_JSON]
+    };
+    let flags = parse(&specs, &rest[2..], true);
+    let route = Route::Catalogs {
+        catalog,
+        flags: flags.clone(),
+    };
+    if flags.help {
+        return CliOutcome::new(
+            format!("{CATALOGS_REINDEX_USAGE}\n"),
+            String::new(),
+            0,
+            route,
+        );
+    }
+    if let Some(error) = &flags.error {
+        return CliOutcome::new(String::new(), format!("{ERROR_PREFIX} {error}\n"), 2, route);
+    }
+    CliOutcome::new(String::new(), String::new(), 0, route)
 }

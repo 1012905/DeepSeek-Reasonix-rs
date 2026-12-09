@@ -17,7 +17,7 @@ use reasonix_provider::{Provider, ProviderError};
 use reasonix_state::sessionstore::Session;
 use reasonix_tools::Registry;
 use reasonix_tools::wiring::{
-    ExternalToolDescriptor, WireEnv, assemble_registry_with_env, register_external_tools,
+    ExternalToolDescriptor, WireEnv, assemble_tools_with_env, register_external_tools,
 };
 
 use reasonix_acp::client_io::{ClientError, ClientErrorKind, ClientNotifier, ClientRequester};
@@ -28,6 +28,7 @@ use reasonix_acp::permission::{
     PermissionDecision, PermissionRequestResult, PermissionToolCall, resolve_permission,
 };
 use reasonix_acp::update_sink::{AgentEvent, SinkContext, ToolEvent, publish, updates_for};
+use reasonix_session::target_access::AssembledTargetAccess;
 use serde_json::Value;
 
 use crate::acp::{SessionEntry, Shared};
@@ -357,13 +358,13 @@ pub(crate) fn build_runtime(
     // The configured foreground cap reaches the bash tool; an unset or zero
     // entry resolves to the built-in host cap in the assembly layer.
     wire_env.bash_timeout = config.tools.bash_timeout_duration();
-    let registry = assemble_registry_with_env(&wire_env);
+    let assembled = Arc::new(assemble_tools_with_env(&wire_env));
     // Extension/MCP contributions merge after the built-in batch. The ACP
     // lane has no ext snapshot yet; the MCP lifecycle seam fills this in a
     // later lane, and an empty list leaves the built-in surface unchanged.
     let external_tools = external_tools_for(shared, entry);
-    register_external_tools(&registry, &external_tools);
-    let registry: Arc<Registry> = Arc::new(registry);
+    register_external_tools(assembled.registry(), &external_tools);
+    let registry: Arc<Registry> = assembled.registry_arc();
 
     let system_prompt = config.agent.system_prompt.clone();
     let session = Arc::new(Session::new(&system_prompt));
@@ -388,6 +389,10 @@ pub(crate) fn build_runtime(
         cwd: entry.cwd.clone(),
     });
     agent.set_gate(gate);
+    // The path policy is bound where the runtime is assembled, so admission
+    // runs the check the registry itself was built under; an unbound seam
+    // refuses every file call as unconfigured.
+    agent.set_target_access(Arc::new(AssembledTargetAccess::new(assembled)));
 
     Ok(Arc::new(AgentRuntime {
         agent: Arc::new(agent),

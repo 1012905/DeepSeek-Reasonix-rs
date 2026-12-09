@@ -19,17 +19,27 @@ use crate::plugin::{
 
 /// The v0.x config fields this import carries forward. Dropped on purpose:
 /// desktop tab state (frontend-owned) and skills (already in a shared root).
+///
+/// The TypeScript line wrote camelCase, but a hand edit or a migration through
+/// another tool may spell the same field snake_case; both read, so a legacy
+/// document is never silently emptied by its spelling.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct LegacyConfig {
+    #[serde(alias = "api_key", alias = "APIKey")]
     pub api_key: String,
+    #[serde(alias = "base_url", alias = "baseURL")]
     pub base_url: String,
     pub model: String,
+    #[serde(alias = "language")]
     pub lang: String,
     /// Pre-`mcpServers` `--mcp`-format strings.
     pub mcp: Vec<String>,
+    #[serde(alias = "mcp_servers")]
     pub mcp_servers: BTreeMap<String, LegacyMcpServer>,
+    #[serde(alias = "mcp_env")]
     pub mcp_env: BTreeMap<String, BTreeMap<String, String>>,
+    #[serde(alias = "mcp_disabled")]
     pub mcp_disabled: Vec<String>,
 }
 

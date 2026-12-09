@@ -17,6 +17,7 @@ pub mod acp_attach;
 pub mod acp_runtime;
 pub mod approval;
 pub mod build_info;
+pub mod catalogs;
 pub mod completion;
 pub mod completion_tree;
 pub(crate) mod completion_tree_doctor;
@@ -24,6 +25,7 @@ pub(crate) mod completion_tree_plugin;
 pub(crate) mod completion_tree_remote;
 pub(crate) mod completion_tree_subagent;
 pub(crate) mod completion_tree_task;
+pub mod docs_manifest;
 pub mod env;
 pub mod exit_codes;
 pub mod flags;
@@ -31,10 +33,12 @@ pub mod import;
 pub mod migration;
 pub mod permission;
 pub mod preset;
+pub mod report;
 pub mod report_review_setup;
 pub mod route;
 pub mod session_copy;
 pub mod session_query;
+pub mod sessions_maintenance;
 pub mod text;
 pub mod trust;
 pub mod upgrade;
@@ -49,7 +53,9 @@ pub use route::{CliEnv, CliOutcome, Route, dispatch};
 /// compatibility, `version` accepts its own flags, and everything else routes
 /// by subcommand name.
 pub fn run_with_build_info(args: &[String], info: BuildInfo) -> i32 {
-    let env = CliEnv::detected();
+    let env = CliEnv::detected().with_completion(completion::CompletionValues::new(
+        completion::runtime_values_for_process,
+    ));
     let (cmd, _) = flags::normalize_command(args);
     let doctor_repair = migration::is_doctor_repair_command(args);
     if migration::should_run_legacy_migration(&cmd, doctor_repair) {
@@ -57,10 +63,53 @@ pub fn run_with_build_info(args: &[String], info: BuildInfo) -> i32 {
         migration::run_legacy_config_migration(&root, &mut |message| eprintln!("{message}"));
     }
     let outcome = dispatch(args, &info, &env);
+    // The account flow prints as it goes — the approval code must reach the
+    // terminal before the wait begins — so `execute` streams stdout itself.
+    if outcome.code == crate::exit_codes::SUCCESS
+        && let Route::Account { command } = &outcome.route
+    {
+        let mut emit = |text: &str| {
+            print!("{text}");
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+        };
+        let result = crate::account::execute(
+            command,
+            &crate::account::AccountSetup::from_process(),
+            &mut emit,
+        );
+        eprint!("{}", result.stderr);
+        return result.code;
+    }
     print!("{}", outcome.stdout);
     eprint!("{}", outcome.stderr);
     if let Route::Import { options } = &outcome.route {
         let (stdout, stderr, code) = crate::import::execute(options);
+        print!("{stdout}");
+        eprint!("{stderr}");
+        return code;
+    }
+    if let Route::Report { action } = &outcome.route
+        && outcome.code == crate::exit_codes::SUCCESS
+    {
+        let (stdout, stderr, code) = crate::report::execute(action);
+        print!("{stdout}");
+        eprint!("{stderr}");
+        return code;
+    }
+    if let Route::SessionsMaintenance { verb, flags } = &outcome.route
+        && outcome.code == 0
+        && !flags.help
+    {
+        let (stdout, stderr, code) = crate::sessions_maintenance::execute(verb, flags);
+        print!("{stdout}");
+        eprint!("{stderr}");
+        return code;
+    }
+    if let Route::Catalogs { catalog, flags } = &outcome.route
+        && outcome.code == 0
+        && !flags.help
+    {
+        let (stdout, stderr, code) = crate::catalogs::execute(catalog, flags);
         print!("{stdout}");
         eprint!("{stderr}");
         return code;

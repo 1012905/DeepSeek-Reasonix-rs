@@ -49,6 +49,9 @@ windows-implement = "0.60"
 windows-interface = "0.59"
 windows-core = "0.62"
 
+[profile.dev]
+debug = 0
+
 [profile.release]
 strip = true
 

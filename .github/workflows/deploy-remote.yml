@@ -8,7 +8,7 @@ name: Deploy remote worker
 # CLOUDFLARE_ACCOUNT_ID as repository secrets, then restore the push
 # trigger below:
 #   push:
-#     branches: [studio]
+#     branches: [main]
 #     paths:
 #       - "workers/remote/**"
 #       - "desktop-tauri/**"

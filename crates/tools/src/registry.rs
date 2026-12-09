@@ -67,7 +67,7 @@ pub struct ContractEntry {
 /// Admission ceiling over what this registry may ever hold.
 type AdmitFn = Arc<dyn Fn(&dyn Tool) -> bool + Send + Sync>;
 /// Execution authority applied to existing and future MCP adapters.
-type BindMcpFn = Arc<dyn Fn(Arc<dyn Tool>) -> Arc<dyn Tool> + Send + Sync>;
+pub type BindMcpFn = Arc<dyn Fn(Arc<dyn Tool>) -> Arc<dyn Tool> + Send + Sync>;
 
 #[derive(Default)]
 struct RegistryState {
@@ -708,6 +708,7 @@ impl Registry {
         // admit may call back into a tool that takes its own lock, which a
         // registry swap must not be holding this one while it waits for.
         let admit = self.lock().admit.clone();
+        let bind_mcp = self.lock().bind_mcp.clone();
         let mut admitted: Vec<(String, Arc<dyn Tool>, Value)> = Vec::new();
         for t in tools {
             let name = t.name().to_owned();
@@ -717,8 +718,17 @@ impl Registry {
             if admit.as_ref().is_some_and(|admit| !admit(t.as_ref())) {
                 continue;
             }
+            // A catalog swap is one of the paths an MCP adapter arrives
+            // through, so the bound execution authority wraps it here too —
+            // otherwise a `tools/list_changed` refresh would install an
+            // ungated adapter beside the gated ones.
+            let t = match &bind_mcp {
+                Some(bind) if mcp_binding_for(t.as_ref()).is_some() => bind(t.clone()),
+                _ => t.clone(),
+            };
+            let name = t.name().to_owned();
             let canon = canonicalize_schema(&t.schema());
-            admitted.push((name, t.clone(), canon));
+            admitted.push((name, t, canon));
         }
 
         let mut st = self.lock();
@@ -789,6 +799,18 @@ pub const REACH_HOST_CONTROL: u8 = 2;
 /// A tool that states its reach.
 pub trait ReachDeclarer: crate::abi::Capability {
     fn reach(&self) -> u8;
+}
+
+/// The reach every host-confined reader states: `read_file`, `ls`, `glob`,
+/// `grep` and `code_index` read files and start nothing.
+pub struct LocalReadReach;
+
+impl crate::abi::Capability for LocalReadReach {}
+
+impl ReachDeclarer for LocalReadReach {
+    fn reach(&self) -> u8 {
+        REACH_LOCAL_READ
+    }
 }
 
 /// What the tool declared, or [`REACH_UNSTATED`].

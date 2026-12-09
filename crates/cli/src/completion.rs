@@ -3,11 +3,16 @@
 //!
 //! Parity target: `internal/frontend/cli/shell_completion.go:12-642`. Model
 //! names and session ids are not listed here: they arrive through the injected
-//! [`ValueKind`] callback, mirroring `runtimeCompletionValues`. The production
-//! provider returns empty until the config-provider and session-store slices
-//! land.
+//! [`ValueKind`] callback, mirroring `runtimeCompletionValues`. The
+//! production source — [`runtime_values`] — reads the layered config for
+//! configured model refs and the state-root session store for branch ids; the
+//! process entry installs it through [`CompletionValues`].
 
 use std::collections::HashSet;
+use std::path::Path;
+use std::sync::Arc;
+
+use reasonix_config::{RootEnv, RootId};
 
 /// What kind of value a flag takes, matching `cliCompletionValueKind`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,11 +77,158 @@ impl Spec {
     }
 }
 
-/// Production dynamic provider: model refs and session ids stay empty until
-/// their backends migrate.
+/// Production dynamic provider for surfaces whose backends have not migrated:
+/// every kind answers empty.
 pub fn empty_dynamic(kind: ValueKind) -> Vec<String> {
     let _ = kind;
     Vec::new()
+}
+
+/// The host's dynamic value source for `__complete` (Go
+/// `runtimeCompletionValues`). The process entry installs the config/session
+/// backed [`runtime_values_for_process`]; tests inject fixed lists.
+#[derive(Clone)]
+pub struct CompletionValues {
+    source: Arc<dyn Fn(ValueKind) -> Vec<String> + Send + Sync>,
+}
+
+impl CompletionValues {
+    /// Wraps one host-side source.
+    pub fn new(source: impl Fn(ValueKind) -> Vec<String> + Send + Sync + 'static) -> Self {
+        Self {
+            source: Arc::new(source),
+        }
+    }
+
+    /// The candidates of one kind, in the order the source returned them.
+    pub fn values(&self, kind: ValueKind) -> Vec<String> {
+        (self.source)(kind)
+    }
+}
+
+impl std::fmt::Debug for CompletionValues {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("CompletionValues")
+            .field(&"<host source>")
+            .finish()
+    }
+}
+
+/// `runtimeCompletionValues`: the production candidates for one kind.
+///
+/// Model refs come from the layered config the same way `modelRefs` reads it:
+/// every configured provider contributes `name/model` for its likely chat
+/// models. Session ids come from the listing of the state-root session store,
+/// stemmed by [`crate::session_query::branch_id`] (`completionSessionIDs`).
+pub fn runtime_values(kind: ValueKind, binding: &RootEnv, workspace_root: &Path) -> Vec<String> {
+    match kind {
+        ValueKind::ModelValue => model_refs(binding, workspace_root),
+        ValueKind::SessionValue => session_ids(binding, workspace_root),
+        _ => Vec::new(),
+    }
+}
+
+/// The process-backed production source the `reasonix` entry installs.
+pub fn runtime_values_for_process(kind: ValueKind) -> Vec<String> {
+    let binding = RootEnv::process();
+    let workspace_root = std::env::current_dir().unwrap_or_default();
+    runtime_values(kind, &binding, &workspace_root)
+}
+
+/// `modelRefs`: configured providers' likely chat models as `name/model`.
+fn model_refs(binding: &RootEnv, workspace_root: &Path) -> Vec<String> {
+    let config = reasonix_config::root_load::load_for_root(
+        binding,
+        workspace_root,
+        reasonix_config::root_load::LoadForRootOptions::default(),
+    );
+    let mut out = Vec::new();
+    for provider in &config.providers {
+        if !provider.configured(&provider.resolved_api_key) {
+            continue;
+        }
+        for model in provider.model_list() {
+            if is_likely_chat_model(&model) {
+                out.push(format!("{}/{}", provider.name, model));
+            }
+        }
+    }
+    out
+}
+
+/// `completionSessionIDs`: every branch id in the current workspace's session
+/// store, most recently active first, mirroring
+/// `clisession.DirFor("")` → `boot.ResolveWorkspaceRoot("")` → the project's
+/// `<state root>/projects/<slug>/sessions`. The nearest `.git` marker (or the
+/// cwd when there is none) names the workspace; a blank cwd falls back to the
+/// global store, exactly as the reference does when `Getwd` fails. An
+/// unreadable or absent store answers empty, never an error.
+fn session_ids(binding: &RootEnv, cwd: &Path) -> Vec<String> {
+    let root = nearest_git_root(cwd).unwrap_or_else(|| cwd.to_path_buf());
+    let dir = reasonix_session::paths::session_dir_for(
+        &binding.dir(RootId::State),
+        &root.to_string_lossy(),
+    );
+    let Ok(ordered) = reasonix_state::sessionstore::session_order::list_session_order(&dir) else {
+        return Vec::new();
+    };
+    ordered
+        .iter()
+        .map(|session| crate::session_query::branch_id(&session.path))
+        .collect()
+}
+
+/// `boot.nearestGitRoot` (`boot.go:322-337`): the closest ancestor of `start`
+/// carrying a `.git` marker — a directory or a worktree's gitfile.
+fn nearest_git_root(start: &Path) -> Option<std::path::PathBuf> {
+    let mut dir = start.to_path_buf();
+    loop {
+        let marker = dir.join(".git");
+        if marker.is_file() || marker.is_dir() {
+            return Some(dir);
+        }
+        let parent = dir.parent()?;
+        if parent == dir {
+            return None;
+        }
+        dir = parent.to_path_buf();
+    }
+}
+
+/// `IsLikelyChatModel`: whether a model id looks like something you can hold a
+/// conversation with. The OpenAI-compatible `/models` API carries no modality
+/// metadata, so the name is the only signal; `voice` is deliberately not a
+/// non-chat term.
+fn is_likely_chat_model(model: &str) -> bool {
+    let model = model.trim();
+    if model.is_empty() {
+        return false;
+    }
+    let lower = model.to_lowercase();
+    for compound in ["text-embedding", "text-to-speech", "speech-to-text"] {
+        if lower.contains(compound) {
+            return false;
+        }
+    }
+    const NON_CHAT_TOKENS: [&str; 12] = [
+        "asr",
+        "stt",
+        "tts",
+        "whisper",
+        "embedding",
+        "embeddings",
+        "embed",
+        "moderation",
+        "rerank",
+        "reranker",
+        "dall",
+        "transcription",
+    ];
+    let tokens: Vec<&str> = lower
+        .split(['-', '_', '.', '/', ':'])
+        .filter(|token| !token.is_empty())
+        .collect();
+    !tokens.iter().any(|token| NON_CHAT_TOKENS.contains(token))
 }
 
 /// `cliCompletionCandidatesWithValues`: walk the words against the registry,
@@ -392,6 +544,143 @@ mod tests {
             &dynamic,
         );
         assert!(got.is_empty());
+    }
+
+    #[test]
+    fn chat_model_filter_matches_the_reference_matrix() {
+        for model in [
+            "mimo-v2.5",
+            "mimo-v2.5-pro",
+            "mimo-v2-pro",
+            "mimo-v2-omni",
+            "deepseek-v4-flash",
+            "gpt-4o",
+            "gpt-4o-mini",
+            "claude-3.5-sonnet",
+            "qwen-max",
+            "voice-chat-model",
+            "gpt-4o-voice",
+        ] {
+            assert!(is_likely_chat_model(model), "{model} is a chat model");
+        }
+        for model in [
+            "",
+            "   ",
+            "mimo-v2.5-asr",
+            "mimo-v2.5-tts",
+            "mimo-v2.5-tts-voice",
+            "mimo-v2-tts-voiceclone",
+            "mimo-v2-tts-voicedesign",
+            "tts-1",
+            "whisper-1",
+            "text-embedding-3-small",
+            "text-embedding-ada-002",
+            "text-moderation-stable",
+            "rerank-v1",
+            "bge-reranker-v2",
+            "jina-reranker-v3",
+            "text-embeddings-inference",
+            "nomic-embed-text",
+            "dall-e-3",
+            "text-to-speech-v1",
+            "speech-to-text-v2",
+        ] {
+            assert!(!is_likely_chat_model(model), "{model} is not a chat model");
+        }
+    }
+
+    /// A disposable Reasonix home: the stated home is also the state root,
+    /// so `<home>/sessions` is the store the production source lists.
+    fn scratch_home(name: &str) -> std::path::PathBuf {
+        let home = std::env::temp_dir().join(format!(
+            "reasonix-completion-values-{}-{name}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).expect("scratch home");
+        home
+    }
+
+    #[test]
+    fn model_refs_read_configured_providers_and_skip_non_chat_models() {
+        let home = scratch_home("models");
+        std::fs::write(
+            home.join("config.toml"),
+            r#"
+[[providers]]
+name = "gateway"
+kind = "openai"
+base_url = "http://127.0.0.1:8080/v1"
+models = ["gpt-4o", "gpt-4o-mini", "whisper-1", "tts-1"]
+
+[[providers]]
+name = "audio"
+kind = "openai"
+base_url = "http://127.0.0.1:8081/v1"
+models = ["mimo-v2.5-asr"]
+"#,
+        )
+        .expect("write config");
+        let binding = RootEnv::for_home(&home.to_string_lossy());
+
+        let values = runtime_values(ValueKind::ModelValue, &binding, &home);
+        assert_eq!(values, vec!["gateway/gpt-4o", "gateway/gpt-4o-mini"]);
+        assert!(runtime_values(ValueKind::NoValue, &binding, &home).is_empty());
+    }
+
+    #[test]
+    fn session_ids_are_the_branch_ids_of_the_workspace_session_store() {
+        let home = scratch_home("sessions");
+        let workspace = home.join("proj");
+        std::fs::create_dir_all(&workspace).expect("workspace dir");
+        let sessions =
+            reasonix_session::paths::session_dir_for(&home, &workspace.to_string_lossy());
+        std::fs::create_dir_all(&sessions).expect("project sessions dir");
+        for name in ["20260101-000000-alpha.jsonl", "20260102-000000-beta.jsonl"] {
+            std::fs::write(
+                sessions.join(name),
+                b"{\"role\":\"user\",\"content\":\"hello\"}\n",
+            )
+            .expect("write transcript");
+        }
+        let binding = RootEnv::for_home(&home.to_string_lossy());
+
+        let mut got = runtime_values(ValueKind::SessionValue, &binding, &workspace);
+        got.sort();
+        assert_eq!(got, vec!["20260101-000000-alpha", "20260102-000000-beta"]);
+    }
+
+    /// A cwd below a repository lists the repository's project store, exactly
+    /// like `boot.ResolveWorkspaceRoot("")` walking to the nearest `.git`.
+    #[test]
+    fn a_nested_cwd_lists_the_git_root_s_project_sessions() {
+        let home = scratch_home("git-root");
+        let repo = home.join("repo");
+        let nested = repo.join("crates").join("cli");
+        std::fs::create_dir_all(&nested).expect("nested cwd");
+        std::fs::create_dir_all(repo.join(".git")).expect("git marker");
+        let sessions = reasonix_session::paths::session_dir_for(&home, &repo.to_string_lossy());
+        std::fs::create_dir_all(&sessions).expect("project sessions dir");
+        std::fs::write(
+            sessions.join("20260103-000000-gamma.jsonl"),
+            b"{\"role\":\"user\",\"content\":\"hi\"}\n",
+        )
+        .expect("write transcript");
+        let binding = RootEnv::for_home(&home.to_string_lossy());
+
+        assert_eq!(
+            runtime_values(ValueKind::SessionValue, &binding, &nested),
+            vec!["20260103-000000-gamma"]
+        );
+    }
+
+    #[test]
+    fn an_absent_session_store_answers_empty_instead_of_failing() {
+        let home = scratch_home("no-sessions");
+        let workspace = home.join("empty-proj");
+        std::fs::create_dir_all(&workspace).expect("workspace dir");
+        let binding = RootEnv::for_home(&home.to_string_lossy());
+        assert!(runtime_values(ValueKind::SessionValue, &binding, &workspace).is_empty());
     }
 
     #[test]

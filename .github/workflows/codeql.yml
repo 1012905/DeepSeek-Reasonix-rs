@@ -7,9 +7,9 @@ on:
   # docs-only change still runs the three analyses over unchanged code, which
   # costs about a minute and keeps the required set complete.
   push:
-    branches: [studio]
+    branches: [main]
   pull_request:
-    branches: [studio]
+    branches: [main]
   schedule:
     - cron: "27 3 * * 1"
   workflow_dispatch:

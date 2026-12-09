@@ -3,25 +3,54 @@
 //! window that turns reporting off takes effect on the next ping rather than
 //! on the next launch.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use reasonix_serve::boot::Config;
 
 /// What this launch may report. `telemetry_enabled` is the merged answer that
 /// decides whether a reporter exists at all; `ping_allowed` is re-read from the
-/// user file on every send.
+/// user file on every send; `suppress_ping` is the launch's merged answer for
+/// the ping alone, so metrics can outlive a telemetry opt-out without the ping
+/// coming back.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StudioConsent {
     pub telemetry_enabled: bool,
     pub ping_allowed: bool,
+    pub suppress_ping: bool,
     pub market_install_report: bool,
+}
+
+/// The user config path the launch reads. The ping gate opens this file and
+/// nothing else, so a project config never joins the consent answer.
+pub fn user_config_path() -> PathBuf {
+    reasonix_serve::boot::user_config_path()
+}
+
+/// The launch's private telemetry state: the installation id and the durable
+/// pending queue live here, beside the session state. Empty when no state root
+/// resolves, so a reporter never invents a directory in the working tree.
+pub fn telemetry_state_dir() -> PathBuf {
+    let state = reasonix_serve::boot::reasonix_config::reasonix_state_dir();
+    if state.as_os_str().is_empty() {
+        return PathBuf::new();
+    }
+    state.join("telemetry")
 }
 
 /// Go `desktopTelemetryOn`: the user file alone, read strictly. A file that
 /// does not parse is not consent; a missing file is the documented default.
 pub fn ping_allowed(user_path: &Path) -> bool {
-    Config::load_strict(std::slice::from_ref(&user_path))
-        .is_ok_and(|config| config.desktop_telemetry())
+    user_flag(user_path, Config::desktop_telemetry)
+}
+
+/// The metrics half of the same strict read: a project config cannot opt a user
+/// into aggregate reporting either.
+pub fn metrics_allowed(user_path: &Path) -> bool {
+    user_flag(user_path, Config::desktop_metrics)
+}
+
+fn user_flag(user_path: &Path, flag: fn(&Config) -> bool) -> bool {
+    Config::load_strict(std::slice::from_ref(&user_path)).is_ok_and(|config| flag(&config))
 }
 
 /// The consent answer for a launch: the merged config decides whether a
@@ -30,6 +59,7 @@ pub fn studio_consent(user_path: &Path, config: &Config, version: &str) -> Studi
     StudioConsent {
         telemetry_enabled: config.desktop_telemetry() || config.desktop_metrics(),
         ping_allowed: ping_allowed(user_path),
+        suppress_ping: !config.desktop_telemetry(),
         market_install_report: release_version(version),
     }
 }
@@ -140,6 +170,7 @@ mod tests {
         let consent = studio_consent(&user, &Config::default(), "dev");
         assert!(consent.telemetry_enabled);
         assert!(consent.ping_allowed);
+        assert!(!consent.suppress_ping);
         assert!(!consent.market_install_report);
     }
 
@@ -185,5 +216,52 @@ mod tests {
         let merged = Config::load(&[&user, &project]).expect("merged");
         assert!(merged.desktop_telemetry());
         assert!(!ping_allowed(&user));
+        let consent = studio_consent(&user, &merged, "1.0.0");
+        assert!(consent.telemetry_enabled, "the merged file did enable it");
+        assert!(
+            !consent.suppress_ping,
+            "the merged file dropped the launch gate"
+        );
+        assert!(
+            !consent.ping_allowed,
+            "the strict per-ping read is what keeps the ping off"
+        );
+    }
+
+    #[test]
+    fn a_project_file_cannot_turn_metrics_on_either() {
+        let dir = temp_dir("consent-project-metrics");
+        let user = dir.join("config.toml");
+        std::fs::write(&user, "[desktop]\ntelemetry = false\nmetrics = false\n").unwrap();
+        let project = dir.join("reasonix.toml");
+        std::fs::write(&project, "[desktop]\nmetrics = true\n").unwrap();
+        let merged = Config::load(&[&user, &project]).expect("merged");
+        assert!(merged.desktop_metrics());
+        assert!(!metrics_allowed(&user));
+    }
+
+    #[test]
+    fn metrics_and_telemetry_are_two_independent_strict_reads() {
+        let dir = temp_dir("consent-split");
+        let user = dir.join("config.toml");
+        std::fs::write(&user, "[desktop]\ntelemetry = false\nmetrics = true\n").unwrap();
+        assert!(!ping_allowed(&user));
+        assert!(metrics_allowed(&user));
+        let consent = studio_consent(&user, &Config::load(&[&user]).unwrap(), "1.0.0");
+        assert!(
+            consent.telemetry_enabled,
+            "metrics keeps the reporter alive"
+        );
+        assert!(consent.suppress_ping, "the ping follows telemetry alone");
+        assert!(!consent.ping_allowed);
+
+        std::fs::write(&user, "[desktop]\ntelemetry = true\nmetrics = false\n").unwrap();
+        assert!(ping_allowed(&user));
+        assert!(!metrics_allowed(&user));
+    }
+
+    #[test]
+    fn the_telemetry_state_lives_under_the_state_root() {
+        assert!(telemetry_state_dir().ends_with("telemetry"));
     }
 }

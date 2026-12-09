@@ -43,20 +43,37 @@ impl Config {
             && let Some(entry) = self.provider(provider)
             && entry.has_model(model)
         {
-            return Some(entry.for_model(model));
+            return Some(self.overlay_flag_effort(entry.for_model(model)));
         }
         // A provider name resolves to its default model.
         if let Some(entry) = self.provider(reference) {
             let model = entry.default_model();
-            return Some(entry.for_model(&model));
+            return Some(self.overlay_flag_effort(entry.for_model(&model)));
         }
         // A bare model name: the first provider that lists it.
         for entry in &self.providers {
             if entry.has_model(reference) {
-                return Some(entry.for_model(reference));
+                return Some(self.overlay_flag_effort(entry.for_model(reference)));
             }
         }
         None
+    }
+
+    /// Applies the `--effort` flag layer to a resolved entry (Go
+    /// `selectModel`: `m.entry.Effort = *opts.EffortOverride`, and an
+    /// anthropic entry without its own thinking mode becomes adaptive).
+    fn overlay_flag_effort(&self, mut entry: ProviderEntry) -> ProviderEntry {
+        let Some(effort) = &self.effort_override else {
+            return entry;
+        };
+        entry.effort = effort.clone();
+        if entry.kind == "anthropic"
+            && !entry.effort.trim().is_empty()
+            && entry.thinking.trim().is_empty()
+        {
+            entry.thinking = "adaptive".to_owned();
+        }
+        entry
     }
 
     /// The provider names in list order, joined as the validation error names

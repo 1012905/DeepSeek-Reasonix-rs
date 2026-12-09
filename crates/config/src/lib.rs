@@ -38,11 +38,15 @@ pub mod edit_load;
 pub mod edit_lock;
 pub mod effort;
 pub mod environment;
+pub mod flags;
 pub mod guard;
 pub mod import;
+pub mod known_keys;
 pub mod language;
 pub mod legacy;
 pub mod legacy_keyring;
+pub mod legacy_providers;
+pub mod legacy_toml;
 pub mod lkg;
 pub mod load;
 pub mod lsp;
@@ -59,6 +63,7 @@ pub mod observability;
 pub mod paths;
 pub mod peers;
 pub mod plugin;
+pub mod plugin_install;
 pub mod plugin_packages;
 pub mod posture;
 pub mod preserve;
@@ -69,6 +74,7 @@ pub mod programs;
 pub mod progress_watch;
 pub mod project_grants;
 pub mod provider;
+pub mod provider_kept_keys;
 pub mod provider_write;
 pub mod remote;
 pub mod render_scope;
@@ -77,6 +83,7 @@ pub mod retired;
 pub mod root_load;
 pub mod roots;
 pub mod sandbox;
+pub mod save;
 pub mod secrets;
 pub mod serve;
 pub mod skills;
@@ -89,6 +96,7 @@ pub mod toml_lex;
 pub mod tools;
 pub mod ui;
 pub mod unparsed;
+pub mod wallet_format;
 pub mod workspace_grants;
 pub mod write;
 
@@ -121,8 +129,10 @@ pub use credentials::{
     set_credential, store_credentials_in_file, write_credential_file_lines,
 };
 pub use desktop::{
-    DesktopSection, TelemetrySection, default_status_bar_items, normalize_cli_update_channel,
-    normalize_desktop_update_channel, normalize_tool_approval_mode,
+    AppearanceSection, DesktopSection, TEXT_SIZE_MAX, TEXT_SIZE_MIN, TelemetrySection,
+    WIDTH_PERCENT_DEFAULT, WIDTH_PERCENT_MAX, WIDTH_PERCENT_MIN, WallpaperSection,
+    WallpaperSectionLayer, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, default_status_bar_items,
+    normalize_cli_update_channel, normalize_desktop_update_channel, normalize_tool_approval_mode,
 };
 pub use dotenv::{
     DotEnvError, DotEnvFile, ExistingDotEnvKey, LoadedDotEnv, RootDotEnv, detect_duplicate_keys,
@@ -137,6 +147,7 @@ pub use edit_lock::{
     lock_config_files_edits,
 };
 pub use environment::EnvironmentSection;
+pub use flags::FlagOverrides;
 pub use guard::{
     BackupEntryRecord, BackupRecord, CoexistenceReport, GuardError, GuardState, ProbeEntry,
     ProbeReport, ReadOnlyReason, SchemaVerdict, assert_root_writable, assess_schema,
@@ -153,6 +164,10 @@ pub use legacy::{
     legacy_plugins, migrate_legacy_base_url, normalize_transport, parse_legacy_config,
     parse_legacy_mcp_spec, read_legacy_config,
 };
+pub use legacy_providers::{
+    normalize_legacy_mimo_custom_providers, normalize_legacy_provider_models,
+};
+pub use legacy_toml::{LegacyTomlImport, import_legacy_toml_text, read_legacy_toml};
 pub use lkg::{
     LkgError, LkgRecovery, LkgSource, load_last_known_good_user_config, recover_user_config,
 };
@@ -181,6 +196,13 @@ pub use paths::{
 };
 pub use peers::PeersSection;
 pub use plugin::{PluginEntry, PluginSource, normalize_plugin_command_line};
+pub use plugin_install::{
+    InstallStateError, InstalledPackageSet, InstalledPluginEntry, InstalledState,
+    load_installed_packages, load_installed_state, overlay_installed_packages_for_root,
+};
+pub use plugin_packages::{
+    InstalledPackage, PackageMcpServer, PackageOverlay, merge_installed_packages,
+};
 pub use posture::{
     DESKTOP_POSTURE_RELEASED_FILE, PostureError, desktop_posture_marker_body,
     desktop_posture_marker_path, desktop_posture_released, mark_desktop_posture_released,
@@ -224,6 +246,7 @@ pub use roots::{
     state_root_entries_early_moves_left,
 };
 pub use sandbox::{PermissionsSection, SandboxSection};
+pub use save::SaveError;
 pub use secrets::SecretsSection;
 pub use serve::{AuthMode, ServeSection, host_serve_section};
 pub use skills::SkillsSection;

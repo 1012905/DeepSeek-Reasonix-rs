@@ -94,7 +94,7 @@ fn render_chart_rejects_a_bad_spec_with_a_typed_code() {
 
 #[test]
 fn read_video_card_is_read_only() {
-    let tool = ReadVideoTool;
+    let tool = ReadVideoTool::default();
     assert_eq!(tool.name(), READ_VIDEO_TOOL_NAME);
     assert!(tool.description().contains("ffmpeg"));
     assert!(tool.schema().is_object());
@@ -135,7 +135,7 @@ fn frame_count_normalizes_default_and_cap() {
 #[test]
 fn read_video_summarizes_sampled_frames() {
     let host = Arc::new(FakeVideo);
-    let out = ReadVideoTool
+    let out = ReadVideoTool::default()
         .execute(&ctx_with(host), &json!({"path": "clip.mp4", "frames": 4}))
         .expect("video samples through the seam");
     assert!(out.contains("video clip.mp4: 1280×720, 20.0fs"));
@@ -144,7 +144,7 @@ fn read_video_summarizes_sampled_frames() {
 
 #[test]
 fn read_video_without_host_fails_closed_as_ffmpeg_missing() {
-    let err = ReadVideoTool
+    let err = ReadVideoTool::default()
         .execute(&CallContext::new(), &json!({"path": "clip.mp4"}))
         .expect_err("seam absent refuses");
     assert!(err.to_string().contains("video.ffmpeg_missing"));

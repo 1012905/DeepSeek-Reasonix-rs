@@ -565,11 +565,13 @@ fn configured_mcp_server_tools_land_in_the_assembled_registry() {
             name: "mcp__filesystem__read_file".to_owned(),
             description: "Read a file through the filesystem server.".to_owned(),
             schema: json!({"type": "object", "properties": {"path": {"type": "string"}}}),
+            ..ExternalToolDescriptor::default()
         },
         ExternalToolDescriptor {
             name: "mcp__filesystem__write_file".to_owned(),
             description: "Write a file through the filesystem server.".to_owned(),
             schema: json!({"type": "object"}),
+            ..ExternalToolDescriptor::default()
         },
     ];
     register_external_tools(&registry, &external);

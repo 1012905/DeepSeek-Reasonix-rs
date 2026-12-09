@@ -19,7 +19,7 @@ use serde_json::Value;
 
 use crate::abi::{
     CallContext, Capability, CapabilitySet, ContextualReasoner, ContextualTool, PlanModeClassifier,
-    Tool, ToolResult,
+    ReadPathResolver, Tool, ToolResult,
 };
 use crate::refusal::Refusal;
 
@@ -165,11 +165,37 @@ impl Tool for PresentFilesTool {
         true
     }
 
+    fn capabilities(&self) -> CapabilitySet {
+        CapabilitySet::default().with::<dyn ReadPathResolver>(
+            "presented_reads",
+            Arc::new(PresentedReads) as Arc<dyn ReadPathResolver>,
+        )
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }
 }
 
+/// `presentFiles.ReadPaths`: every `files[].path` a card names is a file the
+/// call must be allowed to read.
+struct PresentedReads;
+
+impl Capability for PresentedReads {}
+
+impl ReadPathResolver for PresentedReads {
+    fn read_paths(&self, _ctx: &CallContext, args: &Value) -> Result<Vec<String>, String> {
+        let Some(files) = args.get("files").and_then(Value::as_array) else {
+            return Ok(Vec::new());
+        };
+        Ok(files
+            .iter()
+            .filter_map(|file| file.get("path").and_then(Value::as_str))
+            .filter(|path| !path.is_empty())
+            .map(str::to_owned)
+            .collect())
+    }
+}
 /// `system_one`, the decision-backend tool name.
 pub const SYSTEM_ONE_TOOL_NAME: &str = "system_one";
 

@@ -248,8 +248,11 @@ pub fn real_read_roots(roots: &[String]) -> Vec<String> {
 }
 
 /// confine.go `confine`: an error when target resolves outside every root.
-/// Empty roots are unconfined. The path is printed verbatim, never
-/// quoted-escaped: %q doubles every Windows backslash.
+/// Empty roots are unconfined. Both sides are resolved, so the comparison
+/// decides on the directory each one names rather than on its spelling — a
+/// root reached through a link or an 8.3 short name is the same directory as
+/// the target reached through the other spelling of it. The path is printed
+/// verbatim, never quoted-escaped: %q doubles every Windows backslash.
 pub fn confine(roots: &[String], target: &str) -> Result<(), ConfineError> {
     let root_refs: Vec<&str> = roots.iter().map(|s| s.as_str()).collect();
     if let Some(err) = crate::builtin::network::refuse_network_path(target, &root_refs) {
@@ -262,7 +265,10 @@ pub fn confine(roots: &[String], target: &str) -> Result<(), ConfineError> {
         target: target.to_owned(),
         message: e.to_string(),
     })?;
-    if roots.iter().any(|r| within(r, &abs)) {
+    // A configured scope that resolves to nothing must refuse every target
+    // rather than fall through to the unconfined empty-root reading.
+    let real = real_roots(roots);
+    if !real.is_empty() && real.iter().any(|r| within(r, &abs)) {
         return Ok(());
     }
     Err(ConfineError::Outside(Refusal::code(

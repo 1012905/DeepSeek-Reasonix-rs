@@ -16,6 +16,7 @@ use reasonix_agent::config::AgentConfig;
 use reasonix_agent::sink::Sink;
 use reasonix_contract::eventwire::event::Event;
 use reasonix_provider::config::{ClientConfig, build_client};
+use reasonix_session::target_access::PolicyTargetAccess;
 use reasonix_session::turns::{TurnController, TurnControllerParts};
 use reasonix_tools::Registry;
 
@@ -105,7 +106,7 @@ fn controller(base: &str, workspace: &str, session_dir: &str) -> Arc<TurnControl
     cfg.api_key = "k".to_owned();
     let provider: std::sync::Arc<dyn reasonix_provider::Provider> =
         std::sync::Arc::new(build_client(&cfg).expect("build client"));
-    TurnController::new(TurnControllerParts {
+    let ctrl = TurnController::new(TurnControllerParts {
         config: AgentConfig {
             model_ref: "relay/m".to_owned(),
             system_prompt: "You are the test kernel.".to_owned(),
@@ -121,7 +122,10 @@ fn controller(base: &str, workspace: &str, session_dir: &str) -> Arc<TurnControl
         approval: None,
         policy: reasonix_safety::permission::Policy::default(),
         memory: None,
-    })
+    });
+    // The controller admits file calls against the workspace it opened.
+    ctrl.set_target_access(Arc::new(PolicyTargetAccess::for_workspace(workspace)));
+    ctrl
 }
 
 /// A real writer turn runs through the agent loop, the adapter forwards the

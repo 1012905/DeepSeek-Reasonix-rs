@@ -19,10 +19,7 @@ use reasonix_agent::config::AgentConfig;
 use reasonix_agent::sink::Sink;
 use reasonix_provider::config::{ClientConfig, build_client};
 use reasonix_state::memory::Options;
-use reasonix_tools::{
-    Registry,
-    wiring::{ExternalToolDescriptor, WireEnv},
-};
+use reasonix_tools::wiring::{ExternalToolDescriptor, WireEnv};
 
 use crate::controller::BroadcasterHandle;
 use crate::model::{HubRefusal, OpenRuntimeRequest, RuntimeId, RuntimeSummary};
@@ -40,6 +37,23 @@ pub struct MemoryRuntimeOptions {
     pub instructions_unverified: bool,
 }
 
+/// The provider-declared wallet a `/balance` read consults (Go
+/// `control.Balance` over `billing.Store` with the active provider entry).
+/// `None` means the provider declares no wallet and the route answers 204.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RuntimeWallet {
+    /// The declared balance URL (Go `ProviderEntry.BalanceURL`).
+    pub url: String,
+    /// The declared response shape (Go `ProviderEntry.BalanceFormat`); empty
+    /// falls back to the shape the vendor host implies.
+    pub format: String,
+    /// The credential the read presents.
+    pub api_key: String,
+    /// The preference balance lines are rendered in (Go
+    /// `DisplayForCurrency(bc.DisplayCurrency())`).
+    pub display_currency: String,
+}
+
 /// The resolved construction inputs one runtime is built from (Go
 /// `boot.Options`' provider/prompt/workspace subset, handed over typed).
 #[derive(Debug, Clone)]
@@ -51,6 +65,19 @@ pub struct RuntimeSpec {
     pub api_key: String,
     /// The configured model; a request naming one overrides it.
     pub model: String,
+    /// The canonical `provider/model` reference the config resolved. `/context/
+    /// window` writes the declaration against this model's override, not the
+    /// endpoint (Go `currentModelRef`).
+    pub provider_ref: String,
+    /// Which job the configured wire answers (Go `config.AnswersFor`). A
+    /// decision-only wire refuses a conversation open with
+    /// `model.decision_only` instead of failing inside the client.
+    pub answers: reasonix_contract::provider::Answers,
+    /// The rate card the configured provider descriptor declares (Go
+    /// `AgentConfig.Pricing` = `entry.Price`). `None` keeps quotes unpriced.
+    pub pricing: Option<reasonix_contract::pricing::rates::RateCard>,
+    /// The provider-declared wallet `/balance` reads. `None` answers 204.
+    pub wallet: Option<RuntimeWallet>,
     /// The cache-stable system prompt the transcript opens with.
     pub system_prompt: String,
     /// The workspace a request without a root falls back to.
@@ -77,6 +104,13 @@ pub struct RuntimeSpec {
     /// onto the runtime registry after the built-in batch. Empty leaves the
     /// registry unchanged (no configured server, no external tools).
     pub external_tools: Vec<ExternalToolDescriptor>,
+    /// The per-server MCP catalogs the host published (Go
+    /// `registerConfiguredServer`): each is bound onto the runtime registry
+    /// by [`bind_mcp_server`](reasonix_tools::wiring::bind_mcp_server), so
+    /// its namespace, aliases, annotation hints and disabled/held policy
+    /// answer off the live registry. Empty means no server has published a
+    /// catalog yet.
+    pub mcp_bindings: Vec<reasonix_tools::wiring::McpServerBinding>,
 }
 
 impl Default for RuntimeSpec {
@@ -85,6 +119,10 @@ impl Default for RuntimeSpec {
             endpoint: String::new(),
             api_key: String::new(),
             model: String::new(),
+            provider_ref: String::new(),
+            answers: reasonix_contract::provider::Answers::default(),
+            pricing: None,
+            wallet: None,
             system_prompt: String::new(),
             workspace_root: String::new(),
             policy: reasonix_safety::permission::Policy::default(),
@@ -94,6 +132,7 @@ impl Default for RuntimeSpec {
             bash_timeout: Duration::ZERO,
             allow_write_roots: Vec::new(),
             external_tools: Vec::new(),
+            mcp_bindings: Vec::new(),
         }
     }
 }
@@ -156,6 +195,16 @@ impl Hub {
         let model = first_non_empty(&[req.model.as_str(), machine.spec.model.as_str()])
             .ok_or(HubRefusal::MissingField { field: "model" })?
             .to_owned();
+        // A wire that answers the decision job cannot open a conversation
+        // (Go `NewProviderWithProxy`'s AnswersMismatchError): the refusal
+        // keeps its identity instead of surfacing as a decorator failure.
+        if machine.spec.answers != reasonix_contract::provider::Answers::Chat {
+            return Err(HubRefusal::AnswersMismatch {
+                model_ref: model,
+                has: machine.spec.answers,
+                want: reasonix_contract::provider::Answers::Chat,
+            });
+        }
         let endpoint = machine.spec.endpoint.trim();
         if endpoint.is_empty() {
             return Err(HubRefusal::MissingField { field: "endpoint" });
@@ -205,23 +254,26 @@ impl Hub {
         memory.set_ask_before_remember(
             memory_policy.proactive == reasonix_tools::wiring::MemoryProactiveMode::Ask,
         );
+        let assembled = open_registry(
+            memory.clone(),
+            &root,
+            memory_policy,
+            &self.paths.state_root,
+            &machine.spec.allow_write_roots,
+            machine.spec.changed_files_protected,
+            machine.spec.bash_timeout,
+            &machine.spec.mcp_bindings,
+            &machine.spec.external_tools,
+        );
         let ctrl = TurnController::new(TurnControllerParts {
             config: AgentConfig {
                 model_ref: model.clone(),
                 system_prompt: machine.spec.system_prompt.clone(),
+                pricing: machine.spec.pricing,
                 ..AgentConfig::default()
             },
             provider,
-            registry: open_registry(
-                memory.clone(),
-                &root,
-                memory_policy,
-                &self.paths.state_root,
-                &machine.spec.allow_write_roots,
-                machine.spec.changed_files_protected,
-                machine.spec.bash_timeout,
-                &machine.spec.external_tools,
-            ),
+            registry: assembled.registry_arc(),
             sink: kit.sink,
             workspace_root: root.clone(),
             session_dir,
@@ -230,6 +282,18 @@ impl Hub {
             policy: machine.spec.policy.clone(),
             memory: Some(memory),
         });
+        // The policy is bound where the runtime is opened: every file call
+        // the agent dispatches is admitted against the same roots the
+        // registry was assembled under (Go `Options.CheckTargetAccess`).
+        ctrl.set_target_access(Arc::new(crate::target_access::AssembledTargetAccess::new(
+            assembled.clone(),
+        )));
+        if let Some(wallet) = machine.spec.wallet.clone() {
+            ctrl.set_wallet(wallet);
+        }
+        if !machine.spec.provider_ref.is_empty() {
+            ctrl.set_provider_ref(&machine.spec.provider_ref);
+        }
         // Go resumes into the named transcript: an existing transcript is
         // loaded through the sessionstore loader and its messages seed this
         // controller; a not-yet-created path stays a fresh pin.
@@ -339,8 +403,9 @@ fn open_registry(
     allow_write_roots: &[String],
     protect_views: bool,
     bash_timeout: Duration,
+    mcp_bindings: &[reasonix_tools::wiring::McpServerBinding],
     external_tools: &[ExternalToolDescriptor],
-) -> Arc<Registry> {
+) -> Arc<reasonix_tools::wiring::AssembledTools> {
     // Go `resolveToolEnvironment`: the guard is built once for the state root
     // and the explicit allow_write entries; an empty state root stays
     // unconfined.
@@ -356,12 +421,23 @@ fn open_registry(
         read_roots: Vec::new(),
         session_guard: Some(guard),
         bash_timeout,
+        ..WireEnv::default()
     };
-    let registry = reasonix_tools::wiring::assemble_registry_with_env(&env);
+    // The assembly keeps its policy beside the registry: the same object that
+    // dispatches also admits, so a runtime cannot execute a call its own
+    // roots and declared write paths refuse.
+    let assembled = reasonix_tools::wiring::assemble_tools_with_env(&env);
+    let registry = assembled.registry();
     // The ext/MCP contributions land after the built-in batch; an empty list
     // leaves the built-ins as the whole surface.
-    reasonix_tools::wiring::register_external_tools(&registry, external_tools);
-    Arc::new(registry)
+    reasonix_tools::wiring::register_external_tools(registry, external_tools);
+    // Each published server catalog owns one namespace; the binding applies
+    // the disabled/held policy before any definition registers, then swaps
+    // the namespace in one hold.
+    for binding in mcp_bindings {
+        reasonix_tools::wiring::bind_mcp_server(registry, binding);
+    }
+    Arc::new(assembled)
 }
 
 #[cfg(test)]

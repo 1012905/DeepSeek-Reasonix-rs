@@ -14,12 +14,18 @@ use serde_json::Value;
 
 use super::confine::{confine_read, confine_scope, real_roots};
 use super::gitignore::Rules;
+use std::sync::Arc;
+
 use super::network::{ResolvedPath, resolve_readable_path};
 use super::pathgo;
 use super::walk::{
     WalkConfine, WalkEntry, WalkFlow, abs_clean, is_hidden_name, is_vcs_store_dir, walk_dir,
 };
-use crate::abi::{CallContext, Tool, ToolResult};
+use crate::abi::{
+    CallContext, CapabilitySet, ReadTargeter, SinglePathReadTarget, Tool, ToolResult,
+};
+use crate::registry::{LocalReadReach, ReachDeclarer};
+use crate::roots::{RootUser, WorkDirRoots};
 use crate::shell::NO_MATCHES;
 
 pub const GREP_MAX_MATCHES: usize = 200;
@@ -450,8 +456,6 @@ pub struct WalkIgnorer {
     confine: WalkConfine,
 }
 
-use std::sync::Arc;
-
 impl WalkIgnorer {
     pub fn new(root: &str, forbid_roots: &[String], scope: &[String], wide: bool) -> Self {
         let root_abs = abs_clean(root);
@@ -659,6 +663,20 @@ impl Tool for GrepTool {
 
     fn read_only(&self) -> bool {
         true
+    }
+
+    fn capabilities(&self) -> CapabilitySet {
+        CapabilitySet::default()
+            .with(
+                "roots",
+                Arc::new(WorkDirRoots::with_default(&self.work_dir, "path", "."))
+                    as Arc<dyn RootUser>,
+            )
+            .with("reach", Arc::new(LocalReadReach) as Arc<dyn ReachDeclarer>)
+            .with(
+                "read_target",
+                Arc::new(SinglePathReadTarget { key: "path" }) as Arc<dyn ReadTargeter>,
+            )
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

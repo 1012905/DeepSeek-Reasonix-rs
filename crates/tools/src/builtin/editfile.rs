@@ -21,7 +21,9 @@ use reasonix_core::diff_build;
 
 use crate::abi::{
     CallContext, Capability, CapabilitySet, PathWriter, PreviewChange, Previewer, Tool, ToolResult,
+    WritePathResolver,
 };
+use crate::roots::{RootUser, WorkDirRoots};
 
 /// editfile.go `editFile`. roots confines the target to the workspace when
 /// non-empty; guard rejects Reasonix session-data targets; workDir, when
@@ -235,6 +237,18 @@ impl Tool for EditFileTool {
                 Arc::new(PathWriterCap) as Arc<dyn PathWriter>,
             )
             .with::<dyn Previewer>("previewer", Arc::new(self.clone()) as Arc<dyn Previewer>)
+            .with::<dyn RootUser>(
+                "roots",
+                Arc::new(WorkDirRoots::exact(&self.work_dir, "path")) as Arc<dyn RootUser>,
+            )
+            .with::<dyn WritePathResolver>(
+                "write_paths",
+                Arc::new(super::writepaths::WriterPaths::single(
+                    &self.work_dir,
+                    &self.roots,
+                    self.session_temp.clone(),
+                )) as Arc<dyn WritePathResolver>,
+            )
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

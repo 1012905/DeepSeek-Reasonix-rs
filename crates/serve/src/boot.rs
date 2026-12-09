@@ -11,6 +11,13 @@ pub use reasonix_config::plugin_packages::{
     self as plugin_packages, InstalledPackage, PackageMcpServer, PackageOverlay,
     merge_installed_packages,
 };
+// The installed-state read and the disk-to-config package mapping, reached
+// through this frontend like the rest of configuration.
+pub use reasonix_config::plugin_install::{
+    self as plugin_install, InstallStateError, InstalledPackageSet, InstalledPluginEntry,
+    InstalledState, load_installed_packages, load_installed_state,
+    overlay_installed_packages_for_root,
+};
 // Boot-lane legacy session migration and the background legacy-listings mount,
 // re-exported for the assembly boot orchestrator.
 /// The language the kernel speaks, reached through this frontend like
@@ -21,52 +28,43 @@ pub use reasonix_state::sessionstore::legacy_migration::{
     migrate_legacy_sessions, migrate_legacy_sessions_from_config_dir,
 };
 
-/// Go `config.Load()`: the user config, then the project config. The project
-/// layer is ONE file selected by Go `ProjectConfigPath` (paths.md §2): the
-/// root `reasonix.toml` wins whenever a stat on it says anything but
-/// IsNotExist — a broken link counts as present, like Go's Lstat — and only
-/// absence falls through to probing `.reasonix-rs/reasonix.toml`. When neither
-/// exists the root path stays, as the creation target. It is a fallback, not
-/// a merge: two project files never both contribute.
-fn project_config_path(cwd: &Path) -> PathBuf {
-    let candidates = [
-        cwd.join("reasonix.toml"),
-        cwd.join(".reasonix-rs").join("reasonix.toml"),
-    ];
-    candidates
-        .iter()
-        .find(|candidate| {
-            !matches!(
-                std::fs::symlink_metadata(candidate),
-                Err(ref err) if err.kind() == std::io::ErrorKind::NotFound
-            )
-        })
-        .unwrap_or(&candidates[0])
-        .to_path_buf()
+pub use reasonix_config::FlagOverrides;
+pub use reasonix_config::root_load::LoadForRootOptions;
+
+/// Go `config.Load()`: the whole `loadForRoot` pipeline — user and project
+/// layers (bad TOML is a warning and the user layer falls back to the last
+/// known good snapshot), dotenv expansion, the non-TOML MCP sources, the edit
+/// normalizers, bring-forward, and provider credential resolution.
+pub fn load_config(cwd: &Path) -> Result<Config, ConfigError> {
+    load_config_with_flags(cwd, &FlagOverrides::default())
 }
 
-/// Go `config.Load()`: the user config, then the selected project config.
-/// Missing files are skipped by the loader; the layering treats `paths[0]`
-/// as the user layer and the rest as project layers.
-pub fn load_config(cwd: &Path) -> Result<Config, ConfigError> {
+/// The boot load with the flag layer applied last (CONFIG-001): the caller's
+/// command-line values outrank the user and project files.
+pub fn load_config_with_flags(cwd: &Path, flags: &FlagOverrides) -> Result<Config, ConfigError> {
     // Arming writes process-wide globals, so tests that load a config have to
     // take turns with the ones that assert on the armed value. The lock is
     // test-only: production loads run on one boot thread and hold no lock.
     #[cfg(test)]
     let _serial = test_env_lock();
-    let layered: Vec<PathBuf> = std::iter::once(user_config_path())
-        .chain(std::iter::once(project_config_path(cwd)))
-        .collect();
-    // The layered load runs the whole post-merge chain internally: provider/
-    // plugin and desktop access merge, legacy step-limit normalization, and the
-    // unresolvable project default-model restore (load.go loadForRoot tail).
-    let mut config = Config::load(&layered)?;
-    // Construct the root-bound credential resolver after the layered load,
-    // before any provider launches (load.go:213).
     let binding = reasonix_config::RootEnv::process();
-    reasonix_config::resolve_root_provider_credentials(&binding, &mut config);
+    let config = reasonix_config::root_load::load_for_root_with_flags(
+        &binding,
+        cwd,
+        LoadForRootOptions::default(),
+        flags,
+    );
     arm_secrets(&config);
     Ok(config)
+}
+
+/// Runs the one-time user-config upgrades before any load (`config-upgrade`
+/// boot phase): the 3..6 version ladder, the shipped desktop posture release,
+/// and the provider-key ledger reconciliation. A failure is a warning the
+/// caller logs, never a boot stopper — the load itself stays tolerant.
+pub fn upgrade_user_config() -> Result<bool, reasonix_config::pricing::UpgradeError> {
+    let binding = reasonix_config::RootEnv::process();
+    reasonix_config::apply_user_config_upgrades_on_startup(&binding, &binding.user_config_path())
 }
 
 /// Arms the read-tool denylists from the loaded config. [secrets] is
@@ -81,7 +79,7 @@ pub fn arm_secrets(config: &Config) {
 /// secrets global: `load_config` writes it, and the assertion test below reads
 /// it. Poisoning is ignored — a panicking test must not wedge the others.
 #[cfg(test)]
-fn test_env_lock() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn test_env_lock() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     LOCK.lock().unwrap_or_else(|poison| poison.into_inner())
 }
@@ -174,6 +172,89 @@ mod tests {
         .unwrap();
         let config = load_config(cwd.path()).unwrap();
         assert_eq!(config.language, "nested-marker");
+    }
+
+    // Boot reaches the full `loadForRoot` pipeline, not only the layered TOML
+    // read: the project `.mcp.json` merge (load.go:187) happens at boot.
+    #[test]
+    fn boot_reads_the_project_mcp_sources() {
+        let cwd = scratch(".bootmcp");
+        fs::write(
+            cwd.path().join(".mcp.json"),
+            r#"{"mcpServers":{"bootproj":{"command":"boot-cmd"}}}"#,
+        )
+        .unwrap();
+        let config = load_config(cwd.path()).unwrap();
+        let plugin = config
+            .plugins
+            .iter()
+            .find(|plugin| plugin.name == "bootproj")
+            .expect("project MCP server reaches boot");
+        assert_eq!(
+            plugin.source,
+            reasonix_config::plugin::PluginSource::ProjectMcpJson
+        );
+        assert_eq!(plugin.command, "boot-cmd");
+    }
+
+    // The edit normalizers run inside the boot load (load.go:203-208): a
+    // retired multi-threshold value is filled with the built-in ratio.
+    #[test]
+    fn boot_runs_the_load_for_root_normalizers() {
+        let cwd = scratch(".bootnormalize");
+        fs::write(
+            cwd.path().join("reasonix.toml"),
+            "[agent]\ncompact_ratio = 0.0\n",
+        )
+        .unwrap();
+        let config = load_config(cwd.path()).unwrap();
+        assert_eq!(config.agent.compact_ratio, 0.90);
+    }
+
+    #[test]
+    fn a_flag_model_outranks_the_project_file_at_boot() {
+        let cwd = scratch(".bootflagmodel");
+        fs::write(
+            cwd.path().join("reasonix.toml"),
+            "default_model = \"project-model\"\n",
+        )
+        .unwrap();
+        let flags = FlagOverrides {
+            model: Some("flag-model".to_owned()),
+            ..FlagOverrides::default()
+        };
+
+        let config = load_config_with_flags(cwd.path(), &flags).unwrap();
+        assert_eq!(config.default_model, "flag-model");
+        // The same project file wins when no flag carries a value.
+        let plain = load_config(cwd.path()).unwrap();
+        assert_eq!(plain.default_model, "project-model");
+    }
+
+    #[test]
+    fn a_flag_effort_reaches_the_boot_resolution() {
+        let cwd = scratch(".bootflag-effort");
+        fs::write(
+            cwd.path().join("reasonix.toml"),
+            r#"[[providers]]
+name = "boot-flag-gw"
+kind = "openai"
+base_url = "https://flag.example/v1"
+models = ["m"]
+effort = "low"
+"#,
+        )
+        .unwrap();
+        let flags = FlagOverrides {
+            effort: Some("high".to_owned()),
+            ..FlagOverrides::default()
+        };
+
+        let config = load_config_with_flags(cwd.path(), &flags).unwrap();
+        let entry = config
+            .resolve_model("boot-flag-gw/m")
+            .expect("project provider reaches boot");
+        assert_eq!(entry.effort, "high");
     }
 
     #[test]

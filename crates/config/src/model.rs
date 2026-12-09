@@ -113,6 +113,11 @@ pub struct Config {
     pub skills: SkillsSection,
     /// [statusline]: custom status-line command. User/global only.
     pub statusline: StatuslineSection,
+    /// `[bot]`: the 1.x IM gateway's settings (config.go Bot). This build
+    /// decodes the table but does not act on it; it is carried so a whole-file
+    /// rewrite by 0.x does not switch the gateway off and erase its
+    /// allowlists (passthrough.go renderPassthroughTable).
+    pub bot: BTreeMap<String, toml::Value>,
     /// [storage]: relocation targets keyed by root id. User-global — a
     /// workspace file never gets to set it (load_project.go userGlobals).
     pub storage: BTreeMap<String, String>,
@@ -150,6 +155,10 @@ pub struct Config {
     /// stripped by the load normalizer (load.go `normalizeLegacyAgentStepLimits`).
     #[serde(skip)]
     pub ignored_legacy_step_limits: bool,
+    /// The `--effort` flag layer (CONFIG-001), applied when a model resolves.
+    /// Never decoded from TOML.
+    #[serde(skip)]
+    pub effort_override: Option<String>,
 }
 
 impl Default for Config {
@@ -196,6 +205,7 @@ impl Config {
             notifications: NotificationsSection::default(),
             skills: SkillsSection::default(),
             statusline: StatuslineSection::default(),
+            bot: BTreeMap::new(),
             storage: BTreeMap::new(),
             load_warnings: Vec::new(),
             edit_load_error: None,
@@ -205,6 +215,7 @@ impl Config {
             ignored_project_default_model: String::new(),
             system_prompt_file_source: SystemPromptFileSource::Unknown,
             ignored_legacy_step_limits: false,
+            effort_override: None,
         }
     }
 
@@ -287,6 +298,46 @@ mod tests {
         assert_eq!(defaults.memory.recall_limit, 0);
         assert_eq!(defaults.memory.recall_max_chars, 0);
         assert_eq!(defaults.memory_proactive(), "ask");
+    }
+
+    /// CONFIG-002: the passthrough table decodes untouched and a whole-file
+    /// render writes it back, so a 0.x rewrite cannot switch off a 1.x gateway
+    /// that shares this file.
+    #[test]
+    fn the_bot_passthrough_table_decodes_and_renders_back() {
+        let text = r#"
+[bot]
+enabled = true
+app_id = "cli_1"
+app_secret_env = "FEISHU_APP_SECRET"
+
+[bot.allow]
+chats = ["oc_1"]
+"#;
+        let config: Config = toml::from_str(text).expect("bot table decodes");
+        assert_eq!(
+            config.bot.get("enabled").and_then(toml::Value::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            config
+                .bot
+                .get("app_secret_env")
+                .and_then(toml::Value::as_str),
+            Some("FEISHU_APP_SECRET")
+        );
+        let rendered = crate::render_scope::render_toml_for_scope(
+            &config,
+            crate::render_scope::RenderScope::User,
+            "/u/config.toml",
+        );
+        assert!(
+            rendered.contains("[bot]\n"),
+            "render drops [bot]:\n{rendered}"
+        );
+        assert!(rendered.contains("app_secret_env = \"FEISHU_APP_SECRET\""));
+        let round_trip: Config = toml::from_str(&rendered).expect("render stays parseable");
+        assert_eq!(round_trip.bot, config.bot);
     }
 
     #[test]
@@ -418,11 +469,15 @@ also_unknown = 3
 [agent]
 unknown_agent_key = true
 [desktop.appearance]
-zoom = 1.2
+future_zoom = 1.2
 "#,
         )
         .expect("unknown keys decode");
         assert!(config.load_warnings.is_empty());
         assert_eq!(config.agent.compact_ratio, 0.90);
+        assert_eq!(
+            config.desktop.appearance,
+            crate::desktop::AppearanceSection::default()
+        );
     }
 }

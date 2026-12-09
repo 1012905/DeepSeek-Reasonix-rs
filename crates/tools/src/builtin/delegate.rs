@@ -376,7 +376,11 @@ impl Tool for SubagentResultTool {
     }
 
     fn description(&self) -> &str {
-        "Read a completed sub-agent's full final answer by the Subagent reference returned from task, parallel_tasks, or fleet. Results are scoped to the current conversation lineage and paged by UTF-8 byte offset so large answers remain lossless without overflowing one tool result."
+        // Surface 7 of the legacy-name contract: the description still names
+        // the legacy delegation sources (`task`, `parallel_tasks`, `fleet`),
+        // so it is held to the one recognized constant rather than a second
+        // copy of the sentence.
+        crate::builtin::legacy_names::READ_SUBAGENT_RESULT_DESCRIPTION
     }
 
     fn schema(&self) -> Value {

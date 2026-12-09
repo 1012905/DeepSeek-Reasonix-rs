@@ -1003,3 +1003,182 @@ fn handle_session_cancel(shared: &Shared, params: Option<&Value>) {
         runtime.agent.cancel();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reasonix_config::ProviderEntry;
+    use reasonix_tools::builtin::target_access::CODE_TARGET_ACCESS_UNCONFIGURED;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    fn chunked_sse(frames: &[&str]) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n",
+        );
+        for frame in frames {
+            let line = format!("data: {frame}\n\n");
+            out.extend_from_slice(format!("{:x}\r\n", line.len()).into_bytes().as_slice());
+            out.extend_from_slice(line.as_bytes());
+            out.extend_from_slice(b"\r\n");
+        }
+        out.extend_from_slice(b"0\r\n\r\n");
+        out
+    }
+
+    fn text_frame(text: &str) -> String {
+        let escaped = text.replace('\\', "\\\\").replace('"', "\\\"");
+        format!(r#"{{"choices":[{{"delta":{{"content":"{escaped}"}}}}]}}"#)
+    }
+
+    fn tool_call_frame(index: usize, id: &str, name: &str, arguments: &str) -> String {
+        let escaped = arguments.replace('\\', "\\\\").replace('"', "\\\"");
+        format!(
+            r#"{{"choices":[{{"delta":{{"tool_calls":[{{"index":{index},"id":"{id}","function":{{"name":"{name}","arguments":"{escaped}"}}}}]}}}}]}}"#
+        )
+    }
+
+    fn usage_frame(prompt: i64, completion: i64, finish: &str) -> String {
+        format!(
+            r#"{{"choices":[{{"delta":{{}},"finish_reason":"{finish}"}}],"usage":{{"prompt_tokens":{prompt},"completion_tokens":{completion},"total_tokens":{}}}}}"#,
+            prompt + completion
+        )
+    }
+
+    async fn serve_responses(responses: Vec<Vec<u8>>) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("local addr");
+        tokio::spawn(async move {
+            for response in responses {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = vec![0u8; 65536];
+                let _ = sock.read(&mut buf).await;
+                sock.write_all(&response).await.ok();
+                sock.shutdown().await.ok();
+            }
+        });
+        format!("http://{addr}")
+    }
+
+    fn write_args(target: &std::path::Path) -> String {
+        format!(
+            r#"{{"path":"{}","content":"admitted"}}"#,
+            target.to_string_lossy().replace('\\', "/")
+        )
+    }
+
+    /// Answers every `session/request_permission` the gate puts out with an
+    /// `allow_once` selection, so a gated write reaches the tool.
+    fn allow_every_permission(outbound: Arc<Outbound>, frames: std::sync::mpsc::Receiver<Vec<u8>>) {
+        std::thread::spawn(move || {
+            for frame in frames {
+                let Ok(request) = serde_json::from_slice::<Value>(&frame) else {
+                    continue;
+                };
+                if request.get("method").and_then(Value::as_str)
+                    != Some(reasonix_acp::methods::SESSION_REQUEST_PERMISSION)
+                {
+                    continue;
+                }
+                outbound.resolve(
+                    request.get("id").cloned().unwrap_or(Value::Null),
+                    Some(serde_json::json!({
+                        "outcome": {"outcome": "selected", "optionId": "allow_once"}
+                    })),
+                    None,
+                );
+            }
+        });
+    }
+
+    /// A session opened on `cwd` and driven through one prompt turn: the ACP
+    /// assembly must bind the path policy its own registry was assembled
+    /// under, or every file call is refused as unconfigured.
+    #[test]
+    fn an_acp_session_admits_a_write_under_its_cwd() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let cwd = dir.path().to_path_buf();
+        let target = cwd.join("note.txt");
+
+        let runtime = Arc::new(tokio::runtime::Runtime::new().expect("runtime"));
+        let endpoint = runtime.block_on(serve_responses(vec![
+            chunked_sse(&[
+                &tool_call_frame(0, "call_1", "write_file", &write_args(&target)),
+                &usage_frame(20, 15, "tool_calls"),
+                "[DONE]",
+            ]),
+            chunked_sse(&[&text_frame("done."), &usage_frame(40, 6, "stop"), "[DONE]"]),
+        ]));
+
+        let config = Config {
+            default_model: "test/model".to_owned(),
+            providers: vec![
+                serde_json::from_value::<ProviderEntry>(serde_json::json!({
+                    "name": "test",
+                    "base_url": endpoint,
+                    "model": "model",
+                }))
+                .expect("provider entry decodes"),
+            ],
+            ..Config::default()
+        };
+
+        let (write_tx, write_rx) = std::sync::mpsc::channel::<Vec<u8>>();
+        let outbound = Arc::new(Outbound::new(write_tx));
+        allow_every_permission(outbound.clone(), write_rx);
+
+        let session_id = "sess-target-access".to_owned();
+        let entry = SessionEntry {
+            session_id: session_id.clone(),
+            cwd: cwd.to_string_lossy().into_owned(),
+            additional_dirs: Vec::new(),
+            mode_id: reasonix_acp::session_open::MODE_NORMAL.to_owned(),
+            work_mode: "balanced".to_owned(),
+            tool_approval: "ask".to_owned(),
+            model_ref: None,
+            runtime: Mutex::new(None),
+            ids: Mutex::new(MessageIds::with_prefix("0123456789ab").expect("prefix")),
+            turn_seq: Mutex::new(0),
+            pending_calls: Mutex::new(VecDeque::new()),
+            message_id: Arc::new(Mutex::new(None)),
+            busy: AtomicBool::new(false),
+        };
+        let shared = Arc::new(Shared {
+            inner: Mutex::new(Inner {
+                sessions: BTreeMap::from([(session_id.clone(), entry.clone())]),
+                ceiling: String::new(),
+                work_mode: "balanced".to_owned(),
+                status_sequence: 0,
+                active_flights: Mutex::new(BTreeMap::new()),
+            }),
+            config: Arc::new(config),
+            flights: FlightRegistry::new(),
+            outbound,
+            runtime: runtime.clone(),
+            agent_version: "test".to_owned(),
+        });
+
+        let assembled = build_runtime(&shared, &entry).expect("runtime assembles");
+        runtime
+            .block_on(assembled.agent.run("write a note"))
+            .expect("turn");
+
+        let transcript = assembled.session.snapshot();
+        let rendered = transcript
+            .iter()
+            .map(|message| message.content.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            !rendered.contains(CODE_TARGET_ACCESS_UNCONFIGURED),
+            "the ACP session bound no path policy: {rendered}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&target).expect("the admitted call wrote the file"),
+            "admitted"
+        );
+    }
+}

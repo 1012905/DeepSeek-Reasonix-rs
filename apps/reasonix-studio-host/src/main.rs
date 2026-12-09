@@ -12,14 +12,16 @@
 mod acts;
 mod args;
 mod credential;
+mod goflag;
 mod grants;
+mod handoff;
 mod handshake;
 mod lastline;
 mod lease;
 mod phases;
 mod precedence;
-#[allow(dead_code)] // the install routes land with the hub capability slice
 mod shell;
+mod telemetry;
 
 use lastline::LastLine;
 use std::io::Write;
@@ -56,20 +58,28 @@ fn default_version(stated: &str) -> &str {
     }
 }
 
+/// Names the application this host runs inside for the module host, with the
+/// environment this process read at start (Go `modhost.SetEmbedder`). An
+/// unpackaged launch names no application, which clears the registration.
+fn register_modhost_embedder(parsed: &args::Args) {
+    reasonix_assembly::host::register_embedder(
+        &parsed.studio_app,
+        std::env::vars_os()
+            .map(|(key, value)| format!("{}={}", key.to_string_lossy(), value.to_string_lossy()))
+            .collect(),
+    );
+}
+
 fn main() -> ExitCode {
     // Before flag parsing: re-entry modes whose argv belongs to an update or a
     // schedule, never to this host's flag set (docs/contracts/host.md §1.1).
     let argv: Vec<String> = std::env::args().skip(1).collect();
     match precedence::classify(&argv) {
         precedence::Precedence::MacHandoff => {
-            // The bundle swap lands with the update slice; a child that reached
-            // the flag parser would die on an undefined flag instead.
-            eprintln!("{BIN}: the macOS update handoff is not available in this build");
-            return ExitCode::from(2);
+            return ExitCode::from(handoff::run_mac(&argv, &mut std::io::stderr()));
         }
         precedence::Precedence::TreeHandoff => {
-            eprintln!("{BIN}: the tree update handoff is not available in this build");
-            return ExitCode::from(2);
+            return ExitCode::from(handoff::run_tree(&argv, &mut std::io::stderr()));
         }
         precedence::Precedence::ScheduleExec => {
             // The child's argv is the schedule's from `exec` on: it never
@@ -83,7 +93,7 @@ fn main() -> ExitCode {
         Ok(a) => a,
         Err(e) => {
             eprintln!("{BIN}: {e}");
-            eprintln!("{}", args::USAGE);
+            eprintln!("{}", args::usage());
             return ExitCode::from(2);
         }
     };
@@ -95,6 +105,9 @@ fn main() -> ExitCode {
         );
         return ExitCode::from(code as u8);
     }
+    // Go `modhost.SetEmbedder` runs here, before anything answers: the app this
+    // host runs inside and the environment it read at start (host.md §1.2).
+    register_modhost_embedder(&parsed);
     if parsed.instance_id {
         println!("{}", reasonix_assembly::host::instance_id());
         return ExitCode::from(0);
@@ -102,12 +115,15 @@ fn main() -> ExitCode {
     // From here the launch is recorded: a clean exit removes the crash file,
     // any other leaves it with the code and the last line this host reported.
     let shell = crate::shell::ShellIdentity::from_args(&parsed);
+    // The update capability is the shell's account of itself: a launch that
+    // stated all three owns one, and anything less is nil (host.md §6.6).
+    let install = shell.update_host();
     let log: Log = Arc::new(LastLine::new());
     let fatal = reasonix_assembly::host::install_fatal_log(
         &parsed.crash_dir,
         default_version(&shell.version),
     );
-    let code = run(parsed, log.clone());
+    let code = run(parsed, log.clone(), install);
     if code == 0 {
         fatal.release();
     } else {
@@ -134,7 +150,7 @@ impl Write for PhaseWriter {
     }
 }
 
-fn run(parsed: args::Args, log: Log) -> u8 {
+fn run(parsed: args::Args, log: Log, install: Option<reasonix_assembly::host::HostInstall>) -> u8 {
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -145,10 +161,14 @@ fn run(parsed: args::Args, log: Log) -> u8 {
             return 1;
         }
     };
-    runtime.block_on(host_run(parsed, log))
+    runtime.block_on(host_run(parsed, log, install))
 }
 
-async fn host_run(parsed: args::Args, log: Log) -> u8 {
+async fn host_run(
+    parsed: args::Args,
+    log: Log,
+    install: Option<reasonix_assembly::host::HostInstall>,
+) -> u8 {
     let phases: Arc<Mutex<phases::StartupPhases<PhaseWriter>>> = Arc::new(Mutex::new(
         phases::StartupPhases::new(PhaseWriter(log.clone())),
     ));
@@ -219,6 +239,7 @@ async fn host_run(parsed: args::Args, log: Log) -> u8 {
         cwd: std::env::current_dir().unwrap_or_default(),
         supervised,
         version: kernel_version().to_owned(),
+        install,
     })
     .await
     {
@@ -246,11 +267,75 @@ async fn host_run(parsed: args::Args, log: Log) -> u8 {
         p.mark(phases::ANNOUNCE);
     }
 
-    match reasonix_assembly::host::serve_until(boot, cancel.cancelled_owned()).await {
+    // The reporter starts only after the shell has its handshake: a slow ingest
+    // must never sit between the parent and the origin/token it is waiting for.
+    let telemetry = telemetry::start(telemetry::Options::production(
+        boot.consent.clone(),
+        reasonix_assembly::host_telemetry::user_config_path(),
+        reasonix_assembly::host_telemetry::telemetry_state_dir(),
+        kernel_version().to_owned(),
+        {
+            let log = log.clone();
+            Arc::new(move |msg: &str| log_line(&log, msg))
+        },
+    ));
+
+    let served = reasonix_assembly::host::serve_until(boot, cancel.cancelled_owned()).await;
+    if let Some(telemetry) = telemetry {
+        telemetry.shutdown().await;
+    }
+    match served {
         Ok(()) => 0,
         Err(e) => {
             log_line(&log, &e.to_string());
             1
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    /// The embedder registry is process-global, so the tests that set it are
+    /// serialized against each other.
+    fn serial() -> std::sync::MutexGuard<'static, ()> {
+        static TEST_LOCK: Mutex<()> = Mutex::new(());
+        TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[test]
+    fn a_launch_registers_the_studio_app_as_the_modhost_embedder() {
+        let _serial = serial();
+        let parsed = args::Args {
+            studio_app: std::path::PathBuf::from(
+                "/Applications/Reasonix Studio.app/Contents/MacOS/Studio",
+            ),
+            ..args::Args::default()
+        };
+        register_modhost_embedder(&parsed);
+        assert_eq!(
+            reasonix_assembly::host::registered_embedder(),
+            "/Applications/Reasonix Studio.app/Contents/MacOS/Studio",
+            "the host boot never registered the application it runs inside"
+        );
+        assert!(
+            !reasonix_assembly::host::registered_environ().is_empty(),
+            "the launch's environment travels with the embedder"
+        );
+    }
+
+    #[test]
+    fn an_unpackaged_launch_clears_the_embedder() {
+        let _serial = serial();
+        let packaged = args::Args {
+            studio_app: std::path::PathBuf::from("studio-app"),
+            ..args::Args::default()
+        };
+        register_modhost_embedder(&packaged);
+        assert_eq!(reasonix_assembly::host::registered_embedder(), "studio-app");
+        register_modhost_embedder(&args::Args::default());
+        assert_eq!(reasonix_assembly::host::registered_embedder(), "");
     }
 }

@@ -25,7 +25,8 @@ use crate::config::{AgentConfig, MAX_EMPTY_FINAL_BLOCKS, MAX_SAMPLING_ATTEMPTS};
 use crate::error::{StopCause, TurnError};
 use crate::execute::{self, BatchInputs};
 use crate::seams::{
-    Asker, Compactor, Gate, MutationObserverSeam, RequestComposer, SteerInbox, TranscriptSaver,
+    Asker, Compactor, Gate, MutationObserverSeam, RequestComposer, SteerInbox, TargetAccessSeam,
+    TranscriptSaver,
 };
 use crate::sink::{Sink, kind, level, notice_code, phase};
 use crate::stream::consume_stream;
@@ -86,6 +87,7 @@ struct Seams {
     saver: Option<Arc<dyn TranscriptSaver>>,
     steer: Option<Arc<dyn SteerInbox>>,
     observer: Option<Arc<dyn MutationObserverSeam>>,
+    target_access: Option<Arc<dyn TargetAccessSeam>>,
 }
 
 /// The collaborator bundle one agent drives (Go: `agentServices` +
@@ -185,6 +187,13 @@ impl Agent {
     /// calls to (Go: `SetMutationObserver`).
     pub fn set_observer(&self, observer: Arc<dyn MutationObserverSeam>) {
         self.seams.lock().expect("seams lock").observer = Some(observer);
+    }
+
+    /// Installs the target-access admission seam the spine runs before a file
+    /// call executes (Go: `Options.CheckTargetAccess`). The composition root
+    /// binds the policy its registry was assembled under.
+    pub fn set_target_access(&self, check: Arc<dyn TargetAccessSeam>) {
+        self.seams.lock().expect("seams lock").target_access = Some(check);
     }
 
     /// The transcript this agent appends to (Go: `Session()`).
@@ -760,19 +769,21 @@ impl Agent {
             return ToolRound::Err(TurnError::ContextToolLoop { tools: unavailable });
         }
 
-        let (gate, asker, memory, observer) = {
+        let (gate, asker, memory, observer, target_access) = {
             let seams = self.seams.lock().expect("seams lock");
             (
                 seams.gate.clone(),
                 seams.asker.clone(),
                 seams.memory.clone(),
                 seams.observer.clone(),
+                seams.target_access.clone(),
             )
         };
         let inputs = BatchInputs {
             registry: &self.registry,
             sink: self.sink.as_ref(),
             gate: gate.as_deref(),
+            admission: target_access.as_deref(),
             asker,
             memory,
             conversation: Some(self.session.clone()),

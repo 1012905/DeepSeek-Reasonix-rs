@@ -21,8 +21,10 @@ use super::editsource::{
 use super::writeatomic::atomic_create_file;
 use super::writepaths::{resolve_in, resolve_session_temp};
 use crate::abi::{
-    CallContext, Capability, CapabilitySet, PathWriter, PreviewChange, Previewer, Tool, ToolResult,
+    CallContext, Capability, CapabilitySet, PathWriter, PreviewChange, Previewer, ReadPathResolver,
+    ReadRefusalFormatter, SinglePathReadPaths, Tool, ToolResult, WritePathResolver,
 };
+use crate::roots::{RootUser, WorkDirRoots};
 
 /// writefile.go `writeFile`. roots, when non-empty, confines the target to
 /// the workspace; guard rejects Reasonix session-data targets even inside
@@ -267,6 +269,27 @@ impl Tool for WriteFileTool {
                 Arc::new(PathWriterCap) as Arc<dyn PathWriter>,
             )
             .with::<dyn Previewer>("previewer", Arc::new(self.clone()) as Arc<dyn Previewer>)
+            .with::<dyn RootUser>(
+                "roots",
+                Arc::new(WorkDirRoots::exact(&self.work_dir, "path")) as Arc<dyn RootUser>,
+            )
+            .with::<dyn WritePathResolver>(
+                "write_paths",
+                Arc::new(super::writepaths::WriterPaths::single(
+                    &self.work_dir,
+                    &self.roots,
+                    self.session_temp.clone(),
+                )) as Arc<dyn WritePathResolver>,
+            )
+            .with::<dyn ReadPathResolver>(
+                "source_reads",
+                Arc::new(SinglePathReadPaths { key: "path" }) as Arc<dyn ReadPathResolver>,
+            )
+            .with::<dyn ReadRefusalFormatter>(
+                "overwrite_read_refusal",
+                Arc::new(super::editsource::OverwriteRefusalFormat)
+                    as Arc<dyn ReadRefusalFormatter>,
+            )
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

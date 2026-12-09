@@ -16,7 +16,10 @@ use super::confine::{
 };
 use super::editsource::check_read_target_access;
 use super::writepaths::{resolve_in, resolve_session_temp};
-use crate::abi::{CallContext, Capability, CapabilitySet, PathWriter, Tool, ToolResult};
+use crate::abi::{
+    CallContext, Capability, CapabilitySet, PathWriter, ReadPathResolver, SinglePathReadPaths,
+    Tool, ToolResult, WritePathResolver,
+};
 use reasonix_core::fileutil::{create_temp_file, mkdir_all_mode};
 
 /// movefile.go's `var renameFile = os.Rename` seam: tests replace it to
@@ -319,10 +322,23 @@ impl Tool for MoveFileTool {
     }
 
     fn capabilities(&self) -> CapabilitySet {
-        CapabilitySet::default().with::<dyn PathWriter>(
-            "path_writer",
-            Arc::new(PathWriterCap) as Arc<dyn PathWriter>,
-        )
+        CapabilitySet::default()
+            .with::<dyn PathWriter>(
+                "path_writer",
+                Arc::new(PathWriterCap) as Arc<dyn PathWriter>,
+            )
+            .with::<dyn WritePathResolver>(
+                "write_paths",
+                Arc::new(super::writepaths::WriterPaths::moving(
+                    &self.work_dir,
+                    &self.roots,
+                    self.session_temp.clone(),
+                )) as Arc<dyn WritePathResolver>,
+            )
+            .with::<dyn ReadPathResolver>(
+                "source_reads",
+                Arc::new(SinglePathReadPaths { key: "source_path" }) as Arc<dyn ReadPathResolver>,
+            )
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

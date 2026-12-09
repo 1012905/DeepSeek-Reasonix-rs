@@ -9,7 +9,7 @@
 #![forbid(unsafe_code)]
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use regex::Regex;
 use serde_json::Value;
@@ -18,7 +18,9 @@ use super::confine::{confine_read, confine_scope};
 use super::network::resolve_readable_path;
 use super::pathgo;
 use super::walk::{WalkConfine, WalkFlow, walk_dir};
-use crate::abi::{CallContext, Tool, ToolResult};
+use crate::abi::{CallContext, CapabilitySet, Tool, ToolResult};
+use crate::registry::{LocalReadReach, ReachDeclarer};
+use crate::roots::{RootUser, WorkDirRoots};
 
 const CODE_INDEX_DEFAULT_LIMIT: usize = 100;
 const CODE_INDEX_MAX_LIMIT: usize = 200;
@@ -485,6 +487,15 @@ impl Tool for CodeIndexTool {
 
     fn read_only(&self) -> bool {
         true
+    }
+
+    fn capabilities(&self) -> CapabilitySet {
+        CapabilitySet::default()
+            .with(
+                "roots",
+                Arc::new(WorkDirRoots::exact(&self.work_dir, "path")) as Arc<dyn RootUser>,
+            )
+            .with("reach", Arc::new(LocalReadReach) as Arc<dyn ReachDeclarer>)
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

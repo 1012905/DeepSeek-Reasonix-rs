@@ -1,12 +1,58 @@
 //! `login` / `whoami` / `logout`: the command flow over an account port, the
 //! device-flow poll decisions, and the cancelled-sign-in exit (CLI-030).
 //!
-//! Parity target: `internal/frontend/cli/account.go`. The HTTP client, the
-//! token file and the OS signal live in their owners; this module decides what
-//! the person sees, when to poll again, and which status a cancellation answers.
+//! Parity target: `internal/frontend/cli/account.go`. This module decides what
+//! the person sees, when to poll again, and which status a cancellation answers;
+//! [`http`] speaks the identity service, [`store`] owns the token file, and
+//! [`device`] binds them to one `AccountPort`. Production wiring keeps every
+//! stdout chunk live through [`execute`], so the approval code reaches the
+//! terminal before the wait begins.
+
+mod device;
+mod http;
+mod store;
+
+pub use device::{CancelHandle, DeviceAccount};
+pub use store::{TOKEN_ENV, TOKEN_FILE_NAME, TokenSnapshot, TokenStore};
+
+use std::path::PathBuf;
 
 use crate::exit_codes;
 use crate::text::{ACCOUNT_UNEXPECTED_ARG, LOGIN_CANCELLED};
+
+/// Where a command finds the identity service and the token file it reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountSetup {
+    pub service_url: String,
+    pub token_path: PathBuf,
+}
+
+/// The service URL variable the CLI honors, and the canonical origin behind it
+/// (`workers/accounts`).
+pub const ACCOUNTS_URL_ENV: &str = "REASONIX_ACCOUNTS_URL";
+pub const DEFAULT_SERVICE_URL: &str = "https://id.reasonix.io";
+
+impl AccountSetup {
+    /// The process binding: the service override, then the home root's
+    /// `account.json` (the token file lives under the Reasonix home).
+    pub fn from_process() -> Self {
+        let service_url = std::env::var(ACCOUNTS_URL_ENV)
+            .ok()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| DEFAULT_SERVICE_URL.to_owned());
+        let home = reasonix_config::RootEnv::process().dir(reasonix_config::RootId::Home);
+        let token_path = if home.as_os_str().is_empty() {
+            PathBuf::new()
+        } else {
+            home.join(TOKEN_FILE_NAME)
+        };
+        Self {
+            service_url,
+            token_path,
+        }
+    }
+}
 
 /// Why an account call did not answer a usable identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,6 +151,11 @@ pub fn next_poll(response: PollResponse, interval_seconds: u64) -> PollAction {
 pub trait AccountPort {
     /// The stored token, empty when signed out.
     fn current_token(&self) -> String;
+    /// Why a stored token could not be used, when that reason matters to the
+    /// person; `None` when nothing is wrong.
+    fn token_problem(&self) -> Option<String> {
+        None
+    }
     /// Resolves the token's owner.
     fn me(&mut self, token: &str) -> Result<AccountUser, AccountError>;
     /// Opens a device sign-in.
@@ -162,6 +213,17 @@ fn unexpected(command: &str, extra: &str) -> AccountOutcome {
 /// `loginCommand`: already-signed-in short circuit, then the device grant, the
 /// waiting prompt, and a token stored only after approval.
 pub fn login(args: &[String], port: &mut dyn AccountPort) -> AccountOutcome {
+    login_into(args, port, &mut |_| {})
+}
+
+/// [`login`] with every stdout chunk handed to `emit` as it happens. The
+/// returned `stdout` is the concatenation of those chunks, so a caller that
+/// streamed must not print it again.
+pub fn login_into(
+    args: &[String],
+    port: &mut dyn AccountPort,
+    emit: &mut dyn FnMut(&str),
+) -> AccountOutcome {
     if let Some(extra) = args.first() {
         return unexpected("login", extra);
     }
@@ -169,9 +231,19 @@ pub fn login(args: &[String], port: &mut dyn AccountPort) -> AccountOutcome {
     if !token.is_empty()
         && let Ok(user) = port.me(&token)
     {
-        let mut stdout = format!("Already signed in as {} <{}>.\n", user.label(), user.email);
-        stdout.push_str("Run `reasonix logout` first to sign in as someone else.\n");
+        let stdout = format!(
+            "Already signed in as {} <{}>.\nRun `reasonix logout` first to sign in as someone else.\n",
+            user.label(),
+            user.email
+        );
+        emit(&stdout);
         return AccountOutcome::ok(stdout);
+    }
+    let mut stderr = String::new();
+    if token.is_empty()
+        && let Some(problem) = port.token_problem()
+    {
+        stderr = format!("login: {problem}; signing in again replaces it.\n");
     }
     let grant = match port.start_device() {
         Ok(grant) => grant,
@@ -182,6 +254,7 @@ pub fn login(args: &[String], port: &mut dyn AccountPort) -> AccountOutcome {
         grant.verification_uri, grant.user_code
     );
     stdout.push_str("Waiting for approval… (Ctrl+C to cancel)\n");
+    emit(&stdout);
 
     let (token, user) = match port.wait_for_approval(&grant) {
         Ok(approved) => approved,
@@ -218,7 +291,15 @@ pub fn login(args: &[String], port: &mut dyn AccountPort) -> AccountOutcome {
     if !stored.is_empty() {
         stdout.push_str(&format!("Token stored in {stored}\n"));
     }
-    AccountOutcome::ok(stdout)
+    emit(&format!("Signed in as {who}\n"));
+    if !stored.is_empty() {
+        emit(&format!("Token stored in {stored}\n"));
+    }
+    AccountOutcome {
+        stdout,
+        stderr,
+        code: exit_codes::SUCCESS,
+    }
 }
 
 /// `whoamiCommand`: a dead service must not read as a signed-out account.
@@ -228,6 +309,11 @@ pub fn whoami(args: &[String], port: &mut dyn AccountPort) -> AccountOutcome {
     }
     let token = port.current_token();
     if token.is_empty() {
+        if let Some(problem) = port.token_problem() {
+            return AccountOutcome::fail(format!(
+                "whoami: {problem}\nRun `reasonix login` to sign in again.\n"
+            ));
+        }
         return AccountOutcome::fail(
             "Not signed in. Run `reasonix login` — only needed for the forum and crash follow-ups.\n"
                 .to_owned(),
@@ -245,10 +331,34 @@ pub fn whoami(args: &[String], port: &mut dyn AccountPort) -> AccountOutcome {
         Err(AccountError::Unauthorized) => AccountOutcome::fail(
             "Your session has expired. Run `reasonix login` again.\n".to_owned(),
         ),
-        Err(err) => AccountOutcome::fail(format!(
+        Err(AccountError::Unreachable(err)) => AccountOutcome::fail(format!(
             "whoami: cannot reach the identity service: {err}\n"
         )),
+        Err(err) => AccountOutcome::fail(format!("whoami: {err}\n")),
     }
+}
+
+/// [`whoami`] / [`logout`] with their stdout handed to `emit`; `login` streams
+/// through [`login_into`] instead.
+pub fn whoami_into(
+    args: &[String],
+    port: &mut dyn AccountPort,
+    emit: &mut dyn FnMut(&str),
+) -> AccountOutcome {
+    let outcome = whoami(args, port);
+    emit(&outcome.stdout);
+    outcome
+}
+
+/// [`logout`] with its stdout handed to `emit`.
+pub fn logout_into(
+    args: &[String],
+    port: &mut dyn AccountPort,
+    emit: &mut dyn FnMut(&str),
+) -> AccountOutcome {
+    let outcome = logout(args, port);
+    emit(&outcome.stdout);
+    outcome
 }
 
 /// `logoutCommand`: revoking remotely is best effort, clearing locally is not.
@@ -269,6 +379,24 @@ pub fn logout(args: &[String], port: &mut dyn AccountPort) -> AccountOutcome {
     }
 }
 
+/// The process entry for `login` / `whoami` / `logout`: builds the real port,
+/// arms the interrupt watcher for `login`, and streams stdout through `emit`.
+pub fn execute(command: &str, setup: &AccountSetup, emit: &mut dyn FnMut(&str)) -> AccountOutcome {
+    let mut port = match DeviceAccount::new(setup) {
+        Ok(port) => port,
+        Err(err) => return AccountOutcome::fail(format!("{command}: {err}\n")),
+    };
+    match command {
+        "login" => {
+            port.watch_interrupt();
+            login_into(&[], &mut port, emit)
+        }
+        "whoami" => whoami_into(&[], &mut port, emit),
+        "logout" => logout_into(&[], &mut port, emit),
+        other => AccountOutcome::fail(format!("{other}: unknown account command\n")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -276,6 +404,7 @@ mod tests {
     #[derive(Default)]
     struct FakePort {
         token: String,
+        problem: Option<String>,
         me_result: Option<Result<AccountUser, AccountError>>,
         grant: Option<DeviceGrant>,
         wait_result: Option<Result<(String, Option<AccountUser>), AccountError>>,
@@ -287,6 +416,9 @@ mod tests {
     impl AccountPort for FakePort {
         fn current_token(&self) -> String {
             self.token.clone()
+        }
+        fn token_problem(&self) -> Option<String> {
+            self.problem.clone()
         }
         fn me(&mut self, _: &str) -> Result<AccountUser, AccountError> {
             match self.me_result.clone() {
@@ -556,5 +688,64 @@ mod tests {
             next_poll(PollResponse::Denied, 5),
             PollAction::Stop(AccountError::Failed(_))
         ));
+    }
+
+    #[test]
+    fn login_into_emits_exactly_the_rendered_stdout_in_order() {
+        let mut port = FakePort {
+            grant: Some(grant()),
+            wait_result: Some(Ok(("token".to_owned(), Some(user())))),
+            save_result: Some(Ok("/home/ada/.reasonix/account.json".to_owned())),
+            ..FakePort::default()
+        };
+        let mut chunks: Vec<String> = Vec::new();
+        let out = login_into(&[], &mut port, &mut |text| chunks.push(text.to_owned()));
+        assert_eq!(chunks.concat(), out.stdout);
+        let prompt = chunks
+            .iter()
+            .position(|chunk| chunk.contains("ABCD-1234"))
+            .expect("the approval code is emitted");
+        let done = chunks
+            .iter()
+            .position(|chunk| chunk.contains("Signed in as"))
+            .expect("the outcome is emitted");
+        assert!(prompt < done, "the code must reach the terminal first");
+    }
+
+    #[test]
+    fn an_unusable_token_file_warns_then_signs_in() {
+        let mut port = FakePort {
+            problem: Some("the stored session file is not a token file".to_owned()),
+            grant: Some(grant()),
+            wait_result: Some(Ok(("token".to_owned(), None))),
+            ..FakePort::default()
+        };
+        let out = login(&[], &mut port);
+        assert_eq!(out.code, 0);
+        assert_eq!(
+            out.stderr,
+            "login: the stored session file is not a token file; signing in again replaces it.\n"
+        );
+        assert!(
+            out.stdout.starts_with("Open https://id.reasonix.io/device"),
+            "{}",
+            out.stdout
+        );
+    }
+
+    #[test]
+    fn whoami_reports_an_unusable_token_file_instead_of_signed_out() {
+        let mut port = FakePort {
+            problem: Some("the stored session file is not a token file".to_owned()),
+            ..FakePort::default()
+        };
+        let out = whoami(&[], &mut port);
+        assert_eq!(out.code, 1);
+        assert_eq!(
+            out.stderr,
+            "whoami: the stored session file is not a token file\n\
+             Run `reasonix login` to sign in again.\n"
+        );
+        assert!(!out.stderr.starts_with("Not signed in."), "{}", out.stderr);
     }
 }

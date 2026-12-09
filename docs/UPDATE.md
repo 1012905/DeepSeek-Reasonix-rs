@@ -75,10 +75,10 @@ than ship an unverifiable artifact.
   deleted by a failed update.
 - A downgrade is refused unless the caller explicitly asks for a rollback.
 - Staging, the backup copy, and install slots live under an `updates/`
-  directory beside the running executable; the updater never writes to the
-  old `~/.reasonix` location.
-- Paths are derived at runtime from the current executable rather than
-  hard-coded install directories or executable names.
+  directory beside the application the shell states; the updater never writes
+  to the old `~/.reasonix` location.
+- Paths are derived at runtime from the stated application (`-studio-app`)
+  rather than hard-coded install directories or executable names.
 
 ## HTTP surface
 
@@ -185,8 +185,11 @@ To support the Go build again later:
   directory and was not committed. A real signed-asset install through the
   GitHub release path has not been exercised in this PR.
 - The production host builds the `Updater` in `prepare` and injects it into
-  `RouterConfig.updater`; the update routes mount on every host launch. The
-  install root is derived from the running executable's parent directory
+  `RouterConfig.updater`. The update routes mount only for a launch that
+  stated its build, its application, and that application's process
+  (docs/contracts/host.md §6.6).
+- A launch that stated less owns no updater and registers no update route.
+  The install root is the stated application's directory
   (`<install-dir>/updates`); no install directory or executable name is
   hard-coded.
 - The background checker runs one check 30 s after startup, then every 6 h.

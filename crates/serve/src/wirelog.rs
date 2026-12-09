@@ -16,6 +16,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::get;
 
+use reasonix_contract::event::{DomainEvent, Kind, Payload};
 use reasonix_contract::eventwire::event::Event;
 use reasonix_contract::eventwire::extension::ExtensionSurface;
 use reasonix_contract::eventwire::vocab::extension_surface;
@@ -229,24 +230,26 @@ struct FrameHead {
 /// because replaying one would show the person a notice they already read.
 fn surface_marker(raw: &[u8]) -> Option<Vec<u8>> {
     let frame: Event = serde_json::from_slice(raw).ok()?;
+    let kind = Kind::from_wire_name(&frame.kind)?;
     let surface = frame.extension?;
     if surface.kind == extension_surface::NOTIFICATION {
         return None;
     }
-    let marker = Event {
-        kind: frame.kind,
-        extension: Some(ExtensionSurface {
-            code: extension_surface::EXPIRED.to_owned(),
-            plugin_id: surface.plugin_id,
-            surface_id: surface.surface_id,
-            session_id: surface.session_id,
-            generation: surface.generation,
-            kind: surface.kind,
-            ..Default::default()
-        }),
-        ..Default::default()
+    let expired = ExtensionSurface {
+        code: extension_surface::EXPIRED.to_owned(),
+        plugin_id: surface.plugin_id,
+        surface_id: surface.surface_id,
+        session_id: surface.session_id,
+        generation: surface.generation,
+        kind: surface.kind,
+        ..ExtensionSurface::default()
     };
-    serde_json::to_vec(&marker).ok()
+    let payload = match kind {
+        Kind::ExtensionSurface => Payload::ExtensionSurface(Box::new(expired)),
+        Kind::ExtensionStatus => Payload::ExtensionStatus(Box::new(expired)),
+        _ => return None,
+    };
+    serde_json::to_vec(&DomainEvent::new(payload).into_wire()).ok()
 }
 
 /// The sidecar names belong to the store that defines the session's file layout

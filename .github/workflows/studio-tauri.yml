@@ -8,14 +8,14 @@ name: studio-tauri
 # is tested against.
 on:
   push:
-    branches: [studio]
+    branches: [main]
     paths:
       - "desktop-tauri/**"
       - "crates/contract/src/eventwire/**"
       - "crates/contract/src/eventwire_manifest.json"
       - ".github/workflows/studio-tauri.yml"
   pull_request:
-    branches: [studio]
+    branches: [main]
     paths:
       - "desktop-tauri/**"
       - "crates/contract/src/eventwire/**"
@@ -28,7 +28,7 @@ permissions:
 
 concurrency:
   group: studio-tauri-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/studio' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
 
 jobs:
   shell:

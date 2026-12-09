@@ -1,14 +1,22 @@
 //! Local, user-reviewed crash reports on disk (Go `internal/platform/crashreport/
-//! cli.go:134-255`). The store half only: list, load by ID, remove. Capture,
-//! sanitization, pruning and upload stay on the residual side.
+//! cli.go:134-255`). A capture sanitizes, publishes atomically and keeps the
+//! newest ten; list, load and remove read the same store. Transmission is
+//! retired, so there is no upload half here.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use regex::Regex;
 
 /// Directory under the Reasonix home where pending reports live.
 pub const DIR_NAME: &str = "cli-crash-reports";
 /// The highest ingest schema this build can read.
 pub const CURRENT_SCHEMA_VERSION: i64 = 2;
+/// Pending reports kept on disk; a capture past this drops the oldest.
+pub const MAX_REPORTS: usize = 10;
 
 /// The subset of the shared crash ingest protocol emitted by the CLI.
 #[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -56,7 +64,7 @@ pub struct Pending {
     pub report: Report,
 }
 
-/// Why a report lookup or removal could not be answered.
+/// Why a report lookup, capture or removal could not be answered.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ReportStoreError {
@@ -69,6 +77,9 @@ pub enum ReportStoreError {
     /// The store could not be read or written.
     #[error("crash report store: {message}")]
     Unavailable { message: String },
+    /// The report handed in is not a report this store can publish.
+    #[error("invalid CLI crash report: {message}")]
+    Invalid { message: String },
 }
 
 impl ReportStoreError {
@@ -151,19 +162,169 @@ pub fn load(home: &Path, id: &str) -> Result<Pending, ReportStoreError> {
         .ok_or(ReportStoreError::NotFound { id: id.to_owned() })
 }
 
-/// Removes one report previously returned by `list` or `load`. The lookup
-/// rejects unknown IDs; the unlink itself tolerates an already-absent file
-/// (cli.go:249-255).
-pub fn remove(home: &Path, id: &str) -> Result<(), ReportStoreError> {
+/// Stores one sanitized report at `<home>/cli-crash-reports/<id>.json`, then
+/// drops the oldest reports past [`MAX_REPORTS`]. The caller renders the
+/// panic value itself: a payload is never handed to this store or serialized.
+pub fn capture(home: &Path, report: Report) -> Result<Pending, ReportStoreError> {
+    if home.as_os_str().is_empty() {
+        return Err(ReportStoreError::Unavailable {
+            message: "no Reasonix home".to_owned(),
+        });
+    }
+    let report = prepare(report)?;
+    let id = report_id(next_stamp());
+    let mut body =
+        serde_json::to_vec_pretty(&report).map_err(|err| ReportStoreError::Unavailable {
+            message: err.to_string(),
+        })?;
+    body.push(b'\n');
+    let path = report_path(home, &id);
+    reasonix_core::fileutil::atomic_write_file(&path, &body, 0o600).map_err(|err| {
+        ReportStoreError::Unavailable {
+            message: err.to_string(),
+        }
+    })?;
+    prune(home);
+    Ok(Pending { id, report })
+}
+
+/// Removes one report previously returned by `list` or `load`, answering the
+/// removed row. The lookup rejects unknown IDs; the unlink itself tolerates an
+/// already-absent file (cli.go:249-255).
+pub fn remove(home: &Path, id: &str) -> Result<Pending, ReportStoreError> {
     let pending = load(home, id)?;
-    let path = home.join(DIR_NAME).join(format!("{}.json", pending.id));
-    match fs::remove_file(&path) {
-        Ok(_) => Ok(()),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+    match fs::remove_file(report_path(home, &pending.id)) {
+        Ok(_) => Ok(pending),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(pending),
         Err(err) => Err(ReportStoreError::Unavailable {
             message: err.to_string(),
         }),
     }
+}
+
+fn report_path(home: &Path, id: &str) -> PathBuf {
+    home.join(DIR_NAME).join(format!("{id}.json"))
+}
+
+/// Fills the ingest envelope, defaults the platform facts and scrubs every
+/// free-text field. An empty message or version is not a report.
+fn prepare(mut report: Report) -> Result<Report, ReportStoreError> {
+    report.kind = "crash".to_owned();
+    report.schema_version = Some(CURRENT_SCHEMA_VERSION);
+    report.version = report.version.trim().to_owned();
+    if report.version.is_empty() {
+        return Err(ReportStoreError::Invalid {
+            message: "version is required".to_owned(),
+        });
+    }
+    if report.os.trim().is_empty() || report.arch.trim().is_empty() {
+        let (os, arch) = default_platform();
+        if report.os.trim().is_empty() {
+            report.os = os;
+        }
+        if report.arch.trim().is_empty() {
+            report.arch = arch;
+        }
+    }
+    report.os = report.os.trim().to_owned();
+    report.arch = report.arch.trim().to_owned();
+    report.message = report.message.trim().to_owned();
+    if report.message.is_empty() {
+        return Err(ReportStoreError::Invalid {
+            message: "message is required".to_owned(),
+        });
+    }
+    report.message = scrub(&report.message);
+    report.error_message = report.error_message.map(|text| scrub(&text));
+    report.stack = report.stack.map(|text| scrub(&text));
+    report.top_frame = report.top_frame.map(|text| scrub(&text));
+    report.source = report.source.map(|text| scrub(&text));
+    report.label = report.label.map(|text| text.trim().to_owned());
+    report.error_type = report.error_type.map(|text| text.trim().to_owned());
+    report.occurred_at = Some(
+        report
+            .occurred_at
+            .filter(|at| !at.trim().is_empty())
+            .unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()),
+    );
+    Ok(report)
+}
+
+fn default_platform() -> (String, String) {
+    let combined = crate::probe::default_os_name();
+    match combined.split_once('/') {
+        Some((os, arch)) => (os.to_owned(), arch.to_owned()),
+        None => (combined, "unknown".to_owned()),
+    }
+}
+
+/// The report ID carries a fixed-width nanosecond stamp, so lexicographic
+/// order is capture order even when two captures land in one clock tick.
+fn report_id(stamp: u64) -> String {
+    format!("{stamp:020}-{CURRENT_SCHEMA_VERSION}-{:016x}", random_u64())
+}
+
+fn next_stamp() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos() as u64)
+        .unwrap_or(0);
+    let mut previous = LAST.load(Ordering::Relaxed);
+    loop {
+        let next = if previous >= now {
+            previous.saturating_add(1)
+        } else {
+            now
+        };
+        match LAST.compare_exchange_weak(previous, next, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => return next,
+            Err(actual) => previous = actual,
+        }
+    }
+}
+
+fn random_u64() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    std::collections::hash_map::RandomState::new()
+        .build_hasher()
+        .finish()
+}
+
+/// Drops the oldest recognized reports past the bound. Malformed or
+/// future-schema files stay untouched for the same reason `list` keeps them.
+fn prune(home: &Path) {
+    let Ok(reports) = list(home) else {
+        return;
+    };
+    for report in reports.into_iter().skip(MAX_REPORTS) {
+        let _ = fs::remove_file(report_path(home, &report.id));
+    }
+}
+
+static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+        .expect("valid email pattern")
+});
+
+static ABSOLUTE_PATH: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?m)(^|[\s(\["'])((?:[A-Za-z]:\\|/)[^\s"'<>|,;]+)"#).expect("valid path pattern")
+});
+
+/// The scrub both the save and any outbound copy run: credentials, known key
+/// shapes, email addresses, opaque long identifiers, and absolute paths cut to
+/// `<path>/<file>`.
+fn scrub(text: &str) -> String {
+    let text = reasonix_core::secrets::redact_credentials(text);
+    let text = EMAIL.replace_all(&text, "<email>").into_owned();
+    ABSOLUTE_PATH
+        .replace_all(&text, |caps: &regex::Captures| {
+            let boundary = &caps[1];
+            let path = caps[2].trim_end_matches([')', ']', '.']);
+            let file = path.rsplit(['/', '\\']).next().unwrap_or(path);
+            format!("{boundary}<path>/{file}")
+        })
+        .into_owned()
 }
 
 fn valid(report: &Report) -> bool {
