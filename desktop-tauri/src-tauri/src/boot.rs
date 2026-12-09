@@ -197,7 +197,6 @@ fn run(app: &AppHandle) {
     host::read_acts(stdout, move |act| perform(&acts, &act));
     let refusal = app.clone();
     let refused = logs.clone();
-    let refused_origin = handshake.origin.clone();
     let refused_token = handshake.token.clone();
     app.manage(commands::Shell {
         client: KernelClient::new(handshake.origin.clone(), handshake.token.clone()).on_refusal(
@@ -205,9 +204,7 @@ fn run(app: &AppHandle) {
                 let Some(window) = refusal.get_webview_window(MAIN) else {
                     return;
                 };
-                credential::restore(&window, &refused_origin, &refused_token, &|line| {
-                    refused.line(line)
-                });
+                credential::restore(&window, &refused_token, &|line| refused.line(line));
             },
         ),
         logs_dir: layout.logs.clone(),
@@ -217,12 +214,7 @@ fn run(app: &AppHandle) {
     if let Err(err) = open_window(app, &handshake, &layout) {
         return fail(app, Some(&logs), &format!("opening the window: {err}"));
     }
-    credential::watch(
-        app.clone(),
-        handshake.origin.clone(),
-        handshake.token.clone(),
-        logs.clone(),
-    );
+    credential::watch(app.clone(), handshake.token.clone(), logs.clone());
     announce_host_exit(app, &logs, &layout);
 }
 
@@ -461,13 +453,12 @@ fn open_window(
     // every request; the shell puts it back once the page has loaded.
     {
         let token = handshake.token.clone();
-        let origin = origin.to_string();
         let logs = Arc::clone(app.state::<Arc<Logs>>().inner());
         builder = builder.on_page_load(move |window, payload| {
             if payload.event() != tauri::webview::PageLoadEvent::Finished {
                 return;
             }
-            credential::restore(&window, &origin, &token, &|line| logs.line(line));
+            credential::restore(&window, &token, &|line| logs.line(line));
         });
     }
     #[cfg(windows)]

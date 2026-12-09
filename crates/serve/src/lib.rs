@@ -25,6 +25,7 @@ pub mod page;
 pub mod password;
 pub mod provider_meta;
 pub mod provider_setup;
+pub mod providers;
 pub mod reach;
 pub mod readmodels;
 pub mod refuse;

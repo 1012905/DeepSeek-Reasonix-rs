@@ -54,6 +54,9 @@ mod tests {
         "/appearance/wallpaper",
         "/appearance/wallpaper/scene",
         "/appearance/wallpaper/{name}",
+        "/providers",
+        "/providers/protocols",
+        "/providers/probe",
         "/rt/{id}/",
         "/rt/{id}/{*rest}",
         // Per-runtime, mounted under the runtime prefix.

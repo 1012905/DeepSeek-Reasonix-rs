@@ -75,6 +75,7 @@ pub mod progress_watch;
 pub mod project_grants;
 pub mod provider;
 pub mod provider_kept_keys;
+pub mod provider_write;
 pub mod remote;
 pub mod render_scope;
 pub mod resolve;
@@ -229,6 +230,10 @@ pub use programs::{
 };
 pub use progress_watch::ProgressWatchSection;
 pub use provider::{ProviderEntry, ProviderModelOverride, is_valid_credential_key};
+pub use provider_write::{
+    ExtraBodyError, extra_body_from_json, remove_provider_table, render_provider_entry,
+    upsert_provider_table,
+};
 pub use remote::{RemoteForwardEntry, RemoteHostEntry, RemoteSection};
 pub use render_scope::RenderScope;
 pub use resolve::{ModelError, ResolvedModel, unconfigured_entry, unconfigured_ref};

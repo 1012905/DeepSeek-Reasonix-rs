@@ -92,6 +92,22 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET"],
         path: "/appearance/wallpaper/{name}",
     },
+    // model sources: catalog, list, save, probe (providers.go:42-44, 47-48)
+    CensusEntry {
+        family: "providers",
+        methods: &["GET", "POST"],
+        path: "/providers",
+    },
+    CensusEntry {
+        family: "providers",
+        methods: &["GET"],
+        path: "/providers/protocols",
+    },
+    CensusEntry {
+        family: "providers",
+        methods: &["POST"],
+        path: "/providers/probe",
+    },
     // tree (hub_tree.go:30, 34-36)
     CensusEntry {
         family: "tree",
@@ -350,7 +366,7 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: ten families, forty-one mounted
+        // The matrix this wave freezes: ten families, forty-five mounted
         // registrations. New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -359,6 +375,7 @@ mod tests {
                 ("events", 2),
                 ("hub", 12),
                 ("memory", 4),
+                ("providers", 3),
                 ("readmodels", 4),
                 ("sessions", 1),
                 ("status", 1),
