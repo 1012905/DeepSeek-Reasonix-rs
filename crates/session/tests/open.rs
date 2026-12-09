@@ -12,6 +12,7 @@ use tokio::net::TcpListener;
 
 use reasonix_agent::sink::{Sink, kind};
 use reasonix_contract::eventwire::event::Event;
+use reasonix_contract::memory_recall::MemoryRecallAudit;
 use reasonix_session::controller::{BroadcasterHandle, Controller};
 use reasonix_session::hub::{
     Hub, HubOptions, HubPaths, RuntimeKit, RuntimeKitFactory, RuntimeSpec,
@@ -106,6 +107,8 @@ impl Sink for Recorder {
     fn emit(&self, e: Event) {
         self.events.lock().expect("recorder lock").push(e);
     }
+
+    fn record_memory_recall(&self, _a: MemoryRecallAudit) {}
 }
 
 /// A fan-out handle the test can compare by pointer (Go test doubles of

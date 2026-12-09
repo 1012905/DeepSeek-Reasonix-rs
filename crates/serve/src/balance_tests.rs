@@ -4,6 +4,7 @@ use axum::http::Method;
 use reasonix_agent::config::AgentConfig;
 use reasonix_agent::sink::Sink;
 use reasonix_contract::eventwire::event::Event;
+use reasonix_contract::memory_recall::MemoryRecallAudit;
 use reasonix_provider::config::{ClientConfig, build_client};
 use reasonix_session::turns::{TurnController, TurnControllerParts};
 use tower::ServiceExt as _;
@@ -12,6 +13,8 @@ struct BlackHole;
 
 impl Sink for BlackHole {
     fn emit(&self, _e: Event) {}
+
+    fn record_memory_recall(&self, _a: MemoryRecallAudit) {}
 }
 
 fn controller(root: &str) -> Arc<TurnController> {
