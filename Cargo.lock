@@ -1125,18 +1125,28 @@ dependencies = [
 name = "reasonix-cli"
 version = "1.0.3"
 dependencies = [
+ "bytes",
  "getrandom 0.3.4",
+ "http-body",
+ "hyper",
+ "hyper-util",
  "reasonix-acp",
  "reasonix-agent",
  "reasonix-config",
  "reasonix-contract",
+ "reasonix-core",
  "reasonix-platform",
  "reasonix-provider",
  "reasonix-session",
  "reasonix-state",
  "reasonix-tools",
+ "rustls",
  "serde_json",
+ "tempfile",
  "tokio",
+ "tokio-rustls",
+ "tower",
+ "webpki-roots",
 ]
 
 [[package]]
