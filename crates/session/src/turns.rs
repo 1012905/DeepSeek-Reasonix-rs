@@ -393,6 +393,14 @@ impl TurnController {
         &self.agent
     }
 
+    /// Binds the assembled target-access admission the agent runs before
+    /// every tool execution (Go `Options.CheckTargetAccess`). The open
+    /// machine installs it once, beside the registry the same assembly
+    /// produced.
+    pub fn set_target_access(&self, check: Arc<dyn reasonix_agent::seams::TargetAccessSeam>) {
+        self.agent.set_target_access(check);
+    }
+
     /// The memory runtime shared with the registry and both approval gates.
     pub fn memory(&self) -> Option<&Arc<crate::memory::FilesystemMemoryStore>> {
         self.memory.as_ref()

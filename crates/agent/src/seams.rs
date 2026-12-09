@@ -76,6 +76,22 @@ pub trait Gate: Send + Sync {
     }
 }
 
+/// Decides whether a call may touch the target it names (Go:
+/// `agent.Options.CheckTargetAccess`, `tool.TargetAccessCheck`). The
+/// composition root binds the assembled path policy here; the spine runs it
+/// after the permission gate and before the approval preview, so a write
+/// outside the workspace roots, a read outside the read scope, or a session
+/// with no policy at all is refused before the tool opens anything. `None`
+/// is the Go-nil posture: the fail-closed unconfigured refusal.
+pub trait TargetAccessSeam: Send + Sync {
+    fn check(
+        &self,
+        tool: &dyn reasonix_tools::abi::Tool,
+        ctx: &reasonix_tools::abi::CallContext,
+        args: &serde_json::Value,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>>;
+}
+
 /// A gate's answer with the refusal identity a frontend and the transcript
 /// carry (Go: `permission.Verdict`). `reason` is model-facing prose;
 /// `refusal_code` is the identity matched by code, never by wording.

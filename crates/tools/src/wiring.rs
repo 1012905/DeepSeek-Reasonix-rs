@@ -39,6 +39,12 @@ impl AssembledTools {
         &self.registry
     }
 
+    /// The live registry as a shared handle: the composition root hands it
+    /// to the runtime it opens, so admission and dispatch read one object.
+    pub fn registry_arc(&self) -> Arc<Registry> {
+        self.registry.clone()
+    }
+
     /// The construction inputs, so a caller can build the same policy the
     /// tools were assembled under.
     pub fn wire(&self) -> &WireEnv {
@@ -101,6 +107,18 @@ impl AssembledTools {
                 "tool {name} is not registered"
             )))),
         }
+    }
+
+    /// Runs the assembled admission on the tool the caller already resolved.
+    /// The execution path holds the resolved tool, so admission does not
+    /// re-resolve the name (and cannot disagree with what will execute).
+    pub fn admit_tool(
+        &self,
+        tool: &dyn crate::abi::Tool,
+        ctx: &CallContext,
+        args: &serde_json::Value,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        self.target_access().check(tool, ctx, args)
     }
 }
 

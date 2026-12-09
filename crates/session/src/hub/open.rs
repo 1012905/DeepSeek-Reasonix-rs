@@ -19,10 +19,7 @@ use reasonix_agent::config::AgentConfig;
 use reasonix_agent::sink::Sink;
 use reasonix_provider::config::{ClientConfig, build_client};
 use reasonix_state::memory::Options;
-use reasonix_tools::{
-    Registry,
-    wiring::{ExternalToolDescriptor, WireEnv},
-};
+use reasonix_tools::wiring::{ExternalToolDescriptor, WireEnv};
 
 use crate::controller::BroadcasterHandle;
 use crate::model::{HubRefusal, OpenRuntimeRequest, RuntimeId, RuntimeSummary};
@@ -107,6 +104,13 @@ pub struct RuntimeSpec {
     /// onto the runtime registry after the built-in batch. Empty leaves the
     /// registry unchanged (no configured server, no external tools).
     pub external_tools: Vec<ExternalToolDescriptor>,
+    /// The per-server MCP catalogs the host published (Go
+    /// `registerConfiguredServer`): each is bound onto the runtime registry
+    /// by [`bind_mcp_server`](reasonix_tools::wiring::bind_mcp_server), so
+    /// its namespace, aliases, annotation hints and disabled/held policy
+    /// answer off the live registry. Empty means no server has published a
+    /// catalog yet.
+    pub mcp_bindings: Vec<reasonix_tools::wiring::McpServerBinding>,
 }
 
 impl Default for RuntimeSpec {
@@ -128,6 +132,7 @@ impl Default for RuntimeSpec {
             bash_timeout: Duration::ZERO,
             allow_write_roots: Vec::new(),
             external_tools: Vec::new(),
+            mcp_bindings: Vec::new(),
         }
     }
 }
@@ -249,6 +254,17 @@ impl Hub {
         memory.set_ask_before_remember(
             memory_policy.proactive == reasonix_tools::wiring::MemoryProactiveMode::Ask,
         );
+        let assembled = open_registry(
+            memory.clone(),
+            &root,
+            memory_policy,
+            &self.paths.state_root,
+            &machine.spec.allow_write_roots,
+            machine.spec.changed_files_protected,
+            machine.spec.bash_timeout,
+            &machine.spec.mcp_bindings,
+            &machine.spec.external_tools,
+        );
         let ctrl = TurnController::new(TurnControllerParts {
             config: AgentConfig {
                 model_ref: model.clone(),
@@ -257,16 +273,7 @@ impl Hub {
                 ..AgentConfig::default()
             },
             provider,
-            registry: open_registry(
-                memory.clone(),
-                &root,
-                memory_policy,
-                &self.paths.state_root,
-                &machine.spec.allow_write_roots,
-                machine.spec.changed_files_protected,
-                machine.spec.bash_timeout,
-                &machine.spec.external_tools,
-            ),
+            registry: assembled.registry_arc(),
             sink: kit.sink,
             workspace_root: root.clone(),
             session_dir,
@@ -275,6 +282,12 @@ impl Hub {
             policy: machine.spec.policy.clone(),
             memory: Some(memory),
         });
+        // The policy is bound where the runtime is opened: every file call
+        // the agent dispatches is admitted against the same roots the
+        // registry was assembled under (Go `Options.CheckTargetAccess`).
+        ctrl.set_target_access(Arc::new(crate::target_access::AssembledTargetAccess::new(
+            assembled.clone(),
+        )));
         if let Some(wallet) = machine.spec.wallet.clone() {
             ctrl.set_wallet(wallet);
         }
@@ -390,8 +403,9 @@ fn open_registry(
     allow_write_roots: &[String],
     protect_views: bool,
     bash_timeout: Duration,
+    mcp_bindings: &[reasonix_tools::wiring::McpServerBinding],
     external_tools: &[ExternalToolDescriptor],
-) -> Arc<Registry> {
+) -> Arc<reasonix_tools::wiring::AssembledTools> {
     // Go `resolveToolEnvironment`: the guard is built once for the state root
     // and the explicit allow_write entries; an empty state root stays
     // unconfined.
@@ -409,11 +423,21 @@ fn open_registry(
         bash_timeout,
         ..WireEnv::default()
     };
-    let registry = reasonix_tools::wiring::assemble_registry_with_env(&env);
+    // The assembly keeps its policy beside the registry: the same object that
+    // dispatches also admits, so a runtime cannot execute a call its own
+    // roots and declared write paths refuse.
+    let assembled = reasonix_tools::wiring::assemble_tools_with_env(&env);
+    let registry = assembled.registry();
     // The ext/MCP contributions land after the built-in batch; an empty list
     // leaves the built-ins as the whole surface.
-    reasonix_tools::wiring::register_external_tools(&registry, external_tools);
-    Arc::new(registry)
+    reasonix_tools::wiring::register_external_tools(registry, external_tools);
+    // Each published server catalog owns one namespace; the binding applies
+    // the disabled/held policy before any definition registers, then swaps
+    // the namespace in one hold.
+    for binding in mcp_bindings {
+        reasonix_tools::wiring::bind_mcp_server(registry, binding);
+    }
+    Arc::new(assembled)
 }
 
 #[cfg(test)]
