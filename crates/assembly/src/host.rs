@@ -33,7 +33,8 @@ pub struct HostBoot {
     /// What this launch may report (host.md §6.3).
     pub consent: crate::host_telemetry::StudioConsent,
     /// The desktop updater backing the `/studio/versions` and `/update/*`
-    /// routes; present on every production host launch.
+    /// routes; `None` — the typed nil — for a launch that stated no install,
+    /// which mounts none of them.
     pub updater: Option<Arc<serve::updater::Updater>>,
     /// Loopback ACP service for editor attach, when enabled in config.
     pub acp: Option<crate::host_acp::AcpServiceHandle>,
@@ -63,6 +64,52 @@ pub struct HostBootOptions {
     /// The kernel build version (host.md §6.3): a development build grants the
     /// market-install report to nobody.
     pub version: String,
+    /// The install this launch may update (host.md §6.6). `None` is the typed
+    /// nil: no launch that cannot name its build, application, and process gets
+    /// one, so the hub cannot register install routes for it.
+    pub install: Option<HostInstall>,
+}
+
+/// The install a launch may update (host.md §6.6): the build the shell stated
+/// and the directory the stated application runs from. A value is evidence all
+/// three were stated; it is never derived from this process's own executable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostInstall {
+    version: String,
+    application_dir: PathBuf,
+}
+
+impl HostInstall {
+    /// Go `shellIdentity.stated()` gating `studioInstall`/`studioUpdateHost`:
+    /// version, application, and a live pid, or nil.
+    pub fn stated(version: &str, application: &Path, pid: i64) -> Option<Self> {
+        let version = version.trim();
+        if version.is_empty() || application.as_os_str().is_empty() || pid <= 0 {
+            return None;
+        }
+        let application_dir = application
+            .parent()
+            .filter(|dir| !dir.as_os_str().is_empty())?;
+        Some(Self {
+            version: version.to_owned(),
+            application_dir: application_dir.to_path_buf(),
+        })
+    }
+
+    /// The build this install belongs to, as the shell stated it.
+    pub fn version(&self) -> &str {
+        &self.version
+    }
+
+    pub fn application_dir(&self) -> &Path {
+        &self.application_dir
+    }
+
+    /// Go `update.At(shell.exe, update.StudioLine())`: the install tree sits
+    /// beside the stated application, never beside the process applying it.
+    pub fn root(&self) -> PathBuf {
+        self.application_dir.join("updates")
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -334,13 +381,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     let origin = serve::loopback_origin(&listener).map_err(|e| BootError::Bind(e.to_string()))?;
     let listener =
         serve::to_tokio_listener(listener).map_err(|e| BootError::Bind(e.to_string()))?;
-    let updater = match build_host_updater(&opts.version) {
-        Ok(updater) => Some(updater),
-        Err(err) => {
-            on_log(&format!("updater unavailable: {err}"));
-            None
-        }
-    };
+    let updater = host_updater(opts.install.as_ref(), on_log.as_ref());
     let router = serve::router::build_router(
         hub,
         serve::router::RouterConfig {
@@ -378,20 +419,29 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     })
 }
 
-/// Builds the production host updater. The install root is derived at runtime
-/// from the directory the running executable lives in; no install directory or
-/// executable name is hard-coded here. The returned handle backs the update
-/// routes and the background check loop.
-pub fn build_host_updater(version: &str) -> Result<Arc<serve::updater::Updater>, String> {
-    let install_dir = std::env::current_exe()
-        .map_err(|err| format!("resolve running executable: {err}"))?
-        .parent()
-        .ok_or_else(|| "running executable has no parent directory".to_owned())?
-        .to_path_buf();
-    let root = install_dir.join("updates");
-    let store = serve::updater::store::FsStore::new(root, version.to_owned())
+/// The updater the hub receives: none at all unless the shell stated an
+/// install, and one anchored on the stated application's directory when it did.
+fn host_updater(
+    install: Option<&HostInstall>,
+    on_log: &dyn Fn(&str),
+) -> Option<Arc<serve::updater::Updater>> {
+    let install = install?;
+    match build_host_updater(install) {
+        Ok(updater) => Some(updater),
+        Err(err) => {
+            on_log(&format!("updater unavailable: {err}"));
+            None
+        }
+    }
+}
+
+/// Builds the production host updater at the stated install. The layout root
+/// and the reported build both come from what the shell named; nothing here
+/// reads this process's own executable.
+pub fn build_host_updater(install: &HostInstall) -> Result<Arc<serve::updater::Updater>, String> {
+    let store = serve::updater::store::FsStore::new(install.root(), install.version().to_owned())
         .map_err(|err| err.to_string())?;
-    let config = serve::updater::UpdaterConfig::production(version.to_owned());
+    let config = serve::updater::UpdaterConfig::production(install.version().to_owned());
     serve::updater::Updater::new(config, store).map_err(|err| err.to_string())
 }
 
@@ -675,22 +725,85 @@ mod tests {
     }
 
     #[test]
-    fn production_host_builds_an_updater_for_the_update_routes() {
-        let updater = build_host_updater("1.0.0").expect("host updater builds");
-        assert!(updater.auto_update_enabled());
-        // Mirror the injection `prepare` performs: the router config carries
-        // the handle, so the `/studio/versions` and `/update/*` routes mount
-        // in the production host rather than only in serve tests.
-        let config = serve::router::RouterConfig {
-            token: "test-token".to_owned(),
-            origin: String::new(),
-            page_dir: None,
-            on_tree_changed: None,
-            workspaces: None,
-            updater: Some(updater),
-            ..serve::router::RouterConfig::default()
+    fn an_install_exists_only_for_a_host_that_states_all_three() {
+        let app = if cfg!(windows) {
+            "C:\\apps\\studio\\Reasonix Studio.exe"
+        } else {
+            "/apps/studio/reasonix-studio"
         };
-        assert!(config.updater.is_some());
+        for (name, version, application, pid) in [
+            ("nothing", "", "", 0),
+            ("version only", "9.9.9", "", 0),
+            ("application only", "", app, 0),
+            ("process only", "", "", 4242),
+            ("a blank version", "   ", app, 4242),
+            ("no process", "9.9.9", app, 0),
+            ("a process before launch", "9.9.9", app, -1),
+        ] {
+            assert_eq!(
+                HostInstall::stated(version, Path::new(application), pid),
+                None,
+                "{name} owned an install it cannot honour"
+            );
+        }
+        let install =
+            HostInstall::stated(" 9.9.9 ", Path::new(app), 4242).expect("all three stated");
+        assert_eq!(install.version(), "9.9.9");
+    }
+
+    #[test]
+    fn the_install_layout_follows_the_stated_application() {
+        let base = tmp_dir("stated-install");
+        let application = base.join(if cfg!(windows) {
+            "Reasonix Studio.exe"
+        } else {
+            "reasonix-studio"
+        });
+        let install = HostInstall::stated("9.9.9", &application, 4242).expect("stated");
+        assert_eq!(install.application_dir(), base);
+        assert_eq!(install.root(), base.join("updates"));
+
+        let updater =
+            build_host_updater(&install).expect("an updater builds at the stated application");
+        assert_eq!(updater.current_version(), "9.9.9");
+        for slot in ["current", "backup", "staging"] {
+            assert!(
+                base.join("updates").join(slot).is_dir(),
+                "{slot} lives beside the stated application"
+            );
+        }
+        // This process is a resource inside the application: an install anchored
+        // on its own directory would swap the wrong tree.
+        let here = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(|dir| dir.join("updates")));
+        assert_ne!(Some(install.root()), here);
+    }
+
+    #[test]
+    fn the_hub_receives_no_updater_without_a_stated_install() {
+        let logged = std::sync::Mutex::new(Vec::new());
+        let log = |msg: &str| {
+            logged
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(msg.to_owned())
+        };
+        assert!(
+            host_updater(None, &log).is_none(),
+            "a nil install must not reach RouterConfig.updater"
+        );
+        assert!(logged.lock().unwrap().is_empty(), "silence, not a warning");
+
+        let base = tmp_dir("nil-updater");
+        let application = base.join(if cfg!(windows) {
+            "Studio.exe"
+        } else {
+            "studio"
+        });
+        let install = HostInstall::stated("1.0.0", &application, 7).expect("stated");
+        let updater = host_updater(Some(&install), &log).expect("a stated install owns one");
+        assert_eq!(updater.current_version(), "1.0.0");
     }
 
     #[test]

@@ -20,7 +20,6 @@ mod lastline;
 mod lease;
 mod phases;
 mod precedence;
-#[allow(dead_code)] // the install routes land with the hub capability slice
 mod shell;
 
 use lastline::LastLine;
@@ -115,12 +114,15 @@ fn main() -> ExitCode {
     // From here the launch is recorded: a clean exit removes the crash file,
     // any other leaves it with the code and the last line this host reported.
     let shell = crate::shell::ShellIdentity::from_args(&parsed);
+    // The update capability is the shell's account of itself: a launch that
+    // stated all three owns one, and anything less is nil (host.md §6.6).
+    let install = shell.update_host();
     let log: Log = Arc::new(LastLine::new());
     let fatal = reasonix_assembly::host::install_fatal_log(
         &parsed.crash_dir,
         default_version(&shell.version),
     );
-    let code = run(parsed, log.clone());
+    let code = run(parsed, log.clone(), install);
     if code == 0 {
         fatal.release();
     } else {
@@ -147,7 +149,7 @@ impl Write for PhaseWriter {
     }
 }
 
-fn run(parsed: args::Args, log: Log) -> u8 {
+fn run(parsed: args::Args, log: Log, install: Option<reasonix_assembly::host::HostInstall>) -> u8 {
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -158,10 +160,14 @@ fn run(parsed: args::Args, log: Log) -> u8 {
             return 1;
         }
     };
-    runtime.block_on(host_run(parsed, log))
+    runtime.block_on(host_run(parsed, log, install))
 }
 
-async fn host_run(parsed: args::Args, log: Log) -> u8 {
+async fn host_run(
+    parsed: args::Args,
+    log: Log,
+    install: Option<reasonix_assembly::host::HostInstall>,
+) -> u8 {
     let phases: Arc<Mutex<phases::StartupPhases<PhaseWriter>>> = Arc::new(Mutex::new(
         phases::StartupPhases::new(PhaseWriter(log.clone())),
     ));
@@ -232,6 +238,7 @@ async fn host_run(parsed: args::Args, log: Log) -> u8 {
         cwd: std::env::current_dir().unwrap_or_default(),
         supervised,
         version: kernel_version().to_owned(),
+        install,
     })
     .await
     {
