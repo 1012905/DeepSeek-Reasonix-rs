@@ -13,10 +13,17 @@ publish.workspace = true
 # state identity the plan verifies.
 reasonix-core = { workspace = true }
 chrono = { workspace = true }
+# The crash-report scrubber projects emails and absolute source paths.
+regex = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
+
+[features]
+# Test-only write/delete hook so a migration test can seed the real Credential
+# Manager. Never enabled by a production binary.
+keyring-test = []
 
 [dev-dependencies]
 tempfile = { workspace = true }

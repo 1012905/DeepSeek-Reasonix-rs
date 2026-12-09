@@ -103,6 +103,7 @@ fn serial_and_parallel_tool_calls_receive_the_same_memory_runtime() {
             registry: &registry,
             sink: &Discard,
             gate: None,
+            admission: None,
             asker: None,
             memory: Some(runtime.clone()),
             conversation: None,

@@ -8,13 +8,20 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+bytes.workspace = true
 getrandom.workspace = true
+http-body.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
 reasonix-assembly.workspace = true
+rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+tokio-rustls.workspace = true
 tokio-util.workspace = true
+webpki-roots.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["process"] }

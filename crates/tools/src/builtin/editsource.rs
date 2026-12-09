@@ -254,6 +254,19 @@ pub fn check_overwrite_read_access(
     }
 }
 
+/// The [`crate::abi::ReadRefusalFormatter`] the overwriting writer binds:
+/// an edit that may not read the file it rewrites says "cannot overwrite",
+/// not "cannot read" (target_access.go `FormatReadRefusal` on `writeFile`).
+pub struct OverwriteRefusalFormat;
+
+impl crate::abi::Capability for OverwriteRefusalFormat {}
+
+impl crate::abi::ReadRefusalFormatter for OverwriteRefusalFormat {
+    fn format_read_refusal(&self, refusal: Refusal) -> Refusal {
+        overwrite_read_refusal(refusal)
+    }
+}
+
 /// writefile_source.go `existingWriteSource`.
 pub fn existing_write_source(path: &str) -> std::io::Result<bool> {
     match std::fs::symlink_metadata(path) {

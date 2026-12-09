@@ -14,7 +14,7 @@ use serde::Serialize;
 
 use reasonix_session::memory::{FilesystemMemoryStore, MemorySuggestionError};
 
-use crate::refuse::{Reason, refuse_response};
+use crate::refuse::{Reason, RefuseError, refuse_response};
 use crate::router::write_json;
 
 #[derive(Clone)]
@@ -186,7 +186,7 @@ async fn accept_suggestion(
         Err(MemorySuggestionError::NotFound(_)) => {
             crate::refuse::not_found("memory suggestion", id)
         }
-        Err(MemorySuggestionError::Store(error)) => save_failed("memory.save_failed", &error),
+        Err(error) => memory_save_failed("memory.save_failed", &error),
     }
 }
 
@@ -212,7 +212,7 @@ async fn dismiss_suggestion(
         Err(MemorySuggestionError::NotFound(_)) => {
             crate::refuse::not_found("memory suggestion", id)
         }
-        Err(MemorySuggestionError::Store(error)) => save_failed("memory.store_unavailable", &error),
+        Err(error) => memory_save_failed("memory.store_unavailable", &error),
     }
 }
 
@@ -225,7 +225,7 @@ struct ProactiveSettings {
 async fn proactive_settings(State(state): State<MemoryRouteState>) -> Response {
     match settings(&state.config_path) {
         Ok(settings) => write_json(&settings),
-        Err(error) => save_failed("memory.proactive_load_failed", &error),
+        Err(error) => config_save_failed("memory.proactive_load_failed", &error),
     }
 }
 
@@ -249,12 +249,12 @@ async fn save_proactive(State(state): State<MemoryRouteState>, request: Request<
         return store_unavailable();
     };
     if let Err(error) = reasonix_config::save_memory_proactive(&state.config_path, &body.mode) {
-        return save_failed("memory.proactive_save_failed", &error);
+        return config_save_failed("memory.proactive_save_failed", &error);
     }
     memory.set_ask_before_remember(body.mode == "ask");
     match settings(&state.config_path) {
         Ok(settings) => write_json(&settings),
-        Err(error) => save_failed("memory.proactive_load_failed", &error),
+        Err(error) => config_save_failed("memory.proactive_load_failed", &error),
     }
 }
 
@@ -281,8 +281,54 @@ fn store_unavailable() -> Response {
 fn save_failed(code: &'static str, error: &dyn std::error::Error) -> Response {
     refuse_response(
         StatusCode::INTERNAL_SERVER_ERROR,
-        &Reason::new(code, error.to_string()),
+        &Reason::new(code, error.to_string()).with_param("detail", error.to_string()),
     )
+}
+
+/// Go `saveFailed` for a memory-store write: a directory that could not be
+/// listed and one unreadable fact file keep their own codes (fail.go
+/// `memoryReadReason`); anything else is this panel's rejection with the
+/// kernel's words as the detail a reader acts on.
+fn memory_save_failed(code: &'static str, error: &MemorySuggestionError) -> Response {
+    if let MemorySuggestionError::Store(store_error) = error {
+        let read = match store_error {
+            reasonix_state::memory::Error::DirectoryRead(_) => Some("memory.directory_unreadable"),
+            reasonix_state::memory::Error::FactRead(_) => Some("memory.fact_unreadable"),
+            _ => None,
+        };
+        if let Some(read_code) = read {
+            return crate::refuse::write_err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &RefuseError::MemoryRead {
+                    code: read_code,
+                    message: error.to_string(),
+                },
+            );
+        }
+    }
+    save_failed(code, error)
+}
+
+/// Go `saveFailed` for a settings write: a config file the kernel could not
+/// read is `config.unparsed` wherever it surfaces, with the position and
+/// repair a reader has to look at; anything else is the panel's own rejection.
+fn config_save_failed(code: &'static str, error: &reasonix_config::MemoryConfigError) -> Response {
+    if let reasonix_config::MemoryConfigError::Parse { path, source } = error {
+        let problem =
+            reasonix_config::as_unparsed_file(path, source, reasonix_config::RECOVERED_DEFAULTS);
+        return crate::refuse::write_err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &RefuseError::UnparsedConfig {
+                path: problem.path,
+                line: problem.line as i64,
+                excerpt: problem.excerpt,
+                repair: problem.repair,
+                recovered: problem.recovered,
+                message: error.to_string(),
+            },
+        );
+    }
+    save_failed(code, error)
 }
 
 #[cfg(test)]

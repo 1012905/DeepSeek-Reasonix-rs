@@ -15,6 +15,7 @@ use std::task::{Context, Poll};
 
 use bytes::Bytes;
 
+use reasonix_contract::event::Kind;
 use reasonix_contract::eventwire::event::Event;
 use reasonix_session::controller::BroadcasterHandle;
 use reasonix_session::fanout::FrameQueue;
@@ -46,12 +47,12 @@ pub use reasonix_session::fanout::{Frame, Subscription, SubscriptionMode};
 /// sub-agent status channel is not — the phase values ride ToolProgress and
 /// nothing else.
 pub fn droppable(e: &Event) -> bool {
-    match e.kind.as_str() {
-        "tool_progress" => {
+    match Kind::from_wire_name(&e.kind) {
+        Some(Kind::ToolProgress) => {
             e.tool.as_ref().map(|t| t.name.as_str()) != Some(SUBAGENT_PROGRESS_STATUS)
         }
-        "text" | "reasoning" | "compaction_progress" => true,
-        _ => false,
+        Some(kind) => kind.is_droppable(),
+        None => false,
     }
 }
 
@@ -252,13 +253,12 @@ impl Broadcaster {
         // a peer message or a turn boundary re-opens what the session list
         // says, without any frame a person would see.
         let observer = inner.on_tree_changed.clone();
-        let kind = wire.kind.as_str();
+        let kind = Kind::from_wire_name(&wire.kind);
         let code = wire.code.as_str();
         drop(inner);
         if let Some(observer) = observer
-            && (kind == "turn_started"
-                || kind == "turn_done"
-                || (kind == "notice" && peer_message_code(code)))
+            && (matches!(kind, Some(Kind::TurnStarted | Kind::TurnDone))
+                || (kind == Some(Kind::Notice) && peer_message_code(code)))
         {
             observer();
         }
@@ -313,7 +313,7 @@ impl Broadcaster {
         if initial_notices && !inner.initial_notices_replayed {
             inner.initial_notices_replayed = true;
             for f in &inner.replay.frames {
-                if f.kind != "notice" {
+                if Kind::from_wire_name(&f.kind) != Some(Kind::Notice) {
                     continue;
                 }
                 // Unnumbered copies: skipped non-notice history must not look
@@ -806,6 +806,35 @@ mod tests {
         }));
         assert!(!droppable(&tool_result("t1")));
         assert!(!droppable(&Event::default()));
+    }
+
+    // Every kind takes its shedding class from the internal vocabulary; only
+    // the sub-agent status channel can override the tool_progress default.
+    #[test]
+    fn every_kind_takes_its_droppable_class_from_the_contract() {
+        use reasonix_contract::event::ALL;
+        for kind in ALL {
+            let event = Event {
+                kind: kind.wire_name().to_owned(),
+                ..Event::default()
+            };
+            assert_eq!(
+                droppable(&event),
+                kind.is_droppable(),
+                "kind {}",
+                kind.wire_name()
+            );
+        }
+        assert!(!droppable(&Event {
+            kind: "tool_progress".to_owned(),
+            tool: Some(Tool {
+                id: "c1".to_owned(),
+                name: SUBAGENT_PROGRESS_STATUS.to_owned(),
+                output: "running".to_owned(),
+                ..Tool::default()
+            }),
+            ..Event::default()
+        }));
     }
 
     // Ported: assembly order Coalesce → Sync → [Broadcaster] (Go build.go:239

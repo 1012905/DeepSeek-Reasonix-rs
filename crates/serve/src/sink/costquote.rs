@@ -10,6 +10,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use reasonix_contract::event::{DomainEvent, Payload, UsageFrame};
 use reasonix_contract::eventwire::event::Event;
 use reasonix_contract::pricing::{CostQuote, QuoteInput, RateCard, UsageTokens, build_quote};
 
@@ -221,13 +222,16 @@ impl Sink for CostQuoteSink {
 /// Spells a review's usage as the usage event it is, so the review and the
 /// turn's own calls are priced by one code path (Go `guardianUsageEvent`).
 fn guardian_usage_event(e: &Event) -> Event {
-    Event {
-        kind: "usage".to_owned(),
+    DomainEvent::new(Payload::Usage(UsageFrame {
+        usage: e
+            .guardian
+            .as_ref()
+            .and_then(|g| g.usage.clone())
+            .map(Box::new),
         model_ref: e.model_ref.clone(),
-        source: e.source.clone(),
-        usage: e.guardian.as_ref().and_then(|g| g.usage.clone()),
-        ..Event::default()
-    }
+    }))
+    .with_source(e.source.clone())
+    .into_wire()
 }
 
 /// Builds a cost quote for an event when missing (Go `EnsureCostQuote`).

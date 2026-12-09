@@ -191,6 +191,74 @@ fn decode_toml_tree(text: &str) -> Option<Tree> {
     }
 }
 
+/// `encodeConfigTree` stand-in for the raw side of a patch: the fresh render
+/// with the renderer's `NaN` spelling read as TOML's `nan`. A NaN-priced
+/// provider must still be comparable key by key, or a save rewrites its whole
+/// `[[providers]]` block from the render and loses the lowercase line the
+/// decoder accepted.
+fn decode_toml_tree_lenient(text: &str) -> Option<Tree> {
+    if let Some(tree) = decode_toml_tree(text) {
+        return Some(tree);
+    }
+    decode_toml_tree(&lowercase_nan_tokens(text))
+}
+
+/// Rewrites bare `NaN` tokens outside TOML strings to `nan`. Rust's float
+/// formatting spells NaN `NaN`; TOML only accepts the lowercase form.
+fn lowercase_nan_tokens(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut index = 0usize;
+    let mut quote: Option<char> = None;
+    while index < chars.len() {
+        let ch = chars[index];
+        if let Some(delimiter) = quote {
+            out.push(ch);
+            if delimiter == '"'
+                && ch == '\\'
+                && let Some(next) = chars.get(index + 1)
+            {
+                out.push(*next);
+                index += 2;
+                continue;
+            }
+            if ch == delimiter {
+                quote = None;
+            }
+            index += 1;
+            continue;
+        }
+        if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+            out.push(ch);
+            index += 1;
+            continue;
+        }
+        if ch == 'N'
+            && chars
+                .get(index..index + 3)
+                .is_some_and(|slice| slice == ['N', 'a', 'N'])
+        {
+            let previous = index.checked_sub(1).and_then(|at| chars.get(at));
+            let next = chars.get(index + 3);
+            let boundary_before = previous.is_none_or(|value| !is_word_char(*value));
+            let boundary_after = next.is_none_or(|value| !is_word_char(*value));
+            if boundary_before && boundary_after {
+                out.push_str("nan");
+                index += 3;
+                continue;
+            }
+        }
+        out.push(ch);
+        index += 1;
+    }
+    out
+}
+
+fn is_word_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
+}
+
 /// 1-based line number holding byte `offset` (`toml.Position.Line`).
 fn line_at_offset(text: &str, offset: usize) -> usize {
     text[..offset.min(text.len())].matches('\n').count() + 1
@@ -318,8 +386,8 @@ fn patch_user_config(text: &str, base: &Config, next: &Config) -> (String, bool,
         return (String::new(), false, false);
     }
 
-    let was = decode_toml_tree(&base_render);
-    let now = decode_toml_tree(&next_render);
+    let was = decode_toml_tree_lenient(&base_render);
+    let now = decode_toml_tree_lenient(&next_render);
 
     let mut patch = ConfigPatch {
         doc: &mut doc,
@@ -573,6 +641,18 @@ impl<'a> ConfigPatch<'a> {
             .insert_region(path, region.trim_start_matches('\n'));
     }
 
+    /// Whether `key` is a field the schema declares at `table_path`, or — for
+    /// a table the schema registry does not name — a key the current render
+    /// writes. The schema half is the reference's reflected `knownKeysAt`
+    /// (preserve.go); the render half keeps unported sections behaving exactly
+    /// as before this registry existed.
+    fn schema_knows(&self, table_path: &TomlPath, key: &str) -> bool {
+        if let Some(known) = crate::known_keys::key_is_known(table_path, key) {
+            return known;
+        }
+        tree_at(self.rendered_tree, table_path).is_some_and(|table| table.contains_key(key))
+    }
+
     fn inline_unknown(&mut self, path: &TomlPath, key: &str) -> Tree {
         let block = self.doc.block(path);
         if self.doc.key(block, key).is_none() {
@@ -581,12 +661,12 @@ impl<'a> ConfigPatch<'a> {
         let Some(value) = self.doc.key_value(block as usize, key) else {
             return Tree::new();
         };
-        let known = tree_at(self.rendered_tree, &path.child(key));
+        let table_path = path.child(key);
         let mut out = Tree::new();
         match value {
             Value::Table(map) => {
                 for (entry_key, entry_value) in &map {
-                    if known.is_some_and(|table| table.contains_key(entry_key)) {
+                    if self.schema_knows(&table_path, entry_key) {
                         continue;
                     }
                     if is_scalar(entry_value) {
@@ -675,11 +755,10 @@ impl<'a> ConfigPatch<'a> {
                 continue;
             }
             let id = block.path.last_elem().to_owned();
-            let known = tree_at(self.rendered_tree, &block.path);
             let unknown = block
                 .keys
                 .iter()
-                .filter(|key| !known.is_some_and(|table| table.contains_key(&key.key)))
+                .filter(|key| !self.schema_knows(&block.path, &key.key))
                 .count();
             if unknown > 0 {
                 *extras.entry(id).or_insert(0) += unknown;
@@ -825,7 +904,10 @@ pub fn user_config_body(
     }
 
     let text = String::from_utf8_lossy(&raw).into_owned();
-    let base = match load_user_config_text(&text) {
+    // preserve.go:35-37 loads the file and runs the edit normalizers before
+    // diffing it: a key the normalizer retires must not look like a change the
+    // save has to remove from the file (which would take sibling keys with it).
+    let mut base = match load_user_config_text(&text) {
         Ok(base) => base,
         Err(_) => {
             return match &full_loaded {
@@ -840,17 +922,24 @@ pub fn user_config_body(
             };
         }
     };
+    crate::edit_load::normalize_config_for_edit(&mut base);
 
     let (patched, ok, lossy) = patch_user_config(&text, &base, cfg);
     let patched = strip_retired_keys(&patched);
 
-    if ok && let Ok(loaded) = load_user_config_text(&patched) {
+    if ok && let Ok(mut loaded) = load_user_config_text(&patched) {
+        // preserve.go:44 loads the patched bytes through the same edit
+        // normalizers before comparing renders; comparing unnormalized bytes
+        // would reject a patch that leaves a normalizable spelling in place.
+        crate::edit_load::normalize_config_for_edit(&mut loaded);
         let same = match &full_loaded {
             Ok(full) => same_user_render(&loaded, full),
             Err(_) => false,
         };
-        let render_equal = full_loaded.is_ok()
-            && render_toml_for_scope(&loaded, RenderScope::User, &display) == full;
+        // preserve.go:33-46 accepts a patch even when the full render carries
+        // a line the decoder refuses (a NaN spelling), provided the reloaded
+        // config renders back to that exact full text.
+        let render_equal = render_toml_for_scope(&loaded, RenderScope::User, &display) == full;
         if same || render_equal {
             if lossy {
                 keep_prior_user_config(resolved, &raw);
@@ -927,6 +1016,25 @@ mod tests {
         let other_nan = Value::Float(f64::NAN);
         assert!(same_value(&nan, &other_nan));
         assert!(!same_value(&Value::Float(0.5), &Value::Float(0.6)));
+    }
+
+    #[test]
+    fn a_nan_priced_provider_patches_and_loads_back() {
+        let text = "# pricing note\n[[providers]]\nname = \"p1\"\nkind = \"relay\"\nbase_url = \"https://relay.example\"\napi_key_env = \"P1_KEY\"\nprice = { cache_hit = nan, input = 1.0, output = 2.0 }\n";
+        let base = load_user_config_text(text).expect("base loads");
+        let mut next = base.clone();
+        next.providers[0].display_name = "P One".to_owned();
+        let (patched, ok, _lossy) = patch_user_config(text, &base, &next);
+        assert!(ok, "NaN render must be skippable, not fatal");
+        assert!(patched.contains("display_name = \"P One\""));
+        assert!(patched.contains("cache_hit = nan"));
+        let loaded = load_user_config_text(&patched).expect("patched text loads");
+        let full = render_toml_for_scope(&next, RenderScope::User, "");
+        assert_eq!(
+            render_toml_for_scope(&loaded, RenderScope::User, ""),
+            full,
+            "reloaded render must equal the full render"
+        );
     }
 
     #[test]

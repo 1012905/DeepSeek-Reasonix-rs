@@ -10,9 +10,9 @@
 //! is absent. An error, a timeout, or an unknown status leaves the key
 //! unmarked so the next launch retries — a refusal never silently proceeds.
 //!
-//! The platform probe itself is a seam: the Rust workspace ships no OS
-//! keychain / Secret Service backend yet, so the default probe answers
-//! `Error` and nothing is marked absent.
+//! The probe itself is a seam. The Windows Credential Manager backend is
+//! ported in `reasonix-platform`; macOS and Linux still answer Unavailable, so
+//! nothing is marked absent there and the next launch retries.
 
 use base64::Engine as _;
 use std::collections::{BTreeMap, BTreeSet};
@@ -99,8 +99,23 @@ pub enum KeyringMigrationError {
 ///
 /// Markers filter keyring probes only: a marker never skips a legacy
 /// credential file. A pinned (isolated) home skips the whole step.
+///
+/// This entry uses the process working directory for the project layer, which
+/// is what the CLI lane has always meant by its root. A caller holding a
+/// different workspace root calls [`migrate_legacy_credentials_at_root`].
 pub fn migrate_legacy_credentials_for_root(
     binding: &RootEnv,
+    probe: &dyn KeyringProbe,
+) -> Result<(), KeyringMigrationError> {
+    migrate_legacy_credentials_at_root(binding, Path::new("."), probe)
+}
+
+/// The root-explicit credential migration (`MigrateLegacyCredentialsForRoot(root)`).
+/// The project layer is read at `root`, so a frontend serving another workspace
+/// resolves its own declared env names rather than this process's directory.
+pub fn migrate_legacy_credentials_at_root(
+    binding: &RootEnv,
+    root: &Path,
     probe: &dyn KeyringProbe,
 ) -> Result<(), KeyringMigrationError> {
     if !binding.pinned_home_dir().as_os_str().is_empty() {
@@ -127,7 +142,7 @@ pub fn migrate_legacy_credentials_for_root(
     }
 
     let mut need_keyring: Vec<String> = Vec::new();
-    for key in credential_env_names(binding) {
+    for key in credential_env_names(binding, root) {
         if skip_store(&key) {
             continue;
         }
@@ -337,16 +352,16 @@ fn legacy_credentials_paths(binding: &RootEnv) -> Vec<PathBuf> {
 }
 
 /// The env vars the user's and workspace's configuration declare
-/// (`credentialEnvNamesForRoot`). Provider `api_key_env` and remote host
+/// (`credentialEnvNamesForRoot(root)`). Provider `api_key_env` and remote host
 /// `passphrase_env` / `password_env` ride along; bot passthrough env names
 /// remain a residual until that section surfaces in the Rust config model.
-fn credential_env_names(binding: &RootEnv) -> Vec<String> {
+fn credential_env_names(binding: &RootEnv, root: &Path) -> Vec<String> {
     let mut sources: Vec<PathBuf> = Vec::new();
     let user = binding.user_config_load_path();
     if !user.as_os_str().is_empty() {
         sources.push(user);
     }
-    sources.push(crate::mcp::project_config_path(Path::new(".")));
+    sources.push(crate::mcp::project_config_path(root));
 
     let cfg = Config::load(&sources).unwrap_or_else(|_| Config::builtin_defaults());
     let mut names: BTreeSet<String> = BTreeSet::new();

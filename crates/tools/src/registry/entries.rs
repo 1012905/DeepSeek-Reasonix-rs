@@ -14,6 +14,38 @@ pub const CODE_MCP_TOOL_DISABLED: &str = "mcp.tool_disabled_by_config";
 /// one the user approved for its server.
 pub const CODE_MCP_TOOL_HELD: &str = "mcp.tool_definition_held";
 
+/// `mcp.insufficient_scope` — the call needs access the user has not granted
+/// this server (Go `tool.CodeMCPInsufficientScope`, contract/tool/mcp_scope.go).
+/// Only the user can authorize more, so the model is told to wait rather than
+/// retry.
+pub const CODE_MCP_INSUFFICIENT_SCOPE: &str = "mcp.insufficient_scope";
+
+/// `mcp.insufficient_scope_permanent` — the same refusal after the user
+/// extended the server's access and it still refuses (Go
+/// `tool.CodeMCPScopeUpgradeExhausted`). A retry cannot succeed.
+pub const CODE_MCP_SCOPE_UPGRADE_EXHAUSTED: &str = "mcp.insufficient_scope_permanent";
+
+/// The typed refusal an MCP server's own `insufficient_scope` answer becomes
+/// (Go `Client.scopeRefusal`, ext/plugin/scope_challenge.go). The server's
+/// scope names never reach the sentence: they are a third party's text and
+/// naming them teaches the model to retry a call only the user can unblock.
+pub fn mcp_scope_refusal(server: &str, exhausted: bool) -> Refusal {
+    if exhausted {
+        return Refusal::code(
+            CODE_MCP_SCOPE_UPGRADE_EXHAUSTED,
+            format!(
+                "MCP server {server:?} still refuses this call after the user extended its access. Do not retry it; tell the user what you were trying to do."
+            ),
+        );
+    }
+    Refusal::code(
+        CODE_MCP_INSUFFICIENT_SCOPE,
+        format!(
+            "MCP server {server:?} refused this call: the access the user granted it does not cover this operation. Only the user can authorize more, and they have been told. Say what you were trying to do and wait; do not retry until they say it is done."
+        ),
+    )
+}
+
 /// The namespace every MCP tool name carries: `mcp__<server>__<tool>`.
 pub const MCP_NAME_PREFIX: &str = "mcp__";
 

@@ -23,7 +23,7 @@ use crate::workspacelist;
 pub mod open;
 
 pub use self::open::{
-    HubOptions, MemoryRuntimeOptions, RuntimeKit, RuntimeKitFactory, RuntimeSpec,
+    HubOptions, MemoryRuntimeOptions, RuntimeKit, RuntimeKitFactory, RuntimeSpec, RuntimeWallet,
 };
 pub use reasonix_tools::wiring::{MemoryMode, MemoryProactiveMode, MemoryToolPolicy};
 

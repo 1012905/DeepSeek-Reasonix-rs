@@ -293,7 +293,9 @@ pub const REPORT_CAPTURED_FMT: &str = "Captured: %s";
 pub const REPORT_PREVIEW_ONLY_FMT: &str =
     "Preview only. Run `reasonix report send %s` to send this report.";
 pub const REPORT_SEND_PROMPT: &str = "Send this sanitized report to crash.reasonix.io?";
+pub const REPORT_PROMPT_SUFFIX: &str = " [y/N] ";
 pub const REPORT_KEPT: &str = "Report kept locally.";
+pub const REPORT_SEND_UNAVAILABLE: &str = "Crash report sending is unavailable: this build sends no crash reports. The report was kept locally.";
 pub const REPORT_DELETED_FMT: &str = "Deleted CLI crash report %s.";
 pub const REPORT_USAGE_BODY: &str = "Usage:
   reasonix report                 preview the newest local report and confirm sending
@@ -320,6 +322,14 @@ in your shell's completion directory.";
 // ---------------------------------------------------------------------------
 
 pub const DOCS_MANIFEST_FLAGS_ONLY: &str = "error: docs-manifest accepts flags only";
+pub const DOCS_MANIFEST_FLAG_NEEDS_ARGUMENT: &str = "flag needs an argument: -%s";
+pub const DOCS_MANIFEST_LOAD_EMBEDDED: &str = "error: load embedded documentation: %s";
+pub const DOCS_MANIFEST_VERSION_MISMATCH: &str =
+    "error: docs build version %q does not match CLI version %q";
+pub const DOCS_MANIFEST_EXPECT_VERSION: &str = "error: docs build version %q, expected %q";
+pub const DOCS_MANIFEST_EXPECT_REVISION: &str = "error: docs source revision %q, expected %q";
+pub const DOCS_MANIFEST_LOAD_SOURCE: &str = "error: load source documentation: %s";
+pub const DOCS_MANIFEST_SOURCE_MISMATCH: &str = "error: embedded docs do not match {source}: embedded={digest}/{documents}/{sections} source={source_digest}/{source_documents}/{source_sections}";
 
 // ---------------------------------------------------------------------------
 // upgrade (upgrade.go:75-145).

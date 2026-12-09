@@ -7,7 +7,9 @@
 
 #![forbid(unsafe_code)]
 
+pub mod appearance;
 pub mod auth;
+pub mod balance;
 pub mod bind;
 pub mod boot;
 pub mod broadcaster;
@@ -21,9 +23,11 @@ pub mod listen;
 pub mod memory;
 pub mod page;
 pub mod password;
+pub mod provider_meta;
 pub mod provider_setup;
 pub mod providers;
 pub mod reach;
+pub mod readmodels;
 pub mod refuse;
 #[cfg(test)]
 mod route_census;

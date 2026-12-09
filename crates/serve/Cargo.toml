@@ -18,6 +18,8 @@ reasonix-agent = { workspace = true }
 # [secrets] arms the read-tool denylists at boot (Go build.go:230).
 reasonix-tools = { workspace = true }
 reasonix-session = { workspace = true }
+# The provider descriptor `/balance` and the boot pricing slice resolve.
+reasonix-provider = { workspace = true }
 # The remembered project list and its locked store (Go state/workspacelist).
 reasonix-state = { workspace = true }
 axum = { workspace = true }
@@ -26,6 +28,9 @@ bcrypt = { workspace = true }
 bytes = { workspace = true }
 chrono = { workspace = true }
 getrandom = { workspace = true }
+# The host guard's wildcard-bind expansion (host_guard.go `net.InterfaceAddrs`):
+# every local interface IP becomes an allowed Host, and no name does.
+if-addrs = "0.16"
 # Session-cookie signature and the PBKDF2 session-key derivation (auth.go).
 hmac = { workspace = true }
 sha2 = { workspace = true }
@@ -55,7 +60,6 @@ base64 = { workspace = true }
 criterion = { workspace = true }
 tempfile = { workspace = true }
 # The pipeline-adapter tests drive a real turn over the canned provider.
-reasonix-provider = { workspace = true }
 ruzstd = { workspace = true }
 # start_paused drives the coalesce window deterministically in tests.
 tokio = { version = "1", features = ["test-util"] }

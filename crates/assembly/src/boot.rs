@@ -83,6 +83,8 @@ impl BootStage {
 pub struct CommandLineView {
     /// Command-line model override, if the flag was set.
     pub model: Option<String>,
+    /// Command-line reasoning-effort override, if the flag was set.
+    pub effort: Option<String>,
     /// Requested resume session, if the flag was set.
     pub session: Option<String>,
     /// Explicit config path, if the flag was set.
@@ -108,6 +110,9 @@ pub struct BootOutcome {
     pub config: Config,
     pub overlay: PackageOverlay,
     pub hub_options: HubOptions,
+    /// The host MCP surface the `LaunchMcp` stage bound: stable per-server
+    /// proxies, the catalog gate, and the clock its refresh runs on.
+    pub mcp: Arc<crate::mcp_host::McpHostAssembly>,
     /// The stage identities in the order this run executed them.
     pub recorded: Vec<&'static str>,
 }
@@ -165,10 +170,24 @@ pub fn plan(input: BootInput, probe: &BootProbe) -> Result<BootOutcome, BootErro
         .filter(|v| !v.is_empty())
         .map(str::to_owned);
 
-    // 2. LoadConfig: the layered user/project load; bad layers fall back.
+    // 2. LoadConfig: the layered user/project load with the flag layer last;
+    //    bad layers fall back.
     probe.record(BootStage::LoadConfig);
-    let mut config = reasonix_serve::boot::load_config(std::path::Path::new(&input.workspace_root))
-        .map_err(|err| BootError::stage(BootStage::LoadConfig, err.to_string()))?;
+    let flags = reasonix_serve::boot::FlagOverrides {
+        model: model_override.clone(),
+        effort: input
+            .command_line
+            .effort
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned),
+    };
+    let mut config = reasonix_serve::boot::load_config_with_flags(
+        std::path::Path::new(&input.workspace_root),
+        &flags,
+    )
+    .map_err(|err| BootError::stage(BootStage::LoadConfig, err.to_string()))?;
 
     // 3. ResolveRoots: the home/state roots the store and schedule read.
     probe.record(BootStage::ResolveRoots);
@@ -191,6 +210,37 @@ pub fn plan(input: BootInput, probe: &BootProbe) -> Result<BootOutcome, BootErro
     if let Some(model) = model_override {
         spec.model = model;
     }
+    // The resolved provider descriptor is what the runtime prices with and
+    // what `/balance` reads (Go `descriptorFor` + `AgentConfig.Pricing =
+    // entry.Price`). The spec's own model may be empty: the config default
+    // is the model a build starts on.
+    let reference = if spec.model.trim().is_empty() {
+        config.default_model.clone()
+    } else {
+        spec.model.clone()
+    };
+    if let Some(entry) = config.resolve_model(&reference) {
+        let selected = entry.model.clone();
+        spec.provider_ref = format!("{}/{}", entry.name, selected);
+        let descriptor = reasonix_serve::provider_meta::descriptor_for(&entry, &selected);
+        spec.answers = reasonix_serve::provider_meta::answers_for_kind(&entry.kind);
+        spec.pricing = reasonix_serve::provider_meta::rate_card_for(&descriptor);
+        if !entry.base_url.trim().is_empty() {
+            spec.endpoint = entry.base_url.trim().to_owned();
+        }
+        let balance_url = entry.balance_url.trim();
+        if !balance_url.is_empty() {
+            spec.wallet = Some(reasonix_session::hub::RuntimeWallet {
+                url: balance_url.to_owned(),
+                format: reasonix_serve::provider_meta::wallet_format(
+                    balance_url,
+                    &entry.balance_format,
+                ),
+                api_key: spec.api_key.clone(),
+                display_currency: config.billing.display_currency.clone(),
+            });
+        }
+    }
 
     // 7. AssembleToolRegistry: the per-run registry is assembled per open from
     //    the spec's policy inputs; this stage records them onto the spec.
@@ -205,9 +255,11 @@ pub fn plan(input: BootInput, probe: &BootProbe) -> Result<BootOutcome, BootErro
         &input.workspace_root,
     );
 
-    // 9. LaunchMcp: the MCP launcher brings configured servers up; in this
-    //    slice the launcher seam carries no live servers yet.
+    // 9. LaunchMcp: bind the host MCP surface 鈥?the stable proxies and the
+    //    catalog gate 鈥?on the wall clock. The configured servers themselves
+    //    still come up through the launcher once the transports exist.
     probe.record(BootStage::LaunchMcp);
+    let mcp = std::sync::Arc::new(crate::mcp_host::McpHostAssembly::new());
 
     // 10. OpenEventBusMirror: the kit factory mints the broadcaster and sink per
     //     runtime; the mirror replay rides the kit the host installed.
@@ -230,6 +282,7 @@ pub fn plan(input: BootInput, probe: &BootProbe) -> Result<BootOutcome, BootErro
         config,
         overlay,
         hub_options,
+        mcp,
         recorded: probe.order(),
     })
 }
@@ -275,6 +328,43 @@ mod tests {
         let expected: Vec<&'static str> = BootStage::ORDER.iter().map(|s| s.as_str()).collect();
         assert_eq!(outcome.recorded, expected);
         assert_eq!(probe.order(), expected);
+    }
+
+    #[test]
+    fn the_launch_mcp_stage_binds_a_host_that_accepts_a_catalog_subscriber() {
+        let probe = BootProbe::new();
+        let base = std::env::temp_dir().join("reasonix-boot-mcp");
+        std::fs::create_dir_all(&base).expect("scratch base");
+        let workspace = base.join("ws");
+        std::fs::create_dir_all(&workspace).expect("scratch workspace");
+
+        let outcome = plan(
+            BootInput {
+                workspace_root: workspace.to_string_lossy().into_owned(),
+                spec: spec(),
+                kit: Some(kit()),
+                ..BootInput::default()
+            },
+            &probe,
+        )
+        .expect("boot plans");
+
+        assert!(!outcome.mcp.host().is_closed());
+        let subscription = outcome
+            .mcp
+            .subscribe_tool_list_changes(std::sync::Arc::new(
+                |_: &reasonix_ext::mcp::lifecycle::Spec,
+                 _: &[reasonix_ext::mcp::catalog::CatalogTool]| {},
+            ))
+            .expect("the launch stage bound a live catalog gate");
+        assert_eq!(
+            outcome.mcp.host().gate().subscriber_count(),
+            1,
+            "a subscriber registered through the boot outcome reaches the host gate"
+        );
+        subscription.unsubscribe();
+        outcome.mcp.close();
+        assert!(outcome.mcp.host().is_closed());
     }
 
     #[test]
@@ -330,6 +420,50 @@ mod tests {
         );
         assert!(delta.contains("[[plugins]]"));
         assert!(delta.contains("name = \"memory\""));
+    }
+
+    #[test]
+    fn the_command_line_model_and_effort_form_the_config_flag_layer() {
+        let probe = BootProbe::new();
+        let base = std::env::temp_dir().join("reasonix-boot-flags");
+        std::fs::create_dir_all(&base).expect("scratch base");
+        let workspace = base.join("ws");
+        std::fs::create_dir_all(&workspace).expect("scratch workspace");
+        std::fs::write(
+            workspace.join("reasonix.toml"),
+            r#"default_model = "project-model"
+[[providers]]
+name = "boot-flag-gw"
+kind = "openai"
+base_url = "https://flag.example/v1"
+models = ["m"]
+effort = "low"
+"#,
+        )
+        .unwrap();
+
+        let outcome = plan(
+            BootInput {
+                command_line: CommandLineView {
+                    model: Some("boot-flag".to_owned()),
+                    effort: Some("high".to_owned()),
+                    ..CommandLineView::default()
+                },
+                workspace_root: workspace.to_string_lossy().into_owned(),
+                spec: spec(),
+                kit: Some(kit()),
+                ..BootInput::default()
+            },
+            &probe,
+        )
+        .expect("boot plans");
+
+        assert_eq!(outcome.config.default_model, "boot-flag");
+        let entry = outcome
+            .config
+            .resolve_model("boot-flag-gw/m")
+            .expect("project provider reaches the load");
+        assert_eq!(entry.effort, "high");
     }
 
     #[test]

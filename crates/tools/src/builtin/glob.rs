@@ -13,7 +13,11 @@ use super::grep::timeout;
 use super::network::{ResolvedPath, resolve_readable_path};
 use super::pathgo;
 use super::walk::{WalkConfine, WalkEntry, WalkFlow, walk_dir};
-use crate::abi::{CallContext, Tool, ToolResult};
+use std::sync::Arc;
+
+use crate::abi::{CallContext, CapabilitySet, Tool, ToolResult};
+use crate::registry::{LocalReadReach, ReachDeclarer};
+use crate::roots::{RootUser, WorkDirRoots};
 use crate::shell::NO_MATCHES;
 
 pub const GLOB_MAX_RESULTS: usize = 1000;
@@ -423,6 +427,15 @@ impl Tool for GlobTool {
 
     fn read_only(&self) -> bool {
         true
+    }
+
+    fn capabilities(&self) -> CapabilitySet {
+        CapabilitySet::default()
+            .with(
+                "roots",
+                Arc::new(WorkDirRoots::exact(&self.work_dir, "pattern")) as Arc<dyn RootUser>,
+            )
+            .with("reach", Arc::new(LocalReadReach) as Arc<dyn ReachDeclarer>)
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

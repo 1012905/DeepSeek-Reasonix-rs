@@ -2,11 +2,14 @@
 //! `config/plugin_packages.go`).
 //!
 //! A package contributes MCP servers, skill/agent roots and command directories
-//! that are merged onto the in-memory config at boot. This slice owns only the
-//! pure merge: how a package's entries place themselves against what the person
-//! wrote, which entries win, and the provenance the preview/host reads. Reading
-//! the installed state from disk and calling this merge at boot live in the
-//! assembly/host lane; nothing here touches a config file.
+//! that are merged onto the in-memory config at boot. This slice owns the pure
+//! merge: how a package's entries place themselves against what the person
+//! wrote, which entries win, and the provenance the preview/host reads. The
+//! disk side — reading `<home>/plugin-packages.json` and decoding each package
+//! root's manifest into [`InstalledPackage`] values — is
+//! [`crate::plugin_install`]; the composition root calls
+//! [`crate::plugin_install::overlay_installed_packages_for_root`], which is the
+//! merge wired to the home. Nothing here touches a config file.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -233,9 +236,10 @@ fn expand_command(root: &str, command: &str) -> String {
     if expanded.is_empty() || PathBuf::from(&expanded).is_absolute() {
         return expanded;
     }
-    // A `${PLUGIN_ROOT}` reference already expands to `<root>/rel`; prepending
-    // the root again would double-prefix it on a non-Windows host. Only a bare
-    // relative command is joined to the package root.
+    // A `${REASONIX_PLUGIN_ROOT}` (or `${CLAUDE_PLUGIN_ROOT}`) reference already
+    // expands to `<root>/rel`; prepending the root again would double-prefix it
+    // on a non-Windows host. Only a bare relative command is joined to the
+    // package root.
     if expanded.strip_prefix(root).is_some() {
         return expanded;
     }
@@ -250,7 +254,12 @@ fn expand_workspace(root: &str, workspace_root: &str, value: &str) -> String {
 }
 
 fn expand_root(root: &str, value: &str) -> String {
-    let value = expand_var(value, "${CLAUDE_PLUGIN_ROOT}", root);
+    // The native manifest names the package root `REASONIX_PLUGIN_ROOT`; the
+    // Claude compatibility formats name it `CLAUDE_PLUGIN_ROOT`. Both spellings
+    // expand to the same package root.
+    let value = expand_var(value, "${REASONIX_PLUGIN_ROOT}", root);
+    let value = expand_var(&value, "$REASONIX_PLUGIN_ROOT", root);
+    let value = expand_var(&value, "${CLAUDE_PLUGIN_ROOT}", root);
     expand_var(&value, "$CLAUDE_PLUGIN_ROOT", root)
 }
 
@@ -459,6 +468,40 @@ mod tests {
             format!("C:/plugins/docs{}trace.log", std::path::MAIN_SEPARATOR_STR)
         );
         assert_eq!(entry.env["PROMPT_FILE"], format!("/ws{sep}prompt.md"));
+    }
+
+    #[test]
+    fn the_native_plugin_root_placeholder_expands_like_the_compat_one() {
+        let mut servers = BTreeMap::new();
+        servers.insert(
+            "counter".to_owned(),
+            PackageMcpServer {
+                command: "${REASONIX_PLUGIN_ROOT}/bin/line-counter.exe".to_owned(),
+                args: vec!["$REASONIX_PLUGIN_ROOT/fixture.txt".to_owned()],
+                ..PackageMcpServer::default()
+            },
+        );
+        let pkg = InstalledPackage {
+            name: "counter".to_owned(),
+            version: "0.1.0".to_owned(),
+            root: "C:/plugins/counter".to_owned(),
+            mcp_servers: servers,
+            ..InstalledPackage::default()
+        };
+
+        let mut config = Config::default();
+        merge_installed_packages(&mut config, &[pkg], "/ws");
+
+        let sep = std::path::MAIN_SEPARATOR_STR;
+        let entry = &config.plugins[0];
+        assert_eq!(
+            entry.command,
+            format!("C:/plugins/counter{sep}bin{sep}line-counter.exe")
+        );
+        assert_eq!(
+            entry.args,
+            vec![format!("C:/plugins/counter{sep}fixture.txt")]
+        );
     }
 
     #[test]

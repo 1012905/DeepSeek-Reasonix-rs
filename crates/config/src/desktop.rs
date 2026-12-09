@@ -104,6 +104,8 @@ pub struct DesktopSection {
     /// attach. Nil/false keeps the service off; only the loopback interface is
     /// ever bound.
     pub acp_enabled: Option<bool>,
+    /// The window's type, wallpaper and layout scales (desktop_config.go:190).
+    pub appearance: AppearanceSection,
 }
 
 impl Default for DesktopSection {
@@ -141,8 +143,162 @@ impl Default for DesktopSection {
             expand_thinking: false,
             reasoning_display_mode: String::new(),
             acp_enabled: None,
+            appearance: AppearanceSection::default(),
         }
     }
+}
+
+/// The zoom the window scale may take (desktop_config.go ZoomMin..ZoomMax).
+pub const ZOOM_MIN: f64 = 0.8;
+/// Upper bound of the window zoom.
+pub const ZOOM_MAX: f64 = 1.8;
+/// The zoom slider's step.
+pub const ZOOM_STEP: f64 = 0.05;
+/// Lower bound of the interface-text scale.
+pub const TEXT_SIZE_MIN: f64 = 0.85;
+/// Upper bound of the interface-text scale.
+pub const TEXT_SIZE_MAX: f64 = 1.6;
+/// Lower bound of the custom conversation width.
+pub const WIDTH_PERCENT_MIN: i64 = 30;
+/// Upper bound of the custom conversation width.
+pub const WIDTH_PERCENT_MAX: i64 = 100;
+/// The width a fresh install uses.
+pub const WIDTH_PERCENT_DEFAULT: i64 = 80;
+
+/// `[desktop.appearance]` (desktop_config.go:190-198): the window's type and
+/// layout scales, plus the wallpaper. Zero means "take the documented default",
+/// exactly as the reference stores it — the renderer writes what was set, and
+/// the reader decides what a zero means.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct AppearanceSection {
+    /// Custom conversation width as a percentage of the pane; 0 = 80.
+    pub width_percent: i64,
+    /// Window zoom; 0 = 1.0, otherwise held to [`ZOOM_MIN`]..[`ZOOM_MAX`].
+    pub zoom: f64,
+    /// Interface reading size in pixels; 0 = the stylesheet's size.
+    pub read_size: i64,
+    /// Interface text scale over the stylesheet; 0 = 1.0.
+    pub text_size: f64,
+    /// UI font-family list.
+    pub font_ui: String,
+    /// Monospace font-family list.
+    pub font_mono: String,
+    /// The wallpaper and its soundtrack/layer scene.
+    pub wallpaper: WallpaperSection,
+}
+
+impl Default for AppearanceSection {
+    fn default() -> Self {
+        // config.go Default(): DesktopAppearance zero value; every scale is
+        // resolved by the accessor below rather than baked into the file.
+        Self {
+            width_percent: 0,
+            zoom: 0.0,
+            read_size: 0,
+            text_size: 0.0,
+            font_ui: String::new(),
+            font_mono: String::new(),
+            wallpaper: WallpaperSection::default(),
+        }
+    }
+}
+
+impl AppearanceSection {
+    /// The zoom actually drawn: 1.0 when unset, otherwise clamped.
+    pub fn effective_zoom(&self) -> f64 {
+        if self.zoom == 0.0 {
+            1.0
+        } else {
+            self.zoom.clamp(ZOOM_MIN, ZOOM_MAX)
+        }
+    }
+
+    /// The text scale actually drawn: 1.0 when unset, otherwise clamped.
+    pub fn effective_text_size(&self) -> f64 {
+        if self.text_size == 0.0 {
+            1.0
+        } else {
+            self.text_size.clamp(TEXT_SIZE_MIN, TEXT_SIZE_MAX)
+        }
+    }
+
+    /// The custom width percentage (desktop_config.go EffectiveWidthPercent):
+    /// 0 selects 80, everything else is clamped into 30..100.
+    pub fn effective_width_percent(&self) -> i64 {
+        if self.width_percent == 0 {
+            WIDTH_PERCENT_DEFAULT
+        } else {
+            self.width_percent
+                .clamp(WIDTH_PERCENT_MIN, WIDTH_PERCENT_MAX)
+        }
+    }
+
+    /// Whether a wallpaper is selected. A file name is the only identity; an
+    /// empty name means no wallpaper whatever the stale scene fields say.
+    pub fn has_wallpaper(&self) -> bool {
+        !self.wallpaper.file.trim().is_empty()
+    }
+}
+
+/// `[desktop.appearance.wallpaper]` (desktop_config.go:200-233): the selected
+/// file (a name inside `<state>/appearance`, never a path) and the scene
+/// metadata an imported Wallpaper Engine pack contributes.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct WallpaperSection {
+    /// The content-addressed file name inside the appearance directory.
+    pub file: String,
+    /// image | video | scene.
+    pub kind: String,
+    /// A scene's title.
+    pub title: String,
+    /// A scene's primary soundtrack file.
+    pub audio: String,
+    /// A scene's additional soundtrack files.
+    pub audios: Vec<String>,
+    /// Per-track volumes; missing entries mean 1.0.
+    pub audio_volumes: Vec<f64>,
+    /// Per-track loop flags; missing entries mean true.
+    pub audio_loops: Vec<bool>,
+    /// A scene's parallax layers over its backdrop.
+    pub layers: Vec<WallpaperSectionLayer>,
+    /// A scene's authored width.
+    pub scene_width: i64,
+    /// A scene's authored height.
+    pub scene_height: i64,
+    /// Pointer-parallax strength.
+    pub parallax: f64,
+    /// Whether the soundtrack is muted.
+    pub muted: bool,
+    /// Soundtrack volume; nil keeps the scene's default of 1.0.
+    pub volume: Option<f64>,
+    /// The page colour laid over the picture.
+    pub opacity: f64,
+    /// The dark wash laid over the picture.
+    pub dim: f64,
+    /// Horizontal crop focus, 0..1.
+    pub focus_x: f64,
+    /// Vertical crop focus, 0..1.
+    pub focus_y: f64,
+}
+
+/// One `[desktop.appearance.wallpaper.layers]` entry (WallpaperLayer).
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct WallpaperSectionLayer {
+    /// The layer file name inside the appearance directory.
+    pub file: String,
+    /// Layer offsets and size in the scene's authored coordinates.
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    /// Layer opacity, 0..1.
+    pub alpha: f64,
+    /// Named effects this build does not reproduce (kept so a save does not
+    /// erase the scene's own metadata).
+    pub effects: Vec<String>,
 }
 
 impl DesktopSection {
@@ -150,7 +306,6 @@ impl DesktopSection {
     pub fn workspace_limit(&self) -> usize {
         usize::try_from(self.max_workspaces.max(0)).unwrap_or(0)
     }
-
     /// The resolved desktop theme: dark|light|auto (config.go DesktopTheme).
     pub fn theme(&self) -> &'static str {
         match self.theme.trim().to_lowercase().as_str() {
@@ -378,8 +533,9 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::{
-        DEFAULT_STATUS_BAR_ITEMS, DesktopSection, TelemetrySection, default_status_bar_items,
-        normalize_cli_update_channel, normalize_desktop_update_channel,
+        AppearanceSection, DEFAULT_STATUS_BAR_ITEMS, DesktopSection, TEXT_SIZE_MIN,
+        TelemetrySection, WIDTH_PERCENT_DEFAULT, WIDTH_PERCENT_MIN, ZOOM_MAX,
+        default_status_bar_items, normalize_cli_update_channel, normalize_desktop_update_channel,
         normalize_tool_approval_mode,
     };
     use crate::model::Config;
@@ -694,5 +850,113 @@ editor = "code"
             assert_eq!(telemetry.mode(), mode, "mode = {raw:?}");
             assert_eq!(telemetry.configured(), configured, "configured = {raw:?}");
         }
+    }
+
+    #[test]
+    fn the_appearance_table_decodes_its_contract_fields() {
+        // config.md §8.3: every documented field decodes; the scene metadata
+        // survives although only the scene importer writes it.
+        let config: Config = toml::from_str(
+            r#"
+language = "en"
+
+[desktop.appearance]
+width_percent = 64
+zoom = 1.25
+read_size = 15
+text_size = 1.1
+font_ui = "Inter, sans-serif"
+font_mono = "JetBrains Mono"
+
+[desktop.appearance.wallpaper]
+file = "abc.png"
+kind = "image"
+opacity = 0.5
+dim = 0.55
+focus_x = 0.4
+focus_y = 0.6
+"#,
+        )
+        .expect("appearance document decodes");
+        let a = &config.desktop.appearance;
+        assert_eq!(a.width_percent, 64);
+        assert_eq!(a.zoom, 1.25);
+        assert_eq!(a.read_size, 15);
+        assert_eq!(a.text_size, 1.1);
+        assert_eq!(a.font_ui, "Inter, sans-serif");
+        assert_eq!(a.font_mono, "JetBrains Mono");
+        assert!(a.has_wallpaper());
+        assert_eq!(a.wallpaper.kind, "image");
+        assert_eq!(a.wallpaper.opacity, 0.5);
+        assert_eq!(a.wallpaper.dim, 0.55);
+        assert_eq!(a.wallpaper.focus_x, 0.4);
+        assert_eq!(a.wallpaper.focus_y, 0.6);
+        assert_eq!(a.wallpaper.volume, None);
+    }
+
+    #[test]
+    fn a_scene_layer_table_decodes_into_the_layer_list() {
+        let config: Config = toml::from_str(
+            r#"
+[desktop.appearance.wallpaper]
+file = "scene_backdrop.png"
+kind = "scene"
+title = "Night"
+audio = "track.mp3"
+audios = ["track.mp3", "rain.mp3"]
+audio_volumes = [0.5, 1.0]
+audio_loops = [true, false]
+scene_width = 1920
+scene_height = 1080
+parallax = 0.02
+muted = true
+volume = 0.8
+
+[[desktop.appearance.wallpaper.layers]]
+file = "layer.png"
+x = 10.0
+y = 20.0
+w = 300.0
+h = 200.0
+alpha = 0.75
+effects = ["wind"]
+"#,
+        )
+        .expect("scene wallpaper decodes");
+        let w = &config.desktop.appearance.wallpaper;
+        assert_eq!(w.title, "Night");
+        assert_eq!(w.audios.len(), 2);
+        assert_eq!(w.audio_volumes, vec![0.5, 1.0]);
+        assert_eq!(w.audio_loops, vec![true, false]);
+        assert_eq!(w.scene_width, 1920);
+        assert_eq!(w.scene_height, 1080);
+        assert_eq!(w.parallax, 0.02);
+        assert!(w.muted);
+        assert_eq!(w.volume, Some(0.8));
+        assert_eq!(w.layers.len(), 1);
+        assert_eq!(w.layers[0].file, "layer.png");
+        assert_eq!(w.layers[0].alpha, 0.75);
+        assert_eq!(w.layers[0].effects, vec!["wind"]);
+    }
+
+    #[test]
+    fn appearance_scales_resolve_zero_to_the_documented_default() {
+        let blank = AppearanceSection::default();
+        assert_eq!(blank.effective_zoom(), 1.0);
+        assert_eq!(blank.effective_text_size(), 1.0);
+        assert_eq!(blank.effective_width_percent(), WIDTH_PERCENT_DEFAULT);
+        assert!(!blank.has_wallpaper());
+
+        let mut a = AppearanceSection {
+            zoom: 2.5,
+            text_size: 0.5,
+            width_percent: 12,
+            ..Default::default()
+        };
+        assert_eq!(a.effective_zoom(), ZOOM_MAX);
+        assert_eq!(a.effective_text_size(), TEXT_SIZE_MIN);
+        assert_eq!(a.effective_width_percent(), WIDTH_PERCENT_MIN);
+        a.wallpaper.file = "paper.png".to_owned();
+        assert!(a.has_wallpaper());
     }
 }

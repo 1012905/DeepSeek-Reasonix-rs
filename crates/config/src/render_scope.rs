@@ -15,7 +15,10 @@
 
 use std::collections::BTreeMap;
 
+use reasonix_contract::pricing::amount::currency_symbol;
+
 use crate::agent::AgentSection;
+use crate::desktop::{AppearanceSection, WallpaperSection, WallpaperSectionLayer};
 use crate::memory::MemorySection;
 use crate::model::Config;
 use crate::plugin::PluginEntry;
@@ -327,6 +330,23 @@ fn render_ui_delta(buf: &mut String, c: &UiSection, d: &UiSection) {
 
 fn render_agent_delta(buf: &mut String, c: &AgentSection, d: &AgentSection) {
     let mut section = String::new();
+    render_agent_prompt_delta(&mut section, c, d);
+    render_agent_model_delta(&mut section, c, d);
+    render_agent_subagent_delta(&mut section, c, d);
+    if c.output_style != d.output_style && !c.output_style.is_empty() {
+        section.push_str(&format!(
+            "output_style = {}\n",
+            quote_toml_string(&c.output_style)
+        ));
+    }
+    if !section.is_empty() {
+        buf.push_str("[agent]\n");
+        buf.push_str(&section);
+        buf.push('\n');
+    }
+}
+
+fn render_agent_prompt_delta(section: &mut String, c: &AgentSection, d: &AgentSection) {
     if !c.system_prompt.trim().is_empty() && c.system_prompt != d.system_prompt {
         section.push_str(&format!(
             "system_prompt = {}\n",
@@ -339,6 +359,9 @@ fn render_agent_delta(buf: &mut String, c: &AgentSection, d: &AgentSection) {
             quote_toml_string(&c.system_prompt_file)
         ));
     }
+}
+
+fn render_agent_model_delta(section: &mut String, c: &AgentSection, d: &AgentSection) {
     if c.temperature != d.temperature {
         section.push_str(&format!("temperature = {}\n", format_float(c.temperature)));
     }
@@ -362,24 +385,18 @@ fn render_agent_delta(buf: &mut String, c: &AgentSection, d: &AgentSection) {
             render_string_array(&c.plan_mode_read_only_commands)
         ));
     }
-    if c.web_search_model != d.web_search_model && !c.web_search_model.is_empty() {
-        section.push_str(&format!(
-            "web_search_model = {}\n",
-            quote_toml_string(&c.web_search_model)
-        ));
+    for (value, default, name) in [
+        (&c.web_search_model, &d.web_search_model, "web_search_model"),
+        (&c.title_model, &d.title_model, "title_model"),
+        (&c.planner_model, &d.planner_model, "planner_model"),
+    ] {
+        if value != default && !value.is_empty() {
+            section.push_str(&format!("{name} = {}\n", quote_toml_string(value)));
+        }
     }
-    if c.title_model != d.title_model && !c.title_model.is_empty() {
-        section.push_str(&format!(
-            "title_model = {}\n",
-            quote_toml_string(&c.title_model)
-        ));
-    }
-    if c.planner_model != d.planner_model && !c.planner_model.is_empty() {
-        section.push_str(&format!(
-            "planner_model = {}\n",
-            quote_toml_string(&c.planner_model)
-        ));
-    }
+}
+
+fn render_agent_subagent_delta(section: &mut String, c: &AgentSection, d: &AgentSection) {
     if c.subagent_model != d.subagent_model && !c.subagent_model.is_empty() {
         section.push_str(&format!(
             "subagent_model = {}\n",
@@ -407,17 +424,6 @@ fn render_agent_delta(buf: &mut String, c: &AgentSection, d: &AgentSection) {
     if c.max_subagent_depth != d.max_subagent_depth {
         section.push_str(&format!("max_subagent_depth = {}\n", c.max_subagent_depth));
     }
-    if c.output_style != d.output_style && !c.output_style.is_empty() {
-        section.push_str(&format!(
-            "output_style = {}\n",
-            quote_toml_string(&c.output_style)
-        ));
-    }
-    if !section.is_empty() {
-        buf.push_str("[agent]\n");
-        buf.push_str(&section);
-        buf.push('\n');
-    }
 }
 
 fn render_providers_delta(buf: &mut String, c: &[ProviderEntry], d: &[ProviderEntry]) {
@@ -425,41 +431,393 @@ fn render_providers_delta(buf: &mut String, c: &[ProviderEntry], d: &[ProviderEn
         return;
     }
     for provider in c {
-        buf.push_str("[[providers]]\n");
-        if !provider.name.is_empty() {
-            buf.push_str(&format!("name = {}\n", quote_toml_string(&provider.name)));
-        }
-        if !provider.kind.is_empty() {
-            buf.push_str(&format!("kind = {}\n", quote_toml_string(&provider.kind)));
-        }
-        if !provider.base_url.is_empty() {
-            buf.push_str(&format!(
-                "base_url = {}\n",
-                quote_toml_string(&provider.base_url)
-            ));
-        }
-        if !provider.model.is_empty() {
-            buf.push_str(&format!("model = {}\n", quote_toml_string(&provider.model)));
-        }
-        if !provider.models.is_empty() {
-            buf.push_str(&format!(
-                "models = {}\n",
-                render_string_array(&provider.models)
-            ));
-        }
-        if !provider.api_key_env.is_empty() {
-            buf.push_str(&format!(
-                "api_key_env = {}\n",
-                quote_toml_string(&provider.api_key_env)
-            ));
-        }
-        if provider.idle_timeout_seconds > 0 {
-            buf.push_str(&format!(
-                "idle_timeout_seconds = {}\n",
-                provider.idle_timeout_seconds
-            ));
-        }
+        render_provider_entry(buf, provider);
         buf.push('\n');
+    }
+}
+
+/// The per-model declarations the desktop writes (`providers.model_overrides`):
+/// the reader resolves them after the entry defaults, and a save that dropped
+/// them would silently forget every declared context window.
+fn render_provider_model_overrides(buf: &mut String, provider: &ProviderEntry) {
+    for (model, over) in &provider.model_overrides {
+        buf.push_str(&format!(
+            "[providers.model_overrides.{}]\n",
+            render_toml_key_part(model)
+        ));
+        if !over.reasoning_protocol.is_empty() {
+            buf.push_str(&format!(
+                "reasoning_protocol = {}\n",
+                quote_toml_string(&over.reasoning_protocol)
+            ));
+        }
+        if !over.supported_efforts.is_empty() {
+            buf.push_str(&format!(
+                "supported_efforts = {}\n",
+                render_string_array(&over.supported_efforts)
+            ));
+        }
+        if !over.default_effort.is_empty() {
+            buf.push_str(&format!(
+                "default_effort = {}\n",
+                quote_toml_string(&over.default_effort)
+            ));
+        }
+        if let Some(vision) = over.vision {
+            buf.push_str(&format!("vision = {vision}\n"));
+        }
+        buf.push_str(&format!("context_window = {}\n", over.context_window));
+        if over.max_output_tokens > 0 {
+            buf.push_str(&format!("max_output_tokens = {}\n", over.max_output_tokens));
+        }
+    }
+}
+
+/// Plain `[[providers]]` body (`render_providers.go renderProviderEntryPlain`):
+/// every persisted field the entry declares, no annotations. Runtime-only
+/// fields (`resolved_api_key`, `resolved_source`) are never written.
+fn render_provider_entry(buf: &mut String, provider: &ProviderEntry) {
+    buf.push_str("[[providers]]\n");
+    render_provider_identity(buf, provider);
+    render_provider_transport(buf, provider);
+    render_provider_pricing(buf, provider);
+    render_provider_capabilities(buf, provider);
+    render_provider_reasoning(buf, provider);
+}
+
+fn render_provider_identity(buf: &mut String, provider: &ProviderEntry) {
+    buf.push_str(&format!("name = {}\n", quote_toml_string(&provider.name)));
+    buf.push_str(&format!("kind = {}\n", quote_toml_string(&provider.kind)));
+    buf.push_str(&format!(
+        "base_url = {}\n",
+        quote_toml_string(&provider.base_url)
+    ));
+    if !provider.chat_url.is_empty() {
+        buf.push_str(&format!(
+            "chat_url = {}\n",
+            quote_toml_string(&provider.chat_url)
+        ));
+    }
+    if !provider.request_url.is_empty() {
+        buf.push_str(&format!(
+            "request_url = {}\n",
+            quote_toml_string(&provider.request_url)
+        ));
+    }
+    if !provider.models.is_empty() {
+        buf.push_str(&format!(
+            "models = {}\n",
+            render_string_array(&provider.models)
+        ));
+        if !provider.default.is_empty() {
+            buf.push_str(&format!(
+                "default = {}\n",
+                quote_toml_string(&provider.default)
+            ));
+        }
+    } else if !provider.model.is_empty() {
+        buf.push_str(&format!("model = {}\n", quote_toml_string(&provider.model)));
+    }
+    if !provider.models_url.is_empty() {
+        buf.push_str(&format!(
+            "models_url = {}\n",
+            quote_toml_string(&provider.models_url)
+        ));
+    }
+    // renderProviderIdentity: the slot is always written, even when empty.
+    buf.push_str(&format!(
+        "api_key_env = {}\n",
+        quote_toml_string(&provider.api_key_env)
+    ));
+    if !provider.display_name.trim().is_empty() {
+        buf.push_str(&format!(
+            "display_name = {}\n",
+            quote_toml_string(provider.display_name.trim())
+        ));
+    }
+    if !provider.model_aliases.is_empty() {
+        buf.push_str(&format!(
+            "model_aliases = {}\n",
+            render_string_map(&provider.model_aliases)
+        ));
+    }
+    if provider.hide_model_prefix {
+        buf.push_str("hide_model_prefix = true\n");
+    }
+    if !provider.preset_id.is_empty() {
+        buf.push_str(&format!(
+            "preset_id = {}\n",
+            quote_toml_string(&provider.preset_id)
+        ));
+    }
+    if provider.preset_version > 0 {
+        buf.push_str(&format!("preset_version = {}\n", provider.preset_version));
+    }
+}
+
+fn render_provider_transport(buf: &mut String, provider: &ProviderEntry) {
+    if !provider.headers.is_empty() {
+        buf.push_str(&format!(
+            "headers = {}\n",
+            render_string_map(&provider.headers)
+        ));
+    }
+    if !provider.extra_body.is_empty() {
+        buf.push_str(&format!(
+            "extra_body = {}\n",
+            render_any_map(&provider.extra_body)
+        ));
+    }
+    if provider.auth_header {
+        buf.push_str("auth_header = true\n");
+    }
+    if !provider.responses_mode.is_empty() {
+        buf.push_str(&format!(
+            "responses_mode = {}\n",
+            quote_toml_string(&provider.responses_mode)
+        ));
+    }
+    if let Some(stateful) = provider.responses_stateful {
+        buf.push_str(&format!("responses_stateful = {stateful}\n"));
+    }
+    if !provider.balance_url.is_empty() {
+        buf.push_str(&format!(
+            "balance_url = {}\n",
+            quote_toml_string(&provider.balance_url)
+        ));
+    }
+    if !provider.balance_format.is_empty() {
+        buf.push_str(&format!(
+            "balance_format = {}\n",
+            quote_toml_string(&provider.balance_format)
+        ));
+    }
+    if provider.context_window > 0 {
+        buf.push_str(&format!("context_window = {}\n", provider.context_window));
+    }
+    if provider.max_output_tokens != 0 {
+        buf.push_str(&format!(
+            "max_output_tokens = {}\n",
+            provider.max_output_tokens
+        ));
+    }
+}
+
+fn render_provider_pricing(buf: &mut String, provider: &ProviderEntry) {
+    if provider.idle_timeout_seconds > 0 {
+        buf.push_str(&format!(
+            "idle_timeout_seconds = {}\n",
+            provider.idle_timeout_seconds
+        ));
+    }
+    if let Some(retries) = provider.perseveration_retries {
+        buf.push_str(&format!("perseveration_retries = {retries}\n"));
+    }
+    if let Some(price) = &provider.price {
+        buf.push_str(&format!("price = {}\n", render_pricing_inline(price)));
+    }
+    if !provider.prices.is_empty() {
+        buf.push_str(&format!(
+            "prices = {}\n",
+            render_pricing_map(&provider.prices)
+        ));
+    }
+    if !provider.billing_currency.trim().is_empty() {
+        buf.push_str(&format!(
+            "billing_currency = {}\n",
+            quote_toml_string(&currency_symbol(&provider.billing_currency))
+        ));
+    }
+    if !provider.billing_mode.trim().is_empty() && provider.billing_mode.trim() != "payg" {
+        buf.push_str(&format!(
+            "billing_mode = {}\n",
+            quote_toml_string(provider.billing_mode.trim())
+        ));
+    }
+}
+
+fn render_provider_capabilities(buf: &mut String, provider: &ProviderEntry) {
+    if !provider.thinking.is_empty() {
+        buf.push_str(&format!(
+            "thinking = {}\n",
+            quote_toml_string(&provider.thinking)
+        ));
+    }
+    if !provider.effort.is_empty() {
+        buf.push_str(&format!(
+            "effort = {}\n",
+            quote_toml_string(&provider.effort)
+        ));
+    }
+    if provider.vision {
+        buf.push_str("vision = true\n");
+    }
+    if !provider.vision_models.is_empty() {
+        buf.push_str(&format!(
+            "vision_models = {}\n",
+            render_string_array(&provider.vision_models)
+        ));
+    }
+    if !provider.video_models.is_empty() {
+        buf.push_str(&format!(
+            "video_models = {}\n",
+            render_string_array(&provider.video_models)
+        ));
+    }
+    if !provider.video_protocol.is_empty() {
+        buf.push_str(&format!(
+            "video_protocol = {}\n",
+            quote_toml_string(&provider.video_protocol)
+        ));
+    }
+    if !provider.vision_detail.is_empty() {
+        buf.push_str(&format!(
+            "vision_detail = {}\n",
+            quote_toml_string(&provider.vision_detail)
+        ));
+    }
+    if let Some(web_search) = provider.web_search {
+        buf.push_str(&format!("web_search = {web_search}\n"));
+    }
+}
+
+fn render_provider_reasoning(buf: &mut String, provider: &ProviderEntry) {
+    if !provider.reasoning_protocol.is_empty() {
+        buf.push_str(&format!(
+            "reasoning_protocol = {}\n",
+            quote_toml_string(&provider.reasoning_protocol)
+        ));
+    }
+    if !provider.supported_efforts.is_empty() {
+        buf.push_str(&format!(
+            "supported_efforts = {}\n",
+            render_string_array(&provider.supported_efforts)
+        ));
+    }
+    if !provider.default_effort.is_empty() {
+        buf.push_str(&format!(
+            "default_effort = {}\n",
+            quote_toml_string(&provider.default_effort)
+        ));
+    }
+    if !provider.model_overrides.is_empty() {
+        render_provider_model_overrides(buf, provider);
+    }
+    if provider.no_proxy {
+        buf.push_str("no_proxy = true\n");
+    }
+    if provider.cache_ttl_minutes > 0 {
+        buf.push_str(&format!(
+            "cache_ttl_minutes = {}\n",
+            provider.cache_ttl_minutes
+        ));
+    }
+}
+
+/// `renderPricingInline` (`render.go:652-665`).
+fn render_inline_string_table(values: &BTreeMap<String, String>) -> String {
+    let mut out = String::from("{ ");
+    for (index, (key, value)) in values.iter().enumerate() {
+        if index > 0 {
+            out.push_str(", ");
+        }
+        out.push_str(&format!(
+            "{} = {}",
+            quote_toml_string(key),
+            quote_toml_string(value)
+        ));
+    }
+    out.push_str(" }");
+    out
+}
+
+fn render_pricing_inline(price: &crate::provider::Pricing) -> String {
+    let mut out = format!(
+        "{{ cache_hit = {}, input = {}, output = {}, currency = {}",
+        format_float(price.cache_hit),
+        format_float(price.input),
+        format_float(price.output),
+        quote_toml_string(&currency_symbol(&price.currency))
+    );
+    if !price.source_url.is_empty() {
+        out.push_str(&format!(
+            ", source_url = {}",
+            quote_toml_string(&price.source_url)
+        ));
+    }
+    if !price.checked.is_empty() {
+        out.push_str(&format!(
+            ", checked = {}",
+            quote_toml_string(&price.checked)
+        ));
+    }
+    out.push_str(" }");
+    out
+}
+
+/// `renderPricingMap` (`render.go:666-687`): model-keyed inline tables.
+fn render_pricing_map(prices: &BTreeMap<String, crate::provider::Pricing>) -> String {
+    if prices.is_empty() {
+        return "{}".to_owned();
+    }
+    let mut parts = Vec::new();
+    for (model, price) in prices {
+        if model.trim().is_empty() {
+            continue;
+        }
+        parts.push(format!(
+            "{} = {}",
+            quote_toml_string(model),
+            render_pricing_inline(price)
+        ));
+    }
+    if parts.is_empty() {
+        return "{}".to_owned();
+    }
+    format!("{{ {} }}", parts.join(", "))
+}
+
+/// `renderAnyMap` / `renderAnyValue` (`render.go:862-943`): an inline TOML
+/// table for `extra_body` and other any-valued maps. Values this renderer
+/// cannot express are dropped, as the reference does.
+fn render_any_map(map: &BTreeMap<String, toml::Value>) -> String {
+    let mut parts = Vec::new();
+    for (key, value) in map {
+        if key.trim().is_empty() {
+            continue;
+        }
+        if let Some(rendered) = render_any_value(value) {
+            parts.push(format!("{} = {rendered}", quote_toml_string(key)));
+        }
+    }
+    if parts.is_empty() {
+        return "{}".to_owned();
+    }
+    format!("{{ {} }}", parts.join(", "))
+}
+
+fn render_any_value(value: &toml::Value) -> Option<String> {
+    match value {
+        toml::Value::String(text) => Some(quote_toml_string(text)),
+        toml::Value::Integer(number) => Some(number.to_string()),
+        toml::Value::Float(number) => Some(format_float(*number)),
+        toml::Value::Boolean(flag) => Some(flag.to_string()),
+        toml::Value::Datetime(time) => Some(time.to_string()),
+        toml::Value::Array(items) => {
+            let mut parts = Vec::new();
+            for item in items {
+                parts.push(render_any_value(item)?);
+            }
+            Some(format!("[{}]", parts.join(", ")))
+        }
+        toml::Value::Table(map) => {
+            let mut parts = Vec::new();
+            for (key, item) in map {
+                let rendered = render_any_value(item)?;
+                parts.push(format!("{} = {rendered}", quote_toml_string(key)));
+            }
+            Some(format!("{{ {} }}", parts.join(", ")))
+        }
     }
 }
 
@@ -604,6 +962,51 @@ fn render_sandbox_delta(buf: &mut String, c: &SandboxSection, d: &SandboxSection
     }
 }
 
+/// Writes a declared-but-inert table back exactly as the reference's
+/// `renderPassthroughTable` does (`passthrough.go:14-26`): a TOML encoder over
+/// `{name: table}`, no indentation, and one blank line after. An empty table is
+/// left out, so a config that never named it stays byte-identical.
+fn render_passthrough_table(out: &mut String, name: &str, table: &BTreeMap<String, toml::Value>) {
+    if table.is_empty() {
+        return;
+    }
+    let mut map = toml::map::Map::new();
+    let table: toml::map::Map<String, toml::Value> = table
+        .iter()
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    map.insert(name.to_owned(), toml::Value::Table(table));
+    if let Ok(text) = toml::to_string(&map) {
+        out.push_str(&text);
+        out.push('\n');
+    }
+}
+
+/// `[network]` (model.rs NetworkSection): the nameservers and the DoH
+/// endpoint the resolver normalizer left in the config. Written only when the
+/// config differs from the defaults, like every other delta section.
+fn render_network_config(
+    out: &mut String,
+    c: &crate::network::NetworkSection,
+    d: &crate::network::NetworkSection,
+) {
+    if c == d {
+        return;
+    }
+    let mut body = String::new();
+    if !c.dns.is_empty() {
+        body.push_str(&format!("dns = {}\n", render_string_array(&c.dns)));
+    }
+    if !c.doh.is_empty() {
+        body.push_str(&format!("doh = {}\n", quote_toml_string(&c.doh)));
+    }
+    if !body.is_empty() {
+        out.push_str("[network]\n");
+        out.push_str(&body);
+        out.push('\n');
+    }
+}
+
 fn render_plugins_delta(buf: &mut String, c: &[PluginEntry]) {
     for plugin in plugins_for_scope(c, RenderScope::Project) {
         buf.push_str("[[plugins]]\n");
@@ -624,6 +1027,21 @@ fn render_plugins_delta(buf: &mut String, c: &[PluginEntry]) {
         }
         if !plugin.url.is_empty() {
             buf.push_str(&format!("url = {}\n", quote_toml_string(&plugin.url)));
+        }
+        // The env and headers a server was configured with are the whole
+        // reason the entry exists; a v0.x `mcpServers` import that loses them
+        // starts a server without its credentials.
+        if !plugin.env.is_empty() {
+            buf.push_str(&format!(
+                "env = {}\n",
+                render_inline_string_table(&plugin.env)
+            ));
+        }
+        if !plugin.headers.is_empty() {
+            buf.push_str(&format!(
+                "headers = {}\n",
+                render_inline_string_table(&plugin.headers)
+            ));
         }
         if !plugin.disabled_tools.is_empty() {
             buf.push_str(&format!(
@@ -683,14 +1101,34 @@ pub fn render_toml_for_scope(
         out.push('\n');
     }
 
-    if should_render_providers(c, &defaults, scope) {
-        for provider in &c.providers {
-            out.push_str("[[providers]]\n");
-            if !provider.name.is_empty() {
-                out.push_str(&format!("name = {}\n", quote_toml_string(&provider.name)));
-            }
+    // `[desktop.appearance]` is user-global and lives in the user file; the
+    // appearance route writes it there.
+    render_appearance_config(&mut out, c, &defaults, scope);
+
+    // The version ladder and the provider-key ledger rewrite these three
+    // user-global surfaces even though the rest of their sections' renderers
+    // are still unported. Writing them here keeps `Config::save_to` able to
+    // persist the values it is asked to persist.
+    if !matches!(scope, RenderScope::Project) {
+        if !c.billing.display_currency.is_empty()
+            && c.billing.display_currency != defaults.billing.display_currency
+        {
+            out.push_str("[billing]\n");
+            out.push_str(&format!(
+                "display_currency = {}\n",
+                quote_toml_string(&c.billing.display_currency)
+            ));
             out.push('\n');
         }
+        if !c.sandbox.bash.trim().is_empty() && c.sandbox.bash != defaults.sandbox.bash {
+            out.push_str("[sandbox]\n");
+            out.push_str(&format!("bash = {}\n", quote_toml_string(&c.sandbox.bash)));
+            out.push('\n');
+        }
+    }
+
+    if should_render_providers(c, &defaults, scope) {
+        render_providers_delta(&mut out, &c.providers, &defaults.providers);
     }
 
     // User-global MCP servers persist alongside providers in the user config
@@ -699,13 +1137,228 @@ pub fn render_toml_for_scope(
         render_plugins_delta(&mut out, &c.plugins);
     }
 
+    render_passthrough_table(&mut out, "bot", &c.bot);
+
     render_memory_config(&mut out, &c.memory);
+
+    // `[network]` is user-global: a resolver the user chose applies to every
+    // project, and the import must be able to write back what it read.
+    if !matches!(scope, RenderScope::Project) {
+        render_network_config(&mut out, &c.network, &defaults.network);
+    }
 
     let delta = render_toml_project_delta(c);
     if !delta.is_empty() && scope == RenderScope::Project {
         out.push_str(&delta);
     }
     out
+}
+
+/// A TOML float that keeps its decimal point. `format_float` mirrors Go's `g`
+/// formatting, which drops `.0` for whole numbers; TOML would then read an
+/// integer and the field would not round-trip into an `f64`.
+fn render_appearance_float(value: f64) -> String {
+    let text = format_float(value);
+    if text.contains('.') || text.contains('e') || text.contains('E') {
+        text
+    } else {
+        format!("{text}.0")
+    }
+}
+
+fn render_float_array(values: &[f64]) -> String {
+    let items: Vec<String> = values
+        .iter()
+        .copied()
+        .map(render_appearance_float)
+        .collect();
+    format!("[{}]", items.join(", "))
+}
+
+fn render_bool_array(values: &[bool]) -> String {
+    let items: Vec<&str> = values
+        .iter()
+        .map(|value| if *value { "true" } else { "false" })
+        .collect();
+    format!("[{}]", items.join(", "))
+}
+
+/// `[desktop.appearance]` (`render.go` desktopAppearanceSection) plus the width
+/// mode the same panel owns (`conversation_width`). Only the keys the user set
+/// are written; the reader resolves zero to the documented default, so a save
+/// never bakes an effective value into the file.
+/// Renders the `[desktop]` keys this build owns besides appearance: the close
+/// behavior, and the conversation width (`render.go` desktop section). One
+/// `[desktop]` header is emitted for both, because a second would be an invalid
+/// duplicate table.
+fn render_appearance_config(out: &mut String, c: &Config, defaults: &Config, scope: RenderScope) {
+    let width = c.desktop.conversation_width();
+    let default_width = defaults.desktop.conversation_width();
+    let close = c.desktop.close_behavior.trim();
+    let default_close = defaults.desktop.close_behavior.trim();
+    if matches!(scope, RenderScope::Project)
+        || (c.desktop.appearance == defaults.desktop.appearance
+            && width == default_width
+            && close == default_close)
+    {
+        return;
+    }
+    let mut desktop = String::new();
+    if close != default_close {
+        desktop.push_str(&format!("close_behavior = {}\n", quote_toml_string(close)));
+    }
+    if width != default_width {
+        desktop.push_str(&format!(
+            "conversation_width = {}\n",
+            quote_toml_string(width)
+        ));
+    }
+    if !desktop.is_empty() {
+        out.push_str("[desktop]\n");
+        out.push_str(&desktop);
+        out.push('\n');
+    }
+    let a: &AppearanceSection = &c.desktop.appearance;
+    let d: &AppearanceSection = &defaults.desktop.appearance;
+    let mut body = String::new();
+    if a.width_percent != d.width_percent {
+        body.push_str(&format!("width_percent = {}\n", a.width_percent));
+    }
+    if a.zoom != d.zoom {
+        body.push_str(&format!("zoom = {}\n", render_appearance_float(a.zoom)));
+    }
+    if a.read_size != d.read_size {
+        body.push_str(&format!("read_size = {}\n", a.read_size));
+    }
+    if a.text_size != d.text_size {
+        body.push_str(&format!(
+            "text_size = {}\n",
+            render_appearance_float(a.text_size)
+        ));
+    }
+    if a.font_ui != d.font_ui {
+        body.push_str(&format!("font_ui = {}\n", quote_toml_string(&a.font_ui)));
+    }
+    if a.font_mono != d.font_mono {
+        body.push_str(&format!(
+            "font_mono = {}\n",
+            quote_toml_string(&a.font_mono)
+        ));
+    }
+    if !body.is_empty() {
+        out.push_str("[desktop.appearance]\n");
+        out.push_str(&body);
+        out.push('\n');
+    }
+    if a.wallpaper != d.wallpaper {
+        render_wallpaper_config(out, &a.wallpaper);
+    }
+}
+
+fn render_wallpaper_config(out: &mut String, w: &WallpaperSection) {
+    out.push_str("[desktop.appearance.wallpaper]\n");
+    if !w.file.is_empty() {
+        out.push_str(&format!("file = {}\n", quote_toml_string(&w.file)));
+    }
+    if !w.kind.is_empty() {
+        out.push_str(&format!("kind = {}\n", quote_toml_string(&w.kind)));
+    }
+    if !w.title.is_empty() {
+        out.push_str(&format!("title = {}\n", quote_toml_string(&w.title)));
+    }
+    if !w.audio.is_empty() {
+        out.push_str(&format!("audio = {}\n", quote_toml_string(&w.audio)));
+    }
+    if !w.audios.is_empty() {
+        out.push_str(&format!("audios = {}\n", render_string_array(&w.audios)));
+    }
+    if !w.audio_volumes.is_empty() {
+        out.push_str(&format!(
+            "audio_volumes = {}\n",
+            render_float_array(&w.audio_volumes)
+        ));
+    }
+    if !w.audio_loops.is_empty() {
+        out.push_str(&format!(
+            "audio_loops = {}\n",
+            render_bool_array(&w.audio_loops)
+        ));
+    }
+    if w.scene_width != 0 {
+        out.push_str(&format!("scene_width = {}\n", w.scene_width));
+    }
+    if w.scene_height != 0 {
+        out.push_str(&format!("scene_height = {}\n", w.scene_height));
+    }
+    if w.parallax != 0.0 {
+        out.push_str(&format!(
+            "parallax = {}\n",
+            render_appearance_float(w.parallax)
+        ));
+    }
+    if w.muted {
+        out.push_str("muted = true\n");
+    }
+    if let Some(volume) = w.volume {
+        out.push_str(&format!("volume = {}\n", render_appearance_float(volume)));
+    }
+    if w.opacity != 0.0 {
+        out.push_str(&format!(
+            "opacity = {}\n",
+            render_appearance_float(w.opacity)
+        ));
+    }
+    if w.dim != 0.0 {
+        out.push_str(&format!("dim = {}\n", render_appearance_float(w.dim)));
+    }
+    if w.focus_x != 0.0 {
+        out.push_str(&format!(
+            "focus_x = {}\n",
+            render_appearance_float(w.focus_x)
+        ));
+    }
+    if w.focus_y != 0.0 {
+        out.push_str(&format!(
+            "focus_y = {}\n",
+            render_appearance_float(w.focus_y)
+        ));
+    }
+    out.push('\n');
+    for layer in &w.layers {
+        render_wallpaper_layer(out, layer);
+    }
+}
+
+fn render_wallpaper_layer(out: &mut String, layer: &WallpaperSectionLayer) {
+    out.push_str("[[desktop.appearance.wallpaper.layers]]\n");
+    if !layer.file.is_empty() {
+        out.push_str(&format!("file = {}\n", quote_toml_string(&layer.file)));
+    }
+    if layer.x != 0.0 {
+        out.push_str(&format!("x = {}\n", render_appearance_float(layer.x)));
+    }
+    if layer.y != 0.0 {
+        out.push_str(&format!("y = {}\n", render_appearance_float(layer.y)));
+    }
+    if layer.w != 0.0 {
+        out.push_str(&format!("w = {}\n", render_appearance_float(layer.w)));
+    }
+    if layer.h != 0.0 {
+        out.push_str(&format!("h = {}\n", render_appearance_float(layer.h)));
+    }
+    if layer.alpha != 0.0 {
+        out.push_str(&format!(
+            "alpha = {}\n",
+            render_appearance_float(layer.alpha)
+        ));
+    }
+    if !layer.effects.is_empty() {
+        out.push_str(&format!(
+            "effects = {}\n",
+            render_string_array(&layer.effects)
+        ));
+    }
+    out.push('\n');
 }
 
 #[cfg(test)]
@@ -895,5 +1548,32 @@ mod tests {
         ];
         let kept = plugins_for_scope(&plugins, RenderScope::Project);
         assert_eq!(kept.len(), 2);
+    }
+
+    #[test]
+    fn provider_model_overrides_survive_the_user_and_project_renders() {
+        let mut c = Config::default();
+        c.providers.push(ProviderEntry {
+            name: "vendor".to_owned(),
+            model_overrides: BTreeMap::from([(
+                "M".to_owned(),
+                crate::provider::ProviderModelOverride {
+                    context_window: 4096,
+                    ..Default::default()
+                },
+            )]),
+            ..ProviderEntry::default()
+        });
+
+        let user = render_toml_for_scope(&c, RenderScope::User, "/tmp/reasonix.toml");
+        assert!(user.contains("[providers.model_overrides.M]"), "{user}");
+        let reloaded: Config = toml::from_str(&user).expect("user render reloads");
+        assert_eq!(
+            reloaded.providers[0].model_overrides["M"].context_window,
+            4096
+        );
+
+        let delta = render_toml_project_delta(&c);
+        assert!(delta.contains("[providers.model_overrides.M]"), "{delta}");
     }
 }

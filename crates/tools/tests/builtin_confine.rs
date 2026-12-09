@@ -121,6 +121,48 @@ fn test_confine_rejects_symlink_escape() {
     drop(outside_g);
 }
 
+/// A directory link under another name, so one directory answers to two
+/// spellings on every platform (`/var` vs `/private/var` is this shape).
+fn dir_link(target: &str, link: &str) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(target, link).unwrap();
+}
+
+#[test]
+fn test_confine_decides_on_the_directory_a_linked_root_names() {
+    let (root_g, root) = testdir("confine-linkroot");
+    let real = format!("{root}{}real", sep());
+    let link = format!("{root}{}link", sep());
+    let other = format!("{root}{}other", sep());
+    std::fs::create_dir_all(&real).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+    dir_link(&real, &link);
+
+    // The bound root and the target are one directory under two spellings.
+    confine(
+        std::slice::from_ref(&link),
+        &format!("{link}{}note.txt", sep()),
+    )
+    .unwrap();
+    // A sibling of the directory the root names stays outside it.
+    confine(
+        std::slice::from_ref(&link),
+        &format!("{other}{}evil.txt", sep()),
+    )
+    .unwrap_err();
+    // A link inside the root that leaves it is still an escape.
+    let escape = format!("{real}{}out", sep());
+    dir_link(&other, &escape);
+    confine(
+        std::slice::from_ref(&link),
+        &format!("{escape}{}evil.txt", sep()),
+    )
+    .unwrap_err();
+    drop(root_g);
+}
+
 #[test]
 fn test_confine_write_side_refusal_carries_workspace_code() {
     let (root_g, root) = testdir("confine-ws");
