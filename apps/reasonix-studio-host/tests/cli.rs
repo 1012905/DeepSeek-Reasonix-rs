@@ -330,6 +330,7 @@ fn a_clean_exit_leaves_no_crash_log() {
     let dir = scratch("crash-clean");
     let crash = dir.join("crash");
     let mut child = Command::new(bin())
+        .env("REASONIX_TELEMETRY", "off")
         .arg("-crash-dir")
         .arg(&crash)
         .stdin(Stdio::piped())
@@ -369,6 +370,7 @@ fn a_launch_whose_lease_ends_drains_cleanly() {
     use std::io::Read as _;
     use std::process::Stdio;
     let mut child = Command::new(bin())
+        .env("REASONIX_TELEMETRY", "off")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -411,6 +413,7 @@ fn a_terminated_host_exits_cleanly() {
     use std::io::Read as _;
     use std::process::Stdio;
     let mut child = Command::new(bin())
+        .env("REASONIX_TELEMETRY", "off")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -449,6 +452,7 @@ fn one_launch_handshake() -> String {
     use std::io::Read as _;
     use std::process::Stdio;
     let mut child = Command::new(bin())
+        .env("REASONIX_TELEMETRY", "off")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
