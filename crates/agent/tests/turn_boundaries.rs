@@ -24,6 +24,21 @@ fn registry_with_writers() -> Arc<Registry> {
     Arc::new(registry)
 }
 
+/// The host's admission over an explicit policy: the fixture binds one so
+/// writers reach the tool (a session with no policy refuses them outright).
+struct Check(reasonix_tools::builtin::target_access::TargetAccessCheck);
+
+impl reasonix_agent::seams::TargetAccessSeam for Check {
+    fn check(
+        &self,
+        tool: &dyn reasonix_tools::abi::Tool,
+        ctx: &reasonix_tools::abi::CallContext,
+        args: &serde_json::Value,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        self.0.check(tool, ctx, args)
+    }
+}
+
 fn max_steps_cfg(steps: i64) -> AgentConfig {
     AgentConfig {
         max_steps: steps,
@@ -294,7 +309,13 @@ async fn a_failed_writer_opens_the_batch_barrier() {
         1,
         "call_v",
         "write_file",
-        r#"{"path":"b.txt","content":"y"}"#,
+        &format!(
+            r#"{{"path":"{}","content":"y"}}"#,
+            dir.path()
+                .join("b.txt")
+                .to_string_lossy()
+                .replace('\\', "/")
+        ),
     );
     let reader_args = format!(
         r#"{{"path":"{}"}}"#,
@@ -317,6 +338,14 @@ async fn a_failed_writer_opens_the_batch_barrier() {
     ])
     .await;
     let Fixture { agent, session, .. } = fixture(&base, registry_with_writers()).await;
+    agent.set_target_access(Arc::new(Check(
+        reasonix_tools::builtin::target_access::TargetAccessCheck::new(
+            vec![dir.path().to_string_lossy().into_owned()],
+            Vec::new(),
+            Vec::new(),
+            None,
+        ),
+    )));
 
     agent.run("batch").await.expect("turn");
     let msgs = session.snapshot();

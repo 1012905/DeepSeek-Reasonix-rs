@@ -14,6 +14,31 @@ use support::{
     tool_call_frame, usage_frame,
 };
 
+/// A read policy over the fixture directory, so readers reach the tool.
+struct ReadCheck(reasonix_tools::builtin::target_access::TargetAccessCheck);
+
+impl reasonix_agent::seams::TargetAccessSeam for ReadCheck {
+    fn check(
+        &self,
+        tool: &dyn reasonix_tools::abi::Tool,
+        ctx: &reasonix_tools::abi::CallContext,
+        args: &serde_json::Value,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        self.0.check(tool, ctx, args)
+    }
+}
+
+fn read_policy(dir: &std::path::Path) -> Arc<ReadCheck> {
+    Arc::new(ReadCheck(
+        reasonix_tools::builtin::target_access::TargetAccessCheck::new(
+            Vec::new(),
+            vec![dir.to_string_lossy().into_owned()],
+            Vec::new(),
+            None,
+        ),
+    ))
+}
+
 #[tokio::test]
 async fn a_tool_call_runs_and_the_loop_resamples() {
     let dir = tempfile::tempdir().expect("tmp");
@@ -42,6 +67,7 @@ async fn a_tool_call_runs_and_the_loop_resamples() {
         recorder,
         session,
     } = fixture(&base, registry_with_readers()).await;
+    agent.set_target_access(read_policy(dir.path()));
 
     let out = agent.run("read note.txt").await.expect("turn");
     assert_eq!(out.text, "I read the file.");
@@ -214,6 +240,7 @@ async fn a_read_only_batch_runs_and_a_malformed_argument_echoes_the_schema() {
     ])
     .await;
     let Fixture { agent, session, .. } = fixture(&base, registry_with_readers()).await;
+    agent.set_target_access(read_policy(dir.path()));
 
     agent.run("read twice").await.expect("turn");
     let msgs = session.snapshot();

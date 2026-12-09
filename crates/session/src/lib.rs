@@ -33,6 +33,7 @@ pub mod paths;
 pub mod recovery_applier;
 pub mod rewind;
 pub mod seams;
+pub mod target_access;
 pub mod title;
 pub mod todo_state;
 pub mod tree;

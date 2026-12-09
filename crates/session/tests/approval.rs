@@ -17,6 +17,7 @@ use reasonix_agent::sink::Sink;
 use reasonix_contract::eventwire::event::Event;
 use reasonix_provider::config::{ClientConfig, build_client};
 use reasonix_session::memory::FilesystemMemoryStore;
+use reasonix_session::target_access::PolicyTargetAccess;
 use reasonix_session::turns::{TurnController, TurnControllerParts};
 use reasonix_state::memory::Store;
 use reasonix_tools::Registry;
@@ -122,8 +123,9 @@ fn controller(
     base: &str,
     sink: Arc<dyn Sink>,
     approval: Option<ApprovalConfig>,
+    workspace: &std::path::Path,
 ) -> Arc<TurnController> {
-    controller_with_registry(base, sink, approval, write_registry())
+    controller_with_registry(base, sink, approval, write_registry(), workspace)
 }
 
 fn controller_with_registry(
@@ -131,8 +133,9 @@ fn controller_with_registry(
     sink: Arc<dyn Sink>,
     approval: Option<ApprovalConfig>,
     registry: Arc<Registry>,
+    workspace: &std::path::Path,
 ) -> Arc<TurnController> {
-    controller_with_policy(base, sink, approval, registry, Policy::default())
+    controller_with_policy(base, sink, approval, registry, Policy::default(), workspace)
 }
 
 fn controller_with_policy(
@@ -141,12 +144,14 @@ fn controller_with_policy(
     approval: Option<ApprovalConfig>,
     registry: Arc<Registry>,
     policy: Policy,
+    workspace: &std::path::Path,
 ) -> Arc<TurnController> {
     let mut cfg = ClientConfig::new("relay", base, "m");
     cfg.api_key = "k".to_owned();
     let provider: std::sync::Arc<dyn reasonix_provider::Provider> =
         std::sync::Arc::new(build_client(&cfg).expect("build client"));
-    TurnController::new(TurnControllerParts {
+    let workspace_root = workspace.to_string_lossy().into_owned();
+    let ctrl = TurnController::new(TurnControllerParts {
         config: AgentConfig {
             model_ref: "relay/m".to_owned(),
             system_prompt: "You are the test kernel.".to_owned(),
@@ -156,13 +161,17 @@ fn controller_with_policy(
         provider,
         registry,
         sink,
-        workspace_root: ".".to_owned(),
+        workspace_root: workspace_root.clone(),
         session_dir: String::new(),
         label: "m".to_owned(),
         approval,
         policy,
         memory: None,
-    })
+    });
+    // A session opened over a workspace binds the workspace-rooted policy:
+    // every file call is admitted before it runs (Go `CheckTargetAccess`).
+    ctrl.set_target_access(Arc::new(PolicyTargetAccess::for_workspace(&workspace_root)));
+    ctrl
 }
 
 /// Go `TestApprovalToolWideEndToEnd`: the model calls a writer, the call is
@@ -188,6 +197,7 @@ async fn gated_tool_call_is_asked_answered_then_executed() {
             mode: mode::ASK,
             timeout: Duration::from_secs(5),
         }),
+        dir.path(),
     );
     assert!(ctrl.interactive_approval());
 
@@ -261,6 +271,7 @@ async fn unanswered_gate_expires_into_a_typed_refusal() {
             mode: mode::ASK,
             timeout: Duration::from_millis(60),
         }),
+        dir.path(),
     );
     let start = std::time::Instant::now();
     let receipt = ctrl.submit("write it").await.expect("admitted");
@@ -330,6 +341,7 @@ async fn cancellation_invalidates_the_prompt_and_its_late_session_answer() {
             // the prompt and its cancel; this test resolves both prompts.
             timeout: Duration::from_secs(30),
         }),
+        dir.path(),
     );
     let submit_ctrl = ctrl.clone();
     let first = tokio::spawn(async move { submit_ctrl.submit("write it").await });
@@ -439,6 +451,7 @@ async fn cancel_arms_the_turn_token_before_tearing_down_pending_approval() {
             mode: mode::ASK,
             timeout: Duration::from_secs(30),
         }),
+        dir.path(),
     );
     let submit_ctrl = ctrl.clone();
     let first = tokio::spawn(async move { submit_ctrl.submit("write it").await });
@@ -502,6 +515,7 @@ async fn configured_deny_rules_survive_yolo_and_headless_postures() {
             approval,
             write_registry(),
             Policy::new("allow", &[], &[], &["write_file"]),
+            dir.path(),
         );
 
         let receipt = ctrl.submit("write it").await.expect("admitted");
@@ -549,7 +563,7 @@ async fn headless_memory_writes_are_refused_without_blocking_ordinary_writers() 
     ])
     .await;
     let rec = Recorder::shared();
-    let ctrl = controller_with_registry(&base, rec.clone(), None, registry);
+    let ctrl = controller_with_registry(&base, rec.clone(), None, registry, &workspace);
     let receipt = ctrl.submit("write and remember").await.expect("admitted");
     assert!(receipt.error.is_none(), "the turn completed: {receipt:?}");
     assert_eq!(
