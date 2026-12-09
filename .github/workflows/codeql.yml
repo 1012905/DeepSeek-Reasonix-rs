@@ -2,7 +2,7 @@ name: CodeQL
 
 on:
   # Every push and pull request is analyzed, including docs-only ones: the
-  # `Analyze (*)` contexts are required on `studio`, and a required context
+  # `Analyze (*)` contexts are required on `main`, and a required context
   # that never reports leaves the pull request permanently blocked. A
   # docs-only change still runs the three analyses over unchanged code, which
   # costs about a minute and keeps the required set complete.
