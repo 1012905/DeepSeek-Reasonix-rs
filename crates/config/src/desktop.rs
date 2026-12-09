@@ -947,10 +947,12 @@ effects = ["wind"]
         assert_eq!(blank.effective_width_percent(), WIDTH_PERCENT_DEFAULT);
         assert!(!blank.has_wallpaper());
 
-        let mut a = AppearanceSection::default();
-        a.zoom = 2.5;
-        a.text_size = 0.5;
-        a.width_percent = 12;
+        let mut a = AppearanceSection {
+            zoom: 2.5,
+            text_size: 0.5,
+            width_percent: 12,
+            ..Default::default()
+        };
         assert_eq!(a.effective_zoom(), ZOOM_MAX);
         assert_eq!(a.effective_text_size(), TEXT_SIZE_MIN);
         assert_eq!(a.effective_width_percent(), WIDTH_PERCENT_MIN);
