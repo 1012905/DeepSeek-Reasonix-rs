@@ -65,7 +65,7 @@ export async function startAgent({ script = (n) => ({ text: `answer ${n}` }), co
   writeFileSync(join(home, "config.toml"), `default_model = "fake/m"\n${config}\n[[providers]]\nname = "fake"\nkind = "openai"\nbase_url = "${model.url}"\nmodels = ["m"]\ndefault = "m"\napi_key_env = "FAKE_KEY"\n`);
   const child = spawn(REASONIX_BIN, ["acp"], {
     cwd: work,
-    env: { ...process.env, REASONIX_HOME: home, FAKE_KEY: "k", REASONIX_CREDENTIALS_STORE: "file" },
+    env: { ...process.env, REASONIX_RS_HOME: home, FAKE_KEY: "k", REASONIX_CREDENTIALS_STORE: "file" },
     stdio: ["pipe", "pipe", "pipe"],
   });
   let stderr = "";
