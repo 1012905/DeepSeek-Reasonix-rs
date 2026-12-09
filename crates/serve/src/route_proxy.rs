@@ -50,6 +50,10 @@ mod tests {
         "/device/leave",
         "/guard",
         "/provider-setup",
+        "/appearance",
+        "/appearance/wallpaper",
+        "/appearance/wallpaper/scene",
+        "/appearance/wallpaper/{name}",
         "/rt/{id}/",
         "/rt/{id}/{*rest}",
         // Per-runtime, mounted under the runtime prefix.

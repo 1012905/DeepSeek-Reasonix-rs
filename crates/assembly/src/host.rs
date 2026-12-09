@@ -22,8 +22,10 @@ pub struct HostBoot {
     pub token: String,
     pub router: axum::Router,
     pub page: Option<PathBuf>,
-    /// The tag the kernel catalogue speaks for this launch (host.md §6.2).
-    pub language: String,
+    /// The live kernel language handle (host.md §6.2): the tag this launch
+    /// resolved, and the cell `POST /appearance` switches in place so a running
+    /// host observes the new tag without a restart.
+    pub language: Arc<serve::appearance::KernelLanguage>,
     /// The setup-surface verdict for the listener this boot bound (host.md §4.3).
     pub provider_setup: ProviderSetup,
     /// The schedule ticker's gate for this launch (host.md §6.5).
@@ -175,7 +177,11 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
 
     // Every entry point points the catalogue before anything renders; a host
     // that skips it answers in the machine's language instead of the setting's.
-    let language = kernel_language(&config);
+    // The handle stays live: `POST /appearance` swaps its tag in place.
+    let language = std::sync::Arc::new(serve::appearance::KernelLanguage::new(
+        &config.language,
+        std::sync::Arc::new(|preference: &str| kernel_language_preference(preference)),
+    ));
 
     // Per-runtime sink wrappers land with the agent slice: emit::turn_emit_pipeline
     // composes the chain once per runtime and hands the turn machine its side.
@@ -332,6 +338,9 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
             on_tree_changed: None,
             workspaces: None,
             updater: updater.clone(),
+            language: Some(language.clone()),
+            config_path: None,
+            config_binding: None,
         },
     );
     on_phase("bind");
@@ -482,6 +491,16 @@ pub fn kernel_language_from(config: &serve::boot::Config, env: &dyn Fn(&str) -> 
     serve::boot::i18n::detect_language_with(
         &config.language,
         env,
+        reasonix_platform::locale::machine_language,
+    )
+}
+
+/// The same matrix for one raw top-level setting, as the live appearance
+/// switch resolves it (`POST /appearance` with `language`).
+pub fn kernel_language_preference(preference: &str) -> String {
+    serve::boot::i18n::detect_language_with(
+        preference,
+        |key| std::env::var(key).unwrap_or_default(),
         reasonix_platform::locale::machine_language,
     )
 }
@@ -657,6 +676,7 @@ mod tests {
             on_tree_changed: None,
             workspaces: None,
             updater: Some(updater),
+            ..serve::router::RouterConfig::default()
         };
         assert!(config.updater.is_some());
     }
@@ -1003,26 +1023,41 @@ mod tests {
 
     #[test]
     fn the_kernel_language_follows_the_setting_then_the_shell_environment() {
-        // host.md §6.2 with REASONIX_SYSTEM_LANG armed by the shell: the
-        // top-level setting wins, and only an unset one falls to the environment.
-        let system = |setting: &str, lang: &str| {
+        // host.md §6.2, the six rows of the matrix verbatim. The desktop
+        // setting dresses the shell only; it is held to a different value here
+        // so a read of it would change the answer.
+        let system = |setting: &str, system_lang: &str, reasonix_lang: &str, locale: &str| {
             let config = serve::boot::Config {
                 language: setting.to_string(),
+                desktop: serve::boot::reasonix_config::DesktopSection {
+                    language: "en".to_string(),
+                    ..Default::default()
+                },
                 ..Default::default()
             };
             let env = |k: &str| -> String {
                 match k {
-                    "REASONIX_SYSTEM_LANG" => "zh-CN".to_string(),
-                    "REASONIX_LANG" => lang.to_string(),
+                    "REASONIX_SYSTEM_LANG" => system_lang.to_string(),
+                    "REASONIX_LANG" => reasonix_lang.to_string(),
+                    "LC_ALL" => locale.to_string(),
                     _ => String::new(),
                 }
             };
             kernel_language_from(&config, &env)
         };
-        assert_eq!(system("auto", ""), "zh");
-        assert_eq!(system("en", ""), "en");
-        assert_eq!(system("auto", "en"), "en");
-        assert_eq!(system("zh-TW", "en"), "zh-TW");
+        // system              | desktop | REASONIX_LANG | locale | want
+        // zh-Hans-CN          | auto    | —             | —      | zh
+        assert_eq!(system("auto", "zh-Hans-CN", "", ""), "zh");
+        // zh-Hant-TW          | auto    | —             | —      | zh-TW
+        assert_eq!(system("auto", "zh-Hant-TW", "", ""), "zh-TW");
+        // zh-Hans-CN          | en      | —             | —      | en
+        assert_eq!(system("en", "zh-Hans-CN", "", ""), "en");
+        // zh-Hans-CN          | auto    | en-US         | —      | en
+        assert_eq!(system("auto", "zh-Hans-CN", "en-US", ""), "en");
+        // en-US               | zh      | en            | —      | zh
+        assert_eq!(system("zh", "en-US", "en", ""), "zh");
+        // zh-Hans-CN          | auto    | —             | C      | en
+        assert_eq!(system("auto", "zh-Hans-CN", "", "C"), "en");
     }
 
     #[test]

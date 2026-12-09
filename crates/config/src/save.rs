@@ -281,6 +281,95 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_appearance_round_trips_and_keeps_its_neighbours() {
+        let (_dir, home) = scratch(".saveappearance");
+        let binding = binding(&home);
+        let path = binding.user_config_path();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            &path,
+            "# window\n[desktop]\ntheme = \"dark\"\nfuture_desktop_key = 9\n\n[desktop.appearance]\nzoom = 1.1\nfuture_key = 7\n",
+        )
+        .unwrap();
+
+        let mut cfg = Config::load_for_edit(&path);
+        cfg.desktop.appearance.zoom = 1.45;
+        cfg.desktop.appearance.width_percent = 64;
+        cfg.desktop.appearance.wallpaper.file = "paper.png".to_owned();
+        cfg.desktop.appearance.wallpaper.kind = "image".to_owned();
+        cfg.desktop.appearance.wallpaper.opacity = 0.5;
+        cfg.desktop.conversation_width = "full".to_owned();
+        cfg.save_to_in(&binding, &path).expect("appearance save");
+
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(saved.contains("# window"), "comment lost:\n{saved}");
+        assert!(
+            saved.contains("future_key = 7"),
+            "unknown key lost:\n{saved}"
+        );
+        assert!(
+            saved.contains("future_desktop_key = 9"),
+            "desktop neighbour lost:\n{saved}"
+        );
+        assert!(
+            saved.contains("conversation_width = \"full\""),
+            "width mode lost:\n{saved}"
+        );
+        let reloaded = Config::load_for_edit(&path);
+        assert_eq!(reloaded.desktop.appearance, cfg.desktop.appearance);
+        assert_eq!(reloaded.desktop.appearance.zoom, 1.45);
+        assert_eq!(reloaded.desktop.appearance.width_percent, 64);
+        assert_eq!(reloaded.desktop.conversation_width(), "full");
+        assert_eq!(reloaded.desktop.theme(), "dark");
+        assert!(reloaded.desktop.appearance.has_wallpaper());
+    }
+
+    #[test]
+    fn a_saved_appearance_round_trips_a_scene_layer() {
+        let (_dir, home) = scratch(".saveappearance-scene");
+        let binding = binding(&home);
+        let path = binding.user_config_path();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "").unwrap();
+
+        let mut cfg = Config::load_for_edit(&path);
+        let wallpaper = &mut cfg.desktop.appearance.wallpaper;
+        wallpaper.file = "scene.png".to_owned();
+        wallpaper.kind = "scene".to_owned();
+        wallpaper.title = "Night".to_owned();
+        wallpaper.audios = vec!["track.mp3".to_owned()];
+        wallpaper.audio_volumes = vec![0.5];
+        wallpaper.audio_loops = vec![true];
+        wallpaper.scene_width = 1920;
+        wallpaper.scene_height = 1080;
+        wallpaper.parallax = 0.02;
+        wallpaper.muted = true;
+        wallpaper.volume = Some(0.0);
+        wallpaper.layers = vec![crate::desktop::WallpaperSectionLayer {
+            file: "layer.png".to_owned(),
+            x: 1.0,
+            y: 2.0,
+            w: 3.0,
+            h: 4.0,
+            alpha: 0.5,
+            effects: vec!["wind".to_owned()],
+        }];
+        cfg.save_to_in(&binding, &path)
+            .expect("scene appearance save");
+
+        let reloaded = Config::load_for_edit(&path);
+        assert_eq!(reloaded.desktop.appearance, cfg.desktop.appearance);
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(
+            saved.contains("[[desktop.appearance.wallpaper.layers]]"),
+            "{saved}"
+        );
+        assert!(saved.contains("volume = 0.0"), "{saved}");
+        let text_size = reloaded.desktop.appearance.text_size;
+        assert_eq!(text_size, 0.0);
+    }
+
+    #[test]
     fn a_recovered_snapshot_refuses_to_overwrite_the_broken_original() {
         let (_dir, home) = scratch(".saverecovered");
         let binding = binding(&home);

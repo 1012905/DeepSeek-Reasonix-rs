@@ -19,7 +19,7 @@ use crate::auto_archive::AutoArchiveSection;
 use crate::background_jobs::BackgroundJobsSection;
 use crate::browser::BrowserSection;
 use crate::cli::CliSection;
-use crate::desktop::{DesktopSection, TelemetrySection};
+use crate::desktop::{AppearanceSection, DesktopSection, TelemetrySection};
 use crate::environment::EnvironmentSection;
 use crate::lsp::{LspSection, LspServer};
 use crate::model::{BillingSection, Config};
@@ -261,6 +261,7 @@ pub struct PartialDesktop {
     pub surface_slots: Option<BTreeMap<String, String>>,
     pub external_opener: Option<String>,
     pub editor: Option<String>,
+    pub appearance: Option<AppearanceSection>,
 }
 
 impl PartialDesktop {
@@ -311,6 +312,12 @@ impl PartialDesktop {
         assign(&mut desktop.surface_slots, &self.surface_slots);
         assign(&mut desktop.external_opener, &self.external_opener);
         assign(&mut desktop.editor, &self.editor);
+        // The window's appearance names files in the user's state directory,
+        // so a cloned repository cannot choose it (like regional display, it
+        // is the user's own).
+        if !project_scope && let Some(appearance) = &self.appearance {
+            desktop.appearance = appearance.clone();
+        }
     }
 }
 
