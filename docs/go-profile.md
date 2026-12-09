@@ -18,8 +18,8 @@ Reasonix —— AI 编码 agent 的桌面产品。三进程拓扑：
   （Studio 的内核 host：loopback HTTP/SSE 后端）与 `cmd/reasonix`（CLI）。
   职责：会话存储（JSONL 事件日志 + SQLite 投影）、provider 消息循环、工具执行、
   审批/沙箱安全面、serve HTTP/SSE 前端、TUI/CLI/ACP 前端。
-- **壳**：Tauri 2（`desktop-tauri`，Rust），spawn 内核为 sidecar，凭据 cookie 注入。
-- **前端**：Vue 3（`desktop-tauri/src`），唯一线缆面 `port/hub.ts`。
+- **壳**：Tauri 2（`gui/desktop-tauri`，Rust），spawn 内核为 sidecar，凭据 cookie 注入。
+- **前端**：Vue 3（`gui/desktop-tauri/src`），唯一线缆面 `port/hub.ts`。
 
 ## 2. Go 版本与工具链
 
@@ -54,7 +54,7 @@ Reasonix —— AI 编码 agent 的桌面产品。三进程拓扑：
 | internal/runtime | 41,303 | reasonix-agent | skeleton（本波次不迁） |
 | internal/model | 8,994 | reasonix-provider | skeleton（PMSG 类型已在 contract 完成；本波次不迁客户端） |
 | internal/base | 14,736 | reasonix-core | 部分 done（fileutil/filelock/fileencoding done；其余 todo） |
-| cmd/reasonix-studio-host | ~2,234 | apps/reasonix-studio-host | stub exit 2 → **本波次实现启动面** |
+| cmd/reasonix-studio-host | ~2,234 | gui/apps/reasonix-studio-host | stub exit 2 → **本波次实现启动面** |
 | cmd/ 其余 | CLI/工具/评测台 | apps/ + tools/ | 本波次不迁 |
 
 测试规模：internal+cmd 测试文件 34,742 行；serve 包本波次相关测试
@@ -80,7 +80,7 @@ broadcaster_test.go(191) + eventstream_test.go(266) 为 port 的直接 oracle。
 
 ## 6. 数据模型（本波次触达）
 
-- 会话目录布局与 JSONL 事件日志：Rust `crates/state` **已完成**（SESS-002..042 大半 done），
+- 会话目录布局与 JSONL 事件日志：Rust `core/crates/state` **已完成**（SESS-002..042 大半 done），
   本波次只消费其公开读模型（listing/order、range reads 若可用）。
 - `serve-workspaces.json`：`{"paths":[...],"launch":...}`，读写归 hub（Go
   `internal/state/workspacelist/list.go` 341 行 + `internal/contract/config/storage_roots.go`）。
@@ -120,9 +120,9 @@ Go `internal/contract/config`（29,508 非测试行，全部 CONFIG 账本行 35
 
 | Go 测试 | 用途 | Rust 对应 |
 |---|---|---|
-| serve/broadcaster_test.go (191L) | 编号/掉帧/回放/水印 | crates/serve 单测 |
-| serve/eventstream_test.go (266L) | SSE 帧/恢复/订阅模式 | crates/serve 单测 |
-| serve/hub_projects_benchmark_test.go | 树构建 Benchmark | crates/session criterion 基准 |
-| serve/history_page_test.go（Benchmark） | 历史分页 Benchmark | crates/serve criterion 基准 |
-| host 系列（host.md §内列名） | 租约/握手/act/凭据 | apps/reasonix-studio-host 集成测试 |
-| state crate golden 测试 | 读模型 oracle | 直接复用（已在 crates/state） |
+| serve/broadcaster_test.go (191L) | 编号/掉帧/回放/水印 | core/crates/serve 单测 |
+| serve/eventstream_test.go (266L) | SSE 帧/恢复/订阅模式 | core/crates/serve 单测 |
+| serve/hub_projects_benchmark_test.go | 树构建 Benchmark | core/crates/session criterion 基准 |
+| serve/history_page_test.go（Benchmark） | 历史分页 Benchmark | core/crates/serve criterion 基准 |
+| host 系列（host.md §内列名） | 租约/握手/act/凭据 | gui/apps/reasonix-studio-host 集成测试 |
+| state crate golden 测试 | 读模型 oracle | 直接复用（已在 core/crates/state） |

@@ -262,13 +262,13 @@ stable Rust toolchain**; on Linux, cargo also needs the Tauri system libraries
 `librsvg2-dev`).
 
 ```sh
-pnpm -C desktop-tauri tauri dev    # build and launch the app
-pnpm -C desktop-tauri test          # frontend build + vitest wire-parity witness
-cargo check --manifest-path desktop-tauri/src-tauri/Cargo.toml
+pnpm -C gui/desktop-tauri tauri dev    # build and launch the app
+pnpm -C gui/desktop-tauri test          # frontend build + vitest wire-parity witness
+cargo check --manifest-path gui/desktop-tauri/src-tauri/Cargo.toml
 ```
 
-Packaging is unsigned locally: `pnpm -C desktop-tauri tauri build` writes the
-platform installers under `desktop-tauri/src-tauri/target/release/bundle/`.
+Packaging is unsigned locally: `pnpm -C gui/desktop-tauri tauri build` writes the
+platform installers under `gui/desktop-tauri/src-tauri/target/release/bundle/`.
 
 ## Quick start
 

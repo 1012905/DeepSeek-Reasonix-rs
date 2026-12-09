@@ -31,7 +31,7 @@ Go 内核继续作为后端；原 Electron/React 应用作为功能验收基准�
 
 - **Go 内核**：完整、未改。`go build ./...` 与 `go vet ./...` 均绿，`git status` 对
   `internal/`、`cmd/`、`go.mod` 零改动。仍是实际后端，直到 Rust 对等签收（B15）。
-- **Rust 内核（D14 采纳，上游 B M2）**：`crates/`（17）＋`apps/`＋`xtask/` 已并入主干，
+- **Rust 内核（D14 采纳，上游 B M2）**：`core/crates/`（17）＋`apps/`＋`xtask/` 已并入主干，
   取代 A 谱系停放骨架；A 的 `contract` eventwire/pricing golden 切片保留。`cargo test
   --workspace --all-features` 572 绿、fmt/clippy/xtask parity（563 行）/deps 全 0。
   账本 69/563 done，host 仍 stub，**未 cutover**（B15）。两栈共存至对等（RUST_MIGRATION 决策 5）。
@@ -58,7 +58,7 @@ A 与主干的实测 diff（命令与展开规则见 `migration-state.md`），�
 | 再排 `vendor` / `.reasonix` / `gen` / `public` | 5 | 1262 | 71 |
 | 只数源码扩展名 | 5 | 1244 | 71 |
 
-结论：A 的 `desktop-tauri` 是主干自身工作的更早状态 —— 其 `src` 只有 `App.vue`、
+结论：A 的 `gui/desktop-tauri` 是主干自身工作的更早状态 —— 其 `src` 只有 `App.vue`、
 `main.ts`、`port/`、`stores/` 共 5 个文件，主干同名目录有 1210 个。整体吸收即回归，
 所以不吸收。
 
@@ -66,7 +66,7 @@ B 是 Go→Rust 内核重写（25 个 `.rs`、1585 行、ledger 19 行里 6 行 
 迁移相反，不吸收；只归档 ADR 与 ledger 格式（归档目录尚未创建，见 B6）。
 
 > **已被 D14 取代（波次 8）**：用户裁决采纳 B 上游最新版（Gitee `9b3d7ba`，M2）的
-> 内核重写。本地陈旧 B（`87bfa14`，M0）仍不吸收；上游 B 的 crates/apps/xtask 已并入，
+> 内核重写。本地陈旧 B（`87bfa14`，M0）仍不吸收；上游 B 的 core/crates/apps/xtask 已并入，
 > B 的 ADR/ledger 采纳为 live 文档（B6 归档冲突就此消解）。详见 `decisions.md` D14。
 
 ### 波次 2 —— 缺失的屏幕（并行，完成）
@@ -150,7 +150,7 @@ agent-browser 子 WebView、把同步 `pathForFile` 改为原生拖放路径事�
 | 原模块 | 目标实现 | 来源 | 状态 | 缺什么 |
 |---|---|---|---|---|
 | Go 内核 `internal/**`、`cmd/**` | 保持不变 | 主干（原有） | done | — |
-| Rust 内核重写 | `crates/`＋`apps/`＋`xtask/`（上游 B M2，`9b3d7ba`） | D14 采纳 | partial | 账本 69/563 done；`cargo test` 572 绿、fmt/clippy/xtask 全 0；host 仍 stub，未 cutover（B15）；cargo-deny 等未装 |
+| Rust 内核重写 | `core/crates/`＋`apps/`＋`xtask/`（上游 B M2，`9b3d7ba`） | D14 采纳 | partial | 账本 69/563 done；`cargo test` 572 绿、fmt/clippy/xtask 全 0；host 仍 stub，未 cutover（B15）；cargo-deny 等未装 |
 | 核心对话流 | `ui/Pane.vue`(491) + `ui/cards/` 32 个 `.vue` | 主干（原有） | done | 等待提示 `Await.vue` 已按基准接 retry（波次 7）；`SubagentGroup.vue`/`openCards.ts` 依赖 agent-runs 工作台（B10） |
 | 设置中心 | `Settings.vue`(286) + `sections/` 20 + `parts/` 48 + `registry.ts` | 波次 2 | done | 运行时重载按钮已接（波次 7）；`AuthorLine.vue` 冗余内联于 versions.vue（D13） |
 | Sidebar | `Sidebar.vue`(435) + `ui/sidebar/` 12 项 | 波次 2 | partial | 会话菜单只 rename/archive/delete；export/copy-info/move/move-to 子系统未移植（B14） |

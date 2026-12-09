@@ -158,9 +158,9 @@ reason table lives in the generated index.
 Within major version 2, the only permitted evolutions are: new optional fields, new enum values, and new methods. Existing required fields, directions, limits, error reasons, and semantics never change.
 
 The canonical schema, its SHA-256 hash, and the markdown index are generated
-by `reasonix_ext::protocolgen` (`crates/ext/src/protocolgen.rs`).
+by `reasonix_ext::protocolgen` (`core/crates/ext/src/protocolgen.rs`).
 
-- The Rust integration test `crates/ext/tests/protocolgen_rows.rs` round-trips
+- The Rust integration test `core/crates/ext/tests/protocolgen_rows.rs` round-trips
   `write` and `check` and rejects any byte drift; an accidental semantic change
   fails the test run.
 - There is no separate generator binary in the Rust tree. The former

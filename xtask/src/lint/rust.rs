@@ -21,7 +21,12 @@ const MAX_COMPLEXITY: usize = 24;
 /// A commented-out code block this many consecutive `//` lines long counts.
 const COMMENTED_CODE_BLOCK: usize = 2;
 
-const RUST_PREFIXES: [&str; 3] = ["crates/", "apps/", "desktop-tauri/src-tauri/"];
+const RUST_PREFIXES: [&str; 4] = [
+    "core/crates/",
+    "core/apps/",
+    "gui/apps/",
+    "gui/desktop-tauri/src-tauri/",
+];
 
 fn is_rust(rel: &str) -> bool {
     rel.ends_with(".rs")

@@ -2,7 +2,7 @@ VERSION := $(shell git describe --tags --always 2>/dev/null | sed 's/^studio-//'
 
 .PHONY: build fmt lint check test studio studio-tauri-test studio-tauri-check kernel-check hooks clean
 
-# The CLI is the Rust binary in apps/reasonix; there is no second language to
+# The CLI is the Rust binary in core/apps/reasonix; there is no second language to
 # build beside it.
 build:
 	cargo build --release -p reasonix
@@ -28,9 +28,9 @@ test:
 # Build Studio and launch it. The Tauri shell is the one this runs now that the
 # Vue port carries the product.
 studio:
-	pnpm -C desktop-tauri tauri dev
+	pnpm -C gui/desktop-tauri tauri dev
 
-# The Tauri shell is its own Cargo workspace and npm root under desktop-tauri/,
+# The Tauri shell is its own Cargo workspace and npm root under gui/desktop-tauri/,
 # invisible to the targets above. Its cargo target dir defaults off Desktop,
 # where the MSVC linker fails (D8050); CI's runner has no such restriction.
 TAURI_TARGET_DIR ?= $(HOME)/.cache/reasonix-rust-target-tauri
@@ -38,12 +38,13 @@ TAURI_TARGET_DIR ?= $(HOME)/.cache/reasonix-rust-target-tauri
 # The vitest suite carries the wire parity witness that pins src/port/wire.ts
 # to the generated eventwire manifest.
 studio-tauri-test:
-	cd desktop-tauri && pnpm install --frozen-lockfile && pnpm test
+	cd gui/desktop-tauri && pnpm install --frozen-lockfile && pnpm test
 
 studio-tauri-check:
-	CARGO_TARGET_DIR="$(TAURI_TARGET_DIR)" cargo check --manifest-path desktop-tauri/src-tauri/Cargo.toml
+	CARGO_TARGET_DIR="$(TAURI_TARGET_DIR)" cargo check --manifest-path gui/desktop-tauri/src-tauri/Cargo.toml
 
-# The Rust kernel workspace (crates/ + apps/ + xtask) shares the Tauri
+# The Rust kernel workspace (core/crates/ + core/apps/ + gui/apps/ + xtask)
+# shares the Tauri
 # target-dir-off-Desktop default; its gates are the parity ledger's evidence.
 KERNEL_TARGET_DIR ?= $(HOME)/.cache/reasonix-rust-target-kernel
 
@@ -60,4 +61,4 @@ hooks:
 	@echo "installed: core.hooksPath -> .githooks (pre-push runs fmt and clippy)"
 
 clean:
-	rm -rf target desktop-tauri/dist
+	rm -rf target gui/desktop-tauri/dist

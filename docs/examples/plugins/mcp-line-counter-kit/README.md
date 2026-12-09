@@ -160,7 +160,7 @@ errors.
 The example processes one newline-delimited request per line. The process
 exits with a stderr diagnostic when reading or writing the stream fails.
 
-The Rust host-side MCP lifecycle coverage lives in `crates/ext/tests` against
+The Rust host-side MCP lifecycle coverage lives in `core/crates/ext/tests` against
 an in-process peer; it does not bundle this example server. Verify this
 package's connection and tool call manually as described above.
 

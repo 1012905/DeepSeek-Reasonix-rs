@@ -1,7 +1,8 @@
 //! Crate dependency-direction enforcement (AGENTS.md 4.2, ADR-0001).
 //!
-//! "cargo xtask deps --check" walks every member manifest under "crates/"
-//! and "apps/", then verifies each internal edge against the allowed graph.
+//! "cargo xtask deps --check" walks every member manifest under "core/crates/",
+//! "core/apps/" and "gui/apps/", then verifies each internal edge against the
+//! allowed graph.
 //! It fails closed: a workspace package missing from the allowed map is an
 //! error, so new crates must be registered here and in ADR-0001 first.
 

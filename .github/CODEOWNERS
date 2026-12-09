@@ -39,3 +39,11 @@
 /scripts/verify-windows-authenticode.ps1  @esengine @SivanCola
 /scripts/verify-windows-package.ps1       @esengine @SivanCola
 /scripts/windows-signing-lib.ps1          @esengine @SivanCola
+
+# Product trees (docs/adr/0002). They carry the default pair for now: the move
+# named the trees, it did not decide who answers for each one.
+# `/tui` has no trailing slash on purpose — it is a submodule gitlink, and a
+# directory pattern matches no entry in the parent index.
+/core/                                    @esengine @SivanCola
+/gui/                                     @esengine @SivanCola
+/tui                                      @esengine @SivanCola

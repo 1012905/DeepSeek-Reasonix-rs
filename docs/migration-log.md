@@ -15,7 +15,7 @@ it. Newest wave last.
 ### Inventory
 
 - Trunk `C:\Users\10129\Desktop\Projects\DeepSeek-Reasonix-rs`: Go kernel complete,
-  Electron/React baseline complete, `desktop-tauri` Vue port at 196 `.vue` /
+  Electron/React baseline complete, `gui/desktop-tauri` Vue port at 196 `.vue` /
   736 `.ts` / 267 test files.
 - A `C:\Users\10129\Downloads\DeepSeek-Reasonix-rs\DeepSeek-Reasonix-rs`: a Gitee
   mirror three commits behind trunk's Tauri work. Diff shows only
@@ -28,11 +28,11 @@ it. Newest wave last.
 ### Baseline verification
 
 ```
-cd desktop-tauri && pnpm typecheck
+cd gui/desktop-tauri && pnpm typecheck
 $ vue-tsc -b --force
 (no diagnostics, exit 0)
 
-cd desktop-tauri && pnpm test
+cd gui/desktop-tauri && pnpm test
  Test Files  267 passed (267)
       Tests  1952 passed (1952)
    Duration  72.11s

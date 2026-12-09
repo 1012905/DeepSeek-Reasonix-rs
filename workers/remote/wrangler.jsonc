@@ -5,8 +5,8 @@
   "compatibility_date": "2026-10-01",
 
   "assets": {
-    // Built by `pnpm build` in desktop-tauri; dist/ is gitignored.
-    "directory": "../../desktop-tauri/dist",
+    // Built by `pnpm build` in gui/desktop-tauri; dist/ is gitignored.
+    "directory": "../../gui/desktop-tauri/dist",
     "not_found_handling": "single-page-application"
   },
 

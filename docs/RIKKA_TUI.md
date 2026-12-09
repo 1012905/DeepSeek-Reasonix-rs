@@ -41,7 +41,7 @@ git add tui
 
 ## Boundaries
 
-1. `crates/tui` (`reasonix-tui`) is a different thing: the kernel's own
+1. `core/crates/tui` (`reasonix-tui`) is a different thing: the kernel's own
    terminal frontend, still an empty placeholder. Nothing under `tui/` fills
    it, and nothing in the kernel reads `tui/`.
 2. No kernel gate scans `tui/`. `cargo xtask deps --check`, `cargo xtask lint`,

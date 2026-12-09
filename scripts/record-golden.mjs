@@ -2,7 +2,7 @@
 // reasonix-studio-host, spawn it under an isolated state home, read the launch
 // handshake from stdout,
 // replay each case through the loopback gate, and write normalized pairs to
-// crates/serve/fixtures/golden/manifest.json. The Rust serve crate replays the
+// core/crates/serve/fixtures/golden/manifest.json. The Rust serve crate replays the
 // same cases; a byte that differs fails.
 
 import { spawn, spawnSync } from "node:child_process";

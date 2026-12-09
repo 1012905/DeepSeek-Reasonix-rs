@@ -216,7 +216,7 @@ make studio
 
 各平台的 webview 依赖和 Linux 构建标签见 [Studio 构建指南](desktop/README.md#prerequisites)。
 
-#### Studio Tauri 外壳（desktop-tauri）
+#### Studio Tauri 外壳（gui/desktop-tauri）
 
 Tauri 外壳是目标桌面技术栈（Rust + Vue），过渡期与 Electron 外壳并存。需要
 Node 24+、pnpm 10 与稳定版 Rust 工具链；Linux 上 cargo 还需要 Tauri 系统库

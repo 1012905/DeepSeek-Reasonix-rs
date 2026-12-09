@@ -1,9 +1,9 @@
 //! Controller-port parity gate (audit B4).
 //!
 //! Replaces the retired `go/types` frontend-parity matrix. Host registrations
-//! are extracted from the `.route("...")` calls in `crates/serve/src`; the ports
+//! are extracted from the `.route("...")` calls in `core/crates/serve/src`; the ports
 //! the desktop shell actually calls are extracted from path literals in
-//! `desktop-tauri/src/port`. The gate reports host routes no frontend module
+//! `gui/desktop-tauri/src/port`. The gate reports host routes no frontend module
 //! drives (host minus frontend). The recorded baseline only shrinks: a newly
 //! undriven host route fails the gate; a baseline entry the frontend now drives
 //! is reported as reclaimable slack.
@@ -15,8 +15,8 @@ use std::process::ExitCode;
 
 use crate::manifest::repo_root;
 
-const HOST_DIR: &str = "crates/serve/src";
-const FRONTEND_DIR: &str = "desktop-tauri/src/port";
+const HOST_DIR: &str = "core/crates/serve/src";
+const FRONTEND_DIR: &str = "gui/desktop-tauri/src/port";
 const BASELINE: &str = "xtask/port-parity-baseline.json";
 
 /// Strip a literal query string from an already interpolation-cleaned segment.

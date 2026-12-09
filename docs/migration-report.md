@@ -47,7 +47,7 @@ reviewed: 2026-11-20
 | token 模式 query 凭据 | 302 清参 + cookie；safeRedirectTarget 消毒 | 同上 | ✓ | — |
 | hostGuard | 421 `serve.host_rejected`（allowlist） | 同上 | ✓* | wildcard bind 的接口地址展开未实现，fail-closed（ROUTE-012 wip） |
 | 监听 | ReadHeaderTimeout 10s / IdleTimeout 120s / drain 10s / ErrServerClosed→nil | listen.rs 同值；shutdown 信号即关空闲连接（hyper-util GracefulShutdown，审查 m-3 修正） | ✓ | idle 检查粒度 10s 轮询（近似） |
-| FindPage | 显式 dir 必须 index.html → exe 旁 → `../desktop-tauri/dist`、`desktop-tauri/dist` → None | 同序（page.rs 测试 + 冒烟命中真实 dist） | ✓ | 契约文档 §3 的候选路径陈旧 → BREAK-002；条件请求（If-Modified-Since/Range）未实现（n-3/n-4 注记） |
+| FindPage | 显式 dir 必须 index.html → exe 旁 → `../gui/desktop-tauri/dist`、`gui/desktop-tauri/dist` → None | 同序（page.rs 测试 + 冒烟命中真实 dist） | ✓ | 契约文档 §3 的候选路径陈旧 → BREAK-002；条件请求（If-Modified-Since/Range）未实现（n-3/n-4 注记） |
 | withPage 文件优先 + content-type 表 | page.go:64-69 固定表 | 同上 | ✓ | — |
 | `/rt/{id}/` 未知 | 404 `request.not_found {kind:"runtime", name:id}` | 同上 | ✓ | — |
 | routeDefault | 无 runtime → 503 `hub.no_runtime_open`；GET / + page + 已认证 → 页面 | 同上（冒烟：/sessions 与 /events 落 503，/ 落页面） | ✓ | 审查 M-1 修正：`/sessions` 从 hub 层移除 |
@@ -165,7 +165,7 @@ reviewed: 2026-11-20
 1. 无 cookie GET / → **403 `loopback.unauthorized`**（信封逐字节）
 2. 错 Host → **403 `loopback.host_rejected`**
 3. 无 Origin 变更 → **403 `loopback.origin_rejected`**
-4. 带 cookie GET / → **200**（FindPage 命中 `desktop-tauri/dist` 真实 Vue 页）
+4. 带 cookie GET / → **200**（FindPage 命中 `gui/desktop-tauri/dist` 真实 Vue 页）
 5. GET /tree → **200 `[]`**（空状态家）
 6. GET /sessions → **503 `hub.no_runtime_open`**（M-1 修正后，与 Go hub 拓扑一致）
 7. GET /events → **503 `hub.no_runtime_open`**
@@ -198,22 +198,22 @@ config 全键面、cutover（B-017）。
 
 | Go 源 | Rust 侧 | 状态 |
 |---|---|---|
-| internal/contract/config/{load*,serve*,desktop*,storage_roots,expand*,auto workspace} | crates/config/src/{load,serve,desktop,paths}.rs | 子集 done（CONFIG-001/002/003/004/008/022/035 wip） |
-| internal/base/fileutil + paths 的用户配置链 | crates/config/src/paths.rs（user_config_path/reasonix_home_dir） | PATHS-005 主体 |
-| internal/state/workspacelist/list.go | crates/session/src/workspacelist.rs | done（读侧） |
-| internal/frontend/serve/hub_tree.go（读侧）+ hub.go（findSession/publish 键） | crates/session/src/{tree,listing,hub}.rs | done（读侧） |
-| internal/frontend/serve/sessions_list.go + session_content.go（modified） | crates/session/src/listing.rs | done（读侧） |
-| internal/frontend/serve/{loopback,host_guard,launch_token,auth}.go | crates/serve/src/{gate,auth}.rs | done（裁剪：password/device） |
-| internal/frontend/serve/fail.go + refuse_common.go | crates/serve/src/refuse.rs | done |
-| internal/frontend/serve/listen.go | crates/serve/src/listen.rs | done |
-| internal/frontend/serve/page.go | crates/serve/src/page.rs | done（条件请求未迁） |
-| internal/frontend/serve/broadcaster.go + eventstream.go | crates/serve/src/{broadcaster,eventstream}.rs | done（裁剪：mux/定价边状态） |
-| internal/frontend/serve/serve.go + hub.go（路由面/middleware） | crates/serve/src/router.rs | 子集（hub 级 5 路由 + per-runtime 集） |
-| internal/frontend/serve/sessions_list.go（Server 位） | crates/serve/src/router.rs::session_routes | done（per-runtime 位） |
-| cmd/reasonix-studio-host/main.go + startup.go + owner.go + launchroot.go | apps/reasonix-studio-host/src/* + crates/assembly/src/host.rs | 启动面 done（平台机器未迁） |
-| internal/platform/instanceid | crates/assembly/src/host.rs（instance_id_*） | done（canonicalize 窄化，OPEN_QUESTIONS §8） |
-| internal/contract/config.Load（host 视角） | crates/serve/src/boot.rs::load_config | done（审查 M-2 修正后语义对齐） |
-| （未迁移）internal/{model,runtime,tools,safety,ext,platform,frontend/{cli,tui,acp}}、assembly/boot 全量 | crates/{provider,agent,tools,safety,ext,platform,tui,acp,assembly}（骨架） | 后续波次（backlog B-007..B-015） |
+| internal/contract/config/{load*,serve*,desktop*,storage_roots,expand*,auto workspace} | core/crates/config/src/{load,serve,desktop,paths}.rs | 子集 done（CONFIG-001/002/003/004/008/022/035 wip） |
+| internal/base/fileutil + paths 的用户配置链 | core/crates/config/src/paths.rs（user_config_path/reasonix_home_dir） | PATHS-005 主体 |
+| internal/state/workspacelist/list.go | core/crates/session/src/workspacelist.rs | done（读侧） |
+| internal/frontend/serve/hub_tree.go（读侧）+ hub.go（findSession/publish 键） | core/crates/session/src/{tree,listing,hub}.rs | done（读侧） |
+| internal/frontend/serve/sessions_list.go + session_content.go（modified） | core/crates/session/src/listing.rs | done（读侧） |
+| internal/frontend/serve/{loopback,host_guard,launch_token,auth}.go | core/crates/serve/src/{gate,auth}.rs | done（裁剪：password/device） |
+| internal/frontend/serve/fail.go + refuse_common.go | core/crates/serve/src/refuse.rs | done |
+| internal/frontend/serve/listen.go | core/crates/serve/src/listen.rs | done |
+| internal/frontend/serve/page.go | core/crates/serve/src/page.rs | done（条件请求未迁） |
+| internal/frontend/serve/broadcaster.go + eventstream.go | core/crates/serve/src/{broadcaster,eventstream}.rs | done（裁剪：mux/定价边状态） |
+| internal/frontend/serve/serve.go + hub.go（路由面/middleware） | core/crates/serve/src/router.rs | 子集（hub 级 5 路由 + per-runtime 集） |
+| internal/frontend/serve/sessions_list.go（Server 位） | core/crates/serve/src/router.rs::session_routes | done（per-runtime 位） |
+| cmd/reasonix-studio-host/main.go + startup.go + owner.go + launchroot.go | gui/apps/reasonix-studio-host/src/* + core/crates/assembly/src/host.rs | 启动面 done（平台机器未迁） |
+| internal/platform/instanceid | core/crates/assembly/src/host.rs（instance_id_*） | done（canonicalize 窄化，OPEN_QUESTIONS §8） |
+| internal/contract/config.Load（host 视角） | core/crates/serve/src/boot.rs::load_config | done（审查 M-2 修正后语义对齐） |
+| （未迁移）internal/{model,runtime,tools,safety,ext,platform,frontend/{cli,tui,acp}}、assembly/boot 全量 | core/crates/{provider,agent,tools,safety,ext,platform,tui,acp,assembly}（骨架） | 后续波次（backlog B-007..B-015） |
 
 ## 9. 偏离 idiomatic Rust 或偏离原行为的地方及理由
 
@@ -226,7 +226,7 @@ config 全键面、cutover（B-017）。
 | hyper-util GracefulShutdown + 轮询 idle 看门狗替代 Go net/http 内建 | Rust HTTP 栈差异；语义对齐（10s header / 120s idle / 10s drain，m-3 修正后空闲连接随信号关闭） |
 | transport 帧（watermark/gap）以 Event{kind} 建模而非独立类型 | 线上字节与 Go 完全一致（审查 n-6）；两建模形状等价 |
 | 手写 hex / 常量时间比较 / CatchPanicLayer 而非引依赖 | 供应链政策：最小依赖面（tech-choice.md） |
-| FindPage 以 Go 源为准（desktop-tauri/dist）而非契约文档 | oracle 优先级：源>文档；BREAK-002 记录 |
+| FindPage 以 Go 源为准（gui/desktop-tauri/dist）而非契约文档 | oracle 优先级：源>文档；BREAK-002 记录 |
 
 ## 10. 被改写的部署/配置资产清单
 
@@ -250,7 +250,7 @@ config 全键面、cutover（B-017）。
 6. 握手凭据随机源 = 已冻结的 getrandom + 手写 hex。
 7. 租约分类窄化（IsTerminal 近似）。
 8. instance-id canonicalize 窄化。
-9. **并行会话事件**：工作树出现另一会话的未提交改动（desktop-tauri remote/share +
+9. **并行会话事件**：工作树出现另一会话的未提交改动（gui/desktop-tauri remote/share +
    Go share 面）；一次 `git add -A` 卷入后已 `git reset --soft` 拆分、内容零改动原样保留；
    此后本迁移只用显式路径 add。
 
@@ -351,11 +351,11 @@ MCP bind、target access、peer/settings/elicit 等 trait 锚位随签名留注�
 
 | Go | Rust |
 |---|---|
-| internal/contract/tool/{tool,registry*,replace_prefix,withdrawn,disabled_*,held_mcp}.go | crates/tools/src/{abi,registry,withdrawn}.rs + tests/registry_policy.rs |
-| internal/contract/tool/{arguments,shell_execution,refusal,blocked,invoke,provenance,roots,reach,contract}.go | crates/tools/src/{arguments,shell,refusal,invoke,provenance,roots}.rs + schema.rs |
-| internal/contract/permrule/permrule.go | crates/safety/src/permission/permrule.rs |
-| internal/safety/permission/{permission,verdict,gate,write_fence,rule_*,subject,session_grant_valid,origin_ctx,policy_options}.go | crates/safety/src/permission/{policy,gate,write_fence,decision,session_grant_valid}.rs |
-| internal/safety/permission/{inline_code(→shellsafe),bash_approval 纯 argv 半}.go | crates/safety/src/permission/{inline_code,bash}.rs |
+| internal/contract/tool/{tool,registry*,replace_prefix,withdrawn,disabled_*,held_mcp}.go | core/crates/tools/src/{abi,registry,withdrawn}.rs + tests/registry_policy.rs |
+| internal/contract/tool/{arguments,shell_execution,refusal,blocked,invoke,provenance,roots,reach,contract}.go | core/crates/tools/src/{arguments,shell,refusal,invoke,provenance,roots}.rs + schema.rs |
+| internal/contract/permrule/permrule.go | core/crates/safety/src/permission/permrule.rs |
+| internal/safety/permission/{permission,verdict,gate,write_fence,rule_*,subject,session_grant_valid,origin_ctx,policy_options}.go | core/crates/safety/src/permission/{policy,gate,write_fence,decision,session_grant_valid}.rs |
+| internal/safety/permission/{inline_code(→shellsafe),bash_approval 纯 argv 半}.go | core/crates/safety/src/permission/{inline_code,bash}.rs |
 | internal/safety/permission/bash_{approval,decompose,readonly,redirect}.go AST 半 | 锚位：BashAnalysis seam + bash_anchors（8 #[ignore]） |
 
 ## 4. 累计状态（波次 17+18）

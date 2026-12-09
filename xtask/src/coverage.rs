@@ -228,16 +228,16 @@ mod tests {
 
     fn sample_lcov() -> &'static str {
         "\
-SF:/repo/crates/safety/src/sandbox.rs
+SF:/repo/core/crates/safety/src/sandbox.rs
 DA:1,1
 DA:2,0
 DA:3,1
 end_of_record
-SF:/repo/crates/platform/src/config.rs
+SF:/repo/core/crates/platform/src/config.rs
 DA:1,1
 DA:2,1
 end_of_record
-SF:/repo/crates/ext/src/adapters.rs
+SF:/repo/core/crates/ext/src/adapters.rs
 DA:1,0
 end_of_record"
     }
@@ -245,7 +245,9 @@ end_of_record"
     #[test]
     fn parse_lcov_counts_hits_per_file() {
         let files = parse_lcov(sample_lcov());
-        let safety = files.get("/repo/crates/safety/src/sandbox.rs").unwrap();
+        let safety = files
+            .get("/repo/core/crates/safety/src/sandbox.rs")
+            .unwrap();
         assert_eq!(safety.total, 3);
         assert_eq!(safety.covered, 2);
         assert!((safety.line_pct() - 2.0 / 3.0 * 100.0).abs() < 1e-9);
@@ -254,7 +256,7 @@ end_of_record"
     #[test]
     fn aggregate_groups_by_subtree() {
         let files = parse_lcov(sample_lcov());
-        let platform = aggregate(&files, "crates/platform/src");
+        let platform = aggregate(&files, "core/crates/platform/src");
         assert_eq!(platform.total, 2);
         assert_eq!(platform.covered, 2);
     }
@@ -265,14 +267,14 @@ end_of_record"
         baseline.insert(
             "reasonix-safety".to_string(),
             BaselineEntry {
-                path: "crates/safety/src".to_string(),
+                path: "core/crates/safety/src".to_string(),
                 line_pct: 90.0,
             },
         );
         baseline.insert(
             "reasonix-platform".to_string(),
             BaselineEntry {
-                path: "crates/platform/src".to_string(),
+                path: "core/crates/platform/src".to_string(),
                 line_pct: 50.0,
             },
         );
@@ -288,7 +290,7 @@ end_of_record"
         baseline.insert(
             "reasonix-ext".to_string(),
             BaselineEntry {
-                path: "crates/ext/src".to_string(),
+                path: "core/crates/ext/src".to_string(),
                 line_pct: 50.0,
             },
         );

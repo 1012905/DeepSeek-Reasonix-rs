@@ -11,7 +11,12 @@ use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
-const RUST_PREFIXES: [&str; 3] = ["crates/", "apps/", "desktop-tauri/src-tauri/"];
+const RUST_PREFIXES: [&str; 4] = [
+    "core/crates/",
+    "core/apps/",
+    "gui/apps/",
+    "gui/desktop-tauri/src-tauri/",
+];
 
 #[derive(Default, Clone, Copy)]
 struct Counts {

@@ -14,9 +14,9 @@ reviewed: 2026-11-20
 
 ## 切片边界
 
-### Agent-ToolAbi（crates/tools）
+### Agent-ToolAbi（core/crates/tools）
 
-Go `internal/contract/tool` 全量接口面 → `crates/tools::abi`（或按模块拆 tools::registry 等）：
+Go `internal/contract/tool` 全量接口面 → `core/crates/tools::abi`（或按模块拆 tools::registry 等）：
 - TOOL-001：`Tool` trait（Name/Description/Schema/Execute/ReadOnly）+ 可选能力 trait
   （ContextualTool/ContextualReasoner/Previewer/WritePathResolver/ReadPathResolver/
   ReadRefusalFormatter/SequentialTool/TargetAccessCheck）——Go 的 type-assertion 可选
@@ -34,10 +34,10 @@ Go `internal/contract/tool` 全量接口面 → `crates/tools::abi`（或按模�
 对照：`docs/contracts/tools.md` §1.1-§1.16（已冻结）+ Go 源 `internal/contract/tool/*.go`
 （含 *_test.go 的 oracle：contract_test/invoke_test/goal_test/arguments_test 等逐用例）。
 
-### Agent-Permission（crates/safety）
+### Agent-Permission（core/crates/safety）
 
-Go `internal/safety/permission` 判定核 → `crates/safety::permission`：
-- permrule 语法（48 行，`crates/safety::permission::permrule` 或独立小模块）：
+Go `internal/safety/permission` 判定核 → `core/crates/safety::permission`：
+- permrule 语法（48 行，`core/crates/safety::permission::permrule` 或独立小模块）：
   `Rule{Tool,Subject,Literal}` + Parse 三形态（"Tool"、"Tool(glob)"、legacy "Tool=literal"）
 - Decision 三态（Allow/Ask/Deny）+ ParseDecision（unknown/empty→Ask 保守）
 - Policy：纯规则求值（无 I/O）——优先级/首匹配/写篱笆（write_fence）/subject 匹配
@@ -51,7 +51,7 @@ Go `internal/safety/permission` 判定核 → `crates/safety::permission`：
 
 ## 冻结边界（两 Agent 共同）
 
-- crates/tools 与 crates/safety 的对外签名在本文件 + 各自 profile 中冻结；
+- core/crates/tools 与 core/crates/safety 的对外签名在本文件 + 各自 profile 中冻结；
   互相不得依赖（tools 可依赖 safety，safety 不得依赖 tools——xtask policy 线）
 - 不改根 Cargo.toml（workspace 依赖已够：serde/serde_json/thiserror/tokio/tracing/
   regex/tempfile/criterion；若需 shell 语义扩展，core::shellparse 只读复用）

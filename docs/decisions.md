@@ -25,8 +25,8 @@ reviewed: 2026-11-17
 | B | 无 | 无 | 无 | 25 个 `.rs` / 1585 行，M0 骨架 |
 
 ```
-cd desktop-tauri && ./node_modules/.bin/vue-tsc -b --force   # exit 0
-cd desktop-tauri && ./node_modules/.bin/vitest run            # 284 files, 2140 tests passed
+cd gui/desktop-tauri && ./node_modules/.bin/vue-tsc -b --force   # exit 0
+cd gui/desktop-tauri && ./node_modules/.bin/vitest run            # 284 files, 2140 tests passed
 ```
 
 A 是同一仓库的 Gitee 快照，tip 为 `3b0695c28`，建立在 `f2c82c2b6` 之上；而
@@ -45,15 +45,15 @@ B 只有一条提交 `87bfa14`（M0 骨架），ledger 从 `CLI-004` 起是 `tod
 | A 独有文件 | 处置 |
 |---|---|
 | `desktop/frontend-next/src/ui/SidebarNav.tsx` | 只作 Vue `Sidebar` 的参考，不复制 |
-| `desktop-tauri/src/port/wire.parity.test.ts` | 只看其线缆对等思路，对着新面重写属后续任务（B4） |
-| `desktop-tauri/src/App.vue` | 已被 `ui/App.vue` 取代 |
-| `desktop-tauri/src/stores/kernel.ts` | 已被 `state/*` 取代 |
+| `gui/desktop-tauri/src/port/wire.parity.test.ts` | 只看其线缆对等思路，对着新面重写属后续任务（B4） |
+| `gui/desktop-tauri/src/App.vue` | 已被 `ui/App.vue` 取代 |
+| `gui/desktop-tauri/src/stores/kernel.ts` | 已被 `state/*` 取代 |
 | `.github/workflows/v1-maintenance-schedule.yml` | v1 线已退役，不吸收 |
 
 **依据**：这就是完整的 A 独有集合 —— 实测而非估计，`diff -rq` 正好报 5 条，
 `stores/` 一行展开为 `stores/kernel.ts` 一个文件。
 
-A 的 `desktop-tauri` 是主干自身工作的更早状态：其 `src` 只有 5 个文件，主干同名目录
+A 的 `gui/desktop-tauri` 是主干自身工作的更早状态：其 `src` 只有 5 个文件，主干同名目录
 有 1210 个。覆盖即回归，所以不做任何目录级复制。
 
 ## D3 —— B 如何吸收
@@ -85,7 +85,7 @@ archive. Do not add `archive/` directories」，与本条要建的归档目录�
 
 **问题**：哪个是产品壳。
 
-**裁决**：`desktop-tauri` 是产品壳。Electron 作为可用参考留在树里，直到 Tauri 壳达到
+**裁决**：`gui/desktop-tauri` 是产品壳。Electron 作为可用参考留在树里，直到 Tauri 壳达到
 对等后才退役 —— 对等之前绝不删除，也绝不被 Tauri 构建加载。
 
 **依据**：`src-tauri/tauri.conf.json` 已声明 Tauri 2
@@ -107,7 +107,7 @@ archive. Do not add `archive/` directories」，与本条要建的归档目录�
 引入 router 会给「当前画哪一屏」造出第二个真相源。Pinia 会与现有 `state/` 模块重复，
 而原项目用的是模块 hook，不是 store 库。
 
-**一处诚实脚注（实测）**：`pinia ^3.0.0` 仍列在 `desktop-tauri/package.json` 的
+**一处诚实脚注（实测）**：`pinia ^3.0.0` 仍列在 `gui/desktop-tauri/package.json` 的
 dependencies 里，但 `grep -rn pinia src/` 返回空 —— 没有 import、没有 `defineStore`、
 没有调用点。它是死重量，不是第二层状态。删它本是一行清理，但实测被 lock 脱钩挡住
 （`pnpm-lock.yaml` 仍停在 4 依赖时代，重对齐会剪 naive-ui、bump 补丁版，远超删 pinia），
@@ -388,7 +388,7 @@ macOS/Linux 子 WebView 与拖放未在本机运行 —— 这些标 partial，�
 
 **问题**：D3 拒绝合入 B 的 crates，理由是「避免一个仓库放两个内核」。但主干自身的
 `docs/RUST_MIGRATION.md`（reviewed 2026-11-13）早已把 Go→Rust 内核重写列为既定方向，
-A 谱系的 `crates/` 就是它的起步（10 个 crate 里 9 个是 1 行 stub，仅 `contract` 有
+A 谱系的 `core/crates/` 就是它的起步（10 个 crate 里 9 个是 1 行 stub，仅 `contract` 有
 2016 行实代码）。所以「两个内核」的张力其实是 A 谱系与 B 谱系之争，而非「要不要 Rust
 内核」。用户裁决（2026-11-18）：**采纳 B 的内核重写方向，但用上游最新版**
 （Gitee `rikkarikka/reasonix-studio-rs` main，HEAD `9b3d7ba`，M2），不是本地陈旧 B
@@ -397,7 +397,7 @@ A 谱系的 `crates/` 就是它的起步（10 个 crate 里 9 个是 1 行 stub�
 **裁决**：以上游 B（M2，87 个 `.rs`／33 751 行，账本 563 行＝69 done／1 wip／493 todo）
 作为 `RUST_MIGRATION.md` 的**唯一 Rust 内核实现**，取代 A 谱系的停放骨架。Go 内核、
 Tauri 壳、Vue 前端**保持 live**（RUST_MIGRATION 决策 5「两栈共存至 parity 签收」）。
-**不做 cutover**：`apps/reasonix-studio-host` 仍是 stub（每次调用 exit 2，HOST 行在 M4），
+**不做 cutover**：`gui/apps/reasonix-studio-host` 仍是 stub（每次调用 exit 2，HOST 行在 M4），
 Rust 内核远未对等，Go host 仍是实际后端。
 
 **合并裁决（按模块/文件择优并留痕，非整目录覆盖）**：
@@ -407,7 +407,7 @@ Rust 内核远未对等，Go host 仍是实际后端。
 | A 的 9 个 stub crate（base/boot/model/runtime/safety/serve/session/state/tools） | 由 B 的真实 crate 取代 | B 同方向且远更成熟；A 仅 1 行 doc |
 | A `contract` 的 eventwire（+golden manifest+parity 测试）/pricing/agentgraph/delivery/surfacespec | **保留**，并入 B 的 `reasonix-contract` | B 账本 SSE-004 eventwire 仍 todo，A 的 golden 门领先；两 crate 模块名零冲突，A 模块仅用 serde/std、无 unsafe、`crate::` 只引这 5 个模块 |
 | B 的 apps/xtask/Cargo.toml/Cargo.lock/clippy.toml/deny.toml/rustfmt.toml/rust-toolchain.toml/.cargo | 采纳 | 内核工作区本体 |
-| 根 `Cargo.toml` | 采纳 B 的，**加 `exclude = ["desktop-tauri/src-tauri"]`** | 壳保持独立工作区，其依赖图不进内核 Cargo.lock |
+| 根 `Cargo.toml` | 采纳 B 的，**加 `exclude = ["gui/desktop-tauri/src-tauri"]`** | 壳保持独立工作区，其依赖图不进内核 Cargo.lock |
 | B 的 docs/contracts、docs/parity/LEDGER.md、docs/adr/0001 | 采纳为 trunk **live** 文档 | 冻结契约＋验收账本＋crate 布局裁决 |
 | B 的 AGENTS.md / README.md | 存为 `docs/kernel-rs/`（provenance） | trunk 根 AGENTS.md/README.md/REASONIX.md 是 Go 内核 standing instructions，**不覆盖** |
 | 根 rust-version | 1.85 → 1.99.1（B 的 pin，本机已装） | 壳 rust-version=1.90 ≤ 1.99.1，edition 2024 兼容 |
@@ -520,14 +520,14 @@ Rust 和 Go 共存）」。窗口由用户在本机终端验证可打开（B1 �
   - `desktop/cmd/studio-manifest` → `cmd/studio-manifest`（连同 `arch.json` 与其 gate 测试）。
   - `trace_readings.json` → `internal/frontend/serve/testdata/`（Go 测试从 git 历史恢复）。
 - **门禁跟随（Go 工具必要改动，非内核行为）**：
-  - wire-parity 的 TS 镜像常量改指 `desktop-tauri/src/port`；tag parity → `state/session.ts`。
-  - route-parity 读 `desktop-tauri/vite.config.ts`；repolint `stylesDir`/size 豁免/layer host 随迁。
+  - wire-parity 的 TS 镜像常量改指 `gui/desktop-tauri/src/port`；tag parity → `state/session.ts`。
+  - route-parity 读 `gui/desktop-tauri/vite.config.ts`；repolint `stylesDir`/size 豁免/layer host 随迁。
   - `baseline.json` 一次受控 `-update -allow-widen`（+141/−78：回收 desktop 条目、记录既有 docs
     债务与 Vue 样式表计数）。
-  - Go 侧对等测试与 `serve/page.go` 开发回退路径重指 `desktop-tauri`（15 个文件，含注释镜像路径）。
+  - Go 侧对等测试与 `serve/page.go` 开发回退路径重指 `gui/desktop-tauri`（15 个文件，含注释镜像路径）。
 - **配置/CI**：
   - `ci.yml` 去 desktop job/过滤/交叉腿与 gofmt 排除。
-  - `dependabot` 换 `desktop-tauri`（npm）与 `desktop-tauri/src-tauri`（cargo）。
+  - `dependabot` 换 `gui/desktop-tauri`（npm）与 `gui/desktop-tauri/src-tauri`（cargo）。
   - `labeler`/`CODEOWNERS`/`.gitattributes`/`.gitignore`（Wails 块、desktop env）清理。
   - `make studio` 已切 Tauri、`make test` 跑 Tauri 套件。
 - **打包**：`bundle.active=true`（targets all、四套图标）。

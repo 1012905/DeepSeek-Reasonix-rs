@@ -43,10 +43,10 @@ only ones that needed a decision.
 
 | Group | Files | Disposition |
 |---|---|---|
-| `internal/frontend/serve/login.html` | 1 | DELETE: byte-identical copy already embedded by `crates/serve/src/password.rs` |
-| `internal/frontend/serve/logo-wordmark.svg` | 1 | DELETE: byte-identical copy at `desktop-tauri/src/assets/` |
-| `internal/frontend/serve/testdata/trace_readings.json` | 1 | DELETE: byte-identical copy at `desktop-tauri/src/e2e/fixtures/` |
-| `internal/contract/agentcomposition/{builtins,builtin-revisions}.json` | 2 | DELETE: byte-identical copies at `crates/contract/src/agentcomposition/`; desktop imports were repointed there |
+| `internal/frontend/serve/login.html` | 1 | DELETE: byte-identical copy already embedded by `core/crates/serve/src/password.rs` |
+| `internal/frontend/serve/logo-wordmark.svg` | 1 | DELETE: byte-identical copy at `gui/desktop-tauri/src/assets/` |
+| `internal/frontend/serve/testdata/trace_readings.json` | 1 | DELETE: byte-identical copy at `gui/desktop-tauri/src/e2e/fixtures/` |
+| `internal/contract/agentcomposition/{builtins,builtin-revisions}.json` | 2 | DELETE: byte-identical copies at `core/crates/contract/src/agentcomposition/`; desktop imports were repointed there |
 | Package testdata (`assembly/boot`, `contract/config`, `ext/extension`, `ext/installsource`, `ext/market`, `frontend/cli`, `model/openai`, `platform/browser`, `platform/computer`, `platform/lsp`, `runtime/agent/perseveration`, `tools/builtin`) | 37 | DELETE: fixtures of deleted Go tests; no Rust, desktop, script or workflow reader |
 | Nine theme JSONs and twelve `*.webp` assets under `ext/theme/builtin/` | 21 | DELETE: prose-only documentation subject; the two themes the desktop mock does read were relocated by the asset PR |
 | `ext/skill/builtincontent/reasonix-guide/SKILL.md` | 1 | DELETE: recorded capability gap below |
@@ -58,7 +58,7 @@ only ones that needed a decision.
 
 | Group | Files | Disposition |
 |---|---|---|
-| `cmd/reasonix`, `cmd/reasonix-studio-host` | 125 `.go` | DELETE: the Rust CLI is `apps/reasonix`; the Tauri host is built by `cargo build -p reasonix-studio-host` from `desktop-tauri/tools/build-host.mjs` |
+| `cmd/reasonix`, `cmd/reasonix-studio-host` | 125 `.go` | DELETE: the Rust CLI is `core/apps/reasonix`; the Tauri host is built by `cargo build -p reasonix-studio-host` from `gui/desktop-tauri/tools/build-host.mjs` |
 | `cmd/e2ebench` and its two goldens | `.go` + 2 | DELETE: Go-only A/B harness; no Rust runner reads the goldens |
 | `cmd/studio-manifest` and `arch.json` | `.go` + 1 | DELETE: the release manifest generator is ported to the Rust CLI in this change (see below) |
 
@@ -112,8 +112,8 @@ them restores them deliberately.
 ## Capability gaps this change records rather than hides
 
 - **Coverage floors.** `covergate` held floors on sensitive packages; no Rust
-  coverage gate exists. The follow-up is a gate over `crates/safety`,
-  `crates/platform` and `crates/ext`.
+  coverage gate exists. The follow-up is a gate over `core/crates/safety`,
+  `core/crates/platform` and `core/crates/ext`.
 - **Wire manifest regeneration.** The manifest stays and its parity tests stay;
   regenerating it after a wire change needs a Rust generator.
 - **Frontend parity.** Retired `go/types` analysis, unchanged from

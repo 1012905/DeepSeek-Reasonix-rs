@@ -13,12 +13,12 @@ the port follows. It is not a schedule; the phases live in the task list, this
 file holds what must stay true while they execute.
 
 > **Implementation adopted (D14, 2026-11-18):** the concrete Rust kernel is
-> upstream B (Gitee `rikkarikka/reasonix-studio-rs`, M2), merged into `crates/`
+> upstream B (Gitee `rikkarikka/reasonix-studio-rs`, M2), merged into `core/crates/`
 > + `apps/` + `xtask/`. Its crate layout (`docs/adr/0001`) refines the mapping
 > below; its frozen wire contracts live in `docs/contracts` and its acceptance
 > ledger in `docs/parity/LEDGER.md`. The Go kernel stays the live backend until
 > parity sign-off (decision 5). The earlier A-lineage skeleton is superseded;
-> its `contract` eventwire/pricing golden slices are preserved in `crates/contract`.
+> its `contract` eventwire/pricing golden slices are preserved in `core/crates/contract`.
 
 ## Decisions
 
@@ -96,7 +96,7 @@ grown when an invariant earns a gate, not up front.
 
 ### 5. Both stacks coexist until parity sign-off
 
-The new stack lives in `crates/` (kernel workspace) and `desktop-tauri/`
+The new stack lives in `core/crates/` (kernel workspace) and `gui/desktop-tauri/`
 (shell + frontend). The Go kernel, the Electron shell and `frontend-next`
 stay runnable the whole time; nothing is deleted before the parity checklist
 passes and a real end-to-end task has been driven through the new stack.
@@ -108,7 +108,7 @@ spawns it under an isolated state home, reads the launch handshake from stdout
 (`{version, origin, token}`, version 1), and replays each case through the
 loopback gate.
 
-Fixtures live in `crates/serve/fixtures/golden/manifest.json`, one object per
+Fixtures live in `core/crates/serve/fixtures/golden/manifest.json`, one object per
 case: the request (method, path, headers, body) and the response (status,
 headers, body), or the first SSE frames.
 
@@ -129,7 +129,7 @@ set, which grows per layer.
 
 ```
 ┌───────────────────────────────────────────────────────────────┐
-│  desktop-tauri renderer (Vue 3 + Naive UI, Vite)              │
+│  gui/desktop-tauri renderer (Vue 3 + Naive UI, Vite)          │
 │    fetch("/…") · EventSource("/events")                       │
 └───────────────▲────────────────────────────┬──────────────────┘
                 │ HTTP + SSE over 127.0.0.1  │ Tauri IPC:
@@ -141,7 +141,8 @@ set, which grows per layer.
 └───────────────▲───────────────────────────────────────────────┘
                 │ spawns, holds the lease
 ┌───────────────┴───────────────────────────────────────────────┐
-│  reasonix-studio-host (Rust bin, apps/reasonix-studio-host)   │
+│  reasonix-studio-host (Rust bin)                              │
+│    gui/apps/reasonix-studio-host                              │
 │    assembly::Build → session::Controller                      │
 │    (same assembly shape the Go CLI uses)                      │
 │    + serve (HTTP/SSE, loopback gate)                          │
@@ -153,30 +154,30 @@ one writer — the kernel — as before.
 
 ## Layer mapping
 
-Upstream B's crate layout (`docs/adr/0001`); `crates/testkit` is test-only.
+Upstream B's crate layout (`docs/adr/0001`); `core/crates/testkit` is test-only.
 
 | Go | Rust |
 | --- | --- |
-| `internal/base/*` | `crates/core` |
-| `internal/contract/*` | `crates/contract` |
-| `internal/state/*` | `crates/state` |
-| `internal/safety/*` | `crates/safety` |
-| `internal/model/*` | `crates/provider` |
-| `internal/tools/*` | `crates/tools` |
-| `internal/runtime/*` | `crates/agent` |
-| `internal/session/control` | `crates/session` |
-| `internal/frontend/serve` | `crates/serve` |
-| `internal/frontend/cli` | `crates/cli` |
-| `internal/frontend/tui` | `crates/tui` |
-| `internal/frontend/acp` | `crates/acp` |
-| `internal/assembly/boot` | `crates/assembly` |
-| `internal/ext/*` | `crates/ext` |
-| `internal/platform/*` | `crates/platform` |
-| config schema | `crates/config` |
-| `cmd/reasonix` | `apps/reasonix` |
-| `cmd/reasonix-studio-host` | `apps/reasonix-studio-host` |
-| `desktop/electron` | `desktop-tauri` (Tauri 2, Rust) |
-| `desktop/frontend-next` | `desktop-tauri` (Vue 3) |
+| `internal/base/*` | `core/crates/core` |
+| `internal/contract/*` | `core/crates/contract` |
+| `internal/state/*` | `core/crates/state` |
+| `internal/safety/*` | `core/crates/safety` |
+| `internal/model/*` | `core/crates/provider` |
+| `internal/tools/*` | `core/crates/tools` |
+| `internal/runtime/*` | `core/crates/agent` |
+| `internal/session/control` | `core/crates/session` |
+| `internal/frontend/serve` | `core/crates/serve` |
+| `internal/frontend/cli` | `core/crates/cli` |
+| `internal/frontend/tui` | `core/crates/tui` |
+| `internal/frontend/acp` | `core/crates/acp` |
+| `internal/assembly/boot` | `core/crates/assembly` |
+| `internal/ext/*` | `core/crates/ext` |
+| `internal/platform/*` | `core/crates/platform` |
+| config schema | `core/crates/config` |
+| `cmd/reasonix` | `core/apps/reasonix` |
+| `cmd/reasonix-studio-host` | `gui/apps/reasonix-studio-host` |
+| `desktop/electron` | `gui/desktop-tauri` (Tauri 2, Rust) |
+| `desktop/frontend-next` | `gui/desktop-tauri` (Vue 3) |
 
 Workspace-wide dependencies are pinned once in the root `Cargo.toml`: one
 edition (2024), one MSRV (1.99.1). The frozen contract inventory has entered

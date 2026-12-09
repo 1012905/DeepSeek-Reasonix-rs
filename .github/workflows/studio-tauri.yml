@@ -1,7 +1,7 @@
 name: studio-tauri
 
 # The Tauri desktop shell is its own Cargo workspace and npm root under
-# desktop-tauri/, outside every lockfile the other workflows install. This
+# gui/desktop-tauri/, outside every lockfile the other workflows install. This
 # workflow holds its gates: frontend typecheck + build + vitest (the wire
 # parity witness), the src-tauri cargo check, and the eventwire manifest
 # drift check that pins the Rust wire types to the manifest the TS mirror
@@ -10,16 +10,16 @@ on:
   push:
     branches: [main]
     paths:
-      - "desktop-tauri/**"
-      - "crates/contract/src/eventwire/**"
-      - "crates/contract/src/eventwire_manifest.json"
+      - "gui/desktop-tauri/**"
+      - "core/crates/contract/src/eventwire/**"
+      - "core/crates/contract/src/eventwire_manifest.json"
       - ".github/workflows/studio-tauri.yml"
   pull_request:
     branches: [main]
     paths:
-      - "desktop-tauri/**"
-      - "crates/contract/src/eventwire/**"
-      - "crates/contract/src/eventwire_manifest.json"
+      - "gui/desktop-tauri/**"
+      - "core/crates/contract/src/eventwire/**"
+      - "core/crates/contract/src/eventwire_manifest.json"
       - ".github/workflows/studio-tauri.yml"
   workflow_dispatch:
 
@@ -47,15 +47,15 @@ jobs:
         with:
           node-version: "22"
           cache: pnpm
-          cache-dependency-path: desktop-tauri/pnpm-lock.yaml
+          cache-dependency-path: gui/desktop-tauri/pnpm-lock.yaml
       - name: frontend build and test
-        working-directory: desktop-tauri
+        working-directory: gui/desktop-tauri
         run: |
           pnpm install --frozen-lockfile
           pnpm build
           pnpm test
       # TODO: the Rust wire-manifest generator is not built yet; the committed
-      # crates/contract/src/eventwire_manifest.json is the drift anchor until it
+      # core/crates/contract/src/eventwire_manifest.json is the drift anchor until it
       # lands. The TS mirror parity test still reads that committed manifest.
       # Tauri's Linux sys-crates (glib, gtk, webkit2gtk) compile pkg-config
       # build scripts that fail without the system libraries present.
@@ -64,9 +64,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev libpipewire-0.3-dev libgbm-dev
       - name: cargo check
-        run: cargo check --manifest-path desktop-tauri/src-tauri/Cargo.toml
+        run: cargo check --manifest-path gui/desktop-tauri/src-tauri/Cargo.toml
       - name: cargo test
-        run: cargo test --manifest-path desktop-tauri/src-tauri/Cargo.toml
+        run: cargo test --manifest-path gui/desktop-tauri/src-tauri/Cargo.toml
 
   # Screenshot pixel gate for the desktop shell. The committed baseline was
   # generated on Windows, so this job runs windows-latest: Linux font hinting
@@ -88,15 +88,15 @@ jobs:
         with:
           node-version: "22"
           cache: pnpm
-          cache-dependency-path: desktop-tauri/pnpm-lock.yaml
+          cache-dependency-path: gui/desktop-tauri/pnpm-lock.yaml
       - name: Install dependencies
-        working-directory: desktop-tauri
+        working-directory: gui/desktop-tauri
         run: pnpm install --frozen-lockfile
       - name: Install Chromium
-        working-directory: desktop-tauri
+        working-directory: gui/desktop-tauri
         run: pnpm exec playwright install chromium
       - name: Run screenshot gate
-        working-directory: desktop-tauri
+        working-directory: gui/desktop-tauri
         run: pnpm shots
       # On a mismatch Playwright writes the actual/expected/diff trio under
       # test-results/; upload it so the failure can be inspected off the runner.
@@ -106,7 +106,7 @@ jobs:
         with:
           name: screenshot-diffs
           path: |
-            desktop-tauri/test-results/**/*-actual.png
-            desktop-tauri/test-results/**/*-expected.png
-            desktop-tauri/test-results/**/*-diff.png
+            gui/desktop-tauri/test-results/**/*-actual.png
+            gui/desktop-tauri/test-results/**/*-expected.png
+            gui/desktop-tauri/test-results/**/*-diff.png
           if-no-files-found: warn
