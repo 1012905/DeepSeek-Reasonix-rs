@@ -1,6 +1,6 @@
 name: CI
 
-# studio is this repository's only line: it carries the kernel the Studio
+# main is this repository's only line: it carries the kernel the Studio
 # client is built on, and Studio's own surface (desktop-tauri/) is covered by
 # studio-tauri.yml.
 on:
