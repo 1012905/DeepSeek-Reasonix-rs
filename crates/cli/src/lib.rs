@@ -62,6 +62,23 @@ pub fn run_with_build_info(args: &[String], info: BuildInfo) -> i32 {
         migration::run_legacy_config_migration(&root, &mut |message| eprintln!("{message}"));
     }
     let outcome = dispatch(args, &info, &env);
+    // The account flow prints as it goes — the approval code must reach the
+    // terminal before the wait begins — so `execute` streams stdout itself.
+    if outcome.code == crate::exit_codes::SUCCESS
+        && let Route::Account { command } = &outcome.route
+    {
+        let mut emit = |text: &str| {
+            print!("{text}");
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+        };
+        let result = crate::account::execute(
+            command,
+            &crate::account::AccountSetup::from_process(),
+            &mut emit,
+        );
+        eprint!("{}", result.stderr);
+        return result.code;
+    }
     print!("{}", outcome.stdout);
     eprint!("{}", outcome.stderr);
     if let Route::Import { options } = &outcome.route {

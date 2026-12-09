@@ -12,11 +12,25 @@ reasonix-acp = { workspace = true }
 reasonix-agent = { workspace = true }
 reasonix-config = { workspace = true }
 reasonix-contract = { workspace = true }
+reasonix-core = { workspace = true }
 reasonix-platform = { workspace = true }
 reasonix-provider = { workspace = true }
 reasonix-session = { workspace = true }
 reasonix-state = { workspace = true }
 reasonix-tools = { workspace = true }
+# The account device flow's one-shot JSON client: the same hyper/rustls line
+# the provider and update transports already pin (no second HTTP stack).
+bytes = { workspace = true }
+http-body = { workspace = true }
+hyper = { workspace = true }
+hyper-util = { workspace = true }
+rustls = { workspace = true }
+tokio-rustls = { workspace = true }
+tower = { workspace = true }
+webpki-roots = { workspace = true }
 getrandom = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

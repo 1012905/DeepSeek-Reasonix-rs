@@ -138,6 +138,9 @@ pub enum Route {
     Import {
         options: crate::import::ImportCliOptions,
     },
+    /// `login` / `whoami` / `logout`: the account flow runs post-dispatch with
+    /// a real port and prints as it goes.
+    Account { command: String },
     /// A generic subcommand whose verb and parsed flags travel together.
     Verb {
         command: String,

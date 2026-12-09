@@ -634,7 +634,8 @@ pub(crate) fn setup_command(rest: &[String]) -> CliOutcome {
 // account: login / whoami / logout (CLI-030).
 // ---------------------------------------------------------------------------
 
-/// `reasonix login|whoami|logout [args]`.
+/// `reasonix login|whoami|logout [args]`. The whole verb is one account flow;
+/// dispatch hands it to [`crate::account::execute`] with a real port.
 pub(crate) fn account_command(cmd: &str, rest: &[String]) -> CliOutcome {
     if let Some(extra) = rest.first() {
         let msg = ACCOUNT_UNEXPECTED_ARG
@@ -649,9 +650,11 @@ pub(crate) fn account_command(cmd: &str, rest: &[String]) -> CliOutcome {
     }
     CliOutcome::new(
         String::new(),
-        crate::route::unmigrated_notice(cmd),
-        2,
-        verb_route(cmd, "", rest.to_vec(), ParsedFlags::default()),
+        String::new(),
+        crate::exit_codes::SUCCESS,
+        crate::route::Route::Account {
+            command: cmd.to_owned(),
+        },
     )
 }
 
