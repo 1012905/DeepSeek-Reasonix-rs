@@ -343,6 +343,27 @@ const MODS_KEYS: &[&str] = &[
 
 const NETWORK_KEYS: &[&str] = &["dns", "doh"];
 
+/// The declared `[network]` keys, for an import that has to name a field it
+/// drops. The registry stays the one place the schema is spelled.
+pub(crate) fn network_keys() -> &'static [&'static str] {
+    NETWORK_KEYS
+}
+
+/// The declared `[[plugins]]` keys, for the v1-era import.
+pub(crate) fn plugin_keys() -> &'static [&'static str] {
+    PLUGIN_KEYS
+}
+
+/// The declared `[[providers]]` keys, for the v1-era import.
+pub(crate) fn provider_keys() -> &'static [&'static str] {
+    PROVIDER_KEYS
+}
+
+/// The declared `[providers.price]` / `[providers.prices.<model>]` keys.
+pub(crate) fn pricing_keys() -> &'static [&'static str] {
+    PRICING_KEYS
+}
+
 const SKILLS_KEYS: &[&str] = &[
     "paths",
     "excluded_paths",

@@ -119,6 +119,18 @@ fn official_vendor_prices(
     prices
 }
 
+/// The vendor's current list prices for the models an import has to seed: the
+/// v1-era line left its custom MiMo entries unpriced, and a legacy entry that
+/// never declared a rate is meant to bill at the vendor's own table
+/// (load.go:1054 `applyLegacyMimoCatalog` fills `mimoDomesticPrices`).
+pub(crate) fn official_vendor_prices_for(
+    vendor: &str,
+    currency: &str,
+    models: &[&str],
+) -> BTreeMap<String, Pricing> {
+    official_vendor_prices(vendor, currency, models)
+}
+
 /// The official regional table a currency selects. Anything but a CNY spelling
 /// reads the USD table.
 pub fn deep_seek_official_prices_for_currency(currency: &str) -> BTreeMap<String, Pricing> {
@@ -372,20 +384,45 @@ fn reset_deep_seek_official_pricing(
     }
 }
 
+/// The in-memory price table speaks ISO codes. A file may carry the displayed
+/// symbol (the renderer writes `¥`), and a v1-era file may carry `RMB`, so a
+/// read folds both back to `CNY`; the writer renders the symbol again. Without
+/// this fold, an import written out and read back changes its currency spelling
+/// while meaning the same money.
+pub fn normalize_provider_price_currencies(c: &mut Config) {
+    for entry in &mut c.providers {
+        if let Some(price) = entry.price.as_mut() {
+            let code = normalize_currency(&price.currency);
+            if !code.is_empty() {
+                price.currency = code;
+            }
+        }
+        for price in entry.prices.values_mut() {
+            let code = normalize_currency(&price.currency);
+            if !code.is_empty() {
+                price.currency = code;
+            }
+        }
+    }
+}
+
 /// The v6 freeze: every entry states the currency its list prices are in, and
 /// the mode it is billed under, so a later display switch cannot move them.
 pub fn freeze_provider_billing_currencies(c: &mut Config) {
     for entry in &mut c.providers {
         if !entry.billing_currency.trim().is_empty() {
             entry.billing_currency = normalize_currency(&entry.billing_currency);
-            continue;
+        } else {
+            let frozen = entry.provider_billing_currency();
+            if !frozen.is_empty() {
+                entry.billing_currency = frozen;
+            } else if official_provider_kind(entry) == "deepseek" {
+                entry.billing_currency = "USD".to_owned();
+            }
         }
-        let frozen = entry.provider_billing_currency();
-        if !frozen.is_empty() {
-            entry.billing_currency = frozen;
-        } else if official_provider_kind(entry) == "deepseek" {
-            entry.billing_currency = "USD".to_owned();
-        }
+        // The mode is recorded even when the currency was already frozen: a
+        // rendered file that wrote only its currency must read back with the
+        // mode it bills under, or a re-import would not be idempotent.
         if entry.billing_mode.trim().is_empty() {
             entry.billing_mode = if is_mimo_token_plan_provider(entry) {
                 BILLING_MODE_SUBSCRIPTION_EQUIVALENT.to_owned()
