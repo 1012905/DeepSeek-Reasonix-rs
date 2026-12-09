@@ -696,6 +696,62 @@ async fn the_router_door_keeps_device_reach_off_the_window_and_the_pane_prefix()
     assert_eq!(response.status(), StatusCode::OK);
 }
 
+// The update family is the capability's own: a host that owns no install
+// registers none of it, and a mounted family sits behind the same door.
+#[tokio::test]
+async fn the_update_family_answers_only_for_a_host_that_owns_an_install() {
+    let (status, json) = envelope_of(
+        oneshot(
+            router(RouterConfig::default()),
+            request_get("/update/install", None),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "a nil capability must not register the family"
+    );
+    assert_eq!(json["code"], crate::refuse::NO_RUNTIME_OPEN);
+
+    let state = tempdir();
+    let store =
+        crate::updater::store::FsStore::new(state.path().join("updates"), "9.9.9".to_owned())
+            .expect("install layout");
+    let updater = crate::updater::Updater::new(
+        crate::updater::UpdaterConfig::production("9.9.9".to_owned()),
+        store,
+    )
+    .expect("updater");
+    let r = router(RouterConfig {
+        token: "tkn".to_owned(),
+        updater: Some(updater),
+        ..RouterConfig::default()
+    });
+    let mut request = request_get("/update/install", None);
+    request.headers_mut().insert(
+        axum::http::header::COOKIE,
+        format!("{}=tkn", crate::gate::TOKEN_COOKIE)
+            .try_into()
+            .expect("a cookie value"),
+    );
+    let (status, json) = envelope_of(oneshot(r.clone(), request).await).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["phase"], "idle", "the progress projection: {json}");
+    assert_eq!(json["version"], "");
+
+    // A paired device never reaches the window's own routes, mounted or not.
+    let mut request = request_as_device(Method::POST, "/update/health");
+    request.headers_mut().insert(
+        axum::http::header::CONTENT_TYPE,
+        axum::http::HeaderValue::from_static("application/json"),
+    );
+    let (status, json) = envelope_of(oneshot(r, request).await).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(json["code"], crate::refuse::DEVICE_HOST_ONLY);
+}
+
 #[tokio::test]
 async fn watch_tree_writes_trigger_after_a_2xx_only() {
     use std::sync::atomic::{AtomicUsize, Ordering};

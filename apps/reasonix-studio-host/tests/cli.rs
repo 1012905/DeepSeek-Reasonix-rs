@@ -494,3 +494,122 @@ fn the_setup_surface_opens_on_the_listener_this_launch_bound() {
         "the launch bound {hostport}, which opens no setup surface"
     );
 }
+
+/// Runs one launch to its handshake, lets the probe talk to the bound listener
+/// while the parent still holds the lease, then closes it and expects exit 0.
+fn launch_and_probe(extra: &[&str], probe: impl FnOnce(&str, &str)) {
+    use std::io::Read as _;
+    use std::process::Stdio;
+    let mut child = Command::new(bin())
+        .args(extra)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn the host");
+    let line = {
+        let mut out = child.stdout.take().expect("stdout piped");
+        let mut buf = Vec::new();
+        let mut byte = [0u8; 1];
+        loop {
+            match out.read(&mut byte) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    buf.push(byte[0]);
+                    if byte[0] == b'\n' {
+                        break;
+                    }
+                }
+            }
+        }
+        String::from_utf8_lossy(&buf).into_owned()
+    };
+    let handshake: serde_json::Value =
+        serde_json::from_str(line.trim_end()).expect("handshake JSON");
+    let origin = handshake["origin"].as_str().expect("origin").to_owned();
+    let token = handshake["token"].as_str().expect("token").to_owned();
+    probe(&origin, &token);
+    drop(child.stdin.take());
+    assert_eq!(child.wait().expect("wait").code(), Some(0));
+}
+
+/// One JSON POST to a launch's loopback origin, shaped like the window's own
+/// request: the credited host, a matching origin, and the launch credential.
+fn post_json(origin: &str, token: &str, path: &str, body: &str) -> (u16, String) {
+    use std::io::{Read as _, Write as _};
+    let hostport = origin
+        .strip_prefix("http://")
+        .unwrap_or(origin)
+        .trim_end_matches('/');
+    let mut stream = std::net::TcpStream::connect(hostport).expect("connect to the launch");
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(20)))
+        .expect("a read timeout");
+    // `reasonix_token` is the frozen cookie name (docs/contracts/host.md §7.2).
+    let request = format!(
+        "POST {path} HTTP/1.1\r\nHost: {hostport}\r\nOrigin: {origin}\r\n\
+         Cookie: reasonix_token={token}\r\nContent-Type: application/json\r\n\
+         Content-Length: {len}\r\nConnection: close\r\n\r\n{body}",
+        len = body.len()
+    );
+    stream
+        .write_all(request.as_bytes())
+        .expect("write the request");
+    let mut response = String::new();
+    let _ = stream.read_to_string(&mut response);
+    let status = response
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|code| code.parse::<u16>().ok())
+        .unwrap_or_else(|| panic!("no status line in {response:?}"));
+    let body = response
+        .split_once("\r\n\r\n")
+        .map(|(_, body)| body.to_owned())
+        .unwrap_or_default();
+    (status, body)
+}
+
+// HOST-031 through the real host: the update family is the capability's, so a
+// launch that stated no install mounts none of it, and a stated one answers
+// for the build it named, out of the layout beside that application.
+#[test]
+fn the_update_family_answers_only_for_a_launch_that_states_the_application() {
+    launch_and_probe(&[], |origin, token| {
+        let (status, body) = post_json(origin, token, "/update/health", "{}");
+        assert_eq!(status, 503, "body: {body}");
+        assert!(
+            body.contains("\"hub.no_runtime_open\""),
+            "a nil capability answered as if it had a family: {body}"
+        );
+    });
+
+    let dir = scratch("stated-update");
+    let app = dir.join(if cfg!(windows) {
+        "Reasonix Studio.exe"
+    } else {
+        "reasonix-studio"
+    });
+    let app = app.to_string_lossy().into_owned();
+    launch_and_probe(
+        &[
+            "-studio-version",
+            "9.9.9",
+            "-studio-app",
+            &app,
+            "-studio-app-pid",
+            "4242",
+        ],
+        |origin, token| {
+            let (status, body) = post_json(origin, token, "/update/health", "{}");
+            assert_eq!(status, 200, "body: {body}");
+            let json: serde_json::Value = serde_json::from_str(&body).expect("JSON health");
+            assert_eq!(json["current"], "9.9.9");
+            assert!(json["last"].is_null(), "no move ran: {json}");
+        },
+    );
+    assert!(
+        dir.join("updates").join("staging").is_dir(),
+        "the install layout was not the stated application's"
+    );
+}
