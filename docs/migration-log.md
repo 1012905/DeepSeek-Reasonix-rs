@@ -1,3 +1,10 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-11-19
+---
+
 # Migration log
 
 Chronological record of what each wave did, with the command output that proves

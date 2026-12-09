@@ -1,3 +1,10 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-11-20
+---
+
 # profile-host（apps/reasonix-studio-host 任务书 —— 主 Agent 自做）
 
 > 按编排原则，host 接线归主 Agent（相当于任务模板中的 crates/bin）。

@@ -1,3 +1,10 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-11-20
+---
+
 # 优化计划（optimization-plan.md）
 
 > 波次 17（host 启动切片）的优化条目。范围 = 本波次实际迁移的四个切片

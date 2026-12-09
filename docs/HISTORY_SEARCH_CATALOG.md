@@ -1,3 +1,10 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-10-22
+---
+
 # History Search Catalog
 
 Reasonix stores the history search projection at

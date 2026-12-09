@@ -1,3 +1,10 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-11-20
+---
+
 # Go 项目画像（go-profile）
 
 > 波次 17（2026-11-20）迁移窗口的侦察产物。权威契约在 `docs/contracts/*.md`（M1 冻结），

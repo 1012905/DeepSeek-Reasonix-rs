@@ -1,3 +1,10 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-11-25
+---
+
 # Tools Contract — Frozen Inventory (M1)
 
 Status: Frozen inventory extracted from source on 2026-11-15. Crate target: `reasonix-tools`.

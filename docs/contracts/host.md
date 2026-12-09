@@ -1,3 +1,10 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-11-30
+---
+
 
 # Host Handshake Contract — Frozen Inventory (M1)
 

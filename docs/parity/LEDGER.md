@@ -1,3 +1,10 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-12-05
+---
+
 # Parity Ledger
 
 One row per acceptance-testable behavior (AGENTS.md 5.2). The table below is

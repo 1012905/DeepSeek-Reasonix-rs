@@ -1,3 +1,10 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-11-02
+---
+
 # Reasoning controls by provider
 
 Reasonix exposes a single `/effort` knob (and the per-provider `effort` /

@@ -1,3 +1,10 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-11-20
+---
+
 # 优化积压（optimization-backlog.md）
 
 > 收纳两类内容：L3（会改变外部契约，**禁止在本窗口实现**）与后续波次范围

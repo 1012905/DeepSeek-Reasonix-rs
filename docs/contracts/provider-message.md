@@ -1,3 +1,10 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-11-19
+---
+
 # Provider Message Model Contract — Frozen Inventory (M2)
 
 > Scope: the persisted wire shape of `provider.Message` and the types it references, the

@@ -1,3 +1,10 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-11-20
+---
+
 # Known Reference Breaks and Quirks
 
 Findings in the reference implementation that a Rust port must handle

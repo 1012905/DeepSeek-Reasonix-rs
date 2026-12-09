@@ -1,3 +1,10 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-12-06
+---
+
 # ACP Contract — Frozen Inventory (M1)
 
 Status: FROZEN 2026-11-15. Extracted from source; every product file in the

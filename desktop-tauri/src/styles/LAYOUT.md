@@ -1,3 +1,10 @@
+---
+owner: @esengine
+backup: @SivanCola
+status: active
+reviewed: 2026-11-19
+---
+
 # Layout law
 
 ## Native conversation surfaces
