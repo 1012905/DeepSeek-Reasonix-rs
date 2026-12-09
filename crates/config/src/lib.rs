@@ -61,6 +61,7 @@ pub mod observability;
 pub mod paths;
 pub mod peers;
 pub mod plugin;
+pub mod plugin_install;
 pub mod plugin_packages;
 pub mod posture;
 pub mod preserve;
@@ -186,6 +187,13 @@ pub use paths::{
 };
 pub use peers::PeersSection;
 pub use plugin::{PluginEntry, PluginSource, normalize_plugin_command_line};
+pub use plugin_install::{
+    InstallStateError, InstalledPackageSet, InstalledPluginEntry, InstalledState,
+    load_installed_packages, load_installed_state, overlay_installed_packages_for_root,
+};
+pub use plugin_packages::{
+    InstalledPackage, PackageMcpServer, PackageOverlay, merge_installed_packages,
+};
 pub use posture::{
     DESKTOP_POSTURE_RELEASED_FILE, PostureError, desktop_posture_marker_body,
     desktop_posture_marker_path, desktop_posture_released, mark_desktop_posture_released,

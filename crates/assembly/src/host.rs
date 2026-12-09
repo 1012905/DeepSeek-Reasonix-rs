@@ -168,9 +168,21 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     // The flag-aware load entry: the studio host carries no argv flags of its
     // own, so this layer is empty, but the production boot uses the same path
     // a flag-carrying frontend fills.
-    let config =
+    let mut config =
         serve::boot::load_config_with_flags(&opts.cwd, &serve::boot::FlagOverrides::default())
             .map_err(|e| BootError::Config(e.to_string()))?;
+    // The installed extension packages (load.go step 20): the installer's
+    // state beneath the home is mapped onto the config here, before any
+    // catalogue, pane or runtime reads it. A package that will not read is a
+    // warning on the log, never a boot stopper.
+    let overlay = serve::boot::overlay_installed_packages_for_root(
+        &mut config,
+        &serve::boot::reasonix_config::RootEnv::process(),
+        &opts.cwd.to_string_lossy(),
+    );
+    for warning in &overlay.warnings {
+        on_log(&format!("warning: {warning}"));
+    }
     on_phase("config");
 
     // Every entry point points the catalogue before anything renders; a host
