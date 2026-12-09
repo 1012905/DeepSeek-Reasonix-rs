@@ -2,15 +2,15 @@
   "note": "Line-coverage floors for the sensitive Rust crates (audit B3). Measured with cargo llvm-cov --lcov on the code-gates baseline; a crate dropping below its floor fails `cargo xtask coverage --check`. Lowering a floor requires an explicit PR justification; do not widen silently. Floors are recorded one decimal below the measured LCOV aggregate so run-to-run instrumentation drift does not trip the gate.",
   "crates": {
     "reasonix-safety": {
-      "path": "crates/safety/src",
+      "path": "core/crates/safety/src",
       "line_pct": 84.5
     },
     "reasonix-platform": {
-      "path": "crates/platform/src",
+      "path": "core/crates/platform/src",
       "line_pct": 92.7
     },
     "reasonix-ext": {
-      "path": "crates/ext/src",
+      "path": "core/crates/ext/src",
       "line_pct": 89.1
     }
   }

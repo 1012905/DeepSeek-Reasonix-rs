@@ -56,13 +56,13 @@ when the subject itself is deleted, and the reason is recorded here.
 | repolint: Go-source rules (essay, banner, marker, commented-code, narrative, function-size, complexity, struct-state, refusal-path, error-text, claude-dialect, orphan, process-input, window-state, import layering, layer-order) | Go source | retire with the subject; these rules have no Rust counterpart and none is claimed |
 | repolint: `file-size` | Go source line counts | ported to `cargo xtask lint` (`xtask/src/lint/rules.rs`); baseline `limits.file-size=486` |
 | repolint: repo-wide rules (stray-file, codeowners, doc-owner, doc-prose, doc-language, release-note) | repo, docs, CODEOWNERS | port to `cargo xtask lint` with `xtask/lint-baseline.json`; the ratchet semantics (recorded debt, new debt fails, `--only`/`--changed`, `--update` needs `--allow-widen` to raise) are preserved |
-| repolint: `css-size`, `css-important` | `desktop-tauri/src/styles` | port to `cargo xtask lint`; both budgets are carried into the same baseline |
+| repolint: `css-size`, `css-important` | `gui/desktop-tauri/src/styles` | port to `cargo xtask lint`; both budgets are carried into the same baseline |
 | repolint: `build-artifact`, `temp-dir`, `flat-view` | Go commands, Go test AST, Go AST | retire with the subject: cargo writes into `target/`, so no command drops a binary at the root; the other two are `go/ast` analyses of Go source |
 | repolint: `wire-parity` | Go structs vs desktop TS | port to `cargo xtask lint` with the pairs re-declared against the Rust wire structs; the two directions (sends-but-unreadable, reads-but-unsent) are preserved |
-| repolint: `frontend-parity` | `go/types` controller ports vs frontends | replaced by `cargo xtask ports`: a static set comparison of serve `.route(...)` registrations against the `desktop-tauri/src/port` call sites; the undriven-route baseline only shrinks. A true call-graph gate remains a later follow-up |
+| repolint: `frontend-parity` | `go/types` controller ports vs frontends | replaced by `cargo xtask ports`: a static set comparison of serve `.route(...)` registrations against the `gui/desktop-tauri/src/port` call sites; the undriven-route baseline only shrinks. A true call-graph gate remains a later follow-up |
 | repolint: `refusal-family`, `tag-parity`, `wireconstants` | Rust/TS refusal codes vs Go | retire the Go half, keep the Rust-side typed-code tests that already pin the identities |
-| `covergate` | coverage floors on sensitive Go packages | replaced by `cargo xtask coverage --check` over `crates/safety`, `crates/platform` and `crates/ext`, fed by the scheduled `coverage` workflow's LCOV report and the floors in `xtask/coverage-baseline.json` |
-| `pricecheck` | vendor pages vs `internal/contract/pricing/rates.go` | port to `cargo xtask pricecheck` against `crates/contract/src/pricing/rates.rs`; stays out of CI, as today |
+| `covergate` | coverage floors on sensitive Go packages | replaced by `cargo xtask coverage --check` over `core/crates/safety`, `core/crates/platform` and `core/crates/ext`, fed by the scheduled `coverage` workflow's LCOV report and the floors in `xtask/coverage-baseline.json` |
+| `pricecheck` | vendor pages vs `internal/contract/pricing/rates.go` | port to `cargo xtask pricecheck` against `core/crates/contract/src/pricing/rates.rs`; stays out of CI, as today |
 | `make acp-conformance` | drives the Go `bin/reasonix` | repoint at the Rust `target/release/reasonix` binary |
 | `make lint-go`, `lint-install`, `lint-cross`, `lint-update`, `coverage-gate` | Go toolchain | delete the targets; `make lint` becomes `cargo xtask lint` plus clippy |
 | `ci.yml` `sdk (os)` | `sdk/go` | retire with the SDK; the required contexts leave branch protection in the same window |
@@ -92,7 +92,7 @@ Each step is one PR, gates green before merge, no `--admin`, no empty commits.
    CodeQL matrix `go` becomes `rust`.
 5. **G5 — delete the Go tree.** One mechanical commit: every path in the
    scope table, the toolchain files, the Makefile Go targets.
-   - Scan Rust, desktop-tauri, scripts and workflows for references to
+   - Scan Rust, gui/desktop-tauri, scripts and workflows for references to
      `internal/`, `cmd/`, `benchmarks/`, `tools/` and `examples/*.go`.
    - No surviving file may point at a deleted path.
    - `git ls-files '*.go'` must read 0
@@ -125,7 +125,7 @@ the exact tree to restore.
 
 - ACP live slice: the stdio loop serves initialize, session lifecycle,
   modes, and config-option options.
-- The `session/prompt` turn (the controller/tool kernel from `crates/agent`)
+- The `session/prompt` turn (the controller/tool kernel from `core/crates/agent`)
   and the provider-kernel model selector are not attached yet.
 - The conformance harness probes `session/prompt` and skips turn-driven cases
   while it answers `-32601`; the ACP session/prompt lane removes the

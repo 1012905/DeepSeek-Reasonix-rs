@@ -1312,9 +1312,9 @@ behavior. The escape-prompt and broader OS support are Phase 1's remainder (§9)
 - Build: `cargo build --release -p reasonix`.
 - Cross matrix: `darwin|linux|windows` × `amd64|arm64`.
 - Version and commit injected at compile time through `REASONIX_VERSION` /
-  `REASONIX_GIT_COMMIT` (see `crates/cli/src/build_info.rs`); the release line
+  `REASONIX_GIT_COMMIT` (see `core/crates/cli/src/build_info.rs`); the release line
   derives them from `git describe --tags --always`.
-- Install: prebuilt binary / `cargo install --path crates/cli` / future `brew tap`.
+- Install: prebuilt binary / `cargo install --path core/crates/cli` / future `brew tap`.
 
 Up to 0.9.x the kernel was a Go program built with
 `CGO_ENABLED=0 go build -ldflags "-s -w -X main.version=$(VERSION)"`. The Go tree

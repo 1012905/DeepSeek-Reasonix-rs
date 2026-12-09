@@ -5,19 +5,19 @@ status: active
 reviewed: 2026-11-20
 ---
 
-# profile-config（crates/config 任务书）
+# profile-config（core/crates/config 任务书）
 
 ## 范围
 
 Go 侧：`internal/contract/config` 中 host 启动所需的子集（全包 29,508 非测试行，本波次只迁子集）。
-Rust 侧：`crates/config`（当前 8 行 skeleton）。
+Rust 侧：`core/crates/config`（当前 8 行 skeleton）。
 
 ## 必读（只读）
 
 - `docs/contracts/config.md`（权威键面/默认值/分层规则）
 - `docs/profile-config.md`（本文件）、`docs/contract.md`（切片 S1 + 冻结边界 5）
 - `docs/optimization-plan.md`（只看 OPT-010 / OPT-020 + config 的 L1）
-- `crates/core/src/lib.rs`（可复用的底层工具）、`crates/contract/src/lib.rs`
+- `core/crates/core/src/lib.rs`（可复用的底层工具）、`core/crates/contract/src/lib.rs`
 - Go 源：`internal/contract/config/`（重点 `config.go`/加载与分层入口、`serve.go` 或
   等价 serve 段文件、desktop 键文件、`storage_roots.go`、`auto workspace` 相关）、
   `reasonix.example.toml`（键面样例）
@@ -55,7 +55,7 @@ OPT-010（L0 未知键矩阵）、OPT-020（L2 清零类型化）、OPT-016（L1
 
 ## 纪律
 
-- 只写 `crates/config/`；禁改 Cargo.toml / 其他 crate / docs / _go_archive。
+- 只写 `core/crates/config/`；禁改 Cargo.toml / 其他 crate / docs / _go_archive。
 - 非 `unwrap/expect`（测试代码允许）；禁 `unsafe`；SQL 无。
 - 每模块落盘跑 `cargo check -p reasonix-config`。
 - 发现疑似 L3 / 计划外优化：只记录汇报。

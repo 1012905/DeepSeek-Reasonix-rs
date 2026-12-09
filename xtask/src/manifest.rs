@@ -187,11 +187,12 @@ pub fn repo_root() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// Member manifests under "crates/" and "apps/", in stable path order. The
+/// Member manifests under "core/crates/", "core/apps/" and "gui/apps/", in
+/// stable path order. The
 /// root manifest and xtask itself are not member manifests.
 pub fn workspace_manifests(root: &Path) -> Result<Vec<(PathBuf, Manifest)>, String> {
     let mut out = Vec::new();
-    for group in ["crates", "apps"] {
+    for group in ["core/crates", "core/apps", "gui/apps"] {
         let dir = root.join(group);
         let entries = fs::read_dir(&dir).map_err(|err| format!("{}: {err}", dir.display()))?;
         let mut paths: Vec<PathBuf> = entries

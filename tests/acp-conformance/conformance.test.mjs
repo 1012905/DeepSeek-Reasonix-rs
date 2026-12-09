@@ -26,9 +26,9 @@ import { startAgent, wireProblems } from "./harness.mjs";
 // Gap record: docs/parity/GO-REMOVAL.md ("What must not vanish", the
 // `make acp-conformance` row; "Open follow-ups").
 const PROMPT_GAP =
-  "Skipped: the Rust acp slice does not serve session/prompt yet — the controller/tool kernel that drives a real turn is not attached (crates/cli/src/acp.rs scope header; gap record docs/parity/GO-REMOVAL.md, acp-conformance row). Tracked with the ACP session/prompt lane, which removes this probe-skip once the turn machine lands.";
+  "Skipped: the Rust acp slice does not serve session/prompt yet — the controller/tool kernel that drives a real turn is not attached (core/crates/cli/src/acp.rs scope header; gap record docs/parity/GO-REMOVAL.md, acp-conformance row). Tracked with the ACP session/prompt lane, which removes this probe-skip once the turn machine lands.";
 const MODEL_GAP =
-  "Skipped: the model selector/switch needs the resolved provider kernel, which this acp slice does not attach (crates/cli/src/acp.rs config_options note; gap record docs/parity/GO-REMOVAL.md). Tracked with the ACP runtime kernel follow-up.";
+  "Skipped: the model selector/switch needs the resolved provider kernel, which this acp slice does not attach (core/crates/cli/src/acp.rs config_options note; gap record docs/parity/GO-REMOVAL.md). Tracked with the ACP runtime kernel follow-up.";
 
 const live = [];
 async function agent(options) {

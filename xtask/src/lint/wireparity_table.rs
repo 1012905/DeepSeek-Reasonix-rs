@@ -33,46 +33,46 @@ pub(crate) struct PendingRow {
     pub ts_type: &'static str,
 }
 
-const WIRE: &str = "desktop-tauri/src/port/wire.ts";
-const PORT: &str = "desktop-tauri/src/port/port.ts";
-const LEASE: &str = "desktop-tauri/src/port/workspace_lease.ts";
-const BOUNDARY: &str = "desktop-tauri/src/port/boundary.ts";
-const REMOTE: &str = "desktop-tauri/src/port/remote.ts";
-const SESSION: &str = "desktop-tauri/src/port/session.ts";
-const SUBAGENT: &str = "desktop-tauri/src/port/subagent.ts";
-const PROCESS: &str = "desktop-tauri/src/port/process.ts";
-const VERSION: &str = "desktop-tauri/src/port/version.ts";
-const MODEL: &str = "desktop-tauri/src/port/model.ts";
-const MCP: &str = "desktop-tauri/src/port/mcp.ts";
-const SCHEDULE: &str = "desktop-tauri/src/port/schedule.ts";
-const REPLAY: &str = "desktop-tauri/src/port/surface_replay.ts";
-const SHELL: &str = "desktop-tauri/src/port/shell.ts";
-const SHARE: &str = "desktop-tauri/src/port/share.ts";
-const PROVIDER: &str = "desktop-tauri/src/port/provider.ts";
-const FEEDBACK: &str = "desktop-tauri/src/port/feedback.ts";
-const WORKSPACE: &str = "desktop-tauri/src/port/workspace.ts";
-const TERMINAL: &str = "desktop-tauri/src/port/terminal.ts";
-const LOOK: &str = "desktop-tauri/src/port/look.ts";
-const HUB: &str = "desktop-tauri/src/port/hub.ts";
-const MUX: &str = "desktop-tauri/src/port/mux.ts";
-const PLUGIN: &str = "desktop-tauri/src/port/plugin.ts";
-const CHART: &str = "desktop-tauri/src/ui/chart/spec.ts";
-const SURFACE: &str = "desktop-tauri/src/ui/surface/spec.ts";
-const SURFACE_RICH: &str = "desktop-tauri/src/port/surface-rich.ts";
-const SIDE: &str = "desktop-tauri/src/port/side.ts";
-const SURFACE_PORT: &str = "desktop-tauri/src/port/surface.ts";
-const ADJUDICATION: &str = "desktop-tauri/src/port/adjudication.ts";
-const ATTACHMENT: &str = "desktop-tauri/src/port/attachment.ts";
-const BACKUP: &str = "desktop-tauri/src/port/backup.ts";
-const COMPOSITION: &str = "desktop-tauri/src/port/composition.ts";
-const CONTEXT_COMPOSITION: &str = "desktop-tauri/src/port/context_composition.ts";
-const HOOK: &str = "desktop-tauri/src/port/hook.ts";
-const MARKET: &str = "desktop-tauri/src/port/market.ts";
-const MEMORY: &str = "desktop-tauri/src/port/memory.ts";
-const NETWORK: &str = "desktop-tauri/src/port/network.ts";
-const SKILL: &str = "desktop-tauri/src/port/skill.ts";
-const STORAGE: &str = "desktop-tauri/src/port/storage.ts";
-const USAGE: &str = "desktop-tauri/src/port/usage.ts";
+const WIRE: &str = "gui/desktop-tauri/src/port/wire.ts";
+const PORT: &str = "gui/desktop-tauri/src/port/port.ts";
+const LEASE: &str = "gui/desktop-tauri/src/port/workspace_lease.ts";
+const BOUNDARY: &str = "gui/desktop-tauri/src/port/boundary.ts";
+const REMOTE: &str = "gui/desktop-tauri/src/port/remote.ts";
+const SESSION: &str = "gui/desktop-tauri/src/port/session.ts";
+const SUBAGENT: &str = "gui/desktop-tauri/src/port/subagent.ts";
+const PROCESS: &str = "gui/desktop-tauri/src/port/process.ts";
+const VERSION: &str = "gui/desktop-tauri/src/port/version.ts";
+const MODEL: &str = "gui/desktop-tauri/src/port/model.ts";
+const MCP: &str = "gui/desktop-tauri/src/port/mcp.ts";
+const SCHEDULE: &str = "gui/desktop-tauri/src/port/schedule.ts";
+const REPLAY: &str = "gui/desktop-tauri/src/port/surface_replay.ts";
+const SHELL: &str = "gui/desktop-tauri/src/port/shell.ts";
+const SHARE: &str = "gui/desktop-tauri/src/port/share.ts";
+const PROVIDER: &str = "gui/desktop-tauri/src/port/provider.ts";
+const FEEDBACK: &str = "gui/desktop-tauri/src/port/feedback.ts";
+const WORKSPACE: &str = "gui/desktop-tauri/src/port/workspace.ts";
+const TERMINAL: &str = "gui/desktop-tauri/src/port/terminal.ts";
+const LOOK: &str = "gui/desktop-tauri/src/port/look.ts";
+const HUB: &str = "gui/desktop-tauri/src/port/hub.ts";
+const MUX: &str = "gui/desktop-tauri/src/port/mux.ts";
+const PLUGIN: &str = "gui/desktop-tauri/src/port/plugin.ts";
+const CHART: &str = "gui/desktop-tauri/src/ui/chart/spec.ts";
+const SURFACE: &str = "gui/desktop-tauri/src/ui/surface/spec.ts";
+const SURFACE_RICH: &str = "gui/desktop-tauri/src/port/surface-rich.ts";
+const SIDE: &str = "gui/desktop-tauri/src/port/side.ts";
+const SURFACE_PORT: &str = "gui/desktop-tauri/src/port/surface.ts";
+const ADJUDICATION: &str = "gui/desktop-tauri/src/port/adjudication.ts";
+const ATTACHMENT: &str = "gui/desktop-tauri/src/port/attachment.ts";
+const BACKUP: &str = "gui/desktop-tauri/src/port/backup.ts";
+const COMPOSITION: &str = "gui/desktop-tauri/src/port/composition.ts";
+const CONTEXT_COMPOSITION: &str = "gui/desktop-tauri/src/port/context_composition.ts";
+const HOOK: &str = "gui/desktop-tauri/src/port/hook.ts";
+const MARKET: &str = "gui/desktop-tauri/src/port/market.ts";
+const MEMORY: &str = "gui/desktop-tauri/src/port/memory.ts";
+const NETWORK: &str = "gui/desktop-tauri/src/port/network.ts";
+const SKILL: &str = "gui/desktop-tauri/src/port/skill.ts";
+const STORAGE: &str = "gui/desktop-tauri/src/port/storage.ts";
+const USAGE: &str = "gui/desktop-tauri/src/port/usage.ts";
 
 /// Pairs the gate enforces field-for-field today.
 pub(crate) const READY: &[ReadyPair] = &[
@@ -82,7 +82,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "AskQuestion",
         ts_file: WIRE,
         ts_type: "AskQuestion",
-        rust_file: "crates/contract/src/eventwire/ask.rs",
+        rust_file: "core/crates/contract/src/eventwire/ask.rs",
         rust_type: "AskQuestion",
         reason: "structured ask question",
         fields: None,
@@ -92,7 +92,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "Ask",
         ts_file: WIRE,
         ts_type: "Ask",
-        rust_file: "crates/contract/src/eventwire/ask.rs",
+        rust_file: "core/crates/contract/src/eventwire/ask.rs",
         rust_type: "Ask",
         reason: "the ask frame",
         fields: None,
@@ -102,7 +102,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "AskOption",
         ts_file: WIRE,
         ts_type: "AskOption",
-        rust_file: "crates/contract/src/eventwire/ask.rs",
+        rust_file: "core/crates/contract/src/eventwire/ask.rs",
         rust_type: "AskOption",
         reason: "one ask option",
         fields: None,
@@ -112,7 +112,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "AskOrigin",
         ts_file: WIRE,
         ts_type: "AskOrigin",
-        rust_file: "crates/contract/src/eventwire/ask.rs",
+        rust_file: "core/crates/contract/src/eventwire/ask.rs",
         rust_type: "AskOrigin",
         reason: "where the ask came from",
         fields: None,
@@ -123,7 +123,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "Tool",
         ts_file: WIRE,
         ts_type: "Tool",
-        rust_file: "crates/contract/src/eventwire/tool.rs",
+        rust_file: "core/crates/contract/src/eventwire/tool.rs",
         rust_type: "Tool",
         reason: "the tool frame",
         fields: None,
@@ -133,7 +133,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "Bound",
         ts_file: WIRE,
         ts_type: "Bound",
-        rust_file: "crates/contract/src/eventwire/tool.rs",
+        rust_file: "core/crates/contract/src/eventwire/tool.rs",
         rust_type: "Bound",
         reason: "tool bound argument",
         fields: None,
@@ -143,7 +143,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "ArgumentNormalization",
         ts_file: WIRE,
         ts_type: "ArgumentNormalization",
-        rust_file: "crates/contract/src/eventwire/tool.rs",
+        rust_file: "core/crates/contract/src/eventwire/tool.rs",
         rust_type: "ArgumentNormalization",
         reason: "rewritten tool-call identity",
         fields: None,
@@ -153,7 +153,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "ShellExecution",
         ts_file: WIRE,
         ts_type: "Execution",
-        rust_file: "crates/contract/src/eventwire/tool.rs",
+        rust_file: "core/crates/contract/src/eventwire/tool.rs",
         rust_type: "ShellExecution",
         reason: "shell execution record",
         fields: None,
@@ -164,7 +164,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "CompletionSummary",
         ts_file: WIRE,
         ts_type: "CompletionSummary",
-        rust_file: "crates/contract/src/eventwire/event.rs",
+        rust_file: "core/crates/contract/src/eventwire/event.rs",
         rust_type: "CompletionSummary",
         reason: "turn's own verdict",
         fields: None,
@@ -174,7 +174,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "ContextMaintenance",
         ts_file: WIRE,
         ts_type: "ContextMaintenance",
-        rust_file: "crates/contract/src/eventwire/event.rs",
+        rust_file: "core/crates/contract/src/eventwire/event.rs",
         rust_type: "ContextMaintenance",
         reason: "context maintenance verdict",
         fields: None,
@@ -184,7 +184,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "Compaction",
         ts_file: WIRE,
         ts_type: "Compaction",
-        rust_file: "crates/contract/src/eventwire/event.rs",
+        rust_file: "core/crates/contract/src/eventwire/event.rs",
         rust_type: "Compaction",
         reason: "what sent one fold",
         fields: None,
@@ -194,7 +194,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "TodoProgress",
         ts_file: WIRE,
         ts_type: "TodoProgress",
-        rust_file: "crates/contract/src/eventwire/event.rs",
+        rust_file: "core/crates/contract/src/eventwire/event.rs",
         rust_type: "TodoProgress",
         reason: "plan rewriting counters",
         fields: None,
@@ -204,7 +204,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "ProgressWatch",
         ts_file: WIRE,
         ts_type: "ProgressWatch",
-        rust_file: "crates/contract/src/eventwire/event.rs",
+        rust_file: "core/crates/contract/src/eventwire/event.rs",
         rust_type: "ProgressWatch",
         reason: "stall report",
         fields: None,
@@ -214,7 +214,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "StreamAttempt",
         ts_file: WIRE,
         ts_type: "StreamAttempt",
-        rust_file: "crates/contract/src/eventwire/event.rs",
+        rust_file: "core/crates/contract/src/eventwire/event.rs",
         rust_type: "StreamAttempt",
         reason: "one stream attempt",
         fields: None,
@@ -224,7 +224,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "MemoryCitation",
         ts_file: WIRE,
         ts_type: "MemoryCitation",
-        rust_file: "crates/contract/src/eventwire/event.rs",
+        rust_file: "core/crates/contract/src/eventwire/event.rs",
         rust_type: "MemoryCitation",
         reason: "cited memory record",
         fields: None,
@@ -234,7 +234,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "Via",
         ts_file: WIRE,
         ts_type: "Via",
-        rust_file: "crates/contract/src/eventwire/event.rs",
+        rust_file: "core/crates/contract/src/eventwire/event.rs",
         rust_type: "Via",
         reason: "message provenance",
         fields: None,
@@ -244,7 +244,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "DecisionReceipt",
         ts_file: WIRE,
         ts_type: "DecisionReceipt",
-        rust_file: "crates/contract/src/eventwire/event.rs",
+        rust_file: "core/crates/contract/src/eventwire/event.rs",
         rust_type: "DecisionReceipt",
         reason: "how a prompt was answered elsewhere",
         fields: None,
@@ -255,7 +255,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "ExtensionViewNode",
         ts_file: WIRE,
         ts_type: "ExtensionViewNode",
-        rust_file: "crates/contract/src/eventwire/extension.rs",
+        rust_file: "core/crates/contract/src/eventwire/extension.rs",
         rust_type: "ExtensionViewNode",
         reason: "extension surface node",
         fields: None,
@@ -265,7 +265,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "ExtensionSurface",
         ts_file: WIRE,
         ts_type: "ExtensionSurface",
-        rust_file: "crates/contract/src/eventwire/extension.rs",
+        rust_file: "core/crates/contract/src/eventwire/extension.rs",
         rust_type: "ExtensionSurface",
         reason: "extension surface",
         fields: None,
@@ -275,7 +275,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "ExtensionActionRef",
         ts_file: WIRE,
         ts_type: "ExtensionActionRef",
-        rust_file: "crates/contract/src/eventwire/extension.rs",
+        rust_file: "core/crates/contract/src/eventwire/extension.rs",
         rust_type: "ExtensionActionRef",
         reason: "extension action reference",
         fields: None,
@@ -285,7 +285,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "ExtensionCard",
         ts_file: WIRE,
         ts_type: "ExtensionCard",
-        rust_file: "crates/contract/src/eventwire/extension.rs",
+        rust_file: "core/crates/contract/src/eventwire/extension.rs",
         rust_type: "ExtensionCard",
         reason: "extension card",
         fields: None,
@@ -295,7 +295,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "ExtensionForm",
         ts_file: WIRE,
         ts_type: "ExtensionForm",
-        rust_file: "crates/contract/src/eventwire/extension.rs",
+        rust_file: "core/crates/contract/src/eventwire/extension.rs",
         rust_type: "ExtensionForm",
         reason: "extension form",
         fields: None,
@@ -305,7 +305,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "ExtensionFormField",
         ts_file: WIRE,
         ts_type: "ExtensionFormField",
-        rust_file: "crates/contract/src/eventwire/extension.rs",
+        rust_file: "core/crates/contract/src/eventwire/extension.rs",
         rust_type: "ExtensionFormField",
         reason: "extension form field",
         fields: None,
@@ -315,7 +315,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "ExtensionKeyValue",
         ts_file: WIRE,
         ts_type: "ExtensionKeyValue",
-        rust_file: "crates/contract/src/eventwire/extension.rs",
+        rust_file: "core/crates/contract/src/eventwire/extension.rs",
         rust_type: "ExtensionKeyValue",
         reason: "extension key/value",
         fields: None,
@@ -325,7 +325,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "ExtensionNotification",
         ts_file: WIRE,
         ts_type: "ExtensionNotification",
-        rust_file: "crates/contract/src/eventwire/extension.rs",
+        rust_file: "core/crates/contract/src/eventwire/extension.rs",
         rust_type: "ExtensionNotification",
         reason: "extension notification",
         fields: None,
@@ -335,7 +335,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "ExtensionPanel",
         ts_file: WIRE,
         ts_type: "ExtensionPanel",
-        rust_file: "crates/contract/src/eventwire/extension.rs",
+        rust_file: "core/crates/contract/src/eventwire/extension.rs",
         rust_type: "ExtensionPanel",
         reason: "extension panel",
         fields: None,
@@ -345,7 +345,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "ExtensionStatus",
         ts_file: WIRE,
         ts_type: "ExtensionStatus",
-        rust_file: "crates/contract/src/eventwire/extension.rs",
+        rust_file: "core/crates/contract/src/eventwire/extension.rs",
         rust_type: "ExtensionStatus",
         reason: "extension status",
         fields: None,
@@ -355,7 +355,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "ExtensionView",
         ts_file: WIRE,
         ts_type: "ExtensionView",
-        rust_file: "crates/contract/src/eventwire/extension.rs",
+        rust_file: "core/crates/contract/src/eventwire/extension.rs",
         rust_type: "ExtensionView",
         reason: "extension view",
         fields: None,
@@ -366,7 +366,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "WorkspaceLease",
         ts_file: LEASE,
         ts_type: "WorkspaceLease",
-        rust_file: "crates/contract/src/eventwire/lease.rs",
+        rust_file: "core/crates/contract/src/eventwire/lease.rs",
         rust_type: "WorkspaceLease",
         reason: "write lease",
         fields: None,
@@ -376,7 +376,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "Attachment",
         ts_file: WIRE,
         ts_type: "StoredAttachment",
-        rust_file: "crates/contract/src/eventwire/lease.rs",
+        rust_file: "core/crates/contract/src/eventwire/lease.rs",
         rust_type: "Attachment",
         reason: "stored file a message references",
         fields: None,
@@ -387,7 +387,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "Node",
         ts_file: WIRE,
         ts_type: "GraphNode",
-        rust_file: "crates/contract/src/agentgraph.rs",
+        rust_file: "core/crates/contract/src/agentgraph.rs",
         rust_type: "Node",
         reason: "graph node",
         fields: None,
@@ -397,7 +397,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "Edge",
         ts_file: WIRE,
         ts_type: "GraphEdge",
-        rust_file: "crates/contract/src/agentgraph.rs",
+        rust_file: "core/crates/contract/src/agentgraph.rs",
         rust_type: "Edge",
         reason: "graph edge",
         fields: None,
@@ -407,7 +407,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "Delta",
         ts_file: WIRE,
         ts_type: "GraphDelta",
-        rust_file: "crates/contract/src/agentgraph.rs",
+        rust_file: "core/crates/contract/src/agentgraph.rs",
         rust_type: "Delta",
         reason: "graph delta",
         fields: None,
@@ -417,7 +417,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "Graph",
         ts_file: WIRE,
         ts_type: "ExecutionGraph",
-        rust_file: "crates/contract/src/agentgraph.rs",
+        rust_file: "core/crates/contract/src/agentgraph.rs",
         rust_type: "Graph",
         reason: "snapshot graph, the execution model's authority",
         fields: None,
@@ -428,7 +428,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "File",
         ts_file: WORKSPACE,
         ts_type: "DeliveredFile",
-        rust_file: "crates/contract/src/delivery.rs",
+        rust_file: "core/crates/contract/src/delivery.rs",
         rust_type: "File",
         reason: "delivered file",
         fields: None,
@@ -439,7 +439,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "Spec",
         ts_file: SURFACE,
         ts_type: "SurfaceSpec",
-        rust_file: "crates/contract/src/surfacespec.rs",
+        rust_file: "core/crates/contract/src/surfacespec.rs",
         rust_type: "Spec",
         reason: "surface protocol DTO",
         fields: None,
@@ -449,7 +449,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "Node",
         ts_file: WIRE,
         ts_type: "ExtensionViewNode",
-        rust_file: "crates/contract/src/surfacespec.rs",
+        rust_file: "core/crates/contract/src/surfacespec.rs",
         rust_type: "Node",
         reason: "spec node reused by the extension view",
         fields: None,
@@ -459,7 +459,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "Field",
         ts_file: WIRE,
         ts_type: "SurfaceField",
-        rust_file: "crates/contract/src/surfacespec.rs",
+        rust_file: "core/crates/contract/src/surfacespec.rs",
         rust_type: "Field",
         reason: "spec field",
         fields: None,
@@ -469,7 +469,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "Diff",
         ts_file: WIRE,
         ts_type: "SurfaceDiff",
-        rust_file: "crates/contract/src/surfacespec.rs",
+        rust_file: "core/crates/contract/src/surfacespec.rs",
         rust_type: "Diff",
         reason: "spec diff",
         fields: None,
@@ -479,7 +479,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "Option",
         ts_file: WIRE,
         ts_type: "SurfaceOption",
-        rust_file: "crates/contract/src/surfacespec.rs",
+        rust_file: "core/crates/contract/src/surfacespec.rs",
         rust_type: "SpecOption",
         reason: "spec option; Go `Option` collapsed into Rust `SpecOption`",
         fields: None,
@@ -489,7 +489,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "Image",
         ts_file: SURFACE_RICH,
         ts_type: "SurfaceImage",
-        rust_file: "crates/contract/src/surfacespec.rs",
+        rust_file: "core/crates/contract/src/surfacespec.rs",
         rust_type: "Image",
         reason: "spec image",
         fields: None,
@@ -499,7 +499,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "Location",
         ts_file: SURFACE_RICH,
         ts_type: "SurfaceLocation",
-        rust_file: "crates/contract/src/surfacespec.rs",
+        rust_file: "core/crates/contract/src/surfacespec.rs",
         rust_type: "Location",
         reason: "spec location",
         fields: None,
@@ -509,7 +509,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "Fact",
         ts_file: SURFACE_RICH,
         ts_type: "SurfaceFact",
-        rust_file: "crates/contract/src/surfacespec.rs",
+        rust_file: "core/crates/contract/src/surfacespec.rs",
         rust_type: "Fact",
         reason: "spec fact",
         fields: None,
@@ -519,7 +519,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "Dataset",
         ts_file: SURFACE_RICH,
         ts_type: "SurfaceDataset",
-        rust_file: "crates/contract/src/surfacespec.rs",
+        rust_file: "core/crates/contract/src/surfacespec.rs",
         rust_type: "Dataset",
         reason: "spec dataset",
         fields: None,
@@ -529,7 +529,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "Series",
         ts_file: SURFACE_RICH,
         ts_type: "SurfaceSeries",
-        rust_file: "crates/contract/src/surfacespec.rs",
+        rust_file: "core/crates/contract/src/surfacespec.rs",
         rust_type: "Series",
         reason: "spec series",
         fields: None,
@@ -540,7 +540,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "DormantPermissionRule",
         ts_file: BOUNDARY,
         ts_type: "DormantPermissionRule",
-        rust_file: "crates/contract/src/eventwire/notice_payload.rs",
+        rust_file: "core/crates/contract/src/eventwire/notice_payload.rs",
         rust_type: "DormantPermissionRule",
         reason: "saved rule no tool can match",
         fields: None,
@@ -550,7 +550,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "ContextComposition",
         ts_file: CONTEXT_COMPOSITION,
         ts_type: "ContextComposition",
-        rust_file: "crates/contract/src/eventwire/notice_payload.rs",
+        rust_file: "core/crates/contract/src/eventwire/notice_payload.rs",
         rust_type: "ContextComposition",
         reason: "prompt held classes and their cost",
         fields: None,
@@ -561,7 +561,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "Money",
         ts_file: WIRE,
         ts_type: "Money",
-        rust_file: "crates/contract/src/pricing/mod.rs",
+        rust_file: "core/crates/contract/src/pricing/mod.rs",
         rust_type: "Money",
         reason: "money amount",
         fields: None,
@@ -571,7 +571,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "Money",
         ts_file: USAGE,
         ts_type: "Money",
-        rust_file: "crates/contract/src/pricing/mod.rs",
+        rust_file: "core/crates/contract/src/pricing/mod.rs",
         rust_type: "Money",
         reason: "same money amount reused by the usage panel",
         fields: None,
@@ -582,7 +582,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "Definition",
         ts_file: COMPOSITION,
         ts_type: "AgentComposition",
-        rust_file: "crates/contract/src/agentcomposition/mod.rs",
+        rust_file: "core/crates/contract/src/agentcomposition/mod.rs",
         rust_type: "Definition",
         reason: "whole composition document",
         fields: None,
@@ -593,7 +593,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "Spec",
         ts_file: CHART,
         ts_type: "ChartSpec",
-        rust_file: "crates/tools/src/builtin/chartspec.rs",
+        rust_file: "core/crates/tools/src/builtin/chartspec.rs",
         rust_type: "Spec",
         reason: "render_chart spec",
         fields: None,
@@ -603,7 +603,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "Data",
         ts_file: CHART,
         ts_type: "ChartData",
-        rust_file: "crates/tools/src/builtin/chartspec.rs",
+        rust_file: "core/crates/tools/src/builtin/chartspec.rs",
         rust_type: "Data",
         reason: "chart columns and rows",
         fields: None,
@@ -613,7 +613,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "Column",
         ts_file: CHART,
         ts_type: "ChartColumn",
-        rust_file: "crates/tools/src/builtin/chartspec.rs",
+        rust_file: "core/crates/tools/src/builtin/chartspec.rs",
         rust_type: "Column",
         reason: "chart column",
         fields: None,
@@ -623,7 +623,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "Mark",
         ts_file: CHART,
         ts_type: "ChartMark",
-        rust_file: "crates/tools/src/builtin/chartspec.rs",
+        rust_file: "core/crates/tools/src/builtin/chartspec.rs",
         rust_type: "Mark",
         reason: "chart mark",
         fields: None,
@@ -633,7 +633,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "Axis",
         ts_file: CHART,
         ts_type: "ChartAxis",
-        rust_file: "crates/tools/src/builtin/chartspec.rs",
+        rust_file: "core/crates/tools/src/builtin/chartspec.rs",
         rust_type: "Axis",
         reason: "chart axis",
         fields: None,
@@ -644,7 +644,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "ExecutionGraphSnapshot",
         ts_file: WIRE,
         ts_type: "ExecutionGraphSnapshot",
-        rust_file: "crates/session/src/execution/mod.rs",
+        rust_file: "core/crates/session/src/execution/mod.rs",
         rust_type: "ExecutionGraphSnapshot",
         reason: "run graph read model",
         fields: None,
@@ -654,7 +654,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "ExecutionInterruption",
         ts_file: WIRE,
         ts_type: "ExecutionInterruption",
-        rust_file: "crates/session/src/execution/mod.rs",
+        rust_file: "core/crates/session/src/execution/mod.rs",
         rust_type: "ExecutionInterruption",
         reason: "open execution nobody runs",
         fields: None,
@@ -665,7 +665,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "PeerView",
         ts_file: BOUNDARY,
         ts_type: "PeerView",
-        rust_file: "crates/tools/src/builtin/peer.rs",
+        rust_file: "core/crates/tools/src/builtin/peer.rs",
         rust_type: "PeerView",
         reason: "reachable peer",
         fields: None,
@@ -675,7 +675,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "PeerReceipt",
         ts_file: BOUNDARY,
         ts_type: "PeerReceipt",
-        rust_file: "crates/tools/src/builtin/peer.rs",
+        rust_file: "core/crates/tools/src/builtin/peer.rs",
         rust_type: "PeerReceipt",
         reason: "message handed to the receiver's spool",
         fields: None,
@@ -686,7 +686,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "RewindResult",
         ts_file: SESSION,
         ts_type: "RewindResult",
-        rust_file: "crates/state/src/checkpoint/types.rs",
+        rust_file: "core/crates/state/src/checkpoint/types.rs",
         rust_type: "RewindResult",
         reason: "rewind outcome",
         fields: None,
@@ -696,7 +696,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "RewindUndo",
         ts_file: SESSION,
         ts_type: "RewindUndo",
-        rust_file: "crates/state/src/checkpoint/types.rs",
+        rust_file: "core/crates/state/src/checkpoint/types.rs",
         rust_type: "RewindUndo",
         reason: "undo of a rewind",
         fields: None,
@@ -706,7 +706,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "FileStage",
         ts_file: SESSION,
         ts_type: "RewindFileStage",
-        rust_file: "crates/state/src/checkpoint/types.rs",
+        rust_file: "core/crates/state/src/checkpoint/types.rs",
         rust_type: "FileStage",
         reason: "one staged file in a rewind",
         fields: None,
@@ -717,7 +717,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "InboxItemMeta",
         ts_file: PORT,
         ts_type: "QueueItem",
-        rust_file: "crates/state/src/sessioninbox/types.rs",
+        rust_file: "core/crates/state/src/sessioninbox/types.rs",
         rust_type: "InboxItemMeta",
         reason: "waiting line metadata; subset the panel decides from",
         fields: Some(&[
@@ -738,7 +738,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "InboxSnapshot",
         ts_file: PORT,
         ts_type: "Queue",
-        rust_file: "crates/state/src/sessioninbox/types.rs",
+        rust_file: "core/crates/state/src/sessioninbox/types.rs",
         rust_type: "InboxSnapshot",
         reason: "queue snapshot; subset the panel decides from",
         fields: Some(&[
@@ -755,7 +755,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         go_type: "Capacity",
         ts_file: PORT,
         ts_type: "QueueCapacity",
-        rust_file: "crates/state/src/sessioninbox/types.rs",
+        rust_file: "core/crates/state/src/sessioninbox/types.rs",
         rust_type: "Capacity",
         reason: "queue byte/item budget",
         fields: Some(&["items", "maxItems", "bytes", "maxBytes"]),

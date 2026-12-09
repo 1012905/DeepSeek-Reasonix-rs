@@ -11,7 +11,7 @@ use super::Finding;
 use super::wireparity::{self, PairView};
 use super::wireparity_table;
 
-const STYLES_DIR: &str = "desktop-tauri/src/styles";
+const STYLES_DIR: &str = "gui/desktop-tauri/src/styles";
 const CODEOWNERS_PATH: &str = ".github/CODEOWNERS";
 /// Prose budget in columns; a CJK character counts as two.
 const PROSE_WIDTH: usize = 320;
@@ -24,7 +24,7 @@ const MAX_FILE_LINES: usize = 1000;
 /// Translation tables are data, not code: they gain one entry per UI string, so
 /// a ceiling there fires on every new label without pointing at anything worth
 /// splitting.
-const SIZE_EXEMPT_PREFIXES: [&str; 1] = ["desktop-tauri/src/i18n/"];
+const SIZE_EXEMPT_PREFIXES: [&str; 1] = ["gui/desktop-tauri/src/i18n/"];
 const TRANSLATED_DOCS: [&str; 3] = [
     "README.zh-CN.md",
     "docs/GUIDE.zh-CN.md",

@@ -2,7 +2,7 @@
 //!
 //! `cargo xtask release --check` keeps the three release identities in step:
 //! the workspace package version in the root `Cargo.toml`, the Tauri shell
-//! version in `desktop-tauri/src-tauri/tauri.conf.json`, and the release notes
+//! version in `gui/desktop-tauri/src-tauri/tauri.conf.json`, and the release notes
 //! for that version under `release-notes/studio/`. This gate never tags a
 //! release or creates a GitHub release; it only fails when the recorded
 //! identities drift apart.
@@ -14,7 +14,7 @@ use std::process::ExitCode;
 use crate::manifest::repo_root;
 
 const CARGO_TOML: &str = "Cargo.toml";
-const TAURI_CONF: &str = "desktop-tauri/src-tauri/tauri.conf.json";
+const TAURI_CONF: &str = "gui/desktop-tauri/src-tauri/tauri.conf.json";
 const NOTES_DIR: &str = "release-notes/studio";
 
 /// Parse a `major.minor.patch` version tuple; prerelease/build suffixes are

@@ -7,7 +7,7 @@ reviewed: 2026-11-19
 
 # reasonix-studio-web
 
-Serves the zero-install Reasonix Studio web page from `desktop-tauri/dist` and
+Serves the zero-install Reasonix Studio web page from `gui/desktop-tauri/dist` and
 runs the pairing service and relay that let that page drive a paired desktop.
 Everything is one Cloudflare Worker plus one `RelayRoom` Durable Object per
 device.
@@ -78,8 +78,8 @@ authenticate a device or a browser.
 
 Prerequisites:
 
-- Build the page: `pnpm --dir desktop-tauri build` from the repository root.
-  `desktop-tauri/dist` is gitignored, and the Worker uploads it as static
+- Build the page: `pnpm --dir gui/desktop-tauri build` from the repository root.
+  `gui/desktop-tauri/dist` is gitignored, and the Worker uploads it as static
   assets, so a checkout without that build cannot deploy.
 - Create the namespace once: `npx wrangler kv namespace create PAIRING`, then
   paste the printed id into `wrangler.jsonc` (the committed value is a

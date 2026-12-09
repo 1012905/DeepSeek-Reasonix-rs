@@ -10,14 +10,14 @@ reviewed: 2026-11-18
 续跑时先读这一份。每个波次结束都要更新它；不许让它描述的树比真实的树旧。
 
 最后更新：2026-11-20（波次 17–19：Rust 内核 host 启动切片 + 工具 ABI/权限核 + bash AST 引擎/只读工具——config/session/serve 三 crate
-落地 + apps/reasonix-studio-host 端到端接线；账本 done 69→103；release 冒烟 8 契约行为
+落地 + gui/apps/reasonix-studio-host 端到端接线；账本 done 69→103；release 冒烟 8 契约行为
 全过；分支 `rust-migration`）。
 
 ## 波次 18–19 改了什么（写侧链条前半）
 
-- **波次 18**（`docs/wave-18-plan.md`）：`crates/tools`（contract/tool ABI：Tool trait +
+- **波次 18**（`docs/wave-18-plan.md`）：`core/crates/tools`（contract/tool ABI：Tool trait +
   CapabilitySet/Registry/argument envelope/Refusal/NestedCallID/schema canonicalize，
-  63 测试）与 `crates/safety::permission`（permrule/Policy/Gate/write fence/session
+  63 测试）与 `core/crates/safety::permission`（permrule/Policy/Gate/write fence/session
   grants/inline-code，57 测试 + 8 锚位）。账本 done 103→117。审查放行（零 MAJOR）。
 - **波次 19**（`docs/wave-19-plan.md`）：
   - 切片 1：bash AST 引擎——词法核携带结构（joins/spans/stdin-heredoc/negation），
@@ -40,29 +40,30 @@ reviewed: 2026-11-18
 推进账本 M4 serve 切片的读侧 + host 启动面；**Go 源未删除未归档**（账本未收敛，
 B15 仍然成立——`OPEN_QUESTIONS.md` §1 有完整论证）。
 
-- **crates/config**（S1）：分层加载（未知键透传/坏层丢弃/警告文本逐字对齐 Go）、
+- **core/crates/config**（S1）：分层加载（未知键透传/坏层丢弃/警告文本逐字对齐 Go）、
   serve 段 auth 归一化、host_serve_section 清零（HOST-018）、desktop 键、
   auto workspace 根链、language、user config 选择链（PATHS-005 主体）。41 测试。
-- **crates/session**（S2）：workspacelist 读侧、树分组、原生会话 listing
+- **core/crates/session**（S2）：workspacelist 读侧、树分组、原生会话 listing
   （/sessions 行形状）、title 缓存、冻结 Hub 读侧面。51 测试。
-- **crates/serve**（S3）：loopback 门（golden 与 Go 实录逐字节对拍）、auth none/token、
+- **core/crates/serve**（S3）：loopback 门（golden 与 Go 实录逐字节对拍）、auth none/token、
   Reason 信封 + refuse_common 19 码、decodeBody 真实截断、优雅监听（10s/120s/10s）、
   FindPage（BREAK-002 记录契约文档路径陈旧）、Broadcaster+SSE 全机件（droppable/
   transport-scoped seq/8MiB 回放/4MiB 逐级摘除/五订阅/gap/watermark/keepalive）、
   hub 级路由（/runtimes /tree /sessions /rt/{id} routeDefault）。
   85 测试（含 3 golden 重放）。
-- **apps/reasonix-studio-host + crates/assembly::host**（S4）：按 ADR-0001
+- **gui/apps/reasonix-studio-host + core/crates/assembly::host**（S4）：按 ADR-0001
   （binaries→assembly；config 经 serve frontend 到达——ADR key choice 3 的既有路径，
   未改冻结策略）完成端到端接线：argv 优先级/flag 集/hex 凭据/握手行/act 行/12 相位日志/
-  租约/instance-id/优雅排空。release 冒烟：无 cookie 403 unauthorized、错 Host 403
-  host_rejected、无 Origin 变更 403 origin_rejected、带 cookie GET / 200 页面、
+  租约/instance-id/优雅排空。
+- **S4 release 冒烟**：无 cookie 403 unauthorized、错 Host 403 host_rejected、
+  无 Origin 变更 403 origin_rejected、带 cookie GET / 200 页面、
   /tree //sessions 200、未知路由 503 hub.no_runtime_open、租约 EOF → exit 0。
 - **优化**（详见 docs/optimization-plan.md 与各子 Agent 证据）：OPT-001..005/008..020
   逐条执行或按证据否决（OPT-016 的 Value 树 merge 方案实测负收益，保留 direct 解码，
   merge 实现留 benches 复核）；criterion 基准落盘（gate 40ns vs 直译 266ns；
   帧 122ns vs 463ns；树 100 根 28-34ms vs Go 基线 89.1ms，口径差异见报告）。
 - **账本**：done 69→103、wip 23（CONFIG/PATHS/ROUTE/SSE/HOST 各行证据齐附）。
-- **并行会话事件**：工作树中出现另一会话的未提交改动（desktop-tauri remote/share +
+- **并行会话事件**：工作树中出现另一会话的未提交改动（gui/desktop-tauri remote/share +
   Go share 面），一次 `git add -A` 曾卷入；已 `git reset --soft` 拆分并原样保留，
   详见 OPEN_QUESTIONS §9；此后只用显式路径 add。
 
@@ -96,18 +97,18 @@ HEAD `9b3d7ba`，M2），取代 D3 的「不合入」。这与主干自身 `RUST
 - **来源**：clone 到 `Downloads/reasonix-studio-rs-main`（depth 40）。上游 87 个 `.rs`／
   33 751 行；账本 563 行＝69 done／1 wip／493 todo。质量集中在 state（22 747 行）/
   contract（4 807）/core（4 641）；agent/tools/provider/serve/safety 仍 8 行 skeleton。
-- **合并（按模块择优，非整目录覆盖）**：B 的 `crates/`（17）＋`apps/`（reasonix,
+- **合并（按模块择优，非整目录覆盖）**：B 的 `core/crates/`（17）＋`apps/`（reasonix,
   reasonix-studio-host）＋`xtask/`＋根 Cargo.toml/lock＋clippy/deny/rustfmt/rust-toolchain
   ＋`.cargo/config.toml` 进 trunk。**保留 A `contract` 的 eventwire（＋golden manifest＋
   parity 测试）/pricing/agentgraph/delivery/surfacespec** 并入 B 的 `reasonix-contract`
   （B 账本 SSE-004 eventwire 仍 todo，A golden 门领先；模块名零冲突，A 仅 serde/std、无 unsafe）。
-  根 Cargo.toml 加 `exclude = ["desktop-tauri/src-tauri"]`，壳保持独立工作区。
+  根 Cargo.toml 加 `exclude = ["gui/desktop-tauri/src-tauri"]`，壳保持独立工作区。
 - **文档**：B 的 `docs/contracts`（14 份冻结契约）、`docs/parity/LEDGER.md`（＋BREAKS）、
   `docs/adr/0001` 采纳为 trunk live 文档；B 的 AGENTS/README 存为 `docs/kernel-rs/` provenance。
   trunk 根 AGENTS.md/README.md/REASONIX.md（Go standing instructions）未覆盖。
   `RUST_MIGRATION.md` 的 layer mapping 与依赖段更新为 B 布局（base→core、model→provider、
   runtime→agent、boot→assembly、kernel bin→apps/）。B6 归档冲突就此消解（采纳即 live，不归档）。
-- **Go/壳/Vue 保持 live**：Go host 仍是实际后端（Rust `apps/reasonix-studio-host` 是 stub，
+- **Go/壳/Vue 保持 live**：Go host 仍是实际后端（Rust `gui/apps/reasonix-studio-host` 是 stub，
   exit 2，HOST 行在 M4）。无 cutover（B15）。
 - **网络**：crates.io/rsproxy CDN 本机 DNS 间歇失败 → `~/.cargo/config.toml` 配 USTC sparse
   镜像（机器级，不提交）；仓库 `.cargo/config.toml` 只留 xtask alias。
@@ -122,7 +123,7 @@ $ cargo clippy --workspace --all-targets --all-features -- -D warnings   # 0 war
 $ cargo xtask parity --check                 # OK (563 rows; todo 493, wip 1, done 69)
 $ cargo xtask deps --check                   # OK (19 manifests, 6 internal edges)
 $ go build ./...                             # 0；internal/ cmd/ go.mod 零改动
-$ cd desktop-tauri/src-tauri && cargo check  # 0（1.99.1 pin 下重编译 3m59s）
+$ cd gui/desktop-tauri/src-tauri && cargo check  # 0（1.99.1 pin 下重编译 3m59s）
 ```
 
 `cargo-deny/nextest/machete` 本机未装 → skipped（B15）。Vue 前端本波次未改，
@@ -138,7 +139,7 @@ Go/Rust 内核本波次零改动（用户指令：无需更改的 Go 不动，�
   新增 `ui/e2e/filesBar.interaction.test.ts`（2 测试，真实挂载 App 证明两条）。Vue 无
   React 的 `roomGaveUp("scene")` 第三副作用（该子系统 Vue 不存在），只实现基准有的两条。
 - **B4（kind 门 done，type-witness 对等记录待办）**：纠正旧记录——HEAD 的
-  `wire.parity.test.ts` 测的是 `./wire` ↔ `crates/contract/src/eventwire_manifest.json`
+  `wire.parity.test.ts` 测的是 `./wire` ↔ `core/crates/contract/src/eventwire_manifest.json`
   （Go 反射权威，67 类型，与 Rust `eventwire_parity.rs` 同源），**非** kernel.ts/HubPort。
   worktree `wire.ts` 已重构（vs HEAD 500+/598−：重命名 ShellExecution→Execution 等、拆兄弟
   文件、删 receipt/recovery/video/workspace/rate/valuation 类型），manifest 仍声明旧名，故
@@ -163,7 +164,7 @@ Go/Rust 内核本波次零改动（用户指令：无需更改的 Go 不动，�
 **波次 9 验证（本机实跑，主 Agent 重跑非子 Agent 自报）**：
 
 ```
-$ cd desktop-tauri && ./node_modules/.bin/vue-tsc -b --force   # EXIT 0
+$ cd gui/desktop-tauri && ./node_modules/.bin/vue-tsc -b --force   # EXIT 0
 $ ./node_modules/.bin/vitest run                               # 298 文件 / 2196 测试全绿; EXIT 0
 $ ./node_modules/.bin/vite build                               # EXIT 0（emit dist/pdfjs/{cmaps,standard_fonts,wasm}＋worker）
 $ ./node_modules/.bin/vitest run src/ui/document/ src/orphan.test.ts src/i18n/msg.test.ts  # 7 文件/67 测试绿
@@ -199,7 +200,7 @@ Go/Rust 内核本波次零改动（用户指令：无需更改的 Go 不动，�
 **波次 10 验证（本机实跑，主 Agent 重跑非子 Agent 自报）**：
 
 ```
-$ cd desktop-tauri && ./node_modules/.bin/vue-tsc -b --force   # EXIT 0
+$ cd gui/desktop-tauri && ./node_modules/.bin/vue-tsc -b --force   # EXIT 0
 $ ./node_modules/.bin/vitest run                               # 300 文件 / 2216 测试全绿; EXIT 0
 $ ./node_modules/.bin/vite build                               # EXIT 0（chunk-size 警告为既有，非错误）
 $ ./node_modules/.bin/vitest run src/ui/sidebar/SessionMenu.interaction.test.ts \
@@ -250,7 +251,7 @@ Go/Rust 内核本波次零改动（用户指令：无需更改的 Go 不动，�
 **波次 11 验证（本机实跑，主 Agent 重跑非子 Agent 自报）**：
 
 ```
-$ cd desktop-tauri && ./node_modules/.bin/vue-tsc -b --force   # EXIT 0
+$ cd gui/desktop-tauri && ./node_modules/.bin/vue-tsc -b --force   # EXIT 0
 $ ./node_modules/.bin/vitest run                               # 304 文件 / 2250 测试全绿; EXIT 0
 $ ./node_modules/.bin/vite build                               # EXIT 0（3292 模块；chunk-size 警告既有）
 $ ./node_modules/.bin/vitest run src/ui/workbench/WorkbenchPanel.interaction.test.ts \
@@ -264,7 +265,7 @@ useAgentRequest 8 两文件、WorkbenchPanel.interaction +1 接线测，＋B12/B
 邻域测）。孤儿债务 **83**（波次 10 记录 88，本波次实测 83；useBranchSession、panels/Files、
 panels/derive、useAgentTabs 等转 reached 移出 KNOWN_ORPHANS）。Go/Rust 门本波次未触发（零改动）。
 
-**波次 11 补记（依赖重同步，B16 resolved）**：用户实际运行 `pnpm -C desktop-tauri tauri dev`
+**波次 11 补记（依赖重同步，B16 resolved）**：用户实际运行 `pnpm -C gui/desktop-tauri tauri dev`
 触发 B16 —— pnpm 12.10.1 不再读 package.json 的 `pnpm` 字段。`pnpm.overrides` 移入
 `pnpm-workspace.yaml` 顶层 `overrides:`，`pnpm install` 重同步（lock **+4286/−206**；
 3 个直接依赖在 `^` 范围内前移：dompurify 3.4.18、user-event 14.6.12、test-utils 2.6.0；
@@ -317,13 +318,13 @@ wire-parity / route-parity）随路径迁移做了必要改动（D17）。
   `cmd/signpath-contract/`；`scripts/` 四个 Electron-only 测试删除、六个脚本裁剪。
 - **迁移**：`cmd/studio-manifest`（含 `arch.json` 与 gate 测试）；`internal/frontend/serve/testdata/
   trace_readings.json`。
-- **门禁**：wire-parity 镜像常量 → `desktop-tauri/src/port`（表测试绿）；tag parity → Vue
-  `state/session.ts`；route-parity → `desktop-tauri/vite.config.ts`；repolint `stylesDir`/size
+- **门禁**：wire-parity 镜像常量 → `gui/desktop-tauri/src/port`（表测试绿）；tag parity → Vue
+  `state/session.ts`；route-parity → `gui/desktop-tauri/vite.config.ts`；repolint `stylesDir`/size
   豁免/layer host 更新；baseline 受控 `-update -allow-widen`（+141/−78）。
 - **配置**：`ci.yml` 去 desktop 面；dependabot/labeler/CODEOWNERS/.gitattributes/.gitignore 清理；
   `make studio`→Tauri；`bundle.active=true`（本机 MSI 4.44 MiB + NSIS 2.95 MiB）。
 - **P4 骨架**：`workers/remote/`（配对/换票路由、Durable Object 中继、README）＋
-  `deploy-remote.yml`（已含构建 `desktop-tauri/dist`，actionlint 通过）。
+  `deploy-remote.yml`（已含构建 `gui/desktop-tauri/dist`，actionlint 通过）。
   已知后续：浏览器 WS 不能带 Authorization（改走子协议/查询参数）。
 - **P5 骨架**：独立仓库 `reasonix-registry`（本地已 `git init` + 一次提交，未推远端）：四类内容
   目录、schema、`build-index.mjs`/`validate-schemas.mjs`、validate/publish 工作流、CODEOWNERS、
@@ -342,7 +343,7 @@ $ (前端) vue-tsc / vitest / vite build                  # 0 / 311 文件全绿
 
 - 首次全量在并发负载下两处超时/环境失败（boot 10 分钟超时、proc job object），单独复跑 PASS，判负载假阳性。
 - 温和并发复跑：211 包 ok；5 个失败均为 Go 对等测试仍读已删 `desktop/` 路径（P1 遗漏）。
-- 15 个文件重指 `desktop-tauri` 后，10 个受影响包 `-count=1` 全绿（serve 733s、control 198s）。
+- 15 个文件重指 `gui/desktop-tauri` 后，10 个受影响包 `-count=1` 全绿（serve 733s、control 198s）。
 - sandbox/builtin 3 个失败在 `pre-electron-retirement` 标签 worktree 同样复现：环境性预存项，记 blockers.md。
 
 ## 波次 12 改了什么（D15 收口）
@@ -377,7 +378,7 @@ $ (前端) vue-tsc / vitest / vite build                  # 0 / 311 文件全绿
 **波次 12 验证（主 Agent 重跑）**：
 
 ```
-$ cd desktop-tauri && ./node_modules/.bin/vue-tsc -b --force   # EXIT 0
+$ cd gui/desktop-tauri && ./node_modules/.bin/vue-tsc -b --force   # EXIT 0
 $ ./node_modules/.bin/vitest run                               # 311 文件 / 2297 测试全绿; EXIT 0
 $ 定向（sidebar 家族 + e2e + App.port + orphan + workbench + focus + convfiles +
     Plan + sessionswitch + move-session + background-job）    # 16 文件 / 145 测试绿
@@ -594,9 +595,9 @@ $ grep -c '^  \["src/' src/orphan.test.ts                      # 81
 |---|---|---|
 | Go 内核（`internal/`、`cmd/`） | 完成，未被改写 | `go build ./...` 退出 0；`go vet ./...` 零行输出；`git status` 对这两处零改动 |
 | Tauri 壳（`src-tauri`） | 可用 | `cargo check`/`clippy --all-targets -D warnings`/`fmt --check` 退出 0；`cargo test` 90 绿；`NAMES` 31 条命令 |
-| Vue 前端（`desktop-tauri/src`） | **partial（剩余为终态裁决）** | typecheck 0；311 文件 / 2297 测试全绿；build 0；327 `.vue` / 799 `.ts` |
+| Vue 前端（`gui/desktop-tauri/src`） | **partial（剩余为终态裁决）** | typecheck 0；311 文件 / 2297 测试全绿；build 0；327 `.vue` / 799 `.ts` |
 | Electron 界面（`desktop/`） | 完成，基准冻结 | 未改动；Tauri 对等后才退役（D4） |
-| Rust 内核（`crates/`＋`apps/`＋`xtask/`） | **partial（M2，进行中）** | D14 采纳上游 B；`cargo test` 572 绿、fmt/clippy/xtask parity(563 行)/deps 全 0；账本 69 done／493 todo；host 仍 stub，未 cutover（B15） |
+| Rust 内核（`core/crates/`＋`apps/`＋`xtask/`） | **partial（M2，进行中）** | D14 采纳上游 B；`cargo test` 572 绿、fmt/clippy/xtask parity(563 行)/deps 全 0；账本 69 done／493 todo；host 仍 stub，未 cutover（B15） |
 
 Vue 前端为什么是 partial：`orphan.test.ts` 用 81 条具名记录量出来的（波次 5 是 129，
 波次 7 削 35→94；波次 9–11 续削至 83；波次 12 再削 2（jobcancel、sessionswitch）至 81）。
@@ -611,14 +612,14 @@ Vue 前端为什么是 partial：`orphan.test.ts` 用 81 条具名记录量出�
 ## 已验证基线（波次 6 实跑）
 
 ```
-$ cd desktop-tauri && ./node_modules/.bin/vue-tsc -b --force; echo EXIT=$?
+$ cd gui/desktop-tauri && ./node_modules/.bin/vue-tsc -b --force; echo EXIT=$?
 EXIT=0
 
-$ cd desktop-tauri && ./node_modules/.bin/vitest run 2>&1 | tail -4
+$ cd gui/desktop-tauri && ./node_modules/.bin/vitest run 2>&1 | tail -4
  Test Files  286 passed (286)
       Tests  2148 passed (2148)
 
-$ cd desktop-tauri && ./node_modules/.bin/vite build 2>&1 | grep -E "modules transformed|built in"
+$ cd gui/desktop-tauri && ./node_modules/.bin/vite build 2>&1 | grep -E "modules transformed|built in"
 ✓ 3225 modules transformed.
 ✓ built in 19.17s
 
@@ -628,13 +629,13 @@ GO_BUILD=0
 $ go vet ./...        # 无输出，日志 0 行
 GO_VET_EXIT=0
 
-$ cd desktop-tauri/src-tauri && cargo fmt --all -- --check; echo FMT=$?
+$ cd gui/desktop-tauri/src-tauri && cargo fmt --all -- --check; echo FMT=$?
 FMT=0
 
-$ cd desktop-tauri/src-tauri && cargo clippy --all-targets -- -D warnings 2>&1 | tail -1
+$ cd gui/desktop-tauri/src-tauri && cargo clippy --all-targets -- -D warnings 2>&1 | tail -1
     Finished `dev` profile [unoptimized + debuginfo] target(s)
 
-$ cd desktop-tauri/src-tauri && cargo test 2>&1 | tail -1
+$ cd gui/desktop-tauri/src-tauri && cargo test 2>&1 | tail -1
 test result: ok. 90 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
 
 $ sed -n '/pub const NAMES/,/];/p' src-tauri/src/commands.rs | grep -oE '"[a-z_]+"' | wc -l
@@ -643,13 +644,13 @@ $ sed -n '/pub const NAMES/,/];/p' src-tauri/src/commands.rs | grep -oE '"[a-z_]
 $ sed -n '/^interface ShellBridge/,/^}/p' src/port/host.ts | grep -cE '^  [a-zA-Z]+\??\('
 34
 
-$ find desktop-tauri/src -name "*.vue" | wc -l
+$ find gui/desktop-tauri/src -name "*.vue" | wc -l
 317
-$ find desktop-tauri/src -name "*.ts" | wc -l
+$ find gui/desktop-tauri/src -name "*.ts" | wc -l
 770
-$ find desktop-tauri/src -name "*.test.ts" | wc -l
+$ find gui/desktop-tauri/src -name "*.test.ts" | wc -l
 286
-$ grep -c '^  \["src/' desktop-tauri/src/orphan.test.ts
+$ grep -c '^  \["src/' gui/desktop-tauri/src/orphan.test.ts
 114
 ```
 
@@ -673,7 +674,7 @@ $ # 目录条目展开为文件后计数
 内容不同  : 71 个文件
 ```
 
-展开后的分布：1208 个在 `desktop-tauri/src`，30 个在 `desktop-tauri/src-tauri`。
+展开后的分布：1208 个在 `gui/desktop-tauri/src`，30 个在 `gui/desktop-tauri/src-tauri`。
 其余是 `docs/migration-*.md` 六份、两份 `.exe`、若干构建日志与 `tmp-*.mjs`。
 
 仅 A 有的 5 个文件全列在下表。
@@ -681,9 +682,9 @@ $ # 目录条目展开为文件后计数
 | A 独有文件 | 处置 |
 |---|---|
 | `desktop/frontend-next/src/ui/SidebarNav.tsx` | 只作 Vue Sidebar 的参考，不复制 |
-| `desktop-tauri/src/port/wire.parity.test.ts` | 测已删的 `port/kernel.ts`，见 B4 |
-| `desktop-tauri/src/App.vue` | 已被 `ui/App.vue` 取代 |
-| `desktop-tauri/src/stores/kernel.ts` | 已被 `state/*` 取代 |
+| `gui/desktop-tauri/src/port/wire.parity.test.ts` | 测已删的 `port/kernel.ts`，见 B4 |
+| `gui/desktop-tauri/src/App.vue` | 已被 `ui/App.vue` 取代 |
+| `gui/desktop-tauri/src/stores/kernel.ts` | 已被 `state/*` 取代 |
 | `.github/workflows/v1-maintenance-schedule.yml` | v1 线已退役，无对应物 |
 
 口径差异要标出。任务书写「仅主干 1197 个」，本波次在上面那条命令下是 1262。
@@ -715,8 +716,8 @@ acp/tui/testkit/session/config）8–11 行 skeleton；apps 90 行。M1 契约�
 | 口径 | 数值 |
 |---|---|
 | React `frontend-next/src/ui` 下 `.tsx` | 1141（非测试 438） |
-| Vue `desktop-tauri/src` 下 `.vue` | 317 |
-| Vue `desktop-tauri/src` 下 `.ts` | 768（`.test.ts` 284） |
+| Vue `gui/desktop-tauri/src` 下 `.vue` | 317 |
+| Vue `gui/desktop-tauri/src` 下 `.ts` | 768（`.test.ts` 284） |
 | React 侧非测试模块名 | 675 |
 | Vue 侧非测试模块名 | 755 |
 | React 有、Vue 无同名文件 | 186 |
