@@ -18,6 +18,7 @@ use std::collections::BTreeMap;
 use reasonix_contract::pricing::amount::currency_symbol;
 
 use crate::agent::AgentSection;
+use crate::desktop::{AppearanceSection, WallpaperSection, WallpaperSectionLayer};
 use crate::memory::MemorySection;
 use crate::model::Config;
 use crate::plugin::PluginEntry;
@@ -1044,6 +1045,10 @@ pub fn render_toml_for_scope(
         out.push('\n');
     }
 
+    // `[desktop.appearance]` is user-global and lives in the user file; the
+    // appearance route writes it there.
+    render_appearance_config(&mut out, c, &defaults, scope);
+
     // The version ladder and the provider-key ledger rewrite these three
     // user-global surfaces even though the rest of their sections' renderers
     // are still unported. Writing them here keeps `Config::save_to` able to
@@ -1085,6 +1090,197 @@ pub fn render_toml_for_scope(
         out.push_str(&delta);
     }
     out
+}
+
+/// A TOML float that keeps its decimal point. `format_float` mirrors Go's `g`
+/// formatting, which drops `.0` for whole numbers; TOML would then read an
+/// integer and the field would not round-trip into an `f64`.
+fn render_appearance_float(value: f64) -> String {
+    let text = format_float(value);
+    if text.contains('.') || text.contains('e') || text.contains('E') {
+        text
+    } else {
+        format!("{text}.0")
+    }
+}
+
+fn render_float_array(values: &[f64]) -> String {
+    let items: Vec<String> = values
+        .iter()
+        .copied()
+        .map(render_appearance_float)
+        .collect();
+    format!("[{}]", items.join(", "))
+}
+
+fn render_bool_array(values: &[bool]) -> String {
+    let items: Vec<&str> = values
+        .iter()
+        .map(|value| if *value { "true" } else { "false" })
+        .collect();
+    format!("[{}]", items.join(", "))
+}
+
+/// `[desktop.appearance]` (`render.go` desktopAppearanceSection) plus the width
+/// mode the same panel owns (`conversation_width`). Only the keys the user set
+/// are written; the reader resolves zero to the documented default, so a save
+/// never bakes an effective value into the file.
+fn render_appearance_config(out: &mut String, c: &Config, defaults: &Config, scope: RenderScope) {
+    let width = c.desktop.conversation_width();
+    let default_width = defaults.desktop.conversation_width();
+    if matches!(scope, RenderScope::Project)
+        || (c.desktop.appearance == defaults.desktop.appearance && width == default_width)
+    {
+        return;
+    }
+    if width != default_width {
+        out.push_str("[desktop]\n");
+        out.push_str(&format!(
+            "conversation_width = {}\n\n",
+            quote_toml_string(width)
+        ));
+    }
+    let a: &AppearanceSection = &c.desktop.appearance;
+    let d: &AppearanceSection = &defaults.desktop.appearance;
+    let mut body = String::new();
+    if a.width_percent != d.width_percent {
+        body.push_str(&format!("width_percent = {}\n", a.width_percent));
+    }
+    if a.zoom != d.zoom {
+        body.push_str(&format!("zoom = {}\n", render_appearance_float(a.zoom)));
+    }
+    if a.read_size != d.read_size {
+        body.push_str(&format!("read_size = {}\n", a.read_size));
+    }
+    if a.text_size != d.text_size {
+        body.push_str(&format!(
+            "text_size = {}\n",
+            render_appearance_float(a.text_size)
+        ));
+    }
+    if a.font_ui != d.font_ui {
+        body.push_str(&format!("font_ui = {}\n", quote_toml_string(&a.font_ui)));
+    }
+    if a.font_mono != d.font_mono {
+        body.push_str(&format!(
+            "font_mono = {}\n",
+            quote_toml_string(&a.font_mono)
+        ));
+    }
+    if !body.is_empty() {
+        out.push_str("[desktop.appearance]\n");
+        out.push_str(&body);
+        out.push('\n');
+    }
+    if a.wallpaper != d.wallpaper {
+        render_wallpaper_config(out, &a.wallpaper);
+    }
+}
+
+fn render_wallpaper_config(out: &mut String, w: &WallpaperSection) {
+    out.push_str("[desktop.appearance.wallpaper]\n");
+    if !w.file.is_empty() {
+        out.push_str(&format!("file = {}\n", quote_toml_string(&w.file)));
+    }
+    if !w.kind.is_empty() {
+        out.push_str(&format!("kind = {}\n", quote_toml_string(&w.kind)));
+    }
+    if !w.title.is_empty() {
+        out.push_str(&format!("title = {}\n", quote_toml_string(&w.title)));
+    }
+    if !w.audio.is_empty() {
+        out.push_str(&format!("audio = {}\n", quote_toml_string(&w.audio)));
+    }
+    if !w.audios.is_empty() {
+        out.push_str(&format!("audios = {}\n", render_string_array(&w.audios)));
+    }
+    if !w.audio_volumes.is_empty() {
+        out.push_str(&format!(
+            "audio_volumes = {}\n",
+            render_float_array(&w.audio_volumes)
+        ));
+    }
+    if !w.audio_loops.is_empty() {
+        out.push_str(&format!(
+            "audio_loops = {}\n",
+            render_bool_array(&w.audio_loops)
+        ));
+    }
+    if w.scene_width != 0 {
+        out.push_str(&format!("scene_width = {}\n", w.scene_width));
+    }
+    if w.scene_height != 0 {
+        out.push_str(&format!("scene_height = {}\n", w.scene_height));
+    }
+    if w.parallax != 0.0 {
+        out.push_str(&format!(
+            "parallax = {}\n",
+            render_appearance_float(w.parallax)
+        ));
+    }
+    if w.muted {
+        out.push_str("muted = true\n");
+    }
+    if let Some(volume) = w.volume {
+        out.push_str(&format!("volume = {}\n", render_appearance_float(volume)));
+    }
+    if w.opacity != 0.0 {
+        out.push_str(&format!(
+            "opacity = {}\n",
+            render_appearance_float(w.opacity)
+        ));
+    }
+    if w.dim != 0.0 {
+        out.push_str(&format!("dim = {}\n", render_appearance_float(w.dim)));
+    }
+    if w.focus_x != 0.0 {
+        out.push_str(&format!(
+            "focus_x = {}\n",
+            render_appearance_float(w.focus_x)
+        ));
+    }
+    if w.focus_y != 0.0 {
+        out.push_str(&format!(
+            "focus_y = {}\n",
+            render_appearance_float(w.focus_y)
+        ));
+    }
+    out.push('\n');
+    for layer in &w.layers {
+        render_wallpaper_layer(out, layer);
+    }
+}
+
+fn render_wallpaper_layer(out: &mut String, layer: &WallpaperSectionLayer) {
+    out.push_str("[[desktop.appearance.wallpaper.layers]]\n");
+    if !layer.file.is_empty() {
+        out.push_str(&format!("file = {}\n", quote_toml_string(&layer.file)));
+    }
+    if layer.x != 0.0 {
+        out.push_str(&format!("x = {}\n", render_appearance_float(layer.x)));
+    }
+    if layer.y != 0.0 {
+        out.push_str(&format!("y = {}\n", render_appearance_float(layer.y)));
+    }
+    if layer.w != 0.0 {
+        out.push_str(&format!("w = {}\n", render_appearance_float(layer.w)));
+    }
+    if layer.h != 0.0 {
+        out.push_str(&format!("h = {}\n", render_appearance_float(layer.h)));
+    }
+    if layer.alpha != 0.0 {
+        out.push_str(&format!(
+            "alpha = {}\n",
+            render_appearance_float(layer.alpha)
+        ));
+    }
+    if !layer.effects.is_empty() {
+        out.push_str(&format!(
+            "effects = {}\n",
+            render_string_array(&layer.effects)
+        ));
+    }
+    out.push('\n');
 }
 
 #[cfg(test)]

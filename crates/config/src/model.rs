@@ -469,11 +469,15 @@ also_unknown = 3
 [agent]
 unknown_agent_key = true
 [desktop.appearance]
-zoom = 1.2
+future_zoom = 1.2
 "#,
         )
         .expect("unknown keys decode");
         assert!(config.load_warnings.is_empty());
         assert_eq!(config.agent.compact_ratio, 0.90);
+        assert_eq!(
+            config.desktop.appearance,
+            crate::desktop::AppearanceSection::default()
+        );
     }
 }

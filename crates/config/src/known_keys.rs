@@ -99,7 +99,40 @@ const DESKTOP_KEYS: &[&str] = &[
     "surface_slots",
     "external_opener",
     "editor",
+    "appearance",
 ];
+
+const APPEARANCE_KEYS: &[&str] = &[
+    "width_percent",
+    "zoom",
+    "read_size",
+    "text_size",
+    "font_ui",
+    "font_mono",
+    "wallpaper",
+];
+
+const WALLPAPER_KEYS: &[&str] = &[
+    "file",
+    "kind",
+    "title",
+    "audio",
+    "audios",
+    "audio_volumes",
+    "audio_loops",
+    "layers",
+    "scene_width",
+    "scene_height",
+    "parallax",
+    "muted",
+    "volume",
+    "opacity",
+    "dim",
+    "focus_x",
+    "focus_y",
+];
+
+const WALLPAPER_LAYER_KEYS: &[&str] = &["file", "x", "y", "w", "h", "alpha", "effects"];
 
 const TELEMETRY_KEYS: &[&str] = &["cli_metrics"];
 
@@ -432,6 +465,7 @@ pub fn known_keys_at(path: &TomlPath) -> Option<&'static [&'static str]> {
             ["remote", "hosts"] => Some(REMOTE_HOST_KEYS),
             ["remote", "hosts", "forwards"] => Some(REMOTE_FORWARD_KEYS),
             ["providers", "model_overrides"] => Some(PROVIDER_MODEL_OVERRIDE_KEYS),
+            ["desktop", "appearance", "wallpaper", "layers"] => Some(WALLPAPER_LAYER_KEYS),
             _ => None,
         };
     }
@@ -458,6 +492,8 @@ pub fn known_keys_at(path: &TomlPath) -> Option<&'static [&'static str]> {
         ["ui"] => Some(UI_KEYS),
         ["cli"] => Some(CLI_KEYS),
         ["desktop"] => Some(DESKTOP_KEYS),
+        ["desktop", "appearance"] => Some(APPEARANCE_KEYS),
+        ["desktop", "appearance", "wallpaper"] => Some(WALLPAPER_KEYS),
         ["telemetry"] => Some(TELEMETRY_KEYS),
         ["billing"] => Some(BILLING_KEYS),
         ["notifications"] => Some(NOTIFICATIONS_KEYS),

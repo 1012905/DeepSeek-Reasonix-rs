@@ -71,6 +71,27 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET", "POST"],
         path: "/provider-setup",
     },
+    // appearance.go: the window's scales and the wallpaper assets.
+    CensusEntry {
+        family: "hub",
+        methods: &["GET", "POST"],
+        path: "/appearance",
+    },
+    CensusEntry {
+        family: "hub",
+        methods: &["DELETE", "POST"],
+        path: "/appearance/wallpaper",
+    },
+    CensusEntry {
+        family: "hub",
+        methods: &["POST"],
+        path: "/appearance/wallpaper/scene",
+    },
+    CensusEntry {
+        family: "hub",
+        methods: &["GET"],
+        path: "/appearance/wallpaper/{name}",
+    },
     // tree (hub_tree.go:30, 34-36)
     CensusEntry {
         family: "tree",
@@ -329,14 +350,14 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: ten families, thirty-seven mounted
+        // The matrix this wave freezes: ten families, forty-one mounted
         // registrations. New families land here as their runtime slices do.
         assert_eq!(
             counts,
             vec![
                 ("commands", 6),
                 ("events", 2),
-                ("hub", 8),
+                ("hub", 12),
                 ("memory", 4),
                 ("readmodels", 4),
                 ("sessions", 1),

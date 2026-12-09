@@ -126,8 +126,10 @@ pub use credentials::{
     set_credential, store_credentials_in_file, write_credential_file_lines,
 };
 pub use desktop::{
-    DesktopSection, TelemetrySection, default_status_bar_items, normalize_cli_update_channel,
-    normalize_desktop_update_channel, normalize_tool_approval_mode,
+    AppearanceSection, DesktopSection, TEXT_SIZE_MAX, TEXT_SIZE_MIN, TelemetrySection,
+    WIDTH_PERCENT_DEFAULT, WIDTH_PERCENT_MAX, WIDTH_PERCENT_MIN, WallpaperSection,
+    WallpaperSectionLayer, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, default_status_bar_items,
+    normalize_cli_update_channel, normalize_desktop_update_channel, normalize_tool_approval_mode,
 };
 pub use dotenv::{
     DotEnvError, DotEnvFile, ExistingDotEnvKey, LoadedDotEnv, RootDotEnv, detect_duplicate_keys,

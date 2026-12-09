@@ -56,6 +56,16 @@ pub struct RouterConfig {
     /// The desktop updater. `None` leaves the `/studio/versions` and
     /// `/update/*` routes unmounted, as the serve-CLI shape has no install.
     pub updater: Option<Arc<crate::updater::Updater>>,
+    /// The live kernel language handle. The host passes the one it resolved at
+    /// boot; `None` derives one from the user config and the environment.
+    pub language: Option<Arc<crate::appearance::KernelLanguage>>,
+    /// Where the appearance route reads and writes the user config. `None`
+    /// resolves it from `config_binding` (production: the process roots).
+    pub config_path: Option<PathBuf>,
+    /// The root binding a stated config path belongs to. The appearance route
+    /// saves through this binding so a temp/embedded home never writes the
+    /// live one. `None` means the process roots.
+    pub config_binding: Option<reasonix_config::RootEnv>,
 }
 
 impl std::fmt::Debug for RouterConfig {
@@ -83,6 +93,8 @@ pub(crate) struct RouterState {
     /// The user config and credential store the setup endpoint reads and writes.
     pub(crate) config_path: PathBuf,
     pub(crate) credentials_path: PathBuf,
+    /// The appearance route and the kernel language it switches.
+    pub(crate) appearance: Arc<crate::appearance::AppearanceRuntime>,
 }
 
 /// One wire log per open runtime (Go `Server.wire`): the writer remembers what
@@ -138,6 +150,30 @@ pub(crate) fn build_router_with_auth(
         .workspaces
         .clone()
         .unwrap_or_else(WorkspaceListContext::from_process);
+    let binding = cfg
+        .config_binding
+        .clone()
+        .unwrap_or_else(reasonix_config::RootEnv::process);
+    let config_path = cfg.config_path.clone().unwrap_or_else(|| {
+        if cfg.config_binding.is_some() {
+            binding.user_config_load_path()
+        } else {
+            // The production config path stays the primary path the setup
+            // route already used; a stated binding names its own.
+            reasonix_config::user_config_path()
+        }
+    });
+    let language = cfg.language.clone().unwrap_or_else(|| {
+        Arc::new(crate::appearance::KernelLanguage::from_config(
+            &reasonix_config::Config::load_for_edit(&config_path),
+        ))
+    });
+    let appearance = Arc::new(crate::appearance::AppearanceRuntime::new(
+        config_path.clone(),
+        binding,
+        hub.paths().state_root.join("appearance"),
+        language,
+    ));
     let state = RouterState {
         hub,
         auth: auth.clone(),
@@ -146,8 +182,9 @@ pub(crate) fn build_router_with_auth(
         wire_logs: Arc::new(WireLogs::default()),
         workspaces,
         updater: cfg.updater.clone(),
-        config_path: reasonix_config::user_config_path(),
+        config_path,
         credentials_path: reasonix_config::user_credentials_path(),
+        appearance,
     };
 
     let mut routes = Router::new()
@@ -198,6 +235,7 @@ pub(crate) fn build_router_with_auth(
         .route("/rt/{id}/{*rest}", any(route_runtime))
         .fallback(route_default);
 
+    routes = routes.merge(crate::appearance::appearance_routes());
     routes = routes.merge(crate::provider_setup::provider_setup_routes());
 
     if state.updater.is_some() {

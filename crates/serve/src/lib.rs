@@ -7,6 +7,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod appearance;
 pub mod auth;
 pub mod balance;
 pub mod bind;
