@@ -83,7 +83,7 @@ than ship an unverifiable artifact.
 ## HTTP surface
 
 The host injects the updater into the hub router; the frontend calls these
-routes from `desktop-tauri/src/port/sse.ts`.
+routes from `gui/desktop-tauri/src/port/sse.ts`.
 
 | Method | Path | Purpose |
 | --- | --- | --- |

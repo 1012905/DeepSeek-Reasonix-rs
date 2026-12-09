@@ -8,7 +8,7 @@ reviewed: 2026-11-30
 
 # Host Handshake Contract — Frozen Inventory (M1)
 
-Status: Frozen inventory extracted from source on 2026-11-15. Rust target: `apps/reasonix-studio-host` (the host binary); the gate, page discovery, and listener primitives it wires are frozen in docs/contracts/http.md §2.6 and §3.
+Status: Frozen inventory extracted from source on 2026-11-15. Rust target: `gui/apps/reasonix-studio-host` (the host binary); the gate, page discovery, and listener primitives it wires are frozen in docs/contracts/http.md §2.6 and §3.
 
 Reference sources: `cmd/reasonix-studio-host/**` (Go host: main.go 626L, owner.go, startup.go, launchroot.go, schedule_ticker.go, diskwatch.go, packagegrants.go and their tests), `internal/platform/instanceid`, and `desktop/electron/src/**` (the Electron shell, unchanged). The loopback gate, page discovery, and the graceful listener are already frozen in docs/contracts/http.md; this document recaps them only where the host binary wires them and does not re-freeze their internals.
 
@@ -16,7 +16,7 @@ Reference sources: `cmd/reasonix-studio-host/**` (Go host: main.go 626L, owner.g
 
 Studio runs as two processes:
 
-- **The kernel host** — `cmd/reasonix-studio-host` in the reference, `apps/reasonix-studio-host` in Rust. One binary. It binds a loopback-only listener, mints a fresh credential, writes exactly one JSON handshake line to stdout, serves the Studio hub behind the loopback gate, reads a parent lease on stdin, and writes act lines back on the same stdout pipe.
+- **The kernel host** — `cmd/reasonix-studio-host` in the reference, `gui/apps/reasonix-studio-host` in Rust. One binary. It binds a loopback-only listener, mints a fresh credential, writes exactly one JSON handshake line to stdout, serves the Studio hub behind the loopback gate, reads a parent lease on stdin, and writes act lines back on the same stdout pipe.
 - **The Electron shell** — `desktop/electron`. Preserved unchanged (AGENTS.md §1.2). It spawns the host, parses the handshake, arms the credential as a cookie before any page load, loads the page from the origin, and reads act lines from the host's stdout.
 
 The handshake is the whole trust boundary. The host serves only on `127.0.0.1`; the only way in is the token printed on stdout. No configuration value contributes to the credential (§4.2), and a user-configured serve token does not open this gate.
@@ -313,7 +313,7 @@ No intentional breaks in this area. Notes for the Rust implementation:
 3. **Update handoffs** — `MaybeRunMacHandoff` / `MaybeRunTreeHandoff` internals are a platform surface (M5); this contract fixes only their precedence slot: they run before flag parsing, may take over the process, and their child argv must never reach the host flag parser.
 4. **Electron shell out of scope** — every §7 behavior is implemented by the existing JS; the Rust side is accepted when the unchanged shell passes its desktop smoke (AGENTS.md §8.1 Desktop rows).
 5. **`schedulerun.Exec`** — the schedule child entry is part of the host binary's surface; its internals belong to the scheduler contract (frozen with the session/runtime area), not re-inventable ad hoc.
-6. **The shell is the Tauri crate** — §2.2-2.4 and §7.2-7.5 are the shell's own behavior, so in the Rust tree they live in `desktop-tauri/src-tauri` and the host binary only emits what they read. The HOST rows name the crate that owns the behavior.
+6. **The shell is the Tauri crate** — §2.2-2.4 and §7.2-7.5 are the shell's own behavior, so in the Rust tree they live in `gui/desktop-tauri/src-tauri` and the host binary only emits what they read. The HOST rows name the crate that owns the behavior.
 7. **The jar is read on a beat** — the webview offers no cookie-change event, so the shell reads the jar on a short beat to put a removed credential back, and a refusal from the origin re-reads it. The cookie itself is the Go shape: `reasonix_token`, `path: /`, `httpOnly`, `secure: false`, `sameSite: strict`, no expiry.
 8. **The lock is a file and a socket** — the identity is only known at runtime, so the profile lock is a file in the identity-scoped profile and the holder answers on a loopback socket the second launch asks it on. A file whose port no longer answers belongs to a launch that died, and the next launch takes it over.
 9. **The marker keeps the Go shape** — `unexpected-host-exit.json` carries `at`, `code`, `signal` and `crashFile`, and the moment is ISO 8601 in UTC. The Rust shell scopes its log and config directories by the identity, where Go scopes the whole `userData` directory.
@@ -322,41 +322,41 @@ No intentional breaks in this area. Notes for the Rust implementation:
 
 | ID | Area | Reference | Rust | Status | Evidence |
 |---|---|---|---|---|---|
-| HOST-001 | Host | main() argv precedence (mac handoff, tree handoff, schedule exec before flags) | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §1.1 |
-| HOST-002 | Host | Host flag set (-page, -instance-id, -studio-*, -cua-driver, -computer-*-socket, -crash-dir, -strip-package-grants) + modhost embedder | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §1.2 |
-| HOST-003 | Host | Exit codes: 0 clean, 1 every startup failure | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §1.3 |
-| HOST-004 | Host | Startup phase log lines (startup phase=%s elapsed_ms=%d; boot.* phases; 12-phase order) | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §1.4 |
-| HOST-005 | Host | Parent lease: stdin named pipe or socket only; terminal/file/dev-null unsupervised | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §1.5 |
-| HOST-006 | Host | Parent EOF on the lease ends serving cleanly (exit 0, port released) | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §1.5 |
-| HOST-007 | Host | Crash/fatal log: InstallFatalLog(crash-dir); released on 0, recorded with last line otherwise | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §1.6 |
-| HOST-008 | Host | Handshake line: one JSON line (version 1, origin, token), field order version/origin/token | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §2.1 |
-| HOST-009 | Host | Fresh credential per launch: 32 random bytes hex, never persisted, never from config | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §2.1 |
-| HOST-010 | Host | Loopback bind 127.0.0.1:0 (tcp4); origin http://127.0.0.1:<port> | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §2.1 |
-| HOST-011 | Host | Announce ordering: after bind + provider-setup enable, before serve loop | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §1.7 |
-| HOST-012 | Host | host.js acceptance rules (version, token >= 32 chars, origin URL, http:, 127.0.0.1, port; 4096-byte limit; 60 s timeout; codes timeout/exited/spawn/overflow/malformed) | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §2.2-2.3 |
-| HOST-013 | Host | Shell retry contract: only exited/spawn within 10 s, one retry | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §2.4 |
-| HOST-014 | Host | Acts: relaunch/quit/show, one JSON line each, mutex-serialized | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §3 |
-| HOST-015 | Host | Relaunch asked on Linux only; quit on EndApplication; PrepareForUpdate writes nothing | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §3 |
-| HOST-016 | Host | Toast click asks show; notify: toast clicked / could-not-reach logs | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §3 |
-| HOST-017 | Host | Loopback gate wiring with the launch credential (gate checks per http.md §2.6) | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §4.1 |
-| HOST-018 | Host | hostServeConfig zeroes AuthMode/Token/PasswordHash/BehindProxy (no config contribution) | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §4.2 |
-| HOST-019 | Host | Provider setup enabled on the loopback listener only | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §4.3 |
-| HOST-020 | Host | Graceful drain: RunGracefulHandler; hub.Shutdown after socket drain | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §4.4 |
-| HOST-021 | Host | -instance-id: io.reasonix.studio.<16 hex> (canonicalized home sha256[:8]) | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §5.1 |
-| HOST-022 | Host | -strip-package-grants: exit 2/1/0 semantics; one-line JSON report with stripped/refused/unread always present | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §5.2 |
-| HOST-023 | Host | schedule exec child: os.Args[3:] through schedulerun.Exec | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §5.3 |
-| HOST-024 | Host | Schedule ticker eligibility (supervised && (iconLive or panes > 0)) + machine-wide scheduler.lock | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §6.5 |
-| HOST-025 | Host | Launch workspace: userChoseDir rules, remembered fallback, auto created last, never home | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §6.1 |
-| HOST-026 | Host | serve-workspaces.json: launch project wins over remembered order | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §6.1 |
-| HOST-027 | Host | Kernel language: top-level language + REASONIX_SYSTEM_LANG matrix; /appearance live-switch | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §6.2 |
-| HOST-028 | Host | Telemetry consent: strict user-config re-read per ping; project config cannot enable; AllowMarketInstallReport release-only | apps/reasonix-studio-host | done | telemetry reporter + local-endpoint tests (LEDGER HOST-028, 2026-12-09) |
-| HOST-029 | Host | Tray: IconLive re-read (DesktopTray != off); fold from tracker; ApplyTrayPrefs noop | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §6.4 |
-| HOST-030 | Host | Notifications wrap every runtime live; disk watch says a low volume once, honours both switches, 5 min cadence | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §6.5 |
-| HOST-031 | Host | Install/update typed-nil guards: nil unless version+exe+pid stated; layout follows stated application | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §6.6 |
-| HOST-032 | Host | No built page: kernel-only serve + log line | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §6.7 |
-| HOST-033 | Host | Host must not depend on the CLI crate (schedule child via schedulerun) | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §6.8 |
-| HOST-034 | Host | Hub wiring keys (Tray/Asks/Remote/DecorateSink/Grant) + background cleanup reconciler + OpenOnFallbackModel | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §6.8 |
-| HOST-035 | Host | Credential cookie contract: reasonix_token, httpOnly, sameSite strict, armed before load, restored on removal/refusal | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §7.2 |
-| HOST-036 | Host | Shell single instance scoped by -instance-id answer (profile + lock) | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §7.4 |
-| HOST-037 | Host | Quit drains through the lease (child stdin end); window-all-closed quits only after handshake | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §7.5 |
-| HOST-038 | Host | Host exit marker + notice (unexpected-host-exit.json) for post-handshake death | apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §7.3 |
+| HOST-001 | Host | main() argv precedence (mac handoff, tree handoff, schedule exec before flags) | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §1.1 |
+| HOST-002 | Host | Host flag set (-page, -instance-id, -studio-*, -cua-driver, -computer-*-socket, -crash-dir, -strip-package-grants) + modhost embedder | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §1.2 |
+| HOST-003 | Host | Exit codes: 0 clean, 1 every startup failure | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §1.3 |
+| HOST-004 | Host | Startup phase log lines (startup phase=%s elapsed_ms=%d; boot.* phases; 12-phase order) | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §1.4 |
+| HOST-005 | Host | Parent lease: stdin named pipe or socket only; terminal/file/dev-null unsupervised | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §1.5 |
+| HOST-006 | Host | Parent EOF on the lease ends serving cleanly (exit 0, port released) | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §1.5 |
+| HOST-007 | Host | Crash/fatal log: InstallFatalLog(crash-dir); released on 0, recorded with last line otherwise | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §1.6 |
+| HOST-008 | Host | Handshake line: one JSON line (version 1, origin, token), field order version/origin/token | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §2.1 |
+| HOST-009 | Host | Fresh credential per launch: 32 random bytes hex, never persisted, never from config | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §2.1 |
+| HOST-010 | Host | Loopback bind 127.0.0.1:0 (tcp4); origin http://127.0.0.1:<port> | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §2.1 |
+| HOST-011 | Host | Announce ordering: after bind + provider-setup enable, before serve loop | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §1.7 |
+| HOST-012 | Host | host.js acceptance rules (version, token >= 32 chars, origin URL, http:, 127.0.0.1, port; 4096-byte limit; 60 s timeout; codes timeout/exited/spawn/overflow/malformed) | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §2.2-2.3 |
+| HOST-013 | Host | Shell retry contract: only exited/spawn within 10 s, one retry | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §2.4 |
+| HOST-014 | Host | Acts: relaunch/quit/show, one JSON line each, mutex-serialized | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §3 |
+| HOST-015 | Host | Relaunch asked on Linux only; quit on EndApplication; PrepareForUpdate writes nothing | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §3 |
+| HOST-016 | Host | Toast click asks show; notify: toast clicked / could-not-reach logs | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §3 |
+| HOST-017 | Host | Loopback gate wiring with the launch credential (gate checks per http.md §2.6) | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §4.1 |
+| HOST-018 | Host | hostServeConfig zeroes AuthMode/Token/PasswordHash/BehindProxy (no config contribution) | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §4.2 |
+| HOST-019 | Host | Provider setup enabled on the loopback listener only | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §4.3 |
+| HOST-020 | Host | Graceful drain: RunGracefulHandler; hub.Shutdown after socket drain | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §4.4 |
+| HOST-021 | Host | -instance-id: io.reasonix.studio.<16 hex> (canonicalized home sha256[:8]) | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §5.1 |
+| HOST-022 | Host | -strip-package-grants: exit 2/1/0 semantics; one-line JSON report with stripped/refused/unread always present | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §5.2 |
+| HOST-023 | Host | schedule exec child: os.Args[3:] through schedulerun.Exec | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §5.3 |
+| HOST-024 | Host | Schedule ticker eligibility (supervised && (iconLive or panes > 0)) + machine-wide scheduler.lock | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §6.5 |
+| HOST-025 | Host | Launch workspace: userChoseDir rules, remembered fallback, auto created last, never home | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §6.1 |
+| HOST-026 | Host | serve-workspaces.json: launch project wins over remembered order | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §6.1 |
+| HOST-027 | Host | Kernel language: top-level language + REASONIX_SYSTEM_LANG matrix; /appearance live-switch | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §6.2 |
+| HOST-028 | Host | Telemetry consent: strict user-config re-read per ping; project config cannot enable; AllowMarketInstallReport release-only | gui/apps/reasonix-studio-host | done | telemetry reporter + local-endpoint tests (LEDGER HOST-028, 2026-12-09) |
+| HOST-029 | Host | Tray: IconLive re-read (DesktopTray != off); fold from tracker; ApplyTrayPrefs noop | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §6.4 |
+| HOST-030 | Host | Notifications wrap every runtime live; disk watch says a low volume once, honours both switches, 5 min cadence | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §6.5 |
+| HOST-031 | Host | Install/update typed-nil guards: nil unless version+exe+pid stated; layout follows stated application | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §6.6 |
+| HOST-032 | Host | No built page: kernel-only serve + log line | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §6.7 |
+| HOST-033 | Host | Host must not depend on the CLI crate (schedule child via schedulerun) | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §6.8 |
+| HOST-034 | Host | Hub wiring keys (Tray/Asks/Remote/DecorateSink/Grant) + background cleanup reconciler + OpenOnFallbackModel | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §6.8 |
+| HOST-035 | Host | Credential cookie contract: reasonix_token, httpOnly, sameSite strict, armed before load, restored on removal/refusal | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §7.2 |
+| HOST-036 | Host | Shell single instance scoped by -instance-id answer (profile + lock) | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §7.4 |
+| HOST-037 | Host | Quit drains through the lease (child stdin end); window-all-closed quits only after handshake | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §7.5 |
+| HOST-038 | Host | Host exit marker + notice (unexpected-host-exit.json) for post-handshake death | gui/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §7.3 |

@@ -32,14 +32,14 @@ reviewed: 2026-11-20
 | B-004 | wire log + /trajectory | serve | ROUTE-026 |
 | B-005 | sink 包装层：Coalesce/CostQuoteSink/NoticeLedger/MarkEmbeddedDiffs/能力注册表 | serve | sse.md §5（SSE-009..013） |
 | B-006 | /tree/events live 流（watcher 机器） | serve/session | 树 watcher（platform 迁移） |
-| B-007 | provider 客户端（internal/model → crates/provider，reqwest+rustls） | provider | PMSG 已 done，客户端随写侧波次 |
-| B-008 | agent 循环（internal/runtime → crates/agent） | agent | 写侧总闸：/submit /cancel /approve 等 |
-| B-009 | tools（internal/tools → crates/tools）+ MCP | tools | TOOL 57 行 + MCP 38 行 |
-| B-010 | safety（internal/safety → crates/safety） | safety | SAFETY 面（沙箱/审批/egress） |
-| B-011 | ext（internal/ext → crates/ext） | ext | EXT 46 行 |
-| B-012 | platform（internal/platform → crates/platform） | platform | PATHS 36 行 + 各平台机器 |
+| B-007 | provider 客户端（internal/model → core/crates/provider，reqwest+rustls） | provider | PMSG 已 done，客户端随写侧波次 |
+| B-008 | agent 循环（internal/runtime → core/crates/agent） | agent | 写侧总闸：/submit /cancel /approve 等 |
+| B-009 | tools（internal/tools → core/crates/tools）+ MCP | tools | TOOL 57 行 + MCP 38 行 |
+| B-010 | safety（internal/safety → core/crates/safety） | safety | SAFETY 面（沙箱/审批/egress） |
+| B-011 | ext（internal/ext → core/crates/ext） | ext | EXT 46 行 |
+| B-012 | platform（internal/platform → core/crates/platform） | platform | PATHS 36 行 + 各平台机器 |
 | B-013 | tui / acp / cli 全量 | tui/acp/cli | ACP 46 行 + CLI 49 行 + §7 旗标矩阵 |
-| B-014 | assembly boot（internal/assembly → crates/assembly） | assembly | 依赖 B-007..B-010 |
+| B-014 | assembly boot（internal/assembly → core/crates/assembly） | assembly | 依赖 B-007..B-010 |
 | B-015 | host 平台机器：tray/notify/schedule ticker/update/strip-package-grants | host | platform 迁移后 |
 | B-016 | config 全键面（providers/presets/memory/hooks/...29.5k 行） | config | CONFIG 35 行剩余 |
 | B-017 | cutover：账本收敛 → parity 签收 → Go 归档删除（_go_archive/ → rm） | 仓库级 | RUST_MIGRATION 决策 5 / B15 |

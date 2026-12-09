@@ -17,7 +17,7 @@ reviewed: 2026-11-20
 本仓库的实际状态与该规则的前提冲突，保守取舍为**暂不移入**，理由：
 
 - Go 内核（`internal/` + `cmd/`，非测试约 42 万行）至今是**唯一可运行的后端**：
-  Tauri 壳 spawn 的 sidecar 是 Go 的 `cmd/reasonix-studio-host`（`desktop-tauri` 依赖它启动）。
+  Tauri 壳 spawn 的 sidecar 是 Go 的 `cmd/reasonix-studio-host`（`gui/desktop-tauri` 依赖它启动）。
   账本（`docs/parity/LEDGER.md`）563 行中仍有约 490 条 todo；Rust 内核按仓库既定裁决
   （`docs/RUST_MIGRATION.md` 决策 5、blockers.md B15）在 parity 签收前与 Go 共存，不切换。
 - 仓库的多条验证门以 Go 为权威：`tools/wire-parity`（eventwire manifest 的 Go 反射源）、
@@ -41,11 +41,12 @@ reviewed: 2026-11-20
 
 以下账本区域本波次**未推进**，Go 侧继续作为 live 实现（不属于「实现后删除」范围）：
 
-- `crates/provider`（Go `internal/model`）、`crates/tools`（`internal/tools`）、
-  `crates/agent`（`internal/runtime`）、`crates/safety`（`internal/safety`）、
-  `crates/ext`（`internal/ext`）、`crates/platform`（`internal/platform`）、
-  `crates/tui` / `crates/acp` / `crates/cli`（`internal/frontend` 对应面）：
-  trait 骨架冻结，实现留待后续波次（详见 `docs/optimization-backlog.md`）。
+- `core/crates/provider`（Go `internal/model`）、`core/crates/tools`（`internal/tools`）、
+  `core/crates/agent`（`internal/runtime`）、`core/crates/safety`（`internal/safety`）、
+  `core/crates/ext`（`internal/ext`）、`core/crates/platform`（`internal/platform`）。
+- `core/crates/tui` / `core/crates/acp` / `core/crates/cli`（`internal/frontend` 对应面）。
+
+trait 骨架冻结，实现留待后续波次（详见 `docs/optimization-backlog.md`）。
 - serve 面裁剪：password 鉴权模式（ROUTE-011）、device 门（ROUTE-015/016）、
   events mux（ROUTE-029 后半）、wire log / trajectory（ROUTE-026）、
   Coalesce / CostQuoteSink / NoticeLedger 等 sink 包装（SSE-009..013）。
@@ -61,7 +62,7 @@ reviewed: 2026-11-20
 （236 行）；`HOST-023`（`schedule exec` 子命令）依赖 Go 侧 `schedulerun` 包。两者都是
 平台机器面，本波次未迁移（见 §3）；host 主流程保留它们的 argv 识别槽位与
 保守失败语义（识别到参数但实现未迁移时按启动失败 exit 1 处理并记录日志），
-不伪造成功。待 `crates/platform` 迁移后接线。
+不伪造成功。待 `core/crates/platform` 迁移后接线。
 
 ## 5. axum 作为 HTTP 栈的确认
 
@@ -83,7 +84,7 @@ Rust 侧 `#![forbid(unsafe_code)]` 无法调 `GetFileType`/读 handle mode，std
 `IsTerminal`。保守近似：**terminal = unsupervised，其余一律 supervised**。
 与 Go 的偏差：`host < 文件` 或 `host < /dev/null` 在 Go 是 unsupervised（永久运行），
 本实现读到 EOF 即干净退出。生产 spawn（壳以 stdio pipe 启动）两侧行为一致；
-偏差见 `apps/reasonix-studio-host/src/lease.rs` 注释。迁移 `crates/platform`
+偏差见 `gui/apps/reasonix-studio-host/src/lease.rs` 注释。迁移 `core/crates/platform`
 时若有安全 FFI 通道可补精确分类。
 
 ## 8. `-instance-id` canonicalize 的窄化（host）
@@ -93,13 +94,13 @@ Rust 侧 `#![forbid(unsafe_code)]` 无法调 `GetFileType`/读 handle mode，std
 `std::fs::canonicalize` 复刻：**marker 文件已存在时**解析符号链接并剥 `\\?\`
 前缀，与 Go 的 physical path 等价；home 尚未创建时（marker 不存在）按拼写哈希。
 Go 侧是「穿过最近存在祖先」解析。偏差仅在「祖先含符号链接且 home 未创建」时出现；
-壳首启即建 home，实际不可达面极窄。待 `crates/platform` 迁移 instanceid 时，
+壳首启即建 home，实际不可达面极窄。待 `core/crates/platform` 迁移 instanceid 时，
 把平台→state 的边放进 ADR-0001 的正式修订再收窄。
 
 ## 9. 工作区中出现并行会话的未提交改动（事件记录）
 
 2026-11-20 迁移窗口内，工作树中出现了不属于本迁移的外来改动：
-`desktop-tauri/src/**`（remote/share 前端文件、i18n 键）与
+`gui/desktop-tauri/src/**`（remote/share 前端文件、i18n 键）与
 `internal/frontend/serve/share_*.go`、`device_*.go`（Go 侧 share 面）。
 推断是同一仓库上另一会话（Reasonix 自身的开发会话）的进行中工作。
 一次 `git add -A` 曾把它们卷入迁移提交；已通过 `git reset --soft` 拆分，

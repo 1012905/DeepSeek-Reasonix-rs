@@ -8,9 +8,9 @@ test that holds it.
 
 ## Workspace layout
 
-The kernel is a Cargo workspace under `crates/`; the two shippable binaries
+The kernel is a Cargo workspace under `core/crates/`; the two shippable binaries
 live in `apps/`, and repository automation lives in `xtask/`. The Tauri shell
-and its Vue SPA are `desktop-tauri/`, their own npm and Cargo root, excluded
+and its Vue SPA are `gui/desktop-tauri/`, their own npm and Cargo root, excluded
 from the kernel `Cargo.lock`. Release, packaging, and CI helper scripts are
 under `scripts/`.
 
@@ -38,8 +38,8 @@ fails closed on an unregistered package or a disallowed edge.
 | `reasonix-cli` | CLI entry: subcommand routing, flags, exit codes; dispatches to the sibling frontends. |
 | `reasonix-assembly` | Composition root wiring configuration, providers, tools, sessions, and frontends into the runnable binaries. |
 | `reasonix-testkit` | Test-only helpers; dev- or build-dependency only, exempt from direction rules. |
-| `apps/reasonix` | The `reasonix` binary. |
-| `apps/reasonix-studio-host` | Studio loopback host binary; it must not reach the CLI crate over any path. |
+| `core/apps/reasonix` | The `reasonix` binary. |
+| `gui/apps/reasonix-studio-host` | Studio loopback host binary; it must not reach the CLI crate over any path. |
 
 ## Gates
 
@@ -57,7 +57,7 @@ cargo xtask lint
 - `cargo xtask parity --check` validates `docs/parity/LEDGER.md`: malformed rows, duplicate IDs, unknown statuses, and done/blocked/break rows without evidence. The ledger is the source of truth for rewrite progress.
 - `cargo xtask deps --check` enforces the crate direction graph from ADR-0001 §4.2, including the forbidden reach `reasonix-studio-host -> reasonix-cli`.
 - `cargo xtask lint` is the standards ratchet over `xtask/lint-baseline.json`: recorded debt is tolerated, new debt fails. `--changed` or `--only <paths>` narrows the universe; `--update` records the current findings, and raising a recorded budget needs `--allow-widen` with a justification in the PR.
-- `cargo xtask ports` compares the controller routes mounted in `crates/serve/src` against the ports the `desktop-tauri/src/port` shell drives; a host route no caller drives fails unless recorded in `xtask/port-parity-baseline.json`, which only shrinks.
+- `cargo xtask ports` compares the controller routes mounted in `core/crates/serve/src` against the ports the `gui/desktop-tauri/src/port` shell drives; a host route no caller drives fails unless recorded in `xtask/port-parity-baseline.json`, which only shrinks.
 - `cargo xtask release` checks the three release identities agree: the workspace package version, the Tauri shell version, and the release note for that version. It never tags a release or creates a GitHub release.
 - `cargo xtask coverage --check` holds `reasonix-safety`, `reasonix-platform`, and `reasonix-ext` to the line-coverage floors in `xtask/coverage-baseline.json`; the instrumented report is produced by the scheduled `coverage` workflow (`cargo llvm-cov --lcov`).
 - `cargo deny check` applies the dependency, license, advisory, and registry policy from `deny.toml`; the scan runs in the CI `lint` job.
@@ -328,11 +328,11 @@ every change under them demand review plus security review before a turn can
 finish. Sensitivity is declared, never inferred: the host does not read it out
 of how a path is spelled.
 
-- `crates/safety/**` — sandbox, egress, permission, shellsafe, redirectguard.
-- `crates/platform/**` — handle, locks, package grant, probe, repair.
-- `crates/ext/src/mcp/**` — launcher locks, OAuth state, pinned artifacts.
-- `crates/serve/src/**` — gate, device pairing, host routes, password mode.
-- `crates/agent/src/approval/**` — approval orchestration.
+- `core/crates/safety/**` — sandbox, egress, permission, shellsafe, redirectguard.
+- `core/crates/platform/**` — handle, locks, package grant, probe, repair.
+- `core/crates/ext/src/mcp/**` — launcher locks, OAuth state, pinned artifacts.
+- `core/crates/serve/src/**` — gate, device pairing, host routes, password mode.
+- `core/crates/agent/src/approval/**` — approval orchestration.
 
 ## Retired rules and dispositions
 

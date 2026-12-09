@@ -11,7 +11,7 @@ reviewed: 2026-11-20
 > 翻开 SAFETY-008/009 的 10 个锚位；随后（若本波次余量允许）迁移 read-only
 > builtin 工具切片（TOOL-028 的 read_file/glob/ls + TOOL-050 confine）。
 
-## 切片 1：Agent-BashEngine（crates/core + crates/safety）
+## 切片 1：Agent-BashEngine（core/crates/core + core/crates/safety）
 
 Go 侧三个依赖根：
 - `internal/base/shellparse/bash.go`（768 行）：ParseBash/StaticFields/AnalyzeApprovalFeatures/
@@ -25,7 +25,7 @@ Go 侧三个依赖根：
 - `internal/safety/permission/bash_readonly.go`（172 行）：BashReadOnlyProof + planmode.Proof
 
 Rust 实现路线（Agent 裁决并写进汇报）：
-- **不得引入 unsafe**；纯 Rust 实现。可选路线：(a) 扩展 `crates/core::shellparse` 的
+- **不得引入 unsafe**；纯 Rust 实现。可选路线：(a) 扩展 `core/crates/core::shellparse` 的
   字节级 bash 词法器覆盖上述全部消费面（波次 18 已有 static-command 子集与回归测试）；
   (b) 评估移植现成 Rust bash 解析器（crates.io 搜索；受 deny.toml 供应链政策约束：
   纯 Rust + MIT/Apache/ISC，未知来源拒绝）。**默认 (a)**，(b) 只有找到成熟纯 Rust crate
@@ -34,18 +34,18 @@ Rust 实现路线（Agent 裁决并写进汇报）：
   bash_test/pipeline_test/wrapper_test/heredoc_scope_test/delete_test/delete_powershell_test/
   exit_status_test/mask_test + shellsafe 各 test + permission 的
   bash_approval_test/bash_readonly_test/bash_decompose_test）。
-- 落盘：分析器主体进 `crates/core/src/shellparse/`（扩展现有模块，保持其已冻结的
-  static-command API 不破坏——既有测试必须继续绿）；shellsafe 表进
-  `crates/safety/src/shellsafe.rs`（或模块）；`permission::bash` 的
-  `set_bash_analysis` 装入真引擎，**SAFETY-008/009 的 8+2 锚位测试去 #[ignore]
-  必须全绿**——这是本波次的验收硬门。
+- 落盘（分析器）：分析器主体进 `core/crates/core/src/shellparse/`（扩展现有模块，
+  保持其已冻结的 static-command API 不破坏——既有测试必须继续绿）。
+- 落盘（表与接线）：shellsafe 表进 `core/crates/safety/src/shellsafe.rs`（或模块）；
+  `permission::bash` 的 `set_bash_analysis` 装入真引擎，**SAFETY-008/009 的 8+2 锚位
+  测试去 #[ignore] 必须全绿**——这是本波次的验收硬门。
 - 敏感路径纪律：shellsafe/permission 是 declared sensitive（REASONIX.md）——
   只做逐行为对照移植，无超范围重构；任何不确定行为 fail-closed 并在汇报中点名。
 
-## 切片 2（余量允许时）：Agent-ReadonlyTools（crates/tools）
+## 切片 2（余量允许时）：Agent-ReadonlyTools（core/crates/tools）
 
 TOOL-028 读侧 + TOOL-050：Go `internal/tools/builtin/{read_file,glob,ls,grep,confine}`.
-go + 对应 test → `crates/tools::builtin`。依赖切片 1 的引擎与波次 18 的 ABI。
+go + 对应 test → `core/crates/tools::builtin`。依赖切片 1 的引擎与波次 18 的 ABI。
 若切片 1 未收口则本切片不开（串行）。
 
 ## 验收

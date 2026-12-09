@@ -1,7 +1,7 @@
 name: CI
 
 # main is this repository's only line: it carries the kernel the Studio
-# client is built on, and Studio's own surface (desktop-tauri/) is covered by
+# client is built on, and Studio's own surface (gui/desktop-tauri/) is covered by
 # studio-tauri.yml.
 on:
   push:
@@ -52,14 +52,14 @@ jobs:
             if [ -n "$files" ]; then
               code=false; scripts=false
               # Root-module CI: only the clearly unrelated paths below can skip it.
-              if echo "$files" | grep -qvE '^(docs/|release-notes/|desktop-tauri/|workers/|[^/]+\.md$)'; then code=true; fi
+              if echo "$files" | grep -qvE '^(docs/|release-notes/|gui/desktop-tauri/|workers/|[^/]+\.md$)'; then code=true; fi
               # The release-note tests render every committed Studio note; npm/ holds the publish tests.
               if echo "$files" | grep -qE '^(scripts/|npm/|release-notes/studio/)'; then scripts=true; fi
               # Non-Linux legs matter for kernel/workspace code; paths under the
               # platform-neutral surfaces skip. Unknown paths count as relevant
               # (fail toward running). The classifier mirrors the deleted
               # ci-platform-scope.sh: neutral dirs are docs/, release-notes/,
-              # workers/, benchmarks/, npm/, examples/, desktop-tauri/; a *.md
+              # workers/, benchmarks/, npm/, examples/, gui/desktop-tauri/; a *.md
               # counts only when it sits in a subdir and outside the neutral set.
               platform=false
               while IFS= read -r -d '' f; do
@@ -67,9 +67,9 @@ jobs:
                 case "$f" in
                   *.md)
                     case "$f" in */*) ;; *) continue ;; esac
-                    case "$f" in docs/*|release-notes/*|workers/*|benchmarks/*|npm/*|examples/*|desktop-tauri/*) continue ;; esac
+                    case "$f" in docs/*|release-notes/*|workers/*|benchmarks/*|npm/*|examples/*|gui/desktop-tauri/*) continue ;; esac
                     ;;
-                  docs/*|release-notes/*|workers/*|benchmarks/*|npm/*|examples/*|desktop-tauri/*) continue ;;
+                  docs/*|release-notes/*|workers/*|benchmarks/*|npm/*|examples/*|gui/desktop-tauri/*) continue ;;
                 esac
                 platform=true; break
               done < <(git diff -z --name-only --no-renames "$base" HEAD)

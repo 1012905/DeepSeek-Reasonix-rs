@@ -5,12 +5,12 @@ status: active
 reviewed: 2026-11-20
 ---
 
-# profile-serve（crates/serve 任务书）
+# profile-serve（core/crates/serve 任务书）
 
 ## 范围
 
 Go 侧：`internal/frontend/serve` 的门/信封/SSE/监听/页面发现 + 读侧路由子集
-（关键文件合计约 3.4k 非测试行）。Rust 侧：`crates/serve`（当前 8 行 skeleton）。
+（关键文件合计约 3.4k 非测试行）。Rust 侧：`core/crates/serve`（当前 8 行 skeleton）。
 
 ## 必读（只读）
 
@@ -19,8 +19,8 @@ Go 侧：`internal/frontend/serve` 的门/信封/SSE/监听/页面发现 + 读�
 - `docs/contracts/sse.md`（**全文**；§1..§4 本波次，§5 sink 包装层裁剪）
 - `docs/profile-serve.md`（本文件）、`docs/contract.md`（切片 S3 + 冻结边界 2/3/4）
 - `docs/optimization-plan.md`（OPT-001..005/011/012/013/017）
-- `crates/contract/src/eventwire.rs`（wire 信封类型——**复用，禁止重新声明**）
-- `crates/session/src/lib.rs`（Hub 读侧——由 Agent-Session 同期落盘，签名以
+- `core/crates/contract/src/eventwire.rs`（wire 信封类型——**复用，禁止重新声明**）
+- `core/crates/session/src/lib.rs`（Hub 读侧——由 Agent-Session 同期落盘，签名以
   docs/contract.md §4 第 1 条为准）
 - Go 源：`internal/frontend/serve/{loopback,host_guard,launch_token,fail,
   listen,page,broadcaster,eventstream,sessions_list}.go` + `serve.go`（路由注册与
@@ -51,7 +51,7 @@ Go 侧：`internal/frontend/serve` 的门/信封/SSE/监听/页面发现 + 读�
    `/tree`(GET)、`/sessions`(GET)、`/history/page`(GET)、`/`（routeDefault：
    无 runtime → 503 `hub.no_runtime_open`）、`/events`、`/events/replay`。
    **不注册**：contract.md §3 裁剪清单的路由（不含假成功）。
-7. **golden fixture 回放**：门拒绝三例 + 200 例各一，落 `crates/serve/fixtures/golden/`
+7. **golden fixture 回放**：门拒绝三例 + 200 例各一，落 `core/crates/serve/fixtures/golden/`
    （RUST_MIGRATION.md 的 golden 结构：`__CREDENTIAL__`/`__PORT__` 两占位符）。
    本波次录制不了 Go 真机（record-golden.mjs 需要跑 Go host——若本机能跑则跑，
    不能跑则手写 fixture 并在汇报中标注「未与 Go 实录对拍」）。
@@ -75,7 +75,7 @@ OPT-017（L2 refuse 模块）。每条 L1 先跑直译版基准留数再优化�
 
 ## 纪律
 
-- 只写 `crates/serve/`；禁改 Cargo.toml / 其他 crate / docs。
+- 只写 `core/crates/serve/`；禁改 Cargo.toml / 其他 crate / docs。
 - serve 不得被 session/contract/core 反向依赖。
 - 并发纪律（硬性）：锁不跨 await；每连接任务可取消（OPT-002）；队列必须有界（OPT-001）。
 - 其余同 profile-config 纪律段。

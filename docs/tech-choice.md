@@ -8,7 +8,7 @@ reviewed: 2026-11-20
 # 技术选型（tech-choice.md）
 
 任务模板中的「gorm → sqlx 手写 SQL」条目对本仓库不适用：Go 内核**不使用 ORM**；
-业务真相是 JSONL 会话日志（`crates/state` 已完成移植），三个 SQLite 库是可丢弃重建的
+业务真相是 JSONL 会话日志（`core/crates/state` 已完成移植），三个 SQLite 库是可丢弃重建的
 投影（`docs/RUST_MIGRATION.md` 决策 3），且本波次不触任何数据库。以下记录本波次
 实际做出的栈内选择与理由。
 

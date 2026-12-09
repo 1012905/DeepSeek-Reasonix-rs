@@ -691,7 +691,7 @@ Rust port: the guard runs at the pin, on every refresh (`ToolListWatch::run_cycl
 
 ## 35. Rust port divergences (MCP-016..026)
 
-The Rust client is `crates/ext/src/mcp`. The table records where the port differs from the frozen Go contract above; the rest of §11..§21 is reproduced as written. The live ledger is `docs/parity/LEDGER.md`.
+The Rust client is `core/crates/ext/src/mcp`. The table records where the port differs from the frozen Go contract above; the rest of §11..§21 is reproduced as written. The live ledger is `docs/parity/LEDGER.md`.
 
 | Row | What the Rust port does | Where it differs from the Go contract |
 |---|---|---|

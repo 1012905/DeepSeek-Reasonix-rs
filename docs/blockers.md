@@ -62,7 +62,7 @@ reviewed: 2026-11-17
   main，`9b3d7ba`，M2，87 个 `.rs`／33 751 行，账本 69 done／1 wip／493 todo）。
   这与主干自身 `RUST_MIGRATION.md` 的既定方向一致；D3「避免两个内核」的张力实为
   A 谱系与 B 谱系之争，由 D14 择 B 上游解决。
-- **已做**：按模块合并进 trunk `crates/`＋`apps/`＋`xtask/`，保留 A `contract` 的
+- **已做**：按模块合并进 trunk `core/crates/`＋`apps/`＋`xtask/`，保留 A `contract` 的
   eventwire/pricing golden 切片；Go/壳/Vue 保持 live。验证见 D14 与 migration-state。
 - **剩余**：内核未对等、host 仍 stub → cutover 阻塞见 **B15**。
 
@@ -70,7 +70,7 @@ reviewed: 2026-11-17
 
 - **原记录有误**：旧描述称测试针对 `port/kernel.ts`／`HubPort`。实测 HEAD 的
   `wire.parity.test.ts`（898 行）import 的是 `./wire` 与
-  `../../../crates/contract/src/eventwire_manifest.json`，断言 TS wire 类型 ↔ Go
+  `../../../core/crates/contract/src/eventwire_manifest.json`，断言 TS wire 类型 ↔ Go
   反射 manifest（67 类型，与 Rust `eventwire_parity.rs` 同一权威），与 kernel.ts/HubPort 无关。
 - **试了什么**：从 HEAD 逐字恢复该测试并运行。
 - **被什么挡住**：worktree 的 `wire.ts` 已被重构（vs HEAD 500+/598−）：重命名
@@ -269,8 +269,8 @@ reviewed: 2026-11-17
 - **被什么挡住**：
   - 账本 563 行＝69 done／1 wip／**493 todo**（~12%）。质量集中在 state/contract/core；
     agent/tools/provider/serve/safety 仍是 8 行 skeleton。
-  - `apps/reasonix-studio-host` 是 stub：每次调用 exit 2，自报「does not implement
-    the Studio host yet」（HOST 行在 M4）。`apps/reasonix` 仅 version flag（CLI-001..003）。
+  - `gui/apps/reasonix-studio-host` 是 stub：每次调用 exit 2，自报「does not implement
+    the Studio host yet」（HOST 行在 M4）。`core/apps/reasonix` 仅 version flag（CLI-001..003）。
   - 故 Tauri 壳仍 spawn **Go** host（`src-tauri/bin/reasonix-studio-host.exe`），
     Rust host 未接线，无 cutover。
 - **供应链门 skipped**：`cargo-deny`/`cargo-nextest`/`cargo-machete` 本机未安装
@@ -287,7 +287,7 @@ reviewed: 2026-11-17
 
 ### B16 —— pnpm 旧配置位置阻塞 `tauri dev`：已重同步（resolved）
 
-- **触发（2026-11-19）**：`pnpm -C desktop-tauri tauri dev` 报
+- **触发（2026-11-19）**：`pnpm -C gui/desktop-tauri tauri dev` 报
   `ERR_PNPM_VERIFY_DEPS_BEFORE_RUN` —— node_modules 与 lockfile 脱钩，且安装会丢掉
   `pnpm.overrides`，因为 pnpm 12.10.1 不再读取 package.json 的 `pnpm` 字段。
 - **处置**：把 `pnpm.overrides`（redos-detector → `file:./vendor/redos-detector-6.1.4.tgz`）

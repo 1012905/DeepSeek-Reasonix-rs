@@ -17,7 +17,7 @@ everything you need to get started with the Rust kernel and the Tauri shell.
   toolchain auto-downloads on first build.
 - **Git** for version control.
 - **Node 24 and pnpm 10** — optional, only needed to build or test
-  `desktop-tauri/`.
+  `gui/desktop-tauri/`.
 
 ## Getting started
 
@@ -26,34 +26,34 @@ cargo build --workspace
 cargo test --workspace
 ```
 
-The two shippable binaries are `reasonix` (`apps/reasonix`) and
-`reasonix-studio-host` (`apps/reasonix-studio-host`).
+The two shippable binaries are `reasonix` (`core/apps/reasonix`) and
+`reasonix-studio-host` (`gui/apps/reasonix-studio-host`).
 
 ## Project structure
 
 | Path | Purpose |
 | --- | --- |
-| `crates/core` (`reasonix-core`) | Foundational primitives: encoding, file lock/path/util, envvars, i18n, secrets, shell AST, VCS. |
-| `crates/contract` (`reasonix-contract`) | Frozen wire and data contracts: event envelopes, provider and tool surfaces, error codes, pricing book. |
-| `crates/platform` (`reasonix-platform`) | OS-facing primitives: process/signal, logs, crash report, handles, locks, path cleaning, probe, repair. |
-| `crates/config` (`reasonix-config`) | TOML schema, defaults, layering, path roots. |
-| `crates/safety` (`reasonix-safety`) | Path validation, shell AST rules, redaction, egress/redirect guards, permission decisions, sandbox seam. |
-| `crates/state` (`reasonix-state`) | Session store, SQLite surface, checkpoints, memory, inbox, history and usage catalogs. |
-| `crates/provider` (`reasonix-provider`) | OpenAI-compatible client: request encoding, SSE decode, usage normalization, typed error classification. |
-| `crates/tools` (`reasonix-tools`) | Tool ABI: `Tool` trait, capability traits, registry, typed refusal identities, built-in tools. |
-| `crates/ext` (`reasonix-ext`) | MCP clients, plugins, skills, hooks, themes, Extension Protocol v2 surface. |
-| `crates/agent` (`reasonix-agent`) | Turn spine, approval, seams, request composition, window projection and fold, cancellation, sink, stream. |
-| `crates/session` (`reasonix-session`) | Hub read side and controller write side: workspaces, listings, turn control and steering, adjudication, memory. |
-| `crates/tui` (`reasonix-tui`) | Terminal frontend. |
-| `crates/serve` (`reasonix-serve`) | HTTP/SSE loopback frontend: gate, refusal envelope, broadcaster, SSE, hub routes. |
-| `crates/acp` (`reasonix-acp`) | ACP protocol surface: frame codecs, JSON-RPC, capabilities, wire DTOs, lifecycle, dispatch. |
-| `crates/cli` (`reasonix-cli`) | CLI entry: subcommand routing, flags, exit codes. |
-| `crates/assembly` (`reasonix-assembly`) | Composition root wiring configuration, providers, tools, sessions, and frontends. |
-| `crates/testkit` (`reasonix-testkit`) | Test-only helpers; dev- or build-dependency only. |
-| `apps/reasonix` | The `reasonix` binary. |
-| `apps/reasonix-studio-host` | Studio loopback host binary. |
+| `core/crates/core` (`reasonix-core`) | Foundational primitives: encoding, file lock/path/util, envvars, i18n, secrets, shell AST, VCS. |
+| `core/crates/contract` (`reasonix-contract`) | Frozen wire and data contracts: event envelopes, provider and tool surfaces, error codes, pricing book. |
+| `core/crates/platform` (`reasonix-platform`) | OS-facing primitives: process/signal, logs, crash report, handles, locks, path cleaning, probe, repair. |
+| `core/crates/config` (`reasonix-config`) | TOML schema, defaults, layering, path roots. |
+| `core/crates/safety` (`reasonix-safety`) | Path validation, shell AST rules, redaction, egress/redirect guards, permission decisions, sandbox seam. |
+| `core/crates/state` (`reasonix-state`) | Session store, SQLite surface, checkpoints, memory, inbox, history and usage catalogs. |
+| `core/crates/provider` (`reasonix-provider`) | OpenAI-compatible client: request encoding, SSE decode, usage normalization, typed error classification. |
+| `core/crates/tools` (`reasonix-tools`) | Tool ABI: `Tool` trait, capability traits, registry, typed refusal identities, built-in tools. |
+| `core/crates/ext` (`reasonix-ext`) | MCP clients, plugins, skills, hooks, themes, Extension Protocol v2 surface. |
+| `core/crates/agent` (`reasonix-agent`) | Turn spine, approval, seams, request composition, window projection and fold, cancellation, sink, stream. |
+| `core/crates/session` (`reasonix-session`) | Hub read side and controller write side: workspaces, listings, turn control and steering, adjudication, memory. |
+| `core/crates/tui` (`reasonix-tui`) | Terminal frontend. |
+| `core/crates/serve` (`reasonix-serve`) | HTTP/SSE loopback frontend: gate, refusal envelope, broadcaster, SSE, hub routes. |
+| `core/crates/acp` (`reasonix-acp`) | ACP protocol surface: frame codecs, JSON-RPC, capabilities, wire DTOs, lifecycle, dispatch. |
+| `core/crates/cli` (`reasonix-cli`) | CLI entry: subcommand routing, flags, exit codes. |
+| `core/crates/assembly` (`reasonix-assembly`) | Composition root wiring configuration, providers, tools, sessions, and frontends. |
+| `core/crates/testkit` (`reasonix-testkit`) | Test-only helpers; dev- or build-dependency only. |
+| `core/apps/reasonix` | The `reasonix` binary. |
+| `gui/apps/reasonix-studio-host` | Studio loopback host binary. |
 | `xtask` | Repository automation: parity ledger, dependency direction, lint ratchet. |
-| `desktop-tauri/` | Tauri shell and Vue SPA; own npm and Cargo root, excluded from the kernel `Cargo.lock`. |
+| `gui/desktop-tauri/` | Tauri shell and Vue SPA; own npm and Cargo root, excluded from the kernel `Cargo.lock`. |
 | `scripts/` | Release, packaging, credential-leak, golden-record, and CI helper scripts. |
 | `docs/` | Contracts, ADRs, design notes, and the parity ledger. |
 
@@ -88,7 +88,7 @@ cargo test -p reasonix-cli --test bare
 - The first command runs the whole workspace.
 - The second limits the run to one crate by package name.
 - The third runs one test binary inside that crate, filtered by name prefix.
-- The fourth runs one integration test target (`crates/<crate>/tests/`).
+- The fourth runs one integration test target (`core/crates/<crate>/tests/`).
 
 Isolated user-state fixtures and mock providers come from
 `reasonix-testkit` (`Isolation`, `HomeScope`); it is a dev-dependency and is
@@ -147,18 +147,18 @@ capability gap).
 
 ### Adding a built-in tool
 
-Implement the `Tool` trait in `crates/tools/src/builtin/` and register it in
+Implement the `Tool` trait in `core/crates/tools/src/builtin/` and register it in
 the tools registry. The wire contract lives in `docs/contracts/tools.md`.
 
 ### Adding or changing a provider
 
-Provider transport lives in `crates/provider`; the pricing book is
+Provider transport lives in `core/crates/provider`; the pricing book is
 `reasonix-contract::pricing::rates`. Append a price generation, never edit an
 existing one.
 
 ### Adding i18n strings
 
-1. Add the field to the shared catalog in `crates/core/src/i18n.rs`.
+1. Add the field to the shared catalog in `core/crates/core/src/i18n.rs`.
 2. Add the value for each supported locale.
 3. The catalog-completeness test fails if you miss a locale.
 

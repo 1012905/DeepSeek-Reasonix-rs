@@ -27,87 +27,87 @@
     "SECURITY.md": {
       "doc-prose": 1
     },
-    "crates/cli/src/route/machine.rs": {
+    "core/crates/cli/src/route/machine.rs": {
       "complexity": 16
     },
-    "crates/config/src/preset_upgrade.rs": {
+    "core/crates/config/src/preset_upgrade.rs": {
       "complexity": 2,
       "function-size": 89
     },
-    "crates/config/src/render_scope.rs": {
+    "core/crates/config/src/render_scope.rs": {
       "complexity": 4
     },
-    "crates/core/src/secrets/endpoint.rs": {
+    "core/crates/core/src/secrets/endpoint.rs": {
       "complexity": 5
     },
-    "crates/core/src/secrets/redact.rs": {
+    "core/crates/core/src/secrets/redact.rs": {
       "complexity": 12
     },
-    "crates/core/src/secrets/url.rs": {
+    "core/crates/core/src/secrets/url.rs": {
       "complexity": 2
     },
-    "crates/core/src/shellparse.rs": {
+    "core/crates/core/src/shellparse.rs": {
       "complexity": 65,
       "function-size": 178
     },
-    "crates/core/src/shellparse_analysis.rs": {
+    "core/crates/core/src/shellparse_analysis.rs": {
       "complexity": 2
     },
-    "crates/ext/src/mcp/cache.rs": {
+    "core/crates/ext/src/mcp/cache.rs": {
       "function-size": 64
     },
-    "crates/safety/src/shellsafe.rs": {
+    "core/crates/safety/src/shellsafe.rs": {
       "complexity": 1
     },
-    "crates/state/src/memory/archive.rs": {
+    "core/crates/state/src/memory/archive.rs": {
       "complexity": 1
     },
-    "crates/state/src/memory/remember_policy.rs": {
+    "core/crates/state/src/memory/remember_policy.rs": {
       "complexity": 6
     },
-    "crates/state/src/sessionstore/compaction_state.rs": {
+    "core/crates/state/src/sessionstore/compaction_state.rs": {
       "function-size": 45
     },
-    "crates/state/src/sessionstore/session/load.rs": {
+    "core/crates/state/src/sessionstore/session/load.rs": {
       "function-size": 145
     },
-    "crates/state/src/sessionstore/session/save.rs": {
+    "core/crates/state/src/sessionstore/session/save.rs": {
       "complexity": 21
     },
-    "crates/state/src/sessionstore/session_lease.rs": {
+    "core/crates/state/src/sessionstore/session_lease.rs": {
       "function-size": 126
     },
-    "crates/tools/src/builtin/bash.rs": {
+    "core/crates/tools/src/builtin/bash.rs": {
       "complexity": 15,
       "function-size": 82
     },
-    "crates/tools/src/builtin/codeindex.rs": {
+    "core/crates/tools/src/builtin/codeindex.rs": {
       "complexity": 2
     },
-    "crates/tools/src/builtin/globengine.rs": {
+    "core/crates/tools/src/builtin/globengine.rs": {
       "complexity": 11
     },
-    "crates/tools/src/builtin/goscan.rs": {
+    "core/crates/tools/src/builtin/goscan.rs": {
       "complexity": 85,
       "function-size": 223
     },
-    "crates/tools/src/schema.rs": {
+    "core/crates/tools/src/schema.rs": {
       "complexity": 1
     },
-    "desktop-tauri/src-tauri/src/browser/protocol.rs": {
+    "gui/desktop-tauri/src-tauri/src/browser/protocol.rs": {
       "complexity": 2
     },
-    "desktop-tauri/src/styles/LAYOUT.md": {
+    "gui/desktop-tauri/src/styles/LAYOUT.md": {
       "doc-prose": 108
     },
-    "desktop-tauri/src/styles/TOKENS.md": {
+    "gui/desktop-tauri/src/styles/TOKENS.md": {
       "doc-prose": 13
     },
-    "desktop-tauri/src/styles/app.css": {
+    "gui/desktop-tauri/src/styles/app.css": {
       "css-important": 22,
       "css-size": 5130
     },
-    "desktop-tauri/src/styles/studio.css": {
+    "gui/desktop-tauri/src/styles/studio.css": {
       "css-important": 94,
       "css-size": 3567
     },

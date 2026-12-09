@@ -5,22 +5,22 @@ status: active
 reviewed: 2026-11-20
 ---
 
-# profile-host（apps/reasonix-studio-host 任务书 —— 主 Agent 自做）
+# profile-host（gui/apps/reasonix-studio-host 任务书 —— 主 Agent 自做）
 
-> 按编排原则，host 接线归主 Agent（相当于任务模板中的 crates/bin）。
+> 按编排原则，host 接线归主 Agent（相当于任务模板中的 core/crates/bin）。
 > 本文件是接线清单与验收口径，不派子 Agent。
 
 ## 范围
 
 Go 侧：`cmd/reasonix-studio-host`（main.go 626L + startup.go + owner.go 等）。
-Rust 侧：`apps/reasonix-studio-host`（当前 exit-2 stub）。
+Rust 侧：`gui/apps/reasonix-studio-host`（当前 exit-2 stub）。
 
 ## 必读
 
 - `docs/contracts/host.md`（**全文**）、`docs/contracts/http.md` §2.6/§3（门/监听引用）
 - `docs/profile-host.md`（本文件）、`docs/contract.md`（切片 S4）
-- 子 Agent 产出的公开面：`crates/config`（host_serve_section/auto_workspace_dir）、
-  `crates/serve`（build_router/gate/FindPage/graceful listener）、`crates/session`（Hub）
+- 子 Agent 产出的公开面：`core/crates/config`（host_serve_section/auto_workspace_dir）、
+  `core/crates/serve`（build_router/gate/FindPage/graceful listener）、`core/crates/session`（Hub）
 - Go 源：`cmd/reasonix-studio-host/{main,startup,owner}.go`
 
 ## 接线清单（host.md §1.7 顺序）
@@ -45,7 +45,7 @@ Rust 侧：`apps/reasonix-studio-host`（当前 exit-2 stub）。
 9. serve：graceful drain（HOST-020）→ 退出码 0/1 表（HOST-003；OPT-019 ExitCode 归一）。
 10. `-instance-id`（HOST-021）：`io.reasonix.studio.` + home 规范化 sha256[:8]。
 
-## 验收（集成测试，crates/bin/tests 对应 apps/…/tests/）
+## 验收（集成测试，core/crates/bin/tests 对应 apps/…/tests/）
 
 - 握手首行 JSON + 字段序 + 64 hex token；每次启动 token 不同。
 - 无 cookie → `403 loopback.unauthorized`；错 Host → `403 loopback.host_rejected`；
