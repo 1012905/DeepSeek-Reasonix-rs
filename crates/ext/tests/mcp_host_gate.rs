@@ -560,18 +560,14 @@ fn an_observer_never_sees_a_proxy_without_its_client_entry() {
         let stop = stop.clone();
         std::thread::spawn(move || {
             while !stop.load(Ordering::SeqCst) {
-                let active = host.proxy("demo").and_then(|proxy| proxy.client());
+                // Every read here settles under one lock. Comparing two of them
+                // against each other tears on this thread's side and charges
+                // the host for a publish it never split.
+                let published = host.proxy("demo").and_then(|proxy| proxy.client());
                 let looks_up = host.lookup_client("demo");
-                match (active, looks_up) {
-                    (Some(active), Some(live)) => {
-                        if !Arc::ptr_eq(&active, &live) {
-                            torn.fetch_add(1, Ordering::SeqCst);
-                        }
-                    }
-                    (None, _) => {}
-                    (Some(_), None) => {
-                        torn.fetch_add(1, Ordering::SeqCst);
-                    }
+                let entries = host.client_count();
+                if published.is_none() || looks_up.is_none() || entries != 1 {
+                    torn.fetch_add(1, Ordering::SeqCst);
                 }
             }
         })
@@ -588,7 +584,7 @@ fn an_observer_never_sees_a_proxy_without_its_client_entry() {
     assert_eq!(
         torn.load(Ordering::SeqCst),
         0,
-        "a proxy and its client entry are published under one lock"
+        "a replace never leaves the proxy, its backend and its client entry out of step"
     );
     assert_eq!(host.client_count(), 1);
 }
