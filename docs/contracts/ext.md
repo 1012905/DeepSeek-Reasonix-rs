@@ -1,3 +1,10 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-12-05
+---
+
 # Extension v2 Contract — Frozen Inventory (M1)
 
 > **STATUS: FROZEN** — inventory frozen from source on 2026-11-15. Behavior priority: reference source and actual output over this document; this inventory records what AGENTS.md §5.1 requires freezing before implementation.

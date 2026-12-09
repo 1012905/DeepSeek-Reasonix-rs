@@ -1,3 +1,10 @@
+---
+owner: @esengine
+backup: @SivanCola
+status: active
+reviewed: 2026-11-19
+---
+
 # reasonix-studio-web
 
 Serves the zero-install Reasonix Studio web page from `desktop-tauri/dist` and

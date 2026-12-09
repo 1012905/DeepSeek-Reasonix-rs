@@ -1,3 +1,10 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-11-30
+---
+
 # Session Format Contract — Frozen Inventory (M2)
 
 Frozen inventory extracted from source on 2026-11-15. Crate target: `reasonix-state` (session artifacts), with `apps/reasonix-studio-host`-adjacent listing behavior noted where relevant. This contract freezes the authoritative session data named by docs/CONFIG_PATHS.md — "Session JSONL, event logs, metadata sidecars, and desktop-projects.json are the authoritative session data, and listing or opening a conversation reads nothing else." The SQLite projection layer is frozen separately in docs/contracts/state.md; the disposable-catalog philosophy (state.md §0, §6.5) applies here too: every derived index in this document must stay rebuildable from the authoritative files.

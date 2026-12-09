@@ -1,3 +1,10 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-11-30
+---
+
 # MCP Contract — Frozen Inventory (M1)
 
 > **STATUS: FROZEN** — extracted from source on 2026-11-15.

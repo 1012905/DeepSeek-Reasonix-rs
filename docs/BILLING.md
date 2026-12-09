@@ -1,3 +1,10 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-10-18
+---
+
 # Billing, display currency, and cost quotes
 
 Reasonix keeps three facts separate:

@@ -1,3 +1,10 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-11-20
+---
+
 # 契约冻结（contract.md）
 
 > 波次 17 迁移窗口使用。**权威契约已存在且冻结**：`docs/contracts/*.md`（13 份，M1，

@@ -4,9 +4,9 @@
     "commented-code": 0,
     "complexity": 253,
     "css-important": 116,
-    "css-size": 8706,
+    "css-size": 8697,
     "doc-language": 0,
-    "doc-owner": 54,
+    "doc-owner": 0,
     "doc-prose": 5850,
     "file-size": 486,
     "function-size": 952,
@@ -18,18 +18,13 @@
     ".github/CODEOWNERS": {
       "codeowners": 1
     },
-    "CONTRIBUTING.md": {
-      "doc-owner": 1
-    },
     "OPEN_QUESTIONS.md": {
-      "doc-owner": 1,
       "doc-prose": 14
     },
     "REASONIX.md": {
       "doc-prose": 38
     },
     "SECURITY.md": {
-      "doc-owner": 1,
       "doc-prose": 1
     },
     "crates/cli/src/route/machine.rs": {
@@ -103,11 +98,9 @@
       "complexity": 2
     },
     "desktop-tauri/src/styles/LAYOUT.md": {
-      "doc-owner": 1,
       "doc-prose": 108
     },
     "desktop-tauri/src/styles/TOKENS.md": {
-      "doc-owner": 1,
       "doc-prose": 13
     },
     "desktop-tauri/src/styles/app.css": {
@@ -116,219 +109,148 @@
     },
     "desktop-tauri/src/styles/studio.css": {
       "css-important": 94,
-      "css-size": 3576
+      "css-size": 3567
     },
     "docs/ACP.md": {
-      "doc-owner": 1,
       "doc-prose": 12
     },
     "docs/BILLING.md": {
-      "doc-owner": 1,
       "doc-prose": 2
     },
     "docs/CLI.md": {
-      "doc-owner": 1,
       "doc-prose": 48
     },
     "docs/CLI.zh-CN.md": {
-      "doc-owner": 1,
       "doc-prose": 17
     },
     "docs/CONFIG_PATHS.md": {
-      "doc-owner": 1,
       "doc-prose": 30
     },
     "docs/DESKTOP_CRASH_DIAGNOSTICS_RUNBOOK.md": {
-      "doc-owner": 1,
       "doc-prose": 11
     },
     "docs/EXTENSIONS.md": {
       "doc-prose": 16
     },
     "docs/GUIDE.md": {
-      "doc-owner": 1,
       "doc-prose": 360
     },
     "docs/GUIDE.zh-CN.md": {
-      "doc-owner": 1,
       "doc-prose": 172
     },
     "docs/HISTORY_SEARCH_CATALOG.md": {
-      "doc-owner": 1,
       "doc-prose": 6
     },
     "docs/PLUGIN_PACKAGES.md": {
       "doc-prose": 99
     },
     "docs/REASONING_LANGUAGE.md": {
-      "doc-owner": 1,
       "doc-prose": 3
     },
     "docs/REASONING_PROVIDERS.md": {
-      "doc-owner": 1,
       "doc-prose": 23
     },
     "docs/RECOVERY.md": {
-      "doc-owner": 1,
       "doc-prose": 2
     },
     "docs/RUST_MIGRATION.md": {
       "doc-prose": 7
     },
     "docs/SPEC.md": {
-      "doc-owner": 1,
       "doc-prose": 325
     },
     "docs/THEME_PACK.md": {
-      "doc-owner": 1,
       "doc-prose": 5
     },
     "docs/USAGE_CATALOG.md": {
-      "doc-owner": 1,
       "doc-prose": 2
     },
     "docs/adr/0001-crate-layout.md": {
-      "doc-owner": 1,
       "doc-prose": 1
     },
     "docs/blockers.md": {
       "doc-prose": 56
     },
-    "docs/contract.md": {
-      "doc-owner": 1
-    },
     "docs/contracts/acp.md": {
-      "doc-owner": 1,
       "doc-prose": 181
     },
     "docs/contracts/cli.md": {
-      "doc-owner": 1,
       "doc-prose": 32
     },
     "docs/contracts/config.md": {
-      "doc-owner": 1,
       "doc-prose": 529
     },
     "docs/contracts/ext.md": {
-      "doc-owner": 1,
       "doc-prose": 424
     },
     "docs/contracts/host.md": {
-      "doc-owner": 1,
       "doc-prose": 43
     },
     "docs/contracts/http.md": {
-      "doc-owner": 1,
       "doc-prose": 76
     },
     "docs/contracts/mcp.md": {
-      "doc-owner": 1,
       "doc-prose": 339
     },
     "docs/contracts/paths.md": {
-      "doc-owner": 1,
       "doc-prose": 78
     },
     "docs/contracts/provider-message.md": {
-      "doc-owner": 1,
       "doc-prose": 57
     },
     "docs/contracts/session-format.md": {
-      "doc-owner": 1,
       "doc-prose": 1091
     },
     "docs/contracts/sse.md": {
-      "doc-owner": 1,
       "doc-prose": 79
     },
     "docs/contracts/state.md": {
-      "doc-owner": 1,
       "doc-prose": 34
     },
     "docs/contracts/tools.md": {
-      "doc-owner": 1,
       "doc-prose": 1267
     },
     "docs/decisions.md": {
       "doc-prose": 18
     },
     "docs/go-profile.md": {
-      "doc-owner": 1,
       "doc-prose": 3
     },
     "docs/kernel-rs/AGENTS.md": {
-      "doc-owner": 1,
       "doc-prose": 10
-    },
-    "docs/kernel-rs/README.md": {
-      "doc-owner": 1
-    },
-    "docs/migration-log.md": {
-      "doc-owner": 1
     },
     "docs/migration-plan.md": {
       "doc-prose": 4
     },
     "docs/migration-report.md": {
-      "doc-owner": 1,
       "doc-prose": 12
     },
     "docs/migration-state.md": {
       "doc-prose": 164
     },
-    "docs/optimization-backlog.md": {
-      "doc-owner": 1
-    },
-    "docs/optimization-plan.md": {
-      "doc-owner": 1
-    },
     "docs/optimization-review.md": {
-      "doc-owner": 1,
       "doc-prose": 22
     },
-    "docs/parity/BREAKS.md": {
-      "doc-owner": 1
-    },
     "docs/parity/LEDGER.md": {
-      "doc-owner": 1,
       "doc-prose": 9
     },
-    "docs/profile-config.md": {
-      "doc-owner": 1
-    },
-    "docs/profile-host.md": {
-      "doc-owner": 1
-    },
     "docs/profile-serve.md": {
-      "doc-owner": 1,
       "doc-prose": 1
     },
-    "docs/profile-session.md": {
-      "doc-owner": 1
-    },
-    "docs/tech-choice.md": {
-      "doc-owner": 1
-    },
     "docs/wave-18-plan.md": {
-      "doc-owner": 1,
       "doc-prose": 1
     },
     "docs/wave-19-plan.md": {
-      "doc-owner": 1,
       "doc-prose": 1
     },
     "release-notes/studio/0.3.0.md": {
       "release-note": 5
     },
     "workers/accounts/README.md": {
-      "doc-owner": 1,
       "doc-prose": 4
     },
     "workers/crash-report/src/index.ts": {
       "file-size": 486
-    },
-    "workers/remote/README.md": {
-      "doc-owner": 1
     }
   }
 }
