@@ -34,12 +34,12 @@ jobs:
         with:
           node-version: "22"
       - name: Build Rust reasonix
-        run: cargo build --release -p reasonix
+        run: cargo build --release -p reasonix-rs
       - name: Install harness dependencies
         working-directory: tests/acp-conformance
         run: npm ci
       - name: Run ACP conformance
         working-directory: tests/acp-conformance
         env:
-          REASONIX_BIN: ${{ github.workspace }}/target/release/reasonix
+          REASONIX_BIN: ${{ github.workspace }}/target/release/reasonix-rs
         run: npm test
