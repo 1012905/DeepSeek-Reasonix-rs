@@ -23,6 +23,7 @@ use super::catalog::{
     CatalogFailure, CatalogTool, CycleDecision, RefreshCycle, TOOL_LIST_CHANGED_METHOD,
     ToolCatalog, TtlRefresh,
 };
+use super::composition::CompositionToolGuard;
 use super::lifecycle::Spec;
 use super::notifications::{
     NotificationHandler, SharedRouter, Subscription, watches_tool_list_changes,
@@ -199,10 +200,11 @@ struct WatchInner {
     stop: Option<Subscription>,
     ttl: TtlRefresh,
     timer: Option<TimerStop>,
+    guard: Option<Arc<CompositionToolGuard>>,
 }
 
-/// One connection's catalog freshness state (Go `toolRefresh`, minus the
-/// composition guard, which is MCP-036).
+/// One connection's catalog freshness state (Go `toolRefresh`, including the
+/// composition guard a composition session binds to it).
 ///
 /// The notice handler only bumps a revision; the listing runs on a scheduler
 /// thread, because a handler that waits on I/O wedges the connection.
@@ -244,12 +246,29 @@ impl ToolListWatch {
                 stop: None,
                 ttl: TtlRefresh::default(),
                 timer: None,
+                guard: None,
             }),
         })
     }
 
     pub fn spec(&self) -> &Spec {
         &self.spec
+    }
+
+    /// Re-binds a composition guard on this connection
+    /// (`attachCompositionGuard`).
+    ///
+    /// The guard is the same object the host map holds, so a reconnect
+    /// re-attaches what the session already bound; drift is then caught on the
+    /// next refresh and refused on the next call, not only on the first
+    /// connection.
+    pub fn attach_composition_guard(&self, guard: Arc<CompositionToolGuard>) {
+        self.inner.lock().expect("watch mutex").guard = Some(guard);
+    }
+
+    /// The composition guard bound to this connection, if any.
+    pub fn composition_guard(&self) -> Option<Arc<CompositionToolGuard>> {
+        self.inner.lock().expect("watch mutex").guard.clone()
     }
 
     pub fn cell(&self) -> &Arc<CatalogCell> {
@@ -422,14 +441,30 @@ impl ToolListWatch {
             }
 
             let read = self.reader.read();
+            let mut refused = false;
             match &read {
                 Ok(read) => {
-                    let changed = self.cell.install(read.catalog.clone());
-                    self.note_ttl(read.ttl_ms);
-                    if changed {
-                        let tools = self.cell.tools();
-                        if let Some(callback) = self.changed() {
-                            callback(&self.spec, &tools);
+                    // The composition guard runs before the catalog is installed
+                    // or published: a catalog that moved away from the session
+                    // binding must never reach the model's tool surface.
+                    let blocked = self.composition_guard().is_some_and(|guard| {
+                        guard
+                            .check(&self.spec.name, &read.catalog.fingerprint)
+                            .is_err()
+                    });
+                    if blocked {
+                        // A refused refresh is a failed one: the pinned catalog
+                        // stands and the hint it was armed with re-arms.
+                        refused = true;
+                        self.retry_ttl();
+                    } else {
+                        let changed = self.cell.install(read.catalog.clone());
+                        self.note_ttl(read.ttl_ms);
+                        if changed {
+                            let tools = self.cell.tools();
+                            if let Some(callback) = self.changed() {
+                                callback(&self.spec, &tools);
+                            }
                         }
                     }
                 }
@@ -442,7 +477,7 @@ impl ToolListWatch {
 
             let closed = self.is_closed();
             let target = self.revision();
-            let decision = cycle.finish(target, closed, read.is_err());
+            let decision = cycle.finish(target, closed, read.is_err() || refused);
             match decision {
                 CycleDecision::List { .. } => continue,
                 // Every exit clears `running`, so a notice that raced the
@@ -770,12 +805,13 @@ pub(crate) mod testing {
 mod tests {
     use super::testing::*;
     use super::*;
-    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
     use serde_json::json;
 
     use super::super::catalog::{CatalogFailure, CatalogTool};
+    use super::super::composition::CompositionHook;
 
     fn watch(
         scheduler: Arc<ManualScheduler>,
@@ -803,6 +839,30 @@ mod tests {
                 .pop_front()
                 .unwrap_or_else(|| Err(CatalogFailure::Names("queue empty".into())))
         })
+    }
+
+    /// A watch over a caller-owned cell with the composition guard already
+    /// bound, which is what a pinned client looks like.
+    fn guarded_watch(
+        name: &str,
+        scheduler: Arc<ManualScheduler>,
+        cell: Arc<CatalogCell>,
+        reads: Vec<Result<CatalogRead, CatalogFailure>>,
+        guard: Arc<super::super::composition::CompositionToolGuard>,
+    ) -> Arc<ToolListWatch> {
+        let mut spec = spec();
+        spec.name = name.to_string();
+        let watch = ToolListWatch::new(
+            spec,
+            Some(Arc::new(SharedRouter::new())),
+            false,
+            scripted(reads),
+            cell,
+            scheduler,
+            Arc::new(ImmediateWait),
+        );
+        watch.attach_composition_guard(guard);
+        watch
     }
 
     #[test]
@@ -1189,6 +1249,135 @@ mod tests {
         scheduler.run_spawned();
         assert!(!watch.is_running());
         assert!(!watch.cell().is_listed());
+    }
+
+    #[test]
+    fn a_pinned_guard_checks_the_fresh_read_before_the_catalog_is_installed() {
+        let scheduler = Arc::new(ManualScheduler::default());
+        let cell = CatalogCell::new();
+        let stale = catalog_of(&["echo"]);
+        let fresh = catalog_of(&["echo", "extra"]);
+        cell.install(stale.clone());
+        // The guard is pinned to the catalog the read will return. A guard that
+        // compared against the cell it is installing into would refuse here,
+        // because the cell still holds the older catalog.
+        let guard = Arc::new(CompositionToolGuard::new(fresh.fingerprint.clone()));
+        let watch = guarded_watch(
+            "demo",
+            scheduler.clone(),
+            cell.clone(),
+            vec![Ok(CatalogRead::new(fresh.clone(), Some(45_000)))],
+            guard.clone(),
+        );
+        let hits = Arc::new(AtomicUsize::new(0));
+        let callback = {
+            let hits = hits.clone();
+            Arc::new(move |_: &Spec, _: &[CatalogTool]| {
+                hits.fetch_add(1, Ordering::SeqCst);
+            }) as CatalogChanged
+        };
+        watch.start(callback);
+
+        watch.request_refresh();
+        scheduler.run_spawned();
+
+        assert_eq!(
+            cell.fingerprint(),
+            Some(fresh.fingerprint.clone()),
+            "the fresh read is what the guard judged and what was installed"
+        );
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        assert_eq!(watch.armed_ttl_ms(), 45_000);
+        assert_eq!(guard.last_ruling().hook(), CompositionHook::Refresh);
+        assert_eq!(guard.last_ruling().reason_code(), "matches_binding");
+        assert_eq!(guard.checks(), 1);
+    }
+
+    #[test]
+    fn a_drifted_refresh_publishes_nothing_and_keeps_the_pinned_catalog() {
+        let scheduler = Arc::new(ManualScheduler::default());
+        let cell = CatalogCell::new();
+        let pinned = catalog_of(&["echo"]);
+        let drifted = catalog_of(&["echo", "extra"]);
+        cell.install(pinned.clone());
+        let guard = Arc::new(CompositionToolGuard::new(pinned.fingerprint.clone()));
+        let watch = guarded_watch(
+            "demo",
+            scheduler.clone(),
+            cell.clone(),
+            vec![Ok(CatalogRead::new(drifted, None))],
+            guard.clone(),
+        );
+        let hits = Arc::new(AtomicUsize::new(0));
+        let callback = {
+            let hits = hits.clone();
+            Arc::new(move |_: &Spec, _: &[CatalogTool]| {
+                hits.fetch_add(1, Ordering::SeqCst);
+            }) as CatalogChanged
+        };
+        watch.start(callback);
+        watch.note_ttl(Some(45_000));
+
+        watch.request_refresh();
+        scheduler.run_spawned();
+
+        assert_eq!(
+            cell.fingerprint(),
+            Some(pinned.fingerprint.clone()),
+            "the drifted catalog is neither installed nor published"
+        );
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+        assert!(guard.is_invalid());
+        assert_eq!(guard.last_ruling().reason_code(), "differs_from_binding");
+        assert_eq!(
+            guard.last_ruling().error().map(ToString::to_string),
+            Some("MCP demo tool contract differs from the session binding".to_owned())
+        );
+        assert_eq!(
+            watch.armed_ttl_ms(),
+            45_000,
+            "a refused refresh re-arms the hint it was armed with"
+        );
+        assert!(!watch.is_running());
+    }
+
+    #[test]
+    fn a_guard_that_went_invalid_is_not_repaired_by_a_later_matching_refresh() {
+        let scheduler = Arc::new(ManualScheduler::default());
+        let cell = CatalogCell::new();
+        let pinned = catalog_of(&["echo"]);
+        let drifted = catalog_of(&["echo", "extra"]);
+        let guard = Arc::new(CompositionToolGuard::new(pinned.fingerprint.clone()));
+        let watch = guarded_watch(
+            "demo",
+            scheduler.clone(),
+            cell.clone(),
+            vec![
+                Ok(CatalogRead::new(drifted, None)),
+                Ok(CatalogRead::new(pinned.clone(), None)),
+            ],
+            guard.clone(),
+        );
+        watch.start(Arc::new(|_: &Spec, _: &[CatalogTool]| {}));
+
+        watch.request_refresh();
+        scheduler.run_spawned();
+        assert!(guard.is_invalid());
+
+        watch.request_refresh();
+        scheduler.run_spawned();
+        assert_eq!(cell.fingerprint(), Some(pinned.fingerprint.clone()));
+        assert!(
+            guard.is_invalid(),
+            "the session saw its contract move; the state outlives the refresh"
+        );
+        assert_eq!(
+            guard
+                .execute("demo")
+                .expect_err("still refused")
+                .to_string(),
+            "MCP demo tool contract changed; this session cannot continue"
+        );
     }
 
     #[test]

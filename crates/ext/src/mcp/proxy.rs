@@ -20,6 +20,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use super::catalog_gate::{CatalogChanged, ToolListGate, ToolListSubscription, ToolListWatch};
+use super::composition::{
+    CompositionError, CompositionGuardSet, CompositionRuling, CompositionToolGuard,
+};
 use super::registration_scope::{ClientRegistry, RegistrationScope};
 
 /// One live MCP connection as a host holds it (Go `*Client`).
@@ -181,6 +184,7 @@ pub struct ServerHost {
     inner: Mutex<HostInner>,
     registry: ClientRegistry,
     gate: Arc<ToolListGate>,
+    composition: CompositionGuardSet,
 }
 
 impl ServerHost {
@@ -200,6 +204,7 @@ impl ServerHost {
             }),
             registry: ClientRegistry::new(),
             gate,
+            composition: CompositionGuardSet::new(),
         })
     }
 
@@ -362,10 +367,102 @@ impl ServerHost {
         };
         drop(inner);
         self.bind_tool_list_changes(&next);
+        self.attach_composition_guard(&next);
         if let Some(displaced) = displaced {
             displaced.close();
         }
         Ok(())
+    }
+
+    /// Pins the first catalog a composition session saw
+    /// (Go `Host.PinCompositionTools`).
+    ///
+    /// Reads the live catalog fingerprint off the connection's refresh state,
+    /// stores the guard in the host map and binds it to that connection, so
+    /// every later refresh on this client runs the contract check. Returns the
+    /// pinned fingerprint hex. `expected` is the contract a session already
+    /// recorded: a non-empty value that disagrees refuses before anything is
+    /// stored.
+    pub fn pin_composition_tools(
+        &self,
+        name: &str,
+        expected: &str,
+    ) -> Result<String, CompositionError> {
+        let key = name.trim();
+        let inner = self.inner.lock().expect("host mutex");
+        if inner.closed {
+            return Err(CompositionError::NotConnected(key.to_owned()));
+        }
+        let client = inner
+            .proxies
+            .get(key)
+            .and_then(|proxy| proxy.client())
+            .or_else(|| {
+                inner
+                    .clients
+                    .iter()
+                    .find(|client| client.name() == key)
+                    .cloned()
+            })
+            .ok_or_else(|| CompositionError::NotConnected(key.to_owned()))?;
+        let watch = client.tool_list_watch();
+        let guard = self.composition.pin_live(client.name(), expected, || {
+            watch.as_ref().and_then(|watch| watch.cell().fingerprint())
+        })?;
+        if let Some(watch) = &watch {
+            watch.attach_composition_guard(guard.clone());
+        }
+        Ok(guard.fingerprint().to_owned())
+    }
+
+    /// Re-binds a stored guard on a connection the host just published
+    /// (Go `attachCompositionGuard`), so drift is caught across reconnects,
+    /// not only on the connection that bound the contract.
+    fn attach_composition_guard(&self, client: &Arc<dyn HostedClient>) {
+        let Some(watch) = client.tool_list_watch() else {
+            return;
+        };
+        if let Some(guard) = self.composition.attach(client.name()) {
+            watch.attach_composition_guard(guard);
+        }
+    }
+
+    /// The guard bound to one server: the host map is authoritative, and a
+    /// connection's bound guard is the same object.
+    pub fn composition_guard(&self, name: &str) -> Option<Arc<CompositionToolGuard>> {
+        let key = name.trim();
+        if let Some(guard) = self.composition.attach(key) {
+            return Some(guard);
+        }
+        self.lookup_client(key)
+            .and_then(|client| client.tool_list_watch())
+            .and_then(|watch| watch.composition_guard())
+    }
+
+    /// The last composition ruling one server reached.
+    pub fn composition_ruling(&self, name: &str) -> Option<CompositionRuling> {
+        self.composition_guard(name)
+            .map(|guard| guard.last_ruling())
+    }
+
+    /// Host sweep: any invalid guard reports its server
+    /// (Go `Host.CompositionContractError`).
+    pub fn composition_contract_error(&self) -> Option<CompositionError> {
+        self.composition.contract_error()
+    }
+
+    /// The execution-time composition block a tool call must meet before any
+    /// provider or tool work starts (`compositionContractError` at the client
+    /// boundary).
+    ///
+    /// An unpinned server passes: nothing was bound for it, so nothing
+    /// constrains the call.
+    pub fn check_tool_call(&self, name: &str) -> Result<(), CompositionError> {
+        let key = name.trim();
+        match self.composition_guard(key) {
+            Some(guard) => guard.execute(key),
+            None => Ok(()),
+        }
     }
 
     /// Closes every proxied backend so a generation drain aborts mid-call
@@ -450,6 +547,7 @@ impl ServerHost {
         for proxy in proxies.values() {
             proxy.close();
         }
+        self.composition.clear();
         self.gate.close();
     }
 }
@@ -460,8 +558,9 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     use super::super::catalog_gate::testing::{ManualClock, catalog_of, watch_over};
+    use super::super::composition::CompositionHook;
     use super::super::lifecycle::Spec;
-    use crate::mcp::catalog::CatalogTool;
+    use crate::mcp::catalog::{CatalogTool, ToolCatalog};
 
     struct FakeClient {
         name: String,
@@ -512,6 +611,14 @@ mod tests {
 
     fn typed(client: &Arc<FakeClient>) -> Arc<dyn HostedClient> {
         client.clone()
+    }
+
+    /// A connection whose catalog is already installed, which is what the host
+    /// sees at the moment a composition session pins its contract.
+    fn watched_with(name: &str, clock: &ManualClock, catalog: ToolCatalog) -> Arc<FakeClient> {
+        let watch = watch_over(name, clock.scheduler(), clock.wait(), vec![]);
+        watch.cell().install(catalog);
+        FakeClient::watched(name, watch)
     }
 
     #[test]
@@ -712,6 +819,146 @@ mod tests {
             host.subscribe_tool_list_changes(Arc::new(|_: &Spec, _: &[CatalogTool]| {}))
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_pin_returns_the_catalog_fingerprint_and_binds_the_connection() {
+        let host = ServerHost::new();
+        let clock = ManualClock::default();
+        let catalog = catalog_of(&["echo"]);
+        let client = watched_with("demo", &clock, catalog.clone());
+        host.replace_server_backend("demo", Some(typed(&client)), 1, None)
+            .expect("publish");
+
+        let pinned = host
+            .pin_composition_tools("demo", "")
+            .expect("the live catalog is pinned");
+        assert_eq!(pinned, catalog.fingerprint);
+        let guard = host.composition_guard("demo").expect("stored");
+        assert!(
+            Arc::ptr_eq(
+                &guard,
+                &client
+                    .tool_list_watch()
+                    .expect("watch")
+                    .composition_guard()
+                    .expect("bound to the connection")
+            ),
+            "the refresh hook reads the guard the host map holds"
+        );
+        assert_eq!(
+            host.composition_ruling("demo").expect("ruling").hook(),
+            CompositionHook::Bind
+        );
+        host.check_tool_call("demo").expect("nothing drifted");
+    }
+
+    #[test]
+    fn a_pin_with_a_differing_expectation_is_refused_and_binds_nothing() {
+        let host = ServerHost::new();
+        let clock = ManualClock::default();
+        let client = watched_with("demo", &clock, catalog_of(&["echo"]));
+        host.replace_server_backend("demo", Some(typed(&client)), 1, None)
+            .expect("publish");
+
+        let err = host
+            .pin_composition_tools("demo", "different")
+            .expect_err("expected drift");
+        assert_eq!(
+            err.to_string(),
+            "MCP demo tool contract differs from the session binding"
+        );
+        assert!(host.composition_guard("demo").is_none());
+        assert!(
+            client
+                .tool_list_watch()
+                .expect("watch")
+                .composition_guard()
+                .is_none(),
+            "a refused pin binds no guard"
+        );
+    }
+
+    #[test]
+    fn a_pin_of_a_server_with_no_connection_is_refused() {
+        let host = ServerHost::new();
+        assert_eq!(
+            host.pin_composition_tools("demo", "")
+                .expect_err("not connected"),
+            CompositionError::NotConnected("demo".to_owned())
+        );
+        let clock = ManualClock::default();
+        let client = FakeClient::watched(
+            "demo",
+            watch_over("demo", clock.scheduler(), clock.wait(), vec![]),
+        );
+        host.replace_server_backend("demo", Some(typed(&client)), 1, None)
+            .expect("publish");
+        assert_eq!(
+            host.pin_composition_tools("demo", "")
+                .expect_err("no catalog to pin yet"),
+            CompositionError::NotConnected("demo".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_reconnect_rebinds_the_stored_guard_on_the_new_connection() {
+        let host = ServerHost::new();
+        let clock = ManualClock::default();
+        let catalog = catalog_of(&["echo"]);
+        let first = watched_with("demo", &clock, catalog.clone());
+        host.replace_server_backend("demo", Some(typed(&first)), 1, None)
+            .expect("first");
+        host.pin_composition_tools("demo", "").expect("pinned");
+        let guard = host.composition_guard("demo").expect("stored");
+
+        let second = watched_with("demo", &clock, catalog);
+        host.replace_server_backend("demo", Some(typed(&second)), 2, None)
+            .expect("second");
+        assert!(
+            Arc::ptr_eq(
+                &guard,
+                &second
+                    .tool_list_watch()
+                    .expect("watch")
+                    .composition_guard()
+                    .expect("re-bound")
+            ),
+            "the replacement carries the same guard, not a fresh one"
+        );
+
+        guard.check("demo", "moved").expect_err("drift");
+        host.check_tool_call("demo")
+            .expect_err("the replacement cannot outrun the binding");
+        assert_eq!(
+            host.composition_contract_error()
+                .expect("sweep")
+                .to_string(),
+            "MCP demo tool contract changed"
+        );
+    }
+
+    #[test]
+    fn an_unpinned_server_is_not_refused_at_execution_time() {
+        let host = ServerHost::new();
+        let (client, _) = FakeClient::new("demo");
+        host.replace_server_backend("demo", Some(typed(&client)), 1, None)
+            .expect("publish");
+        host.check_tool_call("demo")
+            .expect("nothing was bound for this server");
+    }
+
+    #[test]
+    fn closing_the_host_drops_every_pinned_contract() {
+        let host = ServerHost::new();
+        let clock = ManualClock::default();
+        let client = watched_with("demo", &clock, catalog_of(&["echo"]));
+        host.replace_server_backend("demo", Some(typed(&client)), 1, None)
+            .expect("publish");
+        host.pin_composition_tools("demo", "").expect("pinned");
+        host.close();
+        assert!(host.composition_guard("demo").is_none());
+        assert!(host.composition_contract_error().is_none());
     }
 
     #[test]

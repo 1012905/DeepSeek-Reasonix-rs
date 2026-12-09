@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use serde_json::{Map, Value};
 
+use super::composition::{CompositionError, CompositionToolGuard};
 use super::elicit::{ELICIT_METHOD, Elicit, elicit};
 use super::lifecycle::{DEFAULT_CALL_TIMEOUT_MS, Spec, TransportKind};
 use super::naming::mcp_roots;
@@ -192,6 +193,9 @@ pub enum SessionError {
     RedialDenied {
         reason: String,
     },
+    /// A composition guard refused a `tools/call` before any transport work
+    /// (`'MCP <server> tool contract changed; this session cannot continue'`).
+    Composition(CompositionError),
     /// Typed replacement for Go's `context.DeadlineExceeded`.
     DeadlineExceeded,
 }
@@ -267,6 +271,7 @@ impl fmt::Display for SessionError {
                 write!(f, "plugin {server:?}: task result without a taskId")
             }
             Self::RedialDenied { reason } => f.write_str(reason),
+            Self::Composition(err) => fmt::Display::fmt(err, f),
             Self::DeadlineExceeded => f.write_str("context deadline exceeded"),
         }
     }
@@ -404,6 +409,7 @@ pub struct Session {
     probe_recovery: Option<Arc<dyn ProbeRecovery>>,
     elicitor: Option<Arc<dyn Elicit>>,
     task_follow: Option<Arc<dyn TaskFollow>>,
+    composition: Option<Arc<CompositionToolGuard>>,
     progress_id: AtomicU64,
     recorded: Mutex<RecordedCapabilities>,
 }
@@ -422,6 +428,7 @@ impl Session {
             probe_recovery: None,
             elicitor: None,
             task_follow: None,
+            composition: None,
             progress_id: AtomicU64::new(0),
             recorded: Mutex::default(),
         }
@@ -468,6 +475,19 @@ impl Session {
         self
     }
 
+    /// Attaches the composition guard a composition session pinned, so the
+    /// guard object that watched the catalog also guards this connection's
+    /// calls.
+    pub fn with_composition_guard(mut self, guard: Arc<CompositionToolGuard>) -> Self {
+        self.composition = Some(guard);
+        self
+    }
+
+    /// The composition guard this connection answers to, if any.
+    pub fn composition_guard(&self) -> Option<Arc<CompositionToolGuard>> {
+        self.composition.clone()
+    }
+
     pub fn spec(&self) -> &Spec {
         &self.spec
     }
@@ -511,7 +531,26 @@ impl Session {
         params: Option<Value>,
         sink: Option<&dyn ProgressSink>,
     ) -> Result<Value, SessionError> {
+        self.check_composition(method)?;
         self.call_on(method, params, sink)
+    }
+
+    /// The execution half of the composition guard (`compositionContractError`).
+    ///
+    /// Only `tools/call` is gated: a refused call returns the typed block
+    /// before progress plumbing, timeout resolution or transport work, while
+    /// the listing methods stay open — `tools/list` is how drift is observed in
+    /// the first place.
+    pub fn check_composition(&self, method: &str) -> Result<(), SessionError> {
+        if method != TOOLS_CALL_METHOD {
+            return Ok(());
+        }
+        let Some(guard) = &self.composition else {
+            return Ok(());
+        };
+        guard
+            .execute(&self.spec.name)
+            .map_err(SessionError::Composition)
     }
 
     /// Sends a fire-and-forget notification without dispatch wrappers.
@@ -1009,6 +1048,7 @@ mod tests {
 
     use serde_json::json;
 
+    use super::super::composition::CompositionHook;
     use super::super::version::{MODERN_PROTOCOL_VERSION, OLDEST_PROTOCOL_VERSION};
     use super::super::wire::RpcError;
 
@@ -1615,6 +1655,81 @@ mod tests {
             double.calls()[0].1.as_ref().expect("meta")["_meta"]["io.modelcontextprotocol/protocolVersion"],
             json!(MODERN_PROTOCOL_VERSION)
         );
+    }
+
+    #[test]
+    fn a_blocked_tool_call_returns_the_typed_block_before_any_transport_work() {
+        let double = Arc::new(Double::new(Era::legacy()));
+        double.script(TOOLS_CALL_METHOD, vec![Ok(json!({"content": []}))]);
+        let guard = Arc::new(CompositionToolGuard::new("pinned".to_owned()));
+        guard
+            .check("demo", "moved")
+            .expect_err("the contract drifted");
+        let (session, double) = legacy_session(spec("demo", ""), double);
+        let session = session.with_composition_guard(guard.clone());
+
+        let err = session
+            .call(TOOLS_CALL_METHOD, Some(json!({"name": "raw-a"})), None)
+            .expect_err("a drifted contract refuses the call");
+        assert_eq!(
+            err,
+            SessionError::Composition(CompositionError::ContractChangedSession("demo".to_owned()))
+        );
+        assert_eq!(
+            err.to_string(),
+            "MCP demo tool contract changed; this session cannot continue"
+        );
+        assert!(
+            double.calls().is_empty(),
+            "no progress plumbing and no transport work started"
+        );
+        assert_eq!(guard.last_ruling().hook(), CompositionHook::Execute);
+        assert_eq!(guard.last_ruling().reason_code(), "changed_in_session");
+    }
+
+    #[test]
+    fn a_valid_guard_lets_the_call_through_and_records_the_match() {
+        let double = Arc::new(Double::new(Era::legacy()));
+        double.script(TOOLS_CALL_METHOD, vec![Ok(json!({"content": []}))]);
+        let guard = Arc::new(CompositionToolGuard::new("pinned".to_owned()));
+        let (session, double) = legacy_session(spec("demo", ""), double);
+        let session = session.with_composition_guard(guard.clone());
+
+        session
+            .call(TOOLS_CALL_METHOD, Some(json!({"name": "raw-a"})), None)
+            .expect("nothing drifted");
+        assert_eq!(double.calls().len(), 1);
+        assert_eq!(guard.last_ruling().hook(), CompositionHook::Execute);
+        assert!(!guard.is_invalid());
+    }
+
+    #[test]
+    fn an_invalid_guard_leaves_the_listing_methods_open() {
+        let double = Arc::new(Double::new(Era::legacy()));
+        double.script("tools/list", vec![Ok(json!({"tools": []}))]);
+        let guard = Arc::new(CompositionToolGuard::new("pinned".to_owned()));
+        guard.check("demo", "moved").expect_err("drift");
+        let (session, double) = legacy_session(spec("demo", ""), double);
+        let session = session.with_composition_guard(guard);
+
+        let value = session
+            .call("tools/list", Some(json!({})), None)
+            .expect("a list is how drift is observed");
+        assert_eq!(value, json!({"tools": []}));
+        assert_eq!(double.calls().len(), 1);
+    }
+
+    #[test]
+    fn a_session_with_no_guard_is_ungated() {
+        let double = Arc::new(Double::new(Era::legacy()));
+        double.script(TOOLS_CALL_METHOD, vec![Ok(json!({"content": []}))]);
+        let (session, double) = legacy_session(spec("demo", ""), double);
+
+        assert!(session.composition_guard().is_none());
+        session
+            .call(TOOLS_CALL_METHOD, Some(json!({"name": "raw-a"})), None)
+            .expect("an unpinned session runs its calls");
+        assert_eq!(double.calls().len(), 1);
     }
 
     #[test]

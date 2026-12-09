@@ -1,14 +1,19 @@
 //! Composition guards: pinned catalog contracts and private process state
 //! (§31; Go `composition_contract.go`, `composition_process.go`).
 //!
-//! A composition session pins the first MCP tool catalog: later refresh or
-//! reconnect must not publish a changed set. This slice owns the guard state,
-//! the fingerprint comparison and the private-state confinement. The Host map
-//! wiring, the per-client refresh hook and the tool-execution refusal ride the
-//! live client assembly and stay a later slice.
+//! A composition session pins the first MCP tool catalog and refuses drift for
+//! the rest of the session. One guard object is read at the three points §31
+//! names — the binding, every catalog refresh, and every tool execution — so
+//! what a refresh refuses is what the next call refuses. The guard is shared by
+//! arc rather than copied, which is why its invalid state survives refreshes,
+//! reconnects and backend replacements.
+//!
+//! §31 documents two outcomes, allow and block. There is no ask: a drifted
+//! contract is not repairable inside the session ("this session cannot
+//! continue"), and a pin whose expected contract disagrees is refused outright.
 
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use reasonix_core::filepath;
@@ -41,6 +46,109 @@ pub enum CompositionError {
     /// Host sweep: any invalid guard reports its server this way.
     #[error("MCP {0} tool contract changed")]
     ContractChanged(String),
+}
+
+/// The point in a session's life where a composition guard runs (§31's three
+/// call sites, in the order a session meets them).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompositionHook {
+    /// The session binds the catalog it saw first (`PinCompositionTools`).
+    Bind,
+    /// A catalog refresh re-reads the server's tools
+    /// (`checkCompositionContract`).
+    Refresh,
+    /// A `tools/call` would reach the server (`compositionContractError`).
+    Execute,
+}
+
+impl CompositionHook {
+    /// The stable name a host surface renders.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CompositionHook::Bind => "bind",
+            CompositionHook::Refresh => "refresh",
+            CompositionHook::Execute => "execute",
+        }
+    }
+}
+
+/// Why a guard reached the decision it recorded. The codes are stable facts a
+/// host may report; the error identity stays the frozen §31 sentence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompositionReason {
+    /// The live fingerprint is the one the session pinned.
+    MatchesBinding,
+    /// The live fingerprint moved away from the session binding.
+    DiffersFromBinding,
+    /// The fingerprint moved between the read and the store.
+    ChangedWhileBinding,
+    /// The guard went invalid at an earlier hook; the session cannot continue.
+    ChangedInSession,
+}
+
+impl CompositionReason {
+    /// The stable code a host surface renders.
+    pub fn code(self) -> &'static str {
+        match self {
+            CompositionReason::MatchesBinding => "matches_binding",
+            CompositionReason::DiffersFromBinding => "differs_from_binding",
+            CompositionReason::ChangedWhileBinding => "changed_while_binding",
+            CompositionReason::ChangedInSession => "changed_in_session",
+        }
+    }
+
+    /// Whether this reason is the block half of the decision.
+    pub fn blocks(self) -> bool {
+        !matches!(self, CompositionReason::MatchesBinding)
+    }
+}
+
+/// What one guard run decided, and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompositionRuling {
+    hook: CompositionHook,
+    reason: CompositionReason,
+    error: Option<CompositionError>,
+}
+
+impl CompositionRuling {
+    fn new(
+        hook: CompositionHook,
+        reason: CompositionReason,
+        error: Option<CompositionError>,
+    ) -> Self {
+        Self {
+            hook,
+            reason,
+            error,
+        }
+    }
+
+    /// Which hook reached this ruling.
+    pub fn hook(&self) -> CompositionHook {
+        self.hook
+    }
+
+    /// Why it reached this ruling.
+    pub fn reason(&self) -> CompositionReason {
+        self.reason
+    }
+
+    /// The stable reason code (`matches_binding`, `differs_from_binding`,
+    /// `changed_while_binding`, `changed_in_session`).
+    pub fn reason_code(&self) -> &'static str {
+        self.reason.code()
+    }
+
+    /// Whether the guard blocked at this hook.
+    pub fn is_blocked(&self) -> bool {
+        self.reason.blocks()
+    }
+
+    /// The typed refusal a blocked ruling carried.
+    pub fn error(&self) -> Option<&CompositionError> {
+        self.error.as_ref()
+    }
 }
 
 /// Validates `process_state_dir` as exactly one local path element beneath
@@ -93,19 +201,29 @@ fn is_local(path: &str) -> bool {
 }
 
 /// A pinned catalog contract for one server. The fingerprint is the catalog's
-/// sha256 hex; `invalid` is set once a refresh or reconnect publishes drift.
+/// sha256 hex; `invalid` is set once a hook sees drift and is never cleared, so
+/// a session that saw its contract move cannot continue.
 #[derive(Debug)]
 pub struct CompositionToolGuard {
     fingerprint: String,
     invalid: AtomicBool,
+    checks: AtomicU64,
+    last: Mutex<CompositionRuling>,
 }
 
 impl CompositionToolGuard {
-    /// Stores the pinned fingerprint; the guard starts valid.
+    /// Stores the pinned fingerprint; the guard starts valid and its first
+    /// ruling is the binding itself.
     pub fn new(fingerprint: String) -> Self {
         Self {
             fingerprint,
             invalid: AtomicBool::new(false),
+            checks: AtomicU64::new(0),
+            last: Mutex::new(CompositionRuling::new(
+                CompositionHook::Bind,
+                CompositionReason::MatchesBinding,
+                None,
+            )),
         }
     }
 
@@ -114,35 +232,104 @@ impl CompositionToolGuard {
         &self.fingerprint
     }
 
-    /// Whether the pinned contract has gone invalid.
+    /// Whether the pinned contract has gone invalid. Terminal: no later
+    /// matching catalog repairs it.
     pub fn is_invalid(&self) -> bool {
         self.invalid.load(Ordering::SeqCst)
     }
 
-    /// Runs `checkCompositionContract` against a refreshed fingerprint: a match
-    /// clears the flag; a mismatch sets it and reports the drift refusal.
+    /// How many hooks have run against this guard.
+    pub fn checks(&self) -> u64 {
+        self.checks.load(Ordering::SeqCst)
+    }
+
+    /// The last decision any hook reached, for the ext-facing status surface.
+    pub fn last_ruling(&self) -> CompositionRuling {
+        self.last.lock().expect("ruling mutex").clone()
+    }
+
+    fn record(
+        &self,
+        hook: CompositionHook,
+        reason: CompositionReason,
+        error: Option<CompositionError>,
+    ) -> CompositionRuling {
+        self.checks.fetch_add(1, Ordering::SeqCst);
+        let ruling = CompositionRuling::new(hook, reason, error);
+        *self.last.lock().expect("ruling mutex") = ruling.clone();
+        ruling
+    }
+
+    /// Runs `checkCompositionContract` against a refreshed fingerprint
+    /// (the refresh hook): a mismatch marks the guard invalid and refuses with
+    /// the differs sentence; a match leaves the guard as it stands, so one that
+    /// already went invalid stays invalid.
     pub fn check(&self, name: &str, fingerprint: &str) -> Result<(), CompositionError> {
         if fingerprint != self.fingerprint {
             self.invalid.store(true, Ordering::SeqCst);
-            return Err(CompositionError::ContractDiffers(name.to_owned()));
+            let error = CompositionError::ContractDiffers(name.to_owned());
+            self.record(
+                CompositionHook::Refresh,
+                CompositionReason::DiffersFromBinding,
+                Some(error.clone()),
+            );
+            return Err(error);
         }
-        self.invalid.store(false, Ordering::SeqCst);
+        self.record(
+            CompositionHook::Refresh,
+            CompositionReason::MatchesBinding,
+            None,
+        );
         Ok(())
     }
 
-    /// The per-client execution refusal when the guard is invalid
-    /// (`compositionContractError`).
+    /// Records a binding whose stored fingerprint was already stale
+    /// (`changed while binding`). The guard is published and invalid: the
+    /// session has no contract left to hold to.
+    pub fn refuse_binding(&self, name: &str) -> CompositionError {
+        self.invalid.store(true, Ordering::SeqCst);
+        let error = CompositionError::ChangedWhileBinding(name.to_owned());
+        self.record(
+            CompositionHook::Bind,
+            CompositionReason::ChangedWhileBinding,
+            Some(error.clone()),
+        );
+        error
+    }
+
+    /// The per-client execution refusal (`compositionContractError`): an
+    /// invalid guard refuses the call with the session sentence, a valid one
+    /// passes and records that the binding still holds.
+    pub fn execute(&self, name: &str) -> Result<(), CompositionError> {
+        if self.is_invalid() {
+            let error = CompositionError::ContractChangedSession(name.to_owned());
+            self.record(
+                CompositionHook::Execute,
+                CompositionReason::ChangedInSession,
+                Some(error.clone()),
+            );
+            return Err(error);
+        }
+        self.record(
+            CompositionHook::Execute,
+            CompositionReason::MatchesBinding,
+            None,
+        );
+        Ok(())
+    }
+
+    /// The per-client execution refusal, as an option.
     pub fn session_error(&self, name: &str) -> Option<CompositionError> {
-        self.is_invalid()
-            .then(|| CompositionError::ContractChangedSession(name.to_owned()))
+        self.execute(name).err()
     }
 }
 
 /// The host-side guard map: one guard per pinned server name
-/// (`Host.compositionGuards`).
+/// (`Host.compositionGuards`). Ordered by name so a sweep reports the same
+/// server twice in a row.
 #[derive(Debug, Default)]
 pub struct CompositionGuardSet {
-    guards: Mutex<HashMap<String, Arc<CompositionToolGuard>>>,
+    guards: Mutex<BTreeMap<String, Arc<CompositionToolGuard>>>,
 }
 
 impl CompositionGuardSet {
@@ -163,23 +350,81 @@ impl CompositionGuardSet {
             return Err(CompositionError::ContractDiffers(name.to_owned()));
         }
         let guard = Arc::new(CompositionToolGuard::new(fingerprint));
-        let mut guards = self.guards.lock().unwrap();
+        let mut guards = self.guards.lock().expect("guards mutex");
         guards.insert(name.to_owned(), guard.clone());
+        Ok(guard)
+    }
+
+    /// Pins the catalog a live client holds (`Host.PinCompositionTools`).
+    ///
+    /// `read` answers the client's current catalog fingerprint. It runs once
+    /// to bind and once after the guard is stored: a fingerprint that moved in
+    /// between means the binding was already stale, so the guard is stored
+    /// invalid and the pin refuses with `changed while binding`.
+    pub fn pin_live<F>(
+        &self,
+        name: &str,
+        expected: &str,
+        read: F,
+    ) -> Result<Arc<CompositionToolGuard>, CompositionError>
+    where
+        F: Fn() -> Option<String>,
+    {
+        let fingerprint = read().ok_or_else(|| CompositionError::NotConnected(name.to_owned()))?;
+        let guard = self.pin(name, expected, fingerprint)?;
+        if read().as_deref() != Some(guard.fingerprint()) {
+            return Err(guard.refuse_binding(name));
+        }
         Ok(guard)
     }
 
     /// Re-binds the stored guard on reconnect (`attachCompositionGuard`).
     pub fn attach(&self, name: &str) -> Option<Arc<CompositionToolGuard>> {
-        self.guards.lock().unwrap().get(name).cloned()
+        self.guards.lock().expect("guards mutex").get(name).cloned()
+    }
+
+    /// The stored guard for one server.
+    pub fn guard(&self, name: &str) -> Option<Arc<CompositionToolGuard>> {
+        self.attach(name)
+    }
+
+    /// The last ruling any hook reached for `name`.
+    pub fn ruling(&self, name: &str) -> Option<CompositionRuling> {
+        self.attach(name).map(|guard| guard.last_ruling())
+    }
+
+    /// The servers whose guard went invalid, in name order.
+    pub fn invalid_servers(&self) -> Vec<String> {
+        self.guards
+            .lock()
+            .expect("guards mutex")
+            .iter()
+            .filter(|(_, guard)| guard.is_invalid())
+            .map(|(name, _)| name.clone())
+            .collect()
     }
 
     /// Host sweep: reports the first invalid guard (`CompositionContractError`).
     pub fn contract_error(&self) -> Option<CompositionError> {
-        let guards = self.guards.lock().unwrap();
-        guards
-            .iter()
-            .find(|(_, g)| g.is_invalid())
-            .map(|(name, _)| CompositionError::ContractChanged(name.to_owned()))
+        self.invalid_servers()
+            .into_iter()
+            .next()
+            .map(CompositionError::ContractChanged)
+    }
+
+    /// Drops every guard; a closed host holds no contract.
+    pub fn clear(&self) {
+        self.guards.lock().expect("guards mutex").clear();
+    }
+
+    /// How many servers are pinned.
+    pub fn len(&self) -> usize {
+        self.guards.lock().expect("guards mutex").len()
+    }
+
+    /// Whether nothing is pinned.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 }
 
@@ -265,10 +510,16 @@ mod tests {
     }
 
     #[test]
-    fn a_refreshed_matching_fingerprint_clears_the_guard() {
+    fn a_matching_refresh_leaves_a_valid_guard_valid() {
         let guard = CompositionToolGuard::new("abc".to_owned());
         guard.check("live", "abc").expect("matches");
         assert!(!guard.is_invalid());
+        let ruling = guard.last_ruling();
+        assert_eq!(ruling.hook(), CompositionHook::Refresh);
+        assert_eq!(ruling.reason(), CompositionReason::MatchesBinding);
+        assert_eq!(ruling.reason_code(), "matches_binding");
+        assert!(!ruling.is_blocked());
+        assert_eq!(guard.checks(), 1);
     }
 
     #[test]
@@ -280,6 +531,7 @@ mod tests {
             err.to_string(),
             "MCP live tool contract differs from the session binding"
         );
+        assert_eq!(guard.last_ruling().reason_code(), "differs_from_binding");
         assert_eq!(
             guard
                 .session_error("live")
@@ -290,10 +542,121 @@ mod tests {
     }
 
     #[test]
+    fn a_guard_that_went_invalid_stays_invalid_across_a_matching_refresh() {
+        let guard = CompositionToolGuard::new("abc".to_owned());
+        guard.check("live", "def").expect_err("drift");
+        guard
+            .check("live", "abc")
+            .expect("the pinned catalog is listed again");
+        assert!(
+            guard.is_invalid(),
+            "the session saw its contract move; a later match does not repair it"
+        );
+        assert_eq!(
+            guard
+                .execute("live")
+                .expect_err("still refused")
+                .to_string(),
+            "MCP live tool contract changed; this session cannot continue"
+        );
+        assert_eq!(guard.checks(), 3);
+    }
+
+    #[test]
+    fn the_execution_hook_allows_a_valid_guard_and_blocks_an_invalid_one() {
+        let guard = CompositionToolGuard::new("abc".to_owned());
+        guard.execute("live").expect("nothing drifted");
+        assert_eq!(guard.last_ruling().hook(), CompositionHook::Execute);
+        assert_eq!(guard.last_ruling().reason_code(), "matches_binding");
+        assert_eq!(guard.session_error("live"), None);
+
+        guard.check("live", "def").expect_err("drift");
+        let err = guard.execute("live").expect_err("refused");
+        assert_eq!(
+            err,
+            CompositionError::ContractChangedSession("live".to_owned())
+        );
+        assert_eq!(guard.last_ruling().reason_code(), "changed_in_session");
+    }
+
+    #[test]
+    fn the_hook_names_and_reason_codes_are_stable_vocabulary() {
+        for (hook, code) in [
+            (CompositionHook::Bind, "bind"),
+            (CompositionHook::Refresh, "refresh"),
+            (CompositionHook::Execute, "execute"),
+        ] {
+            assert_eq!(hook.as_str(), code);
+        }
+        for (reason, code) in [
+            (CompositionReason::MatchesBinding, "matches_binding"),
+            (
+                CompositionReason::DiffersFromBinding,
+                "differs_from_binding",
+            ),
+            (
+                CompositionReason::ChangedWhileBinding,
+                "changed_while_binding",
+            ),
+            (CompositionReason::ChangedInSession, "changed_in_session"),
+        ] {
+            assert_eq!(reason.code(), code);
+            assert_eq!(reason.blocks(), reason != CompositionReason::MatchesBinding);
+        }
+    }
+
+    #[test]
+    fn a_pin_of_a_server_with_no_catalog_is_not_connected() {
+        let set = CompositionGuardSet::new();
+        let err = set
+            .pin_live("live", "", || None)
+            .expect_err("no catalog to pin");
+        assert_eq!(err, CompositionError::NotConnected("live".to_owned()));
+        assert!(set.attach("live").is_none(), "a refused pin stores nothing");
+    }
+
+    #[test]
+    fn a_bind_that_sees_the_fingerprint_move_refuses_and_stores_it_invalid() {
+        let set = CompositionGuardSet::new();
+        let reads = std::sync::Mutex::new(std::collections::VecDeque::from([
+            "abc".to_owned(),
+            "def".to_owned(),
+        ]));
+        let err = set
+            .pin_live("live", "", || {
+                reads.lock().expect("reads mutex").pop_front()
+            })
+            .expect_err("moved while binding");
+        assert_eq!(
+            err.to_string(),
+            "MCP live tool contract changed while binding"
+        );
+        let guard = set.attach("live").expect("the guard is kept, invalid");
+        assert!(guard.is_invalid());
+        assert_eq!(guard.fingerprint(), "abc");
+        assert_eq!(guard.last_ruling().hook(), CompositionHook::Bind);
+        assert_eq!(guard.last_ruling().reason_code(), "changed_while_binding");
+    }
+
+    #[test]
+    fn a_pin_with_a_differing_expectation_is_refused_before_it_stores() {
+        let set = CompositionGuardSet::new();
+        let err = set
+            .pin_live("live", "different", || Some("abc".to_owned()))
+            .expect_err("expected drift");
+        assert_eq!(
+            err.to_string(),
+            "MCP live tool contract differs from the session binding"
+        );
+        assert!(set.attach("live").is_none());
+    }
+
+    #[test]
     fn the_set_pins_reports_drift_and_attaches_on_reconnect() {
         let set = CompositionGuardSet::new();
         let guard = set.pin("live", "", "abc".to_owned()).expect("pinned");
         assert!(Arc::ptr_eq(&guard, &set.attach("live").expect("attached")));
+        assert_eq!(set.len(), 1);
 
         let err = set
             .pin("live", "different", "abc".to_owned())
@@ -306,5 +669,13 @@ mod tests {
         guard.check("live", "def").expect_err("drift");
         let sweep = set.contract_error().expect("sweep reports");
         assert_eq!(sweep.to_string(), "MCP live tool contract changed");
+        assert_eq!(set.invalid_servers(), vec!["live".to_owned()]);
+        assert_eq!(
+            set.ruling("live").expect("ruling").reason_code(),
+            "differs_from_binding"
+        );
+
+        set.clear();
+        assert!(set.is_empty(), "a closed host holds no contract");
     }
 }
