@@ -1,0 +1,3 @@
+[submodule "tui"]
+	path = tui
+	url = https://gitee.com/rikkarikka/rikka-tui.git
