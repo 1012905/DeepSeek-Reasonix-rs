@@ -715,6 +715,22 @@ fn render_provider_reasoning(buf: &mut String, provider: &ProviderEntry) {
 }
 
 /// `renderPricingInline` (`render.go:652-665`).
+fn render_inline_string_table(values: &BTreeMap<String, String>) -> String {
+    let mut out = String::from("{ ");
+    for (index, (key, value)) in values.iter().enumerate() {
+        if index > 0 {
+            out.push_str(", ");
+        }
+        out.push_str(&format!(
+            "{} = {}",
+            quote_toml_string(key),
+            quote_toml_string(value)
+        ));
+    }
+    out.push_str(" }");
+    out
+}
+
 fn render_pricing_inline(price: &crate::provider::Pricing) -> String {
     let mut out = format!(
         "{{ cache_hit = {}, input = {}, output = {}, currency = {}",
@@ -966,6 +982,31 @@ fn render_passthrough_table(out: &mut String, name: &str, table: &BTreeMap<Strin
     }
 }
 
+/// `[network]` (model.rs NetworkSection): the nameservers and the DoH
+/// endpoint the resolver normalizer left in the config. Written only when the
+/// config differs from the defaults, like every other delta section.
+fn render_network_config(
+    out: &mut String,
+    c: &crate::network::NetworkSection,
+    d: &crate::network::NetworkSection,
+) {
+    if c == d {
+        return;
+    }
+    let mut body = String::new();
+    if !c.dns.is_empty() {
+        body.push_str(&format!("dns = {}\n", render_string_array(&c.dns)));
+    }
+    if !c.doh.is_empty() {
+        body.push_str(&format!("doh = {}\n", quote_toml_string(&c.doh)));
+    }
+    if !body.is_empty() {
+        out.push_str("[network]\n");
+        out.push_str(&body);
+        out.push('\n');
+    }
+}
+
 fn render_plugins_delta(buf: &mut String, c: &[PluginEntry]) {
     for plugin in plugins_for_scope(c, RenderScope::Project) {
         buf.push_str("[[plugins]]\n");
@@ -986,6 +1027,21 @@ fn render_plugins_delta(buf: &mut String, c: &[PluginEntry]) {
         }
         if !plugin.url.is_empty() {
             buf.push_str(&format!("url = {}\n", quote_toml_string(&plugin.url)));
+        }
+        // The env and headers a server was configured with are the whole
+        // reason the entry exists; a v0.x `mcpServers` import that loses them
+        // starts a server without its credentials.
+        if !plugin.env.is_empty() {
+            buf.push_str(&format!(
+                "env = {}\n",
+                render_inline_string_table(&plugin.env)
+            ));
+        }
+        if !plugin.headers.is_empty() {
+            buf.push_str(&format!(
+                "headers = {}\n",
+                render_inline_string_table(&plugin.headers)
+            ));
         }
         if !plugin.disabled_tools.is_empty() {
             buf.push_str(&format!(
@@ -1085,6 +1141,12 @@ pub fn render_toml_for_scope(
 
     render_memory_config(&mut out, &c.memory);
 
+    // `[network]` is user-global: a resolver the user chose applies to every
+    // project, and the import must be able to write back what it read.
+    if !matches!(scope, RenderScope::Project) {
+        render_network_config(&mut out, &c.network, &defaults.network);
+    }
+
     let delta = render_toml_project_delta(c);
     if !delta.is_empty() && scope == RenderScope::Project {
         out.push_str(&delta);
@@ -1125,20 +1187,36 @@ fn render_bool_array(values: &[bool]) -> String {
 /// mode the same panel owns (`conversation_width`). Only the keys the user set
 /// are written; the reader resolves zero to the documented default, so a save
 /// never bakes an effective value into the file.
+/// Renders the `[desktop]` keys this build owns besides appearance: the close
+/// behavior, and the conversation width (`render.go` desktop section). One
+/// `[desktop]` header is emitted for both, because a second would be an invalid
+/// duplicate table.
 fn render_appearance_config(out: &mut String, c: &Config, defaults: &Config, scope: RenderScope) {
     let width = c.desktop.conversation_width();
     let default_width = defaults.desktop.conversation_width();
+    let close = c.desktop.close_behavior.trim();
+    let default_close = defaults.desktop.close_behavior.trim();
     if matches!(scope, RenderScope::Project)
-        || (c.desktop.appearance == defaults.desktop.appearance && width == default_width)
+        || (c.desktop.appearance == defaults.desktop.appearance
+            && width == default_width
+            && close == default_close)
     {
         return;
     }
+    let mut desktop = String::new();
+    if close != default_close {
+        desktop.push_str(&format!("close_behavior = {}\n", quote_toml_string(close)));
+    }
     if width != default_width {
-        out.push_str("[desktop]\n");
-        out.push_str(&format!(
-            "conversation_width = {}\n\n",
+        desktop.push_str(&format!(
+            "conversation_width = {}\n",
             quote_toml_string(width)
         ));
+    }
+    if !desktop.is_empty() {
+        out.push_str("[desktop]\n");
+        out.push_str(&desktop);
+        out.push('\n');
     }
     let a: &AppearanceSection = &c.desktop.appearance;
     let d: &AppearanceSection = &defaults.desktop.appearance;

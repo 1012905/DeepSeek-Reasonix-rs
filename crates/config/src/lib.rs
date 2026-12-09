@@ -45,6 +45,8 @@ pub mod known_keys;
 pub mod language;
 pub mod legacy;
 pub mod legacy_keyring;
+pub mod legacy_providers;
+pub mod legacy_toml;
 pub mod lkg;
 pub mod load;
 pub mod lsp;
@@ -161,6 +163,10 @@ pub use legacy::{
     legacy_plugins, migrate_legacy_base_url, normalize_transport, parse_legacy_config,
     parse_legacy_mcp_spec, read_legacy_config,
 };
+pub use legacy_providers::{
+    normalize_legacy_mimo_custom_providers, normalize_legacy_provider_models,
+};
+pub use legacy_toml::{LegacyTomlImport, import_legacy_toml_text, read_legacy_toml};
 pub use lkg::{
     LkgError, LkgRecovery, LkgSource, load_last_known_good_user_config, recover_user_config,
 };

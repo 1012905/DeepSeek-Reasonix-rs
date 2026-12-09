@@ -1,0 +1,17 @@
+{
+  "api_key": "sk-legacy",
+  "base_url": "https://legacy.example/v1",
+  "model": "deepseek-flash",
+  "lang": "zh",
+  "mcp": ["npx -y legacy-mcp --verbose"],
+  "mcp_servers": {
+    "search": {
+      "command": "npx",
+      "args": ["-y", "search-mcp"],
+      "env": { "TOKEN": "from-server" },
+      "transport": "stdio"
+    }
+  },
+  "mcp_env": { "search": { "MORE": "from-mcp-env" } },
+  "mcp_disabled": ["disabled-one"]
+}
