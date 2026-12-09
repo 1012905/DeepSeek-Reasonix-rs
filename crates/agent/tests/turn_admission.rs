@@ -53,7 +53,7 @@ fn write_call(target: &std::path::Path, content: &str) -> String {
 }
 
 async fn one_write_round(args: &str) -> String {
-    let base = serve_responses(vec![
+    serve_responses(vec![
         chunked_sse(&[
             &tool_call_frame(0, "call_1", "write_file", args),
             &usage_frame(20, 15, "tool_calls"),
@@ -61,8 +61,7 @@ async fn one_write_round(args: &str) -> String {
         ]),
         chunked_sse(&[&text_frame("done."), &usage_frame(40, 6, "stop"), "[DONE]"]),
     ])
-    .await;
-    base
+    .await
 }
 
 #[tokio::test]

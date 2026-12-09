@@ -379,14 +379,13 @@ fn admission_outcome(
     ctx: &CallContext,
     args: &Value,
 ) -> Option<ToolOutcome> {
-    let checked = match inputs.admission {
-        Some(seam) => seam.check(tool.as_ref(), ctx, args),
-        None => {
-            match reasonix_tools::builtin::target_access::unconfigured_file_access(tool.as_ref()) {
-                Some(refusal) => return Some(refused_outcome(&refusal.to_string(), &refusal.code)),
-                None => return None,
-            }
-        }
+    let Some(checked) = inputs
+        .admission
+        .map(|seam| seam.check(tool.as_ref(), ctx, args))
+    else {
+        let refusal =
+            reasonix_tools::builtin::target_access::unconfigured_file_access(tool.as_ref())?;
+        return Some(refused_outcome(&refusal.to_string(), &refusal.code));
     };
     match checked {
         Ok(()) => None,
