@@ -1,3 +1,10 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-12-06
+---
+
 # Config Contract — Frozen Inventory (M1)
 
 > Area: TOML configuration schema, defaults, resolution order, scopes, paths, credentials.

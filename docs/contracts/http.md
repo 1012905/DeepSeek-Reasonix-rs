@@ -1,3 +1,10 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-11-19
+---
+
 # HTTP Contract — Frozen Inventory (M1)
 
 > **STATUS: FROZEN** from source on 2026-11-15. Area: the kernel's HTTP surface — routes, methods, status codes, JSON envelopes, auth, binding, SSE transport framing.

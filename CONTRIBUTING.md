@@ -1,3 +1,10 @@
+---
+owner: @esengine
+backup: @SivanCola
+status: active
+reviewed: 2026-12-06
+---
+
 # Contributing to Reasonix
 
 Thank you for your interest in contributing to Reasonix! This guide covers

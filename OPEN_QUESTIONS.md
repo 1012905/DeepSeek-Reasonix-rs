@@ -1,3 +1,10 @@
+---
+owner: @esengine
+backup: @SivanCola
+status: active
+reviewed: 2026-11-20
+---
+
 # OPEN_QUESTIONS（迁移窗口期记录）
 
 本文件记录无法从代码直接确定、按「最保守、最贴近现有 Go 行为」原则做了取舍的决策点。

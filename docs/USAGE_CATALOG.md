@@ -1,3 +1,10 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-08-10
+---
+
 # Usage Catalog
 
 Reasonix stores disposable usage rollups at `<cache root>/usage-catalog/v1.sqlite`.

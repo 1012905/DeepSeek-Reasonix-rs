@@ -1,3 +1,10 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-12-06
+---
+
 # ADR 0001 — Crate layout and dependency policy
 
 - Status: accepted

@@ -1,3 +1,10 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-11-20
+---
+
 # 技术选型（tech-choice.md）
 
 任务模板中的「gorm → sqlx 手写 SQL」条目对本仓库不适用：Go 内核**不使用 ORM**；

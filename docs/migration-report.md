@@ -1,3 +1,10 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-11-20
+---
+
 # 迁移报告（波次 17：Rust 内核 host 启动切片）
 
 > 分支 `rust-migration`（自 `feat/tauri-live-events` HEAD `0ade9fc5e`）。

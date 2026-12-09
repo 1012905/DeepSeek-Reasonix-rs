@@ -1,3 +1,10 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-12-06
+---
+
 # Reasonix Engineering Spec
 
 > Reasonix is a coding agent: a thin harness driving multiple models, with **all

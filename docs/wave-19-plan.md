@@ -1,3 +1,10 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-11-20
+---
+
 # 波次 19 计划（bash AST 分析引擎 + shellsafe 判定表）
 
 > 目标：为波次 18 留下的 `BashAnalysis` 引擎 seam 落地 Rust 侧 AST 级分析器，

@@ -1,3 +1,10 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-11-20
+---
+
 # 波次 18 计划（工具 ABI + 权限判定核）
 
 > 目标：迁移 M3 写侧链条的**两个最深依赖根**——`internal/contract/tool`（工具 ABI，

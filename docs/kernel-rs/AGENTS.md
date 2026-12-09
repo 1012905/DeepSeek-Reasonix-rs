@@ -1,3 +1,10 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-12-05
+---
+
 # Reasonix Rust Kernel Rewrite — Agent Guide
 
 > **GOAL**：使用 Rust 彻底重写 `reference/DeepSeek-Reasonix-studio` 的 Go 内核，保持 CLI、HTTP/SSE、ACP、MCP、配置、SQLite 数据与扩展协议的行为兼容；保留 React/Electron/Workers 前端不变。

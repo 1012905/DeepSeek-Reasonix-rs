@@ -1,3 +1,10 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-09-28
+---
+
 # Security Policy
 
 ## Supported Versions

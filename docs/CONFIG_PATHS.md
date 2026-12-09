@@ -1,3 +1,10 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-10-19
+---
+
 # Configuration Paths
 
 Starting with **Reasonix v1.8.1**, Reasonix uses one user-facing home directory

@@ -1,3 +1,10 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-12-06
+---
+
 # Reasonix CLI 命令参考
 
 <a href="../README.zh-CN.md">README</a>

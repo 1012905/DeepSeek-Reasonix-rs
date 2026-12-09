@@ -1,3 +1,10 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-12-03
+---
+
 # Reasonix — Rust kernel
 
 Rust rewrite of the Go kernel behind DeepSeek-Reasonix-studio: same CLI,

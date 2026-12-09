@@ -1,3 +1,10 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-11-30
+---
+
 # Paths and Environment Contract — Frozen Inventory (M1)
 
 Frozen inventory extracted from source on 2026-11-15. Crate targets per §0.2

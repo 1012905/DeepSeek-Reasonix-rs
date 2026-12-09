@@ -1,3 +1,10 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-12-06
+---
+
 # CLI Contract — Frozen Inventory (M1)
 
 > Area: CLI commands, flags, exit codes, usage text, env vars.

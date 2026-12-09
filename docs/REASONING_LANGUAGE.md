@@ -1,3 +1,10 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-09-16
+---
+
 # Reasoning Language
 
 <a href="./GUIDE.md">Guide</a>
