@@ -68,8 +68,8 @@ pub use catalog_gate::{
     ThreadScheduler, ThreadWait, TimerStop, ToolListGate, ToolListSubscription, ToolListWatch,
 };
 pub use composition::{
-    CompositionError, CompositionGuardSet, CompositionToolGuard, composition_process_root,
-    composition_transport_state,
+    CompositionError, CompositionGuardSet, CompositionHook, CompositionReason, CompositionRuling,
+    CompositionToolGuard, composition_process_root, composition_transport_state,
 };
 pub use deferred::{CancelToken, DeferredSpawns, SpawnAttempt, SpawnOutcome};
 pub use elicit::{
