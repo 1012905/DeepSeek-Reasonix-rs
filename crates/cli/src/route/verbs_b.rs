@@ -20,43 +20,19 @@ fn verb_route(command: &str, verb: &str, args: Vec<String>, flags: ParsedFlags) 
 // report (CLI-040).
 // ---------------------------------------------------------------------------
 
-const REPORT_ACTIONS: [&str; 4] = ["list", "show", "send", "delete"];
-
 /// `reasonix report [action] [ID]`.
 pub(crate) fn report_command(rest: &[String]) -> CliOutcome {
-    let usage = || {
-        CliOutcome::new(
+    match crate::report_review_setup::parse_report_args(rest) {
+        crate::report_review_setup::ReportRequest::Run(action) => {
+            CliOutcome::new(String::new(), String::new(), 0, Route::Report { action })
+        }
+        crate::report_review_setup::ReportRequest::Usage => CliOutcome::new(
             String::new(),
             format!("{REPORT_USAGE_BODY}\n"),
             2,
             verb_route("report", "", rest.to_vec(), ParsedFlags::default()),
-        )
-    };
-    if rest.len() > 2 {
-        return usage();
+        ),
     }
-    let Some(action) = rest.first() else {
-        // Bare preview: backend flow.
-        return CliOutcome::new(
-            String::new(),
-            crate::route::unmigrated_notice("report"),
-            2,
-            verb_route("report", "", rest.to_vec(), ParsedFlags::default()),
-        );
-    };
-    if !REPORT_ACTIONS.contains(&action.as_str()) {
-        return usage();
-    }
-    let id = rest.get(1).map(String::as_str).unwrap_or("");
-    if action == "list" && !id.is_empty() {
-        return usage();
-    }
-    CliOutcome::new(
-        String::new(),
-        crate::route::unmigrated_notice(&format!("report {action}")),
-        2,
-        verb_route("report", action, rest[1..].to_vec(), ParsedFlags::default()),
-    )
 }
 
 // ---------------------------------------------------------------------------

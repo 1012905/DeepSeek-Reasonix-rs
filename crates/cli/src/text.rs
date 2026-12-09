@@ -293,7 +293,9 @@ pub const REPORT_CAPTURED_FMT: &str = "Captured: %s";
 pub const REPORT_PREVIEW_ONLY_FMT: &str =
     "Preview only. Run `reasonix report send %s` to send this report.";
 pub const REPORT_SEND_PROMPT: &str = "Send this sanitized report to crash.reasonix.io?";
+pub const REPORT_PROMPT_SUFFIX: &str = " [y/N] ";
 pub const REPORT_KEPT: &str = "Report kept locally.";
+pub const REPORT_SEND_UNAVAILABLE: &str = "Crash report sending is unavailable: this build sends no crash reports. The report was kept locally.";
 pub const REPORT_DELETED_FMT: &str = "Deleted CLI crash report %s.";
 pub const REPORT_USAGE_BODY: &str = "Usage:
   reasonix report                 preview the newest local report and confirm sending

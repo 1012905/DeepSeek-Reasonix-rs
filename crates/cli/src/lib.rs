@@ -33,6 +33,7 @@ pub mod import;
 pub mod migration;
 pub mod permission;
 pub mod preset;
+pub mod report;
 pub mod report_review_setup;
 pub mod route;
 pub mod session_copy;
@@ -83,6 +84,14 @@ pub fn run_with_build_info(args: &[String], info: BuildInfo) -> i32 {
     eprint!("{}", outcome.stderr);
     if let Route::Import { options } = &outcome.route {
         let (stdout, stderr, code) = crate::import::execute(options);
+        print!("{stdout}");
+        eprint!("{stderr}");
+        return code;
+    }
+    if let Route::Report { action } = &outcome.route
+        && outcome.code == crate::exit_codes::SUCCESS
+    {
+        let (stdout, stderr, code) = crate::report::execute(action);
         print!("{stdout}");
         eprint!("{stderr}");
         return code;

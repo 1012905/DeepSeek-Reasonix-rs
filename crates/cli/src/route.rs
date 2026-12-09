@@ -156,6 +156,10 @@ pub enum Route {
     },
     /// `sessions reindex|diagnose|cleanup`.
     SessionsMaintenance { verb: String, flags: ParsedFlags },
+    /// `report <action>`: the local crash-report store runs post-dispatch.
+    Report {
+        action: crate::report_review_setup::ReportAction,
+    },
     /// `catalogs reindex <catalog>`.
     Catalogs { catalog: String, flags: ParsedFlags },
     /// `completion <shell>`.
