@@ -11,6 +11,13 @@ pub use reasonix_config::plugin_packages::{
     self as plugin_packages, InstalledPackage, PackageMcpServer, PackageOverlay,
     merge_installed_packages,
 };
+// The installed-state read and the disk-to-config package mapping, reached
+// through this frontend like the rest of configuration.
+pub use reasonix_config::plugin_install::{
+    self as plugin_install, InstallStateError, InstalledPackageSet, InstalledPluginEntry,
+    InstalledState, load_installed_packages, load_installed_state,
+    overlay_installed_packages_for_root,
+};
 // Boot-lane legacy session migration and the background legacy-listings mount,
 // re-exported for the assembly boot orchestrator.
 /// The language the kernel speaks, reached through this frontend like

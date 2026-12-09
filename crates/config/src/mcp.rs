@@ -992,6 +992,22 @@ fn save_toml_plugins(binding: &RootEnv, path: &Path, cfg: &Config) -> Result<(),
     write_config_file(path, next.as_bytes(), user_config).map_err(McpSourceError::Write)
 }
 
+fn render_inline_string_map(map: &BTreeMap<String, String>) -> String {
+    let entries: Vec<String> = map
+        .iter()
+        .map(|(key, value)| format!("{} = {}", quote_toml_string(key), quote_toml_string(value)))
+        .collect();
+    format!("{{ {} }}", entries.join(", "))
+}
+
+fn render_inline_int_map(map: &BTreeMap<String, i64>) -> String {
+    let entries: Vec<String> = map
+        .iter()
+        .map(|(key, value)| format!("{} = {value}", quote_toml_string(key)))
+        .collect();
+    format!("{{ {} }}", entries.join(", "))
+}
+
 fn render_plugin_block(plugins: &[PluginEntry]) -> String {
     let mut buf = String::new();
     for plugin in plugins {
@@ -1013,6 +1029,43 @@ fn render_plugin_block(plugins: &[PluginEntry]) -> String {
         }
         if !plugin.url.is_empty() {
             buf.push_str(&format!("url = {}\n", quote_toml_string(&plugin.url)));
+        }
+        // The environment and headers carry the server's credentials and
+        // routing: a rewrite that drops them would leave a working declaration
+        // pointing at nothing. Inline tables keep one `[[plugins]]` block
+        // linear, so the block can be replaced as a section.
+        if !plugin.env.is_empty() {
+            buf.push_str(&format!(
+                "env = {}\n",
+                render_inline_string_map(&plugin.env)
+            ));
+        }
+        if !plugin.headers.is_empty() {
+            buf.push_str(&format!(
+                "headers = {}\n",
+                render_inline_string_map(&plugin.headers)
+            ));
+        }
+        if plugin.startup_timeout_seconds != 0 {
+            buf.push_str(&format!(
+                "startup_timeout_seconds = {}\n",
+                plugin.startup_timeout_seconds
+            ));
+        }
+        if plugin.call_timeout_seconds != 0 {
+            buf.push_str(&format!(
+                "call_timeout_seconds = {}\n",
+                plugin.call_timeout_seconds
+            ));
+        }
+        if !plugin.tool_timeout_seconds.is_empty() {
+            buf.push_str(&format!(
+                "tool_timeout_seconds = {}\n",
+                render_inline_int_map(&plugin.tool_timeout_seconds)
+            ));
+        }
+        if plugin.oauth_allow_missing_pkce_metadata {
+            buf.push_str("oauth_allow_missing_pkce_metadata = true\n");
         }
         if !plugin.disabled_tools.is_empty() {
             buf.push_str(&format!(
@@ -1604,6 +1657,37 @@ mod tests {
     }
 
     #[test]
+    fn upsert_project_toml_preserves_a_neighbour_servers_environment() {
+        let home = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let binding = binding_for(home.path());
+        let project = root.path().join("reasonix.toml");
+        std::fs::write(
+            &project,
+            "[[plugins]]\nname = \"old\"\ncommand = \"old-mcp\"\nenv = { TOKEN = \"secret\" }\nheaders = { X-Api = \"k\" }\nstartup_timeout_seconds = 12\n",
+        )
+        .unwrap();
+
+        upsert_plugin_in_source_for_root(
+            &binding,
+            root.path(),
+            PluginEntry {
+                name: "fresh".to_owned(),
+                command: "fresh-mcp".to_owned(),
+                source: PluginSource::ProjectConfig,
+                ..PluginEntry::default()
+            },
+        )
+        .unwrap();
+
+        let cfg = Config::load(&[project]).unwrap();
+        let old = cfg.plugins.iter().find(|p| p.name == "old").unwrap();
+        assert_eq!(old.env.get("TOKEN").map(String::as_str), Some("secret"));
+        assert_eq!(old.headers.get("X-Api").map(String::as_str), Some("k"));
+        assert_eq!(old.startup_timeout_seconds, 12);
+    }
+
+    #[test]
     fn upsert_project_toml_writes_plugin_block_and_keeps_other_sections() {
         let home = tempfile::tempdir().unwrap();
         let root = tempfile::tempdir().unwrap();
@@ -1700,6 +1784,68 @@ mod tests {
                 .iter()
                 .any(|p| p.name == "shared" && p.command == "user-mcp")
         );
+    }
+
+    #[test]
+    fn remove_of_a_package_owned_server_is_refused() {
+        let home = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let binding = binding_for(home.path());
+        let effective = vec![PluginEntry {
+            name: "pkg_server".to_owned(),
+            command: "package-mcp".to_owned(),
+            source: PluginSource::PluginPackage,
+            ..PluginEntry::default()
+        }];
+
+        let err = remove_plugin_from_effective_source_for_root(
+            &binding,
+            root.path(),
+            &effective,
+            "pkg_server",
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, McpSourceError::ManagedByPackage { ref name } if name == "pkg_server"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn install_refuses_a_name_a_package_owns() {
+        let home = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let binding = binding_for(home.path());
+        let effective = vec![PluginEntry {
+            name: "docs".to_owned(),
+            command: "package-mcp".to_owned(),
+            source: PluginSource::PluginPackage,
+            ..PluginEntry::default()
+        }];
+
+        let err = install_user_plugin_for_root(
+            &binding,
+            root.path(),
+            &effective,
+            PluginEntry {
+                name: "docs".to_owned(),
+                command: "global-mcp".to_owned(),
+                ..PluginEntry::default()
+            },
+            true,
+            |_, _| Ok::<(), String>(()),
+        )
+        .unwrap_err();
+        match err {
+            InstallPluginError::Source(McpSourceError::AlreadyConfigured {
+                name,
+                configured_source,
+            }) => {
+                assert_eq!(name, "docs");
+                assert_eq!(configured_source, "plugin_package");
+            }
+            other => panic!("unexpected error: {other}"),
+        }
     }
 
     #[test]
