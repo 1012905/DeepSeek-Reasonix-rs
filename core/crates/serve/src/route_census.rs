@@ -108,6 +108,16 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["POST"],
         path: "/providers/probe",
     },
+    CensusEntry {
+        family: "providers",
+        methods: &["GET"],
+        path: "/providers/presets",
+    },
+    CensusEntry {
+        family: "providers",
+        methods: &["POST"],
+        path: "/providers/presets/install",
+    },
     // tree (hub_tree.go:30, 34-36)
     CensusEntry {
         family: "tree",
@@ -375,7 +385,7 @@ mod tests {
                 ("events", 2),
                 ("hub", 12),
                 ("memory", 4),
-                ("providers", 3),
+                ("providers", 5),
                 ("readmodels", 4),
                 ("sessions", 1),
                 ("status", 1),

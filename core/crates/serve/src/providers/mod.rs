@@ -12,11 +12,13 @@ use axum::routing::get;
 use crate::router::RouterState;
 
 pub(crate) mod listing;
+pub(crate) mod presets;
 pub(crate) mod probe;
 pub(crate) mod protocols;
 pub(crate) mod save;
 
 pub(crate) use listing::slot_has_key;
+pub(crate) use save::write_entry;
 
 pub(crate) fn providers_routes() -> Router<RouterState> {
     Router::new()
@@ -26,6 +28,7 @@ pub(crate) fn providers_routes() -> Router<RouterState> {
         )
         .merge(protocols::routes())
         .merge(probe::routes())
+        .merge(presets::routes())
 }
 
 pub(crate) async fn wrong_method() -> Response {
