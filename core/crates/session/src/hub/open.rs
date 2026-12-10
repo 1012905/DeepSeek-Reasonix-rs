@@ -227,8 +227,10 @@ impl Hub {
             return self.focus(&id);
         }
         let root = self.open_root(&req)?;
+        let kit = machine.kit.kit();
+        let spec = self.open_spec(machine, &root, &req.model);
         let (controller, broadcaster) =
-            self.construct(machine, &machine.spec, &req.model, root, session_path)?;
+            self.construct(machine, kit.clone(), &spec, &req.model, root, session_path)?;
         let id = self.next_id();
         let summary = runtime_summary(&id, controller.as_ref());
         self.runtimes
@@ -239,8 +241,24 @@ impl Hub {
                 controller: controller.clone(),
                 broadcaster: Some(broadcaster),
                 turn: Some(controller),
+                kit: Some(kit),
             });
         Ok(summary)
+    }
+
+    /// The spec one open builds from: the configuration as it stands, through
+    /// the installed resolver, so a source saved after boot reaches the
+    /// session (Go builds every runtime from current config). No resolver, or
+    /// a load that resolves nothing, keeps the installed machine's spec.
+    fn open_spec(&self, machine: &HubOptions, root: &str, model: &str) -> RuntimeSpec {
+        let resolver = self
+            .provider_spec
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        resolver
+            .and_then(|resolver| resolver.runtime_spec_for(root, model))
+            .unwrap_or_else(|| machine.spec.clone())
     }
 
     /// The published runtime `id` names, answered the way an open that
@@ -256,10 +274,13 @@ impl Hub {
 
     /// Builds one runtime's controller from `spec` (Go `openBound`'s
     /// construction half). Open and the placeholder migration share it, so a
-    /// migrated runtime is built exactly like an opened one.
+    /// migrated runtime is built exactly like an opened one. `kit` is the
+    /// runtime's own fan-out: a rebuild passes the one the runtime already
+    /// published, so a client subscribed before it keeps its stream.
     fn construct(
         &self,
         machine: &HubOptions,
+        kit: RuntimeKit,
         spec: &RuntimeSpec,
         requested_model: &str,
         root: String,
@@ -297,7 +318,6 @@ impl Hub {
             )
         };
 
-        let kit = machine.kit.kit();
         // Go `SessionDirFor(root)`: the workspace's own transcript
         // directory when the hub has a state root, else the global store.
         // No state root keeps the transcript in memory until a path is
@@ -485,8 +505,12 @@ impl Hub {
             }
             let root = turn.workspace_root();
             let session_path = turn.session_path();
+            // The runtime keeps the fan-out it published: a client subscribed
+            // before the save must not go silent because the turn group behind
+            // it was rebuilt.
+            let kit = slot.kit.clone().unwrap_or_else(|| machine.kit.kit());
             let outcome = self
-                .construct(machine, &spec, "", root, session_path.trim())
+                .construct(machine, kit, &spec, "", root, session_path.trim())
                 .map(|(controller, broadcaster)| {
                     slot.controller = controller.clone();
                     slot.broadcaster = Some(broadcaster);

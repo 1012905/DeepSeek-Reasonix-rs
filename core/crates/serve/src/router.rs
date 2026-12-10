@@ -580,7 +580,12 @@ async fn route_runtime(State(state): State<RouterState>, request: Request) -> Re
         state.hub.clone(),
         &runtime,
         state.wire_logs.for_runtime(&runtime.id),
-    );
+    )
+    // Go mounts the whole `Server.routes()` under `/rt/{id}`, so a pane's own
+    // port reaches the model sources too; the window drives them through
+    // whichever port it holds, and a 404 here is a settings page that cannot
+    // add a source while a session is open.
+    .merge(crate::providers::providers_routes().with_state(state.clone()));
     // Strip the runtime prefix (Go StripPrefix): "/rt/r1/events" reaches the
     // runtime mux as "/events". The bare "/rt/r1" never gets here — the
     // hub-level routes only match the trailing-slash shapes.

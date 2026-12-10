@@ -143,7 +143,9 @@ impl reasonix_session::seams::ProviderSpecResolver for RecordingResolver {
             .lock()
             .expect("asked lock")
             .push(model_ref.to_owned());
-        Some(self.spec.clone())
+        // Nothing is configured while the pane is on the stand-in, so an open
+        // that names no model resolves nothing and keeps the placeholder.
+        (!model_ref.trim().is_empty()).then(|| self.spec.clone())
     }
 }
 
@@ -251,8 +253,8 @@ async fn a_saved_source_moves_an_open_placeholder_runtime_onto_it() {
     assert_eq!(json["models"][1], "pro");
     assert_eq!(
         *host.asked.lock().expect("asked lock"),
-        vec!["deepseek/pro".to_owned()],
-        "the runtime is re-pointed at the source just saved"
+        vec![String::new(), "deepseek/pro".to_owned()],
+        "the open resolves nothing, then the runtime is re-pointed at the source just saved"
     );
     assert!(
         host.configured(),
@@ -280,9 +282,10 @@ async fn an_installed_preset_moves_an_open_placeholder_runtime_onto_it() {
     assert_eq!(status, StatusCode::OK, "{json}");
     let name = json["names"][0].as_str().expect("the installed name");
     let asked = host.asked.lock().expect("asked lock").clone();
-    assert_eq!(asked.len(), 1, "asked = {asked:?}");
+    assert_eq!(asked.len(), 2, "asked = {asked:?}");
+    assert_eq!(asked[0], "", "the open resolves nothing: asked = {asked:?}");
     assert!(
-        asked[0].starts_with(&format!("{name}/")),
+        asked[1].starts_with(&format!("{name}/")),
         "asked = {asked:?}"
     );
     assert!(host.configured());
@@ -305,5 +308,32 @@ async fn a_source_the_host_cannot_activate_answers_the_typed_refusal() {
     assert!(
         !host.configured(),
         "the placeholder survives a refused activation"
+    );
+}
+
+/// Go mounts the whole `Server.routes()` under `/rt/{id}`, so the window's
+/// own port reaches the model sources while a session is open; a 404 there is
+/// a settings page that cannot add one.
+#[tokio::test]
+async fn a_pane_port_reaches_the_model_sources() {
+    let host = PlaceholderHost::new(usable_source);
+
+    let (status, json) = json_of(
+        oneshot(
+            host.router.clone(),
+            request(Method::GET, "/rt/r1/providers"),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert!(json.is_array(), "the source list is an array: {json}");
+
+    let (status, json) =
+        json_of(oneshot(host.router.clone(), post("/rt/r1/providers", DRAFT)).await).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert!(
+        host.configured(),
+        "a source saved through the pane port moves the open placeholder"
     );
 }

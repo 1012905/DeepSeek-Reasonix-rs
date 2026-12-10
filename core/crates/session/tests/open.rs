@@ -694,12 +694,164 @@ async fn a_placeholder_that_cannot_be_rebuilt_reports_the_refusal() {
     );
 }
 
+/// A rebuild keeps the fan-out the runtime already published, so a client
+/// subscribed before the save is still on the stream the migrated turn emits
+/// through.
+#[tokio::test]
+async fn a_migrated_runtime_keeps_the_fan_out_it_published() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let pane = PaneKit::shared();
+    let mut placeholder = spec("", &workspace);
+    placeholder.endpoint = String::new();
+    placeholder.model = String::new();
+    placeholder.provider_posture = reasonix_session::hub::ProviderPosture::Unconfigured;
+    let hub = hub_opening(tmp.path(), placeholder, pane.clone());
+    let summary = hub
+        .open_runtime(OpenRuntimeRequest {
+            root: workspace.to_string_lossy().into_owned(),
+            ..OpenRuntimeRequest::default()
+        })
+        .expect("placeholder open");
+    let before = hub
+        .broadcaster(RuntimeId(summary.id.clone()))
+        .expect("the open published a fan-out");
+
+    let base = serve_responses(Vec::new()).await;
+    hub.set_provider_spec_resolver(Arc::new(FixedSpec(spec(&base, &workspace))));
+    assert!(matches!(
+        hub.leave_unconfigured("vendor/m"),
+        LeaveUnconfigured::Moved(_)
+    ));
+
+    let after = hub
+        .broadcaster(RuntimeId(summary.id.clone()))
+        .expect("the migrated runtime still publishes one");
+    assert!(
+        Arc::ptr_eq(&before, &after),
+        "the rebuild replaced the fan-out a subscriber already holds"
+    );
+    assert_eq!(
+        pane.kits.lock().expect("kit lock").len(),
+        1,
+        "the rebuild minted a second kit instead of reusing the runtime's own"
+    );
+}
+
 /// A resolver answering one fixed spec (Go's `leaveNoProvider` seam double).
 struct FixedSpec(RuntimeSpec);
 
 impl reasonix_session::seams::ProviderSpecResolver for FixedSpec {
     fn runtime_spec(&self, _model_ref: &str) -> Option<RuntimeSpec> {
         Some(self.0.clone())
+    }
+}
+
+/// A resolver that resolves nothing, as a host whose config load fails does.
+struct NoSpec;
+
+impl reasonix_session::seams::ProviderSpecResolver for NoSpec {
+    fn runtime_spec(&self, _model_ref: &str) -> Option<RuntimeSpec> {
+        None
+    }
+}
+
+/// A session opened after the host saved a source lands on it: the open reads
+/// the configuration as it stands, not the spec the host booted with (Go
+/// builds every runtime from current config).
+#[tokio::test]
+async fn an_open_after_a_saved_source_lands_on_it() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let pane = PaneKit::shared();
+    let mut placeholder = spec("", &workspace);
+    placeholder.endpoint = String::new();
+    placeholder.model = String::new();
+    placeholder.provider_posture = reasonix_session::hub::ProviderPosture::Unconfigured;
+    let hub = hub_opening(tmp.path(), placeholder, pane);
+
+    let base = serve_responses(Vec::new()).await;
+    hub.set_provider_spec_resolver(Arc::new(FixedSpec(spec(&base, &workspace))));
+
+    let summary = hub
+        .open_runtime(OpenRuntimeRequest {
+            root: workspace.to_string_lossy().into_owned(),
+            ..OpenRuntimeRequest::default()
+        })
+        .expect("open");
+    let ctrl = hub
+        .turn_controller(RuntimeId(summary.id))
+        .expect("turn controller");
+    assert!(
+        ctrl.provider_configured(),
+        "the session opened on the placeholder the host booted with"
+    );
+}
+
+/// An open that resolves nothing keeps the installed spec rather than refusing.
+#[tokio::test]
+async fn an_open_keeps_the_installed_spec_when_nothing_resolves() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let base = serve_responses(Vec::new()).await;
+    let hub = hub_opening(tmp.path(), spec(&base, &workspace), PaneKit::shared());
+    hub.set_provider_spec_resolver(Arc::new(NoSpec));
+
+    let summary = hub
+        .open_runtime(OpenRuntimeRequest {
+            root: workspace.to_string_lossy().into_owned(),
+            ..OpenRuntimeRequest::default()
+        })
+        .expect("open");
+    assert!(
+        hub.turn_controller(RuntimeId(summary.id))
+            .expect("turn controller")
+            .provider_configured()
+    );
+}
+
+/// The open tells the resolver which workspace the session is rooted at, so a
+/// host that layers project configuration by directory reads that one.
+#[tokio::test]
+async fn an_open_resolves_against_the_root_it_was_asked_for() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let base = serve_responses(Vec::new()).await;
+    let hub = hub_opening(tmp.path(), spec(&base, &workspace), PaneKit::shared());
+    let seen = Arc::new(Mutex::new(String::new()));
+    hub.set_provider_spec_resolver(Arc::new(RootRecording {
+        spec: spec(&base, &workspace),
+        seen: seen.clone(),
+    }));
+
+    hub.open_runtime(OpenRuntimeRequest {
+        root: workspace.to_string_lossy().into_owned(),
+        ..OpenRuntimeRequest::default()
+    })
+    .expect("open");
+    assert_eq!(
+        *seen.lock().expect("seen root"),
+        workspace.to_string_lossy()
+    );
+}
+
+struct RootRecording {
+    spec: RuntimeSpec,
+    seen: Arc<Mutex<String>>,
+}
+
+impl reasonix_session::seams::ProviderSpecResolver for RootRecording {
+    fn runtime_spec(&self, _model_ref: &str) -> Option<RuntimeSpec> {
+        Some(self.spec.clone())
+    }
+
+    fn runtime_spec_for(&self, root: &str, _model_ref: &str) -> Option<RuntimeSpec> {
+        *self.seen.lock().expect("seen root") = root.to_owned();
+        Some(self.spec.clone())
     }
 }
 

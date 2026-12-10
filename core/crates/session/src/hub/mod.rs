@@ -68,6 +68,9 @@ struct RuntimeSlot {
     /// The machine-built controller's turn group. A runtime the host
     /// adopted carries its write side itself; `None` there.
     turn: Option<Arc<TurnController>>,
+    /// The fan-out this runtime published, kept so a rebuild emits through
+    /// the one its subscribers already hold. `None` for an adopted runtime.
+    kit: Option<RuntimeKit>,
 }
 
 /// The workspace-tree hub (Go serve `Hub`, the read half).
@@ -209,6 +212,7 @@ impl Hub {
                 controller,
                 broadcaster,
                 turn: None,
+                kit: None,
             });
     }
 

@@ -92,6 +92,7 @@ fn machine_mux(state: &RouterState, runtime: Option<&RuntimeSummary>) -> Router 
     let mux = crate::providers::providers_routes()
         .merge(crate::provider_setup::provider_setup_routes())
         .merge(crate::appearance::appearance_routes())
+        .merge(crate::themes::themes_routes())
         .merge(crate::machine_settings::machine_settings_routes())
         .merge(crate::config_import::config_import_routes());
     match runtime {
@@ -231,6 +232,13 @@ models = ["m1"]
 
         let (status, body) = get(&router, "/host/settings/providers").await;
         assert_eq!(status, StatusCode::OK, "providers: {body}");
+    }
+
+    #[tokio::test]
+    async fn the_theme_library_answers_on_the_settings_face() {
+        let (_tmp, router) = router(COLD_CONFIG);
+        let (status, body) = get(&router, "/host/settings/themes").await;
+        assert_eq!(status, StatusCode::OK, "themes: {body}");
     }
 
     #[tokio::test]

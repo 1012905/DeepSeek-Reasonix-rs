@@ -24,7 +24,8 @@ pub enum Category {
     Config,
     /// Provider keys and credential slots (`.env`).
     Credentials,
-    /// Conversation history (`sessions/`, `projects/`, `sessions-v4/`).
+    /// Conversation history. Accepted as a token for compatibility; this build
+    /// imports conversations through the session import, so nothing is planned.
     Sessions,
     /// `mcp.json` server definitions.
     Mcp,
@@ -162,11 +163,12 @@ const SOURCE_FILES: &[(&str, Category)] = &[
 ];
 
 /// Directories under the source root that map to each category.
-const SOURCE_DIRS: &[(&str, Category)] = &[
-    ("sessions", Category::Sessions),
-    ("projects", Category::Sessions),
-    ("sessions-v4", Category::Sessions),
-];
+///
+/// Conversations are deliberately absent: this build reads its history from the
+/// state root, so a copied `sessions` tree under the home root would never be
+/// listed. The session import (`/tree/sessions/import-legacy`) owns them and
+/// converts each conversation into the project it was made in.
+const SOURCE_DIRS: &[(&str, Category)] = &[];
 
 /// Candidate upstream install locations on this machine, for the first-launch
 /// detector. Each entry exists only when the directory is present.
@@ -638,16 +640,11 @@ mod tests {
         let report = run_import(&src, &dest, &ImportOptions::default()).unwrap();
 
         assert_eq!(report.failed_count(), 0);
-        assert!(report.imported_count() >= 4);
+        assert!(report.imported_count() >= 3);
         assert!(dest_root.join("config.toml").exists());
         assert!(dest_root.join(".env").exists());
-        assert!(
-            dest_root
-                .join("sessions")
-                .join("sess-1")
-                .join("rec-1.jsonl")
-                .exists()
-        );
+        // A conversation tree the home root never lists stays where it is.
+        assert!(!dest_root.join("sessions").exists());
         // Source is untouched by the copy.
         assert_eq!(
             fs::read_to_string(src.join("config.toml")).unwrap(),
@@ -720,7 +717,7 @@ mod tests {
         assert_eq!(report.failed_count(), 0);
         // Copied into this build's own root, not next to the source install.
         assert!(dest_root.join("config.toml").exists());
-        assert!(dest_root.join("sessions").join("sess-1").exists());
+        assert!(!dest_root.join("sessions").exists());
         // Coexistence: the destination root is disjoint from the source tree, and
         // nothing is written back into it.
         assert!(!dest_root.starts_with(&src));
@@ -744,8 +741,8 @@ mod tests {
         let dest = binding_for(&tmp.path().join("dest-home"));
         let report = run_import(&src, &dest, &ImportOptions::default()).unwrap();
 
-        // The vanished file drops out of the plan; config/session/.env land.
-        assert!(report.imported_count() >= 3);
+        // The vanished file drops out of the plan; config/.env land.
+        assert!(report.imported_count() >= 2);
         assert!(dest.dir(RootId::Home).join("config.toml").exists());
     }
 
@@ -769,12 +766,12 @@ mod tests {
             "config category should be held back: {report:?}"
         );
         assert!(!dest.dir(RootId::Home).join("config.toml").exists());
-        // Non-config history still imports.
+        // The rest of the install still imports.
         assert!(
             report
                 .imported
                 .iter()
-                .any(|item| item.category == Category::Sessions)
+                .any(|item| item.category == Category::Preferences)
         );
     }
 
@@ -794,12 +791,7 @@ mod tests {
         assert_eq!(second.imported.len(), 0);
         assert!(second.skipped_count() >= first_imported);
         // Destination layout unchanged after the second pass.
-        assert!(
-            dest.dir(RootId::Home)
-                .join("sessions")
-                .join("sess-1")
-                .exists()
-        );
+        assert!(dest.dir(RootId::Home).join("config.toml").exists());
     }
 
     #[test]
@@ -822,7 +814,7 @@ mod tests {
 
         assert!(report.dry_run);
         assert!(report.backup.is_none());
-        assert!(report.imported_count() >= 4);
+        assert!(report.imported_count() >= 3);
         assert!(!dest.dir(RootId::Home).join("config.toml").exists());
     }
 
@@ -833,9 +825,24 @@ mod tests {
         fs::create_dir_all(&src).unwrap();
         seed_source(&src);
 
-        let items = plan_import(&src, &[Category::Sessions]);
-        assert!(items.iter().all(|item| item.category == Category::Sessions));
-        assert!(items.iter().any(|item| item.rel == "sessions"));
+        let items = plan_import(&src, &[Category::Config]);
+        assert!(items.iter().all(|item| item.category == Category::Config));
+        assert!(items.iter().any(|item| item.rel == "config.toml"));
+    }
+
+    #[test]
+    fn a_conversation_tree_is_never_planned_into_the_home_root() {
+        let tmp = TempDir::new().unwrap();
+        let src = tmp.path().join("upstream");
+        fs::create_dir_all(&src).unwrap();
+        seed_source(&src);
+
+        assert!(plan_import(&src, &[Category::Sessions]).is_empty());
+        assert!(
+            plan_import(&src, &[])
+                .iter()
+                .all(|item| item.category != Category::Sessions)
+        );
     }
 
     #[test]
