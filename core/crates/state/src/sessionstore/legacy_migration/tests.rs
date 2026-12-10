@@ -1039,12 +1039,18 @@ fn an_imported_native_session_carries_its_payload_directories() {
     });
     native.save(source.to_str().unwrap()).unwrap();
     write(&src.join("chat.blobs").join("sha-1"), "image-bytes");
-    write(&src.join("chat.outputs").join("call_1.txt"), "spilled output");
+    write(
+        &src.join("chat.outputs").join("call_1.txt"),
+        "spilled output",
+    );
 
     let result = import_legacy_sessions_from_explicit_dir(&src, &global, None).unwrap();
 
     assert_eq!(result.imported, 1);
-    assert_eq!(read(&global.join("chat.blobs").join("sha-1")), "image-bytes");
+    assert_eq!(
+        read(&global.join("chat.blobs").join("sha-1")),
+        "image-bytes"
+    );
     assert_eq!(
         read(&global.join("chat.outputs").join("call_1.txt")),
         "spilled output"
@@ -1061,12 +1067,18 @@ fn an_imported_message_transcript_carries_its_payload_directories() {
     let (_root, src, global, _workspace, _project) = fixture();
     write(&src.join("chat.jsonl"), MESSAGES);
     write(&src.join("chat.blobs").join("sha-2"), "image-bytes");
-    write(&src.join("chat.outputs").join("call_1.txt"), "spilled output");
+    write(
+        &src.join("chat.outputs").join("call_1.txt"),
+        "spilled output",
+    );
 
     let result = import_legacy_sessions_from_explicit_dir(&src, &global, None).unwrap();
 
     assert_eq!(result.imported, 1);
-    assert_eq!(read(&global.join("chat.blobs").join("sha-2")), "image-bytes");
+    assert_eq!(
+        read(&global.join("chat.blobs").join("sha-2")),
+        "image-bytes"
+    );
     assert_eq!(
         read(&global.join("chat.outputs").join("call_1.txt")),
         "spilled output"
@@ -1079,7 +1091,10 @@ fn a_repeat_import_leaves_a_payload_the_destination_already_holds() {
     write(&src.join("chat.jsonl"), MESSAGES);
     write(&src.join("chat.outputs").join("call_1.txt"), "from source");
     import_legacy_sessions_from_explicit_dir(&src, &global, None).unwrap();
-    write(&global.join("chat.outputs").join("call_1.txt"), "already mine");
+    write(
+        &global.join("chat.outputs").join("call_1.txt"),
+        "already mine",
+    );
 
     import_legacy_sessions_from_explicit_dir(&src, &global, None).unwrap();
 
