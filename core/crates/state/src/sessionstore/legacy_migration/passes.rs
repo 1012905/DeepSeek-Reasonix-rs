@@ -7,7 +7,7 @@ use std::time::SystemTime;
 use super::native::rehome_flat_import;
 use super::types::{LegacyReport, OperationError, ProjectDirectory, SkipReason};
 use super::util::{
-    backup_base, complete_branch_meta, copy_branch_meta, copy_session_file,
+    backup_base, carry_payload_dirs, complete_branch_meta, copy_branch_meta, copy_session_file,
     copy_subagent_artifacts, destination_exists, event_base, is_backup_name, is_event_name,
     is_flat_subagent, is_message_format, is_transcript_name, jsonl_destination, marker_exists,
     native_event_log, native_session, read_entries, read_legacy_meta, reconstruct_session,
@@ -163,6 +163,7 @@ fn import_events(
             preserve_mtime(&dest, events_info.as_ref());
             record_imported_title(&dest_dir, base, &meta.summary);
             outcome.imported += 1;
+            outcome.incomplete |= carry_payload_dirs(&sidecar, &dest).is_err();
             continue;
         }
         let messages = match reconstruct_session(&source) {
@@ -183,6 +184,7 @@ fn import_events(
                 preserve_mtime(&dest, events_info.as_ref());
                 record_imported_title(&dest_dir, base, &meta.summary);
                 outcome.imported += 1;
+                outcome.incomplete |= carry_payload_dirs(&sidecar, &dest).is_err();
             }
             Err(OperationError::Exists) => {}
             Err(error) => {
@@ -260,6 +262,7 @@ fn import_jsonl(
                 outcome.incomplete = true;
             }
         }
+        outcome.incomplete |= carry_payload_dirs(&source, &dest).is_err();
         record_imported_title(&dest_dir, base, &summary);
         outcome.imported += 1;
     }
@@ -456,6 +459,8 @@ fn import_subdirectory(
                 preserve_mtime(&dest, original_info.as_ref());
                 record_imported_title(&dest_dir, &base, &meta.summary);
                 outcome.imported += 1;
+                let transcript = src.join(format!("{base}.jsonl"));
+                outcome.incomplete |= carry_payload_dirs(&transcript, &dest).is_err();
             }
             Err(OperationError::Exists) => {}
             Err(error) => {
