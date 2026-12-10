@@ -55,7 +55,7 @@ const MIN_KEY_LEN: usize = 8;
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ProbeReason {
+pub(super) enum ProbeReason {
     AddressMissing,
     Unauthorized,
     PaymentRequired,
@@ -72,7 +72,7 @@ enum ProbeReason {
 }
 
 impl ProbeReason {
-    fn code(self) -> &'static str {
+    pub(super) fn code(self) -> &'static str {
         match self {
             ProbeReason::AddressMissing => "provider.probe.address_missing",
             ProbeReason::Unauthorized => "provider.probe.unauthorized",
@@ -143,15 +143,19 @@ impl ProbeReason {
 }
 
 #[derive(Debug, Clone)]
-struct ProbeFailure {
-    reason: ProbeReason,
-    detail: String,
-    params: serde_json::Map<String, Value>,
-    body: String,
+pub(super) struct ProbeFailure {
+    pub(super) reason: ProbeReason,
+    pub(super) detail: String,
+    pub(super) params: serde_json::Map<String, Value>,
+    pub(super) body: String,
 }
 
 impl ProbeFailure {
-    fn new(reason: ProbeReason, detail: impl Into<String>, params: Option<(&str, Value)>) -> Self {
+    pub(super) fn new(
+        reason: ProbeReason,
+        detail: impl Into<String>,
+        params: Option<(&str, Value)>,
+    ) -> Self {
         let mut params_map = serde_json::Map::new();
         if let Some((key, value)) = params {
             params_map.insert(key.to_owned(), value);
@@ -240,18 +244,18 @@ struct Answered {
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-struct ProbeResponse {
-    kind: String,
-    base_url: String,
-    kinds: Vec<String>,
-    auth_header: bool,
-    models: Vec<String>,
-    default: String,
-    efforts: Vec<String>,
-    effort: String,
-    vision: Vec<String>,
-    ambiguous: bool,
-    no_proxy: bool,
+pub(super) struct ProbeResponse {
+    pub(super) kind: String,
+    pub(super) base_url: String,
+    pub(super) kinds: Vec<String>,
+    pub(super) auth_header: bool,
+    pub(super) models: Vec<String>,
+    pub(super) default: String,
+    pub(super) efforts: Vec<String>,
+    pub(super) effort: String,
+    pub(super) vision: Vec<String>,
+    pub(super) ambiguous: bool,
+    pub(super) no_proxy: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -722,7 +726,7 @@ fn infer_vision_models(base_url: &str, _kind: &str, models: &[String]) -> Vec<St
 // Key scrubbing and response shaping.
 // ---------------------------------------------------------------------------
 
-fn scrub_key(text: &str, key: &str) -> String {
+pub(super) fn scrub_key(text: &str, key: &str) -> String {
     let key = key.trim();
     let mut out = text.to_owned();
     if key.len() >= MIN_KEY_LEN {
@@ -817,39 +821,36 @@ pub(crate) fn routes() -> Router<RouterState> {
     )
 }
 
-async fn probe_handler(State(_state): State<RouterState>, request: Request<Body>) -> Response {
-    let req: ProbeRequest = match decode_body(request.into_body()).await {
-        Ok(req) => req,
-        Err(_) => return crate::refuse::bad_body(),
-    };
-
-    let transport = match RealTransport::new() {
-        Ok(transport) => transport,
-        Err(err) => {
-            let fail = ProbeFailure::new(
-                ProbeReason::Failed,
-                format!("probe transport could not be built: {err}"),
-                None,
-            );
-            return fail_response(fail, &req.api_key);
-        }
-    };
-
-    let outcome = match tokio::time::timeout(
-        PROBE_TIMEOUT,
-        probe_endpoint(&transport, &req.base_url, &req.api_key),
-    )
-    .await
-    {
+/// One probe against the real transport, inside the overall budget. Shared
+/// with `/providers/check`, which re-runs the add flow against a saved source.
+pub(super) async fn run_probe(
+    base_url: &str,
+    api_key: &str,
+) -> Result<ProbeResponse, ProbeFailure> {
+    let transport = RealTransport::new().map_err(|err| {
+        ProbeFailure::new(
+            ProbeReason::Failed,
+            format!("probe transport could not be built: {err}"),
+            None,
+        )
+    })?;
+    match tokio::time::timeout(PROBE_TIMEOUT, probe_endpoint(&transport, base_url, api_key)).await {
         Ok(outcome) => outcome,
         Err(_) => Err(ProbeFailure::new(
             ProbeReason::Timeout,
             "probe timed out",
             None,
         )),
+    }
+}
+
+async fn probe_handler(State(_state): State<RouterState>, request: Request<Body>) -> Response {
+    let req: ProbeRequest = match decode_body(request.into_body()).await {
+        Ok(req) => req,
+        Err(_) => return crate::refuse::bad_body(),
     };
 
-    match outcome {
+    match run_probe(&req.base_url, &req.api_key).await {
         Ok(probe) => write_json(&probe),
         Err(fail) => fail_response(fail, &req.api_key),
     }

@@ -135,6 +135,41 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["POST"],
         path: "/default-model",
     },
+    CensusEntry {
+        family: "providers",
+        methods: &["GET"],
+        path: "/providers/presets",
+    },
+    CensusEntry {
+        family: "providers",
+        methods: &["POST"],
+        path: "/providers/presets/install",
+    },
+    CensusEntry {
+        family: "providers",
+        methods: &["POST"],
+        path: "/providers/edit",
+    },
+    CensusEntry {
+        family: "providers",
+        methods: &["POST"],
+        path: "/providers/remove",
+    },
+    CensusEntry {
+        family: "providers",
+        methods: &["POST"],
+        path: "/providers/display-name",
+    },
+    CensusEntry {
+        family: "providers",
+        methods: &["POST"],
+        path: "/providers/check",
+    },
+    CensusEntry {
+        family: "providers",
+        methods: &["GET", "POST"],
+        path: "/providers/health/settings",
+    },
     // tree (hub_tree.go:30, 34-36)
     CensusEntry {
         family: "tree",
@@ -403,7 +438,7 @@ mod tests {
                 ("hub", 12),
                 ("machine", 5),
                 ("memory", 4),
-                ("providers", 3),
+                ("providers", 10),
                 ("readmodels", 4),
                 ("sessions", 1),
                 ("status", 1),
