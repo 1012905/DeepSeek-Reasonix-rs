@@ -1183,47 +1183,186 @@ fn render_bool_array(values: &[bool]) -> String {
     format!("[{}]", items.join(", "))
 }
 
-/// `[desktop.appearance]` (`render.go` desktopAppearanceSection) plus the width
-/// mode the same panel owns (`conversation_width`). Only the keys the user set
-/// are written; the reader resolves zero to the documented default, so a save
-/// never bakes an effective value into the file.
-/// Renders the `[desktop]` keys this build owns besides appearance: the welcome
-/// flag, the close behavior, and the conversation width (`render.go` desktop
-/// section). One `[desktop]` header is emitted for both, because a second would
-/// be an invalid duplicate table.
+/// The `[desktop]` table this build owns (`render.go` desktop section) plus
+/// `[desktop.appearance]`. Only the keys the user set are written; the reader
+/// resolves a zero to the documented default, so a save never bakes an
+/// effective value into the file.
+///
+/// A key the render omits is passthrough to the save-by-patch path, so one left
+/// out here can never be written: every field `PartialDesktop` decodes is
+/// emitted once it differs from the default. `max_workspaces` and `acp_enabled`
+/// are not decoded there and stay passthrough.
 fn render_appearance_config(out: &mut String, c: &Config, defaults: &Config, scope: RenderScope) {
-    let width = c.desktop.conversation_width();
-    let default_width = defaults.desktop.conversation_width();
-    let close = c.desktop.close_behavior.trim();
-    let default_close = defaults.desktop.close_behavior.trim();
-    // Only written once true: an absent key and "not yet welcomed" are the same
-    // state. A key the render omits is passthrough to the save-by-patch path,
-    // so one left out here can never be written.
-    let welcomed = c.desktop.welcomed;
-    if matches!(scope, RenderScope::Project)
-        || (c.desktop.appearance == defaults.desktop.appearance
-            && width == default_width
-            && close == default_close
-            && !welcomed)
-    {
+    if matches!(scope, RenderScope::Project) {
         return;
     }
+    let desk = &c.desktop;
+    let base = &defaults.desktop;
+    let width = desk.conversation_width();
+    let default_width = base.conversation_width();
+    let close = desk.close_behavior.trim();
+    let default_close = base.close_behavior.trim();
+
     let mut desktop = String::new();
-    if welcomed {
+    // An absent key and "not yet welcomed" are the same state.
+    if desk.welcomed {
         desktop.push_str("welcomed = true\n");
     }
+    if let Some(value) = desk.telemetry {
+        desktop.push_str(&format!("telemetry = {value}\n"));
+    }
+    if let Some(value) = desk.metrics {
+        desktop.push_str(&format!("metrics = {value}\n"));
+    }
+    if let Some(value) = desk.check_updates {
+        desktop.push_str(&format!("check_updates = {value}\n"));
+    }
+    push_str_if_neq(
+        &mut desktop,
+        "tray",
+        &quote_toml_string(&desk.tray),
+        &quote_toml_string(&base.tray),
+    );
+    push_str_if_neq(
+        &mut desktop,
+        "language",
+        &quote_toml_string(&desk.language),
+        &quote_toml_string(&base.language),
+    );
+    push_str_if_neq(
+        &mut desktop,
+        "currency",
+        &quote_toml_string(&desk.currency),
+        &quote_toml_string(&base.currency),
+    );
+    push_str_if_neq(
+        &mut desktop,
+        "theme",
+        &quote_toml_string(&desk.theme),
+        &quote_toml_string(&base.theme),
+    );
+    push_str_if_neq(
+        &mut desktop,
+        "theme_style",
+        &quote_toml_string(&desk.theme_style),
+        &quote_toml_string(&base.theme_style),
+    );
+    push_str_if_neq(
+        &mut desktop,
+        "theme_pack",
+        &quote_toml_string(&desk.theme_pack),
+        &quote_toml_string(&base.theme_pack),
+    );
+    push_str_if_neq(
+        &mut desktop,
+        "terminal_theme",
+        &quote_toml_string(&desk.terminal_theme),
+        &quote_toml_string(&base.terminal_theme),
+    );
     if close != default_close {
         desktop.push_str(&format!("close_behavior = {}\n", quote_toml_string(close)));
     }
+    push_str_if_neq(
+        &mut desktop,
+        "display_mode",
+        &quote_toml_string(&desk.display_mode),
+        &quote_toml_string(&base.display_mode),
+    );
     if width != default_width {
         desktop.push_str(&format!(
             "conversation_width = {}\n",
             quote_toml_string(width)
         ));
     }
+    push_str_if_neq(
+        &mut desktop,
+        "status_bar_style",
+        &quote_toml_string(&desk.status_bar_style),
+        &quote_toml_string(&base.status_bar_style),
+    );
+    if !desk.status_bar_items.is_empty() {
+        desktop.push_str(&format!(
+            "status_bar_items = {}\n",
+            render_string_array(&desk.status_bar_items)
+        ));
+    }
+    push_str_if_neq(
+        &mut desktop,
+        "default_tool_approval_mode",
+        &quote_toml_string(&desk.default_tool_approval_mode),
+        &quote_toml_string(&base.default_tool_approval_mode),
+    );
+    push_str_if_neq(
+        &mut desktop,
+        "update_channel",
+        &quote_toml_string(&desk.update_channel),
+        &quote_toml_string(&base.update_channel),
+    );
+    push_str_if_neq(
+        &mut desktop,
+        "update_mode",
+        &quote_toml_string(&desk.update_mode),
+        &quote_toml_string(&base.update_mode),
+    );
+    push_str_if_neq(
+        &mut desktop,
+        "pinned_version",
+        &quote_toml_string(&desk.pinned_version),
+        &quote_toml_string(&base.pinned_version),
+    );
+    push_str_if_neq(
+        &mut desktop,
+        "reasoning_display_mode",
+        &quote_toml_string(&desk.reasoning_display_mode),
+        &quote_toml_string(&base.reasoning_display_mode),
+    );
+    push_str_if_neq(
+        &mut desktop,
+        "external_opener",
+        &quote_toml_string(&desk.external_opener),
+        &quote_toml_string(&base.external_opener),
+    );
+    push_str_if_neq(
+        &mut desktop,
+        "editor",
+        &quote_toml_string(&desk.editor),
+        &quote_toml_string(&base.editor),
+    );
+    if desk.expand_thinking {
+        desktop.push_str("expand_thinking = true\n");
+    }
+    if desk.provider_health_checks {
+        desktop.push_str("provider_health_checks = true\n");
+    }
+    if desk.session_ref_tokens != base.session_ref_tokens {
+        desktop.push_str(&format!(
+            "session_ref_tokens = {}\n",
+            desk.session_ref_tokens
+        ));
+    }
+    // An explicitly empty list is a choice — nothing here is reachable — which
+    // is not the nil that means nobody has said.
+    if let Some(access) = &desk.provider_access {
+        desktop.push_str(&format!(
+            "provider_access = {}\n",
+            render_string_array(access)
+        ));
+    }
+
     if !desktop.is_empty() {
         out.push_str("[desktop]\n");
         out.push_str(&desktop);
+        out.push('\n');
+    }
+    if !desk.surface_slots.is_empty() {
+        out.push_str("[desktop.surface_slots]\n");
+        for (key, value) in &desk.surface_slots {
+            out.push_str(&format!(
+                "{} = {}\n",
+                render_toml_key_part(key),
+                quote_toml_string(value)
+            ));
+        }
         out.push('\n');
     }
     let a: &AppearanceSection = &c.desktop.appearance;
