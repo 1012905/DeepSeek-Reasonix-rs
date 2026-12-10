@@ -107,7 +107,7 @@ pub(crate) struct WireLogs {
 }
 
 impl WireLogs {
-    fn for_runtime(&self, id: &str) -> Arc<crate::wirelog::WireLog> {
+    pub(crate) fn for_runtime(&self, id: &str) -> Arc<crate::wirelog::WireLog> {
         let mut logs = self.logs.lock().unwrap_or_else(|e| e.into_inner());
         logs.entry(id.to_owned())
             .or_insert_with(|| Arc::new(crate::wirelog::WireLog::new()))
@@ -239,6 +239,8 @@ pub(crate) fn build_router_with_auth(
     routes = routes.merge(crate::appearance::appearance_routes());
     routes = routes.merge(crate::provider_setup::provider_setup_routes());
     routes = routes.merge(crate::providers::providers_routes());
+    routes = routes.merge(crate::machine_settings::machine_settings_routes());
+    routes = routes.merge(crate::machine::machine_routes());
 
     if state.updater.is_some() {
         routes = routes.merge(crate::updater::routes::updater_routes());
@@ -638,7 +640,7 @@ fn sessions_routes(hub: Arc<Hub>, root: String) -> Router {
 /// routeDefault's `local.Server.routes().ServeHTTP(w, r)`). The nested
 /// router is bare — every hub-level middleware has already run — and its
 /// error type is infallible.
-async fn serve_mounted(router: Router, request: Request) -> Response {
+pub(crate) async fn serve_mounted(router: Router, request: Request) -> Response {
     use tower::Service as _Service;
     let mut svc: Router = router;
     std::future::poll_fn(|cx| _Service::<Request>::poll_ready(&mut svc, cx))

@@ -119,7 +119,9 @@ fn scan_host(dir: &Path, out: &mut BTreeSet<String>) {
                     .take_while(|&c| c != '"')
                     .collect();
                 let route = canonical(&lit);
-                if !route.is_empty() && !is_catch_all(&route) {
+                // A `{*rest}` tail answers a subtree, not one port, so no
+                // frontend module calls it by name.
+                if !route.is_empty() && !is_catch_all(&route) && !lit.contains("{*") {
                     out.insert(route);
                 }
             }
@@ -302,6 +304,23 @@ mod tests {
             "/studio/versions/${encodeURIComponent(version)}/notes${retry ? \"?retry=1\" : \"\"}",
         );
         assert_eq!(host, frontend);
+    }
+
+    #[test]
+    fn a_subtree_mount_is_not_a_port() {
+        let dir = std::env::temp_dir().join(format!("xtask-ports-prefix-{}", std::process::id()));
+        let host_dir = dir.join(HOST_DIR);
+        fs::create_dir_all(&host_dir).unwrap();
+        fs::write(
+            host_dir.join("machine.rs"),
+            "Router::new().route(\"/host/settings/{*rest}\", any(dispatch))\n",
+        )
+        .unwrap();
+
+        let host = host_routes(&dir);
+        assert!(host.is_empty(), "a catch-all tail named a port: {host:?}");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

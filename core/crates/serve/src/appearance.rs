@@ -168,6 +168,17 @@ impl AppearanceRuntime {
             write: Arc::new(Mutex::new(())),
         }
     }
+
+    /// The user config and the root binding it belongs to, for the machine
+    /// routes that read and write the same file through the same binding.
+    pub(crate) fn config_target(&self) -> (&Path, &RootEnv) {
+        (&self.config_path, &self.binding)
+    }
+
+    /// Serializes a config write against the appearance route's own.
+    pub(crate) fn write_lock(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.write.lock().unwrap_or_else(|error| error.into_inner())
+    }
 }
 
 /// The window's `Appearance` (port/look.ts). Absent fields are the ones the
