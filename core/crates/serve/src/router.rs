@@ -22,7 +22,7 @@ use axum::extract::{Path, Request, State};
 use axum::http::header::CONTENT_TYPE;
 use axum::http::{HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post};
 
 use crate::auth::{
@@ -30,8 +30,9 @@ use crate::auth::{
 };
 use crate::gate::{GateDecision, LoopbackGate};
 use crate::refuse::{
-    MISSING_FIELD, NO_RUNTIME_OPEN, Reason, RefuseError, SESSION_IN_USE, SESSION_OPEN_FAILED,
-    WORKSPACE_FOLDER_MISSING, WORKSPACE_NONE, not_found, refuse_response, write_err,
+    MISSING_FIELD, NO_RUNTIME_OPEN, NOT_FOUND, Reason, RefuseError, SESSION_IN_USE,
+    SESSION_OPEN_FAILED, WORKSPACE_FOLDER_MISSING, WORKSPACE_NONE, not_found, refuse_response,
+    write_err,
 };
 use crate::workspace_list::WorkspaceListContext;
 
@@ -449,6 +450,15 @@ fn open_refusal(err: HubRefusal) -> RefuseError {
             status: StatusCode::CONFLICT,
             reason: Reason::new(SESSION_IN_USE, prose).with_param("id", id.clone()),
         },
+        HubRefusal::CompositionUnavailable { ref id } => RefuseError::Coded {
+            status: StatusCode::CONFLICT,
+            reason: Reason::new(reasonix_contract::agentcomposition::UNAVAILABLE_CODE, prose)
+                .with_param("id", id.clone()),
+        },
+        HubRefusal::RuntimeNotFound { ref id } => RefuseError::Coded {
+            status: StatusCode::NOT_FOUND,
+            reason: Reason::new(NOT_FOUND, prose).with_param("id", id.clone()),
+        },
         HubRefusal::ResumeTranscript {
             ref path,
             ref message,
@@ -502,17 +512,16 @@ async fn open_runtime(State(state): State<RouterState>, request: Request) -> Res
     }
 }
 
-/// Go `closeRuntime`: an unknown id is a 404 `request.not_found` naming the
-/// kind. The close machine itself is a later wave; a runtime the host adopted
-/// answers the honest catch-all rather than a fake success.
+/// Go `closeRuntime`: the hub retires the runtime — the conversation is
+/// persisted, the in-flight turn cancelled, the session released for another
+/// window — and an id it does not hold is a 404 `request.not_found` naming the
+/// kind.
 async fn close_runtime(State(state): State<RouterState>, Path(id): Path<String>) -> Response {
-    if state.hub.runtimes().iter().any(|rt| rt.id == id) {
-        return write_err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &RefuseError::Plain("runtime close is not part of this build".to_owned()),
-        );
+    match state.hub.close_runtime(&id) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(HubRefusal::RuntimeNotFound { .. }) => not_found("runtime", &id),
+        Err(refusal) => write_err(StatusCode::INTERNAL_SERVER_ERROR, &open_refusal(refusal)),
     }
-    not_found("runtime", &id)
 }
 
 /// Go `h.tree`: the whole sidebar in one snapshot.
