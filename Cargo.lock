@@ -1296,6 +1296,7 @@ dependencies = [
  "reasonix-config",
  "reasonix-contract",
  "reasonix-core",
+ "reasonix-ext",
  "reasonix-provider",
  "reasonix-session",
  "reasonix-state",
