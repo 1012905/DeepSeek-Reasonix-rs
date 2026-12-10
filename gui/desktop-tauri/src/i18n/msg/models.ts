@@ -259,5 +259,6 @@ export const MODELS: Messages = {
   "models.services": { zh: "服务", en: "Services" },
   "models.uses_and_context": { zh: "用途与上下文", en: "Uses and context" },
   "models.which_model_for_each_use": { zh: "对话、规划、子代理、看图分别用哪个模型", en: "Which model chat, planning, subagents and image reading each use" },
+  "models.pick_applies_to_new_sessions": { zh: "已设为默认模型；这个会话保持原来的模型，新会话才会用上它。", en: "Set as the default model; this session keeps the one it has, and new sessions use it." },
 
 };

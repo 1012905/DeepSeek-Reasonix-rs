@@ -8,6 +8,8 @@ import { orderAccounts, useProviderOrder } from "../../../state/providerorder";
 import { useModelCatalog } from "../../useModelCatalog";
 import { useRoles } from "../../useRoles";
 import { protocols } from "./core-protocol";
+import { switchModel } from "../../modelswitch";
+import { pushNote } from "../../../state/toasts";
 
 // Which model does which job. One row per job: what it is for, which model runs
 // it, and which service that model is reached through — read off the same
@@ -105,8 +107,12 @@ const run = async (what: string, fn: () => Promise<unknown>) => {
 
 const pickMain = (ref: string) =>
   void run(`main:${ref}`, async () => {
-    await props.port.setModel(ref);
-    await props.home.setDefaultModel(ref);
+    const outcome = await switchModel(props.port, props.home, ref);
+    if (outcome === "switched") {
+      await props.home.setDefaultModel(ref);
+    } else {
+      pushNote(t("models.pick_applies_to_new_sessions"));
+    }
     loadModels();
   });
 

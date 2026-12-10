@@ -11,10 +11,11 @@ import CoreProviders from "../parts/core-providers.vue";
 // than two that can drift.
 const props = defineProps<{ settingsProps: SettingsProps }>();
 const p = computed(() => props.settingsProps);
+const home = computed(() => p.value.networkPort ?? p.value.port);
 </script>
 
 <template>
   <SectionCard :title="t('models.services')">
-    <CoreProviders :port="p.port" :status="p.status" :at="p.at" :on-changed="p.onChanged" />
+    <CoreProviders :port="p.port" :home="home" :status="p.status" :at="p.at" :on-changed="p.onChanged" />
   </SectionCard>
 </template>
