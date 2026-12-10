@@ -75,6 +75,7 @@ pub mod progress_watch;
 pub mod project_grants;
 pub mod provider;
 pub mod provider_kept_keys;
+pub mod provider_presets;
 pub mod provider_write;
 pub mod remote;
 pub mod render_scope;
