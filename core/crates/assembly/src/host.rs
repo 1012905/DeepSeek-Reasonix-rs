@@ -178,6 +178,68 @@ fn memory_runtime_options(
     }
 }
 
+/// The construction spec one runtime opens from, resolved through the same
+/// step the CLI boot runs (`boot::apply_selected_model`). A config that lists
+/// no source opens on the unconfigured placeholder (Go
+/// `config.UnconfiguredRef`): the pane opens and the first turn is refused
+/// with `provider.none_configured`.
+pub fn runtime_spec(
+    config: &serve::boot::Config,
+    workspace_root: &str,
+) -> reasonix_session::hub::RuntimeSpec {
+    let mut spec = reasonix_session::hub::RuntimeSpec {
+        workspace_root: workspace_root.to_owned(),
+        policy: runtime_policy(config),
+        memory_options: memory_runtime_options(config),
+        memory_policy: reasonix_session::hub::MemoryToolPolicy {
+            proactive: match config.memory_proactive() {
+                "off" => reasonix_session::hub::MemoryProactiveMode::Off,
+                "auto" => reasonix_session::hub::MemoryProactiveMode::Auto,
+                _ => reasonix_session::hub::MemoryProactiveMode::Ask,
+            },
+            ..reasonix_session::hub::MemoryToolPolicy::default()
+        },
+        changed_files_protected: config.tools.changed_files_protected(),
+        bash_timeout: config.tools.bash_timeout_duration(),
+        allow_write_roots: config.sandbox.allow_write.clone(),
+        ..reasonix_session::hub::RuntimeSpec::default()
+    };
+    let reference = if spec.model.trim().is_empty() {
+        config.default_model.clone()
+    } else {
+        spec.model.clone()
+    };
+    let resolved = crate::boot::apply_selected_model(&mut spec, config, &reference);
+    let no_source = !resolved
+        && (config.providers.is_empty()
+            || config.providers.iter().all(|entry| {
+                entry.kind == serve::boot::reasonix_config::resolve::UNCONFIGURED_KIND
+            }));
+    if no_source {
+        spec.provider_posture = reasonix_session::hub::ProviderPosture::Unconfigured;
+        spec.model = serve::boot::reasonix_config::resolve::UNCONFIGURED_MODEL.to_owned();
+        spec.provider_ref = serve::boot::reasonix_config::resolve::unconfigured_ref();
+    }
+    spec
+}
+
+/// Re-resolves the spec a placeholder runtime migrates onto once a provider
+/// source has been saved (Go `leaveNoProvider`). The load reads the config
+/// the save just wrote; a load that fails leaves the placeholders alone.
+struct HostProviderSpec {
+    cwd: PathBuf,
+    workspace_root: String,
+}
+
+impl reasonix_session::seams::ProviderSpecResolver for HostProviderSpec {
+    fn runtime_spec(&self) -> Option<reasonix_session::hub::RuntimeSpec> {
+        let config =
+            serve::boot::load_config_with_flags(&self.cwd, &serve::boot::FlagOverrides::default())
+                .ok()?;
+        Some(runtime_spec(&config, &self.workspace_root))
+    }
+}
+
 /// Phases whose machines land with later slices still emit their line: the
 /// startup log is the observable boot sequence, and a missing line would
 /// desync a reader watching for the frozen order.
@@ -283,26 +345,9 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
 
     // The open machine carries the posture because it is the only code that
     // holds it at publish time (Go: `EnableInteractiveApproval` runs from
-    // publish, not from the frontend that asked). The provider fields stay
-    // empty until the provider-config edge lands: an open before then
-    // refuses with the typed missing field rather than a faked runtime.
-    let spec = reasonix_session::hub::RuntimeSpec {
-        workspace_root: root.to_string_lossy().into_owned(),
-        policy: runtime_policy(&config),
-        memory_options: memory_runtime_options(&config),
-        memory_policy: reasonix_session::hub::MemoryToolPolicy {
-            proactive: match config.memory_proactive() {
-                "off" => reasonix_session::hub::MemoryProactiveMode::Off,
-                "auto" => reasonix_session::hub::MemoryProactiveMode::Auto,
-                _ => reasonix_session::hub::MemoryProactiveMode::Ask,
-            },
-            ..reasonix_session::hub::MemoryToolPolicy::default()
-        },
-        changed_files_protected: config.tools.changed_files_protected(),
-        bash_timeout: config.tools.bash_timeout_duration(),
-        allow_write_roots: config.sandbox.allow_write.clone(),
-        ..reasonix_session::hub::RuntimeSpec::default()
-    };
+    // publish, not from the frontend that asked). The provider fields come
+    // from the same resolution the CLI boot runs.
+    let spec = runtime_spec(&config, &root.to_string_lossy());
     // The ext host UI hub owns the live surface history; the controller reads
     // it through the surface seam (Go `SetExtensionUI`). The adapter keeps the
     // session crate below the ext lane.
@@ -325,6 +370,10 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
             legacy_listings: None,
         },
     ));
+    hub.set_provider_spec_resolver(Arc::new(HostProviderSpec {
+        cwd: opts.cwd.clone(),
+        workspace_root: root.to_string_lossy().into_owned(),
+    }));
     on_phase("hub");
 
     // The loopback ACP service lets an editor's stdio-only ACP client attach to

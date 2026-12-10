@@ -68,3 +68,12 @@ pub trait InboxTurnRunner: Send + Sync + 'static {
         envelope: &PromptEnvelope,
     ) -> Result<(), String>;
 }
+
+/// Resolves the construction spec a runtime opened on the unconfigured
+/// placeholder migrates onto once the host has a source (Go
+/// `leaveNoProvider`). Owned by the composition root, which is the only
+/// layer that can read configuration; `None` leaves the placeholders as
+/// they are.
+pub trait ProviderSpecResolver: Send + Sync + 'static {
+    fn runtime_spec(&self) -> Option<crate::hub::RuntimeSpec>;
+}
