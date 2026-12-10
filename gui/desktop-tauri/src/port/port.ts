@@ -13,7 +13,9 @@ export type { DeliveryFault };
 export type { Attachment, DroppedRef, KeptText };
 import type { Adjudications } from "./adjudication";
 import type { BackupApplyResult, BackupCategory, BackupFileCatalog, BackupFileExport, BackupPlan } from "./backup";
+import type { ConfigImportPlan, ConfigImportResult, ConfigImportSources } from "./config_import";
 export type * from "./backup";
+export type * from "./config_import";
 export type { AdjudicationEntry, AdjudicationState, Adjudications } from "./adjudication";
 import type { HookCatalog, HookDryRun, HookEntry, HookEventInfo, HookSource } from "./hook";
 import type { CapabilityScope, McpCatalog, McpDraft, McpDraftServer, McpEntry, McpInstallResult, McpInstallScope, McpLoad, McpRisk, McpTool, ScopeLayer } from "./mcp";
@@ -471,6 +473,11 @@ export interface AgentPort extends RunningWorkPort, MemoryHoldPort, WorkspacePre
   exportBackupFile(categories: BackupCategory[], passphrase: string): Promise<BackupFileExport>;
   previewBackupFile(file: string, passphrase: string): Promise<BackupPlan>;
   applyBackupFile(planId: string, items: string[], consented: string[]): Promise<BackupApplyResult>;
+  // The older installs this machine holds, what one of them would bring in, and
+  // the run itself. Only names, categories and counts cross either way.
+  configImportSources(): Promise<ConfigImportSources>;
+  configImportPlan(source: string, only?: string[]): Promise<ConfigImportPlan>;
+  runConfigImport(source: string, only?: string[]): Promise<ConfigImportResult>;
   // A report becomes public only if the maintainers file it as an issue.
   // Refusals carry feedback.* codes; only feedback.offline is safe to retry
   // with the same idempotencyKey. A reply has no key and is never retried by
