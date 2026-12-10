@@ -11,6 +11,7 @@ use axum::routing::get;
 
 use crate::router::RouterState;
 
+pub(crate) mod check;
 pub(crate) mod edit;
 pub(crate) mod listing;
 pub(crate) mod presets;
@@ -31,6 +32,7 @@ pub(crate) fn providers_routes() -> Router<RouterState> {
         .merge(probe::routes())
         .merge(presets::routes())
         .merge(edit::routes())
+        .merge(check::routes())
 }
 
 pub(crate) async fn wrong_method() -> Response {
