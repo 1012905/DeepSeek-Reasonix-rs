@@ -4,6 +4,9 @@ import { parse, compileScript, compileTemplate } from "vue/compiler-sfc";
 import ts from "typescript";
 
 const names = ["App", "Pane", "Transcript", "Composer"] as const;
+// Props this port gained after the original surface was frozen: the machine
+// port a model pick falls back to when the host mounts no switch route.
+const added: Record<string, string[]> = { Composer: ["home"], Pane: ["home"] };
 const target = (name: string) => readFileSync(new URL(`./${name}.vue`, import.meta.url), "utf8");
 const contract = JSON.parse(readFileSync(new URL("./parity-contract.json", import.meta.url), "utf8")) as {
   attributes: Record<string, string[]>;
@@ -64,7 +67,7 @@ describe("window and conversation Vue port contracts", () => {
   for (const name of ["Composer", "Transcript", "Pane"] as const) {
     it(`${name} retains its original prop names`, () => {
       const written = name === "Pane" ? "PaneProps" : "Props";
-      expect(interfaceProps(script(name), written)).toEqual(contract.props[name]);
+      expect(interfaceProps(script(name), written)).toEqual([...contract.props[name], ...(added[name] ?? [])].sort());
     });
   }
   it("Pane keeps the reducer, history, submit, draft and decision owners", () => {
