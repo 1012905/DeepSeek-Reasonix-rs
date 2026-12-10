@@ -3,6 +3,12 @@ import type { ThemeImport, ThemePack } from "./port";
 import { t } from "../i18n";
 import { base64Of, guardUpload, UPLOAD_LIMIT_MB } from "./upload";
 
+// A pack image the window renders rather than fetches through the port layer;
+// encodeURIComponent keeps a pack id out of the CSS url() grammar.
+export function themeAssetUrl(id: string, kind: "background" | "preview"): string {
+  return `/themes/${encodeURIComponent(id)}/${kind}`;
+}
+
 // The size of the JSON body importTheme will send, which is what the kernel caps:
 // each file in padded base64 under its quoted name, or the one archive.
 export function themeBodyBytes(files: { name: string; size: number }[]): number {

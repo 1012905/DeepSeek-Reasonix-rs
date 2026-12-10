@@ -3,6 +3,7 @@ import { computed, ref, type CSSProperties } from "vue";
 import { t } from "../../../i18n";
 import { reason } from "../../../i18n/kernel";
 import type { AgentPort, ThemePack } from "../../../port/port";
+import { themeAssetUrl } from "../../../port/sse_theme";
 import { useThemeInventory } from "../../useThemeInventory";
 import StudioIcon from "../../StudioIcon.vue";
 import ThemeRemove from "../../ThemeRemove.vue";
@@ -162,7 +163,7 @@ const chosen = (e: Event) => {
             <img
               v-if="p.hasPreview && !broken[p.id]"
               class="pal-shot"
-              :src="`/themes/${encodeURIComponent(p.id)}/preview`"
+              :src="themeAssetUrl(p.id, 'preview')"
               alt=""
               loading="lazy"
               @error="preview(p)"
@@ -207,7 +208,7 @@ const chosen = (e: Event) => {
               <img
                 v-if="p.hasPreview && !broken[p.id]"
                 class="pal-shot"
-                :src="`/themes/${encodeURIComponent(p.id)}/preview`"
+                :src="themeAssetUrl(p.id, 'preview')"
                 alt=""
                 loading="lazy"
                 @error="preview(p)"

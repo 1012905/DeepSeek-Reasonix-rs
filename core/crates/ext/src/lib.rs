@@ -63,6 +63,7 @@ pub mod snapshot;
 pub mod source;
 pub mod stability;
 pub mod stale;
+pub mod theme;
 pub mod tools;
 pub mod ui;
 pub mod uihub;

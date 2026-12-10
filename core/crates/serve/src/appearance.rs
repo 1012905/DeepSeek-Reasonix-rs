@@ -427,11 +427,7 @@ async fn save_appearance(State(state): State<RouterState>, request: Request) -> 
         }
     }
 
-    let _guard = state
-        .appearance
-        .write
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
+    let _guard = state.appearance.write_lock();
     let mut config = Config::load_for_edit(&state.appearance.config_path);
     if config.unparsed().is_some() {
         return refuse::http_error(
@@ -561,11 +557,7 @@ async fn upload_wallpaper(
         );
     }
 
-    let _guard = state
-        .appearance
-        .write
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
+    let _guard = state.appearance.write_lock();
     let mut config = Config::load_for_edit(&state.appearance.config_path);
     if config.unparsed().is_some() {
         return refuse::http_error(
@@ -597,11 +589,7 @@ async fn upload_wallpaper(
 }
 
 async fn delete_wallpaper(State(state): State<RouterState>) -> Response {
-    let _guard = state
-        .appearance
-        .write
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
+    let _guard = state.appearance.write_lock();
     let mut config = Config::load_for_edit(&state.appearance.config_path);
     if config.unparsed().is_some() {
         return refuse::http_error(
@@ -730,7 +718,7 @@ fn wallpaper_too_large() -> Response {
     )
 }
 
-fn save_failed(error: &reasonix_config::SaveError) -> Response {
+pub(crate) fn save_failed(error: &reasonix_config::SaveError) -> Response {
     match error {
         reasonix_config::SaveError::LoadedFromUnparsed { message, .. } => {
             refuse::write_err(StatusCode::CONFLICT, &RefuseError::Plain(message.clone()))

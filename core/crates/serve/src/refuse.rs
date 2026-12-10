@@ -110,6 +110,16 @@ pub const REWIND_PLAN_DISABLED: &str = "rewind.plan_disabled";
 pub const MEMORY_DIRECTORY_UNREADABLE: &str = "memory.directory_unreadable";
 pub const MEMORY_FACT_UNREADABLE: &str = "memory.fact_unreadable";
 
+/// Theme pack identities (themes.go): a name that cannot address a pack, a
+/// pack this build cannot read, and a removal that did not happen. The two
+/// unported verbs say so by name instead of answering a shape that would read
+/// as a ported one.
+pub const THEME_BAD_ID: &str = "theme.bad_id";
+pub const THEME_UNREADABLE: &str = "theme.unreadable";
+pub const THEME_REMOVE_FAILED: &str = "theme.remove_failed";
+pub const THEME_IMPORT_UNPORTED: &str = "theme.import_unported";
+pub const THEME_FOLDER_UNPORTED: &str = "theme.folder_unported";
+
 /// `decodeBody` caps bodies at 64KiB (refuse_common.go:94) with real
 /// truncation semantics: the stream is read up to the cap and anything past
 /// it refuses, whatever Content-Length claimed.
