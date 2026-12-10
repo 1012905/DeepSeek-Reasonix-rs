@@ -7,6 +7,7 @@
 //! release or creates a GitHub release; it only fails when the recorded
 //! identities drift apart.
 
+use std::cmp::Ordering;
 use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
@@ -17,6 +18,16 @@ const CARGO_TOML: &str = "Cargo.toml";
 const TAURI_CONF: &str = "gui/desktop-tauri/src-tauri/tauri.conf.json";
 const NOTES_DIR: &str = "release-notes/studio";
 
+/// The renumbered releases: a note file under a retired `1.0.x` stem is that
+/// release's note, renumbered to `1.0.0-alpha.N`. Drop this table when a real
+/// `1.0.0` stable ships, or that release would read as `1.0.0-alpha.1`.
+const RETIRED_NUMBERS: [(&str, &str); 4] = [
+    ("1.0.0", "1.0.0-alpha.1"),
+    ("1.0.1", "1.0.0-alpha.2"),
+    ("1.0.2", "1.0.0-alpha.3"),
+    ("1.0.3", "1.0.0-alpha.4"),
+];
+
 /// Parse a `major.minor.patch` version tuple; prerelease/build suffixes are
 /// ignored for comparison.
 fn parse_semver(version: &str) -> Option<(u64, u64, u64)> {
@@ -26,6 +37,61 @@ fn parse_semver(version: &str) -> Option<(u64, u64, u64)> {
     let minor = parts.next()?.parse().ok()?;
     let patch = parts.next()?.parse().ok()?;
     Some((major, minor, patch))
+}
+
+fn canonical(version: &str) -> &str {
+    let trimmed = version.strip_prefix('v').unwrap_or(version);
+    RETIRED_NUMBERS
+        .iter()
+        .find(|(retired, _)| *retired == trimmed)
+        .map_or(trimmed, |(_, alpha)| *alpha)
+}
+
+fn prerelease(version: &str) -> Option<&str> {
+    let without_build = version.split('+').next().unwrap_or(version);
+    without_build.split_once('-').map(|(_, pre)| pre)
+}
+
+fn compare_prerelease(a: &str, b: &str) -> Ordering {
+    let mut left = a.split('.');
+    let mut right = b.split('.');
+    loop {
+        match (left.next(), right.next()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(x), Some(y)) => {
+                let order = match (x.parse::<u64>(), y.parse::<u64>()) {
+                    (Ok(x), Ok(y)) => x.cmp(&y),
+                    (Ok(_), Err(_)) => Ordering::Less,
+                    (Err(_), Ok(_)) => Ordering::Greater,
+                    (Err(_), Err(_)) => x.cmp(y),
+                };
+                if order != Ordering::Equal {
+                    return order;
+                }
+            }
+        }
+    }
+}
+
+/// Whether `note` sorts above `current` under semver precedence, with the
+/// retired numbering read as its alpha twin. `None` when either side is not a
+/// version, which the caller skips rather than treating as newer.
+fn newer_than(note: &str, current: &str) -> Option<bool> {
+    let note = canonical(note);
+    let current = canonical(current);
+    let core = parse_semver(note)?.cmp(&parse_semver(current)?);
+    if core != Ordering::Equal {
+        return Some(core == Ordering::Greater);
+    }
+    let order = match (prerelease(note), prerelease(current)) {
+        (None, None) => Ordering::Equal,
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (Some(x), Some(y)) => compare_prerelease(x, y),
+    };
+    Some(order == Ordering::Greater)
 }
 
 /// Pure check: return one message per drifted identity. `notes` are the
@@ -44,15 +110,12 @@ pub fn check(cargo_version: &str, tauri_version: &str, notes: &[String]) -> Vec<
         violations.push(format!("release-notes/studio/{expected} is missing"));
     }
 
-    let Some(current) = parse_semver(cargo_version) else {
+    if parse_semver(cargo_version).is_none() {
         violations.push(format!("workspace version {cargo_version} is not semver"));
         return violations;
-    };
+    }
     for note in notes {
-        let Some(note_ver) = parse_semver(note) else {
-            continue;
-        };
-        if note_ver > current {
+        if newer_than(note, cargo_version) == Some(true) {
             violations.push(format!(
                 "release notes {note}.md are newer than the workspace version {cargo_version}"
             ));
@@ -188,5 +251,27 @@ mod tests {
     fn semver_parse_handles_prerelease() {
         assert_eq!(parse_semver("1.0.0-rc.1"), Some((1, 0, 0)));
         assert!(parse_semver("not-a-version").is_none());
+    }
+
+    #[test]
+    fn a_prerelease_stem_orders_by_semver() {
+        assert_eq!(newer_than("1.0.0-alpha.10", "1.0.0-alpha.9"), Some(true));
+        assert_eq!(newer_than("1.0.0-alpha.4", "1.0.0-alpha.4.1"), Some(false));
+        assert_eq!(newer_than("2.0.0", "2.0.0-rc.1"), Some(true));
+        assert_eq!(newer_than("1.0.0-alpha.4", "1.0.0-alpha.4"), Some(false));
+        assert_eq!(newer_than("not-a-version", "1.0.0"), None);
+    }
+
+    #[test]
+    fn a_retired_note_stem_reads_as_its_alpha_twin() {
+        assert_eq!(newer_than("1.0.3", "1.0.0-alpha.4"), Some(false));
+        assert_eq!(newer_than("1.0.3", "1.0.0-alpha.5"), Some(false));
+        assert_eq!(newer_than("1.0.3", "1.0.0-alpha.3"), Some(true));
+    }
+
+    #[test]
+    fn the_renumbered_line_passes_its_own_gate() {
+        let notes = ["1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.0.0-alpha.4"].map(String::from);
+        assert!(check("1.0.0-alpha.4", "1.0.0-alpha.4", &notes).is_empty());
     }
 }

@@ -2,7 +2,7 @@
 owner: @SivanCola
 backup: @esengine
 status: active
-reviewed: 2026-12-06
+reviewed: 2026-12-11
 ---
 
 # Auto-update
@@ -17,9 +17,13 @@ retired Go client's index.
 
 - Auto-update is on by default, but it only applies to the Rust client from
   this release onward.
-- The jump from the retired `0.3.0` Go build to the `1.0.0` Rust release stays manual: the
+- The jump from the retired `0.3.0` Go build to the `1.0.0-alpha.1` Rust release stays manual: the
   application identifier changed, so an automatic upgrade would install a
   second application rather than replace the first.
+- The refactor line publishes `1.0.0-alpha.N` and no `1.0.0` stable until it is
+  ready. The releases formerly numbered `1.0.0` to `1.0.3` are now
+  `1.0.0-alpha.1` to `1.0.0-alpha.4`; an install still reporting a retired
+  number compares as its alpha twin, so it is offered the next alpha.
 - The first check runs about 30 seconds after startup (after the first
   screen), then repeats on a 6-hour interval.
 - The interval can be changed or the checker turned off in settings. When
@@ -33,8 +37,13 @@ retired Go client's index.
 The only catalog the Rust client reads is:
 
 ```
-https://github.com/1012905/DeepSeek-Reasonix-rs/releases/latest/download/latest.json
+https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-update-catalog/latest.json
 ```
+
+That is a fixed channel release, not GitHub's `latest`: a prerelease never
+takes the `latest` slot, so a line that publishes only `1.0.0-alpha.N` would
+otherwise leave the client with no catalog it can reach. The channel release
+carries the catalog alone and is never marked latest.
 
 Artifact URLs are dialed only when their host is on the allow-list:
 
@@ -45,6 +54,33 @@ Artifact URLs are dialed only when their host is on the allow-list:
 Everything else is refused at the boundary before bytes are read. Plain HTTP
 is rejected except for an explicit loopback drill mode that production never
 enables.
+
+### Redirect policy
+
+GitHub answers a release asset with a redirect to a signed host, so the update
+client follows a chain rather than failing on the first 302. Every hop is
+re-checked; it is never trusted because the request before it was allowed.
+
+- At most 3 hops. A longer chain fails as `update.redirect_refused`, and a
+  client that stops at the bound has read no body from the fourth URL.
+- Each hop re-reads the same host allow-list and still requires HTTPS with no
+  credentials and no port, so a redirect cannot reach a host, scheme, or port
+  the catalog URL could not.
+- A `Location` that is missing, unparseable, or relative to the base directory
+  is refused with its own reason. An absolute URL and a server path are joined
+  as written.
+- A chain that returns to a URL it already requested is reported as a loop,
+  which is a different answer from the hop bound.
+- `If-None-Match` is dropped when a hop changes host: a conditional header
+  describes the body the answered host holds, and carrying it elsewhere can
+  return 304 for bytes no fetch in the chain ever had.
+- A drill mirror may redirect only to itself, because its address is plain HTTP
+  on a port and no release host is.
+- A refusal names the reason and never quotes the target: a GitHub `Location`
+  carries a signed query, and that query is a bearer credential while it holds.
+
+Only this update client follows redirects. No other outbound path in the
+kernel changed.
 
 ### Verification order
 
@@ -113,14 +149,14 @@ The update catalog is generated after signing:
 
   ```json
   {
-    "version": "1.0.0",
-    "notes": "https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-v1.0.0/notes.md",
+    "version": "1.0.0-alpha.4",
+    "notes": "https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-v1.0.0-alpha.4/notes.md",
     "pub_date": "2026-12-07T00:00:00Z",
     "platforms": {
       "windows-x86_64": {
-        "url": "https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-v1.0.0/ReasonixStudio-windows-amd64-installer.exe",
+        "url": "https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-v1.0.0-alpha.4/ReasonixStudio-windows-amd64-installer.exe",
         "sha256": "<64-hex>",
-        "signature": "https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-v1.0.0/ReasonixStudio-windows-amd64-installer.exe.minisig",
+        "signature": "https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-v1.0.0-alpha.4/ReasonixStudio-windows-amd64-installer.exe.minisig",
         "size": 0
       }
     }
@@ -136,14 +172,14 @@ The update catalog is generated after signing:
 
 A post-publish self-check re-reads the published assets:
 
-- `latest.json` parses and reports the release version.
-- `versions.json` returns `404`.
+- The channel's `latest.json` parses and reports the release version.
+- The channel's `versions.json` returns `404`.
 
 ## The two manifests: why `versions.json` is deliberately not published
 
 There are two update clients in this project's history:
 
-- **New Rust client** reads `latest.json` on the latest release. That is the
+- **New Rust client** reads `latest.json` on the update channel release. That is the
   catalog this updater consumes.
 - **Retired Go client** (`0.3.0` and earlier) reads `versions.json`, an
   index of published versions and per-version manifests. That index was the

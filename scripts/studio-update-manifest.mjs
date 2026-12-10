@@ -4,7 +4,7 @@
 //
 // Schema (frozen for the Rust updater):
 // {
-//   "version": "1.0.0",
+//   "version": "1.0.0-alpha.4",
 //   "notes": "<notes.md release asset URL>",
 //   "pub_date": "<UTC RFC3339>",
 //   "platforms": {
@@ -12,9 +12,9 @@
 //   }
 // }
 //
-// This catalog is read only by the new Rust client at
-// `releases/latest/download/latest.json`. The retired Go client's
-// `versions.json` index is a separate file and is NOT produced here.
+// This catalog is read only by the new Rust client, which fetches it from the
+// update channel release the workflow also uploads it to. The retired Go
+// client's `versions.json` index is a separate file and is NOT produced here.
 //
 // Usage:
 //   node scripts/studio-update-manifest.mjs <dist-dir> <version> <tag> <notes-url> <out>

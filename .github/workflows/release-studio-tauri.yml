@@ -4,10 +4,10 @@ run-name: Release Studio ${{ github.ref_name }}
 # Studio's release line: a studio-v* tag builds the Tauri shell around the Rust
 # host on each platform, minisign-signs every artifact with the key whose public
 # half is compiled into the client, and publishes the new Rust client's update
-# catalog as `latest.json` on the release. The retired Go client's
-# `versions.json` index is deliberately NOT published: an old client that
-# cannot read its index stops at a read error instead of auto-upgrading onto a
-# new application identifier. Check-only: nothing here installs automatically.
+# catalog as `latest.json` on the release and on the update channel. The retired
+# Go client's `versions.json` index is deliberately NOT published: an old client
+# that cannot read its index stops at a read error instead of auto-upgrading onto
+# a new application identifier. Check-only: nothing here installs automatically.
 on:
   push:
     tags: ['studio-v*']
@@ -242,6 +242,10 @@ jobs:
       TAG: ${{ needs.resolve.outputs.tag }}
       VERSION: ${{ needs.resolve.outputs.version }}
       CANDIDATE: ${{ needs.resolve.outputs.candidate }}
+      # Where the client reads its catalog from. Not GitHub's `latest` release:
+      # a prerelease never takes that slot, so an alpha-only line would publish
+      # a catalog nothing can reach.
+      CATALOG_TAG: studio-update-catalog
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -338,6 +342,23 @@ jobs:
           fi
           echo "$TAG published"
 
+      # The channel release carries the catalog and nothing else, and is never
+      # marked latest: the stable badge stays with whatever release holds it.
+      - name: Publish the update catalog on the channel release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "$CATALOG_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$CATALOG_TAG" dist/latest.json --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$CATALOG_TAG" dist/latest.json --repo "$GITHUB_REPOSITORY" \
+              --title "Reasonix Studio update catalog" \
+              --notes "The update catalog the Rust client reads, written by the Studio release pipeline. Not a download." \
+              --prerelease --latest=false
+          fi
+          echo "$CATALOG_TAG carries latest.json for $TAG"
+
       - name: Post-publish catalog self-check
         env:
           GH_TOKEN: ${{ github.token }}
@@ -345,12 +366,12 @@ jobs:
           VERSION: ${{ needs.resolve.outputs.version }}
         run: |
           set -euo pipefail
-          latest="https://github.com/$REPO/releases/latest/download/latest.json"
-          legacy_index="https://github.com/$REPO/releases/latest/download/versions.json"
+          latest="https://github.com/$REPO/releases/download/$CATALOG_TAG/latest.json"
+          legacy_index="https://github.com/$REPO/releases/download/$CATALOG_TAG/versions.json"
           # latest.json must parse and report this release's version.
           curl -fsSL "$latest" -o "$RUNNER_TEMP/latest.json"
           node scripts/validate-studio-update-manifest.mjs "$RUNNER_TEMP/latest.json" "${VERSION#v}"
-          # The retired Go client's index must NOT be published: a 404 keeps
+          # The retired Go client's index must NOT ride the channel: a 404 keeps
           # old clients from auto-upgrading onto the new application identifier.
           # Redirects are followed: a missing asset answers 302 to its own path
           # first, and only the followed request lands on the 404.
@@ -359,4 +380,4 @@ jobs:
             echo "::error::versions.json must 404, got HTTP $code"
             exit 1
           fi
-          echo "self-check ok: latest.json=$VERSION, versions.json=404"
+          echo "self-check ok: $CATALOG_TAG latest.json=$VERSION, versions.json=404"

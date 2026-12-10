@@ -36,6 +36,7 @@ export function failureCopy(p: UpdateProgress, current: string): FailureCopy {
         manual: true,
       };
     case "update.host_rejected":
+    case "update.redirect_refused":
     case "update.too_large":
       return {
         title: t("about.downloading_v_was_interrupted", { v }),
