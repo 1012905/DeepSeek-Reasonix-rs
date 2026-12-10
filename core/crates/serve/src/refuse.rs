@@ -41,6 +41,19 @@ pub const WORKSPACE_LIMIT_REACHED: &str = "workspace.limit_reached";
 pub const WORKSPACE_FOLDER_MISSING: &str = "workspace.folder_missing";
 /// No workspace is open in this build, so a session has nowhere to open in.
 pub const WORKSPACE_NONE: &str = "workspace.none";
+/// The workspace a request named is not one this hub lists, so it has no
+/// session directory to import into (hub_tree.go:308).
+pub const WORKSPACE_UNKNOWN: &str = "workspace.unknown";
+/// The legacy data folder a request named is absent, is not a directory, or
+/// cannot be listed; nothing was read from it.
+pub const IMPORT_SOURCE_UNREADABLE: &str = "session.import_source_unreadable";
+/// The destination already holds the conversation the import was carrying.
+pub const IMPORT_EXISTS: &str = "session.import_exists";
+/// A native session archive that is not one, or is a version this build does
+/// not read (composition_archive.go:88-93).
+pub const ARCHIVE_INVALID: &str = "session.archive_invalid";
+pub const ARCHIVE_UNSUPPORTED: &str = "session.archive_unsupported";
+pub const ARCHIVE_TOO_LARGE: &str = "session.archive_too_large";
 
 /// Codes this slice's routes and gates answer with; each is contract-stable
 /// like the block above.
