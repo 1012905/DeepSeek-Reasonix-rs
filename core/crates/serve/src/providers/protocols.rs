@@ -113,6 +113,16 @@ pub(crate) fn supports_stateful_continuation(kind: &str) -> bool {
     catalog(kind).is_some_and(|entry| entry.kind == "responses")
 }
 
+/// Whether a probe that answered `found` is consistent with the wire `declared`
+/// records. Sharing a listing shape is the whole test: a Responses source
+/// answering the OpenAI listing is not a change (Go `ProtocolAnswerMatches`).
+pub(crate) fn answers_match(declared: &str, found: &str) -> bool {
+    match (catalog(declared), catalog(found)) {
+        (Some(declared), Some(found)) => declared.discovery == found.discovery,
+        _ => false,
+    }
+}
+
 fn catalog(kind: &str) -> Option<&'static ProtocolView> {
     let resolved = resolve_kind(kind);
     CATALOG.iter().find(|entry| entry.kind == resolved)

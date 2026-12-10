@@ -62,6 +62,8 @@ mod tests {
         "/providers/edit",
         "/providers/remove",
         "/providers/display-name",
+        "/providers/check",
+        "/providers/health/settings",
         "/rt/{id}/",
         "/rt/{id}/{*rest}",
         // Per-runtime, mounted under the runtime prefix.
