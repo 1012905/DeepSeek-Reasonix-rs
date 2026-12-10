@@ -17,6 +17,8 @@ reasonix-core = { workspace = true }
 reasonix-agent = { workspace = true }
 # [secrets] arms the read-tool denylists at boot (Go build.go:230).
 reasonix-tools = { workspace = true }
+# The updater's redirect decisions read one guard with every other download.
+reasonix-safety = { workspace = true }
 reasonix-session = { workspace = true }
 # The provider descriptor `/balance` and the boot pricing slice resolve.
 reasonix-provider = { workspace = true }

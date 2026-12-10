@@ -72,6 +72,16 @@ test("restoring puts the original row back and clears the withdrawal", () => {
   assert.equal("reason" in back.json.versions[1], false);
 });
 
+test("a restored prerelease sorts below its release and by numeric identifier", () => {
+  const file = catalog("1.0.0-alpha.4", "1.0.0-alpha.10", "1.0.0");
+  const gone = run(withdrawScript, file, "1.0.0-alpha.10", "bad", AT);
+  const mid = path.join(mkdtempSync(path.join(tmpdir(), "wd-")), "c.json");
+  writeFileSync(mid, JSON.stringify(gone.json));
+  const back = run(withdrawScript, mid, "--restore", "1.0.0-alpha.10", AT);
+  assert.equal(back.status, 0, back.stderr);
+  assert.deepEqual(names(back.json.versions), ["1.0.0", "1.0.0-alpha.10", "1.0.0-alpha.4"]);
+});
+
 test("publishing a later release keeps the withdrawn list and never revives a withdrawn version", () => {
   const file = catalog("2.36.0", "2.37.0");
   const gone = run(withdrawScript, file, "2.36.0", "bad", AT);
