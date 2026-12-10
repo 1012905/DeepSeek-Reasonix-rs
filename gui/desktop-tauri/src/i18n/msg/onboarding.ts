@@ -54,4 +54,5 @@ export const ONBOARDING: Messages = {
   "onboarding.each_conversation_can_switch": { zh: "每个会话都能在输入框里临时换模型；这里只定默认。", en: "Any conversation can switch models from the composer; this only sets the default." },
   "onboarding.continue": { zh: "继续", en: "Continue" },
   "onboarding.previous_step": { zh: "上一步", en: "Back" },
+  "onboarding.this_needs_an_open_session": { zh: "内核这边还没有打开任何会话，这一项要等会话打开之后才能做：先打开一个项目，再回来重试。", en: "No session is open on the kernel side, so this cannot be done until one is: open a project first, then try again." },
 };

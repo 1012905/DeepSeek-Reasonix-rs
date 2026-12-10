@@ -6,6 +6,7 @@ import type { Port } from "./Providers.vue";
 import { reason } from "../i18n/kernel";
 import { HttpError } from "../port/http_error";
 import { KIND_LABEL, hostOf, nameFrom, sourceNameUsable, vendorLabel } from "./vendors";
+import { failed, nextMove, type Failed } from "./onboarding/shortcuts";
 import ModelChoice, { checkedFact, clearModelCheckFacts, type ModelFact } from "./ModelChoice.vue";
 import EffortShape from "./EffortShape.vue";
 import { THINKING, parseExtraBody, parseHeaders } from "./provider_compat";
@@ -36,6 +37,8 @@ const apiKey = ref("");
 const probe = ref<ProviderProbe | null>(null);
 const preset = ref<ProviderPreset | null>(null);
 const catalog = ref<Protocol[]>([]);
+const catalogErr = ref<Failed | null>(null);
+const loadingCatalog = ref(false);
 const err = ref("");
 const errOnSave = ref(false);
 const nameErr = ref("");
@@ -57,14 +60,27 @@ const heads = ref("");
 const extra = ref("");
 const noProxy = ref(false);
 
-// The endpoint says which wires are on the table and the kernel says what
-// each one is, so neither list is written here.
-onMounted(() => {
-  props.port.protocols().then((items) => {
+// The endpoint says which wires are on the table and the kernel says what each
+// one is, so neither list is written here. A refusal is shown, never replaced by
+// a guess: a wire nobody confirmed is a wrong answer presented as a working one.
+const loadCatalog = async () => {
+  loadingCatalog.value = true;
+  catalogErr.value = null;
+  try {
+    const items = await props.port.protocols();
     catalog.value = items;
     kind.value = kind.value || (items.some((p) => p.kind === "openai") ? "openai" : items[0]?.kind ?? "");
-  }).catch(() => { catalog.value = []; });
-});
+  } catch (e) {
+    catalog.value = [];
+    catalogErr.value = failed(e);
+  } finally {
+    loadingCatalog.value = false;
+  }
+};
+
+onMounted(() => { void loadCatalog(); });
+
+const catalogNext = computed(() => nextMove(catalogErr.value?.code));
 
 const loadPresets = () => props.port.providerPresets();
 const choices = computed(() => catalog.value.map((p) => p.kind));
@@ -263,13 +279,22 @@ function uniqueName(base: string, taken: string[]): string {
     </div>
     <PresetGallery v-if="baseUrl.trim() === ''" :load="loadPresets" :on-pick="(p) => (preset = p)" :disabled="busy || checkingModel !== ''" />
     <div class="fields">
-      <label class="grow">
+      <label v-if="!catalogErr" class="grow">
         <span>{{ t("models.api_protocol") }}</span>
         <select :aria-label="t('models.api_protocol')" data-action="provider.draft" data-value="protocol" :value="kind" :disabled="busy || testing" @change="changeKind">
           <option v-for="k in choices" :key="k" :value="k">{{ t(KIND_LABEL[k] ?? k) }}</option>
         </select>
         <i class="tip">{{ t("models.follow_the_provider_documentation_a") }}</i>
       </label>
+      <div v-else class="grow">
+        <span>{{ t("models.api_protocol") }}</span>
+        <div class="find" data-lvl="err" role="alert">
+          <span class="t">{{ t("models.the_protocol_list_could_not_be_read") }}</span>
+          <span class="why">{{ catalogErr.text }}</span>
+          <span v-if="catalogNext" class="why">{{ t(catalogNext) }}</span>
+          <button type="button" class="act quiet" data-action="provider.protocols-retry" :disabled="loadingCatalog || busy" @click="loadCatalog">{{ t("common.retry") }}</button>
+        </div>
+      </div>
       <label class="grow">
         <span>{{ t("models.endpoint_address") }}</span>
         <input
@@ -443,8 +468,11 @@ function uniqueName(base: string, taken: string[]): string {
         <span class="t">{{ t("common.could_not_save") }}</span>
         <span class="why">{{ err }}</span>
       </div>
+      <div v-if="catalogErr" class="find" data-lvl="warn" role="status">
+        <span class="why">{{ t("models.a_source_cannot_be_added_until_the") }}</span>
+      </div>
       <div class="acts addp-footer">
-        <button class="act" data-action="provider.add" data-primary @click="save" :aria-describedby="nameBad ? 'addp-name-rule' : undefined" :disabled="busy || composing || testing || picked.length === 0 || name.trim() === '' || nameBad || kind === '' || baseUrl.trim() === '' || extraBad">
+        <button class="act" data-action="provider.add" data-primary @click="save" :aria-describedby="nameBad ? 'addp-name-rule' : undefined" :disabled="busy || composing || testing || !!catalogErr || picked.length === 0 || name.trim() === '' || nameBad || kind === '' || baseUrl.trim() === '' || extraBad">
           {{ t(busy ? "common.saving" : "common.add_source") }}
         </button>
         <button class="act" @click="onCancel" :disabled="busy || testing">{{ t("common.cancel") }}</button>
