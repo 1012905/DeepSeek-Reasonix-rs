@@ -1026,3 +1026,100 @@ fn explicit_report_type_is_public_and_defaultable() {
     let report = LegacyReport::default();
     assert!(report.skipped.is_empty());
 }
+
+#[test]
+fn an_imported_native_session_carries_its_payload_directories() {
+    let (_root, src, global, _workspace, _project) = fixture();
+    let source = src.join("chat.jsonl");
+    let native = Session::new("");
+    native.add(Message {
+        role: Role::USER,
+        content: "with payloads".into(),
+        ..Default::default()
+    });
+    native.save(source.to_str().unwrap()).unwrap();
+    write(&src.join("chat.blobs").join("sha-1"), "image-bytes");
+    write(
+        &src.join("chat.outputs").join("call_1.txt"),
+        "spilled output",
+    );
+
+    let result = import_legacy_sessions_from_explicit_dir(&src, &global, None).unwrap();
+
+    assert_eq!(result.imported, 1);
+    assert_eq!(
+        read(&global.join("chat.blobs").join("sha-1")),
+        "image-bytes"
+    );
+    assert_eq!(
+        read(&global.join("chat.outputs").join("call_1.txt")),
+        "spilled output"
+    );
+    assert_eq!(read(&src.join("chat.blobs").join("sha-1")), "image-bytes");
+    assert_eq!(
+        read(&src.join("chat.outputs").join("call_1.txt")),
+        "spilled output"
+    );
+}
+
+#[test]
+fn an_imported_message_transcript_carries_its_payload_directories() {
+    let (_root, src, global, _workspace, _project) = fixture();
+    write(&src.join("chat.jsonl"), MESSAGES);
+    write(&src.join("chat.blobs").join("sha-2"), "image-bytes");
+    write(
+        &src.join("chat.outputs").join("call_1.txt"),
+        "spilled output",
+    );
+
+    let result = import_legacy_sessions_from_explicit_dir(&src, &global, None).unwrap();
+
+    assert_eq!(result.imported, 1);
+    assert_eq!(
+        read(&global.join("chat.blobs").join("sha-2")),
+        "image-bytes"
+    );
+    assert_eq!(
+        read(&global.join("chat.outputs").join("call_1.txt")),
+        "spilled output"
+    );
+}
+
+#[test]
+fn a_repeat_import_leaves_a_payload_the_destination_already_holds() {
+    let (_root, src, global, _workspace, _project) = fixture();
+    write(&src.join("chat.jsonl"), MESSAGES);
+    write(&src.join("chat.outputs").join("call_1.txt"), "from source");
+    import_legacy_sessions_from_explicit_dir(&src, &global, None).unwrap();
+    write(
+        &global.join("chat.outputs").join("call_1.txt"),
+        "already mine",
+    );
+
+    import_legacy_sessions_from_explicit_dir(&src, &global, None).unwrap();
+
+    assert_eq!(
+        read(&global.join("chat.outputs").join("call_1.txt")),
+        "already mine"
+    );
+}
+
+#[test]
+fn an_imported_native_session_writes_its_own_event_log_and_index() {
+    let (_root, src, global, _workspace, _project) = fixture();
+    let source = src.join("chat.jsonl");
+    let native = Session::new("");
+    native.add(Message {
+        role: Role::USER,
+        content: "probe".into(),
+        ..Default::default()
+    });
+    native.save(source.to_str().unwrap()).unwrap();
+    let source_log = read(&src.join("chat.events.jsonl"));
+
+    import_legacy_sessions_from_explicit_dir(&src, &global, None).unwrap();
+
+    assert!(global.join("chat.events.jsonl").exists());
+    assert!(global.join("chat.event-index.json").exists());
+    assert_eq!(read(&src.join("chat.events.jsonl")), source_log);
+}

@@ -213,6 +213,16 @@ pub(crate) fn build_router_with_auth(
             post(crate::workspace_list::move_or_place_workspace)
                 .fallback(method_not_allowed_response),
         )
+        .route(
+            "/tree/sessions/import-legacy",
+            post(crate::session_import::import_legacy_sessions)
+                .fallback(method_not_allowed_response),
+        )
+        .route(
+            "/tree/sessions/import-native",
+            post(crate::session_import::import_native_session)
+                .fallback(method_not_allowed_response),
+        )
         // Go's device routes are answered by the device gate; a request that
         // reached the kernel through the host's own boundary has no pairing to
         // report, which is what the page reads the 404 as (hub.go:549-550).
