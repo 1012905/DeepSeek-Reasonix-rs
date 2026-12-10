@@ -129,6 +129,16 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["POST"],
         path: "/tree/workspaces/move",
     },
+    CensusEntry {
+        family: "tree",
+        methods: &["POST"],
+        path: "/tree/sessions/import-legacy",
+    },
+    CensusEntry {
+        family: "tree",
+        methods: &["POST"],
+        path: "/tree/sessions/import-native",
+    },
     // per-runtime session list (sessions_list.go)
     CensusEntry {
         family: "sessions",
@@ -379,7 +389,7 @@ mod tests {
                 ("readmodels", 4),
                 ("sessions", 1),
                 ("status", 1),
-                ("tree", 4),
+                ("tree", 6),
                 ("update", 6),
                 ("wirelog", 2),
             ]
