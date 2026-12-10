@@ -16,6 +16,8 @@ pub(crate) mod probe;
 pub(crate) mod protocols;
 pub(crate) mod save;
 
+pub(crate) use listing::slot_has_key;
+
 pub(crate) fn providers_routes() -> Router<RouterState> {
     Router::new()
         .route(

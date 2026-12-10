@@ -327,6 +327,18 @@ fn apply_save(
 
     let body = std::fs::read_to_string(config_path).unwrap_or_default();
     let updated = upsert_provider_table(&body, &entry);
+    // A source the profile does not already point at becomes the one it uses,
+    // so a first save leaves the profile configured rather than still gated.
+    let updated = if config.resolve_model(&config.default_model).is_none() {
+        let reference = format!("{}/{}", entry.name, entry.default);
+        let line = format!(
+            "default_model = {}\n",
+            crate::provider_setup::toml_basic_string(&reference)
+        );
+        reasonix_config::surgery::replace_toml_top_level_field(&updated, "default_model", &line)
+    } else {
+        updated
+    };
     write_config_file(config_path, updated.as_bytes(), true)
         .map_err(|error| SaveError::StoreWrite(error.to_string()))?;
 
@@ -553,5 +565,36 @@ mod tests {
             apply_save(&config_path, &credentials_path, &draft()),
             Err(SaveError::ConfigUnreadable)
         ));
+    }
+
+    #[test]
+    fn a_first_save_points_the_profile_at_the_saved_source() {
+        let tmp = crate::test_support::tempdir();
+        let (config_path, credentials_path) = paths(&tmp);
+        apply_save(&config_path, &credentials_path, &draft()).expect("saved");
+
+        let reloaded = Config::load(std::slice::from_ref(&config_path)).expect("reloads");
+        assert_eq!(reloaded.default_model, "deepseek/pro");
+        assert_eq!(
+            reloaded
+                .resolve_model(&reloaded.default_model)
+                .map(|entry| entry.name),
+            Some("deepseek".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_save_leaves_a_profile_that_already_resolves_alone() {
+        let tmp = crate::test_support::tempdir();
+        let (config_path, credentials_path) = paths(&tmp);
+        std::fs::write(
+            &config_path,
+            "default_model = \"other/kept\"\n\n[[providers]]\nname = \"other\"\nkind = \"openai\"\nbase_url = \"https://example.test\"\nmodels = [\"kept\"]\ndefault = \"kept\"\n",
+        )
+        .expect("fixture");
+        apply_save(&config_path, &credentials_path, &draft()).expect("saved");
+
+        let reloaded = Config::load(std::slice::from_ref(&config_path)).expect("reloads");
+        assert_eq!(reloaded.default_model, "other/kept");
     }
 }
