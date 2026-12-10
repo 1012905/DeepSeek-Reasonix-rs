@@ -19,9 +19,9 @@ use reasonix_state::sessionstore::composition_archive::{
     MAX_NATIVE_ARCHIVE_BYTES, NativeArchiveError, decode_native_archive,
 };
 use reasonix_state::sessionstore::legacy_migration::{self, SkippedSession as LegacySkipped};
+use reasonix_state::sessionstore::new_session_path;
 use reasonix_state::sessionstore::session::SaveError;
 use reasonix_state::sessionstore::v4_import::{self, SkipReason as V4SkipReason, V4Placement};
-use reasonix_state::sessionstore::new_session_path;
 
 use crate::refuse::{
     ARCHIVE_INVALID, ARCHIVE_TOO_LARGE, ARCHIVE_UNSUPPORTED, IMPORT_EXISTS,
@@ -302,13 +302,7 @@ fn no_data_summary() -> String {
 fn known_workspace(state: &RouterState, asked: &str) -> Option<String> {
     let mut known = crate::workspace_list::launch_workspaces(&state.workspaces);
     known.extend(crate::workspace_list::workspaces(&state.workspaces));
-    known.extend(
-        state
-            .hub
-            .runtimes()
-            .into_iter()
-            .map(|runtime| runtime.root),
-    );
+    known.extend(state.hub.runtimes().into_iter().map(|runtime| runtime.root));
     let asked = std::path::absolute(asked).ok()?;
     known
         .into_iter()
@@ -606,7 +600,12 @@ mod tests {
     async fn a_bad_body_and_a_missing_path_answer_their_own_codes() {
         let fix = fix();
         let router = router(&fix);
-        let (status, json) = post(&router, "/tree/sessions/import-legacy", b"not json".to_vec()).await;
+        let (status, json) = post(
+            &router,
+            "/tree/sessions/import-legacy",
+            b"not json".to_vec(),
+        )
+        .await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert_eq!(json["code"], crate::refuse::BAD_BODY);
 
@@ -628,13 +627,23 @@ mod tests {
         let fix = fix();
         let router = router(&fix);
         let gone = fix.source.join("gone");
-        let (status, json) = post(&router, "/tree/sessions/import-legacy", legacy_body(&fix, &gone)).await;
+        let (status, json) = post(
+            &router,
+            "/tree/sessions/import-legacy",
+            legacy_body(&fix, &gone),
+        )
+        .await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert_eq!(json["code"], IMPORT_SOURCE_UNREADABLE);
 
         let file = fix.source.join("a-file");
         std::fs::write(&file, "x").unwrap();
-        let (status, json) = post(&router, "/tree/sessions/import-legacy", legacy_body(&fix, &file)).await;
+        let (status, json) = post(
+            &router,
+            "/tree/sessions/import-legacy",
+            legacy_body(&fix, &file),
+        )
+        .await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert_eq!(json["code"], IMPORT_SOURCE_UNREADABLE);
     }
@@ -662,8 +671,12 @@ mod tests {
     async fn a_folder_with_no_legacy_store_is_reported_unrecognised() {
         let fix = fix();
         let router = router(&fix);
-        let (status, json) =
-            post(&router, "/tree/sessions/import-legacy", legacy_body(&fix, &fix.source)).await;
+        let (status, json) = post(
+            &router,
+            "/tree/sessions/import-legacy",
+            legacy_body(&fix, &fix.source),
+        )
+        .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(json["recognised"], false);
         assert_eq!(json["imported"], 0);
@@ -679,8 +692,12 @@ mod tests {
         std::fs::write(sessions.join("chat.jsonl"), transcript).unwrap();
         let router = router(&fix);
 
-        let (status, json) =
-            post(&router, "/tree/sessions/import-legacy", legacy_body(&fix, &fix.source)).await;
+        let (status, json) = post(
+            &router,
+            "/tree/sessions/import-legacy",
+            legacy_body(&fix, &fix.source),
+        )
+        .await;
 
         assert_eq!(status, StatusCode::OK);
         assert_eq!(json["recognised"], true);
@@ -708,9 +725,18 @@ mod tests {
         )
         .unwrap();
         let router = router(&fix);
-        post(&router, "/tree/sessions/import-legacy", legacy_body(&fix, &fix.source)).await;
-        let (status, json) =
-            post(&router, "/tree/sessions/import-legacy", legacy_body(&fix, &fix.source)).await;
+        post(
+            &router,
+            "/tree/sessions/import-legacy",
+            legacy_body(&fix, &fix.source),
+        )
+        .await;
+        let (status, json) = post(
+            &router,
+            "/tree/sessions/import-legacy",
+            legacy_body(&fix, &fix.source),
+        )
+        .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(json["recognised"], true);
         assert_eq!(json["imported"], 0);
@@ -731,8 +757,12 @@ mod tests {
         std::os::unix::fs::symlink(&outside, &link).unwrap();
         let router = router(&fix);
 
-        let (status, json) =
-            post(&router, "/tree/sessions/import-legacy", legacy_body(&fix, &link)).await;
+        let (status, json) = post(
+            &router,
+            "/tree/sessions/import-legacy",
+            legacy_body(&fix, &link),
+        )
+        .await;
 
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert_eq!(json["code"], IMPORT_SOURCE_UNREADABLE);
