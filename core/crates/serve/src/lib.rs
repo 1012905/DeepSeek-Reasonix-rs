@@ -36,6 +36,7 @@ pub mod router;
 pub mod session_sweep;
 pub mod sink;
 pub mod status;
+pub mod themes;
 pub mod updater;
 pub mod wirelog;
 pub mod workspace_list;

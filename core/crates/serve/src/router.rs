@@ -236,6 +236,7 @@ pub(crate) fn build_router_with_auth(
         .fallback(route_default);
 
     routes = routes.merge(crate::appearance::appearance_routes());
+    routes = routes.merge(crate::themes::themes_routes());
     routes = routes.merge(crate::provider_setup::provider_setup_routes());
     routes = routes.merge(crate::providers::providers_routes());
 
