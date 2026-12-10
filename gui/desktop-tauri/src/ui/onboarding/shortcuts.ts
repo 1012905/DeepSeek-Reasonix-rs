@@ -72,3 +72,13 @@ export interface Failed {
 export function failed(e: unknown): Failed {
   return { text: reason(e), code: e instanceof HttpError ? e.reason?.code : undefined };
 }
+
+// Codes that name a state the person can change from this window, with the move
+// that changes it. A sentence nobody can act on is not an answer.
+const NEXT_MOVE: Record<string, string> = {
+  "hub.no_runtime_open": "onboarding.this_needs_an_open_session",
+};
+
+export function nextMove(code: string | undefined): string {
+  return code ? NEXT_MOVE[code] ?? "" : "";
+}
