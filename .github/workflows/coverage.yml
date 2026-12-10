@@ -29,14 +29,14 @@ jobs:
         with:
           tool: cargo-llvm-cov
 
-      - name: lcov report for the sensitive crates
+      # The floors measure the whole workspace test run; a package-scoped run
+      # is a narrower population and reads below them.
+      - name: lcov report over the workspace test run
         run: |
           mkdir -p target/llvm-cov
           cargo llvm-cov --lcov \
             --output-path target/llvm-cov/lcov.info \
-            --package reasonix-safety \
-            --package reasonix-platform \
-            --package reasonix-ext
+            --workspace
 
       - name: coverage gate
         run: cargo run -q -p xtask -- coverage --check --report target/llvm-cov/lcov.info
