@@ -20,6 +20,8 @@ pub mod gate;
 pub mod guard;
 pub mod inprocess;
 pub mod listen;
+pub mod machine;
+pub mod machine_settings;
 pub mod memory;
 pub mod page;
 pub mod password;
