@@ -124,6 +124,14 @@ struct ModelPriceBody {
 
 #[derive(Debug)]
 enum EditError {
+    Shape(ShapeError),
+    Wire(WireError),
+    Model(ModelError),
+    Store(StoreError),
+}
+
+#[derive(Debug)]
+enum ShapeError {
     Missing,
     NameRequired,
     NamesRequired,
@@ -131,6 +139,13 @@ enum EditError {
     DefaultNotSelected { model: String },
     KindUnsupported { kind: String },
     KindPinnedEndpoint { kind: String },
+    DisplayNameTooLong,
+    DisplayNameInvalid,
+    ExtraBodyNull { path: String },
+}
+
+#[derive(Debug)]
+enum WireError {
     BadContextWindow,
     BadMaxOutputTokens,
     BadIdleTimeout,
@@ -142,6 +157,10 @@ enum EditError {
     BadContinuation,
     BadReasoningProtocol { protocol: String },
     DefaultEffortNotListed { level: String },
+}
+
+#[derive(Debug)]
+enum ModelError {
     ModelEffortUnlisted { model: String },
     ModelDefaultEffortNotListed { model: String, level: String },
     ModelLimitsUnlisted { model: String },
@@ -150,9 +169,10 @@ enum EditError {
     BadModelPrice { model: String },
     BadPriceSource { model: String },
     ModelAliasUnlisted { model: String },
-    DisplayNameTooLong,
-    DisplayNameInvalid,
-    ExtraBodyNull { path: String },
+}
+
+#[derive(Debug)]
+enum StoreError {
     ConfigUnreadable,
     StoreWrite(String),
     Key(SaveError),
@@ -160,17 +180,26 @@ enum EditError {
 
 fn edit_error_response(error: EditError) -> Response {
     match error {
-        EditError::Missing => crate::refuse::not_found("provider", ""),
-        EditError::NameRequired => refuse_response(
+        EditError::Shape(inner) => shape_refusal(inner),
+        EditError::Wire(inner) => wire_refusal(inner),
+        EditError::Model(inner) => model_refusal(inner),
+        EditError::Store(inner) => store_refusal(inner),
+    }
+}
+
+fn shape_refusal(error: ShapeError) -> Response {
+    match error {
+        ShapeError::Missing => crate::refuse::not_found("provider", ""),
+        ShapeError::NameRequired => refuse_response(
             StatusCode::BAD_REQUEST,
             &Reason::new("provider.name_required", "a provider name is required"),
         ),
-        EditError::NamesRequired => crate::refuse::missing_field("names"),
-        EditError::NoModelsPicked => refuse_response(
+        ShapeError::NamesRequired => crate::refuse::missing_field("names"),
+        ShapeError::NoModelsPicked => refuse_response(
             StatusCode::BAD_REQUEST,
             &Reason::new("provider.no_models_picked", "pick at least one model"),
         ),
-        EditError::DefaultNotSelected { model } => refuse_response(
+        ShapeError::DefaultNotSelected { model } => refuse_response(
             StatusCode::BAD_REQUEST,
             &Reason::new(
                 "provider.default_not_selected",
@@ -178,12 +207,12 @@ fn edit_error_response(error: EditError) -> Response {
             )
             .with_param("model", model),
         ),
-        EditError::KindUnsupported { kind } => refuse_response(
+        ShapeError::KindUnsupported { kind } => refuse_response(
             StatusCode::UNPROCESSABLE_ENTITY,
             &Reason::new("provider.kind_unsupported", "unsupported provider kind")
                 .with_param("kind", kind),
         ),
-        EditError::KindPinnedEndpoint { kind } => refuse_response(
+        ShapeError::KindPinnedEndpoint { kind } => refuse_response(
             StatusCode::CONFLICT,
             &Reason::new(
                 "provider.kind_pinned_endpoint",
@@ -191,21 +220,49 @@ fn edit_error_response(error: EditError) -> Response {
             )
             .with_param("kind", kind),
         ),
-        EditError::BadContextWindow => refuse_response(
+        ShapeError::DisplayNameTooLong => refuse_response(
+            StatusCode::BAD_REQUEST,
+            &Reason::new(
+                "provider.display_name_too_long",
+                "the display name is too long",
+            )
+            .with_param("max", MAX_DISPLAY_NAME_CHARS as i64),
+        ),
+        ShapeError::DisplayNameInvalid => refuse_response(
+            StatusCode::BAD_REQUEST,
+            &Reason::new(
+                "provider.display_name_invalid",
+                "the display name contains a control character",
+            ),
+        ),
+        ShapeError::ExtraBodyNull { path } => refuse_response(
+            StatusCode::BAD_REQUEST,
+            &Reason::new(
+                "provider.extra_body_null",
+                "extra body field cannot be null",
+            )
+            .with_param("path", path),
+        ),
+    }
+}
+
+fn wire_refusal(error: WireError) -> Response {
+    match error {
+        WireError::BadContextWindow => refuse_response(
             StatusCode::BAD_REQUEST,
             &Reason::new(
                 "provider.bad_context_window",
                 "context window cannot be negative",
             ),
         ),
-        EditError::BadMaxOutputTokens => refuse_response(
+        WireError::BadMaxOutputTokens => refuse_response(
             StatusCode::BAD_REQUEST,
             &Reason::new(
                 "provider.bad_max_output_tokens",
                 "maximum output tokens cannot be negative",
             ),
         ),
-        EditError::BadIdleTimeout => refuse_response(
+        WireError::BadIdleTimeout => refuse_response(
             StatusCode::BAD_REQUEST,
             &Reason::new(
                 "provider.bad_idle_timeout",
@@ -214,14 +271,14 @@ fn edit_error_response(error: EditError) -> Response {
             .with_param("min", reasonix_provider::config::MIN_IDLE_TIMEOUT_SECONDS)
             .with_param("max", reasonix_provider::config::MAX_IDLE_TIMEOUT_SECONDS),
         ),
-        EditError::BalanceUrlInvalid => refuse_response(
+        WireError::BalanceUrlInvalid => refuse_response(
             StatusCode::BAD_REQUEST,
             &Reason::new(
                 "provider.balance_url_invalid",
                 "the balance address must be an http or https URL",
             ),
         ),
-        EditError::BalanceFormatUnknown { format } => refuse_response(
+        WireError::BalanceFormatUnknown { format } => refuse_response(
             StatusCode::BAD_REQUEST,
             &Reason::new(
                 "provider.balance_format_unknown",
@@ -230,7 +287,7 @@ fn edit_error_response(error: EditError) -> Response {
             .with_param("format", format)
             .with_param("formats", BALANCE_FORMATS.to_vec()),
         ),
-        EditError::BillingModeUnknown => refuse_response(
+        WireError::BillingModeUnknown => refuse_response(
             StatusCode::BAD_REQUEST,
             &Reason::new(
                 "provider.billing_mode_unknown",
@@ -238,24 +295,24 @@ fn edit_error_response(error: EditError) -> Response {
             )
             .with_param("modes", BILLING_MODES.to_vec()),
         ),
-        EditError::NoWebSearchWire => refuse_response(
+        WireError::NoWebSearchWire => refuse_response(
             StatusCode::BAD_REQUEST,
             &Reason::new(
                 "provider.no_websearch_wire",
                 "this protocol has no wire format for a provider-executed web search",
             ),
         ),
-        EditError::NoContinuation => refuse_response(
+        WireError::NoContinuation => refuse_response(
             StatusCode::BAD_REQUEST,
             &Reason::new(
                 "provider.no_continuation",
                 "this protocol carries no stored state between turns",
             ),
         ),
-        EditError::BadContinuation => {
+        WireError::BadContinuation => {
             crate::refuse::bad_value("continuation", &["auto", "stateful", "stateless"])
         }
-        EditError::BadReasoningProtocol { protocol } => refuse_response(
+        WireError::BadReasoningProtocol { protocol } => refuse_response(
             StatusCode::BAD_REQUEST,
             &Reason::new(
                 "provider.bad_reasoning_protocol",
@@ -263,7 +320,7 @@ fn edit_error_response(error: EditError) -> Response {
             )
             .with_param("protocol", protocol),
         ),
-        EditError::DefaultEffortNotListed { level } => refuse_response(
+        WireError::DefaultEffortNotListed { level } => refuse_response(
             StatusCode::BAD_REQUEST,
             &Reason::new(
                 "provider.default_effort_not_listed",
@@ -271,7 +328,12 @@ fn edit_error_response(error: EditError) -> Response {
             )
             .with_param("level", level),
         ),
-        EditError::ModelEffortUnlisted { model } => refuse_response(
+    }
+}
+
+fn model_refusal(error: ModelError) -> Response {
+    match error {
+        ModelError::ModelEffortUnlisted { model } => refuse_response(
             StatusCode::BAD_REQUEST,
             &Reason::new(
                 "provider.model_effort_unlisted",
@@ -279,7 +341,7 @@ fn edit_error_response(error: EditError) -> Response {
             )
             .with_param("model", model),
         ),
-        EditError::ModelDefaultEffortNotListed { model, level } => refuse_response(
+        ModelError::ModelDefaultEffortNotListed { model, level } => refuse_response(
             StatusCode::BAD_REQUEST,
             &Reason::new(
                 "provider.model_default_effort_not_listed",
@@ -288,7 +350,7 @@ fn edit_error_response(error: EditError) -> Response {
             .with_param("model", model)
             .with_param("level", level),
         ),
-        EditError::ModelLimitsUnlisted { model } => refuse_response(
+        ModelError::ModelLimitsUnlisted { model } => refuse_response(
             StatusCode::BAD_REQUEST,
             &Reason::new(
                 "provider.model_limits_unlisted",
@@ -296,7 +358,7 @@ fn edit_error_response(error: EditError) -> Response {
             )
             .with_param("model", model),
         ),
-        EditError::BadModelContextWindow { model } => refuse_response(
+        ModelError::BadModelContextWindow { model } => refuse_response(
             StatusCode::BAD_REQUEST,
             &Reason::new(
                 "provider.bad_model_context_window",
@@ -304,7 +366,7 @@ fn edit_error_response(error: EditError) -> Response {
             )
             .with_param("model", model),
         ),
-        EditError::ModelPricesUnlisted { model } => refuse_response(
+        ModelError::ModelPricesUnlisted { model } => refuse_response(
             StatusCode::BAD_REQUEST,
             &Reason::new(
                 "provider.model_prices_unlisted",
@@ -312,7 +374,7 @@ fn edit_error_response(error: EditError) -> Response {
             )
             .with_param("model", model),
         ),
-        EditError::BadModelPrice { model } => refuse_response(
+        ModelError::BadModelPrice { model } => refuse_response(
             StatusCode::BAD_REQUEST,
             &Reason::new(
                 "provider.bad_model_price",
@@ -320,7 +382,7 @@ fn edit_error_response(error: EditError) -> Response {
             )
             .with_param("model", model),
         ),
-        EditError::BadPriceSource { model } => refuse_response(
+        ModelError::BadPriceSource { model } => refuse_response(
             StatusCode::BAD_REQUEST,
             &Reason::new(
                 "provider.bad_price_source",
@@ -328,7 +390,7 @@ fn edit_error_response(error: EditError) -> Response {
             )
             .with_param("model", model),
         ),
-        EditError::ModelAliasUnlisted { model } => refuse_response(
+        ModelError::ModelAliasUnlisted { model } => refuse_response(
             StatusCode::BAD_REQUEST,
             &Reason::new(
                 "provider.model_alias_unlisted",
@@ -336,41 +398,23 @@ fn edit_error_response(error: EditError) -> Response {
             )
             .with_param("model", model),
         ),
-        EditError::DisplayNameTooLong => refuse_response(
-            StatusCode::BAD_REQUEST,
-            &Reason::new(
-                "provider.display_name_too_long",
-                "the display name is too long",
-            )
-            .with_param("max", MAX_DISPLAY_NAME_CHARS as i64),
-        ),
-        EditError::DisplayNameInvalid => refuse_response(
-            StatusCode::BAD_REQUEST,
-            &Reason::new(
-                "provider.display_name_invalid",
-                "the display name contains a control character",
-            ),
-        ),
-        EditError::ExtraBodyNull { path } => refuse_response(
-            StatusCode::BAD_REQUEST,
-            &Reason::new(
-                "provider.extra_body_null",
-                "extra body field cannot be null",
-            )
-            .with_param("path", path),
-        ),
-        EditError::ConfigUnreadable => refuse_response(
+    }
+}
+
+fn store_refusal(error: StoreError) -> Response {
+    match error {
+        StoreError::ConfigUnreadable => refuse_response(
             StatusCode::INTERNAL_SERVER_ERROR,
             &Reason::new(
                 "provider.config_unreadable",
                 "the user config could not be read",
             ),
         ),
-        EditError::StoreWrite(message) => crate::refuse::write_err(
+        StoreError::StoreWrite(message) => crate::refuse::write_err(
             StatusCode::INTERNAL_SERVER_ERROR,
             &crate::refuse::RefuseError::Plain(message),
         ),
-        EditError::Key(error) => save_error_response(error),
+        StoreError::Key(error) => save_error_response(error),
     }
 }
 
@@ -379,10 +423,10 @@ fn edit_error_response(error: EditError) -> Response {
 fn normalize_display_name(raw: &str) -> Result<String, EditError> {
     let trimmed = raw.trim();
     if trimmed.chars().count() > MAX_DISPLAY_NAME_CHARS {
-        return Err(EditError::DisplayNameTooLong);
+        return Err(EditError::Shape(ShapeError::DisplayNameTooLong));
     }
     if trimmed.chars().any(char::is_control) {
-        return Err(EditError::DisplayNameInvalid);
+        return Err(EditError::Shape(ShapeError::DisplayNameInvalid));
     }
     Ok(trimmed.to_owned())
 }
@@ -393,17 +437,18 @@ fn trimmed_non_empty(values: &[String]) -> Vec<String> {
 
 fn load_config(config_path: &Path) -> Result<Config, EditError> {
     if config_path.as_os_str().is_empty() {
-        return Err(EditError::ConfigUnreadable);
+        return Err(EditError::Store(StoreError::ConfigUnreadable));
     }
     if !config_path.exists() {
         return Ok(Config::builtin_defaults());
     }
-    Config::load_strict(&[config_path.to_path_buf()]).map_err(|_| EditError::ConfigUnreadable)
+    Config::load_strict(&[config_path.to_path_buf()])
+        .map_err(|_| EditError::Store(StoreError::ConfigUnreadable))
 }
 
 fn write_body(config_path: &Path, updated: String) -> Result<(), EditError> {
     write_config_file(config_path, updated.as_bytes(), true)
-        .map_err(|error| EditError::StoreWrite(error.to_string()))
+        .map_err(|error| EditError::Store(StoreError::StoreWrite(error.to_string())))
 }
 
 fn apply_edit(
@@ -413,14 +458,19 @@ fn apply_edit(
 ) -> Result<(), EditError> {
     let name = body.name.trim().to_owned();
     let config = load_config(config_path)?;
-    let mut entry = config.provider(&name).cloned().ok_or(EditError::Missing)?;
+    let mut entry = config
+        .provider(&name)
+        .cloned()
+        .ok_or(EditError::Shape(ShapeError::Missing))?;
     let models = trimmed_non_empty(&body.models);
     if models.is_empty() {
-        return Err(EditError::NoModelsPicked);
+        return Err(EditError::Shape(ShapeError::NoModelsPicked));
     }
     let default = body.default.trim().to_owned();
     if !default.is_empty() && !models.contains(&default) {
-        return Err(EditError::DefaultNotSelected { model: default });
+        return Err(EditError::Shape(ShapeError::DefaultNotSelected {
+            model: default,
+        }));
     }
 
     let base_url = body.base_url.trim().to_owned();
@@ -430,14 +480,14 @@ fn apply_edit(
     if let Some(requested) = body.kind.as_deref() {
         let kind = resolve_kind(requested);
         if !is_supported_kind(&kind) || answers_for(&kind) != answers_for(&entry.kind) {
-            return Err(EditError::KindUnsupported { kind });
+            return Err(EditError::Shape(ShapeError::KindUnsupported { kind }));
         }
         if kind != resolve_kind(&entry.kind)
             && (!entry.request_url.trim().is_empty()
                 || !entry.chat_url.trim().is_empty()
                 || entry.auth_header)
         {
-            return Err(EditError::KindPinnedEndpoint { kind });
+            return Err(EditError::Shape(ShapeError::KindPinnedEndpoint { kind }));
         }
         entry.kind = kind;
     }
@@ -475,8 +525,8 @@ fn apply_edit(
     apply_balance_fields(&mut entry, body)?;
     if let Some(extra) = body.extra_body.as_ref() {
         entry.extra_body = extra_body_from_json(extra).map_err(|error| match error {
-            ExtraBodyError::Null { path } => EditError::ExtraBodyNull { path },
-            other => EditError::StoreWrite(other.to_string()),
+            ExtraBodyError::Null { path } => EditError::Shape(ShapeError::ExtraBodyNull { path }),
+            other => EditError::Store(StoreError::StoreWrite(other.to_string())),
         })?;
     }
     apply_model_prices(&mut entry, &models, body.model_prices.as_ref())?;
@@ -491,15 +541,16 @@ fn apply_edit(
         if entry.api_key_env.trim().is_empty() {
             entry.api_key_env = free_api_key_env_for(&entry.name, &config.providers, |_| false)
                 .map_err(|_| {
-                    EditError::Key(SaveError::BadKeySlot {
+                    EditError::Store(StoreError::Key(SaveError::BadKeySlot {
                         name: entry.name.clone(),
                         slot: reasonix_config::api_key_env_for(&entry.name),
-                    })
+                    }))
                 })?;
             let text = std::fs::read_to_string(config_path).unwrap_or_default();
             write_body(config_path, upsert_provider_table(&text, &entry))?;
         }
-        store_key(credentials_path, &entry.api_key_env, key).map_err(EditError::Key)?;
+        store_key(credentials_path, &entry.api_key_env, key)
+            .map_err(|error| EditError::Store(StoreError::Key(error)))?;
     }
     Ok(())
 }
@@ -516,7 +567,7 @@ fn apply_model_aliases(
     for (model, value) in sent {
         let model = model.trim().to_owned();
         if !models.contains(&model) {
-            return Err(EditError::ModelAliasUnlisted { model });
+            return Err(EditError::Model(ModelError::ModelAliasUnlisted { model }));
         }
         next.insert(model, normalize_display_name(value)?);
     }
@@ -535,13 +586,13 @@ fn apply_model_aliases(
 fn apply_numeric_fields(entry: &mut ProviderEntry, body: &EditBody) -> Result<(), EditError> {
     if let Some(window) = body.context_window {
         if window < 0 {
-            return Err(EditError::BadContextWindow);
+            return Err(EditError::Wire(WireError::BadContextWindow));
         }
         entry.context_window = window;
     }
     if let Some(max_out) = body.max_output_tokens {
         if max_out < 0 {
-            return Err(EditError::BadMaxOutputTokens);
+            return Err(EditError::Wire(WireError::BadMaxOutputTokens));
         }
         entry.max_output_tokens = max_out;
     }
@@ -549,7 +600,7 @@ fn apply_numeric_fields(entry: &mut ProviderEntry, body: &EditBody) -> Result<()
         let min = reasonix_provider::config::MIN_IDLE_TIMEOUT_SECONDS as i64;
         let max = reasonix_provider::config::MAX_IDLE_TIMEOUT_SECONDS as i64;
         if idle != 0 && !(min..=max).contains(&idle) {
-            return Err(EditError::BadIdleTimeout);
+            return Err(EditError::Wire(WireError::BadIdleTimeout));
         }
         entry.idle_timeout_seconds = idle;
     }
@@ -566,9 +617,9 @@ fn apply_model_limits(
     };
     for model in sent.keys() {
         if !models.contains(&model.trim().to_owned()) {
-            return Err(EditError::ModelLimitsUnlisted {
+            return Err(EditError::Model(ModelError::ModelLimitsUnlisted {
                 model: model.trim().to_owned(),
-            });
+            }));
         }
     }
     for model in models {
@@ -578,9 +629,9 @@ fn apply_model_limits(
             .map(|(_, value)| value);
         let (window, max_out) = want.map_or((0, 0), |v| (v.context_window, v.max_output_tokens));
         if window < 0 {
-            return Err(EditError::BadModelContextWindow {
+            return Err(EditError::Model(ModelError::BadModelContextWindow {
                 model: model.clone(),
-            });
+            }));
         }
         let over = entry.model_overrides.entry(model.clone()).or_default();
         over.context_window = window;
@@ -600,9 +651,9 @@ fn apply_reasoning_fields(
     if let Some(raw) = body.reasoning_protocol.as_deref() {
         let (stored, recognized) = stored_reasoning_protocol(raw);
         if !recognized {
-            return Err(EditError::BadReasoningProtocol {
+            return Err(EditError::Wire(WireError::BadReasoningProtocol {
                 protocol: raw.trim().to_owned(),
-            });
+            }));
         }
         entry.reasoning_protocol = stored;
     }
@@ -617,9 +668,9 @@ fn apply_reasoning_fields(
             && !entry.supported_efforts.contains(&entry.default_effort)
         {
             if !entry.supported_efforts.is_empty() {
-                return Err(EditError::DefaultEffortNotListed {
+                return Err(EditError::Wire(WireError::DefaultEffortNotListed {
                     level: entry.default_effort.clone(),
-                });
+                }));
             }
             entry.default_effort = String::new();
         }
@@ -629,9 +680,9 @@ fn apply_reasoning_fields(
     };
     for model in sent.keys() {
         if !models.contains(&model.trim().to_owned()) {
-            return Err(EditError::ModelEffortUnlisted {
+            return Err(EditError::Model(ModelError::ModelEffortUnlisted {
                 model: model.trim().to_owned(),
-            });
+            }));
         }
     }
     for model in models {
@@ -644,10 +695,10 @@ fn apply_reasoning_fields(
             .map(|v| v.default_effort.trim().to_ascii_lowercase())
             .unwrap_or_default();
         if !default.is_empty() && !levels.contains(&default) {
-            return Err(EditError::ModelDefaultEffortNotListed {
+            return Err(EditError::Model(ModelError::ModelDefaultEffortNotListed {
                 model: model.clone(),
                 level: default,
-            });
+            }));
         }
         let over = entry.model_overrides.entry(model.clone()).or_default();
         over.supported_efforts = levels;
@@ -662,17 +713,17 @@ fn apply_reasoning_fields(
 fn apply_endpoint_switches(entry: &mut ProviderEntry, body: &EditBody) -> Result<(), EditError> {
     if let Some(on) = body.web_search {
         if !supports_server_web_search(&entry.kind) {
-            return Err(EditError::NoWebSearchWire);
+            return Err(EditError::Wire(WireError::NoWebSearchWire));
         }
         entry.web_search = Some(on);
     }
     if let Some(raw) = body.continuation.as_deref() {
         let mode = raw.trim().to_ascii_lowercase();
         if !matches!(mode.as_str(), "auto" | "stateful" | "stateless") {
-            return Err(EditError::BadContinuation);
+            return Err(EditError::Wire(WireError::BadContinuation));
         }
         if !supports_stateful_continuation(&entry.kind) {
-            return Err(EditError::NoContinuation);
+            return Err(EditError::Wire(WireError::NoContinuation));
         }
         entry.responses_stateful = None;
         entry.responses_mode = if mode == "auto" { String::new() } else { mode };
@@ -686,7 +737,7 @@ fn apply_billing_mode(entry: &mut ProviderEntry, mode: Option<&str>) -> Result<(
     };
     let mode = raw.trim();
     if !BILLING_MODES.contains(&mode) {
-        return Err(EditError::BillingModeUnknown);
+        return Err(EditError::Wire(WireError::BillingModeUnknown));
     }
     entry.billing_mode = mode.to_owned();
     Ok(())
@@ -696,7 +747,7 @@ fn apply_balance_fields(entry: &mut ProviderEntry, body: &EditBody) -> Result<()
     if let Some(raw) = body.balance_url.as_deref() {
         let trimmed = raw.trim().to_owned();
         if !trimmed.is_empty() && !is_http_url(&trimmed) {
-            return Err(EditError::BalanceUrlInvalid);
+            return Err(EditError::Wire(WireError::BalanceUrlInvalid));
         }
         entry.balance_url = trimmed.clone();
         if trimmed.is_empty() {
@@ -706,7 +757,7 @@ fn apply_balance_fields(entry: &mut ProviderEntry, body: &EditBody) -> Result<()
     if let Some(raw) = body.balance_format.as_deref() {
         let format = raw.trim().to_owned();
         if !format.is_empty() && !BALANCE_FORMATS.contains(&format.as_str()) {
-            return Err(EditError::BalanceFormatUnknown { format });
+            return Err(EditError::Wire(WireError::BalanceFormatUnknown { format }));
         }
         entry.balance_format = format;
     }
@@ -734,9 +785,9 @@ fn apply_model_prices(
     };
     for model in sent.keys() {
         if !models.contains(&model.trim().to_owned()) {
-            return Err(EditError::ModelPricesUnlisted {
+            return Err(EditError::Model(ModelError::ModelPricesUnlisted {
                 model: model.trim().to_owned(),
-            });
+            }));
         }
     }
     for model in models {
@@ -749,15 +800,15 @@ fn apply_model_prices(
             continue;
         };
         if want.input < 0.0 || want.output < 0.0 || want.cache_hit < 0.0 {
-            return Err(EditError::BadModelPrice {
+            return Err(EditError::Model(ModelError::BadModelPrice {
                 model: model.clone(),
-            });
+            }));
         }
         let source = want.source_url.trim();
         if !source.is_empty() && !is_http_url(source) {
-            return Err(EditError::BadPriceSource {
+            return Err(EditError::Model(ModelError::BadPriceSource {
                 model: model.clone(),
-            });
+            }));
         }
         entry.prices.insert(
             model.clone(),
@@ -791,13 +842,16 @@ struct RenameBody {
 fn apply_rename(config_path: &Path, body: &RenameBody) -> Result<(), EditError> {
     let names = trimmed_non_empty(&body.names);
     if names.is_empty() {
-        return Err(EditError::NamesRequired);
+        return Err(EditError::Shape(ShapeError::NamesRequired));
     }
     let label = normalize_display_name(&body.display_name)?;
     let config = load_config(config_path)?;
     let mut entries: Vec<ProviderEntry> = Vec::with_capacity(names.len());
     for name in &names {
-        let entry = config.provider(name).cloned().ok_or(EditError::Missing)?;
+        let entry = config
+            .provider(name)
+            .cloned()
+            .ok_or(EditError::Shape(ShapeError::Missing))?;
         entries.push(entry);
     }
     let mut text = std::fs::read_to_string(config_path).unwrap_or_default();
@@ -831,7 +885,7 @@ struct RemovalView {
 fn apply_remove(config_path: &Path, body: &RemoveBody) -> Result<RemovalView, EditError> {
     let name = body.name.trim().to_owned();
     if name.is_empty() {
-        return Err(EditError::NameRequired);
+        return Err(EditError::Shape(ShapeError::NameRequired));
     }
     let config = load_config(config_path)?;
     if config.provider(&name).is_none() {
@@ -978,7 +1032,7 @@ async fn edit(State(state): State<RouterState>, request: Request<Body>) -> Respo
     let name = body.name.trim().to_owned();
     match apply_edit(&state.config_path, &state.credentials_path, &body) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(EditError::Missing) => crate::refuse::not_found("provider", &name),
+        Err(EditError::Shape(ShapeError::Missing)) => crate::refuse::not_found("provider", &name),
         Err(error) => edit_error_response(error),
     }
 }
@@ -993,7 +1047,9 @@ async fn rename(State(state): State<RouterState>, request: Request<Body>) -> Res
     }
     match apply_rename(&state.config_path, &body) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(EditError::Missing) => crate::refuse::not_found("provider", &body.names.join(", ")),
+        Err(EditError::Shape(ShapeError::Missing)) => {
+            crate::refuse::not_found("provider", &body.names.join(", "))
+        }
         Err(error) => edit_error_response(error),
     }
 }
@@ -1109,63 +1165,63 @@ mod tests {
         no_models.models = vec!["  ".to_owned()];
         assert!(matches!(
             apply_edit(&config_path, &credentials_path, &no_models),
-            Err(EditError::NoModelsPicked)
+            Err(EditError::Shape(ShapeError::NoModelsPicked))
         ));
 
         let mut bad_default = edit();
         bad_default.default = "missing".to_owned();
         assert!(matches!(
             apply_edit(&config_path, &credentials_path, &bad_default),
-            Err(EditError::DefaultNotSelected { .. })
+            Err(EditError::Shape(ShapeError::DefaultNotSelected { .. }))
         ));
 
         let mut bad_kind = edit();
         bad_kind.kind = Some("telepathy".to_owned());
         assert!(matches!(
             apply_edit(&config_path, &credentials_path, &bad_kind),
-            Err(EditError::KindUnsupported { .. })
+            Err(EditError::Shape(ShapeError::KindUnsupported { .. }))
         ));
 
         let mut bad_window = edit();
         bad_window.context_window = Some(-1);
         assert!(matches!(
             apply_edit(&config_path, &credentials_path, &bad_window),
-            Err(EditError::BadContextWindow)
+            Err(EditError::Wire(WireError::BadContextWindow))
         ));
 
         let mut bad_idle = edit();
         bad_idle.idle_timeout_seconds = Some(1_000_000);
         assert!(matches!(
             apply_edit(&config_path, &credentials_path, &bad_idle),
-            Err(EditError::BadIdleTimeout)
+            Err(EditError::Wire(WireError::BadIdleTimeout))
         ));
 
         let mut bad_balance = edit();
         bad_balance.balance_url = Some("ftp://wallet".to_owned());
         assert!(matches!(
             apply_edit(&config_path, &credentials_path, &bad_balance),
-            Err(EditError::BalanceUrlInvalid)
+            Err(EditError::Wire(WireError::BalanceUrlInvalid))
         ));
 
         let mut bad_billing = edit();
         bad_billing.billing_mode = Some("barter".to_owned());
         assert!(matches!(
             apply_edit(&config_path, &credentials_path, &bad_billing),
-            Err(EditError::BillingModeUnknown)
+            Err(EditError::Wire(WireError::BillingModeUnknown))
         ));
 
         let mut bad_web_search = edit();
         bad_web_search.web_search = Some(true);
         assert!(matches!(
             apply_edit(&config_path, &credentials_path, &bad_web_search),
-            Err(EditError::NoWebSearchWire)
+            Err(EditError::Wire(WireError::NoWebSearchWire))
         ));
 
         let mut bad_protocol = edit();
         bad_protocol.reasoning_protocol = Some("telepathy".to_owned());
         assert!(matches!(
             apply_edit(&config_path, &credentials_path, &bad_protocol),
-            Err(EditError::BadReasoningProtocol { .. })
+            Err(EditError::Wire(WireError::BadReasoningProtocol { .. }))
         ));
 
         let mut unlisted_price = edit();
@@ -1175,7 +1231,7 @@ mod tests {
         )]));
         assert!(matches!(
             apply_edit(&config_path, &credentials_path, &unlisted_price),
-            Err(EditError::ModelPricesUnlisted { .. })
+            Err(EditError::Model(ModelError::ModelPricesUnlisted { .. }))
         ));
 
         let mut null_body = edit();
@@ -1185,7 +1241,7 @@ mod tests {
         )]));
         assert!(matches!(
             apply_edit(&config_path, &credentials_path, &null_body),
-            Err(EditError::ExtraBodyNull { .. })
+            Err(EditError::Shape(ShapeError::ExtraBodyNull { .. }))
         ));
 
         assert_eq!(
@@ -1249,7 +1305,7 @@ mod tests {
                     display_name: "Whole".to_owned(),
                 },
             ),
-            Err(EditError::Missing)
+            Err(EditError::Shape(ShapeError::Missing))
         ));
         let reloaded = Config::load(std::slice::from_ref(&config_path)).expect("reloads");
         assert_eq!(
@@ -1266,7 +1322,7 @@ mod tests {
                     display_name: "line\nbreak".to_owned(),
                 },
             ),
-            Err(EditError::DisplayNameInvalid)
+            Err(EditError::Shape(ShapeError::DisplayNameInvalid))
         ));
     }
 
