@@ -92,6 +92,32 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET"],
         path: "/appearance/wallpaper/{name}",
     },
+    // themes.go: the pack list, activation, removal, and the two pack images.
+    CensusEntry {
+        family: "hub",
+        methods: &["GET", "POST"],
+        path: "/themes",
+    },
+    CensusEntry {
+        family: "hub",
+        methods: &["POST"],
+        path: "/themes/import",
+    },
+    CensusEntry {
+        family: "hub",
+        methods: &["POST"],
+        path: "/themes/folder",
+    },
+    CensusEntry {
+        family: "hub",
+        methods: &["DELETE"],
+        path: "/themes/{id}",
+    },
+    CensusEntry {
+        family: "hub",
+        methods: &["GET"],
+        path: "/themes/{id}/{asset}",
+    },
     // model sources: catalog, list, save, probe (providers.go:42-44, 47-48)
     CensusEntry {
         family: "providers",
@@ -438,14 +464,14 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: twelve families, fifty mounted
+        // The matrix this wave freezes: twelve families, sixty-four mounted
         // registrations. New families land here as their runtime slices do.
         assert_eq!(
             counts,
             vec![
                 ("commands", 6),
                 ("events", 2),
-                ("hub", 12),
+                ("hub", 17),
                 ("machine", 5),
                 ("memory", 4),
                 ("providers", 10),
