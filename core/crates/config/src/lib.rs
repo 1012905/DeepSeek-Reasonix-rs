@@ -156,7 +156,7 @@ pub use guard::{
 };
 pub use import::{
     Category, ImportError, ImportOptions, ImportReport, ItemOutcome, PlanItem, detected_sources,
-    plan_import, run_import,
+    detected_sources_in, plan_import, run_import,
 };
 pub use language::normalize_language;
 pub use legacy::{

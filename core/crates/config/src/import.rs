@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use crate::guard::{self, SchemaVerdict};
 use crate::model::Config;
-use crate::roots::RootEnv;
+use crate::roots::{RootEnv, same_path};
 use crate::support::{copy_dir, copy_file};
 
 /// Importable data category, matched by the CLI `--only` filter.
@@ -163,21 +163,33 @@ const SOURCE_DIRS: &[(&str, Category)] = &[
 /// Candidate upstream install locations on this machine, for the first-launch
 /// detector. Each entry exists only when the directory is present.
 pub fn detected_sources() -> Vec<PathBuf> {
-    let mut sources = Vec::new();
-    let binding = RootEnv::process();
+    detected_sources_in(&RootEnv::process())
+}
+
+/// Candidate upstream install locations for one binding. A real Go install
+/// lives in the OS support directory (`%APPDATA%\reasonix`, `~/Library/Application
+/// Support/reasonix`, `$XDG_CONFIG_HOME/reasonix`) as often as in `~/.reasonix`,
+/// so both are probed; an empty or absent candidate contributes nothing.
+pub fn detected_sources_in(binding: &RootEnv) -> Vec<PathBuf> {
+    let mut sources: Vec<PathBuf> = Vec::new();
+    let mut add = |path: PathBuf| {
+        if path.as_os_str().is_empty() || !path.is_dir() {
+            return;
+        }
+        if sources.iter().any(|seen| same_path(seen, &path)) {
+            return;
+        }
+        sources.push(path);
+    };
+
     let home = binding.pinned_home_dir();
     if !home.as_os_str().is_empty() {
-        let legacy = home.join(".reasonix");
-        if legacy.is_dir() {
-            sources.push(legacy);
-        }
+        add(home.join(".reasonix"));
     }
+    add(binding.legacy_os_support_dir());
     let appdata = binding.env.var("APPDATA");
     if !appdata.is_empty() {
-        let electron = PathBuf::from(appdata).join("Reasonix Studio");
-        if electron.is_dir() {
-            sources.push(electron);
-        }
+        add(PathBuf::from(appdata).join("Reasonix Studio"));
     }
     sources
 }
@@ -382,6 +394,53 @@ mod tests {
         let session = src.join("sessions").join("sess-1");
         fs::create_dir_all(&session).unwrap();
         fs::write(session.join("rec-1.jsonl"), "event").unwrap();
+    }
+
+    #[test]
+    fn a_go_install_in_the_os_support_directory_is_detected() {
+        let tmp = TempDir::new().unwrap();
+        let home = tmp.path().join("home");
+        let binding = binding_for(&home);
+        let go_home = crate::paths::user_config_dir_in(&binding.env)
+            .expect("a config directory for this binding")
+            .join("reasonix");
+        fs::create_dir_all(&go_home).unwrap();
+        fs::write(go_home.join("config.json"), "{}\n").unwrap();
+
+        let sources = detected_sources_in(&binding);
+
+        assert!(
+            sources.iter().any(|seen| same_path(seen, &go_home)),
+            "the OS support directory must be probed: {sources:?}"
+        );
+    }
+
+    #[test]
+    fn an_absent_os_support_directory_contributes_no_source() {
+        let tmp = TempDir::new().unwrap();
+        let home = tmp.path().join("home");
+        let binding = binding_for(&home);
+
+        assert!(detected_sources_in(&binding).is_empty());
+    }
+
+    #[test]
+    fn a_pinned_home_suppresses_the_os_support_probe() {
+        let tmp = TempDir::new().unwrap();
+        let home = tmp.path().join("home");
+        let mut binding = binding_for(&home);
+        let go_home = crate::paths::user_config_dir_in(&binding.env)
+            .expect("a config directory for this binding")
+            .join("reasonix");
+        fs::create_dir_all(&go_home).unwrap();
+        binding.stated_home = tmp.path().join("stated");
+
+        let sources = detected_sources_in(&binding);
+
+        assert!(
+            !sources.iter().any(|seen| same_path(seen, &go_home)),
+            "a redirected root must not reach the real install: {sources:?}"
+        );
     }
 
     #[test]
