@@ -39,6 +39,7 @@ pub mod title;
 pub mod todo_state;
 pub mod tree;
 pub mod turns;
+pub mod unconfigured;
 pub mod wallet;
 pub use reasonix_state::workspacelist;
 

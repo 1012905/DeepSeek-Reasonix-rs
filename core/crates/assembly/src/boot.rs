@@ -158,6 +158,47 @@ impl BootError {
     }
 }
 
+/// Projects the entry `reference` resolves to onto a runtime spec: the
+/// canonical ref, the model, the wire's job, its rate card, the endpoint,
+/// the credential and the wallet `/balance` reads. Answers whether a source
+/// resolved; a spec that already carries a model or a credential keeps it.
+pub(crate) fn apply_selected_model(
+    spec: &mut RuntimeSpec,
+    config: &Config,
+    reference: &str,
+) -> bool {
+    let Some(entry) = config.resolve_model(reference) else {
+        return false;
+    };
+    let selected = entry.model.clone();
+    if spec.model.trim().is_empty() {
+        spec.model = selected.clone();
+    }
+    spec.provider_ref = format!("{}/{}", entry.name, selected);
+    let descriptor = reasonix_serve::provider_meta::descriptor_for(&entry, &selected);
+    spec.answers = reasonix_serve::provider_meta::answers_for_kind(&entry.kind);
+    spec.pricing = reasonix_serve::provider_meta::rate_card_for(&descriptor);
+    if !entry.base_url.trim().is_empty() {
+        spec.endpoint = entry.base_url.trim().to_owned();
+    }
+    if spec.api_key.trim().is_empty() {
+        spec.api_key = entry.resolved_api_key.clone();
+    }
+    let balance_url = entry.balance_url.trim();
+    if !balance_url.is_empty() {
+        spec.wallet = Some(reasonix_session::hub::RuntimeWallet {
+            url: balance_url.to_owned(),
+            format: reasonix_serve::provider_meta::wallet_format(
+                balance_url,
+                &entry.balance_format,
+            ),
+            api_key: spec.api_key.clone(),
+            display_currency: config.billing.display_currency.clone(),
+        });
+    }
+    true
+}
+
 /// Runs the frozen boot sequence and returns the assembled hub open machine.
 pub fn plan(input: BootInput, probe: &BootProbe) -> Result<BootOutcome, BootError> {
     // 1. ResolveCommandLine: validate the view the cli lane handed over.
@@ -219,28 +260,7 @@ pub fn plan(input: BootInput, probe: &BootProbe) -> Result<BootOutcome, BootErro
     } else {
         spec.model.clone()
     };
-    if let Some(entry) = config.resolve_model(&reference) {
-        let selected = entry.model.clone();
-        spec.provider_ref = format!("{}/{}", entry.name, selected);
-        let descriptor = reasonix_serve::provider_meta::descriptor_for(&entry, &selected);
-        spec.answers = reasonix_serve::provider_meta::answers_for_kind(&entry.kind);
-        spec.pricing = reasonix_serve::provider_meta::rate_card_for(&descriptor);
-        if !entry.base_url.trim().is_empty() {
-            spec.endpoint = entry.base_url.trim().to_owned();
-        }
-        let balance_url = entry.balance_url.trim();
-        if !balance_url.is_empty() {
-            spec.wallet = Some(reasonix_session::hub::RuntimeWallet {
-                url: balance_url.to_owned(),
-                format: reasonix_serve::provider_meta::wallet_format(
-                    balance_url,
-                    &entry.balance_format,
-                ),
-                api_key: spec.api_key.clone(),
-                display_currency: config.billing.display_currency.clone(),
-            });
-        }
-    }
+    apply_selected_model(&mut spec, &config, &reference);
 
     // 7. AssembleToolRegistry: the per-run registry is assembled per open from
     //    the spec's policy inputs; this stage records them onto the spec.
