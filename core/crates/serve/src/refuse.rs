@@ -77,6 +77,14 @@ pub const LOCAL_RUNTIME_REQUIRED: &str = "settings.local_runtime_required";
 /// `setDefaultModel`).
 pub const SETTINGS_UNKNOWN_MODEL: &str = "settings.unknown_model";
 
+/// The config-import family's own identities (`reasonix_config::import`). The
+/// kernel's prose for a failed entry is never carried: it is an I/O sentence
+/// from a file that may hold keys.
+pub const CONFIG_IMPORT_SOURCE_UNREADABLE: &str = "config.import_source_unreadable";
+pub const CONFIG_IMPORT_DESTINATION_UNAVAILABLE: &str = "config.import_destination_unavailable";
+pub const CONFIG_IMPORT_CREDENTIAL_STORE: &str = "config.import_credential_store";
+pub const CONFIG_IMPORT_FAILED: &str = "config.import_failed";
+
 /// Codes the device gate and the window-only split answer with
 /// (device_gate.go:23-28, reach.go:13). `device.host_only` rides a 404: a
 /// frontend already reads that as a kernel with no window.
