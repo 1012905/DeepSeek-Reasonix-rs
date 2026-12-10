@@ -187,6 +187,21 @@ pub struct HubOptions {
     pub legacy_listings: Option<Arc<dyn LegacyListingsMount>>,
 }
 
+/// What one [`Hub::leave_unconfigured`] did, observed rather than assumed:
+/// the caller is told which runtimes moved and which kept their placeholder.
+#[derive(Debug)]
+pub enum LeaveUnconfigured {
+    /// No runtime sits on the placeholder, so nothing was moved (Go's
+    /// `currentModelRef != config.UnconfiguredRef` early return).
+    NothingToMove,
+    /// The host resolved no source for the reference the save wrote. Nothing
+    /// was replaced; every placeholder is still a placeholder.
+    Unresolved { model_ref: String },
+    /// One outcome per placeholder runtime, in publish order. A runtime that
+    /// could not be rebuilt keeps its placeholder and reports the refusal.
+    Moved(Vec<(RuntimeId, Result<RuntimeSummary, HubRefusal>)>),
+}
+
 impl Hub {
     /// Go `Hub.Open`: builds a runtime for the request, or refuses with
     /// the typed identity of why it could not. A session a published
@@ -422,24 +437,43 @@ impl Hub {
     }
 
     /// Go `leaveNoProvider`: rebuilds every runtime still opened on the
-    /// unconfigured placeholder against the spec the installed resolver
-    /// returns, keeping its id, workspace and transcript. A runtime that
-    /// cannot be rebuilt keeps its placeholder and reports the refusal.
-    pub fn leave_unconfigured(&self) -> Vec<(RuntimeId, Result<RuntimeSummary, HubRefusal>)> {
+    /// unconfigured placeholder onto the source `model_ref` names, keeping
+    /// its id, workspace and transcript. A runtime that already has a real
+    /// provider is left alone — anywhere else a saved provider is picked up
+    /// from disk at the next switch.
+    pub fn leave_unconfigured(&self, model_ref: &str) -> LeaveUnconfigured {
         let Some(machine) = self.machine.as_ref() else {
-            return Vec::new();
+            return LeaveUnconfigured::NothingToMove;
         };
+        let target = model_ref.trim();
+        // Go reads the current ref before it builds anything: a hub with no
+        // placeholder runtime never pays the config load.
+        let pending = self
+            .runtimes
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .any(|slot| {
+                slot.turn
+                    .as_ref()
+                    .is_some_and(|turn| !turn.provider_configured())
+            });
+        if !pending || target.is_empty() {
+            return LeaveUnconfigured::NothingToMove;
+        }
         let resolver = self
             .provider_spec
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        let Some(spec) = resolver.and_then(|resolver| resolver.runtime_spec()) else {
-            return Vec::new();
+        let spec = resolver
+            .and_then(|resolver| resolver.runtime_spec(target))
+            .filter(|spec| spec.provider_posture != ProviderPosture::Unconfigured);
+        let Some(spec) = spec else {
+            return LeaveUnconfigured::Unresolved {
+                model_ref: target.to_owned(),
+            };
         };
-        if spec.provider_posture == ProviderPosture::Unconfigured {
-            return Vec::new();
-        }
         let mut migrated = Vec::new();
         let mut runtimes = self.runtimes.write().unwrap_or_else(|e| e.into_inner());
         for slot in runtimes.iter_mut() {
@@ -461,7 +495,7 @@ impl Hub {
                 });
             migrated.push((slot.id.clone(), outcome));
         }
-        migrated
+        LeaveUnconfigured::Moved(migrated)
     }
 
     /// Go `resolveRoot`'s ported chain: the request's root, the installed

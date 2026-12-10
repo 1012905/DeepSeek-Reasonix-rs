@@ -74,6 +74,11 @@ pub trait InboxTurnRunner: Send + Sync + 'static {
 /// `leaveNoProvider`). Owned by the composition root, which is the only
 /// layer that can read configuration; `None` leaves the placeholders as
 /// they are.
+///
+/// `model_ref` is the reference the save just wrote (Go
+/// `firstModelRef`), so the runtime lands on the source the person added
+/// rather than on whatever the profile happened to point at. An empty
+/// reference resolves the profile's own default.
 pub trait ProviderSpecResolver: Send + Sync + 'static {
-    fn runtime_spec(&self) -> Option<crate::hub::RuntimeSpec>;
+    fn runtime_spec(&self, model_ref: &str) -> Option<crate::hub::RuntimeSpec>;
 }

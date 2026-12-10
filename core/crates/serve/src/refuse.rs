@@ -88,6 +88,11 @@ pub const DEVICE_PAIRING_INVALID: &str = "device.pairing_invalid";
 pub const DEVICE_MISCONFIGURED: &str = "device.misconfigured";
 pub const DEVICE_NOT_A_DEVICE: &str = "device.not_a_device";
 
+/// A source was saved but an open conversation on the placeholder could not be
+/// moved onto it (Go leaveNoProvider). The save stands; the refusal names what
+/// stayed behind.
+pub const PROVIDER_ACTIVATION_FAILED: &str = "provider.activation_failed";
+
 /// The wire log's coverage read failed (wirelog.go:82). Not "the session has
 /// no frames": that answer is a claim, and a log this handler could not read
 /// supports none.
