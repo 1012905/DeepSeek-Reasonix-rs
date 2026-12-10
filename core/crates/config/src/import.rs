@@ -366,6 +366,28 @@ pub fn run_import(
             });
             continue;
         }
+        if item.category == Category::Credentials {
+            if options.dry_run {
+                report.imported.push(item);
+                continue;
+            }
+            // A credential store that already holds the file still takes the
+            // keys it does not have, so this runs before the presence check.
+            match import_credentials_from_source(source, dest) {
+                Ok(names) if names.is_empty() => report.skipped.push(ItemOutcome {
+                    category: item.category,
+                    rel: item.rel.clone(),
+                    reason: "the credential store already holds every key".to_owned(),
+                }),
+                Ok(_) => report.imported.push(item),
+                Err(error) => report.failed.push(ItemOutcome {
+                    category: item.category,
+                    rel: item.rel.clone(),
+                    reason: error.to_string(),
+                }),
+            }
+            continue;
+        }
         if item.dest.exists() {
             report.skipped.push(ItemOutcome {
                 category: item.category,
@@ -634,6 +656,52 @@ mod tests {
         // An empty destination has nothing to snapshot, so no backup is taken;
         // the backup path itself is covered by the repeat-import test.
         assert!(report.backup.is_none());
+    }
+
+    #[test]
+    fn a_run_import_merges_credentials_into_a_store_that_already_holds_one() {
+        let tmp = TempDir::new().unwrap();
+        let src = tmp.path().join("upstream");
+        let dest_home = tmp.path().join("dest-home");
+        fs::create_dir_all(&src).unwrap();
+        seed_source(&src);
+        fs::write(
+            src.join(".env"),
+            "DEEPSEEK_API_KEY=sk-source\nFRESH_KEY=sk-fresh\n",
+        )
+        .unwrap();
+        let dest = binding_for(&dest_home);
+        let store = dest.user_credentials_path();
+        fs::create_dir_all(store.parent().unwrap()).unwrap();
+        fs::write(&store, "DEEPSEEK_API_KEY=sk-mine\n").unwrap();
+
+        let report = run_import(&src, &dest, &ImportOptions::default()).unwrap();
+
+        assert_eq!(report.failed_count(), 0);
+        let stored = credentials::parse_credential_lines(
+            &credentials::read_credential_file_lines(&store).unwrap(),
+        );
+        assert_eq!(
+            stored.get("DEEPSEEK_API_KEY").map(String::as_str),
+            Some("sk-mine"),
+            "a key the store already holds must survive the import"
+        );
+        assert_eq!(
+            stored.get("FRESH_KEY").map(String::as_str),
+            Some("sk-fresh")
+        );
+        assert!(
+            report
+                .imported
+                .iter()
+                .any(|item| item.category == Category::Credentials)
+        );
+        for outcome in report.skipped.iter().chain(report.failed.iter()) {
+            assert!(
+                !outcome.reason.contains("sk-"),
+                "a key value must never reach a report: {outcome:?}"
+            );
+        }
     }
 
     #[test]
