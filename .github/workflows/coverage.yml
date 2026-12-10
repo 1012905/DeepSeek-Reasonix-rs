@@ -31,6 +31,7 @@ jobs:
 
       - name: lcov report for the sensitive crates
         run: |
+          mkdir -p target/llvm-cov
           cargo llvm-cov --lcov \
             --output-path target/llvm-cov/lcov.info \
             --package reasonix-safety \
