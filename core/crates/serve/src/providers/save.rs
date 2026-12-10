@@ -62,7 +62,7 @@ struct SavedBody {
 /// A save refusal, mapped to a response by the handler so the fallible core
 /// never carries a `Response` in its `Err` slot.
 #[derive(Debug)]
-enum SaveError {
+pub(crate) enum SaveError {
     NameRequired,
     NameInvalid,
     KindUnsupported { kind: String },
@@ -80,7 +80,7 @@ enum SaveError {
     StoreWrite(String),
 }
 
-fn save_error_response(error: SaveError) -> Response {
+pub(crate) fn save_error_response(error: SaveError) -> Response {
     match error {
         SaveError::NameRequired => refuse_response(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -172,7 +172,7 @@ fn save_error_response(error: SaveError) -> Response {
     }
 }
 
-fn is_valid_name(name: &str) -> bool {
+pub(crate) fn is_valid_name(name: &str) -> bool {
     let mut chars = name.chars();
     let Some(first) = chars.next() else {
         return false;
@@ -182,7 +182,7 @@ fn is_valid_name(name: &str) -> bool {
         && chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-'))
 }
 
-fn dedup(values: &[String]) -> Vec<String> {
+pub(crate) fn dedup(values: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for value in values {
         let value = value.trim();
@@ -196,7 +196,7 @@ fn dedup(values: &[String]) -> Vec<String> {
 /// The credential slot this save writes to: the entry's own slot when it is
 /// being replaced, the slot another source on the same address already holds
 /// when no key was typed, else a slot nothing else claims.
-fn choose_slot(
+pub(crate) fn choose_slot(
     config: &Config,
     existing: Option<&ProviderEntry>,
     name: &str,
@@ -325,17 +325,27 @@ fn apply_save(
     }
     normalize_provider_effort_fields(&mut entry);
 
-    let body = std::fs::read_to_string(config_path).unwrap_or_default();
-    let updated = upsert_provider_table(&body, &entry);
-    write_config_file(config_path, updated.as_bytes(), true)
-        .map_err(|error| SaveError::StoreWrite(error.to_string()))?;
+    write_entry(config_path, &config, &entry)?;
 
     let key = draft.api_key.trim();
     if !key.is_empty() {
-        if credentials_path.as_os_str().is_empty() {
-            return Err(SaveError::KeyStoreUnavailable);
-        }
-        set_credential(credentials_path, &slot, key, None).map_err(|error| match error {
+        store_key(credentials_path, &slot, key)?;
+    }
+
+    Ok(SavedBody {
+        name,
+        models: entry.model_list(),
+    })
+}
+
+/// Routes one key to the secure credential store. A store this profile does
+/// not resolve is a refusal, never a silent write into the config file.
+pub(crate) fn store_key(credentials_path: &Path, slot: &str, key: &str) -> Result<(), SaveError> {
+    if credentials_path.as_os_str().is_empty() {
+        return Err(SaveError::KeyStoreUnavailable);
+    }
+    set_credential(credentials_path, slot, key, None)
+        .map_err(|error| match error {
             CredentialError::NewlineValue(_) => SaveError::BadKeyValue {
                 detail: "the API key must not contain a line break",
             },
@@ -343,13 +353,33 @@ fn apply_save(
                 detail: "the credential slot is not a usable environment variable",
             },
             other => SaveError::StoreWrite(other.to_string()),
-        })?;
-    }
+        })
+        .map(|_| ())
+}
 
-    Ok(SavedBody {
-        name,
-        models: entry.model_list(),
-    })
+/// Writes one provider table plus, when the profile points at nothing that
+/// resolves, the `default_model` that makes the source the one it uses.
+pub(crate) fn write_entry(
+    config_path: &Path,
+    config: &Config,
+    entry: &ProviderEntry,
+) -> Result<(), SaveError> {
+    let body = std::fs::read_to_string(config_path).unwrap_or_default();
+    let updated = upsert_provider_table(&body, entry);
+    // A source the profile does not already point at becomes the one it uses,
+    // so a first save leaves the profile configured rather than still gated.
+    let updated = if config.resolve_model(&config.default_model).is_none() {
+        let reference = format!("{}/{}", entry.name, entry.default);
+        let line = format!(
+            "default_model = {}\n",
+            crate::provider_setup::toml_basic_string(&reference)
+        );
+        reasonix_config::surgery::replace_toml_top_level_field(&updated, "default_model", &line)
+    } else {
+        updated
+    };
+    write_config_file(config_path, updated.as_bytes(), true)
+        .map_err(|error| SaveError::StoreWrite(error.to_string()))
 }
 
 pub(crate) async fn save(State(state): State<RouterState>, request: Request<Body>) -> Response {
@@ -553,5 +583,36 @@ mod tests {
             apply_save(&config_path, &credentials_path, &draft()),
             Err(SaveError::ConfigUnreadable)
         ));
+    }
+
+    #[test]
+    fn a_first_save_points_the_profile_at_the_saved_source() {
+        let tmp = crate::test_support::tempdir();
+        let (config_path, credentials_path) = paths(&tmp);
+        apply_save(&config_path, &credentials_path, &draft()).expect("saved");
+
+        let reloaded = Config::load(std::slice::from_ref(&config_path)).expect("reloads");
+        assert_eq!(reloaded.default_model, "deepseek/pro");
+        assert_eq!(
+            reloaded
+                .resolve_model(&reloaded.default_model)
+                .map(|entry| entry.name),
+            Some("deepseek".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_save_leaves_a_profile_that_already_resolves_alone() {
+        let tmp = crate::test_support::tempdir();
+        let (config_path, credentials_path) = paths(&tmp);
+        std::fs::write(
+            &config_path,
+            "default_model = \"other/kept\"\n\n[[providers]]\nname = \"other\"\nkind = \"openai\"\nbase_url = \"https://example.test\"\nmodels = [\"kept\"]\ndefault = \"kept\"\n",
+        )
+        .expect("fixture");
+        apply_save(&config_path, &credentials_path, &draft()).expect("saved");
+
+        let reloaded = Config::load(std::slice::from_ref(&config_path)).expect("reloads");
+        assert_eq!(reloaded.default_model, "other/kept");
     }
 }
