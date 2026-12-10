@@ -2,7 +2,7 @@
 name = "reasonix-studio"
 version = "1.0.3"
 edition = "2024"
-rust-version = "1.90"
+rust-version = "1.94"
 license = "GPL-3.0-only"
 repository = "https://github.com/1012905/DeepSeek-Reasonix-rs"
 
