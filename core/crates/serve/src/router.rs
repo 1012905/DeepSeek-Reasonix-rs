@@ -251,6 +251,7 @@ pub(crate) fn build_router_with_auth(
     routes = routes.merge(crate::provider_setup::provider_setup_routes());
     routes = routes.merge(crate::providers::providers_routes());
     routes = routes.merge(crate::machine_settings::machine_settings_routes());
+    routes = routes.merge(crate::config_import::config_import_routes());
     routes = routes.merge(crate::machine::machine_routes());
 
     if state.updater.is_some() {

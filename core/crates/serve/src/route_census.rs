@@ -162,6 +162,21 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         path: "/default-model",
     },
     CensusEntry {
+        family: "machine",
+        methods: &["GET"],
+        path: "/config-import/sources",
+    },
+    CensusEntry {
+        family: "machine",
+        methods: &["POST"],
+        path: "/config-import/plan",
+    },
+    CensusEntry {
+        family: "machine",
+        methods: &["POST"],
+        path: "/config-import/run",
+    },
+    CensusEntry {
         family: "providers",
         methods: &["GET"],
         path: "/providers/presets",
@@ -464,7 +479,7 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: twelve families, sixty-four mounted
+        // The matrix this wave freezes: twelve families, sixty-seven mounted
         // registrations. New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -472,7 +487,7 @@ mod tests {
                 ("commands", 6),
                 ("events", 2),
                 ("hub", 17),
-                ("machine", 5),
+                ("machine", 8),
                 ("memory", 4),
                 ("providers", 10),
                 ("readmodels", 4),

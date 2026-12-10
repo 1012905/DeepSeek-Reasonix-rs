@@ -14,6 +14,7 @@ pub mod bind;
 pub mod boot;
 pub mod broadcaster;
 pub mod commands;
+pub mod config_import;
 pub mod device;
 pub mod eventstream;
 pub mod gate;
