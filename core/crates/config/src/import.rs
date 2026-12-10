@@ -8,8 +8,10 @@
 //! unreadable entry is counted and skipped without aborting the rest, and data
 //! written by a newer schema version is not rewritten here.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use crate::credentials;
 use crate::guard::{self, SchemaVerdict};
 use crate::model::Config;
 use crate::roots::{RootEnv, same_path};
@@ -139,6 +141,12 @@ pub enum ImportError {
     /// The destination root could not be resolved.
     #[error("destination root: {message}")]
     DestinationUnavailable { message: String },
+    /// The credential store could not be read or written.
+    #[error("credential store: {message}")]
+    CredentialStore { message: String },
+    /// The source names something this import refuses to read through.
+    #[error("import source {path} is not a plain file inside the named directory")]
+    UnsafeSource { path: String },
 }
 
 /// Files under the source root that map to each category.
@@ -192,6 +200,60 @@ pub fn detected_sources_in(binding: &RootEnv) -> Vec<PathBuf> {
         add(PathBuf::from(appdata).join("Reasonix Studio"));
     }
     sources
+}
+
+/// Copies a source install's `.env` into this build's credential store, key by
+/// key. A key the store already holds, or one the person tombstoned, is left
+/// alone, so a repeat import writes nothing. The answer is the sorted names of
+/// the keys that were written — a value never leaves the store.
+pub fn import_credentials_from_source(
+    source: &Path,
+    dest: &RootEnv,
+) -> Result<Vec<String>, ImportError> {
+    let src = source.join(".env");
+    let meta = match std::fs::symlink_metadata(&src) {
+        Ok(meta) => meta,
+        Err(_) => return Ok(Vec::new()),
+    };
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(ImportError::UnsafeSource {
+            path: src.to_string_lossy().into_owned(),
+        });
+    }
+    let lines = credentials::read_credential_file_lines(&src).map_err(|error| {
+        ImportError::SourceUnavailable {
+            path: src.to_string_lossy().into_owned(),
+            message: error.to_string(),
+        }
+    })?;
+    let store = dest.user_credentials_path();
+    if store.as_os_str().is_empty() {
+        return Err(ImportError::DestinationUnavailable {
+            message: "credential store path could not be resolved".to_owned(),
+        });
+    }
+    let mut assignments: BTreeMap<String, String> = BTreeMap::new();
+    for (key, value) in credentials::parse_credential_lines(&lines) {
+        if value.trim().is_empty() {
+            continue;
+        }
+        if credentials::env_file_has_value(&store, &key)
+            || credentials::env_file_has_cleared_key(&store, &key)
+        {
+            continue;
+        }
+        assignments.insert(key, value);
+    }
+    if assignments.is_empty() {
+        return Ok(Vec::new());
+    }
+    let names: Vec<String> = assignments.keys().cloned().collect();
+    credentials::store_credentials_in_file(&store, &assignments).map_err(|error| {
+        ImportError::CredentialStore {
+            message: error.to_string(),
+        }
+    })?;
+    Ok(names)
 }
 
 /// Lists the entries one import would copy, filtered by category.
@@ -441,6 +503,104 @@ mod tests {
             !sources.iter().any(|seen| same_path(seen, &go_home)),
             "a redirected root must not reach the real install: {sources:?}"
         );
+    }
+
+    #[test]
+    fn source_credentials_reach_the_store_and_only_key_names_come_back() {
+        let tmp = TempDir::new().unwrap();
+        let src = tmp.path().join("go-home");
+        let dest_home = tmp.path().join("dest-home");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(
+            src.join(".env"),
+            "DEEPSEEK_API_KEY=sk-secret-one\nOTHER_KEY=sk-secret-two\n",
+        )
+        .unwrap();
+        let dest = binding_for(&dest_home);
+
+        let names = import_credentials_from_source(&src, &dest).unwrap();
+
+        assert_eq!(names, vec!["DEEPSEEK_API_KEY", "OTHER_KEY"]);
+        let store = dest.user_credentials_path();
+        assert_eq!(
+            credentials::parse_credential_lines(
+                &credentials::read_credential_file_lines(&store).unwrap()
+            )
+            .get("DEEPSEEK_API_KEY")
+            .map(String::as_str),
+            Some("sk-secret-one")
+        );
+        assert!(
+            !names.iter().any(|name| name.contains("sk-secret")),
+            "only key names may be reported"
+        );
+    }
+
+    #[test]
+    fn a_held_or_tombstoned_key_is_left_alone() {
+        let tmp = TempDir::new().unwrap();
+        let src = tmp.path().join("go-home");
+        let dest_home = tmp.path().join("dest-home");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(
+            src.join(".env"),
+            "HELD_KEY=from-source\nCLEARED_KEY=from-source\nFRESH_KEY=from-source\n",
+        )
+        .unwrap();
+        let dest = binding_for(&dest_home);
+        let store = dest.user_credentials_path();
+        fs::create_dir_all(store.parent().unwrap()).unwrap();
+        fs::write(
+            &store,
+            format!(
+                "HELD_KEY=already-mine\n{}CLEARED_KEY\n",
+                credentials::CREDENTIAL_CLEARED_PREFIX
+            ),
+        )
+        .unwrap();
+
+        let names = import_credentials_from_source(&src, &dest).unwrap();
+
+        assert_eq!(names, vec!["FRESH_KEY"]);
+        let stored = credentials::parse_credential_lines(
+            &credentials::read_credential_file_lines(&store).unwrap(),
+        );
+        assert_eq!(
+            stored.get("HELD_KEY").map(String::as_str),
+            Some("already-mine")
+        );
+        assert!(!stored.contains_key("CLEARED_KEY"));
+    }
+
+    #[test]
+    fn a_source_without_an_env_file_imports_nothing() {
+        let tmp = TempDir::new().unwrap();
+        let src = tmp.path().join("go-home");
+        fs::create_dir_all(&src).unwrap();
+        let dest = binding_for(&tmp.path().join("dest-home"));
+
+        assert!(
+            import_credentials_from_source(&src, &dest)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_env_file_is_refused() {
+        let tmp = TempDir::new().unwrap();
+        let src = tmp.path().join("go-home");
+        let outside = tmp.path().join("outside.env");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(&outside, "DEEPSEEK_API_KEY=sk-secret\n").unwrap();
+        std::os::unix::fs::symlink(&outside, src.join(".env")).unwrap();
+        let dest = binding_for(&tmp.path().join("dest-home"));
+
+        let outcome = import_credentials_from_source(&src, &dest);
+
+        assert!(matches!(outcome, Err(ImportError::UnsafeSource { .. })));
+        assert!(!dest.user_credentials_path().exists());
     }
 
     #[test]
