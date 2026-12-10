@@ -239,9 +239,10 @@ pub fn runtime_spec_for(
     spec
 }
 
-/// Re-resolves the spec a placeholder runtime migrates onto once a provider
-/// source has been saved (Go `leaveNoProvider`). The load reads the config
-/// the save just wrote; a load that fails leaves the placeholders alone.
+/// Re-resolves the spec a runtime is built from: the one an open reads as the
+/// configuration stands, and the one a placeholder runtime migrates onto once
+/// a provider source has been saved (Go `leaveNoProvider`). The load reads the
+/// config the save just wrote; a load that fails resolves nothing.
 pub struct HostProviderSpec {
     cwd: PathBuf,
     workspace_root: String,
@@ -254,14 +255,36 @@ impl HostProviderSpec {
             workspace_root,
         }
     }
+
+    fn resolve(&self, root: &str, model_ref: &str) -> Option<reasonix_session::hub::RuntimeSpec> {
+        let root = if root.trim().is_empty() {
+            self.workspace_root.as_str()
+        } else {
+            root
+        };
+        let cwd = if root.trim().is_empty() {
+            self.cwd.clone()
+        } else {
+            PathBuf::from(root)
+        };
+        let config =
+            serve::boot::load_config_with_flags(&cwd, &serve::boot::FlagOverrides::default())
+                .ok()?;
+        Some(runtime_spec_for(&config, root, model_ref))
+    }
 }
 
 impl reasonix_session::seams::ProviderSpecResolver for HostProviderSpec {
     fn runtime_spec(&self, model_ref: &str) -> Option<reasonix_session::hub::RuntimeSpec> {
-        let config =
-            serve::boot::load_config_with_flags(&self.cwd, &serve::boot::FlagOverrides::default())
-                .ok()?;
-        Some(runtime_spec_for(&config, &self.workspace_root, model_ref))
+        self.resolve("", model_ref)
+    }
+
+    fn runtime_spec_for(
+        &self,
+        root: &str,
+        model_ref: &str,
+    ) -> Option<reasonix_session::hub::RuntimeSpec> {
+        self.resolve(root, model_ref)
     }
 }
 

@@ -5,6 +5,7 @@
 //! folder it was given, and every destination is derived from the state root,
 //! so an import cannot land outside it.
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -21,7 +22,9 @@ use reasonix_state::sessionstore::composition_archive::{
 use reasonix_state::sessionstore::legacy_migration::{self, SkippedSession as LegacySkipped};
 use reasonix_state::sessionstore::new_session_path;
 use reasonix_state::sessionstore::session::SaveError;
-use reasonix_state::sessionstore::v4_import::{self, SkipReason as V4SkipReason, V4Placement};
+use reasonix_state::sessionstore::v4_import::{
+    self, SkipReason as V4SkipReason, V4Origin, V4Placement,
+};
 
 use crate::refuse::{
     ARCHIVE_INVALID, ARCHIVE_TOO_LARGE, ARCHIVE_UNSUPPORTED, IMPORT_EXISTS,
@@ -69,6 +72,29 @@ struct Source {
     dir: PathBuf,
     label: String,
     v4: bool,
+    /// 1.x Desktop's by-id store: the store itself names no workspace, so each
+    /// conversation is placed through the registry and its own header.
+    desktop: bool,
+    owners: HashMap<String, String>,
+    archived: HashSet<String>,
+}
+
+/// The 1.x Desktop registry (Go `desktop/workspace-state-v1.json`): which
+/// workspace owns each conversation, and which ones the shell had filed away.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct DesktopRegistry {
+    workspaces: HashMap<String, DesktopWorkspace>,
+    #[serde(rename = "archivedSessionIds")]
+    archived_session_ids: Vec<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct DesktopWorkspace {
+    root: String,
+    #[serde(rename = "sessionIds")]
+    session_ids: Vec<String>,
 }
 
 /// Go `importLegacySessions`: recover past conversations from a chosen 1.x
@@ -111,21 +137,43 @@ pub(crate) async fn import_legacy_sessions(
     let state_root = state.hub.paths().state_root.clone();
     let fallback = session_dir_for(&state_root, &workspace);
     let routed: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let note = |root: &Path| -> Option<PathBuf> {
+        let dir = project_session_dir(&state_root, &root.to_string_lossy())?;
+        if let Ok(mut seen) = routed.lock() {
+            let root = root.to_string_lossy().into_owned();
+            if !seen.contains(&root) {
+                seen.push(root);
+            }
+        }
+        Some(dir)
+    };
     let mut imported = 0usize;
     let mut errors = 0usize;
     let mut skipped: Vec<LegacySkipView> = Vec::new();
 
     for source in &sources {
         if source.v4 {
-            let report = v4_import::import_v4_from_routed(
-                &source.dir,
-                &fallback,
-                |_| V4Placement {
-                    dir: PathBuf::new(),
-                    known: true,
-                },
-                |_| BranchMeta::default(),
-            );
+            let archived = &source.archived;
+            let imported_as = |id: &str| desktop_start_meta(id, archived);
+            let owners = &source.owners;
+            let report = if source.desktop {
+                v4_import::import_v4_from_routed(
+                    &source.dir,
+                    &fallback,
+                    |origin: V4Origin| desktop_placement(origin, owners, &note),
+                    imported_as,
+                )
+            } else {
+                v4_import::import_v4_from_routed(
+                    &source.dir,
+                    &fallback,
+                    |_| V4Placement {
+                        dir: PathBuf::new(),
+                        known: true,
+                    },
+                    imported_as,
+                )
+            };
             match report {
                 Ok(report) => {
                     imported += report.imported;
@@ -142,16 +190,6 @@ pub(crate) async fn import_legacy_sessions(
             }
             continue;
         }
-        let note = |root: &Path| -> Option<PathBuf> {
-            let dir = project_session_dir(&state_root, &root.to_string_lossy())?;
-            if let Ok(mut seen) = routed.lock() {
-                let root = root.to_string_lossy().into_owned();
-                if !seen.contains(&root) {
-                    seen.push(root);
-                }
-            }
-            Some(dir)
-        };
         match legacy_migration::import_legacy_sessions_from_explicit_dir(
             &source.dir,
             &fallback,
@@ -377,35 +415,38 @@ fn readable_directory(picked: &str) -> Result<PathBuf, Response> {
 
 /// The session stores under a picked folder (Go
 /// `explicitLegacySessionSources`): the flat `sessions` directories and the
-/// `sessions-v4` stores of the three home spellings, plus each project's own.
-/// `desktop-sessions-v5/by-id` is not probed — that store's per-session
-/// project routing is not ported to this kernel.
+/// `sessions-v4` stores of the three home spellings, 1.x Desktop's
+/// `desktop-sessions-v5/by-id`, plus each project's own. A folder holding
+/// none of them is probed as a store itself.
 fn legacy_sources(picked: &Path) -> Vec<Source> {
     let mut out: Vec<Source> = Vec::new();
-    let mut add = |rel: PathBuf, v4: bool| {
-        let dir = picked.join(&rel);
-        let Some(dir) = confined_directory(picked, &dir) else {
-            return;
-        };
-        let holds = if v4 {
-            holds_v4_sessions(&dir)
-        } else {
-            looks_like_legacy_session_dir(&dir)
-        };
-        if !holds || out.iter().any(|seen| seen.dir == dir) {
-            return;
-        }
-        let label = dir.to_string_lossy().into_owned();
-        out.push(Source { dir, label, v4 });
-    };
     for home in ["", ".reasonix", "reasonix"] {
-        let base = if home.is_empty() {
-            PathBuf::new()
-        } else {
-            PathBuf::from(home)
-        };
-        add(base.join("sessions"), false);
-        add(base.join("sessions-v4"), true);
+        let base = PathBuf::from(home);
+        let registry = desktop_registry(picked, home);
+        add_source(
+            &mut out,
+            picked,
+            base.join("sessions"),
+            false,
+            &registry,
+            false,
+        );
+        add_source(
+            &mut out,
+            picked,
+            base.join("sessions-v4"),
+            true,
+            &registry,
+            false,
+        );
+        add_source(
+            &mut out,
+            picked,
+            base.join("desktop-sessions-v5").join("by-id"),
+            true,
+            &registry,
+            true,
+        );
         let projects = picked.join(&base).join("projects");
         let Ok(entries) = std::fs::read_dir(&projects) else {
             continue;
@@ -418,11 +459,142 @@ fn legacy_sources(picked: &Path) -> Vec<Source> {
         names.sort();
         for name in names {
             let project = base.join("projects").join(name);
-            add(project.join("sessions"), false);
-            add(project.join("sessions-v4"), true);
+            add_source(
+                &mut out,
+                picked,
+                project.join("sessions"),
+                false,
+                &registry,
+                false,
+            );
+            add_source(
+                &mut out,
+                picked,
+                project.join("sessions-v4"),
+                true,
+                &registry,
+                false,
+            );
         }
     }
+    if out.is_empty() {
+        let registry = DesktopRegistry::default();
+        add_source(&mut out, picked, PathBuf::new(), false, &registry, false);
+        add_source(&mut out, picked, PathBuf::new(), true, &registry, false);
+    }
     out
+}
+
+fn add_source(
+    out: &mut Vec<Source>,
+    picked: &Path,
+    rel: PathBuf,
+    v4: bool,
+    registry: &DesktopRegistry,
+    desktop: bool,
+) {
+    let dir = picked.join(&rel);
+    let Some(dir) = confined_directory(picked, &dir) else {
+        return;
+    };
+    let holds = if v4 {
+        holds_v4_sessions(&dir)
+    } else {
+        looks_like_legacy_session_dir(&dir)
+    };
+    if !holds || out.iter().any(|seen| seen.dir == dir) {
+        return;
+    }
+    let label = dir.to_string_lossy().into_owned();
+    out.push(Source {
+        dir,
+        label,
+        v4,
+        desktop,
+        owners: if desktop {
+            desktop_owners(registry)
+        } else {
+            HashMap::new()
+        },
+        archived: desktop_archived(registry),
+    });
+}
+
+/// Go `readDesktopRegistry`: an unreadable or malformed registry names no
+/// owners and archives nothing, so those conversations fall back to the chosen
+/// workspace and come back active.
+fn desktop_registry(picked: &Path, home: &str) -> DesktopRegistry {
+    let file = picked
+        .join(home)
+        .join("desktop")
+        .join("workspace-state-v1.json");
+    let Some(file) = confined_file(picked, &file) else {
+        return DesktopRegistry::default();
+    };
+    std::fs::read(&file)
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<DesktopRegistry>(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn desktop_owners(registry: &DesktopRegistry) -> HashMap<String, String> {
+    let mut owners = HashMap::new();
+    for workspace in registry.workspaces.values() {
+        for id in &workspace.session_ids {
+            owners.insert(id.clone(), workspace.root.clone());
+        }
+    }
+    owners
+}
+
+fn desktop_archived(registry: &DesktopRegistry) -> HashSet<String> {
+    registry
+        .archived_session_ids
+        .iter()
+        .map(|id| id.trim())
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Go `routeV4`: by the registry's workspace root, else by the working folder
+/// the conversation's own header records. A root that is known but gone falls
+/// back to the chosen workspace; no root at all is not placed and is skipped.
+fn desktop_placement(
+    origin: V4Origin,
+    owners: &HashMap<String, String>,
+    note: &dyn Fn(&Path) -> Option<PathBuf>,
+) -> V4Placement {
+    let mut root = owners
+        .get(&origin.id)
+        .map(|root| root.trim())
+        .unwrap_or_default()
+        .to_owned();
+    if root.is_empty() {
+        root = origin.cwd.trim().to_owned();
+    }
+    if root.is_empty() {
+        return V4Placement::default();
+    }
+    if !Path::new(&root).is_dir() {
+        return V4Placement {
+            dir: PathBuf::new(),
+            known: true,
+        };
+    }
+    V4Placement {
+        dir: note(Path::new(&root)).unwrap_or_default(),
+        known: true,
+    }
+}
+
+/// Go `startMeta(isArchived(...))`: a conversation the old shell had filed
+/// away lands archived, not in the everyday list.
+fn desktop_start_meta(id: &str, archived: &HashSet<String>) -> BranchMeta {
+    BranchMeta {
+        archived: archived.contains(id),
+        ..BranchMeta::default()
+    }
 }
 
 /// A candidate store, only when it is a real directory inside the picked
@@ -430,6 +602,16 @@ fn legacy_sources(picked: &Path) -> Vec<Source> {
 fn confined_directory(root: &Path, candidate: &Path) -> Option<PathBuf> {
     let metadata = std::fs::symlink_metadata(candidate).ok()?;
     if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return None;
+    }
+    let canonical = candidate.canonicalize().ok()?;
+    canonical.starts_with(root).then_some(canonical)
+}
+
+/// A candidate file, only when it is a real file inside the picked folder.
+fn confined_file(root: &Path, candidate: &Path) -> Option<PathBuf> {
+    let metadata = std::fs::symlink_metadata(candidate).ok()?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
         return None;
     }
     let canonical = candidate.canonicalize().ok()?;
@@ -864,5 +1046,158 @@ mod tests {
         std::fs::write(v4.join("abc").join("manifest.json"), "{}").unwrap();
         assert!(holds_v4_sessions(&v4));
         assert!(!holds_v4_sessions(&empty));
+    }
+
+    const DESKTOP_ID: &str = "0123456789abcdef0123456789abcdef";
+
+    fn v4_store(dir: &Path, id: &str) {
+        std::fs::create_dir_all(dir.join(id)).unwrap();
+        std::fs::write(dir.join(id).join("manifest.json"), "{}").unwrap();
+    }
+
+    /// The picked folder as the handler hands it over: already canonical.
+    fn picked_home(tmp: &tempfile::TempDir) -> PathBuf {
+        let home = tmp.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        home.canonicalize().unwrap()
+    }
+
+    #[test]
+    fn the_desktop_by_id_store_is_found_and_its_registry_is_read() {
+        let tmp = crate::test_support::tempdir();
+        let picked = picked_home(&tmp);
+        let by_id = picked
+            .join(".reasonix")
+            .join("desktop-sessions-v5")
+            .join("by-id");
+        v4_store(&by_id, DESKTOP_ID);
+        let registry = picked.join(".reasonix").join("desktop");
+        std::fs::create_dir_all(&registry).unwrap();
+        std::fs::write(
+            registry.join("workspace-state-v1.json"),
+            serde_json::json!({
+                "workspaces": {
+                    "w1": { "root": "C:/work/one", "sessionIds": [DESKTOP_ID] },
+                },
+                "archivedSessionIds": [DESKTOP_ID, "  "],
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let sources = legacy_sources(&picked);
+
+        assert_eq!(sources.len(), 1);
+        let source = &sources[0];
+        assert!(source.v4 && source.desktop);
+        assert_eq!(source.dir, by_id.canonicalize().unwrap());
+        assert_eq!(
+            source.owners.get(DESKTOP_ID).map(String::as_str),
+            Some("C:/work/one")
+        );
+        assert_eq!(source.archived.len(), 1);
+        assert!(source.archived.contains(DESKTOP_ID));
+    }
+
+    #[test]
+    fn a_registry_that_cannot_be_read_names_no_owners_and_archives_nothing() {
+        let tmp = crate::test_support::tempdir();
+        let picked = picked_home(&tmp);
+        let by_id = picked.join("desktop-sessions-v5").join("by-id");
+        v4_store(&by_id, DESKTOP_ID);
+        let registry = picked.join("desktop");
+        std::fs::create_dir_all(&registry).unwrap();
+        std::fs::write(registry.join("workspace-state-v1.json"), "not json").unwrap();
+
+        let sources = legacy_sources(&picked);
+
+        assert_eq!(sources.len(), 1);
+        assert!(sources[0].owners.is_empty());
+        assert!(sources[0].archived.is_empty());
+    }
+
+    #[test]
+    fn a_folder_holding_no_store_is_probed_as_a_store_itself() {
+        let tmp = crate::test_support::tempdir();
+        let picked = picked_home(&tmp);
+        v4_store(&picked, DESKTOP_ID);
+
+        let sources = legacy_sources(&picked);
+
+        assert_eq!(sources.len(), 1);
+        assert!(sources[0].v4);
+        assert!(!sources[0].desktop);
+    }
+
+    #[test]
+    fn a_desktop_conversation_is_placed_by_the_registry_then_by_its_own_header() {
+        let tmp = crate::test_support::tempdir();
+        let owned = tmp.path().join("owned");
+        std::fs::create_dir_all(&owned).unwrap();
+        let cwd = tmp.path().join("cwd");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let gone = tmp.path().join("gone");
+        let noted: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+        let note = |root: &Path| -> Option<PathBuf> {
+            noted.lock().unwrap().push(root.to_path_buf());
+            Some(root.join("sessions"))
+        };
+
+        let owners = HashMap::from([(DESKTOP_ID.to_owned(), owned.to_string_lossy().into_owned())]);
+        let placed = desktop_placement(
+            V4Origin {
+                id: DESKTOP_ID.to_owned(),
+                cwd: cwd.to_string_lossy().into_owned(),
+            },
+            &owners,
+            &note,
+        );
+        assert_eq!(placed.dir, owned.join("sessions"));
+        assert!(placed.known);
+
+        let placed = desktop_placement(
+            V4Origin {
+                id: DESKTOP_ID.to_owned(),
+                cwd: cwd.to_string_lossy().into_owned(),
+            },
+            &HashMap::new(),
+            &note,
+        );
+        assert_eq!(placed.dir, cwd.join("sessions"));
+        assert!(placed.known);
+
+        let placed = desktop_placement(
+            V4Origin {
+                id: DESKTOP_ID.to_owned(),
+                cwd: gone.to_string_lossy().into_owned(),
+            },
+            &HashMap::new(),
+            &note,
+        );
+        assert!(placed.dir.as_os_str().is_empty());
+        assert!(
+            placed.known,
+            "a known-but-gone root falls back, it is not skipped"
+        );
+
+        let placed = desktop_placement(
+            V4Origin {
+                id: DESKTOP_ID.to_owned(),
+                cwd: String::new(),
+            },
+            &HashMap::new(),
+            &note,
+        );
+        assert!(!placed.known, "no root at all is not placed");
+
+        assert_eq!(noted.into_inner().unwrap(), vec![owned, cwd]);
+    }
+
+    #[test]
+    fn an_archived_conversation_starts_archived_and_an_active_one_does_not() {
+        let archived = HashSet::from([DESKTOP_ID.to_owned()]);
+        assert!(desktop_start_meta(DESKTOP_ID, &archived).archived);
+        assert!(!desktop_start_meta("fedcba9876543210fedcba9876543210", &archived).archived);
+        assert!(!desktop_start_meta(DESKTOP_ID, &HashSet::new()).archived);
     }
 }

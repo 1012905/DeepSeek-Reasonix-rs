@@ -99,6 +99,9 @@ fn scratch(name: &str) -> std::path::PathBuf {
     root
 }
 
+/// Both tests arm the process-wide home root, so they take turns.
+static HOME_ROOT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[tokio::test]
 async fn a_source_saved_through_the_route_moves_an_open_placeholder_onto_the_provider() {
     let tmp = scratch("repoint");
@@ -113,6 +116,7 @@ async fn a_source_saved_through_the_route_moves_an_open_placeholder_onto_the_pro
     std::fs::write(home.join("config.toml"), "").expect("config");
 
     let base = serve_forever(sse_body("migrated answer")).await;
+    let _home_root = HOME_ROOT.lock().expect("home root lock");
     let previous = std::env::var_os("REASONIX_RS_HOME");
     unsafe { std::env::set_var("REASONIX_RS_HOME", &home) };
 
@@ -197,6 +201,103 @@ async fn a_source_saved_through_the_route_moves_an_open_placeholder_onto_the_pro
         }
     }
     assert_eq!(answer, "migrated answer");
+
+    match previous {
+        Some(value) => unsafe { std::env::set_var("REASONIX_RS_HOME", value) },
+        None => unsafe { std::env::remove_var("REASONIX_RS_HOME") },
+    }
+}
+
+/// The order a first-time user follows: add a model in settings, then open a
+/// session. The session has to land on the source that was just saved.
+#[tokio::test]
+async fn a_session_opened_after_the_save_lands_on_the_saved_source() {
+    let tmp = scratch("open-after-save");
+    let home = tmp.join("home");
+    let cwd = tmp.join("cwd");
+    let workspace = tmp.join("ws");
+    let state_root = tmp.join("state");
+    for dir in [&home, &cwd, &workspace, &state_root] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    std::fs::write(home.join("config.toml"), "").expect("config");
+
+    let base = serve_forever(sse_body("saved answer")).await;
+    let _home_root = HOME_ROOT.lock().expect("home root lock");
+    let previous = std::env::var_os("REASONIX_RS_HOME");
+    unsafe { std::env::set_var("REASONIX_RS_HOME", &home) };
+
+    let root = workspace.to_string_lossy().into_owned();
+    let config = reasonix_serve::boot::load_config_with_flags(
+        &cwd,
+        &reasonix_serve::boot::FlagOverrides::default(),
+    )
+    .expect("the empty profile loads");
+    let spec = runtime_spec(&config, &root);
+
+    let hub = Arc::new(Hub::with_options(
+        HubPaths {
+            state_root: state_root.clone(),
+        },
+        HubOptions {
+            spec,
+            kit: Arc::new(RealKit),
+            extension_surfaces: None,
+            legacy_migration: None,
+            legacy_listings: None,
+        },
+    ));
+    hub.set_provider_spec_resolver(Arc::new(HostProviderSpec::new(cwd.clone(), root.clone())));
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().unwrap();
+    let router = reasonix_serve::router::build_router(
+        hub.clone(),
+        reasonix_serve::router::RouterConfig {
+            token: "tkn".to_owned(),
+            ..reasonix_serve::router::RouterConfig::default()
+        },
+    );
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+    let draft = format!(
+        r#"{{"name":"deepseek","kind":"openai","baseUrl":"{base}","models":["flash","pro"],"default":"pro"}}"#
+    );
+    let (status, body) = post(addr, "/providers", &draft).await;
+    assert_eq!(
+        status, 200,
+        "the save answers with the saved source: {body}"
+    );
+
+    let summary = hub
+        .open_runtime(OpenRuntimeRequest {
+            root: root.clone(),
+            ..OpenRuntimeRequest::default()
+        })
+        .expect("the session opens");
+    let id = RuntimeId(summary.id.clone());
+    let ctrl = hub.turn_controller(id.clone()).expect("turn controller");
+    assert!(
+        ctrl.provider_configured(),
+        "a session opened after the save is still on the placeholder"
+    );
+
+    let broadcaster = hub.broadcaster(id).expect("the runtime's fan-out");
+    let mut sub = broadcaster.subscribe(SubscriptionMode::From(0));
+    ctrl.submit("hello").await.expect("turn admitted");
+    let mut answer = String::new();
+    loop {
+        let frame = next_frame(&mut sub).await;
+        let json: serde_json::Value = serde_json::from_slice(&frame.data).expect("event json");
+        if json["kind"] == "text" {
+            answer.push_str(json["text"].as_str().unwrap_or_default());
+        }
+        if json["kind"] == "turn_done" {
+            break;
+        }
+    }
+    assert_eq!(answer, "saved answer");
 
     match previous {
         Some(value) => unsafe { std::env::set_var("REASONIX_RS_HOME", value) },

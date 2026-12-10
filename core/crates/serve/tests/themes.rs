@@ -293,7 +293,11 @@ async fn a_pack_in_the_library_is_removed_and_a_shipped_one_is_not() {
     assert!(!surface.themes_dir.join("mine").exists());
 
     let (status, body) = answer(&surface.router, delete("/themes/mine")).await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "a second removal finds nothing");
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "a second removal finds nothing"
+    );
     assert_eq!(body["params"]["kind"], "theme");
 }
 
