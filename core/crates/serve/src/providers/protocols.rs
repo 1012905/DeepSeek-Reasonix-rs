@@ -97,6 +97,27 @@ pub(crate) fn resolve_kind(kind: &str) -> String {
     kind
 }
 
+/// What a wire produces; an unknown kind answers chat, which is what every
+/// wire before decision backends produced.
+pub(crate) fn answers_for(kind: &str) -> &'static str {
+    catalog(kind).map_or("chat", |entry| entry.answers)
+}
+
+/// Whether this wire has a format for a provider-executed web search tool.
+pub(crate) fn supports_server_web_search(kind: &str) -> bool {
+    catalog(kind).is_some_and(|entry| entry.server_web_search)
+}
+
+/// Whether this wire can carry context between turns by reference.
+pub(crate) fn supports_stateful_continuation(kind: &str) -> bool {
+    catalog(kind).is_some_and(|entry| entry.kind == "responses")
+}
+
+fn catalog(kind: &str) -> Option<&'static ProtocolView> {
+    let resolved = resolve_kind(kind);
+    CATALOG.iter().find(|entry| entry.kind == resolved)
+}
+
 pub(crate) fn routes() -> Router<RouterState> {
     Router::new().route(
         "/providers/protocols",

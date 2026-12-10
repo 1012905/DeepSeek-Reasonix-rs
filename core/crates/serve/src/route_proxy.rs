@@ -59,6 +59,9 @@ mod tests {
         "/providers/probe",
         "/providers/presets",
         "/providers/presets/install",
+        "/providers/edit",
+        "/providers/remove",
+        "/providers/display-name",
         "/rt/{id}/",
         "/rt/{id}/{*rest}",
         // Per-runtime, mounted under the runtime prefix.
