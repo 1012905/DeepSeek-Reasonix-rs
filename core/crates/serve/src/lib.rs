@@ -33,6 +33,7 @@ pub mod refuse;
 mod route_census;
 pub mod route_proxy;
 pub mod router;
+pub mod session_import;
 pub mod session_sweep;
 pub mod sink;
 pub mod status;
