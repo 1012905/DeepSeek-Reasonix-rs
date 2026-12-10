@@ -57,6 +57,12 @@ mod tests {
         "/providers",
         "/providers/protocols",
         "/providers/probe",
+        // The machine-settings face and the machine routes it answers.
+        "/host/settings/{*rest}",
+        "/welcome",
+        "/models",
+        "/model",
+        "/default-model",
         "/rt/{id}/",
         "/rt/{id}/{*rest}",
         // Per-runtime, mounted under the runtime prefix.
