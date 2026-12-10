@@ -15,7 +15,7 @@ use reasonix_contract::eventwire::event::Event;
 use reasonix_contract::memory_recall::MemoryRecallAudit;
 use reasonix_session::controller::{BroadcasterHandle, Controller};
 use reasonix_session::hub::{
-    Hub, HubOptions, HubPaths, RuntimeKit, RuntimeKitFactory, RuntimeSpec,
+    Hub, HubOptions, HubPaths, LeaveUnconfigured, RuntimeKit, RuntimeKitFactory, RuntimeSpec,
 };
 use reasonix_session::model::{HubRefusal, OpenRuntimeRequest, RuntimeId};
 use reasonix_state::memory::{Activation, Memory, Store};
@@ -581,7 +581,14 @@ async fn a_placeholder_runtime_migrates_when_a_source_appears() {
         .expect("placeholder open");
 
     // Nothing resolves yet: the placeholders stay as they are.
-    assert!(hub.leave_unconfigured().is_empty());
+    assert!(matches!(
+        hub.leave_unconfigured("vendor/m"),
+        LeaveUnconfigured::Unresolved { .. }
+    ));
+    assert!(matches!(
+        hub.leave_unconfigured(""),
+        LeaveUnconfigured::NothingToMove
+    ));
 
     let base = serve_responses(vec![chunked_sse(&[
         &text_frame("migrated answer"),
@@ -591,7 +598,10 @@ async fn a_placeholder_runtime_migrates_when_a_source_appears() {
     .await;
     hub.set_provider_spec_resolver(Arc::new(FixedSpec(spec(&base, &workspace))));
 
-    let migrated = hub.leave_unconfigured();
+    let migrated = match hub.leave_unconfigured("vendor/m") {
+        LeaveUnconfigured::Moved(migrated) => migrated,
+        other => panic!("expected the placeholder to move, got {other:?}"),
+    };
     assert_eq!(migrated.len(), 1);
     let (id, outcome) = migrated.into_iter().next().expect("one runtime");
     assert_eq!(id.0, summary.id, "the pane keeps its runtime id");
@@ -613,11 +623,82 @@ async fn a_placeholder_runtime_migrates_when_a_source_appears() {
     );
 }
 
+/// A runtime already on a real provider is never disturbed by a later save
+/// (Go `leaveNoProvider`'s `currentModelRef != config.UnconfiguredRef`).
+#[tokio::test]
+async fn a_configured_runtime_is_left_alone_by_a_later_save() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let pane = PaneKit::shared();
+    let base = serve_responses(Vec::new()).await;
+    let hub = hub_opening(tmp.path(), spec(&base, &workspace), pane.clone());
+    hub.open_runtime(OpenRuntimeRequest {
+        root: workspace.to_string_lossy().into_owned(),
+        ..OpenRuntimeRequest::default()
+    })
+    .expect("configured open");
+    hub.set_provider_spec_resolver(Arc::new(FixedSpec(spec(&base, &workspace))));
+
+    assert!(matches!(
+        hub.leave_unconfigured("vendor/m"),
+        LeaveUnconfigured::NothingToMove
+    ));
+    assert_eq!(hub.runtimes().len(), 1);
+    assert!(
+        hub.turn_controller(RuntimeId("r1".into()))
+            .expect("turn controller")
+            .provider_configured()
+    );
+}
+
+/// A placeholder that cannot be rebuilt keeps its placeholder and reports the
+/// refusal, so the caller never reads a silent success.
+#[tokio::test]
+async fn a_placeholder_that_cannot_be_rebuilt_reports_the_refusal() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let pane = PaneKit::shared();
+    let mut placeholder = spec("", &workspace);
+    placeholder.endpoint = String::new();
+    placeholder.model = String::new();
+    placeholder.provider_posture = reasonix_session::hub::ProviderPosture::Unconfigured;
+    let hub = hub_opening(tmp.path(), placeholder, pane.clone());
+    let summary = hub
+        .open_runtime(OpenRuntimeRequest {
+            root: workspace.to_string_lossy().into_owned(),
+            ..OpenRuntimeRequest::default()
+        })
+        .expect("placeholder open");
+
+    let mut unusable = spec("", &workspace);
+    unusable.endpoint = "  ".to_owned();
+    hub.set_provider_spec_resolver(Arc::new(FixedSpec(unusable)));
+
+    let migrated = match hub.leave_unconfigured("vendor/m") {
+        LeaveUnconfigured::Moved(migrated) => migrated,
+        other => panic!("expected a rebuild attempt, got {other:?}"),
+    };
+    assert_eq!(migrated.len(), 1);
+    assert_eq!(
+        migrated[0].1,
+        Err(HubRefusal::MissingField { field: "endpoint" })
+    );
+    assert_eq!(migrated[0].0.0, summary.id);
+    assert!(
+        !hub.turn_controller(RuntimeId(summary.id.clone()))
+            .expect("turn controller")
+            .provider_configured(),
+        "the placeholder survives a refused rebuild"
+    );
+}
+
 /// A resolver answering one fixed spec (Go's `leaveNoProvider` seam double).
 struct FixedSpec(RuntimeSpec);
 
 impl reasonix_session::seams::ProviderSpecResolver for FixedSpec {
-    fn runtime_spec(&self) -> Option<RuntimeSpec> {
+    fn runtime_spec(&self, _model_ref: &str) -> Option<RuntimeSpec> {
         Some(self.0.clone())
     }
 }

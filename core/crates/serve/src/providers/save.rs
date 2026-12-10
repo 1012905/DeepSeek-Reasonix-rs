@@ -57,6 +57,9 @@ struct ProviderDraft {
 struct SavedBody {
     name: String,
     models: Vec<String>,
+    /// The reference a placeholder runtime moves onto; never serialized.
+    #[serde(skip)]
+    model_ref: String,
 }
 
 /// A save refusal, mapped to a response by the handler so the fallible core
@@ -333,6 +336,7 @@ fn apply_save(
     }
 
     Ok(SavedBody {
+        model_ref: super::first_model_ref(&entry),
         name,
         models: entry.model_list(),
     })
@@ -388,7 +392,12 @@ pub(crate) async fn save(State(state): State<RouterState>, request: Request<Body
         Err(_) => return crate::refuse::bad_body(),
     };
     match apply_save(&state.config_path, &state.credentials_path, &body) {
-        Ok(saved) => write_json(&saved),
+        // No rebuild: switches read config from disk. A runtime that started
+        // with no provider holds a stand-in, so it moves to the new one now.
+        Ok(saved) => match super::leave_no_provider(&state, &saved.model_ref) {
+            Ok(()) => write_json(&saved),
+            Err(error) => write_err(StatusCode::INTERNAL_SERVER_ERROR, &error),
+        },
         Err(error) => save_error_response(error),
     }
 }
