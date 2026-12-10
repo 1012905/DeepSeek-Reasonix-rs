@@ -187,6 +187,17 @@ pub fn runtime_spec(
     config: &serve::boot::Config,
     workspace_root: &str,
 ) -> reasonix_session::hub::RuntimeSpec {
+    runtime_spec_for(config, workspace_root, "")
+}
+
+/// [`runtime_spec`] against one named reference instead of the profile's own
+/// default — the reference a save just wrote (Go `firstModelRef`), so a
+/// placeholder runtime lands on the source the person added.
+pub fn runtime_spec_for(
+    config: &serve::boot::Config,
+    workspace_root: &str,
+    model_ref: &str,
+) -> reasonix_session::hub::RuntimeSpec {
     let mut spec = reasonix_session::hub::RuntimeSpec {
         workspace_root: workspace_root.to_owned(),
         policy: runtime_policy(config),
@@ -209,6 +220,11 @@ pub fn runtime_spec(
     } else {
         spec.model.clone()
     };
+    let reference = if model_ref.trim().is_empty() {
+        reference
+    } else {
+        model_ref.trim().to_owned()
+    };
     let resolved = crate::boot::apply_selected_model(&mut spec, config, &reference);
     let no_source = !resolved
         && (config.providers.is_empty()
@@ -226,17 +242,26 @@ pub fn runtime_spec(
 /// Re-resolves the spec a placeholder runtime migrates onto once a provider
 /// source has been saved (Go `leaveNoProvider`). The load reads the config
 /// the save just wrote; a load that fails leaves the placeholders alone.
-struct HostProviderSpec {
+pub struct HostProviderSpec {
     cwd: PathBuf,
     workspace_root: String,
 }
 
+impl HostProviderSpec {
+    pub fn new(cwd: PathBuf, workspace_root: String) -> Self {
+        Self {
+            cwd,
+            workspace_root,
+        }
+    }
+}
+
 impl reasonix_session::seams::ProviderSpecResolver for HostProviderSpec {
-    fn runtime_spec(&self) -> Option<reasonix_session::hub::RuntimeSpec> {
+    fn runtime_spec(&self, model_ref: &str) -> Option<reasonix_session::hub::RuntimeSpec> {
         let config =
             serve::boot::load_config_with_flags(&self.cwd, &serve::boot::FlagOverrides::default())
                 .ok()?;
-        Some(runtime_spec(&config, &self.workspace_root))
+        Some(runtime_spec_for(&config, &self.workspace_root, model_ref))
     }
 }
 
@@ -370,10 +395,10 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
             legacy_listings: None,
         },
     ));
-    hub.set_provider_spec_resolver(Arc::new(HostProviderSpec {
-        cwd: opts.cwd.clone(),
-        workspace_root: root.to_string_lossy().into_owned(),
-    }));
+    hub.set_provider_spec_resolver(Arc::new(HostProviderSpec::new(
+        opts.cwd.clone(),
+        root.to_string_lossy().into_owned(),
+    )));
     on_phase("hub");
 
     // The loopback ACP service lets an editor's stdio-only ACP client attach to

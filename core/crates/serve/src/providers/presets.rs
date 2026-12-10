@@ -19,7 +19,7 @@ use reasonix_config::provider_presets::{provider_preset, provider_presets};
 
 use super::save::{SaveError, choose_slot, is_valid_name, save_error_response, store_key};
 use super::write_entry;
-use crate::refuse::{Reason, decode_body, refuse_response};
+use crate::refuse::{Reason, decode_body, refuse_response, write_err};
 use crate::router::{RouterState, write_json};
 
 /// One curated source as the window lists it (Go `providerPresetView`).
@@ -145,12 +145,18 @@ fn apply_install(
         store_key(credentials_path, &slot, key).map_err(InstallError::Save)?;
     }
 
-    Ok(InstalledBody { names: vec![name] })
+    Ok(InstalledBody {
+        model_ref: super::first_model_ref(&entry),
+        names: vec![name],
+    })
 }
 
 #[derive(Debug, Serialize)]
 struct InstalledBody {
     names: Vec<String>,
+    /// The reference a placeholder runtime moves onto; never serialized.
+    #[serde(skip)]
+    model_ref: String,
 }
 
 pub(crate) fn routes() -> Router<RouterState> {
@@ -185,7 +191,10 @@ async fn install(State(state): State<RouterState>, request: Request<Body>) -> Re
         Err(_) => return crate::refuse::bad_body(),
     };
     match apply_install(&state.config_path, &state.credentials_path, &body) {
-        Ok(installed) => write_json(&installed),
+        Ok(installed) => match super::leave_no_provider(&state, &installed.model_ref) {
+            Ok(()) => write_json(&installed),
+            Err(error) => write_err(StatusCode::INTERNAL_SERVER_ERROR, &error),
+        },
         Err(error) => install_error_response(error),
     }
 }
