@@ -122,6 +122,13 @@ fn main() {
         }
         tauri::RunEvent::WindowEvent {
             label,
+            event: tauri::WindowEvent::CloseRequested { .. },
+            ..
+        } if boot::window_close_requested(app, &label) => {
+            app.exit(0);
+        }
+        tauri::RunEvent::WindowEvent {
+            label,
             event: tauri::WindowEvent::Destroyed,
             ..
         } if boot::window_closed(app, &label) => {
