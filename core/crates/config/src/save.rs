@@ -370,6 +370,25 @@ mod tests {
     }
 
     #[test]
+    fn a_welcome_flag_set_in_memory_reaches_the_patched_file() {
+        let (_dir, home) = scratch(".savewelcome");
+        let binding = binding(&home);
+        let path = binding.user_config_path();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            &path,
+            "[[providers]]\nname = \"p1\"\nkind = \"relay\"\nbase_url = \"https://relay.example\"\nmodels = [\"m1\"]\n",
+        )
+        .unwrap();
+
+        let mut cfg = Config::load_for_edit(&path);
+        cfg.desktop.welcomed = true;
+        cfg.save_to_in(&binding, &path).expect("welcome save");
+
+        assert!(Config::load_for_edit(&path).desktop.welcomed);
+    }
+
+    #[test]
     fn a_recovered_snapshot_refuses_to_overwrite_the_broken_original() {
         let (_dir, home) = scratch(".saverecovered");
         let binding = binding(&home);

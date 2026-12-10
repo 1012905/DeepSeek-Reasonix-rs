@@ -1187,23 +1187,31 @@ fn render_bool_array(values: &[bool]) -> String {
 /// mode the same panel owns (`conversation_width`). Only the keys the user set
 /// are written; the reader resolves zero to the documented default, so a save
 /// never bakes an effective value into the file.
-/// Renders the `[desktop]` keys this build owns besides appearance: the close
-/// behavior, and the conversation width (`render.go` desktop section). One
-/// `[desktop]` header is emitted for both, because a second would be an invalid
-/// duplicate table.
+/// Renders the `[desktop]` keys this build owns besides appearance: the welcome
+/// flag, the close behavior, and the conversation width (`render.go` desktop
+/// section). One `[desktop]` header is emitted for both, because a second would
+/// be an invalid duplicate table.
 fn render_appearance_config(out: &mut String, c: &Config, defaults: &Config, scope: RenderScope) {
     let width = c.desktop.conversation_width();
     let default_width = defaults.desktop.conversation_width();
     let close = c.desktop.close_behavior.trim();
     let default_close = defaults.desktop.close_behavior.trim();
+    // Only written once true: an absent key and "not yet welcomed" are the same
+    // state. A key the render omits is passthrough to the save-by-patch path,
+    // so one left out here can never be written.
+    let welcomed = c.desktop.welcomed;
     if matches!(scope, RenderScope::Project)
         || (c.desktop.appearance == defaults.desktop.appearance
             && width == default_width
-            && close == default_close)
+            && close == default_close
+            && !welcomed)
     {
         return;
     }
     let mut desktop = String::new();
+    if welcomed {
+        desktop.push_str("welcomed = true\n");
+    }
     if close != default_close {
         desktop.push_str(&format!("close_behavior = {}\n", quote_toml_string(close)));
     }
