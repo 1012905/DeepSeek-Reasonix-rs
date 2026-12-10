@@ -46,6 +46,8 @@ mod tests {
         "/tree/workspaces",
         "/tree/workspaces/remove",
         "/tree/workspaces/move",
+        "/tree/sessions/import-legacy",
+        "/tree/sessions/import-native",
         "/device",
         "/device/leave",
         "/guard",
