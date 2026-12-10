@@ -57,6 +57,13 @@ pub const SHELL_UNAVAILABLE: &str = "shell.unavailable_over_http";
 pub const PAGE_NOT_BUILT: &str = "page.not_built";
 pub const STREAM_UNSUPPORTED: &str = "stream.unsupported";
 
+/// A machine-settings family that belongs to a running session, answered while
+/// no local runtime is open (hub_settings.go `machineSettings`).
+pub const LOCAL_RUNTIME_REQUIRED: &str = "settings.local_runtime_required";
+/// A model reference no configured provider/model matches (settings.go
+/// `setDefaultModel`).
+pub const SETTINGS_UNKNOWN_MODEL: &str = "settings.unknown_model";
+
 /// Codes the device gate and the window-only split answer with
 /// (device_gate.go:23-28, reach.go:13). `device.host_only` rides a 404: a
 /// frontend already reads that as a kernel with no window.

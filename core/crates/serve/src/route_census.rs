@@ -108,6 +108,33 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["POST"],
         path: "/providers/probe",
     },
+    // machine settings: the face the window's settings port falls back to on a
+    // cold start, and the machine routes it answers (hub_settings.go).
+    CensusEntry {
+        family: "machine",
+        methods: &["ANY"],
+        path: "/host/settings/{*rest}",
+    },
+    CensusEntry {
+        family: "machine",
+        methods: &["GET", "POST"],
+        path: "/welcome",
+    },
+    CensusEntry {
+        family: "machine",
+        methods: &["GET"],
+        path: "/models",
+    },
+    CensusEntry {
+        family: "machine",
+        methods: &["POST"],
+        path: "/model",
+    },
+    CensusEntry {
+        family: "machine",
+        methods: &["POST"],
+        path: "/default-model",
+    },
     // tree (hub_tree.go:30, 34-36)
     CensusEntry {
         family: "tree",
@@ -366,7 +393,7 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: ten families, forty-five mounted
+        // The matrix this wave freezes: twelve families, fifty mounted
         // registrations. New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -374,6 +401,7 @@ mod tests {
                 ("commands", 6),
                 ("events", 2),
                 ("hub", 12),
+                ("machine", 5),
                 ("memory", 4),
                 ("providers", 3),
                 ("readmodels", 4),
