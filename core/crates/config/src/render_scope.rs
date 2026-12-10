@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use reasonix_contract::pricing::amount::currency_symbol;
 
 use crate::agent::AgentSection;
-use crate::desktop::{AppearanceSection, WallpaperSection, WallpaperSectionLayer};
+use crate::desktop::{AppearanceSection, DesktopSection, WallpaperSection, WallpaperSectionLayer};
 use crate::memory::MemorySection;
 use crate::model::Config;
 use crate::plugin::PluginEntry;
@@ -1196,8 +1196,11 @@ fn render_appearance_config(out: &mut String, c: &Config, defaults: &Config, sco
     if matches!(scope, RenderScope::Project) {
         return;
     }
-    let desk = &c.desktop;
-    let base = &defaults.desktop;
+    render_desktop_table(out, &c.desktop, &defaults.desktop);
+    render_appearance_table(out, &c.desktop.appearance, &defaults.desktop.appearance);
+}
+
+fn render_desktop_table(out: &mut String, desk: &DesktopSection, base: &DesktopSection) {
     let width = desk.conversation_width();
     let default_width = base.conversation_width();
     let close = desk.close_behavior.trim();
@@ -1365,8 +1368,9 @@ fn render_appearance_config(out: &mut String, c: &Config, defaults: &Config, sco
         }
         out.push('\n');
     }
-    let a: &AppearanceSection = &c.desktop.appearance;
-    let d: &AppearanceSection = &defaults.desktop.appearance;
+}
+
+fn render_appearance_table(out: &mut String, a: &AppearanceSection, d: &AppearanceSection) {
     let mut body = String::new();
     if a.width_percent != d.width_percent {
         body.push_str(&format!("width_percent = {}\n", a.width_percent));
