@@ -1,0 +1,290 @@
+//! Installed theme packs and which one is active (reference:
+//! `internal/frontend/serve/themes.go`, on top of `reasonix_ext::theme`).
+//!
+//! `GET /themes` lists every pack with its full token set and marks the active
+//! one, so a picker can preview on hover without a second fetch.
+//! `POST /themes` activates a pack, or the default appearance when the id is
+//! empty — which is how a user turns a pack off, and is a choice rather than a
+//! missing value. `DELETE /themes/{id}` removes a pack from the user's own
+//! library. `GET /themes/{id}/{asset}` serves a pack's background or preview.
+//!
+//! Import and open-folder are not ported: this tree has no archive reader and
+//! no open-folder primitive, so both answer a typed refusal rather than a
+//! route that half works.
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::{Path as UrlPath, Request, State};
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::response::Response;
+use axum::routing::{delete, get, post};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use reasonix_config::{Config, RootId};
+use reasonix_ext::theme::{self, Error, Kind, Library, Pack};
+
+use crate::refuse::{
+    self, Reason, THEME_BAD_ID, THEME_FOLDER_UNPORTED, THEME_IMPORT_UNPORTED, THEME_REMOVE_FAILED,
+    THEME_UNREADABLE,
+};
+use crate::router::RouterState;
+
+/// The routes mount on the hub mux beside the appearance family, so they keep
+/// the hub's auth and reach status.
+pub(crate) fn themes_routes() -> Router<RouterState> {
+    Router::new()
+        .route(
+            "/themes",
+            get(list_themes).post(activate_theme).fallback(wrong_method),
+        )
+        .route(
+            "/themes/import",
+            post(unported_import).fallback(wrong_method),
+        )
+        .route(
+            "/themes/folder",
+            post(unported_folder).fallback(wrong_method),
+        )
+        .route("/themes/{id}", delete(remove_theme).fallback(wrong_method))
+        .route(
+            "/themes/{id}/{asset}",
+            get(theme_asset).fallback(wrong_method),
+        )
+}
+
+/// One pack on the wire (port/look.ts `ThemePack`): the library's own pack
+/// plus whether it is the one in force.
+#[derive(Debug, Serialize)]
+struct PackView {
+    #[serde(flatten)]
+    pack: Pack,
+    #[serde(skip_serializing_if = "is_false")]
+    active: bool,
+}
+
+/// The body of `POST /themes` (port/sse_theme.ts `activateTheme`).
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct ActivateBody {
+    id: String,
+}
+
+async fn wrong_method() -> Response {
+    refuse::method_not_allowed()
+}
+
+/// The library the binding names, never the live home.
+fn library(state: &RouterState) -> Library {
+    let (_, binding) = state.appearance.config_target();
+    Library::new(binding.dir(RootId::State).join("themes"))
+}
+
+async fn list_themes(State(state): State<RouterState>, headers: HeaderMap) -> Response {
+    let (config_path, _) = state.appearance.config_target();
+    let active = Config::load_for_edit(config_path)
+        .desktop
+        .theme_pack
+        .trim()
+        .to_owned();
+    let packs: Vec<PackView> = library(&state)
+        .list()
+        .into_iter()
+        .map(|pack| PackView {
+            active: pack.id == active,
+            pack,
+        })
+        .collect();
+    cached_json(&packs, &headers)
+}
+
+async fn activate_theme(State(state): State<RouterState>, request: Request) -> Response {
+    let raw = match axum::body::to_bytes(request.into_body(), refuse::BODY_LIMIT).await {
+        Ok(raw) => raw,
+        Err(_) => return refuse::bad_body(),
+    };
+    let body: ActivateBody = match refuse::decode_json(&raw) {
+        Ok(body) => body,
+        Err(error) => return refuse::write_err(StatusCode::BAD_REQUEST, &error),
+    };
+    let id = body.id.trim().to_owned();
+    if !id.is_empty()
+        && let Err(error) = library(&state).load(&id)
+    {
+        return refuse::refuse_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &Reason::new(THEME_UNREADABLE, error.to_string()).with_param("id", id),
+        );
+    }
+
+    let _guard = state.appearance.write_guard();
+    let (config_path, binding) = state.appearance.config_target();
+    let mut config = Config::load_for_edit(config_path);
+    config.desktop.theme_pack = id;
+    if let Err(error) = config.save_to_in(binding, config_path) {
+        return crate::appearance::save_failed(&error);
+    }
+    no_content()
+}
+
+async fn remove_theme(State(state): State<RouterState>, UrlPath(id): UrlPath<String>) -> Response {
+    let id = id.trim().to_owned();
+    let library = library(&state);
+    if let Err(error) = library.can_remove(&id) {
+        return match error {
+            Error::BadId => refuse::refuse_response(
+                StatusCode::BAD_REQUEST,
+                &Reason::new(THEME_BAD_ID, "that is not a theme id"),
+            ),
+            Error::NotInstalled => refuse::not_found("theme", &id),
+            other => remove_failed(&other),
+        };
+    }
+
+    let _guard = state.appearance.write_guard();
+    let (config_path, binding) = state.appearance.config_target();
+    let mut config = Config::load_for_edit(config_path);
+    let active = config.desktop.theme_pack.trim().to_owned();
+    // The config settles first: if the files then refuse to go, the old choice
+    // is put back rather than leaving the config naming a pack that is gone.
+    let resets = active == id && !theme::shipped(&id);
+    if resets {
+        config.desktop.theme_pack = String::new();
+        if let Err(error) = config.save_to_in(binding, config_path) {
+            return crate::appearance::save_failed(&error);
+        }
+    }
+    if let Err(error) = library.remove(&id) {
+        if resets {
+            config.desktop.theme_pack = active;
+            let _ = config.save_to_in(binding, config_path);
+        }
+        return remove_failed(&error);
+    }
+    no_content()
+}
+
+async fn theme_asset(
+    State(state): State<RouterState>,
+    UrlPath((id, asset)): UrlPath<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(kind) = Kind::parse(&asset) else {
+        return refuse::not_found("asset", &asset);
+    };
+    match library(&state).asset(&id, kind) {
+        Ok(image) => cached(
+            image.bytes,
+            image.content_type,
+            "private, no-cache",
+            &headers,
+        ),
+        Err(_) => refuse::not_found("theme", &id),
+    }
+}
+
+async fn unported_import() -> Response {
+    refuse::refuse_response(
+        StatusCode::NOT_IMPLEMENTED,
+        &Reason::new(
+            THEME_IMPORT_UNPORTED,
+            "importing a theme pack is not ported in this build",
+        ),
+    )
+}
+
+async fn unported_folder() -> Response {
+    refuse::refuse_response(
+        StatusCode::NOT_IMPLEMENTED,
+        &Reason::new(
+            THEME_FOLDER_UNPORTED,
+            "opening the theme folder is not ported in this build",
+        ),
+    )
+}
+
+fn remove_failed(error: &Error) -> Response {
+    refuse::refuse_response(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        &Reason::new(THEME_REMOVE_FAILED, error.to_string()),
+    )
+}
+
+fn no_content() -> Response {
+    let mut response = Response::new(Body::empty());
+    *response.status_mut() = StatusCode::NO_CONTENT;
+    response
+}
+
+/// Go `writeJSONCached`: the listing is revalidated rather than cached, so a
+/// pack the user has just installed or removed is never served stale.
+fn cached_json<T: Serialize>(value: &T, headers: &HeaderMap) -> Response {
+    let mut body = match serde_json::to_vec(value) {
+        Ok(body) => body,
+        Err(err) => {
+            tracing::warn!("serve: theme listing encode failed: {err}");
+            return refuse::refuse_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &Reason::new("internal.failed", "something went wrong on this side"),
+            );
+        }
+    };
+    body.push(b'\n');
+    cached(
+        body,
+        "application/json",
+        "private, max-age=0, must-revalidate",
+        headers,
+    )
+}
+
+/// The bytes with the validators a client needs to revalidate them. A pack
+/// can replace its images at the same URL, so the asset answer is never
+/// cacheable without asking.
+fn cached(
+    bytes: Vec<u8>,
+    content_type: &'static str,
+    cache_control: &'static str,
+    headers: &HeaderMap,
+) -> Response {
+    let etag = etag_of(&bytes);
+    let unchanged = headers
+        .get(IF_NONE_MATCH)
+        .and_then(|value| value.to_str().ok())
+        == Some(etag.as_str());
+    let mut response = Response::new(if unchanged {
+        Body::empty()
+    } else {
+        Body::from(bytes)
+    });
+    if unchanged {
+        *response.status_mut() = StatusCode::NOT_MODIFIED;
+    } else {
+        response
+            .headers_mut()
+            .insert(CONTENT_TYPE, HeaderValue::from_static(content_type));
+    }
+    if let Ok(value) = HeaderValue::from_str(&etag) {
+        response.headers_mut().insert(ETAG, value);
+    }
+    response
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static(cache_control));
+    response
+}
+
+fn etag_of(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut etag = String::with_capacity(66);
+    etag.push('"');
+    for byte in digest {
+        etag.push_str(&format!("{byte:02x}"));
+    }
+    etag.push('"');
+    etag
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}

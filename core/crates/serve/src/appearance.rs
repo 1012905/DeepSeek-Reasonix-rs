@@ -168,6 +168,18 @@ impl AppearanceRuntime {
             write: Arc::new(Mutex::new(())),
         }
     }
+
+    /// The config file and root binding every route reading or writing the
+    /// user's settings goes through, so a stated binding never writes the live
+    /// home.
+    pub fn config_target(&self) -> (&Path, &RootEnv) {
+        (&self.config_path, &self.binding)
+    }
+
+    /// The lock a config write holds. Reads take none.
+    pub fn write_guard(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.write.lock().unwrap_or_else(|error| error.into_inner())
+    }
 }
 
 /// The window's `Appearance` (port/look.ts). Absent fields are the ones the
@@ -416,11 +428,7 @@ async fn save_appearance(State(state): State<RouterState>, request: Request) -> 
         }
     }
 
-    let _guard = state
-        .appearance
-        .write
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
+    let _guard = state.appearance.write_guard();
     let mut config = Config::load_for_edit(&state.appearance.config_path);
     if config.unparsed().is_some() {
         return refuse::http_error(
@@ -550,11 +558,7 @@ async fn upload_wallpaper(
         );
     }
 
-    let _guard = state
-        .appearance
-        .write
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
+    let _guard = state.appearance.write_guard();
     let mut config = Config::load_for_edit(&state.appearance.config_path);
     if config.unparsed().is_some() {
         return refuse::http_error(
@@ -586,11 +590,7 @@ async fn upload_wallpaper(
 }
 
 async fn delete_wallpaper(State(state): State<RouterState>) -> Response {
-    let _guard = state
-        .appearance
-        .write
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
+    let _guard = state.appearance.write_guard();
     let mut config = Config::load_for_edit(&state.appearance.config_path);
     if config.unparsed().is_some() {
         return refuse::http_error(
@@ -719,7 +719,7 @@ fn wallpaper_too_large() -> Response {
     )
 }
 
-fn save_failed(error: &reasonix_config::SaveError) -> Response {
+pub(crate) fn save_failed(error: &reasonix_config::SaveError) -> Response {
     match error {
         reasonix_config::SaveError::LoadedFromUnparsed { message, .. } => {
             refuse::write_err(StatusCode::CONFLICT, &RefuseError::Plain(message.clone()))
