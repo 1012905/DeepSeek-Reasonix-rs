@@ -109,6 +109,35 @@ pub struct BrowserViews {
     me: OnceLock<Weak<BrowserViews>>,
 }
 
+/// Takes what the state holds and releases the lock before the window work
+/// runs: those calls dispatch to the main thread, which a caller holding the
+/// lock would keep from answering.
+fn off_lock<T, R>(
+    inner: &Mutex<Inner>,
+    take: impl FnOnce(&mut Inner) -> T,
+    act: impl FnOnce(T) -> R,
+) -> R {
+    let taken = {
+        let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+        take(&mut guard)
+    };
+    act(taken)
+}
+
+/// Every page to bury at exit, taken without waiting: the main thread runs
+/// this, and whoever holds the lock may be waiting on that same thread.
+fn take_all_for_exit(inner: &Mutex<Inner>) -> Option<Vec<(Option<Webview>, protocol::Hooks)>> {
+    let mut guard = inner.try_lock().ok()?;
+    guard.shown = String::new();
+    Some(
+        guard
+            .entries
+            .drain()
+            .map(|(_, entry)| (entry.webview, entry.hooks))
+            .collect(),
+    )
+}
+
 impl BrowserViews {
     pub fn new(
         app: AppHandle,
@@ -558,33 +587,43 @@ impl BrowserViews {
             self.wake(target);
         }
         let at = geometry::rounded(&rect);
-        let webview = {
-            let mut inner = self.lock();
-            if inner.shown == target
-                && geometry::same_rect(inner.entries.get(target).and_then(|e| e.panel), at)
-            {
-                return;
-            }
-            inner.placed += 1;
-            inner.shown = target.to_string();
-            let others: Vec<Webview> = inner
-                .entries
-                .values()
-                .filter(|e| e.target != target)
-                .filter_map(|e| e.webview.clone())
-                .collect();
-            for other in others {
-                self.put_away(&other);
-            }
-            if let Some(entry) = inner.entries.get_mut(target) {
-                entry.panel = Some(at);
-            }
-            inner.entries.get(target).and_then(|e| e.webview.clone())
-        };
-        if let Some(webview) = webview {
-            let _ = webview.show();
-            let _ = webview.set_focus();
-        }
+        off_lock(
+            &self.inner,
+            |inner| {
+                if inner.shown == target
+                    && geometry::same_rect(inner.entries.get(target).and_then(|e| e.panel), at)
+                {
+                    return None;
+                }
+                inner.placed += 1;
+                inner.shown = target.to_string();
+                if let Some(entry) = inner.entries.get_mut(target) {
+                    entry.panel = Some(at);
+                }
+                let others: Vec<Webview> = inner
+                    .entries
+                    .values()
+                    .filter(|e| e.target != target)
+                    .filter_map(|e| e.webview.clone())
+                    .collect();
+                Some((
+                    others,
+                    inner.entries.get(target).and_then(|e| e.webview.clone()),
+                ))
+            },
+            |placed| {
+                let Some((others, webview)) = placed else {
+                    return;
+                };
+                for other in &others {
+                    self.put_away(other);
+                }
+                if let Some(webview) = webview {
+                    let _ = webview.show();
+                    let _ = webview.set_focus();
+                }
+            },
+        );
         self.fit(target);
     }
 
@@ -1170,9 +1209,14 @@ impl BrowserViews {
         if let Some(window) = self.webview_window() {
             cdp::cancel_all_logins(&window);
         }
-        let targets: Vec<String> = self.lock().entries.keys().cloned().collect();
-        for target in targets {
-            self.close(&target);
+        let Some(entries) = take_all_for_exit(&self.inner) else {
+            return;
+        };
+        for (webview, hooks) in entries {
+            if let Some(webview) = webview {
+                let _ = webview.close();
+            }
+            hooks.closed();
         }
     }
 }
@@ -1227,5 +1271,58 @@ mod tests {
         assert_eq!(host_of("https://example.com:8443/a"), "example.com:8443");
         assert_eq!(host_of("https://example.com/a"), "example.com");
         assert_eq!(host_of("nonsense"), "");
+    }
+
+    fn state() -> Mutex<Inner> {
+        Mutex::new(Inner {
+            entries: HashMap::new(),
+            shown: String::new(),
+            placed: 0,
+            sleep_after: None,
+            max_awake: 0,
+        })
+    }
+
+    #[test]
+    fn window_work_runs_with_the_views_lock_released() {
+        let inner = state();
+        let placed = off_lock(
+            &inner,
+            |state| {
+                state.placed += 1;
+                state.placed
+            },
+            |placed| {
+                assert!(
+                    inner.try_lock().is_ok(),
+                    "a call that dispatches to the main thread must not run under the views lock"
+                );
+                placed
+            },
+        );
+        assert_eq!(placed, 1);
+    }
+
+    #[test]
+    fn closing_at_exit_never_waits_for_the_views_lock() {
+        let inner = Arc::new(state());
+        let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let held = inner.clone();
+        let holder = std::thread::spawn(move || {
+            let _guard = held.lock().expect("lock");
+            locked_tx.send(()).expect("signalled");
+            let _ = release_rx.recv();
+        });
+        locked_rx.recv().expect("held");
+        let began = Instant::now();
+        assert!(
+            take_all_for_exit(&inner).is_none(),
+            "the main thread runs this at exit and must not wait for the lock"
+        );
+        assert!(began.elapsed() < Duration::from_secs(1));
+        let _ = release_tx.send(());
+        holder.join().expect("holder");
+        assert!(take_all_for_exit(&inner).is_some());
     }
 }

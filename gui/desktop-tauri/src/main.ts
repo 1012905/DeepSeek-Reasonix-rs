@@ -84,11 +84,15 @@ const SETTLE_CAP_MS = 6000;
 // The window is handed over only when both are true: the intro has put the
 // wordmark down, and the app has something of its own to show. Whichever is
 // later decides; until then the wordmark holds under its glint.
+let arrived = false;
 function arrive(shown: Promise<unknown>) {
+  if (arrived) return;
+  arrived = true;
   const root = document.documentElement;
   const cap = new Promise((done) => setTimeout(done, SETTLE_CAP_MS));
+  // A frame that never arrives would hold the only way out of the boot screen.
   void Promise.all([intro.held, Promise.race([shown, cap])])
-    .then(() => new Promise(requestAnimationFrame))
+    .then(() => Promise.race([new Promise(requestAnimationFrame), cap]))
     .then(() => {
       // Arms the app's own entrance under the opening hole, then lets go of
       // it: a .app that remounts later must not replay the window opening.
@@ -124,3 +128,7 @@ pick().then(
     arrive(Promise.resolve());
   },
 );
+
+// A kernel that never answers leaves pick() pending, and nothing else would
+// ever take the boot screen down.
+setTimeout(() => arrive(Promise.resolve()), SETTLE_CAP_MS * 2);

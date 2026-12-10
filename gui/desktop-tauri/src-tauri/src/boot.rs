@@ -30,6 +30,8 @@ const DRAIN: Duration = Duration::from_secs(3);
 /// How long the exit watcher waits for the quit act to land before reading
 /// the host's death as an early one.
 const QUIT_BEAT: Duration = Duration::from_secs(1);
+/// How often the launch is asked whether it has a window to be closed with.
+const WATCH_BEAT: Duration = Duration::from_secs(1);
 const DETAIL_LIMIT: usize = 1800;
 
 /// The lease on the kernel: its stdin, held open for as long as the shell runs.
@@ -74,6 +76,21 @@ pub fn should_prevent_exit(handshaken: bool, code: Option<i32>, already_running:
     code.is_none() && !handshaken && !already_running
 }
 
+/// Whether a launch that has ended must be closed: nothing is left on screen
+/// to close it with, and a rejected second instance already asked to leave.
+pub fn ends_without_window(ended: bool, has_window: bool, already_running: bool) -> bool {
+    ended && !has_window && !already_running
+}
+
+/// Marks the launch as ended however its thread ended, a panic included.
+struct Ended(Arc<AtomicBool>);
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
 /// The kernel's page is the only window, so closing it ends the launch and
 /// the lease is what lets the kernel drain (host.md §7.5).
 pub fn window_closed(app: &AppHandle, label: &str) -> bool {
@@ -83,8 +100,42 @@ pub fn window_closed(app: &AppHandle, label: &str) -> bool {
     quits_on_window_close(app.state::<Lease>().handshaken.load(Ordering::SeqCst))
 }
 
+/// Whether a close request for this window ends the launch. The shell owns the
+/// request, so the window going away is not what the exit waits on.
+pub fn window_close_requested(app: &AppHandle, label: &str) -> bool {
+    window_closed(app, label)
+}
+
 pub fn start(app: AppHandle) {
-    std::thread::spawn(move || run(&app));
+    let ended = Arc::new(AtomicBool::new(false));
+    let launch_ended = ended.clone();
+    let launched = app.clone();
+    std::thread::spawn(move || {
+        let _ended = Ended(launch_ended);
+        run(&launched);
+    });
+    std::thread::spawn(move || watch_for_a_window(app, ended));
+}
+
+/// A launch that ends without a window leaves nothing on screen to close the
+/// shell with, and there is no tray to fall back on.
+fn watch_for_a_window(app: AppHandle, ended: Arc<AtomicBool>) {
+    loop {
+        std::thread::sleep(WATCH_BEAT);
+        let has_window = app.get_webview_window(MAIN).is_some();
+        if has_window {
+            return;
+        }
+        let lease = app.state::<Lease>();
+        if ends_without_window(
+            ended.load(Ordering::SeqCst),
+            has_window,
+            lease.already_running.load(Ordering::SeqCst),
+        ) {
+            app.exit(1);
+            return;
+        }
+    }
 }
 
 /// Brings the window back from wherever it went; show alone does nothing for
@@ -614,6 +665,23 @@ mod tests {
         assert!(!should_prevent_exit(false, None, true));
         assert!(!should_prevent_exit(false, Some(0), false));
         assert!(!should_prevent_exit(true, None, false));
+    }
+
+    #[test]
+    fn a_launch_that_ends_without_a_window_is_closed() {
+        assert!(ends_without_window(true, false, false));
+        assert!(
+            !ends_without_window(true, true, false),
+            "a window is the shell's own way out"
+        );
+        assert!(
+            !ends_without_window(true, false, true),
+            "a rejected second instance already asked to leave"
+        );
+        assert!(
+            !ends_without_window(false, false, false),
+            "a launch still running may still open its window"
+        );
     }
 
     #[test]
