@@ -1241,6 +1241,7 @@ dependencies = [
 name = "reasonix-provider"
 version = "1.0.0-alpha.4"
 dependencies = [
+ "base64",
  "bytes",
  "http-body",
  "hyper",
