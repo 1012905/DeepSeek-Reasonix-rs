@@ -23,6 +23,8 @@ import WorkspaceGroup from "./sidebar/WorkspaceGroup.vue";
 import RecentSessions from "./sidebar/RecentSessions.vue";
 import ContentMatches from "./sidebar/ContentMatches.vue";
 import Palette, { type Command } from "./sidebar/Palette.vue";
+import SidebarTools from "./SidebarTools.vue";
+import UpdateNotice from "./UpdateNotice.vue";
 import {
   SCOPES,
   SCOPE_KEY,
@@ -506,8 +508,7 @@ const workspaceName = (workspace: { name: string; root: string }) => workspace.n
     </div>
 
     <Teleport to="body">
-      <SessionMenu
-        v-if="menuSession"
+      <SessionMenu        v-if="menuSession"
         ref="sessionMenu"
         :label="rowLabel(menuSession)"
         :path="menuSession.path"
@@ -562,6 +563,15 @@ const workspaceName = (workspace: { name: string; root: string }) => workspace.n
       :workspace-name="workspaceName"
       :on-pick="pickRecent"
       :on-close="() => { recentOpen = false; }"
+    />
+    <UpdateNotice v-if="onOpenSettings" :on-open="() => onOpenSettings?.('versions')" />
+    <SidebarTools
+      v-if="onOpenSettings"
+      :wallet="wallet"
+      :approval="approval"
+      :online="online"
+      :on-settings="(section) => onOpenSettings?.(section)"
+      :on-files="onFiles"
     />
   </aside>
 </template>

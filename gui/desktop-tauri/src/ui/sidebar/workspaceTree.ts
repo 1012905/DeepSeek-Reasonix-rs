@@ -1,5 +1,6 @@
 import type { HubPort, TreeSession, TreeWorkspace } from "../../port/hub";
 import { t } from "../../i18n";
+import type { ApprovalMode } from "../../port/port";
 import { inScope, type SessionScope } from "../sessionScope";
 
 /** What the window hands the workspace column.
@@ -45,6 +46,15 @@ export interface SidebarProps {
    *  could work here. */
   onOpenRemotes?: () => void;
   onError: (e: unknown) => void;
+  /** The wallet string, when the focused pane has read one. Absent draws the
+   *  tools row without the balance reading, which is what an unread wallet is. */
+  wallet?: string;
+  /** The focused pane's approval mode, named in the tools row's tools entry. */
+  approval?: ApprovalMode;
+  /** How many remote machines are currently online. */
+  online?: number;
+  /** Opens the files panel; absent hides that destination's press. */
+  onFiles?: () => void;
 }
 
 /** The scopes the filter offers. `waiting` is left out: whether a run is blocked
