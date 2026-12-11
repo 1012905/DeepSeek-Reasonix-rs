@@ -52,6 +52,14 @@ const plan = ref<MarketPlan | null>(null);
 const done = ref<MarketPlan | null>(null);
 const busy = ref("");
 
+const seenMany = ref(false);
+
+watch(plan, () => { seenMany.value = false; });
+
+const planSkills = computed(() => plan.value?.actions?.filter((a) => a.kind === "skill") ?? []);
+const planSkillTotal = computed(() => Math.max((plan.value as any)?.kinds?.skill ?? 0, planSkills.value.length));
+const planMany = computed(() => planSkillTotal.value > 1);
+
 // A read that started before the list changed must not overwrite the newer one.
 let asked = 0;
 
@@ -239,6 +247,19 @@ const approvalSaid = (p: Pick<MarketPackage, "approvalRate" | "upCount" | "downC
           <span v-if="plan.contentDigest" class="why"><code>{{ plan.contentDigest }}</code></span>
         </div>
         <div v-if="plan.actions?.some((a) => a.kind === 'mcp')" class="why">{{ t("ext.for_an_mcp_server_only") }}</div>
+        <div v-if="planMany" class="find mkt-many" data-lvl="warn">
+          <span class="t">{{ t("ext.this_source_holds_n_skills", { n: planSkillTotal }) }}</span>
+          <ul class="mkt-names">
+            <li v-for="(a, i) in planSkills" :key="`${a.name}:${i}`">{{ a.name }}</li>
+            <li v-if="planSkillTotal > planSkills.length">
+              {{ t("ext.n_more_skills_are_not", { n: planSkillTotal - planSkills.length }) }}
+            </li>
+          </ul>
+          <label class="mkt-seen">
+            <input v-model="seenMany" type="checkbox" data-action="market.confirm-many" :disabled="busy === 'install'" />
+            {{ t("ext.i_have_read_these_n", { n: planSkillTotal }) }}
+          </label>
+        </div>
         <div v-for="(a, i) in plan.actions ?? []" :key="`${a.kind}:${a.name}:${i}`" class="cand">
           <div class="cand-hd">
             <span class="nm">{{ a.name || a.kind }}</span>
@@ -264,7 +285,7 @@ const approvalSaid = (p: Pick<MarketPackage, "approvalRate" | "upCount" | "downC
         <div v-for="w in plan.warnings ?? []" :key="w" class="why">{{ w }}</div>
         <div class="acts">
           <button class="act" type="button" data-action="market.cancel" :disabled="busy === 'install'" @click="plan = null">{{ t("common.back") }}</button>
-          <button class="act" type="button" data-action="market.install" data-primary :disabled="busy === 'install'" @click="void install()">
+          <button class="act" type="button" data-action="market.install" data-primary :disabled="busy === 'install' || (planMany && !seenMany)" @click="void install()">
             {{ t(busy === "install" ? "ext.installing" : "ext.install") }}
           </button>
         </div>
