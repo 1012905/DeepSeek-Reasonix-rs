@@ -1,8 +1,8 @@
 //! The update catalog (`latest.json`) schema and its validation.
 //!
-//! The catalog is one asset on this repository's latest release, never the
-//! upstream project: the address is fixed in `CATALOG_URL`. The wire shape is
-//! frozen by the release pipeline, so a missing field or a missing platform
+//! The catalog is one asset on this repository's Studio update channel, never
+//! the upstream project: the address is fixed in `CATALOG_URL`. The wire shape
+//! is frozen by the release pipeline, so a missing field or a missing platform
 //! entry is a catalog failure the caller reports by code, not a default the
 //! client invents.
 
@@ -12,11 +12,10 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::Value;
 
-/// The only catalog this build reads. A mirror or upstream address must not be
-/// substituted here: the updater trusts signatures against the embedded release
-/// key, which only matches assets signed for this repository.
-pub const CATALOG_URL: &str =
-    "https://github.com/1012905/DeepSeek-Reasonix-rs/releases/latest/download/latest.json";
+/// The only catalog this build reads: the `latest.json` the Studio line
+/// republishes on its channel release, since GitHub's `latest` never points at
+/// a prerelease. Never substitute a mirror; the embedded key signs only this repo.
+pub const CATALOG_URL: &str = "https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-update-catalog/latest.json";
 
 /// One platform's downloadable artifact plus the metadata the verifier needs.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -124,10 +123,22 @@ pub fn current_platform_key() -> &'static str {
     }
 }
 
-/// Semver-ish comparison: numeric major/minor/patch, then prerelease beats
-/// none. A `v` prefix is tolerated on either side. Pre-releases sort below the
-/// release they belong to; prerelease suffixes compare lexically.
+/// The renumbered releases: an install still reporting a retired `1.0.x` is
+/// the same build as its `1.0.0-alpha.N` twin. Drop this table when a real
+/// `1.0.0` stable ships, or that release would read as `1.0.0-alpha.1`.
+const RETIRED_NUMBERS: [(&str, &str); 4] = [
+    ("1.0.0", "1.0.0-alpha.1"),
+    ("1.0.1", "1.0.0-alpha.2"),
+    ("1.0.2", "1.0.0-alpha.3"),
+    ("1.0.3", "1.0.0-alpha.4"),
+];
+
+/// Semver precedence, with a `v` prefix, build metadata and the retired
+/// numbering normalized away. Prerelease identifiers compare numerically and
+/// sort below alphanumeric ones; a shorter identifier list sorts below a longer.
 pub fn compare_versions(a: &str, b: &str) -> Ordering {
+    let a = canonical(a);
+    let b = canonical(b);
     let (a_core, a_pre) = split_prerelease(a);
     let (b_core, b_pre) = split_prerelease(b);
     let an: Vec<u64> = a_core.split('.').map(numeric_part).collect();
@@ -137,17 +148,48 @@ pub fn compare_versions(a: &str, b: &str) -> Ordering {
             (None, None) => Ordering::Equal,
             (Some(_), None) => Ordering::Less,
             (None, Some(_)) => Ordering::Greater,
-            (Some(x), Some(y)) => x.cmp(y),
+            (Some(x), Some(y)) => compare_prerelease(x, y),
         },
         other => other,
     }
 }
 
-fn split_prerelease(version: &str) -> (&str, Option<&str>) {
+fn canonical(version: &str) -> &str {
     let trimmed = version.strip_prefix('v').unwrap_or(version);
-    match trimmed.split_once('-') {
+    RETIRED_NUMBERS
+        .iter()
+        .find(|(retired, _)| *retired == trimmed)
+        .map_or(trimmed, |(_, alpha)| *alpha)
+}
+
+fn split_prerelease(version: &str) -> (&str, Option<&str>) {
+    let without_build = version.split('+').next().unwrap_or(version);
+    match without_build.split_once('-') {
         Some((core, pre)) => (core, Some(pre)),
-        None => (trimmed, None),
+        None => (without_build, None),
+    }
+}
+
+fn compare_prerelease(a: &str, b: &str) -> Ordering {
+    let mut left = a.split('.');
+    let mut right = b.split('.');
+    loop {
+        match (left.next(), right.next()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(x), Some(y)) => {
+                let order = match (x.parse::<u64>(), y.parse::<u64>()) {
+                    (Ok(x), Ok(y)) => x.cmp(&y),
+                    (Ok(_), Err(_)) => Ordering::Less,
+                    (Err(_), Ok(_)) => Ordering::Greater,
+                    (Err(_), Err(_)) => x.cmp(y),
+                };
+                if order != Ordering::Equal {
+                    return order;
+                }
+            }
+        }
     }
 }
 
@@ -164,8 +206,37 @@ mod tests {
         assert_eq!(compare_versions("0.9.1", "0.9.0"), Ordering::Greater);
         assert_eq!(compare_versions("v0.9.0", "0.9.0"), Ordering::Equal);
         assert_eq!(compare_versions("0.9.0", "1.0.0"), Ordering::Less);
-        assert_eq!(compare_versions("1.0.0", "1.0.0-rc1"), Ordering::Greater);
-        assert_eq!(compare_versions("1.0.0-rc1", "1.0.0-rc2"), Ordering::Less);
+        assert_eq!(compare_versions("2.0.0", "2.0.0-rc1"), Ordering::Greater);
+        assert_eq!(compare_versions("2.0.0-rc1", "2.0.0-rc2"), Ordering::Less);
+    }
+
+    #[test]
+    fn prerelease_identifiers_compare_by_semver_rules() {
+        assert_eq!(
+            compare_versions("1.0.0-alpha.10", "1.0.0-alpha.9"),
+            Ordering::Greater
+        );
+        assert_eq!(
+            compare_versions("1.0.0-alpha.4", "1.0.0-alpha.4.1"),
+            Ordering::Less
+        );
+        assert_eq!(
+            compare_versions("1.0.0-alpha.1", "1.0.0-beta.1"),
+            Ordering::Less
+        );
+        assert_eq!(compare_versions("2.0.0-alpha.4", "2.0.0"), Ordering::Less);
+        assert_eq!(
+            compare_versions("1.0.0-alpha.4+build.7", "1.0.0-alpha.4"),
+            Ordering::Equal
+        );
+    }
+
+    #[test]
+    fn a_retired_number_reads_as_the_alpha_it_was_renumbered_to() {
+        assert_eq!(compare_versions("1.0.3", "1.0.0-alpha.4"), Ordering::Equal);
+        assert_eq!(compare_versions("1.0.3", "1.0.0-alpha.5"), Ordering::Less);
+        assert_eq!(compare_versions("1.0.0", "1.0.0-alpha.2"), Ordering::Less);
+        assert_eq!(compare_versions("v1.0.2", "1.0.0-alpha.3"), Ordering::Equal);
     }
 
     #[test]

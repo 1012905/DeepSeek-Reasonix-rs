@@ -21,7 +21,7 @@ use reasonix_provider::config::{ClientConfig, build_client};
 use reasonix_state::memory::Options;
 use reasonix_tools::wiring::{ExternalToolDescriptor, WireEnv};
 
-use crate::controller::BroadcasterHandle;
+use crate::controller::{BroadcasterHandle, Controller};
 use crate::model::{HubRefusal, OpenRuntimeRequest, RuntimeId, RuntimeSummary};
 use crate::paths::session_dir_for;
 use crate::seams::{ExtensionSurfaceProvider, LegacyListingsMount, LegacyMigrationRunner};
@@ -54,6 +54,18 @@ pub struct RuntimeWallet {
     pub display_currency: String,
 }
 
+/// Whether the host resolved a provider source for a runtime.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ProviderPosture {
+    /// The spec names a source; the open builds a client from it.
+    #[default]
+    Configured,
+    /// The host resolved none (Go `config.UnconfiguredRef`): the runtime
+    /// opens on the placeholder and every turn is refused with
+    /// `provider.none_configured`.
+    Unconfigured,
+}
+
 /// The resolved construction inputs one runtime is built from (Go
 /// `boot.Options`' provider/prompt/workspace subset, handed over typed).
 #[derive(Debug, Clone)]
@@ -65,6 +77,8 @@ pub struct RuntimeSpec {
     pub api_key: String,
     /// The configured model; a request naming one overrides it.
     pub model: String,
+    /// Whether the spec names a provider source at all.
+    pub provider_posture: ProviderPosture,
     /// The canonical `provider/model` reference the config resolved. `/context/
     /// window` writes the declaration against this model's override, not the
     /// endpoint (Go `currentModelRef`).
@@ -119,6 +133,7 @@ impl Default for RuntimeSpec {
             endpoint: String::new(),
             api_key: String::new(),
             model: String::new(),
+            provider_posture: ProviderPosture::Configured,
             provider_ref: String::new(),
             answers: reasonix_contract::provider::Answers::default(),
             pricing: None,
@@ -172,53 +187,137 @@ pub struct HubOptions {
     pub legacy_listings: Option<Arc<dyn LegacyListingsMount>>,
 }
 
+/// What one [`Hub::leave_unconfigured`] did, observed rather than assumed:
+/// the caller is told which runtimes moved and which kept their placeholder.
+#[derive(Debug)]
+pub enum LeaveUnconfigured {
+    /// No runtime sits on the placeholder, so nothing was moved (Go's
+    /// `currentModelRef != config.UnconfiguredRef` early return).
+    NothingToMove,
+    /// The host resolved no source for the reference the save wrote. Nothing
+    /// was replaced; every placeholder is still a placeholder.
+    Unresolved { model_ref: String },
+    /// One outcome per placeholder runtime, in publish order. A runtime that
+    /// could not be rebuilt keeps its placeholder and reports the refusal.
+    Moved(Vec<(RuntimeId, Result<RuntimeSummary, HubRefusal>)>),
+}
+
 impl Hub {
     /// Go `Hub.Open`: builds a runtime for the request, or refuses with
     /// the typed identity of why it could not. A session a published
-    /// runtime is already driving is refused with the holder's id — Go
-    /// focuses it, and the pane-focus machine is not ported; returning the
-    /// holder would claim an open that did not run.
+    /// runtime is already driving answers with that runtime (Go focuses
+    /// the holder), so one transcript keeps one writer.
     pub fn open_runtime(&self, req: OpenRuntimeRequest) -> Result<RuntimeSummary, HubRefusal> {
         let machine = match self.machine.as_ref() {
             Some(machine) => machine,
             None => return Err(HubRefusal::UnsupportedInThisBuild),
         };
+        let composition = req.agent_composition.trim();
+        if !composition.is_empty() {
+            return Err(HubRefusal::CompositionUnavailable {
+                id: composition.to_owned(),
+            });
+        }
         // One transcript, one writer: checked on the canonical path before
-        // anything is built, so a refused open constructs nothing.
+        // anything is built, so a focused open constructs nothing.
         let session_path = req.session_path.trim();
         if !session_path.is_empty()
             && let Some(id) = self.find_session(session_path)
         {
-            return Err(HubRefusal::AlreadyOpen { id: id.0 });
+            return self.focus(&id);
         }
         let root = self.open_root(&req)?;
-        let model = first_non_empty(&[req.model.as_str(), machine.spec.model.as_str()])
-            .ok_or(HubRefusal::MissingField { field: "model" })?
-            .to_owned();
-        // A wire that answers the decision job cannot open a conversation
-        // (Go `NewProviderWithProxy`'s AnswersMismatchError): the refusal
-        // keeps its identity instead of surfacing as a decorator failure.
-        if machine.spec.answers != reasonix_contract::provider::Answers::Chat {
-            return Err(HubRefusal::AnswersMismatch {
-                model_ref: model,
-                has: machine.spec.answers,
-                want: reasonix_contract::provider::Answers::Chat,
-            });
-        }
-        let endpoint = machine.spec.endpoint.trim();
-        if endpoint.is_empty() {
-            return Err(HubRefusal::MissingField { field: "endpoint" });
-        }
-
-        let mut client_cfg = ClientConfig::new("", endpoint, &model);
-        client_cfg.api_key = machine.spec.api_key.clone();
-        let provider: Arc<dyn reasonix_provider::Provider> = Arc::new(
-            build_client(&client_cfg).map_err(|err| HubRefusal::ProviderConfig {
-                message: err.to_string(),
-            })?,
-        );
-
         let kit = machine.kit.kit();
+        let spec = self.open_spec(machine, &root, &req.model);
+        let (controller, broadcaster) =
+            self.construct(machine, kit.clone(), &spec, &req.model, root, session_path)?;
+        let id = self.next_id();
+        let summary = runtime_summary(&id, controller.as_ref());
+        self.runtimes
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(RuntimeSlot {
+                id,
+                controller: controller.clone(),
+                broadcaster: Some(broadcaster),
+                turn: Some(controller),
+                kit: Some(kit),
+            });
+        Ok(summary)
+    }
+
+    /// The spec one open builds from: the configuration as it stands, through
+    /// the installed resolver, so a source saved after boot reaches the
+    /// session (Go builds every runtime from current config). No resolver, or
+    /// a load that resolves nothing, keeps the installed machine's spec.
+    fn open_spec(&self, machine: &HubOptions, root: &str, model: &str) -> RuntimeSpec {
+        let resolver = self
+            .provider_spec
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        resolver
+            .and_then(|resolver| resolver.runtime_spec_for(root, model))
+            .unwrap_or_else(|| machine.spec.clone())
+    }
+
+    /// The published runtime `id` names, answered the way an open that
+    /// found it driving the session answers (Go's pane focus).
+    fn focus(&self, id: &RuntimeId) -> Result<RuntimeSummary, HubRefusal> {
+        let runtimes = self.runtimes.read().unwrap_or_else(|e| e.into_inner());
+        let slot = runtimes
+            .iter()
+            .find(|slot| &slot.id == id)
+            .ok_or_else(|| HubRefusal::RuntimeNotFound { id: id.0.clone() })?;
+        Ok(runtime_summary(&slot.id, slot.controller.as_ref()))
+    }
+
+    /// Builds one runtime's controller from `spec` (Go `openBound`'s
+    /// construction half). Open and the placeholder migration share it, so a
+    /// migrated runtime is built exactly like an opened one. `kit` is the
+    /// runtime's own fan-out: a rebuild passes the one the runtime already
+    /// published, so a client subscribed before it keeps its stream.
+    fn construct(
+        &self,
+        machine: &HubOptions,
+        kit: RuntimeKit,
+        spec: &RuntimeSpec,
+        requested_model: &str,
+        root: String,
+        session_path: &str,
+    ) -> Result<(Arc<TurnController>, Arc<dyn BroadcasterHandle>), HubRefusal> {
+        let unconfigured = spec.provider_posture == ProviderPosture::Unconfigured;
+        let model = match first_non_empty(&[requested_model, spec.model.as_str()]) {
+            Some(model) => model.to_owned(),
+            None if unconfigured => crate::unconfigured::UNCONFIGURED_PROVIDER.to_owned(),
+            None => return Err(HubRefusal::MissingField { field: "model" }),
+        };
+        let provider: Arc<dyn reasonix_provider::Provider> = if unconfigured {
+            Arc::new(crate::unconfigured::UnconfiguredProvider)
+        } else {
+            // A wire that answers the decision job cannot open a conversation
+            // (Go `NewProviderWithProxy`'s AnswersMismatchError): the refusal
+            // keeps its identity instead of surfacing as a decorator failure.
+            if spec.answers != reasonix_contract::provider::Answers::Chat {
+                return Err(HubRefusal::AnswersMismatch {
+                    model_ref: model,
+                    has: spec.answers,
+                    want: reasonix_contract::provider::Answers::Chat,
+                });
+            }
+            let endpoint = spec.endpoint.trim();
+            if endpoint.is_empty() {
+                return Err(HubRefusal::MissingField { field: "endpoint" });
+            }
+            let mut client_cfg = ClientConfig::new("", endpoint, &model);
+            client_cfg.api_key = spec.api_key.clone();
+            Arc::new(
+                build_client(&client_cfg).map_err(|err| HubRefusal::ProviderConfig {
+                    message: err.to_string(),
+                })?,
+            )
+        };
+
         // Go `SessionDirFor(root)`: the workspace's own transcript
         // directory when the hub has a state root, else the global store.
         // No state root keeps the transcript in memory until a path is
@@ -230,8 +329,8 @@ impl Hub {
                 .to_string_lossy()
                 .into_owned()
         };
-        let memory_options = machine.spec.memory_options;
-        let memory_policy = machine.spec.memory_policy;
+        let memory_options = spec.memory_options;
+        let memory_policy = spec.memory_policy;
         let memory = Arc::new(crate::memory::FilesystemMemoryStore::loaded_with_policy(
             Options {
                 cwd: root.clone().into(),
@@ -259,17 +358,17 @@ impl Hub {
             &root,
             memory_policy,
             &self.paths.state_root,
-            &machine.spec.allow_write_roots,
-            machine.spec.changed_files_protected,
-            machine.spec.bash_timeout,
-            &machine.spec.mcp_bindings,
-            &machine.spec.external_tools,
+            &spec.allow_write_roots,
+            spec.changed_files_protected,
+            spec.bash_timeout,
+            &spec.mcp_bindings,
+            &spec.external_tools,
         );
         let ctrl = TurnController::new(TurnControllerParts {
             config: AgentConfig {
                 model_ref: model.clone(),
-                system_prompt: machine.spec.system_prompt.clone(),
-                pricing: machine.spec.pricing,
+                system_prompt: spec.system_prompt.clone(),
+                pricing: spec.pricing,
                 ..AgentConfig::default()
             },
             provider,
@@ -279,20 +378,23 @@ impl Hub {
             session_dir,
             label: model,
             approval: kit.approval,
-            policy: machine.spec.policy.clone(),
+            policy: spec.policy.clone(),
             memory: Some(memory),
         });
+        if unconfigured {
+            ctrl.mark_unconfigured_provider();
+        }
         // The policy is bound where the runtime is opened: every file call
         // the agent dispatches is admitted against the same roots the
         // registry was assembled under (Go `Options.CheckTargetAccess`).
         ctrl.set_target_access(Arc::new(crate::target_access::AssembledTargetAccess::new(
             assembled.clone(),
         )));
-        if let Some(wallet) = machine.spec.wallet.clone() {
+        if let Some(wallet) = spec.wallet.clone() {
             ctrl.set_wallet(wallet);
         }
-        if !machine.spec.provider_ref.is_empty() {
-            ctrl.set_provider_ref(&machine.spec.provider_ref);
+        if !spec.provider_ref.is_empty() {
+            ctrl.set_provider_ref(&spec.provider_ref);
         }
         // Go resumes into the named transcript: an existing transcript is
         // loaded through the sessionstore loader and its messages seed this
@@ -316,19 +418,7 @@ impl Hub {
         if let Some(mount) = &machine.legacy_listings {
             ctrl.set_legacy_listings_mount(mount.clone());
         }
-
-        let id = self.next_id();
-        let summary = runtime_summary(&id, ctrl.as_ref());
-        self.runtimes
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(RuntimeSlot {
-                id,
-                controller: ctrl.clone(),
-                broadcaster: Some(kit.broadcaster),
-                turn: Some(ctrl),
-            });
-        Ok(summary)
+        Ok((ctrl, kit.broadcaster))
     }
 
     /// The machine-built turn group of one published runtime (Go
@@ -342,6 +432,94 @@ impl Hub {
             .iter()
             .find(|slot| slot.id == runtime)
             .and_then(|slot| slot.turn.clone())
+    }
+
+    /// Go `Hub.Close`: retires a runtime — the conversation is persisted, the
+    /// in-flight turn is cancelled, and the session is released for another
+    /// window to open. This build holds no on-disk session lease; the
+    /// one-writer binding is the hub's own, and dropping the slot releases it.
+    pub fn close_runtime(&self, id: &str) -> Result<(), HubRefusal> {
+        let slot = {
+            let mut runtimes = self.runtimes.write().unwrap_or_else(|e| e.into_inner());
+            let index = runtimes
+                .iter()
+                .position(|slot| slot.id.0 == id)
+                .ok_or_else(|| HubRefusal::RuntimeNotFound { id: id.to_owned() })?;
+            runtimes.remove(index)
+        };
+        if let Some(turn) = &slot.turn {
+            turn.cancel();
+            if let Err(err) = turn.snapshot() {
+                tracing::warn!("hub: snapshot before closing runtime {id}: {err}");
+            }
+        }
+        Ok(())
+    }
+
+    /// Go `leaveNoProvider`: rebuilds every runtime still opened on the
+    /// unconfigured placeholder onto the source `model_ref` names, keeping
+    /// its id, workspace and transcript. A runtime that already has a real
+    /// provider is left alone — anywhere else a saved provider is picked up
+    /// from disk at the next switch.
+    pub fn leave_unconfigured(&self, model_ref: &str) -> LeaveUnconfigured {
+        let Some(machine) = self.machine.as_ref() else {
+            return LeaveUnconfigured::NothingToMove;
+        };
+        let target = model_ref.trim();
+        // Go reads the current ref before it builds anything: a hub with no
+        // placeholder runtime never pays the config load.
+        let pending = self
+            .runtimes
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .any(|slot| {
+                slot.turn
+                    .as_ref()
+                    .is_some_and(|turn| !turn.provider_configured())
+            });
+        if !pending || target.is_empty() {
+            return LeaveUnconfigured::NothingToMove;
+        }
+        let resolver = self
+            .provider_spec
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let spec = resolver
+            .and_then(|resolver| resolver.runtime_spec(target))
+            .filter(|spec| spec.provider_posture != ProviderPosture::Unconfigured);
+        let Some(spec) = spec else {
+            return LeaveUnconfigured::Unresolved {
+                model_ref: target.to_owned(),
+            };
+        };
+        let mut migrated = Vec::new();
+        let mut runtimes = self.runtimes.write().unwrap_or_else(|e| e.into_inner());
+        for slot in runtimes.iter_mut() {
+            let Some(turn) = slot.turn.clone() else {
+                continue;
+            };
+            if turn.provider_configured() {
+                continue;
+            }
+            let root = turn.workspace_root();
+            let session_path = turn.session_path();
+            // The runtime keeps the fan-out it published: a client subscribed
+            // before the save must not go silent because the turn group behind
+            // it was rebuilt.
+            let kit = slot.kit.clone().unwrap_or_else(|| machine.kit.kit());
+            let outcome = self
+                .construct(machine, kit, &spec, "", root, session_path.trim())
+                .map(|(controller, broadcaster)| {
+                    slot.controller = controller.clone();
+                    slot.broadcaster = Some(broadcaster);
+                    slot.turn = Some(controller.clone());
+                    runtime_summary(&slot.id, controller.as_ref())
+                });
+            migrated.push((slot.id.clone(), outcome));
+        }
+        LeaveUnconfigured::Moved(migrated)
     }
 
     /// Go `resolveRoot`'s ported chain: the request's root, the installed

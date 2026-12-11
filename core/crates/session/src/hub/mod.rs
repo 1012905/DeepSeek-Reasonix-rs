@@ -23,7 +23,8 @@ use crate::workspacelist;
 pub mod open;
 
 pub use self::open::{
-    HubOptions, MemoryRuntimeOptions, RuntimeKit, RuntimeKitFactory, RuntimeSpec, RuntimeWallet,
+    HubOptions, LeaveUnconfigured, MemoryRuntimeOptions, ProviderPosture, RuntimeKit,
+    RuntimeKitFactory, RuntimeSpec, RuntimeWallet,
 };
 pub use reasonix_tools::wiring::{MemoryMode, MemoryProactiveMode, MemoryToolPolicy};
 
@@ -67,6 +68,9 @@ struct RuntimeSlot {
     /// The machine-built controller's turn group. A runtime the host
     /// adopted carries its write side itself; `None` there.
     turn: Option<Arc<TurnController>>,
+    /// The fan-out this runtime published, kept so a rebuild emits through
+    /// the one its subscribers already hold. `None` for an adopted runtime.
+    kit: Option<RuntimeKit>,
 }
 
 /// The workspace-tree hub (Go serve `Hub`, the read half).
@@ -75,6 +79,10 @@ pub struct Hub {
     /// The installed open machine (Go `HubOptions`' construction
     /// collaborators); `None` leaves open_runtime refusing.
     machine: Option<HubOptions>,
+    /// Resolves the spec a placeholder runtime migrates onto once the host
+    /// has a provider source (Go `leaveNoProvider`); `None` leaves every
+    /// placeholder as it is.
+    provider_spec: RwLock<Option<Arc<dyn crate::seams::ProviderSpecResolver>>>,
     // Write-side anchor: open/publish appends here; reads iterate in
     // insertion order, which is Go's `h.order`.
     runtimes: RwLock<Vec<RuntimeSlot>>,
@@ -90,6 +98,7 @@ impl Hub {
         Self {
             paths,
             machine: None,
+            provider_spec: RwLock::new(None),
             runtimes: RwLock::new(Vec::new()),
             seq: AtomicU64::new(0),
         }
@@ -101,6 +110,7 @@ impl Hub {
         Self {
             paths,
             machine: Some(options),
+            provider_spec: RwLock::new(None),
             runtimes: RwLock::new(Vec::new()),
             seq: AtomicU64::new(0),
         }
@@ -114,6 +124,18 @@ impl Hub {
 
     pub fn paths(&self) -> &HubPaths {
         &self.paths
+    }
+
+    /// Installs the seam that resolves the spec a placeholder runtime
+    /// migrates onto when the host saves its first provider source.
+    pub fn set_provider_spec_resolver(
+        &self,
+        resolver: Arc<dyn crate::seams::ProviderSpecResolver>,
+    ) {
+        *self
+            .provider_spec
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = Some(resolver);
     }
 
     /// Frozen (docs/contract.md §4.1): the whole sidebar in one snapshot.
@@ -190,6 +212,7 @@ impl Hub {
                 controller,
                 broadcaster,
                 turn: None,
+                kit: None,
             });
     }
 

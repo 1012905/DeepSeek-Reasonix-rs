@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Reasonix Studio (Rust)",
-  "version": "1.0.3",
+  "version": "1.0.0-alpha.4",
   "identifier": "io.github.1012905.reasonix-rs-studio",
   "build": {
     "beforeDevCommand": "pnpm host && pnpm build",

@@ -68,3 +68,26 @@ pub trait InboxTurnRunner: Send + Sync + 'static {
         envelope: &PromptEnvelope,
     ) -> Result<(), String>;
 }
+
+/// Resolves the construction spec a runtime is built from: the one an open
+/// reads as the configuration stands (Go builds every runtime from current
+/// config), and the one a runtime on the unconfigured placeholder migrates
+/// onto once the host has a source (Go `leaveNoProvider`). Owned by the
+/// composition root, which is the only layer that can read configuration;
+/// `None` leaves every open on the installed spec and every placeholder as
+/// it is.
+///
+/// `model_ref` is the reference the save just wrote (Go
+/// `firstModelRef`), so the runtime lands on the source the person added
+/// rather than on whatever the profile happened to point at. An empty
+/// reference resolves the profile's own default.
+pub trait ProviderSpecResolver: Send + Sync + 'static {
+    fn runtime_spec(&self, model_ref: &str) -> Option<crate::hub::RuntimeSpec>;
+
+    /// The same resolution for a session rooted at `root`. An owner that
+    /// layers project configuration by directory overrides this; the default
+    /// answers what [`runtime_spec`](Self::runtime_spec) answers.
+    fn runtime_spec_for(&self, _root: &str, model_ref: &str) -> Option<crate::hub::RuntimeSpec> {
+        self.runtime_spec(model_ref)
+    }
+}

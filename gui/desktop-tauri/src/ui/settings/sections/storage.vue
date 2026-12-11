@@ -15,6 +15,7 @@ import StorageUsage from "../parts/data-storage-usage.vue";
 import AutoArchive from "../parts/data-auto-archive.vue";
 import BackupFile from "../parts/data-backup-file.vue";
 import LegacySessions from "../parts/data-legacy-sessions.vue";
+import LegacyConfig from "../parts/data-legacy-config.vue";
 import TraceExport from "../parts/data-trace-export.vue";
 
 // What this machine keeps: what the agent remembers, what it has spent, how
@@ -77,6 +78,8 @@ const hidden = useExternal(onHidesLegacySessionsChange, hidesLegacySessions);
       :workspace="settingsProps.workspaceRoot ?? ''"
       :on-recovered="() => settingsProps.onSessionsRecovered?.()"
     />
+
+    <LegacyConfig :port="home" :hub="settingsProps.hub" />
   </SectionCard>
 
   <SectionCard :title="t('data.backup')" :hint="t('data.take_your_configuration_to_another')">

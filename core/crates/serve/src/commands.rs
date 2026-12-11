@@ -190,6 +190,17 @@ pub(crate) async fn runtime_submit(
         // model must not read a management verb as a turn.
         return not_in_this_build("slash commands are not part of this build");
     }
+    if !ctrl.provider_configured() {
+        // Go refuses at the turn boundary with 409 `provider.none_configured`;
+        // admitting the turn would answer 202 for a request that cannot run.
+        return refuse_response(
+            StatusCode::CONFLICT,
+            &Reason::new(
+                reasonix_session::unconfigured::NO_PROVIDER_CODE,
+                "no model source is configured for this runtime",
+            ),
+        );
+    }
     if !ctrl.try_admit() {
         return crate::refuse::session_busy();
     }

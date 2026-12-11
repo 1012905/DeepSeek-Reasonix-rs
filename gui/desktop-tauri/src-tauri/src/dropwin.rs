@@ -6,6 +6,8 @@ use std::cell::UnsafeCell;
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use windows::Win32::Foundation::{DRAGDROP_E_INVALIDHWND, HWND, LPARAM, POINT, POINTL};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
@@ -28,16 +30,47 @@ use windows::core::{BOOL, implement};
 
 const MAX_FORMATS: usize = 32;
 const MAX_TEXT: usize = 4 * 1024 * 1024;
-const REHOOK: std::time::Duration = std::time::Duration::from_secs(2);
+const REHOOK: Duration = Duration::from_secs(2);
+/// A drag that has not reported its end for this long is read as over, so a
+/// lost DragLeave cannot switch the rehook off for the rest of the session.
+const DRAG_STALE: Duration = Duration::from_secs(30);
+
+/// OLE owns a window's drop registration for as long as a drag is over it, and
+/// revoking one then can block the thread the window runs on.
+#[derive(Clone)]
+struct DragWatch(Arc<Mutex<Option<Instant>>>);
+
+impl DragWatch {
+    fn new() -> Self {
+        Self(Arc::new(Mutex::new(None)))
+    }
+
+    fn entered(&self) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+    }
+
+    fn ended(&self) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    fn in_flight(&self) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some_and(|at| at.elapsed() < DRAG_STALE)
+    }
+}
 
 pub fn install(app: &AppHandle, window: &WebviewWindow) {
+    let watch = DragWatch::new();
     let hooked_app = app.clone();
     let hooked_window = window.clone();
+    let hooked_watch = watch.clone();
     let _ = window.with_webview(move |_| {
         // Runs on the main thread once the controller exists, which is when
         // WebView2's child HWNDs are there to take over.
         if let Ok(hwnd) = hooked_window.hwnd() {
-            hook_children(hwnd, &hooked_app);
+            hook_children(hwnd, &hooked_app, &hooked_watch);
         }
     });
     let watch_app = app.clone();
@@ -51,11 +84,12 @@ pub fn install(app: &AppHandle, window: &WebviewWindow) {
             let app = watch_app.clone();
             let window = watch_window.clone();
             let inner = window.clone();
+            let drag = watch.clone();
             // WebView2 recreates its render-widget HWND across navigations;
             // a drag lands on whichever child exists now.
             let _ = window.run_on_main_thread(move || {
                 if let Ok(hwnd) = inner.hwnd() {
-                    hook_children(hwnd, &app);
+                    hook_children(hwnd, &app, &drag);
                 }
             });
         }
@@ -69,7 +103,10 @@ thread_local! {
     static TARGETS: std::cell::RefCell<Vec<IDropTarget>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-fn hook_children(parent: HWND, app: &AppHandle) {
+fn hook_children(parent: HWND, app: &AppHandle, watch: &DragWatch) {
+    if watch.in_flight() {
+        return;
+    }
     let mut callback = |hwnd: HWND| {
         let key = hwnd.0 as isize;
         // SAFETY: IsWindow answers for a handle this enumeration just produced
@@ -77,7 +114,7 @@ fn hook_children(parent: HWND, app: &AppHandle) {
         if unsafe { IsWindow(Some(hwnd)) }.as_bool() && HOOKED.with(|h| h.borrow().contains(&key)) {
             return true;
         }
-        let target: IDropTarget = DropTarget::new(hwnd, app.clone()).into();
+        let target: IDropTarget = DropTarget::new(hwnd, app.clone(), watch.clone()).into();
         // SAFETY: both calls take a live HWND owned by this STA thread; the
         // interface is kept alive in TARGETS for as long as it is registered.
         let revoked = unsafe { RevokeDragDrop(hwnd) };
@@ -124,15 +161,17 @@ enum Mode {
 struct DropTarget {
     hwnd: HWND,
     app: AppHandle,
+    watch: DragWatch,
     mode: UnsafeCell<Mode>,
     effect: UnsafeCell<DROPEFFECT>,
 }
 
 impl DropTarget {
-    fn new(hwnd: HWND, app: AppHandle) -> Self {
+    fn new(hwnd: HWND, app: AppHandle, watch: DragWatch) -> Self {
         Self {
             hwnd,
             app,
+            watch,
             mode: UnsafeCell::new(Mode::Nothing),
             effect: UnsafeCell::new(DROPEFFECT_NONE),
         }
@@ -170,6 +209,7 @@ impl IDropTarget_Impl for DropTarget_Impl {
             *self.mode.get() = Mode::Nothing;
             *self.effect.get() = DROPEFFECT_NONE;
         }
+        self.watch.entered();
         let point = self.point(pt);
         let Some(data) = data.as_ref() else {
             // SAFETY: effect is the out-pointer OLE guarantees for this call.
@@ -233,6 +273,7 @@ impl IDropTarget_Impl for DropTarget_Impl {
     }
 
     fn DragLeave(&self) -> windows::core::Result<()> {
+        self.watch.ended();
         // SAFETY: as above.
         match unsafe { &*self.mode.get() } {
             Mode::Files => self.emit("tauri://drag-leave", serde_json::Value::Null),
@@ -249,6 +290,7 @@ impl IDropTarget_Impl for DropTarget_Impl {
         pt: &POINTL,
         _effect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
+        self.watch.ended();
         let point = self.point(pt);
         let Some(data) = data.as_ref() else {
             return Ok(());
@@ -481,5 +523,25 @@ mod tests {
         let value = position(POINT { x: 12, y: 34 });
         assert_eq!(value["x"], 12);
         assert_eq!(value["y"], 34);
+    }
+
+    #[test]
+    fn a_drag_in_flight_defers_the_rehook() {
+        let watch = DragWatch::new();
+        assert!(!watch.in_flight());
+        watch.entered();
+        assert!(watch.in_flight());
+        watch.ended();
+        assert!(!watch.in_flight());
+    }
+
+    #[test]
+    fn a_drag_that_never_reports_its_end_stops_deferring() {
+        let stale = Instant::now() - (DRAG_STALE + Duration::from_secs(1));
+        let watch = DragWatch(Arc::new(Mutex::new(Some(stale))));
+        assert!(
+            !watch.in_flight(),
+            "a lost DragLeave must not switch the rehook off for the rest of the session"
+        );
     }
 }

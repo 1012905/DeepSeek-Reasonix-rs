@@ -19,8 +19,8 @@ use crate::sessionstore::eventlog::probe_session_event_log;
 use crate::sessionstore::recovery_trash::list_subagents_by_parent;
 use crate::sessionstore::session::{SaveError, Session, load_session};
 use crate::store::{
-    is_session_transcript_name, is_subagent_transcript_name, session_meta,
-    session_path_for_event_log,
+    is_session_transcript_name, is_subagent_transcript_name, session_blobs_dir, session_meta,
+    session_outputs_dir, session_path_for_event_log,
 };
 
 pub(crate) const ROUTED_HOME: &str = ".legacy-imported.v2-routed";
@@ -520,6 +520,52 @@ pub(crate) fn copy_file_if_exists(source: &Path, dest: &Path) -> Result<(), Oper
     atomic_write_file(dest, &bytes, 0o644)?;
     if let Ok(at) = metadata.modified() {
         let _ = set_modified(dest, at);
+    }
+    Ok(())
+}
+
+/// Carries the payload directories a transcript points at — spilled tool
+/// output and content-addressed image blobs — from a source session to the
+/// destination it was copied to. An entry the destination already holds is
+/// left alone, so a repeat import writes nothing.
+pub(crate) fn carry_payload_dirs(source: &Path, dest: &Path) -> Result<(), OperationError> {
+    if same_directory(
+        source.parent().unwrap_or_else(|| Path::new(".")),
+        dest.parent().unwrap_or_else(|| Path::new(".")),
+    ) {
+        return Ok(());
+    }
+    let mut first_error = None;
+    for (from, to) in [
+        (session_outputs_dir(source), session_outputs_dir(dest)),
+        (session_blobs_dir(source), session_blobs_dir(dest)),
+    ] {
+        if let Err(error) = copy_dir_no_replace(&from, &to) {
+            first_error.get_or_insert(error);
+        }
+    }
+    first_error.map_or(Ok(()), Err)
+}
+
+fn copy_dir_no_replace(source: &Path, dest: &Path) -> Result<(), OperationError> {
+    let metadata = match fs::symlink_metadata(source) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Ok(());
+    }
+    fs::create_dir_all(dest)?;
+    for entry in read_entries(source)? {
+        let from = entry.path();
+        let to = dest.join(entry.file_name());
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            copy_dir_no_replace(&from, &to)?;
+        } else if kind.is_file() {
+            copy_file_if_exists(&from, &to)?;
+        }
     }
     Ok(())
 }

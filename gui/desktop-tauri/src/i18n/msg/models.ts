@@ -4,6 +4,7 @@ export const MODELS: Messages = {
   "models.a_blank_field_follows_the": { zh: "留空的模型沿用上面的值，灰字是它当前继承到的值；填写后只对该模型生效。", en: "A blank field follows the values above; the grey text is what that model inherits now. A value applies to that model only." },
   "models.a_saved_change_reaches_only": { zh: "保存后只对之后新开的窗格生效，已开的窗格沿用旧设置。这些设置写在用户配置文件里：", en: "A saved change reaches only panes opened afterwards; open panes keep the old settings. These settings are kept in the user config file: " },
   "models.a_search_service_you_run": { zh: "你自己部署的搜索服务，免费，需要填它的地址。", en: "A search service you run yourself; free, and it needs its address." },
+  "models.a_source_cannot_be_added_until_the": { zh: "读不到协议列表之前不能添加来源：协议只能由内核给出，这里不会替你猜一个。", en: "A source cannot be added until the protocol list is read: only the kernel names the protocols, and none is guessed here." },
   "models.add_a_model_service_to": { zh: "添加一个模型服务后，在这里查看和修改它。", en: "Add a model service to see and change it here." },
   "models.add_a_model_source": { zh: "添加模型来源", en: "Add a model source" },
   "models.add_at_least_one_model": { zh: "至少手动添加一个模型 ID，也可尝试从接口读取", en: "Add at least one model ID manually, or try reading the endpoint" },
@@ -195,6 +196,7 @@ export const MODELS: Messages = {
   "models.the_model_list_only_answers": { zh: "读取可用模型时，模型列表只在 {url} 下响应。聊天若能正常使用就不用改；可选：把接口地址改成它。", en: "The model list only answers at {url}. If chat already works, no change is needed; optionally set the address to it." },
   "models.the_per_turn_generation_limit": { zh: "单轮生成上限；留空使用内核的模型默认值。", en: "The per-turn generation limit; leave blank to use the runtime's model default." },
   "models.the_per_turn_reply_limit": { zh: "单轮回复上限；留空由内核与模型共同决定。", en: "The per-turn reply limit; leave blank for the runtime and model to decide." },
+  "models.the_protocol_list_could_not_be_read": { zh: "读不到内核的协议列表", en: "The kernel's protocol list could not be read" },
   "models.the_proxy_cannot_reach_it": { zh: "走代理连不上、直连可以。", en: "The proxy cannot reach it; a direct connection can." },
   "models.the_proxy_could_not_reach": { zh: "该来源通过代理无法连接、直连可用，已记录为「此来源不使用代理」。", en: "The proxy could not reach this source but a direct connection could, so it is now recorded as not using the proxy." },
   "models.the_same_prefix_a_routing": { zh: "路由类服务给每个模型加的同一段前缀（如 group/）在显示时省略，只改显示；模型 ID 不变，自己填的别名优先，保存后生效。", en: "The same prefix a routing service puts on every model (such as group/) is left out of how they are drawn. Display only: model ids do not change, an alias you typed wins, and it takes effect on save." },
@@ -257,5 +259,6 @@ export const MODELS: Messages = {
   "models.services": { zh: "服务", en: "Services" },
   "models.uses_and_context": { zh: "用途与上下文", en: "Uses and context" },
   "models.which_model_for_each_use": { zh: "对话、规划、子代理、看图分别用哪个模型", en: "Which model chat, planning, subagents and image reading each use" },
+  "models.pick_applies_to_new_sessions": { zh: "已设为默认模型；这个会话保持原来的模型，新会话才会用上它。", en: "Set as the default model; this session keeps the one it has, and new sessions use it." },
 
 };

@@ -41,6 +41,19 @@ pub const WORKSPACE_LIMIT_REACHED: &str = "workspace.limit_reached";
 pub const WORKSPACE_FOLDER_MISSING: &str = "workspace.folder_missing";
 /// No workspace is open in this build, so a session has nowhere to open in.
 pub const WORKSPACE_NONE: &str = "workspace.none";
+/// The workspace a request named is not one this hub lists, so it has no
+/// session directory to import into (hub_tree.go:308).
+pub const WORKSPACE_UNKNOWN: &str = "workspace.unknown";
+/// The legacy data folder a request named is absent, is not a directory, or
+/// cannot be listed; nothing was read from it.
+pub const IMPORT_SOURCE_UNREADABLE: &str = "session.import_source_unreadable";
+/// The destination already holds the conversation the import was carrying.
+pub const IMPORT_EXISTS: &str = "session.import_exists";
+/// A native session archive that is not one, or is a version this build does
+/// not read (composition_archive.go:88-93).
+pub const ARCHIVE_INVALID: &str = "session.archive_invalid";
+pub const ARCHIVE_UNSUPPORTED: &str = "session.archive_unsupported";
+pub const ARCHIVE_TOO_LARGE: &str = "session.archive_too_large";
 
 /// Codes this slice's routes and gates answer with; each is contract-stable
 /// like the block above.
@@ -57,6 +70,21 @@ pub const SHELL_UNAVAILABLE: &str = "shell.unavailable_over_http";
 pub const PAGE_NOT_BUILT: &str = "page.not_built";
 pub const STREAM_UNSUPPORTED: &str = "stream.unsupported";
 
+/// A machine-settings family that belongs to a running session, answered while
+/// no local runtime is open (hub_settings.go `machineSettings`).
+pub const LOCAL_RUNTIME_REQUIRED: &str = "settings.local_runtime_required";
+/// A model reference no configured provider/model matches (settings.go
+/// `setDefaultModel`).
+pub const SETTINGS_UNKNOWN_MODEL: &str = "settings.unknown_model";
+
+/// The config-import family's own identities (`reasonix_config::import`). The
+/// kernel's prose for a failed entry is never carried: it is an I/O sentence
+/// from a file that may hold keys.
+pub const CONFIG_IMPORT_SOURCE_UNREADABLE: &str = "config.import_source_unreadable";
+pub const CONFIG_IMPORT_DESTINATION_UNAVAILABLE: &str = "config.import_destination_unavailable";
+pub const CONFIG_IMPORT_CREDENTIAL_STORE: &str = "config.import_credential_store";
+pub const CONFIG_IMPORT_FAILED: &str = "config.import_failed";
+
 /// Codes the device gate and the window-only split answer with
 /// (device_gate.go:23-28, reach.go:13). `device.host_only` rides a 404: a
 /// frontend already reads that as a kernel with no window.
@@ -67,6 +95,11 @@ pub const DEVICE_UNAUTHORIZED: &str = "device.unauthorized";
 pub const DEVICE_PAIRING_INVALID: &str = "device.pairing_invalid";
 pub const DEVICE_MISCONFIGURED: &str = "device.misconfigured";
 pub const DEVICE_NOT_A_DEVICE: &str = "device.not_a_device";
+
+/// A source was saved but an open conversation on the placeholder could not be
+/// moved onto it (Go leaveNoProvider). The save stands; the refusal names what
+/// stayed behind.
+pub const PROVIDER_ACTIVATION_FAILED: &str = "provider.activation_failed";
 
 /// The wire log's coverage read failed (wirelog.go:82). Not "the session has
 /// no frames": that answer is a claim, and a log this handler could not read
@@ -89,6 +122,16 @@ pub const REWIND_PLAN_DISABLED: &str = "rewind.plan_disabled";
 /// Memory read granularity (fail.go `memoryReadReason`).
 pub const MEMORY_DIRECTORY_UNREADABLE: &str = "memory.directory_unreadable";
 pub const MEMORY_FACT_UNREADABLE: &str = "memory.fact_unreadable";
+
+/// Theme pack identities (themes.go): a name that cannot address a pack, a
+/// pack this build cannot read, and a removal that did not happen. The two
+/// unported verbs say so by name instead of answering a shape that would read
+/// as a ported one.
+pub const THEME_BAD_ID: &str = "theme.bad_id";
+pub const THEME_UNREADABLE: &str = "theme.unreadable";
+pub const THEME_REMOVE_FAILED: &str = "theme.remove_failed";
+pub const THEME_IMPORT_UNPORTED: &str = "theme.import_unported";
+pub const THEME_FOLDER_UNPORTED: &str = "theme.folder_unported";
 
 /// `decodeBody` caps bodies at 64KiB (refuse_common.go:94) with real
 /// truncation semantics: the stream is read up to the cap and anything past
