@@ -31,6 +31,7 @@ pub mod exit_codes;
 pub mod flags;
 pub mod import;
 pub mod migration;
+pub(crate) mod net_proxy;
 pub mod permission;
 pub mod preset;
 pub mod report;
