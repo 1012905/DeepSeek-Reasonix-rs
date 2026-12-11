@@ -77,6 +77,46 @@ pub const AGENT_CHILD_ENV: &str = "REASONIX_AGENT_CHILD";
 /// `--copy` without `--resume`/`--continue` (cli.go:316).
 pub const COPY_REQUIRES_RESUME: &str = "--copy requires --resume or --continue";
 
+// ---------------------------------------------------------------------------
+// `reasonix run` one-shot (docs/contracts/cli.md §7.1): the matrix this build
+// executes, and the honest diagnostics for what it cannot.
+// ---------------------------------------------------------------------------
+
+/// A run flag this build does not execute; `%s` is the flag's own spelling
+/// without the leading `--`.
+pub const RUN_UNSUPPORTED_FLAG_FMT: &str = "reasonix run does not support --%s in this build";
+
+/// A `--output-format` value this build does not print; `%s` is the value.
+pub const RUN_UNSUPPORTED_OUTPUT_FMT: &str =
+    "reasonix run does not support --output-format \"%s\" in this build";
+
+/// A `--output-format` value that names no format at all; `%s` is the value.
+pub const RUN_UNKNOWN_OUTPUT_FMT: &str = "unknown output format \"%s\" (want text)";
+
+/// `--max-steps` took a value that is not an integer; `%s` is the raw value.
+pub const RUN_INVALID_MAX_STEPS_FMT: &str =
+    "invalid value \"%s\" for --max-steps: expected an integer";
+
+/// A prompt no person can answer in a non-interactive run; `%s` is the tool
+/// the kernel asked about.
+pub const RUN_NEEDS_HUMAN_FMT: &str = "approval.needs_human: tool \"%s\" needs a person to answer, and this run has no interactive surface; re-run with --auto or --permission-mode auto";
+
+/// A runtime opened without a provider source: the first turn is refused.
+pub const RUN_NO_PROVIDER: &str =
+    "provider.none_configured: no model provider is configured; add one to reasonix.toml";
+
+/// `--max-steps` accepted by the matrix, not carried by the runtime open
+/// machine this build owns.
+pub const RUN_MAX_STEPS_UNWIRED: &str = "--max-steps is accepted but not applied: this build's runtime open machine carries no step cap";
+
+/// `--add-dir` accepted by the matrix, not carried by the runtime open
+/// machine this build owns.
+pub const RUN_ADD_DIR_UNWIRED: &str = "--add-dir is accepted but not applied: this build's runtime open machine carries no extra read roots";
+
+/// A non-default `--preset` whose token-mode machine has not migrated; `%s` is
+/// the raw value.
+pub const RUN_PRESET_UNWIRED_FMT: &str = "--preset \"%s\" is accepted but not applied: the token-mode machine is not wired in this build";
+
 /// Environment variable naming the account service base URL (account.go:31).
 pub const ACCOUNTS_URL_ENV: &str = "REASONIX_ACCOUNTS_URL";
 
