@@ -2,15 +2,15 @@
   "limits": {
     "codeowners": 1,
     "commented-code": 0,
-    "complexity": 253,
+    "complexity": 247,
     "css-important": 116,
     "css-size": 8697,
     "doc-language": 0,
-    "doc-owner": 0,
-    "doc-prose": 5850,
+    "doc-owner": 1,
+    "doc-prose": 5876,
     "file-size": 486,
-    "function-size": 952,
-    "release-note": 5,
+    "function-size": 863,
+    "release-note": 6,
     "stray-file": 0,
     "wire-parity": 0
   },
@@ -19,7 +19,7 @@
       "codeowners": 1
     },
     "OPEN_QUESTIONS.md": {
-      "doc-prose": 14
+      "doc-prose": 13
     },
     "REASONIX.md": {
       "doc-prose": 38
@@ -29,13 +29,6 @@
     },
     "core/crates/cli/src/route/machine.rs": {
       "complexity": 16
-    },
-    "core/crates/config/src/preset_upgrade.rs": {
-      "complexity": 2,
-      "function-size": 89
-    },
-    "core/crates/config/src/render_scope.rs": {
-      "complexity": 4
     },
     "core/crates/core/src/secrets/endpoint.rs": {
       "complexity": 5
@@ -93,23 +86,6 @@
     },
     "core/crates/tools/src/schema.rs": {
       "complexity": 1
-    },
-    "gui/desktop-tauri/src-tauri/src/browser/protocol.rs": {
-      "complexity": 2
-    },
-    "gui/desktop-tauri/src/styles/LAYOUT.md": {
-      "doc-prose": 108
-    },
-    "gui/desktop-tauri/src/styles/TOKENS.md": {
-      "doc-prose": 13
-    },
-    "gui/desktop-tauri/src/styles/app.css": {
-      "css-important": 22,
-      "css-size": 5130
-    },
-    "gui/desktop-tauri/src/styles/studio.css": {
-      "css-important": 94,
-      "css-size": 3567
     },
     "docs/ACP.md": {
       "doc-prose": 12
@@ -226,7 +202,7 @@
       "doc-prose": 12
     },
     "docs/migration-state.md": {
-      "doc-prose": 164
+      "doc-prose": 162
     },
     "docs/optimization-review.md": {
       "doc-prose": 22
@@ -243,8 +219,32 @@
     "docs/wave-19-plan.md": {
       "doc-prose": 1
     },
+    "evidence/handoff-2026-12-09.md": {
+      "doc-owner": 1,
+      "doc-prose": 29
+    },
+    "gui/desktop-tauri/src-tauri/src/browser/protocol.rs": {
+      "complexity": 2
+    },
+    "gui/desktop-tauri/src/styles/LAYOUT.md": {
+      "doc-prose": 108
+    },
+    "gui/desktop-tauri/src/styles/TOKENS.md": {
+      "doc-prose": 13
+    },
+    "gui/desktop-tauri/src/styles/app.css": {
+      "css-important": 22,
+      "css-size": 5130
+    },
+    "gui/desktop-tauri/src/styles/studio.css": {
+      "css-important": 94,
+      "css-size": 3567
+    },
     "release-notes/studio/0.3.0.md": {
       "release-note": 5
+    },
+    "release-notes/studio/1.0.0-alpha.5.md": {
+      "release-note": 1
     },
     "workers/accounts/README.md": {
       "doc-prose": 4
