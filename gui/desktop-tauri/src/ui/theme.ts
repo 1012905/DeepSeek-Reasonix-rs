@@ -1,4 +1,5 @@
 import type { ThemePack } from "../port/port";
+import { themeAssetUrl } from "../port/sse_theme";
 
 // A pack names things in its own vocabulary; this is where they become ours.
 // The mapping lives on this side because only the frontend knows what each
@@ -190,9 +191,8 @@ function declarations(pack: ThemePack, scheme: "light" | "dark", busy: boolean, 
     }
   }
   if (!bg?.image) return out;
-  // The server owns freshness for this mutable URL. encodeURIComponent keeps
-  // a pack id out of the CSS url() grammar.
-  out.push(["--bg-image", `url("/themes/${encodeURIComponent(pack.id)}/background")`]);
+  // The server owns freshness for this mutable URL.
+  out.push(["--bg-image", `url("${themeAssetUrl(pack.id, "background")}")`]);
   out.push(["--bg-x", `${pct(bg.focusX)}%`], ["--bg-y", `${pct(bg.focusY)}%`]);
   out.push(["--bg-alpha", String(busy ? bg.taskOpacity : bg.homeOpacity)]);
   // A light palette already carries dark readable ink and pale panels. Using

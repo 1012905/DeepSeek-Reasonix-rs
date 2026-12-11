@@ -678,6 +678,7 @@ export default defineComponent((props: Props) => {
                   key: rt.id,
                   rt,
                   port,
+                  home: machinePort.value,
                   hub: props.hub,
                   title: rt.id === active.value ? activeTitle.value : (rt.name || t("common.new_session")),
                   active: rt.id === active.value,

@@ -119,7 +119,9 @@ const rows = new Map<string, HTMLButtonElement>();
 // is the one just added, and it is what the detail should show.
 const before = ref<Set<string> | null>(null);
 
-const reload = () => props.port.providers().then((items) => { list.value = items; }).catch(() => { list.value = []; });
+// A list that could not be read is not an empty list: silence here reads as
+// "you have no services", and the page above already has one place to say why.
+const reload = () => props.port.providers().then((items) => { list.value = items; }).catch((e) => { list.value = []; props.onFailed(reason(e)); });
 onMounted(() => { void reload(); });
 watch(() => props.port, () => { void reload(); });
 

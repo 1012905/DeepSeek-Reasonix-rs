@@ -827,6 +827,11 @@ const SAID: Record<string, string> = {
   "loopback.misconfigured": "kernel.the_local_channel_was_never",
   "serve.host_rejected": "kernel.this_server_runs_without_authentication_2",
   "auth.launch_token_required": "kernel.this_server_runs_without_authentication",
+
+  "config.import_source_unreadable": "kernel.the_older_install_could_not",
+  "config.import_destination_unavailable": "kernel.the_data_root_of_this",
+  "config.import_credential_store": "kernel.the_credential_store_could_not",
+  "config.import_failed": "kernel.the_import_did_not_finish",
 };
 
 /** Reason is what a refused request answers with. `error` is English fallback

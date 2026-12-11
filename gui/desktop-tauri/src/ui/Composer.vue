@@ -4,6 +4,8 @@ import { ArrowUp } from "lucide-vue-next";
 import { useFolded } from "./usefold";
 import StopButton from "./StopButton.vue";
 import { t } from "../i18n";
+import { switchModel } from "./modelswitch";
+import { pushNote } from "../state/toasts";
 import { reason } from "../i18n/kernel";
 import PasteKeep, { keepPasteAsFile, type PasteChip } from "./pastekeep.vue";
 import type { AgentPort, ChipCall, SessionStatus, WorkspaceGit, WorkspaceInfo } from "../port/port";
@@ -53,6 +55,7 @@ interface Props {
   onWorktreePhase?: (phase: string | null) => void;
   fresh?: boolean;
   port: AgentPort;
+  home?: Pick<AgentPort, "setDefaultModel">;
   status: SessionStatus | null;
   running: boolean;
   queued?: boolean;
@@ -442,7 +445,9 @@ export default defineComponent((props: Props) => {
               menuClassName: "studio-model-menu composer-menu", searchAlways: true, searchPlaceholder: t("composer.search_models_or_providers"),
               menuTitle: [h("b", t("composer.choose_model")), h("small", t("composer.for_future_tasks"))], onOpen: () => void modelHealth.check(modelHealth.loadModels()),
               pending: busy.value.model || busy.value.effort || busy.value.mode, asideClassName: "studio-effort-menu", stayOpen: (ref: string) => ref !== "__manage-models",
-              onPick: (ref: string) => ref === "__manage-models" ? onSettings("providers") : change("model", () => port.setModel(ref)),
+              onPick: (ref: string) => ref === "__manage-models" ? onSettings("providers") : change("model", () => props.home
+                ? switchModel(port, props.home, ref).then((outcome) => { if (outcome === "next-session") pushNote(t("models.pick_applies_to_new_sessions")); })
+                : port.setModel(ref)),
               aside: status ? (close: () => void) => h(EffortColumn, {
                 items: effortMenu(efforts.value, modelLb.value, "__effort-declare", status.modes, forcesThinkingFor(modelHealth.models, status.modelRef)), current: declared.value ? status.effort || "auto" : "",
                 onPick: (value: string) => { close(); routeEffortPick(value, status.modes, {
@@ -464,5 +469,5 @@ export default defineComponent((props: Props) => {
       ]),
     ];
   };
-}, { name: "Composer", props: ["worktreeTarget", "onWorktreePhase", "fresh", "port", "status", "running", "queued", "quote", "restore", "inject", "focus", "onSubmit", "onChanged", "onStopped", "onError", "onSettings", "side", "onSide", "sidePanel", "queueStrip", "changeCount", "countElsewhere", "git", "workspace", "onTreeChanged", "pulse", "draftKey", "traj", "samples"] });
+}, { name: "Composer", props: ["worktreeTarget", "onWorktreePhase", "fresh", "port", "home", "status", "running", "queued", "quote", "restore", "inject", "focus", "onSubmit", "onChanged", "onStopped", "onError", "onSettings", "side", "onSide", "sidePanel", "queueStrip", "changeCount", "countElsewhere", "git", "workspace", "onTreeChanged", "pulse", "draftKey", "traj", "samples"] });
 </script>

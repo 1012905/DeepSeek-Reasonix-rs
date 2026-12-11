@@ -225,6 +225,34 @@ async fn close_runtime_of_an_unknown_id_is_a_typed_404() {
     assert_eq!(json["params"]["name"], "r9");
 }
 
+/// The two hub refusals the lifecycle wave added must reach the wire with
+/// their own identity: a caller branches on the code, never on the prose.
+#[test]
+fn composition_and_missing_runtime_refusals_carry_their_code() {
+    match open_refusal(HubRefusal::CompositionUnavailable {
+        id: "c1".to_owned(),
+    }) {
+        RefuseError::Coded { status, reason } => {
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert_eq!(
+                reason.code,
+                reasonix_contract::agentcomposition::UNAVAILABLE_CODE
+            );
+            assert_eq!(reason.params["id"], "c1");
+        }
+        other => panic!("expected a coded refusal, got {other:?}"),
+    }
+    match open_refusal(HubRefusal::RuntimeNotFound {
+        id: "r9".to_owned(),
+    }) {
+        RefuseError::Coded { status, reason } => {
+            assert_eq!(status, StatusCode::NOT_FOUND);
+            assert_eq!(reason.code, crate::refuse::NOT_FOUND);
+        }
+        other => panic!("expected a coded refusal, got {other:?}"),
+    }
+}
+
 #[tokio::test]
 async fn unknown_runtime_prefix_is_a_typed_404_but_the_bare_id_falls_through() {
     let r = router(RouterConfig::default());

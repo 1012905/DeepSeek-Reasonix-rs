@@ -198,8 +198,9 @@ impl From<String> for RuntimeId {
     }
 }
 
-/// `POST /runtimes` body (serve hub_contract.go `OpenRequest`; the
-/// agent-composition slot joins with that machine).
+/// `POST /runtimes` body (serve hub_contract.go `OpenRequest`). The
+/// agent-composition slot is declared here so a caller naming one gets the
+/// typed refusal below instead of a body decode error.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenRuntimeRequest {
@@ -209,6 +210,8 @@ pub struct OpenRuntimeRequest {
     pub session_path: String,
     #[serde(default)]
     pub model: String,
+    #[serde(default)]
+    pub agent_composition: String,
 }
 
 /// Typed refusal of a hub request (docs/contract.md §4.1: no machine, no
@@ -231,9 +234,16 @@ pub enum HubRefusal {
     /// or an open runtime (Go `workspace.none`).
     NoWorkspace,
     /// The session the request names is already driven by the named
-    /// runtime. Go focuses the holder; the pane-focus machine is not
-    /// ported, and the one-writer rule refuses instead of faking a focus.
+    /// runtime. Open focuses the holder and never answers this; the
+    /// identity stays for a caller that must refuse rather than focus.
     AlreadyOpen { id: String },
+    /// The request names an agent composition the hub cannot apply: the
+    /// composition runtime wiring (catalog, binding, registry rebuild) is
+    /// not part of this build, so an open that names one is refused rather
+    /// than opened on a composition nobody applied.
+    CompositionUnavailable { id: String },
+    /// A close named a runtime the hub does not hold (Go `errRuntimeGone`).
+    RuntimeNotFound { id: String },
     /// The provider config the spec carries cannot build a client
     /// (Go: the open catch-all for a pane the kernel could not build).
     ProviderConfig { message: String },
@@ -266,6 +276,15 @@ impl fmt::Display for HubRefusal {
             HubRefusal::NoWorkspace => f.write_str("no workspace to open in — add a folder first"),
             HubRefusal::AlreadyOpen { id } => {
                 write!(f, "runtime {id} is already driving this session")
+            }
+            HubRefusal::CompositionUnavailable { id } => {
+                write!(
+                    f,
+                    "agent composition {id} cannot be applied to an opened runtime"
+                )
+            }
+            HubRefusal::RuntimeNotFound { id } => {
+                write!(f, "no such runtime: {id}")
             }
             HubRefusal::ProviderConfig { message } => f.write_str(message),
             HubRefusal::AnswersMismatch {

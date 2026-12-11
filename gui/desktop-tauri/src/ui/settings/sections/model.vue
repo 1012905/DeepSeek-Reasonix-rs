@@ -19,7 +19,7 @@ const home = computed(() => p.value.networkPort ?? p.value.port);
 
 <template>
   <SectionCard :title="t('models.services')">
-    <CoreProviders :port="p.port" :status="p.status" :at="p.at" :on-changed="p.onChanged" />
+    <CoreProviders :port="p.port" :home="home" :status="p.status" :at="p.at" :on-changed="p.onChanged" />
   </SectionCard>
 
   <SectionCard :title="t('models.uses_and_context')">

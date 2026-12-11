@@ -337,6 +337,7 @@ fn legacy_credentials_paths(binding: &RootEnv) -> Vec<PathBuf> {
     let os_dir = binding.legacy_os_support_dir();
     if !os_dir.as_os_str().is_empty() {
         add(os_dir.join("credentials"));
+        add(os_dir.join(".env"));
     }
     let state = binding.dir(RootId::State);
     if !state.as_os_str().is_empty() {
@@ -481,6 +482,25 @@ mod tests {
         assert!(env_file_has_value(
             &binding.user_credentials_path(),
             "FILE_KEY"
+        ));
+    }
+
+    #[test]
+    fn a_legacy_go_home_env_file_lands_keys_missing_from_the_store() {
+        let (binding, _keep) = setup();
+        let os_dir = binding.legacy_os_support_dir();
+        assert!(
+            !os_dir.as_os_str().is_empty(),
+            "an unpinned binding probes the OS support dir"
+        );
+        std::fs::create_dir_all(&os_dir).unwrap();
+        std::fs::write(os_dir.join(".env"), "GO_HOME_KEY=go-home-value\n").unwrap();
+
+        migrate_legacy_credentials_for_root(&binding, &UnavailableProbe).unwrap();
+
+        assert!(env_file_has_value(
+            &binding.user_credentials_path(),
+            "GO_HOME_KEY"
         ));
     }
 

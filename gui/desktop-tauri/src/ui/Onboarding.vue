@@ -50,7 +50,7 @@ import OnboardingProject from "./OnboardingProject.vue";
 import { startRise } from "./firstRise";
 import { useFirstRunRead, useLaunchHealth } from "./launchhealth";
 import Demo from "./onboarding/Demo.vue";
-import { KIND_DETAIL, MODEL_LIST_MAX, SHORTCUTS, FIX_AT_VENDOR, failed, type Failed, type Shortcut } from "./onboarding/shortcuts";
+import { KIND_DETAIL, MODEL_LIST_MAX, SHORTCUTS, FIX_AT_VENDOR, failed, nextMove, type Failed, type Shortcut } from "./onboarding/shortcuts";
 import { acknowledgeLaunch, readCrashes, type LaunchCrashes } from "./onboarding/launch";
 
 const props = defineProps<OnboardingProps>();
@@ -76,6 +76,8 @@ const err = ref<Failed | null>(null);
 const found = ref<ProviderProbe | null>(null);
 const picked = ref<string[]>([]);
 const catalog = ref<Protocol[]>([]);
+const catalogErr = ref<Failed | null>(null);
+const loadingCatalog = ref(false);
 const kind = ref("");
 const model = ref("");
 const projectRoot = ref("");
@@ -142,6 +144,9 @@ const mark = (s: Shortcut) => (hasVendorMark(s.mark) ? s.mark! : "");
 
 // The refusals settled on the vendor's site rather than here carry a way there.
 const fixAt = computed(() => (err.value?.code && FIX_AT_VENDOR.has(err.value.code) ? vendor.value?.console : undefined));
+// What the person can do about a refusal that names a state of their own.
+const nextFor = computed(() => nextMove(err.value?.code));
+const catalogNext = computed(() => nextMove(catalogErr.value?.code));
 
 const kinds = computed(() => (found.value ? (found.value.kinds?.length ? found.value.kinds : [found.value.kind]) : []));
 // Something is only asked how it is spoken to when nothing else can tell: a
@@ -186,6 +191,22 @@ function choose(entry: Shortcut) {
   kind.value = "";
   picked.value = [];
   err.value = null;
+}
+
+// The kernel names the wires that exist; a refusal is shown rather than
+// replaced by a guess, because a source saved on a wire nobody confirmed is a
+// wrong answer presented as a working one.
+async function loadCatalog() {
+  loadingCatalog.value = true;
+  catalogErr.value = null;
+  try {
+    catalog.value = await props.port.protocols();
+  } catch (e) {
+    catalog.value = [];
+    catalogErr.value = failed(e);
+  } finally {
+    loadingCatalog.value = false;
+  }
 }
 
 // The endpoint's own words are the answer: a 401, a wrong path and "no chat
@@ -335,7 +356,7 @@ useLaunchHealth(() => props.port, setup, welcomed);
 onMounted(() => {
   previousFocus = document.activeElement;
   focusFirst();
-  void props.port.protocols().then((items) => { catalog.value = items; }).catch(() => { catalog.value = []; });
+  void loadCatalog();
   void props.hub.hostCapabilities()
     .then((caps) => { canProject.value = caps.addWorkspace; })
     .catch(() => { canProject.value = true; });
@@ -470,6 +491,10 @@ watch(step, (now) => {
               />
               <div v-if="err" class="onb-err" role="alert">
                 {{ err.text }}
+                <p v-if="nextFor" class="onb-why">{{ t(nextFor) }}</p>
+                <button type="button" class="onb-fix" data-action="onboarding.retry" :disabled="busy" @click="void connect()">
+                  {{ t("common.retry") }}
+                </button>
                 <button v-if="fixAt" type="button" class="onb-fix" data-action="external.open" @click="open(fixAt!)">
                   {{ t("onboarding.open_the_name_console", { name: t(pick) }) }}
                 </button>
@@ -512,6 +537,15 @@ watch(step, (now) => {
             <p v-if="completed !== '' && completed === url.trim()" class="probe-ok" role="status">
               {{ t("common.address_completed_to_url", { url: completed }) }}
             </p>
+
+            <div v-if="catalogErr" class="onb-err" role="alert">
+              {{ t("models.the_protocol_list_could_not_be_read") }}
+              <p class="onb-why">{{ catalogErr.text }}</p>
+              <p v-if="catalogNext" class="onb-why">{{ t(catalogNext) }}</p>
+              <button type="button" class="onb-fix" data-action="onboarding.protocols-retry" :disabled="loadingCatalog || busy" @click="loadCatalog">
+                {{ t("common.retry") }}
+              </button>
+            </div>
 
             <div v-if="asks" class="onb-field">
               <span class="lb">{{ t("onboarding.how_it_is_spoken_to") }}</span>
@@ -568,7 +602,13 @@ watch(step, (now) => {
               <p class="onb-note">{{ t("onboarding.each_conversation_can_switch") }}</p>
             </div>
 
-            <div v-if="err" class="onb-err" role="alert">{{ err.text }}</div>
+            <div v-if="err" class="onb-err" role="alert">
+              {{ err.text }}
+              <p v-if="nextFor" class="onb-why">{{ t(nextFor) }}</p>
+              <button type="button" class="onb-fix" data-action="onboarding.retry" :disabled="busy" @click="void start()">
+                {{ t("common.retry") }}
+              </button>
+            </div>
 
             <div class="onb-acts">
               <button

@@ -5,6 +5,7 @@ import { approvalKind } from "./mock_approval";
 import { HttpError } from "./port";
 import type { AgentPort, Completion, CompletionItem, StudioLogs, VersionHub, VersionNotes, ApprovalMode, ApprovalVerdict, Checkpoint, RewindPlan, RewindResult, RewindUndo, RewindScope, HistoryMessage, HostTodo, BrowserTab, ModelEntry, Preset, ProviderSetup, RoleAssignments, RoleOverride, SessionEntry, SessionStatus, WalletReading, MemoryCatalog, MemoryEdit, UsageReport, UploadReport, MemoryEntry, WorkspaceInfo, Attachment, DroppedRef, Queue, QueueItem, Queued, ChipCall, NotifyPrefs, TrayPrefs, UsageQuery } from "./port";
 import type { ExecutionGraphRead, TrajectoryRead, WireEvent } from "./wire";
+import type { ConfigImportPlan, ConfigImportResult, ConfigImportSources } from "./config_import";
 import type { RelayCode, RelayStatus } from "./relay";
 import { MockWorkspace, mockWorkspaces, mockWorktreeSources, MockPreparations } from "./mock_workspace";
 import { SCRIPT, mockMsgIndex, mockTurnStart } from "./fixture";
@@ -834,6 +835,33 @@ export class MockPort extends MockWorkspace implements AgentPort {
   async setModelMode(mode: string) { this.state.modes = this.state.modes?.map((m) => ({ ...m, active: m.id === mode })); }
   async setGoal(text: string) {
     this.state.goal = text;
+  }
+
+  // One install that reads as an older Reasonix, so the Data page has a plan to
+  // draw without a kernel behind it. No value is ever in these answers.
+  async configImportSources(): Promise<ConfigImportSources> {
+    return { sources: [{ path: "/Users/you/.reasonix" }] };
+  }
+
+  async configImportPlan(source: string, only: string[] = []): Promise<ConfigImportPlan> {
+    const categories = [
+      { category: "config", entries: 1, items: ["config.toml"] },
+      { category: "credentials", entries: 2, items: ["DEEPSEEK_API_KEY", "OTHER_KEY"] },
+    ].filter((one) => only.length === 0 || only.includes(one.category));
+    return { source, entries: categories.reduce((n, one) => n + one.entries, 0), categories };
+  }
+
+  async runConfigImport(source: string, only: string[] = []): Promise<ConfigImportResult> {
+    const plan = await this.configImportPlan(source, only);
+    return {
+      source,
+      backup: true,
+      imported: plan.entries,
+      skipped: 0,
+      failed: 0,
+      categories: plan.categories.map((one) => ({ category: one.category, imported: one.entries, skipped: 0, failed: 0 })),
+      items: plan.categories.flatMap((one) => one.items.map((rel) => ({ category: one.category, rel, outcome: "imported" }))),
+    };
   }
 
   private relay: RelayStatus = { enabled: false, online: false, deviceId: "" };

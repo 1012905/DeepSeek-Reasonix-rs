@@ -298,7 +298,7 @@ fn canonical_entry(
 }
 
 /// The curated entry a shipped shape moves onto, looked up by preset id.
-fn curated_canonical(id: &str) -> Option<ProviderEntry> {
+pub(crate) fn curated_canonical(id: &str) -> Option<ProviderEntry> {
     match id {
         "kimi-cn" => Some(canonical_entry(
             "kimi-cn",
