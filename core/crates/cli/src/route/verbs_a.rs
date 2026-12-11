@@ -5,6 +5,7 @@
 
 use crate::flags::{ParsedFlags, parse};
 use crate::flags::{acp_specs, serve_specs};
+use crate::mcp::{McpAction, McpAddSpec, parse_remove};
 use crate::permission::parse_permission_mode;
 use crate::preset;
 use crate::route::{CliOutcome, Route};
@@ -159,8 +160,6 @@ pub(crate) fn acp_command(rest: &[String]) -> CliOutcome {
 // mcp (CLI-027).
 // ---------------------------------------------------------------------------
 
-const MCP_LIST_LIKE: [&str; 2] = ["list", "ls"];
-const MCP_BROWSE: [&str; 2] = ["browse", "search"];
 const MCP_KNOWN: [&str; 18] = [
     "list",
     "ls",
@@ -203,31 +202,6 @@ pub(crate) fn mcp_command(rest: &[String]) -> CliOutcome {
     }
 
     let verb = first.as_str();
-    if MCP_LIST_LIKE.contains(&verb) && rest.len() > 1 {
-        return CliOutcome::new(
-            String::new(),
-            format!(
-                "{}\n",
-                MCP_LIST_UNEXPECTED.replace("%q", &format!("{:?}", rest[1]))
-            ),
-            2,
-            verb_route("mcp", verb, rest[1..].to_vec(), ParsedFlags::default()),
-        );
-    }
-    if verb == "import" && rest.len() > 1 {
-        return CliOutcome::new(
-            String::new(),
-            format!(
-                "{}\n",
-                MCP_IMPORT_UNEXPECTED.replace("%q", &format!("{:?}", rest[1]))
-            ),
-            2,
-            verb_route("mcp", verb, rest[1..].to_vec(), ParsedFlags::default()),
-        );
-    }
-    if MCP_BROWSE.contains(&verb) {
-        return mcp_browse(&rest[1..], verb);
-    }
     if !MCP_KNOWN.contains(&verb) {
         let stderr = format!(
             "{}\n\n",
@@ -240,12 +214,103 @@ pub(crate) fn mcp_command(rest: &[String]) -> CliOutcome {
             verb_route("mcp", verb, rest[1..].to_vec(), ParsedFlags::default()),
         );
     }
+    if mcp_help_requested(&rest[1..]) {
+        return CliOutcome::new(
+            format!("{MCP_USAGE}\n"),
+            String::new(),
+            0,
+            verb_route("mcp", verb, rest[1..].to_vec(), ParsedFlags::default()),
+        );
+    }
+
+    match verb {
+        "list" | "ls" => {
+            if rest.len() > 1 {
+                return CliOutcome::new(
+                    String::new(),
+                    format!(
+                        "{}\n",
+                        MCP_LIST_UNEXPECTED.replace("%q", &format!("{:?}", rest[1]))
+                    ),
+                    2,
+                    verb_route("mcp", verb, rest[1..].to_vec(), ParsedFlags::default()),
+                );
+            }
+            CliOutcome::new(
+                String::new(),
+                String::new(),
+                0,
+                Route::Mcp {
+                    action: McpAction::List,
+                },
+            )
+        }
+        "import" => {
+            if rest.len() > 1 {
+                return CliOutcome::new(
+                    String::new(),
+                    format!(
+                        "{}\n",
+                        MCP_IMPORT_UNEXPECTED.replace("%q", &format!("{:?}", rest[1]))
+                    ),
+                    2,
+                    verb_route("mcp", verb, rest[1..].to_vec(), ParsedFlags::default()),
+                );
+            }
+            CliOutcome::new(
+                String::new(),
+                String::new(),
+                0,
+                Route::Mcp {
+                    action: McpAction::Import,
+                },
+            )
+        }
+        "add" => match McpAddSpec::parse(&rest[1..]) {
+            Ok(spec) => CliOutcome::new(
+                String::new(),
+                String::new(),
+                0,
+                Route::Mcp {
+                    action: McpAction::Add(spec),
+                },
+            ),
+            Err(message) => mcp_usage_error(verb, rest, message),
+        },
+        "remove" | "rm" => match parse_remove(&rest[1..]) {
+            Ok(name) => CliOutcome::new(
+                String::new(),
+                String::new(),
+                0,
+                Route::Mcp {
+                    action: McpAction::Remove { name },
+                },
+            ),
+            Err(message) => mcp_usage_error(verb, rest, message),
+        },
+        "browse" | "search" => mcp_browse(&rest[1..], verb),
+        _ => CliOutcome::new(
+            String::new(),
+            crate::route::unmigrated_notice(&format!("mcp {verb}")),
+            2,
+            verb_route("mcp", verb, rest[1..].to_vec(), ParsedFlags::default()),
+        ),
+    }
+}
+
+fn mcp_usage_error(verb: &str, rest: &[String], message: String) -> CliOutcome {
     CliOutcome::new(
         String::new(),
-        crate::route::unmigrated_notice(&format!("mcp {verb}")),
+        format!("{ERROR_PREFIX} {message}\n"),
         2,
         verb_route("mcp", verb, rest[1..].to_vec(), ParsedFlags::default()),
     )
+}
+
+fn mcp_help_requested(args: &[String]) -> bool {
+    args.iter()
+        .take_while(|arg| arg.as_str() != "--")
+        .any(|arg| matches!(arg.as_str(), "-h" | "--help"))
 }
 
 fn mcp_browse(args: &[String], verb: &str) -> CliOutcome {
