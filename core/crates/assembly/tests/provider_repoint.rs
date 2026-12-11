@@ -100,7 +100,7 @@ fn scratch(name: &str) -> std::path::PathBuf {
 }
 
 /// Both tests arm the process-wide home root, so they take turns.
-static HOME_ROOT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static HOME_ROOT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[tokio::test]
 async fn a_source_saved_through_the_route_moves_an_open_placeholder_onto_the_provider() {
@@ -116,7 +116,7 @@ async fn a_source_saved_through_the_route_moves_an_open_placeholder_onto_the_pro
     std::fs::write(home.join("config.toml"), "").expect("config");
 
     let base = serve_forever(sse_body("migrated answer")).await;
-    let _home_root = HOME_ROOT.lock().expect("home root lock");
+    let _home_root = HOME_ROOT.lock().await;
     let previous = std::env::var_os("REASONIX_RS_HOME");
     unsafe { std::env::set_var("REASONIX_RS_HOME", &home) };
 
@@ -223,7 +223,7 @@ async fn a_session_opened_after_the_save_lands_on_the_saved_source() {
     std::fs::write(home.join("config.toml"), "").expect("config");
 
     let base = serve_forever(sse_body("saved answer")).await;
-    let _home_root = HOME_ROOT.lock().expect("home root lock");
+    let _home_root = HOME_ROOT.lock().await;
     let previous = std::env::var_os("REASONIX_RS_HOME");
     unsafe { std::env::set_var("REASONIX_RS_HOME", &home) };
 
