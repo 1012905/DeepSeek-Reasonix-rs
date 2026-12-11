@@ -8,15 +8,58 @@ export interface ContextPanelProps {
   port: AgentPort;
   context?: ContextBreakdown | null;
   onError: (e: unknown) => void;
+  compact?: CompactAction;
+}
+
+/** Enough state for the compact-now trigger. The pane owns the full action and
+ *  wires it in; the panel only needs run() and the busy flag. */
+export interface CompactAction {
+  busy: boolean;
+  pending: boolean;
+  run: () => void;
 }
 </script>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, defineComponent, h, ref, watch } from "vue";
 import { t } from "../../i18n";
 import { reason } from "../../i18n/kernel";
 import { pct, tokens } from "../../i18n/format";
 import SaveNote from "../SaveNote.vue";
+
+const CompactNowButton = defineComponent({
+  props: { action: { type: Object as () => CompactAction, required: true } },
+  setup(p) {
+    const asking = ref(false);
+    return () => h("div", { class: "compact-now" }, [
+      h("button", {
+        class: "btn sm",
+        "data-action": "compaction.confirm",
+        disabled: p.action.busy,
+        "aria-expanded": asking.value,
+        onClick: () => { asking.value = true; },
+      }, p.action.pending ? t("common.compacting") : t("composer.compact_now")),
+      asking.value ? h("div", {
+        class: "wsconfirm",
+        role: "alertdialog",
+        "aria-label": t("composer.compact_the_current_context"),
+      }, [
+        h("div", { class: "wsconfirm-t" }, [
+          h("span", { class: "q" }, t("composer.compact_the_current_context")),
+          h("span", { class: "h" }, t("composer.the_model_will_continue_from")),
+        ]),
+        h("div", { class: "wsconfirm-a" }, [
+          h("button", { "data-action": "layer.dismiss", onClick: () => { asking.value = false; } }, t("common.cancel")),
+          h("button", {
+            "data-action": "compaction.now",
+            disabled: p.action.busy,
+            onClick: () => { asking.value = false; p.action.run(); },
+          }, t("composer.confirm_compaction")),
+        ]),
+      ]) : null,
+    ]);
+  },
+});
 
 // The order the classes arrive in a prompt, not the order of their sizes: a
 // class that grows is easier to spot when its neighbours stay put.
@@ -109,6 +152,7 @@ const commit = async () => {
       <span class="k">{{ t("common.context") }}</span>
       <span class="v"><span class="ctxq">{{ tokens(Math.round(used)) }}</span></span>
     </div>
+    <CompactNowButton v-if="compact" :action="compact" />
 
     <!-- A window nobody declared has no denominator to draw, but the number
          still matters — and a zero window is also what switches automatic

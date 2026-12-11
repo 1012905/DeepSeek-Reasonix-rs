@@ -13,6 +13,7 @@ import UpdateDot from "./UpdateDot.vue";
 const HOME: [Mark, string, string | null] = ["chat", "common.session", null];
 
 const FOOT: [Mark, string, string, string?][] = [
+  ["persona", "settings.account", "usage", "chrome.account"],
   ["advanced", "common.settings", "", "chrome.settings"],
 ];
 

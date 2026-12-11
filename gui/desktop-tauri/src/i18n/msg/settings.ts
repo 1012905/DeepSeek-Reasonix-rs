@@ -4,6 +4,7 @@ export const SETTINGS: Messages = {
   "settings.back_to_workspace": { zh: "返回工作区", en: "Back to workspace" },
   "settings.a_system_notification_when_a": { zh: "一轮结束、等你处理时，系统通知提醒你", en: "A system notification when a turn ends or something waits for you" },
   "settings.advanced": { zh: "高级", en: "Advanced" },
+  "settings.account": { zh: "账号", en: "Account" },
   "settings.after_the_window_closes_the": { zh: "关闭窗口后需通过托盘图标重新打开主界面，下方选项依赖该图标。", en: "After the window closes, the tray icon is how you reopen the interface; the option below depends on it." },
   "settings.agent_behaviour": { zh: "Agent 行为", en: "Agent behaviour" },
   "settings.ai_file_delivery_cards": { zh: "AI 文件交付卡片", en: "AI file delivery cards" },

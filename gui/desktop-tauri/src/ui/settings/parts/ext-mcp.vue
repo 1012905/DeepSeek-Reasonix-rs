@@ -5,6 +5,7 @@ import { reason } from "../../../i18n/kernel";
 import type { AgentPort, McpDraft, McpEntry, McpInstallResult, McpInstallScope, McpLoad, McpCatalog } from "../../../port/port";
 import Switch from "../../Switch.vue";
 import McpRail from "../../panels/Mcp.vue";
+import { useEscape } from "../../dismiss";
 
 // standby is the ordinary state of a working server, not a lesser kind of
 // connected: its tools are in the catalog and the process starts on the first
@@ -17,6 +18,12 @@ const STATE: Record<string, string> = {
   standby: "ext.standby_starts_on_first_call",
   idle: "common.not_connected",
   pending: "ext.awaiting_approval_declared_by_the",
+};
+
+// Why a pending server waits, keyed by the kernel's code. The state label
+// already says a project declared it; a code with no entry adds nothing.
+const PENDING_WHY: Record<string, string> = {
+  changed_since_enabled: "ext.what_it_launches_changed_since",
 };
 
 // How a withheld tool differs from what was approved, keyed by the kernel's own
@@ -32,6 +39,14 @@ const SCOPES: readonly (readonly [McpInstallScope, string, string])[] = [
   ["local", "ext.this_project_only", "ext.stays_out_of_the_repository"],
   ["project", "ext.commit_to_the_repo", "ext.whoever_clones_it_gets_it"],
 ];
+
+// A tag only when the schema carries the server's tools or config asks it to:
+// deferred is the default, and a badge on every row is a badge on none.
+function loadTag(m: McpEntry): { text: string; pending: boolean } | null {
+  if (m.alwaysLoad) return { text: m.inSchema ? t("ext.always_loaded") : t("ext.always_loaded_not_yet_in"), pending: !m.inSchema };
+  if (m.inSchema) return { text: t("ext.always_loaded_being_removed"), pending: true };
+  return null;
+}
 
 const props = defineProps<{ port: AgentPort; canProject: boolean }>();
 
@@ -64,6 +79,30 @@ watch(() => props.port, (port) => {
 const servers = computed(() => cat.value?.servers ?? []);
 const live = computed(() => cat.value?.live !== false);
 const broken = computed(() => servers.value.filter((s) => s.state === "failed" || s.state === "pending"));
+const hasSaved = computed(() => results.value.some((r) => r.state !== "issue"));
+
+useEscape(() => adding.value, () => {
+  adding.value = false;
+  draft.value = null;
+  draftText.value = "";
+  results.value = [];
+  parseError.value = "";
+});
+
+const onScopeKeydown = (e: KeyboardEvent) => {
+  if (busy.value || hasSaved.value || e.altKey || e.ctrlKey || e.metaKey) return;
+  const radios = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>('[role="radio"]')].filter((r) => !r.disabled);
+  const index = radios.indexOf(document.activeElement as HTMLButtonElement);
+  if (index < 0) return;
+  const next = e.key === "ArrowRight" || e.key === "ArrowDown" ? (index + 1) % radios.length
+    : e.key === "ArrowLeft" || e.key === "ArrowUp" ? (index + radios.length - 1) % radios.length
+    : e.key === "Home" ? 0 : e.key === "End" ? radios.length - 1 : undefined;
+  if (next === undefined) return;
+  e.preventDefault();
+  e.stopPropagation();
+  radios[next].focus();
+  radios[next].click();
+};
 
 const run = async (what: string, fn: () => Promise<unknown>) => {
   busy.value = what;
@@ -165,7 +204,8 @@ const reveal = () => {
           <span class="srv-main">
             <span class="nm">{{ m.name }}</span>
             <span class="srv-sub">
-              <span class="ds">{{ t(STATE[m.state] ?? m.state) }}{{ m.transport ? ` · ${m.transport}` : "" }}{{ m.tools ? ` · ${t("ext.n_tools", { n: m.tools })}` : "" }}</span>
+              <span class="ds">{{ t(STATE[m.state] ?? m.state) }}{{ m.transport ? ` · ${m.transport}` : "" }}{{ m.tools ? ` · ${t("ext.n_tools", { n: m.tools })}` : "" }}{{ m.httpStatus ? ` · HTTP ${m.httpStatus}` : "" }}</span>
+              <i v-if="loadTag(m)" class="ld" :data-pending="loadTag(m)!.pending ? '' : undefined">{{ loadTag(m)!.text }}</i>
             </span>
           </span>
           <Switch
@@ -183,6 +223,7 @@ const reveal = () => {
         <!-- A repository's server is approved by what it launches, so the line
              it starts sits beside the switch that approves it. -->
         <p v-if="m.state === 'pending' && m.launch" class="peernote">{{ t("ext.will_start") }} · <code>{{ m.launch }}</code></p>
+        <p v-if="m.state === 'pending' && m.pendingReason && PENDING_WHY[m.pendingReason]" class="why">{{ t(PENDING_WHY[m.pendingReason]) }}</p>
 
         <section v-if="m.held?.length && m.heldDigest" class="srv-held" :aria-label="t('ext.tools_waiting_for_your_approval')">
           <span class="ds">{{ t("ext.n_of_this_services_tools", { n: m.held.length + (m.heldMore ?? 0) }) }}</span>
@@ -342,7 +383,7 @@ const reveal = () => {
         <!-- Installing is a global act; how far it reaches is a separate
              question. Only the third option edits a tracked file, so it says so
              out loud and is never the default. -->
-        <div class="scope" role="radiogroup" :aria-label="t('ext.where_to_install_it')">
+        <div class="scope" role="radiogroup" :aria-label="t('ext.where_to_install_it')" data-action-keydown="mcp.scope" @keydown="onScopeKeydown">
           <button
             v-for="[id, label, why] in SCOPES"
             :key="id"
@@ -351,7 +392,8 @@ const reveal = () => {
             data-action="mcp.scope"
             :data-value="id"
             :aria-checked="scope === id"
-            :disabled="busy === 'install' || (id !== 'user' && !canProject)"
+            :tabindex="scope === id ? 0 : -1"
+            :disabled="busy === 'install' || hasSaved || (id !== 'user' && !canProject)"
             @click="scope = id"
           >
             {{ t(label) }}<i class="ds">{{ t(why) }}</i>

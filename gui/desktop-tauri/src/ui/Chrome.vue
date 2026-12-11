@@ -150,6 +150,7 @@ function zoomOnTitleBar(e: MouseEvent) {
           </TooltipButton>
           <ViewSwitch v-if="port" :view="view" :rows="rows" :surfaces="surfaces" :on-view="onView" />
         </div>
+        <span class="account-presence" />
         <WindowControls />
       </div>
     </div>
