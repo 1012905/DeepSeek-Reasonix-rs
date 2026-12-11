@@ -160,6 +160,8 @@ pub enum Route {
     Report {
         action: crate::report_review_setup::ReportAction,
     },
+    /// `mcp list|add|remove|import`: the config-backed verbs run post-dispatch.
+    Mcp { action: crate::mcp::McpAction },
     /// `catalogs reindex <catalog>`.
     Catalogs { catalog: String, flags: ParsedFlags },
     /// `completion <shell>`.

@@ -30,6 +30,7 @@ pub mod env;
 pub mod exit_codes;
 pub mod flags;
 pub mod import;
+pub mod mcp;
 pub mod migration;
 pub mod permission;
 pub mod preset;
@@ -92,6 +93,14 @@ pub fn run_with_build_info(args: &[String], info: BuildInfo) -> i32 {
         && outcome.code == crate::exit_codes::SUCCESS
     {
         let (stdout, stderr, code) = crate::report::execute(action);
+        print!("{stdout}");
+        eprint!("{stderr}");
+        return code;
+    }
+    if let Route::Mcp { action } = &outcome.route
+        && outcome.code == crate::exit_codes::SUCCESS
+    {
+        let (stdout, stderr, code) = crate::mcp::execute(action);
         print!("{stdout}");
         eprint!("{stderr}");
         return code;
