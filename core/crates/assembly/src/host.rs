@@ -47,8 +47,14 @@ pub struct HostBootOptions {
     /// Explicit `-page` directory; `None` runs the FindPage fallback chain.
     pub page: Option<PathBuf>,
     /// The credential minted for this launch (host.md §2.1). The gate refuses
-    /// everything when this is empty.
+    /// everything when this is empty; `prepare` mints one instead.
     pub token: String,
+    /// Token-authenticated serve: the CLI's `--auth token`. `false` keeps the
+    /// desktop gate's auth-none mode, where the credential gates mutations.
+    pub token_mode: bool,
+    /// A named bind for the CLI serve. `None` is the desktop control plane's
+    /// `127.0.0.1:0`; `Some` also keeps the desktop loopback gate off.
+    pub listen_addr: Option<String>,
     /// The shell's executable (host.md §1.2 `-studio-app`); empty for an
     /// unpackaged launch. The binary registers it as the modhost embedder
     /// (`register_embedder`) before it calls this boot.
@@ -120,6 +126,8 @@ pub enum BootError {
     Config(String),
     #[error("{0}")]
     Bind(String),
+    #[error("{0}")]
+    Auth(String),
     #[error("{0}")]
     Serve(String),
 }
@@ -474,16 +482,37 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     // pending-cleanup sweep runs off the boot path (host.md §6.8).
     serve::session_sweep::spawn_background_cleanup(session_dir);
 
-    let listener = serve::listen_loopback().map_err(|e| BootError::Bind(e.to_string()))?;
+    let token = match opts.token.trim() {
+        "" => serve::auth::generate_token()
+            .map_err(|e| BootError::Auth(format!("cannot generate the launch token: {e}")))?,
+        configured => configured.to_owned(),
+    };
+    if !serve::auth::token_is_usable(&token) {
+        return Err(BootError::Auth(
+            "the configured token cannot travel in a cookie or Authorization header".to_owned(),
+        ));
+    }
+    let listener = match opts.listen_addr.as_deref() {
+        Some(addr) => serve::listen_at(addr),
+        None => serve::listen_loopback(),
+    }
+    .map_err(|e| BootError::Bind(e.to_string()))?;
     let origin = serve::loopback_origin(&listener).map_err(|e| BootError::Bind(e.to_string()))?;
+    // The loopback gate is the desktop shell's handshake boundary. A CLI boot
+    // has no shell cookie, so the auth middleware owns its boundary instead.
+    let router_origin = if opts.listen_addr.is_some() {
+        String::new()
+    } else {
+        origin.clone()
+    };
     let listener =
         serve::to_tokio_listener(listener).map_err(|e| BootError::Bind(e.to_string()))?;
     let updater = host_updater(opts.install.as_ref(), on_log.as_ref());
-    let router = serve::router::build_router(
+    let router = serve::router::build_router_with_token_mode(
         hub,
         serve::router::RouterConfig {
-            token: opts.token.clone(),
-            origin: origin.clone(),
+            token: token.clone(),
+            origin: router_origin,
             page_dir: page.clone(),
             on_tree_changed: None,
             workspaces: None,
@@ -492,6 +521,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
             config_path: None,
             config_binding: None,
         },
+        opts.token_mode,
     );
     on_phase("bind");
 
@@ -503,7 +533,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     Ok(HostBoot {
         listener,
         origin,
-        token: opts.token,
+        token,
         router,
         page,
         language,

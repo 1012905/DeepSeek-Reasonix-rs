@@ -3,8 +3,8 @@
 //! registry, and provider kernels route to [`Route::Unmigrated`] /
 //! [`Route::Verb`] anchors.
 
+use crate::flags::acp_specs;
 use crate::flags::{ParsedFlags, parse};
-use crate::flags::{acp_specs, serve_specs};
 use crate::mcp::{McpAction, McpAddSpec, parse_remove};
 use crate::permission::parse_permission_mode;
 use crate::preset;
@@ -29,55 +29,12 @@ fn parse_flags(specs: &[crate::flags::FlagSpec], rest: &[String]) -> ParsedFlags
 // ---------------------------------------------------------------------------
 
 /// `reasonix serve` / `reasonix web`.
-pub(crate) fn serve_command(web: bool, rest: &[String]) -> CliOutcome {
-    let flags = parse_flags(&serve_specs(), rest);
-    let route = Route::Serve {
-        web,
-        args: rest.to_vec(),
-        flags: flags.clone(),
-    };
-    if flags.help {
-        return CliOutcome::new(String::new(), String::new(), 0, route);
-    }
-    if let Some(err) = &flags.error {
-        return CliOutcome::new(String::new(), format!("{ERROR_PREFIX} {err}\n"), 2, route);
-    }
-
-    if flags.value("resume").is_some() && flags.value("session-id").is_some() {
-        return CliOutcome::new(
-            String::new(),
-            format!("{ERROR_PREFIX} {SERVE_RESUME_SESSION_ID_CONFLICT}\n"),
-            2,
-            route,
-        );
-    }
-
-    let broker = flags.value("provider-broker").unwrap_or("");
-    let broker_file = flags.value("provider-broker-file").unwrap_or("");
-    let token_file = flags.value("provider-broker-token-file").unwrap_or("");
-    if !broker.is_empty() && !broker_file.is_empty() {
-        return CliOutcome::new(
-            String::new(),
-            format!("{ERROR_PREFIX} {BROKER_TWICE_ERROR}\n"),
-            2,
-            route,
-        );
-    }
-    if !broker.is_empty() && token_file.is_empty() {
-        return CliOutcome::new(
-            String::new(),
-            format!("{ERROR_PREFIX} {BROKER_TOKEN_FILE_ERROR}\n"),
-            2,
-            route,
-        );
-    }
-
-    CliOutcome::new(
-        String::new(),
-        crate::route::unmigrated_notice(if web { "web" } else { "serve" }),
-        2,
-        route,
-    )
+pub(crate) fn serve_command(
+    web: bool,
+    rest: &[String],
+    host: Option<&dyn crate::host::HostFrontend>,
+) -> CliOutcome {
+    crate::serve_cmd::serve_command(web, rest, host)
 }
 
 // ---------------------------------------------------------------------------

@@ -233,6 +233,8 @@ async fn host_run(
     let boot = match reasonix_assembly::host::prepare(reasonix_assembly::host::HostBootOptions {
         page,
         token: token.clone(),
+        token_mode: false,
+        listen_addr: None,
         app_exe: parsed.studio_app.clone(),
         on_phase,
         on_log,

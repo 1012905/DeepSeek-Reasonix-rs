@@ -15,10 +15,9 @@ reasonix-contract = { workspace = true }
 reasonix-core = { workspace = true }
 reasonix-platform = { workspace = true }
 reasonix-provider = { workspace = true }
-# The `run` one-shot opens a runtime through the hub: the concrete fan-out
-# broadcaster and the emit chain it subscribes to live in the serve crate, as
-# does the boot secret arming the turn's tools read through. No HTTP surface is
-# used; only these host pieces are.
+# The `run` one-shot and the `serve` frontend both reach the serve crate: the
+# one-shot borrows the fan-out broadcaster and emit chain (no HTTP surface), the
+# frontend hands its assembled options to the injected host.
 reasonix-serve = { workspace = true }
 reasonix-session = { workspace = true }
 reasonix-state = { workspace = true }

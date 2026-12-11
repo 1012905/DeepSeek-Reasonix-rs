@@ -1264,6 +1264,8 @@ version = "1.0.0-alpha.4"
 dependencies = [
  "reasonix-assembly",
  "reasonix-cli",
+ "reasonix-testkit",
+ "tokio",
 ]
 
 [[package]]
