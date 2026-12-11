@@ -46,9 +46,9 @@ pub mod updater;
 pub mod wirelog;
 pub mod workspace_list;
 
-// Host wiring surface (docs/contract.md S3): the four calls a host needs to
-// open the loopback control plane.
-pub use gate::{listen_loopback, loopback_origin, to_tokio_listener};
+// Host wiring surface (docs/contract.md S3): the calls a host needs to open
+// the loopback control plane.
+pub use gate::{listen_at, listen_loopback, loopback_origin, parse_listen_addr, to_tokio_listener};
 pub use listen::run_graceful_handler;
 pub use page::find_page;
 

@@ -121,16 +121,29 @@ impl WireLogs {
 /// refuseDeviceBeforeForwarding -> routes, with the panic catch (OPT-003)
 /// wrapped around everything net/http would have recovered.
 pub fn build_router(hub: Arc<Hub>, cfg: RouterConfig) -> Router {
+    build_router_with_token_mode(hub, cfg, false)
+}
+
+/// The desktop host's `build_router`, or the serve CLI's token-authenticated
+/// one. The loopback gate still mounts only when `cfg.origin` names one; a
+/// CLI boot leaves it empty and lets the auth middleware own the boundary.
+pub fn build_router_with_token_mode(hub: Arc<Hub>, cfg: RouterConfig, token_mode: bool) -> Router {
     let token = cfg.token.trim().to_owned();
-    let auth = Arc::new(match AuthGate::none(&token) {
-        Ok(gate) => gate,
-        // A serve that cannot mint a credential refuses everything, like an
-        // invalid auth mode: there is no usable boundary to lower.
-        Err(err) => {
-            tracing::error!("serve: token generation failed: {err}; refusing every request");
-            AuthGate::invalid()
-        }
-    });
+    let auth = Arc::new(
+        match if token_mode {
+            AuthGate::token_mode(&token)
+        } else {
+            AuthGate::none(&token)
+        } {
+            Ok(gate) => gate,
+            // A serve that cannot mint a credential refuses everything, like an
+            // invalid auth mode: there is no usable boundary to lower.
+            Err(err) => {
+                tracing::error!("serve: token generation failed: {err}; refusing every request");
+                AuthGate::invalid()
+            }
+        },
+    );
     build_router_with_auth(hub, cfg, auth)
 }
 
