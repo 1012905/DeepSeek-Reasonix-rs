@@ -177,6 +177,23 @@ pub const PLUGIN_NAME_EXISTS: &str = "plugin.name_exists";
 /// A plan conflict: the target directory is already occupied.
 pub const PLUGIN_TARGET_EXISTS: &str = "plugin.target_exists";
 
+// The MCP family (mcp.go). Six verbs have a machine behind them; the rest name
+// the machine this build does not have.
+pub const MCP_PARSE_FAILED: &str = "mcp.parse_failed";
+pub const MCP_RUNTIME_UNAVAILABLE: &str = "mcp.runtime_unavailable";
+pub const MCP_RUNTIME_FAILED: &str = "mcp.runtime_failed";
+pub const MCP_WRITE_FAILED: &str = "mcp.write_failed";
+pub const MCP_LAUNCHER_UNAVAILABLE: &str = "mcp.launcher_unavailable";
+pub const MCP_OAUTH_UNWIRED: &str = "mcp.oauth_unwired";
+pub const MCP_UPGRADE_UNWIRED: &str = "mcp.upgrade_unwired";
+pub const MCP_NO_HELD_TOOLS: &str = "mcp.no_held_tools";
+pub const MCP_DIGEST_MISMATCH: &str = "mcp.digest_mismatch";
+pub const MCP_SCOPE_UNAVAILABLE: &str = "mcp.scope_unavailable";
+pub const MCP_OVERRIDE_UNAVAILABLE: &str = "mcp.override_unavailable";
+pub const MCP_ACTIVATION_FAILED: &str = "mcp.activation_failed";
+pub const MCP_MANAGED_BY_PACKAGE: &str = "mcp.managed_by_package";
+pub const MCP_ALREADY_CONFIGURED: &str = "mcp.already_configured";
+
 /// `decodeBody` caps bodies at 64KiB (refuse_common.go:94) with real
 /// truncation semantics: the stream is read up to the cap and anything past
 /// it refuses, whatever Content-Length claimed.

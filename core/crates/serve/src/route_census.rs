@@ -208,6 +208,62 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["POST"],
         path: "/config-import/run",
     },
+    // mcp.go: the server directory and the settings verbs the card drives.
+    CensusEntry {
+        family: "mcp",
+        methods: &["GET"],
+        path: "/mcp",
+    },
+    CensusEntry {
+        family: "mcp",
+        methods: &["POST"],
+        path: "/mcp/parse",
+    },
+    CensusEntry {
+        family: "mcp",
+        methods: &["POST"],
+        path: "/mcp/install",
+    },
+    CensusEntry {
+        family: "mcp",
+        methods: &["POST"],
+        path: "/mcp/remove",
+    },
+    CensusEntry {
+        family: "mcp",
+        methods: &["POST"],
+        path: "/mcp/reconnect",
+    },
+    CensusEntry {
+        family: "mcp",
+        methods: &["POST"],
+        path: "/mcp/signin",
+    },
+    CensusEntry {
+        family: "mcp",
+        methods: &["POST"],
+        path: "/mcp/upgrade",
+    },
+    CensusEntry {
+        family: "mcp",
+        methods: &["POST"],
+        path: "/mcp/trust",
+    },
+    CensusEntry {
+        family: "mcp",
+        methods: &["POST"],
+        path: "/mcp/enabled",
+    },
+    CensusEntry {
+        family: "mcp",
+        methods: &["POST"],
+        path: "/mcp/load",
+    },
+    CensusEntry {
+        family: "mcp",
+        methods: &["POST"],
+        path: "/mcp/follow",
+    },
     CensusEntry {
         family: "providers",
         methods: &["GET"],
@@ -545,7 +601,7 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: sixteen families, seventy-nine mounted
+        // The matrix this wave freezes: seventeen families, ninety mounted
         // registrations. New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -556,6 +612,7 @@ mod tests {
                 ("hooks", 2),
                 ("hub", 17),
                 ("machine", 8),
+                ("mcp", 11),
                 ("memory", 4),
                 ("plugins", 6),
                 ("providers", 10),
