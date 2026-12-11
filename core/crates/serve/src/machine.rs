@@ -102,6 +102,8 @@ fn machine_mux(state: &RouterState, runtime: Option<&RuntimeSummary>) -> Router 
                 state.hub.clone(),
                 runtime,
                 state.wire_logs.for_runtime(&runtime.id),
+                state.mcp.clone(),
+                state.config_binding.clone(),
             )),
         None => mux
             .fallback(local_runtime_required)

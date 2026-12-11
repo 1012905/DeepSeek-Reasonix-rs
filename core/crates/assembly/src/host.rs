@@ -491,6 +491,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
             language: Some(language.clone()),
             config_path: None,
             config_binding: None,
+            mcp: None,
         },
     );
     on_phase("bind");

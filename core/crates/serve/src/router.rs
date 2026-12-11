@@ -67,6 +67,10 @@ pub struct RouterConfig {
     /// saves through this binding so a temp/embedded home never writes the
     /// live one. `None` means the process roots.
     pub config_binding: Option<reasonix_config::RootEnv>,
+    /// The MCP live seam. `None` leaves the MCP family mounted with runtime
+    /// fields `null` and every state-dependent verb refused; the composition
+    /// root passes the host's store.
+    pub mcp: Option<Arc<dyn crate::mcp_routes::McpRuntime>>,
 }
 
 impl std::fmt::Debug for RouterConfig {
@@ -96,6 +100,11 @@ pub(crate) struct RouterState {
     pub(crate) credentials_path: PathBuf,
     /// The appearance route and the kernel language it switches.
     pub(crate) appearance: Arc<crate::appearance::AppearanceRuntime>,
+    /// The binding every config read/write in a request family uses. Kept on
+    /// the state so a test's temp home is the one the MCP family writes.
+    pub(crate) config_binding: reasonix_config::RootEnv,
+    /// The MCP live seam, shared by every runtime mux.
+    pub(crate) mcp: Option<Arc<dyn crate::mcp_routes::McpRuntime>>,
 }
 
 /// One wire log per open runtime (Go `Server.wire`): the writer remembers what
@@ -171,7 +180,7 @@ pub(crate) fn build_router_with_auth(
     });
     let appearance = Arc::new(crate::appearance::AppearanceRuntime::new(
         config_path.clone(),
-        binding,
+        binding.clone(),
         hub.paths().state_root.join("appearance"),
         language,
     ));
@@ -186,6 +195,8 @@ pub(crate) fn build_router_with_auth(
         config_path,
         credentials_path: reasonix_config::user_credentials_path(),
         appearance,
+        config_binding: binding,
+        mcp: cfg.mcp.clone(),
     };
 
     let mut routes = Router::new()
@@ -580,6 +591,8 @@ async fn route_runtime(State(state): State<RouterState>, request: Request) -> Re
         state.hub.clone(),
         &runtime,
         state.wire_logs.for_runtime(&runtime.id),
+        state.mcp.clone(),
+        state.config_binding.clone(),
     )
     // Go mounts the whole `Server.routes()` under `/rt/{id}`, so a pane's own
     // port reaches the model sources too; the window drives them through
@@ -615,6 +628,8 @@ pub(crate) fn runtime_routes(
     hub: Arc<Hub>,
     runtime: &reasonix_session::model::RuntimeSummary,
     wire: Arc<crate::wirelog::WireLog>,
+    mcp: Option<Arc<dyn crate::mcp_routes::McpRuntime>>,
+    binding: reasonix_config::RootEnv,
 ) -> Router {
     let runtime_id = reasonix_session::model::RuntimeId(runtime.id.clone());
     let ctrl = hub.turn_controller(runtime_id.clone());
@@ -641,6 +656,14 @@ pub(crate) fn runtime_routes(
             ctrl.clone(),
         ))
         .merge(crate::wirelog::surface_routes(wire, ctrl))
+        .merge(crate::mcp_routes::mcp_routes(
+            crate::mcp_routes::McpRouteState {
+                runtime: mcp,
+                root: PathBuf::from(&runtime.root),
+                binding,
+                state_dir: reasonix_config::reasonix_state_dir(),
+            },
+        ))
 }
 
 /// Go `s.sessions` (sessions_list.go): the runtime's own workspace names
@@ -681,6 +704,8 @@ async fn route_default(State(state): State<RouterState>, request: Request) -> Re
             state.hub.clone(),
             &runtime,
             state.wire_logs.for_runtime(&runtime.id),
+            state.mcp.clone(),
+            state.config_binding.clone(),
         );
         return serve_mounted(router, request).await;
     }

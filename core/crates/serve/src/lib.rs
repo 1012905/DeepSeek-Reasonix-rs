@@ -24,6 +24,7 @@ pub mod inprocess;
 pub mod listen;
 pub mod machine;
 pub mod machine_settings;
+pub mod mcp_routes;
 pub mod memory;
 pub mod page;
 pub mod password;
