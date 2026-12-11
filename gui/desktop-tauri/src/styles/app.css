@@ -2791,7 +2791,7 @@
   .cand { padding: 10px 0; border-bottom: 1px solid var(--hair) }
   .cand-hd { display: flex; align-items: baseline; gap: 9px }
   .cand-hd .nm { font: var(--w-med) var(--fs-ui) var(--ui); color: var(--text) }
-  .cand-hd .meta { font: var(--w-reg) var(--fs-meta) var(--ui); color: var(--faint) }
+  .cand-hd .cand-kind { font: var(--w-reg) var(--fs-meta) var(--ui); color: var(--faint) }
 
   .risk { display: flex; align-items: baseline; gap: 9px; margin-top: 7px; flex-wrap: wrap }
   .risk .lb { flex: none; min-width: 98px; font: var(--w-reg) var(--fs-meta) var(--ui); color: var(--faint) }

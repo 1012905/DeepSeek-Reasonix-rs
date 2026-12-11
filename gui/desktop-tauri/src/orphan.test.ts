@@ -164,7 +164,6 @@ const KNOWN_ORPHANS = new Map<string, string>([
   ["src/ui/PresetActions.vue", "nothing imports it — the expandable per-preset actions (persona, etc.) in the composition picker"],
   ["src/ui/ProcessDeck.vue", "nothing imports it — What this session has running now, one row per process"],
   ["src/ui/SessionBatch.vue", "nothing imports it — The selected rows that are still on screen"],
-  ["src/ui/TariffChip.vue", "nothing imports it — How long until the flip, in the coarsest unit still true, never rounding a"],
   ["src/ui/WorkFold.vue", "nothing imports it — One turn's intermediate work under a single line"],
   ["src/ui/WsMark.vue", "nothing imports it — the folder chevron a workspace row draws, open/tri-state driving it"],
   // Nav/sidebar parity additions — wired from Pane.vue / Sidebar.vue via this branch but not yet merged upstream.
