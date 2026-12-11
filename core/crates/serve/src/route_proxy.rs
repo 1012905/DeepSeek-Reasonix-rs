@@ -61,6 +61,13 @@ mod tests {
         "/themes/folder",
         "/themes/{id}",
         "/themes/{id}/{asset}",
+        // The installed plugin-package registry (docs/PLUGIN_PACKAGES.md).
+        "/plugins",
+        "/plugins/plan",
+        "/plugins/install",
+        "/plugins/enabled",
+        "/plugins/{name}",
+        "/plugins/{name}/export",
         "/providers",
         "/providers/protocols",
         "/providers/probe",

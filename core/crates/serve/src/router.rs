@@ -96,6 +96,8 @@ pub(crate) struct RouterState {
     pub(crate) credentials_path: PathBuf,
     /// The appearance route and the kernel language it switches.
     pub(crate) appearance: Arc<crate::appearance::AppearanceRuntime>,
+    /// The installed plugin-package registry and the reload a mutation calls.
+    pub(crate) plugins: Arc<crate::plugin_store::PluginRuntime>,
 }
 
 /// One wire log per open runtime (Go `Server.wire`): the writer remembers what
@@ -169,6 +171,8 @@ pub(crate) fn build_router_with_auth(
             &reasonix_config::Config::load_for_edit(&config_path),
         ))
     });
+    let plugin_home = binding.dir(reasonix_config::RootId::Home);
+    let plugins = Arc::new(crate::plugin_store::PluginRuntime::new(plugin_home, None));
     let appearance = Arc::new(crate::appearance::AppearanceRuntime::new(
         config_path.clone(),
         binding,
@@ -186,6 +190,7 @@ pub(crate) fn build_router_with_auth(
         config_path,
         credentials_path: reasonix_config::user_credentials_path(),
         appearance,
+        plugins,
     };
 
     let mut routes = Router::new()
@@ -248,6 +253,7 @@ pub(crate) fn build_router_with_auth(
 
     routes = routes.merge(crate::appearance::appearance_routes());
     routes = routes.merge(crate::themes::themes_routes());
+    routes = routes.merge(crate::plugin_routes::plugin_routes());
     routes = routes.merge(crate::provider_setup::provider_setup_routes());
     routes = routes.merge(crate::providers::providers_routes());
     routes = routes.merge(crate::machine_settings::machine_settings_routes());

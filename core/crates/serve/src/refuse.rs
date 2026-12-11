@@ -133,6 +133,30 @@ pub const THEME_REMOVE_FAILED: &str = "theme.remove_failed";
 pub const THEME_IMPORT_UNPORTED: &str = "theme.import_unported";
 pub const THEME_FOLDER_UNPORTED: &str = "theme.folder_unported";
 
+/// The plugin-package family's identities (`docs/PLUGIN_PACKAGES.md` § Studio
+/// HTTP routes). Each names the step that refused, so a window can tell a bad
+/// source from a blocked plan; the two plan conflicts ride a 200 plan rather
+/// than an envelope.
+pub const PLUGIN_SOURCE_UNSUPPORTED: &str = "plugin.source_unsupported";
+pub const PLUGIN_SOURCE_UNREADABLE: &str = "plugin.source_unreadable";
+pub const PLUGIN_BAD_NAME: &str = "plugin.bad_name";
+pub const PLUGIN_MANIFEST_MISSING: &str = "plugin.manifest_missing";
+pub const PLUGIN_MANIFEST_INVALID: &str = "plugin.manifest_invalid";
+pub const PLUGIN_UNSAFE_PATH: &str = "plugin.unsafe_path";
+pub const PLUGIN_PACKAGE_INVALID: &str = "plugin.package_invalid";
+pub const PLUGIN_PACKAGE_TOO_LARGE: &str = "plugin.package_too_large";
+pub const PLUGIN_STATE_UNREADABLE: &str = "plugin.state_unreadable";
+pub const PLUGIN_HOME_UNRESOLVED: &str = "plugin.home_unresolved";
+pub const PLUGIN_PLAN_MISMATCH: &str = "plugin.plan_mismatch";
+pub const PLUGIN_INSTALL_FAILED: &str = "plugin.install_failed";
+pub const PLUGIN_REMOVE_FAILED: &str = "plugin.remove_failed";
+/// Export has no zip writer in this tree and no dependency was added for one.
+pub const PLUGIN_EXPORT_UNAVAILABLE: &str = "plugin.export_unavailable";
+/// A plan conflict: the name is already installed.
+pub const PLUGIN_NAME_EXISTS: &str = "plugin.name_exists";
+/// A plan conflict: the target directory is already occupied.
+pub const PLUGIN_TARGET_EXISTS: &str = "plugin.target_exists";
+
 /// `decodeBody` caps bodies at 64KiB (refuse_common.go:94) with real
 /// truncation semantics: the stream is read up to the cap and anything past
 /// it refuses, whatever Content-Length claimed.
