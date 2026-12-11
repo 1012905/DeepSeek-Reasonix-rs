@@ -118,6 +118,38 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET"],
         path: "/themes/{id}/{asset}",
     },
+    // plugin packages: the registry, the dry-run plan, apply, the enabled
+    // flip, removal, and the export stub (docs/PLUGIN_PACKAGES.md).
+    CensusEntry {
+        family: "plugins",
+        methods: &["GET"],
+        path: "/plugins",
+    },
+    CensusEntry {
+        family: "plugins",
+        methods: &["POST"],
+        path: "/plugins/plan",
+    },
+    CensusEntry {
+        family: "plugins",
+        methods: &["POST"],
+        path: "/plugins/install",
+    },
+    CensusEntry {
+        family: "plugins",
+        methods: &["POST"],
+        path: "/plugins/enabled",
+    },
+    CensusEntry {
+        family: "plugins",
+        methods: &["DELETE"],
+        path: "/plugins/{name}",
+    },
+    CensusEntry {
+        family: "plugins",
+        methods: &["GET"],
+        path: "/plugins/{name}/export",
+    },
     // model sources: catalog, list, save, probe (providers.go:42-44, 47-48)
     CensusEntry {
         family: "providers",
@@ -513,7 +545,7 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: fifteen families, seventy-three mounted
+        // The matrix this wave freezes: sixteen families, seventy-nine mounted
         // registrations. New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -525,6 +557,7 @@ mod tests {
                 ("hub", 17),
                 ("machine", 8),
                 ("memory", 4),
+                ("plugins", 6),
                 ("providers", 10),
                 ("readmodels", 4),
                 ("sessions", 1),

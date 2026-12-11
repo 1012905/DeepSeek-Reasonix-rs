@@ -67,6 +67,10 @@ pub struct RouterConfig {
     /// saves through this binding so a temp/embedded home never writes the
     /// live one. `None` means the process roots.
     pub config_binding: Option<reasonix_config::RootEnv>,
+    /// The extension reload a plugin-package mutation triggers — the same seam
+    /// `POST /extensions/reload` will call. `None` leaves a mutation honest:
+    /// it reports that the running session was not rebuilt.
+    pub extensions_reload: Option<Arc<dyn crate::plugin_store::ExtensionsReload>>,
 }
 
 impl std::fmt::Debug for RouterConfig {
@@ -77,6 +81,7 @@ impl std::fmt::Debug for RouterConfig {
             .field("origin", &self.origin)
             .field("page_dir", &self.page_dir)
             .field("on_tree_changed", &self.on_tree_changed.is_some())
+            .field("extensions_reload", &self.extensions_reload.is_some())
             .finish()
     }
 }
@@ -100,6 +105,8 @@ pub(crate) struct RouterState {
     pub(crate) home_dir: PathBuf,
     /// The appearance route and the kernel language it switches.
     pub(crate) appearance: Arc<crate::appearance::AppearanceRuntime>,
+    /// The installed plugin-package registry and the reload a mutation calls.
+    pub(crate) plugins: Arc<crate::plugin_store::PluginRuntime>,
 }
 
 /// One wire log per open runtime (Go `Server.wire`): the writer remembers what
@@ -190,6 +197,10 @@ pub(crate) fn build_router_with_auth(
     // The hooks editor and the workspace-trust record read and write the same
     // home the process bound, so a temp/embedded home never edits the live one.
     let home_dir = home;
+    let plugins = Arc::new(crate::plugin_store::PluginRuntime::new(
+        home_dir.clone(),
+        cfg.extensions_reload.clone(),
+    ));
     let appearance = Arc::new(crate::appearance::AppearanceRuntime::new(
         config_path.clone(),
         binding,
@@ -208,6 +219,7 @@ pub(crate) fn build_router_with_auth(
         credentials_path: reasonix_config::user_credentials_path(),
         home_dir,
         appearance,
+        plugins,
     };
 
     let mut routes = Router::new()
@@ -270,6 +282,7 @@ pub(crate) fn build_router_with_auth(
 
     routes = routes.merge(crate::appearance::appearance_routes());
     routes = routes.merge(crate::themes::themes_routes());
+    routes = routes.merge(crate::plugin_routes::plugin_routes());
     routes = routes.merge(crate::provider_setup::provider_setup_routes());
     routes = routes.merge(crate::providers::providers_routes());
     routes = routes.merge(crate::machine_settings::machine_settings_routes());

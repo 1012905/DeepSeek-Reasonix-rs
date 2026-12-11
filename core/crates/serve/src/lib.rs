@@ -28,6 +28,8 @@ pub mod machine_settings;
 pub mod memory;
 pub mod page;
 pub mod password;
+pub mod plugin_routes;
+pub mod plugin_store;
 pub mod provider_meta;
 pub mod provider_setup;
 pub mod providers;

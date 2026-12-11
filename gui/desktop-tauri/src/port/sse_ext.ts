@@ -58,7 +58,7 @@ export class SseExtensions extends SseLook {
     return this.post0<{ reloadError?: string }>("/plugins/enabled", { name, enabled });
   }
   removePlugin(name: string): Promise<PluginPlan> {
-    return this.del0<PluginPlan>("/plugins/" + encodeURIComponent(name));
+    return this.del0<PluginPlan>(`/plugins/${encodeURIComponent(name)}`);
   }
 
   marketList(q: MarketQuery) {
