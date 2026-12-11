@@ -7,6 +7,7 @@ import Switch from "../../Switch.vue";
 import SkillDeclarations from "../../SkillDeclarations.vue";
 import SkillRemove from "../../SkillRemove.vue";
 import SkillSpecInfo from "../../SkillSpecInfo.vue";
+import SkillUpdate from "../../SkillUpdate.vue";
 
 // Searching skills is `skills.search`, not `extensions.search`: that one is the
 // package list's box (./ext-plugins.vue, and Packages.tsx before it), and the two
@@ -52,6 +53,7 @@ const busy = ref("");
 const failedNote = ref("");
 const query = ref("");
 const removing = ref<SkillEntry | null>(null);
+const updatingName = ref("");
 
 const load = async (port: AgentPort) => {
   try {
@@ -123,6 +125,12 @@ const clear = async (sk: SkillEntry) => {
 // A built-in or a package's skill is refused by the kernel; the button is only
 // drawn where there is a file to delete.
 const removable = (sk: SkillEntry) => !props.root && !!sk.removes;
+
+// Update is offered for installed skills whose source folder has diverged.
+const updatable = (sk: SkillEntry) => {
+  const state = sk.source?.state;
+  return !props.root && (state === "source_changed" || state === "local_edited" || state === "diverged");
+};
 </script>
 
 <template>
@@ -162,9 +170,12 @@ const removable = (sk: SkillEntry) => !props.root && !!sk.removes;
         />
         <SkillDeclarations :sk="sk" />
         <SkillSpecInfo :sk="sk" />
-        <span v-if="removable(sk) || sk.switchScope === 'project'" class="acts">
+        <span v-if="removable(sk) || sk.switchScope === 'project' || updatable(sk)" class="acts">
           <button v-if="sk.switchScope === 'project'" class="act ghost" type="button" :disabled="!!busy" data-action="skill.clear-override" :data-target="sk.name" @click="void clear(sk)">
             {{ t("ext.go_back_to_following_the") }}
+          </button>
+          <button v-if="updatable(sk)" class="act ghost" type="button" data-action="skills.update-open" :data-target="sk.name" :disabled="!!busy" @click="updatingName = sk.name">
+            {{ t("ext.update") }}
           </button>
           <button v-if="removable(sk)" class="act ghost" type="button" data-action="skills.remove-open" :data-target="sk.name" :disabled="!!busy" @click="removing = sk">
             {{ t("ext.remove_2") }}
@@ -174,6 +185,14 @@ const removable = (sk: SkillEntry) => !props.root && !!sk.removes;
     </section>
 
     <SkillRemove v-if="removing" :port="port" :sk="removing" :on-close="() => (removing = null)" :on-done="() => { removing = null; onChanged(); void load(port); }" />
+
+    <SkillUpdate
+      v-if="updatingName"
+      :port="port"
+      :name="updatingName"
+      :on-close="() => (updatingName = '')"
+      :on-done="() => { updatingName = ''; onChanged(); void load(port); }"
+    />
 
     <div v-if="failedNote" class="why" role="alert">{{ failedNote }}</div>
   </div>
