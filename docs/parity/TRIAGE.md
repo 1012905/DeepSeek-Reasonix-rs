@@ -8,9 +8,9 @@ reviewed: 2026-12-11
 # Parity Triage
 
 Living document: re-sorts the residual rows of `docs/parity/LEDGER.md` into
-waves. Counts at review time, on main `d6cad4012`, reviewed 2026-12-11:
-**644 rows — done 607 / wip 3 / deferred 34 / todo 0**. `cargo xtask parity
---check` prints `OK (644 rows; wip: 3, done: 607, deferred: 34)`.
+waves. Counts at review time, on main `43253b867`, reviewed 2026-12-11:
+**644 rows — done 608 / wip 2 / deferred 34 / todo 0**. `cargo xtask parity
+--check` prints `OK (644 rows; wip: 2, done: 608, deferred: 34)`.
 
 ## Updating this document
 
@@ -44,7 +44,7 @@ target release there. Grouped by the crate that owns the work.
 
 | Crate lane (ledger Area) | Rows still not done |
 |---|---|
-| `reasonix-cli` (CLI) | CLI-030 `wip`; CLI-040 `deferred` → 1.1.0; CLI-044 `deferred` → 0.12.0 |
+| `reasonix-cli` (CLI) | CLI-040 `deferred` → 1.1.0; CLI-044 `deferred` → 0.12.0 |
 | `reasonix-config` (Config) | CONFIG-001 → 1.1.0; CONFIG-020 → 0.11.0; CONFIG-027 `wip` |
 | `reasonix-ext` (EXT) | EXT-016 → 0.12.0; EXT-045 → 0.12.0 |
 | `reasonix-ext` (MCP) | MCP-028 → 1.1.0; MCP-035 → 1.1.0; MCP-036 `wip` |
@@ -55,9 +55,8 @@ target release there. Grouped by the crate that owns the work.
 | `reasonix-session` / `reasonix-state` (Session) | SESS-035, SESS-038, SESS-049, SESS-051, SESS-057, SESS-061 — all → 0.11.0 |
 | `reasonix-tools` (Tools) | TOOL-038 … TOOL-043 → 0.11.0; TOOL-006, TOOL-044 → 1.1.0 |
 
-The 3 `wip` rows are the only rows in flight:
+The 2 `wip` rows are the only rows in flight:
 
-- CLI-030 — §7.11 proxy routing and the reference token-file name/format are missing.
 - CONFIG-027 — CLI half wired: `mcp list/add/remove/import` run config-backed bodies, and the
   TOML writer spells the transport key `type`. Still wip: no `POST /mcp/install` handler, no
   activation store for `install_user_plugin_for_root`, and no caller of `assembly::boot::plan`.

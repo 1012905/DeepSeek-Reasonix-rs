@@ -288,7 +288,7 @@ reviewed: 2026-12-11
   - 账本快照更新为 **644 行：done 607 / wip 3 / deferred 34 / todo 0**；
     `cargo xtask parity --check` 打印 OK。上文「563 行＝69 done」已作废，不再引用。
   - cutover 未签收：按 `RUST_MIGRATION.md` 决策 5，parity 清单通过且有一次真实端到端任务
-    跑通才 cutover；当前账本仍有 3 条 `wip`，也没有端到端跑通的记录，B15 的阻塞性质不变。
+    跑通才 cutover；当前账本仍有 2 条 `wip`，也没有端到端跑通的记录，B15 的阻塞性质不变。
   - CLI 科目未接：`run`、`tui|chat|code`、`serve|web`、`doctor *`、`plugin *`、`subagent *`、
     `config *`、`setup`、`review`、`trust`、`remote *`、`schedule *`、`sandbox *`、
     `task monitor|tmux` 仍 exit 2；`mcp list|add|remove|import` 已于 2026-12-11 接到配置变更路径。
