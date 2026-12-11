@@ -41,9 +41,9 @@ Reasonix 是一个开源的 AI 编程助手。程序跑在你的电脑上；AI �
 下载、填模型密钥、打开项目。第一次用，从桌面应用 Studio 开始。
 
 > [!WARNING]
-> 0.9.0 二进制已撤包，请使用 1.0.0 或更高版本。
+> 0.9.0 二进制已撤包，请使用 1.0.0-alpha.4 或更高版本。
 
-1. 从本仓库的[发布页](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=Reasonix+Studio)下载并安装桌面应用 Reasonix Studio。发布流水线会在每个 `studio-v*` 标签上同时打包 Studio 与 `reasonix-rs` CLI；当前版本是 1.0.0。
+1. 从本仓库的[发布页](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=Reasonix+Studio)下载并安装桌面应用 Reasonix Studio。发布流水线会在每个 `studio-v*` 标签上同时打包 Studio 与 `reasonix-rs` CLI；当前版本是 1.0.0-alpha.4。
 2. 打开应用，按提示填入模型服务商和密钥。
 3. 打开你的项目文件夹，写下想做的事，例如“给 http 客户端加上失败重试”。
 4. 按你选的档位，该问你的操作它会先停下来问；同意就继续，不同意就拒绝。
@@ -111,7 +111,7 @@ Reasonix 分为两条版本线，调整的原因见[版本路线公告](https://
 ### Reasonix Studio（2.x）
 
 从最新的 [Studio 发布](https://github.com/1012905/DeepSeek-Reasonix-rs/releases?q=Reasonix+Studio)
-下载对应平台的安装包（标签为 `studio-v*`；`-rc.N` 等候选版本标为预发布）：
+下载对应平台的安装包（标签为 `studio-v*`；`-alpha.N` 等候选版本标为预发布）：
 
 | 平台 | 安装包 | 架构 |
 | --- | --- | --- |
@@ -120,11 +120,11 @@ Reasonix 分为两条版本线，调整的原因见[版本路线公告](https://
 | Linux | `.deb`、`.rpm` 或 `.AppImage`（只提供下载） | x64（`amd64`）/ ARM64（`arm64`，aarch64） |
 
 > [!NOTE]
-> 从 0.9.0（含上游原版）无法自动升级：请重装 1.0.0，首次启动走导入向导，或运行 `reasonix-rs import --from ~/.reasonix` 迁移旧配置与会话。
+> 从 0.9.0（含上游原版）无法自动升级：请重装 1.0.0-alpha.4，首次启动走导入向导，或运行 `reasonix-rs import --from ~/.reasonix` 迁移旧配置与会话。
 >
 > 本版用户态身份已变更：identifier `io.github.1012905.reasonix-rs-studio`，安装目录 `%LOCALAPPDATA%\Reasonix Studio (Rust)`，数据目录 `~/.reasonix-rs`，CLI 二进制 `reasonix-rs`。
 
-当前发布标签为 `studio-v1.0.0`；在标签尚未打出前请[从源码构建](#从源码构建)；产出
+当前发布标签为 `studio-v1.0.0-alpha.4`；在标签尚未打出前请[从源码构建](#从源码构建)；产出
 这些产物的流水线已在[文档](./docs/STUDIO_RELEASE.md)中说明。
 
 每个安装包都附带 `.minisig` 签名，发布页另有 `SHA256SUMS`。安装后 Studio 会在

@@ -10,7 +10,7 @@
 //! user turns and refuses nothing else with typed errors.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use reasonix_agent::approval::{
@@ -44,6 +44,7 @@ use crate::seams::{
     ExtensionSurfaceProvider, InboxTurnRunner, LegacyListingsMount, LegacyMigrationRunner,
     ProjectionRevalidator, RewindSaveSeam,
 };
+use crate::unconfigured::NO_PROVIDER_CODE;
 
 /// Adapts the state checkpoint [`MutationObserver`] onto the agent's
 /// observer seam (Go `agent.go:530` `SetMutationObserver`). The seam speaks
@@ -100,6 +101,10 @@ pub enum SubmitRefusal {
     /// `ctrl.Running()` guard — a dropped concurrent submit; durable
     /// follow-up is the inbox machine, not yet ported).
     Busy,
+    /// The runtime was opened on the unconfigured placeholder (Go
+    /// `provider.ErrNoProvider`): the turn is where the missing source is
+    /// named, not the open.
+    NoProviderConfigured,
 }
 
 /// Why an inbox admission was refused without queuing (Go: the typed
@@ -204,6 +209,9 @@ pub struct TurnController {
     /// The canonical `provider/model` ref the open resolved (Go
     /// `currentModelRef`); `/context/window` writes against its model.
     provider_ref: Mutex<String>,
+    /// Set when the open built this controller on the unconfigured
+    /// placeholder; every turn is refused at the boundary while it holds.
+    unconfigured_provider: AtomicBool,
     workspace_root: String,
     session_dir: Arc<Mutex<String>>,
     label: String,
@@ -359,6 +367,7 @@ impl TurnController {
             todos,
             wallet: Mutex::new(None),
             provider_ref: Mutex::new(String::new()),
+            unconfigured_provider: AtomicBool::new(false),
             workspace_root,
             session_dir: Arc::new(Mutex::new(session_dir)),
             label,
@@ -442,6 +451,19 @@ impl TurnController {
     /// Records the canonical ref the open resolved.
     pub fn set_provider_ref(&self, reference: &str) {
         *self.provider_ref.lock().expect("model ref lock") = reference.to_owned();
+    }
+
+    /// Marks this controller's provider as the unconfigured placeholder the
+    /// open installed (Go `noprovider`).
+    pub fn mark_unconfigured_provider(&self) {
+        self.unconfigured_provider.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether a provider source is configured for this runtime. A host that
+    /// admits turns itself refuses with
+    /// [`SubmitRefusal::NoProviderConfigured`] on its own boundary.
+    pub fn provider_configured(&self) -> bool {
+        !self.unconfigured_provider.load(Ordering::SeqCst)
     }
 
     /// The composed sink this controller shares with its agent. Host
@@ -1116,6 +1138,9 @@ impl TurnController {
     /// The `turn_done` event reaches the sink before this returns, so a
     /// spawned caller publishes completion through the stream exactly once.
     pub async fn run_admitted(&self, input: &str) -> TurnReceipt {
+        if !self.provider_configured() {
+            return self.refuse_unconfigured_turn();
+        }
         self.ensure_session_path();
         self.open_checkpoint_turn(input);
         let result = self.agent.run(input).await;
@@ -1128,9 +1153,36 @@ impl TurnController {
         receipt
     }
 
+    /// Refuses an admitted turn on a runtime with no configured source: the
+    /// typed code reaches the sink and the turn closes, so a frontend that
+    /// admitted the turn still sees its lifecycle end.
+    fn refuse_unconfigured_turn(&self) -> TurnReceipt {
+        let cancelled = self.begin_finish();
+        self.sink.emit(Event {
+            kind: "notice".to_owned(),
+            code: NO_PROVIDER_CODE.to_owned(),
+            level: "warn".to_owned(),
+            text: "no model provider is configured — add one to start a turn".to_owned(),
+            ..Event::default()
+        });
+        self.sink.emit(Event {
+            kind: TURN_DONE.to_owned(),
+            cancelled,
+            ..Event::default()
+        });
+        self.end_turn();
+        TurnReceipt {
+            cancelled,
+            error: None,
+        }
+    }
+
     /// Submits raw user input as one turn and drives it to completion (Go
     /// `Submit`'s plain-turn path). Admission and the turn are one call.
     pub async fn submit(&self, input: &str) -> Result<TurnReceipt, SubmitRefusal> {
+        if !self.provider_configured() {
+            return Err(SubmitRefusal::NoProviderConfigured);
+        }
         if !self.try_admit() {
             return Err(SubmitRefusal::Busy);
         }

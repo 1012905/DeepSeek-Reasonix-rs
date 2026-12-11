@@ -11,6 +11,7 @@ const WAIT_MS = 400;
 const SLOW_MS = 2500;
 const LEAVE_MS = 1600;
 const CALM_MS = 300;
+const HELD_CAP_MS = 6000;
 
 export interface Intro {
   /** Resolves once the wordmark stands whole: played out, skipped, or calm. */
@@ -45,7 +46,12 @@ export function play(boot: HTMLElement | null): Intro {
   });
   let wait = 0;
   let slow = 0;
+  let cap = 0;
+  let released = false;
   const hold = () => {
+    if (released) return;
+    released = true;
+    clearTimeout(cap);
     removeEventListener("pointerdown", skip);
     removeEventListener("keydown", skip);
     removeEventListener("resize", skip);
@@ -63,6 +69,9 @@ export function play(boot: HTMLElement | null): Intro {
     if (!calm) glint(svg);
   };
   const settle = () => void Promise.all(anims.map((a) => a.finished)).then(hold, hold);
+  // A frame that never arrives — a window that is not painting — would leave
+  // the wordmark holding the only way out of the boot screen.
+  cap = window.setTimeout(hold, HELD_CAP_MS);
 
   let raf = 0;
   let started = false;

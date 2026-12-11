@@ -77,7 +77,16 @@ printf '%s' "$base" | jq \
   --arg notes "$notes" \
   --arg repo "$repo" \
   --argjson keep "$keep" '
-  def semver: [splits("[.-]")] | map(select(test("^[0-9]+$")) | tonumber);
+  def semver:
+    (ltrimstr("v") | split("+")[0]) as $ver
+    | ($ver | index("-")) as $dash
+    | (if $dash == null then $ver else $ver[0:$dash] end | split(".") | map(tonumber? // 0)) as $core
+    | (if $dash == null then null else $ver[($dash + 1):] end) as $pre
+    # A prerelease sorts below its release, numeric identifiers below
+    # alphanumeric ones, and a shorter identifier list below a longer one.
+    | [$core, (if $pre == null then [1]
+               else [0] + ($pre | split(".") | map(if test("^[0-9]+$") then [0, tonumber] else [1, .] end))
+               end)];
   ([.withdrawn // [] | .[].version | ltrimstr("v")]) as $gone
   | (.withdrawn // []) as $withdrawn
   | {

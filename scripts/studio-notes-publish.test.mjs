@@ -46,6 +46,27 @@ test("a rerun never rewrites an existing entry, notes included", () => {
   assert.equal("notes" in again.json.versions[0], false);
 });
 
+test("a prerelease entry sorts below its release and by numeric identifier", () => {
+  const file = path.join(mkdtempSync(path.join(tmpdir(), "idx-")), "c.json");
+  const rows = [
+    ["v1.0.0-alpha.4", "2026-12-08T00:00:00Z"],
+    ["v1.0.0-alpha.10", "2026-12-09T00:00:00Z"],
+    ["v1.0.0", "2026-12-10T00:00:00Z"],
+    ["v1.0.0-alpha.9", "2026-12-07T00:00:00Z"],
+  ];
+  let json = null;
+  for (const [version, at] of rows) {
+    writeFileSync(file, JSON.stringify(json ?? { schemaVersion: 1, versions: [] }));
+    const run = index(file, version, `studio-${version}`, "studio", at);
+    assert.equal(run.status, 0, run.stderr);
+    json = run.json;
+  }
+  assert.deepEqual(
+    json.versions.map((v) => v.version),
+    ["v1.0.0", "v1.0.0-alpha.10", "v1.0.0-alpha.9", "v1.0.0-alpha.4"],
+  );
+});
+
 test("website publication waits for its own deployment and propagates dispatch, API and deployment failures", () => {
   const root = mkdtempSync(path.join(tmpdir(), "website-publish-"));
   const calls = path.join(root, "calls");

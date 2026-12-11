@@ -324,11 +324,15 @@ impl std::error::Error for DiagnosticError {
     }
 }
 
+/// The wire identity of an unavailable composition, shared by the diagnostic
+/// that carries it and by any refusal envelope that projects the same cause.
+pub const UNAVAILABLE_CODE: &str = "agent_composition.unavailable";
+
 /// Builds the single-diagnostic availability error (Go: Unavailable).
 pub fn unavailable(module: &str, detail: &str) -> DiagnosticError {
     DiagnosticError {
         diagnostics: vec![Diagnostic {
-            code: "agent_composition.unavailable".to_owned(),
+            code: UNAVAILABLE_CODE.to_owned(),
             module: module.to_owned(),
             detail: detail.to_owned(),
         }],

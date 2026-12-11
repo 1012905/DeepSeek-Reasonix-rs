@@ -11,7 +11,9 @@ use tokio::net::TcpListener;
 
 use crate::updater::manifest::{current_platform_key, parse};
 use crate::updater::store::{FsStore, InstallSystem, StoreError};
-use crate::updater::transport::{digest_hex, host_allowed, validate_url};
+use crate::updater::transport::{
+    CatalogResponse, Transport, digest_hex, host_allowed, validate_url,
+};
 use crate::updater::verify::verify_with;
 use crate::updater::{InstallStartError, Phase, Updater, UpdaterConfig, downgrade_refused};
 
@@ -133,6 +135,14 @@ fn downgrade_is_refused_unless_rollback_is_requested() {
 }
 
 #[test]
+fn the_retired_numbering_is_not_read_as_a_downgrade() {
+    assert!(!downgrade_refused("1.0.0-alpha.4", "1.0.3", false));
+    assert!(!downgrade_refused("1.0.0-alpha.5", "1.0.3", false));
+    assert!(downgrade_refused("1.0.0-alpha.3", "1.0.3", false));
+    assert!(!downgrade_refused("1.0.0-alpha.3", "1.0.3", true));
+}
+
+#[test]
 fn host_allow_list_blocks_foreign_and_spoofed_hosts() {
     assert!(host_allowed("github.com"));
     assert!(host_allowed("objects.githubusercontent.com"));
@@ -209,9 +219,46 @@ fn swapping_a_missing_staged_artifact_refuses_without_touching_current() {
 // private half lives only in this test; nothing is committed.
 // ---------------------------------------------------------------------------
 
-async fn static_mirror(
-    files: std::sync::Arc<std::sync::Mutex<HashMap<String, Vec<u8>>>>,
-) -> String {
+/// One scripted mirror answer: a status line, an optional redirect target, and
+/// a body.
+#[derive(Clone)]
+struct Reply {
+    status: &'static str,
+    location: Option<String>,
+    body: Vec<u8>,
+}
+
+fn served(body: &[u8]) -> Reply {
+    Reply {
+        status: if body.is_empty() {
+            "404 Not Found"
+        } else {
+            "200 OK"
+        },
+        location: None,
+        body: body.to_vec(),
+    }
+}
+
+fn moved(to: &str) -> Reply {
+    Reply {
+        status: "302 Found",
+        location: Some(to.to_owned()),
+        body: Vec::new(),
+    }
+}
+
+fn not_found() -> Reply {
+    Reply {
+        status: "404 Not Found",
+        location: None,
+        body: Vec::new(),
+    }
+}
+
+/// A loopback mirror that answers each request from `resolve(path)`, read per
+/// request so a test can publish a route after the mirror is listening.
+async fn mirror_serving(resolve: std::sync::Arc<dyn Fn(&str) -> Reply + Send + Sync>) -> String {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind loopback");
@@ -221,7 +268,7 @@ async fn static_mirror(
             let Ok((mut socket, _)) = listener.accept().await else {
                 return;
             };
-            let files = files.clone();
+            let resolve = resolve.clone();
             tokio::spawn(async move {
                 let mut head = Vec::new();
                 let mut buf = [0u8; 4096];
@@ -243,29 +290,55 @@ async fn static_mirror(
                     .next()
                     .and_then(|line| line.split_whitespace().nth(1))
                     .unwrap_or("/")
+                    .split('?')
+                    .next()
+                    .unwrap_or("/")
                     .to_owned();
-                let body = files
-                    .lock()
-                    .expect("mirror lock")
-                    .get(&path)
-                    .cloned()
-                    .unwrap_or_default();
-                let status = if body.is_empty() {
-                    "404 Not Found"
-                } else {
-                    "200 OK"
-                };
-                let response = format!(
-                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    body.len()
-                );
+                let reply = resolve(&path);
+                let mut response = format!("HTTP/1.1 {}\r\n", reply.status);
+                if let Some(location) = &reply.location {
+                    response.push_str(&format!("Location: {location}\r\n"));
+                }
+                response.push_str(&format!(
+                    "Content-Length: {}\r\nConnection: close\r\n\r\n",
+                    reply.body.len()
+                ));
                 let _ = socket.write_all(response.as_bytes()).await;
-                let _ = socket.write_all(&body).await;
+                let _ = socket.write_all(&reply.body).await;
                 let _ = socket.shutdown().await;
             });
         }
     });
     format!("http://{addr}")
+}
+
+/// The drill's file table: every path answers from whatever the test has
+/// published under it at request time.
+async fn static_mirror(
+    files: std::sync::Arc<std::sync::Mutex<HashMap<String, Vec<u8>>>>,
+) -> String {
+    mirror_serving(std::sync::Arc::new(move |path: &str| {
+        let guard = files.lock().expect("mirror lock");
+        match guard.get(path) {
+            Some(body) => served(body),
+            None => not_found(),
+        }
+    }))
+    .await
+}
+
+/// A fixed route table, for the cases that publish nothing afterwards.
+async fn route_mirror(routes: HashMap<String, Reply>) -> String {
+    let table = std::sync::Arc::new(std::sync::Mutex::new(routes));
+    mirror_serving(std::sync::Arc::new(move |path: &str| {
+        table
+            .lock()
+            .expect("mirror lock")
+            .get(path)
+            .cloned()
+            .unwrap_or_else(not_found)
+    }))
+    .await
 }
 
 #[tokio::test]
@@ -352,6 +425,32 @@ async fn local_mirror_drill_downloads_verifies_swaps_and_reports_health() {
     updater
         .commit_restart("0.10.1", false)
         .expect("restart commit");
+}
+
+#[tokio::test]
+async fn an_install_on_the_retired_numbering_is_offered_the_next_alpha() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let files: std::sync::Arc<std::sync::Mutex<HashMap<String, Vec<u8>>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
+    let base = static_mirror(files.clone()).await;
+
+    let mut latest = host_platform_manifest(&base, "app.bin", "a".repeat(64), 1);
+    latest["version"] = serde_json::Value::String("1.0.0-alpha.5".to_owned());
+    files.lock().expect("mirror lock").insert(
+        "/latest.json".to_owned(),
+        serde_json::to_vec(&latest).unwrap(),
+    );
+
+    let mut config = UpdaterConfig::production("1.0.3".to_owned());
+    config.catalog_url = format!("{base}/latest.json");
+    config.allow_http_loopback = true;
+    let store = FsStore::new(dir.path().to_path_buf(), "1.0.3".to_owned()).expect("store");
+    let updater = Updater::new(config, store).expect("updater");
+
+    let hub = updater.versions_hub().await;
+    assert_eq!(hub.current, "1.0.3");
+    assert_eq!(hub.latest, "1.0.0-alpha.5");
+    assert!(hub.newer, "a 1.0.3 install must be offered the next alpha");
 }
 
 #[tokio::test]
@@ -559,4 +658,217 @@ fn the_master_switch_flips_without_touching_the_network() {
     assert!(!updater.auto_update_enabled());
     updater.set_auto_update(true);
     assert!(updater.auto_update_enabled());
+}
+
+// ---------------------------------------------------------------------------
+// Redirect policy. A release asset arrives behind a hop, so the chain has to
+// be followed; the boundary is that every hop is re-checked rather than
+// trusted because the first request was allowed.
+// ---------------------------------------------------------------------------
+
+/// A catalog body the parser accepts, served behind a hop.
+const CATALOG: &[u8] =
+    br#"{"version":"1.0.0-alpha.5","notes":"","pub_date":"2026-12-11T00:00:00Z","platforms":{}}"#;
+
+fn catalog_at(base: &str) -> String {
+    format!("{base}/latest.json")
+}
+
+#[tokio::test]
+async fn a_302_to_another_path_is_followed_and_the_body_returned() {
+    let mut routes = HashMap::new();
+    routes.insert("/latest.json".to_owned(), moved("/catalog.json"));
+    routes.insert("/catalog.json".to_owned(), served(CATALOG));
+    let base = route_mirror(routes).await;
+    let transport = Transport::new(true).expect("transport");
+    let got = transport
+        .get_catalog(&catalog_at(&base), None)
+        .await
+        .expect("the hop is followed");
+    let CatalogResponse::Changed { body, .. } = got else {
+        panic!("a catalog body is expected after the hop");
+    };
+    assert_eq!(parse(&body).expect("catalog").version, "1.0.0-alpha.5");
+}
+
+#[tokio::test]
+async fn a_redirect_chain_past_the_bound_fails_without_reading_a_body() {
+    let mut routes = HashMap::new();
+    for hop in 0..6 {
+        routes.insert(format!("/h{hop}"), moved(&format!("/h{}", hop + 1)));
+    }
+    routes.insert("/h6".to_owned(), served(b"never reached"));
+    let base = route_mirror(routes).await;
+    let transport = Transport::new(true).expect("transport");
+    let err = transport
+        .get_catalog(&format!("{base}/h0"), None)
+        .await
+        .expect_err("a chain longer than the bound is refused");
+    assert_eq!(err.code(), "update.redirect_refused");
+    assert!(err.to_string().contains("hops"), "{err}");
+}
+
+#[tokio::test]
+async fn a_redirect_loop_is_refused_as_a_loop_not_as_a_bound() {
+    let mut routes = HashMap::new();
+    routes.insert("/loop-a".to_owned(), moved("/loop-b"));
+    routes.insert("/loop-b".to_owned(), moved("/loop-a"));
+    let base = route_mirror(routes).await;
+    let transport = Transport::new(true).expect("transport");
+    let err = transport
+        .get_catalog(&format!("{base}/loop-a"), None)
+        .await
+        .expect_err("a chain that returns to a tried URL is refused");
+    assert_eq!(err.code(), "update.redirect_refused");
+    assert!(
+        err.to_string().contains("already requested"),
+        "{err} must name the loop"
+    );
+}
+
+#[tokio::test]
+async fn a_drill_redirect_off_the_mirror_is_refused() {
+    let mut other_routes = HashMap::new();
+    other_routes.insert("/catalog.json".to_owned(), served(CATALOG));
+    let other = route_mirror(other_routes).await;
+    let mut routes = HashMap::new();
+    routes.insert("/latest.json".to_owned(), moved(&catalog_at(&other)));
+    let base = route_mirror(routes).await;
+    let transport = Transport::new(true).expect("transport");
+    let err = transport
+        .get_catalog(&catalog_at(&base), None)
+        .await
+        .expect_err("a drill mirror may only point at itself");
+    assert_eq!(err.code(), "update.redirect_refused");
+}
+
+fn release_uri() -> hyper::Uri {
+    "https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-v1.0.0-alpha.4/app.exe"
+        .parse()
+        .expect("release uri")
+}
+
+#[test]
+fn the_asset_hop_a_release_actually_uses_is_followed() {
+    let transport = Transport::new(false).expect("transport");
+    let next = transport
+        .next_target(
+            &release_uri(),
+            Some("https://release-assets.githubusercontent.com/github-production-release-asset/1?token=x"),
+            0,
+        )
+        .expect("the signed asset host is on the allow-list");
+    assert_eq!(
+        next.host(),
+        Some("release-assets.githubusercontent.com"),
+        "{next}"
+    );
+    let relative = transport
+        .next_target(&release_uri(), Some("notes.md"), 0)
+        .expect_err("a base-relative reference is not joined here");
+    assert_eq!(relative.code(), "update.redirect_refused");
+    let joined = transport
+        .next_target(&release_uri(), Some("/enterprise/app.exe"), 0)
+        .expect("a server-path target stays on the answered authority");
+    assert_eq!(joined.host(), Some("github.com"), "{joined}");
+}
+
+#[test]
+fn a_hop_off_the_allow_list_or_carrying_credentials_is_refused() {
+    let transport = Transport::new(false).expect("transport");
+    for location in [
+        "https://evil.test/app.exe",
+        "https://github.com.evil.test/app.exe",
+        "//evil.test/app.exe",
+        "https://user:pw@github.com/app.exe",
+        "https://release-assets.githubusercontent.com:8443/app.exe",
+        "ftp://github.com/app.exe",
+    ] {
+        let err = transport
+            .next_target(&release_uri(), Some(location), 0)
+            .expect_err(location);
+        assert_eq!(err.code(), "update.redirect_refused", "{location}");
+    }
+}
+
+#[test]
+fn a_hop_that_downgrades_https_to_http_is_refused() {
+    let transport = Transport::new(false).expect("transport");
+    for location in [
+        "http://github.com/app.exe",
+        "http://release-assets.githubusercontent.com/app.exe",
+    ] {
+        let err = transport
+            .next_target(&release_uri(), Some(location), 0)
+            .expect_err(location);
+        assert!(
+            err.to_string().contains("not HTTPS"),
+            "{err} must name the scheme"
+        );
+    }
+}
+
+#[test]
+fn a_hop_with_no_location_or_past_the_bound_is_refused() {
+    let transport = Transport::new(false).expect("transport");
+    for location in [None, Some(""), Some("   ")] {
+        let err = transport
+            .next_target(&release_uri(), location, 0)
+            .expect_err("a 3xx with no target is not a move");
+        assert_eq!(err.code(), "update.redirect_refused");
+    }
+    let asset = "https://release-assets.githubusercontent.com/app.exe";
+    assert!(
+        transport
+            .next_target(&release_uri(), Some(asset), 2)
+            .is_ok()
+    );
+    let err = transport
+        .next_target(&release_uri(), Some(asset), 3)
+        .expect_err("the fourth hop is refused");
+    assert_eq!(err.code(), "update.redirect_refused");
+}
+
+#[test]
+fn a_cached_etag_does_not_cross_to_another_host() {
+    assert_eq!(
+        crate::updater::transport::carried_header(
+            Some("\"x\""),
+            Some("github.com"),
+            Some("github.com")
+        ),
+        Some("\"x\"")
+    );
+    assert_eq!(
+        crate::updater::transport::carried_header(
+            Some("\"x\""),
+            Some("github.com"),
+            Some("release-assets.githubusercontent.com"),
+        ),
+        None
+    );
+}
+
+#[test]
+fn a_refusal_names_the_reason_and_never_the_signed_target() {
+    let transport = Transport::new(false).expect("transport");
+    let signed =
+        "http://release-assets.githubusercontent.com/asset/1?sp=r&sig=SIGNEDVALUE&jwt=HEADER";
+    let err = transport
+        .next_target(&release_uri(), Some(signed), 0)
+        .expect_err("a downgrade is refused");
+    assert!(err.to_string().contains("not HTTPS"), "{err}");
+    assert!(!err.to_string().contains("SIGNEDVALUE"), "{err}");
+    let off_list = transport
+        .next_target(
+            &release_uri(),
+            Some("https://evil.test/asset/1?sig=SIGNEDVALUE"),
+            0,
+        )
+        .expect_err("an off-list host is refused");
+    assert!(!off_list.to_string().contains("SIGNEDVALUE"), "{off_list}");
+    assert!(
+        off_list.to_string().contains("evil.test"),
+        "{off_list} must still name the host"
+    );
 }

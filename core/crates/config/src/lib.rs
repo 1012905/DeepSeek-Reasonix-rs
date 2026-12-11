@@ -75,6 +75,7 @@ pub mod progress_watch;
 pub mod project_grants;
 pub mod provider;
 pub mod provider_kept_keys;
+pub mod provider_presets;
 pub mod provider_write;
 pub mod remote;
 pub mod render_scope;
@@ -156,7 +157,7 @@ pub use guard::{
 };
 pub use import::{
     Category, ImportError, ImportOptions, ImportReport, ItemOutcome, PlanItem, detected_sources,
-    plan_import, run_import,
+    detected_sources_in, plan_import, run_import,
 };
 pub use language::normalize_language;
 pub use legacy::{

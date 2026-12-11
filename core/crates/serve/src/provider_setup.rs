@@ -92,9 +92,9 @@ fn setup_error_response(error: SetupError) -> Response {
 }
 
 /// The setup verdict for a loaded config: a reference that resolves onto an
-/// entry with a wire kind and endpoint counts as configured; anything else
-/// requires setup.
-fn verdict(config: &Config) -> ProviderSetupBody {
+/// entry with a wire kind and endpoint counts as configured, and so does one
+/// whose key the credential store holds; anything else requires setup.
+fn verdict(config: &Config, credentials_path: &Path) -> ProviderSetupBody {
     let Some(entry) = config.resolve_model(&config.default_model) else {
         return ProviderSetupBody {
             required: true,
@@ -114,8 +114,13 @@ fn verdict(config: &Config) -> ProviderSetupBody {
             ..Default::default()
         };
     }
+    // A source that needs a key and has none is not ready, however well its
+    // address and protocol are recorded.
+    let key_missing = entry.requires_api_key()
+        && reasonix_config::is_valid_credential_key(&entry.api_key_env)
+        && !crate::providers::slot_has_key(credentials_path, &entry.api_key_env);
     ProviderSetupBody {
-        required: false,
+        required: key_missing,
         no_provider: Some(false),
         provider: entry.name,
         model: entry.model,
@@ -131,8 +136,8 @@ fn load_config(path: &Path) -> Config {
     Config::load(&[path.to_path_buf()]).unwrap_or_else(|_| Config::builtin_defaults())
 }
 
-fn read_verdict(config_path: &Path) -> ProviderSetupBody {
-    verdict(&load_config(config_path))
+fn read_verdict(config_path: &Path, credentials_path: &Path) -> ProviderSetupBody {
+    verdict(&load_config(config_path), credentials_path)
 }
 
 pub(crate) fn provider_setup_routes() -> Router<RouterState> {
@@ -147,7 +152,7 @@ async fn wrong_method() -> Response {
 }
 
 async fn get_setup(State(state): State<RouterState>) -> Response {
-    write_json(&read_verdict(&state.config_path))
+    write_json(&read_verdict(&state.config_path, &state.credentials_path))
 }
 
 #[derive(Default, Deserialize)]
@@ -249,7 +254,7 @@ fn apply_setup(
 
     prune_orphaned_slot(config_path, credentials_path, previous_slot.as_deref());
 
-    Ok(read_verdict(config_path))
+    Ok(read_verdict(config_path, credentials_path))
 }
 
 /// Removes the previous active provider's credential slot when no provider
@@ -307,7 +312,7 @@ fn persist_default_model(
 }
 
 /// Minimal TOML basic-string quoting for an already-validated identifier.
-fn toml_basic_string(value: &str) -> String {
+pub(crate) fn toml_basic_string(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len() + 2);
     escaped.push('"');
     for ch in value.chars() {
@@ -343,7 +348,7 @@ mod tests {
     #[test]
     fn an_empty_config_requires_setup() {
         let config = Config::builtin_defaults();
-        let body = verdict(&config);
+        let body = verdict(&config, Path::new(""));
         assert!(body.required);
         assert_eq!(body.no_provider, Some(true));
         assert!(body.provider.is_empty());
@@ -351,7 +356,7 @@ mod tests {
     }
 
     #[test]
-    fn a_configured_usable_entry_does_not_require_setup() {
+    fn a_configured_usable_entry_whose_key_is_stored_does_not_require_setup() {
         let tmp = crate::test_support::tempdir();
         let config_path = write_config(
             &tmp,
@@ -366,12 +371,60 @@ models = ["flash"]
 api_key_env = "DEEPSEEK_API_KEY"
 "#,
         );
-        let body = read_verdict(&config_path);
+        let credentials_path = tmp.path().join(".env");
+        std::fs::write(&credentials_path, "DEEPSEEK_API_KEY=sk-stored\n").expect("env fixture");
+        let body = read_verdict(&config_path, &credentials_path);
         assert!(!body.required);
         assert_eq!(body.provider, "deepseek");
         assert_eq!(body.model, "flash");
         assert_eq!(body.model_ref, "deepseek/flash");
         assert_eq!(body.key_env, "DEEPSEEK_API_KEY");
+    }
+
+    #[test]
+    fn a_configured_entry_whose_key_is_missing_still_requires_setup() {
+        let tmp = crate::test_support::tempdir();
+        let config_path = write_config(
+            &tmp,
+            r#"
+default_model = "deepseek/flash"
+
+[[providers]]
+name = "deepseek"
+kind = "openai"
+base_url = "https://api.deepseek.com"
+models = ["flash"]
+api_key_env = "DEEPSEEK_API_KEY"
+"#,
+        );
+        let credentials_path = tmp.path().join(".env");
+        let body = read_verdict(&config_path, &credentials_path);
+        assert!(body.required);
+        assert_eq!(body.no_provider, Some(false));
+        assert_eq!(body.provider, "deepseek");
+        assert_eq!(body.model_ref, "deepseek/flash");
+        assert_eq!(body.key_env, "DEEPSEEK_API_KEY");
+    }
+
+    #[test]
+    fn an_entry_that_needs_no_key_does_not_require_setup() {
+        let tmp = crate::test_support::tempdir();
+        let config_path = write_config(
+            &tmp,
+            r#"
+default_model = "local/m"
+
+[[providers]]
+name = "local"
+kind = "openai"
+base_url = "http://127.0.0.1:11434/v1"
+models = ["m"]
+"#,
+        );
+        let credentials_path = tmp.path().join(".env");
+        let body = read_verdict(&config_path, &credentials_path);
+        assert!(!body.required);
+        assert_eq!(body.provider, "local");
     }
 
     #[test]
@@ -390,7 +443,7 @@ models = ["m"]
 api_key_env = "RELAY_API_KEY"
 "#,
         );
-        let body = read_verdict(&config_path);
+        let body = read_verdict(&config_path, &tmp.path().join(".env"));
         assert!(body.required);
         assert_eq!(body.no_provider, Some(false));
     }
@@ -399,7 +452,7 @@ api_key_env = "RELAY_API_KEY"
     fn read_verdict_on_a_missing_config_reports_required() {
         let tmp = crate::test_support::tempdir();
         let (config_path, _) = paths(&tmp);
-        let body = read_verdict(&config_path);
+        let body = read_verdict(&config_path, &tmp.path().join(".env"));
         assert!(body.required);
         assert_eq!(body.no_provider, Some(true));
     }

@@ -47,7 +47,14 @@ jq --arg v "$version" --arg reason "$reason" --arg at "$at" --argjson restore "$
   (.withdrawn // []) as $gone
   | if $restore then
       if ($gone | map(select(same($v))) | length) != 1 then error("version \($v) is not withdrawn") else . end
-      | def semver: [splits("[.-]")] | map(select(test("^[0-9]+$")) | tonumber);
+      | def semver:
+          (ltrimstr("v") | split("+")[0]) as $ver
+          | ($ver | index("-")) as $dash
+          | (if $dash == null then $ver else $ver[0:$dash] end | split(".") | map(tonumber? // 0)) as $core
+          | (if $dash == null then null else $ver[($dash + 1):] end) as $pre
+          | [$core, (if $pre == null then [1]
+                     else [0] + ($pre | split(".") | map(if test("^[0-9]+$") then [0, tonumber] else [1, .] end))
+                     end)];
         .versions = ((.versions + [$gone[] | select(same($v)) | del(.reason, .withdrawnAt)])
                      | sort_by(.version | semver) | reverse)
         | .withdrawn = [$gone[] | select(same($v) | not)]

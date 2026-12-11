@@ -4,7 +4,8 @@
 //! crypto line as the provider slice): rustls with the ring provider and the
 //! Mozilla root bundle. Every URL is checked against the host allow-list
 //! before dialing; non-allow-listed hosts are refused at the boundary, not
-//! after the bytes arrive.
+//! after the bytes arrive. A redirect is re-checked on the same terms at every
+//! hop, so the chain never reaches a host the first request could not.
 
 use std::future::Future;
 use std::io;
@@ -18,10 +19,13 @@ use bytes::Bytes;
 use http_body::{Body as HttpBody, Frame};
 use hyper::body::Incoming;
 use hyper::rt::{Read as HyperRead, Write as HyperWrite};
-use hyper::{Method, Request, Uri};
+use hyper::{Method, Request, Response, Uri};
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::{Connected, Connection};
 use hyper_util::rt::{TokioExecutor, TokioIo};
+use reasonix_safety::redirectguard::{
+    FollowGuard, RedirectRefusal, TargetUrl, follow, same_origin,
+};
 use rustls::pki_types::ServerName;
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -39,6 +43,10 @@ pub const ALLOWED_HOSTS: &[&str] = &[
     "release-assets.githubusercontent.com",
 ];
 
+/// Longest redirect chain one fetch follows. GitHub answers a release asset
+/// with one hop to a signed host, so a chain this long is already off-script.
+const MAX_REDIRECT_HOPS: usize = 3;
+
 /// Hard upper bound on a catalog body: the manifest is a small JSON document.
 const CATALOG_CAP: usize = 64 * 1024;
 /// Hard upper bound on one downloaded artifact, independent of the catalog's
@@ -54,6 +62,8 @@ const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
 pub enum TransportError {
     #[error("update.host_rejected: {0}")]
     HostRejected(String),
+    #[error("update.redirect_refused: {0}")]
+    RedirectRefused(String),
     #[error("update.catalog_unreachable: {0}")]
     CatalogUnreachable(String),
     #[error("update.download_failed: {0}")]
@@ -69,6 +79,7 @@ impl TransportError {
     pub fn code(&self) -> &'static str {
         match self {
             TransportError::HostRejected(_) => "update.host_rejected",
+            TransportError::RedirectRefused(_) => "update.redirect_refused",
             TransportError::CatalogUnreachable(_) => "update.catalog_unreachable",
             TransportError::DownloadFailed(_) => "update.download_failed",
             TransportError::TooLarge => "update.too_large",
@@ -103,7 +114,7 @@ fn validate_url_parts(url: &str, allow_http_loopback: bool) -> Result<Uri, Trans
     let host = uri
         .host()
         .ok_or_else(|| TransportError::HostRejected("URL has no host".to_owned()))?;
-    let loopback = host == "127.0.0.1" || host == "localhost" || host == "::1";
+    let loopback = is_loopback_host(host);
     if scheme != "https" && !(allow_http_loopback && loopback) {
         return Err(TransportError::HostRejected(format!(
             "non-https URL refused: {url}"
@@ -115,6 +126,20 @@ fn validate_url_parts(url: &str, allow_http_loopback: bool) -> Result<Uri, Trans
         )));
     }
     Ok(uri)
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    host == "127.0.0.1" || host == "localhost" || host == "::1"
+}
+
+/// The redirect guard over the same hosts a first request may dial, each name
+/// also in its `.sub` form so the chain reads one allow-list, not two.
+fn release_redirect_guard() -> FollowGuard {
+    let hosts: Vec<String> = ALLOWED_HOSTS
+        .iter()
+        .flat_map(|host| [(*host).to_string(), format!(".{host}")])
+        .collect();
+    follow(&hosts.iter().map(String::as_str).collect::<Vec<&str>>())
 }
 
 /// Whether `host` is on the allow-list, including subdomains of the listed
@@ -292,6 +317,8 @@ pub struct Transport {
     /// Test/drill only: permit plain http to a loopback address. Production
     /// always dials https.
     allow_http_loopback: bool,
+    /// The release-host redirect guard, armed with `ALLOWED_HOSTS`.
+    redirects: FollowGuard,
 }
 
 /// A single empty request body.
@@ -320,12 +347,106 @@ impl Transport {
         Ok(Transport {
             client,
             allow_http_loopback,
+            redirects: release_redirect_guard(),
         })
     }
 
     /// Validates the URL against the scheme and host allow-lists before dialing.
     fn validate(&self, url: &str) -> Result<Uri, TransportError> {
         validate_url_parts(url, self.allow_http_loopback)
+    }
+
+    /// GETs `uri`, following a bounded redirect chain, and returns the final
+    /// response whatever its status. `failure` classes a transport-level error
+    /// for the caller: the catalog path and the artifact path answer with
+    /// different codes, and a redirect refusal always speaks for itself.
+    async fn send_following(
+        &self,
+        uri: Uri,
+        etag: Option<&str>,
+        cancel: &AtomicBool,
+        failure: fn(String) -> TransportError,
+    ) -> Result<Response<Incoming>, TransportError> {
+        let mut current = uri;
+        let mut etag = etag;
+        let mut tried: Vec<Uri> = Vec::new();
+        let mut hops = 0usize;
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(TransportError::Cancelled);
+            }
+            tried.push(current.clone());
+            let mut builder = Request::builder().method(Method::GET).uri(current.clone());
+            if let Some(tag) = etag {
+                builder = builder.header("if-none-match", tag);
+            }
+            let request = builder
+                .body(OnceBody(None))
+                .map_err(|_| failure("build request".to_owned()))?;
+            let response =
+                match tokio::time::timeout(HEADER_TIMEOUT, self.client.request(request)).await {
+                    Ok(Ok(response)) => response,
+                    Ok(Err(err)) => return Err(failure(err.to_string())),
+                    Err(_) => return Err(failure("timeout waiting for headers".to_owned())),
+                };
+            if !is_redirect(response.status()) {
+                return Ok(response);
+            }
+            let location = response
+                .headers()
+                .get(hyper::header::LOCATION)
+                .and_then(|value| value.to_str().ok());
+            let next = self.next_target(&current, location, hops)?;
+            etag = carried_header(etag, current.host(), next.host());
+            if tried.contains(&next) {
+                return Err(TransportError::RedirectRefused(
+                    "redirect chain returned to a URL already requested".to_owned(),
+                ));
+            }
+            hops += 1;
+            current = next;
+        }
+    }
+
+    /// Decides one hop. The target joins against the request that produced it
+    /// and then holds to the terms that request was dialled under, so a
+    /// redirect cannot reach a host, scheme, or port the catalog URL could not.
+    pub(crate) fn next_target(
+        &self,
+        current: &Uri,
+        location: Option<&str>,
+        hops: usize,
+    ) -> Result<Uri, TransportError> {
+        if hops >= MAX_REDIRECT_HOPS {
+            return Err(TransportError::RedirectRefused(format!(
+                "redirect chain exceeded {MAX_REDIRECT_HOPS} hops"
+            )));
+        }
+        let refused = |reason: String| TransportError::RedirectRefused(reason);
+        let raw = location
+            .map(str::trim)
+            .filter(|target| !target.is_empty())
+            .ok_or_else(|| refused("redirect answered 3xx with no Location".to_owned()))?;
+        let joined = join_target(current, raw)?;
+        let uri: Uri = joined
+            .parse()
+            .map_err(|_| refused("redirect Location is not a URL".to_owned()))?;
+        let current_host = current.host().unwrap_or_default();
+        if self.allow_http_loopback && is_loopback_host(current_host) {
+            // The guard describes release hosts — HTTPS, no port. A drill
+            // mirror is neither, so it may only ever point back at itself.
+            return if same_origin(&current.to_string(), &joined) {
+                Ok(uri)
+            } else {
+                Err(refused(format!("drill redirect left {current_host}")))
+            };
+        }
+        let target = TargetUrl::parse(&joined)
+            .ok_or_else(|| refused("redirect Location is not a URL".to_owned()))?;
+        self.redirects
+            .check(Some(&target), hops)
+            .map_err(|refusal| refused(refusal_text(refusal)))?;
+        Ok(uri)
     }
 
     /// Fetches the catalog body. `etag` is sent as `If-None-Match`; a 304 is
@@ -336,23 +457,10 @@ impl Transport {
         etag: Option<&str>,
     ) -> Result<CatalogResponse, TransportError> {
         let uri = self.validate(url)?;
-        let mut builder = Request::builder().method(Method::GET).uri(uri);
-        if let Some(tag) = etag {
-            builder = builder.header("if-none-match", tag);
-        }
-        let request = builder
-            .body(OnceBody(None))
-            .map_err(|_| TransportError::DownloadFailed("build catalog request".to_owned()))?;
-        let response =
-            match tokio::time::timeout(HEADER_TIMEOUT, self.client.request(request)).await {
-                Ok(Ok(response)) => response,
-                Ok(Err(err)) => return Err(TransportError::CatalogUnreachable(err.to_string())),
-                Err(_) => {
-                    return Err(TransportError::CatalogUnreachable(
-                        "timeout waiting for catalog headers".to_owned(),
-                    ));
-                }
-            };
+        let cancel = AtomicBool::new(false);
+        let response = self
+            .send_following(uri, etag, &cancel, TransportError::CatalogUnreachable)
+            .await?;
         let status = response.status();
         if status == hyper::StatusCode::NOT_MODIFIED {
             return Ok(CatalogResponse::NotModified);
@@ -368,28 +476,17 @@ impl Transport {
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned);
         let mut body = response.into_body();
-        let bytes = read_bounded(&mut body, CATALOG_CAP, &AtomicBool::new(false)).await?;
+        let bytes = read_bounded(&mut body, CATALOG_CAP, &cancel).await?;
         Ok(CatalogResponse::Changed { etag, body: bytes })
     }
 
     /// Fetches a small bounded body (a signature file, release notes).
     pub async fn get_bytes(&self, url: &str, cap: usize) -> Result<Vec<u8>, TransportError> {
         let uri = self.validate(url)?;
-        let request = Request::builder()
-            .method(Method::GET)
-            .uri(uri)
-            .body(OnceBody(None))
-            .map_err(|_| TransportError::DownloadFailed("build request".to_owned()))?;
-        let response =
-            match tokio::time::timeout(HEADER_TIMEOUT, self.client.request(request)).await {
-                Ok(Ok(response)) => response,
-                Ok(Err(err)) => return Err(TransportError::DownloadFailed(err.to_string())),
-                Err(_) => {
-                    return Err(TransportError::DownloadFailed(
-                        "timeout waiting for headers".to_owned(),
-                    ));
-                }
-            };
+        let cancel = AtomicBool::new(false);
+        let response = self
+            .send_following(uri, None, &cancel, TransportError::DownloadFailed)
+            .await?;
         if !response.status().is_success() {
             return Err(TransportError::DownloadFailed(format!(
                 "answered HTTP {}",
@@ -397,7 +494,7 @@ impl Transport {
             )));
         }
         let mut body = response.into_body();
-        read_bounded(&mut body, cap, &AtomicBool::new(false)).await
+        read_bounded(&mut body, cap, &cancel).await
     }
 
     /// Downloads an artifact to `dest`, computing its sha256 while streaming.
@@ -412,21 +509,9 @@ impl Transport {
         mut on_progress: impl FnMut(u64, u64),
     ) -> Result<(u64, String), TransportError> {
         let uri = self.validate(url)?;
-        let request = Request::builder()
-            .method(Method::GET)
-            .uri(uri)
-            .body(OnceBody(None))
-            .map_err(|_| TransportError::DownloadFailed("build download request".to_owned()))?;
-        let response =
-            match tokio::time::timeout(HEADER_TIMEOUT, self.client.request(request)).await {
-                Ok(Ok(response)) => response,
-                Ok(Err(err)) => return Err(TransportError::DownloadFailed(err.to_string())),
-                Err(_) => {
-                    return Err(TransportError::DownloadFailed(
-                        "timeout waiting for artifact headers".to_owned(),
-                    ));
-                }
-            };
+        let response = self
+            .send_following(uri, None, cancel, TransportError::DownloadFailed)
+            .await?;
         if !response.status().is_success() {
             return Err(TransportError::DownloadFailed(format!(
                 "artifact answered HTTP {}",
@@ -472,7 +557,75 @@ impl Transport {
     }
 }
 
+/// Whether a status means "ask the URL in Location instead". 304 is absent on
+/// purpose: it is the caller's cache answer, not a move.
+fn is_redirect(status: hyper::StatusCode) -> bool {
+    matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308)
+}
+
+/// The conditional header one hop may carry. An ETag names the body the
+/// answered host holds; sent to another authority it can return 304 for bytes
+/// no fetch in this chain ever had.
+pub(crate) fn carried_header<'a>(
+    etag: Option<&'a str>,
+    from: Option<&str>,
+    to: Option<&str>,
+) -> Option<&'a str> {
+    if from == to { etag } else { None }
+}
+
+/// Why a hop was refused, in one line the panel may show. The target URL is
+/// never quoted: a release redirect carries a signed query, and that query is
+/// a bearer credential for as long as the signature holds.
+fn refusal_text(refusal: RedirectRefusal) -> String {
+    match refusal {
+        RedirectRefusal::Refused | RedirectRefusal::NoTargetUrl | RedirectRefusal::NoOrigin => {
+            "redirect with no usable Location".to_owned()
+        }
+        RedirectRefusal::TooManyHops { .. } => "redirect chain too long".to_owned(),
+        RedirectRefusal::NotHttps { .. } | RedirectRefusal::DowngradesHttps { .. } => {
+            "redirect target is not HTTPS".to_owned()
+        }
+        RedirectRefusal::CarriesCredentials { .. } => {
+            "redirect target carries credentials".to_owned()
+        }
+        RedirectRefusal::NoHostname { .. } => "redirect target has no hostname".to_owned(),
+        RedirectRefusal::UntrustedHost { host } => {
+            format!("redirect host {host} is not on the update allow-list")
+        }
+        RedirectRefusal::OriginLeft { from, to } => format!("redirect left {from} for {to}"),
+    }
+}
+
+/// Resolves a `Location` against the URI that was answered. An absolute URL is
+/// taken as spelled; a server-path reference keeps the answered authority. A
+/// reference relative to the base directory is refused rather than joined,
+/// because no release redirect uses one and the join is where `..` escapes.
+fn join_target(current: &Uri, raw: &str) -> Result<String, TransportError> {
+    let refused = || TransportError::RedirectRefused("redirect Location is not usable".to_owned());
+    let scheme = current.scheme_str().ok_or_else(refused)?;
+    if scheme != "https" && scheme != "http" {
+        return Err(refused());
+    }
+    if raw.starts_with("//") {
+        return Ok(format!("{scheme}:{raw}"));
+    }
+    let absolute = raw
+        .parse::<Uri>()
+        .ok()
+        .filter(|target| target.scheme_str().is_some() && target.host().is_some());
+    if absolute.is_some() {
+        return Ok(raw.to_owned());
+    }
+    if let Some(path) = raw.strip_prefix('/') {
+        let authority = current.authority().ok_or_else(refused)?.as_str();
+        return Ok(format!("{scheme}://{authority}/{path}"));
+    }
+    Err(refused())
+}
+
 /// The catalog fetch outcome against the cached ETag.
+#[derive(Debug)]
 pub enum CatalogResponse {
     Changed { etag: Option<String>, body: Vec<u8> },
     NotModified,

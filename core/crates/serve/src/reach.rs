@@ -357,6 +357,18 @@ pub const WINDOW_ROUTES: &[RoutePattern] = &[
         method: "GET",
         path: "/studio/logs",
     },
+    RoutePattern {
+        method: "GET",
+        path: "/config-import/sources",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/config-import/plan",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/config-import/run",
+    },
 ];
 
 /// Go `refuseDevice`'s sentence.
@@ -578,7 +590,7 @@ mod tests {
 
     #[test]
     fn window_table_covers_the_host_mux_and_its_families() {
-        assert_eq!(WINDOW_ROUTES.len(), 49);
+        assert_eq!(WINDOW_ROUTES.len(), 52);
         for (method, path) in [
             ("GET", "/host/capabilities"),
             ("POST", "/remotes/open"),
