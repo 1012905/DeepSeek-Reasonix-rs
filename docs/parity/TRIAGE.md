@@ -89,22 +89,26 @@ Empty at the 2026-12-11 review. SESS-055, MCP-019 and CONFIG-017 all read
 `done`; the bounded preimage, the lock scope and the empty-versus-absent
 selection are settled in their Evidence cells.
 
-## Next wave — the 22 host-only routes with no handler
+## Next wave — the 16 host-only routes with no handler
 
 `core/crates/serve/src/reach.rs:50-159` declares `HOST_ONLY_ROUTES`: 27
 method/path pairs that send data off this machine, destroy it, or act for the
 account the window is signed in as. The list is frozen by
 `reach.rs::tests::host_only_table_is_the_frozen_27_routes` (reach.rs:511).
 
-Five pairs left this gap in the 2026-12-11 wave: `trust_routes.rs` mounts
+Eleven pairs left this gap in the 2026-12-11 wave: `trust_routes.rs` mounts
 `POST /workspace-trust`, `hook_routes.rs` mounts `POST /hooks` on the runtime
 mux (bare paths reach them through `routeDefault`), and `plugin_routes.rs`
-mounts the three plugin mutations on the host mux. Twenty-two pairs remain.
+mounts the three plugin mutations on the host mux.
+
+`mcp_routes.rs` mounts the six MCP mutations on the runtime mux. Sixteen pairs
+remain.
 
 The declaration is not the mounting. `router.rs:197-290` mounts `/runtimes`,
 `/tree*`, `/device*`, `/guard`, the `/rt/{id}` dispatch and the merged group
-modules; `trust_routes.rs`, `hook_routes.rs` and `plugin_routes.rs` are the only
-other modules that name one of these paths in a `.route(...)` call.
+modules; `trust_routes.rs`, `hook_routes.rs`, `plugin_routes.rs` and
+`mcp_routes.rs` are the only other modules that name one of these paths in a
+`.route(...)` call.
 
 A window request reaches no handler and falls to `route_default`
 (`router.rs:691`): it serves the first local runtime unprefixed, or answers
@@ -114,27 +118,29 @@ A paired device is refused earlier with the frozen 404 `DEVICE_HOST_ONLY`
 (`reach::device_host_only`), pinned at `router_tests.rs:662` for routes this
 build has not mounted.
 
-| Group | Method path (22 pairs) |
+| Group | Method path (16 pairs) |
 |---|---|
-| MCP (6) | POST /mcp/install · POST /mcp/trust · POST /mcp/enabled · POST /mcp/load · POST /mcp/follow · POST /mcp/upgrade |
 | Terminals (8) | GET /terminals/shells · GET /terminals · POST /terminals · DELETE /terminals/{id} · POST /terminals/{id}/restart · POST /terminals/{id}/resize · POST /terminals/{id}/input · GET /terminals/{id}/stream |
 | Market (2) | POST /market/install · POST /market/mine/install |
 | Git (3) | GET /git/push · POST /git/push · POST /changes/discard |
 | Feedback board (3) | GET /feedback/board/me · POST /feedback/board/join · POST /feedback/board/leave |
 
-The frontend already drives 18 of the 22. `gui/desktop-tauri/src/port/sse_mcp.ts`
-calls the six MCP pairs, `sse_terminal.ts` all eight terminal pairs,
-`sse_ext.ts` `POST /market/install`, and `sse_workspace.ts` the three git pairs.
+The frontend already drives 12 of the 16. `sse_terminal.ts` calls all eight
+terminal pairs, `sse_ext.ts` `POST /market/install`, and `sse_workspace.ts` the
+three git pairs.
 
 The remaining four — `POST /market/mine/install` and the three
 `/feedback/board` pairs — have no caller under `gui/desktop-tauri` in this
 tree. Unverified whether another frontend or a future pane drives them.
 
-The plugins and hooks families now mount:
+The plugins, hooks and MCP families now mount:
 
 - plugins: `GET /plugins`, `POST /plugins/plan`, `POST /plugins/install`,
   `POST /plugins/enabled`, `DELETE /plugins/{name}`, `GET /plugins/{name}/export`
 - hooks: `GET /hooks`, `POST /hooks`, `POST /hooks/dry-run`
+- MCP: `GET /mcp`, `POST /mcp/parse`, `POST /mcp/install`, `POST /mcp/remove`,
+  `POST /mcp/reconnect`, `POST /mcp/signin`, `POST /mcp/upgrade`,
+  `POST /mcp/trust`, `POST /mcp/enabled`, `POST /mcp/load`, `POST /mcp/follow`
 
 `POST /market/plan` and `GET /market/packages` are still mounted nowhere.
 
@@ -147,7 +153,15 @@ No executor over the 14 events exists in `core/crates`, and
 page is a real surface over settings nothing consumes; wiring the engine is
 still owed.
 
-Neither gate catches this. `cargo xtask ports` prints `OK (76 host routes, 73
+Second open gap: no session binds an MCP tool.
+`OpenRuntimeRequest::mcp_bindings` has no producer in this tree, so a server
+configured at boot or installed from Studio reaches the window's directory but
+never the model's tool list.
+
+The MCP install route stays honest about it: `reconnect`/`signin` are typed
+501s, and a fresh install reports zero tools.
+
+Neither gate catches this. `cargo xtask ports` prints `OK (87 host routes, 84
 driven, 4 baselined undriven)` and `reclaimable: /host/settings/:param`; it
 census-scans `.route(...)` literals (`xtask/src/ports.rs:78-131`), so an
 unmounted route is outside its host set.
