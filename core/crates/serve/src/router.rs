@@ -67,6 +67,10 @@ pub struct RouterConfig {
     /// saves through this binding so a temp/embedded home never writes the
     /// live one. `None` means the process roots.
     pub config_binding: Option<reasonix_config::RootEnv>,
+    /// The extension reload a plugin-package mutation triggers — the same seam
+    /// `POST /extensions/reload` will call. `None` leaves a mutation honest:
+    /// it reports that the running session was not rebuilt.
+    pub extensions_reload: Option<Arc<dyn crate::plugin_store::ExtensionsReload>>,
 }
 
 impl std::fmt::Debug for RouterConfig {
@@ -77,6 +81,7 @@ impl std::fmt::Debug for RouterConfig {
             .field("origin", &self.origin)
             .field("page_dir", &self.page_dir)
             .field("on_tree_changed", &self.on_tree_changed.is_some())
+            .field("extensions_reload", &self.extensions_reload.is_some())
             .finish()
     }
 }
@@ -172,7 +177,10 @@ pub(crate) fn build_router_with_auth(
         ))
     });
     let plugin_home = binding.dir(reasonix_config::RootId::Home);
-    let plugins = Arc::new(crate::plugin_store::PluginRuntime::new(plugin_home, None));
+    let plugins = Arc::new(crate::plugin_store::PluginRuntime::new(
+        plugin_home,
+        cfg.extensions_reload.clone(),
+    ));
     let appearance = Arc::new(crate::appearance::AppearanceRuntime::new(
         config_path.clone(),
         binding,
