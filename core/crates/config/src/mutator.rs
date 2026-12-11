@@ -13,11 +13,15 @@ pub mod provider;
 use thiserror::Error;
 
 use crate::model::Config;
+use crate::network::NetworkConfigError;
 
 /// Typed mutator error. `ident` is the stable sentinel/kind for callers that
 /// match on the Go `Err*` names; the Display message is the frozen wording.
 #[derive(Debug, Error)]
 pub enum MutatorError {
+    #[error(transparent)]
+    Network(#[from] NetworkConfigError),
+
     #[error("set default: empty name")]
     EmptyDefaultName,
 
@@ -177,6 +181,7 @@ impl MutatorError {
             Self::Provider(e) => e.ident(),
             Self::Plugin(e) => e.ident(),
             Self::Desktop(e) => e.ident(),
+            Self::Network(_) => "NetworkConfigInvalid",
         }
     }
 }

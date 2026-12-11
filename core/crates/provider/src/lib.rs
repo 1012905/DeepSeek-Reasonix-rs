@@ -14,6 +14,7 @@ pub mod config;
 pub mod effort;
 pub mod error;
 pub mod port;
+pub mod proxy;
 pub mod request;
 pub mod stream;
 pub mod think;
@@ -30,6 +31,7 @@ pub use error::{
     STREAM_INTERRUPT_PREMATURE_EOF, STREAM_INTERRUPT_UPSTREAM_ERROR,
 };
 pub use port::{Descriptor, Provider, ProviderStream, Resolver, Selection};
+pub use proxy::{Dialed, Dialer, Endpoint as ProxyEndpoint, Scheme as ProxyScheme};
 pub use request::{ChatCompletionRequest, ToolSchema};
 pub use stream::{Chunk, StreamDecoder};
 pub use think::ThinkSplitter;

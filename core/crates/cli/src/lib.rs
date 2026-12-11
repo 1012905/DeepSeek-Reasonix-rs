@@ -32,6 +32,7 @@ pub mod flags;
 pub mod import;
 pub mod mcp;
 pub mod migration;
+pub(crate) mod net_proxy;
 pub mod permission;
 pub mod preset;
 pub mod report;
