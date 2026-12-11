@@ -244,9 +244,6 @@ export default defineComponent((props: Props) => {
   // span so the stylesheet can play the pop-in transition.
   const prevCounts = new Map<string, number>();
 
-  const earlierButton = (group: Activity) => {
-  // the whole end. `step` names the Ctrl-arrow taste for one block at a time,
-  // which lands on the same anchors this walk already knows.
   const blockTops = (): number[] => {
     const root = props.scroll.value;
     if (!root) return [];
@@ -262,7 +259,8 @@ export default defineComponent((props: Props) => {
     scrollTop.value = root.scrollTop;
   };
 
-  const earlierButton = (group: Activity) => {    const full = group.items.length > 6;
+  const earlierButton = (group: Activity) => {
+    const full = group.items.length > 6;
     if (!full) return null;
     const open = !!showEarlier.value[group.key];
     return h("button", {
