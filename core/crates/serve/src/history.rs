@@ -22,10 +22,10 @@ use sha2::Digest as _;
 use reasonix_contract::provider::{ArgumentNormalization, Message, Role, ToolCall, Via};
 use reasonix_contract::surfacespec::ACTION_MESSAGE_NAME;
 use reasonix_session::turns::TurnController;
-use reasonix_state::sessionstore::session::{
-    HistoryPageError, HistoryPageRequest, HistoryPageRead,
-};
 use reasonix_state::sessionstore::preview::{steer_kind, user_message_text};
+use reasonix_state::sessionstore::session::{
+    HistoryPageError, HistoryPageRead, HistoryPageRequest,
+};
 
 use crate::refuse::{Reason, refuse_response};
 use crate::router::write_json;
@@ -40,7 +40,10 @@ struct HistoryToolCall {
     id: String,
     name: String,
     arguments: String,
-    #[serde(rename = "argumentNormalization", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "argumentNormalization",
+        skip_serializing_if = "Option::is_none"
+    )]
     argument_normalization: Option<ArgumentNormalization>,
     #[serde(rename = "resolvedName", skip_serializing_if = "String::is_empty")]
     resolved_name: String,
@@ -144,7 +147,10 @@ pub(crate) struct HistoryState {
 pub(crate) fn history_routes(ctrl: Option<Arc<TurnController>>) -> Router {
     Router::new()
         .route("/history", get(get_history).fallback(wrong_method))
-        .route("/history/page", get(get_history_page).fallback(wrong_method))
+        .route(
+            "/history/page",
+            get(get_history_page).fallback(wrong_method),
+        )
         .route(
             "/history/tool/{id}",
             get(get_history_tool_output).fallback(wrong_method),
@@ -167,10 +173,7 @@ fn no_controller() -> Response {
 // GET /history
 // ---------------------------------------------------------------------------
 
-async fn get_history(
-    State(state): State<HistoryState>,
-    headers: HeaderMap,
-) -> Response {
+async fn get_history(State(state): State<HistoryState>, headers: HeaderMap) -> Response {
     let Some(ctrl) = state.ctrl else {
         return no_controller();
     };
@@ -234,7 +237,10 @@ fn parse_history_page_request(
         if n <= 0 || n > 500 {
             return Err(Box::new(refuse_response(
                 StatusCode::BAD_REQUEST,
-                &Reason::new("request.bad_value", "limit must be an integer from 1 to 500"),
+                &Reason::new(
+                    "request.bad_value",
+                    "limit must be an integer from 1 to 500",
+                ),
             )));
         }
         request.limit = n;
@@ -356,7 +362,10 @@ async fn get_history_tool_output(
     let Some(text) = text else {
         return refuse_response(
             StatusCode::NOT_FOUND,
-            &Reason::new("tool.output_unknown", "no tool call with this id in this session"),
+            &Reason::new(
+                "tool.output_unknown",
+                "no tool call with this id in this session",
+            ),
         );
     };
     if offset > text.len() || (offset == text.len() && !text.is_empty()) {
@@ -600,11 +609,7 @@ fn write_json_cached<T: serde::Serialize>(headers: &HeaderMap, value: &T) -> Res
         );
     };
     let etag = format!("\"{:x}\"", sha2::Sha256::digest(&body));
-    if headers
-        .get(IF_NONE_MATCH)
-        .and_then(|v| v.to_str().ok())
-        == Some(etag.as_str())
-    {
+    if headers.get(IF_NONE_MATCH).and_then(|v| v.to_str().ok()) == Some(etag.as_str()) {
         let mut response = Response::new(axum::body::Body::empty());
         *response.status_mut() = StatusCode::NOT_MODIFIED;
         return response;
