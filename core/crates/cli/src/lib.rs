@@ -38,6 +38,7 @@ pub mod preset;
 pub mod report;
 pub mod report_review_setup;
 pub mod route;
+pub mod run_cmd;
 pub mod session_copy;
 pub mod session_query;
 pub mod sessions_maintenance;
@@ -134,5 +135,47 @@ pub fn run_with_build_info(args: &[String], info: BuildInfo) -> i32 {
             return acp::run(flags, &info);
         }
     }
+    if let Route::Run { flags, .. } = &outcome.route
+        && outcome.code == 0
+        && !flags.help
+    {
+        return run_once(flags);
+    }
     outcome.code
+}
+
+/// Executes one `reasonix run` turn: resolve the prompt (positionals, else a
+/// piped stdin), then hand the options to the one-shot. stdout carries the
+/// assistant text; diagnostics stream to stderr while the turn runs.
+fn run_once(flags: &flags::ParsedFlags) -> i32 {
+    use std::io::IsTerminal;
+
+    let options = match run_cmd::validate(flags) {
+        Ok(options) => options,
+        Err(problems) => {
+            eprint!("{}", problems.render());
+            return exit_codes::USAGE;
+        }
+    };
+    let piped = if options.positionals.is_empty() {
+        if std::io::stdin().is_terminal() {
+            None
+        } else {
+            std::io::read_to_string(std::io::stdin()).ok()
+        }
+    } else {
+        None
+    };
+    let stdin = match piped.as_deref() {
+        Some(text) => run_cmd::StdinText::Piped(text),
+        None => run_cmd::StdinText::Tty,
+    };
+    let paths = run_cmd::RunPaths::from_process();
+    let mut stderr = std::io::stderr().lock();
+    let result = run_cmd::run(&options, stdin, &paths, &mut stderr);
+    let _ = std::io::Write::flush(&mut stderr);
+    drop(stderr);
+    print!("{}", result.stdout);
+    let _ = std::io::Write::flush(&mut std::io::stdout());
+    result.code
 }

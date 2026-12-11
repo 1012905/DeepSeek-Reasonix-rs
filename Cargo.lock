@@ -1137,6 +1137,7 @@ dependencies = [
  "reasonix-core",
  "reasonix-platform",
  "reasonix-provider",
+ "reasonix-serve",
  "reasonix-session",
  "reasonix-state",
  "reasonix-tools",
