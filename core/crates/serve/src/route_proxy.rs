@@ -104,6 +104,8 @@ mod tests {
         "/history",
         "/history/page",
         "/history/tool/{id}",
+        "/hooks",
+        "/hooks/dry-run",
         "/trajectory",
         "/extensions/surfaces",
         // Desktop auto-update surface (host-mounted by this crate).

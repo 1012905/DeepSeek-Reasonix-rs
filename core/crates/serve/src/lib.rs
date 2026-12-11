@@ -20,6 +20,7 @@ pub mod eventstream;
 pub mod gate;
 pub mod guard;
 pub mod history;
+pub mod hook_routes;
 pub mod inprocess;
 pub mod listen;
 pub mod machine;

@@ -1303,6 +1303,7 @@ dependencies = [
  "reasonix-session",
  "reasonix-state",
  "reasonix-tools",
+ "regex",
  "ring",
  "rustls",
  "ruzstd",

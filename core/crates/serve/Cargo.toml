@@ -32,6 +32,8 @@ bcrypt = { workspace = true }
 bytes = { workspace = true }
 chrono = { workspace = true }
 getrandom = { workspace = true }
+# Hook matchers are anchored regexes, the same validation the Go editor ran.
+regex = { workspace = true }
 # The host guard's wildcard-bind expansion (host_guard.go `net.InterfaceAddrs`):
 # every local interface IP becomes an allowed Host, and no name does.
 if-addrs = "0.16"

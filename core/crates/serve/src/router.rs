@@ -94,6 +94,8 @@ pub(crate) struct RouterState {
     /// The user config and credential store the setup endpoint reads and writes.
     pub(crate) config_path: PathBuf,
     pub(crate) credentials_path: PathBuf,
+    /// The Reasonix home the hooks editor reads and writes.
+    pub(crate) home_dir: PathBuf,
     /// The appearance route and the kernel language it switches.
     pub(crate) appearance: Arc<crate::appearance::AppearanceRuntime>,
 }
@@ -169,6 +171,9 @@ pub(crate) fn build_router_with_auth(
             &reasonix_config::Config::load_for_edit(&config_path),
         ))
     });
+    // The hooks editor reads and writes the same home the process bound, so a
+    // temp/embedded home never edits the live one.
+    let home_dir = binding.dir(reasonix_config::RootId::Home);
     let appearance = Arc::new(crate::appearance::AppearanceRuntime::new(
         config_path.clone(),
         binding,
@@ -185,6 +190,7 @@ pub(crate) fn build_router_with_auth(
         updater: cfg.updater.clone(),
         config_path,
         credentials_path: reasonix_config::user_credentials_path(),
+        home_dir,
         appearance,
     };
 
@@ -394,7 +400,7 @@ pub(crate) fn routine_level(routine: bool, status: u16) -> tracing::Level {
     }
 }
 
-async fn method_not_allowed_response() -> Response {
+pub(crate) async fn method_not_allowed_response() -> Response {
     crate::refuse::method_not_allowed()
 }
 
@@ -580,6 +586,7 @@ async fn route_runtime(State(state): State<RouterState>, request: Request) -> Re
         state.hub.clone(),
         &runtime,
         state.wire_logs.for_runtime(&runtime.id),
+        state.home_dir.clone(),
     )
     // Go mounts the whole `Server.routes()` under `/rt/{id}`, so a pane's own
     // port reaches the model sources too; the window drives them through
@@ -615,6 +622,7 @@ pub(crate) fn runtime_routes(
     hub: Arc<Hub>,
     runtime: &reasonix_session::model::RuntimeSummary,
     wire: Arc<crate::wirelog::WireLog>,
+    home: PathBuf,
 ) -> Router {
     let runtime_id = reasonix_session::model::RuntimeId(runtime.id.clone());
     let ctrl = hub.turn_controller(runtime_id.clone());
@@ -624,6 +632,7 @@ pub(crate) fn runtime_routes(
         .and_then(|controller| controller.memory().cloned());
     crate::eventstream::events_routes(bc, ctrl.clone())
         .merge(sessions_routes(hub, runtime.root.clone()))
+        .merge(crate::hook_routes::hook_routes(home, runtime.root.clone()))
         .merge(crate::memory::memory_routes(
             memory,
             reasonix_config::user_config_path(),
@@ -681,6 +690,7 @@ async fn route_default(State(state): State<RouterState>, request: Request) -> Re
             state.hub.clone(),
             &runtime,
             state.wire_logs.for_runtime(&runtime.id),
+            state.home_dir.clone(),
         );
         return serve_mounted(router, request).await;
     }

@@ -119,6 +119,22 @@ pub const REWIND_WORKSPACE_TOKEN_MISMATCH: &str = "rewind.workspace_token_mismat
 pub const REWIND_FILE_CONFLICTS: &str = "rewind.file_conflicts";
 pub const REWIND_PLAN_DISABLED: &str = "rewind.plan_disabled";
 
+/// Hook settings family (hooks.go + internal/ext/hook). A rejected rule names
+/// what is wrong with it; a settings file that cannot be read or parsed is not
+/// overwritten.
+pub const HOOKS_UNKNOWN_EVENT: &str = "hooks.unknown_event";
+pub const HOOKS_EMPTY_COMMAND: &str = "hooks.empty_command";
+pub const HOOKS_TIMEOUT_OUT_OF_RANGE: &str = "hooks.timeout_out_of_range";
+pub const HOOKS_INVALID_MATCH: &str = "hooks.invalid_match";
+pub const HOOKS_CWD_OUTSIDE: &str = "hooks.cwd_outside_workspace";
+pub const HOOKS_CWD_INVALID: &str = "hooks.cwd_invalid";
+pub const HOOKS_BAD_RULE: &str = "hooks.bad_rule";
+pub const HOOKS_NO_PROJECT: &str = "hooks.no_project";
+pub const HOOKS_READ_ONLY: &str = "hooks.read_only";
+pub const HOOKS_SETTINGS_MALFORMED: &str = "hooks.settings_malformed";
+pub const HOOKS_SETTINGS_UNREADABLE: &str = "hooks.settings_unreadable";
+pub const HOOKS_SAVE_FAILED: &str = "hooks.save_failed";
+
 /// Memory read granularity (fail.go `memoryReadReason`).
 pub const MEMORY_DIRECTORY_UNREADABLE: &str = "memory.directory_unreadable";
 pub const MEMORY_FACT_UNREADABLE: &str = "memory.fact_unreadable";
