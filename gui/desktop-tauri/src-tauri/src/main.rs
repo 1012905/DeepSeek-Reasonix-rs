@@ -122,10 +122,16 @@ fn main() {
         }
         tauri::RunEvent::WindowEvent {
             label,
-            event: tauri::WindowEvent::CloseRequested { .. },
+            event: tauri::WindowEvent::CloseRequested { api, .. },
             ..
-        } if boot::window_close_requested(app, &label) => {
-            app.exit(0);
+        } => {
+            // Prevent the natural OS close so the exit sequence owns the
+            // window's lifetime: without prevent_close the window may close
+            // before ExitRequested fires, leaving Destroyed racing app.exit.
+            api.prevent_close();
+            if boot::window_close_requested(app, &label) {
+                app.exit(0);
+            }
         }
         tauri::RunEvent::WindowEvent {
             label,

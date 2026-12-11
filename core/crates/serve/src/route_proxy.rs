@@ -101,6 +101,9 @@ mod tests {
         "/memory/suggestions/accept",
         "/memory/suggestions/dismiss",
         "/memory/proactive",
+        "/history",
+        "/history/page",
+        "/history/tool/{id}",
         "/trajectory",
         "/extensions/surfaces",
         // Desktop auto-update surface (host-mounted by this crate).

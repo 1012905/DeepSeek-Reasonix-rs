@@ -248,6 +248,22 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET"],
         path: "/sessions",
     },
+    // history read routes (history.go, history_page.go)
+    CensusEntry {
+        family: "history",
+        methods: &["GET"],
+        path: "/history",
+    },
+    CensusEntry {
+        family: "history",
+        methods: &["GET"],
+        path: "/history/page",
+    },
+    CensusEntry {
+        family: "history",
+        methods: &["GET"],
+        path: "/history/tool/{id}",
+    },
     // event stream + replay (routes.go:47, 50)
     CensusEntry {
         family: "events",
@@ -479,13 +495,14 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: twelve families, sixty-seven mounted
+        // The matrix this wave freezes: thirteen families, seventy mounted
         // registrations. New families land here as their runtime slices do.
         assert_eq!(
             counts,
             vec![
                 ("commands", 6),
                 ("events", 2),
+                ("history", 3),
                 ("hub", 17),
                 ("machine", 8),
                 ("memory", 4),
