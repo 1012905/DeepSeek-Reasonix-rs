@@ -94,6 +94,10 @@ pub(crate) struct RouterState {
     /// The user config and credential store the setup endpoint reads and writes.
     pub(crate) config_path: PathBuf,
     pub(crate) credentials_path: PathBuf,
+    /// The Reasonix home the grant record lives under (the binding's Home
+    /// root). The workspace-trust route writes through it, so a stated home
+    /// (tests, an embedded install) never touches the live one.
+    pub(crate) home: PathBuf,
     /// The appearance route and the kernel language it switches.
     pub(crate) appearance: Arc<crate::appearance::AppearanceRuntime>,
 }
@@ -155,6 +159,7 @@ pub(crate) fn build_router_with_auth(
         .config_binding
         .clone()
         .unwrap_or_else(reasonix_config::RootEnv::process);
+    let home = binding.dir(reasonix_config::RootId::Home);
     let config_path = cfg.config_path.clone().unwrap_or_else(|| {
         if cfg.config_binding.is_some() {
             binding.user_config_load_path()
@@ -185,6 +190,7 @@ pub(crate) fn build_router_with_auth(
         updater: cfg.updater.clone(),
         config_path,
         credentials_path: reasonix_config::user_credentials_path(),
+        home,
         appearance,
     };
 
@@ -580,6 +586,7 @@ async fn route_runtime(State(state): State<RouterState>, request: Request) -> Re
         state.hub.clone(),
         &runtime,
         state.wire_logs.for_runtime(&runtime.id),
+        state.home.clone(),
     )
     // Go mounts the whole `Server.routes()` under `/rt/{id}`, so a pane's own
     // port reaches the model sources too; the window drives them through
@@ -608,13 +615,15 @@ async fn route_runtime(State(state): State<RouterState>, request: Request) -> Re
 
 /// One runtime's own mux (Go `Server.routes()`' subset this build answers),
 /// the handler `publish` freezes for `/rt/{id}/`: the event stream family,
-/// the runtime's session list, the status snapshot, and the turn-command
-/// verbs. Built per dispatch from the hub's runtime table — the table is the
-/// state publish froze; the router is its view.
+/// the runtime's session list, the status snapshot, the workspace trust
+/// decision, and the turn-command verbs. Built per dispatch from the hub's
+/// runtime table — the table is the state publish froze; the router is its
+/// view.
 pub(crate) fn runtime_routes(
     hub: Arc<Hub>,
     runtime: &reasonix_session::model::RuntimeSummary,
     wire: Arc<crate::wirelog::WireLog>,
+    home: PathBuf,
 ) -> Router {
     let runtime_id = reasonix_session::model::RuntimeId(runtime.id.clone());
     let ctrl = hub.turn_controller(runtime_id.clone());
@@ -624,6 +633,10 @@ pub(crate) fn runtime_routes(
         .and_then(|controller| controller.memory().cloned());
     crate::eventstream::events_routes(bc, ctrl.clone())
         .merge(sessions_routes(hub, runtime.root.clone()))
+        .merge(crate::trust_routes::trust_routes(
+            home,
+            runtime.root.clone(),
+        ))
         .merge(crate::memory::memory_routes(
             memory,
             reasonix_config::user_config_path(),
@@ -681,6 +694,7 @@ async fn route_default(State(state): State<RouterState>, request: Request) -> Re
             state.hub.clone(),
             &runtime,
             state.wire_logs.for_runtime(&runtime.id),
+            state.home.clone(),
         );
         return serve_mounted(router, request).await;
     }
