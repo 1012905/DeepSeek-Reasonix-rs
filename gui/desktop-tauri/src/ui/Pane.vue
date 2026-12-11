@@ -50,6 +50,14 @@ import { cancelJob } from "./jobcancel";
 import { useOnBump } from "./useOnBump";
 import { useShowView } from "./showview";
 import type { PaneReport } from "./panetypes";
+import { useRate, useTrail } from "./num";
+import { speedOf } from "./speed";
+import { stallShown } from "../state/stall";
+import { chipLabel } from "../state/chip";
+import RunLine from "./RunLine.vue";
+import MeterRail from "./MeterRail.vue";
+import StallBar, { type StallAction } from "./StallBar.vue";
+import PlanFold from "./PlanFold.vue";
 
 export type { PaneReport };
 
@@ -392,6 +400,21 @@ export default defineComponent((props: PaneProps) => {
     if (ref) inserted.value = { n: inserted.value.n + 1, text: "", session: { id: ref.id, title: ref.title } };
   });
   const draft = computed(() => draftKey(props.rt.host ?? "", props.rt.root, props.rt.sessionPath || status.value?.sessionPath || ""));
+
+  const tps = useRate(() => s.value.outWindow, running);
+  const trail = useTrail(tps, running);
+  const speed = computed(() => speedOf(traj.value.rows));
+  const stall = computed(() => stallShown(s.value));
+
+  const onStallAct = (action: StallAction) => {
+    if (action === "stop") void props.port.cancel().then(refreshStatus, (e: unknown) => fail(e, "stall"));
+    else if (action === "mute") dispatch({ kind: "__stall_mute" } as SessionEvent);
+    else if (action === "dismiss") dispatch({ kind: "__stall_dismiss" } as SessionEvent);
+    else if (action === "continue") {
+      dispatch({ kind: "__stall_dismiss" } as SessionEvent);
+      void submit("");
+    }
+  };
   const queueStrip = computed(() => h(Queue, {
     queue: queueActions.queue.value,
     running: running.value,
@@ -544,6 +567,28 @@ export default defineComponent((props: PaneProps) => {
     // Kept mounted across views so a half-written prompt survives a visit to
     // analysis; `hidden` takes it out of the layout without its state.
     h("div", { class: "compose", "data-rise": undefined, hidden: view.value !== "flow" }, [
+      running.value ? h(RunLine, {
+        label: chipLabel(s.value, running.value),
+        running: running.value,
+        blocked: blocked.value,
+        since: s.value.runSince,
+        sent: s.value.metrics.hit + s.value.metrics.miss,
+        received: s.value.metrics.out + s.value.outLive,
+        estimated: s.value.outLive > 0,
+      }) : null,
+      stall.value ? h(StallBar, {
+        stall: stall.value,
+        onAct: onStallAct,
+      }) : null,
+      h(PlanFold, {
+        plan: s.value.plan,
+        goal: status.value?.goal,
+        goalStatus: status.value?.goalStatus,
+        goalRuntime: status.value?.goalRuntime,
+        shown: view.value === "flow",
+        running: running.value,
+        paused: blocked.value,
+      }),
       h(Composer, {
         port: props.port,
         home: props.home,
@@ -568,6 +613,18 @@ export default defineComponent((props: PaneProps) => {
         draftKey: draft.value,
         traj: traj.value.rows,
         samples: s.value.outWindow,
+      }),
+      h(MeterRail, {
+        tps: tps.value,
+        trail: trail.value,
+        running: running.value,
+        speed: speed.value,
+        metrics: s.value.metrics,
+        ctx: contextRead.value,
+        mcp: mcpRead.value,
+        cost: s.value.metrics.cost,
+        turnCost: s.value.metrics.turn,
+        onSettings: props.onSettings,
       }),
       h("div", { class: "composenotes" }, [
         props.failure ?? null,
