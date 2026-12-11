@@ -38,7 +38,11 @@ const TOOLS: readonly (readonly [string, string])[] = [
   ["glob", "safety.finding_files"],
 ];
 
-const TOOL_LABEL = new Map(TOOLS);
+const TOOL_LABEL = new Map<string, string>([
+  ...TOOLS,
+  ["Computer", "safety.computer_per_app_grant"],
+  ["Browser", "safety.browser_per_origin_grant"],
+]);
 
 interface Recipe { id: string; title: string; desc: string; list: List; rules: string[] }
 
@@ -66,6 +70,8 @@ const MATCHING: Record<string, string> = {
   grep: "safety.matched_against_the_search_pattern",
   glob: "safety.matched_against_the_search_pattern",
   web_fetch: "safety.matched_against_the_url",
+  Computer: "safety.matched_by_computer_app_id",
+  Browser: "safety.matched_by_browser_origin",
 };
 const PATH_MATCHING = "safety.matched_by_path_crosses";
 

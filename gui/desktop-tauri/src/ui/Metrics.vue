@@ -2,6 +2,8 @@
 import type { AgentPort, ContextBreakdown, McpEntry, WorkspaceChanges } from "../port/port";
 import type { PlanStep } from "../state/session";
 import type { Change } from "./panels/derive";
+import type { Posture } from "./decisions";
+import type { CompactAction } from "./panels/Context.vue";
 
 /** What the rail draws. Presence is still each panel's own contract — a panel
  *  with nothing to say draws nothing — so this decides where something goes,
@@ -25,18 +27,22 @@ export interface MetricsProps {
   yolo?: boolean;
   plan?: PlanStep[];
   paused?: boolean;
+  /** Which reading this rail is for. Decides panel order and nothing else. */
+  posture?: Posture;
+  /** Compact-now action wired from the pane; absent means no trigger button. */
+  compact?: CompactAction;
 }
 
-/** The panels this container owns, in a fixed order. `files` reads the pane's
- *  derived walk passed in as props, not a second copy of it here, so one
- *  derivation of "how many changed" stays the pane's.
- *
- *  Fixed, and read off neither the panels' contents nor the size of anything: an
- *  order that follows the data moves a panel somewhere new the moment it has
- *  something, which is the instability a fixed order exists to remove. */
-const ORDER: readonly MetricsSection[] = [
-  "context", "runtime", "agents", "plan", "jobs", "cost", "cache", "extensions", "mcp", "files",
-];
+/** Per-posture panel order. Working answers "is it alive, what is it doing,
+ *  how much room is left, where is it in the plan". Review answers "what
+ *  changed, what came of it, what did it cost" — context drops to later
+ *  because how full the window is matters while there is a turn to fit and
+ *  is forensic once there is not. Fixed per posture; never derived from panel
+ *  contents or sizes so that a panel that arrives late cannot move itself. */
+const ORDER: Record<Posture, readonly MetricsSection[]> = {
+  working: ["context", "runtime", "agents", "plan", "cost", "cache", "files", "jobs", "mcp", "extensions"],
+  review:  ["files", "plan", "jobs", "cost", "cache", "context", "runtime", "agents", "mcp", "extensions"],
+};
 </script>
 
 <script setup lang="ts">
@@ -59,6 +65,7 @@ const props = defineProps<MetricsProps>();
 // what has to be scrolled to, because a box-less element has nothing to scroll.
 const box = ref<HTMLElement | null>(null);
 const landing = computed(() => props.at ?? "");
+const order = computed(() => ORDER[props.posture ?? "working"]);
 watch(landing, async (id) => {
   if (!id) return;
   // A tick for the panels that would draw the target to make their first read:
@@ -80,8 +87,8 @@ watch(landing, async (id) => {
        which a real wrapper would, and each .block stays a child of this column
        so the rail's spacing rules still reach it. -->
   <div ref="box" class="scroll">
-    <div v-for="id in ORDER" :key="id" :data-panel="id" style="display: contents">
-      <ContextPanel v-if="id === 'context' && context" :port="port" :context="context" :on-error="onError" />
+    <div v-for="id in order" :key="id" :data-panel="id" style="display: contents">
+      <ContextPanel v-if="id === 'context' && context" :port="port" :context="context" :compact="compact" :on-error="onError" />
       <RuntimePanel v-else-if="id === 'runtime'" :port="port" :on-error="onError" />
       <AgentsPanel v-else-if="id === 'agents'" :port="port" :on-error="onError" />
       <JobsPanel v-else-if="id === 'jobs'" :port="port" :on-error="onError" />

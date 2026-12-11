@@ -25,7 +25,7 @@ import { useStatusPoll } from "./useStatusPoll";
 import { useWorkspaceInfo } from "./useWorkspaceInfo";
 import { useCheckpointRefresh } from "./useCheckpointRefresh";
 import { useWallet } from "./wallet";
-import { hasPendingDecision, runState } from "./decisions";
+import { hasPendingDecision, posture as derivePosture, runState } from "./decisions";
 import { noteFault } from "./fault";
 import { draftKey } from "./drafts";
 import Composer from "./Composer.vue";
@@ -136,11 +136,25 @@ export default defineComponent((props: PaneProps) => {
   const running = computed(() => s.value.running || !!status.value?.running);
   const blocked = computed(() => hasPendingDecision(status.value));
   const run = computed(() => runState({ blocked: blocked.value, running: running.value, hasItems: s.value.items.length > 0, terminal: s.value.terminal }));
+  const panePosture = computed(() => derivePosture(run.value, blocked.value));
   const paired = computed(() => pairCheckpoints(s.value.items, checkpoints.value));
   // The rail's walk is the pane's: it reads the items and executions this pane
   // already holds, and Metrics draws it rather than deriving a second copy.
   const rail = computed(() => railOf(s.value.items, s.value.executions, s.value.subagentPhase));
   const yolo = computed(() => status.value?.toolApprovalMode === "yolo");
+  const compactPending = ref(false);
+  const compact = computed(() => {
+    const compacting = s.value.items.some((item) => item.t === "compaction" && !item.done);
+    return {
+      busy: running.value || compacting || compactPending.value,
+      pending: compactPending.value || compacting,
+      run: () => {
+        if (running.value || compacting || compactPending.value) return;
+        compactPending.value = true;
+        void props.port.submit("/compact").catch(() => {}).finally(() => { compactPending.value = false; });
+      },
+    };
+  });
   const readChanges = (current: () => boolean = () => true) => {
     void props.port.changes().then((c) => { if (current()) tree.value = c; }).catch(() => { if (current()) tree.value = null; });
   };
@@ -454,6 +468,8 @@ export default defineComponent((props: PaneProps) => {
             yolo: yolo.value,
             plan: s.value.plan,
             paused: blocked.value,
+            posture: panePosture.value,
+            compact: compact.value,
             onError: (e: unknown) => fail(e, "metrics"),
             onOpenSettings: props.onSettings,
           }),
