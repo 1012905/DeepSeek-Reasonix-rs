@@ -366,7 +366,12 @@ export default defineComponent((props: Props) => {
           "data-action": "history.load-earlier",
           disabled: pageBusy.value,
           onClick: () => void paging?.more().catch(() => {}),
-        }, pageBusy.value ? t("common.loading") : t("chat.load_earlier_messages")) : null,
+        }, pageBusy.value ? t("common.loading") : t("chat.load_earlier_messages")) : pageFailed.value ? h("button", {
+          type: "button",
+          class: "history-more",
+          "data-action": "history.reload",
+          onClick: () => void paging?.reload().catch(() => {}),
+        }, t("chat.history_could_not_be_loaded")) : null,
         fold.value.cut > 0 ? h("button", {
           type: "button",
           class: "fold-earlier",
