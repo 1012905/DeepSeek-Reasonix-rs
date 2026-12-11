@@ -60,7 +60,10 @@ The 3 `wip` rows are the only rows in flight:
 - CLI-030 — §7.11 proxy routing and the reference token-file name/format are missing.
 - CONFIG-027 — no production consumer on the mutation path: CLI `mcp add/remove/import`
   still answers `unmigrated_notice`, and `POST /mcp/install` has no handler.
-- MCP-036 — no production caller of `pin_composition_tools` or of a guarded composition session.
+- MCP-036 — the assembly consumer landed (`assembly::mcp_live::connect_live`, five tests):
+  it pins the catalog it listed and hands one guard to the session and the adapter; still
+  wip because no binary reaches `connect_live` yet and the adapter is not bound through
+  the tools registry's `BindMcpFn` seam.
 
 Each Evidence cell states the residual.
 
