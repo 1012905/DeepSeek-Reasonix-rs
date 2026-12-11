@@ -408,6 +408,14 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     // process, built before a runtime can open, so a catalog change that lands
     // later already has panes to be republished to.
     let mcp = crate::mcp_host::launch(&kit);
+    // The same host answers the MCP settings family. The store publishes a
+    // declaration's cached catalog; the launcher that would dial is not in
+    // this build, so `reconnect`/`signin` stay typed refusals.
+    let mcp_runtime: Arc<dyn serve::mcp_routes::McpRuntime> =
+        Arc::new(crate::mcp_runtime::McpRuntimeStore::new(
+            mcp.clone(),
+            serve::boot::reasonix_config::reasonix_state_dir(),
+        ));
     let hub = Arc::new(Hub::with_options(
         hub_paths,
         reasonix_session::hub::HubOptions {
@@ -491,7 +499,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
             language: Some(language.clone()),
             config_path: None,
             config_binding: None,
-            mcp: None,
+            mcp: Some(mcp_runtime),
         },
     );
     on_phase("bind");
