@@ -289,10 +289,9 @@ reviewed: 2026-12-11
     `cargo xtask parity --check` 打印 OK。上文「563 行＝69 done」已作废，不再引用。
   - cutover 未签收：按 `RUST_MIGRATION.md` 决策 5，parity 清单通过且有一次真实端到端任务
     跑通才 cutover；当前账本仍有 3 条 `wip`，也没有端到端跑通的记录，B15 的阻塞性质不变。
-  - CLI 科目未接：`run`、`tui|chat|code`、`serve|web`、`doctor *`、
-    `mcp add|remove|import|list`、`plugin *`、`subagent *`、`config *`、`setup`、
-    `review`、`trust`、`remote *`、`schedule *`、`sandbox *`、`task monitor|tmux`
-    仍走 `core/crates/cli/src/route*.rs` 的 `unmigrated_notice`（exit 2）。
+  - CLI 科目未接：`run`、`tui|chat|code`、`serve|web`、`doctor *`、`plugin *`、`subagent *`、
+    `config *`、`setup`、`review`、`trust`、`remote *`、`schedule *`、`sandbox *`、
+    `task monitor|tmux` 仍 exit 2；`mcp list|add|remove|import` 已于 2026-12-11 接到配置变更路径。
   - host-only 路由未挂载：`core/crates/serve/src/reach.rs:50-159` 声明 27 条
     host-only 路由，`core/crates/serve/src/router.rs` 没有对应 handler；前端已调用
     其中 23 条，逐组清单见 `docs/parity/TRIAGE.md` 的 Next wave 一节。

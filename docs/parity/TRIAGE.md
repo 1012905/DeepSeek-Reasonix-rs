@@ -58,8 +58,9 @@ target release there. Grouped by the crate that owns the work.
 The 3 `wip` rows are the only rows in flight:
 
 - CLI-030 — §7.11 proxy routing and the reference token-file name/format are missing.
-- CONFIG-027 — no production consumer on the mutation path: CLI `mcp add/remove/import`
-  still answers `unmigrated_notice`, and `POST /mcp/install` has no handler.
+- CONFIG-027 — CLI half wired: `mcp list/add/remove/import` run config-backed bodies, and the
+  TOML writer spells the transport key `type`. Still wip: no `POST /mcp/install` handler, no
+  activation store for `install_user_plugin_for_root`, and no caller of `assembly::boot::plan`.
 - MCP-036 — the assembly consumer landed (`assembly::mcp_live::connect_live`, five tests):
   it pins the catalog it listed and hands one guard to the session and the adapter; still
   wip because no binary reaches `connect_live` yet and the adapter is not bound through
