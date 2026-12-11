@@ -6,6 +6,7 @@ import type { AgentPort, PluginAction, PluginExport, PluginInstallRequest, Plugi
 import Switch from "../../Switch.vue";
 import CopyButton from "../../CopyButton.vue";
 import ModPreviewBlock from "../../ModPreviewBlock.vue";
+import { useFileDrop } from "../../filedrop";
 
 // What a package brought is not one number: skills and commands are menu
 // entries, while hooks, servers and a runtime are code that runs. Counting them
@@ -33,6 +34,14 @@ const done = ref<PluginPlan | null>(null);
 const updating = ref<PluginPackage | null>(null);
 const confirming = ref("");
 const exported = ref<PluginExport | null>(null);
+
+const pasteZone = ref<HTMLElement | null>(null);
+const over = ref(false);
+const registerDrop = useFileDrop(
+  (d) => { if (!busy.value && d.paths[0]) draftText.value = d.paths[0]; },
+  (o) => { over.value = o; },
+);
+watch(pasteZone, (node, _was, onCleanup) => { onCleanup(registerDrop(node)); }, { flush: "post" });
 
 const load = async (port: AgentPort) => {
   try {
@@ -224,6 +233,8 @@ const gained = computed(() => {
   if (tools.length > 0) out.push(t("ext.tools_names", { names: tools.join("、") }));
   if ((next.hookCount ?? 0) > (current.hooks?.length ?? 0)) out.push(t("ext.n_hooks", { n: (next.hookCount ?? 0) - (current.hooks?.length ?? 0) }));
   if ((next.toolCount ?? 0) > (current.mcpServers?.length ?? 0)) out.push(t("ext.n_external_services", { n: (next.toolCount ?? 0) - (current.mcpServers?.length ?? 0) }));
+  const standalone = (plan.value?.actions?.filter((a) => a.kind === "mcp") ?? []).length;
+  if (standalone > 0) out.push(t("ext.n_standalone_mcp_services", { n: standalone }));
   return out;
 });
 
@@ -443,8 +454,8 @@ const version = computed(() => plan.value?.actions?.find((a) => a.kind === "plug
       </div>
     </div>
 
-    <div v-if="adding === 'source' && !plan && !done" class="addpkg" data-stage="paste" :aria-busy="busy === 'look'">
-      <textarea v-model="draftText" class="paste" rows="3" :aria-label="t('ext.add_from_source')" :placeholder="t('ext.a_repository_address_or_drop')" :disabled="busy === 'look'" @keydown.ctrl.enter.prevent="void look()" @keydown.meta.enter.prevent="void look()" />
+    <div v-if="adding === 'source' && !plan && !done" class="addpkg" data-stage="paste" :data-over="over ? '' : undefined" :aria-busy="busy === 'look'">
+      <textarea v-model="draftText" class="paste" rows="3" :aria-label="t('ext.add_from_source')" :placeholder="t('ext.a_repository_address_or_drop')" :disabled="busy === 'look'" @keydown.ctrl.enter.prevent="void look()" @keydown.meta.enter.prevent="void look()" ref="pasteZone" />
       <div class="acts">
         <span class="note">{{ t("ext.add_from_source_hint") }}</span>
         <button class="act" type="button" data-action="extensions.cancel" @click="close">{{ t("common.cancel") }}</button>

@@ -15,11 +15,15 @@ export interface WorkbenchPanelProps {
   /** A file link in the conversation, to be taken once. */
   fileRequest?: { path: string; consumed: () => void };
   onActiveFile?: (path: string | undefined) => void;
+  /** Selected terminal text sent to the conversation composer. */
+  onAddToChat?: (text: string) => void;
+  /** Hub port for workspace-level actions (open-with menu). */
+  hub?: import("../../port/hub").HubPort;
 }
 </script>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, h, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { t } from "../../i18n";
 import { reason, WORKSPACE_FILE_MISSING } from "../../i18n/kernel";
 import { host } from "../../port/host";
@@ -58,18 +62,32 @@ import WorkbenchSelectionMenu from "../WorkbenchSelectionMenu.vue";
 import WorkbenchState from "../WorkbenchState.vue";
 import WorkbenchTabOverflow from "../WorkbenchTabOverflow.vue";
 import WorkbenchTerminals from "../terminal/WorkbenchTerminals.vue";
+import WorkbenchLauncher from "../WorkbenchLauncher.vue";
+import BrowserPanel from "../browser/BrowserPanel.vue";
+import OpenWithMenu from "../OpenWithMenu.vue";
+import TreeReading from "../TreeReading.vue";
 import type { TextContextMenuRequest } from "../../port/host";
 import DocumentPreview from "../document/DocumentPreview.vue";
 
 const props = defineProps<WorkbenchPanelProps>();
 
+const LANGUAGE: Record<string, string> = {
+  go: "Go", py: "Python", ts: "TypeScript", tsx: "TypeScript", js: "JavaScript", jsx: "JavaScript", rs: "Rust",
+  java: "Java", kt: "Kotlin", c: "C", h: "C", cpp: "C++", cs: "C#", rb: "Ruby", php: "PHP", swift: "Swift",
+  md: "Markdown", json: "JSON", yaml: "YAML", yml: "YAML", toml: "TOML", css: "CSS", html: "HTML", sh: "Shell", sql: "SQL",
+};
+
 const showFiles = ref(true);
+const showsLauncher = ref(false);
+const browserOpen = ref(false);
+const browserFull = ref(false);
 const query = ref("");
 const hidden = ref(showsHiddenFiles());
 const collapsed = ref<Set<string>>(new Set());
 const files = ref<string[]>([]);
 const directories = ref<string[]>([]);
 const listFailed = ref("");
+const treeSettled = ref(false);
 const failed = ref("");
 const changesOpen = ref(false);
 const openFiles = ref<string[]>([]);
@@ -87,6 +105,7 @@ const menu = ref<(FileMenu & { id: number }) | null>(null);
 const textMenu = ref<TextContextMenuRequest | null>(null);
 const asking = ref<{ path: string; anchor: HTMLElement } | null>(null);
 const askBox = ref<HTMLElement | null>(null);
+const askBusy = ref(false);
 const cursor = ref<[string, number]>(["", 1]);
 const strip = ref<HTMLDivElement | null>(null);
 const dismissed = ref<Set<string>>(new Set());
@@ -149,10 +168,13 @@ const readTree = async () => {
     collapsed.value = query.value ? new Set() : new Set(dirs.filter((path) => !open.has(path)));
     openFolders.value = [...open];
     listFailed.value = "";
+    treeSettled.value = true;
   } catch (e) {
     if (live()) listFailed.value = reason(e);
   }
 };
+
+watch([() => props.port, () => props.root], () => { treeSettled.value = false; });
 
 watch([() => props.port, () => props.root, () => props.visible, query, hidden, changeKey, glance], () => {
   if (props.visible) void readTree();
@@ -227,6 +249,7 @@ const terminalTabs = computed(() => terminal.tabs.value);
 const liveTerminals = computed(() => terminal.terminals.value.filter((info) => !dismissed.value.has(`terminal:${info.id}`)));
 const surfaces = computed<Surface[]>(() => [
   ...(changesOpen.value ? [{ kind: "changes" } as const] : []),
+  ...(browserOpen.value ? [{ kind: "browser" } as const] : []),
   ...openFiles.value.map((path) => ({ kind: "file", path }) as const),
   ...terminalTabs.value,
   ...agents.value,
@@ -254,6 +277,7 @@ const iconOf = (surface: Surface): StudioIconName => {
 
 const pick = (key: string) => {
   if (!key.startsWith("file:")) showFiles.value = false;
+  showsLauncher.value = false;
   failed.value = "";
   selected.value = key;
 };
@@ -397,6 +421,11 @@ const closeSurface = async (surface: Surface) => {
     if (activeKey.value === "changes:") selected.value = "";
     return;
   }
+  if (surface.kind === "browser") {
+    browserOpen.value = false;
+    if (activeKey.value === "browser:") selected.value = "";
+    return;
+  }
   if (surface.kind === "agent" || surface.kind === "job") {
     setAgents((prev) => prev.filter((tab) => keyOf(tab) !== keyOf(surface)));
     if (activeKey.value === keyOf(surface)) selected.value = "";
@@ -431,15 +460,20 @@ const dropUnsaved = () => {
 const saveUnsaved = async () => {
   const at = asking.value?.path;
   if (!at) return;
+  askBusy.value = true;
   // A tab that is not open was already dropped, so the buffer is still there
   // to be written; the file is put in front because save() writes what is.
   selected.value = `file:${at}`;
   await nextTick();
-  const ok = await save();
-  if (!ok) return;
-  asking.value = null;
-  openFiles.value = openFiles.value.filter((p) => p !== at);
-  if (selected.value === `file:${at}`) selected.value = "";
+  try {
+    const ok = await save();
+    if (!ok) return;
+    asking.value = null;
+    openFiles.value = openFiles.value.filter((p) => p !== at);
+    if (selected.value === `file:${at}`) selected.value = "";
+  } finally {
+    askBusy.value = false;
+  }
 };
 
 const reveal = (path: string) => {
@@ -627,9 +661,19 @@ const canSave = computed(() => !buffer.value.loading && !buffer.value.file?.read
             <StudioIcon name="close" />
           </button>
         </div>
+        <div v-if="showsLauncher" class="workbench-tab" role="tab" aria-selected="true" data-new="">
+          <span class="workbench-tab-pick"><StudioIcon name="plus" /><span>{{ t("workbench.new_tab_label") }}</span></span>
+        </div>
       </div>
       <WorkbenchTabOverflow :tabs="overflowTabs" :on-pick="pick" />
-      <TooltipButton class="workbench-new" data-action="workbench.launch-terminal" :title="t('terminal.open')" :aria-label="t('terminal.open')" @click="void terminal.open()">
+      <TooltipButton
+        class="workbench-new"
+        data-action="workbench.new"
+        :aria-label="t('workbench.new_tab')"
+        :title="t('workbench.new_tab')"
+        :aria-expanded="showsLauncher"
+        @click="showsLauncher = !showsLauncher"
+      >
         <StudioIcon name="plus" />
       </TooltipButton>
       <TooltipButton class="workbench-dismiss" data-action="workbench.dismiss" :title="t('app.close_workbench')" :aria-label="t('app.close_workbench')" @click="onClose">
@@ -644,7 +688,7 @@ const canSave = computed(() => !buffer.value.loading && !buffer.value.file?.read
         <div v-if="filePath && buffer.error && !buffer.missing" class="workbench-error" role="alert">{{ buffer.error }}</div>
 
         <WorkbenchState
-          v-if="!active"
+          v-if="!showsLauncher && !active"
           icon="file"
           :title="t('workbench.pick_a_file')"
           :detail="t('workbench.pick_a_file_detail')"
@@ -652,6 +696,18 @@ const canSave = computed(() => !buffer.value.loading && !buffer.value.file?.read
           <button type="button" data-action="workbench.files" @click="toggleFiles">{{ t('common.files') }}</button>
           <button type="button" data-weak="" data-action="workbench.launch-terminal" @click="void terminal.open()">{{ t("terminal.open") }}</button>
         </WorkbenchState>
+
+        <WorkbenchLauncher
+          v-if="showsLauncher || (!active && !showFiles)"
+          :key="showsLauncher ? 'launcher' : 'empty'"
+          :focus="showsLauncher"
+          :changes="changes.length"
+          :on-files="() => { showsLauncher = false; showFiles = true; }"
+          :on-browser="() => { showsLauncher = false; browserOpen = true; selected = 'browser:'; }"
+          :on-terminal="() => { showsLauncher = false; void terminal.open(); }"
+          :recent="recentFiles"
+          :on-open-file="(path: string) => { showsLauncher = false; openFile(path); }"
+        />
 
         <WorkbenchTerminals
           v-if="terminalTabs.length > 0"
@@ -668,9 +724,21 @@ const canSave = computed(() => !buffer.value.loading && !buffer.value.file?.read
           :on-restart="terminal.restart"
           :on-close="(id: string) => { const tab = terminal.tabs.value.find((x) => x.id === id); if (tab) void closeSurface(tab); }"
           :on-error="onError"
+          :on-quote="onAddToChat ? (text: string) => onAddToChat!(text) : undefined"
           :asking="terminal.asking.value"
           :on-cancel-ask="terminal.cancelAsk"
           :on-confirm-ask="terminal.confirmAsk"
+        />
+
+        <BrowserPanel
+          v-if="active?.kind === 'browser'"
+          :port="port"
+          :visible="visible && active?.kind === 'browser'"
+          :manual="false"
+          :on-manual="() => {}"
+          :on-error="onError"
+          :full="browserFull"
+          :on-full="(on: boolean) => { browserFull = on; }"
         />
 
         <div v-if="active?.kind === 'changes'" class="workbench-changes-page">
@@ -773,7 +841,7 @@ const canSave = computed(() => !buffer.value.loading && !buffer.value.file?.read
           </div>
 
           <div class="workbench-status">
-            <span>{{ filePath }}</span>
+            <span>{{ LANGUAGE[filePath.slice(filePath.lastIndexOf('.') + 1).toLowerCase()] ?? filePath.slice(filePath.lastIndexOf('.') + 1).toUpperCase() }}</span>
             <span class="workbench-status-fill" />
             <span v-if="cursor[0] === filePath">{{ t("workbench.line_n", { n: cursor[1] }) }}</span>
             <span v-if="dirtyOf(filePath)" class="workbench-status-dirty">{{ t("workbench.unsaved") }}</span>
@@ -790,6 +858,7 @@ const canSave = computed(() => !buffer.value.loading && !buffer.value.file?.read
           :hidden="hidden"
           :on-hidden="toggleHidden"
           :on-reveal="revealRoot"
+          :open-with="hub ? h(OpenWithMenu, { hub, root, platform, onError }) : undefined"
         />
         <label class="workbench-search">
           <StudioIcon name="search" />
@@ -805,6 +874,7 @@ const canSave = computed(() => !buffer.value.loading && !buffer.value.file?.read
           </button>
         </label>
         <p v-if="listFailed" class="workbench-error" role="alert">{{ listFailed }}</p>
+        <TreeReading v-else-if="!treeSettled" :on-retry="() => { treeSettled = false; void readTree(); }" />
         <WorkbenchGit
           :port="port"
           :workspace-root="root"
@@ -848,9 +918,9 @@ const canSave = computed(() => !buffer.value.loading && !buffer.value.file?.read
     <div v-if="asking" ref="askBox" class="workbench-close-ask" role="alertdialog" :aria-label="t('workbench.name_is_not_saved', { name: asking.path.split('/').at(-1) ?? asking.path })">
       <p>{{ t("workbench.name_is_not_saved", { name: asking.path.split("/").at(-1) ?? asking.path }) }}</p>
       <div>
-        <button type="button" data-action="workbench.close-save" @click="void saveUnsaved()">{{ t("common.save") }}</button>
-        <button type="button" data-action="workbench.close-drop" @click="dropUnsaved">{{ t("workbench.dont_save") }}</button>
-        <button type="button" data-action="workbench.close-cancel" @click="asking = null">{{ t("common.cancel") }}</button>
+        <button type="button" data-action="workbench.close-save" :disabled="askBusy" @click="void saveUnsaved()">{{ t("common.save") }}</button>
+        <button type="button" data-action="workbench.close-drop" :disabled="askBusy" @click="dropUnsaved">{{ t("workbench.dont_save") }}</button>
+        <button type="button" data-action="workbench.close-cancel" :disabled="askBusy" @click="asking = null">{{ t("common.cancel") }}</button>
       </div>
     </div>
   </section>

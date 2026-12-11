@@ -10,6 +10,7 @@ import SectionCard from "../../SectionCard.vue";
 import SettingRow from "../../SettingRow.vue";
 import Switch from "../../Switch.vue";
 import AgentScheduledRuns from "../parts/agent-scheduled-runs.vue";
+import WorkspaceFolders from "../../WorkspaceFolders.vue";
 import Hooks from "./hooks.vue";
 import PersonaSection from "./persona.vue";
 import PeersSection from "./peers.vue";
@@ -327,6 +328,9 @@ const pickClaims = (next: Claims) => {
   <!-- Who the agent is, and what the person's own sessions may say to each
        other: pages of their own as well as blocks on this one, drawn from the
        files that answer for "persona" and "peers". -->
+  <SectionCard :title="t('session.extra_folders_for_this_project')">
+    <WorkspaceFolders :port="settingsProps.port" :on-changed="settingsProps.onChanged" />
+  </SectionCard>
   <PersonaSection :settings-props="settingsProps" />
   <PeersSection :settings-props="settingsProps" />
 </template>
