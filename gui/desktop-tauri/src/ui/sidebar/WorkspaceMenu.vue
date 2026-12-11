@@ -5,7 +5,12 @@
 export interface WorkspaceMenuProps {
   name: string;
   root: string;
+  position?: number;
+  total?: number;
+  hub?: import("../../port/hub").HubPort;
+  reload?: () => Promise<void>;
   onArchive: () => void;
+  onError?: (e: unknown) => void;
 }
 </script>
 
@@ -13,6 +18,7 @@ export interface WorkspaceMenuProps {
 import { ref } from "vue";
 import { t } from "../../i18n";
 import StudioIcon from "../StudioIcon.vue";
+import WorkspaceOrder from "../WorkspaceOrder.vue";
 
 defineProps<WorkspaceMenuProps>();
 const emit = defineEmits<{ (e: "close"): void }>();
@@ -60,5 +66,15 @@ defineExpose({ el: () => box.value, focus: () => rows()[0]?.focus() });
         <StudioIcon name="close" /><span>{{ t("common.remove_from_the_list") }}</span><small>{{ t("common.keeps_files") }}</small>
       </button>
     </div>
+    <WorkspaceOrder
+      v-if="hub && reload && position !== undefined && total !== undefined && total > 1"
+      :root="root"
+      :position="position"
+      :total="total"
+      :hub="hub"
+      :reload="reload"
+      :dismiss="() => emit('close')"
+      :on-error="onError ?? (() => {})"
+    />
   </div>
 </template>
