@@ -14,7 +14,7 @@ defineProps<{
   <ul class="agent-deck">
     <li v-for="task in tasks" :key="task.id">
       <button type="button" @click="onOpen(task.id)">{{ task.tool.name }}</button>
-      <button v-if="onStop && task.running" type="button" @click="onStop(task.tool.id)">stop</button>
+      <button v-if="onStop && task.running" type="button" @click="onStop(task.tool.id!)">stop</button>
     </li>
   </ul>
 </template>
