@@ -1137,6 +1137,7 @@ dependencies = [
  "reasonix-core",
  "reasonix-platform",
  "reasonix-provider",
+ "reasonix-serve",
  "reasonix-session",
  "reasonix-state",
  "reasonix-tools",
@@ -1263,6 +1264,8 @@ version = "1.0.0-alpha.4"
 dependencies = [
  "reasonix-assembly",
  "reasonix-cli",
+ "reasonix-testkit",
+ "tokio",
 ]
 
 [[package]]
