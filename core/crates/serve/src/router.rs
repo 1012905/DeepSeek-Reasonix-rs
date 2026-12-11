@@ -629,6 +629,7 @@ pub(crate) fn runtime_routes(
             reasonix_config::user_config_path(),
         ))
         .merge(crate::commands::command_routes(ctrl.clone()))
+        .merge(crate::history::history_routes(ctrl.clone()))
         .merge(crate::readmodels::readmodel_routes(
             ctrl.clone(),
             reasonix_config::user_config_path(),
