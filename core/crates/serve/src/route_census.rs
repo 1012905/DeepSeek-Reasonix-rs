@@ -248,6 +248,17 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET"],
         path: "/sessions",
     },
+    // hook settings (hooks.go): catalog, per-scope save, real dry run
+    CensusEntry {
+        family: "hooks",
+        methods: &["GET", "POST"],
+        path: "/hooks",
+    },
+    CensusEntry {
+        family: "hooks",
+        methods: &["POST"],
+        path: "/hooks/dry-run",
+    },
     // history read routes (history.go, history_page.go)
     CensusEntry {
         family: "history",
@@ -495,7 +506,7 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: thirteen families, seventy mounted
+        // The matrix this wave freezes: fourteen families, seventy-two mounted
         // registrations. New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -503,6 +514,7 @@ mod tests {
                 ("commands", 6),
                 ("events", 2),
                 ("history", 3),
+                ("hooks", 2),
                 ("hub", 17),
                 ("machine", 8),
                 ("memory", 4),
@@ -564,6 +576,18 @@ mod tests {
                 crate::status::status_routes(None),
                 Method::POST,
                 "/status",
+            ),
+            (
+                "hooks",
+                crate::hook_routes::hook_routes(std::path::PathBuf::from("."), String::new()),
+                Method::PUT,
+                "/hooks",
+            ),
+            (
+                "hooks",
+                crate::hook_routes::hook_routes(std::path::PathBuf::from("."), String::new()),
+                Method::GET,
+                "/hooks/dry-run",
             ),
             (
                 "memory",
