@@ -27,8 +27,8 @@ pub(crate) struct CensusEntry {
 /// Family names mirror the ledger rows: `hub` (hub mux), `tree` (sidebar
 /// workspace/session tree), `sessions` (per-runtime session list), `events`
 /// (SSE + replay), `memory` (suggestions + proactive settings), `commands`
-/// (turn verbs), `status` (runtime snapshot), `wirelog` (trajectory +
-/// extension surfaces).
+/// (turn verbs), `status` (runtime snapshot), `trust` (workspace trust),
+/// `wirelog` (trajectory + extension surfaces).
 pub(crate) static CENSUS: &[CensusEntry] = &[
     // hub mux (hub.go:542-550)
     CensusEntry {
@@ -258,6 +258,13 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         family: "hooks",
         methods: &["POST"],
         path: "/hooks/dry-run",
+    },
+    // per-runtime workspace trust (routes.go:75 `s.workspaceTrust`; the GET
+    // side is this build's addition, recorded in contract §8)
+    CensusEntry {
+        family: "trust",
+        methods: &["GET", "POST"],
+        path: "/workspace-trust",
     },
     // history read routes (history.go, history_page.go)
     CensusEntry {
@@ -506,7 +513,7 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: fourteen families, seventy-two mounted
+        // The matrix this wave freezes: fifteen families, seventy-three mounted
         // registrations. New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -523,6 +530,7 @@ mod tests {
                 ("sessions", 1),
                 ("status", 1),
                 ("tree", 6),
+                ("trust", 1),
                 ("update", 6),
                 ("wirelog", 2),
             ]

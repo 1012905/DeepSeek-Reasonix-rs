@@ -628,6 +628,8 @@ Event KIND taxonomy is the SSE contract, frozen separately; this section freezes
 3. The 420-row matrix counts only literal `mux.HandleFunc("METHOD /path", ...)` registrations. Routes answered inside middleware — `/login`, `/auth/token`, `/pair`, device self routes — are contract routes without matrix rows; they are frozen in §2.
 4. `hostOnlyRoutes` (§2.8) is a SEPARATE list from the hostMux mounting: it is enforced inside the device gate, by the remote-pane proxy, and in handlers. The Rust port must keep all three enforcement points.
 5. SSE event kinds, broadcaster semantics, and the full event taxonomy are frozen in the SSE contract (separate document), not here.
+6. `GET /workspace-trust` is a Rust-build addition, not a reference route (§1.1 registers only the POST). It answers `{"trust":"trusted"|"declined"|"undecided"}` so the window can read the recorded decision, and it is deliberately absent from §2.8's frozen table, which names the POST alone.
+7. The POST rides the runtime's own mux, the way `s.workspaceTrust` does: a bare path reaches it through routeDefault's first-local-runtime rule, and `/rt/{id}/workspace-trust` names that pane's folder. It writes the same `<home>/project-grants.json` record `reasonix trust` writes.
 
 ## 9. Proposed ledger rows
 

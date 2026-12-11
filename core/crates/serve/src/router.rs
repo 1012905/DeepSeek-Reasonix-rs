@@ -94,7 +94,9 @@ pub(crate) struct RouterState {
     /// The user config and credential store the setup endpoint reads and writes.
     pub(crate) config_path: PathBuf,
     pub(crate) credentials_path: PathBuf,
-    /// The Reasonix home the hooks editor reads and writes.
+    /// The Reasonix home the hooks editor and the workspace-trust record read
+    /// and write. One field: a stated home (tests, an embedded install) never
+    /// touches the live one.
     pub(crate) home_dir: PathBuf,
     /// The appearance route and the kernel language it switches.
     pub(crate) appearance: Arc<crate::appearance::AppearanceRuntime>,
@@ -170,6 +172,7 @@ pub(crate) fn build_router_with_auth(
         .config_binding
         .clone()
         .unwrap_or_else(reasonix_config::RootEnv::process);
+    let home = binding.dir(reasonix_config::RootId::Home);
     let config_path = cfg.config_path.clone().unwrap_or_else(|| {
         if cfg.config_binding.is_some() {
             binding.user_config_load_path()
@@ -184,9 +187,9 @@ pub(crate) fn build_router_with_auth(
             &reasonix_config::Config::load_for_edit(&config_path),
         ))
     });
-    // The hooks editor reads and writes the same home the process bound, so a
-    // temp/embedded home never edits the live one.
-    let home_dir = binding.dir(reasonix_config::RootId::Home);
+    // The hooks editor and the workspace-trust record read and write the same
+    // home the process bound, so a temp/embedded home never edits the live one.
+    let home_dir = home;
     let appearance = Arc::new(crate::appearance::AppearanceRuntime::new(
         config_path.clone(),
         binding,
@@ -628,9 +631,10 @@ async fn route_runtime(State(state): State<RouterState>, request: Request) -> Re
 
 /// One runtime's own mux (Go `Server.routes()`' subset this build answers),
 /// the handler `publish` freezes for `/rt/{id}/`: the event stream family,
-/// the runtime's session list, the status snapshot, and the turn-command
-/// verbs. Built per dispatch from the hub's runtime table — the table is the
-/// state publish froze; the router is its view.
+/// the runtime's session list, the status snapshot, the workspace trust
+/// decision, and the turn-command verbs. Built per dispatch from the hub's
+/// runtime table — the table is the state publish froze; the router is its
+/// view.
 pub(crate) fn runtime_routes(
     hub: Arc<Hub>,
     runtime: &reasonix_session::model::RuntimeSummary,
@@ -645,7 +649,14 @@ pub(crate) fn runtime_routes(
         .and_then(|controller| controller.memory().cloned());
     crate::eventstream::events_routes(bc, ctrl.clone())
         .merge(sessions_routes(hub, runtime.root.clone()))
-        .merge(crate::hook_routes::hook_routes(home, runtime.root.clone()))
+        .merge(crate::hook_routes::hook_routes(
+            home.clone(),
+            runtime.root.clone(),
+        ))
+        .merge(crate::trust_routes::trust_routes(
+            home,
+            runtime.root.clone(),
+        ))
         .merge(crate::memory::memory_routes(
             memory,
             reasonix_config::user_config_path(),

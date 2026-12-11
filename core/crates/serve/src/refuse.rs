@@ -44,6 +44,10 @@ pub const WORKSPACE_NONE: &str = "workspace.none";
 /// The workspace a request named is not one this hub lists, so it has no
 /// session directory to import into (hub_tree.go:308).
 pub const WORKSPACE_UNKNOWN: &str = "workspace.unknown";
+/// The workspace trust record could not be written (workspace_trust.go
+/// SetTrust's I/O failure). The store's own account names a path under the
+/// user's home and is logged, never carried on the wire.
+pub const WORKSPACE_TRUST_UNAVAILABLE: &str = "workspace.trust_unavailable";
 /// The legacy data folder a request named is absent, is not a directory, or
 /// cannot be listed; nothing was read from it.
 pub const IMPORT_SOURCE_UNREADABLE: &str = "session.import_source_unreadable";

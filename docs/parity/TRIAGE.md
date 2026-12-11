@@ -89,41 +89,45 @@ Empty at the 2026-12-11 review. SESS-055, MCP-019 and CONFIG-017 all read
 `done`; the bounded preimage, the lock scope and the empty-versus-absent
 selection are settled in their Evidence cells.
 
-## Next wave — the 27 host-only routes with no handler
+## Next wave — the 26 host-only routes with no handler
 
 `core/crates/serve/src/reach.rs:50-159` declares `HOST_ONLY_ROUTES`: 27
 method/path pairs that send data off this machine, destroy it, or act for the
 account the window is signed in as. The list is frozen by
 `reach.rs::tests::host_only_table_is_the_frozen_27_routes` (reach.rs:511).
 
-The declaration is not the mounting. `core/crates/serve/src/router.rs:191-259`
+`POST /workspace-trust` left this gap in the 2026-12-11 wave:
+`trust_routes.rs` mounts it on the runtime mux (bare paths reach it through
+`routeDefault`), writes the record `reasonix trust` writes, and answers a typed
+400 for any other value. Twenty-six pairs remain.
+
+The declaration is not the mounting. `core/crates/serve/src/router.rs:197-265`
 mounts `/runtimes`, `/tree*`, `/device*`, `/guard`, the `/rt/{id}` dispatch and
-the merged group modules. No other module in `core/crates/serve/src` names
-these paths in a `.route(...)` call.
+the merged group modules; `trust_routes.rs` is the only other module that names
+one of these paths in a `.route(...)` call.
 
 A window request reaches no handler and falls to `route_default`
-(`router.rs:678`): it serves the first local runtime unprefixed, or answers
+(`router.rs:691`): it serves the first local runtime unprefixed, or answers
 `hub.no_runtime_open` with 503.
 
 A paired device is refused earlier with the frozen 404 `DEVICE_HOST_ONLY`
 (`reach::device_host_only`), pinned at `router_tests.rs:662` for routes this
 build has not mounted.
 
-| Group | Method path (27 pairs) |
+| Group | Method path (26 pairs) |
 |---|---|
 | MCP (6) | POST /mcp/install · POST /mcp/trust · POST /mcp/enabled · POST /mcp/load · POST /mcp/follow · POST /mcp/upgrade |
 | Plugins (3) | POST /plugins/install · POST /plugins/enabled · DELETE /plugins/{name} |
 | Terminals (8) | GET /terminals/shells · GET /terminals · POST /terminals · DELETE /terminals/{id} · POST /terminals/{id}/restart · POST /terminals/{id}/resize · POST /terminals/{id}/input · GET /terminals/{id}/stream |
 | Hooks (1) | POST /hooks |
 | Market (2) | POST /market/install · POST /market/mine/install |
-| Workspace trust (1) | POST /workspace-trust |
 | Git (3) | GET /git/push · POST /git/push · POST /changes/discard |
 | Feedback board (3) | GET /feedback/board/me · POST /feedback/board/join · POST /feedback/board/leave |
 
-The frontend already drives 23 of the 27. `gui/desktop-tauri/src/port/sse_mcp.ts`
+The frontend already drives 22 of the 26. `gui/desktop-tauri/src/port/sse_mcp.ts`
 calls the six MCP pairs, `sse_ext.ts` the three plugin pairs and `/market/install`,
-`sse_terminal.ts` all eight terminal pairs, `sse_hook.ts` `POST /hooks`, `sse.ts`
-`POST /workspace-trust`, and `sse_workspace.ts` the three git pairs.
+`sse_terminal.ts` all eight terminal pairs, `sse_hook.ts` `POST /hooks`, and
+`sse_workspace.ts` the three git pairs.
 
 The remaining four — `POST /market/mine/install` and the three
 `/feedback/board` pairs — have no caller under `gui/desktop-tauri` in this
@@ -132,10 +136,10 @@ tree. Unverified whether another frontend or a future pane drives them.
 Adjacent gap, same absence: `GET /plugins`, `POST /plugins/plan`,
 `POST /market/plan`, `GET /market/packages` and `POST /hooks/dry-run` are
 called by the same port modules and are mounted nowhere in
-`core/crates/serve/src` either. Porting the 27 without these leaves the
+`core/crates/serve/src` either. Porting the 26 without these leaves the
 plugins and market pages still broken end to end.
 
-Neither gate catches this. `cargo xtask ports` prints `OK (67 host routes, 64
+Neither gate catches this. `cargo xtask ports` prints `OK (68 host routes, 65
 driven, 4 baselined undriven)` and `reclaimable: /host/settings/:param`; it
 census-scans `.route(...)` literals (`xtask/src/ports.rs:78-131`), so an
 unmounted route is outside its host set.

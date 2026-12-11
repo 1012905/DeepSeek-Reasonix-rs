@@ -84,6 +84,7 @@ mod tests {
         "/rt/{id}/{*rest}",
         // Per-runtime, mounted under the runtime prefix.
         "/sessions",
+        "/workspace-trust",
         "/submit",
         "/cancel",
         "/new",
