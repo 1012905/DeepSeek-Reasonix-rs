@@ -18,6 +18,10 @@ import ReadsCard from "./cards/ReadsCard.vue";
 import RememberCard from "./cards/RememberCard.vue";
 import SayCard, { type ReplyActions } from "./cards/SayCard.vue";
 import ToolCardSafe from "./cards/ToolCardSafe.vue";
+import DeliveryCard from "./document/DeliveryCard.vue";
+import ScrollJump from "./ScrollJump.vue";
+import { deliveriesByReply } from "./document/deliveries";
+import { landing as landingOf } from "./jumpreach";
 import Boundary from "./Boundary.vue";
 import Await from "./Await.vue";
 // The chart renderer loads with the first settled chart call, not with the
@@ -120,6 +124,7 @@ export default defineComponent((props: Props) => {
   const pageFailed = computed(() => props.historyPaging?.failed.value ?? false);
   const shown = computed(() => (unfolded.value ? props.items : props.items.slice(fold.value.cut)));
   const groups = computed(() => grouped(shown.value));
+  const deliveries = computed(() => deliveriesByReply(props.items));
 
   // Only the groups around the viewport are mounted; spacers above and below
   // keep the real scroll height. The list itself stays whole in state. While
@@ -239,6 +244,26 @@ export default defineComponent((props: Props) => {
   watch(() => props.hidden, (hidden) => { if (!hidden) follow(); });
   watch(() => props.entering.join("\n"), () => { if (props.entering.length) queueMicrotask(() => props.onEntered(props.entering)); });
 
+  // Track previous item counts per group for the bump animation on the
+  // activity-head count span. A group whose count moved gets data-moved="" on the
+  // span so the stylesheet can play the pop-in transition.
+  const prevCounts = new Map<string, number>();
+
+  const blockTops = (): number[] => {
+    const root = props.scroll.value;
+    if (!root) return [];
+    return [...root.querySelectorAll<HTMLElement>("[data-block-anchor]")].map((el) => el.offsetTop).sort((a, b) => a - b);
+  };
+  const jumpToward = (dir: "up" | "down", step: boolean) => {
+    void step;
+    const root = props.scroll.value;
+    if (!root) return;
+    const to = landingOf(dir, blockTops(), root.scrollTop, root.clientHeight, root.scrollHeight);
+    pinned.value = false;
+    root.scrollTop = to === "end" ? root.scrollHeight : to;
+    scrollTop.value = root.scrollTop;
+  };
+
   const earlierButton = (group: Activity) => {
     const full = group.items.length > 6;
     if (!full) return null;
@@ -261,6 +286,9 @@ export default defineComponent((props: Props) => {
     const rows = open || group.items.length <= 6 ? group.items : group.items.slice(-6);
     const failures = group.items.filter(failureOf).length;
     const running = group.items.some((item) => item.t === "tool" && item.running);
+    const count = group.items.length;
+    const moved = prevCounts.get(group.key) !== undefined && prevCounts.get(group.key) !== count;
+    prevCounts.set(group.key, count);
     return h("details", {
       class: "activity-group",
       key: group.key,
@@ -271,7 +299,9 @@ export default defineComponent((props: Props) => {
       h("summary", { class: "activity-head" }, [
         h(StudioIcon, { name: failures > 0 ? "warning" : running ? "loading" : "check", class: "activity-status-icon" }),
         h("span", { class: "activity-title" }, t("chat.work_in_between")),
-        h("span", { class: "activity-count" }, t("chat.count_actions", { count: group.items.length })),
+        h("span", { class: "activity-count bump" }, [
+          h("span", { key: count, "data-moved": moved ? "" : undefined }, t("chat.count_actions", { count })),
+        ]),
       ]),
       h("div", { class: "activity-body" }, [earlierButton(group), ...rows.map((item) => card(item, true))]),
     ]);
@@ -289,10 +319,13 @@ export default defineComponent((props: Props) => {
           onPrepareRewind: props.onPrepareRewind,
           onCommitRewind: props.onCommitRewind,
         });
-      case "say":
-        return item.text || item.reasoning
-          ? h(SayCard, { item, settled: item.done, reply: props.reply, quiet: inActivity })
-          : null;
+      case "say": {
+        if (!item.text && !item.reasoning) return null;
+        const files = deliveries.value.get(item.id);
+        const sayNode = h(SayCard, { item, settled: item.done, reply: props.reply, quiet: inActivity });
+        if (!files || files.length === 0) return sayNode;
+        return [sayNode, h(DeliveryCard, { files, reply: props.reply })];
+      }
       case "tool": {
         if (item.tool.name === "ask") return null;
         const toolCard = h(ToolCardSafe, {
@@ -364,8 +397,7 @@ export default defineComponent((props: Props) => {
         class: "flow",
         ref: flow,
         "data-empty": empty ? "" : undefined,
-      }, [
-        morePages.value ? h("button", {
+      }, [        morePages.value ? h("button", {
           type: "button",
           class: "history-more",
           "data-action": "history.load-earlier",
@@ -417,6 +449,12 @@ export default defineComponent((props: Props) => {
         props.waiting.ttftSince ? h(Await, { since: props.waiting.ttftSince, retry: props.waiting.retry }) : null,
         h("div", { class: "flow-end", "aria-hidden": "true" }),
       ]),
+      h(ScrollJump, {
+        scroll: props.scroll,
+        flow,
+        active: !props.hidden,
+        onJump: jumpToward,
+      }),
       h(Rail, {
         marks: marks.value,
         total: props.items.length,
