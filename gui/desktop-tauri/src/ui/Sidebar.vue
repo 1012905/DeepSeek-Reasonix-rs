@@ -42,7 +42,6 @@ import {
 import { useSessionMove } from "./useSessionMove";
 import { useSessionMoveTo } from "./useSessionMoveTo";
 import MoveSessionDialog from "./MoveSessionDialog.vue";
-import UpdateNotice from "./UpdateNotice.vue";
 import { saveSessionFile } from "./sessionExport";
 import { sessionInfoText } from "./sessionInfo";
 import { copyText } from "./CopyButton.vue";
