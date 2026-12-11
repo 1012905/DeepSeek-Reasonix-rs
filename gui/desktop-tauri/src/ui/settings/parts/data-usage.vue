@@ -16,18 +16,34 @@ const moneyList = (list?: Money[]): string => (list?.length ? list.map((m) => mo
 
 const RANGES: [number, string][] = [[7, "usage.n_7_days"], [30, "usage.n_30_days"], [365, "common.all"]];
 
-type Window = { kind: "today" } | { kind: "days"; days: number } | { kind: "custom"; from: string; to: string };
+type Window = { kind: "today" } | { kind: "days"; days: number } | { kind: "custom"; from: string; to: string } | { kind: "month"; month: string };
 
 const localDay = (): string => {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 };
 
+const currentMonth = (): string => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+};
+
+function monthBounds(month: string): { from: string; to: string } | null {
+  const match = /^(\d{4})-(\d{2})$/.exec(month);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const monthNumber = Number(match[2]);
+  if (monthNumber < 1 || monthNumber > 12) return null;
+  const last = new Date(year, monthNumber, 0).getDate();
+  return { from: `${month}-01`, to: `${month}-${String(last).padStart(2, "0")}` };
+}
+
 const props = defineProps<{ port: AgentPort }>();
 
 const range = ref<Window>({ kind: "days", days: DEFAULT_USAGE_DAYS });
 const customFrom = ref("");
 const customTo = ref("");
+const monthPick = ref("");
 const report = ref<UsageReport | null>(null);
 const err = ref("");
 const labels = ref<Record<string, string>>({});
@@ -35,6 +51,10 @@ const labels = ref<Record<string, string>>({});
 const query = computed<UsageQuery>(() => {
   if (range.value.kind === "today") { const day = localDay(); return { from: day, to: day }; }
   if (range.value.kind === "days") return { days: range.value.days };
+  if (range.value.kind === "month") {
+    const bounds = monthBounds(range.value.month);
+    return bounds ?? { days: DEFAULT_USAGE_DAYS };
+  }
   return { from: range.value.from, to: range.value.to };
 });
 
@@ -71,6 +91,16 @@ const openCustom = () => {
   customFrom.value ||= report.value?.from ?? "";
   customTo.value ||= report.value?.to ?? "";
   if (customFrom.value && customTo.value) range.value = { kind: "custom", from: customFrom.value, to: customTo.value };
+};
+
+const openMonth = () => {
+  monthPick.value = monthPick.value || report.value?.from.slice(0, 7) || currentMonth();
+  range.value = { kind: "month", month: monthPick.value };
+};
+
+const onMonthChange = (raw: string) => {
+  monthPick.value = raw;
+  if (monthBounds(raw)) range.value = { kind: "month", month: raw };
 };
 
 const customValid = computed(() => customFrom.value !== "" && customTo.value !== "" && customFrom.value <= customTo.value);
@@ -151,6 +181,7 @@ function exportCsv(): void {
           {{ t(label) }}
         </button>
         <button type="button" data-action="usage.range.custom" :aria-pressed="range.kind === 'custom'" @click="openCustom">{{ t("common.custom") }}</button>
+        <button type="button" data-action="usage.range.month" :aria-pressed="range.kind === 'month'" @click="openMonth">{{ t("usage.calendar_month") }}</button>
       </div>
       <span v-if="report" class="uspan">{{ `${report.from} → ${report.to}` }}</span>
       <button v-if="report" type="button" class="uexport" data-action="usage.export" @click="exportCsv">{{ t("usage.export_csv") }}</button>
@@ -161,6 +192,12 @@ function exportCsv(): void {
       <label>{{ t("usage.end_date") }}<input data-action="usage.range.end" type="date" :value="customTo" :min="customFrom || undefined" required @input="customTo = ($event.target as HTMLInputElement).value" /></label>
       <button type="submit" :disabled="!customValid">{{ t("usage.apply") }}</button>
     </form>
+
+    <label v-if="range.kind === 'month'" class="umonth">
+      {{ t("usage.choose_month") }}
+      <input data-action="usage.range.month" type="month" :value="monthPick"
+        @input="onMonthChange(($event.target as HTMLInputElement).value)" />
+    </label>
 
     <div v-if="err" class="uerr" role="alert">{{ err }}</div>
     <div v-else-if="!report" class="uwait">{{ t("usage.reading_the_records") }}</div>

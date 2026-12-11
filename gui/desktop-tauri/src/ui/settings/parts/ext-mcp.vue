@@ -6,6 +6,7 @@ import type { AgentPort, McpDraft, McpEntry, McpInstallResult, McpInstallScope, 
 import Switch from "../../Switch.vue";
 import McpRail from "../../panels/Mcp.vue";
 import { useEscape } from "../../dismiss";
+import { Exception } from "../../CapabilityScope";
 
 // standby is the ordinary state of a working server, not a lesser kind of
 // connected: its tools are in the catalog and the process starts on the first
@@ -219,6 +220,8 @@ const reveal = () => {
         </summary>
 
         <p class="peernote">{{ m.description || t("ext.this_service_does_not_describe") }}</p>
+        <Exception v-if="m.localOverride" :busy="!!busy"
+          :on-clear="() => void run(`clear:${m.name}`, () => props.port.clearMcpOverride(m.name))" />
 
         <!-- A repository's server is approved by what it launches, so the line
              it starts sits beside the switch that approves it. -->

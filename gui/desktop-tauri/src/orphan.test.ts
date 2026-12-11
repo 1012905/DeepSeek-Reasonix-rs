@@ -156,12 +156,10 @@ const KNOWN_ORPHANS = new Map<string, string>([
   // Landed with the Vue port and not yet imported by App.vue or Pane.vue.
   ["src/ui/AuthorLine.vue", "functionality inlined into settings/sections/versions.vue:59-62 (.comm-author, same key/data-action); redundant per D13"],
   ["src/ui/ChangedFilesPill.vue", "nothing imports it — The workspace's differing files as git counts them, in one place above the"],
-  ["src/ui/CompositionNewContext.ts", "nothing imports it — exports CompositionNewContext"],
   ["src/ui/InstalledLocation.vue", "nothing imports it — The market hands over an applied action"],
   ["src/ui/ListingProgress.vue", "nothing imports it — the \"reading history summaries\" note above a workspace tree, with its retry"],
   ["src/ui/MemoryProactiveRow.vue", "nothing imports it — functionality inlined into settings/parts/data-memory.vue (.lrow/.seg); redundant per D13"],
   ["src/ui/NewAnswerLine.vue", "nothing imports it — the \"new answers start here\" separator, and the anchor it exports"],
-  ["src/ui/PresetActions.vue", "nothing imports it — the expandable per-preset actions (persona, etc.) in the composition picker"],
   ["src/ui/ProcessDeck.vue", "nothing imports it — What this session has running now, one row per process"],
   ["src/ui/SessionBatch.vue", "nothing imports it — The selected rows that are still on screen"],
   ["src/ui/WorkFold.vue", "nothing imports it — One turn's intermediate work under a single line"],
