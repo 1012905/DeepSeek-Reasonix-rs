@@ -9,8 +9,9 @@ import OnboardingProject from "../OnboardingProject.vue";
 import { MockPort } from "../../port/mock";
 import { MockHub } from "../../port/mock_hub";
 import type { AgentPort } from "../../port/port";
+import { HttpError } from "../../port/port";
 import type { HubPort, TreeWorkspace } from "../../port/hub";
-import { boot, STORAGE } from "../../i18n";
+import { boot, STORAGE, t } from "../../i18n";
 
 afterEach(() => {
   cleanup();
@@ -93,6 +94,74 @@ describe("the first-run guide", () => {
     await fireEvent.click(screen.getByRole("button", { name: "返回" }));
     await screen.findByText("欢迎使用 Reasonix");
     expect(port.markWelcomed).not.toHaveBeenCalled();
+  });
+
+  it("keeps the key and the address when connecting is refused, and says what the kernel refused", async () => {
+    const { port, hub } = machine();
+    port.probeProvider = vi.fn(async () => {
+      throw new HttpError(503, "hub unavailable", { code: "hub.no_runtime_open", error: "no runtime open" });
+    });
+    render(Onboarding, { props: { hub, port, onDone: () => {}, onError: () => {} } });
+
+    await fireEvent.click(screen.getByRole("button", { name: "开始设置" }));
+    await screen.findByText("连接一个模型服务");
+    const key = document.getElementById("onb-key") as HTMLInputElement;
+    await fireEvent.update(key, "sk-test");
+    await fireEvent.click(document.querySelector('[data-action="onboarding.connect"]') as HTMLButtonElement);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain(t("kernel.no_session_is_open_yet"));
+    // The code names a state the person can change, so the move that changes it is said too.
+    expect(alert.textContent).toContain(t("onboarding.this_needs_an_open_session"));
+    // Nothing typed is thrown away, so asking again costs one press.
+    expect(key.value).toBe("sk-test");
+    const again = alert.querySelector('[data-action="onboarding.retry"]') as HTMLButtonElement;
+    expect(again, "the refusal offers a way to ask again").toBeTruthy();
+    await fireEvent.click(again);
+    expect(port.probeProvider).toHaveBeenCalledTimes(2);
+  });
+
+  it("says why the protocol list is missing instead of quietly narrowing the choice", async () => {
+    const { port, hub } = machine();
+    port.protocols = vi.fn(async () => {
+      throw new HttpError(503, "hub unavailable", { code: "hub.no_runtime_open", error: "no runtime open" });
+    });
+    render(Onboarding, { props: { hub, port, onDone: () => {}, onError: () => {} } });
+
+    await fireEvent.click(screen.getByRole("button", { name: "开始设置" }));
+    await screen.findByText("连接一个模型服务");
+    await fireEvent.update(document.getElementById("onb-key") as HTMLInputElement, "sk-test");
+    await fireEvent.click(document.querySelector('[data-action="onboarding.connect"]') as HTMLButtonElement);
+    await screen.findByText("选一个默认模型", undefined, { timeout: 5000 });
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain(t("models.the_protocol_list_could_not_be_read"));
+    const again = alert.querySelector('[data-action="onboarding.protocols-retry"]') as HTMLButtonElement;
+    expect(again, "the refusal offers a way to ask again").toBeTruthy();
+    await fireEvent.click(again);
+    expect(port.protocols).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports the kernel's own refusal when saving the default model fails, and leaves the step usable", async () => {
+    const { port, hub } = machine();
+    port.setModel = vi.fn(async () => {
+      throw new HttpError(405, "method not allowed", { code: "request.method_not_allowed", error: "method not allowed" });
+    });
+    render(Onboarding, { props: { hub, port, onDone: () => {}, onError: () => {} } });
+
+    await fireEvent.click(screen.getByRole("button", { name: "开始设置" }));
+    await screen.findByText("连接一个模型服务");
+    await fireEvent.update(document.getElementById("onb-key") as HTMLInputElement, "sk-test");
+    await fireEvent.click(document.querySelector('[data-action="onboarding.connect"]') as HTMLButtonElement);
+    await screen.findByText("选一个默认模型", undefined, { timeout: 5000 });
+    await fireEvent.click(document.querySelector('[data-action="onboarding.start"]') as HTMLButtonElement);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain(t("kernel.that_address_does_not_accept"));
+    // Not a dead end: the same step is still there to try again.
+    expect((document.querySelector('[data-action="onboarding.start"]') as HTMLButtonElement).disabled).toBe(false);
+    const again = alert.querySelector('[data-action="onboarding.retry"]') as HTMLButtonElement;
+    expect(again, "the refusal offers a way to ask again").toBeTruthy();
   });
 });
 

@@ -9,12 +9,15 @@ import { protocols, rememberProtocol } from "./core-protocol";
 import { activeKind, groupVendors } from "../../Models";
 import { KIND_LABEL } from "../../vendors";
 import { reason } from "../../../i18n/kernel";
+import { switchModel } from "../../modelswitch";
+import { pushNote } from "../../../state/toasts";
 
 // Every model source this machine holds, grouped by account rather than by
 // config row: one endpoint answering two protocols is one service to the person
 // paying for it, so the protocol is a switch on that account.
 const props = defineProps<{
   port: AgentPort;
+  home: AgentPort;
   status: SessionStatus | null;
   at?: string;
   onChanged: () => void;
@@ -72,9 +75,11 @@ const onProtocol = (account: Account, kind: string) => {
   }
   rememberProtocol(account.key, kind);
   if (same.ref === current) return;
-  p.value.port
-    .setModel(same.ref)
-    .then(() => p.value.onChanged())
+  switchModel(p.value.port, p.value.home, same.ref)
+    .then((outcome) => {
+      if (outcome === "next-session") pushNote(t("models.pick_applies_to_new_sessions"));
+      p.value.onChanged();
+    })
     .catch((e) => { failed.value = reason(e); });
 };
 

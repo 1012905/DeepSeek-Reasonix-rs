@@ -22,7 +22,7 @@ use axum::extract::{Path, Request, State};
 use axum::http::header::CONTENT_TYPE;
 use axum::http::{HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post};
 
 use crate::auth::{
@@ -30,8 +30,9 @@ use crate::auth::{
 };
 use crate::gate::{GateDecision, LoopbackGate};
 use crate::refuse::{
-    MISSING_FIELD, NO_RUNTIME_OPEN, Reason, RefuseError, SESSION_IN_USE, SESSION_OPEN_FAILED,
-    WORKSPACE_FOLDER_MISSING, WORKSPACE_NONE, not_found, refuse_response, write_err,
+    MISSING_FIELD, NO_RUNTIME_OPEN, NOT_FOUND, Reason, RefuseError, SESSION_IN_USE,
+    SESSION_OPEN_FAILED, WORKSPACE_FOLDER_MISSING, WORKSPACE_NONE, not_found, refuse_response,
+    write_err,
 };
 use crate::workspace_list::WorkspaceListContext;
 
@@ -106,7 +107,7 @@ pub(crate) struct WireLogs {
 }
 
 impl WireLogs {
-    fn for_runtime(&self, id: &str) -> Arc<crate::wirelog::WireLog> {
+    pub(crate) fn for_runtime(&self, id: &str) -> Arc<crate::wirelog::WireLog> {
         let mut logs = self.logs.lock().unwrap_or_else(|e| e.into_inner());
         logs.entry(id.to_owned())
             .or_insert_with(|| Arc::new(crate::wirelog::WireLog::new()))
@@ -212,6 +213,16 @@ pub(crate) fn build_router_with_auth(
             post(crate::workspace_list::move_or_place_workspace)
                 .fallback(method_not_allowed_response),
         )
+        .route(
+            "/tree/sessions/import-legacy",
+            post(crate::session_import::import_legacy_sessions)
+                .fallback(method_not_allowed_response),
+        )
+        .route(
+            "/tree/sessions/import-native",
+            post(crate::session_import::import_native_session)
+                .fallback(method_not_allowed_response),
+        )
         // Go's device routes are answered by the device gate; a request that
         // reached the kernel through the host's own boundary has no pairing to
         // report, which is what the page reads the 404 as (hub.go:549-550).
@@ -236,8 +247,12 @@ pub(crate) fn build_router_with_auth(
         .fallback(route_default);
 
     routes = routes.merge(crate::appearance::appearance_routes());
+    routes = routes.merge(crate::themes::themes_routes());
     routes = routes.merge(crate::provider_setup::provider_setup_routes());
     routes = routes.merge(crate::providers::providers_routes());
+    routes = routes.merge(crate::machine_settings::machine_settings_routes());
+    routes = routes.merge(crate::config_import::config_import_routes());
+    routes = routes.merge(crate::machine::machine_routes());
 
     if state.updater.is_some() {
         routes = routes.merge(crate::updater::routes::updater_routes());
@@ -449,6 +464,15 @@ fn open_refusal(err: HubRefusal) -> RefuseError {
             status: StatusCode::CONFLICT,
             reason: Reason::new(SESSION_IN_USE, prose).with_param("id", id.clone()),
         },
+        HubRefusal::CompositionUnavailable { ref id } => RefuseError::Coded {
+            status: StatusCode::CONFLICT,
+            reason: Reason::new(reasonix_contract::agentcomposition::UNAVAILABLE_CODE, prose)
+                .with_param("id", id.clone()),
+        },
+        HubRefusal::RuntimeNotFound { ref id } => RefuseError::Coded {
+            status: StatusCode::NOT_FOUND,
+            reason: Reason::new(NOT_FOUND, prose).with_param("id", id.clone()),
+        },
         HubRefusal::ResumeTranscript {
             ref path,
             ref message,
@@ -502,17 +526,16 @@ async fn open_runtime(State(state): State<RouterState>, request: Request) -> Res
     }
 }
 
-/// Go `closeRuntime`: an unknown id is a 404 `request.not_found` naming the
-/// kind. The close machine itself is a later wave; a runtime the host adopted
-/// answers the honest catch-all rather than a fake success.
+/// Go `closeRuntime`: the hub retires the runtime — the conversation is
+/// persisted, the in-flight turn cancelled, the session released for another
+/// window — and an id it does not hold is a 404 `request.not_found` naming the
+/// kind.
 async fn close_runtime(State(state): State<RouterState>, Path(id): Path<String>) -> Response {
-    if state.hub.runtimes().iter().any(|rt| rt.id == id) {
-        return write_err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &RefuseError::Plain("runtime close is not part of this build".to_owned()),
-        );
+    match state.hub.close_runtime(&id) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(HubRefusal::RuntimeNotFound { .. }) => not_found("runtime", &id),
+        Err(refusal) => write_err(StatusCode::INTERNAL_SERVER_ERROR, &open_refusal(refusal)),
     }
-    not_found("runtime", &id)
 }
 
 /// Go `h.tree`: the whole sidebar in one snapshot.
@@ -557,7 +580,12 @@ async fn route_runtime(State(state): State<RouterState>, request: Request) -> Re
         state.hub.clone(),
         &runtime,
         state.wire_logs.for_runtime(&runtime.id),
-    );
+    )
+    // Go mounts the whole `Server.routes()` under `/rt/{id}`, so a pane's own
+    // port reaches the model sources too; the window drives them through
+    // whichever port it holds, and a 404 here is a settings page that cannot
+    // add a source while a session is open.
+    .merge(crate::providers::providers_routes().with_state(state.clone()));
     // Strip the runtime prefix (Go StripPrefix): "/rt/r1/events" reaches the
     // runtime mux as "/events". The bare "/rt/r1" never gets here — the
     // hub-level routes only match the trailing-slash shapes.
@@ -629,7 +657,7 @@ fn sessions_routes(hub: Arc<Hub>, root: String) -> Router {
 /// routeDefault's `local.Server.routes().ServeHTTP(w, r)`). The nested
 /// router is bare — every hub-level middleware has already run — and its
 /// error type is infallible.
-async fn serve_mounted(router: Router, request: Request) -> Response {
+pub(crate) async fn serve_mounted(router: Router, request: Request) -> Response {
     use tower::Service as _Service;
     let mut svc: Router = router;
     std::future::poll_fn(|cx| _Service::<Request>::poll_ready(&mut svc, cx))

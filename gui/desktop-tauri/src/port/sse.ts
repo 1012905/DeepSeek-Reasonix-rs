@@ -5,6 +5,7 @@ import type { MemoryProactive, MemorySuggestion } from "./memory";
 import { HttpError, type CommitProposal, type CommitRequest, type CommitResult, type WorkspaceFile, type WorkspaceFiles } from "./port";
 import { SseTerminal } from "./sse_terminal";
 import type { StoragePlan, StorageQuery, StorageState } from "./storage";
+import type { ConfigImportPlan, ConfigImportResult, ConfigImportSources } from "./config_import";
 import type { ExecutionGraphRead, TrajectoryRead, WireEvent } from "./wire";
 import { host } from "./host";
 import { current } from "../i18n";
@@ -651,5 +652,17 @@ export class SsePort extends SseTerminal implements AgentPort {
   }
   setGoal(text: string) {
     return this.post("/goal", { goal: text });
+  }
+
+  configImportSources() {
+    return this.get<ConfigImportSources>("/config-import/sources");
+  }
+
+  configImportPlan(source: string, only: string[] = []) {
+    return this.post0<ConfigImportPlan>("/config-import/plan", { source, only });
+  }
+
+  runConfigImport(source: string, only: string[] = []) {
+    return this.post0<ConfigImportResult>("/config-import/run", { source, only });
   }
 }

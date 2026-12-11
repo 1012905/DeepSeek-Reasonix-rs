@@ -92,6 +92,32 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET"],
         path: "/appearance/wallpaper/{name}",
     },
+    // themes.go: the pack list, activation, removal, and the two pack images.
+    CensusEntry {
+        family: "hub",
+        methods: &["GET", "POST"],
+        path: "/themes",
+    },
+    CensusEntry {
+        family: "hub",
+        methods: &["POST"],
+        path: "/themes/import",
+    },
+    CensusEntry {
+        family: "hub",
+        methods: &["POST"],
+        path: "/themes/folder",
+    },
+    CensusEntry {
+        family: "hub",
+        methods: &["DELETE"],
+        path: "/themes/{id}",
+    },
+    CensusEntry {
+        family: "hub",
+        methods: &["GET"],
+        path: "/themes/{id}/{asset}",
+    },
     // model sources: catalog, list, save, probe (providers.go:42-44, 47-48)
     CensusEntry {
         family: "providers",
@@ -107,6 +133,83 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         family: "providers",
         methods: &["POST"],
         path: "/providers/probe",
+    },
+    // machine settings: the face the window's settings port falls back to on a
+    // cold start, and the machine routes it answers (hub_settings.go).
+    CensusEntry {
+        family: "machine",
+        methods: &["ANY"],
+        path: "/host/settings/{*rest}",
+    },
+    CensusEntry {
+        family: "machine",
+        methods: &["GET", "POST"],
+        path: "/welcome",
+    },
+    CensusEntry {
+        family: "machine",
+        methods: &["GET"],
+        path: "/models",
+    },
+    CensusEntry {
+        family: "machine",
+        methods: &["POST"],
+        path: "/model",
+    },
+    CensusEntry {
+        family: "machine",
+        methods: &["POST"],
+        path: "/default-model",
+    },
+    CensusEntry {
+        family: "machine",
+        methods: &["GET"],
+        path: "/config-import/sources",
+    },
+    CensusEntry {
+        family: "machine",
+        methods: &["POST"],
+        path: "/config-import/plan",
+    },
+    CensusEntry {
+        family: "machine",
+        methods: &["POST"],
+        path: "/config-import/run",
+    },
+    CensusEntry {
+        family: "providers",
+        methods: &["GET"],
+        path: "/providers/presets",
+    },
+    CensusEntry {
+        family: "providers",
+        methods: &["POST"],
+        path: "/providers/presets/install",
+    },
+    CensusEntry {
+        family: "providers",
+        methods: &["POST"],
+        path: "/providers/edit",
+    },
+    CensusEntry {
+        family: "providers",
+        methods: &["POST"],
+        path: "/providers/remove",
+    },
+    CensusEntry {
+        family: "providers",
+        methods: &["POST"],
+        path: "/providers/display-name",
+    },
+    CensusEntry {
+        family: "providers",
+        methods: &["POST"],
+        path: "/providers/check",
+    },
+    CensusEntry {
+        family: "providers",
+        methods: &["GET", "POST"],
+        path: "/providers/health/settings",
     },
     // tree (hub_tree.go:30, 34-36)
     CensusEntry {
@@ -128,6 +231,16 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         family: "tree",
         methods: &["POST"],
         path: "/tree/workspaces/move",
+    },
+    CensusEntry {
+        family: "tree",
+        methods: &["POST"],
+        path: "/tree/sessions/import-legacy",
+    },
+    CensusEntry {
+        family: "tree",
+        methods: &["POST"],
+        path: "/tree/sessions/import-native",
     },
     // per-runtime session list (sessions_list.go)
     CensusEntry {
@@ -366,20 +479,21 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: ten families, forty-five mounted
+        // The matrix this wave freezes: twelve families, sixty-seven mounted
         // registrations. New families land here as their runtime slices do.
         assert_eq!(
             counts,
             vec![
                 ("commands", 6),
                 ("events", 2),
-                ("hub", 12),
+                ("hub", 17),
+                ("machine", 8),
                 ("memory", 4),
-                ("providers", 3),
+                ("providers", 10),
                 ("readmodels", 4),
                 ("sessions", 1),
                 ("status", 1),
-                ("tree", 4),
+                ("tree", 6),
                 ("update", 6),
                 ("wirelog", 2),
             ]

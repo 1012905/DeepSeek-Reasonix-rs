@@ -370,6 +370,72 @@ mod tests {
     }
 
     #[test]
+    fn every_desktop_key_the_loader_decodes_survives_a_patch_save() {
+        let (_dir, home) = scratch(".savedesktop");
+        let binding = binding(&home);
+        let path = binding.user_config_path();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "# hand written\n").unwrap();
+
+        let mut cfg = Config::load_for_edit(&path);
+        {
+            let d = &mut cfg.desktop;
+            d.telemetry = Some(false);
+            d.metrics = Some(true);
+            d.check_updates = Some(false);
+            d.tray = "off".to_owned();
+            d.language = "zh".to_owned();
+            d.currency = "CNY".to_owned();
+            d.theme = "dark".to_owned();
+            d.theme_style = "aurora".to_owned();
+            d.theme_pack = "pack-1".to_owned();
+            d.terminal_theme = "light".to_owned();
+            d.close_behavior = "quit".to_owned();
+            d.display_mode = "compact".to_owned();
+            d.conversation_width = "full".to_owned();
+            d.status_bar_style = "icon".to_owned();
+            d.status_bar_items = vec!["cost".to_owned(), "model".to_owned()];
+            d.default_tool_approval_mode = "ask".to_owned();
+            d.update_channel = "stable".to_owned();
+            d.update_mode = "notify".to_owned();
+            d.pinned_version = "1.2.3".to_owned();
+            d.reasoning_display_mode = "compact".to_owned();
+            d.external_opener = "open -a Firefox".to_owned();
+            d.editor = "code".to_owned();
+            d.expand_thinking = true;
+            d.provider_health_checks = true;
+            d.session_ref_tokens = 4096;
+            d.provider_access = Some(vec!["relay".to_owned()]);
+            d.surface_slots
+                .insert("plugin-a:surface-b".to_owned(), "placed".to_owned());
+            d.welcomed = true;
+        }
+        cfg.save_to_in(&binding, &path).expect("desktop save");
+
+        let reloaded = Config::load_for_edit(&path);
+        assert_eq!(reloaded.desktop, cfg.desktop);
+    }
+
+    #[test]
+    fn a_welcome_flag_set_in_memory_reaches_the_patched_file() {
+        let (_dir, home) = scratch(".savewelcome");
+        let binding = binding(&home);
+        let path = binding.user_config_path();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            &path,
+            "[[providers]]\nname = \"p1\"\nkind = \"relay\"\nbase_url = \"https://relay.example\"\nmodels = [\"m1\"]\n",
+        )
+        .unwrap();
+
+        let mut cfg = Config::load_for_edit(&path);
+        cfg.desktop.welcomed = true;
+        cfg.save_to_in(&binding, &path).expect("welcome save");
+
+        assert!(Config::load_for_edit(&path).desktop.welcomed);
+    }
+
+    #[test]
     fn a_recovered_snapshot_refuses_to_overwrite_the_broken_original() {
         let (_dir, home) = scratch(".saverecovered");
         let binding = binding(&home);

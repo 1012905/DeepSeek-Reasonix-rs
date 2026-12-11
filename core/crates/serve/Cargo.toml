@@ -24,6 +24,8 @@ reasonix-session = { workspace = true }
 reasonix-provider = { workspace = true }
 # The remembered project list and its locked store (Go state/workspacelist).
 reasonix-state = { workspace = true }
+# The theme pack library the /themes family reads (internal/ext/theme).
+reasonix-ext = { workspace = true }
 axum = { workspace = true }
 base64 = { workspace = true }
 bcrypt = { workspace = true }

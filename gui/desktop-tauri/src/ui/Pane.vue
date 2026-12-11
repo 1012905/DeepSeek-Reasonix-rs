@@ -56,6 +56,7 @@ export type { PaneReport };
 interface PaneProps {
   port: import("../port/port").AgentPort;
   hub?: Pick<HubPort, "openWith" | "openWithTargets">;
+  home?: Pick<import("../port/port").AgentPort, "setDefaultModel">;
   rt: RuntimeView;
   title: string;
   active: boolean;
@@ -545,6 +546,7 @@ export default defineComponent((props: PaneProps) => {
     h("div", { class: "compose", "data-rise": undefined, hidden: view.value !== "flow" }, [
       h(Composer, {
         port: props.port,
+        home: props.home,
         status: status.value,
         running: running.value,
         queued: waiting(queueActions.queue.value).length > 0,
@@ -580,7 +582,7 @@ export default defineComponent((props: PaneProps) => {
 }, {
   name: "Pane",
   props: [
-    "port", "hub", "rt", "title", "active", "sideHost", "side", "onFocus", "onReport", "visible",
+    "port", "home", "hub", "rt", "title", "active", "sideHost", "side", "onFocus", "onReport", "visible",
     "onSessionChanged", "onTurnDone", "pulse", "findPulse", "findTogglePulse", "filesPulse", "terminalPulse",
     "viewRequest", "sessionRef", "onSettings", "onFeedback", "onOpenSession", "needsProject",
     "onOpenProject", "onKeepHere", "connect", "theme", "dockW", "dockMax", "onDockW",

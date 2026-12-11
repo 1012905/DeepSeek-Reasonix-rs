@@ -95,7 +95,10 @@ fn press(app: &AppHandle) {
         let minimized = window.is_minimized().unwrap_or(false);
         let focused = window.is_focused().unwrap_or(false);
         if visible && !minimized && focused {
-            let _ = window.hide();
+            // Minimized, never hidden: this shell has no tray, so a hidden
+            // window leaves nothing on screen or in the taskbar to bring it
+            // back with, while the host keeps the profile lock.
+            let _ = window.minimize();
             return;
         }
     }
