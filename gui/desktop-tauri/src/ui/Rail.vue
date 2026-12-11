@@ -221,12 +221,12 @@ const run = computed(() => opened.value !== null ? view.value[opened.value] : un
       type="button"
       class="srail-earlier"
       data-action="history.more"
-      :aria-label="t('chat.n_more_messages_before_these', { n: earlier })"
+      :aria-label="t('chat.n_more_messages_before_these', { n: earlier ?? 0 })"
       @click="onLoadEarlier?.()"
     >
       <StudioIcon name="arrow" />
-      {{ earlier }}
-      <span class="srail-tip" aria-hidden="true">{{ t("chat.n_more_messages_before_these", { n: earlier }) }}</span>
+      {{ earlier ?? 0 }}
+      <span class="srail-tip" aria-hidden="true">{{ t("chat.n_more_messages_before_these", { n: earlier ?? 0 }) }}</span>
     </button>
     <nav
       class="srail"

@@ -546,7 +546,7 @@ const workspaceName = (workspace: { name: string; root: string }) => workspace.n
         :position="props.tree.findIndex((w) => w.root === menuWorkspace!.root)"
         :total="props.tree.length"
         :hub="props.hub"
-        :reload="() => Promise.resolve(props.reload())"
+        :reload="async () => props.reload()"
         :on-archive="() => take(archiveWorkspaceTarget)"
         :on-error="props.onError"
         @close="closeMenu()"

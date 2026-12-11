@@ -1,5 +1,5 @@
 <script lang="ts">
-import { defineComponent, h, type VNodeChild } from "vue";
+import { defineComponent, h, type PropType, type VNodeChild } from "vue";
 import type { ExtensionViewNode } from "../../../port/wire";
 import type { SurfaceRuntime } from "./runtime";
 import SurfaceKit from "../SurfaceKit.vue";
@@ -106,7 +106,7 @@ export default defineComponent({
     disabled: { type: Boolean, default: true },
     inputs: { type: Boolean, default: false },
     actionDisabled: { type: Boolean, default: false },
-    onAction: { type: Function as () => ((id: string) => void) | undefined, default: undefined },
+    onAction: { type: Function as PropType<((id: string) => void) | undefined>, default: undefined },
   },
   emits: ["change"],
   setup(props, { emit }) {

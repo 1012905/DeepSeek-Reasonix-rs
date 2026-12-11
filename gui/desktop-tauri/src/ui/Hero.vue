@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { t } from "../i18n";
 import { SymbolMark } from "./RMark.vue";
-import StudioIcon from "./StudioIcon.vue";
 
 const props = defineProps<{
   needsProject: boolean;

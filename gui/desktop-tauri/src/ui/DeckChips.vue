@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { t } from "../i18n";
 import { reason } from "../i18n/kernel";
 import type { JobEntry, JobOutput } from "../port/port";
 import type { ProcessEntry } from "../port/process";
 import StudioIcon from "./StudioIcon.vue";
 import AgentDeck from "./AgentDeck.vue";
-import { AgentRunOpener } from "./cards/SubagentGroup.vue";
 import JobDeck from "./JobDeck.vue";
 import ProcessDeck from "./ProcessDeck.vue";
 import { agentsIn } from "./panels/derive";
@@ -70,6 +69,7 @@ watch(() => props.open, (val) => {
 });
 
 const agentsBox = ref<HTMLDivElement | null>(null);
+void agentsBox;
 </script>
 
 <template>
@@ -92,7 +92,7 @@ const agentsBox = ref<HTMLDivElement | null>(null);
         <span>{{ liveAgents ? t("subagent.subagents_running") : t("subagent.subagents_all_finished") }}</span>
       </button>
       <div class="studio-deck-pop" role="dialog" :aria-label="t('common.subagents')">
-        <AgentDeck :tasks="tasks" :on-stop="onStopCall" :on-open="(id) => { shut(); void openTask(id); }" />
+        <AgentDeck :tasks="tasks" :on-stop="onStopCall" :on-open="(id: string) => { shut(); void openTask(id); }" />
       </div>
     </div>
     <div v-if="onReadProcesses" class="studio-deck-anchor" :data-open="open === 'processes' ? '' : undefined">
@@ -137,7 +137,7 @@ const agentsBox = ref<HTMLDivElement | null>(null);
           :jobs="jobs"
           :on-cancel="onCancelJob"
           :on-clear="onClearJobs"
-          :on-view="(onOpenJob || onReadJob) ? (id) => { shut(); const job = jobs.find((j) => j.id === id); if (onOpenJob && job) onOpenJob(job); else viewingJob = id; } : undefined"
+          :on-view="(onOpenJob || onReadJob) ? (id: string) => { shut(); const job = jobs.find((j) => j.id === id); if (onOpenJob && job) onOpenJob(job); else viewingJob = id; } : undefined"
         />
       </div>
     </div>

@@ -5,11 +5,11 @@ import type { ApprovalMode } from "../port/port";
 import { approvalName } from "./approvals";
 import { useDismiss } from "./dismiss";
 import { chord } from "./keys";
-import { useDestinations, type Mark } from "./navdest";
+import { useDestinations } from "./navdest";
 import { pinToViewport, beside } from "./place";
 import UpdateDot from "./UpdateDot.vue";
 import { MASK, useHidesAmounts } from "./wallet";
-import StudioIcon from "./StudioIcon.vue";
+import StudioIcon, { type StudioIconName } from "./StudioIcon.vue";
 
 const props = defineProps<{
   wallet?: string;
@@ -115,7 +115,7 @@ const walletTitle = computed(() => t("session.sidebar_shortcuts"));
         :title="`${t('common.settings')} ${chord(',')}`"
         @click="settings"
       >
-        <StudioIcon :name="ICONS.usage && 'settings'" />
+        <StudioIcon name="settings" />
         <span>{{ t("common.settings") }}</span>
         <UpdateDot />
       </button>
@@ -160,7 +160,7 @@ const walletTitle = computed(() => t("session.sidebar_shortcuts"));
           :aria-label="reading(mark) ? `${t(labelKey)} · ${reading(mark)}` : t(labelKey)"
           @click="pick(mark, section)"
         >
-          <StudioIcon :name="ICONS[mark] ?? 'usage'" />
+          <StudioIcon :name="(ICONS[mark] ?? 'usage') as StudioIconName" />
           <span>{{ t(labelKey) }}</span>
           <small v-if="reading(mark)">{{ reading(mark) }}</small>
         </button>

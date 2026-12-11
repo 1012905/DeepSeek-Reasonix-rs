@@ -167,7 +167,7 @@ function elapsedSince(since: number) {
     role="complementary"
     :aria-label="t('composer.side_question')"
     data-action-keydown="side.close"
-    @keydown="(e) => { if (e.key !== 'Escape' || e.nativeEvent?.isComposing) return; e.stopPropagation(); close(); }"
+    @keydown="(e) => { if (e.key !== 'Escape' || e.isComposing) return; e.stopPropagation(); close(); }"
   >
     <header>
       <StudioIcon name="chat" />
@@ -271,7 +271,7 @@ function elapsedSince(since: number) {
           :placeholder="t('composer.ask')"
           @change="(e) => draft = (e.target as HTMLTextAreaElement).value"
           @keydown="(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !(e as KeyboardEvent & { nativeEvent?: Event }).nativeEvent?.isComposing) {
+            if (e.key === 'Enter' && !e.shiftKey && !(e as KeyboardEvent).isComposing) {
               e.preventDefault();
               void send();
             }

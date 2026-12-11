@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from "vue";
-import { t } from "../i18n";
+import { t } from "../../i18n";
 
 const props = defineProps<{
   title: string;
