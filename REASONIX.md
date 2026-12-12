@@ -79,7 +79,7 @@ Every local build points `CARGO_TARGET_DIR` at a bucket under `%TEMP%`: `rt-shar
 Rust-heavy lanes compile at the same time. Three buckets is the ceiling; a fourth means the lanes serialize instead. No `target/` directory ever lives inside a
 worktree, and the frontend toolchain (pnpm, vite, vitest) gets no bucket at all.
 
-A bucket stays at or under 15 GB. `[profile.dev]` and `[profile.test]` set `debug = 0` in the root manifest for this reason; when a panic stack needs line numbers
+A bucket stays at or under 25 GB. `[profile.dev]` and `[profile.test]` set `debug = 0` in the root manifest for this reason; when a panic stack needs line numbers
 for one run, pass `-Cdebuginfo=1` through `RUSTFLAGS` for that run rather than re-enabling debug info for everyone.
 
 Local lanes set `CARGO_INCREMENTAL=0` inside a bucket, except the single lane actively editing code, which may keep incremental on in the main bucket. A cargo lock
