@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onScopeDispose, onMounted, ref, watch, watchEffect, nextTick, computed } from "vue";
+import { ref, watch, watchEffect, nextTick, computed } from "vue";
 import { t } from "../i18n";
 import { currentStep, stepDone, stepLabel, type PlanStep } from "../state/session";
 import { onPlanProgressChange, showsPlanProgress } from "../state/prefs";

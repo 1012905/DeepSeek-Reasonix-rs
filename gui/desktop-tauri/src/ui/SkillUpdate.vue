@@ -97,7 +97,7 @@ const apply = async () => {
           <summary class="cand-hd">
             <StudioIcon :name="ICON[c.kind]" />
             <span class="nm">{{ c.path }}</span>
-            <span class="meta">{{ t(c.kind === 'added' ? 'ext.added' : c.kind === 'removed' ? 'common.delete' : 'ext.changed') }}</span>
+            <span class="cand-kind">{{ t(c.kind === 'added' ? 'ext.added' : c.kind === 'removed' ? 'common.delete' : 'ext.changed') }}</span>
           </summary>
           <div v-if="c.truncated" class="why">{{ t("ext.this_file_is_too_large", { path: plan.source }) }}</div>
           <div v-else-if="c.binary" class="why">{{ t("ext.not_a_text_file_so") }}</div>

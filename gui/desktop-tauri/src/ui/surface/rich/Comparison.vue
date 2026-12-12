@@ -3,7 +3,6 @@ import { computed, ref } from "vue";
 import { t } from "../../../i18n";
 import type { RichInputProps } from "./Workspace.vue";
 import Workspace from "./Workspace.vue";
-import SurfaceKit from "../SurfaceKit.vue";
 
 const props = defineProps<RichInputProps>();
 

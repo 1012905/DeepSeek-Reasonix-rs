@@ -1,5 +1,5 @@
 <script lang="ts">
-import { computed, defineComponent, h } from "vue";
+import { computed, defineComponent, h, type PropType } from "vue";
 import { t } from "../../i18n";
 import type { Item } from "../../state/session";
 import { parseSurface } from "./spec";
@@ -35,7 +35,7 @@ export default defineComponent({
   name: "SurfaceCard",
   props: {
     item: { type: Object as () => Extract<Item, { t: "ask" }>, required: true },
-    onAnswer: { type: Function as () => (itemId: string, id: string, answers: { questionId: string; selected: string[]; value?: Record<string, unknown> }[]) => Promise<void>, required: true },
+    onAnswer: { type: Function as PropType<(itemId: string, id: string, answers: { questionId: string; selected: string[]; value?: Record<string, unknown> }[]) => Promise<void>>, required: true },
   },
   setup(props) {
     const spec = computed(() => parseSurface(props.item.ask.questions[0]?.surface));

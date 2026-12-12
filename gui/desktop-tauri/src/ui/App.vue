@@ -68,6 +68,7 @@ interface Props {
 export default defineComponent((props: Props) => {
   const runtimes = ref<RuntimeView[]>([]);
   const tree = ref<TreeWorkspace[]>([]);
+  const onlineCount = ref(0);
   const active = ref(savedActivePane());
   const sw = useSessionSwitch();
   const flights = new Map<string, ReturnType<HubPort["open"]>>();
@@ -273,6 +274,9 @@ export default defineComponent((props: Props) => {
       if (!list.some((rt) => rt.id === active.value)) active.value = list[0]?.id ?? "";
       busy.value = false;
       markSettled();
+      void props.hub.remoteHosts().then((hosts) => {
+        if (hosts) onlineCount.value = hosts.filter((h) => h.status === "connected" || h.status === "degraded").length;
+      }).catch(() => {});
     } catch (e) {
       busy.value = false;
       markSettled();
@@ -607,7 +611,7 @@ export default defineComponent((props: Props) => {
           feedbackUnread: feedbackUnread.value,
           shown: true,
         }),
-        h("aside", { class: "rail", hidden: !rail.value, "aria-label": t("app.workspaces") }, [
+        h("aside", { class: "rail", inert: !rail.value ? true : undefined, hidden: !rail.value, "aria-label": t("app.workspaces") }, [
           h(Sidebar, {
             hub: props.hub,
             tree: viewed.tree.value,
@@ -631,6 +635,10 @@ export default defineComponent((props: Props) => {
             onOpenSettings: openSettings,
             onOpenRemotes: openRemotes,
             onError: fail,
+            wallet: report.value.wallet || undefined,
+            approval: report.value.status?.toolApprovalMode,
+            online: onlineCount.value,
+            onFiles: openFiles,
           }),
         ]),
         h(Gutter, {

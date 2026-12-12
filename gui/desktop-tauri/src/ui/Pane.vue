@@ -58,6 +58,7 @@ import RunLine from "./RunLine.vue";
 import MeterRail from "./MeterRail.vue";
 import StallBar, { type StallAction } from "./StallBar.vue";
 import PlanFold from "./PlanFold.vue";
+import AgentCompositionPicker from "./AgentCompositionPicker.vue";
 
 export type { PaneReport };
 
@@ -422,10 +423,10 @@ export default defineComponent((props: PaneProps) => {
 
   const onStallAct = (action: StallAction) => {
     if (action === "stop") void props.port.cancel().then(refreshStatus, (e: unknown) => fail(e, "stall"));
-    else if (action === "mute") dispatch({ kind: "__stall_mute" } as SessionEvent);
-    else if (action === "dismiss") dispatch({ kind: "__stall_dismiss" } as SessionEvent);
+    else if (action === "mute") dispatch({ kind: "__stall_mute" } as unknown as SessionEvent);
+    else if (action === "dismiss") dispatch({ kind: "__stall_dismiss" } as unknown as SessionEvent);
     else if (action === "continue") {
-      dispatch({ kind: "__stall_dismiss" } as SessionEvent);
+      dispatch({ kind: "__stall_dismiss" } as unknown as SessionEvent);
       void submit("");
     }
   };
@@ -605,6 +606,17 @@ export default defineComponent((props: PaneProps) => {
         running: running.value,
         paused: blocked.value,
       }),
+      h("div", { class: "compose-context" }, [
+        h(AgentCompositionPicker, {
+          port: props.port,
+          binding: status.value?.agentComposition ?? null,
+          locked: status.value?.agentCompositionLocked,
+          running: running.value,
+          onChanged: refreshStatus,
+          onSettings: () => props.onSettings("persona"),
+          onError: (e: unknown) => fail(e, "composition"),
+        }),
+      ]),
       h(Composer, {
         port: props.port,
         home: props.home,

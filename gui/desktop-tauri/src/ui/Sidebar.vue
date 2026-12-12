@@ -23,6 +23,8 @@ import WorkspaceGroup from "./sidebar/WorkspaceGroup.vue";
 import RecentSessions from "./sidebar/RecentSessions.vue";
 import ContentMatches from "./sidebar/ContentMatches.vue";
 import Palette, { type Command } from "./sidebar/Palette.vue";
+import SidebarTools from "./SidebarTools.vue";
+import UpdateNotice from "./UpdateNotice.vue";
 import {
   SCOPES,
   SCOPE_KEY,
@@ -40,7 +42,6 @@ import {
 import { useSessionMove } from "./useSessionMove";
 import { useSessionMoveTo } from "./useSessionMoveTo";
 import MoveSessionDialog from "./MoveSessionDialog.vue";
-import UpdateNotice from "./UpdateNotice.vue";
 import { saveSessionFile } from "./sessionExport";
 import { sessionInfoText } from "./sessionInfo";
 import { copyText } from "./CopyButton.vue";
@@ -507,8 +508,7 @@ const workspaceName = (workspace: { name: string; root: string }) => workspace.n
     </div>
 
     <Teleport to="body">
-      <SessionMenu
-        v-if="menuSession"
+      <SessionMenu        v-if="menuSession"
         ref="sessionMenu"
         :label="rowLabel(menuSession)"
         :path="menuSession.path"
@@ -546,7 +546,7 @@ const workspaceName = (workspace: { name: string; root: string }) => workspace.n
         :position="props.tree.findIndex((w) => w.root === menuWorkspace!.root)"
         :total="props.tree.length"
         :hub="props.hub"
-        :reload="() => Promise.resolve(props.reload())"
+        :reload="async () => props.reload()"
         :on-archive="() => take(archiveWorkspaceTarget)"
         :on-error="props.onError"
         @close="closeMenu()"
@@ -570,5 +570,13 @@ const workspaceName = (workspace: { name: string; root: string }) => workspace.n
       :on-close="() => { recentOpen = false; }"
     />
     <UpdateNotice v-if="onOpenSettings" :on-open="() => onOpenSettings?.('versions')" />
+    <SidebarTools
+      v-if="onOpenSettings"
+      :wallet="wallet"
+      :approval="approval"
+      :online="online"
+      :on-settings="(section) => onOpenSettings?.(section)"
+      :on-files="onFiles"
+    />
   </aside>
 </template>
