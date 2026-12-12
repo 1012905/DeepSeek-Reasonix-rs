@@ -1,0 +1,28 @@
+[agent]
+command = "./reasonix-rs.exe"
+args = ["acp"]
+cwd = "."
+env = { REASONIX_RS_HOME = "." }
+
+[timeouts]
+create_ms = 15000
+set_ms = 15000
+shutdown_grace_ms = 3000
+
+[limits]
+max_concurrent_turns = 1
+
+[capabilities]
+# 内核未接线：session/set_model、steer/inbox、goal、info/mcpServers/mcpStatus、
+# reloadExtensions/submitForm。保留 prompt.delivery，否则连 prompt 都会被拦。
+disable = [
+    "models.list",
+    "models.switch",
+    "models.effort",
+    "agents.list",
+    "agents.switch",
+    "tasks.todos",
+]
+
+[title]
+sync = false

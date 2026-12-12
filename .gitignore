@@ -65,6 +65,8 @@ scripts/official-theme-art/__pycache__/
 # (on Windows, every rebuild while Studio is open).
 *.exe
 *.exe~
+# tui/ is a vendored distribution (ADR 0003); its executables are tracked.
+!tui/**/*.exe
 
 # Rust build artifacts (core/crates/ workspace); Cargo.lock stays committed.
 /target/
