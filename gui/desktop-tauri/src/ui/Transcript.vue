@@ -34,6 +34,8 @@ import SubagentGroup, { workLanes } from "./cards/SubagentGroup.vue";
 import { revealNested } from "./cards/nestreveal";
 import BroughtResults from "./BroughtResults.vue";
 import StudioIcon from "./StudioIcon.vue";
+import Rail from "./Rail.vue";
+import { railMarks, type RailMark } from "./railmarks";
 import type { HistoryPaging } from "./useHistoryPages";
 import { DEFAULT_ROW_PX, windowFor } from "./virtual_window";
 
@@ -114,6 +116,9 @@ export default defineComponent((props: Props) => {
   const owed = computed(() => new Set(props.entering));
 
   const fold = computed(() => compactionFold(props.items));
+  const marks = computed<RailMark[]>(() =>
+    railMarks(props.items, (id) => props.checkpoints.get(id)?.files ?? 0),
+  );
   const morePages = computed(() => props.historyPaging?.hasMore.value ?? false);
   const pageBusy = computed(() => props.historyPaging?.busy.value ?? false);
   const pageFailed = computed(() => props.historyPaging?.failed.value ?? false);
@@ -449,6 +454,23 @@ export default defineComponent((props: Props) => {
         flow,
         active: !props.hidden,
         onJump: jumpToward,
+      }),
+      h(Rail, {
+        marks: marks.value,
+        total: props.items.length,
+        scroll: props.scroll,
+        flow,
+        scope: props.scope ?? "",
+        bound: !props.hidden,
+        earlier: props.historyPaging?.earlier.value ?? 0,
+        onLoadEarlier: props.historyPaging?.hasMore.value ? () => { void paging?.more().catch(() => {}); } : undefined,
+        onJump: (mark: RailMark) => {
+          const root = props.scroll.value;
+          const inner = flow.value;
+          if (!root || !inner) return;
+          const own = inner.querySelector<HTMLElement>(`[data-item="${CSS.escape(mark.id)}"]`);
+          own?.scrollIntoView({ block: "center" });
+        },
       }),
     ]);
   };
