@@ -422,10 +422,10 @@ export default defineComponent((props: PaneProps) => {
 
   const onStallAct = (action: StallAction) => {
     if (action === "stop") void props.port.cancel().then(refreshStatus, (e: unknown) => fail(e, "stall"));
-    else if (action === "mute") dispatch({ kind: "__stall_mute" } as SessionEvent);
-    else if (action === "dismiss") dispatch({ kind: "__stall_dismiss" } as SessionEvent);
+    else if (action === "mute") dispatch({ kind: "__stall_mute" } as unknown as SessionEvent);
+    else if (action === "dismiss") dispatch({ kind: "__stall_dismiss" } as unknown as SessionEvent);
     else if (action === "continue") {
-      dispatch({ kind: "__stall_dismiss" } as SessionEvent);
+      dispatch({ kind: "__stall_dismiss" } as unknown as SessionEvent);
       void submit("");
     }
   };

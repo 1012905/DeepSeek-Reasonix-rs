@@ -16,6 +16,10 @@ export interface SessionRowProps {
   opening?: boolean;
   /** The search word, so the matching part of the title is marked. */
   needle: string;
+  /** Last active timestamp (ms since epoch). */
+  at?: number;
+  /** Running state: "running" = mid-turn, "halt" = waiting for input. */
+  run?: "running" | "halt";
   onOpen: (path: string) => void;
   onRename?: (path: string, title: string) => void;
   onArchive?: (path: string) => void;
@@ -32,6 +36,27 @@ import Hit from "../Hit.vue";
 import { LeadDot } from "../UnreadMark.vue";
 
 const props = defineProps<SessionRowProps>();
+
+const DAY = 86_400_000;
+
+function ageWord(at: number, now: number): string {
+  const gap = now - at;
+  if (gap < 60_000) return t("common.just_now");
+  if (gap < 3_600_000) return t("common.n_min", { n: Math.floor(gap / 60_000) });
+  const day = (ms: number) => new Date(ms).setHours(0, 0, 0, 0);
+  if (day(now) === day(at)) return t("common.n_h", { n: Math.floor(gap / 3_600_000) });
+  if (day(now) - day(at) === DAY) return t("common.yesterday");
+  const d = new Date(at);
+  return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+const ageDate = computed(() => {
+  const at = props.at;
+  if (!at) return null;
+  const d = new Date(at);
+  return Number.isFinite(d.valueOf()) ? d : null;
+});
+
 
 const row = ref<HTMLElement | null>(null);
 const editing = ref(false);
@@ -136,6 +161,8 @@ function onContext(event: MouseEvent) {
       <em v-if="archived" class="sessarch">{{ t("common.archived") }}</em>
     </span>
     <span v-if="pinned" class="ds-pin" :aria-label="t('common.pinned')"><StudioIcon name="pin" /></span>
+    <span v-if="run === 'running' || run === 'halt'" class="sessword ds-meta" :data-run="run">{{ t(run === "running" ? "common.running" : "session.needs_you") }}</span>
+    <time v-else-if="ageDate && !active" class="sessage ds-meta" :datetime="ageDate.toISOString()" :title="ageDate.toLocaleString()">{{ ageWord(at!, Date.now()) }}</time>
     <span v-if="acts" class="sessquick" :aria-label="t('session.session_row_buttons')">
       <button
         v-if="onRename"

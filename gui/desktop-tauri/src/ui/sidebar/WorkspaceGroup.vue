@@ -151,6 +151,7 @@ function onContext(event: MouseEvent) {
           :archived="!!row.archived"
           :pinned="!!row.pinned"
           :isolated="row.isolated"
+          :at="row.lastActiveAt"
           :needle="needle"
           :on-open="onOpen"
           :on-rename="onRename"
