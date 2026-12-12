@@ -164,8 +164,6 @@ const KNOWN_ORPHANS = new Map<string, string>([
   ["src/ui/SessionBatch.vue", "nothing imports it — The selected rows that are still on screen"],
   ["src/ui/WorkFold.vue", "nothing imports it — One turn's intermediate work under a single line"],
   ["src/ui/WsMark.vue", "nothing imports it — the folder chevron a workspace row draws, open/tri-state driving it"],
-  // Rail geometry helpers carried by this branch; only the nav branch wires them.
-  ["src/ui/railgeom.ts", "nothing imports it here — One drawn thing on the message rail"],
   // Nav/sidebar parity additions — wired from Pane.vue / Sidebar.vue via this branch but not yet merged upstream.
   ["src/ui/AgentDeck.vue", "nothing imports it outside this branch — the subagent deck list, waiting for Pane.vue to hold it"],
   ["src/ui/DeckChips.vue", "nothing imports it outside this branch — deck chip bar waiting for Pane.vue toolbar"],
