@@ -2,7 +2,7 @@
 owner: @SivanCola
 backup: @esengine
 status: active
-reviewed: 2026-11-30
+reviewed: 2026-12-11
 ---
 
 
@@ -20,6 +20,8 @@ Studio runs as two processes:
 - **The Electron shell** — `desktop/electron`. Preserved unchanged (AGENTS.md §1.2). It spawns the host, parses the handshake, arms the credential as a cookie before any page load, loads the page from the origin, and reads act lines from the host's stdout.
 
 The handshake is the whole trust boundary. The host serves only on `127.0.0.1`; the only way in is the token printed on stdout. No configuration value contributes to the credential (§4.2), and a user-configured serve token does not open this gate.
+
+Multi-client access is frozen in `docs/host-control.md`: it adds a local control channel authenticated by OS peer credentials and per-client scoped tokens. The stdout token remains the bootstrap credential for the spawning shell.
 
 Everything in §1–§6 is implemented by the Rust host binary. §7 records what the unchanged Electron shell does with the host's output — acceptance constraints the Rust host must satisfy, not code to rewrite.
 
@@ -77,6 +79,8 @@ Boot phases log as `boot.<name>` (e.g. `boot.sessions`). Phase order: `page`, `c
 `parentLease(f *os.File)` classifies stdin: only a named pipe or a socket counts (Node/libuv hands a child's stdio a socketpair). A terminal, a regular file, or `/dev/null` is not a lease; the host then runs unsupervised (no watchdog). Tests: `TestOnlyAPipeIsAParentLease`, `TestASocketpairIsAParentLease` (unix).
 
 When a lease exists, a goroutine copies it to `io.Discard`; when the copy returns (EOF — the parent closed its end), the host stops serving. The lease is a pipe or socket held open by the parent: closing it is how the shell says "time to go", identically on every platform. Test: `TestRunServesUntilTheParentLetsGo` — lease close ends in a clean exit 0 with the port released.
+
+Under `docs/host-control.md`, this is the parent's lease only. Other clients hold independent leases; EOF on stdin releases the parent's lease and stops the host only when no other lease remains.
 
 ### 1.6 Crash and fatal logs
 
@@ -196,7 +200,7 @@ Prints `instanceid.Current()` to stdout and exits 0. One data home is one Studio
 
 - `Prefix` = `io.reasonix.studio`.
 - `For(home)`: trim the home; empty → the bare prefix. Canonicalize through the lease-path canonicalizer at `<home>/.reasonix-home.identity` (a home below a link, or one that does not exist yet, still names the physical directory), then `sha256(filepath.Clean(root))[:8]` hex → `io.reasonix.studio.<16 hex>`.
-- A different `REASONIX_HOME` is a different instance — the way to run two Studios side by side. Which shell holds the window is not part of the identity; the home is.
+- A different home (`REASONIX_RS_HOME` in this build; the legacy `REASONIX_HOME` is not read) is a different instance — the way to run two Studios side by side. Which shell holds the window is not part of the identity; the home is.
 
 The shell runs this mode synchronously (10 s timeout) to scope its Electron profile and single-instance lock (§7.4); a failure there yields an empty identity, so a launch that is going to fail anyway is not misreported as "already running".
 

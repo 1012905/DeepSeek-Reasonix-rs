@@ -341,7 +341,9 @@ const MODS_KEYS: &[&str] = &[
     "submit_bytes",
 ];
 
-const NETWORK_KEYS: &[&str] = &["dns", "doh"];
+const NETWORK_KEYS: &[&str] = &["dns", "doh", "proxy_mode", "proxy_url", "no_proxy", "proxy"];
+
+const NETWORK_PROXY_KEYS: &[&str] = &["type", "server", "port", "username", "password"];
 
 /// The declared `[network]` keys, for an import that has to name a field it
 /// drops. The registry stays the one place the schema is spelled.
@@ -530,6 +532,7 @@ pub fn known_keys_at(path: &TomlPath) -> Option<&'static [&'static str]> {
         ["permissions"] => Some(PERMISSIONS_KEYS),
         ["sandbox"] => Some(SANDBOX_KEYS),
         ["network"] => Some(NETWORK_KEYS),
+        ["network", "proxy"] => Some(NETWORK_PROXY_KEYS),
         ["environment"] => Some(ENVIRONMENT_KEYS),
         ["plugins"] => Some(PLUGIN_KEYS),
         ["skills"] => Some(SKILLS_KEYS),

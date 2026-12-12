@@ -93,6 +93,8 @@ impl MockService {
         AccountSetup {
             service_url: self.base.clone(),
             token_path: dir.join(TOKEN_FILE_NAME),
+            proxy: None,
+            proxy_problem: None,
         }
     }
 
@@ -403,7 +405,7 @@ fn cancellation_answers_130_and_writes_no_token_file() {
 }
 
 #[test]
-fn a_corrupt_token_file_reads_as_signed_out_and_login_replaces_it() {
+fn a_corrupt_token_store_reads_as_signed_out_and_login_replaces_it() {
     let mock = MockService::start(vec![
         ("/device/start", 200, grant_body(1, 600)),
         ("/device/poll", 200, complete_body("tok-fresh")),
@@ -411,35 +413,22 @@ fn a_corrupt_token_file_reads_as_signed_out_and_login_replaces_it() {
     ]);
     let dir = tempfile::tempdir().expect("temp dir");
     let setup = mock.setup(dir.path());
-    std::fs::write(&setup.token_path, "{\"token\": broken").expect("seed a corrupt file");
+    std::fs::write(&setup.token_path, "{\"token\": broken").expect("seed a corrupt store");
     let mut port = DeviceAccount::with_cancel(&setup, CancelHandle::new()).expect("port");
 
     assert_eq!(port.current_token(), "");
-    let problem = port.token_problem().expect("the corrupt file is reported");
-    assert!(problem.contains("is not a token file"), "{problem}");
+    assert_eq!(
+        port.token_problem(),
+        None,
+        "a corrupt credential line is not a token, and not a blocker"
+    );
 
     let out = whoami(&[], &mut port);
     assert_eq!(out.code, 1);
-    assert!(
-        out.stderr.starts_with("whoami: the stored session at "),
-        "{}",
-        out.stderr
-    );
-    assert!(out.stderr.contains("is not a token file"), "{}", out.stderr);
-    assert!(
-        out.stderr
-            .ends_with("Run `reasonix login` to sign in again.\n"),
-        "{}",
-        out.stderr
-    );
+    assert!(out.stderr.starts_with("Not signed in."), "{}", out.stderr);
 
     let out = login_into(&[], &mut port, &mut |_| {});
     assert_eq!(out.code, 0, "{}", out.stderr);
-    assert!(
-        out.stderr.contains("signing in again replaces it"),
-        "{}",
-        out.stderr
-    );
     assert_eq!(port.current_token(), "tok-fresh");
 
     let out = whoami(&[], &mut port);
@@ -449,7 +438,7 @@ fn a_corrupt_token_file_reads_as_signed_out_and_login_replaces_it() {
 }
 
 #[test]
-fn logout_revokes_before_removing_the_file() {
+fn logout_revokes_before_removing_the_stored_token() {
     let mock = MockService::start(vec![("/auth/logout", 200, r#"{"ok":true}"#.to_owned())]);
     let dir = tempfile::tempdir().expect("temp dir");
     let setup = mock.setup(dir.path());
@@ -463,7 +452,7 @@ fn logout_revokes_before_removing_the_file() {
         out.stdout,
         "Signed out. Sessions, memory and configuration are untouched.\n"
     );
-    assert!(!setup.token_path.exists());
+    assert_eq!(store.read().token, "", "the stored token is gone");
     assert_eq!(port.current_token(), "");
     mock.assert_satisfied();
 }
@@ -477,6 +466,8 @@ fn an_unreachable_service_is_not_a_signed_out_answer() {
     let setup = AccountSetup {
         service_url: format!("http://127.0.0.1:{port_number}"),
         token_path: dir.path().join(TOKEN_FILE_NAME),
+        proxy: None,
+        proxy_problem: None,
     };
     TokenStore::with_env(setup.token_path.clone(), None)
         .write("tok-live")
@@ -498,6 +489,8 @@ fn a_non_loopback_plain_http_service_is_refused() {
     let setup = AccountSetup {
         service_url: "http://id.example".to_owned(),
         token_path: dir.path().join(TOKEN_FILE_NAME),
+        proxy: None,
+        proxy_problem: None,
     };
     let err = match DeviceAccount::with_cancel(&setup, CancelHandle::new()) {
         Ok(_) => panic!("plain http off loopback must be refused"),

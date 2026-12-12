@@ -20,13 +20,17 @@ pub mod eventstream;
 pub mod gate;
 pub mod guard;
 pub mod history;
+pub mod hook_routes;
 pub mod inprocess;
 pub mod listen;
 pub mod machine;
 pub mod machine_settings;
+pub mod mcp_routes;
 pub mod memory;
 pub mod page;
 pub mod password;
+pub mod plugin_routes;
+pub mod plugin_store;
 pub mod provider_meta;
 pub mod provider_setup;
 pub mod providers;
@@ -42,13 +46,14 @@ pub mod session_sweep;
 pub mod sink;
 pub mod status;
 pub mod themes;
+pub mod trust_routes;
 pub mod updater;
 pub mod wirelog;
 pub mod workspace_list;
 
-// Host wiring surface (docs/contract.md S3): the four calls a host needs to
-// open the loopback control plane.
-pub use gate::{listen_loopback, loopback_origin, to_tokio_listener};
+// Host wiring surface (docs/contract.md S3): the calls a host needs to open
+// the loopback control plane.
+pub use gate::{listen_at, listen_loopback, loopback_origin, parse_listen_addr, to_tokio_listener};
 pub use listen::run_graceful_handler;
 pub use page::find_page;
 

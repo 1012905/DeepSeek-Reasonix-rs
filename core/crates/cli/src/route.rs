@@ -133,6 +133,9 @@ pub enum Route {
         web: bool,
         args: Vec<String>,
         flags: ParsedFlags,
+        /// Present when the flags resolved to a runnable serve; the host
+        /// frontend consumes it, and a parse-only dispatch leaves it for tests.
+        options: Option<crate::host::ServeOptions>,
     },
     /// `import`: one-way data import from an upstream/previous install.
     Import {
@@ -160,6 +163,8 @@ pub enum Route {
     Report {
         action: crate::report_review_setup::ReportAction,
     },
+    /// `mcp list|add|remove|import`: the config-backed verbs run post-dispatch.
+    Mcp { action: crate::mcp::McpAction },
     /// `catalogs reindex <catalog>`.
     Catalogs { catalog: String, flags: ParsedFlags },
     /// `completion <shell>`.
@@ -192,6 +197,18 @@ impl CliOutcome {
 
 /// Top-level dispatch: the pure mirror of `RunWithBuildInfo`.
 pub fn dispatch(args: &[String], info: &BuildInfo, env: &CliEnv) -> CliOutcome {
+    dispatch_with_host(args, info, env, None)
+}
+
+/// Dispatch with an optional host frontend. `None` keeps the parse-only
+/// outcome (the test seam); a process binary passes its kernel executor so a
+/// clean `serve` argv runs instead of stopping at the parsed route.
+pub fn dispatch_with_host(
+    args: &[String],
+    info: &BuildInfo,
+    env: &CliEnv,
+    host: Option<&dyn crate::host::HostFrontend>,
+) -> CliOutcome {
     let (cmd, normalized) = flags::normalize_command(args);
     if normalized.is_empty() || cmd.is_empty() {
         return bare_invocation(&normalized, env);
@@ -199,8 +216,8 @@ pub fn dispatch(args: &[String], info: &BuildInfo, env: &CliEnv) -> CliOutcome {
     let rest = &normalized[1..];
     match cmd.as_str() {
         "run" => interactive::run_command(rest, env),
-        "serve" => verbs_a::serve_command(false, rest),
-        "web" => verbs_a::serve_command(true, rest),
+        "serve" => verbs_a::serve_command(false, rest, host),
+        "web" => verbs_a::serve_command(true, rest, host),
         "tui" | "chat" | "code" => interactive::tui_command(rest, env),
         "setup" => verbs_b::setup_command(rest),
         "config" => verbs_b::config_command(rest),

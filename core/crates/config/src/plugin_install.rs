@@ -17,11 +17,11 @@
 //!
 //! [`merge_installed_packages`]: crate::plugin_packages::merge_installed_packages
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::model::Config;
@@ -62,7 +62,7 @@ pub enum InstallStateError {
 }
 
 /// One package the installer recorded.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct InstalledPluginEntry {
     /// The registered package name, unique across the state file.
@@ -85,7 +85,7 @@ pub struct InstalledPluginEntry {
 }
 
 /// The install state document: one version, one entry per installed package.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct InstalledState {
     /// The document version; `1` is the only one this tree reads.
@@ -209,6 +209,126 @@ pub fn overlay_installed_packages_for_root(
     }
 }
 
+/// One package root's manifest as the install, list and export routes read it.
+///
+/// The declared resource roots stay raw: a caller that admits a package
+/// validates each one against the root it is about to use, instead of trusting
+/// the lexical filter the config merge applies. [`Self::required_env`] is the
+/// set of environment and header keys an exported archive would stop carrying.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PackageManifestView {
+    /// The manifest's own package name.
+    pub name: String,
+    /// The manifest's version.
+    pub version: String,
+    /// The manifest's one-line description.
+    pub description: String,
+    /// `native` (`reasonix-plugin.json`), `codex`, or `claude`.
+    pub manifest_kind: String,
+    /// The manifest file, relative to the root.
+    pub manifest_file: String,
+    /// Declared skill roots, raw.
+    pub skills: Vec<String>,
+    /// Declared agent roots, raw.
+    pub agents: Vec<String>,
+    /// Declared command roots, raw.
+    pub commands: Vec<String>,
+    /// The manifest's servers plus a root `.mcp.json`'s, the manifest winning.
+    pub mcp_servers: BTreeMap<String, PackageMcpServer>,
+    /// Environment and header keys an export would strip the values of.
+    pub required_env: Vec<String>,
+    /// Whether the manifest declares a runtime process.
+    pub has_runtime: bool,
+    /// Merge conflicts resolved while reading (a duplicate server name).
+    pub warnings: Vec<String>,
+}
+
+/// Why a package root's manifest would not read.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PackageManifestError {
+    /// The root carries none of the three manifest files.
+    #[error(
+        "package root {root} carries none of {NATIVE_MANIFEST_FILE}, {CODEX_MANIFEST_FILE} or \
+         {CLAUDE_MANIFEST_FILE}; reinstall the package"
+    )]
+    Missing {
+        /// The root that was read.
+        root: String,
+    },
+    /// A manifest exists but does not decode.
+    #[error("{message}")]
+    Invalid {
+        /// The root whose manifest failed.
+        root: String,
+        /// The kernel's own account, already naming the file.
+        message: String,
+    },
+}
+
+/// Reads the manifest a package root carries, native first, then the
+/// compatibility ones.
+pub fn read_package_manifest(root: &Path) -> Result<PackageManifestView, PackageManifestError> {
+    if !manifest_present(root) {
+        return Err(PackageManifestError::Missing {
+            root: root.display().to_string(),
+        });
+    }
+    let (manifest, manifest_file, manifest_kind) =
+        read_manifest(root).map_err(|message| PackageManifestError::Invalid {
+            root: root.display().to_string(),
+            message,
+        })?;
+    let mut warnings = Vec::new();
+    let mcp_servers =
+        merged_manifest_servers(root, &manifest.mcp_servers, &manifest_file, &mut warnings);
+    let mut required: BTreeSet<String> = BTreeSet::new();
+    for server in mcp_servers.values() {
+        required.extend(server.env.keys().cloned());
+        required.extend(server.headers.keys().cloned());
+    }
+    required.extend(manifest.runtime_env.iter().cloned());
+    Ok(PackageManifestView {
+        name: manifest.name,
+        version: manifest.version,
+        description: manifest.description,
+        manifest_kind: manifest_kind.to_owned(),
+        manifest_file,
+        skills: manifest.skills,
+        agents: manifest.agents,
+        commands: manifest.commands,
+        mcp_servers,
+        required_env: required.into_iter().collect(),
+        has_runtime: manifest.has_runtime,
+        warnings,
+    })
+}
+
+/// The manifest's servers with a root `.mcp.json` imported beneath them.
+fn merged_manifest_servers(
+    root: &Path,
+    manifest_servers: &BTreeMap<String, PackageMcpServer>,
+    manifest_path: &str,
+    warnings: &mut Vec<String>,
+) -> BTreeMap<String, PackageMcpServer> {
+    let mut mcp_servers = manifest_servers.clone();
+    match read_package_mcp_file(root) {
+        Ok(Some(imported)) => {
+            for (server_name, server) in imported {
+                if mcp_servers.contains_key(&server_name) {
+                    warnings.push(format!(
+                        "MCP server {server_name:?} is declared in both {manifest_path} and {PACKAGE_MCP_FILE}; the manifest declaration wins"
+                    ));
+                    continue;
+                }
+                mcp_servers.insert(server_name, server);
+            }
+        }
+        Ok(None) => {}
+        Err(reason) => warnings.push(reason),
+    }
+    mcp_servers
+}
+
 /// Which manifest a package root carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ManifestKind {
@@ -227,10 +347,13 @@ impl ManifestKind {
 struct PackageManifest {
     name: String,
     version: String,
+    description: String,
     skills: Vec<String>,
     agents: Vec<String>,
     commands: Vec<String>,
     mcp_servers: BTreeMap<String, PackageMcpServer>,
+    runtime_env: BTreeSet<String>,
+    has_runtime: bool,
 }
 
 /// Builds one config-side package from its state entry.
@@ -259,25 +382,10 @@ fn package_from_entry(
         ));
     }
 
-    let (manifest, manifest_path) = read_manifest(&root)?;
+    let (manifest, manifest_path, _) = read_manifest(&root)?;
     let mut warnings = Vec::new();
-
-    let mut mcp_servers = manifest.mcp_servers.clone();
-    match read_package_mcp_file(&root) {
-        Ok(Some(imported)) => {
-            for (server_name, server) in imported {
-                if mcp_servers.contains_key(&server_name) {
-                    warnings.push(format!(
-                        "MCP server {server_name:?} is declared in both {manifest_path} and {PACKAGE_MCP_FILE}; the manifest declaration wins"
-                    ));
-                    continue;
-                }
-                mcp_servers.insert(server_name, server);
-            }
-        }
-        Ok(None) => {}
-        Err(reason) => warnings.push(reason),
-    }
+    let mcp_servers =
+        merged_manifest_servers(&root, &manifest.mcp_servers, &manifest_path, &mut warnings);
 
     let skill_roots = host_paths(&root, &manifest.skills, "skills", &mut warnings);
     let agent_roots = host_paths(&root, &manifest.agents, "agents", &mut warnings);
@@ -308,24 +416,35 @@ fn package_from_entry(
 }
 
 /// Reads a package root's manifest, native first, then the compatibility ones.
-fn read_manifest(root: &Path) -> Result<(PackageManifest, String), String> {
-    let candidates = [
-        (NATIVE_MANIFEST_FILE, ManifestKind::Native),
-        (CODEX_MANIFEST_FILE, ManifestKind::Compat),
-        (CLAUDE_MANIFEST_FILE, ManifestKind::Compat),
-    ];
-    for (relative, kind) in candidates {
+/// The second value is the manifest file and the third its wire kind.
+fn read_manifest(root: &Path) -> Result<(PackageManifest, String, &'static str), String> {
+    for (relative, kind, label) in MANIFEST_CANDIDATES {
         let path = root.join(relative);
         if !path.is_file() {
             continue;
         }
         let manifest = read_manifest_file(&path, kind)?;
-        return Ok((manifest, relative.to_owned()));
+        return Ok((manifest, relative.to_owned(), label));
     }
     Err(format!(
         "package root {} carries none of {NATIVE_MANIFEST_FILE}, {CODEX_MANIFEST_FILE} or {CLAUDE_MANIFEST_FILE}; reinstall the package",
         root.display()
     ))
+}
+
+/// The manifest files a root may carry, in read order, with the wire kind each
+/// is reported as.
+const MANIFEST_CANDIDATES: [(&str, ManifestKind, &str); 3] = [
+    (NATIVE_MANIFEST_FILE, ManifestKind::Native, "native"),
+    (CODEX_MANIFEST_FILE, ManifestKind::Compat, "codex"),
+    (CLAUDE_MANIFEST_FILE, ManifestKind::Compat, "claude"),
+];
+
+/// Whether a root carries any manifest file at all.
+fn manifest_present(root: &Path) -> bool {
+    MANIFEST_CANDIDATES
+        .iter()
+        .any(|(relative, _, _)| root.join(relative).is_file())
 }
 
 /// Decodes one manifest file.
@@ -349,13 +468,25 @@ fn read_manifest_file(path: &Path, kind: ManifestKind) -> Result<PackageManifest
         "mcpServers",
         path,
     )?;
+    let runtime_env: BTreeSet<String> = wire
+        .runtime
+        .as_ref()
+        .and_then(|runtime| runtime.env.as_object())
+        .map(|env| env.keys().cloned().collect())
+        .unwrap_or_default();
     Ok(PackageManifest {
         name: wire.name.trim().to_owned(),
         version: wire.version.trim().to_owned(),
+        description: wire.description.trim().to_owned(),
         skills,
         agents,
         commands,
         mcp_servers,
+        runtime_env,
+        has_runtime: wire
+            .runtime
+            .as_ref()
+            .is_some_and(|runtime| !runtime.command.trim().is_empty()),
     })
 }
 
@@ -438,12 +569,22 @@ struct ManifestWire {
     api_version: String,
     name: String,
     version: String,
+    description: String,
     skills: Value,
     agents: Value,
     commands: Value,
     #[serde(rename = "mcpServers", alias = "mcp_servers")]
     mcp_servers: Value,
     contributes: ContributesWire,
+    runtime: Option<RuntimeWire>,
+}
+
+/// The `runtime` block's fields this reader reports on.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+struct RuntimeWire {
+    command: String,
+    env: Value,
 }
 
 /// The `contributes` block of a manifest.
@@ -1086,6 +1227,65 @@ mod tests {
         assert_eq!(
             entry.env.get("REASONIX_PLUGIN_ROOT"),
             Some(&root.to_string_lossy().into_owned())
+        );
+    }
+
+    #[test]
+    fn the_manifest_view_reports_kind_description_and_required_env() {
+        let home = scratch_home();
+        let root = home.path().join("plugins/alpha");
+        fs::create_dir_all(&root).unwrap();
+        write(
+            &root.join(NATIVE_MANIFEST_FILE),
+            &format!(
+                "{{\"apiVersion\":\"{MANIFEST_API_VERSION_V2}\",\"name\":\"alpha\",\"version\":\"2.0.0\",\"description\":\"Line tools\",\"contributes\":{{\"skills\":[\"skills\"],\"mcpServers\":{{\"lines\":{{\"command\":\"bin/lines\",\"env\":{{\"LINE_TOKEN\":\"x\"}},\"headers\":{{\"X-Tenant\":\"y\"}}}}}}}},\"runtime\":{{\"command\":\"bin/runtime\",\"env\":{{\"RUNTIME_TOKEN\":\"z\"}}}}}}"
+            ),
+        );
+        let view = read_package_manifest(&root).unwrap();
+        assert_eq!(view.name, "alpha");
+        assert_eq!(view.version, "2.0.0");
+        assert_eq!(view.description, "Line tools");
+        assert_eq!(view.manifest_kind, "native");
+        assert_eq!(view.manifest_file, NATIVE_MANIFEST_FILE);
+        assert_eq!(view.skills, ["skills"]);
+        assert!(view.has_runtime);
+        assert_eq!(
+            view.required_env,
+            ["LINE_TOKEN", "RUNTIME_TOKEN", "X-Tenant"]
+        );
+    }
+
+    #[test]
+    fn a_claude_view_reports_the_compat_kind_and_mcp_file_keys() {
+        let home = scratch_home();
+        let root = home.path().join("plugins/notes");
+        fs::create_dir_all(&root).unwrap();
+        write(
+            &root.join(CLAUDE_MANIFEST_FILE),
+            "{\"name\":\"notes\",\"version\":\"0.3.0\",\"commands\":\"./commands/\"}",
+        );
+        write(
+            &root.join(PACKAGE_MCP_FILE),
+            "{\"mcpServers\":{\"notes\":{\"type\":\"local\",\"command\":\"notes-mcp\",\"env\":{\"CLAUDE_TOKEN\":\"1\"}}}}",
+        );
+        let view = read_package_manifest(&root).unwrap();
+        assert_eq!(view.manifest_kind, "claude");
+        assert_eq!(view.manifest_file, CLAUDE_MANIFEST_FILE);
+        assert_eq!(view.commands, ["./commands/"]);
+        assert!(!view.has_runtime);
+        assert_eq!(view.required_env, ["CLAUDE_TOKEN"]);
+        assert!(view.warnings.is_empty(), "{:?}", view.warnings);
+    }
+
+    #[test]
+    fn a_root_with_no_manifest_is_a_missing_view_error() {
+        let home = scratch_home();
+        let root = home.path().join("plugins/empty");
+        fs::create_dir_all(&root).unwrap();
+        let err = read_package_manifest(&root).unwrap_err();
+        assert!(
+            matches!(err, PackageManifestError::Missing { .. }),
+            "{err:?}"
         );
     }
 

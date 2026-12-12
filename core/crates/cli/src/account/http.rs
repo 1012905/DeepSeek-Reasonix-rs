@@ -9,7 +9,6 @@ use std::convert::Infallible;
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
-use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -22,9 +21,7 @@ use hyper::{Method, Request, Uri};
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::{Connected, Connection};
 use hyper_util::rt::{TokioExecutor, TokioIo};
-use rustls::pki_types::ServerName;
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-use tokio::net::TcpStream;
+use reasonix_provider::proxy::{BoxedIo, Dialer, Endpoint};
 use tower::Service;
 
 use super::AccountError;
@@ -87,10 +84,12 @@ pub(crate) struct HttpClient {
 }
 
 impl HttpClient {
-    pub(crate) fn new(base: &str) -> Result<Self, AccountError> {
+    /// `proxy` is the account service's own routing: the same decision the
+    /// model transport uses, already narrowed to this service's host.
+    pub(crate) fn new(base: &str, proxy: Option<Endpoint>) -> Result<Self, AccountError> {
         let base = base.trim().trim_end_matches('/');
         validate_base(base)?;
-        let connector = Connector::new().map_err(AccountError::Failed)?;
+        let connector = Connector::new(proxy).map_err(AccountError::Failed)?;
         let client = Client::builder(TokioExecutor::new()).build(connector);
         Ok(Self {
             base: base.to_owned(),
@@ -235,54 +234,8 @@ impl HttpBody for OnceBody {
     }
 }
 
-/// One established connection: plain TCP or TLS-wrapped TCP.
-enum Conn {
-    Plain(TcpStream),
-    Tls(Box<tokio_rustls::client::TlsStream<TcpStream>>),
-}
-
-impl AsyncRead for Conn {
-    fn poll_read(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut ReadBuf<'_>,
-    ) -> Poll<io::Result<()>> {
-        match self.get_mut() {
-            Conn::Plain(stream) => Pin::new(stream).poll_read(cx, buf),
-            Conn::Tls(stream) => Pin::new(stream.as_mut()).poll_read(cx, buf),
-        }
-    }
-}
-
-impl AsyncWrite for Conn {
-    fn poll_write(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &[u8],
-    ) -> Poll<io::Result<usize>> {
-        match self.get_mut() {
-            Conn::Plain(stream) => Pin::new(stream).poll_write(cx, buf),
-            Conn::Tls(stream) => Pin::new(stream.as_mut()).poll_write(cx, buf),
-        }
-    }
-
-    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        match self.get_mut() {
-            Conn::Plain(stream) => Pin::new(stream).poll_flush(cx),
-            Conn::Tls(stream) => Pin::new(stream.as_mut()).poll_flush(cx),
-        }
-    }
-
-    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        match self.get_mut() {
-            Conn::Plain(stream) => Pin::new(stream).poll_shutdown(cx),
-            Conn::Tls(stream) => Pin::new(stream.as_mut()).poll_shutdown(cx),
-        }
-    }
-}
-
-/// hyper's IO traits over one connection, HTTP/1.1 only.
-struct ConnIo(TokioIo<Conn>);
+/// hyper's IO traits over one dialed stream, HTTP/1.1 only.
+struct ConnIo(TokioIo<BoxedIo>);
 
 impl HyperRead for ConnIo {
     fn poll_read(
@@ -318,26 +271,15 @@ impl Connection for ConnIo {
     }
 }
 
-/// Resolves, connects, and (for https) TLS-wraps one connection.
+/// Resolves, connects, proxies, and (for https) TLS-wraps one connection.
 #[derive(Clone)]
 struct Connector {
-    tls: Arc<rustls::ClientConfig>,
+    dialer: Dialer,
 }
 
 impl Connector {
-    fn new() -> Result<Connector, String> {
-        let mut roots = rustls::RootCertStore::empty();
-        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let mut config = rustls::ClientConfig::builder_with_provider(provider)
-            .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])
-            .map_err(|err| format!("cannot configure TLS: {err}"))?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
-        config.alpn_protocols = vec![b"http/1.1".to_vec()];
-        Ok(Connector {
-            tls: Arc::new(config),
-        })
+    fn new(proxy: Option<Endpoint>) -> Result<Connector, String> {
+        Dialer::new(&["http/1.1"], proxy).map(|dialer| Connector { dialer })
     }
 }
 
@@ -351,7 +293,7 @@ impl Service<Uri> for Connector {
     }
 
     fn call(&mut self, dst: Uri) -> Self::Future {
-        let tls = self.tls.clone();
+        let dialer = self.dialer.clone();
         Box::pin(async move {
             let scheme = dst.scheme_str().unwrap_or("https");
             let host = dst
@@ -361,26 +303,8 @@ impl Service<Uri> for Connector {
             let port = dst
                 .port_u16()
                 .unwrap_or(if scheme == "https" { 443 } else { 80 });
-            let addr = tokio::net::lookup_host((host.as_str(), port))
-                .await?
-                .next()
-                .ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::NotFound, "no addresses for the host")
-                })?;
-            let tcp = TcpStream::connect(addr).await?;
-            tcp.set_nodelay(true).ok();
-            let conn = if scheme == "https" {
-                let server_name = ServerName::try_from(host.clone()).map_err(|err| {
-                    io::Error::new(io::ErrorKind::InvalidInput, format!("dns name: {err}"))
-                })?;
-                let session = tokio_rustls::TlsConnector::from(tls)
-                    .connect(server_name, tcp)
-                    .await?;
-                Conn::Tls(Box::new(session))
-            } else {
-                Conn::Plain(tcp)
-            };
-            Ok(ConnIo(TokioIo::new(conn)))
+            let dialed = dialer.connect(&host, port, scheme == "https").await?;
+            Ok(ConnIo(TokioIo::new(dialed.io)))
         })
     }
 }

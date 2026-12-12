@@ -67,6 +67,14 @@ pub struct RouterConfig {
     /// saves through this binding so a temp/embedded home never writes the
     /// live one. `None` means the process roots.
     pub config_binding: Option<reasonix_config::RootEnv>,
+    /// The extension reload a plugin-package mutation triggers — the same seam
+    /// `POST /extensions/reload` will call. `None` leaves a mutation honest:
+    /// it reports that the running session was not rebuilt.
+    pub extensions_reload: Option<Arc<dyn crate::plugin_store::ExtensionsReload>>,
+    /// The MCP live seam. `None` leaves the MCP family mounted with runtime
+    /// fields `null` and every state-dependent verb refused; the composition
+    /// root passes the host's store.
+    pub mcp: Option<Arc<dyn crate::mcp_routes::McpRuntime>>,
 }
 
 impl std::fmt::Debug for RouterConfig {
@@ -77,6 +85,7 @@ impl std::fmt::Debug for RouterConfig {
             .field("origin", &self.origin)
             .field("page_dir", &self.page_dir)
             .field("on_tree_changed", &self.on_tree_changed.is_some())
+            .field("extensions_reload", &self.extensions_reload.is_some())
             .finish()
     }
 }
@@ -94,8 +103,19 @@ pub(crate) struct RouterState {
     /// The user config and credential store the setup endpoint reads and writes.
     pub(crate) config_path: PathBuf,
     pub(crate) credentials_path: PathBuf,
+    /// The Reasonix home the hooks editor and the workspace-trust record read
+    /// and write. One field: a stated home (tests, an embedded install) never
+    /// touches the live one.
+    pub(crate) home_dir: PathBuf,
     /// The appearance route and the kernel language it switches.
     pub(crate) appearance: Arc<crate::appearance::AppearanceRuntime>,
+    /// The installed plugin-package registry and the reload a mutation calls.
+    pub(crate) plugins: Arc<crate::plugin_store::PluginRuntime>,
+    /// The binding every config read/write in a request family uses. Kept on
+    /// the state so a test's temp home is the one the MCP family writes.
+    pub(crate) config_binding: reasonix_config::RootEnv,
+    /// The MCP live seam, shared by every runtime mux.
+    pub(crate) mcp: Option<Arc<dyn crate::mcp_routes::McpRuntime>>,
 }
 
 /// One wire log per open runtime (Go `Server.wire`): the writer remembers what
@@ -121,16 +141,29 @@ impl WireLogs {
 /// refuseDeviceBeforeForwarding -> routes, with the panic catch (OPT-003)
 /// wrapped around everything net/http would have recovered.
 pub fn build_router(hub: Arc<Hub>, cfg: RouterConfig) -> Router {
+    build_router_with_token_mode(hub, cfg, false)
+}
+
+/// The desktop host's `build_router`, or the serve CLI's token-authenticated
+/// one. The loopback gate still mounts only when `cfg.origin` names one; a
+/// CLI boot leaves it empty and lets the auth middleware own the boundary.
+pub fn build_router_with_token_mode(hub: Arc<Hub>, cfg: RouterConfig, token_mode: bool) -> Router {
     let token = cfg.token.trim().to_owned();
-    let auth = Arc::new(match AuthGate::none(&token) {
-        Ok(gate) => gate,
-        // A serve that cannot mint a credential refuses everything, like an
-        // invalid auth mode: there is no usable boundary to lower.
-        Err(err) => {
-            tracing::error!("serve: token generation failed: {err}; refusing every request");
-            AuthGate::invalid()
-        }
-    });
+    let auth = Arc::new(
+        match if token_mode {
+            AuthGate::token_mode(&token)
+        } else {
+            AuthGate::none(&token)
+        } {
+            Ok(gate) => gate,
+            // A serve that cannot mint a credential refuses everything, like an
+            // invalid auth mode: there is no usable boundary to lower.
+            Err(err) => {
+                tracing::error!("serve: token generation failed: {err}; refusing every request");
+                AuthGate::invalid()
+            }
+        },
+    );
     build_router_with_auth(hub, cfg, auth)
 }
 
@@ -155,6 +188,7 @@ pub(crate) fn build_router_with_auth(
         .config_binding
         .clone()
         .unwrap_or_else(reasonix_config::RootEnv::process);
+    let home = binding.dir(reasonix_config::RootId::Home);
     let config_path = cfg.config_path.clone().unwrap_or_else(|| {
         if cfg.config_binding.is_some() {
             binding.user_config_load_path()
@@ -169,9 +203,16 @@ pub(crate) fn build_router_with_auth(
             &reasonix_config::Config::load_for_edit(&config_path),
         ))
     });
+    // The hooks editor and the workspace-trust record read and write the same
+    // home the process bound, so a temp/embedded home never edits the live one.
+    let home_dir = home;
+    let plugins = Arc::new(crate::plugin_store::PluginRuntime::new(
+        home_dir.clone(),
+        cfg.extensions_reload.clone(),
+    ));
     let appearance = Arc::new(crate::appearance::AppearanceRuntime::new(
         config_path.clone(),
-        binding,
+        binding.clone(),
         hub.paths().state_root.join("appearance"),
         language,
     ));
@@ -185,7 +226,11 @@ pub(crate) fn build_router_with_auth(
         updater: cfg.updater.clone(),
         config_path,
         credentials_path: reasonix_config::user_credentials_path(),
+        home_dir,
         appearance,
+        plugins,
+        config_binding: binding,
+        mcp: cfg.mcp.clone(),
     };
 
     let mut routes = Router::new()
@@ -248,6 +293,7 @@ pub(crate) fn build_router_with_auth(
 
     routes = routes.merge(crate::appearance::appearance_routes());
     routes = routes.merge(crate::themes::themes_routes());
+    routes = routes.merge(crate::plugin_routes::plugin_routes());
     routes = routes.merge(crate::provider_setup::provider_setup_routes());
     routes = routes.merge(crate::providers::providers_routes());
     routes = routes.merge(crate::machine_settings::machine_settings_routes());
@@ -394,7 +440,7 @@ pub(crate) fn routine_level(routine: bool, status: u16) -> tracing::Level {
     }
 }
 
-async fn method_not_allowed_response() -> Response {
+pub(crate) async fn method_not_allowed_response() -> Response {
     crate::refuse::method_not_allowed()
 }
 
@@ -580,6 +626,9 @@ async fn route_runtime(State(state): State<RouterState>, request: Request) -> Re
         state.hub.clone(),
         &runtime,
         state.wire_logs.for_runtime(&runtime.id),
+        state.home_dir.clone(),
+        state.mcp.clone(),
+        state.config_binding.clone(),
     )
     // Go mounts the whole `Server.routes()` under `/rt/{id}`, so a pane's own
     // port reaches the model sources too; the window drives them through
@@ -608,13 +657,17 @@ async fn route_runtime(State(state): State<RouterState>, request: Request) -> Re
 
 /// One runtime's own mux (Go `Server.routes()`' subset this build answers),
 /// the handler `publish` freezes for `/rt/{id}/`: the event stream family,
-/// the runtime's session list, the status snapshot, and the turn-command
-/// verbs. Built per dispatch from the hub's runtime table — the table is the
-/// state publish froze; the router is its view.
+/// the runtime's session list, the status snapshot, the workspace trust
+/// decision, and the turn-command verbs. Built per dispatch from the hub's
+/// runtime table — the table is the state publish froze; the router is its
+/// view.
 pub(crate) fn runtime_routes(
     hub: Arc<Hub>,
     runtime: &reasonix_session::model::RuntimeSummary,
     wire: Arc<crate::wirelog::WireLog>,
+    home: PathBuf,
+    mcp: Option<Arc<dyn crate::mcp_routes::McpRuntime>>,
+    binding: reasonix_config::RootEnv,
 ) -> Router {
     let runtime_id = reasonix_session::model::RuntimeId(runtime.id.clone());
     let ctrl = hub.turn_controller(runtime_id.clone());
@@ -624,6 +677,14 @@ pub(crate) fn runtime_routes(
         .and_then(|controller| controller.memory().cloned());
     crate::eventstream::events_routes(bc, ctrl.clone())
         .merge(sessions_routes(hub, runtime.root.clone()))
+        .merge(crate::hook_routes::hook_routes(
+            home.clone(),
+            runtime.root.clone(),
+        ))
+        .merge(crate::trust_routes::trust_routes(
+            home,
+            runtime.root.clone(),
+        ))
         .merge(crate::memory::memory_routes(
             memory,
             reasonix_config::user_config_path(),
@@ -641,6 +702,14 @@ pub(crate) fn runtime_routes(
             ctrl.clone(),
         ))
         .merge(crate::wirelog::surface_routes(wire, ctrl))
+        .merge(crate::mcp_routes::mcp_routes(
+            crate::mcp_routes::McpRouteState {
+                runtime: mcp,
+                root: PathBuf::from(&runtime.root),
+                binding,
+                state_dir: reasonix_config::reasonix_state_dir(),
+            },
+        ))
 }
 
 /// Go `s.sessions` (sessions_list.go): the runtime's own workspace names
@@ -681,6 +750,9 @@ async fn route_default(State(state): State<RouterState>, request: Request) -> Re
             state.hub.clone(),
             &runtime,
             state.wire_logs.for_runtime(&runtime.id),
+            state.home_dir.clone(),
+            state.mcp.clone(),
+            state.config_binding.clone(),
         );
         return serve_mounted(router, request).await;
     }
