@@ -27,7 +27,7 @@ mod sys {
         BasicAuthenticationRequestedEventHandler, CallDevToolsProtocolMethodCompletedHandler,
         DevToolsProtocolEventReceivedEventHandler,
     };
-    use windows::core::{HSTRING, Interface, PWSTR};
+    use windows_compat::{HSTRING, Interface, PWSTR};
 
     const CDP_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -38,7 +38,7 @@ mod sys {
         let body = params.to_string();
         let call_method = method.clone();
         let posted = webview.with_webview(move |platform| {
-            let started = (|| -> windows::core::Result<()> {
+            let started = (|| -> windows_compat::Result<()> {
                 // SAFETY: the controller and its core are live on the main thread
                 // for this callback; the async call keeps its own references.
                 unsafe {
@@ -82,7 +82,7 @@ mod sys {
         let event = event.to_string();
         webview
             .with_webview(move |platform| {
-                let _ = (|| -> windows::core::Result<()> {
+                let _ = (|| -> windows_compat::Result<()> {
                     // SAFETY: as in call; the receiver keeps the handler alive
                     // through its own COM reference for the webview's lifetime.
                     unsafe {
@@ -135,7 +135,7 @@ mod sys {
         let _ = target;
         webview
             .with_webview(move |platform| {
-                let _ = (|| -> windows::core::Result<()> {
+                let _ = (|| -> windows_compat::Result<()> {
                     // SAFETY: the core is live on the main thread; the handler is
                     // kept by the event source's COM reference.
                     unsafe {
