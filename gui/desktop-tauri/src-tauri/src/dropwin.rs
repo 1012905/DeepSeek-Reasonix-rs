@@ -70,7 +70,9 @@ pub fn install(app: &AppHandle, window: &WebviewWindow) {
         // Runs on the main thread once the controller exists, which is when
         // WebView2's child HWNDs are there to take over.
         if let Ok(hwnd) = hooked_window.hwnd() {
-            hook_children(hwnd, &hooked_app, &hooked_watch);
+            // Tauri answers with the `windows` release its webview stack is
+            // pinned to; the handle's raw pointer is the same value here.
+            hook_children(HWND(hwnd.0), &hooked_app, &hooked_watch);
         }
     });
     let watch_app = app.clone();
@@ -89,7 +91,7 @@ pub fn install(app: &AppHandle, window: &WebviewWindow) {
             // a drag lands on whichever child exists now.
             let _ = window.run_on_main_thread(move || {
                 if let Ok(hwnd) = inner.hwnd() {
-                    hook_children(hwnd, &app, &drag);
+                    hook_children(HWND(hwnd.0), &app, &drag);
                 }
             });
         }
@@ -165,6 +167,12 @@ struct DropTarget {
     mode: UnsafeCell<Mode>,
     effect: UnsafeCell<DROPEFFECT>,
 }
+
+// SAFETY: OLE serializes an STA drop target's callbacks on the thread that
+// registered it, so nothing here crosses a thread; the bounds are what
+// windows-implement 0.101 asks for, not something this code relies on.
+unsafe impl Send for DropTarget {}
+unsafe impl Sync for DropTarget {}
 
 impl DropTarget {
     fn new(hwnd: HWND, app: AppHandle, watch: DragWatch) -> Self {

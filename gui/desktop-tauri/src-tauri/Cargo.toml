@@ -1,6 +1,6 @@
 [package]
 name = "reasonix-studio"
-version = "1.0.0-alpha.5"
+version = "1.0.0-alpha.6"
 edition = "2024"
 rust-version = "1.94"
 license = "GPL-3.0-only"
@@ -48,6 +48,10 @@ windows = { version = "0.101", features = [
 windows-implement = "0.101"
 windows-interface = "0.101"
 windows-core = "0.101"
+# webview2-com 0.39.1 (the newest published, and what tauri/wry pin) implements
+# its interfaces against windows-core 0.62, so only that instance satisfies the
+# trait identity at the WebView2 seam. browser/* imports from here.
+windows-compat = { package = "windows-core", version = "0.62" }
 
 [profile.dev]
 debug = 0

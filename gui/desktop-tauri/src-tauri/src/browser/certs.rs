@@ -83,7 +83,7 @@ mod sys {
         ICoreWebView2_14,
     };
     use webview2_com::ServerCertificateErrorDetectedEventHandler;
-    use windows::core::{Interface, PWSTR};
+    use windows_compat::{Interface, PWSTR};
 
     // The pairs trusted this run live on the main thread, where every refusal is
     // answered; a restart forgets them, so a new run asks again.
@@ -106,7 +106,7 @@ mod sys {
         TRUSTED.with(|trusted| trusted.borrow().contains(&trust_key(host, fingerprint)))
     }
 
-    fn out_string(read: impl FnOnce(*mut PWSTR) -> windows::core::Result<()>) -> String {
+    fn out_string(read: impl FnOnce(*mut PWSTR) -> windows_compat::Result<()>) -> String {
         let mut value = PWSTR::null();
         if read(&mut value).is_err() {
             return String::new();
@@ -124,7 +124,7 @@ mod sys {
     ) -> Result<(), String> {
         webview
             .with_webview(move |platform| {
-                let _ = (|| -> windows::core::Result<()> {
+                let _ = (|| -> windows_compat::Result<()> {
                     // SAFETY: the core is live on the main thread; the event
                     // source keeps the handler alive through its COM reference.
                     unsafe {
