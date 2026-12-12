@@ -2,14 +2,14 @@
 //! connector (Go: `openai/newHTTPClient` via `safety/endpointclient`).
 //!
 //! TLS is rustls with the ring provider and the Mozilla root bundle
-//! (AGENTS.md 3.3). The retry ladder is not ported here — one attempt per
-//! call; replay budget stays with the future agent loop.
+//! (AGENTS.md 3.3). A decided proxy is dialed by [`crate::proxy`]: CONNECT or
+//! SOCKS5 first, TLS to the target second. The retry ladder is not ported here
+//! — one attempt per call; replay budget stays with the future agent loop.
 
 use std::error::Error as _;
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
-use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -22,12 +22,10 @@ use hyper::{Method, Request, Uri};
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::{Connected, Connection};
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
-use rustls::pki_types::ServerName;
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-use tokio::net::TcpStream;
 use tower::Service;
 
 use crate::error::ProviderError;
+use crate::proxy::{BoxedIo, Dialed, Dialer, Endpoint};
 
 /// How long draining a non-OK response body may block (Go:
 /// `errorBodyReadTimeout`): gateways under load send headers then stall.
@@ -68,71 +66,18 @@ impl HttpBody for OnceBody {
     }
 }
 
-/// One established connection: plain TCP or TLS-wrapped TCP.
-pub(crate) enum Conn {
-    Plain(TcpStream),
-    Tls(Box<tokio_rustls::client::TlsStream<TcpStream>>),
-}
-
-impl AsyncRead for Conn {
-    fn poll_read(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut ReadBuf<'_>,
-    ) -> Poll<io::Result<()>> {
-        match self.get_mut() {
-            Conn::Plain(s) => Pin::new(s).poll_read(cx, buf),
-            Conn::Tls(s) => Pin::new(s.as_mut()).poll_read(cx, buf),
-        }
-    }
-}
-
-impl AsyncWrite for Conn {
-    fn poll_write(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &[u8],
-    ) -> Poll<io::Result<usize>> {
-        match self.get_mut() {
-            Conn::Plain(s) => Pin::new(s).poll_write(cx, buf),
-            Conn::Tls(s) => Pin::new(s.as_mut()).poll_write(cx, buf),
-        }
-    }
-
-    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        match self.get_mut() {
-            Conn::Plain(s) => Pin::new(s).poll_flush(cx),
-            Conn::Tls(s) => Pin::new(s.as_mut()).poll_flush(cx),
-        }
-    }
-
-    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        match self.get_mut() {
-            Conn::Plain(s) => Pin::new(s).poll_shutdown(cx),
-            Conn::Tls(s) => Pin::new(s.as_mut()).poll_shutdown(cx),
-        }
-    }
-}
-
 /// The connector response the legacy client reads: hyper's IO traits over the
-/// raw connection, plus the ALPN fact for HTTP/2 negotiation.
+/// dialed stream, plus the ALPN fact for HTTP/2 negotiation.
 pub(crate) struct ConnIo {
-    io: TokioIo<Conn>,
+    io: TokioIo<BoxedIo>,
     negotiated_h2: bool,
 }
 
 impl ConnIo {
-    fn new(conn: Conn) -> ConnIo {
-        let negotiated_h2 = match &conn {
-            Conn::Plain(_) => false,
-            Conn::Tls(tls) => {
-                let (_, session) = tls.get_ref();
-                session.alpn_protocol() == Some(b"h2")
-            }
-        };
+    fn new(dialed: Dialed) -> ConnIo {
         ConnIo {
-            io: TokioIo::new(conn),
-            negotiated_h2,
+            io: TokioIo::new(dialed.io),
+            negotiated_h2: dialed.negotiated_h2,
         }
     }
 }
@@ -188,28 +133,19 @@ impl Connection for ConnIo {
     }
 }
 
-/// Resolves, connects, and (for https) TLS-wraps one connection.
+/// Resolves, connects, proxies, and (for https) TLS-wraps one connection.
 #[derive(Clone)]
 pub(crate) struct Connector {
-    tls: Arc<rustls::ClientConfig>,
+    dialer: Dialer,
 }
 
 impl Connector {
-    pub(crate) fn new() -> Result<Connector, ProviderError> {
-        let mut roots = rustls::RootCertStore::empty();
-        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let mut config = rustls::ClientConfig::builder_with_provider(provider)
-            .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])
-            .map_err(|err| ProviderError::Config {
-                message: format!("openai: rustls protocol versions: {err}"),
-            })?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
-        config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-        Ok(Connector {
-            tls: Arc::new(config),
-        })
+    pub(crate) fn new(proxy: Option<Endpoint>) -> Result<Connector, ProviderError> {
+        let dialer =
+            Dialer::new(&["h2", "http/1.1"], proxy).map_err(|detail| ProviderError::Config {
+                message: format!("openai: {detail}"),
+            })?;
+        Ok(Connector { dialer })
     }
 }
 
@@ -223,7 +159,7 @@ impl Service<Uri> for Connector {
     }
 
     fn call(&mut self, dst: Uri) -> Self::Future {
-        let tls = self.tls.clone();
+        let dialer = self.dialer.clone();
         Box::pin(async move {
             let scheme = dst.scheme_str().unwrap_or("https");
             let host = dst
@@ -233,23 +169,8 @@ impl Service<Uri> for Connector {
             let port = dst
                 .port_u16()
                 .unwrap_or(if scheme == "https" { 443 } else { 80 });
-            let addr = tokio::net::lookup_host((host.as_str(), port))
-                .await?
-                .next()
-                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no addresses"))?;
-            let tcp = TcpStream::connect(addr).await?;
-            tcp.set_nodelay(true).ok();
-            let conn = if scheme != "https" {
-                Conn::Plain(tcp)
-            } else {
-                let server_name = ServerName::try_from(host.clone()).map_err(|err| {
-                    io::Error::new(io::ErrorKind::InvalidInput, format!("dns name: {err}"))
-                })?;
-                let connector = tokio_rustls::TlsConnector::from(tls);
-                let session = connector.connect(server_name, tcp).await?;
-                Conn::Tls(Box::new(session))
-            };
-            Ok(ConnIo::new(conn))
+            let dialed = dialer.connect(&host, port, scheme == "https").await?;
+            Ok(ConnIo::new(dialed))
         })
     }
 }
@@ -261,8 +182,8 @@ pub(crate) struct Transport {
 }
 
 impl Transport {
-    pub(crate) fn new() -> Result<Transport, ProviderError> {
-        let connector = Connector::new()?;
+    pub(crate) fn new(proxy: Option<Endpoint>) -> Result<Transport, ProviderError> {
+        let connector = Connector::new(proxy)?;
         let client = Client::builder(TokioExecutor::new())
             .timer(TokioTimer::new())
             .build(connector);

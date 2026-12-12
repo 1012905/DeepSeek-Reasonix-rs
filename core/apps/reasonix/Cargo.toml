@@ -14,3 +14,7 @@ path = "src/main.rs"
 [dependencies]
 reasonix-assembly.workspace = true
 reasonix-cli.workspace = true
+tokio = { workspace = true }
+
+[dev-dependencies]
+reasonix-testkit = { workspace = true }

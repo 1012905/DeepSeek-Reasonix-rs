@@ -621,6 +621,34 @@ Event KIND taxonomy is the SSE contract, frozen separately; this section freezes
 - `GET /balance` (balance.go:32-58): `{display, available, stale, fetchedAt, lines?}` with `lines[] = {currency, total, granted?}` — currencies are stacked, never summed; 204 when the provider has no wallet; failures carry `wallet.unauthorized` | `wallet.unreadable` | `wallet.format_not_declared` | `wallet.unreachable` (balance.go:71-82).
 - `GET /context` (serve.go:540-547): ETag-cached window gauge.
 
+### 7.1 The MCP family in this build
+
+The eleven rows above are mounted on the runtime mux (`/rt/{id}/mcp...`), not the hub: they read the open workspace's declarations. Shapes follow `gui/desktop-tauri/src/port/mcp.ts`, because the same port drives both builds.
+
+- `GET /mcp?root=` -> `{servers[], scope: null, live}`.
+- Each server carries `name`, `source`, `transport`, `enabled` (from `auto_start`), `state`, `tools`, `remembered`, `held`, `heldDigest`, `alwaysLoad`, `inSchema`, `followsChanges`, `trust {approved, held, digest}` and `error`.
+- `scope` is `null`: the capability-scope resolver is not ported, so there is no honest `repo:`/`path:` key to print.
+- `state` and `tools` are `null` when no runtime store is bound; the route never invents `ready`.
+- `tools` falls back to the last handshake cache and sets `remembered: true`; the cache count is a record, not a connection.
+- `POST /mcp/parse` `{input}` -> 200 `{servers[], risks[]}`; a paste that is not a server is 400 `mcp.parse_failed`, not a 200 with an empty draft.
+- JSON goes through `parse_mcp_servers_json`; an `http(s)://` paste becomes one HTTP declaration; anything else is split by `shellparse::static_fields`.
+- Risks name `shell`, `unknown-host` (a non-loopback endpoint) and `secret` (a literal env/header credential).
+- `POST /mcp/install` `{server, scope}` -> `{name, state, toolCount, action, message}`.
+- `user` writes through `install_user_plugin_for_root` with a real activation closure and rolls the file back if activation refuses.
+- `project` writes the project declaration and restores the previous entry (or removes the new one) on failure.
+- The closure registers the declaration in `McpHostAssembly` and publishes its cached catalog; with no launcher a fresh install is a zero-tool `configured` proxy, so `state` is `issue`.
+- `local` is 501 `mcp.scope_unavailable`: it needs the per-project activation store this build does not have.
+- `POST /mcp/remove` `{name}` -> `{disconnected, stillConfigured}` from the declaring source (user TOML, project TOML, or `.mcp.json`).
+- A package-owned entry is 409 `mcp.managed_by_package`.
+- `POST /mcp/reconnect` -> 501 `mcp.launcher_unavailable`; `POST /mcp/signin` -> 501 `mcp.oauth_unwired`; `POST /mcp/upgrade` -> 501 `mcp.upgrade_unwired`.
+- The launcher and the OAuth browser/callback driver are not in this tree; the typed code is the answer, not a fake `ready`.
+- `POST /mcp/trust` `{name, digest}` -> `{name, state, tools}` after approving the held definitions.
+- No held set -> 502 `mcp.no_held_tools`; a digest that is not the held digest -> 409 `mcp.digest_mismatch`.
+- `POST /mcp/enabled` `{name, enabled, clear, scope, root}` -> `{name, enabled|clear, scope, root}`.
+- `global` writes the user file, `project` the project file; `clear` removes a project override only when an inherited declaration exists, else 409 `mcp.override_unavailable`.
+- `POST /mcp/load` writes `load` (`""|always|deferred`); `POST /mcp/follow` writes the pin record's standing `follow` flag.
+- `follow_panes` is the launch-time pane link; this flag is what the next catalog judgement reads.
+
 ## 8. Divergences and open notes
 
 1. Stale vite proxy prefixes `/fork`, `/decision-models`, `/receipt-settings` (§6) — no kernel action; the frontend is preserved as-is. Recorded so the Rust route matrix is not "completed" against them.
@@ -628,6 +656,8 @@ Event KIND taxonomy is the SSE contract, frozen separately; this section freezes
 3. The 420-row matrix counts only literal `mux.HandleFunc("METHOD /path", ...)` registrations. Routes answered inside middleware — `/login`, `/auth/token`, `/pair`, device self routes — are contract routes without matrix rows; they are frozen in §2.
 4. `hostOnlyRoutes` (§2.8) is a SEPARATE list from the hostMux mounting: it is enforced inside the device gate, by the remote-pane proxy, and in handlers. The Rust port must keep all three enforcement points.
 5. SSE event kinds, broadcaster semantics, and the full event taxonomy are frozen in the SSE contract (separate document), not here.
+6. `GET /workspace-trust` is a Rust-build addition, not a reference route (§1.1 registers only the POST). It answers `{"trust":"trusted"|"declined"|"undecided"}` so the window can read the recorded decision, and it is deliberately absent from §2.8's frozen table, which names the POST alone.
+7. The POST rides the runtime's own mux, the way `s.workspaceTrust` does: a bare path reaches it through routeDefault's first-local-runtime rule, and `/rt/{id}/workspace-trust` names that pane's folder. It writes the same `<home>/project-grants.json` record `reasonix trust` writes.
 
 ## 9. Proposed ledger rows
 
