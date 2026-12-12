@@ -3,9 +3,10 @@ name: studio-tauri
 # The Tauri desktop shell is its own Cargo workspace and npm root under
 # gui/desktop-tauri/, outside every lockfile the other workflows install. This
 # workflow holds its gates: frontend typecheck + build + vitest (the wire
-# parity witness), the src-tauri cargo check on Linux and on Windows, and the
-# eventwire manifest drift check that pins the Rust wire types to the manifest
-# the TS mirror is tested against.
+# parity witness), the src-tauri cargo check on Linux, and the eventwire
+# manifest drift check that pins the Rust wire types to the manifest
+# the TS mirror is tested against. The shell's Windows compile is a
+# `studio-shell-windows` leg of ci.yml, so it can be a required check.
 on:
   push:
     branches: [main]
@@ -63,25 +64,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev libpipewire-0.3-dev libgbm-dev
-      - name: cargo check
-        run: cargo check --manifest-path gui/desktop-tauri/src-tauri/Cargo.toml
-      - name: cargo test
-        run: cargo test --manifest-path gui/desktop-tauri/src-tauri/Cargo.toml
-
-  # The job above compiles none of the shell's cfg(windows) code: the drop
-  # target, the WebView2 seam, the process-memory probe. A windows-core bump
-  # merged green and broke the alpha.6 release build with 43 errors there.
-  shell-windows:
-    runs-on: windows-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-      # The committed src-tauri/shell placeholder and dist/.gitkeep satisfy
-      # tauri-build's frontendDist and resource paths, so this job needs no
-      # frontend toolchain to compile the bin.
       - name: cargo check
         run: cargo check --manifest-path gui/desktop-tauri/src-tauri/Cargo.toml
       - name: cargo test
