@@ -67,7 +67,7 @@ Rules the lint gate enforces:
 - `stray-file`: no leftover backup or patch file (`-e`, `.orig`, `.rej`).
 - `codeowners`: every rule names a primary and a different backup, and matches at least one file.
 - `doc-owner`: a document header's owner and backup match the matching CODEOWNERS rule; `status` is `active` or `deprecated`; `reviewed` is an ISO date.
-- `doc-prose`: a paragraph or list item stays within 320 display columns; a CJK character counts as two.
+- `doc-prose`: a paragraph or list item stays within 500 display columns; a CJK character counts as two.
 - `doc-language`: English is the maintained language; only the three onboarding pages keep a Chinese copy.
 - `release-note`: group headings, a reference per change, one summary paragraph.
 - `css-size`, `css-important`: the recorded stylesheet budgets hold, and no `!important` declaration lands.

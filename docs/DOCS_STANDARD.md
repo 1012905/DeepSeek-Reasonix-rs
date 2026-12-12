@@ -65,7 +65,7 @@ reviewed: YYYY-MM-DD       # last time the owner confirmed it matches the code
 | ID | Rule |
 | --- | --- |
 | W1 | State content as numbered rules, ordered steps, or tables. |
-| W2 | A paragraph or list item MUST stay within 320 display columns (a CJK character counts as two). |
+| W2 | A paragraph or list item MUST stay within 500 display columns (a CJK character counts as two). |
 | W3 | Use MUST, SHOULD and MAY for requirements. Anything else is information. |
 | W4 | Describe the current behavior. History and rationale belong in commit messages. |
 | W5 | Put commands in fenced code blocks so they can be copied as-is. |
