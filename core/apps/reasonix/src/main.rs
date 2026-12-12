@@ -7,15 +7,9 @@
 
 #![forbid(unsafe_code)]
 
-mod serve_host;
-
 fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let code = reasonix_cli::run_with_host(
-        &args,
-        reasonix_cli::BuildInfo::from_build(),
-        &serve_host::AssemblyHost,
-    );
+    let code = reasonix_cli::run_with_build_info(&args, reasonix_cli::BuildInfo::from_build());
     std::process::ExitCode::from(code.clamp(0, 255) as u8)
 }
 

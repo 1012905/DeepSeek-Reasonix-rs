@@ -62,8 +62,6 @@ pub struct ClientConfig {
     pub chat_url: String,
     /// Exact POST target override (Go: `request_url`).
     pub request_url: String,
-    /// The proxy this client dials through; `None` connects directly.
-    pub proxy: Option<crate::proxy::Endpoint>,
 }
 
 impl ClientConfig {
@@ -355,7 +353,7 @@ pub fn build_client(cfg: &ClientConfig) -> Result<Client, ProviderError> {
         extra_body,
         open_code_go: vendor::is_opencode_go_endpoint(&chat_url),
     };
-    let transport = crate::transport::Transport::new(cfg.proxy.clone())?;
+    let transport = crate::transport::Transport::new()?;
     Ok(Client::new(
         dialect,
         chat_url,

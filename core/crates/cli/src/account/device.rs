@@ -70,12 +70,7 @@ impl DeviceAccount {
 
     /// The same port with a handle a test can raise from another thread.
     pub fn with_cancel(setup: &AccountSetup, cancel: CancelHandle) -> Result<Self, AccountError> {
-        if let Some(problem) = &setup.proxy_problem {
-            return Err(AccountError::Failed(format!(
-                "the configured proxy cannot be used: {problem}"
-            )));
-        }
-        let http = HttpClient::new(&setup.service_url, setup.proxy.clone())?;
+        let http = HttpClient::new(&setup.service_url)?;
         let store = TokenStore::new(setup.token_path.clone());
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()

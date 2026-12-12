@@ -291,7 +291,7 @@ pub fn expand_vars(input: &str) -> String {
     expand_vars_lookup(input, &|name| std::env::var(name).unwrap_or_default())
 }
 
-pub(crate) fn expand_vars_lookup(input: &str, lookup: &dyn Fn(&str) -> String) -> String {
+fn expand_vars_lookup(input: &str, lookup: &dyn Fn(&str) -> String) -> String {
     if !input.contains("${") {
         return input.to_owned();
     }

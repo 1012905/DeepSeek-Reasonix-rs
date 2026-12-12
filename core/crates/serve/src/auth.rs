@@ -309,14 +309,6 @@ fn is_usable_cookie_token(token: &str) -> bool {
         .all(|b| (0x21..=0x7e).contains(&b) && !matches!(b, b'"' | b',' | b';' | b'\\'))
 }
 
-/// Whether a configured token can travel in the cookie and `Authorization`
-/// header machinery unchanged. Generated tokens always pass; an operator's
-/// value that fails here would silently disable both, so callers refuse it
-/// before binding instead of shipping a gate that denies everything.
-pub fn token_is_usable(token: &str) -> bool {
-    is_usable_cookie_token(token)
-}
-
 /// Go `launchTokenEqual`: trimmed, non-empty, constant-time.
 pub fn launch_token_equal(got: &str, want: &str) -> bool {
     let got = got.trim();
@@ -966,8 +958,6 @@ mod tests {
         let gate = AuthGate::token_mode("").expect("construction is infallible");
         assert_eq!(gate.mode(), AuthMode::Token);
         assert!(is_usable_cookie_token(gate.token()));
-        assert!(token_is_usable("tkn_123-abc"));
-        assert!(!token_is_usable("to;ken"));
     }
 
     #[test]

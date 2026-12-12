@@ -2,7 +2,7 @@
 owner: "@SivanCola"
 backup: "@esengine"
 status: active
-reviewed: 2026-12-11
+reviewed: 2026-11-17
 ---
 
 # 阻塞与跳过的工作
@@ -10,7 +10,7 @@ reviewed: 2026-12-11
 每条都写明：试了什么、被什么挡住、解锁条件是什么。凡 `migration-plan.md` 里
 不是 `done` 的交付物，都在这里带着原因。
 
-最后更新：2026-11-18（波次 8：采纳上游 Rust 内核，D14）。2026-12-11 复核 B15 的账本快照；其余条目未重审。
+最后更新：2026-11-18（波次 8：采纳上游 Rust 内核，D14）。
 
 ## Open
 
@@ -284,17 +284,6 @@ reviewed: 2026-12-11
   账本 todo 收敛、golden fixtures 对等、host 实现 HOST 行后，经 parity 签收＋一次真实
   端到端任务才 cutover（RUST_MIGRATION 决策 5）。安装 cargo-deny 等补跑供应链门。
 - **状态**：blocked（cutover）；内核合并本身已完成并验证，2026-11-18 记录。
-- **2026-12-11 复核**（main `d6cad4012`）：
-  - 账本快照更新为 **644 行：done 607 / wip 3 / deferred 34 / todo 0**；
-    `cargo xtask parity --check` 打印 OK。上文「563 行＝69 done」已作废，不再引用。
-  - cutover 未签收：按 `RUST_MIGRATION.md` 决策 5，parity 清单通过且有一次真实端到端任务
-    跑通才 cutover；当前账本仍有 2 条 `wip`，也没有端到端跑通的记录，B15 的阻塞性质不变。
-  - CLI 科目未接：`run`、`tui|chat|code`、`serve|web`、`doctor *`、`plugin *`、`subagent *`、
-    `config *`、`setup`、`review`、`trust`、`remote *`、`schedule *`、`sandbox *`、
-    `task monitor|tmux` 仍 exit 2；`mcp list|add|remove|import` 已于 2026-12-11 接到配置变更路径。
-  - host-only 路由未挂载：`core/crates/serve/src/reach.rs:50-159` 声明 27 条
-    host-only 路由，`core/crates/serve/src/router.rs` 没有对应 handler；前端已调用
-    其中 23 条，逐组清单见 `docs/parity/TRIAGE.md` 的 Next wave 一节。
 
 ### B16 —— pnpm 旧配置位置阻塞 `tauri dev`：已重同步（resolved）
 

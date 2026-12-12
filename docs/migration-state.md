@@ -2,15 +2,16 @@
 owner: "@SivanCola"
 backup: "@esengine"
 status: active
-reviewed: 2026-12-11
+reviewed: 2026-11-18
 ---
 
 # 迁移状态（断点续跑文件）
 
 续跑时先读这一份。每个波次结束都要更新它；不许让它描述的树比真实的树旧。
 
-最后更新：2026-12-11（账本实测 644 行：done 607 / wip 3 / deferred 34 / todo 0，基于 main `d6cad4012`；
-本文在波次 18–19 之后未再逐波更新，细节以 `docs/parity/LEDGER.md` 与 `docs/parity/TRIAGE.md` 为准）。
+最后更新：2026-11-20（波次 17–19：Rust 内核 host 启动切片 + 工具 ABI/权限核 + bash AST 引擎/只读工具——config/session/serve 三 crate
+落地 + gui/apps/reasonix-studio-host 端到端接线；账本 done 69→103；release 冒烟 8 契约行为
+全过；分支 `rust-migration`）。
 
 ## 波次 18–19 改了什么（写侧链条前半）
 

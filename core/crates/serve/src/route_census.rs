@@ -27,8 +27,8 @@ pub(crate) struct CensusEntry {
 /// Family names mirror the ledger rows: `hub` (hub mux), `tree` (sidebar
 /// workspace/session tree), `sessions` (per-runtime session list), `events`
 /// (SSE + replay), `memory` (suggestions + proactive settings), `commands`
-/// (turn verbs), `status` (runtime snapshot), `trust` (workspace trust),
-/// `wirelog` (trajectory + extension surfaces).
+/// (turn verbs), `status` (runtime snapshot), `wirelog` (trajectory +
+/// extension surfaces).
 pub(crate) static CENSUS: &[CensusEntry] = &[
     // hub mux (hub.go:542-550)
     CensusEntry {
@@ -118,38 +118,6 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET"],
         path: "/themes/{id}/{asset}",
     },
-    // plugin packages: the registry, the dry-run plan, apply, the enabled
-    // flip, removal, and the export stub (docs/PLUGIN_PACKAGES.md).
-    CensusEntry {
-        family: "plugins",
-        methods: &["GET"],
-        path: "/plugins",
-    },
-    CensusEntry {
-        family: "plugins",
-        methods: &["POST"],
-        path: "/plugins/plan",
-    },
-    CensusEntry {
-        family: "plugins",
-        methods: &["POST"],
-        path: "/plugins/install",
-    },
-    CensusEntry {
-        family: "plugins",
-        methods: &["POST"],
-        path: "/plugins/enabled",
-    },
-    CensusEntry {
-        family: "plugins",
-        methods: &["DELETE"],
-        path: "/plugins/{name}",
-    },
-    CensusEntry {
-        family: "plugins",
-        methods: &["GET"],
-        path: "/plugins/{name}/export",
-    },
     // model sources: catalog, list, save, probe (providers.go:42-44, 47-48)
     CensusEntry {
         family: "providers",
@@ -207,62 +175,6 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         family: "machine",
         methods: &["POST"],
         path: "/config-import/run",
-    },
-    // mcp.go: the server directory and the settings verbs the card drives.
-    CensusEntry {
-        family: "mcp",
-        methods: &["GET"],
-        path: "/mcp",
-    },
-    CensusEntry {
-        family: "mcp",
-        methods: &["POST"],
-        path: "/mcp/parse",
-    },
-    CensusEntry {
-        family: "mcp",
-        methods: &["POST"],
-        path: "/mcp/install",
-    },
-    CensusEntry {
-        family: "mcp",
-        methods: &["POST"],
-        path: "/mcp/remove",
-    },
-    CensusEntry {
-        family: "mcp",
-        methods: &["POST"],
-        path: "/mcp/reconnect",
-    },
-    CensusEntry {
-        family: "mcp",
-        methods: &["POST"],
-        path: "/mcp/signin",
-    },
-    CensusEntry {
-        family: "mcp",
-        methods: &["POST"],
-        path: "/mcp/upgrade",
-    },
-    CensusEntry {
-        family: "mcp",
-        methods: &["POST"],
-        path: "/mcp/trust",
-    },
-    CensusEntry {
-        family: "mcp",
-        methods: &["POST"],
-        path: "/mcp/enabled",
-    },
-    CensusEntry {
-        family: "mcp",
-        methods: &["POST"],
-        path: "/mcp/load",
-    },
-    CensusEntry {
-        family: "mcp",
-        methods: &["POST"],
-        path: "/mcp/follow",
     },
     CensusEntry {
         family: "providers",
@@ -335,24 +247,6 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         family: "sessions",
         methods: &["GET"],
         path: "/sessions",
-    },
-    // hook settings (hooks.go): catalog, per-scope save, real dry run
-    CensusEntry {
-        family: "hooks",
-        methods: &["GET", "POST"],
-        path: "/hooks",
-    },
-    CensusEntry {
-        family: "hooks",
-        methods: &["POST"],
-        path: "/hooks/dry-run",
-    },
-    // per-runtime workspace trust (routes.go:75 `s.workspaceTrust`; the GET
-    // side is this build's addition, recorded in contract §8)
-    CensusEntry {
-        family: "trust",
-        methods: &["GET", "POST"],
-        path: "/workspace-trust",
     },
     // history read routes (history.go, history_page.go)
     CensusEntry {
@@ -601,7 +495,7 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: seventeen families, ninety mounted
+        // The matrix this wave freezes: thirteen families, seventy mounted
         // registrations. New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -609,18 +503,14 @@ mod tests {
                 ("commands", 6),
                 ("events", 2),
                 ("history", 3),
-                ("hooks", 2),
                 ("hub", 17),
                 ("machine", 8),
-                ("mcp", 11),
                 ("memory", 4),
-                ("plugins", 6),
                 ("providers", 10),
                 ("readmodels", 4),
                 ("sessions", 1),
                 ("status", 1),
                 ("tree", 6),
-                ("trust", 1),
                 ("update", 6),
                 ("wirelog", 2),
             ]
@@ -674,18 +564,6 @@ mod tests {
                 crate::status::status_routes(None),
                 Method::POST,
                 "/status",
-            ),
-            (
-                "hooks",
-                crate::hook_routes::hook_routes(std::path::PathBuf::from("."), String::new()),
-                Method::PUT,
-                "/hooks",
-            ),
-            (
-                "hooks",
-                crate::hook_routes::hook_routes(std::path::PathBuf::from("."), String::new()),
-                Method::GET,
-                "/hooks/dry-run",
             ),
             (
                 "memory",

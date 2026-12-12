@@ -1,21 +1,11 @@
-# Cargo target dirs live under the user's cache, never beside the sources: a
-# Desktop synced by OneDrive breaks the MSVC linker (D8050). CI's runner has no
-# such restriction.
-ifeq ($(OS),Windows_NT)
-HOME_DIR := $(USERPROFILE)
-else
-HOME_DIR := $(HOME)
-endif
-
-TAURI_TARGET_DIR ?= $(HOME_DIR)/.cache/reasonix-rust-target-tauri
-KERNEL_TARGET_DIR ?= $(HOME_DIR)/.cache/reasonix-rust-target-kernel
+VERSION := $(shell git describe --tags --always 2>/dev/null | sed 's/^studio-//' || echo dev)
 
 .PHONY: build fmt lint check test studio studio-tauri-test studio-tauri-check kernel-check hooks clean
 
 # The CLI is the Rust binary in core/apps/reasonix; there is no second language to
 # build beside it.
 build:
-	cargo build --release -p reasonix-rs
+	cargo build --release -p reasonix
 
 fmt:
 	cargo fmt --all
@@ -40,37 +30,35 @@ test:
 studio:
 	pnpm -C gui/desktop-tauri tauri dev
 
+# The Tauri shell is its own Cargo workspace and npm root under gui/desktop-tauri/,
+# invisible to the targets above. Its cargo target dir defaults off Desktop,
+# where the MSVC linker fails (D8050); CI's runner has no such restriction.
+TAURI_TARGET_DIR ?= $(HOME)/.cache/reasonix-rust-target-tauri
+
 # The vitest suite carries the wire parity witness that pins src/port/wire.ts
 # to the generated eventwire manifest.
 studio-tauri-test:
-	pnpm -C gui/desktop-tauri install --frozen-lockfile
-	pnpm -C gui/desktop-tauri test
+	cd gui/desktop-tauri && pnpm install --frozen-lockfile && pnpm test
 
-# The Tauri shell is its own Cargo workspace and npm root under
-# gui/desktop-tauri/, invisible to the targets above.
-studio-tauri-check: export CARGO_TARGET_DIR := $(TAURI_TARGET_DIR)
 studio-tauri-check:
-	cargo check --manifest-path gui/desktop-tauri/src-tauri/Cargo.toml
+	CARGO_TARGET_DIR="$(TAURI_TARGET_DIR)" cargo check --manifest-path gui/desktop-tauri/src-tauri/Cargo.toml
 
-# The Rust kernel workspace (core/crates/ + core/apps/ + gui/apps/ + xtask) uses
-# its own target dir; its gates are the parity ledger's evidence.
-kernel-check: export CARGO_TARGET_DIR := $(KERNEL_TARGET_DIR)
+# The Rust kernel workspace (core/crates/ + core/apps/ + gui/apps/ + xtask)
+# shares the Tauri
+# target-dir-off-Desktop default; its gates are the parity ledger's evidence.
+KERNEL_TARGET_DIR ?= $(HOME)/.cache/reasonix-rust-target-kernel
+
 kernel-check:
-	cargo fmt --all --check
-	cargo clippy --workspace --all-targets -- -D warnings
-	cargo test --workspace
-	cargo xtask parity --check
-	cargo xtask deps --check
-	cargo xtask lint
+	CARGO_TARGET_DIR="$(KERNEL_TARGET_DIR)" cargo fmt --all --check
+	CARGO_TARGET_DIR="$(KERNEL_TARGET_DIR)" cargo clippy --workspace --all-targets -- -D warnings
+	CARGO_TARGET_DIR="$(KERNEL_TARGET_DIR)" cargo test --workspace
+	CARGO_TARGET_DIR="$(KERNEL_TARGET_DIR)" cargo xtask parity --check
+	CARGO_TARGET_DIR="$(KERNEL_TARGET_DIR)" cargo xtask deps --check
+	CARGO_TARGET_DIR="$(KERNEL_TARGET_DIR)" cargo xtask lint
 
 hooks:
 	@git config core.hooksPath .githooks
-	@echo "installed: core.hooksPath -> .githooks (pre-push runs fmt, clippy and lint)"
+	@echo "installed: core.hooksPath -> .githooks (pre-push runs fmt and clippy)"
 
 clean:
-	cargo clean
-ifeq ($(OS),Windows_NT)
-	@if exist "gui\desktop-tauri\dist" rmdir /s /q "gui\desktop-tauri\dist"
-else
-	rm -rf gui/desktop-tauri/dist
-endif
+	rm -rf target gui/desktop-tauri/dist

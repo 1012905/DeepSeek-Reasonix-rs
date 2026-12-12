@@ -29,18 +29,13 @@ pub mod docs_manifest;
 pub mod env;
 pub mod exit_codes;
 pub mod flags;
-pub mod host;
 pub mod import;
-pub mod mcp;
 pub mod migration;
-pub(crate) mod net_proxy;
 pub mod permission;
 pub mod preset;
 pub mod report;
 pub mod report_review_setup;
 pub mod route;
-pub mod run_cmd;
-pub mod serve_cmd;
 pub mod session_copy;
 pub mod session_query;
 pub mod sessions_maintenance;
@@ -49,52 +44,85 @@ pub mod trust;
 pub mod upgrade;
 
 pub use build_info::{BuildInfo, DEFAULT_VERSION};
-pub use host::{HostFrontend, NoHost, ServeAuth, ServeOptions, run_with_host};
-pub use route::{CliEnv, CliOutcome, Route, dispatch, dispatch_with_host};
+pub use route::{CliEnv, CliOutcome, Route, dispatch};
 
-/// CLI entry point without a host frontend; returns the process exit code.
+/// CLI entry point; returns the process exit code.
 ///
 /// Mirrors the top-level dispatch of the reference `RunWithBuildInfo`: a
 /// `--version`/`-v` before the verb stays single-line for script
 /// compatibility, `version` accepts its own flags, and everything else routes
-/// by subcommand name. A serve request answers with the typed no-host refusal
-/// because this entry point did not inject a kernel boot.
+/// by subcommand name.
 pub fn run_with_build_info(args: &[String], info: BuildInfo) -> i32 {
-    run_with_host(args, info, &NoHost)
-}
-
-/// Executes one `reasonix run` turn: resolve the prompt (positionals, else a
-/// piped stdin), then hand the options to the one-shot. stdout carries the
-/// assistant text; diagnostics stream to stderr while the turn runs.
-pub(crate) fn run_once(flags: &flags::ParsedFlags) -> i32 {
-    use std::io::IsTerminal;
-
-    let options = match run_cmd::validate(flags) {
-        Ok(options) => options,
-        Err(problems) => {
-            eprint!("{}", problems.render());
-            return exit_codes::USAGE;
+    let env = CliEnv::detected().with_completion(completion::CompletionValues::new(
+        completion::runtime_values_for_process,
+    ));
+    let (cmd, _) = flags::normalize_command(args);
+    let doctor_repair = migration::is_doctor_repair_command(args);
+    if migration::should_run_legacy_migration(&cmd, doctor_repair) {
+        let root = reasonix_config::RootEnv::process();
+        migration::run_legacy_config_migration(&root, &mut |message| eprintln!("{message}"));
+    }
+    let outcome = dispatch(args, &info, &env);
+    // The account flow prints as it goes — the approval code must reach the
+    // terminal before the wait begins — so `execute` streams stdout itself.
+    if outcome.code == crate::exit_codes::SUCCESS
+        && let Route::Account { command } = &outcome.route
+    {
+        let mut emit = |text: &str| {
+            print!("{text}");
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+        };
+        let result = crate::account::execute(
+            command,
+            &crate::account::AccountSetup::from_process(),
+            &mut emit,
+        );
+        eprint!("{}", result.stderr);
+        return result.code;
+    }
+    print!("{}", outcome.stdout);
+    eprint!("{}", outcome.stderr);
+    if let Route::Import { options } = &outcome.route {
+        let (stdout, stderr, code) = crate::import::execute(options);
+        print!("{stdout}");
+        eprint!("{stderr}");
+        return code;
+    }
+    if let Route::Report { action } = &outcome.route
+        && outcome.code == crate::exit_codes::SUCCESS
+    {
+        let (stdout, stderr, code) = crate::report::execute(action);
+        print!("{stdout}");
+        eprint!("{stderr}");
+        return code;
+    }
+    if let Route::SessionsMaintenance { verb, flags } = &outcome.route
+        && outcome.code == 0
+        && !flags.help
+    {
+        let (stdout, stderr, code) = crate::sessions_maintenance::execute(verb, flags);
+        print!("{stdout}");
+        eprint!("{stderr}");
+        return code;
+    }
+    if let Route::Catalogs { catalog, flags } = &outcome.route
+        && outcome.code == 0
+        && !flags.help
+    {
+        let (stdout, stderr, code) = crate::catalogs::execute(catalog, flags);
+        print!("{stdout}");
+        eprint!("{stderr}");
+        return code;
+    }
+    if let Route::Acp { flags } = &outcome.route {
+        // A clean argv starts the stdio ACP service; help and validation
+        // failures keep their parse-layer outcome instead of opening the loop.
+        if outcome.code == 0 && !flags.help {
+            if flags.bool("attach") {
+                return acp_attach::run_attach();
+            }
+            return acp::run(flags, &info);
         }
-    };
-    let piped = if options.positionals.is_empty() {
-        if std::io::stdin().is_terminal() {
-            None
-        } else {
-            std::io::read_to_string(std::io::stdin()).ok()
-        }
-    } else {
-        None
-    };
-    let stdin = match piped.as_deref() {
-        Some(text) => run_cmd::StdinText::Piped(text),
-        None => run_cmd::StdinText::Tty,
-    };
-    let paths = run_cmd::RunPaths::from_process();
-    let mut stderr = std::io::stderr().lock();
-    let result = run_cmd::run(&options, stdin, &paths, &mut stderr);
-    let _ = std::io::Write::flush(&mut stderr);
-    drop(stderr);
-    print!("{}", result.stdout);
-    let _ = std::io::Write::flush(&mut std::io::stdout());
-    result.code
+    }
+    outcome.code
 }

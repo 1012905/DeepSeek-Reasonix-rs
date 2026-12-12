@@ -982,9 +982,9 @@ fn render_passthrough_table(out: &mut String, name: &str, table: &BTreeMap<Strin
     }
 }
 
-/// `[network]` (model.rs NetworkSection): the nameservers, the DoH endpoint,
-/// and the proxy the config carries. Written only when the config differs from
-/// the defaults, like every other delta section.
+/// `[network]` (model.rs NetworkSection): the nameservers and the DoH
+/// endpoint the resolver normalizer left in the config. Written only when the
+/// config differs from the defaults, like every other delta section.
 fn render_network_config(
     out: &mut String,
     c: &crate::network::NetworkSection,
@@ -993,58 +993,12 @@ fn render_network_config(
     if c == d {
         return;
     }
-    let mode = crate::network::ProxyMode::normalize(&c.proxy_mode);
     let mut body = String::new();
     if !c.dns.is_empty() {
         body.push_str(&format!("dns = {}\n", render_string_array(&c.dns)));
     }
     if !c.doh.is_empty() {
         body.push_str(&format!("doh = {}\n", quote_toml_string(&c.doh)));
-    }
-    if mode != crate::network::ProxyMode::normalize(&d.proxy_mode) {
-        body.push_str(&format!(
-            "proxy_mode = {}   # auto|env|custom|off\n",
-            quote_toml_string(mode.as_str())
-        ));
-    }
-    if !c.proxy_url.is_empty() {
-        body.push_str(&format!(
-            "proxy_url = {}   # custom override; ${{VAR}} expands\n",
-            quote_toml_string(&c.proxy_url)
-        ));
-    }
-    if !c.no_proxy.is_empty() {
-        body.push_str(&format!(
-            "no_proxy = {}   # hosts a custom proxy bypasses\n",
-            quote_toml_string(&c.no_proxy)
-        ));
-    }
-    if c.proxy != crate::network::NetworkProxySection::default() {
-        body.push_str("\n[network.proxy]\n");
-        if !c.proxy.kind.is_empty() {
-            body.push_str(&format!("type = {}\n", quote_toml_string(&c.proxy.kind)));
-        }
-        if !c.proxy.server.is_empty() {
-            body.push_str(&format!(
-                "server = {}\n",
-                quote_toml_string(&c.proxy.server)
-            ));
-        }
-        if c.proxy.port != 0 {
-            body.push_str(&format!("port = {}\n", c.proxy.port));
-        }
-        if !c.proxy.username.is_empty() {
-            body.push_str(&format!(
-                "username = {}\n",
-                quote_toml_string(&c.proxy.username)
-            ));
-        }
-        if !c.proxy.password.is_empty() {
-            body.push_str(&format!(
-                "password = {}   # ${{VAR}} expands; prefer ${{REASONIX_PROXY_PASSWORD}}\n",
-                quote_toml_string(&c.proxy.password)
-            ));
-        }
     }
     if !body.is_empty() {
         out.push_str("[network]\n");

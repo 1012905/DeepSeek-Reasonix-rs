@@ -77,46 +77,6 @@ pub const AGENT_CHILD_ENV: &str = "REASONIX_AGENT_CHILD";
 /// `--copy` without `--resume`/`--continue` (cli.go:316).
 pub const COPY_REQUIRES_RESUME: &str = "--copy requires --resume or --continue";
 
-// ---------------------------------------------------------------------------
-// `reasonix run` one-shot (docs/contracts/cli.md §7.1): the matrix this build
-// executes, and the honest diagnostics for what it cannot.
-// ---------------------------------------------------------------------------
-
-/// A run flag this build does not execute; `%s` is the flag's own spelling
-/// without the leading `--`.
-pub const RUN_UNSUPPORTED_FLAG_FMT: &str = "reasonix run does not support --%s in this build";
-
-/// A `--output-format` value this build does not print; `%s` is the value.
-pub const RUN_UNSUPPORTED_OUTPUT_FMT: &str =
-    "reasonix run does not support --output-format \"%s\" in this build";
-
-/// A `--output-format` value that names no format at all; `%s` is the value.
-pub const RUN_UNKNOWN_OUTPUT_FMT: &str = "unknown output format \"%s\" (want text)";
-
-/// `--max-steps` took a value that is not an integer; `%s` is the raw value.
-pub const RUN_INVALID_MAX_STEPS_FMT: &str =
-    "invalid value \"%s\" for --max-steps: expected an integer";
-
-/// A prompt no person can answer in a non-interactive run; `%s` is the tool
-/// the kernel asked about.
-pub const RUN_NEEDS_HUMAN_FMT: &str = "approval.needs_human: tool \"%s\" needs a person to answer, and this run has no interactive surface; re-run with --auto or --permission-mode auto";
-
-/// A runtime opened without a provider source: the first turn is refused.
-pub const RUN_NO_PROVIDER: &str =
-    "provider.none_configured: no model provider is configured; add one to reasonix.toml";
-
-/// `--max-steps` accepted by the matrix, not carried by the runtime open
-/// machine this build owns.
-pub const RUN_MAX_STEPS_UNWIRED: &str = "--max-steps is accepted but not applied: this build's runtime open machine carries no step cap";
-
-/// `--add-dir` accepted by the matrix, not carried by the runtime open
-/// machine this build owns.
-pub const RUN_ADD_DIR_UNWIRED: &str = "--add-dir is accepted but not applied: this build's runtime open machine carries no extra read roots";
-
-/// A non-default `--preset` whose token-mode machine has not migrated; `%s` is
-/// the raw value.
-pub const RUN_PRESET_UNWIRED_FMT: &str = "--preset \"%s\" is accepted but not applied: the token-mode machine is not wired in this build";
-
 /// Environment variable naming the account service base URL (account.go:31).
 pub const ACCOUNTS_URL_ENV: &str = "REASONIX_ACCOUNTS_URL";
 
@@ -169,27 +129,6 @@ pub const MCP_BROWSE_LIMIT_VALUE: &str = "mcp browse: --limit needs a value";
 pub const MCP_BROWSE_LIMIT_RANGE: &str = "mcp browse: --limit must be between 1 and 100";
 pub const MCP_BROWSE_UNKNOWN_FLAG: &str = "mcp browse: unknown flag %q";
 pub const MCP_BROWSE_ONE_QUERY: &str = "mcp browse: provide at most one search query";
-pub const MCP_ADD_COMMAND_REQUIRED: &str = "mcp add: a command is required for a stdio server";
-pub const MCP_ADD_NAME_REQUIRED: &str = "mcp add: a server name is required";
-pub const MCP_ADD_URL_REQUIRED: &str = "mcp add: %s needs a URL";
-pub const MCP_ADD_BAD_URL: &str = "mcp add: %s needs an http(s) URL";
-pub const MCP_ADD_PAIR_REQUIRED: &str = "mcp add: %s wants KEY=VALUE";
-pub const MCP_ADD_ONE_TRANSPORT: &str = "mcp add: give one of --http, --sse, or a stdio command";
-pub const MCP_ADD_UNEXPECTED: &str = "mcp add: unexpected argument %q";
-pub const MCP_ADD_UNKNOWN_FLAG: &str = "mcp add: unknown flag %q";
-pub const MCP_REMOVE_NAME_REQUIRED: &str = "mcp remove: a server name is required";
-pub const MCP_REMOVE_UNEXPECTED: &str = "mcp remove: unexpected argument %q";
-pub const MCP_LIST_HEADER: &str = "NAME  SOURCE  TRANSPORT  TARGET";
-pub const MCP_LIST_EMPTY: &str = "No MCP servers configured.";
-pub const MCP_ADDED: &str = "Added MCP server %q to %s";
-pub const MCP_REMOVED: &str = "Removed MCP server %q from %s";
-pub const MCP_NOT_CONFIGURED: &str = "MCP server %q is not configured";
-pub const MCP_IMPORTED: &str = "Imported %d MCP server(s) into %s";
-pub const MCP_IMPORT_CONFLICT: &str =
-    "MCP server %q is already configured by %s; left it unchanged";
-pub const MCP_IMPORT_CONFLICTS: &str = "%d already configured";
-pub const MCP_IMPORT_NONE: &str = "No MCP servers to import.";
-pub const MCP_IMPORT_UP_TO_DATE: &str = "MCP servers are already up to date.";
 
 pub const MCP_USAGE: &str = "Manage MCP servers (global installs use config.toml; project entries stay in project config).
 

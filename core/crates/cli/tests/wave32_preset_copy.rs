@@ -1,10 +1,9 @@
-//! Wave 32 preset resolution on the `run` route, the flags this build refuses
-//! there instead of executing, and the TUI `--copy` guard: CLI-021, CLI-024.
-//! Approval-flag pairwise conflicts are covered by
-//! `run.rs::run_approval_conflicts_exit_two`; the one-shot's own copy machinery
-//! has not migrated, so `run` refuses `--copy` by name.
+//! Wave 32 preset/profile resolution and the `--copy` session guard:
+//! CLI-021, CLI-024. Approval-flag pairwise conflicts are already covered by
+//! `run.rs::run_approval_conflicts_exit_two`; this file pins the preset matrix,
+//! the deprecation warning, and the copy-requirement exit split.
 
-use reasonix_cli::text::COPY_REQUIRES_RESUME;
+use reasonix_cli::text::{COPY_REQUIRES_RESUME, PROFILE_DEPRECATED_WARNING};
 use reasonix_cli::{BuildInfo, CliEnv, CliOutcome, Route};
 
 fn info() -> BuildInfo {
@@ -24,7 +23,6 @@ fn run_preset_matrix_parses_all_aliases() {
         "balanced", "full", "economy", "light", "lite", "eco", "delivery", "deliver", "quality",
     ] {
         let out = run(&["run", "--preset", preset, "task"]);
-        assert_eq!(out.code, 0, "{preset}: {}", out.stderr);
         match &out.route {
             Route::Run { flags, .. } => assert_eq!(flags.value("preset"), Some(preset), "{preset}"),
             other => panic!(
@@ -46,42 +44,52 @@ fn run_rejects_unknown_preset() {
     );
 }
 
-/// The deprecated `--profile` alias has no one-shot consumer in this build: it
-/// is refused by name instead of warning and running without it.
+/// The deprecated `--profile` alias prints its warning to stderr before the
+/// unmigrated body; the value still reaches the route.
 #[test]
-fn run_profile_is_refused_as_unsupported() {
+fn run_profile_deprecation_warns_to_stderr() {
     let out = run(&["run", "--profile", "balanced", "task"]);
-    assert_eq!(out.code, 2);
-    assert_eq!(
-        out.stderr,
-        "error: reasonix run does not support --profile in this build\n"
+    assert!(
+        out.stderr
+            .starts_with(&format!("{PROFILE_DEPRECATED_WARNING}\n")),
+        "{}",
+        out.stderr
     );
+    match &out.route {
+        Route::Run { flags, .. } => assert_eq!(flags.value("profile"), Some("balanced")),
+        other => panic!("expected Run route, got {other:?}"),
+    }
 }
 
-/// `--copy` needs the session machinery, which the one-shot has not wired: the
-/// flag is refused with or without a resume/continue companion (which the
-/// matrix refuses on its own account too, one line each).
+/// `--copy` without `--resume` or `--continue` is a usage error on the run
+/// path, exit 2 (cli.go:316).
 #[test]
-fn run_copy_is_refused_as_unsupported() {
-    let cases: &[(&[&str], &[&str])] = &[
-        (&["run", "--copy", "task"], &["--copy"]),
-        (
-            &["run", "--copy", "--continue", "task"],
-            &["--continue", "--copy"],
-        ),
-        (
-            &["run", "--copy", "--resume", "abc", "task"],
-            &["--resume", "--copy"],
-        ),
-    ];
-    for (argv, refused) in cases {
-        let out = run(argv);
-        assert_eq!(out.code, 2, "{argv:?}");
-        let expected: String = refused
-            .iter()
-            .map(|flag| format!("error: reasonix run does not support {flag} in this build\n"))
-            .collect();
-        assert_eq!(out.stderr, expected, "{argv:?}");
+fn run_copy_without_session_refused_exit_two() {
+    let out = run(&["run", "--copy", "task"]);
+    assert_eq!(out.code, 2);
+    assert_eq!(out.stderr, format!("error: {COPY_REQUIRES_RESUME}\n"));
+}
+
+/// `--continue` satisfies the copy guard: a fresh continued start does not copy.
+#[test]
+fn run_copy_with_continue_passes_guard() {
+    let out = run(&["run", "--copy", "--continue", "task"]);
+    match &out.route {
+        Route::Run { flags, .. } => {
+            assert!(flags.bool("copy"));
+            assert!(flags.bool("continue"));
+        }
+        other => panic!("expected Run route, got {other:?}"),
+    }
+}
+
+/// `--copy --resume <id>` also satisfies the guard.
+#[test]
+fn run_copy_with_resume_passes_guard() {
+    let out = run(&["run", "--copy", "--resume", "abc", "task"]);
+    match &out.route {
+        Route::Run { flags, .. } => assert_eq!(flags.value("resume"), Some("abc")),
+        other => panic!("expected Run route, got {other:?}"),
     }
 }
 

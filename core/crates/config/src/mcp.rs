@@ -1016,7 +1016,7 @@ fn render_plugin_block(plugins: &[PluginEntry]) -> String {
             buf.push_str(&format!("name = {}\n", quote_toml_string(&plugin.name)));
         }
         if !plugin.kind.is_empty() {
-            buf.push_str(&format!("type = {}\n", quote_toml_string(&plugin.kind)));
+            buf.push_str(&format!("kind = {}\n", quote_toml_string(&plugin.kind)));
         }
         if !plugin.command.is_empty() {
             buf.push_str(&format!(
@@ -1718,35 +1718,6 @@ mod tests {
         assert_eq!(fresh.command, "fresh-mcp");
         // An upsert adds its entry; the unrelated old entry stays in the file.
         assert!(cfg.plugins.iter().any(|p| p.name == "old"));
-    }
-
-    #[test]
-    fn upsert_project_toml_writes_the_transport_key_the_loader_reads() {
-        let home = tempfile::tempdir().unwrap();
-        let root = tempfile::tempdir().unwrap();
-        let binding = binding_for(home.path());
-        let project = root.path().join("reasonix.toml");
-
-        upsert_plugin_in_source_for_root(
-            &binding,
-            root.path(),
-            PluginEntry {
-                name: "remote".to_owned(),
-                kind: "http".to_owned(),
-                url: "https://remote.example/mcp".to_owned(),
-                source: PluginSource::ProjectConfig,
-                ..PluginEntry::default()
-            },
-        )
-        .unwrap();
-
-        let body = std::fs::read_to_string(&project).unwrap();
-        assert!(body.contains("type = \"http\""), "{body}");
-        assert!(!body.contains("kind ="), "{body}");
-        let cfg = Config::load(&[project]).unwrap();
-        let remote = cfg.plugins.iter().find(|p| p.name == "remote").unwrap();
-        assert_eq!(remote.transport(), "http");
-        assert_eq!(remote.url, "https://remote.example/mcp");
     }
 
     #[test]

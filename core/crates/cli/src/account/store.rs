@@ -1,30 +1,28 @@
-//! The account token: the credential `REASONIX_ACCOUNT_TOKEN` in the user
-//! credential store, `<Reasonix home>/.env` (token.go's `config.SetCredential`
-//! / `config.ResolveCredential`), not a file of its own. The store publishes by
-//! rename with mode 0600, so a reader sees the old file or the complete new one.
+//! The account token file: `<Reasonix home>/account.json`, published by rename
+//! with mode 0600 so a reader sees the old token or the complete new one, never
+//! a torn write.
 //!
 //! Resolution is `REASONIX_ACCOUNT_TOKEN` first when it is set and non-empty,
-//! then the stored line. The variable outranks the store because it is how a
-//! host hands one process one credential for one run; nothing writes it back.
+//! then the file. The variable outranks the file because it is how a host hands
+//! one process one credential for one run; nothing here writes it back.
 
+use std::io;
 use std::path::PathBuf;
 
-/// The credential store's file name under the Reasonix home.
-pub const TOKEN_FILE_NAME: &str = ".env";
-/// The credential key the device-flow session lives under.
-pub const TOKEN_KEY: &str = "REASONIX_ACCOUNT_TOKEN";
+/// The token file the CLI stores a device-flow session in.
+pub const TOKEN_FILE_NAME: &str = "account.json";
 /// The environment variable that overrides the stored token.
 pub const TOKEN_ENV: &str = "REASONIX_ACCOUNT_TOKEN";
 
 /// What one read found: the token when there is one, and why there is none
-/// when the store exists but cannot be read.
+/// when the file exists but holds nothing usable.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TokenSnapshot {
     pub token: String,
     pub problem: Option<String>,
 }
 
-/// The credential store and the environment override that outranks it.
+/// The token file and the environment override that outranks it.
 #[derive(Debug, Clone)]
 pub struct TokenStore {
     path: PathBuf,
@@ -47,8 +45,7 @@ impl TokenStore {
         &self.path
     }
 
-    /// The effective token. A malformed store reads as signed out, the way a
-    /// malformed `.env` reads as nothing, rather than blocking the command.
+    /// The effective token, or why the stored one cannot be used.
     pub fn read(&self) -> TokenSnapshot {
         if let Some(token) = self
             .env
@@ -64,23 +61,22 @@ impl TokenStore {
         if self.path.as_os_str().is_empty() {
             return TokenSnapshot::default();
         }
-        let lines = match reasonix_config::read_credential_file_lines(&self.path) {
-            Ok(lines) => lines,
+        let text = match std::fs::read_to_string(&self.path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return TokenSnapshot::default(),
             Err(err) => return self.unusable(format!("cannot be read: {err}")),
         };
-        // Last assignment wins, and one bad line elsewhere in the shared store
-        // does not hide a token another line spells correctly.
-        let mut token = String::new();
-        for line in lines.iter().rev() {
-            if reasonix_config::credential_line_key(line).as_deref() != Some(TOKEN_KEY) {
-                continue;
-            }
-            if let Ok(values) = reasonix_config::parse_dot_env(line)
-                && let Some(value) = values.get(TOKEN_KEY)
-            {
-                token = value.trim().to_owned();
-                break;
-            }
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+            return self.unusable("is not a token file".to_owned());
+        };
+        let token = value
+            .get("token")
+            .and_then(|token| token.as_str())
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        if token.is_empty() {
+            return self.unusable("holds no token".to_owned());
         }
         TokenSnapshot {
             token,
@@ -88,7 +84,7 @@ impl TokenStore {
         }
     }
 
-    /// Stores the token and answers where it landed (Go: `SetCredential`).
+    /// Writes the token and answers where it landed.
     pub fn write(&self, token: &str) -> Result<String, String> {
         let token = token.trim();
         if token.is_empty() {
@@ -101,19 +97,25 @@ impl TokenStore {
                 "no Reasonix home is resolved, so the token has nowhere to live".to_owned(),
             );
         }
-        let (path, _) = reasonix_config::set_credential(&self.path, TOKEN_KEY, token, None)
+        if let Some(parent) = self.path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+            reasonix_core::fileutil::mkdir_all_mode(parent, 0o700)
+                .map_err(|err| format!("cannot create {}: {err}", parent.display()))?;
+        }
+        let mut data = serde_json::to_vec_pretty(&serde_json::json!({ "token": token }))
+            .map_err(|err| format!("cannot encode the token file: {err}"))?;
+        data.push(b'\n');
+        reasonix_core::fileutil::atomic_write_file_strict(&self.path, &data, 0o600)
             .map_err(|err| format!("cannot write {}: {err}", self.path.display()))?;
-        Ok(path.to_string_lossy().into_owned())
+        Ok(self.path.to_string_lossy().into_owned())
     }
 
-    /// Removes the stored line and records its tombstone, so a stale value
-    /// cannot come back through an older file. A missing store is signed out.
+    /// Removes the stored token. A missing file is already signed out.
     pub fn clear(&self) -> Result<(), String> {
         if self.path.as_os_str().is_empty() {
             return Ok(());
         }
-        reasonix_config::remove_credential_from_file(&self.path, TOKEN_KEY)
-            .map_err(|err| format!("cannot clear {}: {err}", self.path.display()))
+        reasonix_core::fileutil::remove(&self.path)
+            .map_err(|err| format!("cannot remove {}: {err}", self.path.display()))
     }
 
     fn unusable(&self, detail: String) -> TokenSnapshot {
@@ -135,27 +137,18 @@ mod tests {
         TokenStore::with_env(dir.join(TOKEN_FILE_NAME), None)
     }
 
-    fn read_file(path: &std::path::Path) -> String {
-        std::fs::read_to_string(path).expect("store file")
-    }
-
     #[test]
-    fn a_missing_store_is_signed_out_with_nothing_to_report() {
+    fn a_missing_file_is_signed_out_with_nothing_to_report() {
         let dir = tempfile::tempdir().expect("temp dir");
         assert_eq!(store(dir.path()).read(), TokenSnapshot::default());
     }
 
     #[test]
-    fn a_written_token_reads_back_and_the_store_is_owner_only() {
+    fn a_written_token_reads_back_and_the_file_is_owner_only() {
         let dir = tempfile::tempdir().expect("temp dir");
         let store = store(dir.path());
         let written = store.write("  tok-123  ").expect("write");
         assert_eq!(written, store.path().to_string_lossy());
-        assert!(
-            read_file(store.path()).contains("REASONIX_ACCOUNT_TOKEN=tok-123"),
-            "{}",
-            read_file(store.path())
-        );
         assert_eq!(
             store.read(),
             TokenSnapshot {
@@ -171,29 +164,11 @@ mod tests {
                 .permissions()
                 .mode()
                 & 0o777;
-            assert_eq!(
-                mode, 0o600,
-                "the credential store must not be group-readable"
-            );
+            assert_eq!(mode, 0o600, "the token file must not be group-readable");
         }
         store.clear().expect("clear");
         assert_eq!(store.read(), TokenSnapshot::default());
         store.clear().expect("a second clear is already signed out");
-    }
-
-    #[test]
-    fn another_credential_survives_the_token_write_and_clear() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let store = store(dir.path());
-        std::fs::write(store.path(), "DEEPSEEK_API_KEY=sk-keep\n").expect("seed");
-        store.write("tok-9").expect("write");
-        let text = read_file(store.path());
-        assert!(text.contains("DEEPSEEK_API_KEY=sk-keep"), "{text}");
-        assert!(text.contains("REASONIX_ACCOUNT_TOKEN=tok-9"), "{text}");
-        store.clear().expect("clear");
-        let text = read_file(store.path());
-        assert!(text.contains("DEEPSEEK_API_KEY=sk-keep"), "{text}");
-        assert!(!text.contains("REASONIX_ACCOUNT_TOKEN=tok-9"), "{text}");
     }
 
     #[test]
@@ -205,7 +180,7 @@ mod tests {
     }
 
     #[test]
-    fn the_environment_override_outranks_the_store() {
+    fn the_environment_override_outranks_the_file() {
         let dir = tempfile::tempdir().expect("temp dir");
         let store = store(dir.path());
         store.write("from-file").expect("write");
@@ -217,14 +192,26 @@ mod tests {
     }
 
     #[test]
-    fn a_corrupt_store_reads_as_signed_out_not_a_token() {
+    fn a_corrupt_file_reads_as_a_problem_not_a_token() {
         let dir = tempfile::tempdir().expect("temp dir");
         let store = store(dir.path());
-        std::fs::write(store.path(), "not=a\n<not dotenv\n").expect("seed");
-        assert_eq!(store.read(), TokenSnapshot::default());
+        std::fs::write(store.path(), "{not json").expect("seed");
+        let snapshot = store.read();
+        assert_eq!(snapshot.token, "");
+        let problem = snapshot.problem.expect("a problem is reported");
+        assert!(problem.contains("is not a token file"), "{problem}");
+        assert!(problem.contains("account.json"), "{problem}");
 
-        std::fs::write(store.path(), "REASONIX_ACCOUNT_TOKEN=\n").expect("seed");
-        assert_eq!(store.read(), TokenSnapshot::default());
+        std::fs::write(store.path(), "{\"token\":\"\"}").expect("seed");
+        let snapshot = store.read();
+        assert_eq!(snapshot.token, "");
+        assert!(
+            snapshot
+                .problem
+                .expect("problem")
+                .contains("holds no token"),
+            "an empty token is not a session"
+        );
     }
 
     #[test]

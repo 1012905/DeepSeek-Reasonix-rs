@@ -19,9 +19,6 @@ pub const UNTRUSTED_FOLDER: i32 = 4;
 pub const AGENT_CHILD_REFUSED: i32 = 77;
 /// A sign-in cancelled at the waiting prompt (Ctrl-C).
 pub const LOGIN_CANCELLED: i32 = 130;
-/// A one-shot run interrupted at the terminal (Ctrl-C): the turn was
-/// cancelled, so the work it was asked for did not finish.
-pub const RUN_CANCELLED: i32 = 130;
 
 /// One-shot `run` completion, as the reference classifier reads it
 /// (`cli.go:337-581`, `run_completion.go`, `run_verdict.go`).

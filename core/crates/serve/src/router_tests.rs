@@ -683,26 +683,6 @@ async fn a_device_is_refused_at_the_router_door_for_existing_and_unmounted_host_
     }
 }
 
-// The workspace-trust POST joins that frozen table: a paired device is refused
-// at the door, bare or under a pane prefix, before the body is read.
-#[tokio::test]
-async fn a_paired_device_cannot_decide_workspace_trust() {
-    for path in ["/workspace-trust", "/rt/r1/workspace-trust"] {
-        let mut request = axum::extract::Request::builder()
-            .method(Method::POST)
-            .uri(path)
-            .header(CONTENT_TYPE, "application/json")
-            .body(Body::from(br#"{"trust":"trusted"}"#.to_vec()))
-            .unwrap();
-        crate::reach::mark_device_reach(&mut request, "d1", 1);
-        let (status, json) =
-            envelope_of(oneshot(router(RouterConfig::default()), request).await).await;
-        assert_eq!(status, StatusCode::NOT_FOUND, "{path} is host-only");
-        assert_eq!(json["code"], crate::refuse::DEVICE_HOST_ONLY, "{path}");
-        assert_eq!(json["error"], "a paired device cannot use this", "{path}");
-    }
-}
-
 // The door keeps the three reaches apart: the window's own route and the
 // pane's host-only routes refuse a device, while a kernel route still answers
 // it. The runtime dispatch repeats the host-only judgement for the pane prefix,

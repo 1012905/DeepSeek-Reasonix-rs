@@ -24,7 +24,7 @@ use crate::environment::EnvironmentSection;
 use crate::lsp::{LspSection, LspServer};
 use crate::model::{BillingSection, Config};
 use crate::mods::ModsSection;
-use crate::network::{NetworkProxySection, NetworkSection};
+use crate::network::NetworkSection;
 use crate::notifications::{NotificationsSection, PhoneNotificationsSection};
 use crate::observability::{ObservabilitySection, OtlpSection};
 use crate::peers::PeersSection;
@@ -742,43 +742,12 @@ impl PartialAutoArchive {
 pub struct PartialNetwork {
     pub dns: Option<Vec<String>>,
     pub doh: Option<String>,
-    pub proxy_mode: Option<String>,
-    pub proxy_url: Option<String>,
-    pub no_proxy: Option<String>,
-    pub proxy: Option<PartialNetworkProxy>,
 }
 
 impl PartialNetwork {
     fn apply(&self, network: &mut NetworkSection) {
         assign(&mut network.dns, &self.dns);
         assign(&mut network.doh, &self.doh);
-        assign(&mut network.proxy_mode, &self.proxy_mode);
-        assign(&mut network.proxy_url, &self.proxy_url);
-        assign(&mut network.no_proxy, &self.no_proxy);
-        if let Some(proxy) = &self.proxy {
-            proxy.apply(&mut network.proxy);
-        }
-    }
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-pub struct PartialNetworkProxy {
-    #[serde(rename = "type")]
-    pub kind: Option<String>,
-    pub server: Option<String>,
-    pub port: Option<i64>,
-    pub username: Option<String>,
-    pub password: Option<String>,
-}
-
-impl PartialNetworkProxy {
-    fn apply(&self, proxy: &mut NetworkProxySection) {
-        assign(&mut proxy.kind, &self.kind);
-        assign(&mut proxy.server, &self.server);
-        assign(&mut proxy.port, &self.port);
-        assign(&mut proxy.username, &self.username);
-        assign(&mut proxy.password, &self.password);
     }
 }
 

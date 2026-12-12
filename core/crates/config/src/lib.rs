@@ -187,10 +187,7 @@ pub use migration::{McpGlobalMigrationResult, MigrationResult};
 pub use model::{BillingSection, Config, FRESH_CONFIG_VERSION, SystemPromptFileSource};
 pub use mods::ModsSection;
 pub use mutator::MutatorError;
-pub use network::{
-    NetworkConfigError, NetworkProxySection, NetworkSection, NoProxyTable, ProxyMode, ProxyRoute,
-    ProxyScheme, ProxySpec, ProxyTarget, ProxyUrl, parse_proxy_url,
-};
+pub use network::NetworkSection;
 pub use notifications::{NotificationsSection, PhoneNotificationsSection};
 pub use observability::{ObservabilitySection, OtlpSection};
 pub use paths::{

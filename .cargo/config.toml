@@ -1,8 +1,2 @@
 [alias]
 xtask = "run --package xtask --release --"
-
-# Link with the lld that ships inside the rustup toolchain instead of link.exe:
-# nothing extra to install, and link time drops on this workspace. Scoped to the
-# Windows MSVC triple so the Linux CI keeps its own linker.
-[target.x86_64-pc-windows-msvc]
-linker = "rust-lld.exe"

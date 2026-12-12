@@ -353,14 +353,6 @@ pub(crate) fn build_runtime(
     client_config.idle_timeout_seconds = provider_entry.idle_timeout_seconds.max(0) as u64;
     client_config.chat_url = provider_entry.chat_url.clone();
     client_config.request_url = provider_entry.request_url.clone();
-    // The same decision the account client takes: auto/env read the process
-    // proxy, a custom one routes every provider except its direct hosts, and a
-    // value the graph cannot dial fails the build instead of going direct.
-    client_config.proxy = crate::net_proxy::endpoint(
-        &config.network_proxy_spec(),
-        reasonix_config::ProxyTarget::from_url(&provider_entry.base_url),
-    )
-    .map_err(|problem| RpcError::internal(format!("provider: {problem}")))?;
 
     let client = build_client(&client_config)
         .map_err(|err: ProviderError| RpcError::internal(format!("provider: {err}")))?;
