@@ -9,6 +9,7 @@ reviewed: 2026-12-10
 
 - Status: accepted
 - Date: 2026-12-10
+- Superseded in part: the `tui/` row is superseded by ADR 0003.
 
 ## Context
 
