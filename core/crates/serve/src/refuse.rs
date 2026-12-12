@@ -44,6 +44,10 @@ pub const WORKSPACE_NONE: &str = "workspace.none";
 /// The workspace a request named is not one this hub lists, so it has no
 /// session directory to import into (hub_tree.go:308).
 pub const WORKSPACE_UNKNOWN: &str = "workspace.unknown";
+/// The workspace trust record could not be written (workspace_trust.go
+/// SetTrust's I/O failure). The store's own account names a path under the
+/// user's home and is logged, never carried on the wire.
+pub const WORKSPACE_TRUST_UNAVAILABLE: &str = "workspace.trust_unavailable";
 /// The legacy data folder a request named is absent, is not a directory, or
 /// cannot be listed; nothing was read from it.
 pub const IMPORT_SOURCE_UNREADABLE: &str = "session.import_source_unreadable";
@@ -119,6 +123,22 @@ pub const REWIND_WORKSPACE_TOKEN_MISMATCH: &str = "rewind.workspace_token_mismat
 pub const REWIND_FILE_CONFLICTS: &str = "rewind.file_conflicts";
 pub const REWIND_PLAN_DISABLED: &str = "rewind.plan_disabled";
 
+/// Hook settings family (hooks.go + internal/ext/hook). A rejected rule names
+/// what is wrong with it; a settings file that cannot be read or parsed is not
+/// overwritten.
+pub const HOOKS_UNKNOWN_EVENT: &str = "hooks.unknown_event";
+pub const HOOKS_EMPTY_COMMAND: &str = "hooks.empty_command";
+pub const HOOKS_TIMEOUT_OUT_OF_RANGE: &str = "hooks.timeout_out_of_range";
+pub const HOOKS_INVALID_MATCH: &str = "hooks.invalid_match";
+pub const HOOKS_CWD_OUTSIDE: &str = "hooks.cwd_outside_workspace";
+pub const HOOKS_CWD_INVALID: &str = "hooks.cwd_invalid";
+pub const HOOKS_BAD_RULE: &str = "hooks.bad_rule";
+pub const HOOKS_NO_PROJECT: &str = "hooks.no_project";
+pub const HOOKS_READ_ONLY: &str = "hooks.read_only";
+pub const HOOKS_SETTINGS_MALFORMED: &str = "hooks.settings_malformed";
+pub const HOOKS_SETTINGS_UNREADABLE: &str = "hooks.settings_unreadable";
+pub const HOOKS_SAVE_FAILED: &str = "hooks.save_failed";
+
 /// Memory read granularity (fail.go `memoryReadReason`).
 pub const MEMORY_DIRECTORY_UNREADABLE: &str = "memory.directory_unreadable";
 pub const MEMORY_FACT_UNREADABLE: &str = "memory.fact_unreadable";
@@ -132,6 +152,47 @@ pub const THEME_UNREADABLE: &str = "theme.unreadable";
 pub const THEME_REMOVE_FAILED: &str = "theme.remove_failed";
 pub const THEME_IMPORT_UNPORTED: &str = "theme.import_unported";
 pub const THEME_FOLDER_UNPORTED: &str = "theme.folder_unported";
+
+/// The plugin-package family's identities (`docs/PLUGIN_PACKAGES.md` § Studio
+/// HTTP routes). Each names the step that refused, so a window can tell a bad
+/// source from a blocked plan; the two plan conflicts ride a 200 plan rather
+/// than an envelope.
+pub const PLUGIN_SOURCE_UNSUPPORTED: &str = "plugin.source_unsupported";
+pub const PLUGIN_SOURCE_UNREADABLE: &str = "plugin.source_unreadable";
+pub const PLUGIN_BAD_NAME: &str = "plugin.bad_name";
+pub const PLUGIN_MANIFEST_MISSING: &str = "plugin.manifest_missing";
+pub const PLUGIN_MANIFEST_INVALID: &str = "plugin.manifest_invalid";
+pub const PLUGIN_UNSAFE_PATH: &str = "plugin.unsafe_path";
+pub const PLUGIN_PACKAGE_INVALID: &str = "plugin.package_invalid";
+pub const PLUGIN_PACKAGE_TOO_LARGE: &str = "plugin.package_too_large";
+pub const PLUGIN_STATE_UNREADABLE: &str = "plugin.state_unreadable";
+pub const PLUGIN_HOME_UNRESOLVED: &str = "plugin.home_unresolved";
+pub const PLUGIN_PLAN_MISMATCH: &str = "plugin.plan_mismatch";
+pub const PLUGIN_INSTALL_FAILED: &str = "plugin.install_failed";
+pub const PLUGIN_REMOVE_FAILED: &str = "plugin.remove_failed";
+/// Export has no zip writer in this tree and no dependency was added for one.
+pub const PLUGIN_EXPORT_UNAVAILABLE: &str = "plugin.export_unavailable";
+/// A plan conflict: the name is already installed.
+pub const PLUGIN_NAME_EXISTS: &str = "plugin.name_exists";
+/// A plan conflict: the target directory is already occupied.
+pub const PLUGIN_TARGET_EXISTS: &str = "plugin.target_exists";
+
+// The MCP family (mcp.go). Six verbs have a machine behind them; the rest name
+// the machine this build does not have.
+pub const MCP_PARSE_FAILED: &str = "mcp.parse_failed";
+pub const MCP_RUNTIME_UNAVAILABLE: &str = "mcp.runtime_unavailable";
+pub const MCP_RUNTIME_FAILED: &str = "mcp.runtime_failed";
+pub const MCP_WRITE_FAILED: &str = "mcp.write_failed";
+pub const MCP_LAUNCHER_UNAVAILABLE: &str = "mcp.launcher_unavailable";
+pub const MCP_OAUTH_UNWIRED: &str = "mcp.oauth_unwired";
+pub const MCP_UPGRADE_UNWIRED: &str = "mcp.upgrade_unwired";
+pub const MCP_NO_HELD_TOOLS: &str = "mcp.no_held_tools";
+pub const MCP_DIGEST_MISMATCH: &str = "mcp.digest_mismatch";
+pub const MCP_SCOPE_UNAVAILABLE: &str = "mcp.scope_unavailable";
+pub const MCP_OVERRIDE_UNAVAILABLE: &str = "mcp.override_unavailable";
+pub const MCP_ACTIVATION_FAILED: &str = "mcp.activation_failed";
+pub const MCP_MANAGED_BY_PACKAGE: &str = "mcp.managed_by_package";
+pub const MCP_ALREADY_CONFIGURED: &str = "mcp.already_configured";
 
 /// `decodeBody` caps bodies at 64KiB (refuse_common.go:94) with real
 /// truncation semantics: the stream is read up to the cap and anything past

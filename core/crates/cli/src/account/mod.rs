@@ -20,11 +20,17 @@ use std::path::PathBuf;
 use crate::exit_codes;
 use crate::text::{ACCOUNT_UNEXPECTED_ARG, LOGIN_CANCELLED};
 
-/// Where a command finds the identity service and the token file it reads.
+/// Where a command finds the identity service, the token it reads, and the
+/// proxy its calls take (Go: `account.go`'s `config.Load()` + `NetworkProxySpec`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountSetup {
     pub service_url: String,
     pub token_path: PathBuf,
+    /// The endpoint this service is dialed through, when the config routes one.
+    pub proxy: Option<reasonix_provider::ProxyEndpoint>,
+    /// Why a configured proxy could not be used; calls fail instead of
+    /// quietly connecting directly.
+    pub proxy_problem: Option<String>,
 }
 
 /// The service URL variable the CLI honors, and the canonical origin behind it
@@ -33,23 +39,34 @@ pub const ACCOUNTS_URL_ENV: &str = "REASONIX_ACCOUNTS_URL";
 pub const DEFAULT_SERVICE_URL: &str = "https://id.reasonix.io";
 
 impl AccountSetup {
-    /// The process binding: the service override, then the home root's
-    /// `account.json` (the token file lives under the Reasonix home).
+    /// The process binding: the service override, the home root's credential
+    /// store (`<home>/.env`, key `REASONIX_ACCOUNT_TOKEN`), and the proxy the
+    /// user/project config routes for this service's host.
     pub fn from_process() -> Self {
         let service_url = std::env::var(ACCOUNTS_URL_ENV)
             .ok()
             .map(|value| value.trim().to_owned())
             .filter(|value| !value.is_empty())
             .unwrap_or_else(|| DEFAULT_SERVICE_URL.to_owned());
-        let home = reasonix_config::RootEnv::process().dir(reasonix_config::RootId::Home);
-        let token_path = if home.as_os_str().is_empty() {
-            PathBuf::new()
-        } else {
-            home.join(TOKEN_FILE_NAME)
+        let binding = reasonix_config::RootEnv::process();
+        let token_path = binding.user_credentials_path();
+        let root = std::env::current_dir().unwrap_or_default();
+        let config = reasonix_config::root_load::load_for_root(
+            &binding,
+            &root,
+            reasonix_config::root_load::LoadForRootOptions::default(),
+        );
+        let spec = config.network_proxy_spec();
+        let target = reasonix_config::ProxyTarget::from_url(&service_url);
+        let (proxy, proxy_problem) = match crate::net_proxy::endpoint(&spec, target) {
+            Ok(proxy) => (proxy, None),
+            Err(problem) => (None, Some(problem)),
         };
         Self {
             service_url,
             token_path,
+            proxy,
+            proxy_problem,
         }
     }
 }

@@ -320,6 +320,11 @@ Neighbouring behaviours tested, and Why this layer.
 - **Keep the PR diff minimal.** Only the files relevant to the PR's purpose — no stray changes from other branches.
 - **Amend, don't add commits, for review feedback** — keeps the commit history clean.
 
+## Merging
+
+- **Never squash a large branch into one commit.** A big merge is usually many unrelated parts; keep them as separate commits a reviewer can read one at a time.
+- **Never rewrite an author.** Every merged commit keeps its original author name and email; credit is not transferable, so do not put your own name on someone else's work.
+
 ## Sensitive areas
 
 The paths below decide what the agent is allowed to do — a wrong change here

@@ -1,9 +1,10 @@
-//! `run` and the TUI: the decidable pre-handler checks. Session, lease, boot,
-//! and completion-classification outcomes belong to the unmigrated body.
+//! `run` and the TUI: the decidable pre-handler checks. For `run`, a clean
+//! argv is accepted here and the one-shot itself executes in
+//! [`crate::run_cmd`]; for the TUI, the interactive session stays the
+//! unmigrated body.
 
-use crate::approval::{approval_conflict, yolo_active};
+use crate::approval::yolo_active;
 use crate::flags::{normalize_optional_resume_arg, parse, run_specs, tui_specs};
-use crate::permission::parse_permission_mode;
 use crate::preset::{self, TokenMode};
 use crate::route::{CliEnv, CliOutcome, Route};
 use crate::text::*;
@@ -21,8 +22,10 @@ fn resolve_preset(
     preset::parse_runtime_profile(raw).map(|mode| (mode, deprecated))
 }
 
-/// `reasonix run [flags] <task>`.
-pub(crate) fn run_command(rest: &[String], env: &CliEnv) -> CliOutcome {
+/// `reasonix run [flags] <task>`. The flag matrix is decided here (one
+/// diagnostic line per refused flag, the usage hint, exit 2); a clean argv
+/// returns the route with status 0 and the entry executes the turn.
+pub(crate) fn run_command(rest: &[String], _env: &CliEnv) -> CliOutcome {
     let flags = parse(&run_specs(), rest, true);
     let route = Route::Run {
         args: rest.to_vec(),
@@ -31,88 +34,10 @@ pub(crate) fn run_command(rest: &[String], env: &CliEnv) -> CliOutcome {
     if flags.help {
         return CliOutcome::new(String::new(), String::new(), 0, route);
     }
-    if let Some(err) = &flags.error {
-        return CliOutcome::new(String::new(), format!("{ERROR_PREFIX} {err}\n"), 2, route);
+    match crate::run_cmd::validate(&flags) {
+        Ok(_) => CliOutcome::new(String::new(), String::new(), 0, route),
+        Err(problems) => CliOutcome::new(String::new(), problems.render(), 2, route),
     }
-
-    if let Some(conflict) = approval_conflict(&flags) {
-        return CliOutcome::new(
-            String::new(),
-            format!("{ERROR_PREFIX} {}\n", conflict.message()),
-            2,
-            route,
-        );
-    }
-
-    let output_format = flags.value("output-format").unwrap_or("text");
-    if flags.changed("output-format") && !matches!(output_format, "text" | "json" | "stream-json") {
-        return CliOutcome::new(
-            String::new(),
-            format!(
-                "{ERROR_PREFIX} unknown output format {:?} (want text, json, or stream-json)\n",
-                output_format
-            ),
-            2,
-            route,
-        );
-    }
-
-    if flags.bool("events-jsonl") && flags.changed("output-format") {
-        return CliOutcome::new(
-            String::new(),
-            format!("{ERROR_PREFIX} {EVENTS_JSONL_CONFLICT}\n"),
-            2,
-            route,
-        );
-    }
-
-    let mut stderr = String::new();
-    match resolve_preset(flags.value("profile"), flags.value("preset")) {
-        Ok((_, deprecated)) => {
-            if deprecated {
-                stderr.push_str(PROFILE_DEPRECATED_WARNING);
-                stderr.push('\n');
-            }
-        }
-        Err(err) => {
-            return CliOutcome::new(String::new(), format!("{ERROR_PREFIX} {err}\n"), 2, route);
-        }
-    }
-
-    let mode_raw = flags.value("permission-mode").unwrap_or("");
-    let mode = match parse_permission_mode(mode_raw) {
-        Ok(mode) => mode,
-        Err(err) => {
-            return CliOutcome::new(String::new(), format!("{ERROR_PREFIX} {err}\n"), 2, route);
-        }
-    };
-    if mode.plan {
-        return CliOutcome::new(
-            String::new(),
-            format!("{ERROR_PREFIX} {PLAN_REQUIRES_INTERACTIVE}\n"),
-            2,
-            route,
-        );
-    }
-
-    // `--copy` needs a session to copy from (CLI-024); a fresh `--continue`
-    // start skips the copy, so the check only fires with neither resume nor
-    // continue set.
-    if flags.bool("copy") && flags.value("resume").is_none() && !flags.bool("continue") {
-        return CliOutcome::new(
-            String::new(),
-            format!("{ERROR_PREFIX} {COPY_REQUIRES_RESUME}\n"),
-            2,
-            route,
-        );
-    }
-
-    if flags.positionals.is_empty() && env.stdin_text.trim().is_empty() {
-        return CliOutcome::new(String::new(), format!("{USAGE_RUN_HINT}\n"), 2, route);
-    }
-
-    stderr.push_str(&crate::route::unmigrated_notice("run"));
-    CliOutcome::new(String::new(), stderr, 2, route)
 }
 
 /// `reasonix tui|chat|code [flags]`. Flag parsing and the non-terminal guard

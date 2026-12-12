@@ -5,7 +5,7 @@
 //! the socket under another name learns nothing about the credential.
 
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener};
 
 use axum::http::{HeaderMap, Method};
 
@@ -186,11 +186,58 @@ fn loopback_authority(origin: &str) -> Option<String> {
     Some(host.to_owned())
 }
 
+/// Resolves a `host:port` a serve frontend was asked to bind. Only `localhost`
+/// and IP literals are accepted: a name would leave a resolver deciding which
+/// interface the socket lands on. Port 0 is legal and asks the OS for one.
+pub fn parse_listen_addr(addr: &str) -> io::Result<SocketAddr> {
+    let raw = addr.trim();
+    if raw.is_empty() {
+        return Err(invalid_addr("empty address; want host:port"));
+    }
+    let (host, port) = match raw.strip_prefix('[') {
+        Some(rest) => {
+            let (host, after) = rest
+                .split_once(']')
+                .ok_or_else(|| invalid_addr("missing ']' in address"))?;
+            let port = after
+                .strip_prefix(':')
+                .ok_or_else(|| invalid_addr("want host:port"))?;
+            (host, port)
+        }
+        None => raw
+            .rsplit_once(':')
+            .ok_or_else(|| invalid_addr("want host:port"))?,
+    };
+    if host.is_empty() {
+        return Err(invalid_addr("host is empty; want host:port"));
+    }
+    let ip = if host.eq_ignore_ascii_case("localhost") {
+        IpAddr::V4(Ipv4Addr::LOCALHOST)
+    } else {
+        host.parse::<IpAddr>()
+            .map_err(|_| invalid_addr("host must be localhost or an IP literal"))?
+    };
+    let port = port
+        .parse::<u16>()
+        .map_err(|_| invalid_addr("port must be a number from 0 to 65535"))?;
+    Ok(SocketAddr::new(ip, port))
+}
+
+fn invalid_addr(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, message)
+}
+
+/// Binds one resolved `host:port`. The listener stays blocking; callers that
+/// hand it to tokio flip it through [`to_tokio_listener`].
+pub fn listen_at(addr: &str) -> io::Result<TcpListener> {
+    TcpListener::bind(parse_listen_addr(addr)?)
+}
+
 /// Go `ListenLoopback`: the only listener this gate is meant to guard,
 /// `tcp4 127.0.0.1:0` spelled out so no caller can widen the socket to a
 /// wildcard address or a name a resolver gets to answer for.
 pub fn listen_loopback() -> io::Result<TcpListener> {
-    TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))
+    listen_at("127.0.0.1:0")
 }
 
 /// Go `LoopbackOrigin`: the origin a `listen_loopback` listener answers for.
@@ -438,5 +485,56 @@ mod tests {
         assert_ne!(addr.port(), 0);
         let origin = loopback_origin(&listener).unwrap();
         assert!(origin.starts_with("http://127.0.0.1:"));
+    }
+
+    #[test]
+    fn listen_at_binds_the_named_loopback_and_keeps_port_zero_legal() {
+        let listener = listen_at("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        assert_eq!(addr.ip(), IpAddr::V4(Ipv4Addr::LOCALHOST));
+        assert_ne!(addr.port(), 0);
+        assert_eq!(
+            parse_listen_addr("localhost:0").unwrap().to_string(),
+            "127.0.0.1:0"
+        );
+    }
+
+    #[test]
+    fn listen_at_accepts_an_explicit_wildcard_and_ipv6() {
+        assert_eq!(
+            parse_listen_addr("0.0.0.0:8787").unwrap().to_string(),
+            "0.0.0.0:8787"
+        );
+        assert_eq!(parse_listen_addr("[::1]:0").unwrap().to_string(), "[::1]:0");
+        match listen_at("[::1]:0") {
+            Ok(listener) => assert!(listener.local_addr().unwrap().ip().is_loopback()),
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    io::ErrorKind::AddrNotAvailable | io::ErrorKind::AddrInUse
+                ) => {}
+            Err(err) => panic!("IPv6 loopback bind failed unexpectedly: {err}"),
+        }
+    }
+
+    #[test]
+    fn listen_at_refuses_a_name_a_missing_host_and_a_bad_port() {
+        for raw in [
+            "",
+            "   ",
+            ":8787",
+            "example.com:8787",
+            "127.0.0.1",
+            "127.0.0.1:",
+            "127.0.0.1:notaport",
+            "127.0.0.1:70000",
+            "[::1]",
+            "[::1:0",
+        ] {
+            assert!(
+                parse_listen_addr(raw).is_err(),
+                "{raw:?} must not resolve to a bind address"
+            );
+        }
     }
 }
