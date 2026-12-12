@@ -871,9 +871,9 @@ impl Agent {
             state.stop = Some(stop.clone());
         }
         let (text, detail) = match &stop {
-            StopCause::MaxSteps { steps, key } => (
+            StopCause::MaxSteps { steps, .. } => (
                 "Tool round limit reached; asking the assistant to summarize progress.".to_owned(),
-                format!("budget ({key}={steps}) exhausted: one grace round to finalize"),
+                format!("budget exhausted after {steps} rounds: one grace round to finalize"),
             ),
             StopCause::Budget { axis, detail } => (
                 "This task reached its spend budget; asking for a final answer.".to_owned(),
@@ -971,9 +971,12 @@ fn finalization_nudge(stop: &StopCause) -> String {
             "This task has reached its {axis} budget. {CLOSE} Use the evidence already collected \
              and label what is still uncertain; the user can continue in the next message."
         ),
-        StopCause::MaxSteps { key, .. } => format!(
-            "Your tool-call round limit ({key}) has been reached. {CLOSE} The user can increase \
-             {key} or continue in the next turn if more work is needed."
+        // The round limit is not a user-tunable key any more: the retired
+        // `max_steps` knob has no setting in the UI and the loader strips it,
+        // so the nudge must not tell the model the user can raise it.
+        StopCause::MaxSteps { .. } => format!(
+            "Your tool-call round limit has been reached. {CLOSE} Continue in the next turn if \
+             more work is needed."
         ),
         StopCause::Final => CLOSE.to_owned(),
     }
@@ -991,4 +994,27 @@ fn now_ms() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::StopCause;
+
+    /// The grace-round nudge tells the model the round limit was reached
+    /// without naming any retired config tunable: no `max_steps`/`maxSteps`
+    /// key, `maxStepsKey`, or `reasonix.toml` spelling appears.
+    #[test]
+    fn the_round_limit_nudge_names_no_tunable() {
+        let nudge = super::finalization_nudge(&StopCause::MaxSteps {
+            steps: 4,
+            key: "max_steps".to_owned(),
+        });
+        for banned in ["max_steps", "maxSteps", "maxStepsKey", "reasonix.toml"] {
+            assert!(!nudge.contains(banned), "nudge leaked {banned:?}: {nudge}");
+        }
+        assert!(
+            nudge.contains("round limit") || nudge.contains("tool-call round"),
+            "nudge should describe reaching the round limit: {nudge}"
+        );
+    }
 }
