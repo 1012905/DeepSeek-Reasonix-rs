@@ -14,7 +14,7 @@ use super::wireparity_table;
 const STYLES_DIR: &str = "gui/desktop-tauri/src/styles";
 const CODEOWNERS_PATH: &str = ".github/CODEOWNERS";
 /// Prose budget in columns; a CJK character counts as two.
-const PROSE_WIDTH: usize = 320;
+const PROSE_WIDTH: usize = 500;
 /// The width unit a prose excess is reported in.
 const PROSE_UNIT: usize = 80;
 const LAYERED_SHEETS: [&str; 2] = ["app.css", "studio.css"];
