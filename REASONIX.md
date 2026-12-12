@@ -58,7 +58,7 @@ cargo xtask lint
 - `cargo xtask deps --check` enforces the crate direction graph from ADR-0001 §4.2, including the forbidden reach `reasonix-studio-host -> reasonix-cli`.
 - `cargo xtask lint` is the standards ratchet over `xtask/lint-baseline.json`: recorded debt is tolerated, new debt fails. `--changed` or `--only <paths>` narrows the universe; `--update` records the current findings, and raising a recorded budget needs `--allow-widen` with a justification in the PR.
 - `cargo xtask ports` compares the controller routes mounted in `core/crates/serve/src` against the ports the `gui/desktop-tauri/src/port` shell drives; a host route no caller drives fails unless recorded in `xtask/port-parity-baseline.json`, which only shrinks.
-- `cargo xtask release` checks the three release identities agree: the workspace package version, the Tauri shell version, and the release note for that version. It never tags a release or creates a GitHub release.
+- `cargo xtask release` checks that the release identities agree: the workspace package version, every version the Tauri shell carries (`tauri.conf.json`, its `Cargo.toml`, its `package.json`), and the release note for that version. It never tags a release or creates a GitHub release.
 - `cargo xtask coverage --check` holds `reasonix-safety`, `reasonix-platform`, and `reasonix-ext` to the line-coverage floors in `xtask/coverage-baseline.json`; the instrumented report is produced by the scheduled `coverage` workflow (`cargo llvm-cov --lcov`).
 - `cargo deny check` applies the dependency, license, advisory, and registry policy from `deny.toml`; the scan runs in the CI `lint` job.
 
