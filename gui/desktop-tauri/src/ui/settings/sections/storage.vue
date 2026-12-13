@@ -16,7 +16,6 @@ import AutoArchive from "../parts/data-auto-archive.vue";
 import BackupFile from "../parts/data-backup-file.vue";
 import LegacySessions from "../parts/data-legacy-sessions.vue";
 import LegacyConfig from "../parts/data-legacy-config.vue";
-import TraceExport from "../parts/data-trace-export.vue";
 
 // What this machine keeps: what the agent remembers, what it has spent, how
 // much is on disk and where, how long a conversation survives without being
@@ -86,9 +85,5 @@ const hidden = useExternal(onHidesLegacySessionsChange, hidesLegacySessions);
     <Group id="backup-file" :title="t('data.export_and_import_config')" :hint="t('settings.config_in_one_file')">
       <BackupFile :port="home" />
     </Group>
-  </SectionCard>
-
-  <SectionCard :title="t('data.trace_export')">
-    <TraceExport :port="home" />
   </SectionCard>
 </template>

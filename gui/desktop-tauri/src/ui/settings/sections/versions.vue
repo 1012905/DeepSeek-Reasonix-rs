@@ -7,6 +7,7 @@ import SectionCard from "../../SectionCard.vue";
 import { drawsHere } from "./nesting";
 import Versions from "../parts/data-versions.vue";
 import Logs from "../parts/data-logs.vue";
+import TraceExport from "../parts/data-trace-export.vue";
 import Community from "../parts/data-community.vue";
 import Sponsor from "../../Sponsor.vue";
 import { COMMUNITY } from "../../communityLinks";
@@ -50,6 +51,8 @@ const open = (url: string) => { void home.value.openExternal(url).catch(() => {}
       <Group id="logs" :title="t('about.logs_and_abnormal_exit_records')" :hint="t('settings.logs_hint')">
         <Logs :port="home" />
       </Group>
+
+      <TraceExport :port="home" />
     </SectionCard>
 
     <SectionCard :title="t('settings.about')">

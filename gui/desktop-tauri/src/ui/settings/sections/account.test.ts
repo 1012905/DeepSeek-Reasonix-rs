@@ -26,7 +26,7 @@ const props = (): SettingsProps => {
   };
 };
 
-const PAGE = ["account", "versions", "logs", "community", "sponsor"];
+const PAGE = ["account", "versions", "logs", "trace-export", "community", "sponsor"];
 const CARD_TITLE = ".prefs-card > header > h3";
 
 describe("the account page", () => {
