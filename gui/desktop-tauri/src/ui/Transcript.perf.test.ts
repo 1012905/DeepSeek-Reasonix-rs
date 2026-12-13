@@ -7,11 +7,14 @@
 // the assertions below only guard the invariants those numbers depend on
 // (bounded mounted slice, incremental path not slower than the copy baseline).
 //
-// Recorded 2026-12-06, Windows 11 / Node 22 / vitest 5.1.2 / jsdom:
-//   5000 messages  -> 74.5 ms median mount, 6 mounted groups, 114 DOM nodes
-//   20000 messages -> 77.1 ms median mount, 6 mounted groups, 114 DOM nodes
-//   1000 streamed deltas over a 5000-message history:
-//     production 0.59 ms vs full-copy-per-token 42.9 ms (73x).
+// Recorded 2026-12-13, Windows 11 / Node 24 / vitest 5.1.2 / jsdom, after the
+// rail stopped mounting one unmeasured button per mark:
+//   5000 messages  -> 45.4 ms median mount, 6 mounted groups, 116 DOM nodes
+//   20000 messages -> 55.0 ms median mount, 6 mounted groups, 116 DOM nodes
+// Before it the same case measured 10116 -> 40116 nodes and a 3.55x ratio: the
+// transcript window held, but the rail's unmeasured fallback grew with history.
+//   1000 streamed deltas over a 5000-message history: production ~0.7 ms vs
+//   full-copy-per-token ~23 ms (~35x).
 // These are jsdom JavaScript costs, not webview paint or process RSS.
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { nextTick, ref } from "vue";
@@ -133,10 +136,15 @@ it("records mount scale and first-screen render cost at 5000 and 20000 messages"
     expect(m.chunks).toBeLessThanOrEqual(maxMountedGroups(m.count));
     expect(m.nodes).toBeGreaterThan(0);
     // First-screen cost must not scale linearly with history length under the
-    // window: a 4x deeper history may not cost 4x the mount. The bound is loose
-    // on purpose; the median is noisy on a shared CI runner.
+    // window: a 4x deeper history may not cost 3.5x the mount. The bound keeps
+    // slack for median noise on a shared CI runner.
     const small = report.find((r) => r.count === 5000);
-    if (small && m.count === 20000) expect(m.medianMs).toBeLessThan(small.medianMs * 4);
+    if (small && m.count === 20000) {
+      expect(m.medianMs).toBeLessThan(small.medianMs * 3.5);
+      // The mounted DOM belongs to the window, not to the history: an element
+      // per message anywhere on this path reads here as a linear node count.
+      expect(m.nodes).toBeLessThanOrEqual(small.nodes * 1.2);
+    }
   }
   // Printed for the PR Evidence capture; values are machine- and jsdom-specific.
   console.log("perf:mount", JSON.stringify(report));
