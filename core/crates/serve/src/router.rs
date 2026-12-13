@@ -75,6 +75,10 @@ pub struct RouterConfig {
     /// fields `null` and every state-dependent verb refused; the composition
     /// root passes the host's store.
     pub mcp: Option<Arc<dyn crate::mcp_routes::McpRuntime>>,
+    /// The crash folder the shell stated at launch, where the fatal logs the
+    /// logs route lists land. `None` is the serve-CLI shape: no window around
+    /// the kernel, so the route refuses by name rather than naming a folder.
+    pub studio_crash_dir: Option<PathBuf>,
 }
 
 impl std::fmt::Debug for RouterConfig {
@@ -116,6 +120,9 @@ pub(crate) struct RouterState {
     pub(crate) config_binding: reasonix_config::RootEnv,
     /// The MCP live seam, shared by every runtime mux.
     pub(crate) mcp: Option<Arc<dyn crate::mcp_routes::McpRuntime>>,
+    /// The crash folder the shell stated at launch; `None` means the logs route
+    /// has no folder to answer.
+    pub(crate) studio_crash_dir: Option<PathBuf>,
 }
 
 /// One wire log per open runtime (Go `Server.wire`): the writer remembers what
@@ -231,6 +238,7 @@ pub(crate) fn build_router_with_auth(
         plugins,
         config_binding: binding,
         mcp: cfg.mcp.clone(),
+        studio_crash_dir: cfg.studio_crash_dir.clone(),
     };
 
     let mut routes = Router::new()
@@ -299,6 +307,7 @@ pub(crate) fn build_router_with_auth(
     routes = routes.merge(crate::machine_settings::machine_settings_routes());
     routes = routes.merge(crate::config_import::config_import_routes());
     routes = routes.merge(crate::machine::machine_routes());
+    routes = routes.merge(crate::studio_logs::studio_logs_routes());
 
     if state.updater.is_some() {
         routes = routes.merge(crate::updater::routes::updater_routes());

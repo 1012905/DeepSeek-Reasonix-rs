@@ -74,6 +74,9 @@ pub(crate) async fn run_serve(
         supervised: false,
         version: BuildInfo::from_build().version,
         install: None,
+        // A terminal launch has no shell-owned logs folder, so the logs route
+        // refuses the question by name.
+        studio_crash_dir: None,
     })
     .await
     {

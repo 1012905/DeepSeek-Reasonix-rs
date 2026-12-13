@@ -26,6 +26,8 @@ reasonix-provider = { workspace = true }
 reasonix-state = { workspace = true }
 # The theme pack library the /themes family reads (internal/ext/theme).
 reasonix-ext = { workspace = true }
+# The crash files the logs route lists live in the platform's log layout.
+reasonix-platform = { workspace = true }
 axum = { workspace = true }
 base64 = { workspace = true }
 bcrypt = { workspace = true }
