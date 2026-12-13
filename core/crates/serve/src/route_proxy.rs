@@ -87,6 +87,8 @@ mod tests {
         "/providers/display-name",
         "/providers/check",
         "/providers/health/settings",
+        // The shell's log folder and its crash files (studio_logs.go).
+        "/studio/logs",
         "/rt/{id}/",
         "/rt/{id}/{*rest}",
         // Per-runtime, mounted under the runtime prefix.

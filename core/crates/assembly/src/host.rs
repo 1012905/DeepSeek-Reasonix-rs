@@ -74,6 +74,10 @@ pub struct HostBootOptions {
     /// nil: no launch that cannot name its build, application, and process gets
     /// one, so the hub cannot register install routes for it.
     pub install: Option<HostInstall>,
+    /// The crash folder the shell stated at launch, which the logs route lists.
+    /// `None` for a launch with no window around it, which the route then
+    /// refuses by name.
+    pub studio_crash_dir: Option<PathBuf>,
 }
 
 /// The install a launch may update (host.md §6.6): the build the shell stated
@@ -530,6 +534,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
             config_binding: None,
             extensions_reload: None,
             mcp: Some(mcp_runtime),
+            studio_crash_dir: opts.studio_crash_dir.clone(),
         },
         opts.token_mode,
     );

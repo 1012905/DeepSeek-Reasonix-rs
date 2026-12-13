@@ -4,15 +4,18 @@
 //! other. Port of Go `crashreport.InstallFatalLog`, minus the runtime's
 //! crash-output redirect: this build records the exit, and the fatal machine
 //! that fills the same file with a stack lands with the runtime slice.
+//! The listing Go keeps beside it (`ListFatalLogs`) answers the logs route.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use chrono::{DateTime, Utc};
 
 use crate::studio_logs::{
-    FATAL_LOG_KEEP, FATAL_LOG_PREFIX, FATAL_LOG_SUFFIX, MAX_FATAL_LOG_BYTES, fatal_log_name,
+    FATAL_LOG_KEEP, FATAL_LOG_PREFIX, FATAL_LOG_SUFFIX, MAX_FATAL_LOG_BYTES, MAX_LISTED_FATAL_LOGS,
+    fatal_log_name,
 };
 
 /// The crash log one launch owns. No path when the directory refused it: the
@@ -66,6 +69,49 @@ pub fn install_at(dir: &Path, version: &str, at: DateTime<Utc>, pid: u32) -> Fat
         Ok(_) => FatalLog { path: Some(path) },
         Err(_) => FatalLog::default(),
     }
+}
+
+/// One crash file an earlier launch left behind (Go `crashreport.FatalLogInfo`).
+#[derive(Debug)]
+pub struct FatalLogInfo {
+    pub name: String,
+    /// When the file was last written.
+    pub at: SystemTime,
+    pub bytes: u64,
+}
+
+/// Lists the crash files in `dir` newest first, at most
+/// `MAX_LISTED_FATAL_LOGS` of them and without opening one; the flag says some
+/// were left out. A missing or unreadable directory lists nothing and is no
+/// failure — a kernel that never crashed has no file to show (Go `ListFatalLogs`).
+pub fn list_fatal_logs(dir: &Path) -> (Vec<FatalLogInfo>, bool) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return (Vec::new(), false);
+    };
+    let mut found: Vec<FatalLogInfo> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        // A zero-length log is a launch that installed it and never wrote: no
+        // cause to read, so nothing to show.
+        if !meta.is_file() || meta.len() == 0 || !is_fatal_log(&path) {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        found.push(FatalLogInfo {
+            name: name.to_owned(),
+            at: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+            bytes: meta.len(),
+        });
+    }
+    found.sort_by_key(|log| std::cmp::Reverse(log.at));
+    let truncated = found.len() > MAX_LISTED_FATAL_LOGS;
+    found.truncate(MAX_LISTED_FATAL_LOGS);
+    (found, truncated)
 }
 
 /// Drops empty logs, keeps the newest `FATAL_LOG_KEEP - 1` (room for the file
@@ -228,5 +274,74 @@ mod tests {
         assert_eq!(kept.len(), MAX_FATAL_LOG_BYTES as usize);
         assert_eq!(kept, body[body.len() - MAX_FATAL_LOG_BYTES as usize..]);
         log.release();
+    }
+
+    #[test]
+    fn listing_reads_non_empty_fatal_logs_and_nothing_else() {
+        let dir = tempdir();
+        let crash = dir.path().join("crash");
+        fs::create_dir_all(crash.join("host-inside-dir.log")).unwrap();
+        fs::write(crash.join("host-first.log"), b"the first cause").unwrap();
+        fs::write(crash.join("host-second.log"), b"a longer second cause").unwrap();
+        fs::write(crash.join("host-empty.log"), b"").unwrap();
+        fs::write(crash.join("shell.log"), b"not a crash log").unwrap();
+        let (listed, truncated) = list_fatal_logs(&crash);
+        assert!(!truncated, "three files list under the bound");
+        let mut names: Vec<&str> = listed.iter().map(|log| log.name.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["host-first.log", "host-second.log"]);
+        let second = listed
+            .iter()
+            .find(|log| log.name == "host-second.log")
+            .unwrap();
+        assert_eq!(second.bytes, b"a longer second cause".len() as u64);
+    }
+
+    #[test]
+    fn listing_is_newest_first_by_the_time_the_file_was_written() {
+        let dir = tempdir();
+        let crash = dir.path().join("crash");
+        fs::create_dir_all(&crash).unwrap();
+        for name in ["host-a.log", "host-b.log", "host-c.log"] {
+            fs::write(crash.join(name), b"cause").unwrap();
+        }
+        let (listed, _) = list_fatal_logs(&crash);
+        assert_eq!(listed.len(), 3);
+        let newest = listed
+            .iter()
+            .map(|log| {
+                fs::metadata(crash.join(&log.name))
+                    .unwrap()
+                    .modified()
+                    .unwrap()
+            })
+            .max()
+            .unwrap();
+        assert_eq!(listed[0].at, newest, "the first line is the newest file");
+        assert!(
+            listed.windows(2).all(|pair| pair[0].at >= pair[1].at),
+            "listed: {listed:?}"
+        );
+    }
+
+    #[test]
+    fn listing_stops_at_the_bound_and_says_some_were_left_out() {
+        let dir = tempdir();
+        let crash = dir.path().join("crash");
+        fs::create_dir_all(&crash).unwrap();
+        for i in 0..MAX_LISTED_FATAL_LOGS + 7 {
+            fs::write(crash.join(format!("host-{i:03}.log")), b"cause").unwrap();
+        }
+        let (listed, truncated) = list_fatal_logs(&crash);
+        assert_eq!(listed.len(), MAX_LISTED_FATAL_LOGS);
+        assert!(truncated, "seven files sat outside the listing");
+    }
+
+    #[test]
+    fn an_absent_crash_directory_lists_nothing_and_is_no_failure() {
+        let dir = tempdir();
+        let (listed, truncated) = list_fatal_logs(&dir.path().join("crash"));
+        assert!(listed.is_empty());
+        assert!(!truncated);
     }
 }

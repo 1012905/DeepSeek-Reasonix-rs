@@ -242,6 +242,7 @@ async fn host_run(
         supervised,
         version: kernel_version().to_owned(),
         install,
+        studio_crash_dir: Some(parsed.crash_dir.clone()),
     })
     .await
     {

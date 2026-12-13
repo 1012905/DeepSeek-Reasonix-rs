@@ -118,6 +118,13 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET"],
         path: "/themes/{id}/{asset}",
     },
+    // The shell's log folder and the crash files inside it (studio_logs.go over
+    // the host mux, hub.go:580).
+    CensusEntry {
+        family: "hub",
+        methods: &["GET"],
+        path: "/studio/logs",
+    },
     // plugin packages: the registry, the dry-run plan, apply, the enabled
     // flip, removal, and the export stub (docs/PLUGIN_PACKAGES.md).
     CensusEntry {
@@ -601,7 +608,7 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: seventeen families, ninety mounted
+        // The matrix this wave freezes: seventeen families, ninety-one mounted
         // registrations. New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -610,7 +617,7 @@ mod tests {
                 ("events", 2),
                 ("history", 3),
                 ("hooks", 2),
-                ("hub", 17),
+                ("hub", 18),
                 ("machine", 8),
                 ("mcp", 11),
                 ("memory", 4),
