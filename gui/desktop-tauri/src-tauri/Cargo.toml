@@ -2,7 +2,9 @@
 name = "reasonix-studio"
 version = "1.0.0-alpha.6"
 edition = "2024"
-rust-version = "1.94"
+# Own Cargo workspace, so there is no [workspace.package] to inherit: this
+# restates the pin in rust-toolchain.toml rather than a separately-tracked floor.
+rust-version = "1.99.1"
 license = "GPL-3.0-only"
 repository = "https://github.com/1012905/DeepSeek-Reasonix-rs"
 
