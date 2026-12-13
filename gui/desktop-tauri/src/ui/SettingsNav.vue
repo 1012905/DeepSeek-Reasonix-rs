@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { t } from "../i18n";
-import { ICON, NAV, SETTINGS, pageHome, type Section } from "./prefsnav";
+import { ICON, NAV, SETTINGS, pageHome, shown, type Section } from "./prefsnav";
 import { arrowTabs } from "./tablist";
+import UpdateDot from "./UpdateDot.vue";
 
 const props = defineProps<{
   at: Section;
@@ -23,17 +24,21 @@ const counts = computed(() => {
   return out;
 });
 
+const rows = computed(() => NAV
+  .map(([group, items]) => [group, items.filter(([id]) => shown(id))] as [string, [Section, string][]])
+  .filter(([, items]) => items.length > 0));
+
 // A page with no row of its own (a folded one opened by name) still needs one
 // tab stop in the list, or arrow keys have nowhere to start from.
 const stop = computed(() => {
-  const ids = NAV.flatMap(([, items]) => items.map(([id]) => id));
+  const ids = rows.value.flatMap(([, items]) => items.map(([id]) => id));
   return ids.includes(props.at) ? props.at : ids[0];
 });
 </script>
 
 <template>
   <nav class="prefs-nav" role="tablist" :aria-label="t('settings.settings_sections')" @keydown="arrowTabs">
-    <template v-for="[group, items] in NAV" :key="group">
+    <template v-for="[group, items] in rows" :key="group">
       <div v-if="group && items.length" class="navsec">{{ t(group) }}</div>
       <button
         v-for="[id, name] in items"
@@ -51,6 +56,7 @@ const stop = computed(() => {
         @click="onSelect(id)"
       >
         <component :is="ICON[id]" />
+        <UpdateDot v-if="id === 'account'" />
         <span class="nm">{{ t(name) }}</span>
         <span class="nv" :title="counts[id] ? t('settings.n_items', { n: counts[id] }) : undefined">
           {{ counts[id] || "" }}
