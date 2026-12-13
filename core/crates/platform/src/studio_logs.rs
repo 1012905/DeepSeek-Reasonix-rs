@@ -23,6 +23,8 @@ pub const FATAL_LOG_SUFFIX: &str = ".log";
 pub const FATAL_LOG_KEEP: usize = 5;
 /// Survivor tail retained when a fatal log is cut down (Go `maxFatalLogBytes`).
 pub const MAX_FATAL_LOG_BYTES: u64 = 256 << 10;
+/// Crash files one listing returns (Go `crashreport.MaxListedFatalLogs`).
+pub const MAX_LISTED_FATAL_LOGS: usize = 50;
 
 /// `<os-base>/Reasonix Studio/<instance>/logs` (paths.md §14).
 pub fn studio_logs_dir(os_base: &Path, instance: &str) -> PathBuf {
@@ -35,6 +37,17 @@ pub fn studio_logs_dir(os_base: &Path, instance: &str) -> PathBuf {
 /// `<logs>/crash` — fatal runtime dumps live one level under the logs dir.
 pub fn studio_crash_dir(logs_dir: &Path) -> PathBuf {
     logs_dir.join(CRASH_DIR_NAME)
+}
+
+/// The logs directory a stated crash directory sits in. The shell owns the
+/// layout and hands the host `<logs>/crash`, so the logs folder the window
+/// shows is one level above what this launch was given.
+pub fn studio_logs_dir_of_crash(crash_dir: &Path) -> PathBuf {
+    crash_dir
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_default()
 }
 
 /// Name of one fatal runtime dump: `host-<utc-time>-<version>-<pid>.log`
@@ -91,6 +104,14 @@ mod tests {
     }
 
     #[test]
+    fn a_stated_crash_dir_names_the_logs_dir_above_it() {
+        let logs = Path::new("/app/Reasonix Studio/io.reasonix.studio.x/logs");
+        assert_eq!(studio_logs_dir_of_crash(&studio_crash_dir(logs)), logs);
+        assert_eq!(studio_logs_dir_of_crash(Path::new("")).as_os_str(), "");
+        assert_eq!(studio_logs_dir_of_crash(Path::new("crash")).as_os_str(), "");
+    }
+
+    #[test]
     fn fatal_log_name_follows_reference_pattern() {
         let name = fatal_log_name("20260102T150405Z", "0.3.0", 1234);
         assert_eq!(name, "host-20260102T150405Z-0.3.0-1234.log");
@@ -120,6 +141,7 @@ mod tests {
     fn retention_constants_match_reference() {
         assert_eq!(FATAL_LOG_KEEP, 5);
         assert_eq!(MAX_FATAL_LOG_BYTES, 256 * 1024);
+        assert_eq!(MAX_LISTED_FATAL_LOGS, 50);
     }
 
     #[test]
