@@ -472,10 +472,16 @@ async fn a_running_turn_refuses_a_second_submit_and_cancel_ends_the_first() {
         let ctrl = ctrl.clone();
         async move { ctrl.submit("in flight").await }
     });
-    // The turn is admitted once the agent machine reports it running.
-    while !ctrl.running() {
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    // The turn is admitted once the agent machine reports it running. An
+    // unbounded poll here livelocks the test, and one hung test costs the whole
+    // CI job: every later crate's result goes unreported.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !ctrl.running() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the turn never reported running");
     assert!(matches!(
         ctrl.submit("while busy").await,
         Err(SubmitRefusal::Busy)

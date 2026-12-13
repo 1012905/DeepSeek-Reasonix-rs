@@ -207,13 +207,20 @@ async fn gated_tool_call_is_asked_answered_then_executed() {
     let submit_ctrl = ctrl.clone();
     let submission = tokio::spawn(async move { submit_ctrl.submit("write it").await });
     // Wait for the gate's approval_request, then answer with the id it issued.
-    let id = loop {
-        let reqs = rec.events_of("approval_request");
-        if let Some(a) = reqs.first().and_then(|e| e.approval.as_ref()) {
-            break a.id.clone();
+    // The deadline is load-bearing: an unbounded poll livelocks the test, and
+    // one hung test costs the whole CI job, hiding every later crate's result.
+    let poll_rec = rec.clone();
+    let id = tokio::time::timeout(Duration::from_secs(10), async move {
+        loop {
+            let reqs = poll_rec.events_of("approval_request");
+            if let Some(a) = reqs.first().and_then(|e| e.approval.as_ref()) {
+                break a.id.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(2)).await;
         }
-        tokio::time::sleep(Duration::from_millis(2)).await;
-    };
+    })
+    .await
+    .expect("an approval_request reached the recorder");
     assert!(!target.exists(), "nothing ran before the human answered");
     assert!(ctrl.approve(
         &id,
@@ -348,13 +355,18 @@ async fn cancellation_invalidates_the_prompt_and_its_late_session_answer() {
     );
     let submit_ctrl = ctrl.clone();
     let first = tokio::spawn(async move { submit_ctrl.submit("write it").await });
-    let id = loop {
-        let reqs = rec.events_of("approval_request");
-        if let Some(a) = reqs.first().and_then(|e| e.approval.as_ref()) {
-            break a.id.clone();
+    let poll_rec = rec.clone();
+    let id = tokio::time::timeout(Duration::from_secs(10), async move {
+        loop {
+            let reqs = poll_rec.events_of("approval_request");
+            if let Some(a) = reqs.first().and_then(|e| e.approval.as_ref()) {
+                break a.id.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(2)).await;
         }
-        tokio::time::sleep(Duration::from_millis(2)).await;
-    };
+    })
+    .await
+    .expect("an approval_request reached the recorder");
 
     ctrl.cancel();
     assert!(
@@ -387,13 +399,18 @@ async fn cancellation_invalidates_the_prompt_and_its_late_session_answer() {
 
     let submit_ctrl = ctrl.clone();
     let second = tokio::spawn(async move { submit_ctrl.submit("try again").await });
-    let second_id = loop {
-        let reqs = rec.events_of("approval_request");
-        if let Some(ask) = reqs.get(1).and_then(|event| event.approval.as_ref()) {
-            break ask.id.clone();
+    let second_poll_rec = rec.clone();
+    let second_id = tokio::time::timeout(Duration::from_secs(10), async move {
+        loop {
+            let reqs = second_poll_rec.events_of("approval_request");
+            if let Some(ask) = reqs.get(1).and_then(|event| event.approval.as_ref()) {
+                break ask.id.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(2)).await;
         }
-        tokio::time::sleep(Duration::from_millis(2)).await;
-    };
+    })
+    .await
+    .expect("the second approval_request reached the recorder");
     assert!(
         !target.exists(),
         "the second call waits for its own live prompt"
@@ -458,13 +475,18 @@ async fn cancel_arms_the_turn_token_before_tearing_down_pending_approval() {
     );
     let submit_ctrl = ctrl.clone();
     let first = tokio::spawn(async move { submit_ctrl.submit("write it").await });
-    let id = loop {
-        let reqs = rec.events_of("approval_request");
-        if let Some(a) = reqs.first().and_then(|e| e.approval.as_ref()) {
-            break a.id.clone();
+    let poll_rec = rec.clone();
+    let id = tokio::time::timeout(Duration::from_secs(10), async move {
+        loop {
+            let reqs = poll_rec.events_of("approval_request");
+            if let Some(a) = reqs.first().and_then(|e| e.approval.as_ref()) {
+                break a.id.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(2)).await;
         }
-        tokio::time::sleep(Duration::from_millis(2)).await;
-    };
+    })
+    .await
+    .expect("an approval_request reached the recorder");
 
     ctrl.cancel();
     let receipt = first.await.expect("turn task").expect("admitted");
