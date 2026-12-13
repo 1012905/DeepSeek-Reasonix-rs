@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 
 use reasonix_cli::run_cmd::{self, RunOutcome, RunPaths, StdinText};
 use reasonix_config::RootEnv;
@@ -130,14 +130,13 @@ fn serve_responses(responses: Vec<Vec<u8>>) -> String {
                 let Ok((mut sock, _)) = listener.accept().await else {
                     break;
                 };
+                let mut pending: Vec<u8> = Vec::new();
                 loop {
                     let Some(response) = queue.next() else {
                         break 'connections;
                     };
-                    let mut buf = vec![0u8; 65536];
-                    match sock.read(&mut buf).await {
-                        Ok(0) | Err(_) => break,
-                        Ok(_) => {}
+                    if read_one_request(&mut sock, &mut pending).await.is_none() {
+                        break;
                     }
                     if sock.write_all(&response).await.is_err() {
                         break;
@@ -147,6 +146,195 @@ fn serve_responses(responses: Vec<Vec<u8>>) -> String {
         });
     });
     bound.recv().expect("server announces its address")
+}
+
+/// A request larger than this means the framing below is wrong: fail the
+/// connection rather than buffer forever.
+const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
+
+/// Consumes exactly one HTTP request, keeping bytes past its end for the next.
+/// A `recv` boundary is not a request boundary — the transport writes the head
+/// and the chunked body separately — so framing, not the read count, says when
+/// a request is over. One read per queued response drains the queue early and
+/// the listener vanishes under a load-split write.
+async fn read_one_request(sock: &mut TcpStream, buf: &mut Vec<u8>) -> Option<()> {
+    let mut chunk = vec![0u8; 16 * 1024];
+    loop {
+        if let Some(len) = request_len(buf) {
+            buf.drain(..len);
+            return Some(());
+        }
+        if buf.len() > MAX_REQUEST_BYTES {
+            return None;
+        }
+        let Ok(n) = sock.read(&mut chunk).await else {
+            return None;
+        };
+        if n == 0 {
+            return None;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+    }
+}
+
+/// Bytes of one complete request at the front of `buf`, or `None` while more
+/// are needed.
+fn request_len(buf: &[u8]) -> Option<usize> {
+    let head_end = find_head_end(buf)?;
+    let head = &buf[..head_end];
+    if header(head, "transfer-encoding").is_some_and(is_chunked) {
+        return chunked_len(head_end, buf);
+    }
+    match header(head, "content-length").and_then(|v| v.parse::<usize>().ok()) {
+        Some(n) => (buf.len() - head_end >= n).then_some(head_end + n),
+        None => Some(head_end),
+    }
+}
+
+/// Index just past the blank line closing the request head.
+fn find_head_end(buf: &[u8]) -> Option<usize> {
+    buf.windows(4).position(|w| w == b"\r\n\r\n").map(|p| p + 4)
+}
+
+fn header(head: &[u8], name: &str) -> Option<String> {
+    let mut found = None;
+    for line in head.split(|b| *b == b'\n') {
+        if let Some((key, value)) = String::from_utf8_lossy(line).split_once(':')
+            && key.trim().eq_ignore_ascii_case(name)
+        {
+            found = Some(value.trim().to_owned());
+        }
+    }
+    found
+}
+
+fn is_chunked(value: String) -> bool {
+    value
+        .split(',')
+        .any(|token| token.trim().eq_ignore_ascii_case("chunked"))
+}
+
+/// Length of a chunk-coded request, once its last chunk and the line closing
+/// any trailers have arrived.
+fn chunked_len(head_end: usize, buf: &[u8]) -> Option<usize> {
+    let mut pos = head_end;
+    loop {
+        let line_end = find_line_end(buf, pos)?;
+        let size = usize::from_str_radix(&chunk_size_line(&buf[pos..line_end]), 16).ok()?;
+        pos = line_end + 1;
+        if size == 0 {
+            loop {
+                let last = find_line_end(buf, pos)?;
+                if last == pos || last == pos + 1 {
+                    return Some(last + 1);
+                }
+                pos = last + 1;
+            }
+        }
+        pos = pos.checked_add(size)?.checked_add(2)?;
+        if pos > buf.len() {
+            return None;
+        }
+    }
+}
+
+/// Index of the `\n` closing a line, `None` while the line is still arriving.
+fn find_line_end(buf: &[u8], from: usize) -> Option<usize> {
+    (from..buf.len()).find(|i| buf[*i] == b'\n')
+}
+
+/// A chunk size without its CRLF or any chunk extension.
+fn chunk_size_line(line: &[u8]) -> String {
+    String::from_utf8_lossy(line)
+        .split(['\r', ';'])
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_owned()
+}
+
+/// One provider request, chunk-coded like the transport writes it: the parts
+/// are separate `write` calls, not separate chunks.
+fn framed_request(body: &[u8]) -> Vec<String> {
+    let head = "POST /v1/chat/completions HTTP/1.1\r\nhost: 127.0.0.1\r\n\
+                content-type: application/json\r\ntransfer-encoding: chunked\r\n\r\n"
+        .to_owned();
+    let mut pieces = vec![head, format!("{:x}\r\n", body.len())];
+    for part in body.chunks(body.len().div_ceil(3).max(1)) {
+        pieces.push(String::from_utf8_lossy(part).into_owned());
+    }
+    pieces.push("\r\n".to_owned());
+    pieces.push("0\r\n\r\n".to_owned());
+    pieces
+}
+
+fn fixed_response(tag: &str) -> String {
+    format!(
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{tag}",
+        tag.len()
+    )
+}
+
+/// A request the client splits across writes must answer exactly once: the
+/// harness frames the request, so queued responses track requests rather than
+/// the number of reads the kernel happened to deliver.
+#[test]
+fn a_split_write_answers_one_queued_response() {
+    let bodies: [&[u8]; 3] = [b"{\"n\":1}", b"{\"n\":2}", b"{\"n\":3}"];
+    let tags = ["first", "second", "third"];
+    let base = serve_responses(
+        tags.iter()
+            .map(|t| fixed_response(t).into_bytes())
+            .collect(),
+    );
+    let addr = base.trim_start_matches("http://").to_owned();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("client runtime");
+    runtime.block_on(async move {
+        let mut sock = TcpStream::connect(&addr).await.expect("connect");
+        let mut got = vec![0u8; 128];
+        for (body, tag) in bodies.into_iter().zip(tags) {
+            for (i, piece) in framed_request(body).iter().enumerate() {
+                sock.write_all(piece.as_bytes()).await.expect("write piece");
+                sock.flush().await.expect("flush piece");
+                // The head lands alone across this gap, as it does on the real
+                // transport, which writes the head before it streams the body.
+                if i == 0 {
+                    tokio::time::sleep(Duration::from_millis(120)).await;
+                }
+            }
+            let n = sock.read(&mut got).await.unwrap_or(0);
+            assert_eq!(
+                String::from_utf8_lossy(&got[..n]),
+                fixed_response(tag),
+                "the split request took exactly one queued response"
+            );
+        }
+    });
+}
+
+/// The framer recognises both body codings and leaves a pipelined follow-on
+/// request in the buffer.
+#[test]
+fn request_framing_counts_bytes_not_reads() {
+    let chunked = framed_request(b"{\"model\":\"m\"}").concat();
+    let whole = chunked.as_bytes();
+    assert_eq!(request_len(whole), Some(whole.len()));
+    for cut in 0..whole.len() {
+        assert_eq!(request_len(&whole[..cut]), None, "prefix of {cut} bytes");
+    }
+    let two = format!("{chunked}GET / HTTP/1.1\r\nhost: h\r\n\r\n");
+    assert_eq!(request_len(two.as_bytes()), Some(chunked.len()));
+    let plain = b"POST /v1 HTTP/1.1\r\ncontent-length: 4\r\n\r\nabcdEXTRA".as_slice();
+    assert_eq!(request_len(plain), Some(plain.len() - 5));
+    assert_eq!(
+        request_len(b"POST /v1 HTTP/1.1\r\ncontent-length: 9\r\n\r\nabcd"),
+        None
+    );
+    let head_only = b"GET / HTTP/1.1\r\nhost: h\r\n\r\n".as_slice();
+    assert_eq!(request_len(head_only), Some(head_only.len()));
 }
 
 /// Nothing to run is a usage hint, exit 2, not an empty turn.
