@@ -478,7 +478,8 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET"],
         path: "/extensions/surfaces",
     },
-    // desktop auto-update: version hub, release notes, install/cancel/restart/health
+    // desktop auto-update: version hub, release notes, the held release,
+    // install/cancel/restart/health
     CensusEntry {
         family: "update",
         methods: &["GET"],
@@ -488,6 +489,11 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         family: "update",
         methods: &["GET"],
         path: "/studio/versions/{version}/notes",
+    },
+    CensusEntry {
+        family: "update",
+        methods: &["POST"],
+        path: "/studio/pin",
     },
     CensusEntry {
         family: "update",
@@ -608,7 +614,7 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: seventeen families, ninety-one mounted
+        // The matrix this wave freezes: seventeen families, ninety-two mounted
         // registrations. New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -628,7 +634,7 @@ mod tests {
                 ("status", 1),
                 ("tree", 6),
                 ("trust", 1),
-                ("update", 6),
+                ("update", 7),
                 ("wirelog", 2),
             ]
         );

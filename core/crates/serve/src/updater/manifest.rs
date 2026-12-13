@@ -162,6 +162,19 @@ fn canonical(version: &str) -> &str {
         .map_or(trimmed, |(_, alpha)| *alpha)
 }
 
+/// A release with the space and the leading `v` the tag and the manifest
+/// disagree about removed. Not [`canonical`]: the retired numbering is a
+/// comparison rule, and a held release is an identity.
+pub(crate) fn release_name(version: &str) -> &str {
+    let trimmed = version.trim();
+    trimmed.strip_prefix('v').unwrap_or(trimmed)
+}
+
+/// Whether two strings name the same release.
+pub(crate) fn same_version(a: &str, b: &str) -> bool {
+    release_name(a).eq_ignore_ascii_case(release_name(b))
+}
+
 fn split_prerelease(version: &str) -> (&str, Option<&str>) {
     let without_build = version.split('+').next().unwrap_or(version);
     match without_build.split_once('-') {
@@ -208,6 +221,20 @@ mod tests {
         assert_eq!(compare_versions("0.9.0", "1.0.0"), Ordering::Less);
         assert_eq!(compare_versions("2.0.0", "2.0.0-rc1"), Ordering::Greater);
         assert_eq!(compare_versions("2.0.0-rc1", "2.0.0-rc2"), Ordering::Less);
+    }
+
+    #[test]
+    fn the_same_release_tolerates_the_leading_v_and_surrounding_space() {
+        assert!(same_version("v2.0.0", "2.0.0"));
+        assert!(same_version(" 2.0.0", "2.0.0 "));
+        assert!(same_version("2.0.0-RC1", "2.0.0-rc1"));
+        assert!(
+            !same_version("2.0", "2.0.0"),
+            "an omitted segment is not a match"
+        );
+        // The retired numbering orders a renumbered install against its alpha
+        // twin; it never makes them the same release.
+        assert!(!same_version("1.0.1", "1.0.0-alpha.2"));
     }
 
     #[test]
