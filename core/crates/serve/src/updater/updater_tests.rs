@@ -9,13 +9,17 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-use crate::updater::manifest::{current_platform_key, parse};
+use crate::updater::manifest::{Manifest, current_platform_key, parse};
 use crate::updater::store::{FsStore, InstallSystem, StoreError};
 use crate::updater::transport::{
-    CatalogResponse, Transport, digest_hex, host_allowed, validate_url,
+    CatalogResponse, ConnectError, Transport, TransportError, connect_refusal, digest_hex,
+    host_allowed, untrusted_chain, validate_url,
 };
 use crate::updater::verify::verify_with;
-use crate::updater::{InstallStartError, Phase, Updater, UpdaterConfig, downgrade_refused};
+use crate::updater::{
+    InstallStartError, Phase, Updater, UpdaterConfig, VersionHubBody, downgrade_refused,
+    version_entry,
+};
 
 // ---------------------------------------------------------------------------
 // minisign fixtures: a throwaway keypair the embedded release key never sees.
@@ -556,8 +560,237 @@ async fn an_unreachable_catalog_records_a_failure_without_touching_the_copy() {
     let hub = updater.versions_hub().await;
     assert_eq!(hub.current, "0.10.0");
     assert!(hub.err.is_some());
+    assert_eq!(hub.err_code, Some("update.catalog_unreachable"));
     assert!(!hub.newer);
     assert!(hub.latest.is_empty());
+}
+
+#[test]
+fn the_versions_wire_carries_the_names_the_shell_reads() {
+    // The shell mirror reads camelCase, so a snake key is a field it cannot see:
+    // a date, a notes button, or the reason a read failed.
+    let manifest = Manifest {
+        version: "0.10.1".to_owned(),
+        notes: "https://example.invalid/notes.md".to_owned(),
+        pub_date: "2026-12-14T00:00:00Z".to_owned(),
+        platforms: Default::default(),
+    };
+    let hub = VersionHubBody {
+        current: "0.10.0".to_owned(),
+        pinned: "0.9.9".to_owned(),
+        stale_pin: true,
+        latest: "0.10.1".to_owned(),
+        newer: true,
+        versions: vec![version_entry("0.10.1", false, false, &manifest)],
+        withdrawn: None,
+        err: Some("update.catalog_tls_untrusted: github.com".to_owned()),
+        err_code: Some("update.catalog_tls_untrusted"),
+    };
+    let body = serde_json::to_value(&hub).expect("encode hub");
+    for key in [
+        "current",
+        "pinned",
+        "stalePin",
+        "latest",
+        "newer",
+        "versions",
+        "withdrawn",
+        "err",
+        "errCode",
+    ] {
+        assert!(body.get(key).is_some(), "the hub lost {key}");
+    }
+    assert_eq!(
+        body["errCode"],
+        serde_json::json!("update.catalog_tls_untrusted")
+    );
+    let row = body.get("versions").and_then(|v| v.get(0)).expect("row");
+    for key in [
+        "version",
+        "tag",
+        "publishedAt",
+        "hasNotes",
+        "current",
+        "older",
+    ] {
+        assert!(row.get(key).is_some(), "the version row lost {key}");
+    }
+    assert_eq!(
+        row["publishedAt"],
+        serde_json::json!("2026-12-14T00:00:00Z")
+    );
+    assert_eq!(row["hasNotes"], serde_json::json!(true));
+}
+
+// ---------------------------------------------------------------------------
+// Connect-cause classification: an untrusted chain must not be reported as a
+// host that was never reached, because "retry later" is the wrong advice.
+// ---------------------------------------------------------------------------
+
+fn io_caused(inner: impl std::error::Error + Send + Sync + 'static) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, inner)
+}
+
+fn untrusted_tls() -> ConnectError {
+    ConnectError::Tls {
+        host: "github.com".to_owned(),
+        source: io_caused(rustls::Error::InvalidCertificate(
+            rustls::CertificateError::UnknownIssuer,
+        )),
+    }
+}
+
+#[test]
+fn a_rejected_certificate_reports_untrusted_rather_than_unreachable() {
+    let refusal = connect_refusal(&untrusted_tls(), TransportError::CatalogUnreachable);
+    assert_eq!(refusal.code(), "update.catalog_tls_untrusted");
+    assert!(matches!(refusal, TransportError::CatalogTlsUntrusted(_)));
+    assert!(
+        untrusted_chain(&untrusted_tls())
+            .expect("cause")
+            .contains("github.com")
+    );
+}
+
+#[test]
+fn the_cause_survives_the_hops_a_client_error_adds() {
+    // hyper_util boxes the connector error; an extra hop must not hide the
+    // phase, which is what the old `err.to_string()` did to it.
+    let boxed: Box<dyn std::error::Error + Send + Sync> = Box::new(untrusted_tls());
+    let wrapped = std::io::Error::other(boxed);
+    let refusal = connect_refusal(&wrapped, TransportError::CatalogUnreachable);
+    assert_eq!(refusal.code(), "update.catalog_tls_untrusted");
+}
+
+#[test]
+fn a_refused_socket_stays_unreachable() {
+    let refused = ConnectError::Tcp {
+        host: "github.com".to_owned(),
+        port: 443,
+        source: std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "refused"),
+    };
+    let refusal = connect_refusal(&refused, TransportError::CatalogUnreachable);
+    assert_eq!(refusal.code(), "update.catalog_unreachable");
+}
+
+#[test]
+fn a_failed_name_lookup_stays_unreachable() {
+    let dns = ConnectError::Dns {
+        host: "github.com".to_owned(),
+        source: std::io::Error::other("no nameserver"),
+    };
+    assert_eq!(
+        connect_refusal(&dns, TransportError::CatalogUnreachable).code(),
+        "update.catalog_unreachable"
+    );
+    let empty = ConnectError::NoAddress {
+        host: "github.com".to_owned(),
+    };
+    assert_eq!(
+        connect_refusal(&empty, TransportError::CatalogUnreachable).code(),
+        "update.catalog_unreachable"
+    );
+}
+
+#[test]
+fn a_tls_failure_that_is_not_about_trust_stays_unreachable() {
+    // An accelerator that drops the handshake is not a certificate this system
+    // refuses; claiming otherwise would point the user at their root store.
+    let alert = ConnectError::Tls {
+        host: "github.com".to_owned(),
+        source: io_caused(rustls::Error::AlertReceived(
+            rustls::AlertDescription::HandshakeFailure,
+        )),
+    };
+    assert!(untrusted_chain(&alert).is_none());
+    assert_eq!(
+        connect_refusal(&alert, TransportError::CatalogUnreachable).code(),
+        "update.catalog_unreachable"
+    );
+}
+
+#[test]
+fn a_plain_io_error_carries_no_cause_to_report() {
+    let bare = std::io::Error::new(std::io::ErrorKind::TimedOut, "timed out");
+    assert!(untrusted_chain(&bare).is_none());
+    assert_eq!(
+        connect_refusal(&bare, TransportError::CatalogUnreachable).code(),
+        "update.catalog_unreachable"
+    );
+}
+
+#[tokio::test]
+async fn a_handshake_that_never_completes_is_not_reported_as_untrusted() {
+    // The real client path: dialling https at a plaintext listener fails inside
+    // TLS, and that must stay a transport failure rather than a trust claim.
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let port = listener.local_addr().expect("local addr").port();
+    let server = tokio::spawn(async move {
+        let Ok((mut stream, _)) = listener.accept().await else {
+            return;
+        };
+        let mut scratch = [0u8; 512];
+        let _ = stream.read(&mut scratch).await;
+        let _ = stream.write_all(b"not tls at all").await;
+    });
+    let transport = Transport::new(false).expect("transport");
+    let err = transport
+        .get_catalog(&format!("https://127.0.0.1:{port}/latest.json"), None)
+        .await
+        .expect_err("a plaintext peer cannot answer the catalog");
+    server.await.expect("peer task");
+    assert_eq!(err.code(), "update.catalog_unreachable");
+    // The phase the connector recorded has to reach the reason the UI renders;
+    // the old `client error (Connect)` carried no such information at all.
+    let detail = err.to_string();
+    assert!(
+        detail.contains("tls handshake with 127.0.0.1"),
+        "the dial phase must survive into the reason: {detail}"
+    );
+}
+
+#[tokio::test]
+async fn the_connector_itself_records_which_phase_failed() {
+    // Not a hand-built chain: the dial that production makes has to answer with
+    // a typed phase, or there is no cause for the classifier to recover.
+    use tower::Service as _;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let port = listener.local_addr().expect("local addr").port();
+    let peer = tokio::spawn(async move {
+        let Ok((mut stream, _)) = listener.accept().await else {
+            return;
+        };
+        let mut scratch = [0u8; 512];
+        let _ = stream.read(&mut scratch).await;
+    });
+
+    let mut connector = crate::updater::transport::Connector::new().expect("connector");
+    let refused = connector
+        .call("https://127.0.0.1:1/latest.json".parse().expect("uri"))
+        .await;
+    let tls = connector
+        .call(
+            format!("https://127.0.0.1:{port}/latest.json")
+                .parse()
+                .expect("uri"),
+        )
+        .await;
+    peer.await.expect("peer task");
+
+    match refused {
+        Err(ConnectError::Tcp { host, port: p, .. }) => {
+            assert_eq!(host, "127.0.0.1");
+            assert_eq!(p, 1);
+        }
+        Err(other) => panic!("a refused socket must record the tcp phase, got {other}"),
+        Ok(_) => panic!("nothing listens on port 1"),
+    }
+    match tls {
+        Err(ConnectError::Tls { host, .. }) => assert_eq!(host, "127.0.0.1"),
+        Err(other) => panic!("a failed handshake must record the tls phase, got {other}"),
+        Ok(_) => panic!("a plaintext peer cannot complete TLS"),
+    }
 }
 
 #[tokio::test]

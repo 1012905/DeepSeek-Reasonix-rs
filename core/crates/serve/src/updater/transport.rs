@@ -66,6 +66,11 @@ pub enum TransportError {
     RedirectRefused(String),
     #[error("update.catalog_unreachable: {0}")]
     CatalogUnreachable(String),
+    /// The socket opened and the chain it presented was rejected by every root
+    /// this system holds. Distinct from `CatalogUnreachable`, which says the
+    /// host was never reached: retrying cannot fix a trust problem.
+    #[error("update.catalog_tls_untrusted: {0}")]
+    CatalogTlsUntrusted(String),
     #[error("update.download_failed: {0}")]
     DownloadFailed(String),
     #[error("update.too_large: artifact exceeds the size bound")]
@@ -81,6 +86,7 @@ impl TransportError {
             TransportError::HostRejected(_) => "update.host_rejected",
             TransportError::RedirectRefused(_) => "update.redirect_refused",
             TransportError::CatalogUnreachable(_) => "update.catalog_unreachable",
+            TransportError::CatalogTlsUntrusted(_) => "update.catalog_tls_untrusted",
             TransportError::DownloadFailed(_) => "update.download_failed",
             TransportError::TooLarge => "update.too_large",
             TransportError::Cancelled => "update.cancelled",
@@ -199,7 +205,7 @@ impl AsyncWrite for Conn {
 
 /// The connector response the legacy client reads: hyper's IO traits over the
 /// raw connection.
-struct ConnIo {
+pub(crate) struct ConnIo {
     io: TokioIo<Conn>,
 }
 
@@ -245,24 +251,51 @@ impl Connection for ConnIo {
     }
 }
 
+/// Where a dial stopped. The phase is the identity the caller classifies on;
+/// `io::Error` alone cannot say a refused socket from a rejected certificate.
+#[derive(Debug, thiserror::Error)]
+pub enum ConnectError {
+    #[error("dns resolution for {host} failed")]
+    Dns {
+        host: String,
+        #[source]
+        source: io::Error,
+    },
+    #[error("no address resolved for {host}")]
+    NoAddress { host: String },
+    #[error("{host} is not a name TLS can present")]
+    Name {
+        host: String,
+        #[source]
+        source: io::Error,
+    },
+    #[error("tcp connect to {host}:{port} failed")]
+    Tcp {
+        host: String,
+        port: u16,
+        #[source]
+        source: io::Error,
+    },
+    #[error("tls handshake with {host} failed")]
+    Tls {
+        host: String,
+        #[source]
+        source: io::Error,
+    },
+    #[error("{0} has no host")]
+    NoHost(String),
+}
+
 /// Resolves, connects, and (for https) TLS-wraps one connection.
 #[derive(Clone)]
-struct Connector {
+pub(crate) struct Connector {
     tls: Arc<rustls::ClientConfig>,
 }
 
 impl Connector {
-    fn new() -> Result<Connector, TransportError> {
-        let mut roots = rustls::RootCertStore::empty();
-        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let config = rustls::ClientConfig::builder_with_provider(provider)
-            .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])
-            .map_err(|err| {
-                TransportError::DownloadFailed(format!("rustls protocol versions: {err}"))
-            })?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+    pub(crate) fn new() -> Result<Connector, TransportError> {
+        let config = reasonix_provider::tls::client_config(&[])
+            .map_err(|err| TransportError::DownloadFailed(err.to_string()))?;
         Ok(Connector {
             tls: Arc::new(config),
         })
@@ -271,8 +304,8 @@ impl Connector {
 
 impl Service<Uri> for Connector {
     type Response = ConnIo;
-    type Error = io::Error;
-    type Future = Pin<Box<dyn Future<Output = Result<ConnIo, io::Error>> + Send>>;
+    type Error = ConnectError;
+    type Future = Pin<Box<dyn Future<Output = Result<ConnIo, ConnectError>> + Send>>;
 
     fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
         Poll::Ready(Ok(()))
@@ -284,30 +317,118 @@ impl Service<Uri> for Connector {
             let scheme = dst.scheme_str().unwrap_or("https");
             let host = dst
                 .host()
-                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no host"))?
+                .ok_or_else(|| ConnectError::NoHost(dst.to_string()))?
                 .to_owned();
             let port = dst
                 .port_u16()
                 .unwrap_or(if scheme == "https" { 443 } else { 80 });
             let addr = tokio::net::lookup_host((host.as_str(), port))
-                .await?
+                .await
+                .map_err(|err| ConnectError::Dns {
+                    host: host.clone(),
+                    source: err,
+                })?
                 .next()
-                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no addresses"))?;
-            let tcp = TcpStream::connect(addr).await?;
-            tcp.set_nodelay(true).ok();
-            let conn = if scheme != "https" {
-                Conn::Plain(tcp)
-            } else {
-                let server_name = ServerName::try_from(host.clone()).map_err(|err| {
-                    io::Error::new(io::ErrorKind::InvalidInput, format!("dns name: {err}"))
+                .ok_or_else(|| ConnectError::NoAddress { host: host.clone() })?;
+            let tcp = TcpStream::connect(addr)
+                .await
+                .map_err(|err| ConnectError::Tcp {
+                    host: host.clone(),
+                    port,
+                    source: err,
                 })?;
-                let connector = tokio_rustls::TlsConnector::from(tls);
-                let session = connector.connect(server_name, tcp).await?;
-                Conn::Tls(Box::new(session))
-            };
+            tcp.set_nodelay(true).ok();
+            let conn =
+                if scheme != "https" {
+                    Conn::Plain(tcp)
+                } else {
+                    let server_name =
+                        ServerName::try_from(host.clone()).map_err(|err| ConnectError::Name {
+                            host: host.clone(),
+                            source: io::Error::new(io::ErrorKind::InvalidInput, err),
+                        })?;
+                    let connector = tokio_rustls::TlsConnector::from(tls);
+                    let session = connector.connect(server_name, tcp).await.map_err(|err| {
+                        ConnectError::Tls {
+                            host: host.clone(),
+                            source: err,
+                        }
+                    })?;
+                    Conn::Tls(Box::new(session))
+                };
             Ok(ConnIo::new(conn))
         })
     }
+}
+
+/// Decides what a failed dial means: an untrusted chain is a different answer
+/// from a socket that never opened, and only the connector knows which it was.
+pub(crate) fn connect_refusal(
+    err: &(dyn std::error::Error + 'static),
+    failure: fn(String) -> TransportError,
+) -> TransportError {
+    match untrusted_chain(err) {
+        Some(detail) => TransportError::CatalogTlsUntrusted(detail),
+        None => failure(dial_reason(err)),
+    }
+}
+
+/// The reason a dial failed, with every cause the chain carries. hyper_util's
+/// own Display stops at `client error (Connect)`, which cannot tell a name that
+/// did not resolve from a chain this system does not trust.
+fn dial_reason(err: &(dyn std::error::Error + 'static)) -> String {
+    let mut reason = String::new();
+    for cause in cause_chain(err) {
+        if !reason.is_empty() {
+            reason.push_str(": ");
+        }
+        reason.push_str(&cause.to_string());
+    }
+    reason
+}
+
+/// Recovers the certificate verdict structurally: the connector's variant names
+/// the dial phase and rustls' error names the verdict, so no prose is read as a
+/// classifier. A TLS failure that is not about trust stays a transport failure.
+pub(crate) fn untrusted_chain(err: &(dyn std::error::Error + 'static)) -> Option<String> {
+    let mut host: Option<&str> = None;
+    for current in cause_chain(err) {
+        if let Some(connect) = current.downcast_ref::<ConnectError>() {
+            match connect {
+                ConnectError::Tls { host: name, .. } => host = Some(name),
+                _ => return None,
+            }
+        }
+        if let Some(rustls::Error::InvalidCertificate(verdict)) =
+            current.downcast_ref::<rustls::Error>()
+        {
+            return Some(match host {
+                Some(name) => format!("{name}: certificate rejected ({verdict})"),
+                None => format!("certificate rejected ({verdict})"),
+            });
+        }
+    }
+    None
+}
+
+/// The error and each cause it reports, bounded so a hand-built cycle cannot
+/// spin a UI path forever.
+fn cause_chain<'a>(
+    err: &'a (dyn std::error::Error + 'static),
+) -> impl Iterator<Item = &'a (dyn std::error::Error + 'static)> {
+    std::iter::successors(Some(err), |current| next_cause(*current)).take(8)
+}
+
+/// The next link in a cause chain. `io::Error` hands out its payload through
+/// `get_ref` and never as a `source`, so a walk that reads only `source` stops
+/// exactly where a TLS verdict is.
+fn next_cause<'a>(
+    err: &'a (dyn std::error::Error + 'static),
+) -> Option<&'a (dyn std::error::Error + 'static)> {
+    if let Some(payload) = err.downcast_ref::<io::Error>().and_then(io::Error::get_ref) {
+        return Some(payload);
+    }
+    err.source()
 }
 
 /// A one-shot GET transport for catalog and artifact bytes.
@@ -386,7 +507,7 @@ impl Transport {
             let response =
                 match tokio::time::timeout(HEADER_TIMEOUT, self.client.request(request)).await {
                     Ok(Ok(response)) => response,
-                    Ok(Err(err)) => return Err(failure(err.to_string())),
+                    Ok(Err(err)) => return Err(connect_refusal(&err, failure)),
                     Err(_) => return Err(failure("timeout waiting for headers".to_owned())),
                 };
             if !is_redirect(response.status()) {

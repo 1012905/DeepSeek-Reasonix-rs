@@ -18,6 +18,7 @@ pub mod proxy;
 pub mod request;
 pub mod stream;
 pub mod think;
+pub mod tls;
 pub mod transport;
 pub mod usage;
 pub mod vendor;
@@ -35,6 +36,7 @@ pub use proxy::{Dialed, Dialer, Endpoint as ProxyEndpoint, Scheme as ProxyScheme
 pub use request::{ChatCompletionRequest, ToolSchema};
 pub use stream::{Chunk, StreamDecoder};
 pub use think::ThinkSplitter;
+pub use tls::{TlsError, bundled_anchors, client_config, client_config_from, root_store};
 pub use usage::{Usage, WireUsage};
 pub use vendor::{
     deepseek_prefix_chat_url, deepseek_takes_images, is_deepseek, is_gemini, is_kimi, is_mimo,

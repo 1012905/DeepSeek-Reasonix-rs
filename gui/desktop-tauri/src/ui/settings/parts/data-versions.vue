@@ -7,7 +7,7 @@ import { HttpError } from "../../../port/http_error";
 import type { UpdateProgress, VersionEntry, VersionHub, VersionNotes } from "../../../port/version";
 import { refreshUpdateWatch } from "../../../state/updatewatch";
 import { shellAppName } from "../../../port/host";
-import { deltaSkippedCopy, failureCopy, releasePage } from "../../versionFailure";
+import { catalogFailureCopy, deltaSkippedCopy, failureCopy, releasePage } from "../../versionFailure";
 import { NOTES_LANGUAGE_NAMES, splitNotes } from "../../notesLanguages";
 import LazyMarkdown from "../../LazyMarkdown.vue";
 
@@ -216,6 +216,9 @@ const shown = computed(() => {
 });
 const hidden = computed(() => list.value.length - shown.value.length);
 const failure = computed(() => (progress.value?.phase === "error" ? failureCopy(progress.value, hub.value?.current ?? "") : null));
+const catalogFailure = computed(() =>
+  hub.value?.err ? catalogFailureCopy(hub.value.errCode, hub.value.err) : null,
+);
 
 // The notes in the language the window draws in, with a switch to the other one
 // when the document carries both. The accessors below keep every branch of the
@@ -262,9 +265,9 @@ const openInstaller = (version: string) => {
         {{ t(hub.newer ? "about.update_to_v_from_its" : "about.pick_a_version_below", { v: hub.latest }) }}
       </span>
     </div>
-    <div v-if="hub.err" class="find" data-lvl="warn">
-      <span class="t">{{ t("about.cannot_reach_the_version_index") }}</span>
-      <span class="why">{{ t("about.err_nothing_local_is_affected", { err: hub.err }) }}</span>
+    <div v-if="catalogFailure" class="find" data-lvl="warn">
+      <span class="t">{{ catalogFailure.title }}</span>
+      <span class="why">{{ catalogFailure.why }}</span>
     </div>
     <div v-if="failed" class="find" data-lvl="warn" role="alert">
       <span class="t">{{ t("common.that_did_not_go_through") }}</span>
