@@ -5,6 +5,9 @@ export const SETTINGS: Messages = {
   "settings.a_system_notification_when_a": { zh: "一轮结束、等你处理时，系统通知提醒你", en: "A system notification when a turn ends or something waits for you" },
   "settings.advanced": { zh: "高级", en: "Advanced" },
   "settings.account": { zh: "账号", en: "Account" },
+  "settings.account_and_about": { zh: "账号与关于", en: "Account and About" },
+  "settings.account_hint": { zh: "社区发帖、崩溃跟进时用；与模型密钥无关", en: "Used for community posts and crash follow-up; unrelated to model keys" },
+  "settings.account_version_logs_community": { zh: "账号、版本、日志、社区", en: "Account, version, logs, community" },
   "settings.after_the_window_closes_the": { zh: "关闭窗口后需通过托盘图标重新打开主界面，下方选项依赖该图标。", en: "After the window closes, the tray icon is how you reopen the interface; the option below depends on it." },
   "settings.agent_behaviour": { zh: "Agent 行为", en: "Agent behaviour" },
   "settings.ai_file_delivery_cards": { zh: "AI 文件交付卡片", en: "AI file delivery cards" },
@@ -207,6 +210,7 @@ export const SETTINGS: Messages = {
   "settings.what_it_remembers": { zh: "它记住的东西：星系、遗忘、整理", en: "What it remembers: constellations, forgetting, tidying" },
 
   "settings.usage_hint": { zh: "输入、输出、费用，按天和按模型看", en: "Input, output and cost, by day and by model" },
+  "settings.used_for_posting_to_the": { zh: "用于社区发帖与崩溃问题跟进。与模型 API key 无关 —— 登录不会上传你的对话、代码或密钥。", en: "Used for posting to the community and following up crashes. Unrelated to your model API keys — signing in uploads none of your conversations, code or secrets." },
 
   "settings.storage_hint": { zh: "会话、索引、缓存占了多少空间", en: "How much space sessions, indexes and caches take" },
 

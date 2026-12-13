@@ -17,7 +17,7 @@ import type { HubPort } from "../../port/hub";
 import type { Appearance as Look } from "../../port/look";
 import type { AgentPort } from "../../port/port";
 import type { SettingsProps } from "../SettingsProps";
-import { NAV, SECTION_NAME } from "../prefsnav";
+import { NAV, SECTION_NAME, shown } from "../prefsnav";
 import { t } from "../../i18n";
 
 // The sheet takes a large set of ports. The fixture answers every one of them
@@ -60,7 +60,7 @@ const sheet = (over: Partial<SettingsProps> = {}) => {
 /** Let a section's own reads settle and anything keyed on them re-render. */
 const settle = async (times = 3) => { for (let i = 0; i < times; i++) await nextTick(); };
 
-const navIds = NAV.flatMap(([, rows]) => rows.map(([id]) => id));
+const navIds = NAV.flatMap(([, rows]) => rows.map(([id]) => id)).filter(shown);
 
 describe("the settings sheet a person actually opens", () => {
   it("lists every section the table of contents declares, by name, as a pressable row", () => {

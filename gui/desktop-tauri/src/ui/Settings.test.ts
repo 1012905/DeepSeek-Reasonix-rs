@@ -8,7 +8,8 @@ import type { HubPort } from "../port/hub";
 import type { Appearance as Look } from "../port/look";
 import type { AgentPort } from "../port/port";
 import PageIndex from "./PageIndex.vue";
-import { FOLDS_INTO, NAV, SECTION_NAME, SETTINGS, pageHome, type Section } from "./prefsnav";
+import { pageIndexOf } from "./settingPageIndex";
+import { ELSEWHERE, FOLDS_INTO, NAV, SECTION_NAME, SETTINGS, pageHome, shown, type Section } from "./prefsnav";
 import type { SettingsProps } from "./SettingsProps";
 
 // The sections are other agents' files and were still arriving when this was
@@ -81,6 +82,9 @@ const sheet = (over: Partial<SettingsProps> = {}) => {
 
 const query = (wrapper: VueWrapper) => wrapper.get<HTMLInputElement>(".prefs-find").element.value;
 
+/** The tabs the sheet renders: a page with nothing of its own is not a row. */
+const navRows = () => NAV.flatMap(([, rows]) => rows).filter(([id]) => shown(id));
+
 describe("the settings sheet", () => {
   it("is a titled dialog with a filter, a close and both panes", () => {
     const wrapper = sheet();
@@ -98,8 +102,9 @@ describe("the settings sheet", () => {
   it("lists every nav entry with its icon and name, marking the page being shown", () => {
     const wrapper = sheet();
     for (const [group, rows] of NAV) {
-      if (group) expect(wrapper.get(".prefs-nav").text()).toContain(t(group));
-      for (const [id, name] of rows) {
+      const shownRows = rows.filter(([id]) => shown(id));
+      if (group && shownRows.length) expect(wrapper.get(".prefs-nav").text()).toContain(t(group));
+      for (const [id, name] of shownRows) {
         const row = wrapper.get(`#prefs-${id}`);
         expect(row.text(), id).toContain(t(name));
         expect(row.find("svg").exists(), id).toBe(true);
@@ -109,7 +114,42 @@ describe("the settings sheet", () => {
     expect(wrapper.get("#prefs-session").attributes("aria-current")).toBe("page");
     expect(wrapper.get("#prefs-session").attributes("aria-selected")).toBe("true");
     expect(wrapper.get("#prefs-tools").attributes("aria-current")).toBeUndefined();
-    expect(wrapper.findAll('[role="tab"]').length).toBe(NAV.flatMap(([, rows]) => rows).length);
+    expect(wrapper.findAll('[role="tab"]').length).toBe(navRows().length);
+  });
+
+  it("keeps the account page between the network page and wherever advanced sits", () => {
+    const wrapper = sheet();
+    const ids = wrapper.findAll('[role="tab"]').map((tab) => tab.attributes("data-value"));
+    expect(ids.indexOf("account")).toBeGreaterThan(ids.indexOf("network"));
+    const row = wrapper.get("#prefs-account");
+    expect(row.text()).toContain(t("settings.account_and_about"));
+    expect(row.find("svg").exists()).toBe(true);
+    expect(row.get(".nv").text()).toBe(String(pageIndexOf(SETTINGS.filter((e) => !e.hidden && shown(e.section)), "account").length));
+  });
+
+  it("hides the advanced page while it holds nothing, in the nav, the count and the search", async () => {
+    expect(ELSEWHERE).toEqual([]);
+    const wrapper = sheet();
+    expect(wrapper.find("#prefs-advanced").exists()).toBe(false);
+    expect(wrapper.findAll('[role="tab"]').map((tab) => tab.attributes("data-value"))).not.toContain("advanced");
+    await wrapper.get(".prefs-find").setValue(t("settings.not_in_this_version_yet"));
+    expect(wrapper.findAll('.prefs-found [role="option"]').map((hit) => hit.attributes("data-target"))).not.toContain("elsewhere");
+    // A stale request for that page lands on the sheet's own opening page.
+    const stale = sheet({ at: "advanced:elsewhere" });
+    await nextTick();
+    expect(stale.get(".prefs-main").attributes("data-sec")).toBe("session");
+  });
+
+  it("brings the advanced page back the day ELSEWHERE names something", async () => {
+    ELSEWHERE.push("some.retired_key");
+    try {
+      const wrapper = sheet();
+      expect(wrapper.get("#prefs-advanced").text()).toContain(t("settings.advanced"));
+      await wrapper.get("#prefs-advanced").trigger("click");
+      expect(wrapper.get(".prefs-main").attributes("data-sec")).toBe("advanced");
+    } finally {
+      ELSEWHERE.length = 0;
+    }
   });
 
   it("switches page when a nav row is chosen", async () => {

@@ -3,7 +3,7 @@ import { computed, h, provide, ref, watch, watchEffect, type Component } from "v
 import { t } from "../i18n";
 import type { SettingsProps } from "./SettingsProps";
 import {
-  NAV, SECTION_DESC, SECTION_NAME, SETTING_AT, SETTINGS, pageHome,
+  NAV, SECTION_DESC, SECTION_NAME, SETTING_AT, SETTINGS, pageHome, shown,
   type ApplySemantics, type Section, type SettingEntry,
 } from "./prefsnav";
 import { searchSettings } from "./settingSearch";
@@ -33,8 +33,13 @@ const SOLO: Record<string, Section> = { extensions: "ext", spend: "usage" };
 /** The section an anchor is drawn on. A caller may name a page and a block that
  *  belongs to another one (display:sandbox), and the catalogue — not the
  *  caller's word — says where the block lives. With no anchor the section
- *  stands, so each section's own view stays reachable. */
-const pageFor = (section: Section, anchor: string): Section => SETTING_AT(anchor)?.section ?? section;
+ *  stands, so each section's own view stays reachable. A page this build has
+ *  nothing to show is not a destination: the request lands on the opening page. */
+const HOME: Section = "session";
+const pageFor = (section: Section, anchor: string): Section => {
+  const page = SETTING_AT(anchor)?.section ?? section;
+  return shown(page) ? page : HOME;
+};
 
 /** An `at` is "section:anchor", a bare section, a setting id the model named
  *  (which settingScreen translates), or nothing at all. */
@@ -43,7 +48,7 @@ function parseAt(at: string | undefined): { section: Section; anchor: string } {
   const screen = raw.includes(":") ? raw : settingScreen(raw) ?? raw;
   const [name = "", named = ""] = screen.split(":", 2);
   const anchor = named || (name === "memory" ? "memory" : "");
-  const section = (SOLO[name] ?? (name || "session")) as Section;
+  const section = (SOLO[name] ?? (name || HOME)) as Section;
   return { section: pageFor(section, anchor), anchor };
 }
 
@@ -58,7 +63,7 @@ useModalFocus(root);
 // The search corpus is this table, not the mounted DOM: sections mount one at
 // a time, so reading the screen would only ever find what is already open, and
 // mounting every page to make search whole would start every page's reads.
-const visible = computed(() => SETTINGS.filter((entry) => !entry.hidden));
+const visible = computed(() => SETTINGS.filter((entry) => !entry.hidden && shown(entry.section)));
 const found = computed(() => {
   const q = query.value.trim();
   return q ? searchSettings(visible.value, q) : null;
