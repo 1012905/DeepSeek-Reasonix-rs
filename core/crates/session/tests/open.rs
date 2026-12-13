@@ -1107,13 +1107,20 @@ async fn an_open_with_approval_runs_the_write_only_after_the_answer() {
 
     let submit_ctrl = ctrl.clone();
     let submission = tokio::spawn(async move { submit_ctrl.submit("write it").await });
-    let id = loop {
-        let reqs = pane.sink.events_of("approval_request");
-        if let Some(a) = reqs.first().and_then(|e| e.approval.as_ref()) {
-            break a.id.clone();
+    // The deadline is load-bearing: an unbounded poll livelocks the test, and
+    // one hung test costs the whole CI job, hiding every later crate's result.
+    let poll_sink = pane.sink.clone();
+    let id = tokio::time::timeout(std::time::Duration::from_secs(10), async move {
+        loop {
+            let reqs = poll_sink.events_of("approval_request");
+            if let Some(a) = reqs.first().and_then(|e| e.approval.as_ref()) {
+                break a.id.clone();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(2)).await;
-    };
+    })
+    .await
+    .expect("an approval_request reached the recorder");
     assert!(!target.exists(), "nothing ran before the human answered");
     assert!(ctrl.approve(
         &id,

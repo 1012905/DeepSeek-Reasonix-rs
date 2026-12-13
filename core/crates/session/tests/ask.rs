@@ -169,13 +169,20 @@ async fn a_model_issued_ask_is_answered_and_its_selections_reach_the_model() {
 
     let submit_ctrl = ctrl.clone();
     let submission = tokio::spawn(async move { submit_ctrl.submit("ask me").await });
-    let (id, question) = loop {
-        let asks = rec.events_of("ask_request");
-        if let Some(a) = asks.first().and_then(|e| e.ask.as_ref()) {
-            break (a.id.clone(), a.questions[0].clone());
+    // The deadline is load-bearing: an unbounded poll livelocks the test, and
+    // one hung test costs the whole CI job, hiding every later crate's result.
+    let poll_rec = rec.clone();
+    let (id, question) = tokio::time::timeout(Duration::from_secs(10), async move {
+        loop {
+            let asks = poll_rec.events_of("ask_request");
+            if let Some(a) = asks.first().and_then(|e| e.ask.as_ref()) {
+                break (a.id.clone(), a.questions[0].clone());
+            }
+            tokio::time::sleep(Duration::from_millis(2)).await;
         }
-        tokio::time::sleep(Duration::from_millis(2)).await;
-    };
+    })
+    .await
+    .expect("an ask_request reached the recorder");
     assert_eq!(question.id, "q1", "the tool assigns stable question ids");
     assert_eq!(question.header, "Library");
 
@@ -242,9 +249,14 @@ async fn a_pending_ask_appears_in_the_snapshot_and_the_answer_lands() {
 
     let submit_ctrl = ctrl.clone();
     let submission = tokio::spawn(async move { submit_ctrl.submit("ask me").await });
-    while rec.events_of("ask_request").is_empty() {
-        tokio::time::sleep(Duration::from_millis(2)).await;
-    }
+    let poll_rec = rec.clone();
+    tokio::time::timeout(Duration::from_secs(10), async move {
+        while poll_rec.events_of("ask_request").is_empty() {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    })
+    .await
+    .expect("an ask_request reached the recorder");
 
     // What a reconnecting frontend reads: the card it must re-render.
     let snapshot = ctrl.pending_prompts();
@@ -311,9 +323,14 @@ async fn an_unanswered_ask_stays_in_the_snapshot_until_the_host_skips_it() {
     );
     let submit_ctrl = ctrl.clone();
     let submission = tokio::spawn(async move { submit_ctrl.submit("ask me").await });
-    while rec.events_of("ask_request").is_empty() {
-        tokio::time::sleep(Duration::from_millis(2)).await;
-    }
+    let poll_rec = rec.clone();
+    tokio::time::timeout(Duration::from_secs(10), async move {
+        while poll_rec.events_of("ask_request").is_empty() {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    })
+    .await
+    .expect("an ask_request reached the recorder");
     assert_eq!(ctrl.pending_prompts().asks.len(), 1);
     let receipt = submission.await.expect("turn task").expect("admitted");
     assert!(receipt.error.is_none(), "the turn still completes");
