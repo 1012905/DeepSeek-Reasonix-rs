@@ -56,15 +56,7 @@ impl Dialer {
     /// Builds the TLS client for `alpn` and binds the proxy, when one was
     /// decided. The caller keeps the endpoint so a failure names it.
     pub fn new(alpn: &[&str], proxy: Option<Endpoint>) -> Result<Dialer, String> {
-        let mut roots = rustls::RootCertStore::empty();
-        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let mut config = rustls::ClientConfig::builder_with_provider(provider)
-            .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])
-            .map_err(|err| format!("rustls protocol versions: {err}"))?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
-        config.alpn_protocols = alpn.iter().map(|name| name.as_bytes().to_vec()).collect();
+        let config = crate::tls::client_config(alpn).map_err(|err| err.to_string())?;
         Ok(Dialer {
             tls: Arc::new(config),
             proxy,

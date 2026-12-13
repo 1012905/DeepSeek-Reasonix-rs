@@ -262,6 +262,7 @@ impl Updater {
                     versions,
                     withdrawn: None,
                     err: None,
+                    err_code: None,
                 }
             }
             Err(err) => VersionHubBody {
@@ -273,6 +274,7 @@ impl Updater {
                 versions: Vec::new(),
                 withdrawn: None,
                 err: Some(err.to_string()),
+                err_code: Some(err.code()),
             },
         }
     }
@@ -624,6 +626,7 @@ impl Updater {
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct VersionEntryBody {
     version: String,
     tag: String,
@@ -650,6 +653,7 @@ fn version_entry(
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct VersionHubBody {
     current: String,
     pinned: String,
@@ -659,6 +663,7 @@ pub struct VersionHubBody {
     versions: Vec<VersionEntryBody>,
     withdrawn: Option<serde_json::Value>,
     err: Option<String>,
+    err_code: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Serialize)]

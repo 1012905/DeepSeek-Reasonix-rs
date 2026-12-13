@@ -28,7 +28,6 @@ thiserror = { workspace = true }
 tokio = { workspace = true }
 tokio-rustls = { workspace = true }
 tower = { workspace = true }
-webpki-roots = { workspace = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }
