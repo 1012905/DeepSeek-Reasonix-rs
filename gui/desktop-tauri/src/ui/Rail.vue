@@ -120,10 +120,11 @@ function follow() {
   if (root) band.value = viewBand(root.scrollTop, root.clientHeight, root.scrollHeight, geom.value.rail, head.value);
 }
 
+// Until the rail has a measured height there is no position to place a mark at,
+// and one stacked button per message costs DOM for the whole history. A grown
+// list keeps its dots through the frame before re-measure instead of blinking.
 const view = computed(() =>
-  tops.value.length === props.marks.length
-    ? fold(tops.value)
-    : props.marks.map((_m, i) => ({ top: 0, bottom: 0, from: i, to: i, single: true })),
+  tops.value.length > props.marks.length ? [] : fold(tops.value),
 );
 
 let raf = 0;
