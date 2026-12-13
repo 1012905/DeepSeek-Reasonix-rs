@@ -439,14 +439,8 @@ fn tls_config(
     ),
     (WalletFailure, String),
 > {
-    let mut roots = rustls::RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let config = rustls::ClientConfig::builder_with_provider(provider)
-        .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])
-        .map_err(|err| (WalletFailure::Unreachable, err.to_string()))?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+    let config = reasonix_provider::tls::client_config(&[])
+        .map_err(|err| (WalletFailure::Unreachable, err.to_string()))?;
     let server_name = rustls::pki_types::ServerName::try_from(host.to_owned())
         .map_err(|err| (WalletFailure::Unreachable, err.to_string()))?;
     Ok((Arc::new(config), server_name))

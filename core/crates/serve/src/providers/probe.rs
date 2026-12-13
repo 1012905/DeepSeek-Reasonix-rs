@@ -868,14 +868,8 @@ struct ProbeConnector {
 
 impl ProbeConnector {
     fn new() -> io::Result<Self> {
-        let mut roots = rustls::RootCertStore::empty();
-        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let config = rustls::ClientConfig::builder_with_provider(provider)
-            .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])
-            .map_err(|err| io::Error::other(format!("rustls: {err}")))?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+        let config = reasonix_provider::tls::client_config(&[])
+            .map_err(|err| io::Error::other(format!("rustls: {err}")))?;
         Ok(Self {
             tls: Arc::new(config),
         })

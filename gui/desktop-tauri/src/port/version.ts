@@ -22,7 +22,9 @@ export interface WithdrawnNote {
 }
 
 // err rides alongside the data: an unreachable catalog must not hide which
-// version is running.
+// version is running. errCode is why the read failed, as a dotted code: a trust
+// failure and a refused socket need different advice, and the sentence alone
+// cannot tell them apart.
 // What this machine does about new releases on its own. Neither mode installs
 // anything: notify only reads the catalog and says when a release is newer.
 export type UpdateMode = "manual" | "notify" | "download";
@@ -36,6 +38,7 @@ export interface VersionHub {
   versions: VersionEntry[];
   withdrawn?: WithdrawnNote;
   err?: string;
+  errCode?: string;
 }
 
 // One report from an install in flight. received/total are meaningful only

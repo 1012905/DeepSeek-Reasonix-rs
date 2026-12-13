@@ -6,11 +6,21 @@ import type { UpdateProgress } from "../port/port";
 // what a bug report needs, and not what a person reads first.
 export type FailureCopy = { title: string; why: string; manual: boolean };
 
+// A chain re-signed by a CA installed on this machine. Retrying presents it
+// again, so this is the only catalog failure that is not a network condition.
+const untrustedCatalog = (): FailureCopy => ({
+  title: t("about.the_certificate_for_the_version"),
+  why: t("about.a_local_proxy_intercepted_the"),
+  manual: true,
+});
+
 export function failureCopy(p: UpdateProgress, current: string): FailureCopy {
   const v = p.version;
   switch (p.code) {
     case "update.catalog_unreachable":
       return { title: t("about.could_not_read_the_release", { v }), why: t("about.the_version_index_cannot_be"), manual: false };
+    case "update.catalog_tls_untrusted":
+      return untrustedCatalog();
     case "update.download_failed":
       return { title: t("about.downloading_v_was_interrupted", { v }), why: t("about.the_connection_dropped_or_timed"), manual: false };
     case "update.download_stalled":
@@ -45,6 +55,18 @@ export function failureCopy(p: UpdateProgress, current: string): FailureCopy {
       };
   }
   return { title: t("about.switching_to_v_failed", { v }), why: t("about.the_running_version_was_not"), manual: false };
+}
+
+// What the version page says when the catalog read itself failed. Only a named
+// code may ask the person to change their machine: an absent or unlisted code
+// keeps the reachability wording, which is what the kernel has ever guaranteed.
+export function catalogFailureCopy(code: string | undefined, err: string): FailureCopy {
+  if (code === "update.catalog_tls_untrusted") return untrustedCatalog();
+  return {
+    title: t("about.cannot_reach_the_version_index"),
+    why: t("about.err_nothing_local_is_affected", { err }),
+    manual: false,
+  };
 }
 
 // Why this move downloads the whole package instead of only what changed,

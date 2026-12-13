@@ -1,6 +1,7 @@
 import type { Messages } from "./types";
 
 export const ABOUT: Messages = {
+  "about.a_local_proxy_intercepted_the": { zh: "本机代理用不受本应用信任的 CA 接管了这次连接，重试不会有用。请在代理中为 github.com 关闭 HTTPS 拦截，或改用完整安装包手动安装。", en: "A local proxy answered with a CA this app does not trust, so retrying cannot help. Turn its HTTPS interception off for github.com, or install the full package by hand." },
   "about.a_newer_version": { zh: "更新的版本", en: "A newer version" },
   "about.a_rollback_pins_the_version": { zh: "回退时会固定在所选版本，免得新版本提示把你带回刚离开的版本。", en: "A rollback pins the version you chose, so an update prompt does not take you back to the one you left." },
   "about.a_session_written_by_a": { zh: "较新版本写入的会话在旧版本中暂时无法打开，升级回去后即可恢复。", en: " A session written by a newer version will not open on an older one until you upgrade again." },
@@ -62,6 +63,7 @@ export const ABOUT: Messages = {
   "about.support_the_project": { zh: "赞助", en: "Support the project" },
   "about.switching_to_v_failed": { zh: "切换到 {v} 失败", en: "Switching to {v} failed" },
   "about.that_could_not_be_remembered": { zh: "没能记住这条已读，稍后会再提示。", en: "That could not be remembered; it will be shown again later." },
+  "about.the_certificate_for_the_version": { zh: "版本目录的证书不受信任", en: "The certificate for the version index was not trusted" },
   "about.the_changed_parts_could_not": { zh: "增量数据下载失败，本次改为下载完整安装包。", en: "The changed parts could not be downloaded, so this update downloads the full package." },
   "about.the_changed_parts_could_not_2": { zh: "无法写入增量更新文件，本次改为下载完整安装包。", en: "The changed parts could not be written to disk, so this update downloads the full package." },
   "about.the_changed_parts_failed_verification": { zh: "增量数据未通过校验，本次改为下载完整安装包。", en: "The changed parts failed verification, so this update downloads the full package." },
