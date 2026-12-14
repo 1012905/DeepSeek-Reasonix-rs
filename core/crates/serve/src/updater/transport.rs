@@ -47,8 +47,10 @@ pub const ALLOWED_HOSTS: &[&str] = &[
 /// with one hop to a signed host, so a chain this long is already off-script.
 const MAX_REDIRECT_HOPS: usize = 3;
 
-/// Hard upper bound on a catalog body: the manifest is a small JSON document.
-const CATALOG_CAP: usize = 64 * 1024;
+/// Hard upper bound on every JSON document the updater reads — the channel
+/// catalog, the rollback index, and one release's own manifest. A manifest is a
+/// small document; the room above it is the index's couple of dozen rows.
+const CATALOG_CAP: usize = 256 * 1024;
 /// Hard upper bound on one downloaded artifact, independent of the catalog's
 /// own size claim.
 pub const ARTIFACT_HARD_CAP: u64 = 2 * 1024 * 1024 * 1024;
@@ -570,8 +572,9 @@ impl Transport {
         Ok(uri)
     }
 
-    /// Fetches the catalog body. `etag` is sent as `If-None-Match`; a 304 is
-    /// reported back as `NotModified` so the caller keeps its cached copy.
+    /// Fetches one bounded JSON document: the channel catalog, the rollback
+    /// index, or a release's own manifest. `etag` is sent as `If-None-Match`; a
+    /// 304 is reported back as `NotModified` so the caller keeps its cached copy.
     pub async fn get_catalog(
         &self,
         url: &str,

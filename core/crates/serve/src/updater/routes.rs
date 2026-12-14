@@ -21,6 +21,9 @@ const CODE_NOTHING_READY: &str = "update.nothing_ready";
 const CODE_INSTALLER_FAILED: &str = "update.installer_failed";
 const CODE_CATALOG_UNREACHABLE: &str = "update.catalog_unreachable";
 const CODE_PIN_REJECTED: &str = "studio.pin_rejected";
+/// Produced by the index read the install resolves through, refused here so a
+/// pulled release never starts a download.
+const CODE_WITHDRAWN: &str = crate::updater::CODE_WITHDRAWN;
 
 /// Mounts the update family onto the hub state. The router merges it only
 /// when an updater is wired.
@@ -170,6 +173,15 @@ async fn start_install(
         Err(_) => return crate::refuse::bad_body(),
     };
     let rollback = body.rollback.unwrap_or(false);
+    // 409, not 400: the request names a real release and this machine refuses to
+    // be moved onto it. The same identity is refused again inside the pipeline.
+    if let Some(gone) = updater.withdrawal_for(&body.version).await {
+        let detail = match gone.reason.trim() {
+            "" => format!("release {} was withdrawn", gone.entry.version),
+            reason => format!("release {} was withdrawn: {reason}", gone.entry.version),
+        };
+        return refuse_response(StatusCode::CONFLICT, &Reason::new(CODE_WITHDRAWN, detail));
+    }
     match updater.start_install(&body.version, rollback) {
         Ok(()) => StatusCode::ACCEPTED.into_response(),
         Err(InstallStartError::Running) => refuse_response(
