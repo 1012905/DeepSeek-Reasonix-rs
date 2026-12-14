@@ -2,7 +2,7 @@
 owner: "@SivanCola"
 backup: "@esengine"
 status: active
-reviewed: 2026-11-17
+reviewed: 2026-12-14
 ---
 
 # 迁移裁决
@@ -513,7 +513,7 @@ Rust 和 Go 共存）」。窗口由用户在本机终端验证可打开（B1 �
 
 - **删除**：`desktop/`（2423 个跟踪文件）。
   - 四条 Electron 工作流（`studio.yml`、`release-studio.yml`、`deploy-web-studio.yml`、
-    `studio-selftest-windows.yml`）＋ Certum 签名冒烟、`.signpath/`、`cmd/signpath-contract/`。
+    `studio-selftest-windows.yml`）＋ Certum 签名冒烟、`.signpath/`、`cmd/signpath-contract/`（Studio 发布现走 `release-studio-tauri.yml`）。
   - `scripts/` 四个仅服务旧发布线的测试删除（`cli-archive-build`、`studio-release-flags`、
     `studio-artifacts`、`linux-install-smoke`）；另六个脚本裁掉"读已删工作流"的用例。
 - **迁移**：

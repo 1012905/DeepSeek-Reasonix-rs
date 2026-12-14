@@ -2,7 +2,7 @@
 owner: @esengine
 backup: @SivanCola
 status: active
-reviewed: 2026-09-25
+reviewed: 2026-12-14
 ---
 
 # Reasonix 2.x roadmap
@@ -25,7 +25,7 @@ This page tracks what Reasonix 2.x still has to deliver, how it ships, and which
 
 | ID | Rule |
 | --- | --- |
-| R1 | A `studio-v2.*` tag builds Studio for macOS, Windows and Linux, and `reasonix` CLI archives for `darwin`, `linux` and `windows` on `amd64` and `arm64` (`.github/workflows/release-studio.yml`). |
+| R1 | A `studio-v*` tag builds Studio for `darwin-arm64`, `windows-amd64` and `linux-amd64`, and publishes that release's catalog plus the channel's rollback index (`.github/workflows/release-studio-tauri.yml`); it builds no `reasonix` CLI archive. |
 | R2 | Studio updates itself in place from the release it was installed from ([Studio release runbook](./STUDIO_RELEASE.md)). |
 | R3 | The same release publishes the CLI to npm and to the `esengine/reasonix` Homebrew tap. A stable version such as `2.21.0` moves npm `latest`; a candidate skips Homebrew. |
 | R4 | 1.x no longer publishes the CLI to npm, Homebrew or the CLI update pointers. |

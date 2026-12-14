@@ -2,7 +2,7 @@
 owner: "@SivanCola"
 backup: "@esengine"
 status: active
-reviewed: 2026-11-17
+reviewed: 2026-12-14
 ---
 
 # Agent ownership and lanes
@@ -46,7 +46,7 @@ the same file.
 | General docs | `docs/contracts/**`, `docs/adr/**`, `docs/parity/**`, `docs/kernel-rs/**`, and other docs not listed below | `@SivanCola` | `@esengine` |
 | Design and release docs | `docs/design/**`, `docs/ROADMAP.md`, `docs/MIGRATING.md`, `docs/STUDIO_*.md`, `docs/*_CONTRACT.md`, `docs/EXTENSION_*.md`, `docs/SUBAGENT_*.md`, `docs/TOOL_APPROVAL_MODES.md`, `docs/CAPABILITY_DIAGNOSTICS.md`, `docs/CHECKPOINTS.md`, `docs/SESSION_MEMORY_RETRIEVAL.md` | `@esengine` | `@SivanCola` |
 | Public readme and security | `README.md`, `README.zh-CN.md`, `SECURITY.md` | `@SivanCola` | `@esengine` |
-| Release artifacts | `release-notes/`, `.signpath/`, `release-studio.yml` | `@esengine` | `@SivanCola` |
+| Release artifacts | `release-notes/`, `.signpath/`, `release-studio-tauri.yml` | `@esengine` | `@SivanCola` |
 | Standing instructions | `REASONIX.md`, `AGENTS.md`, `CLAUDE.md` | `@esengine` | `@SivanCola` |
 
 ## Collaboration rules

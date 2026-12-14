@@ -2,7 +2,7 @@
 owner: @SivanCola
 backup: @esengine
 status: active
-reviewed: 2026-12-11
+reviewed: 2026-12-15
 ---
 
 # Auto-update
@@ -17,18 +17,23 @@ retired Go client's index.
 
 - Auto-update is on by default, but it only applies to the Rust client from
   this release onward.
-- The jump from the retired `0.3.0` Go build to the `1.0.0-alpha.1` Rust release stays manual: the
-  application identifier changed, so an automatic upgrade would install a
-  second application rather than replace the first.
+- The jump from the retired Go-kernel builds to the `1.0.0-alpha.1` Rust release
+  stays manual: the application identifier changed, so an automatic upgrade
+  would install a second application rather than replace the first. The legacy
+  installs that migration names are `0.3.0` and `0.9.0`, both of which still ran
+  the Go kernel (`gui/apps/reasonix-studio-bootstrap/src/main.rs`).
 - The refactor line publishes `1.0.0-alpha.N` and no `1.0.0` stable until it is
   ready. The releases formerly numbered `1.0.0` to `1.0.3` are now
   `1.0.0-alpha.1` to `1.0.0-alpha.4`; an install still reporting a retired
   number compares as its alpha twin, so it is offered the next alpha.
 - The first check runs about 30 seconds after startup (after the first
-  screen), then repeats on a 6-hour interval.
-- The interval can be changed or the checker turned off in settings. When
-  auto-update is disabled, the updater makes no background requests and shows
-  no update prompt.
+  screen), then repeats on a 6-hour interval. Both are fixed by
+  `UpdaterConfig::production`, which is the only config the host builds.
+- The kernel has the switch — `Updater::set_auto_update` makes the loop issue no
+  request — and the config schema has `desktop.check_updates`, but no launch path
+  connects the two, so nothing a user sets today changes the schedule or turns
+  the checker off. Turning it off stops every background request and with it
+  every update prompt.
 - There is no telemetry and no third-party update source. Network access for
   updates follows the system proxy settings.
 
@@ -42,7 +47,20 @@ https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-update-
 ```
 
 `latest.json` answers which version to move forward to; `studio-versions.json`
-is the rollback index, the list of releases this client may move back to.
+is the rollback index, the published history the version panel lists and the only
+route a Rust install has back to an older release. The kernel reads both: the
+index is `core/crates/serve/src/updater/index.rs`, and the channel pointer is
+`core/crates/serve/src/updater/manifest.rs`.
+
+An index the client cannot read — no such asset yet, an unreachable host, a body
+that will not parse — is no failure: the panel falls back to the rows the channel
+manifest alone can state, the running build and the build the channel points at.
+
+A readable index overrides the channel pointer for `latest`, so a release the
+publisher has not recorded, or has pulled, is never offered as the newest build.
+Both documents are read under one JSON body bound of 256 KiB
+(`CATALOG_CAP`), so a truncated or oversized body is an unreadable index rather
+than a panel that renders half a history.
 
 That is a fixed channel release, not GitHub's `latest`: a prerelease never
 takes the `latest` slot, so a line that publishes only `1.0.0-alpha.N` would
@@ -114,11 +132,42 @@ than ship an unverifiable artifact.
 - A failed apply rolls the backup copy back. The previous version is never
   deleted by a failed update.
 - A downgrade is refused unless the caller explicitly asks for a rollback.
+- A named target resolves through the index to **that release's own**
+  `latest.json`, which never moves, so a rollback earns every digest and
+  signature check a forward update does. Only the build the channel manifest
+  published resolves without an index row; a release in neither document is
+  refused as `update.not_published`.
+- A release the index marks withdrawn is refused twice: at `/update/install`
+  before any byte is downloaded, and again by the resolution step so the
+  pipeline cannot be raced past it.
 - Staging, the backup copy, and install slots live under an `updates/`
   directory beside the application the shell states; the updater never writes
   to the old `~/.reasonix` location.
 - Paths are derived at runtime from the stated application (`-studio-app`)
   rather than hard-coded install directories or executable names.
+
+### The held release
+
+- The hold is `desktop.pinned_version` in the user config, not updater state, so
+  it survives a reinstall and stays editable (`core/crates/serve/src/updater/pin.rs`).
+- `POST /studio/pin` writes it and answers `204`; an empty `version` is the value
+  that releases the hold and returns the machine to following the channel. No
+  check that the named release exists runs there — a hold is a request about a
+  build, not a claim about the catalog.
+- The version hub answers `pinned` and `stalePin`, judged **before** any catalog
+  read, so a machine that cannot reach the channel still sees the hold it was
+  given. A hold naming a build other than the one running is stale, and a stale
+  hold resumes updates rather than suppressing them forever.
+- A stale hold is dropped at the next launch by the host (`release_stale_pin` in
+  `core/crates/assembly/src/host.rs`). A build that is not a published release —
+  a source build — proves nothing about its own hold and keeps it.
+- A version move carries the hold with it (`Updater::run_install`): a rollback
+  writes the release it landed on, so nothing offers the build just fled; a
+  forward move clears the hold, because the channel is what the machine follows
+  from there; a move that earns the hold the file already carries writes nothing.
+- The write happens at the swap and nowhere earlier. A hold the config refuses
+  stops the move with `update.hold_refused` rather than landing a build nobody
+  chose, and a swap that fails puts the prior hold back.
 
 ## HTTP surface
 
@@ -127,8 +176,9 @@ routes from `gui/desktop-tauri/src/port/sse.ts`.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/studio/versions` | Version hub: current build, latest release, entries, whether a newer one exists. Cached with an `ETag` (`If-None-Match`). |
-| GET | `/studio/versions/{version}/notes` | Release notes for one published version. |
+| GET | `/studio/versions` | Version hub: the running build, the hold and whether it is stale, `latest`, whether a newer build exists, the published history, and a withdrawal of the running build. The hub answers fresh on every call — the hold is read per request, never from a cached copy — while the two documents behind it are cached upstream with their own `ETag` (`If-None-Match`) for their TTL. |
+| GET | `/studio/versions/{version}/notes` | Release notes for one published version: the index names each release's own notes asset, so a history row reads the notes it published. |
+| POST | `/studio/pin` | Hold this machine on a release, or release the hold with an empty `version`. Answers `204`. Body `{version}`. |
 | POST | `/update/install` | Start a background install for a version. Body `{version, rollback?}`. Answers `202` once the move is under way. |
 | GET | `/update/install` | Poll progress: phase, bytes received/total, failure code and detail. |
 | POST | `/update/cancel` | Stop the running download and clean staging. Body `{version}`. |
@@ -136,20 +186,51 @@ routes from `gui/desktop-tauri/src/port/sse.ts`.
 | POST | `/update/health` | Report the running version and the last recorded outcome. |
 
 Failure codes ride the typed refusal envelope so the panel can classify
-the cause: network unreachable, interrupted download, bad signature/hash,
-full disk, or no published package. The panel shows a readable reason
-instead of a generic "version information unavailable" message.
+the cause instead of showing a generic "version information unavailable".
+The update family is:
+
+- `update.catalog_unreachable` and `update.catalog_tls_untrusted` for the channel read,
+  `update.download_failed` (including a stalled connection), `update.too_large`,
+  `update.redirect_refused` and `update.host_rejected` for the artifact.
+- `update.signature_invalid` for a digest or signature that does not hold,
+  `update.disk` for a write that will not land, `update.no_package` for a release
+  with no build for this platform, and `update.install_running`,
+  `update.install_rejected`, `update.nothing_to_cancel`, `update.nothing_ready`,
+  `update.installer_failed` and `update.cancelled` for the move itself, and
+  `studio.pin_rejected` for a hold that did not land.
+
+The index read adds four: `update.withdrawn` when the publisher pulled the named release,
+`update.not_published` when no document names it, `update.manifest_mismatch`
+when its row's manifest describes another release, and `update.hold_refused`
+when a move cannot write the hold that has to travel with it.
 
 ## Release pipeline
 
-`.github/workflows/release-studio-tauri.yml` builds the Tauri shell per
-platform, minisign-signs every artifact, and publishes the release.
+`.github/workflows/release-studio-tauri.yml` runs on a `studio-v*` tag. Three jobs
+follow, and the whole workflow holds the `studio-catalog` concurrency group with no
+cancellation, because the channel is one asset two workflows rewrite:
 
-The update catalog is generated after signing:
+- `resolve` rejects a tag that is not `studio-vMAJOR.MINOR.PATCH[-PRERELEASE]`, requires
+  `gui/desktop-tauri/src-tauri/tauri.conf.json` in the tagged commit to carry that same
+  version, and requires `release-notes/studio/<version>.md` to exist there. A semver
+  prerelease segment is what makes the release a candidate.
+- `build` compiles the Tauri shell on three legs — `darwin-arm64`, `windows-amd64`,
+  `linux-amd64` — and collects each bundle under the `ReasonixStudio-<os>-<arch>` name the
+  updater resolves. The Windows leg also builds `reasonix-studio-bootstrap` and stops the
+  release unless its compiled-in `--build-info` names the tagged version and commit.
+- `publish` is the only job with `contents: write` and the only one reading the minisign
+  secrets, it sits behind the `studio-release` environment for owner approval, and it
+  downloads each build by its exact artifact name rather than by a pattern.
+
+That job signs every `ReasonixStudio-*` file with minisign and verifies each signature
+against the public key compiled into the client, then generates the catalog — so
+`notes.md` and `latest.json` are written after signing and ship unsigned. Every published
+release tag therefore carries the artifacts, their `.minisig` files, `notes.md`, and its own
+`latest.json`.
 
 - `scripts/studio-update-manifest.mjs` walks the signed artifacts, computes
-  each SHA-256, reads its `.minisig`, and writes `latest.json` in the frozen
-  schema:
+  each SHA-256, reads its `.minisig` — a named artifact with no signature stops the job —
+  and writes one `latest.json` entry per platform key, in the frozen schema:
 
   ```json
   {
@@ -174,7 +255,14 @@ The update catalog is generated after signing:
   URL, digest, signature, and positive size. The job fails before publishing
   if any check does not hold.
 
-A post-publish self-check re-reads the published assets:
+The release tag takes the ranking `scripts/studio-release-flags.sh` decides from the
+repository's `studio-v*` tags: a candidate is a prerelease and never `latest`, and a stable
+tag is `latest` only while it is the highest stable tag of its own major line. The channel
+release answers the client instead: it receives `latest.json` first and the rollback index
+after it, and no artifact.
+
+A post-publish self-check re-reads every published document through the same public
+download path a client uses, so a write GitHub refused or rewrote stops the release:
 
 - The channel's `latest.json` parses and reports the release version.
 - The channel's `studio-versions.json` parses, lists the release just published,
@@ -188,13 +276,18 @@ The index is written after the channel carries `latest.json`, in the same job:
 - `scripts/studio-versions-index.sh merge` owns the whole read-modify-write. It
   downloads the channel's `studio-versions.json` when that asset already exists,
   merges this release through `scripts/update-versions-index.sh` using the
-  release's own published time and `notes.md` asset, validates the merged body,
-  uploads it in place, then re-reads what the channel now serves.
+  release's GitHub `publishedAt` and its `notes.md` asset — a release with no
+  notes asset enters with no `notes` field — validates the merged body, uploads
+  it in place, then re-reads what the channel now serves.
 - An absent asset is the first release of the line, never an error. A body that
   does not parse is an error: starting over silently is exactly how published
   history is lost, so the job stops instead.
 - `scripts/validate-studio-versions-index.mjs` is the single shape check, run on
   the body before upload and again on the copy fetched back from the channel.
+- `withdraw` and `restore` are the same script's other two modes over
+  `scripts/withdraw-version.sh`: withdrawing demands a reason and records it,
+  restoring clears the record and puts the row back. Both re-read the channel and
+  fail unless the published body says what the run claimed to do.
 - Both writers — the release job and `withdraw-studio-version.yml` — hold the
   `studio-catalog` concurrency group, so neither can merge against the other's
   read.
@@ -203,11 +296,12 @@ The index is written after the channel carries `latest.json`, in the same job:
 
 Two update clients exist in this project's history, and three files answer them:
 
-- **New Rust client** reads `latest.json` on the channel release for the version to
+- **The Rust client** reads `latest.json` on the channel release for the version to
   move forward to, and `studio-versions.json` for the releases it may go back to.
-- **Retired Go client** (`0.3.0` and earlier) reads `versions.json`, an index of
-  published versions and per-version manifests. That index was the old
-  upgrade/rollback directory.
+- **The retired Go client** reads one constant — `https://dl.reasonix.io/studio/versions.json`,
+  set in the Go tree's `internal/platform/update/hub.go` — an index of published versions
+  and the manifest of each. That index was the old line's upgrade and rollback directory;
+  the tags that line published run through `studio-v2.61.0`.
 
 `studio-versions.json` is that same index, under a name no Go client asks for:
 
@@ -217,40 +311,47 @@ Two update clients exist in this project's history, and three files answer them:
                "publishedAt": "2026-12-13T09:08:07Z",
                "manifest": ".../releases/download/studio-v2.40.0/latest.json",
                "notes": ".../releases/download/studio-v2.40.0/notes.md"}],
- "withdrawn": [{"version": "v2.36.0", "reason": "...", "withdrawnAt": "..."}]}
+ "withdrawn": [{"version": "v2.36.0", "tag": "studio-v2.36.0", "channel": "stable",
+                "publishedAt": "2026-11-30T08:00:00Z",
+                "manifest": ".../releases/download/studio-v2.36.0/latest.json",
+                "reason": "...", "withdrawnAt": "..."}]}
 ```
 
+- `schemaVersion` stays `1`, and a reader tolerates a newer one plus unknown fields. A row's
+  `version` carries the tag's leading `v` while the channel manifest's does not; the client
+  compares the two after normalizing it.
 - `versions` is newest first and capped at `KEEP` rows (20 by default). An entry
   carries no asset URLs or signatures: its `manifest` is that tag's own
   `latest.json`, so a rollback verifies through the path a forward update uses.
 - `channel` records how the release ranked when it was published — `stable`, or
   `candidate` for a semver prerelease — taken from the rule
-  `scripts/studio-release-flags.sh` applies to GitHub's release flags. No client
-  filters on it; it is a record, not a selector.
+  `scripts/studio-release-flags.sh` applies to GitHub's release flags.
 - A withdrawn release leaves `versions` and keeps its whole row in `withdrawn` with
-  a reason, so a client that predates the field simply stops being offered it.
+  a reason, so a client that predates the field simply stops being offered it. The last
+  remaining release cannot be withdrawn, and a restore puts the row back without its reason.
 - Merging is additive: `scripts/update-versions-index.sh` never rewrites an entry a
   rerun would collide with and never re-lists a withdrawn version. Restoring one is
   `withdraw-studio-version.yml` with `restore` set.
 
-The Go index parser does **not** filter by channel: the `channel` field is
-deserialized but never read back when deciding what to offer or roll back
-to. Filtering on `"channel": "studio"` therefore cannot stop an old client
-from seeing a newer entry.
+Neither reader filters on `channel`: the field is parsed and never consulted when deciding
+what to offer or what to move back to. A value there cannot shield a client from an entry,
+so it is a record, not a selector.
 
 Why `versions.json` stays unpublished, deliberately and permanently:
 
-- If this Rust release were listed there, a `0.3.0` client would be offered the upgrade.
+- If this Rust release were listed there, an old client would be offered the upgrade.
 - The application identifier changed. That upgrade would install a second
   application instead of replacing the first.
-- The release line therefore publishes no `versions.json` asset at all, under any
-  name that client requests. `studio-versions.json` is a distinct asset and is
-  unreachable to it.
+- The release line therefore publishes no `versions.json` asset at all.
+  `studio-versions.json` is a distinct asset and is unreachable to it.
 - An old client that cannot read its index stops at a read error; it is
   never guided onto the new identifier.
+- The post-publish self-check holds that the channel's `versions.json` answers `404`, so a
+  reader or a runbook that claims the file exists is contradicted by a failing release, not
+  by a sentence here.
 
-The public `studio-v0.3.0` release (its 17 signed assets, including
-minisigs) is left untouched by this pipeline.
+One run writes two releases: the new tag and `studio-update-catalog`. No other published
+release is edited, so the old line's releases keep the assets they shipped with.
 
 ### Restoring old-client upgrades later
 
