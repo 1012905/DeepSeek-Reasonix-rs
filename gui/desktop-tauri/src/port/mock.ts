@@ -14,6 +14,7 @@ import { mockStorage, mockStoragePlan } from "./mock_storage";
 import { MEMORIES, mockMemoryCatalog } from "./mock_memory";
 import { mockModels } from "./mock_models";
 import { mockUploadUsage, mockUsage } from "./mock_usage";
+import { mockVersionHub } from "./mock_versions";
 
 export class MockPort extends MockWorkspace implements AgentPort {
   private listeners = new Set<(ev: WireEvent) => void>();
@@ -208,7 +209,7 @@ export class MockPort extends MockWorkspace implements AgentPort {
   }
 
   async versions(_refresh?: boolean): Promise<VersionHub> {
-    return { current: "dev", pinned: "", stalePin: false, latest: "", newer: false, versions: [] };
+    return mockVersionHub();
   }
 
   private welcomed = true;
