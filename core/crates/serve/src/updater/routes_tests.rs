@@ -340,8 +340,13 @@ async fn a_body_the_kernel_cannot_read_is_refused_as_a_rejected_pin() {
             .expect("an object")
             .keys()
             .collect::<Vec<_>>(),
-        ["code", "error"],
-        "the envelope carries the identity and the account, nothing else"
+        ["code", "error", "params"],
+        "the envelope carries the identity, the account, and the detail the shell says"
+    );
+    assert_eq!(
+        body["params"]["detail"].as_str(),
+        body["error"].as_str(),
+        "the interpolated detail is the account the kernel gave"
     );
     assert_eq!(held(&kernel.config), "", "a refused body wrote nothing");
 }
@@ -372,6 +377,11 @@ async fn a_hold_with_no_config_to_write_refuses_by_name() {
         body["error"].as_str().is_some_and(|text| !text.is_empty()),
         "the refusal names what refused: {body}"
     );
+    assert_eq!(
+        body["params"]["detail"].as_str(),
+        Some("no writable user config resolved for this kernel"),
+        "the shell sentence ends in the refusal a writer cannot act on: {body}"
+    );
 }
 
 #[tokio::test]
@@ -384,6 +394,12 @@ async fn a_config_the_kernel_cannot_round_trip_is_left_alone() {
     assert!(
         body["error"].as_str().is_some_and(|text| !text.is_empty()),
         "the refusal says why the file was left alone: {body}"
+    );
+    assert!(
+        body["params"]["detail"].as_str().is_some_and(|text| text
+            == body["error"].as_str().expect("an account")
+            && !text.is_empty()),
+        "the detail the shell interpolates is the file's own parse account: {body}"
     );
     assert_eq!(
         fs::read_to_string(&kernel.config).expect("config"),
@@ -488,6 +504,49 @@ async fn a_pulled_release_is_refused_at_the_install_route() {
     let (status, _, body) = call(kernel.router, progress).await;
     assert_eq!(status, StatusCode::OK, "answer: {body}");
     assert_eq!(body["phase"], "idle", "the refusal moved no state");
+}
+
+/// A start the updater refuses for a reason only it knows carries that reason into
+/// the envelope the shell interpolates, under the status the identity decided.
+#[tokio::test]
+async fn a_refused_install_start_says_why_in_the_detail() {
+    let response = super::install_refusal(crate::updater::InstallStartError::Rejected(
+        "0.9.0 is older than the running 0.10.0".to_owned(),
+    ));
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .expect("body");
+    let json: Value = serde_json::from_slice(&body).expect("a JSON refusal");
+    assert_eq!(json["code"], "update.install_rejected");
+    assert_eq!(
+        json["params"]["detail"].as_str(),
+        json["error"].as_str(),
+        "the detail is the account, never a restatement of the code"
+    );
+    assert!(
+        json["params"]["detail"]
+            .as_str()
+            .is_some_and(|text| text.contains("older than the running")),
+        "the refusal carries the producer's own reason: {json}"
+    );
+}
+
+/// The mapping's other identities keep their shape: a machine already busy is
+/// refused apart, and its sentence asks for no detail this kernel never had.
+#[tokio::test]
+async fn a_busy_install_start_is_refused_without_an_invented_detail() {
+    let response = super::install_refusal(crate::updater::InstallStartError::Running);
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .expect("body");
+    let json: Value = serde_json::from_slice(&body).expect("a JSON refusal");
+    assert_eq!(json["code"], "update.install_running");
+    assert!(
+        json.get("params").is_none(),
+        "nothing to interpolate: {json}"
+    );
 }
 
 /// The panel's history over the route the shell reads, so the dates it renders are
