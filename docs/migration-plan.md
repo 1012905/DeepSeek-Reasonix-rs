@@ -228,7 +228,7 @@ internal 5、packaging 2），且仍有下列活跃引用，退役必须逐项�
 | # | 事项 | 现状 | 处理 |
 |---|---|---|---|
 | 1 | Tauri 打包 | `bundle.active=true`、targets all、四套图标 | **done（P1）**：本机产出 MSI 4.44 MiB + NSIS 2.95 MiB（未签名） |
-| 2 | Tauri 发布工作流 | 不存在 | **P3**：新增 `release-studio-tauri.yml`（tag `studio-v*`、三平台、复用旧 minisign 密钥、发布 `versions.json`） |
+| 2 | Tauri 发布工作流 | 不存在 | **P3**：新增 `release-studio-tauri.yml`（tag `studio-v*`、三平台、复用旧 minisign 密钥、发布 `latest.json` 与回滚索引 `studio-versions.json`；`versions.json` 不发布） |
 | 3 | oracle 对照 | `parity-contract.json`/`oracle-named.json` | **done（波次 12）** |
 | 4 | Makefile | `studio`→Tauri、`test`→Tauri 套件 | **done（波次 12，P1 清理残项）** |
 | 5 | CI / 发布 / 部署 | Electron 三条 + Certum 冒烟已删；dependabot/labeler 改指 Tauri | **done（P1）**；网页版按 B 退役，由 `workers/remote`（P4）承接零安装访问 |

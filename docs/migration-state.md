@@ -284,11 +284,14 @@ vue-tsc 0；全量 **304 文件 / 2250 测试绿**；`tauri --version` → 2.12.
   i18n 孤儿键批删 237；端口与 wire-parity 同步摘除；serve 删 account/backup/cloud/market-publish/
   phones 路由（−2709 行），`notify.Phone` 随唯一调用者删除；DeviceShare LAN 门保留。
 - **P3**：
-  - 目录 → `github.com/1012905/DeepSeek-Reasonix-rs/releases/latest/download/versions.json`。
+  - 目录 → `releases/download/studio-update-catalog/latest.json`（原记
+    `releases/latest/download/versions.json`；该旧名始终不发布，回滚索引另名
+    `studio-versions.json`，见 docs/UPDATE.md）。
   - BundleID/polkit → `com.esengine.reasonix-studio`（instanceid 稳定）。
   - 新 `release-studio-tauri.yml`（三平台、`bundle.resources` 携 host+page、minisign 旧钥、
-    catalog 挂 latest 资产）。
-  - `withdraw-studio-version.yml` 改操作 release 资产；backfill 脚本退役。
+    catalog 与回滚索引挂频道 release 资产）。
+  - `withdraw-studio-version.yml` 改操作频道 release 的 `studio-versions.json` 资产；
+    backfill 脚本退役。
 
 **波次 14 验证（真实执行）**：
 

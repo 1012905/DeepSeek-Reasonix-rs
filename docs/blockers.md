@@ -452,8 +452,9 @@ reviewed: 2026-12-11
 - The three-platform `tauri build` matrix in `release-studio-tauri.yml` (including
   `bundle.resources` carrying `bin/` and `page/`) has not run on CI yet; the first
   `studio-v*` tag is its real verification.
-- `withdraw-studio-version.sh` path now edits the latest release's `versions.json`
-  asset; a dry run needs at least one published catalog asset.
+- `withdraw-studio-version.yml` edits the fixed channel release's
+  `studio-versions.json` asset, which `release-studio-tauri.yml` publishes; a dry run
+  needs at least one release through that pipeline.
 
 ## P4 deployment prerequisites
 

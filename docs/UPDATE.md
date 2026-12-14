@@ -34,16 +34,20 @@ retired Go client's index.
 
 ## Update source and trust boundary
 
-The only catalog the Rust client reads is:
+The Rust client reads two assets, both on one fixed channel release:
 
 ```
 https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-update-catalog/latest.json
+https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-update-catalog/studio-versions.json
 ```
+
+`latest.json` answers which version to move forward to; `studio-versions.json`
+is the rollback index, the list of releases this client may move back to.
 
 That is a fixed channel release, not GitHub's `latest`: a prerelease never
 takes the `latest` slot, so a line that publishes only `1.0.0-alpha.N` would
 otherwise leave the client with no catalog it can reach. The channel release
-carries the catalog alone and is never marked latest.
+carries those two assets and nothing else, and is never marked latest.
 
 Artifact URLs are dialed only when their host is on the allow-list:
 
@@ -173,30 +177,75 @@ The update catalog is generated after signing:
 A post-publish self-check re-reads the published assets:
 
 - The channel's `latest.json` parses and reports the release version.
+- The channel's `studio-versions.json` parses, lists the release just published,
+  carries its `manifest` under that release's own tag, and stays newest-first.
 - The channel's `versions.json` returns `404`.
 
-## The two manifests: why `versions.json` is deliberately not published
+## The rollback index the release job publishes
 
-There are two update clients in this project's history:
+The index is written after the channel carries `latest.json`, in the same job:
 
-- **New Rust client** reads `latest.json` on the update channel release. That is the
-  catalog this updater consumes.
-- **Retired Go client** (`0.3.0` and earlier) reads `versions.json`, an
-  index of published versions and per-version manifests. That index was the
-  old upgrade/rollback directory.
+- `scripts/studio-versions-index.sh merge` owns the whole read-modify-write. It
+  downloads the channel's `studio-versions.json` when that asset already exists,
+  merges this release through `scripts/update-versions-index.sh` using the
+  release's own published time and `notes.md` asset, validates the merged body,
+  uploads it in place, then re-reads what the channel now serves.
+- An absent asset is the first release of the line, never an error. A body that
+  does not parse is an error: starting over silently is exactly how published
+  history is lost, so the job stops instead.
+- `scripts/validate-studio-versions-index.mjs` is the single shape check, run on
+  the body before upload and again on the copy fetched back from the channel.
+- Both writers — the release job and `withdraw-studio-version.yml` — hold the
+  `studio-catalog` concurrency group, so neither can merge against the other's
+  read.
+
+## The three catalog files and which client reads which
+
+Two update clients exist in this project's history, and three files answer them:
+
+- **New Rust client** reads `latest.json` on the channel release for the version to
+  move forward to, and `studio-versions.json` for the releases it may go back to.
+- **Retired Go client** (`0.3.0` and earlier) reads `versions.json`, an index of
+  published versions and per-version manifests. That index was the old
+  upgrade/rollback directory.
+
+`studio-versions.json` is that same index, under a name no Go client asks for:
+
+```json
+{"schemaVersion": 1, "updatedAt": "2026-12-13T09:08:07Z",
+ "versions": [{"version": "v2.40.0", "tag": "studio-v2.40.0", "channel": "stable",
+               "publishedAt": "2026-12-13T09:08:07Z",
+               "manifest": ".../releases/download/studio-v2.40.0/latest.json",
+               "notes": ".../releases/download/studio-v2.40.0/notes.md"}],
+ "withdrawn": [{"version": "v2.36.0", "reason": "...", "withdrawnAt": "..."}]}
+```
+
+- `versions` is newest first and capped at `KEEP` rows (20 by default). An entry
+  carries no asset URLs or signatures: its `manifest` is that tag's own
+  `latest.json`, so a rollback verifies through the path a forward update uses.
+- `channel` records how the release ranked when it was published — `stable`, or
+  `candidate` for a semver prerelease — taken from the rule
+  `scripts/studio-release-flags.sh` applies to GitHub's release flags. No client
+  filters on it; it is a record, not a selector.
+- A withdrawn release leaves `versions` and keeps its whole row in `withdrawn` with
+  a reason, so a client that predates the field simply stops being offered it.
+- Merging is additive: `scripts/update-versions-index.sh` never rewrites an entry a
+  rerun would collide with and never re-lists a withdrawn version. Restoring one is
+  `withdraw-studio-version.yml` with `restore` set.
 
 The Go index parser does **not** filter by channel: the `channel` field is
 deserialized but never read back when deciding what to offer or roll back
 to. Filtering on `"channel": "studio"` therefore cannot stop an old client
 from seeing a newer entry.
 
-Why the index is withheld:
+Why `versions.json` stays unpublished, deliberately and permanently:
 
-- If this Rust release were listed, a `0.3.0` client would be offered the upgrade.
+- If this Rust release were listed there, a `0.3.0` client would be offered the upgrade.
 - The application identifier changed. That upgrade would install a second
   application instead of replacing the first.
-- The release line therefore does **not** publish a `versions.json` asset at
-  all.
+- The release line therefore publishes no `versions.json` asset at all, under any
+  name that client requests. `studio-versions.json` is a distinct asset and is
+  unreachable to it.
 - An old client that cannot read its index stops at a read error; it is
   never guided onto the new identifier.
 
