@@ -1,11 +1,12 @@
 //! The pin route over the real router: the config it writes, the answer it
-//! gives, and the identities it refuses with. The shell reads `pinned` back off
-//! `/studio/versions`, so a hold that lands nowhere is the failure this file
+//! gives, the identities it refuses with, and the hold a version move carries
+//! with it. The shell reads `pinned` back off `/studio/versions`, so a hold that
+//! lands nowhere — or survives the move it described — is the failure this file
 //! watches for.
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
 use axum::extract::Request;
@@ -18,12 +19,13 @@ use tower::ServiceExt as _;
 use reasonix_config::{Config, RootEnv};
 use reasonix_session::hub::{Hub, HubPaths};
 
+use crate::appearance::{AppearanceRuntime, KernelLanguage};
 use crate::router::{RouterConfig, build_router};
 use crate::test_support::tempdir;
-use crate::updater::pin::held;
-use crate::updater::store::FsStore;
+use crate::updater::pin::{self, VersionHold, held};
+use crate::updater::store::{FsStore, InstallSystem, StoreError};
 use crate::updater::updater_tests::{
-    Mirror, host_platform_manifest, index_doc, index_row, withdrawn_row,
+    Mirror, host_platform_manifest, index_doc, index_row, publish_bundle, withdrawn_row,
 };
 use crate::updater::{Updater, UpdaterConfig};
 
@@ -39,14 +41,24 @@ struct Kernel {
 /// `body` is the config on disk before the call, so a case states the hold it
 /// starts from and can prove one survived a refusal.
 fn kernel_at(home: tempfile::TempDir, config: PathBuf, body: &str) -> Kernel {
+    let store = FsStore::new(home.path().join("updates"), "2.10.0".to_owned()).expect("layout");
+    let updater =
+        Updater::new(UpdaterConfig::production("2.10.0".to_owned()), store).expect("updater");
+    kernel_with(home, config, body, updater)
+}
+
+/// The router over a stated config body and an updater the case built itself.
+fn kernel_with(
+    home: tempfile::TempDir,
+    config: PathBuf,
+    body: &str,
+    updater: Arc<Updater>,
+) -> Kernel {
     if !config.as_os_str().is_empty() {
         fs::create_dir_all(config.parent().expect("a config lives in a home")).expect("temp home");
         fs::write(&config, body).expect("fixture config");
     }
     let binding = RootEnv::for_home(&home.path().to_string_lossy());
-    let store = FsStore::new(home.path().join("updates"), "2.10.0".to_owned()).expect("layout");
-    let updater =
-        Updater::new(UpdaterConfig::production("2.10.0".to_owned()), store).expect("updater");
     let router = build_router(
         Arc::new(Hub::new(HubPaths {
             state_root: home.path().join("state"),
@@ -83,29 +95,179 @@ async fn mirrored_kernel(current: &str, channel: Option<Value>) -> (Kernel, Mirr
     let store = FsStore::new(mirror.dir.path().join("updates"), current.to_owned())
         .expect("install layout");
     let updater = Updater::new(mirror.config.clone(), store).expect("updater");
-    fs::create_dir_all(config.parent().expect("a config lives in a home")).expect("mkdir");
-    fs::write(&config, "[desktop]\n").expect("fixture config");
-    let binding = RootEnv::for_home(&home.path().to_string_lossy());
-    let router = build_router(
-        Arc::new(Hub::new(HubPaths {
-            state_root: home.path().join("state"),
-        })),
-        RouterConfig {
-            token: TOKEN.to_owned(),
-            updater: Some(updater),
-            config_path: Some(config.clone()),
-            config_binding: Some(binding),
-            ..RouterConfig::default()
-        },
-    );
-    (
-        Kernel {
-            router,
-            config,
-            _home: home,
-        },
-        mirror,
+    (kernel_with(home, config, "[desktop]\n", updater), mirror)
+}
+
+/// The config body a case starts a move from, holding `prior`.
+fn pin_config(prior: &str) -> String {
+    format!("[desktop]\npinned_version = \"{prior}\"\n")
+}
+
+/// A kernel whose updater installs a published bundle from a mirror, over the
+/// config body the case states. This is the seam the hold sits behind: the pin
+/// route and the move both write the one file, and `at_swap` carries what that
+/// file held the moment the install applied — the Go case watched the same thing
+/// from inside its apply closure.
+struct Move {
+    kernel: Kernel,
+    mirror: Mirror,
+    at_swap: Arc<Mutex<String>>,
+}
+
+impl Move {
+    /// The hold the config carried when the swap ran, before any restore.
+    fn held_at_swap(&self) -> String {
+        self.at_swap.lock().expect("witness lock").clone()
+    }
+}
+
+/// A kernel over a mirror that publishes both a newer and an older release, with
+/// the swap applying through the real install layout.
+async fn move_kernel(current: &str, body: &str) -> Move {
+    move_kernel_at(current, body, None).await
+}
+
+/// The same, over an install seam that refuses the swap with `swap_refuses` as its
+/// reason, so a case can watch what a move that did not land leaves behind.
+async fn move_kernel_at(current: &str, body: &str, swap_refuses: Option<&str>) -> Move {
+    let home = tempdir();
+    let config = RootEnv::for_home(&home.path().to_string_lossy()).user_config_path();
+    let mut mirror = Mirror::open(
+        current,
+        Some(host_platform_manifest(
+            "http://127.0.0.1:1",
+            "app.bin",
+            "a".repeat(64),
+            1,
+        )),
+        None,
     )
+    .await;
+    publish_bundle(
+        &mut mirror,
+        "0.9.0",
+        b"Reasonix Studio (Rust) 0.9.0 rollback bundle bytes",
+    );
+    publish_bundle(
+        &mut mirror,
+        "0.10.1",
+        b"Reasonix Studio (Rust) 0.10.1 channel bundle bytes",
+    );
+    mirror.json(
+        "/studio-versions.json",
+        &index_doc(
+            vec![
+                index_row(&mirror.base, "0.10.1", "2026-12-05T00:00:00Z", None),
+                index_row(&mirror.base, current, "2026-11-20T00:00:00Z", None),
+                index_row(&mirror.base, "0.9.0", "2026-10-01T00:00:00Z", None),
+            ],
+            Vec::new(),
+        ),
+    );
+    let store = FsStore::new(mirror.dir.path().join("updates"), current.to_owned())
+        .expect("install layout");
+    let at_swap = Arc::new(Mutex::new(String::new()));
+    let install = Arc::new(WitnessedSwap {
+        inner: store,
+        config: config.clone(),
+        at_swap: Arc::clone(&at_swap),
+        refuse: swap_refuses.map(str::to_owned),
+    });
+    let updater = Updater::new(mirror.config.clone(), install).expect("updater");
+    Move {
+        kernel: kernel_with(home, config, body, updater),
+        mirror,
+        at_swap,
+    }
+}
+
+/// The install seam the moves apply through: it records the hold the config
+/// carries at the commit, and refuses the swap when the case asks it to.
+struct WitnessedSwap {
+    inner: Arc<FsStore>,
+    config: PathBuf,
+    at_swap: Arc<Mutex<String>>,
+    refuse: Option<String>,
+}
+
+impl InstallSystem for WitnessedSwap {
+    fn current_version(&self) -> String {
+        self.inner.current_version()
+    }
+
+    fn staging_dir(&self) -> PathBuf {
+        self.inner.staging_dir()
+    }
+
+    fn clean_staging(&self) -> Result<(), StoreError> {
+        self.inner.clean_staging()
+    }
+
+    fn swap_in(&self, staged: &Path, new_version: &str) -> Result<(), StoreError> {
+        *self.at_swap.lock().expect("witness lock") = pin::held(&self.config);
+        match &self.refuse {
+            Some(reason) => Err(StoreError::InstallerFailed(reason.clone())),
+            None => self.inner.swap_in(staged, new_version),
+        }
+    }
+
+    fn rollback(&self) -> Result<(), StoreError> {
+        self.inner.rollback()
+    }
+
+    fn relaunch(&self) -> Result<(), StoreError> {
+        self.inner.relaunch()
+    }
+}
+
+/// The install route's answer for `body`, once the move settles: the pipeline runs
+/// as a spawned task, so the case reads progress the way the shell polls it rather
+/// than reaching into the updater.
+async fn move_to(kernel: &Kernel, body: &str) -> Value {
+    let (status, _, json) = call(kernel.router.clone(), install(body)).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "start refused: {json}");
+    for _ in 0..250 {
+        let request = Request::builder()
+            .method(Method::GET)
+            .uri("/update/install")
+            .header(AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .body(Body::empty())
+            .expect("a progress read");
+        let (status, _, progress) = call(kernel.router.clone(), request).await;
+        assert_eq!(status, StatusCode::OK, "progress read: {progress}");
+        if matches!(
+            progress["phase"].as_str(),
+            Some("ready") | Some("error") | Some("cancelled")
+        ) {
+            return progress;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("the move never settled: {body}");
+}
+
+/// Where a landed bundle sits: the active slot of the install the host stated.
+fn active(mirror: &Mirror, version: &str) -> PathBuf {
+    mirror
+        .dir
+        .path()
+        .join("updates")
+        .join("current")
+        .join(format!("{version}.artifact"))
+}
+
+/// Reads the panel the way the shell does, so a case can show the hold the move
+/// wrote is the hold the window is handed.
+async fn panel(kernel: &Kernel) -> Value {
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri("/studio/versions")
+        .header(AUTHORIZATION, format!("Bearer {TOKEN}"))
+        .body(Body::empty())
+        .expect("a hub read");
+    let (status, _, hub) = call(kernel.router.clone(), request).await;
+    assert_eq!(status, StatusCode::OK, "answer: {hub}");
+    hub
 }
 
 fn install(body: &str) -> Request<Body> {
@@ -383,4 +545,192 @@ async fn the_versions_route_lists_the_published_history() {
     );
     assert_eq!(body["latest"], "0.10.1");
     assert_eq!(body["newer"], true);
+}
+
+/// Going back holds the machine on the release it chose: the window set one, the
+/// move replaced it, and the panel reads the same file back. The write is at the
+/// commit, which is where the swap found it already naming the new release.
+#[tokio::test]
+async fn a_rollback_move_holds_the_machine_on_the_release_it_landed() {
+    let case = move_kernel("0.10.0", "[desktop]\n").await;
+    let (status, _, body) = call(case.kernel.router.clone(), pin(r#"{"version":"0.10.0"}"#)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "hold: {body}");
+    assert_eq!(hold_on_disk(&case.kernel.config), "0.10.0");
+
+    let progress = move_to(&case.kernel, r#"{"version":"0.9.0","rollback":true}"#).await;
+    assert_eq!(progress["phase"], "ready", "move: {progress}");
+    assert_eq!(
+        case.held_at_swap(),
+        "0.9.0",
+        "the hold moved with the machine, not after it"
+    );
+    assert_eq!(
+        hold_on_disk(&case.kernel.config),
+        "0.9.0",
+        "a rollback leaves the machine holding what it moved to"
+    );
+    assert_eq!(held(&case.kernel.config), "0.9.0");
+    assert!(
+        active(&case.mirror, "0.9.0").exists(),
+        "the hold names a bundle that landed"
+    );
+    assert_eq!(panel(&case.kernel).await["pinned"], "0.9.0");
+}
+
+/// Going forward is the channel's decision rather than a held one, so the hold
+/// naming the build the machine left is released by the move that replaces it.
+#[tokio::test]
+async fn a_forward_move_leaves_the_machine_no_hold() {
+    let case = move_kernel("0.10.0", &pin_config("0.10.0")).await;
+    let progress = move_to(&case.kernel, r#"{"version":"0.10.1"}"#).await;
+    assert_eq!(progress["phase"], "ready", "move: {progress}");
+    assert_eq!(
+        case.held_at_swap(),
+        "",
+        "the hold was already gone when the build moved"
+    );
+    assert_eq!(
+        hold_on_disk(&case.kernel.config),
+        "",
+        "a machine that moved forward follows the channel from there"
+    );
+    assert_eq!(held(&case.kernel.config), "");
+    assert!(
+        active(&case.mirror, "0.10.1").exists(),
+        "the forward move landed before the hold was released"
+    );
+}
+
+/// A move that changes no value writes no config at all. This file cannot be
+/// round-tripped, so any save attempt would have ended the move in failure: the
+/// ready phase is what proves nothing was written.
+#[tokio::test]
+async fn a_move_that_holds_nothing_new_writes_no_config() {
+    let broken = "[desktop\npinned_version = \"2.4.0";
+    let case = move_kernel("0.10.0", broken).await;
+    let progress = move_to(&case.kernel, r#"{"version":"0.10.1"}"#).await;
+    assert_eq!(progress["phase"], "ready", "move: {progress}");
+    assert_eq!(
+        fs::read_to_string(&case.kernel.config).expect("config"),
+        broken,
+        "an unchanged hold is never rewritten, let alone over a file needing repair"
+    );
+    assert!(active(&case.mirror, "0.10.1").exists());
+}
+
+/// A swap that refuses puts the prior hold back: the machine is still running what
+/// it was running, so the hold it had is still the hold it means to boot.
+#[tokio::test]
+async fn a_swap_that_refuses_puts_the_prior_hold_back() {
+    let case = move_kernel_at("0.10.0", &pin_config("0.10.0"), Some("the swap refused")).await;
+    let progress = move_to(&case.kernel, r#"{"version":"0.9.0","rollback":true}"#).await;
+    assert_eq!(progress["phase"], "error", "move: {progress}");
+    assert_eq!(progress["code"], "update.installer_failed");
+    assert_eq!(
+        case.held_at_swap(),
+        "0.9.0",
+        "the hold was written before the swap, which is what the restore has to undo"
+    );
+    assert_eq!(
+        hold_on_disk(&case.kernel.config),
+        "0.10.0",
+        "a move that did not land holds nothing it did not move onto"
+    );
+    assert!(!active(&case.mirror, "0.9.0").exists(), "the swap refused");
+}
+
+/// The same failure from a machine that held nothing leaves nothing behind, rather
+/// than the hold a half-finished rollback would otherwise have invented.
+#[tokio::test]
+async fn a_failed_move_leaves_no_hold_behind() {
+    let case = move_kernel_at("0.10.0", &pin_config(""), Some("the swap refused")).await;
+    let progress = move_to(&case.kernel, r#"{"version":"0.9.0","rollback":true}"#).await;
+    assert_eq!(progress["phase"], "error", "move: {progress}");
+    assert_eq!(
+        case.held_at_swap(),
+        "0.9.0",
+        "the write landed at the commit"
+    );
+    assert_eq!(
+        hold_on_disk(&case.kernel.config),
+        "",
+        "the restore wrote back the absence the move overwrote"
+    );
+}
+
+/// A config that refuses the hold stops the move instead of landing a build no hold
+/// describes: the two change together or neither of them does.
+#[tokio::test]
+async fn a_hold_the_config_refuses_stops_the_move_before_the_swap() {
+    let broken = "[desktop\npinned_version = \"2.4.0";
+    let case = move_kernel("0.10.0", broken).await;
+    let progress = move_to(&case.kernel, r#"{"version":"0.9.0","rollback":true}"#).await;
+    assert_eq!(progress["phase"], "error", "move: {progress}");
+    assert_eq!(progress["code"], "update.hold_refused");
+    assert!(
+        progress["err"]
+            .as_str()
+            .is_some_and(|account| !account.is_empty()),
+        "the config layer's own account rides along: {progress}"
+    );
+    assert_eq!(
+        case.held_at_swap(),
+        "",
+        "the swap was never reached, so nothing was witnessed at it"
+    );
+    assert_eq!(
+        fs::read_to_string(&case.kernel.config).expect("config"),
+        broken,
+        "the refusal wrote nothing"
+    );
+    assert!(
+        !active(&case.mirror, "0.9.0").exists(),
+        "a move that could not carry its hold never touched the install"
+    );
+}
+
+/// The move writes the hold through the config's own lock rather than a lock of the
+/// updater's, so an install cannot step on a pin the window is saving or lose one
+/// to it.
+#[test]
+fn the_move_writes_the_hold_under_the_configs_own_lock() {
+    let home = tempdir();
+    let binding = RootEnv::for_home(&home.path().to_string_lossy());
+    let config = binding.user_config_path();
+    fs::create_dir_all(config.parent().expect("a config lives in a home")).expect("mkdir");
+    fs::write(&config, pin_config("0.10.0")).expect("fixture config");
+    let appearance = Arc::new(AppearanceRuntime::new(
+        config.clone(),
+        binding,
+        home.path().join("appearance"),
+        Arc::new(KernelLanguage::new(
+            "",
+            Arc::new(|preference: &str| preference.to_owned()),
+        )),
+    ));
+
+    let guard = appearance.write_lock();
+    let landed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let writer = Arc::clone(&appearance);
+    let watched = Arc::clone(&landed);
+    let move_thread = std::thread::spawn(move || {
+        writer.set_held("0.9.0").expect("the hold lands");
+        watched.store(true, std::sync::atomic::Ordering::Relaxed);
+    });
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert!(
+        !landed.load(std::sync::atomic::Ordering::Relaxed),
+        "the move wrote the hold past the config lock"
+    );
+    assert_eq!(
+        held(&config),
+        "0.10.0",
+        "a held lock is not written through"
+    );
+
+    drop(guard);
+    move_thread
+        .join()
+        .expect("the writer lands once the lock frees");
+    assert_eq!(held(&config), "0.9.0");
 }
