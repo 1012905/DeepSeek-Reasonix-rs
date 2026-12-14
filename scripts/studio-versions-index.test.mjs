@@ -64,6 +64,7 @@ done
 case "$cmd" in
   view)
     if [ "$want" = "assets" ]; then
+      if [ -n "$FAIL_ASSETS" ]; then exit 1; fi
       if [ "$is_catalog" = 1 ]; then
         for name in $CATALOG_ASSETS; do printf '%s\\n' "$name"; done
       else
@@ -78,7 +79,16 @@ case "$cmd" in
     exit 0
     ;;
   download)
-    if [ -n "$FAIL_DOWNLOAD" ]; then exit 1; fi
+    # The script fetches the published body into base/ and re-reads its own upload
+    # into verify/, so the target names which read this is.
+    case "$target" in
+      *verify)
+        if [ -n "$FAIL_READBACK" ]; then exit 1; fi
+        ;;
+      *)
+        if [ -n "$FAIL_DOWNLOAD" ]; then exit 1; fi
+        ;;
+    esac
     cp "$SERVE/$ASSET" "$target/$ASSET"
     exit 0
     ;;
@@ -223,6 +233,37 @@ test("a refused upload is reported as a refusal", () => {
   const run = merge(setup);
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /upload of studio-versions\.json to studio-update-catalog was refused/);
+});
+
+test("an empty published body is read as corruption, never as a first run", () => {
+  const setup = harness("");
+  const run = merge(setup);
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /came back from studio-update-catalog empty/);
+  assert.doesNotMatch(setup.calls(), / upload /);
+});
+
+test("an asset list that cannot be read stops before anything is written", () => {
+  const setup = harness(INDEX, { FAIL_ASSETS: "1" });
+  const run = merge(setup);
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /could not list the assets of studio-update-catalog/);
+  assert.doesNotMatch(setup.calls(), / upload /);
+});
+
+test("an upload the channel cannot serve back fails the release", () => {
+  const setup = harness(INDEX, { FAIL_READBACK: "1" });
+  const run = merge(setup);
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /was uploaded to studio-update-catalog but cannot be read back/);
+});
+
+test("a keep bound that would empty the index is refused", () => {
+  const setup = harness(INDEX, { KEEP: "0" });
+  const run = merge(setup);
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /KEEP must be at least 1/);
+  assert.equal(setup.calls(), "");
 });
 
 test("a release that never got published cannot enter the index", () => {
