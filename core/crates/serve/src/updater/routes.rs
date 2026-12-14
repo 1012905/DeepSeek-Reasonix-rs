@@ -10,7 +10,8 @@ use serde::Deserialize;
 
 use crate::refuse::{Reason, refuse_response};
 use crate::router::{RouterState, write_json};
-use crate::updater::{CancelError, InstallStartError, NotesError, RestartError, Updater, pin};
+use crate::updater::pin::VersionHold;
+use crate::updater::{CancelError, InstallStartError, NotesError, RestartError, Updater};
 
 /// Coded refusals shared with the frontend's failure copy.
 const CODE_INSTALL_RUNNING: &str = "update.install_running";
@@ -90,8 +91,7 @@ async fn read_versions(State(state): State<RouterState>) -> Response {
     // Read per call, never cached: the hold is what the panel is about, so a
     // stale copy of it would answer the question the panel asks with yesterday's
     // answer.
-    let (path, _) = state.appearance.config_target();
-    write_json(&updater.versions_hub(&pin::held(path)).await)
+    write_json(&updater.versions_hub(&state.appearance.held()).await)
 }
 
 /// Holds this machine on a release, or releases the hold when the body names an
@@ -113,9 +113,9 @@ async fn hold_version(
             );
         }
     };
-    let (path, binding) = state.appearance.config_target();
-    let _guard = state.appearance.write_lock();
-    match pin::hold(path, binding, &body.version) {
+    // The hold's one writer, which is also the one an install moves the hold
+    // through: the same config target under the same lock.
+    match state.appearance.set_held(&body.version) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(error) => pin_refusal(&error),
     }
@@ -182,7 +182,9 @@ async fn start_install(
         };
         return refuse_response(StatusCode::CONFLICT, &Reason::new(CODE_WITHDRAWN, detail));
     }
-    match updater.start_install(&body.version, rollback) {
+    // The move is handed the hold's writer at the request that starts it: the
+    // handler owns the appearance runtime, the background pipeline does not.
+    match updater.start_install(&body.version, rollback, state.appearance.clone()) {
         Ok(()) => StatusCode::ACCEPTED.into_response(),
         Err(InstallStartError::Running) => refuse_response(
             StatusCode::CONFLICT,
