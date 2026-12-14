@@ -520,6 +520,14 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     let listener =
         serve::to_tokio_listener(listener).map_err(|e| BootError::Bind(e.to_string()))?;
     let updater = host_updater(opts.install.as_ref(), on_log.as_ref());
+    if let Some(install) = opts.install.as_ref() {
+        release_stale_pin(
+            &serve::boot::user_config_path(),
+            &serve::boot::reasonix_config::RootEnv::process(),
+            install.version(),
+            on_log.as_ref(),
+        );
+    }
     let router = serve::router::build_router_with_token_mode(
         hub,
         serve::router::RouterConfig {
@@ -585,6 +593,22 @@ pub fn build_host_updater(install: &HostInstall) -> Result<Arc<serve::updater::U
         .map_err(|err| err.to_string())?;
     let config = serve::updater::UpdaterConfig::production(install.version().to_owned());
     serve::updater::Updater::new(config, store).map_err(|err| err.to_string())
+}
+
+/// Drops a hold that names a build this machine is not running, once per launch
+/// (Go `appupdate` boot): a hold left by a move that never landed would suppress
+/// releases for good. A build that is not a release keeps the hold it was given.
+fn release_stale_pin(
+    path: &Path,
+    binding: &serve::boot::reasonix_config::RootEnv,
+    running: &str,
+    on_log: &dyn Fn(&str),
+) {
+    match serve::updater::pin::release_stale(path, binding, running) {
+        Ok(true) => on_log("dropped a version hold that named another build"),
+        Ok(false) => {}
+        Err(err) => on_log(&format!("could not drop the stale version hold: {err}")),
+    }
 }
 
 /// Serves the prepared boot until `shutdown` completes, then drains.
@@ -946,6 +970,63 @@ mod tests {
         let install = HostInstall::stated("1.0.0", &application, 7).expect("stated");
         let updater = host_updater(Some(&install), &log).expect("a stated install owns one");
         assert_eq!(updater.current_version(), "1.0.0");
+    }
+
+    /// A launch whose hold names a build it is not running drops the hold and
+    /// says so: leaving it would silently stop offering releases forever.
+    #[test]
+    fn a_launch_holding_another_build_drops_it_and_reports_the_drop() {
+        let logged = std::sync::Mutex::new(Vec::new());
+        let (path, binding, body) = held_home("stale-pin-drop", "2.19.0");
+        release_stale_pin(&path, &binding, "2.20.0", &|msg| {
+            logged
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(msg.to_owned())
+        });
+        assert!(
+            !std::fs::read_to_string(&path)
+                .expect("config")
+                .contains("2.19.0"),
+            "the stale hold survived the launch: {body}"
+        );
+        assert_eq!(
+            *logged.lock().unwrap(),
+            ["dropped a version hold that named another build"]
+        );
+    }
+
+    /// A honoured hold and a build that is not a release both leave the file
+    /// untouched: the first is the person's choice working, the second proves
+    /// nothing about the channel.
+    #[test]
+    fn a_launch_that_owes_no_drop_writes_nothing() {
+        for running in ["v2.19.0", "dev"] {
+            let logged = std::sync::Mutex::new(Vec::new());
+            let (path, binding, body) = held_home("stale-pin-keep", "2.19.0");
+            release_stale_pin(&path, &binding, running, &|msg| {
+                logged
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(msg.to_owned())
+            });
+            assert_eq!(std::fs::read_to_string(&path).expect("config"), body);
+            assert!(logged.lock().unwrap().is_empty(), "running {running}");
+        }
+    }
+
+    /// A config with a hold, in the home a launch would read it from.
+    fn held_home(
+        name: &str,
+        pinned: &str,
+    ) -> (PathBuf, serve::boot::reasonix_config::RootEnv, String) {
+        let home = tmp_dir(name);
+        let binding = serve::boot::reasonix_config::RootEnv::for_home(&home.to_string_lossy());
+        let path = binding.user_config_path();
+        std::fs::create_dir_all(path.parent().expect("a config lives in a home")).unwrap();
+        let body = format!("[desktop]\npinned_version = \"{pinned}\"\n");
+        std::fs::write(&path, &body).unwrap();
+        (path, binding, body)
     }
 
     #[test]

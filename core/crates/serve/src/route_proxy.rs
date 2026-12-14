@@ -132,6 +132,7 @@ mod tests {
         // Desktop auto-update surface (host-mounted by this crate).
         "/studio/versions",
         "/studio/versions/{version}/notes",
+        "/studio/pin",
         "/update/install",
         "/update/cancel",
         "/update/restart",

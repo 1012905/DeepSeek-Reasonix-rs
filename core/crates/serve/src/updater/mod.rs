@@ -13,6 +13,7 @@
 //!   no half package in staging.
 
 pub mod manifest;
+pub mod pin;
 pub mod routes;
 pub mod store;
 pub mod transport;
@@ -236,12 +237,16 @@ impl Updater {
         }
     }
 
-    /// The version hub the panel renders: current build, the latest release,
-    /// and the two rows the diff needs. A catalog failure still answers the
-    /// running version with a structured reason, so the panel never degrades
-    /// to an "uninstalled" state just because the network is down.
-    pub async fn versions_hub(&self) -> VersionHubBody {
+    /// The version hub the panel renders: current build, the held release, the
+    /// latest release, and the two rows the diff needs. A catalog failure still
+    /// answers the running version with a structured reason, so the panel never
+    /// degrades to an "uninstalled" state just because the network is down.
+    pub async fn versions_hub(&self, pinned: &str) -> VersionHubBody {
         let current = self.install.current_version();
+        // Judged before the read: whether this machine holds a build it is not
+        // running is answerable without the network, and a person whose catalog
+        // is unreachable still has to see the hold they set.
+        let judged = pin::verdict(&current, pinned);
         match self.catalog(false).await {
             Ok(manifest) => {
                 let newer =
@@ -255,8 +260,8 @@ impl Updater {
                 }
                 VersionHubBody {
                     current,
-                    pinned: String::new(),
-                    stale_pin: false,
+                    pinned: pinned.trim().to_owned(),
+                    stale_pin: judged.stale,
                     latest: manifest.version,
                     newer,
                     versions,
@@ -267,8 +272,8 @@ impl Updater {
             }
             Err(err) => VersionHubBody {
                 current,
-                pinned: String::new(),
-                stale_pin: false,
+                pinned: pinned.trim().to_owned(),
+                stale_pin: judged.stale,
                 latest: String::new(),
                 newer: false,
                 versions: Vec::new(),

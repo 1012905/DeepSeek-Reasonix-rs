@@ -10,7 +10,7 @@ use serde::Deserialize;
 
 use crate::refuse::{Reason, refuse_response};
 use crate::router::{RouterState, write_json};
-use crate::updater::{CancelError, InstallStartError, NotesError, RestartError, Updater};
+use crate::updater::{CancelError, InstallStartError, NotesError, RestartError, Updater, pin};
 
 /// Coded refusals shared with the frontend's failure copy.
 const CODE_INSTALL_RUNNING: &str = "update.install_running";
@@ -20,6 +20,7 @@ const CODE_NOTHING_TO_CANCEL: &str = "update.nothing_to_cancel";
 const CODE_NOTHING_READY: &str = "update.nothing_ready";
 const CODE_INSTALLER_FAILED: &str = "update.installer_failed";
 const CODE_CATALOG_UNREACHABLE: &str = "update.catalog_unreachable";
+const CODE_PIN_REJECTED: &str = "studio.pin_rejected";
 
 /// Mounts the update family onto the hub state. The router merges it only
 /// when an updater is wired.
@@ -27,6 +28,10 @@ pub(crate) fn updater_routes() -> Router<RouterState> {
     Router::new()
         .route("/studio/versions", get(read_versions))
         .route("/studio/versions/{version}/notes", get(read_notes))
+        .route(
+            "/studio/pin",
+            post(hold_version).fallback(method_not_allowed),
+        )
         .route(
             "/update/install",
             post(start_install).fallback(method_not_allowed),
@@ -55,6 +60,14 @@ struct InstallBody {
     rollback: Option<bool>,
 }
 
+/// The release to hold this machine on. `version` is required: an empty string
+/// is the value that releases the hold, so a body that never named one cannot
+/// be read as that choice.
+#[derive(Deserialize)]
+struct PinBody {
+    version: String,
+}
+
 #[derive(Deserialize)]
 struct CancelBody {
     version: String,
@@ -71,7 +84,54 @@ async fn read_versions(State(state): State<RouterState>) -> Response {
     let Some(updater) = updater_of(&state) else {
         return missing_updater();
     };
-    write_json(&updater.versions_hub().await)
+    // Read per call, never cached: the hold is what the panel is about, so a
+    // stale copy of it would answer the question the panel asks with yesterday's
+    // answer.
+    let (path, _) = state.appearance.config_target();
+    write_json(&updater.versions_hub(&pin::held(path)).await)
+}
+
+/// Holds this machine on a release, or releases the hold when the body names an
+/// empty one. No check that the release exists or parses runs here — a hold is a
+/// statement about a build the person wants, and the catalog may not have it yet.
+async fn hold_version(
+    State(state): State<RouterState>,
+    request: axum::extract::Request,
+) -> Response {
+    if updater_of(&state).is_none() {
+        return missing_updater();
+    }
+    let body = match crate::refuse::decode_body::<PinBody>(request.into_body()).await {
+        Ok(body) => body,
+        Err(err) => {
+            return refuse_response(
+                StatusCode::BAD_REQUEST,
+                &Reason::new(CODE_PIN_REJECTED, err.to_string()),
+            );
+        }
+    };
+    let (path, binding) = state.appearance.config_target();
+    let _guard = state.appearance.write_lock();
+    match pin::hold(path, binding, &body.version) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => pin_refusal(&error),
+    }
+}
+
+/// One code for "the hold did not land", the identity the shell has a sentence
+/// for, with the status and the account of whoever refused: a file that needs
+/// repairing and a file that would not open are not the same news.
+fn pin_refusal(error: &reasonix_config::SaveError) -> Response {
+    use reasonix_config::SaveError;
+    let (status, detail) = match error {
+        SaveError::LoadedFromUnparsed { message, .. } => (StatusCode::CONFLICT, message.clone()),
+        SaveError::EmptyPath => (
+            StatusCode::NOT_IMPLEMENTED,
+            "no writable user config resolved for this kernel".to_owned(),
+        ),
+        other => (StatusCode::INTERNAL_SERVER_ERROR, other.to_string()),
+    };
+    refuse_response(status, &Reason::new(CODE_PIN_REJECTED, detail))
 }
 
 async fn read_notes(State(state): State<RouterState>, Path(version): Path<String>) -> Response {
@@ -198,3 +258,7 @@ async fn health(State(state): State<RouterState>) -> Response {
 async fn method_not_allowed() -> Response {
     crate::refuse::method_not_allowed()
 }
+
+#[cfg(test)]
+#[path = "routes_tests.rs"]
+mod tests;

@@ -379,7 +379,7 @@ async fn local_mirror_drill_downloads_verifies_swaps_and_reports_health() {
     let store = FsStore::new(dir.path().to_path_buf(), "0.10.0".to_owned()).expect("store");
     let updater = Updater::new(config, store).expect("updater");
 
-    let hub = updater.versions_hub().await;
+    let hub = updater.versions_hub("").await;
     assert_eq!(hub.latest, "0.10.1");
     assert!(hub.newer);
 
@@ -451,7 +451,7 @@ async fn an_install_on_the_retired_numbering_is_offered_the_next_alpha() {
     let store = FsStore::new(dir.path().to_path_buf(), "1.0.3".to_owned()).expect("store");
     let updater = Updater::new(config, store).expect("updater");
 
-    let hub = updater.versions_hub().await;
+    let hub = updater.versions_hub("").await;
     assert_eq!(hub.current, "1.0.3");
     assert_eq!(hub.latest, "1.0.0-alpha.5");
     assert!(hub.newer, "a 1.0.3 install must be offered the next alpha");
@@ -557,12 +557,86 @@ async fn an_unreachable_catalog_records_a_failure_without_touching_the_copy() {
 
     // The hub still answers the running version with a structured reason,
     // rather than degrading to a "no install" state when offline.
-    let hub = updater.versions_hub().await;
+    let hub = updater.versions_hub("").await;
     assert_eq!(hub.current, "0.10.0");
     assert!(hub.err.is_some());
     assert_eq!(hub.err_code, Some("update.catalog_unreachable"));
     assert!(!hub.newer);
     assert!(hub.latest.is_empty());
+}
+
+#[tokio::test]
+async fn a_hold_naming_the_running_build_reads_as_held_and_not_stale() {
+    let (updater, _dir) = hub_at("2.0.0", Some("2.1.0")).await;
+    let hub = updater.versions_hub("2.0.0").await;
+    assert_eq!(hub.pinned, "2.0.0");
+    assert!(!hub.stale_pin, "the hold names the build that runs");
+    assert!(hub.newer, "a hold suppresses installing, never knowing");
+}
+
+#[tokio::test]
+async fn a_hold_naming_another_build_is_reported_stale() {
+    let (updater, _dir) = hub_at("2.0.0", Some("2.1.0")).await;
+    let hub = updater.versions_hub("1.25.1").await;
+    assert_eq!(hub.pinned, "1.25.1");
+    assert!(hub.stale_pin, "nothing runs the release the hold names");
+}
+
+#[tokio::test]
+async fn a_hold_is_stated_and_judged_when_the_catalog_cannot_be_read() {
+    let (updater, _dir) = hub_at("2.0.0", None).await;
+    let held = updater.versions_hub("2.0.0").await;
+    assert!(held.err.is_some(), "the read still failed: {held:?}");
+    assert_eq!(held.pinned, "2.0.0", "an unreachable catalog hides nothing");
+    assert!(!held.stale_pin);
+    let stale = updater.versions_hub("1.25.1").await;
+    assert_eq!(stale.pinned, "1.25.1");
+    assert!(
+        stale.stale_pin,
+        "stale or current is decidable without the network"
+    );
+}
+
+#[tokio::test]
+async fn releasing_a_hold_is_visible_on_the_very_next_read() {
+    let (updater, _dir) = hub_at("2.0.0", Some("2.1.0")).await;
+    let held = updater.versions_hub("2.0.0").await;
+    let released = updater.versions_hub("").await;
+    assert_eq!(
+        released.pinned, "",
+        "a cached catalog must not freeze the hold"
+    );
+    assert!(!released.stale_pin);
+    assert_eq!(released.latest, held.latest, "only the hold changed");
+    assert!(released.newer);
+}
+
+/// An updater at a mirror publishing `latest`, or at a catalog that cannot be
+/// reached when `latest` is none.
+async fn hub_at(
+    current: &str,
+    latest: Option<&str>,
+) -> (std::sync::Arc<Updater>, tempfile::TempDir) {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut config = UpdaterConfig::production(current.to_owned());
+    config.allow_http_loopback = true;
+    config.catalog_url = match latest {
+        Some(version) => {
+            let files: std::sync::Arc<std::sync::Mutex<HashMap<String, Vec<u8>>>> =
+                std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
+            let mut doc =
+                host_platform_manifest("http://127.0.0.1:1", "app.bin", "a".repeat(64), 1);
+            doc["version"] = serde_json::Value::String(version.to_owned());
+            files.lock().expect("mirror lock").insert(
+                "/latest.json".to_owned(),
+                serde_json::to_vec(&doc).expect("catalog"),
+            );
+            format!("{}/latest.json", static_mirror(files).await)
+        }
+        None => "http://127.0.0.1:1/latest.json".to_owned(),
+    };
+    let store = FsStore::new(dir.path().to_path_buf(), current.to_owned()).expect("store");
+    (Updater::new(config, store).expect("updater"), dir)
 }
 
 #[test]
@@ -600,6 +674,8 @@ fn the_versions_wire_carries_the_names_the_shell_reads() {
     ] {
         assert!(body.get(key).is_some(), "the hub lost {key}");
     }
+    assert_eq!(body["pinned"], serde_json::json!("0.9.9"));
+    assert_eq!(body["stalePin"], serde_json::json!(true));
     assert_eq!(
         body["errCode"],
         serde_json::json!("update.catalog_tls_untrusted")

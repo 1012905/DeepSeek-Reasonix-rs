@@ -282,6 +282,10 @@ pub const WINDOW_ROUTES: &[RoutePattern] = &[
         path: "/studio/versions/{version}/notes",
     },
     RoutePattern {
+        method: "POST",
+        path: "/studio/pin",
+    },
+    RoutePattern {
         method: "GET",
         path: "/update/install",
     },
@@ -590,7 +594,7 @@ mod tests {
 
     #[test]
     fn window_table_covers_the_host_mux_and_its_families() {
-        assert_eq!(WINDOW_ROUTES.len(), 52);
+        assert_eq!(WINDOW_ROUTES.len(), 53);
         for (method, path) in [
             ("GET", "/host/capabilities"),
             ("POST", "/remotes/open"),
@@ -606,6 +610,7 @@ mod tests {
             ("GET", "/studio/logs"),
             ("GET", "/studio/versions"),
             ("GET", "/studio/versions/{version}/notes"),
+            ("POST", "/studio/pin"),
         ] {
             assert!(
                 WINDOW_ROUTES
