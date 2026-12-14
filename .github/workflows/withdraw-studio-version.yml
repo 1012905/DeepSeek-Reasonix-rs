@@ -3,9 +3,9 @@ name: Withdraw a Studio version
 # Pulls a published Studio release out of the update catalog (or puts it back),
 # so installs stop being offered it without waiting for a new release. Only the
 # catalog changes: the release's files stay where they are, and a withdrawn
-# release can be restored with the same run. The catalog is the versions.json
-# asset of the latest release, so a withdrawal that demotes the latest slot
-# hands the catalog to the release that takes it.
+# release can be restored with the same run. The catalog is the fixed channel
+# release's studio-versions.json asset, not an asset of whatever GitHub calls
+# latest: withdrawing a release must never move the index to another release.
 on:
   workflow_dispatch:
     inputs:
@@ -53,28 +53,19 @@ jobs:
             echo "::error::version must look like 0.1.0"
             exit 1
           fi
-          at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          work="$(mktemp -d)"
-          holder="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
-          gh release download "$holder" --repo "$GITHUB_REPOSITORY" --pattern versions.json --dir "$work"
-          current="$work/versions.json"
-          mkdir -p "$work/next"
-          next="$work/next/versions.json"
           if [ "$RESTORE" = "true" ]; then
-            bash scripts/withdraw-version.sh "$current" --restore "$VERSION" "$at" > "$next"
-            jq -e --arg v "$VERSION" '.versions | map(select((.version | ltrimstr("v")) == $v)) | length == 1' "$next" >/dev/null
-            gh release upload "$holder" "$next" --clobber --repo "$GITHUB_REPOSITORY"
+            bash scripts/studio-versions-index.sh restore "$VERSION"
           else
-            bash scripts/withdraw-version.sh "$current" "$VERSION" "$REASON" "$at" > "$next"
-            jq -e --arg v "$VERSION" '(.versions | map(select((.version | ltrimstr("v")) == $v)) | length == 0) and (.withdrawn | map(select((.version | ltrimstr("v")) == $v)) | length == 1)' "$next" >/dev/null
-            # Demote before resolving the upload target: withdrawing the release
-            # that holds the latest slot moves the catalog to its successor.
-            gh release edit "studio-v${VERSION}" --prerelease --latest=false --repo "$GITHUB_REPOSITORY"
-            target="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2>/dev/null || true)"
-            if [ -z "$target" ]; then
-              echo "::error::no stable release remains to carry the catalog"
+            if [ -z "${REASON// }" ]; then
+              echo "::error::withdrawing a release needs a reason"
+              exit 2
+            fi
+            # Demote before the index moves: a withdrawn build must not keep GitHub's
+            # latest badge even when the catalog write below needs a retry.
+            if ! gh release edit "studio-v${VERSION}" --prerelease --latest=false --repo "$GITHUB_REPOSITORY"; then
+              echo "::error::could not demote the studio-v${VERSION} release"
               exit 1
             fi
-            gh release upload "$target" "$next" --clobber --repo "$GITHUB_REPOSITORY"
+            bash scripts/studio-versions-index.sh withdraw "$VERSION" "$REASON"
           fi
           echo "Studio catalog updated for $VERSION (restore=$RESTORE)"

@@ -573,16 +573,20 @@ Rust 和 Go 共存）」。窗口由用户在本机终端验证可打开（B1 �
 ## D19 —— P3：更新通道改指本仓库 Releases
 
 - **目录**：`update.StudioReleases` = `https://github.com/1012905/DeepSeek-Reasonix-rs/releases`
-  （按本仓 remote 定），`StudioCatalog` = 其 `latest/download/versions.json`；notes 为各 tag 的
-  `notes.md` 资产。重定向信任集不变（github.com/.githubusercontent.com）。
+  （按本仓 remote 定）；Rust 端目录实为固定频道 release 的 `latest.json`（旧名
+  `versions.json` 不发布）；notes 为各 tag 的 `notes.md` 资产。重定向信任集不变
+  （github.com/.githubusercontent.com）。
 - **标识**：Mac BundleID 与 polkit action 改 `com.esengine.reasonix-studio`；instanceid 保持稳定
   （升级不搬状态目录）；`computer` 敏感路径未动（其 pin 属 CUA，另行处理）。
 - **发布**：
   - 新 `release-studio-tauri.yml`：tag `studio-v*`，三平台矩阵。
   - Tauri bundle 携 `bundle.resources` 的 host `bin/` 与页面 `page/`。
-  - minisign 旧密钥签名+公钥自验；studio-manifest 生成 latest.json，versions.json 挂 latest 资产。
-  - candidate 不入目录。
-  `withdraw-studio-version.yml` 从 R2 改为操作 latest release 的 versions.json。
+  - minisign 旧密钥签名+公钥自验；studio-manifest 生成 latest.json。回滚索引原记
+    `versions.json`，实装另名 `studio-versions.json`，旧名始终不发布（docs/UPDATE.md）。
+  - candidate 不入 latest 目录；Rust 回滚索引仍收 candidate，其 `channel` 记
+    `candidate`。
+  - `withdraw-studio-version.yml` 从 R2 改为操作固定频道 release 的
+    `studio-versions.json`。
 - **脚本**：`update-versions-index.sh` 产 GitHub 资产 URL；`backfill-studio-notes.sh` 退役
   （notes 现为发布资产）；polkit 名称随标识更新。
 - **验证**：update/instanceid/studio-manifest Go 测试绿；脚本测试 12+6 绿；actionlint 0；
