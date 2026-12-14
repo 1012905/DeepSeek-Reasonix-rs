@@ -101,6 +101,19 @@ describe("what a reader is told a refusal was", () => {
       expect(english).not.toBe("fixture fallback");
     }
   });
+  // An unworded code falls back to the kernel's English, so a sentence the
+  // window had never heard of reads as one it did.
+  it("speaks the install refusals in both languages", () => {
+    for (const code of ["update.withdrawn", "update.not_published", "update.manifest_mismatch"]) {
+      localStorage.setItem(STORAGE, "zh"); boot();
+      const chinese = reason(coded("release 2.21.0 was withdrawn", code));
+      expect(chinese).not.toBe("release 2.21.0 was withdrawn");
+      localStorage.setItem(STORAGE, "en"); boot();
+      const english = reason(coded("release 2.21.0 was withdrawn", code));
+      expect(english).not.toBe("release 2.21.0 was withdrawn");
+      expect(english).not.toBe(chinese);
+    }
+  });
   it("says a coded refusal in the window's own language", () => {
     expect(reason(coded("inbox item not found", "inbox.not_found"))).toBe("该条已不在待送达队列中");
   });
