@@ -3,8 +3,12 @@
 //! routes.
 //!
 //! Security boundaries, all enforced before the active copy is touched:
-//! - The catalog is the fixed repository `latest.json`; artifact URLs are
-//!   dialed only on the HTTPS host allow-list.
+//! - The catalog is the fixed repository `latest.json`; the rollback index is
+//!   the fixed `studio-versions.json` beside it, and an entry only ever points
+//!   at that release's own manifest. Artifact URLs are dialed on the HTTPS host
+//!   allow-list.
+//! - A release the index marks withdrawn is never `latest`, never offered, and
+//!   never installed.
 //! - Every artifact is checked against its catalog sha256 and its detached
 //!   minisign signature against the embedded release key. No signature means
 //!   no install; a mismatch means refusal.
@@ -12,6 +16,7 @@
 //! - A failed apply rolls the backup copy back; an abandoned download leaves
 //!   no half package in staging.
 
+pub mod index;
 pub mod manifest;
 pub mod pin;
 pub mod routes;
@@ -29,11 +34,26 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-use crate::updater::manifest::{CATALOG_URL, Manifest, compare_versions, current_platform_key};
+use crate::updater::index::{INDEX_URL, Index, WithdrawnRow};
+use crate::updater::manifest::{
+    CATALOG_URL, Manifest, compare_versions, current_platform_key, same_version,
+};
 use crate::updater::store::InstallSystem;
 use crate::updater::transport::Transport;
 
-/// How long a cached catalog is trusted before a forced refresh.
+/// Whether a release sits behind the one running — the direction that makes a
+/// move a rollback rather than an update.
+fn older_than(version: &str, current: &str) -> bool {
+    compare_versions(version, current) == std::cmp::Ordering::Less
+}
+
+/// Whether a release sits ahead of the one running.
+fn newer_than(version: &str, current: &str) -> bool {
+    compare_versions(version, current) == std::cmp::Ordering::Greater
+}
+
+/// How long a cached catalog or index is trusted before a forced refresh. Both
+/// documents answer the same panel, so one bound governs both reads.
 const CATALOG_TTL: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// The updater's launch context.
@@ -44,6 +64,9 @@ pub struct UpdaterConfig {
     /// Catalog address; tests may point this at a local mirror. Production
     /// leaves it at [`CATALOG_URL`].
     pub catalog_url: String,
+    /// Rollback index address; tests may point this at a local mirror, or at a
+    /// route that has no index. Production leaves it at [`INDEX_URL`].
+    pub index_url: String,
     /// Test/drill only: permit plain http to a loopback mirror.
     pub allow_http_loopback: bool,
     /// Test/drill only: override the embedded release public key. Production
@@ -62,6 +85,7 @@ impl UpdaterConfig {
         Self {
             current_version,
             catalog_url: CATALOG_URL.to_owned(),
+            index_url: INDEX_URL.to_owned(),
             allow_http_loopback: false,
             public_key: None,
             first_check_delay: Duration::from_secs(30),
@@ -97,7 +121,7 @@ fn busy(phase: Phase) -> bool {
 
 /// A downgrade is refused unless the caller explicitly asks for a rollback.
 pub fn downgrade_refused(target: &str, current: &str, rollback: bool) -> bool {
-    !rollback && compare_versions(target, current) == std::cmp::Ordering::Less
+    !rollback && older_than(target, current)
 }
 
 /// The last recorded outcome, reported by `/update/health`.
@@ -115,6 +139,12 @@ struct Inner {
     cached_etag: Option<String>,
     cached_manifest: Option<Manifest>,
     cached_at: Option<Instant>,
+    /// The rollback index cache, held apart from the catalog's: one document can
+    /// be unreadable while the other answers, and each has its own conditional
+    /// header to revalidate with.
+    cached_index_etag: Option<String>,
+    cached_index: Option<Index>,
+    cached_index_at: Option<Instant>,
     phase: Phase,
     version: String,
     received: u64,
@@ -147,6 +177,37 @@ pub enum InstallStartError {
     Rejected(String),
     NoPackage,
     CatalogUnreachable(String),
+}
+
+/// A release the publisher pulled is not installable, however its channel
+/// manifest reads. One identity for the route's refusal and the progress code.
+pub const CODE_WITHDRAWN: &str = "update.withdrawn";
+
+/// Why a named release resolves to nothing installable, told apart because each
+/// asks for a different next move: report it to the publisher, pick another
+/// release, or read the index again once the network is back.
+#[derive(Debug, thiserror::Error)]
+pub enum TargetError {
+    #[error("{0} was withdrawn by the publisher")]
+    Withdrawn(String),
+    #[error("{0} is not in the published index")]
+    Unpublished(String),
+    #[error("{asked} resolves to the manifest of {found}")]
+    Mismatch { asked: String, found: String },
+    #[error(transparent)]
+    Transport(#[from] transport::TransportError),
+}
+
+impl TargetError {
+    /// The wire-stable code the failure carries.
+    pub fn code(&self) -> &'static str {
+        match self {
+            TargetError::Withdrawn(_) => CODE_WITHDRAWN,
+            TargetError::Unpublished(_) => "update.not_published",
+            TargetError::Mismatch { .. } => "update.manifest_mismatch",
+            TargetError::Transport(err) => err.code(),
+        }
+    }
 }
 
 impl Updater {
@@ -237,35 +298,81 @@ impl Updater {
         }
     }
 
+    /// The published rollback index, or nothing when it cannot be read. The
+    /// index is what a panel shows *beside* its answer, so every failure — no
+    /// such asset, an unreachable host, a body that will not parse — leaves the
+    /// hub on the channel manifest's two rows rather than reporting the panel
+    /// broken. A copy older than the TTL is not revived: a withdrawal the read no
+    /// longer confirms, or a history it no longer carries, must not keep offering
+    /// a release the publisher has since pulled.
+    async fn index(&self) -> Option<Index> {
+        let (fresh, etag) = {
+            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let fresh = match (&inner.cached_index, inner.cached_index_at) {
+                (Some(index), Some(at)) if at.elapsed() < CATALOG_TTL => Some(index.clone()),
+                _ => None,
+            };
+            (fresh, inner.cached_index_etag.clone())
+        };
+        if fresh.is_some() {
+            return fresh;
+        }
+        match self
+            .transport
+            .get_catalog(&self.config.index_url, etag.as_deref())
+            .await
+        {
+            Ok(transport::CatalogResponse::Changed { etag, body }) => {
+                let read = index::parse(&body).ok()?;
+                let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                inner.cached_index_etag = etag;
+                inner.cached_index = Some(read.clone());
+                inner.cached_index_at = Some(Instant::now());
+                Some(read)
+            }
+            Ok(transport::CatalogResponse::NotModified) => self
+                .inner
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .cached_index
+                .clone(),
+            Err(_) => None,
+        }
+    }
+
     /// The version hub the panel renders: current build, the held release, the
-    /// latest release, and the two rows the diff needs. A catalog failure still
-    /// answers the running version with a structured reason, so the panel never
-    /// degrades to an "uninstalled" state just because the network is down.
+    /// latest release, and the history the rollback index publishes. A catalog
+    /// failure still answers the running version with a structured reason, so the
+    /// panel never degrades to an "uninstalled" state just because the network is
+    /// down.
     pub async fn versions_hub(&self, pinned: &str) -> VersionHubBody {
         let current = self.install.current_version();
         // Judged before the read: whether this machine holds a build it is not
         // running is answerable without the network, and a person whose catalog
         // is unreachable still has to see the hold they set.
         let judged = pin::verdict(&current, pinned);
+        let read = self.index().await;
+        // The running build being pulled is news about this machine, not about
+        // the catalog read, so it survives an unreachable channel.
+        let withdrawn = read
+            .as_ref()
+            .and_then(|index| index.is_withdrawn(&current))
+            .map(WithdrawnBody::of);
         match self.catalog(false).await {
             Ok(manifest) => {
-                let newer =
-                    compare_versions(&manifest.version, &current) == std::cmp::Ordering::Greater;
-                let mut versions = Vec::new();
-                versions.push(version_entry(&current, true, false, &manifest));
-                if manifest.version != current {
-                    let older =
-                        compare_versions(&manifest.version, &current) == std::cmp::Ordering::Less;
-                    versions.push(version_entry(&manifest.version, false, older, &manifest));
-                }
+                let (latest, versions) = match read.as_ref() {
+                    Some(index) => (newest_listed(index), version_rows(&current, index)),
+                    None => (manifest.version.clone(), channel_rows(&current, &manifest)),
+                };
+                let newer = newer_than(&latest, &current);
                 VersionHubBody {
                     current,
                     pinned: pinned.trim().to_owned(),
                     stale_pin: judged.stale,
-                    latest: manifest.version,
+                    latest,
                     newer,
                     versions,
-                    withdrawn: None,
+                    withdrawn,
                     err: None,
                     err_code: None,
                 }
@@ -277,34 +384,43 @@ impl Updater {
                 latest: String::new(),
                 newer: false,
                 versions: Vec::new(),
-                withdrawn: None,
+                withdrawn,
                 err: Some(err.to_string()),
                 err_code: Some(err.code()),
             },
         }
     }
 
-    /// Reads one release's notes. A missing notes asset answers absent; a
-    /// mirror that cannot be read answers unreachable.
+    /// Reads one release's notes. The index names each release's own notes
+    /// asset, so a history row reads the notes it published; with no index the
+    /// channel manifest answers, and only for the build it published. A missing
+    /// notes asset answers absent; a mirror that cannot be read answers
+    /// unreachable.
     pub async fn read_notes(
         &self,
         version: &str,
         _retry: bool,
     ) -> Result<VersionNotesBody, NotesError> {
-        let manifest = self
-            .catalog(false)
-            .await
-            .map_err(|err| NotesError::Unreachable(err.to_string()))?;
-        let matches = manifest.version == version;
-        if !matches {
-            return Err(NotesError::BadVersion);
-        }
-        if manifest.notes.is_empty() {
+        let read = self.index().await;
+        let url = match read.as_ref().and_then(|index| index.entry(version)) {
+            Some(row) => row.notes.clone(),
+            None => {
+                let manifest = self
+                    .catalog(false)
+                    .await
+                    .map_err(|err| NotesError::Unreachable(err.to_string()))?;
+                if !same_version(&manifest.version, version) {
+                    return Err(NotesError::BadVersion);
+                }
+                manifest.notes
+            }
+        };
+        if url.trim().is_empty() {
             return Err(NotesError::Absent);
         }
         let bytes = self
             .transport
-            .get_bytes(&manifest.notes, 64 * 1024)
+            .get_bytes(&url, 64 * 1024)
             .await
             .map_err(|err| NotesError::Unreachable(err.to_string()))?;
         let markdown = String::from_utf8_lossy(&bytes).into_owned();
@@ -313,6 +429,62 @@ impl Updater {
             markdown,
             cached: false,
         })
+    }
+
+    /// Whether the publisher pulled `target`, with the reason it gave. Answered
+    /// at the request so a withdrawn release never starts a download, and again
+    /// by [`Updater::manifest_for`] so the pipeline cannot be raced past it.
+    pub async fn withdrawal_for(&self, target: &str) -> Option<WithdrawnRow> {
+        self.index()
+            .await
+            .and_then(|read| read.is_withdrawn(target).cloned())
+    }
+
+    /// Resolves a named release to its own immutable manifest (Go
+    /// `ManifestFor`). The index is the way in: an entry names that release's
+    /// `<tag>/latest.json`, which never moves, so a rollback resolves exactly as
+    /// the newest release does and earns every digest and signature check the
+    /// forward path does. Only the build the channel manifest published answers
+    /// without an index row.
+    pub async fn manifest_for(&self, target: &str) -> Result<Manifest, TargetError> {
+        let read = self.index().await;
+        if let Some(gone) = read.as_ref().and_then(|index| index.is_withdrawn(target)) {
+            return Err(TargetError::Withdrawn(gone.entry.version.clone()));
+        }
+        if let Some(row) = read.as_ref().and_then(|index| index.entry(target)) {
+            let manifest = self.fetch_manifest(&row.manifest).await?;
+            // The index says this tag holds that release; the manifest under it
+            // has to agree, or a mis-published row installs a build nobody chose.
+            if !same_version(&manifest.version, target) {
+                return Err(TargetError::Mismatch {
+                    asked: target.to_owned(),
+                    found: manifest.version,
+                });
+            }
+            return Ok(manifest);
+        }
+        let channel = self.catalog(false).await.map_err(TargetError::Transport)?;
+        if same_version(&channel.version, target) {
+            return Ok(channel);
+        }
+        Err(TargetError::Unpublished(target.to_owned()))
+    }
+
+    /// Fetches one release's own manifest, over the same bound and host list as
+    /// the channel catalog.
+    async fn fetch_manifest(&self, url: &str) -> Result<Manifest, TargetError> {
+        match self.transport.get_catalog(url, None).await {
+            Ok(transport::CatalogResponse::Changed { body, .. }) => {
+                manifest::parse(&body).map_err(|err| TargetError::Transport(err.into()))
+            }
+            Ok(transport::CatalogResponse::NotModified) => Err(TargetError::Transport(
+                transport::TransportError::CatalogUnreachable(
+                    "a manifest read answered not modified though nothing was conditional"
+                        .to_owned(),
+                ),
+            )),
+            Err(err) => Err(TargetError::Transport(err)),
+        }
     }
 
     /// Starts the install move in the background; answers once it is under way.
@@ -429,7 +601,7 @@ impl Updater {
     // ------------------------------------------------------------------
 
     async fn run_install(self: &Arc<Self>, target: &str, rollback: bool) {
-        let manifest = match self.catalog(false).await {
+        let manifest = match self.manifest_for(target).await {
             Ok(manifest) => manifest,
             Err(err) => {
                 self.clear_starting();
@@ -529,12 +701,14 @@ impl Updater {
         }
 
         self.set_phase(Phase::Applying, target, received, asset.size);
-        if let Err(err) = self.install.swap_in(&staging, &manifest.version) {
+        // The release the caller named, not the one the channel happens to point
+        // at: `manifest_for` has already proved this manifest is that release's.
+        if let Err(err) = self.install.swap_in(&staging, target) {
             let _ = self.install.rollback();
             self.record_failed(target.to_owned(), err.code(), &err.to_string());
             return;
         }
-        self.set_ready(&manifest.version);
+        self.set_ready(target);
     }
 
     fn staging_path(&self, target: &str) -> std::path::PathBuf {
@@ -641,19 +815,106 @@ pub struct VersionEntryBody {
     older: bool,
 }
 
+/// One channel-manifest row. The manifest describes the build it published, so a
+/// row for any other build claims neither its date nor its notes.
 fn version_entry(
     version: &str,
     current: bool,
     older: bool,
     manifest: &Manifest,
 ) -> VersionEntryBody {
+    let published = same_version(&manifest.version, version);
     VersionEntryBody {
         version: version.to_owned(),
         tag: format!("studio-v{version}"),
-        published_at: manifest.pub_date.clone(),
-        has_notes: !manifest.notes.is_empty(),
+        published_at: if published {
+            manifest.pub_date.clone()
+        } else {
+            String::new()
+        },
+        has_notes: published && !manifest.notes.trim().is_empty(),
         current,
         older,
+    }
+}
+
+/// The rows a channel manifest alone can state: the running build, and the build
+/// the channel points at when that is another one.
+fn channel_rows(current: &str, manifest: &Manifest) -> Vec<VersionEntryBody> {
+    let mut rows = vec![version_entry(current, true, false, manifest)];
+    if !same_version(&manifest.version, current) {
+        rows.push(version_entry(
+            &manifest.version,
+            false,
+            older_than(&manifest.version, current),
+            manifest,
+        ));
+    }
+    rows
+}
+
+/// The panel's list, from the published history: every release the index keeps,
+/// the running one flagged rather than repeated, and the running build appended
+/// when nothing lists it (a local build, a release still publishing). Newest
+/// first, stably — the row order is what a person reads the history in.
+fn version_rows(current: &str, index: &Index) -> Vec<VersionEntryBody> {
+    let mut rows: Vec<VersionEntryBody> = index
+        .versions
+        .iter()
+        .map(|row| {
+            let is_current = same_version(&row.version, current);
+            VersionEntryBody {
+                version: row.version.clone(),
+                tag: row.tag.clone(),
+                published_at: row.published_at.clone(),
+                has_notes: !row.notes.trim().is_empty(),
+                current: is_current,
+                older: !is_current && older_than(&row.version, current),
+            }
+        })
+        .collect();
+    if !rows.iter().any(|row| row.current) && !current.trim().is_empty() {
+        rows.push(VersionEntryBody {
+            version: current.trim().to_owned(),
+            tag: String::new(),
+            published_at: String::new(),
+            has_notes: false,
+            current: true,
+            older: false,
+        });
+    }
+    rows.sort_by(|a, b| compare_versions(&b.version, &a.version));
+    rows
+}
+
+/// The newest release the index lists. Nothing is offered that the index does not
+/// carry, so a release the publisher withdrew, or has not yet recorded, is never
+/// `latest` however its channel manifest reads.
+fn newest_listed(index: &Index) -> String {
+    index
+        .versions
+        .iter()
+        .max_by(|a, b| compare_versions(&a.version, &b.version))
+        .map(|row| row.version.clone())
+        .unwrap_or_default()
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WithdrawnBody {
+    version: String,
+    reason: String,
+}
+
+impl WithdrawnBody {
+    /// The publisher's own version string and reason. What a withdrawal row
+    /// otherwise carries — its tag, its manifest, when it was pulled — is the
+    /// record of the act, not news for the panel.
+    fn of(row: &WithdrawnRow) -> Self {
+        Self {
+            version: row.entry.version.clone(),
+            reason: row.reason.clone(),
+        }
     }
 }
 
@@ -666,7 +927,7 @@ pub struct VersionHubBody {
     latest: String,
     newer: bool,
     versions: Vec<VersionEntryBody>,
-    withdrawn: Option<serde_json::Value>,
+    withdrawn: Option<WithdrawnBody>,
     err: Option<String>,
     err_code: Option<&'static str>,
 }

@@ -22,6 +22,9 @@ use crate::router::{RouterConfig, build_router};
 use crate::test_support::tempdir;
 use crate::updater::pin::held;
 use crate::updater::store::FsStore;
+use crate::updater::updater_tests::{
+    Mirror, host_platform_manifest, index_doc, index_row, withdrawn_row,
+};
 use crate::updater::{Updater, UpdaterConfig};
 
 const TOKEN: &str = "tkn";
@@ -67,6 +70,52 @@ fn kernel(body: &str) -> Kernel {
     let home = tempdir();
     let config = RootEnv::for_home(&home.path().to_string_lossy()).user_config_path();
     kernel_at(home, config, body)
+}
+
+/// The same kernel over an updater reading a local mirror, for the routes whose
+/// answer depends on what the rollback index published. The mirror comes back so
+/// the case publishes its index rows by the mirror's own address; the install
+/// state lives in the mirror's tree, which the returned pair keeps alive.
+async fn mirrored_kernel(current: &str, channel: Option<Value>) -> (Kernel, Mirror) {
+    let home = tempdir();
+    let config = RootEnv::for_home(&home.path().to_string_lossy()).user_config_path();
+    let mirror = Mirror::open(current, channel, None).await;
+    let store = FsStore::new(mirror.dir.path().join("updates"), current.to_owned())
+        .expect("install layout");
+    let updater = Updater::new(mirror.config.clone(), store).expect("updater");
+    fs::create_dir_all(config.parent().expect("a config lives in a home")).expect("mkdir");
+    fs::write(&config, "[desktop]\n").expect("fixture config");
+    let binding = RootEnv::for_home(&home.path().to_string_lossy());
+    let router = build_router(
+        Arc::new(Hub::new(HubPaths {
+            state_root: home.path().join("state"),
+        })),
+        RouterConfig {
+            token: TOKEN.to_owned(),
+            updater: Some(updater),
+            config_path: Some(config.clone()),
+            config_binding: Some(binding),
+            ..RouterConfig::default()
+        },
+    );
+    (
+        Kernel {
+            router,
+            config,
+            _home: home,
+        },
+        mirror,
+    )
+}
+
+fn install(body: &str) -> Request<Body> {
+    Request::builder()
+        .method(Method::POST)
+        .uri("/update/install")
+        .header(CONTENT_TYPE, "application/json")
+        .header(AUTHORIZATION, format!("Bearer {TOKEN}"))
+        .body(Body::from(body.to_owned()))
+        .expect("an install request")
 }
 
 fn pin(body: &str) -> Request<Body> {
@@ -225,4 +274,113 @@ async fn a_launch_with_no_install_refuses_the_hold_by_name() {
     let json: Value = serde_json::from_slice(&body).expect("a JSON refusal");
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(json["code"], "studio.no_install");
+}
+
+/// The install route refuses a pulled release before a byte moves: the release is
+/// real, so this is a conflict about this machine, not a malformed request.
+#[tokio::test]
+async fn a_pulled_release_is_refused_at_the_install_route() {
+    let (kernel, mut mirror) = mirrored_kernel(
+        "0.10.0",
+        Some(host_platform_manifest(
+            "http://127.0.0.1:1",
+            "app.bin",
+            "a".repeat(64),
+            1,
+        )),
+    )
+    .await;
+    mirror.json(
+        "/studio-versions.json",
+        &index_doc(
+            vec![index_row(
+                &mirror.base,
+                "0.10.0",
+                "2026-11-20T00:00:00Z",
+                None,
+            )],
+            vec![withdrawn_row(
+                index_row(&mirror.base, "0.10.1", "2026-12-05T00:00:00Z", None),
+                "the bundle does not launch on Windows",
+            )],
+        ),
+    );
+
+    let (status, _, body) = call(kernel.router.clone(), install(r#"{"version":"0.10.1"}"#)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "answer: {body}");
+    assert_eq!(body["code"], "update.withdrawn");
+    assert!(
+        body["error"]
+            .as_str()
+            .is_some_and(|text| text.contains("does not launch")),
+        "the refusal carries the publisher's reason: {body}"
+    );
+
+    // Nothing started: the install slot is idle, so no phase owns the machine.
+    let progress = Request::builder()
+        .method(Method::GET)
+        .uri("/update/install")
+        .header(AUTHORIZATION, format!("Bearer {TOKEN}"))
+        .body(Body::empty())
+        .expect("a progress read");
+    let (status, _, body) = call(kernel.router, progress).await;
+    assert_eq!(status, StatusCode::OK, "answer: {body}");
+    assert_eq!(body["phase"], "idle", "the refusal moved no state");
+}
+
+/// The panel's history over the route the shell reads, so the dates it renders are
+/// the published ones and a pulled release is stated apart from the list.
+#[tokio::test]
+async fn the_versions_route_lists_the_published_history() {
+    let (kernel, mut mirror) = mirrored_kernel(
+        "0.10.0",
+        Some(host_platform_manifest(
+            "http://127.0.0.1:1",
+            "app.bin",
+            "a".repeat(64),
+            1,
+        )),
+    )
+    .await;
+    let pulled = index_row(&mirror.base, "0.9.0", "2026-10-01T00:00:00Z", None);
+    mirror.json(
+        "/studio-versions.json",
+        &index_doc(
+            vec![
+                index_row(&mirror.base, "0.10.1", "2026-12-05T00:00:00Z", Some("n")),
+                index_row(&mirror.base, "0.10.0", "2026-11-20T00:00:00Z", None),
+                pulled.clone(),
+            ],
+            vec![withdrawn_row(pulled, "corrupted artifact")],
+        ),
+    );
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri("/studio/versions")
+        .header(AUTHORIZATION, format!("Bearer {TOKEN}"))
+        .body(Body::empty())
+        .expect("a hub read");
+
+    let (status, _, body) = call(kernel.router, request).await;
+    assert_eq!(status, StatusCode::OK, "answer: {body}");
+    assert_eq!(
+        body["versions"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .map(|row| row["version"].as_str().expect("a version"))
+            .collect::<Vec<_>>(),
+        ["0.10.1", "0.10.0"],
+        "newest first, with the pulled release left out"
+    );
+    assert_eq!(body["versions"][0]["publishedAt"], "2026-12-05T00:00:00Z");
+    assert_eq!(body["versions"][0]["hasNotes"], true);
+    assert_eq!(body["versions"][1]["current"], true);
+    assert_eq!(
+        body["withdrawn"],
+        serde_json::Value::Null,
+        "only the running build is reported withdrawn: {body}"
+    );
+    assert_eq!(body["latest"], "0.10.1");
+    assert_eq!(body["newer"], true);
 }

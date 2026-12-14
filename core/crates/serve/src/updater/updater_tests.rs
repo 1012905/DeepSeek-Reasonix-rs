@@ -17,8 +17,8 @@ use crate::updater::transport::{
 };
 use crate::updater::verify::verify_with;
 use crate::updater::{
-    InstallStartError, Phase, Updater, UpdaterConfig, VersionHubBody, downgrade_refused,
-    version_entry,
+    InstallStartError, Phase, Updater, UpdaterConfig, VersionHubBody, WithdrawnBody,
+    downgrade_refused, version_entry,
 };
 
 // ---------------------------------------------------------------------------
@@ -62,7 +62,12 @@ fn sign(pub_key: &[u8; 32], kp: &Ed25519KeyPair, msg: &[u8]) -> Vec<u8> {
 
 /// A catalog whose platform entry matches the host running the test, so the
 /// install path resolves on Windows, Linux, and macOS alike.
-fn host_platform_manifest(base: &str, asset: &str, sha256: String, size: u64) -> serde_json::Value {
+pub(crate) fn host_platform_manifest(
+    base: &str,
+    asset: &str,
+    sha256: String,
+    size: u64,
+) -> serde_json::Value {
     let mut platforms = serde_json::Map::new();
     let entry = serde_json::json!({
         "url": format!("{base}/{asset}"),
@@ -374,6 +379,7 @@ async fn local_mirror_drill_downloads_verifies_swaps_and_reports_health() {
 
     let mut config = UpdaterConfig::production("0.10.0".to_owned());
     config.catalog_url = format!("{base}/latest.json");
+    config.index_url = format!("{base}/studio-versions.json");
     config.allow_http_loopback = true;
     config.public_key = Some(pub_text);
     let store = FsStore::new(dir.path().to_path_buf(), "0.10.0".to_owned()).expect("store");
@@ -447,6 +453,7 @@ async fn an_install_on_the_retired_numbering_is_offered_the_next_alpha() {
 
     let mut config = UpdaterConfig::production("1.0.3".to_owned());
     config.catalog_url = format!("{base}/latest.json");
+    config.index_url = format!("{base}/studio-versions.json");
     config.allow_http_loopback = true;
     let store = FsStore::new(dir.path().to_path_buf(), "1.0.3".to_owned()).expect("store");
     let updater = Updater::new(config, store).expect("updater");
@@ -487,6 +494,7 @@ async fn a_sha256_mismatch_keeps_the_old_copy_and_cleans_staging() {
 
     let mut config = UpdaterConfig::production("0.10.0".to_owned());
     config.catalog_url = format!("{base}/latest.json");
+    config.index_url = format!("{base}/studio-versions.json");
     config.allow_http_loopback = true;
     config.public_key = Some(pub_text);
     let store = FsStore::new(dir.path().to_path_buf(), "0.10.0".to_owned()).expect("store");
@@ -529,6 +537,7 @@ async fn an_unreachable_catalog_records_a_failure_without_touching_the_copy() {
     let dir = tempfile::tempdir().expect("temp dir");
     let mut config = UpdaterConfig::production("0.10.0".to_owned());
     config.catalog_url = "http://127.0.0.1:1/latest.json".to_owned();
+    config.index_url = "http://127.0.0.1:1/studio-versions.json".to_owned();
     config.allow_http_loopback = true;
     let store = FsStore::new(dir.path().to_path_buf(), "0.10.0".to_owned()).expect("store");
     let updater = Updater::new(config, store).expect("updater");
@@ -611,32 +620,693 @@ async fn releasing_a_hold_is_visible_on_the_very_next_read() {
     assert!(released.newer);
 }
 
-/// An updater at a mirror publishing `latest`, or at a catalog that cannot be
-/// reached when `latest` is none.
+/// One kernel against one mirror: the channel manifest at `/latest.json`, the
+/// rollback index at `/studio-versions.json`, and nothing else until the case
+/// publishes it. The config stays open until `updater` runs so a case can sign
+/// with the fixture key, and every route is served from one live table so a
+/// release can be published after the mirror is listening.
+pub(crate) struct Mirror {
+    pub(crate) files: std::sync::Arc<std::sync::Mutex<HashMap<String, Vec<u8>>>>,
+    pub(crate) base: String,
+    pub(crate) dir: tempfile::TempDir,
+    pub(crate) config: UpdaterConfig,
+}
+
+impl Mirror {
+    pub(crate) async fn open(
+        current: &str,
+        latest: Option<serde_json::Value>,
+        index: Option<serde_json::Value>,
+    ) -> Self {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let files: std::sync::Arc<std::sync::Mutex<HashMap<String, Vec<u8>>>> =
+            std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
+        let mut mirror = Self {
+            base: static_mirror(files.clone()).await,
+            files,
+            dir,
+            config: UpdaterConfig::production(current.to_owned()),
+        };
+        if let Some(doc) = latest {
+            mirror.json("/latest.json", &doc);
+        }
+        if let Some(doc) = index {
+            mirror.json("/studio-versions.json", &doc);
+        }
+        mirror.config.catalog_url = format!("{}/latest.json", mirror.base);
+        mirror.config.index_url = format!("{}/studio-versions.json", mirror.base);
+        mirror.config.allow_http_loopback = true;
+        mirror
+    }
+
+    /// Publishes one document under its mirror path.
+    pub(crate) fn json(&mut self, path: &str, doc: &serde_json::Value) {
+        self.bytes(path, serde_json::to_vec(doc).expect("encode"));
+    }
+
+    /// Publishes raw bytes: an artifact, its signature, or a release's notes.
+    pub(crate) fn bytes(&mut self, path: &str, body: Vec<u8>) {
+        self.files
+            .lock()
+            .expect("mirror lock")
+            .insert(path.to_owned(), body);
+    }
+
+    pub(crate) fn updater(&self) -> std::sync::Arc<Updater> {
+        let store = FsStore::new(
+            self.dir.path().to_path_buf(),
+            self.config.current_version.clone(),
+        )
+        .expect("store");
+        Updater::new(self.config.clone(), store).expect("updater")
+    }
+}
+
+/// An updater at a mirror publishing `latest`, or at a channel that answers
+/// nothing for that release when `latest` is none. No index is published, which
+/// is the state a channel that has never withdrawn a release is in.
 async fn hub_at(
     current: &str,
     latest: Option<&str>,
 ) -> (std::sync::Arc<Updater>, tempfile::TempDir) {
-    let dir = tempfile::tempdir().expect("temp dir");
-    let mut config = UpdaterConfig::production(current.to_owned());
-    config.allow_http_loopback = true;
-    config.catalog_url = match latest {
-        Some(version) => {
-            let files: std::sync::Arc<std::sync::Mutex<HashMap<String, Vec<u8>>>> =
-                std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
-            let mut doc =
-                host_platform_manifest("http://127.0.0.1:1", "app.bin", "a".repeat(64), 1);
-            doc["version"] = serde_json::Value::String(version.to_owned());
-            files.lock().expect("mirror lock").insert(
-                "/latest.json".to_owned(),
-                serde_json::to_vec(&doc).expect("catalog"),
-            );
-            format!("{}/latest.json", static_mirror(files).await)
+    let doc = latest.map(|version| {
+        let mut doc = host_platform_manifest("http://127.0.0.1:1", "app.bin", "a".repeat(64), 1);
+        doc["version"] = serde_json::Value::String(version.to_owned());
+        doc
+    });
+    let mirror = Mirror::open(current, doc, None).await;
+    (mirror.updater(), mirror.dir)
+}
+
+/// One published release row: its own `latest.json` under the mirror at the
+/// path a release of that version actually uses, and its notes asset when the
+/// publisher shipped one.
+pub(crate) fn index_row(
+    base: &str,
+    version: &str,
+    published_at: &str,
+    notes: Option<&str>,
+) -> serde_json::Value {
+    let mut row = serde_json::json!({
+        "version": version,
+        "tag": format!("studio-v{version}"),
+        "channel": "stable",
+        "publishedAt": published_at,
+        "manifest": format!("{base}/v{version}/latest.json"),
+    });
+    if let Some(url) = notes {
+        row["notes"] = serde_json::Value::String(url.to_owned());
+    }
+    row
+}
+
+/// The same row pulled after publication, with the publisher's reason. A pulled
+/// release keeps every field it was published with, which is why the listing has
+/// to consult the withdrawal rather than the row.
+pub(crate) fn withdrawn_row(mut row: serde_json::Value, reason: &str) -> serde_json::Value {
+    row["reason"] = serde_json::Value::String(reason.to_owned());
+    row["withdrawnAt"] = serde_json::json!("2026-12-09T00:00:00Z");
+    row
+}
+
+pub(crate) fn index_doc(
+    versions: Vec<serde_json::Value>,
+    withdrawn: Vec<serde_json::Value>,
+) -> serde_json::Value {
+    serde_json::json!({
+        "schemaVersion": 1,
+        "updatedAt": "2026-12-10T00:00:00Z",
+        "versions": versions,
+        "withdrawn": withdrawn,
+    })
+}
+
+/// Waits for a spawned install to reach a phase that will not move again.
+async fn settled(updater: &std::sync::Arc<Updater>) -> crate::updater::UpdateProgressBody {
+    for _ in 0..250 {
+        let progress = updater.progress();
+        if matches!(
+            progress.phase,
+            Phase::Ready | Phase::Error | Phase::Cancelled
+        ) {
+            return progress;
         }
-        None => "http://127.0.0.1:1/latest.json".to_owned(),
-    };
-    let store = FsStore::new(dir.path().to_path_buf(), current.to_owned()).expect("store");
-    (Updater::new(config, store).expect("updater"), dir)
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    updater.progress()
+}
+
+/// The versions the panel was handed, as `version:current:older` triples.
+fn listed(hub: &VersionHubBody) -> Vec<String> {
+    hub.versions
+        .iter()
+        .map(|row| format!("{}:{}", row.version, row.current))
+        .collect()
+}
+
+#[tokio::test]
+async fn the_history_rows_carry_their_own_dates_instead_of_the_channels() {
+    let mut mirror = Mirror::open(
+        "0.10.0",
+        Some(host_platform_manifest(
+            "http://127.0.0.1:1",
+            "app.bin",
+            "a".repeat(64),
+            1,
+        )),
+        None,
+    )
+    .await;
+    // Oldest first, so the order on the wire can only come from the kernel. Each
+    // date is the release's own; the channel manifest states one date for itself.
+    mirror.json(
+        "/studio-versions.json",
+        &index_doc(
+            vec![
+                index_row(&mirror.base, "0.9.0", "2026-10-01T00:00:00Z", Some("n.md")),
+                index_row(&mirror.base, "0.10.0", "2026-11-20T00:00:00Z", None),
+                index_row(&mirror.base, "0.10.1", "2026-12-05T00:00:00Z", Some("n.md")),
+            ],
+            Vec::new(),
+        ),
+    );
+    let updater = mirror.updater();
+    let hub = updater.versions_hub("").await;
+
+    assert_eq!(
+        listed(&hub),
+        vec!["0.10.1:false", "0.10.0:true", "0.9.0:false"],
+        "newest first, with the running build flagged rather than repeated"
+    );
+    let dates: Vec<&str> = hub
+        .versions
+        .iter()
+        .map(|row| row.published_at.as_str())
+        .collect();
+    assert_eq!(
+        dates,
+        vec![
+            "2026-12-05T00:00:00Z",
+            "2026-11-20T00:00:00Z",
+            "2026-10-01T00:00:00Z"
+        ],
+        "a history row states its own publication, never the channel's"
+    );
+    let tags: Vec<&str> = hub.versions.iter().map(|row| row.tag.as_str()).collect();
+    assert_eq!(
+        tags,
+        vec!["studio-v0.10.1", "studio-v0.10.0", "studio-v0.9.0"]
+    );
+    let notes: Vec<bool> = hub.versions.iter().map(|row| row.has_notes).collect();
+    assert_eq!(
+        notes,
+        vec![true, false, true],
+        "a release ships notes or it does not, per row"
+    );
+    let older: Vec<bool> = hub.versions.iter().map(|row| row.older).collect();
+    assert_eq!(
+        older,
+        vec![false, false, true],
+        "older marks the releases this build moved past, never the one running"
+    );
+    assert_eq!(hub.latest, "0.10.1");
+    assert!(hub.newer);
+    assert!(hub.withdrawn.is_none());
+}
+
+#[tokio::test]
+async fn a_running_build_the_index_does_not_carry_still_gets_its_row() {
+    let mut mirror = Mirror::open(
+        "0.10.2",
+        Some(host_platform_manifest(
+            "http://127.0.0.1:1",
+            "app.bin",
+            "a".repeat(64),
+            1,
+        )),
+        None,
+    )
+    .await;
+    mirror.json(
+        "/studio-versions.json",
+        &index_doc(
+            vec![
+                index_row(&mirror.base, "0.10.1", "2026-12-05T00:00:00Z", None),
+                index_row(&mirror.base, "0.9.0", "2026-10-01T00:00:00Z", None),
+            ],
+            Vec::new(),
+        ),
+    );
+    let updater = mirror.updater();
+    let hub = updater.versions_hub("").await;
+
+    assert_eq!(
+        listed(&hub),
+        vec!["0.10.2:true", "0.10.1:false", "0.9.0:false"]
+    );
+    let running = &hub.versions[0];
+    assert!(
+        running.tag.is_empty() && running.published_at.is_empty() && !running.has_notes,
+        "a build nobody published states nothing the index did not say: {running:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_withdrawn_running_release_is_named_with_its_reason() {
+    let mut mirror = Mirror::open(
+        "0.10.0",
+        Some(host_platform_manifest(
+            "http://127.0.0.1:1",
+            "app.bin",
+            "a".repeat(64),
+            1,
+        )),
+        None,
+    )
+    .await;
+    let listed_row = index_row(&mirror.base, "0.10.0", "2026-11-20T00:00:00Z", None);
+    let pulled = withdrawn_row(listed_row.clone(), "crash on launch for Windows");
+    mirror.json(
+        "/studio-versions.json",
+        &index_doc(
+            vec![
+                index_row(&mirror.base, "0.10.1", "2026-12-05T00:00:00Z", None),
+                listed_row,
+            ],
+            vec![pulled],
+        ),
+    );
+    let updater = mirror.updater();
+    let hub = updater.versions_hub("").await;
+
+    let gone = hub
+        .withdrawn
+        .as_ref()
+        .expect("the running build was pulled");
+    assert_eq!(gone.version, "0.10.0");
+    assert_eq!(gone.reason, "crash on launch for Windows");
+    // Withdrawal beats listing: the pulled row is not the panel's history entry,
+    // yet the running build is never absent from it either.
+    assert_eq!(listed(&hub), vec!["0.10.1:false", "0.10.0:true"]);
+    assert!(
+        hub.versions[1].published_at.is_empty(),
+        "the appended row states nothing the withdrawn entry carried"
+    );
+}
+
+#[tokio::test]
+async fn a_withdrawn_release_is_never_the_offer_and_never_installs() {
+    let mut mirror = Mirror::open(
+        "0.10.0",
+        Some(host_platform_manifest(
+            "http://127.0.0.1:1",
+            "app.bin",
+            "a".repeat(64),
+            1,
+        )),
+        None,
+    )
+    .await;
+    // The channel still points at the release the publisher pulled, which is the
+    // state a manifest left behind by a bad publish is in.
+    mirror.json(
+        "/studio-versions.json",
+        &index_doc(
+            vec![
+                index_row(&mirror.base, "0.10.1", "2026-12-05T00:00:00Z", None),
+                index_row(&mirror.base, "0.10.0", "2026-11-20T00:00:00Z", None),
+            ],
+            vec![withdrawn_row(
+                index_row(&mirror.base, "0.10.1", "2026-12-05T00:00:00Z", None),
+                "signed by the wrong key",
+            )],
+        ),
+    );
+    let updater = mirror.updater();
+
+    let hub = updater.versions_hub("").await;
+    assert_eq!(hub.latest, "0.10.0", "nothing pulled is ever the newest");
+    assert!(!hub.newer, "a withdrawn release is not an offer");
+    assert_eq!(
+        listed(&hub),
+        vec!["0.10.0:true"],
+        "the pulled release is not offered as history either"
+    );
+    assert!(hub.withdrawn.is_none(), "the running build was not pulled");
+
+    updater
+        .start_install("0.10.1", false)
+        .expect("install starts");
+    let progress = settled(&updater).await;
+    assert_eq!(progress.phase, Phase::Error);
+    assert_eq!(progress.code.as_deref(), Some("update.withdrawn"));
+    assert!(
+        !mirror
+            .dir
+            .path()
+            .join("current")
+            .join("0.10.1.artifact")
+            .exists(),
+        "a pulled release must not reach the active slot"
+    );
+    assert!(
+        mirror
+            .dir
+            .path()
+            .join("staging")
+            .read_dir()
+            .expect("staging")
+            .next()
+            .is_none(),
+        "no download was started, so nothing to clean"
+    );
+}
+
+#[tokio::test]
+async fn a_rollback_installs_the_release_it_named_not_the_channels() {
+    let (pub_text, pub_key, kp) = keypair();
+    let mut mirror = Mirror::open(
+        "0.10.0",
+        Some(host_platform_manifest(
+            "http://127.0.0.1:1",
+            "app.bin",
+            "a".repeat(64),
+            1,
+        )),
+        None,
+    )
+    .await;
+    // The channel's own bundle is deliberately unreadable: an install that
+    // resolved through `latest.json` instead of the named release fails here
+    // rather than quietly moving the machine onto the newest build.
+    let older = b"Reasonix Studio (Rust) 0.9.0 rollback bundle bytes".to_vec();
+    let older_sha = digest_hex(&older);
+    let older_sig = sign(&pub_key, &kp, &older);
+    mirror.bytes("/v0.9.0/app.bin", older.clone());
+    mirror.bytes("/v0.9.0/app.bin.minisig", older_sig);
+    let mut older_manifest = host_platform_manifest(&mirror.base, "v0.9.0/app.bin", older_sha, 1);
+    older_manifest["version"] = serde_json::Value::String("0.9.0".to_owned());
+    older_manifest["platforms"][current_platform_key()]["size"] =
+        serde_json::json!(older.len() as u64);
+    mirror.json("/v0.9.0/latest.json", &older_manifest);
+    mirror.json(
+        "/studio-versions.json",
+        &index_doc(
+            vec![
+                index_row(&mirror.base, "0.10.0", "2026-11-20T00:00:00Z", None),
+                index_row(&mirror.base, "0.9.0", "2026-10-01T00:00:00Z", None),
+            ],
+            Vec::new(),
+        ),
+    );
+    mirror.config.public_key = Some(pub_text);
+    let updater = mirror.updater();
+
+    updater
+        .start_install("0.9.0", true)
+        .expect("install starts");
+    let progress = settled(&updater).await;
+    assert_eq!(
+        progress.phase,
+        Phase::Ready,
+        "code={:?} err={:?}",
+        progress.code,
+        progress.err
+    );
+    assert_eq!(progress.version, "0.9.0");
+    assert_eq!(
+        std::fs::read(mirror.dir.path().join("current").join("0.9.0.artifact")).expect("bundle"),
+        older,
+        "the release that was asked for is the release that runs"
+    );
+    assert!(
+        !mirror
+            .dir
+            .path()
+            .join("current")
+            .join("0.10.1.artifact")
+            .exists(),
+        "the channel build must not be staged by a rollback"
+    );
+    let last = updater.health().last.expect("recorded outcome");
+    assert_eq!(
+        (last.outcome.as_str(), last.version.as_str()),
+        ("success", "0.9.0")
+    );
+}
+
+#[tokio::test]
+async fn a_release_absent_from_both_documents_is_refused_by_name() {
+    let mut mirror = Mirror::open(
+        "0.9.0",
+        Some(host_platform_manifest(
+            "http://127.0.0.1:1",
+            "app.bin",
+            "a".repeat(64),
+            1,
+        )),
+        None,
+    )
+    .await;
+    mirror.json(
+        "/studio-versions.json",
+        &index_doc(
+            vec![index_row(
+                &mirror.base,
+                "0.10.0",
+                "2026-11-20T00:00:00Z",
+                None,
+            )],
+            Vec::new(),
+        ),
+    );
+    let updater = mirror.updater();
+    let hub = updater.versions_hub("").await;
+    assert_eq!(hub.latest, "0.10.0", "nothing published is the newest");
+
+    // A name neither the index nor the channel carries resolves to nothing:
+    // silently installing the channel build would move the machine somewhere the
+    // caller never asked for.
+    let err = updater
+        .manifest_for("0.7.0")
+        .await
+        .expect_err("unpublished target");
+    assert_eq!(err.code(), "update.not_published");
+}
+
+#[tokio::test]
+async fn a_row_naming_another_releases_manifest_resolves_to_neither() {
+    let mut mirror = Mirror::open("0.9.0", None, None).await;
+    let row = index_row(&mirror.base, "0.9.0", "2026-10-01T00:00:00Z", None);
+    mirror.json("/studio-versions.json", &index_doc(vec![row], Vec::new()));
+    // A mis-published row: the tag it names holds a different release's manifest.
+    let mut misfiled = host_platform_manifest(&mirror.base, "v0.9.0/app.bin", "a".repeat(64), 1);
+    misfiled["version"] = serde_json::Value::String("0.11.0".to_owned());
+    mirror.json("/v0.9.0/latest.json", &misfiled);
+    let updater = mirror.updater();
+
+    let err = updater
+        .manifest_for("0.9.0")
+        .await
+        .expect_err("a manifest that contradicts its index row is refused");
+    assert_eq!(err.code(), "update.manifest_mismatch");
+}
+
+#[tokio::test]
+async fn an_unreadable_index_never_degrades_the_panel_and_never_names_a_withdrawal() {
+    let mut mirror = Mirror::open(
+        "0.9.0",
+        Some(host_platform_manifest(
+            "http://127.0.0.1:1",
+            "app.bin",
+            "a".repeat(64),
+            1,
+        )),
+        None,
+    )
+    .await;
+    // The route exists and answers, with something that is not an index at all.
+    mirror.bytes(
+        "/studio-versions.json",
+        b"a github page, not a json list".to_vec(),
+    );
+    let updater = mirror.updater();
+    let hub = updater.versions_hub("").await;
+
+    assert!(hub.err.is_none(), "a bad index is not a bad read: {hub:?}");
+    assert_eq!(
+        listed(&hub),
+        vec!["0.9.0:true", "0.10.1:false"],
+        "the channel's own two rows"
+    );
+    assert_eq!(hub.latest, "0.10.1");
+    assert!(hub.newer);
+    assert!(hub.withdrawn.is_none());
+    // Without the index, only the build the channel published is installable.
+    let err = updater
+        .manifest_for("0.8.0")
+        .await
+        .expect_err("no index, no row");
+    assert_eq!(err.code(), "update.not_published");
+}
+
+#[tokio::test]
+async fn the_history_row_whose_index_lists_notes_answers_the_notes_read() {
+    let mut mirror = Mirror::open(
+        "0.9.0",
+        Some(host_platform_manifest(
+            "http://127.0.0.1:1",
+            "app.bin",
+            "a".repeat(64),
+            1,
+        )),
+        None,
+    )
+    .await;
+    // The channel manifest carries no notes at all, so anything the history read
+    // returns can only have come from the index row's own asset.
+    let url = format!("{}/v0.10.0/notes.md", mirror.base);
+    mirror.json(
+        "/studio-versions.json",
+        &index_doc(
+            vec![index_row(
+                &mirror.base,
+                "0.10.0",
+                "2026-11-20T00:00:00Z",
+                Some(&url),
+            )],
+            Vec::new(),
+        ),
+    );
+    mirror.bytes(
+        "/v0.10.0/notes.md",
+        b"# 0.10.0\n\nFixed the updater.\n".to_vec(),
+    );
+    let updater = mirror.updater();
+
+    let hub = updater.versions_hub("").await;
+    assert_eq!(
+        hub.versions.first().map(|row| row.has_notes),
+        Some(true),
+        "the panel's button and the notes read are one judgement"
+    );
+    let read = updater
+        .read_notes("0.10.0", false)
+        .await
+        .expect("the history release's own notes");
+    assert!(read.markdown.starts_with("# 0.10.0"), "{}", read.markdown);
+
+    let missing = updater
+        .read_notes("0.7.0", false)
+        .await
+        .expect_err("a version nobody published has no notes");
+    assert!(matches!(missing, crate::updater::NotesError::BadVersion));
+}
+
+#[tokio::test]
+async fn the_running_build_spelled_with_a_leading_v_is_not_a_second_row() {
+    // Defect G5: the running version comes from the build stamp, which carries the
+    // tag's `v`, while every published document spells it bare.
+    let mut mirror = Mirror::open(
+        "v0.10.1",
+        Some(host_platform_manifest(
+            "http://127.0.0.1:1",
+            "app.bin",
+            "a".repeat(64),
+            1,
+        )),
+        None,
+    )
+    .await;
+    let channel_only = mirror.updater().versions_hub("").await;
+    assert_eq!(
+        listed(&channel_only),
+        vec!["v0.10.1:true"],
+        "the channel build the machine runs is one row: {channel_only:?}"
+    );
+
+    mirror.json(
+        "/studio-versions.json",
+        &index_doc(
+            vec![index_row(
+                &mirror.base,
+                "0.10.1",
+                "2026-12-05T00:00:00Z",
+                None,
+            )],
+            Vec::new(),
+        ),
+    );
+    let with_index = mirror.updater().versions_hub("").await;
+    assert_eq!(
+        listed(&with_index),
+        vec!["0.10.1:true"],
+        "the history row is the running build, not a second one: {with_index:?}"
+    );
+    assert_eq!(
+        with_index.versions[0].published_at, "2026-12-05T00:00:00Z",
+        "the row keeps what the publisher stated for it"
+    );
+}
+
+#[tokio::test]
+async fn a_pulled_running_build_is_named_even_when_the_channel_cannot_be_read() {
+    let mut mirror = Mirror::open("0.10.0", None, None).await;
+    mirror.json(
+        "/studio-versions.json",
+        &index_doc(
+            Vec::new(),
+            vec![withdrawn_row(
+                index_row(&mirror.base, "0.10.0", "2026-11-20T00:00:00Z", None),
+                "the bundle was corrupted on upload",
+            )],
+        ),
+    );
+    let hub = mirror.updater().versions_hub("").await;
+
+    assert!(hub.err.is_some(), "the channel really was unreadable");
+    let gone = hub
+        .withdrawn
+        .as_ref()
+        .expect("a pull is news about this machine, not about the read");
+    assert_eq!(gone.reason, "the bundle was corrupted on upload");
+    assert!(!hub.newer);
+}
+
+#[tokio::test]
+async fn a_history_release_without_notes_answers_absent_not_unreachable() {
+    let mut mirror = Mirror::open(
+        "0.9.0",
+        Some(host_platform_manifest(
+            "http://127.0.0.1:1",
+            "app.bin",
+            "a".repeat(64),
+            1,
+        )),
+        None,
+    )
+    .await;
+    mirror.json(
+        "/studio-versions.json",
+        &index_doc(
+            vec![index_row(
+                &mirror.base,
+                "0.10.0",
+                "2026-11-20T00:00:00Z",
+                None,
+            )],
+            Vec::new(),
+        ),
+    );
+    let updater = mirror.updater();
+
+    let hub = updater.versions_hub("").await;
+    assert_eq!(hub.versions.first().map(|row| row.has_notes), Some(false));
+    let err = updater
+        .read_notes("0.10.0", false)
+        .await
+        .expect_err("the row states no notes asset");
+    assert!(matches!(err, crate::updater::NotesError::Absent));
 }
 
 #[test]
@@ -656,7 +1326,10 @@ fn the_versions_wire_carries_the_names_the_shell_reads() {
         latest: "0.10.1".to_owned(),
         newer: true,
         versions: vec![version_entry("0.10.1", false, false, &manifest)],
-        withdrawn: None,
+        withdrawn: Some(WithdrawnBody {
+            version: "0.10.1".to_owned(),
+            reason: "signed by the wrong key".to_owned(),
+        }),
         err: Some("update.catalog_tls_untrusted: github.com".to_owned()),
         err_code: Some("update.catalog_tls_untrusted"),
     };
@@ -696,6 +1369,13 @@ fn the_versions_wire_carries_the_names_the_shell_reads() {
         serde_json::json!("2026-12-14T00:00:00Z")
     );
     assert_eq!(row["hasNotes"], serde_json::json!(true));
+    // The note the panel refuses an offer on, and the reason it prints.
+    for key in ["version", "reason"] {
+        assert!(
+            body.get("withdrawn").and_then(|w| w.get(key)).is_some(),
+            "the withdrawal note lost {key}"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -898,6 +1578,7 @@ async fn a_catalog_without_this_platform_records_no_package_and_keeps_the_copy()
 
     let mut config = UpdaterConfig::production("0.10.0".to_owned());
     config.catalog_url = format!("{base}/latest.json");
+    config.index_url = format!("{base}/studio-versions.json");
     config.allow_http_loopback = true;
     let store = FsStore::new(dir.path().to_path_buf(), "0.10.0".to_owned()).expect("store");
     let updater = Updater::new(config, store).expect("updater");
@@ -930,6 +1611,7 @@ async fn a_second_concurrent_install_is_refused_while_the_first_is_starting() {
     let dir = tempfile::tempdir().expect("temp dir");
     let mut config = UpdaterConfig::production("0.10.0".to_owned());
     config.catalog_url = "http://127.0.0.1:1/latest.json".to_owned();
+    config.index_url = "http://127.0.0.1:1/studio-versions.json".to_owned();
     config.allow_http_loopback = true;
     let store = FsStore::new(dir.path().to_path_buf(), "0.10.0".to_owned()).expect("store");
     let updater = Updater::new(config, store).expect("updater");
