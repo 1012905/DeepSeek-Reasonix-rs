@@ -99,20 +99,22 @@ pub(crate) async fn run_serve(
         }
     };
     let mut cleanup = FileCleanup::default();
-    if let Err(err) = write_state_file(
-        &mut cleanup,
-        opts.port_file.as_deref(),
-        &format!("{port}\n"),
-    ) {
-        eprintln!("serve: cannot write the port file: {err}");
-        return 1;
-    }
+    // The port file is the readiness signal a consumer polls, so it is written
+    // last: once a port appears, the pid file it pairs with is already there.
     if let Err(err) = write_state_file(
         &mut cleanup,
         opts.pid_file.as_deref(),
         &format!("{}\n", std::process::id()),
     ) {
         eprintln!("serve: cannot write the pid file: {err}");
+        return 1;
+    }
+    if let Err(err) = write_state_file(
+        &mut cleanup,
+        opts.port_file.as_deref(),
+        &format!("{port}\n"),
+    ) {
+        eprintln!("serve: cannot write the port file: {err}");
         return 1;
     }
 
