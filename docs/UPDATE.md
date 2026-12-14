@@ -55,6 +55,7 @@ index is `core/crates/serve/src/updater/index.rs`, and the channel pointer is
 An index the client cannot read — no such asset yet, an unreachable host, a body
 that will not parse — is no failure: the panel falls back to the rows the channel
 manifest alone can state, the running build and the build the channel points at.
+
 A readable index overrides the channel pointer for `latest`, so a release the
 publisher has not recorded, or has pulled, is never offered as the newest build.
 Both documents are read under one JSON body bound of 256 KiB
@@ -186,16 +187,19 @@ routes from `gui/desktop-tauri/src/port/sse.ts`.
 
 Failure codes ride the typed refusal envelope so the panel can classify
 the cause instead of showing a generic "version information unavailable".
-The update family is: `update.catalog_unreachable` and
-`update.catalog_tls_untrusted` for the channel read, `update.download_failed`
-(including a stalled connection), `update.too_large`, `update.redirect_refused`
-and `update.host_rejected` for the artifact, `update.signature_invalid` for a
-digest or signature that does not hold, `update.disk` for a write that will not
-land, `update.no_package` for a release with no build for this platform,
-`update.install_running`, `update.install_rejected`, `update.nothing_to_cancel`,
-`update.nothing_ready`, `update.installer_failed` and `update.cancelled` for the
-move itself, and `studio.pin_rejected` for a hold that did not land. The index
-read adds four: `update.withdrawn` when the publisher pulled the named release,
+The update family is:
+
+- `update.catalog_unreachable` and `update.catalog_tls_untrusted` for the channel read,
+  `update.download_failed` (including a stalled connection), `update.too_large`,
+  `update.redirect_refused` and `update.host_rejected` for the artifact.
+- `update.signature_invalid` for a digest or signature that does not hold,
+  `update.disk` for a write that will not land, `update.no_package` for a release
+  with no build for this platform, and `update.install_running`,
+  `update.install_rejected`, `update.nothing_to_cancel`, `update.nothing_ready`,
+  `update.installer_failed` and `update.cancelled` for the move itself, and
+  `studio.pin_rejected` for a hold that did not land.
+
+The index read adds four: `update.withdrawn` when the publisher pulled the named release,
 `update.not_published` when no document names it, `update.manifest_mismatch`
 when its row's manifest describes another release, and `update.hold_refused`
 when a move cannot write the hold that has to travel with it.

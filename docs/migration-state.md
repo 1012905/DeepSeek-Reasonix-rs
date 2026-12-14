@@ -2,7 +2,7 @@
 owner: "@SivanCola"
 backup: "@esengine"
 status: active
-reviewed: 2026-12-11
+reviewed: 2026-12-14
 ---
 
 # 迁移状态（断点续跑文件）
@@ -315,7 +315,7 @@ $ actionlint（新/改工作流）                          # 0
 并行产出 P4（Worker 骨架）与 P5（独立注册表仓库骨架）。Go 内核逻辑零改动；Go 工具（repolint /
 wire-parity / route-parity）随路径迁移做了必要改动（D17）。
 
-- **删除**：`desktop/`（2423 文件）、`studio.yml`/`release-studio.yml`/`deploy-web-studio.yml`/
+- **删除**：`desktop/`（2423 文件）、`studio.yml`/`release-studio.yml`（继任 `release-studio-tauri.yml`）/`deploy-web-studio.yml`/
   `studio-selftest-windows.yml`/`studio-certum-signing-smoke.yml`、`.signpath/`、
   `cmd/signpath-contract/`；`scripts/` 四个 Electron-only 测试删除、六个脚本裁剪。
 - **迁移**：`cmd/studio-manifest`（含 `arch.json` 与 gate 测试）；`internal/frontend/serve/testdata/
