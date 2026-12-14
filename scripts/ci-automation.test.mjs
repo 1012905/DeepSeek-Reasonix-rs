@@ -48,3 +48,57 @@ test("the issue automation splits the two labelers across the edited boundary", 
   assert.match(job(text, "classify"), /DEEPSEEK_API_KEY/);
   assert.doesNotMatch(job(text, "version-label"), /DEEPSEEK_API_KEY/);
 });
+
+// The retired Go client's index: a bare `versions.json` is its name, so every
+// pattern here excludes the rollback index the Rust client reads.
+const retiredIndex = /(?<!studio-)versions\.json/;
+
+test("the Studio release publishes the rollback index onto the channel release", () => {
+  const text = workflow("release-studio-tauri");
+  const publish = job(text, "publish");
+  assert.match(publish, /bash scripts\/studio-versions-index\.sh merge "\$VERSION" "\$TAG" "\$CANDIDATE"/);
+  assert.match(publish, /studio-versions\.json/);
+  // The merged body is validated before it is uploaded and again after it is read
+  // back, so a channel that cannot serve what was written stops the release.
+  assert.match(publish, /node scripts\/validate-studio-versions-index\.mjs/);
+  // The index rides the channel release, which the catalog step has to create first.
+  assert.ok(
+    publish.indexOf("Publish the update catalog on the channel release") <
+      publish.indexOf("bash scripts/studio-versions-index.sh merge"),
+    "the rollback index must be written after the channel release exists",
+  );
+});
+
+test("the Studio release keeps the retired client's index unpublished", () => {
+  const publish = job(workflow("release-studio-tauri"), "publish");
+  assert.match(publish, /legacy_index="[^"]*(?<!studio-)versions\.json/);
+  assert.match(publish, /::error::versions\.json must 404/);
+  assert.match(publish, /if \[ "\$code" != "404" \]; then/);
+  // Putting an asset at the retired name is what lets an old client auto-upgrade.
+  assert.doesNotMatch(publish, /upload[^\n]*(?<!studio-)versions\.json/);
+});
+
+test("both catalog writers hold the studio-catalog concurrency lock", () => {
+  for (const name of ["release-studio-tauri", "withdraw-studio-version"]) {
+    const text = workflow(name);
+    assert.match(text, /^concurrency:\n {2}group: studio-catalog\n {2}cancel-in-progress: false/m, name);
+  }
+});
+
+test("the withdraw workflow operates on the published index asset", () => {
+  const text = workflow("withdraw-studio-version");
+  const step = job(text, "withdraw");
+  assert.match(step, /bash scripts\/studio-versions-index\.sh withdraw "\$VERSION" "\$REASON"/);
+  assert.match(step, /bash scripts\/studio-versions-index\.sh restore "\$VERSION"/);
+  // The retired asset name and GitHub's own latest slot are both wrong targets: the
+  // index lives on the fixed channel release the script resolves.
+  assert.doesNotMatch(text, retiredIndex);
+  assert.doesNotMatch(step, /--json tagName/);
+});
+
+test("the catalog scripts that hold those guarantees run on CI", () => {
+  const ci = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
+  for (const file of ["ci-automation.test.mjs", "withdraw-version.test.mjs", "studio-versions-index.test.mjs"]) {
+    assert.ok(ci.includes(`scripts/${file}`), `ci.yml never runs scripts/${file}`);
+  }
+});

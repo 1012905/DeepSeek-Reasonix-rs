@@ -4,7 +4,8 @@ run-name: Release Studio ${{ github.ref_name }}
 # Studio's release line: a studio-v* tag builds the Tauri shell around the Rust
 # host on each platform, minisign-signs every artifact with the key whose public
 # half is compiled into the client, and publishes the new Rust client's update
-# catalog as `latest.json` on the release and on the update channel. The retired
+# catalog as `latest.json` on the release and on the update channel, beside the
+# rollback index `studio-versions.json` the same client reads to go back. The retired
 # Go client's `versions.json` index is deliberately NOT published: an old client
 # that cannot read its index stops at a read error instead of auto-upgrading onto
 # a new application identifier. Check-only: nothing here installs automatically.
@@ -359,6 +360,16 @@ jobs:
           fi
           echo "$CATALOG_TAG carries latest.json for $TAG"
 
+      # The rollback index is the channel's second asset and the only route a Rust
+      # install has back to an older release. Its read-modify-write lives in the
+      # script so the withdraw workflow drives one cycle, not a copy of it.
+      - name: Publish the rollback index (studio-versions.json)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git tag -l 'studio-v*' | bash scripts/studio-versions-index.sh merge "$VERSION" "$TAG" "$CANDIDATE"
+
       - name: Post-publish catalog self-check
         env:
           GH_TOKEN: ${{ github.token }}
@@ -371,6 +382,14 @@ jobs:
           # latest.json must parse and report this release's version.
           curl -fsSL "$latest" -o "$RUNNER_TEMP/latest.json"
           node scripts/validate-studio-update-manifest.mjs "$RUNNER_TEMP/latest.json" "${VERSION#v}"
+          # The rollback index is read through the same public path the client uses, so
+          # a body this job cannot fetch stops the release instead of a warning.
+          index="https://github.com/$REPO/releases/download/$CATALOG_TAG/studio-versions.json"
+          if ! curl -fsSL "$index" -o "$RUNNER_TEMP/studio-versions.json"; then
+            echo "::error::$CATALOG_TAG serves no studio-versions.json; the rollback index was not published"
+            exit 1
+          fi
+          node scripts/validate-studio-versions-index.mjs "$RUNNER_TEMP/studio-versions.json" "${VERSION#v}" "$TAG"
           # The retired Go client's index must NOT ride the channel: a 404 keeps
           # old clients from auto-upgrading onto the new application identifier.
           # Redirects are followed: a missing asset answers 302 to its own path
@@ -380,4 +399,4 @@ jobs:
             echo "::error::versions.json must 404, got HTTP $code"
             exit 1
           fi
-          echo "self-check ok: $CATALOG_TAG latest.json=$VERSION, versions.json=404"
+          echo "self-check ok: $CATALOG_TAG latest.json + studio-versions.json carry $VERSION, versions.json=404"
