@@ -2,7 +2,7 @@
 owner: "@SivanCola"
 backup: "@esengine"
 status: active
-reviewed: 2026-12-11
+reviewed: 2026-12-15
 ---
 
 # 阻塞与跳过的工作
@@ -320,6 +320,27 @@ reviewed: 2026-12-11
   共用 `~/.reasonix` 锁（chmod 警告，不致命）。
 - **状态**：resolved（2026-11-19）；D5（删 pinia）自此可单独执行。
 
+### B17 —— Release-note credits resolve against the retired Go repository
+
+- **Symptom (measured 2026-12-15)**: the published `studio-v1.0.0-alpha.6` body and its
+  `notes.md` asset carry no `by @author` suffix and neither `## 贡献者` nor `## Contributors`,
+  although `scripts/release-credits.mjs` has credited authors since `11920eb387` (2026-09-26).
+- **Cause**: `scripts/studio-release-notes.mjs` never reads `GITHUB_REPOSITORY`, and every
+  entry point in `scripts/release-credits.mjs` defaults `repository` to
+  `defaultRepository = "esengine/DeepSeek-Reasonix"` (line 9). The tag was pushed to
+  `1012905/DeepSeek-Reasonix-rs`, where `#373` is a merged pull request; in the repository the
+  renderer queries, that number answers 404.
+- **Why nothing fails**: a reference that names nothing is a warning
+  (`release_credits.ref_not_found`), not a failure — only a lookup GitHub could not answer
+  throws `release_credits.unresolved`. `publish` therefore succeeds with uncredited notes.
+- **Unlock**: hand the release repository to the renderer — set `GITHUB_REPOSITORY` on the
+  workflow's "Render version notes" step and read it in `studio-release-notes.mjs`, so the
+  GraphQL node and the owner exclusion follow the repository being released, with
+  `defaultRepository` kept as the local-preview fallback. A test must show that a citation
+  from the release repository renders `by @author`.
+- **Status**: open, recorded 2026-12-15. `docs/STUDIO_RELEASE.md` §6 states the behavior an
+  operator sees today.
+
 ## Closed
 
 ### C1（原 B0）—— 「环境无子 Agent」的结论已过时
@@ -447,14 +468,18 @@ reviewed: 2026-12-11
 
 ## P3 first release and packaged build need user-side setup
 
-- Secrets not yet present in this repo: `MINISIGN_PRIVATE_KEY`, `MINISIGN_PASSWORD`
-  (signing), `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` (remote worker deploy).
+- Secrets not yet present in this repo: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`
+  (remote worker deploy). The signing pair is live: `release-studio-tauri.yml` runs with
+  `MINISIGN_PRIVATE_KEY` and `MINISIGN_PASSWORD`, and the published artifacts' `.minisig`
+  files carry the key id the client embeds.
 - The three-platform `tauri build` matrix in `release-studio-tauri.yml` (including
-  `bundle.resources` carrying `bin/` and `page/`) has not run on CI yet; the first
-  `studio-v*` tag is its real verification.
+  `bundle.resources` carrying `bin/` and `page/`) has run and published: `studio-v1.0.0-alpha.6`
+  shipped signed darwin, linux, and windows artifacts, and the channel's `latest.json`
+  names all three platform keys.
 - `withdraw-studio-version.yml` edits the fixed channel release's
-  `studio-versions.json` asset, which `release-studio-tauri.yml` publishes; a dry run
-  needs at least one release through that pipeline.
+  `studio-versions.json` asset, which `release-studio-tauri.yml` publishes; the channel
+  carries `latest.json` alone today because the index step merged after that release, so
+  both withdrawal modes stop on the missing asset until one release runs through it.
 
 ## P4 deployment prerequisites
 
