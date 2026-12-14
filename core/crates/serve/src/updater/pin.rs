@@ -1,6 +1,6 @@
 //! The release this machine is held on: how a hold reads against the build that
-//! is running, and the config write that sets or releases it (Go `OfferFor` and
-//! `ReleaseStalePin`).
+//! is running, the config write that sets or releases it, and the write a version
+//! move carries with it (Go `OfferFor`, `pinFor` and `ReleaseStalePin`).
 //!
 //! The hold lives in the user config, not in updater state, so it survives a
 //! reinstall and stays editable. The write goes through the same config target
@@ -8,10 +8,27 @@
 //! appearance route's own writes.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use reasonix_config::{Config, RootEnv, SaveError};
 
 use crate::updater::manifest::{release_name, same_version};
+use crate::updater::older_than;
+
+/// Why a move stopped before it touched the install: the hold and the build have
+/// to change together, and a hold that cannot be written makes the move unsafe.
+pub const CODE_HOLD_REFUSED: &str = "update.hold_refused";
+
+/// The user config's hold, behind the one writer a hold change goes through. The
+/// route that sets it and the install that moves it share this, so two
+/// load-mutate-save cycles cannot interleave on one file under separate locks.
+pub trait VersionHold: Send + Sync {
+    /// The release this machine is held on; empty when it follows the channel.
+    fn held(&self) -> String;
+
+    /// Holds the machine on `release`, or releases the hold when it is empty.
+    fn set_held(&self, release: &str) -> Result<(), SaveError>;
+}
 
 /// What a held release means for the build that is running.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,6 +94,59 @@ pub fn release_stale(path: &Path, binding: &RootEnv, running: &str) -> Result<bo
     }
     hold(path, binding, "")?;
     Ok(true)
+}
+
+/// The hold a move leaves behind: going back holds the machine on the release it
+/// chose, so nothing offers the build just fled; going forward releases any hold,
+/// because the channel is what the machine follows from there. An ordering
+/// question, so [`older_than`] and never the identity rule — while the value
+/// written is the release's own name, which is.
+fn held_after_move(target: &str, running: &str) -> String {
+    if older_than(target, running) {
+        release_name(target).to_owned()
+    } else {
+        String::new()
+    }
+}
+
+/// Writes the hold a move earns (Go `pinFor`) once the move is committed, and
+/// hands back the write that undoes it. Whether that is a change at all is an
+/// identity question, so an equal value is left exactly as the file holds it.
+pub(crate) fn hold_for_move(
+    holds: &Arc<dyn VersionHold>,
+    target: &str,
+    running: &str,
+) -> Result<UndoHold, SaveError> {
+    let prior = holds.held();
+    let next = held_after_move(target, running);
+    if same_version(&prior, &next) {
+        return Ok(UndoHold {
+            holds: holds.clone(),
+            prior: None,
+        });
+    }
+    holds.set_held(&next)?;
+    Ok(UndoHold {
+        holds: holds.clone(),
+        prior: Some(prior),
+    })
+}
+
+/// The hold an unfinished move goes back to, and nothing when the move wrote no
+/// value, which is a forward move from a machine that already followed the channel.
+pub(crate) struct UndoHold {
+    holds: Arc<dyn VersionHold>,
+    prior: Option<String>,
+}
+
+impl UndoHold {
+    /// Returns the machine to the hold it had. A restore that cannot land is not
+    /// reported: the stale drop at the next launch is the guard that survives one.
+    pub(crate) fn undo(&self) {
+        if let Some(prior) = &self.prior {
+            let _ = self.holds.set_held(prior);
+        }
+    }
 }
 
 /// Whether this build names a published release: its version begins with a
@@ -211,5 +281,34 @@ mod tests {
             !written.contains("2.21.0"),
             "the dropped hold still names the stale release: {written}"
         );
+    }
+
+    #[test]
+    fn a_rollback_holds_the_machine_on_the_release_it_moved_to() {
+        assert_eq!(held_after_move("2.19.0", "2.21.0"), "2.19.0");
+        assert_eq!(held_after_move("v2.19.0 ", "2.21.0"), "2.19.0");
+    }
+
+    #[test]
+    fn a_forward_move_leaves_the_machine_no_hold_at_all() {
+        assert_eq!(held_after_move("2.21.0", "2.20.0"), "");
+        assert_eq!(held_after_move("2.21.0", "2.21.0"), "");
+        assert_eq!(held_after_move("2.21.1", "2.21.0"), "");
+        assert_eq!(held_after_move("v2.21.0 ", "2.20.0"), "");
+    }
+
+    /// The two rules disagree by design: the retired numbering makes `1.0.1` the
+    /// build *after* `1.0.0-alpha.1` while their names differ either way, so a
+    /// move between them is judged by order and never by identity.
+    #[test]
+    fn a_move_judges_the_direction_by_ordering_and_not_by_identity() {
+        assert!(!same_version("1.0.1", "1.0.0-alpha.1"));
+        assert_eq!(held_after_move("1.0.1", "1.0.0-alpha.1"), "");
+        assert_eq!(held_after_move("1.0.0-alpha.1", "1.0.1"), "1.0.0-alpha.1");
+    }
+
+    #[test]
+    fn a_move_off_a_build_that_is_not_a_release_is_a_forward_move() {
+        assert_eq!(held_after_move("2.20.0", "dev"), "");
     }
 }

@@ -13,6 +13,8 @@
 //!   minisign signature against the embedded release key. No signature means
 //!   no install; a mismatch means refusal.
 //! - A downgrade is refused unless the call explicitly asks for a rollback.
+//! - A move carries the held release with it at the swap and puts the prior hold
+//!   back when the swap fails, so no hold outlives the build it describes.
 //! - A failed apply rolls the backup copy back; an abandoned download leaves
 //!   no half package in staging.
 
@@ -492,10 +494,14 @@ impl Updater {
     /// The `starting` flag is set under the same lock that checks the phase, so
     /// two concurrent requests cannot both pass the check before either spawns
     /// (B-04 single-flight: one target/version install at a time).
+    ///
+    /// `holds` is the writer the move shifts the release hold with, handed over by
+    /// the request that starts it: the pipeline owns no second path to the config.
     pub fn start_install(
         self: &Arc<Self>,
         target: &str,
         rollback: bool,
+        holds: Arc<dyn pin::VersionHold>,
     ) -> Result<(), InstallStartError> {
         {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -507,7 +513,7 @@ impl Updater {
         let updater = self.clone();
         let target = target.to_owned();
         tokio::spawn(async move {
-            updater.run_install(&target, rollback).await;
+            updater.run_install(&target, rollback, holds).await;
         });
         Ok(())
     }
@@ -600,7 +606,12 @@ impl Updater {
     // Install pipeline (background task).
     // ------------------------------------------------------------------
 
-    async fn run_install(self: &Arc<Self>, target: &str, rollback: bool) {
+    async fn run_install(
+        self: &Arc<Self>,
+        target: &str,
+        rollback: bool,
+        holds: Arc<dyn pin::VersionHold>,
+    ) {
         let manifest = match self.manifest_for(target).await {
             Ok(manifest) => manifest,
             Err(err) => {
@@ -701,9 +712,21 @@ impl Updater {
         }
 
         self.set_phase(Phase::Applying, target, received, asset.size);
+        // The commit: the swap below is what makes the move real, so the hold
+        // moves here and never before. A hold the config refuses stops the move
+        // rather than landing a build no one chose to boot.
+        let undo_hold = match pin::hold_for_move(&holds, target, &current) {
+            Ok(undo) => undo,
+            Err(err) => {
+                let _ = self.install.clean_staging();
+                self.record_failed(target.to_owned(), pin::CODE_HOLD_REFUSED, &err.to_string());
+                return;
+            }
+        };
         // The release the caller named, not the one the channel happens to point
         // at: `manifest_for` has already proved this manifest is that release's.
         if let Err(err) = self.install.swap_in(&staging, target) {
+            undo_hold.undo();
             let _ = self.install.rollback();
             self.record_failed(target.to_owned(), err.code(), &err.to_string());
             return;

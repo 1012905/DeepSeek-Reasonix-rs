@@ -29,12 +29,13 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use reasonix_config::{
-    Config, RootEnv, TEXT_SIZE_MAX, TEXT_SIZE_MIN, WIDTH_PERCENT_MAX, WIDTH_PERCENT_MIN,
+    Config, RootEnv, SaveError, TEXT_SIZE_MAX, TEXT_SIZE_MIN, WIDTH_PERCENT_MAX, WIDTH_PERCENT_MIN,
     WallpaperSection, ZOOM_MAX, ZOOM_MIN,
 };
 
 use crate::refuse::{self, Reason, RefuseError};
 use crate::router::{RouterState, write_json};
+use crate::updater::pin::{self, VersionHold};
 
 /// An wallpaper upload is capped at this many bytes (`UPLOAD_LIMIT_MB.image` in
 /// the window's upload.ts; the kernel is the authority, the window is a hint).
@@ -178,6 +179,23 @@ impl AppearanceRuntime {
     /// Serializes a config write against the appearance route's own.
     pub(crate) fn write_lock(&self) -> std::sync::MutexGuard<'_, ()> {
         self.write.lock().unwrap_or_else(|error| error.into_inner())
+    }
+}
+
+/// The user config's version hold, the one writer every hold change shares: the
+/// `POST /studio/pin` route and an install that moves the hold both come through
+/// here, so neither can lose an update to the other's load-mutate-save cycle.
+impl VersionHold for AppearanceRuntime {
+    fn held(&self) -> String {
+        // No lock on the read: a user-config save is an atomic rename, so a read
+        // answers the old file or the new one, never one half-written.
+        pin::held(self.config_target().0)
+    }
+
+    fn set_held(&self, release: &str) -> Result<(), SaveError> {
+        let (path, binding) = self.config_target();
+        let _guard = self.write_lock();
+        pin::hold(path, binding, release)
     }
 }
 

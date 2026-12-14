@@ -390,7 +390,7 @@ async fn local_mirror_drill_downloads_verifies_swaps_and_reports_health() {
     assert!(hub.newer);
 
     updater
-        .start_install("0.10.1", false)
+        .start_install("0.10.1", false, releases(""))
         .expect("start install");
     for _ in 0..250 {
         let progress = updater.progress();
@@ -501,7 +501,7 @@ async fn a_sha256_mismatch_keeps_the_old_copy_and_cleans_staging() {
     let updater = Updater::new(config, store).expect("updater");
 
     updater
-        .start_install("0.10.1", false)
+        .start_install("0.10.1", false, releases(""))
         .expect("start install");
     for _ in 0..250 {
         let progress = updater.progress();
@@ -543,7 +543,7 @@ async fn an_unreachable_catalog_records_a_failure_without_touching_the_copy() {
     let updater = Updater::new(config, store).expect("updater");
 
     updater
-        .start_install("0.10.1", false)
+        .start_install("0.10.1", false, releases(""))
         .expect("start install");
     for _ in 0..250 {
         let progress = updater.progress();
@@ -739,6 +739,46 @@ pub(crate) fn index_doc(
         "versions": versions,
         "withdrawn": withdrawn,
     })
+}
+
+/// Publishes `bundle` as release `version` on the mirror: the artifact, its
+/// signature and the immutable manifest an index row points at, under the fixture
+/// key the mirror's own config is switched to sign with. The index rows stay the
+/// caller's, since which releases the panel lists is a different question from
+/// what a rollback installs.
+pub(crate) fn publish_bundle(mirror: &mut Mirror, version: &str, bundle: &[u8]) {
+    let (pub_text, pub_key, kp) = keypair();
+    let asset = format!("v{version}/app.bin");
+    mirror.bytes(&format!("/{asset}"), bundle.to_vec());
+    mirror.bytes(&format!("/{asset}.minisig"), sign(&pub_key, &kp, bundle));
+    let mut manifest = host_platform_manifest(
+        &mirror.base,
+        &asset,
+        digest_hex(bundle),
+        bundle.len() as u64,
+    );
+    manifest["version"] = serde_json::Value::String(version.to_owned());
+    mirror.json(&format!("/v{version}/latest.json"), &manifest);
+    mirror.config.public_key = Some(pub_text);
+}
+
+/// The hold a pipeline case hands the install: an in-memory release, because those
+/// cases are about the move rather than the config a hold lives in.
+pub(crate) fn releases(hold: &str) -> std::sync::Arc<dyn crate::updater::pin::VersionHold> {
+    std::sync::Arc::new(HeldRelease(std::sync::Mutex::new(hold.to_owned())))
+}
+
+struct HeldRelease(std::sync::Mutex<String>);
+
+impl crate::updater::pin::VersionHold for HeldRelease {
+    fn held(&self) -> String {
+        self.0.lock().expect("hold lock").clone()
+    }
+
+    fn set_held(&self, release: &str) -> Result<(), reasonix_config::SaveError> {
+        *self.0.lock().expect("hold lock") = release.to_owned();
+        Ok(())
+    }
 }
 
 /// Waits for a spawned install to reach a phase that will not move again.
@@ -955,7 +995,7 @@ async fn a_withdrawn_release_is_never_the_offer_and_never_installs() {
     assert!(hub.withdrawn.is_none(), "the running build was not pulled");
 
     updater
-        .start_install("0.10.1", false)
+        .start_install("0.10.1", false, releases(""))
         .expect("install starts");
     let progress = settled(&updater).await;
     assert_eq!(progress.phase, Phase::Error);
@@ -1023,7 +1063,7 @@ async fn a_rollback_installs_the_release_it_named_not_the_channels() {
     let updater = mirror.updater();
 
     updater
-        .start_install("0.9.0", true)
+        .start_install("0.9.0", true, releases(""))
         .expect("install starts");
     let progress = settled(&updater).await;
     assert_eq!(
@@ -1584,7 +1624,7 @@ async fn a_catalog_without_this_platform_records_no_package_and_keeps_the_copy()
     let updater = Updater::new(config, store).expect("updater");
 
     updater
-        .start_install("0.10.1", false)
+        .start_install("0.10.1", false, releases(""))
         .expect("start install");
     for _ in 0..250 {
         let progress = updater.progress();
@@ -1619,9 +1659,9 @@ async fn a_second_concurrent_install_is_refused_while_the_first_is_starting() {
     // Both calls run on this thread before the spawned install task is polled,
     // so the first still holds the pre-spawn `starting` flag (B-04 race).
     updater
-        .start_install("0.10.1", false)
+        .start_install("0.10.1", false, releases(""))
         .expect("first install starts");
-    let second = updater.start_install("0.10.1", false);
+    let second = updater.start_install("0.10.1", false, releases(""));
     assert!(
         matches!(second, Err(InstallStartError::Running)),
         "the second concurrent install must be refused 409, got {second:?}"
