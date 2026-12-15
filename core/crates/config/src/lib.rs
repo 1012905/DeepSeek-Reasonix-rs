@@ -25,6 +25,7 @@ pub mod attachments;
 pub mod auto_archive;
 pub mod background_jobs;
 pub mod browser;
+pub mod capability_activation;
 pub mod ccswitch;
 pub mod claude_json;
 pub mod cli;

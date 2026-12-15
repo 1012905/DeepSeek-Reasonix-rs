@@ -21,4 +21,5 @@ pub mod delivery;
 pub mod eventwire;
 pub mod memory_recall;
 pub mod pricing;
+pub mod skill_name;
 pub mod surfacespec;
