@@ -29,11 +29,15 @@ retired Go client's index.
 - The first check runs about 30 seconds after startup (after the first
   screen), then repeats on a 6-hour interval. Both are fixed by
   `UpdaterConfig::production`, which is the only config the host builds.
-- The kernel has the switch — `Updater::set_auto_update` makes the loop issue no
-  request — and the config schema has `desktop.check_updates`, but no launch path
-  connects the two, so nothing a user sets today changes the schedule or turns
-  the checker off. Turning it off stops every background request and with it
-  every update prompt.
+- The launch passes `desktop.check_updates` to the updater it builds
+  (`build_host_updater` in `core/crates/assembly/src/host.rs`), so the switch is
+  the config's own value: off means the loop issues no request and no update
+  prompt follows. A change made in the settings page reaches the running
+  process at the next launch, because nothing in this tree calls
+  `Updater::set_auto_update` while one is up.
+- The switch and the mode answer different questions and neither implies the
+  other: the switch is whether the kernel asks the catalog at all, the mode is
+  what the window does with an answer it was given.
 - There is no telemetry and no third-party update source. Network access for
   updates follows the system proxy settings.
 
@@ -169,6 +173,27 @@ than ship an unverifiable artifact.
   stops the move with `update.hold_refused` rather than landing a build nobody
   chose, and a swap that fails puts the prior hold back.
 
+### The update mode
+
+- The mode is `desktop.update_mode` in the user config — `manual`, `notify`, or
+  `download` — and it is user-scope alone: a project file cannot carry it, so the
+  user config is the whole authority for the read and no catalog or network
+  answer belongs in it (`core/crates/serve/src/updater/mode.rs`).
+- `GET /studio/update-mode` answers that file and nothing else. Nobody chose and
+  a hand-edited value outside the three both read back `notify`; a config the
+  kernel cannot parse reads `manual`, because an unreadable file must never turn
+  background work on.
+- `POST /studio/update-mode` writes through the one mutator that refuses a mode
+  this build does not offer — `studio.update_mode_invalid`, with nothing written —
+  and answers the value the file reads now rather than the one the caller sent. A
+  config that needs repairing is never overwritten with recovered defaults.
+- The window acts on the mode; the kernel stores it. `updatewatch.ts` reads it on
+  each of its own cycles (60 s after launch, then a day, backing off on a
+  failure): `manual` clears any mark and asks nothing, `notify` reads the hub and
+  remembers a newer release, `download` additionally starts the same download the
+  version panel starts and watches it to verified. No mode installs or restarts
+  anything; the restart stays a call the person makes.
+
 ## HTTP surface
 
 The host injects the updater into the hub router; the frontend calls these
@@ -179,6 +204,8 @@ routes from `gui/desktop-tauri/src/port/sse.ts`.
 | GET | `/studio/versions` | Version hub: the running build, the hold and whether it is stale, `latest`, whether a newer build exists, the published history, and a withdrawal of the running build. The hub answers fresh on every call — the hold is read per request, never from a cached copy — while the two documents behind it are cached upstream with their own `ETag` (`If-None-Match`) for their TTL. |
 | GET | `/studio/versions/{version}/notes` | Release notes for one published version: the index names each release's own notes asset, so a history row reads the notes it published. |
 | POST | `/studio/pin` | Hold this machine on a release, or release the hold with an empty `version`. Answers `204`. Body `{version}`. |
+| GET | `/studio/update-mode` | What this machine does about a newer release on its own: `{mode}` read from the user config alone, so a machine with no choice stored still answers. |
+| POST | `/studio/update-mode` | Record the mode and answer what the file reads now. Body `{mode}`. A mode outside the three is refused and writes nothing. |
 | POST | `/update/install` | Start a background install for a version. Body `{version, rollback?}`. Answers `202` once the move is under way. |
 | GET | `/update/install` | Poll progress: phase, bytes received/total, failure code and detail. |
 | POST | `/update/cancel` | Stop the running download and clean staging. Body `{version}`. |
@@ -193,11 +220,15 @@ The update family is:
   `update.download_failed` (including a stalled connection), `update.too_large`,
   `update.redirect_refused` and `update.host_rejected` for the artifact.
 - `update.signature_invalid` for a digest or signature that does not hold,
-  `update.disk` for a write that will not land, `update.no_package` for a release
-  with no build for this platform, and `update.install_running`,
-  `update.install_rejected`, `update.nothing_to_cancel`, `update.nothing_ready`,
-  `update.installer_failed` and `update.cancelled` for the move itself, and
-  `studio.pin_rejected` for a hold that did not land.
+  `update.disk` for a write that will not land, and `update.no_package` for a
+  release with no build for this platform.
+- `update.install_running`, `update.install_rejected`, `update.nothing_to_cancel`,
+  `update.nothing_ready`, `update.installer_failed` and `update.cancelled` for the
+  move itself, `studio.pin_rejected` for a hold that did not land, and
+  `studio.update_mode_invalid` plus `studio.update_mode_save_failed` for a mode
+  that did not.
+- A config that needs repairing is refused as `config.unparsed` with its `path`,
+  the same identity every other config write uses for that condition.
 
 The index read adds four: `update.withdrawn` when the publisher pulled the named release,
 `update.not_published` when no document names it, `update.manifest_mismatch`
@@ -378,10 +409,11 @@ To support the Go build again later:
   The install root is the stated application's directory
   (`<install-dir>/updates`); no install directory or executable name is
   hard-coded.
-- The background checker runs one check 30 s after startup, then every 6 h.
-  The master switch defaults on; when off, the loop issues no request. The
-  persisted setting that flips the switch and changes the interval lands with
-  the host settings slice; the kernel exposes the toggle and interval config.
+- The background checker runs one check 30 s after startup, then every 6 h, both
+  fixed by `UpdaterConfig::production` — the only config the host builds. The
+  master switch is `desktop.check_updates` read at the launch that builds the
+  updater; when off, the loop issues no request. No setting changes the interval,
+  and the toggle reaches a process already running only at its next launch.
 - Offline or missing-asset answers still carry the running version plus a
   structured reason; the panel does not degrade to a "no install" state.
 - The successor-process relaunch boundary is owned by the desktop shell. The
