@@ -278,6 +278,22 @@ pub(crate) fn build_router_with_auth(
                 .fallback(method_not_allowed_response),
         )
         .route(
+            "/tree/sessions/pin",
+            post(crate::session_flags::pin_session).fallback(method_not_allowed_response),
+        )
+        .route(
+            "/tree/sessions/viewed",
+            post(crate::session_flags::mark_session_viewed).fallback(method_not_allowed_response),
+        )
+        .route(
+            "/tree/sessions/archive",
+            post(crate::session_flags::archive_session).fallback(method_not_allowed_response),
+        )
+        .route(
+            "/tree/sessions/pins",
+            post(crate::session_flags::sync_pins).fallback(method_not_allowed_response),
+        )
+        .route(
             "/tree/sessions/import-legacy",
             post(crate::session_import::import_legacy_sessions)
                 .fallback(method_not_allowed_response),

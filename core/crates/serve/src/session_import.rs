@@ -29,7 +29,7 @@ use reasonix_state::sessionstore::v4_import::{
 use crate::refuse::{
     ARCHIVE_INVALID, ARCHIVE_TOO_LARGE, ARCHIVE_UNSUPPORTED, IMPORT_EXISTS,
     IMPORT_SOURCE_UNREADABLE, Reason, RefuseError, WORKSPACE_UNKNOWN, bad_body, missing_field,
-    refuse_response, write_err,
+    read_lenient, refuse_response, write_err,
 };
 use crate::router::{RouterState, write_json};
 
@@ -662,21 +662,6 @@ fn is_dir(entry: &std::fs::DirEntry) -> bool {
 
 fn legacy_artifact_name(name: &str) -> bool {
     name.ends_with(".events.jsonl") || name.ends_with(".jsonl") || name.ends_with(".jsonl.bak")
-}
-
-/// Reads the bounded JSON body leniently, as Go's plain `json.Decoder` does:
-/// unknown fields ride through, a parse failure answers `bad_body`.
-#[allow(clippy::result_large_err)]
-async fn read_lenient<T: serde::de::DeserializeOwned>(request: Request) -> Result<T, Response> {
-    let raw = match axum::body::to_bytes(request.into_body(), crate::refuse::BODY_LIMIT).await {
-        Ok(raw) => raw,
-        Err(_) => return Err(bad_body()),
-    };
-    let mut de = serde_json::Deserializer::from_slice(&raw);
-    match serde_ignored::deserialize(&mut de, |_| {}).ok() {
-        Some(body) => Ok(body),
-        None => Err(bad_body()),
-    }
 }
 
 #[cfg(test)]

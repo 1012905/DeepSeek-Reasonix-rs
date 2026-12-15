@@ -13,15 +13,14 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde::Serialize;
-use serde::de::DeserializeOwned;
 
 use reasonix_config::WorkspaceTrust;
 use reasonix_session::tree::{RootRef, group_workspaces, project_identity};
 use reasonix_state::workspacelist;
 
 use crate::refuse::{
-    Reason, RefuseError, WORKSPACE_FOLDER_MISSING, WORKSPACE_LIMIT_REACHED, bad_body, bad_value,
-    missing_field, not_found, refuse_response, write_err,
+    Reason, RefuseError, WORKSPACE_FOLDER_MISSING, WORKSPACE_LIMIT_REACHED, bad_value,
+    missing_field, not_found, read_lenient, refuse_response, write_err,
 };
 use crate::router::RouterState;
 
@@ -464,21 +463,6 @@ fn resolve_dir(dir: &str) -> Result<String, Response> {
         ));
     }
     Ok(abs.to_string_lossy().into_owned())
-}
-
-/// Reads the bounded JSON body leniently, as Go's plain `json.Decoder` does:
-/// unknown fields ride through, a parse failure answers `bad_body`.
-#[allow(clippy::result_large_err)]
-async fn read_lenient<T: DeserializeOwned>(request: Request) -> Result<T, Response> {
-    let raw = match axum::body::to_bytes(request.into_body(), crate::refuse::BODY_LIMIT).await {
-        Ok(raw) => raw,
-        Err(_) => return Err(bad_body()),
-    };
-    let mut de = serde_json::Deserializer::from_slice(&raw);
-    match serde_ignored::deserialize(&mut de, |_| {}).ok() {
-        Some(body) => Ok(body),
-        None => Err(bad_body()),
-    }
 }
 
 #[cfg(test)]
