@@ -22,8 +22,8 @@ use axum::response::Response;
 
 use crate::reach::host_reach;
 use crate::refuse::{
-    MCP_EDITING_DISABLED, PLAN_APPROVAL_EDITING_DISABLED, PROVIDER_EDITING_DISABLED, Reason,
-    refuse_response,
+    DEFAULT_MODE_EDITING_DISABLED, MCP_EDITING_DISABLED, PLAN_APPROVAL_EDITING_DISABLED,
+    PROVIDER_EDITING_DISABLED, Reason, refuse_response,
 };
 
 /// One surface the host may open. Named for the Go field it mirrors.
@@ -132,6 +132,7 @@ const PROVIDER_DISABLED: &str = "provider editing is not enabled on this server"
 const MCP_FOLLOW_DISABLED: &str = "MCP settings cannot be changed by this client";
 const MCP_SIGNIN_DISABLED: &str = "MCP sign-in is not enabled for this client";
 const PLAN_APPROVAL_DISABLED: &str = "plan-approval editing is not enabled on this server";
+const DEFAULT_MODE_DISABLED: &str = "default-mode editing is not enabled on this server";
 
 const fn gated(
     path: &'static str,
@@ -241,6 +242,14 @@ pub static GRANT_ROUTES: &[GrantRoute] = &[
         GrantField::ProviderEdit,
         PLAN_APPROVAL_EDITING_DISABLED,
         PLAN_APPROVAL_DISABLED,
+    ),
+    // default_mode_settings.go:17 gates on providerEdit: the mode decides how a
+    // new conversation starts, which is the owner's choice.
+    gated(
+        "/default-mode",
+        GrantField::ProviderEdit,
+        DEFAULT_MODE_EDITING_DISABLED,
+        DEFAULT_MODE_DISABLED,
     ),
 ];
 

@@ -18,7 +18,8 @@ use reasonix_serve::gate::TOKEN_COOKIE;
 use reasonix_serve::host_grants::HostGrants;
 use reasonix_serve::reach::mark_device_reach;
 use reasonix_serve::refuse::{
-    BAD_BODY, METHOD_NOT_ALLOWED, PLAN_APPROVAL_EDITING_DISABLED, PLAN_APPROVAL_NO_CHOICE,
+    BAD_BODY, DEFAULT_MODE_EDITING_DISABLED, DEFAULT_MODE_NO_CHOICE, METHOD_NOT_ALLOWED,
+    PLAN_APPROVAL_EDITING_DISABLED, PLAN_APPROVAL_NO_CHOICE,
 };
 use reasonix_serve::router::{RouterConfig, build_router};
 use reasonix_session::hub::{Hub, HubPaths};
@@ -332,6 +333,119 @@ async fn a_verb_the_pane_does_not_drive_answers_the_typed_method_refusal() {
         HostGrants::NONE.allow_provider_edit(),
     );
     let (status, json) = call(&host.app, Method::DELETE, "/plan-approval", "", false).await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{json}");
+    assert_eq!(json["code"], METHOD_NOT_ALLOWED);
+}
+
+/// Go `defaultModeSettings` (default_mode_settings.go:8-10) answers the file's
+/// word and the file: `[agent] default_mode = "plan"` is the only spelling that
+/// reads as plan, and nothing else — not a project file — sets it.
+#[tokio::test]
+async fn the_default_mode_read_answers_the_file_behind_the_flag() {
+    let host = surface(
+        "default-mode-read",
+        "[agent]\ndefault_mode = \"plan\"\n",
+        HostGrants::NONE.allow_provider_edit(),
+    );
+    let (status, json) = call(&host.app, Method::GET, "/default-mode", "", false).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["plan"], true);
+    assert_eq!(json["path"], host.config.to_string_lossy().as_ref());
+
+    let unconfigured = surface("default-mode-read-other", "[agent]\n", HostGrants::NONE);
+    let (_, json) = call(&unconfigured.app, Method::GET, "/default-mode", "", false).await;
+    assert_eq!(
+        json["plan"], false,
+        "a file that never named the mode starts normal: {json}"
+    );
+}
+
+/// A granted write stores the word and the response is what the file now says
+/// (default_mode_settings.go:31-35); back at `normal` the key leaves the file,
+/// the same way the plan-approval default does.
+#[tokio::test]
+async fn a_default_mode_write_lands_in_the_user_file_and_reads_back() {
+    let host = surface(
+        "default-mode-write",
+        "",
+        HostGrants::NONE.allow_provider_edit(),
+    );
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/default-mode",
+        r#"{"plan":true}"#,
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["plan"], true);
+    assert!(
+        written(&host.config).contains(r#"default_mode = "plan""#),
+        "the write did not reach the file: {}",
+        written(&host.config)
+    );
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/default-mode",
+        r#"{"plan":false}"#,
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["plan"], false);
+    assert!(
+        !written(&host.config).contains("default_mode ="),
+        "the default is not a stored choice: {}",
+        written(&host.config)
+    );
+    let (status, json) = call(&host.app, Method::GET, "/default-mode", "", false).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["plan"], false);
+}
+
+/// An absent `plan` is refused before the file is opened (Go's nil pointer at
+/// default_mode_settings.go:27-30), and a paired device gets the grant refusal
+/// with no params (:16-19), writing nothing either way.
+#[tokio::test]
+async fn a_default_mode_body_that_named_nothing_is_refused_and_writes_nothing() {
+    let host = surface(
+        "default-mode-no-choice",
+        "[agent]\ndefault_mode = \"plan\"\n",
+        HostGrants::NONE.allow_provider_edit(),
+    );
+    let before = written(&host.config);
+
+    let (status, json) = call(&host.app, Method::POST, "/default-mode", "{}", false).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
+    assert_eq!(json["code"], DEFAULT_MODE_NO_CHOICE);
+    assert_eq!(json["error"], "plan is required");
+    assert!(json.get("params").is_none(), "Go sends no params: {json}");
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/default-mode",
+        r#"{"plan":false}"#,
+        true,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{json}");
+    assert_eq!(json["code"], DEFAULT_MODE_EDITING_DISABLED);
+    assert!(
+        json.get("params").is_none(),
+        "Go sends no params at a grant site: {json}"
+    );
+    assert_eq!(
+        written(&host.config),
+        before,
+        "a refused write moved the mode"
+    );
+
+    let (status, json) = call(&host.app, Method::DELETE, "/default-mode", "", false).await;
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{json}");
     assert_eq!(json["code"], METHOD_NOT_ALLOWED);
 }

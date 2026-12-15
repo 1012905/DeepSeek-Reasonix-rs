@@ -28,12 +28,19 @@ const BODY_LIMIT: usize = 4 << 10;
 /// The `[agent]` settings panes, each one key in the user file, so they share a
 /// read-back and a refusal path.
 pub(crate) fn boundary_routes() -> Router<RouterState> {
-    Router::new().route(
-        "/plan-approval",
-        get(read_plan_approval)
-            .post(save_plan_approval)
-            .fallback(wrong_method),
-    )
+    Router::new()
+        .route(
+            "/plan-approval",
+            get(read_plan_approval)
+                .post(save_plan_approval)
+                .fallback(wrong_method),
+        )
+        .route(
+            "/default-mode",
+            get(read_default_mode)
+                .post(save_default_mode)
+                .fallback(wrong_method),
+        )
 }
 
 async fn wrong_method() -> Response {
@@ -99,5 +106,66 @@ async fn save_plan_approval(State(state): State<RouterState>, request: Request) 
     match config.save_to_in(binding, path) {
         Ok(()) => write_json(&plan_approval_view(&config, path)),
         Err(error) => save_refusal(refuse::PLAN_APPROVAL_SAVE_FAILED, &error),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// /default-mode (Go boundary.go:35-36, default_mode_settings.go)
+// ---------------------------------------------------------------------------
+
+/// What the pane reads (Go `control.DefaultModeSettings`): whether a new
+/// conversation starts in plan mode, and the file that records it.
+#[derive(Serialize)]
+struct DefaultModeView {
+    plan: bool,
+    path: String,
+}
+
+fn default_mode_view(config: &Config, path: &Path) -> DefaultModeView {
+    DefaultModeView {
+        plan: reasonix_config::default_plan_mode(&config.agent.default_mode),
+        path: path.to_string_lossy().into_owned(),
+    }
+}
+
+async fn read_default_mode(State(state): State<RouterState>) -> Response {
+    let (path, _) = state.appearance.config_target();
+    write_json(&default_mode_view(&Config::load_for_edit(path), path))
+}
+
+/// Go `defaultModeSettings` decodes `{"plan": *bool}`: an absent field is a
+/// refusal, not an instruction to switch the mode off.
+#[derive(Deserialize)]
+struct DefaultModeBody {
+    plan: Option<bool>,
+}
+
+async fn save_default_mode(State(state): State<RouterState>, request: Request) -> Response {
+    let body: DefaultModeBody = match read_lenient_bounded(request, BODY_LIMIT).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let Some(plan) = body.plan else {
+        return refuse_response(
+            StatusCode::BAD_REQUEST,
+            &Reason::new(refuse::DEFAULT_MODE_NO_CHOICE, "plan is required"),
+        );
+    };
+    let (path, binding) = state.appearance.config_target();
+    let _guard = state.appearance.write_lock();
+    let mut config = Config::load_for_edit(path);
+    let mode = if plan { "plan" } else { "normal" };
+    // Go folds a setter rejection into the same save refusal as a disk error
+    // (default_mode_settings.go:31): by here the choice is one we accept.
+    if let Err(error) = config.set_default_mode(mode) {
+        return refuse_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &Reason::new(refuse::DEFAULT_MODE_SAVE_FAILED, error.to_string())
+                .with_param("detail", error.to_string()),
+        );
+    }
+    match config.save_to_in(binding, path) {
+        Ok(()) => write_json(&default_mode_view(&config, path)),
+        Err(error) => save_refusal(refuse::DEFAULT_MODE_SAVE_FAILED, &error),
     }
 }
