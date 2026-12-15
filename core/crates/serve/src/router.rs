@@ -670,6 +670,9 @@ async fn route_runtime(State(state): State<RouterState>, request: Request) -> Re
     // Strip the runtime prefix (Go StripPrefix): "/rt/r1/events" reaches the
     // runtime mux as "/events". The bare "/rt/r1" never gets here — the
     // hub-level routes only match the trailing-slash shapes.
+    // The rewrite preserves extensions, where axum keeps matched params, so a
+    // runtime route names its segments instead of counting them: the map still
+    // holds the dispatch's own `{id}`.
     let (mut parts, body) = request.into_parts();
     let consumed = "/rt/".len() + runtime.id.len();
     let mut rest = parts.uri.path().get(consumed..).unwrap_or("/").to_owned();

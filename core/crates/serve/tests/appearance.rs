@@ -331,6 +331,32 @@ async fn a_wallpaper_is_content_addressed_and_served_back() {
     assert!(!reloaded.desktop.appearance.has_wallpaper());
 }
 
+/// The settings port addresses the look routes under `/host/settings`, whose own
+/// registration keeps a catch-all tail in the params the child route reads, so a
+/// picture named by position answers nothing to the page that shows it.
+#[tokio::test]
+async fn a_wallpaper_reads_under_the_settings_prefix_too() {
+    let surface = surface_with("");
+    let png = b"\x89PNG\r\n\x1a\nfake bytes".to_vec();
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/appearance/wallpaper?mime=image/png")
+        .header(CONTENT_TYPE, "application/octet-stream")
+        .header(COOKIE, format!("{TOKEN_COOKIE}={TOKEN}"))
+        .body(Body::from(png.clone()))
+        .unwrap();
+    let (_, body) = answer(&surface.router, request).await;
+    let url = body["wallpaper"]["url"]
+        .as_str()
+        .expect("wallpaper url")
+        .to_owned();
+
+    let (status, served) =
+        bytes_answer(&surface.router, get(&format!("/host/settings{url}"))).await;
+    assert_eq!(status, StatusCode::OK, "the machine port reads it too");
+    assert_eq!(served, png);
+}
+
 #[tokio::test]
 async fn a_wallpaper_file_name_cannot_escape_the_appearance_directory() {
     let surface = surface_with("");

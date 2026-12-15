@@ -5,8 +5,8 @@
 //! one, so a picker can preview on hover without a second fetch.
 //! `POST /themes` activates a pack, or the default appearance when the id is
 //! empty — which is how a user turns a pack off, and is a choice rather than a
-//! missing value. `DELETE /themes/{id}` removes a pack from the user's own
-//! library. `GET /themes/{id}/{asset}` serves a pack's background or preview.
+//! missing value. `DELETE /themes/{pack}` removes a pack from the user's own
+//! library. `GET /themes/{pack}/{asset}` serves a pack's background or preview.
 //!
 //! Import and open-folder are not ported: this tree has no archive reader and
 //! no open-folder primitive, so both answer a typed refusal rather than a
@@ -47,11 +47,28 @@ pub(crate) fn themes_routes() -> Router<RouterState> {
             "/themes/folder",
             post(unported_folder).fallback(wrong_method),
         )
-        .route("/themes/{id}", delete(remove_theme).fallback(wrong_method))
         .route(
-            "/themes/{id}/{asset}",
+            "/themes/{pack}",
+            delete(remove_theme).fallback(wrong_method),
+        )
+        .route(
+            "/themes/{pack}/{asset}",
             get(theme_asset).fallback(wrong_method),
         )
+}
+
+/// A pack off the route, named for what it is: `Path` reads every parameter the
+/// request accumulated, and the settings prefix leaves its own tail in that map.
+#[derive(Debug, Deserialize)]
+struct PackPath {
+    pack: String,
+}
+
+/// The same pack with the one image asked for out of it.
+#[derive(Debug, Deserialize)]
+struct AssetPath {
+    pack: String,
+    asset: String,
 }
 
 /// One pack on the wire (port/look.ts `ThemePack`): the library's own pack
@@ -125,8 +142,11 @@ async fn activate_theme(State(state): State<RouterState>, request: Request) -> R
     no_content()
 }
 
-async fn remove_theme(State(state): State<RouterState>, UrlPath(id): UrlPath<String>) -> Response {
-    let id = id.trim().to_owned();
+async fn remove_theme(
+    State(state): State<RouterState>,
+    UrlPath(PackPath { pack }): UrlPath<PackPath>,
+) -> Response {
+    let id = pack.trim().to_owned();
     let library = library(&state);
     if let Err(error) = library.can_remove(&id) {
         return match error {
@@ -164,20 +184,20 @@ async fn remove_theme(State(state): State<RouterState>, UrlPath(id): UrlPath<Str
 
 async fn theme_asset(
     State(state): State<RouterState>,
-    UrlPath((id, asset)): UrlPath<(String, String)>,
+    UrlPath(AssetPath { pack, asset }): UrlPath<AssetPath>,
     headers: HeaderMap,
 ) -> Response {
     let Some(kind) = Kind::parse(&asset) else {
         return refuse::not_found("asset", &asset);
     };
-    match library(&state).asset(&id, kind) {
+    match library(&state).asset(&pack, kind) {
         Ok(image) => cached(
             image.bytes,
             image.content_type,
             "private, no-cache",
             &headers,
         ),
-        Err(_) => refuse::not_found("theme", &id),
+        Err(_) => refuse::not_found("theme", &pack),
     }
 }
 

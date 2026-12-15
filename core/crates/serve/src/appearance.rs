@@ -637,9 +637,16 @@ async fn import_scene() -> Response {
     )
 }
 
+/// One stored wallpaper off the route, named for what it is: `Path` reads every
+/// parameter the request accumulated, and the settings prefix leaves its own tail.
+#[derive(Debug, Deserialize)]
+struct WallpaperPath {
+    name: String,
+}
+
 async fn get_wallpaper(
     State(state): State<RouterState>,
-    UrlPath(name): UrlPath<String>,
+    UrlPath(WallpaperPath { name }): UrlPath<WallpaperPath>,
 ) -> Response {
     if !safe_asset_name(&name) {
         return refuse::http_error(StatusCode::NOT_FOUND, "no such wallpaper");
