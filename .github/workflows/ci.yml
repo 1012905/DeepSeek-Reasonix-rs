@@ -190,15 +190,17 @@ jobs:
         run: |
           echo "race: retired with the Go tree; no Rust -race equivalent. Disposition: https://github.com/1012905/DeepSeek-Reasonix-rs/blob/main/docs/parity/GO-REMOVAL.md"
 
-  # Retired with the Go tree: the Go SDK stops being published. The per-OS
-  # check names stay as required-context stubs; each leg prints the
-  # disposition and exits 0.
+  # Retired with the Go tree: the Go SDK stops being published. The check names
+  # branch protection still requires stay as stubs; each leg prints the
+  # disposition and exits 0. `sdk (macos-latest)` is not one of them, so it is
+  # not scheduled — as a queued-only leg it was cancelled without ever reaching
+  # a runner, which read as a red pull request (#409).
   sdk:
     if: always()
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:

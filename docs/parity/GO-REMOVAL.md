@@ -65,7 +65,7 @@ when the subject itself is deleted, and the reason is recorded here.
 | `pricecheck` | vendor pages vs `internal/contract/pricing/rates.go` | port to `cargo xtask pricecheck` against `core/crates/contract/src/pricing/rates.rs`; stays out of CI, as today |
 | `make acp-conformance` | drives the Go `bin/reasonix` | repoint at the Rust `target/release/reasonix` binary |
 | `make lint-go`, `lint-install`, `lint-cross`, `lint-update`, `coverage-gate` | Go toolchain | delete the targets; `make lint` becomes `cargo xtask lint` plus clippy |
-| `ci.yml` `sdk (os)` | `sdk/go` | retire with the SDK; the required contexts leave branch protection in the same window |
+| `ci.yml` `sdk (os)` | `sdk/go` | retire with the SDK; only the two required stub names (`sdk (ubuntu-latest)`, `sdk (windows-latest)`) are scheduled now, and both leave branch protection in the same window |
 | `ci.yml` `test-windows-shards`, `race-shards` | Go test shards | retire; no Rust equivalent is claimed (sharding exists to keep 40-minute Go suites under the limit) |
 | CodeQL `go` language | Go | switch the matrix entry to `rust` (`build-mode: none`); keep `javascript-typescript` and `actions` |
 | `deploy-*-worker.yml` | TypeScript workers only | unaffected |
