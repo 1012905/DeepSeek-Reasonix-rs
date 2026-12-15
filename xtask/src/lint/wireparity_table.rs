@@ -924,6 +924,38 @@ pub(crate) const READY: &[ReadyPair] = &[
         reason: "the upload tallies the panel reads beside usage",
         fields: None,
     },
+    // memory panel: GET /memory, /memory/save, /memory/revisions answer these,
+    // and the shell's hand-written mirror is held to the kernel's by name.
+    ReadyPair {
+        go_file: "internal/frontend/serve/memory.go",
+        go_type: "memoryEntry",
+        ts_file: MEMORY,
+        ts_type: "MemoryEntry",
+        rust_file: "core/crates/serve/src/memory.rs",
+        rust_type: "MemoryEntry",
+        reason: "one saved fact as the memory panel reads it",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/frontend/serve/memory.go",
+        go_type: "unreadableMemory",
+        ts_file: MEMORY,
+        ts_type: "UnreadableMemory",
+        rust_file: "core/crates/serve/src/memory.rs",
+        rust_type: "UnreadableMemory",
+        reason: "one fact file that is present but could not be read",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/frontend/serve/memory.go",
+        go_type: "editable",
+        ts_file: MEMORY,
+        ts_type: "MemoryEdit",
+        rust_file: "core/crates/serve/src/memory.rs",
+        rust_type: "MemoryEdit",
+        reason: "what a person may change about a saved fact",
+        fields: None,
+    },
 ];
 
 pub(crate) fn ready_count() -> usize {
@@ -2160,25 +2192,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "MCPInstallResult",
         ts_file: MCP,
         ts_type: "McpInstallResult",
-    },
-    // tail: memory
-    PendingRow {
-        go_file: "internal/frontend/serve/memory.go",
-        go_type: "memoryEntry",
-        ts_file: MEMORY,
-        ts_type: "MemoryEntry",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/memory.go",
-        go_type: "unreadableMemory",
-        ts_file: MEMORY,
-        ts_type: "UnreadableMemory",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/memory.go",
-        go_type: "editable",
-        ts_file: MEMORY,
-        ts_type: "MemoryEdit",
     },
     // tail: model
     PendingRow {
