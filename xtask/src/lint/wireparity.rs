@@ -2,10 +2,15 @@
 //!
 //! Ports `tools/repolint/wireparity.go`. Pairs are declared in
 //! `wireparity_table.rs`, never inferred: a spelling match alone does not make
-//! a mirrored contract. Field names are compared after serde rename /
-//! `rename_all`, not after the Rust or Go identifier. Two directions are
+//! a mirrored contract. Field names are the serialized ones — after serde
+//! `rename` / `rename_all`, at any field visibility, since a private field is
+//! still on the wire — not after the Rust or Go identifier. Two directions are
 //! defects: a field the Rust side sends that the mirror cannot read, and one
 //! the mirror reads that nothing sends.
+//!
+//! A declaration whose wire set is not readable from it (`#[serde(flatten)]`, a
+//! body with no name on the wire) is reported, never passed: an empty set
+//! compared against an empty set is the finding this rule exists to catch.
 //!
 //! The scanner keeps no parser dependency: it reads the declaration's shape
 //! from the source text, the way the Go rule did.
@@ -23,6 +28,39 @@ pub const RULE: &str = "wire-parity";
 struct RustView {
     sends: BTreeSet<String>,
     reads: BTreeSet<String>,
+    line: usize,
+    /// Set when the declaration cannot yield a wire field set at all.
+    blocked: Option<RustBlocked>,
+}
+
+/// Why one Rust declaration has no comparable field set. The gate says so
+/// instead of comparing an empty set, which would read as a pass.
+#[derive(Clone, PartialEq, Debug)]
+enum RustBlocked {
+    /// `#[serde(flatten)]` inlines another type's names; this declaration alone
+    /// does not state the wire set.
+    Flatten(String),
+    /// A tuple or unit struct: no named field to derive a wire name from.
+    NoFields,
+    /// Every declared field is skipped, so no name reaches the wire.
+    NoWireNames,
+}
+
+/// One struct that cannot be compared still owes a reason, not a clean run.
+fn blocked_message(type_name: &str, blocked: &RustBlocked) -> String {
+    match blocked {
+        RustBlocked::Flatten(field) => format!(
+            "{type_name} cannot be compared field-for-field: #[serde(flatten)] on {field:?} \
+             inlines another type's wire names"
+        ),
+        RustBlocked::NoFields => {
+            format!("{type_name} declares no named fields, so this pair compares nothing")
+        }
+        RustBlocked::NoWireNames => format!(
+            "{type_name} declares no field whose name reaches the wire, so this pair \
+             compares nothing"
+        ),
+    }
 }
 
 /// Wire view of one TypeScript declaration.
@@ -41,14 +79,10 @@ fn rust_view(source: &str, type_name: &str) -> Option<RustView> {
     let mut index = 0;
     while index < lines.len() {
         let trimmed = lines[index].trim();
-        if let Some(rest) = trimmed
-            .strip_prefix("pub struct ")
-            .or(trimmed.strip_prefix("struct "))
+        if let Some(ident) = struct_name(trimmed)
+            && ident == type_name
         {
-            let ident = ident_before_brace(rest);
-            if ident == type_name {
-                return parse_rust_struct(&lines, index, &pending_attrs);
-            }
+            return parse_rust_struct(&lines, index, &pending_attrs);
         }
         if trimmed.starts_with("#[") {
             let (block, next) = attr_block(&lines, index);
@@ -95,11 +129,19 @@ fn parse_rust_struct(
     let rename_all = container_attrs
         .iter()
         .find_map(|attr| serde_attr_value(attr, "rename_all"));
-    let mut view = RustView::default();
+    let mut view = RustView {
+        line: header + 1,
+        ..Default::default()
+    };
+    let Some(body) = struct_body_start(lines, header) else {
+        view.blocked = Some(RustBlocked::NoFields);
+        return Some(view);
+    };
     let mut depth = 0;
     let mut started = false;
+    let mut declared = 0usize;
     let mut field_attrs: Vec<String> = Vec::new();
-    let mut i = header;
+    let mut i = body;
     while i < lines.len() {
         let line = lines[i];
         depth += line.matches('{').count();
@@ -115,30 +157,30 @@ fn parse_rust_struct(
             continue;
         }
         if started {
-            if let Some((name, ty)) = split_field(line) {
-                let wire = field_wire_name(&field_attrs, &rename_all, &name);
-                let skip = field_attrs.iter().any(|a| serde_flag(a, "skip"));
-                let skip_ser = field_attrs
-                    .iter()
-                    .any(|a| serde_flag(a, "skip_serializing"));
-                let skip_deser = field_attrs
-                    .iter()
-                    .any(|a| serde_flag(a, "skip_deserializing"));
+            if let Some(name) = split_field(line) {
+                declared += 1;
                 let flattened = field_attrs.iter().any(|a| serde_flag(a, "flatten"));
-                if !skip {
-                    if !skip_ser {
-                        view.sends.insert(wire.clone());
+                // serde's flatten drops the field name from the wire, so the
+                // name is neither sent nor read; the set it stands for is unknown.
+                if flattened {
+                    view.blocked = Some(RustBlocked::Flatten(name));
+                } else {
+                    let wire = field_wire_name(&field_attrs, &rename_all, &name);
+                    let skip = field_attrs.iter().any(|a| serde_flag(a, "skip"));
+                    let skip_ser = field_attrs
+                        .iter()
+                        .any(|a| serde_flag(a, "skip_serializing"));
+                    let skip_deser = field_attrs
+                        .iter()
+                        .any(|a| serde_flag(a, "skip_deserializing"));
+                    if !skip {
+                        if !skip_ser {
+                            view.sends.insert(wire.clone());
+                        }
+                        if !skip_deser {
+                            view.reads.insert(wire);
+                        }
                     }
-                    if !skip_deser {
-                        view.reads.insert(wire);
-                    }
-                }
-                if flattened
-                    && let Some(inner) = inner_type_name(&ty)
-                    && let Some(inner_view) = rust_view(&lines.join("\n"), &inner)
-                {
-                    view.sends.extend(inner_view.sends);
-                    view.reads.extend(inner_view.reads);
                 }
                 field_attrs.clear();
             } else if !trimmed.starts_with("///")
@@ -153,25 +195,75 @@ fn parse_rust_struct(
         }
         i += 1;
     }
+    if view.blocked.is_none() {
+        if declared == 0 {
+            view.blocked = Some(RustBlocked::NoFields);
+        } else if view.sends.is_empty() && view.reads.is_empty() {
+            // Every field is skipped: comparing empty sets would read as a pass.
+            view.blocked = Some(RustBlocked::NoWireNames);
+        }
+    }
     Some(view)
 }
 
-/// Split a field line into identifier and type. Only `pub` fields are on the wire.
-fn split_field(line: &str) -> Option<(String, String)> {
-    let trimmed = line.trim();
-    let body = trimmed.strip_prefix("pub ")?;
-    let colon = body.find(':')?;
-    let raw_name = body[..colon].trim();
+/// The first line at or after `header` that opens the struct body, if the
+/// declaration ends in `;` first it is a tuple or unit struct.
+fn struct_body_start(lines: &[&str], header: usize) -> Option<usize> {
+    for (index, line) in lines.iter().enumerate().skip(header) {
+        let opens_body = match (line.find('{'), line.find(';')) {
+            (Some(_), None) => true,
+            (None, Some(_)) => return None,
+            (Some(brace), Some(semi)) if brace < semi => true,
+            (Some(_), Some(_)) => return None,
+            (None, None) => false,
+        };
+        if opens_body {
+            return Some(index);
+        }
+    }
+    None
+}
+
+/// `pub` / `pub(crate)` / `pub(super)` / `pub(in path)` are all one prefix.
+fn strip_visibility(text: &str) -> &str {
+    let Some(after) = text.strip_prefix("pub") else {
+        return text;
+    };
+    match after.chars().next() {
+        Some('(') => after
+            .find(')')
+            .map_or(text, |end| after[end + 1..].trim_start()),
+        Some(ch) if ch.is_whitespace() => after.trim_start(),
+        _ => text,
+    }
+}
+
+/// The declared name of a struct line, at any visibility.
+fn struct_name(trimmed: &str) -> Option<&str> {
+    let rest = strip_visibility(trimmed).strip_prefix("struct ")?;
+    let ident = ident_before_brace(rest.trim());
+    (!ident.is_empty()).then_some(ident)
+}
+
+/// Split a field declaration into its identifier. Serde puts a private field on
+/// the wire, so visibility never decides what a struct sends.
+fn split_field(line: &str) -> Option<String> {
+    let trimmed = strip_visibility(line.trim());
+    if trimmed.is_empty()
+        || trimmed.starts_with("//")
+        || trimmed.starts_with('#')
+        || trimmed.starts_with('{')
+        || trimmed.starts_with('}')
+    {
+        return None;
+    }
+    let colon = trimmed.find(':')?;
+    let raw_name = trimmed[..colon].trim();
     let name = raw_name.strip_prefix("r#").unwrap_or(raw_name);
     if !is_ident(name) {
         return None;
     }
-    let ty = body[colon + 1..]
-        .trim()
-        .trim_end_matches(',')
-        .trim()
-        .to_string();
-    Some((name.to_string(), ty))
+    Some(name.to_string())
 }
 
 fn is_ident(name: &str) -> bool {
@@ -234,20 +326,6 @@ fn split_top_commas(input: &str) -> Vec<&str> {
     }
     out.push(&input[start..]);
     out
-}
-
-/// Strip one layer of `Option<...>`, `Vec<...>`, `Box<...>` or a reference.
-fn inner_type_name(ty: &str) -> Option<String> {
-    let inner = ty.trim();
-    if let Some(rest) = inner
-        .strip_prefix("Option<")
-        .or_else(|| inner.strip_prefix("Vec<"))
-        .or_else(|| inner.strip_prefix("Box<"))
-        .or_else(|| inner.strip_prefix("Option<"))
-    {
-        return inner_type_name(rest.strip_suffix(')')?);
-    }
-    Some(ident_before_brace(inner).to_string())
 }
 
 fn apply_rename_all(rule: &str, ident: &str) -> String {
@@ -441,6 +519,17 @@ pub fn compare_pair(root: &Path, pair: &PairView) -> Vec<Finding> {
         }
     };
 
+    if let Some(blocked) = &rust.blocked {
+        out.push(Finding {
+            file: pair.rust_file.to_string(),
+            line: rust.line.max(1),
+            rule: RULE,
+            message: blocked_message(pair.rust_type, blocked),
+            weight: 1,
+        });
+        return out;
+    }
+
     let ts_body = match fs::read_to_string(root.join(pair.ts_file)) {
         Ok(body) => body,
         Err(_) => {
@@ -570,10 +659,14 @@ pub struct Node {
     pub read_only: String,
     #[serde(skip_deserializing)]
     pub write_only: String,
-    hidden: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub maybe: Option<String>,
+    hidden_field: String,
+    pub(crate) crate_field: String,
 }
 "#;
         let view = rust_view(source, "Node").expect("Node resolves");
+        assert_eq!(view.blocked, None);
         assert!(view.sends.contains("id"));
         assert!(view.reads.contains("id"));
         assert!(view.sends.contains("parentId"));
@@ -585,7 +678,86 @@ pub struct Node {
         // skip_deserializing: sent by Rust, not accepted on the way in.
         assert!(view.sends.contains("writeOnly"));
         assert!(!view.reads.contains("writeOnly"));
-        assert!(!view.sends.contains("hidden"));
+        // skip_serializing_if: the name is on the wire whenever it is set.
+        assert!(view.sends.contains("maybe"));
+        assert!(view.reads.contains("maybe"));
+        // A private field is still serialized; visibility is not a wire boundary.
+        assert!(view.sends.contains("hiddenField"));
+        assert!(view.sends.contains("crateField"));
+    }
+
+    #[test]
+    fn a_private_field_struct_derives_its_wire_names() {
+        let source = r#"
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HubBody {
+    current: String,
+    stale_pin: bool,
+    published_at: String,
+    has_notes: bool,
+}
+"#;
+        let view = rust_view(source, "HubBody").expect("HubBody resolves");
+        assert_eq!(
+            view.sends,
+            ["current", "stalePin", "publishedAt", "hasNotes"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect()
+        );
+    }
+
+    #[test]
+    fn flattened_and_fieldless_bodies_are_blocked_not_empty() {
+        let flattened = r#"
+#[serde(rename_all = "camelCase")]
+pub struct PackView {
+    #[serde(flatten)]
+    pack: Pack,
+    active: bool,
+}
+"#;
+        let view = rust_view(flattened, "PackView").expect("PackView resolves");
+        assert_eq!(view.blocked, Some(RustBlocked::Flatten("pack".into())));
+        assert!(!view.sends.contains("pack"));
+        assert_eq!(view.line, 3);
+
+        let tuple = "pub struct Wrapper(pub u8);\n";
+        let view = rust_view(tuple, "Wrapper").expect("Wrapper resolves");
+        assert_eq!(view.blocked, Some(RustBlocked::NoFields));
+        assert!(view.sends.is_empty());
+
+        let skipped = r#"
+pub struct Ghost {
+    #[serde(skip)]
+    hidden: String,
+}
+"#;
+        let view = rust_view(skipped, "Ghost").expect("Ghost resolves");
+        assert_eq!(view.blocked, Some(RustBlocked::NoWireNames));
+    }
+
+    #[test]
+    fn lowercase_and_snake_rename_all_apply() {
+        let source = r#"
+#[serde(rename_all = "snake_case")]
+pub struct A {
+    pub field_name: String,
+}
+#[serde(rename_all = "lowercase")]
+struct B {
+    field_name: String,
+}
+#[serde(rename_all = "PascalCase")]
+pub struct C {
+    field_name: String,
+}
+"#;
+        assert!(rust_view(source, "A").unwrap().sends.contains("field_name"));
+        // serde's lowercase rule lowers the name and keeps its separators.
+        assert!(rust_view(source, "B").unwrap().sends.contains("field_name"));
+        assert!(rust_view(source, "C").unwrap().sends.contains("FieldName"));
     }
 
     #[test]
@@ -727,6 +899,85 @@ export interface Outer extends Base {
         assert!(compare_pair(&root, &pair).is_empty());
     }
 
+    /// The Studio hub's shipped shape: every field private, so the old
+    /// extraction saw nothing and reported the mirror's own names as phantoms.
+    #[test]
+    fn the_historical_casing_mismatch_is_caught_both_ways() {
+        let root = fixture_root("casing");
+        write(
+            &root,
+            "rust/hub.rs",
+            "#[derive(Serialize)]\npub struct VersionHubBody {\n    current: String,\n    stale_pin: bool,\n    published_at: String,\n    has_notes: bool,\n}\n",
+        );
+        write(
+            &root,
+            "ts/hub.ts",
+            "export interface VersionHub {\n  current: string;\n  stalePin: boolean;\n  publishedAt: string;\n  hasNotes: boolean;\n}\n",
+        );
+        let pair = pair_for("rust/hub.rs", "VersionHubBody", "ts/hub.ts", "VersionHub");
+        let findings = compare_pair(&root, &pair);
+        for name in ["stale_pin", "published_at", "has_notes"] {
+            assert!(
+                findings
+                    .iter()
+                    .any(|f| f.message.contains(&format!("\"{name}\""))
+                        && f.message.contains("cannot read")),
+                "{name}: {findings:?}"
+            );
+        }
+        for name in ["stalePin", "publishedAt", "hasNotes"] {
+            assert!(
+                findings
+                    .iter()
+                    .any(|f| f.message.contains(&format!("\"{name}\""))
+                        && f.message.contains("never sends")),
+                "{name}: {findings:?}"
+            );
+        }
+    }
+
+    /// A private field the mirror never declares was the silent case: the public
+    /// fields matched, so the pair reported nothing at all.
+    #[test]
+    fn a_private_unread_field_is_reported_where_public_ones_match() {
+        let root = fixture_root("private-silent");
+        write(
+            &root,
+            "rust/hub.rs",
+            "#[serde(rename_all = \"camelCase\")]\npub struct HubBody {\n    pub current: String,\n    stale_pin: bool,\n}\n",
+        );
+        write(
+            &root,
+            "ts/hub.ts",
+            "export interface Hub {\n  current: string;\n}\n",
+        );
+        let pair = pair_for("rust/hub.rs", "HubBody", "ts/hub.ts", "Hub");
+        let findings = compare_pair(&root, &pair);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(findings[0].message.contains("\"stalePin\""));
+        assert!(findings[0].message.contains("cannot read"));
+    }
+
+    #[test]
+    fn a_flattened_pair_reports_instead_of_passing() {
+        let root = fixture_root("flatten");
+        write(
+            &root,
+            "rust/pack.rs",
+            "pub struct PackView {\n    #[serde(flatten)]\n    pack: Pack,\n    active: bool,\n}\n",
+        );
+        write(
+            &root,
+            "ts/pack.ts",
+            "export interface ThemePack {\n  id: string;\n  active: boolean;\n}\n",
+        );
+        let pair = pair_for("rust/pack.rs", "PackView", "ts/pack.ts", "ThemePack");
+        let findings = compare_pair(&root, &pair);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(findings[0].message.contains("cannot be compared"));
+        assert!(findings[0].message.contains("\"pack\""));
+    }
+
     #[test]
     fn missing_ts_type_is_a_finding() {
         let root = fixture_root("missing-ts");
@@ -774,5 +1025,37 @@ export interface Outer extends Base {
             assert!(!pair.ts_file.is_empty());
             assert!(!pair.ts_type.is_empty());
         }
+    }
+
+    /// A READY row the scanner reads as an empty body is the silent pass this
+    /// gate exists to prevent, so the declared table is walked for real.
+    #[test]
+    fn every_ready_pair_reads_a_field_set() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("xtask is a workspace member")
+            .to_path_buf();
+        let mut unread: Vec<String> = Vec::new();
+        for pair in crate::lint::wireparity_table::READY.iter() {
+            let reason = match fs::read_to_string(root.join(pair.rust_file))
+                .ok()
+                .and_then(|source| rust_view(&source, pair.rust_type))
+            {
+                None => format!("{} is not a readable struct", pair.rust_type),
+                Some(view) => match &view.blocked {
+                    Some(blocked) => blocked_message(pair.rust_type, blocked),
+                    None if view.sends.is_empty() && view.reads.is_empty() => {
+                        format!("{} sends and reads no field name", pair.rust_type)
+                    }
+                    None => continue,
+                },
+            };
+            unread.push(format!("{}: {reason}", pair.rust_file));
+        }
+        assert!(
+            unread.is_empty(),
+            "uncompared READY pairs:\n{}",
+            unread.join("\n")
+        );
     }
 }
