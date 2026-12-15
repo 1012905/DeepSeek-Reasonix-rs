@@ -408,7 +408,7 @@ fn route_matches(pattern: &str, path: &str) -> bool {
 }
 
 /// Go `path.Clean("/" + p)`: empty segments and `.` collapse, `..` pops.
-fn clean_path(path: &str) -> String {
+pub(crate) fn clean_path(path: &str) -> String {
     let mut out: Vec<&str> = Vec::new();
     for seg in path.split('/') {
         match seg {
@@ -427,7 +427,7 @@ fn clean_path(path: &str) -> String {
 
 /// Go `hostOnlyRoute`'s prefix step: a pane's request arrives under `/rt/{id}/`
 /// and is judged on the route it names inside that runtime.
-fn without_runtime_prefix(path: &str) -> String {
+pub(crate) fn without_runtime_prefix(path: &str) -> String {
     let Some(rest) = path.strip_prefix("/rt/") else {
         return path.to_owned();
     };

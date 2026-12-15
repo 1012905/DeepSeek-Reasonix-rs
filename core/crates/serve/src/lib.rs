@@ -21,6 +21,7 @@ pub mod gate;
 pub mod guard;
 pub mod history;
 pub mod hook_routes;
+pub mod host_grants;
 pub(crate) mod inbox;
 pub mod inprocess;
 pub mod listen;
@@ -38,8 +39,7 @@ pub mod providers;
 pub mod reach;
 pub mod readmodels;
 pub mod refuse;
-#[cfg(test)]
-mod route_census;
+pub mod route_census;
 pub mod route_proxy;
 pub mod router;
 pub mod session_flags;
@@ -60,6 +60,7 @@ pub mod workspace_list;
 pub use gate::{listen_at, listen_loopback, loopback_origin, parse_listen_addr, to_tokio_listener};
 pub use listen::run_graceful_handler;
 pub use page::find_page;
+pub use route_census::census_mounts;
 
 /// Shared scratch space for tests. Test temp directories live under the
 /// workspace target because the system temp path is denied in some

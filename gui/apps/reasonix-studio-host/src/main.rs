@@ -243,6 +243,8 @@ async fn host_run(
         version: kernel_version().to_owned(),
         install,
         studio_crash_dir: Some(parsed.crash_dir.clone()),
+        // The window asks for its own surfaces (Go `grantHostCapabilities`).
+        grants: reasonix_assembly::host::window_grants(kernel_version()),
     })
     .await
     {

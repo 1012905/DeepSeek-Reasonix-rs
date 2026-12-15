@@ -162,6 +162,9 @@ async fn a_source_saved_through_the_route_moves_an_open_placeholder_onto_the_pro
         hub.clone(),
         reasonix_serve::router::RouterConfig {
             token: "tkn".to_owned(),
+            // The repoint is a window action: the host it stands for opened
+            // the provider surface the save rides.
+            grants: reasonix_serve::host_grants::HostGrants::NONE.allow_provider_edit(),
             ..reasonix_serve::router::RouterConfig::default()
         },
     );
@@ -255,6 +258,9 @@ async fn a_session_opened_after_the_save_lands_on_the_saved_source() {
         hub.clone(),
         reasonix_serve::router::RouterConfig {
             token: "tkn".to_owned(),
+            // The repoint is a window action: the host it stands for opened
+            // the provider surface the save rides.
+            grants: reasonix_serve::host_grants::HostGrants::NONE.allow_provider_edit(),
             ..reasonix_serve::router::RouterConfig::default()
         },
     );

@@ -287,6 +287,9 @@ fn test_router() -> axum::Router {
         })),
         RouterConfig {
             token: "tkn".to_owned(),
+            // Go's probe tests call `AllowProviderEdit` for the same reason:
+            // the surface under test sits behind the host grant.
+            grants: crate::host_grants::HostGrants::NONE.allow_provider_edit(),
             ..RouterConfig::default()
         },
     )
