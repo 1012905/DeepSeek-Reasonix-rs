@@ -1,0 +1,263 @@
+//! What the host opened on behalf of its one local client (Go `hostGrants`,
+//! providers.go:28-34). The five surfaces travel together because they are one
+//! decision — "this server is a window, not a network service" — and the zero
+//! value denies, so a boot that states nothing edits nothing.
+//!
+//! The other half of the model lives in `reach.rs`: the reach tables say which
+//! routes a paired device may knock on, and this says which of them the host
+//! opened at all. A grant is read through `at`, so a device reaching the same
+//! kernel holds none of it whatever the window was granted.
+//!
+//! This slice ports the grant behind Go's eight provider-edit, one
+//! context-window and three MCP handler checks, and no more: Go gates further
+//! families (`boundary.go`, `roles.go`, `tool_settings.go`) whose routes land
+//! with their own slices. The table is declared and verified the way
+//! `route_census.rs` declares the mounted registrations.
+
+use axum::extract::{Request, State};
+use axum::http::StatusCode;
+use axum::middleware::Next;
+use axum::response::Response;
+
+use crate::reach::host_reach;
+use crate::refuse::{MCP_EDITING_DISABLED, PROVIDER_EDITING_DISABLED, Reason, refuse_response};
+
+/// One surface the host may open. Named for the Go field it mirrors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GrantField {
+    /// Go `hostGrants.workspaceSwitch`.
+    WorkspaceSwitch,
+    /// Go `hostGrants.accountAuth`.
+    AccountAuth,
+    /// Go `hostGrants.providerEdit`.
+    ProviderEdit,
+    /// Go `hostGrants.localDesktop`.
+    LocalDesktop,
+    /// Go `hostGrants.installReport`.
+    InstallReport,
+}
+
+/// The surfaces a host opens on behalf of its one local client (Go
+/// `hostGrants`). `Default` is every surface off: a host that never asked, and
+/// every paired device, hold nothing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HostGrants {
+    pub workspace_switch: bool,
+    pub account_auth: bool,
+    pub provider_edit: bool,
+    pub local_desktop: bool,
+    pub install_report: bool,
+}
+
+impl HostGrants {
+    /// The all-denied answer, spelled once so a call site never picks which
+    /// fields to leave out.
+    pub const NONE: Self = Self {
+        workspace_switch: false,
+        account_auth: false,
+        provider_edit: false,
+        local_desktop: false,
+        install_report: false,
+    };
+
+    pub fn allows(self, field: GrantField) -> bool {
+        match field {
+            GrantField::WorkspaceSwitch => self.workspace_switch,
+            GrantField::AccountAuth => self.account_auth,
+            GrantField::ProviderEdit => self.provider_edit,
+            GrantField::LocalDesktop => self.local_desktop,
+            GrantField::InstallReport => self.install_report,
+        }
+    }
+
+    /// Go `Server.AllowWorkspaceSwitch`.
+    pub const fn allow_workspace_switch(mut self) -> Self {
+        self.workspace_switch = true;
+        self
+    }
+
+    /// Go `Server.AllowAccountAuth`.
+    pub const fn allow_account_auth(mut self) -> Self {
+        self.account_auth = true;
+        self
+    }
+
+    /// Go `Server.AllowProviderEdit`: adding a source writes an API key into
+    /// this machine's credential store.
+    pub const fn allow_provider_edit(mut self) -> Self {
+        self.provider_edit = true;
+        self
+    }
+
+    /// Go `Server.AllowLocalDesktop`.
+    pub const fn allow_local_desktop(mut self) -> Self {
+        self.local_desktop = true;
+        self
+    }
+
+    /// Go `Server.AllowMarketInstallReport`.
+    pub const fn allow_market_install_report(mut self) -> Self {
+        self.install_report = true;
+        self
+    }
+
+    /// Go `hostGrants.at` (reach.go:54-58): what this host opened, as seen by
+    /// this request. One condition — a paired device holds none of it, so the
+    /// reach decision stays in `host_reach` and is never re-derived here.
+    pub fn at(self, request: &Request) -> Self {
+        if host_reach(request) {
+            self
+        } else {
+            Self::NONE
+        }
+    }
+}
+
+/// One gated registration: the verb and path, the surface it rides, and the
+/// family code and sentence Go answers with at that handler.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GrantRoute {
+    pub method: &'static str,
+    pub path: &'static str,
+    pub grant: GrantField,
+    pub code: &'static str,
+    pub message: &'static str,
+}
+
+const PROVIDER_DISABLED: &str = "provider editing is not enabled on this server";
+const MCP_FOLLOW_DISABLED: &str = "MCP settings cannot be changed by this client";
+const MCP_SIGNIN_DISABLED: &str = "MCP sign-in is not enabled for this client";
+
+const fn gated(
+    path: &'static str,
+    grant: GrantField,
+    code: &'static str,
+    message: &'static str,
+) -> GrantRoute {
+    GrantRoute {
+        method: "POST",
+        path,
+        grant,
+        code,
+        message,
+    }
+}
+
+/// The routes this build mounts that Go opens only to the window. Declared
+/// rather than inferred: `tests/host_grants.rs::every_grant_row_names_a_mounted_route`
+/// fails a row whose path the census no longer carries, so a renamed route
+/// cannot leave the guard guarding nothing.
+///
+/// Rows Go gates that this kernel has no route for stay out of this table until
+/// their slice lands — an invented path would read as a ported surface.
+pub static GRANT_ROUTES: &[GrantRoute] = &[
+    // providers.go:319 (save), :264 (probe), :397 (remove)
+    gated(
+        "/providers",
+        GrantField::ProviderEdit,
+        PROVIDER_EDITING_DISABLED,
+        PROVIDER_DISABLED,
+    ),
+    gated(
+        "/providers/probe",
+        GrantField::ProviderEdit,
+        PROVIDER_EDITING_DISABLED,
+        PROVIDER_DISABLED,
+    ),
+    gated(
+        "/providers/remove",
+        GrantField::ProviderEdit,
+        PROVIDER_EDITING_DISABLED,
+        PROVIDER_DISABLED,
+    ),
+    // provider_edit.go:24, provider_rename.go:17, provider_presets.go:41
+    gated(
+        "/providers/edit",
+        GrantField::ProviderEdit,
+        PROVIDER_EDITING_DISABLED,
+        PROVIDER_DISABLED,
+    ),
+    gated(
+        "/providers/display-name",
+        GrantField::ProviderEdit,
+        PROVIDER_EDITING_DISABLED,
+        PROVIDER_DISABLED,
+    ),
+    gated(
+        "/providers/presets/install",
+        GrantField::ProviderEdit,
+        PROVIDER_EDITING_DISABLED,
+        PROVIDER_DISABLED,
+    ),
+    // provider_check.go:92 and provider_health.go:20
+    gated(
+        "/providers/check",
+        GrantField::ProviderEdit,
+        PROVIDER_EDITING_DISABLED,
+        PROVIDER_DISABLED,
+    ),
+    gated(
+        "/providers/health/settings",
+        GrantField::ProviderEdit,
+        PROVIDER_EDITING_DISABLED,
+        PROVIDER_DISABLED,
+    ),
+    // context_window.go:51 gates on providerEdit and spells the provider code.
+    gated(
+        "/context/window",
+        GrantField::ProviderEdit,
+        PROVIDER_EDITING_DISABLED,
+        PROVIDER_DISABLED,
+    ),
+    // mcp_follow.go:16
+    gated(
+        "/mcp/follow",
+        GrantField::ProviderEdit,
+        MCP_EDITING_DISABLED,
+        MCP_FOLLOW_DISABLED,
+    ),
+    // mcp_signin.go:35, :54
+    gated(
+        "/mcp/signin",
+        GrantField::ProviderEdit,
+        MCP_EDITING_DISABLED,
+        MCP_SIGNIN_DISABLED,
+    ),
+    gated(
+        "/mcp/upgrade",
+        GrantField::ProviderEdit,
+        MCP_EDITING_DISABLED,
+        MCP_SIGNIN_DISABLED,
+    ),
+];
+
+/// Go `refuse(w, 403, code, msg, nil)`: a grant site sends no params, because
+/// there is nothing the caller could act on beyond the code.
+fn grant_refusal(row: &GrantRoute) -> Response {
+    refuse_response(StatusCode::FORBIDDEN, &Reason::new(row.code, row.message))
+}
+
+/// The check every Go gated handler opens with, mounted once over the table so
+/// each route in it — and every row added later — inherits the judgement.
+///
+/// Mounted innermost on purpose: Go's check lives inside the handler, so a
+/// device the reach tables already turn away keeps answering its reach code.
+/// The runtime prefix is cut first because Go's pane mux dispatches into the
+/// same handler, which carries the same check.
+pub(crate) async fn grant_gate_middleware(
+    State(state): State<crate::router::RouterState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let path =
+        crate::reach::without_runtime_prefix(&crate::reach::clean_path(request.uri().path()));
+    let method = request.method().as_str();
+    if let Some(row) = GRANT_ROUTES
+        .iter()
+        .find(|row| row.method == method && row.path == path)
+        && !state.grants.at(&request).allows(row.grant)
+    {
+        return grant_refusal(row);
+    }
+    next.run(request).await
+}

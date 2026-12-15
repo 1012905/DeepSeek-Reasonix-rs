@@ -196,6 +196,9 @@ impl PlaceholderHost {
             RouterConfig {
                 token: "tkn".to_owned(),
                 config_path: Some(tmp.path().join("config.toml")),
+                // These tests drive the writes behind the host grant, so the
+                // host they stand for is one that opened it.
+                grants: crate::host_grants::HostGrants::NONE.allow_provider_edit(),
                 ..RouterConfig::default()
             },
         );

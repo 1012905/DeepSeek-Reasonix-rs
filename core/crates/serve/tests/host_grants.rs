@@ -1,0 +1,197 @@
+//! The host-grant guard through the production router: what the window opened
+//! for itself, and what a paired device never holds. Go models this with
+//! `hostGrants` (providers.go:28-34) read through `at` (reach.go:54-58), so a
+//! device reaching the same kernel answers 403 whatever the host was granted.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::Method;
+use axum::http::header::{CONTENT_TYPE, COOKIE};
+use reasonix_serve::gate::TOKEN_COOKIE;
+use reasonix_serve::host_grants::{GRANT_ROUTES, HostGrants};
+use reasonix_serve::refuse::{MCP_EDITING_DISABLED, PROVIDER_EDITING_DISABLED};
+use reasonix_serve::router::{RouterConfig, build_router};
+use reasonix_session::hub::{Hub, HubPaths};
+use tempfile::TempDir;
+use tower::ServiceExt as _;
+
+fn scratch(name: &str) -> TempDir {
+    let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../target/test-tmp");
+    std::fs::create_dir_all(&base).expect("create test-tmp base");
+    tempfile::Builder::new()
+        .prefix(name)
+        .tempdir_in(&base)
+        .expect("create grant test temp dir")
+}
+
+struct Surface {
+    app: Router,
+    config: PathBuf,
+    _scratch: TempDir,
+}
+
+/// A hub whose config file the provider routes write through, seeded with bytes
+/// a refusal must leave alone.
+fn surface(name: &str, grants: HostGrants) -> Surface {
+    let scratch = scratch(name);
+    let config = scratch.path().join("config.toml");
+    std::fs::write(&config, "# seeded\n").expect("seed the config");
+    let app = build_router(
+        Arc::new(Hub::new(HubPaths {
+            state_root: scratch.path().to_path_buf(),
+        })),
+        RouterConfig {
+            token: "tkn".to_owned(),
+            config_path: Some(config.clone()),
+            grants,
+            ..RouterConfig::default()
+        },
+    );
+    Surface {
+        app,
+        config,
+        _scratch: scratch,
+    }
+}
+
+async fn post(app: &Router, path: &str, body: &str, device: bool) -> (u16, serde_json::Value) {
+    let mut request = axum::extract::Request::builder()
+        .method(Method::POST)
+        .uri(path)
+        .header(COOKIE, format!("{TOKEN_COOKIE}=tkn"))
+        .header(CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_owned()))
+        .expect("static request");
+    if device {
+        reasonix_serve::reach::mark_device_reach(&mut request, "d1", 1);
+    }
+    let response = app.clone().oneshot(request).await.expect("router call");
+    let status = response.status().as_u16();
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .expect("body reads");
+    (status, serde_json::from_slice(&bytes).unwrap_or_default())
+}
+
+fn config_bytes(path: &Path) -> Vec<u8> {
+    std::fs::read(path).expect("config reads")
+}
+
+const DRAFT: &str = r#"{"name":"deepseek","kind":"openai","baseUrl":"https://api.deepseek.com","models":["flash"],"default":"flash"}"#;
+
+/// The hole this lane closes: `POST /providers` answered any caller that passed
+/// the loopback gate, where Go refuses a paired device with 403.
+#[tokio::test]
+async fn a_paired_device_holds_none_of_the_windows_provider_grant() {
+    let host = surface("grants-device", HostGrants::NONE.allow_provider_edit());
+    let before = config_bytes(&host.config);
+
+    let (status, json) = post(&host.app, "/providers", DRAFT, true).await;
+    assert_eq!(status, 403, "{json}");
+    assert_eq!(json["code"], PROVIDER_EDITING_DISABLED);
+    // The pane port dispatches into the same handler, so it carries the check.
+    let (prefixed, _) = post(&host.app, "/rt/r1/providers", DRAFT, true).await;
+    assert_eq!(prefixed, 403, "the runtime-prefixed twin answered anyway");
+    assert!(
+        json.get("params").is_none(),
+        "Go sends no params at a grant site (fail.go:18-30): {json}"
+    );
+    assert_eq!(
+        config_bytes(&host.config),
+        before,
+        "a refused save wrote the source it was naming"
+    );
+}
+
+/// The same request from the window, on the same granted host, is the answer
+/// the shell already reads: the source is saved and the config carries it.
+#[tokio::test]
+async fn the_window_that_was_granted_provider_edit_still_saves() {
+    let host = surface("grants-window", HostGrants::NONE.allow_provider_edit());
+
+    let (status, json) = post(&host.app, "/providers", DRAFT, false).await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json["name"], "deepseek");
+    assert!(
+        String::from_utf8_lossy(&config_bytes(&host.config)).contains("deepseek"),
+        "the granted save wrote nothing"
+    );
+}
+
+/// Fail-closed is not device-only: a host that granted nothing refuses its own
+/// window too, so an unwired boot never becomes an open editor.
+#[tokio::test]
+async fn an_ungranted_host_refuses_its_own_window() {
+    let host = surface("grants-default", HostGrants::default());
+    let (status, json) = post(&host.app, "/providers", DRAFT, false).await;
+    assert_eq!(status, 403, "{json}");
+    assert_eq!(json["code"], PROVIDER_EDITING_DISABLED);
+    assert_eq!(
+        config_bytes(&host.config),
+        b"# seeded\n",
+        "a refused save wrote the source it was naming"
+    );
+}
+
+/// One row per code beyond `/providers`: the provider code on a route Go gates
+/// with `providerEdit` but spells at its own site (context_window.go:52), and
+/// the MCP code on the sign-in family (mcp_follow.go:17).
+#[tokio::test]
+async fn each_family_code_refuses_the_window_it_was_not_opened_for() {
+    let host = surface("grants-codes", HostGrants::default());
+    let (status, json) = post(&host.app, "/context/window", r#"{"window":1000}"#, false).await;
+    assert_eq!(status, 403, "{json}");
+    assert_eq!(json["code"], PROVIDER_EDITING_DISABLED);
+
+    let (status, json) = post(&host.app, "/mcp/follow", r#"{"name":"x"}"#, false).await;
+    assert_eq!(status, 403, "{json}");
+    assert_eq!(json["code"], MCP_EDITING_DISABLED);
+}
+
+/// A declared table is only a gate while its rows are live: every row names a
+/// method/path this build actually mounts, or the guard protects nothing.
+#[test]
+fn every_grant_row_names_a_mounted_route() {
+    assert_eq!(GRANT_ROUTES.len(), 12);
+    for row in GRANT_ROUTES {
+        assert!(
+            reasonix_serve::census_mounts(row.method, row.path),
+            "grant row {} {} is not in the route census",
+            row.method,
+            row.path
+        );
+        assert_eq!(
+            row.grant,
+            reasonix_serve::host_grants::GrantField::ProviderEdit,
+            "{} {} is gated on another field than this port opened",
+            row.method,
+            row.path
+        );
+    }
+}
+
+/// The guard keys on the method as well as the path, and it never widens: a
+/// read the grant table does not name stays open on an ungranted host.
+#[tokio::test]
+async fn the_guard_never_widens_past_the_table() {
+    let host = surface("grants-untouched", HostGrants::default());
+
+    let builder = axum::extract::Request::builder()
+        .method(Method::GET)
+        .uri("/providers")
+        .header(COOKIE, format!("{TOKEN_COOKIE}=tkn"));
+    let response = host
+        .app
+        .clone()
+        .oneshot(builder.body(Body::empty()).expect("static request"))
+        .await
+        .expect("router call");
+    assert_eq!(response.status(), 200);
+
+    // A wrong verb on a table path is still the router's own 405, not a 403.
+    let (status, json) = post(&host.app, "/providers/protocols", "{}", false).await;
+    assert_eq!(status, 405, "{json}");
+}

@@ -11,7 +11,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use reasonix_assembly::host::{self, BootError, HostBootOptions};
+use reasonix_assembly::host::{self, BootError, HostBootOptions, HostGrants};
 use reasonix_cli::{BuildInfo, HostFrontend, ServeAuth, ServeOptions};
 
 /// The binary's host: boots the assembly composition for `serve`/`web`.
@@ -77,6 +77,9 @@ pub(crate) async fn run_serve(
         // A terminal launch has no shell-owned logs folder, so the logs route
         // refuses the question by name.
         studio_crash_dir: None,
+        // `reasonix serve` is a networked host: it opens no editing surface
+        // (Go's serve_frontend.go grants nothing either).
+        grants: HostGrants::NONE,
     })
     .await
     {

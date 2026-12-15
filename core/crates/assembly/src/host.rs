@@ -10,6 +10,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use reasonix_agent::approval::Policy;
 use reasonix_serve as serve;
+// The hub's grant type, named here so a host binary asks without reaching past
+// the composition root (ADR-0001 key choice 3).
+pub use reasonix_serve::host_grants::HostGrants;
 use reasonix_session::hub::{Hub, HubPaths};
 use sha2::{Digest, Sha256};
 
@@ -78,6 +81,27 @@ pub struct HostBootOptions {
     /// `None` for a launch with no window around it, which the route then
     /// refuses by name.
     pub studio_crash_dir: Option<PathBuf>,
+    /// What this launch opens for its own window (Go `grantHostCapabilities`).
+    /// `HostGrants::NONE` is the serve-CLI shape: a networked host edits
+    /// nothing, and a paired device holds none of it whichever way this reads.
+    pub grants: HostGrants,
+}
+
+/// Go `grantHostCapabilities` (cmd/reasonix-studio-host/main.go:617-626): the
+/// one non-test grant site. The window's only client is the person in front of
+/// it, so provider keys and the account token are local decisions; a
+/// development build grants the market-install report to nobody.
+pub fn window_grants(version: &str) -> HostGrants {
+    let grants = HostGrants::NONE
+        .allow_workspace_switch()
+        .allow_account_auth()
+        .allow_provider_edit()
+        .allow_local_desktop();
+    if crate::host_telemetry::release_version(version) {
+        grants.allow_market_install_report()
+    } else {
+        grants
+    }
 }
 
 /// The install a launch may update (host.md §6.6): the build the shell stated
@@ -544,6 +568,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
             mcp: Some(mcp_runtime),
             studio_crash_dir: opts.studio_crash_dir.clone(),
             usage: None,
+            grants: opts.grants,
         },
         opts.token_mode,
     );

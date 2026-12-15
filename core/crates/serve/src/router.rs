@@ -83,6 +83,10 @@ pub struct RouterConfig {
     /// rollup cache from `config_binding`, so a test's temp home is the one
     /// `/usage` answers from.
     pub usage: Option<Arc<crate::usage::UsageSource>>,
+    /// What this launch opened for its own window (Go `Server.grants`).
+    /// `Default` grants nothing: only a host that asks gets an editor, and a
+    /// paired device holds none of it either way.
+    pub grants: crate::host_grants::HostGrants,
 }
 
 impl std::fmt::Debug for RouterConfig {
@@ -129,6 +133,9 @@ pub(crate) struct RouterState {
     pub(crate) studio_crash_dir: Option<PathBuf>,
     /// The stats root and its rollup projection, which the usage family reads.
     pub(crate) usage: Arc<crate::usage::UsageSource>,
+    /// The surfaces this launch opened for its own window; a paired device
+    /// reads none of them through `HostGrants::at`.
+    pub(crate) grants: crate::host_grants::HostGrants,
 }
 
 /// One wire log per open runtime (Go `Server.wire`): the writer remembers what
@@ -151,8 +158,8 @@ impl WireLogs {
 /// Assembles the hub router with the Go middleware order, outermost first:
 /// loopback gate -> log -> auth -> hostGuard -> withPage -> csrfGuard ->
 /// mutationGate -> watchTreeWrites -> hostOnly(hostMux, mux) ->
-/// refuseDeviceBeforeForwarding -> routes, with the panic catch (OPT-003)
-/// wrapped around everything net/http would have recovered.
+/// refuseDeviceBeforeForwarding -> grantGate -> routes, with the panic catch
+/// (OPT-003) wrapped around everything net/http would have recovered.
 pub fn build_router(hub: Arc<Hub>, cfg: RouterConfig) -> Router {
     build_router_with_token_mode(hub, cfg, false)
 }
@@ -250,6 +257,7 @@ pub(crate) fn build_router_with_auth(
         mcp: cfg.mcp.clone(),
         studio_crash_dir: cfg.studio_crash_dir.clone(),
         usage,
+        grants: cfg.grants,
     };
 
     let mut routes = Router::new()
@@ -342,6 +350,12 @@ pub(crate) fn build_router_with_auth(
     }
 
     let routes = routes
+        // Go's grant check lives inside each handler, so this is the innermost
+        // layer: a device the reach tables turn away still answers its 404.
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            crate::host_grants::grant_gate_middleware,
+        ))
         // Go's handlers each open with `refuseDevice`, and the proxy in front
         // of a remote pane repeats it; this table guard is the one place every
         // mounted and future handler inherits the same judgement.

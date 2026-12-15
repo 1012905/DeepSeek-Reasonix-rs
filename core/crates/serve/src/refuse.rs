@@ -112,6 +112,12 @@ pub const DEVICE_NOT_A_DEVICE: &str = "device.not_a_device";
 /// stayed behind.
 pub const PROVIDER_ACTIVATION_FAILED: &str = "provider.activation_failed";
 
+/// The host-grant refusals (providers.go:265, context_window.go:52,
+/// mcp_follow.go:17, mcp_signin.go:36): the surface exists and this client was
+/// never opened it. Sent with no params, as every Go grant site does.
+pub const PROVIDER_EDITING_DISABLED: &str = "provider.editing_disabled";
+pub const MCP_EDITING_DISABLED: &str = "mcp.editing_disabled";
+
 /// The wire log's coverage read failed (wirelog.go:82). Not "the session has
 /// no frames": that answer is a claim, and a log this handler could not read
 /// supports none.

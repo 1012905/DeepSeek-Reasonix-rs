@@ -627,6 +627,15 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
     },
 ];
 
+/// Whether the census declares this method on this path. A caller that holds a
+/// declared table of its own — the host-grant table — reads it here rather than
+/// trusting a path someone remembered to update.
+pub fn census_mounts(method: &str, path: &str) -> bool {
+    CENSUS
+        .iter()
+        .any(|entry| entry.path == path && entry.methods.contains(&method))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
