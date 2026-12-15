@@ -27,6 +27,13 @@ pub const MODEL_NOT_DECISION: &str = "model.not_decision_source";
 pub const SESSION_BUSY: &str = "busy.session_running";
 pub const SESSION_BAD_NAME: &str = "session.bad_name";
 pub const SESSION_BAD_PATH: &str = "session.bad_path";
+/// A transcript this hub does not list under a remembered workspace, so
+/// nothing here vouches for writing its sidecar (hub_tree.go:224).
+pub const SESSION_OUTSIDE_WORKSPACE: &str = "session.outside_workspace";
+/// A runtime still holds the conversation and the hub cannot prove its turn
+/// is idle (hub_tree.go:186); Go adds `params {n}`, which the shell's
+/// sentence has no placeholder for.
+pub const SESSION_RUNNING: &str = "session.running";
 pub const SESSION_PATH_UNREADABLE: &str = "session.path_unreadable";
 pub const SESSION_UNKNOWN: &str = "session.unknown";
 pub const SESSION_REPLAY_LIMIT: &str = "session.replay_limit";
@@ -500,6 +507,35 @@ pub fn bad_content_type() -> Response {
         StatusCode::UNSUPPORTED_MEDIA_TYPE,
         &Reason::new(BAD_CONTENT_TYPE, "the body must be application/json"),
     )
+}
+
+/// Reads a JSON body leniently: unknown fields are ignored and trailing bytes
+/// after the first value are dropped, which is what a bare Go
+/// `json.NewDecoder(..).Decode(..)` does. The tree-family handlers the desktop
+/// window drives were written against that decoder, so they keep it; every
+/// other route uses `decode_body`, which refuses an unknown field.
+#[allow(clippy::result_large_err)] // the refusal is a response, not a boxed error
+pub(crate) async fn read_lenient<T: serde::de::DeserializeOwned>(
+    request: axum::extract::Request,
+) -> Result<T, axum::response::Response> {
+    read_lenient_bounded(request, BODY_LIMIT).await
+}
+
+/// `read_lenient` with the caller's own byte cap, for a body Go bounds wider
+/// than the common 64KiB (`http.MaxBytesReader` at `hub_tree.go:241`).
+#[allow(clippy::result_large_err)]
+pub(crate) async fn read_lenient_bounded<T: serde::de::DeserializeOwned>(
+    request: axum::extract::Request,
+    limit: usize,
+) -> Result<T, axum::response::Response> {
+    let Ok(raw) = axum::body::to_bytes(request.into_body(), limit).await else {
+        return Err(bad_body());
+    };
+    let mut de = serde_json::Deserializer::from_slice(&raw);
+    match serde_ignored::deserialize(&mut de, |_| {}).ok() {
+        Some(body) => Ok(body),
+        None => Err(bad_body()),
+    }
 }
 
 /// Reads a JSON body under the 64KiB cap (OPT-004: the stream itself is
