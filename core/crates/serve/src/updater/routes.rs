@@ -207,7 +207,7 @@ fn mode_refusal(error: &ModeError) -> Response {
         ModeError::Save(reasonix_config::SaveError::LoadedFromUnparsed { path, message }) => {
             refuse_response(
                 StatusCode::CONFLICT,
-                &Reason::new("config.unparsed", message.clone()).with_param("path", path.clone()),
+                &Reason::unparsed_config(path, message),
             )
         }
         ModeError::Save(reasonix_config::SaveError::EmptyPath) => refuse_response(

@@ -29,8 +29,8 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use reasonix_config::{
-    Config, RootEnv, SaveError, TEXT_SIZE_MAX, TEXT_SIZE_MIN, WIDTH_PERCENT_MAX, WIDTH_PERCENT_MIN,
-    WallpaperSection, ZOOM_MAX, ZOOM_MIN,
+    Config, RootEnv, SaveError, TEXT_SIZE_MAX, TEXT_SIZE_MIN, UnparsedFile, WIDTH_PERCENT_MAX,
+    WIDTH_PERCENT_MIN, WallpaperSection, ZOOM_MAX, ZOOM_MIN,
 };
 
 use crate::refuse::{self, Reason, RefuseError};
@@ -417,9 +417,9 @@ async fn wrong_method() -> Response {
 
 async fn get_appearance(State(state): State<RouterState>) -> Response {
     let config = Config::load_for_edit(&state.appearance.config_path);
-    if config.unparsed().is_some() {
-        return refuse::http_error(
-            StatusCode::CONFLICT,
+    if let Some(unparsed) = config.unparsed() {
+        return unparsed_guard(
+            unparsed,
             "the appearance cannot be read until the config file is fixed",
         );
     }
@@ -447,9 +447,9 @@ async fn save_appearance(State(state): State<RouterState>, request: Request) -> 
 
     let _guard = state.appearance.write_lock();
     let mut config = Config::load_for_edit(&state.appearance.config_path);
-    if config.unparsed().is_some() {
-        return refuse::http_error(
-            StatusCode::CONFLICT,
+    if let Some(unparsed) = config.unparsed() {
+        return unparsed_guard(
+            unparsed,
             "the appearance cannot be saved until the config file is fixed",
         );
     }
@@ -577,9 +577,9 @@ async fn upload_wallpaper(
 
     let _guard = state.appearance.write_lock();
     let mut config = Config::load_for_edit(&state.appearance.config_path);
-    if config.unparsed().is_some() {
-        return refuse::http_error(
-            StatusCode::CONFLICT,
+    if let Some(unparsed) = config.unparsed() {
+        return unparsed_guard(
+            unparsed,
             "the wallpaper cannot be saved until the config file is fixed",
         );
     }
@@ -609,9 +609,9 @@ async fn upload_wallpaper(
 async fn delete_wallpaper(State(state): State<RouterState>) -> Response {
     let _guard = state.appearance.write_lock();
     let mut config = Config::load_for_edit(&state.appearance.config_path);
-    if config.unparsed().is_some() {
-        return refuse::http_error(
-            StatusCode::CONFLICT,
+    if let Some(unparsed) = config.unparsed() {
+        return unparsed_guard(
+            unparsed,
             "the wallpaper cannot be cleared until the config file is fixed",
         );
     }
@@ -738,14 +738,34 @@ fn wallpaper_too_large() -> Response {
 
 pub(crate) fn save_failed(error: &reasonix_config::SaveError) -> Response {
     match error {
-        reasonix_config::SaveError::LoadedFromUnparsed { message, .. } => {
-            refuse::write_err(StatusCode::CONFLICT, &RefuseError::Plain(message.clone()))
+        reasonix_config::SaveError::LoadedFromUnparsed { path, message } => {
+            refuse::refuse_response(
+                StatusCode::CONFLICT,
+                &Reason::unparsed_config(path, message),
+            )
         }
         other => refuse::http_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             &format!("save appearance: {other}"),
         ),
     }
+}
+
+/// A config the loader could not read is 409 `config.unparsed` with the file's
+/// own coordinates, the same refusal `write_err` says elsewhere; `panel` is the
+/// thing this route cannot do until the file is fixed.
+fn unparsed_guard(unparsed: &UnparsedFile, panel: &str) -> Response {
+    refuse::write_err(
+        StatusCode::CONFLICT,
+        &RefuseError::UnparsedConfig {
+            path: unparsed.path.clone(),
+            line: unparsed.line as i64,
+            excerpt: unparsed.excerpt.clone(),
+            repair: unparsed.repair.clone(),
+            recovered: unparsed.recovered.clone(),
+            message: panel.to_owned(),
+        },
+    )
 }
 
 #[cfg(test)]

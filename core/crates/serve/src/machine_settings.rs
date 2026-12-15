@@ -318,9 +318,9 @@ async fn set_model(State(state): State<RouterState>, request: Request<Body>) -> 
 
 fn save_refusal(error: &SaveError) -> Response {
     match error {
-        SaveError::LoadedFromUnparsed { message, .. } => refuse_response(
+        SaveError::LoadedFromUnparsed { path, message } => refuse_response(
             StatusCode::CONFLICT,
-            &Reason::new("config.unparsed", message.clone()),
+            &Reason::unparsed_config(path, message),
         ),
         SaveError::EmptyPath => refuse_response(
             StatusCode::NOT_IMPLEMENTED,
@@ -488,5 +488,30 @@ models = ["m"]
     fn a_welcomed_config_reads_as_seen() {
         let (_tmp, path) = temp_config("[desktop]\nwelcomed = true\n");
         assert!(welcomed(&Config::load_for_edit(&path)));
+    }
+
+    /// The save error names the file the loader could not read, and that is the
+    /// field the shell's `config.unparsed` sentence interpolates; the position
+    /// the error does not carry stays unwritten rather than invented.
+    #[tokio::test]
+    async fn a_save_the_unparsed_config_refuses_names_that_file() {
+        let (_tmp, path) = temp_config("default_model = [");
+        let mut config = Config::load_for_edit(&path);
+        config.desktop.welcomed = true;
+        let error = config
+            .save_to_in(&reasonix_config::RootEnv::default(), &path)
+            .expect_err("a recovered config must not overwrite the file");
+        let response = save_refusal(&error);
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .expect("refusal body");
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["code"], "config.unparsed");
+        assert_eq!(json["params"]["path"], path.to_string_lossy().as_ref());
+        assert!(
+            json["error"].as_str().unwrap().contains("does not parse"),
+            "the account says what is wrong with the file: {json}"
+        );
     }
 }

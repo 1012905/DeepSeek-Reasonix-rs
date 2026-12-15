@@ -437,6 +437,24 @@ async fn a_wrong_method_is_the_typed_envelope() {
     assert_eq!(body["code"], "request.method_not_allowed");
 }
 
+/// The theme route saves through the appearance family's one writer, so the
+/// save's own unparsed refusal has to reach the shell as the same code.
+#[tokio::test]
+async fn a_theme_the_unparsed_config_would_not_take_names_the_file() {
+    let surface = surface_with("language = \"en\"\n[desktop\nzoom = 1.1\n");
+    let (status, body) = answer(&surface.router, post("/themes", br#"{"id":""}"#.to_vec())).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["code"], "config.unparsed");
+    assert_eq!(
+        body["params"]["path"],
+        surface.config_path.to_string_lossy().as_ref()
+    );
+    assert!(
+        body["error"].as_str().unwrap().contains("does not parse"),
+        "the account says what is wrong with the file: {body}"
+    );
+}
+
 #[tokio::test]
 async fn the_theme_routes_keep_the_hub_auth_and_reach_status() {
     let surface = surface_with("");
