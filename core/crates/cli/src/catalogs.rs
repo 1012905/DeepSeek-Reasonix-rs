@@ -94,11 +94,7 @@ fn history_roots(flags: &ParsedFlags, binding: &RootEnv) -> Vec<historycatalog::
 
 fn usage(flags: &ParsedFlags, binding: &RootEnv) -> (String, String, i32) {
     let cache = binding.dir(RootId::Cache).to_string_lossy().into_owned();
-    let stats = binding
-        .dir(RootId::State)
-        .join("stats")
-        .to_string_lossy()
-        .into_owned();
+    let stats = binding.stats_dir().to_string_lossy().into_owned();
     let options = usagecatalog::Options {
         cache_dir: cache,
         ..usagecatalog::Options::default()

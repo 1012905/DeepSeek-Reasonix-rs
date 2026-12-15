@@ -467,6 +467,17 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["POST"],
         path: "/context/window",
     },
+    // usage: what this machine spent (hub_settings.go:7-8)
+    CensusEntry {
+        family: "usage",
+        methods: &["GET"],
+        path: "/usage",
+    },
+    CensusEntry {
+        family: "usage",
+        methods: &["GET"],
+        path: "/usage/upload",
+    },
     // wire log: trajectory replay + extension surfaces
     CensusEntry {
         family: "wirelog",
@@ -619,7 +630,7 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: seventeen families, ninety-three mounted
+        // The matrix this wave freezes: eighteen families, ninety-five mounted
         // registrations. New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -640,6 +651,7 @@ mod tests {
                 ("tree", 6),
                 ("trust", 1),
                 ("update", 8),
+                ("usage", 2),
                 ("wirelog", 2),
             ]
         );

@@ -304,6 +304,16 @@ impl RootEnv {
         root.join("repair").join("config.toml.last-known-good")
     }
 
+    /// The usage store this binding resolves to (paths.go StatsDir):
+    /// `<state root>/stats`, holding the daily records and their upload tallies.
+    pub fn stats_dir(&self) -> PathBuf {
+        let root = self.dir(RootId::State);
+        if root.as_os_str().is_empty() {
+            return PathBuf::new();
+        }
+        root.join("stats")
+    }
+
     /// What holds a root in place before the configuration is read.
     fn pinned_root_dir(&self, root: &StorageRoot) -> PathBuf {
         if root.id == RootId::Home && !self.stated_home.as_os_str().is_empty() {
@@ -814,6 +824,22 @@ mod tests {
         assert_eq!(
             binding.dir(RootId::Cache),
             PathBuf::from("/custom/rs-home/cache")
+        );
+    }
+
+    #[test]
+    fn the_stats_dir_is_the_state_roots_usage_child() {
+        // paths.go StatsDir: the usage store is a child of the state root, so a
+        // moved state root moves the day files and their tallies with it.
+        let home = binding(&[("REASONIX_RS_HOME", "/custom/rs-home")]);
+        assert_eq!(home.stats_dir(), PathBuf::from("/custom/rs-home/stats"));
+        let mut storage = BTreeMap::new();
+        storage.insert("state".to_owned(), "/moved/state".to_owned());
+        assert_eq!(
+            binding(&[("REASONIX_RS_HOME", "/home/u/.reasonix")])
+                .with_storage(&storage)
+                .stats_dir(),
+            PathBuf::from("/moved/state/stats")
         );
     }
 

@@ -138,6 +138,9 @@ mod tests {
         "/update/cancel",
         "/update/restart",
         "/update/health",
+        // Machine-level usage reads (usage.go).
+        "/usage",
+        "/usage/upload",
     ];
 
     /// Proxy prefixes frozen stale by contract §6 / §8.1: no kernel route in

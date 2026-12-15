@@ -21,7 +21,7 @@ use reasonix_contract::provider::{Answers, answers_for_kind, url_host};
 
 use crate::providers::listing::{ModelPriceView, slot_has_key};
 use crate::refuse::{self, MODEL_DECISION_ONLY, Reason, SETTINGS_UNKNOWN_MODEL, refuse_response};
-use crate::router::{RouterState, write_json};
+use crate::router::{RouterState, query_value, write_json};
 
 pub(crate) fn machine_settings_routes() -> Router<RouterState> {
     Router::new()
@@ -147,17 +147,6 @@ fn scope_of(raw: &str) -> Option<Option<Answers>> {
         "all" => Some(None),
         _ => None,
     }
-}
-
-/// The one query key this route reads, taken off the raw string so a malformed
-/// query answers the typed refusal rather than an extractor rejection.
-fn query_value(raw: Option<&str>, key: &str) -> String {
-    raw.unwrap_or_default()
-        .split('&')
-        .filter_map(|pair| pair.split_once('='))
-        .find(|(name, _)| *name == key)
-        .map(|(_, value)| value.to_owned())
-        .unwrap_or_default()
 }
 
 async fn models(State(state): State<RouterState>, RawQuery(query): RawQuery) -> Response {

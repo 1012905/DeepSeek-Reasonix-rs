@@ -543,6 +543,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
             extensions_reload: None,
             mcp: Some(mcp_runtime),
             studio_crash_dir: opts.studio_crash_dir.clone(),
+            usage: None,
         },
         opts.token_mode,
     );

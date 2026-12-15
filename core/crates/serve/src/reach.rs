@@ -571,6 +571,23 @@ mod tests {
     }
 
     #[test]
+    fn the_usage_reads_stay_on_the_kernel_mux() {
+        // Go registers GET /usage and GET /usage/upload in
+        // `registerMachineSettingsRoutes` (hub_settings.go:6-7), the server's own
+        // mux and never `hostMux`/`hostOnlyRoutes`, so a paired device reads them.
+        for path in ["/usage", "/usage/upload"] {
+            assert!(
+                !host_only_route(&Method::GET, path),
+                "{path} is not a host-only route"
+            );
+            assert!(
+                !window_route(&Method::GET, path),
+                "{path} is not the window's own"
+            );
+        }
+    }
+
+    #[test]
     fn matching_judges_structure_not_spelling() {
         // HEAD is the GET it stands for; a wildcard takes one non-empty
         // segment; a longer path is a different route.
