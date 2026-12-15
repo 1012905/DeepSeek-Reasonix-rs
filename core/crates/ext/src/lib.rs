@@ -59,6 +59,7 @@ pub mod scope_resources;
 pub mod session;
 pub mod sessionstate;
 pub mod sidecar;
+pub mod skill;
 pub mod snapshot;
 pub mod source;
 pub mod stability;
