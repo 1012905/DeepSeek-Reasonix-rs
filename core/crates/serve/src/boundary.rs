@@ -41,6 +41,12 @@ pub(crate) fn boundary_routes() -> Router<RouterState> {
                 .post(save_default_mode)
                 .fallback(wrong_method),
         )
+        .route(
+            "/subagent-claims",
+            get(read_subagent_claims)
+                .post(save_subagent_claims)
+                .fallback(wrong_method),
+        )
 }
 
 async fn wrong_method() -> Response {
@@ -167,5 +173,63 @@ async fn save_default_mode(State(state): State<RouterState>, request: Request) -
     match config.save_to_in(binding, path) {
         Ok(()) => write_json(&default_mode_view(&config, path)),
         Err(error) => save_refusal(refuse::DEFAULT_MODE_SAVE_FAILED, &error),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// /subagent-claims (Go boundary.go:29-30, subagent_claims.go)
+// ---------------------------------------------------------------------------
+
+/// What the pane reads (Go `control.SubagentClaimsSettings`): how a sub-agent
+/// that declared no `write_paths` holds its claim, and the file that says so.
+#[derive(Serialize)]
+struct SubagentClaimsView {
+    optimistic: bool,
+    path: String,
+}
+
+/// Go `config.SubagentClaimsOptimistic` / `WriteLeaseOptimistic`: the one word
+/// that reads as optimistic, matched the way the setters spell it.
+fn claims_optimistic(raw: &str) -> bool {
+    raw.trim().eq_ignore_ascii_case("optimistic")
+}
+
+fn subagent_claims_view(config: &Config, path: &Path) -> SubagentClaimsView {
+    SubagentClaimsView {
+        optimistic: claims_optimistic(&config.agent.subagent_claims),
+        path: path.to_string_lossy().into_owned(),
+    }
+}
+
+async fn read_subagent_claims(State(state): State<RouterState>) -> Response {
+    let (path, _) = state.appearance.config_target();
+    write_json(&subagent_claims_view(&Config::load_for_edit(path), path))
+}
+
+/// Go `saveSubagentClaimsSettings` (boundary.go:215-225) decodes `*bool`, so an
+/// absent field is a refusal rather than the strict default.
+#[derive(Deserialize)]
+struct SubagentClaimsBody {
+    optimistic: Option<bool>,
+}
+
+async fn save_subagent_claims(State(state): State<RouterState>, request: Request) -> Response {
+    let body: SubagentClaimsBody = match read_lenient_bounded(request, BODY_LIMIT).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let Some(optimistic) = body.optimistic else {
+        return refuse_response(
+            StatusCode::BAD_REQUEST,
+            &Reason::new(refuse::SUBAGENT_CLAIMS_NO_CHOICE, "optimistic is required"),
+        );
+    };
+    let (path, binding) = state.appearance.config_target();
+    let _guard = state.appearance.write_lock();
+    let mut config = Config::load_for_edit(path);
+    config.set_subagent_claims(optimistic);
+    match config.save_to_in(binding, path) {
+        Ok(()) => write_json(&subagent_claims_view(&config, path)),
+        Err(error) => save_refusal(refuse::SUBAGENT_CLAIMS_SAVE_FAILED, &error),
     }
 }

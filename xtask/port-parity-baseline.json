@@ -151,7 +151,6 @@
     "/storage",
     "/storage/move",
     "/storage/plan",
-    "/subagent-claims",
     "/subagents",
     "/subagents/:param/transcript",
     "/surfaces",

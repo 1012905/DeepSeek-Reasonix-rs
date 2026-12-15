@@ -23,7 +23,7 @@ use axum::response::Response;
 use crate::reach::host_reach;
 use crate::refuse::{
     DEFAULT_MODE_EDITING_DISABLED, MCP_EDITING_DISABLED, PLAN_APPROVAL_EDITING_DISABLED,
-    PROVIDER_EDITING_DISABLED, Reason, refuse_response,
+    PROVIDER_EDITING_DISABLED, Reason, SUBAGENT_CLAIMS_EDITING_DISABLED, refuse_response,
 };
 
 /// One surface the host may open. Named for the Go field it mirrors.
@@ -133,6 +133,7 @@ const MCP_FOLLOW_DISABLED: &str = "MCP settings cannot be changed by this client
 const MCP_SIGNIN_DISABLED: &str = "MCP sign-in is not enabled for this client";
 const PLAN_APPROVAL_DISABLED: &str = "plan-approval editing is not enabled on this server";
 const DEFAULT_MODE_DISABLED: &str = "default-mode editing is not enabled on this server";
+const SUBAGENT_CLAIMS_DISABLED: &str = "sub-agent claim editing is not enabled on this server";
 
 const fn gated(
     path: &'static str,
@@ -250,6 +251,14 @@ pub static GRANT_ROUTES: &[GrantRoute] = &[
         GrantField::ProviderEdit,
         DEFAULT_MODE_EDITING_DISABLED,
         DEFAULT_MODE_DISABLED,
+    ),
+    // boundary.go:211 gates on providerEdit: optimistic lets sub-agents write
+    // beside each other without a fence.
+    gated(
+        "/subagent-claims",
+        GrantField::ProviderEdit,
+        SUBAGENT_CLAIMS_EDITING_DISABLED,
+        SUBAGENT_CLAIMS_DISABLED,
     ),
 ];
 
