@@ -333,6 +333,7 @@ fn render_agent_delta(buf: &mut String, c: &AgentSection, d: &AgentSection) {
     render_agent_prompt_delta(&mut section, c, d);
     render_agent_model_delta(&mut section, c, d);
     render_agent_subagent_delta(&mut section, c, d);
+    render_agent_boundary_delta(&mut section, c, d);
     if c.output_style != d.output_style && !c.output_style.is_empty() {
         section.push_str(&format!(
             "output_style = {}\n",
@@ -423,6 +424,31 @@ fn render_agent_subagent_delta(section: &mut String, c: &AgentSection, d: &Agent
     }
     if c.max_subagent_depth != d.max_subagent_depth {
         section.push_str(&format!("max_subagent_depth = {}\n", c.max_subagent_depth));
+    }
+}
+
+/// The `[agent]` keys the settings panes own (render.go:188-192,
+/// goal_auto_retry.go:21). A pane that loads its key but does not render it here
+/// answers a save with a file the next read contradicts.
+fn render_agent_boundary_delta(section: &mut String, c: &AgentSection, d: &AgentSection) {
+    for (value, default, key) in [
+        (&c.plan_approval, &d.plan_approval, "plan_approval"),
+        (&c.default_mode, &d.default_mode, "default_mode"),
+        (&c.subagent_claims, &d.subagent_claims, "subagent_claims"),
+        (&c.write_lease, &d.write_lease, "write_lease"),
+    ] {
+        if !value.is_empty() && value != default {
+            section.push_str(&format!("{key} = {}\n", quote_toml_string(value.as_str())));
+        }
+    }
+    if c.write_lease_max_wait_minutes != d.write_lease_max_wait_minutes {
+        section.push_str(&format!(
+            "write_lease_max_wait_minutes = {}\n",
+            c.write_lease_max_wait_minutes
+        ));
+    }
+    if c.goal_auto_retry != d.goal_auto_retry {
+        section.push_str(&format!("goal_auto_retry = {}\n", c.goal_auto_retry));
     }
 }
 
@@ -1197,6 +1223,15 @@ pub fn render_toml_for_scope(
     if !delta.is_empty() && scope == RenderScope::Project {
         out.push_str(&delta);
     }
+    // The user body above is written family by family, and `[agent]`, `[tools]`
+    // and `[permissions]` were never among the families it writes: a pane that
+    // sets one of them saved a file the next read contradicted. Go's user
+    // render carries all three (render.go:188-192).
+    if scope != RenderScope::Project {
+        render_agent_delta(&mut out, &c.agent, &defaults.agent);
+        render_tools_delta(&mut out, &c.tools, &defaults.tools);
+        render_permissions_delta(&mut out, &c.permissions, &defaults.permissions);
+    }
     out
 }
 
@@ -1568,6 +1603,42 @@ mod tests {
         assert_eq!(RenderScope::parse("USER"), RenderScope::User);
         assert_eq!(RenderScope::parse("project"), RenderScope::Project);
         assert_eq!(RenderScope::parse("remote"), RenderScope::Full);
+    }
+
+    #[test]
+    fn a_pane_setting_reaches_the_file_and_its_default_does_not() {
+        let mut changed = Config::default();
+        changed.agent.plan_approval = "auto".to_owned();
+        changed.agent.default_mode = "plan".to_owned();
+        changed.agent.write_lease = "strict".to_owned();
+        changed.agent.subagent_claims = "strict".to_owned();
+        changed.agent.write_lease_max_wait_minutes = 120;
+        changed.agent.goal_auto_retry = 2;
+        let body = render_toml_for_scope(&changed, RenderScope::User, "x");
+        for line in [
+            "plan_approval = \"auto\"",
+            "default_mode = \"plan\"",
+            "write_lease = \"strict\"",
+            "subagent_claims = \"strict\"",
+            "write_lease_max_wait_minutes = 120",
+            "goal_auto_retry = 2",
+        ] {
+            assert!(body.contains(line), "missing {line} in\n{body}");
+        }
+
+        let untouched = render_toml_for_scope(&Config::default(), RenderScope::User, "x");
+        for key in [
+            "plan_approval",
+            "default_mode",
+            "write_lease",
+            "subagent_claims",
+            "goal_auto_retry",
+        ] {
+            assert!(
+                !untouched.contains(&format!("{key} =")),
+                "a default was written for {key}"
+            );
+        }
     }
 
     #[test]
