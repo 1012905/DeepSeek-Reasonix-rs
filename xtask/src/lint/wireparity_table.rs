@@ -73,6 +73,7 @@ const NETWORK: &str = "gui/desktop-tauri/src/port/network.ts";
 const SKILL: &str = "gui/desktop-tauri/src/port/skill.ts";
 const STORAGE: &str = "gui/desktop-tauri/src/port/storage.ts";
 const USAGE: &str = "gui/desktop-tauri/src/port/usage.ts";
+const KERNEL_I18N: &str = "gui/desktop-tauri/src/i18n/kernel.ts";
 
 /// Pairs the gate enforces field-for-field today.
 pub(crate) const READY: &[ReadyPair] = &[
@@ -759,6 +760,87 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Capacity",
         reason: "queue byte/item budget",
         fields: Some(&["items", "maxItems", "bytes", "maxBytes"]),
+    },
+    // studio versions wire
+    ReadyPair {
+        go_file: "internal/platform/update/hub.go",
+        go_type: "VersionHub",
+        ts_file: VERSION,
+        ts_type: "VersionHub",
+        rust_file: "core/crates/serve/src/updater/mod.rs",
+        rust_type: "VersionHubBody",
+        reason: "the hub answer, every field private on the wire struct",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/platform/update/hub.go",
+        go_type: "VersionEntry",
+        ts_file: VERSION,
+        ts_type: "VersionEntry",
+        rust_file: "core/crates/serve/src/updater/mod.rs",
+        rust_type: "VersionEntryBody",
+        reason: "one release row",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/platform/update/hub.go",
+        go_type: "WithdrawnNote",
+        ts_file: VERSION,
+        ts_type: "WithdrawnNote",
+        rust_file: "core/crates/serve/src/updater/mod.rs",
+        rust_type: "WithdrawnBody",
+        reason: "the running release was pulled",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/platform/update/notes.go",
+        go_type: "VersionNotes",
+        ts_file: VERSION,
+        ts_type: "VersionNotes",
+        rust_file: "core/crates/serve/src/updater/mod.rs",
+        rust_type: "VersionNotesBody",
+        reason: "one release's notes",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/platform/update/progress.go",
+        go_type: "Progress",
+        ts_file: VERSION,
+        ts_type: "UpdateProgress",
+        rust_file: "core/crates/serve/src/updater/mod.rs",
+        rust_type: "UpdateProgressBody",
+        reason: "one report from an install in flight",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/frontend/serve/studio_logs.go",
+        go_type: "studioLogs",
+        ts_file: VERSION,
+        ts_type: "StudioLogs",
+        rust_file: "core/crates/serve/src/studio_logs.rs",
+        rust_type: "StudioLogs",
+        reason: "where this install keeps its logs",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/frontend/serve/studio_logs.go",
+        go_type: "studioCrashes",
+        ts_file: VERSION,
+        ts_type: "StudioCrash",
+        rust_file: "core/crates/serve/src/studio_logs.rs",
+        rust_type: "StudioCrash",
+        reason: "one crash file the kernel left",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/frontend/serve/fail.go",
+        go_type: "Reason",
+        ts_file: KERNEL_I18N,
+        ts_type: "Reason",
+        rust_file: "core/crates/serve/src/refuse.rs",
+        rust_type: "Reason",
+        reason: "the refusal envelope every frontend says from",
+        fields: None,
     },
 ];
 
@@ -1447,48 +1529,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "DecisionOption",
         ts_file: SESSION,
         ts_type: "DecisionOption",
-    },
-    PendingRow {
-        go_file: "internal/platform/update/progress.go",
-        go_type: "Progress",
-        ts_file: VERSION,
-        ts_type: "UpdateProgress",
-    },
-    PendingRow {
-        go_file: "internal/platform/update/hub.go",
-        go_type: "VersionEntry",
-        ts_file: VERSION,
-        ts_type: "VersionEntry",
-    },
-    PendingRow {
-        go_file: "internal/platform/update/hub.go",
-        go_type: "VersionHub",
-        ts_file: VERSION,
-        ts_type: "VersionHub",
-    },
-    PendingRow {
-        go_file: "internal/platform/update/hub.go",
-        go_type: "WithdrawnNote",
-        ts_file: VERSION,
-        ts_type: "WithdrawnNote",
-    },
-    PendingRow {
-        go_file: "internal/platform/update/notes.go",
-        go_type: "VersionNotes",
-        ts_file: VERSION,
-        ts_type: "VersionNotes",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/studio_logs.go",
-        go_type: "studioLogs",
-        ts_file: VERSION,
-        ts_type: "StudioLogs",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/studio_logs.go",
-        go_type: "studioCrashes",
-        ts_file: VERSION,
-        ts_type: "StudioCrash",
     },
     PendingRow {
         go_file: "internal/frontend/serve/providers.go",

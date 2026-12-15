@@ -34,7 +34,7 @@ pub const RULES: &[&str] = &[
 ];
 
 /// Mirrors repolint's Finding: one unit of recorded debt.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Finding {
     pub file: String,
     pub line: usize,
