@@ -83,6 +83,9 @@ mod tests {
         "/default-model",
         // The boundary panes (boundary.go), one `[agent]` key each.
         "/plan-approval",
+        "/default-mode",
+        "/subagent-claims",
+        "/write-lease",
         "/config-import/sources",
         "/config-import/plan",
         "/config-import/run",

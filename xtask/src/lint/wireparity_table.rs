@@ -37,6 +37,7 @@ const WIRE: &str = "gui/desktop-tauri/src/port/wire.ts";
 const PORT: &str = "gui/desktop-tauri/src/port/port.ts";
 const LEASE: &str = "gui/desktop-tauri/src/port/workspace_lease.ts";
 const BOUNDARY: &str = "gui/desktop-tauri/src/port/boundary.ts";
+const BOUNDARY_RS: &str = "core/crates/serve/src/boundary.rs";
 const REMOTE: &str = "gui/desktop-tauri/src/port/remote.ts";
 const SESSION: &str = "gui/desktop-tauri/src/port/session.ts";
 const SUBAGENT: &str = "gui/desktop-tauri/src/port/subagent.ts";
@@ -956,6 +957,47 @@ pub(crate) const READY: &[ReadyPair] = &[
         reason: "what a person may change about a saved fact",
         fields: None,
     },
+    // the `[agent]` boundary panes (serve/boundary.rs), one read view each
+    ReadyPair {
+        go_file: "internal/session/control/plan_approval_settings.go",
+        go_type: "PlanApprovalSettings",
+        ts_file: BOUNDARY,
+        ts_type: "PlanApprovalSettings",
+        rust_file: BOUNDARY_RS,
+        rust_type: "PlanApprovalView",
+        reason: "whether a submitted plan runs without the click",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/session/control/default_mode_settings.go",
+        go_type: "DefaultModeSettings",
+        ts_file: BOUNDARY,
+        ts_type: "DefaultModeSettings",
+        rust_file: BOUNDARY_RS,
+        rust_type: "DefaultModeView",
+        reason: "whether a new conversation starts in plan mode",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/session/control/subagent_claims.go",
+        go_type: "SubagentClaimsSettings",
+        ts_file: BOUNDARY,
+        ts_type: "SubagentClaimsSettings",
+        rust_file: BOUNDARY_RS,
+        rust_type: "SubagentClaimsView",
+        reason: "how a sub-agent without write_paths holds its claim",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/session/control/write_lease_settings.go",
+        go_type: "WriteLeaseSettings",
+        ts_file: BOUNDARY,
+        ts_type: "WriteLeaseSettings",
+        rust_file: BOUNDARY_RS,
+        rust_type: "WriteLeaseView",
+        reason: "the lease word and the wait that bounds it",
+        fields: None,
+    },
 ];
 
 pub(crate) fn ready_count() -> usize {
@@ -1289,30 +1331,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "BrowserToolsSettings",
         ts_file: BOUNDARY,
         ts_type: "BrowserToolsSettings",
-    },
-    PendingRow {
-        go_file: "internal/session/control/subagent_claims.go",
-        go_type: "SubagentClaimsSettings",
-        ts_file: BOUNDARY,
-        ts_type: "SubagentClaimsSettings",
-    },
-    PendingRow {
-        go_file: "internal/session/control/write_lease_settings.go",
-        go_type: "WriteLeaseSettings",
-        ts_file: BOUNDARY,
-        ts_type: "WriteLeaseSettings",
-    },
-    PendingRow {
-        go_file: "internal/session/control/plan_approval_settings.go",
-        go_type: "PlanApprovalSettings",
-        ts_file: BOUNDARY,
-        ts_type: "PlanApprovalSettings",
-    },
-    PendingRow {
-        go_file: "internal/session/control/default_mode_settings.go",
-        go_type: "DefaultModeSettings",
-        ts_file: BOUNDARY,
-        ts_type: "DefaultModeSettings",
     },
     PendingRow {
         go_file: "internal/session/control/present_files_settings.go",

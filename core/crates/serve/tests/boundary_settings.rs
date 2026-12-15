@@ -18,7 +18,10 @@ use reasonix_serve::gate::TOKEN_COOKIE;
 use reasonix_serve::host_grants::HostGrants;
 use reasonix_serve::reach::mark_device_reach;
 use reasonix_serve::refuse::{
-    BAD_BODY, METHOD_NOT_ALLOWED, PLAN_APPROVAL_EDITING_DISABLED, PLAN_APPROVAL_NO_CHOICE,
+    BAD_BODY, DEFAULT_MODE_EDITING_DISABLED, DEFAULT_MODE_NO_CHOICE, METHOD_NOT_ALLOWED,
+    PLAN_APPROVAL_EDITING_DISABLED, PLAN_APPROVAL_NO_CHOICE, SUBAGENT_CLAIMS_EDITING_DISABLED,
+    SUBAGENT_CLAIMS_NO_CHOICE, WRITE_LEASE_BAD_WAIT, WRITE_LEASE_EDITING_DISABLED,
+    WRITE_LEASE_NO_CHOICE,
 };
 use reasonix_serve::router::{RouterConfig, build_router};
 use reasonix_session::hub::{Hub, HubPaths};
@@ -334,4 +337,343 @@ async fn a_verb_the_pane_does_not_drive_answers_the_typed_method_refusal() {
     let (status, json) = call(&host.app, Method::DELETE, "/plan-approval", "", false).await;
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{json}");
     assert_eq!(json["code"], METHOD_NOT_ALLOWED);
+}
+
+/// Go `defaultModeSettings` (default_mode_settings.go:8-10) answers the file's
+/// word and the file: `[agent] default_mode = "plan"` is the only spelling that
+/// reads as plan, and nothing else — not a project file — sets it.
+#[tokio::test]
+async fn the_default_mode_read_answers_the_file_behind_the_flag() {
+    let host = surface(
+        "default-mode-read",
+        "[agent]\ndefault_mode = \"plan\"\n",
+        HostGrants::NONE.allow_provider_edit(),
+    );
+    let (status, json) = call(&host.app, Method::GET, "/default-mode", "", false).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["plan"], true);
+    assert_eq!(json["path"], host.config.to_string_lossy().as_ref());
+
+    let unconfigured = surface("default-mode-read-other", "[agent]\n", HostGrants::NONE);
+    let (_, json) = call(&unconfigured.app, Method::GET, "/default-mode", "", false).await;
+    assert_eq!(
+        json["plan"], false,
+        "a file that never named the mode starts normal: {json}"
+    );
+}
+
+/// A granted write stores the word and the response is what the file now says
+/// (default_mode_settings.go:31-35); back at `normal` the key leaves the file,
+/// the same way the plan-approval default does.
+#[tokio::test]
+async fn a_default_mode_write_lands_in_the_user_file_and_reads_back() {
+    let host = surface(
+        "default-mode-write",
+        "",
+        HostGrants::NONE.allow_provider_edit(),
+    );
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/default-mode",
+        r#"{"plan":true}"#,
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["plan"], true);
+    assert!(
+        written(&host.config).contains(r#"default_mode = "plan""#),
+        "the write did not reach the file: {}",
+        written(&host.config)
+    );
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/default-mode",
+        r#"{"plan":false}"#,
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["plan"], false);
+    assert!(
+        !written(&host.config).contains("default_mode ="),
+        "the default is not a stored choice: {}",
+        written(&host.config)
+    );
+    let (status, json) = call(&host.app, Method::GET, "/default-mode", "", false).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["plan"], false);
+}
+
+/// An absent `plan` is refused before the file is opened (Go's nil pointer at
+/// default_mode_settings.go:27-30), and a paired device gets the grant refusal
+/// with no params (:16-19), writing nothing either way.
+#[tokio::test]
+async fn a_default_mode_body_that_named_nothing_is_refused_and_writes_nothing() {
+    let host = surface(
+        "default-mode-no-choice",
+        "[agent]\ndefault_mode = \"plan\"\n",
+        HostGrants::NONE.allow_provider_edit(),
+    );
+    let before = written(&host.config);
+
+    let (status, json) = call(&host.app, Method::POST, "/default-mode", "{}", false).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
+    assert_eq!(json["code"], DEFAULT_MODE_NO_CHOICE);
+    assert_eq!(json["error"], "plan is required");
+    assert!(json.get("params").is_none(), "Go sends no params: {json}");
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/default-mode",
+        r#"{"plan":false}"#,
+        true,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{json}");
+    assert_eq!(json["code"], DEFAULT_MODE_EDITING_DISABLED);
+    assert!(
+        json.get("params").is_none(),
+        "Go sends no params at a grant site: {json}"
+    );
+    assert_eq!(
+        written(&host.config),
+        before,
+        "a refused write moved the mode"
+    );
+
+    let (status, json) = call(&host.app, Method::DELETE, "/default-mode", "", false).await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{json}");
+    assert_eq!(json["code"], METHOD_NOT_ALLOWED);
+}
+
+/// Go `subagentClaimsSettings` (subagent_claims.go:14-17) answers the file's
+/// word: only `optimistic` reads as optimistic, so a stored `strict` and an
+/// unset key are both the fence.
+#[tokio::test]
+async fn the_subagent_claims_read_answers_the_word_in_the_file() {
+    let host = surface(
+        "claims-read",
+        "[agent]\nsubagent_claims = \"optimistic\"\n",
+        HostGrants::NONE.allow_provider_edit(),
+    );
+    let (status, json) = call(&host.app, Method::GET, "/subagent-claims", "", false).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["optimistic"], true);
+    assert_eq!(json["path"], host.config.to_string_lossy().as_ref());
+
+    let strict = surface(
+        "claims-read-strict",
+        "[agent]\nsubagent_claims = \"strict\"\n",
+        HostGrants::NONE,
+    );
+    let (_, json) = call(&strict.app, Method::GET, "/subagent-claims", "", false).await;
+    assert_eq!(json["optimistic"], false, "{json}");
+
+    let unconfigured = surface("claims-read-default", "", HostGrants::NONE);
+    let (_, json) = call(
+        &unconfigured.app,
+        Method::GET,
+        "/subagent-claims",
+        "",
+        false,
+    )
+    .await;
+    assert_eq!(
+        json["optimistic"], true,
+        "the built-in is optimistic, not the setter's `strict`: {json}"
+    );
+}
+
+/// A granted write stores its word and answers the file (boundary.go:230-234);
+/// `strict` is a stored choice, not the default, so it stays in the file.
+#[tokio::test]
+async fn a_subagent_claims_write_lands_in_the_user_file_and_reads_back() {
+    let host = surface("claims-write", "", HostGrants::NONE.allow_provider_edit());
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/subagent-claims",
+        r#"{"optimistic":false}"#,
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["optimistic"], false);
+    assert!(
+        written(&host.config).contains(r#"subagent_claims = "strict""#),
+        "the write did not reach the file: {}",
+        written(&host.config)
+    );
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/subagent-claims",
+        r#"{"optimistic":true}"#,
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["optimistic"], true);
+    assert!(
+        !written(&host.config).contains("subagent_claims"),
+        "the default is not a stored choice: {}",
+        written(&host.config)
+    );
+}
+
+/// The two refusals Go has at this site (boundary.go:212, :223): an ungranted
+/// caller, and a body that named nothing. Neither writes the file.
+#[tokio::test]
+async fn a_subagent_claims_write_refuses_an_ungranted_host_and_an_empty_body() {
+    let host = surface(
+        "claims-refuse",
+        "[agent]\nsubagent_claims = \"strict\"\n",
+        HostGrants::NONE.allow_provider_edit(),
+    );
+    let before = written(&host.config);
+
+    let (status, json) = call(&host.app, Method::POST, "/subagent-claims", "{}", false).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
+    assert_eq!(json["code"], SUBAGENT_CLAIMS_NO_CHOICE);
+    assert_eq!(json["error"], "optimistic is required");
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/subagent-claims",
+        r#"{"optimistic":true}"#,
+        true,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{json}");
+    assert_eq!(json["code"], SUBAGENT_CLAIMS_EDITING_DISABLED);
+    assert!(
+        json.get("params").is_none(),
+        "Go sends no params at a grant site: {json}"
+    );
+    assert_eq!(written(&host.config), before, "a refused write moved it");
+}
+
+/// Go `writeLeaseSettings` (write_lease_settings.go:21-25) answers both values
+/// at once: the claim word and the wait in whole minutes, where 0 means the
+/// write waits as long as the turn lasts.
+#[tokio::test]
+async fn the_write_lease_read_answers_both_values_the_pane_edits() {
+    let host = surface(
+        "lease-read",
+        "[agent]\nwrite_lease = \"strict\"\nwrite_lease_max_wait_minutes = 45\n",
+        HostGrants::NONE.allow_provider_edit(),
+    );
+    let (status, json) = call(&host.app, Method::GET, "/write-lease", "", false).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["optimistic"], false);
+    assert_eq!(json["maxWaitMinutes"], 45);
+    assert_eq!(json["path"], host.config.to_string_lossy().as_ref());
+
+    let unconfigured = surface("lease-read-default", "", HostGrants::NONE);
+    let (_, json) = call(&unconfigured.app, Method::GET, "/write-lease", "", false).await;
+    assert_eq!(
+        json["optimistic"], true,
+        "the built-in is optimistic: {json}"
+    );
+    assert_eq!(json["maxWaitMinutes"], 0, "no stored limit: {json}");
+}
+
+/// One body, either field (boundary.go:251-271): the wait moves without the
+/// word and leaves it as the file had it, and both values back at their
+/// defaults leave the file rather than naming the defaults.
+#[tokio::test]
+async fn a_write_lease_body_may_name_either_value_or_both() {
+    let host = surface(
+        "lease-write",
+        "[agent]\nwrite_lease = \"strict\"\n",
+        HostGrants::NONE.allow_provider_edit(),
+    );
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/write-lease",
+        r#"{"maxWaitMinutes":45}"#,
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["optimistic"], false, "the word was not named: {json}");
+    assert_eq!(json["maxWaitMinutes"], 45);
+    assert!(
+        written(&host.config).contains("write_lease_max_wait_minutes = 45"),
+        "the wait did not reach the file: {}",
+        written(&host.config)
+    );
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/write-lease",
+        r#"{"optimistic":true,"maxWaitMinutes":0}"#,
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["optimistic"], true);
+    assert_eq!(json["maxWaitMinutes"], 0);
+    let file = written(&host.config);
+    assert!(
+        !file.contains("write_lease"),
+        "both values are back at their defaults: {file}"
+    );
+}
+
+/// Go's two body refusals (:259-266): naming nothing is not a save, and a
+/// negative wait is refused rather than clamped into the file. An ungranted
+/// caller gets the grant code before either check runs.
+#[tokio::test]
+async fn a_write_lease_body_refuses_no_choice_and_a_negative_wait() {
+    let host = surface(
+        "lease-refuse",
+        "[agent]\nwrite_lease_max_wait_minutes = 30\n",
+        HostGrants::NONE.allow_provider_edit(),
+    );
+    let before = written(&host.config);
+
+    let (status, json) = call(&host.app, Method::POST, "/write-lease", "{}", false).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
+    assert_eq!(json["code"], WRITE_LEASE_NO_CHOICE);
+    assert_eq!(json["error"], "optimistic or maxWaitMinutes is required");
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/write-lease",
+        r#"{"maxWaitMinutes":-1}"#,
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
+    assert_eq!(json["code"], WRITE_LEASE_BAD_WAIT);
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/write-lease",
+        r#"{"optimistic":false}"#,
+        true,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{json}");
+    assert_eq!(json["code"], WRITE_LEASE_EDITING_DISABLED);
+    assert_eq!(
+        written(&host.config),
+        before,
+        "a refused write moved the lease"
+    );
 }
