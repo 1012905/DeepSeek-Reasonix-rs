@@ -16,11 +16,14 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use serde::{Deserialize, Serialize};
 
-use reasonix_config::{Config, ProviderEntry, SaveError};
+use reasonix_config::{Config, ProviderEntry};
 use reasonix_contract::provider::{Answers, answers_for_kind, url_host};
 
 use crate::providers::listing::{ModelPriceView, slot_has_key};
-use crate::refuse::{self, MODEL_DECISION_ONLY, Reason, SETTINGS_UNKNOWN_MODEL, refuse_response};
+use crate::refuse::{
+    self, MODEL_DECISION_ONLY, Reason, SETTINGS_SAVE_FAILED, SETTINGS_UNKNOWN_MODEL,
+    refuse_response, save_refusal,
+};
 use crate::router::{RouterState, query_value, write_json};
 
 pub(crate) fn machine_settings_routes() -> Router<RouterState> {
@@ -80,7 +83,7 @@ async fn mark_welcomed(State(state): State<RouterState>, _request: Request<Body>
     config.desktop.welcomed = true;
     match config.save_to_in(binding, path) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(error) => save_refusal(&error),
+        Err(error) => save_refusal(SETTINGS_SAVE_FAILED, &error),
     }
 }
 
@@ -297,35 +300,7 @@ async fn set_model(State(state): State<RouterState>, request: Request<Body>) -> 
     config.default_model = format!("{}/{}", entry.name, entry.model);
     match config.save_to_in(binding, path) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(error) => save_refusal(&error),
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Refusals
-// ---------------------------------------------------------------------------
-
-fn save_refusal(error: &SaveError) -> Response {
-    match error {
-        SaveError::LoadedFromUnparsed { path, message } => refuse_response(
-            StatusCode::CONFLICT,
-            &Reason::unparsed_config(path, message),
-        ),
-        SaveError::EmptyPath => refuse_response(
-            StatusCode::NOT_IMPLEMENTED,
-            &Reason::new(
-                "settings.config_unavailable",
-                "no writable user config resolved in this profile",
-            ),
-        ),
-        other => refuse_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &Reason::new(
-                "settings.save_failed",
-                "the user config could not be written",
-            )
-            .with_param("detail", other.to_string()),
-        ),
+        Err(error) => save_refusal(SETTINGS_SAVE_FAILED, &error),
     }
 }
 
@@ -490,7 +465,7 @@ models = ["m"]
         let error = config
             .save_to_in(&reasonix_config::RootEnv::default(), &path)
             .expect_err("a recovered config must not overwrite the file");
-        let response = save_refusal(&error);
+        let response = save_refusal(SETTINGS_SAVE_FAILED, &error);
         assert_eq!(response.status(), StatusCode::CONFLICT);
         let body = axum::body::to_bytes(response.into_body(), 1 << 20)
             .await

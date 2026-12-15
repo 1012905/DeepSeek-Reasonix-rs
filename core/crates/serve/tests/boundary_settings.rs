@@ -1,0 +1,337 @@
+//! The boundary panes against the production router. `/plan-approval` is a
+//! user-config write: the body is small, the file is the state, and the grant
+//! decides who may move it. Each test names the Go line it ports.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::Request;
+use axum::http::Method;
+use axum::http::StatusCode;
+use axum::http::header::{CONTENT_TYPE, COOKIE};
+use reasonix_config::RootEnv;
+use reasonix_config::paths::DirEnv;
+use reasonix_serve::gate::TOKEN_COOKIE;
+use reasonix_serve::host_grants::HostGrants;
+use reasonix_serve::reach::mark_device_reach;
+use reasonix_serve::refuse::{
+    BAD_BODY, METHOD_NOT_ALLOWED, PLAN_APPROVAL_EDITING_DISABLED, PLAN_APPROVAL_NO_CHOICE,
+};
+use reasonix_serve::router::{RouterConfig, build_router};
+use reasonix_session::hub::{Hub, HubPaths};
+use tempfile::TempDir;
+use tower::ServiceExt as _;
+
+const TOKEN: &str = "tkn";
+
+fn scratch(name: &str) -> TempDir {
+    let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../target/test-tmp");
+    std::fs::create_dir_all(&base).expect("create test-tmp base");
+    tempfile::Builder::new()
+        .prefix(name)
+        .tempdir_in(&base)
+        .expect("create boundary test temp dir")
+}
+
+/// A profile whose roots are the temp dir, so a write lands where the test can
+/// read it back instead of in the developer's real user config.
+fn binding(home: &Path) -> RootEnv {
+    let mut vars = BTreeMap::new();
+    #[cfg(windows)]
+    {
+        vars.insert(
+            "USERPROFILE".to_owned(),
+            home.to_string_lossy().into_owned(),
+        );
+        vars.insert(
+            "APPDATA".to_owned(),
+            home.join("config").to_string_lossy().into_owned(),
+        );
+        vars.insert(
+            "LOCALAPPDATA".to_owned(),
+            home.join("cache").to_string_lossy().into_owned(),
+        );
+    }
+    #[cfg(not(windows))]
+    {
+        vars.insert("HOME".to_owned(), home.to_string_lossy().into_owned());
+        vars.insert(
+            "XDG_CONFIG_HOME".to_owned(),
+            home.join("config").to_string_lossy().into_owned(),
+        );
+        vars.insert(
+            "XDG_CACHE_HOME".to_owned(),
+            home.join("cache").to_string_lossy().into_owned(),
+        );
+    }
+    RootEnv {
+        env: DirEnv::with_vars(vars, home.to_path_buf()),
+        stated_home: PathBuf::new(),
+        configured: Vec::new(),
+    }
+}
+
+struct Surface {
+    app: Router,
+    config: PathBuf,
+    _scratch: TempDir,
+}
+
+/// `seed` is the file's bytes before the route touches it; an empty seed leaves
+/// no `[agent]` section, which is the default the pane reads.
+fn surface(name: &str, seed: &str, grants: HostGrants) -> Surface {
+    let scratch = scratch(name);
+    let home = scratch.path().join("home");
+    std::fs::create_dir_all(&home).expect("create home");
+    let binding = binding(&home);
+    let config = binding.user_config_load_path();
+    std::fs::create_dir_all(config.parent().unwrap()).expect("create config dir");
+    std::fs::write(&config, seed).expect("seed the config");
+    let app = build_router(
+        Arc::new(Hub::new(HubPaths {
+            state_root: scratch.path().join("state"),
+        })),
+        RouterConfig {
+            token: TOKEN.to_owned(),
+            config_binding: Some(binding),
+            config_path: Some(config.clone()),
+            grants,
+            ..RouterConfig::default()
+        },
+    );
+    Surface {
+        app,
+        config,
+        _scratch: scratch,
+    }
+}
+
+fn written(path: &Path) -> String {
+    std::fs::read_to_string(path).expect("config reads")
+}
+
+async fn call(
+    app: &Router,
+    method: Method,
+    path: &str,
+    body: &str,
+    device: bool,
+) -> (StatusCode, serde_json::Value) {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header(COOKIE, format!("{TOKEN_COOKIE}={TOKEN}"))
+        .header(CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_owned()))
+        .expect("static request");
+    if device {
+        mark_device_reach(&mut request, "d1", 1);
+    }
+    let response = app.clone().oneshot(request).await.expect("router call");
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .expect("body reads");
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
+    )
+}
+
+/// Go `planApprovalSettings` (plan_approval.go:8-10) answers the file's word and
+/// the file itself: the pane shows where the flag lives.
+#[tokio::test]
+async fn the_read_answers_the_file_and_the_path_behind_the_flag() {
+    let host = surface(
+        "boundary-read",
+        "[agent]\nplan_approval = \"auto\"\n",
+        HostGrants::NONE.allow_provider_edit(),
+    );
+    let (status, json) = call(&host.app, Method::GET, "/plan-approval", "", false).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["auto"], true);
+    assert_eq!(json["path"], host.config.to_string_lossy().as_ref());
+
+    let unconfigured = surface("boundary-read-default", "", HostGrants::NONE);
+    let (_, json) = call(&unconfigured.app, Method::GET, "/plan-approval", "", false).await;
+    assert_eq!(
+        json["auto"], false,
+        "a file that never named the flag is `ask`: {json}"
+    );
+}
+
+/// The read stays open on an ungranted host: Go gates the write inside the save
+/// handler only, so the pane can still show the current state.
+#[tokio::test]
+async fn an_ungranted_host_still_answers_the_read() {
+    let host = surface(
+        "boundary-read-ungated",
+        "[agent]\nplan_approval = \"auto\"\n",
+        HostGrants::default(),
+    );
+    let (status, json) = call(&host.app, Method::GET, "/plan-approval", "", false).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["auto"], true);
+}
+
+/// A granted write lands in the user file and the response is what the file now
+/// says (plan_approval.go:31-34), so the pane never renders a value the next
+/// read contradicts.
+#[tokio::test]
+async fn a_granted_write_lands_in_the_user_file_and_reads_back() {
+    let host = surface("boundary-write", "", HostGrants::NONE.allow_provider_edit());
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/plan-approval",
+        r#"{"auto":true}"#,
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["auto"], true);
+    assert_eq!(json["path"], host.config.to_string_lossy().as_ref());
+    assert!(
+        written(&host.config).contains(r#"plan_approval = "auto""#),
+        "the write did not reach the file: {}",
+        written(&host.config)
+    );
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/plan-approval",
+        r#"{"auto":false}"#,
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["auto"], false);
+    // Back at the default, the key leaves the file rather than being written as
+    // its own word: a render that names defaults would rewrite every file it touches.
+    assert!(
+        !written(&host.config).contains("plan_approval"),
+        "the default is not a stored choice: {}",
+        written(&host.config)
+    );
+    let (status, json) = call(&host.app, Method::GET, "/plan-approval", "", false).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["auto"], false);
+}
+
+/// An empty body is not "off": Go decodes a pointer and refuses when it is nil
+/// (plan_approval.go:26-29), and the refusal carries no params.
+#[tokio::test]
+async fn a_body_that_named_nothing_is_refused_and_writes_nothing() {
+    let host = surface(
+        "boundary-no-choice",
+        "[agent]\nplan_approval = \"auto\"\n",
+        HostGrants::NONE.allow_provider_edit(),
+    );
+    let before = written(&host.config);
+
+    let (status, json) = call(&host.app, Method::POST, "/plan-approval", "{}", false).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
+    assert_eq!(json["code"], PLAN_APPROVAL_NO_CHOICE);
+    assert_eq!(json["error"], "auto is required");
+    assert!(
+        json.get("params").is_none(),
+        "Go sends no params at this site: {json}"
+    );
+    assert_eq!(
+        written(&host.config),
+        before,
+        "a refused write moved the flag"
+    );
+}
+
+/// Go decodes these bodies with a bare `json.NewDecoder`, which ignores a field
+/// it does not know and bounds the stream at 4KiB (plan_approval.go:22). The
+/// lenient half matters: a shell built against a wider body must not start
+/// failing, and the cap half matters: a 5KiB body is a mistake, not a setting.
+#[tokio::test]
+async fn the_body_is_read_the_way_go_decodes_it() {
+    let host = surface("boundary-body", "", HostGrants::NONE.allow_provider_edit());
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/plan-approval",
+        r#"{"auto":true,"extra":[1,2]}"#,
+        false,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "an unknown field is ignored: {json}"
+    );
+
+    let oversized = format!(r#"{{"auto":true,"pad":"{}"}}"#, "x".repeat(4 << 10));
+    let (status, json) = call(&host.app, Method::POST, "/plan-approval", &oversized, false).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
+    assert_eq!(json["code"], BAD_BODY);
+
+    let (status, json) = call(&host.app, Method::POST, "/plan-approval", "not json", false).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
+    assert_eq!(json["code"], BAD_BODY);
+}
+
+/// A paired device holds none of the window's grant (plan_approval.go:15-18),
+/// and the pane port's runtime-prefixed twin carries the same check.
+#[tokio::test]
+async fn a_paired_device_cannot_make_the_machine_auto_approve_plans() {
+    let host = surface(
+        "boundary-device",
+        "",
+        HostGrants::NONE.allow_provider_edit(),
+    );
+    let before = written(&host.config);
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/plan-approval",
+        r#"{"auto":true}"#,
+        true,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{json}");
+    assert_eq!(json["code"], PLAN_APPROVAL_EDITING_DISABLED);
+    assert!(
+        json.get("params").is_none(),
+        "Go sends no params at a grant site: {json}"
+    );
+    let (prefixed, _) = call(
+        &host.app,
+        Method::POST,
+        "/rt/r1/plan-approval",
+        r#"{"auto":true}"#,
+        true,
+    )
+    .await;
+    assert_eq!(prefixed, StatusCode::FORBIDDEN);
+    assert_eq!(
+        written(&host.config),
+        before,
+        "the refused save wrote the file"
+    );
+}
+
+/// The route answers a verb Go never registered with the typed 405, not an axum
+/// default the shell cannot phrase.
+#[tokio::test]
+async fn a_verb_the_pane_does_not_drive_answers_the_typed_method_refusal() {
+    let host = surface(
+        "boundary-method",
+        "",
+        HostGrants::NONE.allow_provider_edit(),
+    );
+    let (status, json) = call(&host.app, Method::DELETE, "/plan-approval", "", false).await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{json}");
+    assert_eq!(json["code"], METHOD_NOT_ALLOWED);
+}

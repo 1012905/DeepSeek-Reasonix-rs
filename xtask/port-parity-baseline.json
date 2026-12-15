@@ -89,7 +89,6 @@
     "/permissions/revoke",
     "/persona",
     "/plan",
-    "/plan-approval",
     "/plan-decision",
     "/present-files",
     "/preset",

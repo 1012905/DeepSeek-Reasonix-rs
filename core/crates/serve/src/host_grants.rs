@@ -9,10 +9,11 @@
 //! kernel holds none of it whatever the window was granted.
 //!
 //! This slice ports the grant behind Go's eight provider-edit, one
-//! context-window and three MCP handler checks, and no more: Go gates further
-//! families (`boundary.go`, `roles.go`, `tool_settings.go`) whose routes land
-//! with their own slices. The table is declared and verified the way
-//! `route_census.rs` declares the mounted registrations.
+//! context-window, three MCP handler checks, and the boundary panes' four
+//! `providerEdit` checks, and no more: Go gates further families (`roles.go`,
+//! `tool_settings.go`) whose routes land with their own slices. The table is
+//! declared and verified the way `route_census.rs` declares the mounted
+//! registrations.
 
 use axum::extract::{Request, State};
 use axum::http::StatusCode;
@@ -20,7 +21,10 @@ use axum::middleware::Next;
 use axum::response::Response;
 
 use crate::reach::host_reach;
-use crate::refuse::{MCP_EDITING_DISABLED, PROVIDER_EDITING_DISABLED, Reason, refuse_response};
+use crate::refuse::{
+    MCP_EDITING_DISABLED, PLAN_APPROVAL_EDITING_DISABLED, PROVIDER_EDITING_DISABLED, Reason,
+    refuse_response,
+};
 
 /// One surface the host may open. Named for the Go field it mirrors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,6 +131,7 @@ pub struct GrantRoute {
 const PROVIDER_DISABLED: &str = "provider editing is not enabled on this server";
 const MCP_FOLLOW_DISABLED: &str = "MCP settings cannot be changed by this client";
 const MCP_SIGNIN_DISABLED: &str = "MCP sign-in is not enabled for this client";
+const PLAN_APPROVAL_DISABLED: &str = "plan-approval editing is not enabled on this server";
 
 const fn gated(
     path: &'static str,
@@ -228,6 +233,14 @@ pub static GRANT_ROUTES: &[GrantRoute] = &[
         GrantField::ProviderEdit,
         MCP_EDITING_DISABLED,
         MCP_SIGNIN_DISABLED,
+    ),
+    // plan_approval.go:17 gates on providerEdit: auto lets a plan start
+    // executing without a click.
+    gated(
+        "/plan-approval",
+        GrantField::ProviderEdit,
+        PLAN_APPROVAL_EDITING_DISABLED,
+        PLAN_APPROVAL_DISABLED,
     ),
 ];
 
