@@ -14,6 +14,8 @@ use axum::http::header::CONTENT_TYPE;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::Response;
 
+use reasonix_config::SaveError;
+
 /// The recurring dotted codes (refuse_common.go:15-35). Codes are wire-stable:
 /// renaming one is a breaking change, the same as renaming a route.
 pub const BAD_BODY: &str = "request.bad_body";
@@ -87,6 +89,12 @@ pub const LOCAL_RUNTIME_REQUIRED: &str = "settings.local_runtime_required";
 /// A model reference no configured provider/model matches (settings.go
 /// `setDefaultModel`).
 pub const SETTINGS_UNKNOWN_MODEL: &str = "settings.unknown_model";
+/// No writable user config resolved in this profile, so a config write had no
+/// target at all. Go has no such arm; this build's path roots can be empty.
+pub const CONFIG_UNAVAILABLE: &str = "settings.config_unavailable";
+/// The machine-settings families' own write failure (`settings.save_failed`);
+/// the per-feature families spell their own code instead.
+pub const SETTINGS_SAVE_FAILED: &str = "settings.save_failed";
 
 /// The config-import family's own identities (`reasonix_config::import`). The
 /// kernel's prose for a failed entry is never carried: it is an I/O sentence
@@ -117,6 +125,35 @@ pub const PROVIDER_ACTIVATION_FAILED: &str = "provider.activation_failed";
 /// never opened it. Sent with no params, as every Go grant site does.
 pub const PROVIDER_EDITING_DISABLED: &str = "provider.editing_disabled";
 pub const MCP_EDITING_DISABLED: &str = "mcp.editing_disabled";
+
+/// The boundary panes' grant refusals (boundary.go:212, :248, plan_approval.go:17,
+/// default_mode_settings.go:17): each family spells its own code even though all
+/// four ride `providerEdit`. No params, as at every Go grant site.
+pub const SUBAGENT_CLAIMS_EDITING_DISABLED: &str = "subagent_claims.editing_disabled";
+pub const WRITE_LEASE_EDITING_DISABLED: &str = "write_lease.editing_disabled";
+pub const PLAN_APPROVAL_EDITING_DISABLED: &str = "plan_approval.editing_disabled";
+pub const DEFAULT_MODE_EDITING_DISABLED: &str = "default_mode.editing_disabled";
+
+/// A boundary write whose body said nothing (boundary.go:223, :260,
+/// plan_approval.go:28, default_mode_settings.go:28). The field is in the
+/// message, so the code carries the family and the shell's sentence stands alone.
+pub const SUBAGENT_CLAIMS_NO_CHOICE: &str = "subagent_claims.no_choice";
+pub const WRITE_LEASE_NO_CHOICE: &str = "write_lease.no_choice";
+pub const WRITE_LEASE_BAD_WAIT: &str = "write_lease.bad_wait";
+pub const PLAN_APPROVAL_NO_CHOICE: &str = "plan_approval.no_choice";
+pub const DEFAULT_MODE_NO_CHOICE: &str = "default_mode.no_choice";
+
+/// The user config would not take the write (boundary.go:227, :268,
+/// plan_approval.go:32, default_mode_settings.go:32), carrying `params.detail`.
+pub const SUBAGENT_CLAIMS_SAVE_FAILED: &str = "subagent_claims.save_failed";
+pub const WRITE_LEASE_SAVE_FAILED: &str = "write_lease.save_failed";
+pub const PLAN_APPROVAL_SAVE_FAILED: &str = "plan_approval.save_failed";
+pub const DEFAULT_MODE_SAVE_FAILED: &str = "default_mode.save_failed";
+
+/// Go `rebuildFailed`'s busy arm (fail.go:183-189): the file holds the choice
+/// and this build has no in-place rebuild, so a live session keeps the one it
+/// was assembled with. No params, as there.
+pub const RUNTIME_SAVED_WHILE_RUNNING: &str = "runtime.saved_while_running";
 
 /// The wire log's coverage read failed (wirelog.go:82). Not "the session has
 /// no frames": that answer is a claim, and a log this handler could not read
@@ -445,6 +482,32 @@ pub fn bad_body() -> Response {
         StatusCode::BAD_REQUEST,
         &Reason::new(BAD_BODY, "the request body could not be read"),
     )
+}
+
+/// Go `saveFailed` (fail.go:135-143), one path for every config-write family: a
+/// source that does not parse is its own conflict — the loader refused to
+/// overwrite what the user can still fix — and only a write that was attempted
+/// carries the family's save code.
+pub fn save_refusal(code: &'static str, error: &SaveError) -> Response {
+    match error {
+        SaveError::LoadedFromUnparsed { path, message } => refuse_response(
+            StatusCode::CONFLICT,
+            &Reason::unparsed_config(path, message),
+        ),
+        // Nothing was written because nowhere was resolved; that is not the
+        // disk refusing, and the code says so across every family.
+        SaveError::EmptyPath => refuse_response(
+            StatusCode::NOT_IMPLEMENTED,
+            &Reason::new(
+                CONFIG_UNAVAILABLE,
+                "no writable user config resolved in this profile",
+            ),
+        ),
+        other => refuse_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &Reason::new(code, other.to_string()).with_param("detail", other.to_string()),
+        ),
+    }
 }
 
 pub fn missing_field(field: &str) -> Response {

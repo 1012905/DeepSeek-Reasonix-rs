@@ -216,6 +216,14 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["POST"],
         path: "/config-import/run",
     },
+    // boundary.go: the settings panes that write one `[agent]` key each. Go
+    // registers them on the runtime mux; they read and write only the user
+    // config, so this build answers them with no runtime open.
+    CensusEntry {
+        family: "boundary",
+        methods: &["GET", "POST"],
+        path: "/plan-approval",
+    },
     // mcp.go: the server directory and the settings verbs the card drives.
     CensusEntry {
         family: "mcp",
@@ -733,11 +741,12 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: nineteen families, one hundred thirteen
+        // The matrix this wave freezes: twenty families, one hundred fourteen
         // mounted registrations. New families land here as their runtime slices do.
         assert_eq!(
             counts,
             vec![
+                ("boundary", 1),
                 ("commands", 6),
                 ("events", 2),
                 ("history", 3),

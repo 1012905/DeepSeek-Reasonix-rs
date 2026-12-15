@@ -81,6 +81,8 @@ mod tests {
         "/models",
         "/model",
         "/default-model",
+        // The boundary panes (boundary.go), one `[agent]` key each.
+        "/plan-approval",
         "/config-import/sources",
         "/config-import/plan",
         "/config-import/run",

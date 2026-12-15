@@ -12,6 +12,7 @@ pub mod auth;
 pub mod balance;
 pub mod bind;
 pub mod boot;
+pub mod boundary;
 pub mod broadcaster;
 pub mod commands;
 pub mod config_import;
