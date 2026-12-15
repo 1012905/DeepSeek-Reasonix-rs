@@ -704,6 +704,30 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
     }
 
+    /// Go registers the queue on the server's own mux (`routes.go:36`) and
+    /// `host_routes.go` names no inbox verb, so a paired device reads and edits
+    /// the queue with the same authority the window has.
+    #[test]
+    fn the_inbox_family_stays_on_the_kernel_mux() {
+        for (method, path) in [
+            (Method::GET, "/inbox"),
+            (Method::POST, "/inbox/items"),
+            (Method::GET, "/inbox/items/i1"),
+            (Method::PATCH, "/inbox/items/i1"),
+            (Method::DELETE, "/inbox/items/i1"),
+            (Method::POST, "/inbox/move"),
+            (Method::POST, "/inbox/items/i1/retry"),
+            (Method::POST, "/inbox/items/i1/refresh"),
+            (Method::POST, "/inbox/pause"),
+            (Method::POST, "/inbox/resume"),
+        ] {
+            assert!(
+                !host_only_route(&method, path) && !window_route(&method, path),
+                "{method} {path} belongs to the kernel mux, not a declared table"
+            );
+        }
+    }
+
     #[test]
     fn reach_marks_read_off_the_request() {
         let window = request(Method::GET, "/runtimes", None);

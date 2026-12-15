@@ -21,6 +21,7 @@ pub mod gate;
 pub mod guard;
 pub mod history;
 pub mod hook_routes;
+pub(crate) mod inbox;
 pub mod inprocess;
 pub mod listen;
 pub mod machine;

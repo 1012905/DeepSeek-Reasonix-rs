@@ -690,9 +690,9 @@ async fn route_runtime(State(state): State<RouterState>, request: Request) -> Re
 /// One runtime's own mux (Go `Server.routes()`' subset this build answers),
 /// the handler `publish` freezes for `/rt/{id}/`: the event stream family,
 /// the runtime's session list, the status snapshot, the workspace trust
-/// decision, and the turn-command verbs. Built per dispatch from the hub's
-/// runtime table — the table is the state publish froze; the router is its
-/// view.
+/// decision, the pending queue, and the turn-command verbs. Built per dispatch
+/// from the hub's runtime table — the table is the state publish froze; the
+/// router is its view.
 pub(crate) fn runtime_routes(
     hub: Arc<Hub>,
     runtime: &reasonix_session::model::RuntimeSummary,
@@ -728,6 +728,7 @@ pub(crate) fn runtime_routes(
             reasonix_config::user_config_path(),
         ))
         .merge(crate::balance::balance_routes(ctrl.clone()))
+        .merge(crate::inbox::inbox_routes(ctrl.clone()))
         .merge(crate::status::status_routes(ctrl.clone()))
         .merge(crate::wirelog::trajectory_routes(
             wire.clone(),
