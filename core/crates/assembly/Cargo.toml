@@ -28,5 +28,6 @@ tokio.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+tempfile = { workspace = true }
 # start_paused drives the coalesce window deterministically in tests.
 tokio = { version = "1", features = ["test-util"] }
