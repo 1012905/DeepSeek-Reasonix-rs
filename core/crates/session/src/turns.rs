@@ -107,9 +107,9 @@ pub enum SubmitRefusal {
     NoProviderConfigured,
 }
 
-/// Why an inbox admission was refused without queuing (Go: the typed
-/// admission half of `EnqueueInbox`, inbox.go:320). The identity is the
-/// variant, never a sentence.
+/// Why an inbox call was refused (Go: the typed admission half of
+/// `EnqueueInbox`, inbox.go:320, plus the conditions `writeInboxError` names).
+/// The identity is the variant, never a sentence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InboxRefusal {
     /// No durable inbox store is bound to this controller yet.
@@ -132,6 +132,21 @@ pub enum InboxRefusal {
     Closed,
     /// The inbox is paused.
     Paused,
+    /// The guidance already reached the model, so it cannot be taken back.
+    SteerApplied,
+    /// The item may already have run, so retrying it could repeat it.
+    RetryMayRepeat,
+    /// The queue belongs to another run and cannot be taken over here.
+    ForeignRun,
+    /// The queued bodies could not be read, so the queue's contents are unknown.
+    Unrecovered,
+    /// The submission key was already used for different input.
+    IdempotencyConflict,
+    /// A newer on-disk schema loaded read-only.
+    SchemaReadonly,
+    /// The entry's frozen references would have to be re-read, and the
+    /// `@`-reference resolver that freezes them is not wired in this build.
+    RefreezeUnavailable,
     /// Any other store-side failure the admission mapping does not name.
     Other,
 }
@@ -700,9 +715,7 @@ impl TurnController {
     /// (the store rolls its own transaction/blob back).
     pub fn enqueue_inbox(&self, request: EnqueueRequest) -> Result<InboxReceipt, InboxRefusal> {
         let _composition_guard = self.composition_mu.lock().expect("composition mutex");
-        let Some(inbox) = self.inbox.lock().expect("inbox lock").clone() else {
-            return Err(InboxRefusal::Unavailable);
-        };
+        let inbox = self.ensure_inbox()?;
         let submit_bytes = request.envelope.submit_text.len() as i64;
         match inbox.enqueue(request) {
             Ok(receipt) => {
@@ -726,7 +739,7 @@ impl TurnController {
     /// in-flight items against the ids this controller still owns before
     /// reading, and records any recovered count.
     pub fn inbox_snapshot(&self) -> InboxSnapshot {
-        let Some(store) = self.inbox.lock().expect("inbox lock").clone() else {
+        let Ok(store) = self.ensure_inbox() else {
             return InboxSnapshot::default();
         };
         let owned = self.active_inbox.lock().expect("active inbox lock").clone();
@@ -791,6 +804,100 @@ impl TurnController {
         store
             .cancel_accepted_steer(id)
             .map_err(Self::map_inbox_refusal)
+    }
+
+    /// Takes one line back out of the queue (Go `DeleteInboxItem`'s decision
+    /// half, inbox_cancel.go:11): a pending item is deleted, guidance an active
+    /// turn has accepted is cancelled, and guidance the turn already read is
+    /// `SteerApplied` rather than a state the caller could retry.
+    pub fn cancel_inbox_item(&self, id: &str) -> Result<(), InboxRefusal> {
+        let store = self.ensure_inbox()?;
+        let Err(err) = store.delete_item(id) else {
+            return Ok(());
+        };
+        if !matches!(err, InboxStoreError::InvalidState) {
+            return Err(Self::map_inbox_refusal(err));
+        }
+        let (meta, _) = store
+            .read_item(id)
+            .map_err(|read| Self::map_inbox_refusal(read.source))?;
+        if meta.state == sessioninbox::STATE_STEER_ACCEPTED {
+            return store
+                .cancel_accepted_steer(id)
+                .map_err(Self::map_inbox_refusal);
+        }
+        if meta.state == sessioninbox::STATE_RUNNING
+            || meta.state == sessioninbox::STATE_STEER_CONSUMED
+        {
+            return Err(InboxRefusal::SteerApplied);
+        }
+        Err(InboxRefusal::InvalidState)
+    }
+
+    /// Rewrites one pending line's text, keeping everything the queue froze
+    /// beside it (Go `UpdateInboxItem`, inbox.go:420).
+    pub fn update_inbox_item(&self, id: &str, input: &str) -> Result<InboxItemMeta, InboxRefusal> {
+        let store = self.ensure_inbox()?;
+        let (_, previous) = store
+            .read_item(id)
+            .map_err(|read| Self::map_inbox_refusal(read.source))?;
+        // A surface action's line is that button's durable record; editing it
+        // would leave the receipt quoting text nobody sent.
+        if previous
+            .extra
+            .get(reasonix_contract::surfacespec::ACTION_MESSAGE_NAME)
+            .is_some_and(|record| !record.is_empty())
+        {
+            return Err(InboxRefusal::InvalidState);
+        }
+        if Self::carries_frozen_references(&previous) {
+            return Err(InboxRefusal::RefreezeUnavailable);
+        }
+        let submit = input.trim().to_owned();
+        let env = PromptEnvelope {
+            display_text: submit.clone(),
+            raw_text: submit.clone(),
+            submit_text: submit,
+            format: previous.format,
+            source: previous.source,
+            explicit_refs: previous.explicit_refs,
+            invocation: previous.invocation,
+            invocations: previous.invocations,
+            attachments: previous.attachments,
+            extra: previous.extra,
+            via: previous.via,
+            ..PromptEnvelope::default()
+        };
+        store.update_item(id, env).map_err(Self::map_inbox_refusal)
+    }
+
+    /// Re-writes one pending line so its frozen context is re-taken (Go
+    /// `RefreshInboxReferences`, inbox.go:545). A line that never froze a
+    /// reference has nothing to re-read, so the rewrite is the whole verb.
+    pub fn refresh_inbox_references(&self, id: &str) -> Result<(), InboxRefusal> {
+        let store = self.ensure_inbox()?;
+        let (_, env) = store
+            .read_item(id)
+            .map_err(|read| Self::map_inbox_refusal(read.source))?;
+        if Self::carries_frozen_references(&env) {
+            return Err(InboxRefusal::RefreezeUnavailable);
+        }
+        store
+            .update_item(id, env)
+            .map(|_| ())
+            .map_err(Self::map_inbox_refusal)
+    }
+
+    /// Whether this envelope's text carries context the queue froze at
+    /// enqueue-time, which an edit has to re-read rather than keep (Go
+    /// `freezeInboxReferences`, inbox_refs.go:10).
+    fn carries_frozen_references(env: &PromptEnvelope) -> bool {
+        !env.refs.is_empty()
+            || !env.frozen_ref_block.is_empty()
+            || !env.frozen_images.is_empty()
+            || env.image_inputs.is_some()
+            || !env.reference_errors.is_empty()
+            || env.explicit_refs.iter().any(|path| !path.trim().is_empty())
     }
 
     /// The ids this controller currently owns as active inbox items (Go
@@ -901,12 +1008,28 @@ impl TurnController {
         self.untrack_all_active();
     }
 
+    /// The queue this controller admits into (Go `ensureInbox`, inbox.go:210).
+    /// A store handed in by boot wiring stays authoritative; with none bound,
+    /// the durable queue is adopted for the pinned transcript, because a
+    /// session path is minted at the first turn and not at the open.
     fn ensure_inbox(&self) -> Result<Arc<sessioninbox::Store>, InboxRefusal> {
-        self.inbox
-            .lock()
-            .expect("inbox lock")
-            .clone()
-            .ok_or(InboxRefusal::Unavailable)
+        let bound = self.inbox.lock().expect("inbox lock").clone();
+        if let Some(store) = bound {
+            return Ok(store);
+        }
+        let session = self.session_path();
+        if session.is_empty() {
+            return Err(InboxRefusal::Unavailable);
+        }
+        let store = Arc::new(
+            sessioninbox::Store::open(
+                std::path::Path::new(&session),
+                sessioninbox::Limits::default(),
+            )
+            .map_err(|_| InboxRefusal::Unavailable)?,
+        );
+        self.set_inbox(store.clone());
+        Ok(store)
     }
 
     fn track_active(&self, id: String) {
@@ -939,6 +1062,11 @@ impl TurnController {
             InboxStoreError::InvalidState => InboxRefusal::InvalidState,
             InboxStoreError::Closed => InboxRefusal::Closed,
             InboxStoreError::Paused => InboxRefusal::Paused,
+            InboxStoreError::RetryMayRepeat => InboxRefusal::RetryMayRepeat,
+            InboxStoreError::ForeignRun => InboxRefusal::ForeignRun,
+            InboxStoreError::Unrecovered => InboxRefusal::Unrecovered,
+            InboxStoreError::IdempotencyConflict => InboxRefusal::IdempotencyConflict,
+            InboxStoreError::SchemaReadonly => InboxRefusal::SchemaReadonly,
             _ => InboxRefusal::Other,
         }
     }
