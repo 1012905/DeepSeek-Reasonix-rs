@@ -113,6 +113,10 @@ pub const TRAJECTORY_UNREADABLE: &str = "trajectory.unreadable";
 /// Surface history read granularity (surface_history.go `codeSurfaceReplayUnreadable`).
 pub const SURFACE_REPLAY_UNREADABLE: &str = "surface.replay_unreadable";
 
+/// The one code a fault this crate has no identity for is written with, by
+/// `write_json` and by a queue refusal the store only reports as a failure.
+pub const INTERNAL_FAILED: &str = "internal.failed";
+
 /// Rewind commit refusal identities (control `rewindFail` + checkpoint
 /// transaction errors; serve `rewind.go` `/rewind/commit`).
 pub const REWIND_UNKNOWN_PLAN: &str = "rewind.unknown_plan";
@@ -122,6 +126,26 @@ pub const REWIND_ACTIVE_WRITERS: &str = "rewind.active_writers";
 pub const REWIND_WORKSPACE_TOKEN_MISMATCH: &str = "rewind.workspace_token_mismatch";
 pub const REWIND_FILE_CONFLICTS: &str = "rewind.file_conflicts";
 pub const REWIND_PLAN_DISABLED: &str = "rewind.plan_disabled";
+
+/// The pending-queue family (`serve/inbox.go` `writeInboxError`). One row per
+/// condition the store names; the shell holds a sentence for each but the last
+/// two, which have no Go table row and answer with this kernel's English.
+pub const INBOX_EMPTY: &str = "inbox.empty";
+pub const INBOX_ITEM_TOO_LARGE: &str = "inbox.item_too_large";
+pub const INBOX_CAPACITY_ITEMS: &str = "inbox.capacity_items";
+pub const INBOX_CAPACITY_BYTES: &str = "inbox.capacity_bytes";
+pub const INBOX_NOT_FOUND: &str = "inbox.not_found";
+pub const INBOX_INVALID_STATE: &str = "inbox.invalid_state";
+pub const INBOX_PAUSED: &str = "inbox.paused";
+pub const INBOX_CLOSED: &str = "inbox.closed";
+pub const INBOX_RETRY_MAY_REPEAT: &str = "inbox.retry_may_repeat";
+pub const INBOX_FOREIGN_RUN: &str = "inbox.foreign_run";
+pub const INBOX_UNRECOVERED: &str = "inbox.unrecovered";
+pub const INBOX_IDEMPOTENCY_CONFLICT: &str = "inbox.idempotency_conflict";
+pub const INBOX_SCHEMA_READONLY: &str = "inbox.schema_readonly";
+pub const INBOX_BAD_IDEMPOTENCY_KEY: &str = "inbox.bad_idempotency_key";
+pub const INBOX_REFREEZE_UNAVAILABLE: &str = "inbox.refreeze_unavailable";
+pub const STEER_ALREADY_APPLIED: &str = "steer.already_applied";
 
 /// Hook settings family (hooks.go + internal/ext/hook). A rejected rule names
 /// what is wrong with it; a settings file that cannot be read or parsed is not

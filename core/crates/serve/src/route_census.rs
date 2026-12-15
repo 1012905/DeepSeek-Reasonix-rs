@@ -28,7 +28,7 @@ pub(crate) struct CensusEntry {
 /// workspace/session tree), `sessions` (per-runtime session list), `events`
 /// (SSE + replay), `memory` (suggestions + proactive settings), `commands`
 /// (turn verbs), `status` (runtime snapshot), `trust` (workspace trust),
-/// `wirelog` (trajectory + extension surfaces).
+/// `inbox` (the pending queue), `wirelog` (trajectory + extension surfaces).
 pub(crate) static CENSUS: &[CensusEntry] = &[
     // hub mux (hub.go:542-550)
     CensusEntry {
@@ -361,6 +361,48 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET", "POST"],
         path: "/workspace-trust",
     },
+    // the pending queue (inbox.go:13-24): the manifest, the two intents that
+    // admit a line, and the verbs that edit, move, re-read or take one back.
+    CensusEntry {
+        family: "inbox",
+        methods: &["GET"],
+        path: "/inbox",
+    },
+    CensusEntry {
+        family: "inbox",
+        methods: &["POST"],
+        path: "/inbox/items",
+    },
+    CensusEntry {
+        family: "inbox",
+        methods: &["GET", "PATCH", "DELETE"],
+        path: "/inbox/items/{item}",
+    },
+    CensusEntry {
+        family: "inbox",
+        methods: &["POST"],
+        path: "/inbox/move",
+    },
+    CensusEntry {
+        family: "inbox",
+        methods: &["POST"],
+        path: "/inbox/items/{item}/retry",
+    },
+    CensusEntry {
+        family: "inbox",
+        methods: &["POST"],
+        path: "/inbox/items/{item}/refresh",
+    },
+    CensusEntry {
+        family: "inbox",
+        methods: &["POST"],
+        path: "/inbox/pause",
+    },
+    CensusEntry {
+        family: "inbox",
+        methods: &["POST"],
+        path: "/inbox/resume",
+    },
     // history read routes (history.go, history_page.go)
     CensusEntry {
         family: "history",
@@ -630,8 +672,8 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: eighteen families, ninety-five mounted
-        // registrations. New families land here as their runtime slices do.
+        // The matrix this wave freezes: nineteen families, one hundred three
+        // mounted registrations. New families land here as their runtime slices do.
         assert_eq!(
             counts,
             vec![
@@ -640,6 +682,7 @@ mod tests {
                 ("history", 3),
                 ("hooks", 2),
                 ("hub", 18),
+                ("inbox", 8),
                 ("machine", 8),
                 ("mcp", 11),
                 ("memory", 4),
@@ -770,6 +813,18 @@ mod tests {
                 crate::commands::command_routes(None),
                 Method::GET,
                 "/rewind/commit",
+            ),
+            (
+                "inbox",
+                crate::inbox::inbox_routes(None),
+                Method::DELETE,
+                "/inbox",
+            ),
+            (
+                "inbox",
+                crate::inbox::inbox_routes(None),
+                Method::GET,
+                "/inbox/items",
             ),
             (
                 "wirelog",
