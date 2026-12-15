@@ -18,8 +18,13 @@ use crate::source::{
 };
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// A discovered skill, as far as the kernel mapping reads it.
+///
+/// `enabled` and `switch_scope` are the caller's activation answers, carried
+/// and never computed: the activation record lives in a crate `reasonix-ext`
+/// may not reach, and each listing resolves them afresh rather than reusing one.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct SkillRecord {
     /// Internal stable name; the user-facing slash name derives from it and
@@ -36,6 +41,51 @@ pub struct SkillRecord {
     pub path: String,
     pub description: String,
     pub body: String,
+    /// `runAs=subagent`: the run forks its own context (Go `parseRunAs`, which
+    /// also folds `context: fork` and a non-empty `agent:` into it).
+    pub subagent: bool,
+    /// Model override for a sub-agent run (`model:`); empty means inherited.
+    pub model: String,
+    /// Effort for a sub-agent run (`effort:`).
+    pub effort: String,
+    /// Tool allowlist for a sub-agent run (`allowed-tools`, else `tools`).
+    pub allowed_tools: Vec<String>,
+    /// `read-only: true`: a tool-boundary contract, not a prompt promise.
+    pub read_only: bool,
+    /// `invocation:` as the loader normalised it — `auto` or `manual`.
+    pub invocation: String,
+    /// `disable-model-invocation: true`: only the user's slash reaches it.
+    pub disable_model_invocation: bool,
+    /// `user-invocable: false`: the slash name must not be offered.
+    pub disable_user_invocation: bool,
+    /// Specification's `license:`, as written and length-bounded by the loader.
+    pub license: String,
+    /// Specification's `compatibility:` — what the skill expects of its host.
+    pub compatibility: String,
+    /// Specification's `metadata:` map; ordered so one file projects twice alike.
+    pub metadata: BTreeMap<String, String>,
+    /// Whether the activation record lets this skill run; the caller's answer.
+    pub enabled: bool,
+    /// Where that decision lives — `project`, `global`, or empty when inherited.
+    pub switch_scope: String,
+}
+
+impl SkillRecord {
+    /// The slash name a listing may offer, empty when the author reserved the
+    /// skill away from typed invocation (Go `serve.skills`).
+    pub fn offered_slash_name(&self) -> String {
+        if self.disable_user_invocation {
+            String::new()
+        } else {
+            slash_name(self)
+        }
+    }
+
+    /// Whether the model never discovers this skill: the explicit flag or a
+    /// `manual` invocation declaration mean the same thing to the row.
+    pub fn is_manual(&self) -> bool {
+        self.disable_model_invocation || self.invocation.trim().eq_ignore_ascii_case("manual")
+    }
 }
 
 /// A resolved command, after a root's own winner rule ran.
@@ -262,16 +312,48 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// The record a skill contribution carries, in its own field spellings.
+    fn payload(ct: &Contribution) -> Value {
+        match &ct.payload {
+            Payload::Value(v) => v.clone(),
+            _ => panic!("a skill contribution carries its record"),
+        }
+    }
+
+    /// One discovered file with nothing declared beyond its identity, so a
+    /// test states only the field its claim turns on.
+    fn discovered(name: &str, scope: &str) -> SkillRecord {
+        SkillRecord {
+            name: name.into(),
+            plugin: String::new(),
+            slash_prefix: String::new(),
+            scope: scope.into(),
+            path: format!("skills/{name}/SKILL.md"),
+            description: String::new(),
+            body: String::new(),
+            subagent: false,
+            model: String::new(),
+            effort: String::new(),
+            allowed_tools: Vec::new(),
+            read_only: false,
+            invocation: "auto".into(),
+            disable_model_invocation: false,
+            disable_user_invocation: false,
+            license: String::new(),
+            compatibility: String::new(),
+            metadata: BTreeMap::new(),
+            // The caller answers these; an unset pair is not a discovery result.
+            enabled: true,
+            switch_scope: String::new(),
+        }
+    }
+
     #[test]
     fn a_plugin_skill_is_package_qualified_and_holds_the_plugin_tier() {
         let ct = skill_contribution(SkillRecord {
-            name: "pdf".into(),
             plugin: "acme".into(),
-            slash_prefix: String::new(),
-            scope: "project".into(),
             path: "plugins/acme/skills/pdf/SKILL.md".into(),
-            description: String::new(),
-            body: String::new(),
+            ..discovered("pdf", "project")
         });
         assert_eq!(ct.id, "acme:pdf");
         assert_eq!(ct.source.scope.as_str(), SCOPE_PLUGIN);
@@ -282,13 +364,8 @@ mod tests {
     #[test]
     fn a_project_skill_keeps_the_plain_name_and_project_tier() {
         let ct = skill_contribution(SkillRecord {
-            name: "review".into(),
-            plugin: String::new(),
-            slash_prefix: String::new(),
-            scope: "project".into(),
             path: "skills/review/SKILL.md".into(),
-            description: String::new(),
-            body: String::new(),
+            ..discovered("review", "project")
         });
         assert_eq!(ct.id, "review");
         assert_eq!(ct.source.scope.as_str(), SCOPE_PROJECT);
@@ -298,13 +375,8 @@ mod tests {
     #[test]
     fn a_custom_root_skill_falls_back_to_the_global_tier() {
         let ct = skill_contribution(SkillRecord {
-            name: "notes".into(),
-            plugin: String::new(),
-            slash_prefix: String::new(),
-            scope: "custom".into(),
             path: "/home/me/skills/notes.md".into(),
-            description: String::new(),
-            body: String::new(),
+            ..discovered("notes", "custom")
         });
         assert_eq!(ct.source.scope.as_str(), SCOPE_GLOBAL);
         assert_eq!(ct.source.origin, "custom");
@@ -313,13 +385,8 @@ mod tests {
     #[test]
     fn a_builtin_skill_keeps_the_builtin_tier() {
         let ct = skill_contribution(SkillRecord {
-            name: "diff".into(),
-            plugin: String::new(),
-            slash_prefix: String::new(),
-            scope: "builtin".into(),
             path: "(builtin)".into(),
-            description: String::new(),
-            body: String::new(),
+            ..discovered("diff", "builtin")
         });
         assert_eq!(ct.source.scope.as_str(), SCOPE_BUILTIN);
         assert_eq!(ct.source.origin, "builtin");
@@ -328,16 +395,115 @@ mod tests {
     #[test]
     fn a_slash_prefix_overrides_the_plugin_only_for_the_invocation_name() {
         let ct = skill_contribution(SkillRecord {
-            name: "agent".into(),
             plugin: "acme".into(),
             slash_prefix: "imported".into(),
-            scope: "project".into(),
             path: String::new(),
-            description: String::new(),
-            body: String::new(),
+            ..discovered("agent", "project")
         });
         assert_eq!(ct.id, "imported:agent");
         assert_eq!(ct.source.plugin_id, "acme");
+    }
+
+    #[test]
+    fn what_the_skill_file_declares_about_its_run_reaches_the_payload() {
+        let mut metadata = BTreeMap::new();
+        metadata.insert("author".into(), "acme".into());
+        let rec = SkillRecord {
+            subagent: true,
+            model: "deepseek-chat".into(),
+            effort: "high".into(),
+            allowed_tools: vec!["read_file".into(), "grep".into()],
+            read_only: true,
+            invocation: "manual".into(),
+            license: "MIT".into(),
+            compatibility: "requires git".into(),
+            metadata,
+            ..discovered("audit", "project")
+        };
+        assert!(rec.is_manual());
+        let payload = payload(&skill_contribution(rec));
+        assert_eq!(payload["subagent"], json!(true));
+        assert_eq!(payload["model"], json!("deepseek-chat"));
+        assert_eq!(payload["effort"], json!("high"));
+        assert_eq!(payload["allowed_tools"], json!(["read_file", "grep"]));
+        assert_eq!(payload["read_only"], json!(true));
+        assert_eq!(payload["license"], json!("MIT"));
+        assert_eq!(payload["compatibility"], json!("requires git"));
+        assert_eq!(payload["metadata"]["author"], json!("acme"));
+    }
+
+    #[test]
+    fn an_undeclared_run_shape_says_nothing_the_row_would_render_as_a_value() {
+        let rec = discovered("plain", "project");
+        assert!(!rec.subagent);
+        assert!(!rec.read_only);
+        assert!(rec.model.is_empty() && rec.effort.is_empty());
+        assert!(rec.allowed_tools.is_empty());
+        assert!(rec.license.is_empty() && rec.compatibility.is_empty());
+        assert!(rec.metadata.is_empty());
+        assert!(!rec.is_manual());
+    }
+
+    #[test]
+    fn the_activation_answer_is_carried_rather_than_computed() {
+        let rec = SkillRecord {
+            enabled: false,
+            switch_scope: "project".into(),
+            ..discovered("notes", "global")
+        };
+        let ct = skill_contribution(rec);
+        let payload = payload(&ct);
+        assert_eq!(payload["enabled"], json!(false));
+        assert_eq!(payload["switch_scope"], json!("project"));
+    }
+
+    #[test]
+    fn a_second_pass_over_one_skill_reports_the_activation_it_resolved_to() {
+        let before = skill_contribution(discovered("notes", "global"));
+        let after = skill_contribution(SkillRecord {
+            enabled: false,
+            switch_scope: "global".into(),
+            ..discovered("notes", "global")
+        });
+        assert_eq!(before.id, after.id);
+        assert_eq!(before.source, after.source);
+        assert!(payload(&before)["enabled"].as_bool().unwrap());
+        assert_eq!(payload(&after)["enabled"], json!(false));
+        assert_eq!(payload(&after)["switch_scope"], json!("global"));
+    }
+
+    #[test]
+    fn a_skill_reserved_away_from_typed_invocation_offers_no_slash_name() {
+        let rec = SkillRecord {
+            disable_user_invocation: true,
+            ..discovered("hidden", "project")
+        };
+        assert_eq!(rec.offered_slash_name(), "");
+        // The kernel identity is the name it would have been invoked under, so
+        // hiding it from a listing does not reshadow another contribution.
+        assert_eq!(skill_contribution(rec.clone()).id, "hidden");
+        assert_eq!(
+            discovered("hidden", "project").offered_slash_name(),
+            "hidden"
+        );
+    }
+
+    #[test]
+    fn either_declaration_makes_a_skill_manual() {
+        let by_invocation = SkillRecord {
+            invocation: "MANUAL".into(),
+            ..discovered("a", "project")
+        };
+        let by_flag = SkillRecord {
+            disable_model_invocation: true,
+            ..discovered("b", "project")
+        };
+        let auto = SkillRecord {
+            invocation: "auto".into(),
+            ..discovered("c", "project")
+        };
+        assert!(by_invocation.is_manual() && by_flag.is_manual());
+        assert!(!auto.is_manual());
     }
 
     #[test]
