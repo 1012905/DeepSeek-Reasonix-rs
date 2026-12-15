@@ -519,7 +519,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     };
     let listener =
         serve::to_tokio_listener(listener).map_err(|e| BootError::Bind(e.to_string()))?;
-    let updater = host_updater(opts.install.as_ref(), on_log.as_ref());
+    let updater = host_updater(opts.install.as_ref(), &config, on_log.as_ref());
     if let Some(install) = opts.install.as_ref() {
         release_stale_pin(
             &serve::boot::user_config_path(),
@@ -573,10 +573,11 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
 /// install, and one anchored on the stated application's directory when it did.
 fn host_updater(
     install: Option<&HostInstall>,
+    config: &serve::boot::Config,
     on_log: &dyn Fn(&str),
 ) -> Option<Arc<serve::updater::Updater>> {
     let install = install?;
-    match build_host_updater(install) {
+    match build_host_updater(install, config) {
         Ok(updater) => Some(updater),
         Err(err) => {
             on_log(&format!("updater unavailable: {err}"));
@@ -588,11 +589,19 @@ fn host_updater(
 /// Builds the production host updater at the stated install. The layout root
 /// and the reported build both come from what the shell named; nothing here
 /// reads this process's own executable.
-pub fn build_host_updater(install: &HostInstall) -> Result<Arc<serve::updater::Updater>, String> {
+pub fn build_host_updater(
+    install: &HostInstall,
+    config: &serve::boot::Config,
+) -> Result<Arc<serve::updater::Updater>, String> {
     let store = serve::updater::store::FsStore::new(install.root(), install.version().to_owned())
         .map_err(|err| err.to_string())?;
-    let config = serve::updater::UpdaterConfig::production(install.version().to_owned());
-    serve::updater::Updater::new(config, store).map_err(|err| err.to_string())
+    let mut updater = serve::updater::UpdaterConfig::production(install.version().to_owned());
+    // The launch's own `desktop.check_updates` decides whether the kernel asks
+    // at all; what the window does about an answer is the update mode, read per
+    // request by `/studio/update-mode`. Go runs no kernel ticker, so this is the
+    // only place the switch is honoured.
+    updater.auto_update_enabled = config.desktop_check_updates();
+    serve::updater::Updater::new(updater, store).map_err(|err| err.to_string())
 }
 
 /// Drops a hold that names a build this machine is not running, once per launch
@@ -929,8 +938,8 @@ mod tests {
         assert_eq!(install.application_dir(), base);
         assert_eq!(install.root(), base.join("updates"));
 
-        let updater =
-            build_host_updater(&install).expect("an updater builds at the stated application");
+        let updater = build_host_updater(&install, &serve::boot::Config::default())
+            .expect("an updater builds at the stated application");
         assert_eq!(updater.current_version(), "9.9.9");
         for slot in ["current", "backup", "staging"] {
             assert!(
@@ -956,7 +965,7 @@ mod tests {
                 .push(msg.to_owned())
         };
         assert!(
-            host_updater(None, &log).is_none(),
+            host_updater(None, &serve::boot::Config::default(), &log).is_none(),
             "a nil install must not reach RouterConfig.updater"
         );
         assert!(logged.lock().unwrap().is_empty(), "silence, not a warning");
@@ -968,8 +977,38 @@ mod tests {
             "studio"
         });
         let install = HostInstall::stated("1.0.0", &application, 7).expect("stated");
-        let updater = host_updater(Some(&install), &log).expect("a stated install owns one");
+        let updater = host_updater(Some(&install), &serve::boot::Config::default(), &log)
+            .expect("a stated install owns one");
         assert_eq!(updater.current_version(), "1.0.0");
+    }
+
+    /// The kernel's own ask is config, not a build constant: a launch whose
+    /// `desktop.check_updates` is off gets an updater whose background loop
+    /// issues no request, and a launch that never stated one keeps asking.
+    #[test]
+    fn the_hub_updater_follows_the_configs_check_switch() {
+        let base = tmp_dir("check-switch");
+        let application = base.join(if cfg!(windows) {
+            "Studio.exe"
+        } else {
+            "studio"
+        });
+        let install = HostInstall::stated("1.0.0", &application, 7).expect("stated");
+        let log = |_: &str| {};
+        let mut off = serve::boot::Config::default();
+        off.desktop.check_updates = Some(false);
+
+        let quiet = host_updater(Some(&install), &off, &log).expect("a stated install owns one");
+        assert!(
+            !quiet.auto_update_enabled(),
+            "the launch must honour the config it loaded"
+        );
+        let asking =
+            host_updater(Some(&install), &serve::boot::Config::default(), &log).expect("updater");
+        assert!(
+            asking.auto_update_enabled(),
+            "an unstated switch keeps the default of asking"
+        );
     }
 
     /// A launch whose hold names a build it is not running drops the hold and
