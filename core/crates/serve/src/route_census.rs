@@ -111,12 +111,12 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
     CensusEntry {
         family: "hub",
         methods: &["DELETE"],
-        path: "/themes/{id}",
+        path: "/themes/{pack}",
     },
     CensusEntry {
         family: "hub",
         methods: &["GET"],
-        path: "/themes/{id}/{asset}",
+        path: "/themes/{pack}/{asset}",
     },
     // The shell's log folder and the crash files inside it (studio_logs.go over
     // the host mux, hub.go:580).
@@ -417,7 +417,7 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
     CensusEntry {
         family: "history",
         methods: &["GET"],
-        path: "/history/tool/{id}",
+        path: "/history/tool/{call}",
     },
     // event stream + replay (routes.go:47, 50)
     CensusEntry {

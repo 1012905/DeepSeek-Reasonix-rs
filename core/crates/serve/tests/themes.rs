@@ -471,3 +471,25 @@ async fn the_theme_routes_keep_the_hub_auth_and_reach_status() {
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(body["code"], "auth.launch_token_required");
 }
+
+/// The machine port addresses every settings route under `/host/settings`, whose
+/// own catch-all tail stays in the params the child route reads. A pack named by
+/// position rather than name answers nothing from the page that removes it.
+#[tokio::test]
+async fn a_pack_under_the_settings_prefix_is_still_named_by_itself() {
+    let surface = surface_with("");
+    install(&surface, "mine");
+
+    let (status, body) = answer(&surface.router, get("/host/settings/themes/mine/preview")).await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "an installed pack has no preview: {body}"
+    );
+    assert_eq!(body["code"], "request.not_found");
+    assert_eq!(body["params"]["name"], "mine");
+
+    let (status, body) = answer(&surface.router, delete("/host/settings/themes/mine")).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "the pack goes: {body}");
+    assert!(!surface.themes_dir.join("mine").exists());
+}

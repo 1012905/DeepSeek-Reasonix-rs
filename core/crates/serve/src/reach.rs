@@ -564,7 +564,7 @@ mod tests {
 
     #[test]
     fn the_history_tool_window_stays_reachable_to_a_device() {
-        // Go leaves GET /history/tool/{id} off on purpose: it is a window onto
+        // Go leaves GET /history/tool off on purpose: it is a window onto
         // what GET /history carries.
         assert!(!host_only_route(&Method::GET, "/history/tool/t1"));
         assert!(!host_only_route(&Method::GET, "/history"));

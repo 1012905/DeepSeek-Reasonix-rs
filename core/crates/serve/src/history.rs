@@ -1,22 +1,19 @@
 //! History read routes (Go `serve/history.go`, `serve/history_page.go`):
-//! `GET /history` returns the full transcript projection, and
-//! `GET /history/page` returns one anchored page with a cursor.
-//!
-//! The `GET /history/tool/{id}` route is omitted from this wave: it requires
-//! streaming the same projection the full route builds, which is cheap enough
-//! that the tool-output window is not load-bearing yet.
+//! `GET /history` returns the full transcript projection,
+//! `GET /history/page` returns one anchored page with a cursor, and
+//! `GET /history/tool/{call}` returns one window of a call's stored output.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::Router;
-use axum::extract::{Path, State};
+use axum::extract::{Path as UrlPath, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::Response;
 use axum::routing::get;
 use base64::Engine as _;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::Digest as _;
 
 use reasonix_contract::provider::{ArgumentNormalization, Message, Role, ToolCall, Via};
@@ -152,7 +149,7 @@ pub(crate) fn history_routes(ctrl: Option<Arc<TurnController>>) -> Router {
             get(get_history_page).fallback(wrong_method),
         )
         .route(
-            "/history/tool/{id}",
+            "/history/tool/{call}",
             get(get_history_tool_output).fallback(wrong_method),
         )
         .with_state(HistoryState { ctrl })
@@ -311,11 +308,19 @@ fn project_history_page(page: HistoryPageRead) -> HistoryPageResponse {
 }
 
 // ---------------------------------------------------------------------------
-// GET /history/tool/{id}
+// GET /history/tool/{call}
 // ---------------------------------------------------------------------------
 
 const TOOL_OUTPUT_DEFAULT: usize = 64 << 10;
 const TOOL_OUTPUT_MAX: usize = 256 << 10;
+
+/// One call's id off the route. A named struct, not `Path<String>`: the hub's
+/// `/rt/{id}/{*rest}` dispatch leaves its own params in the map axum appends
+/// ours to, and a scalar target counts every one. `{call}` dodges `{id}` itself.
+#[derive(Debug, Deserialize)]
+struct ToolPath {
+    call: String,
+}
 
 #[derive(Debug, Clone, Serialize)]
 struct ToolOutputPage {
@@ -329,7 +334,7 @@ struct ToolOutputPage {
 
 async fn get_history_tool_output(
     State(state): State<HistoryState>,
-    Path(id): Path<String>,
+    UrlPath(ToolPath { call }): UrlPath<ToolPath>,
     axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Response {
     let (offset, limit) = match parse_tool_output_window(&params) {
@@ -348,8 +353,8 @@ async fn get_history_tool_output(
         return no_controller();
     };
     let session = ctrl.session().clone();
-    let id_clone = id.clone();
-    let text = tokio::task::spawn_blocking(move || session.read_history_tool_output(&id_clone))
+    let call_clone = call.clone();
+    let text = tokio::task::spawn_blocking(move || session.read_history_tool_output(&call_clone))
         .await
         .unwrap_or(None);
     let Some(text) = text else {
@@ -375,7 +380,7 @@ async fn get_history_tool_output(
     }
     let total_bytes = text.len();
     write_json(&ToolOutputPage {
-        call_id: id,
+        call_id: call,
         text: text[start..end].to_owned(),
         bytes: total_bytes,
         offset: start,
