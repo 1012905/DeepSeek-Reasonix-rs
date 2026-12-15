@@ -141,8 +141,8 @@ fn scan_host(dir: &Path, out: &mut BTreeSet<String>) {
     }
 }
 
-/// Frontend calls: path literals in non-test, non-mock port modules. Used
-/// only as the subtractend of the forward direction, where noise is harmless.
+/// Frontend calls: path literals in non-test, non-mock port modules. One half
+/// of the forward direction's subtractend, whose noise only ever hides a gap.
 pub fn frontend_routes(root: &Path) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     scan_frontend(&root.join(FRONTEND_DIR), &mut out);
@@ -155,6 +155,15 @@ pub fn frontend_routes(root: &Path) -> BTreeSet<String> {
 pub fn frontend_ports(root: &Path) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     scan_frontend_calls(&root.join(FRONTEND_DIR), &mut out);
+    out
+}
+
+/// Both readings of the shell, since each sees a spelling the other misses: a
+/// bare literal catches a path held in a constant, a call site catches one
+/// assembled by concatenation. A route neither reading addresses is undriven.
+pub fn driven_routes(root: &Path) -> BTreeSet<String> {
+    let mut out = frontend_routes(root);
+    out.extend(frontend_ports(root));
     out
 }
 
@@ -653,9 +662,9 @@ fn baseline_shape_ok(text: &str) -> bool {
 pub fn run(args: &[String]) -> ExitCode {
     let root = repo_root();
     let host = host_routes(&root);
-    let frontend = frontend_routes(&root);
     let ports = frontend_ports(&root);
-    let current = undriven(&host, &frontend);
+    let driven = driven_routes(&root);
+    let current = undriven(&host, &driven);
     let baseline = load_baseline(&root, "undriven");
     let absent = unmounted(&host, &ports);
     let absent_baseline = load_baseline(&root, "unmounted");
@@ -1148,6 +1157,43 @@ mod tests {
             "tail literal read as its own port: {ports:?}"
         );
         assert!(unmounted(&host_routes(&dir), &ports).is_empty());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The `toolOutput` spelling: the assembled raw carries its query on the
+    /// dynamic segment, so the route is named only if the query is cut there.
+    #[test]
+    fn a_query_tailed_concatenation_still_names_the_param_route() {
+        let dir = temp_fixture("query-tailed-concat");
+        let host_dir = dir.join(HOST_DIR);
+        let fe_dir = dir.join(FRONTEND_DIR);
+        fs::create_dir_all(&host_dir).unwrap();
+        fs::create_dir_all(&fe_dir).unwrap();
+        fs::write(
+            host_dir.join("history.rs"),
+            ".route(\"/history/tool/{callId}\", get(tool))\n",
+        )
+        .unwrap();
+        fs::write(
+            fe_dir.join("sse_workspace.ts"),
+            "return this.get<ToolOutputPage>(\"/history/tool/\" + encodeURIComponent(callId) + \"?\" + q);\n",
+        )
+        .unwrap();
+
+        let ports = frontend_ports(&dir);
+        assert!(
+            ports.contains("/history/tool/:param"),
+            "a query tail hid the param route: {ports:?}"
+        );
+        assert!(unmounted(&host_routes(&dir), &ports).is_empty());
+        let host = host_routes(&dir);
+        let driven = driven_routes(&dir);
+        assert!(
+            undriven(&host, &driven).is_empty(),
+            "a concatenated caller left the route undriven: {:?}",
+            undriven(&host, &driven)
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
