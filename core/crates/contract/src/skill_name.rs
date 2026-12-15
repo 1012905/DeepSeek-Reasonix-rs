@@ -45,6 +45,33 @@ pub fn skill_name_key(name: &str) -> String {
     }
 }
 
+/// Go `IsValidMCPServerName` (`skill_name.go:14`, `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`):
+/// narrower than a skill name because the identifier reaches a provider request.
+pub fn is_valid_mcp_server_name(name: &str) -> bool {
+    let chars: Vec<char> = name.chars().collect();
+    !chars.is_empty()
+        && chars.len() <= 64
+        && chars[0].is_ascii_alphanumeric()
+        && chars[1..]
+            .iter()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-'))
+}
+
+/// Go `ResolveSkillName` (`skill_name.go:39-46`): a declared name wins unless it
+/// would land in the ASCII-only namespace a folder stem already occupies, which
+/// is how two files end up claiming one skill.
+pub fn resolve_skill_name(stem: &str, declared: &str) -> String {
+    let name = if !declared.is_empty()
+        && is_valid_skill_name(declared)
+        && (is_valid_mcp_server_name(declared) || !is_valid_mcp_server_name(stem))
+    {
+        declared
+    } else {
+        stem
+    };
+    normalize_nfc(name)
+}
+
 /// Go `unicode.IsLetter` and `unicode.IsNumber` by category, not Rust's
 /// `Alphabetic`/`Numeric` properties: those fold in combining marks, which
 /// would let a name start where Go requires a letter or a digit.
@@ -94,7 +121,9 @@ fn invisible(ch: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_valid_skill_name, skill_name_key};
+    use super::{
+        is_valid_mcp_server_name, is_valid_skill_name, resolve_skill_name, skill_name_key,
+    };
 
     #[test]
     fn the_shape_the_schema_accepts() {
@@ -128,5 +157,26 @@ mod tests {
             assert!(!is_valid_skill_name(name), "{name:?}");
             assert!(skill_name_key(name).is_empty(), "{name:?}");
         }
+    }
+
+    #[test]
+    fn a_server_name_is_the_narrower_rule() {
+        for name in ["pdf", "web-search_1", "A.9"] {
+            assert!(is_valid_mcp_server_name(name), "{name}");
+        }
+        for name in ["", "-pdf", "技能", &"x".repeat(65)] {
+            assert!(!is_valid_mcp_server_name(name), "{name}");
+        }
+    }
+
+    /// A folder's stem keeps its identity when a declared name could not live in
+    /// the same namespace: two files must not resolve to one skill.
+    #[test]
+    fn a_declared_name_wins_only_when_it_could_stand_alone() {
+        assert_eq!(resolve_skill_name("pdf", "web-search"), "web-search");
+        assert_eq!(resolve_skill_name("pdf", ""), "pdf");
+        assert_eq!(resolve_skill_name("pdf", "-bad"), "pdf");
+        assert_eq!(resolve_skill_name("pdf", "技能"), "pdf");
+        assert_eq!(resolve_skill_name("技能", "cafe\u{301}"), "café");
     }
 }
