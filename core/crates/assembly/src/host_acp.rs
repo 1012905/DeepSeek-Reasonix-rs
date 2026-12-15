@@ -359,12 +359,18 @@ mod tests {
     use super::*;
     use reasonix_acp::transport::read_endpoint_file;
     use reasonix_session::hub::HubPaths;
+    use tempfile::TempDir;
 
-    fn test_hub() -> Arc<Hub> {
-        let tmp = std::env::temp_dir().join(format!("acp-host-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&tmp);
-        std::fs::create_dir_all(&tmp).expect("test state dir");
-        Arc::new(Hub::new(HubPaths { state_root: tmp }))
+    /// Each hub owns its state root: every test in this module runs on its own
+    /// thread of one process, so a root named after the pid is a root five tests
+    /// delete and recreate at once — on Windows the recreate loses to the
+    /// delete-pending directory with `Access denied`.
+    fn test_hub() -> (TempDir, Arc<Hub>) {
+        let tmp = tempfile::tempdir().expect("test state dir");
+        let hub = Arc::new(Hub::new(HubPaths {
+            state_root: tmp.path().to_path_buf(),
+        }));
+        (tmp, hub)
     }
 
     fn connect(endpoint: &str) -> TcpStream {
@@ -386,7 +392,7 @@ mod tests {
 
     #[test]
     fn service_writes_endpoint_listens_and_cleans_up() {
-        let hub = test_hub();
+        let (_hub_dir, hub) = test_hub();
         let state_dir = std::env::temp_dir().join(format!("acp-host-dir-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&state_dir);
         let service = AcpServiceHandle::spawn(
@@ -443,7 +449,7 @@ mod tests {
 
     #[test]
     fn wrong_token_is_rejected_at_handshake() {
-        let hub = test_hub();
+        let (_hub_dir, hub) = test_hub();
         let state_dir =
             std::env::temp_dir().join(format!("acp-host-reject-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&state_dir);
@@ -487,7 +493,7 @@ mod tests {
 
     #[test]
     fn two_clients_can_handshake_concurrently() {
-        let hub = test_hub();
+        let (_hub_dir, hub) = test_hub();
         let state_dir =
             std::env::temp_dir().join(format!("acp-host-concurrent-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&state_dir);
@@ -529,7 +535,7 @@ mod tests {
     #[test]
     fn connection_past_the_governor_cap_is_refused() {
         use reasonix_acp::transport::MAX_CONNECTIONS;
-        let hub = test_hub();
+        let (_hub_dir, hub) = test_hub();
         let state_dir = std::env::temp_dir().join(format!("acp-host-cap-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&state_dir);
         let service = AcpServiceHandle::spawn(
@@ -576,7 +582,7 @@ mod tests {
             }
         }
 
-        let hub = test_hub();
+        let (_hub_dir, hub) = test_hub();
         hub.adopt(
             reasonix_session::model::RuntimeId("r1".into()),
             Arc::new(FixedController),
