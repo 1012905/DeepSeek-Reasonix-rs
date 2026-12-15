@@ -234,6 +234,11 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET", "POST"],
         path: "/subagent-claims",
     },
+    CensusEntry {
+        family: "boundary",
+        methods: &["GET", "POST"],
+        path: "/write-lease",
+    },
     // mcp.go: the server directory and the settings verbs the card drives.
     CensusEntry {
         family: "mcp",
@@ -751,12 +756,12 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: twenty families, one hundred sixteen
+        // The matrix this wave freezes: twenty families, one hundred seventeen
         // mounted registrations. New families land here as their runtime slices do.
         assert_eq!(
             counts,
             vec![
-                ("boundary", 3),
+                ("boundary", 4),
                 ("commands", 6),
                 ("events", 2),
                 ("history", 3),

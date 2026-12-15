@@ -490,6 +490,13 @@ impl Config {
         };
     }
 
+    /// Writes `agent.write_lease_max_wait_minutes` (`write_lease.go:35-37`): 0
+    /// removes the limit, and a negative is stored as none rather than as a wait
+    /// that never starts.
+    pub fn set_write_lease_max_wait_minutes(&mut self, minutes: i64) {
+        self.agent.write_lease_max_wait_minutes = minutes.max(0);
+    }
+
     /// Writes `agent.plan_approval` (`plan_approval.go:12-18`).
     pub fn set_plan_approval(&mut self, auto: bool) {
         self.agent.plan_approval = if auto {
@@ -781,5 +788,9 @@ mod tests {
         assert_eq!(config.agent.subagent_claims, "strict");
         config.set_write_lease(true);
         assert_eq!(config.agent.write_lease, "optimistic");
+        config.set_write_lease_max_wait_minutes(45);
+        assert_eq!(config.agent.write_lease_max_wait_minutes, 45);
+        config.set_write_lease_max_wait_minutes(-1);
+        assert_eq!(config.agent.write_lease_max_wait_minutes, 0);
     }
 }

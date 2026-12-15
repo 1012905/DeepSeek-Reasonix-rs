@@ -47,6 +47,12 @@ pub(crate) fn boundary_routes() -> Router<RouterState> {
                 .post(save_subagent_claims)
                 .fallback(wrong_method),
         )
+        .route(
+            "/write-lease",
+            get(read_write_lease)
+                .post(save_write_lease)
+                .fallback(wrong_method),
+        )
 }
 
 async fn wrong_method() -> Response {
@@ -231,5 +237,85 @@ async fn save_subagent_claims(State(state): State<RouterState>, request: Request
     match config.save_to_in(binding, path) {
         Ok(()) => write_json(&subagent_claims_view(&config, path)),
         Err(error) => save_refusal(refuse::SUBAGENT_CLAIMS_SAVE_FAILED, &error),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// /write-lease (Go boundary.go:31-32, write_lease_settings.go)
+// ---------------------------------------------------------------------------
+
+/// What the pane reads (Go `control.WriteLeaseSettings`): both values, because
+/// one pane edits the claim word and the wait that bounds it.
+#[derive(Serialize)]
+struct WriteLeaseView {
+    optimistic: bool,
+    // The shell's `WriteLeaseSettings.maxWaitMinutes` (port/boundary.ts:121-125).
+    #[serde(rename = "maxWaitMinutes")]
+    max_wait_minutes: i64,
+    path: String,
+}
+
+fn write_lease_view(config: &Config, path: &Path) -> WriteLeaseView {
+    WriteLeaseView {
+        optimistic: claims_optimistic(&config.agent.write_lease),
+        // Go `WriteLeaseMaxWait` floors the stored minutes at zero, so a
+        // hand-written negative reads as "no limit" rather than a negative wait.
+        max_wait_minutes: config.agent.write_lease_max_wait_minutes.max(0),
+        path: path.to_string_lossy().into_owned(),
+    }
+}
+
+async fn read_write_lease(State(state): State<RouterState>) -> Response {
+    let (path, _) = state.appearance.config_target();
+    write_json(&write_lease_view(&Config::load_for_edit(path), path))
+}
+
+/// Go's body is two independent pointers (boundary.go:251-254): naming either
+/// one is a save, naming neither is a refusal. The shell sends the camelCase
+/// spelling of the wait.
+#[derive(Deserialize)]
+struct WriteLeaseBody {
+    optimistic: Option<bool>,
+    #[serde(rename = "maxWaitMinutes")]
+    max_wait_minutes: Option<i64>,
+}
+
+async fn save_write_lease(State(state): State<RouterState>, request: Request) -> Response {
+    let body: WriteLeaseBody = match read_lenient_bounded(request, BODY_LIMIT).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    if body.optimistic.is_none() && body.max_wait_minutes.is_none() {
+        return refuse_response(
+            StatusCode::BAD_REQUEST,
+            &Reason::new(
+                refuse::WRITE_LEASE_NO_CHOICE,
+                "optimistic or maxWaitMinutes is required",
+            ),
+        );
+    }
+    if let Some(minutes) = body.max_wait_minutes
+        && minutes < 0
+    {
+        return refuse_response(
+            StatusCode::BAD_REQUEST,
+            &Reason::new(
+                refuse::WRITE_LEASE_BAD_WAIT,
+                "maxWaitMinutes cannot be negative",
+            ),
+        );
+    }
+    let (path, binding) = state.appearance.config_target();
+    let _guard = state.appearance.write_lock();
+    let mut config = Config::load_for_edit(path);
+    if let Some(optimistic) = body.optimistic {
+        config.set_write_lease(optimistic);
+    }
+    if let Some(minutes) = body.max_wait_minutes {
+        config.set_write_lease_max_wait_minutes(minutes);
+    }
+    match config.save_to_in(binding, path) {
+        Ok(()) => write_json(&write_lease_view(&config, path)),
+        Err(error) => save_refusal(refuse::WRITE_LEASE_SAVE_FAILED, &error),
     }
 }

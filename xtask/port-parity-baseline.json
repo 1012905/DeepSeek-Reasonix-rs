@@ -192,7 +192,6 @@
     "/workspace/roots",
     "/workspace/roots/remove",
     "/workspace/worktree-sources",
-    "/workspaces",
-    "/write-lease"
+    "/workspaces"
   ]
 }

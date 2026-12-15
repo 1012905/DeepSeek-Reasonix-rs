@@ -85,6 +85,7 @@ mod tests {
         "/plan-approval",
         "/default-mode",
         "/subagent-claims",
+        "/write-lease",
         "/config-import/sources",
         "/config-import/plan",
         "/config-import/run",

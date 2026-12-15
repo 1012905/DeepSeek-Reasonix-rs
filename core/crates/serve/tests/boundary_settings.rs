@@ -20,7 +20,8 @@ use reasonix_serve::reach::mark_device_reach;
 use reasonix_serve::refuse::{
     BAD_BODY, DEFAULT_MODE_EDITING_DISABLED, DEFAULT_MODE_NO_CHOICE, METHOD_NOT_ALLOWED,
     PLAN_APPROVAL_EDITING_DISABLED, PLAN_APPROVAL_NO_CHOICE, SUBAGENT_CLAIMS_EDITING_DISABLED,
-    SUBAGENT_CLAIMS_NO_CHOICE,
+    SUBAGENT_CLAIMS_NO_CHOICE, WRITE_LEASE_BAD_WAIT, WRITE_LEASE_EDITING_DISABLED,
+    WRITE_LEASE_NO_CHOICE,
 };
 use reasonix_serve::router::{RouterConfig, build_router};
 use reasonix_session::hub::{Hub, HubPaths};
@@ -559,4 +560,120 @@ async fn a_subagent_claims_write_refuses_an_ungranted_host_and_an_empty_body() {
         "Go sends no params at a grant site: {json}"
     );
     assert_eq!(written(&host.config), before, "a refused write moved it");
+}
+
+/// Go `writeLeaseSettings` (write_lease_settings.go:21-25) answers both values
+/// at once: the claim word and the wait in whole minutes, where 0 means the
+/// write waits as long as the turn lasts.
+#[tokio::test]
+async fn the_write_lease_read_answers_both_values_the_pane_edits() {
+    let host = surface(
+        "lease-read",
+        "[agent]\nwrite_lease = \"strict\"\nwrite_lease_max_wait_minutes = 45\n",
+        HostGrants::NONE.allow_provider_edit(),
+    );
+    let (status, json) = call(&host.app, Method::GET, "/write-lease", "", false).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["optimistic"], false);
+    assert_eq!(json["maxWaitMinutes"], 45);
+    assert_eq!(json["path"], host.config.to_string_lossy().as_ref());
+
+    let unconfigured = surface("lease-read-default", "", HostGrants::NONE);
+    let (_, json) = call(&unconfigured.app, Method::GET, "/write-lease", "", false).await;
+    assert_eq!(
+        json["optimistic"], true,
+        "the built-in is optimistic: {json}"
+    );
+    assert_eq!(json["maxWaitMinutes"], 0, "no stored limit: {json}");
+}
+
+/// One body, either field (boundary.go:251-271): the wait moves without the
+/// word and leaves it as the file had it, and both values back at their
+/// defaults leave the file rather than naming the defaults.
+#[tokio::test]
+async fn a_write_lease_body_may_name_either_value_or_both() {
+    let host = surface(
+        "lease-write",
+        "[agent]\nwrite_lease = \"strict\"\n",
+        HostGrants::NONE.allow_provider_edit(),
+    );
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/write-lease",
+        r#"{"maxWaitMinutes":45}"#,
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["optimistic"], false, "the word was not named: {json}");
+    assert_eq!(json["maxWaitMinutes"], 45);
+    assert!(
+        written(&host.config).contains("write_lease_max_wait_minutes = 45"),
+        "the wait did not reach the file: {}",
+        written(&host.config)
+    );
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/write-lease",
+        r#"{"optimistic":true,"maxWaitMinutes":0}"#,
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["optimistic"], true);
+    assert_eq!(json["maxWaitMinutes"], 0);
+    let file = written(&host.config);
+    assert!(
+        !file.contains("write_lease"),
+        "both values are back at their defaults: {file}"
+    );
+}
+
+/// Go's two body refusals (:259-266): naming nothing is not a save, and a
+/// negative wait is refused rather than clamped into the file. An ungranted
+/// caller gets the grant code before either check runs.
+#[tokio::test]
+async fn a_write_lease_body_refuses_no_choice_and_a_negative_wait() {
+    let host = surface(
+        "lease-refuse",
+        "[agent]\nwrite_lease_max_wait_minutes = 30\n",
+        HostGrants::NONE.allow_provider_edit(),
+    );
+    let before = written(&host.config);
+
+    let (status, json) = call(&host.app, Method::POST, "/write-lease", "{}", false).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
+    assert_eq!(json["code"], WRITE_LEASE_NO_CHOICE);
+    assert_eq!(json["error"], "optimistic or maxWaitMinutes is required");
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/write-lease",
+        r#"{"maxWaitMinutes":-1}"#,
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
+    assert_eq!(json["code"], WRITE_LEASE_BAD_WAIT);
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/write-lease",
+        r#"{"optimistic":false}"#,
+        true,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{json}");
+    assert_eq!(json["code"], WRITE_LEASE_EDITING_DISABLED);
+    assert_eq!(
+        written(&host.config),
+        before,
+        "a refused write moved the lease"
+    );
 }
