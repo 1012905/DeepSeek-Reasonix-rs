@@ -661,6 +661,19 @@ pub(crate) const READY: &[ReadyPair] = &[
         reason: "open execution nobody runs",
         fields: None,
     },
+    // The bootstrap's own envelope: which conversation and which frame. The
+    // snapshot half it crosses into the body has its own rows above, so this
+    // pair compares the three names the envelope declaration states.
+    ReadyPair {
+        go_file: "internal/frontend/serve/executiongraph.go",
+        go_type: "executionGraphView",
+        ts_file: WIRE,
+        ts_type: "ExecutionGraphView",
+        rust_file: "core/crates/serve/src/readmodels.rs",
+        rust_type: "ExecutionGraphView",
+        reason: "execution-graph bootstrap envelope",
+        fields: None,
+    },
     // peer directory
     ReadyPair {
         go_file: "internal/session/control/peer_mail_send.go",
@@ -1169,12 +1182,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "GoalRuntimeView",
         ts_file: SESSION,
         ts_type: "GoalRuntime",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/executiongraph.go",
-        go_type: "executionGraphView",
-        ts_file: WIRE,
-        ts_type: "ExecutionGraphView",
     },
     PendingRow {
         go_file: "internal/frontend/serve/wirelog.go",
