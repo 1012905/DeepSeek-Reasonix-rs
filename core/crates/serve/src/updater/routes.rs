@@ -109,7 +109,7 @@ async fn hold_version(
         Err(err) => {
             return refuse_response(
                 StatusCode::BAD_REQUEST,
-                &Reason::new(CODE_PIN_REJECTED, err.to_string()),
+                &Reason::with_detail(CODE_PIN_REJECTED, err.to_string()),
             );
         }
     };
@@ -134,7 +134,7 @@ fn pin_refusal(error: &reasonix_config::SaveError) -> Response {
         ),
         other => (StatusCode::INTERNAL_SERVER_ERROR, other.to_string()),
     };
-    refuse_response(status, &Reason::new(CODE_PIN_REJECTED, detail))
+    refuse_response(status, &Reason::with_detail(CODE_PIN_REJECTED, detail))
 }
 
 async fn read_notes(State(state): State<RouterState>, Path(version): Path<String>) -> Response {
@@ -186,19 +186,28 @@ async fn start_install(
     // handler owns the appearance runtime, the background pipeline does not.
     match updater.start_install(&body.version, rollback, state.appearance.clone()) {
         Ok(()) => StatusCode::ACCEPTED.into_response(),
-        Err(InstallStartError::Running) => refuse_response(
+        Err(err) => install_refusal(err),
+    }
+}
+
+/// One mapping from a refused start to its envelope: the identity and the status
+/// stay with the reason the updater gave, and the account rides as the detail the
+/// shell's sentence interpolates.
+fn install_refusal(err: InstallStartError) -> Response {
+    match err {
+        InstallStartError::Running => refuse_response(
             StatusCode::CONFLICT,
             &Reason::new(CODE_INSTALL_RUNNING, "a version change is already running"),
         ),
-        Err(InstallStartError::Rejected(detail)) => refuse_response(
+        InstallStartError::Rejected(detail) => refuse_response(
             StatusCode::BAD_REQUEST,
-            &Reason::new(CODE_INSTALL_REJECTED, detail),
+            &Reason::with_detail(CODE_INSTALL_REJECTED, detail),
         ),
-        Err(InstallStartError::NoPackage) => refuse_response(
+        InstallStartError::NoPackage => refuse_response(
             StatusCode::BAD_REQUEST,
             &Reason::new(CODE_NO_PACKAGE, "no package is published for this platform"),
         ),
-        Err(InstallStartError::CatalogUnreachable(detail)) => refuse_response(
+        InstallStartError::CatalogUnreachable(detail) => refuse_response(
             StatusCode::BAD_GATEWAY,
             &Reason::new(CODE_CATALOG_UNREACHABLE, detail),
         ),

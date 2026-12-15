@@ -223,6 +223,14 @@ impl Reason {
         self.params.insert(key.to_owned(), value.into());
         self
     }
+
+    /// A refusal whose frontend sentence interpolates the cause the kernel
+    /// already states: one text answers as `error` for a log and as
+    /// `params.detail` for a translated shell, so the two cannot drift apart.
+    pub fn with_detail(code: &'static str, detail: impl Into<String>) -> Self {
+        let detail = detail.into();
+        Self::new(code, detail.clone()).with_param("detail", detail)
+    }
 }
 
 /// One error reaching the boundary (fail.go `coded` plus the writeErr fallback
