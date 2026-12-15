@@ -26,8 +26,9 @@ pub(crate) struct CensusEntry {
 ///
 /// Family names mirror the ledger rows: `hub` (hub mux), `tree` (sidebar
 /// workspace/session tree), `sessions` (per-runtime session list), `events`
-/// (SSE + replay), `memory` (suggestions + proactive settings), `commands`
-/// (turn verbs), `status` (runtime snapshot), `trust` (workspace trust),
+/// (SSE + replay), `memory` (the panel's verbs, suggestions, proactive
+/// settings), `commands` (turn verbs), `status` (runtime snapshot),
+/// `trust` (workspace trust),
 /// `inbox` (the pending queue), `wirelog` (trajectory + extension surfaces).
 pub(crate) static CENSUS: &[CensusEntry] = &[
     // hub mux (hub.go:542-550)
@@ -430,6 +431,37 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET"],
         path: "/events/replay",
     },
+    // the memory panel's verbs (memory.go)
+    CensusEntry {
+        family: "memory",
+        methods: &["GET"],
+        path: "/memory",
+    },
+    CensusEntry {
+        family: "memory",
+        methods: &["POST"],
+        path: "/memory/save",
+    },
+    CensusEntry {
+        family: "memory",
+        methods: &["POST"],
+        path: "/memory/forget",
+    },
+    CensusEntry {
+        family: "memory",
+        methods: &["POST"],
+        path: "/memory/confirm",
+    },
+    CensusEntry {
+        family: "memory",
+        methods: &["GET"],
+        path: "/memory/revisions",
+    },
+    CensusEntry {
+        family: "memory",
+        methods: &["POST"],
+        path: "/memory/restore",
+    },
     // memory suggestions + proactive settings (memory_suggest.go)
     CensusEntry {
         family: "memory",
@@ -672,7 +704,7 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: nineteen families, one hundred three
+        // The matrix this wave freezes: nineteen families, one hundred nine
         // mounted registrations. New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -685,7 +717,7 @@ mod tests {
                 ("inbox", 8),
                 ("machine", 8),
                 ("mcp", 11),
-                ("memory", 4),
+                ("memory", 10),
                 ("plugins", 6),
                 ("providers", 10),
                 ("readmodels", 4),
@@ -762,19 +794,19 @@ mod tests {
             ),
             (
                 "memory",
-                crate::memory::memory_routes(memory.clone(), config_path.clone()),
+                crate::memory::memory_routes(memory.clone(), config_path.clone(), None),
                 Method::POST,
                 "/memory/suggestions",
             ),
             (
                 "memory",
-                crate::memory::memory_routes(memory.clone(), config_path.clone()),
+                crate::memory::memory_routes(memory.clone(), config_path.clone(), None),
                 Method::GET,
                 "/memory/suggestions/accept",
             ),
             (
                 "memory",
-                crate::memory::memory_routes(memory, config_path.clone()),
+                crate::memory::memory_routes(memory, config_path.clone(), None),
                 Method::GET,
                 "/memory/suggestions/dismiss",
             ),

@@ -13,7 +13,7 @@ fn fixture() -> (tempfile::TempDir, FilesystemMemoryStore, std::path::PathBuf) {
 }
 
 fn app(memory: Option<Arc<FilesystemMemoryStore>>, config: std::path::PathBuf) -> Router {
-    memory_routes(memory, config)
+    memory_routes(memory, config, None)
 }
 
 async fn send(app: Router, method: Method, path: &str, body: &str) -> (StatusCode, Vec<u8>) {

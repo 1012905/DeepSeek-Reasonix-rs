@@ -1002,11 +1002,7 @@ mod tests {
         let root = repo_root();
         let host = host_routes(&root);
         let ports = frontend_ports(&root);
-        for path in [
-            "/memory/revisions",
-            "/tree/sessions/move-to",
-            "/tree/sessions/auto-name",
-        ] {
+        for path in ["/tree/sessions/move-to", "/tree/sessions/auto-name"] {
             assert!(ports.contains(path), "the shell's call is not read: {path}");
             assert!(
                 unmounted(&host, &ports).contains(path),

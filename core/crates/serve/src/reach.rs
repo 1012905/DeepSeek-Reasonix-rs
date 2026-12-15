@@ -728,6 +728,26 @@ mod tests {
         }
     }
 
+    /// Go registers the panel's verbs on the server's own mux
+    /// (`hub_settings.go:20-31`) and names no memory verb host-only, so a paired
+    /// device reads and edits facts with the authority the window has.
+    #[test]
+    fn the_memory_family_stays_on_the_kernel_mux() {
+        for (method, path) in [
+            (Method::GET, "/memory"),
+            (Method::POST, "/memory/save"),
+            (Method::POST, "/memory/forget"),
+            (Method::POST, "/memory/confirm"),
+            (Method::GET, "/memory/revisions"),
+            (Method::POST, "/memory/restore"),
+        ] {
+            assert!(
+                !host_only_route(&method, path) && !window_route(&method, path),
+                "{method} {path} belongs to the kernel mux, not a declared table"
+            );
+        }
+    }
+
     #[test]
     fn reach_marks_read_off_the_request() {
         let window = request(Method::GET, "/runtimes", None);

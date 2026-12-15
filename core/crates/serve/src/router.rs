@@ -723,6 +723,7 @@ pub(crate) fn runtime_routes(
         .merge(crate::memory::memory_routes(
             memory,
             reasonix_config::user_config_path(),
+            ctrl.clone(),
         ))
         .merge(crate::commands::command_routes(ctrl.clone()))
         .merge(crate::history::history_routes(ctrl.clone()))
