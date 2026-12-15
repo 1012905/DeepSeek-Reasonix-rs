@@ -597,9 +597,16 @@ fn replace_array(text: &str, key: &str, entries: &[&str]) -> String {
         return text.to_owned();
     };
     let close = open + rel;
+    let line_start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let indent: String = text[line_start..at]
+        .chars()
+        .take_while(|c| c.is_ascii_whitespace())
+        .collect();
+    // One derived indent for both sides, so `--update` rewrites entries and
+    // never layout; a reformatted baseline is churn every later lane inherits.
     let body = entries
         .iter()
-        .map(|e| format!("    \"{e}\""))
+        .map(|e| format!("{indent}  \"{e}\""))
         .collect::<Vec<_>>()
         .join(",\n");
     let mut out = String::with_capacity(text.len());
@@ -608,6 +615,7 @@ fn replace_array(text: &str, key: &str, entries: &[&str]) -> String {
         out.push('\n');
         out.push_str(&body);
         out.push('\n');
+        out.push_str(&indent);
     }
     out.push_str(&text[close..]);
     out
@@ -1051,6 +1059,14 @@ mod tests {
         assert!(
             text.contains("\"note\": \"a note\""),
             "the note moved: {text}"
+        );
+        assert!(
+            text.contains("    \"/b\"\n  ],"),
+            "the writer dropped the closing bracket's indent: {text}"
+        );
+        assert!(
+            text.contains("\"unmounted\": []\n}"),
+            "an emptied array gained whitespace: {text}"
         );
     }
 
