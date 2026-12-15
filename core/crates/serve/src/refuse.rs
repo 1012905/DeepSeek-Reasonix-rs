@@ -231,6 +231,13 @@ impl Reason {
         let detail = detail.into();
         Self::new(code, detail.clone()).with_param("detail", detail)
     }
+
+    /// The `config.unparsed` envelope for a save the loader refused: a
+    /// `SaveError::LoadedFromUnparsed` names the file and the account but not
+    /// the position, so the coordinates the loader never gave stay unwritten.
+    pub fn unparsed_config(path: &str, message: &str) -> Self {
+        Self::new("config.unparsed", message.to_owned()).with_param("path", path.to_owned())
+    }
 }
 
 /// One error reaching the boundary (fail.go `coded` plus the writeErr fallback

@@ -411,3 +411,73 @@ async fn a_wrong_method_is_the_typed_envelope() {
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
     assert_eq!(body["code"], "request.method_not_allowed");
 }
+
+/// A table header the parser stops on: the file exists and is read, so the
+/// recovery is the unparsed one and not a missing-file default.
+const UNPARSED: &str = "language = \"en\"\n[desktop\nzoom = 1.1\n";
+
+/// The shell has one sentence for `config.unparsed` and it interpolates `{path}`,
+/// so every refusal of this condition has to carry the file it names.
+fn assert_unparsed(surface: &Surface, status: StatusCode, body: &serde_json::Value) {
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["code"], "config.unparsed");
+    assert_eq!(
+        body["params"]["path"],
+        surface.config_path.to_string_lossy().as_ref()
+    );
+    assert!(
+        body["params"]["line"].as_i64().unwrap_or_default() > 0,
+        "the refusal names the line the loader stopped at: {body}"
+    );
+    assert_eq!(body["params"]["recovered"], "defaults");
+}
+
+#[tokio::test]
+async fn an_unparsed_config_refuses_the_appearance_read_by_code_and_file() {
+    let surface = surface_with(UNPARSED);
+    let (status, body) = answer(&surface.router, get("/appearance")).await;
+    assert_unparsed(&surface, status, &body);
+    assert!(
+        body["error"].as_str().unwrap().contains("appearance"),
+        "the fallback sentence says what was blocked: {body}"
+    );
+}
+
+#[tokio::test]
+async fn an_unparsed_config_refuses_the_appearance_save_by_code_and_file() {
+    let surface = surface_with(UNPARSED);
+    let (status, body) = answer(
+        &surface.router,
+        post(
+            "/appearance",
+            appearance_body(serde_json::json!({"zoom": 1.4})),
+        ),
+    )
+    .await;
+    assert_unparsed(&surface, status, &body);
+    assert!(body["error"].as_str().unwrap().contains("saved"));
+    // The refusal left the broken file alone: nothing was patched over it.
+    assert_eq!(
+        std::fs::read_to_string(&surface.config_path).unwrap(),
+        UNPARSED
+    );
+}
+
+#[tokio::test]
+async fn an_unparsed_config_refuses_both_wallpaper_verbs_by_code_and_file() {
+    let surface = surface_with(UNPARSED);
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/appearance/wallpaper?mime=image/png")
+        .header(CONTENT_TYPE, "application/octet-stream")
+        .header(COOKIE, format!("{TOKEN_COOKIE}={TOKEN}"))
+        .body(Body::from(b"\x89PNG\r\n\x1a\npaper".to_vec()))
+        .unwrap();
+    let (status, body) = answer(&surface.router, request).await;
+    assert_unparsed(&surface, status, &body);
+    assert!(body["error"].as_str().unwrap().contains("wallpaper"));
+
+    let (status, body) = answer(&surface.router, delete("/appearance/wallpaper")).await;
+    assert_unparsed(&surface, status, &body);
+    assert!(body["error"].as_str().unwrap().contains("cleared"));
+}
