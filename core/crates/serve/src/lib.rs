@@ -49,6 +49,7 @@ pub mod studio_logs;
 pub mod themes;
 pub mod trust_routes;
 pub mod updater;
+pub mod usage;
 pub mod wirelog;
 pub mod workspace_list;
 

@@ -79,6 +79,10 @@ pub struct RouterConfig {
     /// logs route lists land. `None` is the serve-CLI shape: no window around
     /// the kernel, so the route refuses by name rather than naming a folder.
     pub studio_crash_dir: Option<PathBuf>,
+    /// The handle the usage family reads. `None` resolves the stats root and the
+    /// rollup cache from `config_binding`, so a test's temp home is the one
+    /// `/usage` answers from.
+    pub usage: Option<Arc<crate::usage::UsageSource>>,
 }
 
 impl std::fmt::Debug for RouterConfig {
@@ -123,6 +127,8 @@ pub(crate) struct RouterState {
     /// The crash folder the shell stated at launch; `None` means the logs route
     /// has no folder to answer.
     pub(crate) studio_crash_dir: Option<PathBuf>,
+    /// The stats root and its rollup projection, which the usage family reads.
+    pub(crate) usage: Arc<crate::usage::UsageSource>,
 }
 
 /// One wire log per open runtime (Go `Server.wire`): the writer remembers what
@@ -223,6 +229,10 @@ pub(crate) fn build_router_with_auth(
         hub.paths().state_root.join("appearance"),
         language,
     ));
+    let usage = cfg
+        .usage
+        .clone()
+        .unwrap_or_else(|| Arc::new(crate::usage::UsageSource::from_binding(&binding)));
     let state = RouterState {
         hub,
         auth: auth.clone(),
@@ -239,6 +249,7 @@ pub(crate) fn build_router_with_auth(
         config_binding: binding,
         mcp: cfg.mcp.clone(),
         studio_crash_dir: cfg.studio_crash_dir.clone(),
+        usage,
     };
 
     let mut routes = Router::new()
@@ -308,6 +319,7 @@ pub(crate) fn build_router_with_auth(
     routes = routes.merge(crate::config_import::config_import_routes());
     routes = routes.merge(crate::machine::machine_routes());
     routes = routes.merge(crate::studio_logs::studio_logs_routes());
+    routes = routes.merge(crate::usage::usage_routes());
 
     if state.updater.is_some() {
         routes = routes.merge(crate::updater::routes::updater_routes());
@@ -477,6 +489,17 @@ pub(crate) fn write_json<T: Serialize + ?Sized>(value: &T) -> Response {
         .headers_mut()
         .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
     response
+}
+
+/// The one query key a GET reads, taken off the raw string so a malformed query
+/// answers the handler's typed refusal rather than an extractor rejection.
+pub(crate) fn query_value(raw: Option<&str>, key: &str) -> String {
+    raw.unwrap_or_default()
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .find(|(name, _)| *name == key)
+        .map(|(_, value)| value.to_owned())
+        .unwrap_or_default()
 }
 
 // ---------------------------------------------------------------------------
