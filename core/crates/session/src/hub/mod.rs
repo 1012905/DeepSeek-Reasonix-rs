@@ -20,6 +20,7 @@ use crate::tree::{self, TreeInputs};
 use crate::turns::TurnController;
 use crate::workspacelist;
 
+pub mod flags;
 pub mod open;
 
 pub use self::open::{

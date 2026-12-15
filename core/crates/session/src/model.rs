@@ -261,6 +261,27 @@ pub enum HubRefusal {
     ResumeTranscript { path: String, message: String },
 }
 
+/// Typed refusal of a session-tree write verb (`Hub`'s pin, viewed, archive,
+/// and pin sync). The variant is the identity; serve maps each to exactly
+/// one refusal code and never reads the message to decide.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionTreeRefusal {
+    /// The path resolves to nothing, or its name is not a session transcript
+    /// (Go `codeSessionBadPath`).
+    BadPath,
+    /// The transcript is not one this hub lists under a remembered
+    /// workspace, so nothing here vouches for writing it (Go
+    /// `session.outside_workspace`).
+    OutsideWorkspace,
+    /// A runtime still holds the session and the hub cannot prove its turn
+    /// is idle, so archiving would race a live writer (Go `session.running`).
+    Running { runtime: String },
+    /// The store refused the sidecar write. `detail` is the store's own
+    /// message, carried for the operator; the caller's action is the same
+    /// for every one of them.
+    Store(String),
+}
+
 impl fmt::Display for HubRefusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -300,6 +321,19 @@ impl fmt::Display for HubRefusal {
             HubRefusal::ResumeTranscript { path, message } => {
                 write!(f, "could not resume transcript {path}: {message}")
             }
+        }
+    }
+}
+
+impl fmt::Display for SessionTreeRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SessionTreeRefusal::BadPath => f.write_str("the session path could not be resolved"),
+            SessionTreeRefusal::OutsideWorkspace => f.write_str("path outside a known workspace"),
+            SessionTreeRefusal::Running { runtime } => {
+                write!(f, "runtime {runtime} is running; stop it first")
+            }
+            SessionTreeRefusal::Store(detail) => f.write_str(detail),
         }
     }
 }
