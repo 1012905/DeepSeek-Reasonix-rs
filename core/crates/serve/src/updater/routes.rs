@@ -1,5 +1,5 @@
-//! The `/studio/versions` and `/update/*` handlers, mounted onto the hub
-//! router when the host declared an install to update.
+//! The `/studio/versions`, `/studio/update-mode` and `/update/*` handlers,
+//! mounted onto the hub router when the host declared an install to update.
 
 use axum::Router;
 use axum::extract::{Path, State};
@@ -7,9 +7,11 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use serde::Deserialize;
+use serde::Serialize;
 
 use crate::refuse::{Reason, refuse_response};
 use crate::router::{RouterState, write_json};
+use crate::updater::mode::{self, ModeError};
 use crate::updater::pin::VersionHold;
 use crate::updater::{CancelError, InstallStartError, NotesError, RestartError, Updater};
 
@@ -22,6 +24,11 @@ const CODE_NOTHING_READY: &str = "update.nothing_ready";
 const CODE_INSTALLER_FAILED: &str = "update.installer_failed";
 const CODE_CATALOG_UNREACHABLE: &str = "update.catalog_unreachable";
 const CODE_PIN_REJECTED: &str = "studio.pin_rejected";
+const CODE_MODE_INVALID: &str = "studio.update_mode_invalid";
+const CODE_MODE_SAVE_FAILED: &str = "studio.update_mode_save_failed";
+/// The account both writers give when no user config path resolved: one sentence
+/// for one condition, so the two refusals cannot drift.
+const NO_WRITABLE_CONFIG: &str = "no writable user config resolved for this kernel";
 /// Produced by the index read the install resolves through, refused here so a
 /// pulled release never starts a download.
 const CODE_WITHDRAWN: &str = crate::updater::CODE_WITHDRAWN;
@@ -35,6 +42,11 @@ pub(crate) fn updater_routes() -> Router<RouterState> {
         .route(
             "/studio/pin",
             post(hold_version).fallback(method_not_allowed),
+        )
+        .route("/studio/update-mode", get(read_mode))
+        .route(
+            "/studio/update-mode",
+            post(save_mode).fallback(method_not_allowed),
         )
         .route(
             "/update/install",
@@ -75,6 +87,15 @@ struct PinBody {
 #[derive(Deserialize)]
 struct CancelBody {
     version: String,
+}
+
+/// The mode to record. A body that named none is the empty mode, which the
+/// config refuses rather than stores (Go `saveUpdateMode` decodes into a zero
+/// value and answers `studio.update_mode_invalid`).
+#[derive(Deserialize)]
+struct ModeBody {
+    #[serde(default)]
+    mode: String,
 }
 
 #[derive(Deserialize)]
@@ -128,13 +149,76 @@ fn pin_refusal(error: &reasonix_config::SaveError) -> Response {
     use reasonix_config::SaveError;
     let (status, detail) = match error {
         SaveError::LoadedFromUnparsed { message, .. } => (StatusCode::CONFLICT, message.clone()),
-        SaveError::EmptyPath => (
-            StatusCode::NOT_IMPLEMENTED,
-            "no writable user config resolved for this kernel".to_owned(),
-        ),
+        SaveError::EmptyPath => (StatusCode::NOT_IMPLEMENTED, NO_WRITABLE_CONFIG.to_owned()),
         other => (StatusCode::INTERNAL_SERVER_ERROR, other.to_string()),
     };
     refuse_response(status, &Reason::with_detail(CODE_PIN_REJECTED, detail))
+}
+
+/// The mode answer (`port/version.ts` reads `.mode` as its `UpdateMode`).
+#[derive(Serialize)]
+struct ModeAnswer {
+    mode: &'static str,
+}
+
+/// What this machine does about a newer release on its own. The answer is the
+/// user's file alone: no catalog read stands between the window and the mode it
+/// is about to act on.
+async fn read_mode(State(state): State<RouterState>) -> Response {
+    if updater_of(&state).is_none() {
+        return missing_updater();
+    }
+    let (path, _) = state.appearance.config_target();
+    write_json(&ModeAnswer {
+        mode: mode::read(path),
+    })
+}
+
+/// Records the mode the window chose and answers what the file reads now, so the
+/// caller sees the stored value rather than the one it sent. The write holds the
+/// same lock every other user-config patch takes, because they patch one file.
+async fn save_mode(State(state): State<RouterState>, request: axum::extract::Request) -> Response {
+    if updater_of(&state).is_none() {
+        return missing_updater();
+    }
+    let body = match crate::refuse::decode_body::<ModeBody>(request.into_body()).await {
+        Ok(body) => body,
+        Err(_) => return crate::refuse::bad_body(),
+    };
+    let (path, binding) = state.appearance.config_target();
+    let _guard = state.appearance.write_lock();
+    match mode::write(path, binding, &body.mode) {
+        Ok(()) => write_json(&ModeAnswer {
+            mode: mode::read(path),
+        }),
+        Err(error) => mode_refusal(&error),
+    }
+}
+
+/// A mode that did not land answers apart by whose failure it is: the caller's (a
+/// mode this build does not offer, so no detail the shell has a place for), the
+/// file's (needs repair, named), and this machine's (no target, would not write).
+fn mode_refusal(error: &ModeError) -> Response {
+    match error {
+        ModeError::Invalid(account) => refuse_response(
+            StatusCode::BAD_REQUEST,
+            &Reason::new(CODE_MODE_INVALID, account.clone()),
+        ),
+        ModeError::Save(reasonix_config::SaveError::LoadedFromUnparsed { path, message }) => {
+            refuse_response(
+                StatusCode::CONFLICT,
+                &Reason::new("config.unparsed", message.clone()).with_param("path", path.clone()),
+            )
+        }
+        ModeError::Save(reasonix_config::SaveError::EmptyPath) => refuse_response(
+            StatusCode::NOT_IMPLEMENTED,
+            &Reason::with_detail(CODE_MODE_SAVE_FAILED, NO_WRITABLE_CONFIG),
+        ),
+        ModeError::Save(other) => refuse_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &Reason::with_detail(CODE_MODE_SAVE_FAILED, other.to_string()),
+        ),
+    }
 }
 
 async fn read_notes(State(state): State<RouterState>, Path(version): Path<String>) -> Response {

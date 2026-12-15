@@ -20,6 +20,7 @@
 
 pub mod index;
 pub mod manifest;
+pub(crate) mod mode;
 pub mod pin;
 pub mod routes;
 pub mod store;

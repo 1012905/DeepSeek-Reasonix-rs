@@ -1,8 +1,8 @@
-//! The pin route over the real router: the config it writes, the answer it
-//! gives, the identities it refuses with, and the hold a version move carries
-//! with it. The shell reads `pinned` back off `/studio/versions`, so a hold that
-//! lands nowhere — or survives the move it described — is the failure this file
-//! watches for.
+//! The pin and update-mode routes over the real router: the config they write,
+//! the answer they give, the identities they refuse with, and the hold a version
+//! move carries with it. The shell reads `pinned` back off `/studio/versions` and
+//! `mode` off `/studio/update-mode`, so a value that lands nowhere — or survives
+//! the move or the refusal that rejected it — is what this file watches for.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -290,6 +290,25 @@ fn pin(body: &str) -> Request<Body> {
         .expect("a pin request")
 }
 
+fn mode_post(body: &str) -> Request<Body> {
+    Request::builder()
+        .method(Method::POST)
+        .uri("/studio/update-mode")
+        .header(CONTENT_TYPE, "application/json")
+        .header(AUTHORIZATION, format!("Bearer {TOKEN}"))
+        .body(Body::from(body.to_owned()))
+        .expect("a mode write")
+}
+
+fn mode_get() -> Request<Body> {
+    Request::builder()
+        .method(Method::GET)
+        .uri("/studio/update-mode")
+        .header(AUTHORIZATION, format!("Bearer {TOKEN}"))
+        .body(Body::empty())
+        .expect("a mode read")
+}
+
 async fn call(router: axum::Router, request: Request<Body>) -> (StatusCode, Vec<u8>, Value) {
     let response = router.oneshot(request).await.expect("router call");
     let status = response.status();
@@ -306,6 +325,11 @@ async fn call(router: axum::Router, request: Request<Body>) -> (StatusCode, Vec<
 /// The hold as the file carries it, read back through the config layer.
 fn hold_on_disk(path: &Path) -> String {
     Config::load_for_edit(path).desktop.pinned_version.clone()
+}
+
+/// The mode as the file carries it, before this build decides what it means.
+fn mode_on_disk(path: &Path) -> String {
+    Config::load_for_edit(path).desktop.update_mode.clone()
 }
 
 #[tokio::test]
@@ -444,6 +468,234 @@ async fn a_paired_device_never_writes_the_hold() {
 /// answers, and a panel that folds them together offers to update a server.
 #[tokio::test]
 async fn a_launch_with_no_install_refuses_the_hold_by_name() {
+    let response = super::missing_updater();
+    let status = response.status();
+    let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .expect("body");
+    let json: Value = serde_json::from_slice(&body).expect("a JSON refusal");
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(json["code"], "studio.no_install");
+}
+
+/// The mode reads from the user's file alone, so a kernel with nothing stored
+/// answers the default rather than refusing: the window asks this on every watch
+/// tick, and an error there goes dark instead of asking again. No catalog stub is
+/// wired because a read that reached the network could not answer at all here.
+#[tokio::test]
+async fn the_update_mode_reads_notify_when_nobody_chose() {
+    let stored = kernel("[desktop]\n");
+    let (status, _, body) = call(stored.router, mode_get()).await;
+    assert_eq!(status, StatusCode::OK, "answer: {body}");
+    assert_eq!(body["mode"], "notify");
+
+    let absent = kernel("[desktop]\n");
+    fs::remove_file(&absent.config).expect("a fixture to remove");
+    let (status, _, body) = call(absent.router, mode_get()).await;
+    assert_eq!(status, StatusCode::OK, "answer: {body}");
+    assert_eq!(body["mode"], "notify", "no file is nobody's choice either");
+}
+
+/// A file the kernel cannot parse answers the safe mode rather than a refusal: a
+/// panel showing "unknown" forever over one comma helps nobody, and the repair
+/// lives behind another route. Go answers `notify` there, from recovered defaults.
+#[tokio::test]
+async fn an_unreadable_config_reads_as_manual() {
+    let kernel = kernel("[desktop\nupdate_mode = \"download");
+    let (status, _, body) = call(kernel.router, mode_get()).await;
+    assert_eq!(status, StatusCode::OK, "answer: {body}");
+    assert_eq!(
+        body["mode"], "manual",
+        "a kernel that cannot read the choice asks for nothing"
+    );
+}
+
+/// Every mode the kernel offers is a value the file can hold, and a write answers
+/// what the file reads now rather than echoing the body it was handed.
+#[tokio::test]
+async fn a_stored_mode_reads_back_unchanged() {
+    let kernel = kernel("[desktop]\n");
+    for chosen in ["manual", "notify", "download"] {
+        let (status, _, body) = call(
+            kernel.router.clone(),
+            mode_post(&format!(r#"{{"mode":"{chosen}"}}"#)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{chosen}: answer: {body}");
+        assert_eq!(body["mode"], chosen, "{chosen}: the write answers the file");
+        assert_eq!(mode_on_disk(&kernel.config), chosen);
+        let (_, _, read) = call(kernel.router.clone(), mode_get()).await;
+        assert_eq!(
+            read["mode"], chosen,
+            "{chosen}: the tick reads what the write stored"
+        );
+    }
+}
+
+/// A mode outside the three is not a choice anybody made: the write refuses it, so
+/// the only way one gets into the file is by hand, and a hand-edited word reads as
+/// the default rather than as itself.
+#[tokio::test]
+async fn a_stored_mode_nobody_can_have_chosen_reads_as_notify() {
+    let prior = "[desktop]\nupdate_mode = \"sideways\"\n";
+    let kernel = kernel(prior);
+    let (status, _, body) = call(kernel.router.clone(), mode_get()).await;
+    assert_eq!(status, StatusCode::OK, "answer: {body}");
+    assert_eq!(body["mode"], "notify", "an unreadable word is no word");
+    assert_eq!(
+        fs::read_to_string(&kernel.config).expect("config"),
+        prior,
+        "a read writes nothing, not even a correction"
+    );
+}
+
+/// The refused mode is the caller's to fix, so it carries no detail: the shell's
+/// sentence for this code (`kernel.that_update_mode_is_not`) has no placeholder for
+/// one, and the file the person has must stay exactly as it is.
+#[tokio::test]
+async fn an_unknown_mode_is_refused_and_writes_nothing() {
+    let prior = "[desktop]\nupdate_mode = \"notify\"\n";
+    let kernel = kernel(prior);
+    let (status, _, body) = call(kernel.router, mode_post(r#"{"mode":"sideways"}"#)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "answer: {body}");
+    assert_eq!(body["code"], "studio.update_mode_invalid");
+    assert_eq!(
+        body.as_object()
+            .expect("an object")
+            .keys()
+            .collect::<Vec<_>>(),
+        ["code", "error"],
+        "the envelope carries the identity and the account, and nothing the shell cannot show"
+    );
+    assert!(
+        body.get("params").is_none(),
+        "an unknown mode has no detail to interpolate: {body}"
+    );
+    assert_eq!(
+        fs::read_to_string(&kernel.config).expect("config"),
+        prior,
+        "a mode that was refused wrote nothing"
+    );
+}
+
+/// A body that named no mode is the empty mode, which is no mode: Go's decoder
+/// leaves the zero field and `SetMode` refuses it, so the choice a window makes by
+/// sending nothing is never read as a change to the safe setting.
+#[tokio::test]
+async fn a_body_that_names_no_mode_is_refused_as_an_invalid_mode() {
+    let kernel = kernel("[desktop]\nupdate_mode = \"download\"\n");
+    let (status, _, body) = call(kernel.router, mode_post("{}")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "answer: {body}");
+    assert_eq!(body["code"], "studio.update_mode_invalid");
+    assert_eq!(
+        mode_on_disk(&kernel.config),
+        "download",
+        "a missing field is not a mode"
+    );
+}
+
+/// A write the machine cannot make says so with the refusing writer's own account:
+/// a launch that resolved no writable user config is not a person who picked a bad
+/// mode, and the shell's sentence for this code ends in the detail.
+#[tokio::test]
+async fn a_mode_the_kernel_cannot_save_refuses_with_the_cause() {
+    let home = tempdir();
+    let kernel = kernel_at(home, PathBuf::new(), "[desktop]\n");
+    let (status, _, body) = call(kernel.router, mode_post(r#"{"mode":"notify"}"#)).await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_IMPLEMENTED,
+        "an unresolved target is not the caller's fault and not a disk that refused: {body}"
+    );
+    assert_eq!(body["code"], "studio.update_mode_save_failed");
+    assert!(
+        body["params"]["detail"].as_str().is_some_and(|text| text
+            == body["error"].as_str().expect("an account")
+            && !text.is_empty()),
+        "the interpolated detail is the account the kernel gave: {body}"
+    );
+}
+
+/// A file that needs repairing is the one condition with the one code wherever a
+/// settings write meets it, and the path is what the shell's sentence asks for. The
+/// hold's route says the same condition under its own code; this one carries the
+/// file so the person can get to it.
+#[tokio::test]
+async fn a_config_that_needs_repair_is_never_overwritten_by_a_mode() {
+    let broken = "[desktop\nupdate_mode = \"notify";
+    let kernel = kernel(broken);
+    let (status, _, body) = call(kernel.router, mode_post(r#"{"mode":"download"}"#)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "answer: {body}");
+    assert_eq!(body["code"], "config.unparsed");
+    assert_eq!(
+        body["params"]["path"],
+        kernel.config.to_string_lossy().as_ref(),
+        "the refusal says which file to fix: {body}"
+    );
+    assert_eq!(
+        fs::read_to_string(&kernel.config).expect("config"),
+        broken,
+        "a file the kernel cannot read back is never rewritten"
+    );
+}
+
+#[tokio::test]
+async fn an_undecodable_body_is_refused_without_touching_the_file() {
+    let prior = "[desktop]\nupdate_mode = \"notify\"\n";
+    let kernel = kernel(prior);
+    let (status, _, body) = call(kernel.router, mode_post("not json")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "answer: {body}");
+    assert_eq!(body["code"], crate::refuse::BAD_BODY);
+    assert_eq!(
+        fs::read_to_string(&kernel.config).expect("config"),
+        prior,
+        "a body the kernel could not read wrote nothing"
+    );
+}
+
+#[tokio::test]
+async fn a_wrong_method_on_the_mode_is_refused_with_the_envelope() {
+    let kernel = kernel("[desktop]\n");
+    let request = Request::builder()
+        .method(Method::DELETE)
+        .uri("/studio/update-mode")
+        .header(AUTHORIZATION, format!("Bearer {TOKEN}"))
+        .body(Body::empty())
+        .expect("a delete on a read/write route");
+    let (status, _, body) = call(kernel.router, request).await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "answer: {body}");
+    assert_eq!(body["code"], crate::refuse::METHOD_NOT_ALLOWED);
+}
+
+/// The update mode decides what this machine does in the background, so it is the
+/// person's on the host: a paired device is refused by the window-only table, and
+/// the refusal lands before the handler rather than as a saved value.
+#[tokio::test]
+async fn a_paired_device_never_writes_the_update_mode() {
+    let kernel = kernel("[desktop]\n");
+    let mut request = Request::builder()
+        .method(Method::POST)
+        .uri("/studio/update-mode")
+        .header(CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"mode":"download"}"#))
+        .expect("a device write");
+    crate::reach::mark_device_reach(&mut request, "d1", 1);
+    let (status, _, body) = call(kernel.router, request).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "answer: {body}");
+    assert_eq!(body["code"], crate::refuse::DEVICE_HOST_ONLY);
+    assert_eq!(
+        mode_on_disk(&kernel.config),
+        "",
+        "the refusal wrote no mode"
+    );
+}
+
+/// Both methods sit behind the same guard as the hold's route: a launch that
+/// declared no install has nothing to decide about, and the family is not even
+/// mounted for it — `the_update_family_answers_only_for_a_host_that_owns_an_install`
+/// is what a real router then says.
+#[tokio::test]
+async fn a_launch_with_no_install_refuses_the_mode_by_name() {
     let response = super::missing_updater();
     let status = response.status();
     let body = axum::body::to_bytes(response.into_body(), 1 << 20)
