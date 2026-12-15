@@ -141,8 +141,8 @@ fn scan_host(dir: &Path, out: &mut BTreeSet<String>) {
     }
 }
 
-/// Frontend calls: path literals in non-test, non-mock port modules. Used
-/// only as the subtractend of the forward direction, where noise is harmless.
+/// Frontend calls: path literals in non-test, non-mock port modules. One half
+/// of the forward direction's subtractend, whose noise only ever hides a gap.
 pub fn frontend_routes(root: &Path) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     scan_frontend(&root.join(FRONTEND_DIR), &mut out);
@@ -155,6 +155,15 @@ pub fn frontend_routes(root: &Path) -> BTreeSet<String> {
 pub fn frontend_ports(root: &Path) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     scan_frontend_calls(&root.join(FRONTEND_DIR), &mut out);
+    out
+}
+
+/// Both readings of the shell, since each sees a spelling the other misses: a
+/// bare literal catches a path held in a constant, a call site catches one
+/// assembled by concatenation. A route neither reading addresses is undriven.
+pub fn driven_routes(root: &Path) -> BTreeSet<String> {
+    let mut out = frontend_routes(root);
+    out.extend(frontend_ports(root));
     out
 }
 
@@ -354,19 +363,34 @@ fn skip_ws(chars: &[char], mut at: usize) -> usize {
 }
 
 /// Index after the `>` closing the generic argument list opened at `open`.
+/// A type argument carries its own delimiters (`<{ a: () => void}>`), so only a
+/// `<`/`>` outside a nested pair bounds the list. A false match still needs a
+/// `(` after the `>`, which the caller requires.
 fn skip_generics(chars: &[char], open: usize) -> Option<usize> {
     let mut depth = 0usize;
+    let mut nest = 0usize;
     let mut p = open;
     while p < chars.len() {
         match chars[p] {
-            '<' => depth += 1,
-            '>' => {
+            '"' | '\'' | '`' => p = end_of_literal(chars, p),
+            '(' | '[' | '{' => nest += 1,
+            ')' | ']' | '}' => {
+                if nest == 0 {
+                    return None;
+                }
+                nest -= 1;
+            }
+            '<' if nest == 0 => depth += 1,
+            '>' if nest == 0 => {
+                if depth == 0 {
+                    return None;
+                }
                 depth -= 1;
                 if depth == 0 {
                     return Some(p + 1);
                 }
             }
-            '(' | ')' | ';' | '{' | '}' => return None,
+            ';' if nest == 0 => return None,
             _ => {}
         }
         p += 1;
@@ -638,9 +662,9 @@ fn baseline_shape_ok(text: &str) -> bool {
 pub fn run(args: &[String]) -> ExitCode {
     let root = repo_root();
     let host = host_routes(&root);
-    let frontend = frontend_routes(&root);
     let ports = frontend_ports(&root);
-    let current = undriven(&host, &frontend);
+    let driven = driven_routes(&root);
+    let current = undriven(&host, &driven);
     let baseline = load_baseline(&root, "undriven");
     let absent = unmounted(&host, &ports);
     let absent_baseline = load_baseline(&root, "unmounted");
@@ -925,6 +949,73 @@ mod tests {
     }
 
     #[test]
+    fn a_generic_type_argument_does_not_hide_the_port() {
+        // `hub.ts` types its calls with an object literal, whose braces used to
+        // end the scan before the path was read.
+        let dir = temp_fixture("generic-args");
+        let host_dir = dir.join(HOST_DIR);
+        let fe_dir = dir.join(FRONTEND_DIR);
+        fs::create_dir_all(&host_dir).unwrap();
+        fs::create_dir_all(&fe_dir).unwrap();
+        fs::write(host_dir.join("router.rs"), ".route(\"/a\", get(a))\n").unwrap();
+        fs::write(
+            fe_dir.join("hub.ts"),
+            "this.post<{ path: string; ok: boolean }>(\"/moved\", body)\n\
+             this.get<{ revisions: Entry[] }>(\"/memory/revisions?name=\" + n)\n\
+             this.post<{ run: () => void }>(\"/arrow\", body)\n\
+             this.del<Map<string, Entry>>(\"/nested\", id)\n\
+             this.post<void>(\"/plain\", body)\n",
+        )
+        .unwrap();
+
+        let ports = frontend_ports(&dir);
+        for expected in ["/moved", "/memory/revisions", "/arrow", "/nested", "/plain"] {
+            assert!(ports.contains(expected), "missed {expected}: {ports:?}");
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_comparison_is_not_read_as_a_generic_call() {
+        // Bailing on a nested closer is what keeps the widening honest: no
+        // balanced `(` after the `>` means no port.
+        let dir = temp_fixture("not-a-call");
+        let fe_dir = dir.join(FRONTEND_DIR);
+        fs::create_dir_all(dir.join(HOST_DIR)).unwrap();
+        fs::create_dir_all(&fe_dir).unwrap();
+        fs::write(
+            fe_dir.join("hub.ts"),
+            "if (this.get < limit) { doThing(\"/nowhere\") }; \n",
+        )
+        .unwrap();
+
+        assert!(!frontend_ports(&dir).contains("/nowhere"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_object_literal_generic_surface_reads_as_unmounted() {
+        // The blind spot these tests close was on the side the gate reports, so
+        // the call sites that went dark must now appear as gaps, not vanish.
+        let root = repo_root();
+        let host = host_routes(&root);
+        let ports = frontend_ports(&root);
+        for path in [
+            "/memory/revisions",
+            "/tree/sessions/move-to",
+            "/tree/sessions/auto-name",
+        ] {
+            assert!(ports.contains(path), "the shell's call is not read: {path}");
+            assert!(
+                unmounted(&host, &ports).contains(path),
+                "{path} is reported as covered"
+            );
+        }
+    }
+
+    #[test]
     fn the_update_mode_surface_reads_as_driven_and_mounted() {
         // The extraction is only worth having if the call that went dark before
         // #400 shows up here as a covered surface on the real tree.
@@ -1066,6 +1157,43 @@ mod tests {
             "tail literal read as its own port: {ports:?}"
         );
         assert!(unmounted(&host_routes(&dir), &ports).is_empty());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The `toolOutput` spelling: the assembled raw carries its query on the
+    /// dynamic segment, so the route is named only if the query is cut there.
+    #[test]
+    fn a_query_tailed_concatenation_still_names_the_param_route() {
+        let dir = temp_fixture("query-tailed-concat");
+        let host_dir = dir.join(HOST_DIR);
+        let fe_dir = dir.join(FRONTEND_DIR);
+        fs::create_dir_all(&host_dir).unwrap();
+        fs::create_dir_all(&fe_dir).unwrap();
+        fs::write(
+            host_dir.join("history.rs"),
+            ".route(\"/history/tool/{callId}\", get(tool))\n",
+        )
+        .unwrap();
+        fs::write(
+            fe_dir.join("sse_workspace.ts"),
+            "return this.get<ToolOutputPage>(\"/history/tool/\" + encodeURIComponent(callId) + \"?\" + q);\n",
+        )
+        .unwrap();
+
+        let ports = frontend_ports(&dir);
+        assert!(
+            ports.contains("/history/tool/:param"),
+            "a query tail hid the param route: {ports:?}"
+        );
+        assert!(unmounted(&host_routes(&dir), &ports).is_empty());
+        let host = host_routes(&dir);
+        let driven = driven_routes(&dir);
+        assert!(
+            undriven(&host, &driven).is_empty(),
+            "a concatenated caller left the route undriven: {:?}",
+            undriven(&host, &driven)
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
