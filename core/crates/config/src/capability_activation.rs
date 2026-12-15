@@ -14,6 +14,8 @@ use sha2::{Digest, Sha256};
 
 use reasonix_core::{filelock, fileutil};
 
+use reasonix_contract::skill_name::skill_name_key;
+
 use crate::paths::{clean_path, reasonix_home_dir};
 use crate::project_grants::path_fingerprint;
 
@@ -271,9 +273,7 @@ impl ActivationStore {
         Ok(file
             .overrides
             .into_iter()
-            .filter(|row| {
-                row.scope == ActivationScope::Project && keys.contains(&row.key)
-            })
+            .filter(|row| row.scope == ActivationScope::Project && keys.contains(&row.key))
             .collect())
     }
 
@@ -557,59 +557,63 @@ pub fn project_key(root: &str) -> String {
     if let Some(common) = repository_dir(&base) {
         return format!("{REPO_PREFIX}{}", digest(&common));
     }
-    String::new()
+    // The folder itself is the identity: a switch flipped in a plain directory
+    // stays a project switch. Digest `base`, not the drive the walk ended on.
+    format!("{PATH_PREFIX}{}", digest(&base.to_string_lossy()))
 }
 
-/// The shared git directory every linked worktree of `root` resolves to.
+/// The shared git directory every linked worktree of `root` resolves to, or
+/// none when no level above it holds one.
 fn repository_dir(base: &Path) -> Option<String> {
     let mut dir = base.to_path_buf();
     loop {
-        let marker = dir.join(".git");
-        // One unreadable or absent marker only says "not here": the identity
-        // lives above the folder, so the walk climbs instead of answering none.
-        let Ok(info) = std::fs::symlink_metadata(&marker) else {
-            dir = dir.parent()?.to_path_buf();
-            continue;
-        };
-        if info.is_dir() {
-            return Some(
-                canonical_root(&marker.to_string_lossy())
-                    .to_string_lossy()
-                    .into_owned(),
-            );
+        // One unreadable or malformed marker only says "not here": the identity
+        // lives above the folder, so the walk climbs rather than answering none.
+        if let Some(common) = git_dirs_at(&dir.join(".git"), &dir) {
+            return Some(common);
         }
-        if !info.is_file() {
-            return None;
-        }
-        let Ok(body) = std::fs::read_to_string(&marker) else {
-            return None;
-        };
-        let target = body
-            .lines()
-            .map(str::trim)
-            .find_map(|line| line.strip_prefix("gitdir:"))
-            .map(str::trim)
-            .unwrap_or_default();
-        if target.is_empty() {
-            return None;
-        }
-        let own = {
-            let joined = if Path::new(target).is_absolute() {
-                PathBuf::from(target)
-            } else {
-                dir.join(target)
-            };
-            canonical_root(&joined.to_string_lossy())
-        };
-        // Cutting `worktrees/<name>` is what makes worktrees converge; a
-        // submodule has no such element and keeps its own directory.
-        let common = cut_worktrees(&own);
+        dir = dir.parent()?.to_path_buf();
+    }
+}
+
+/// Go `gitDirsAt` (workspaceid.go:110-140): a directory marker is its own
+/// shared dir, a regular file names this tree's dir whose `worktrees/<name>`
+/// element is cut so the trees converge. A submodule has no such element and
+/// keeps its own directory.
+fn git_dirs_at(marker: &Path, dir: &Path) -> Option<String> {
+    let info = std::fs::symlink_metadata(marker).ok()?;
+    if info.is_dir() {
         return Some(
-            canonical_root(&common.to_string_lossy())
+            canonical_root(&marker.to_string_lossy())
                 .to_string_lossy()
                 .into_owned(),
         );
     }
+    if !info.is_file() {
+        return None;
+    }
+    let body = std::fs::read_to_string(marker).ok()?;
+    let target = body
+        .lines()
+        .map(str::trim)
+        .find_map(|line| line.strip_prefix("gitdir:"))
+        .map(str::trim)
+        .unwrap_or_default();
+    if target.is_empty() {
+        return None;
+    }
+    let joined = if Path::new(target).is_absolute() {
+        PathBuf::from(target)
+    } else {
+        dir.join(target)
+    };
+    let own = canonical_root(&joined.to_string_lossy());
+    let common = cut_worktrees(&own);
+    Some(
+        canonical_root(&common.to_string_lossy())
+            .to_string_lossy()
+            .into_owned(),
+    )
 }
 
 fn cut_worktrees(own: &Path) -> PathBuf {
@@ -652,32 +656,6 @@ fn digest(value: &str) -> String {
         hex.push_str(&format!("{byte:02x}"));
     }
     hex
-}
-
-/// Normalizes a skill identifier for config comparison (`SkillNameKey`): a
-/// name the schema rejects keys as nothing, so it can never hold a row.
-pub fn skill_name_key(name: &str) -> String {
-    let name = name.trim();
-    if !valid_skill_name(name) {
-        return String::new();
-    }
-    #[cfg(windows)]
-    {
-        name.to_lowercase()
-    }
-    #[cfg(not(windows))]
-    {
-        name.to_owned()
-    }
-}
-
-fn valid_skill_name(name: &str) -> bool {
-    if name.is_empty() || name.chars().count() > 64 {
-        return false;
-    }
-    name.chars().enumerate().all(|(i, ch)| {
-        ch.is_alphabetic() || ch.is_numeric() || (i > 0 && matches!(ch, '.' | '_' | '-'))
-    })
 }
 
 fn normalize_override(mut o: ActivationOverride) -> ActivationOverride {

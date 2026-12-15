@@ -1,11 +1,11 @@
-//! The skill activation machine: precedence, inheritance, the repository key,
+//! The skill activation machine: precedence, inheritance, the project key,
 //! and what a broken record does.
 
 use std::path::Path;
 
 use reasonix_config::capability_activation::{
     ActivationError, ActivationFile, ActivationScope, ActivationStore, CapabilityKind, FILE_NAME,
-    REPO_PREFIX, project_key, skill_override_for,
+    PATH_PREFIX, REPO_PREFIX, project_key, skill_override_for,
 };
 use reasonix_config::project_grants::path_fingerprint;
 
@@ -149,12 +149,46 @@ fn clearing_a_row_makes_the_skill_inherit_again() {
     );
 }
 
+/// A folder with no repository above it is its own project (`workspaceid.
+/// Describe` keys it `path:`), so a switch flipped there stays local to it and
+/// never answers in another folder.
 #[test]
-fn a_switch_outside_any_repository_lands_globally() {
+fn a_plain_folder_is_a_project_of_its_own() {
     let outside = tempfile::tempdir().expect("outside");
     let root = outside.path().to_string_lossy().into_owned();
-    assert!(project_key(&root).is_empty(), "a temp folder is no repo");
+    let key = project_key(&root);
+    assert!(key.starts_with(PATH_PREFIX), "got {key}");
+
     let row = skill_override_for("review", &root, ActivationScope::Project);
+    assert_eq!(row.scope, ActivationScope::Project);
+    assert_eq!(row.key, key);
+
+    let other = tempfile::tempdir().expect("other");
+    let elsewhere = other.path().to_string_lossy().into_owned();
+    assert_ne!(key, project_key(&elsewhere), "two folders are two projects");
+
+    let home = tempfile::tempdir().expect("home");
+    let store = ActivationStore::new(home.path());
+    store
+        .set_skill_enabled("review", &root, ActivationScope::Project, false)
+        .expect("save");
+    assert!(
+        !store.skill_enabled("review", &root, true).expect("here"),
+        "the project row did not govern its own folder"
+    );
+    assert!(
+        store
+            .skill_enabled("review", &elsewhere, true)
+            .expect("there"),
+        "a project row leaked into another folder"
+    );
+}
+
+/// No workspace to name is the one case with no project row possible: the
+/// switch lands globally instead of filing an unreachable row.
+#[test]
+fn a_switch_with_no_root_to_name_lands_globally() {
+    let row = skill_override_for("review", "", ActivationScope::Project);
     assert_eq!(row.scope, ActivationScope::Global);
     assert!(row.key.is_empty());
 }
@@ -249,12 +283,11 @@ fn switches_lists_the_names_discovery_cannot_ask_for() {
         .to_string_lossy()
         .into_owned();
     let key = project_key(&root);
-    let project = if key.is_empty() { "global" } else { "project" };
     std::fs::create_dir_all(home.path()).expect("home");
     std::fs::write(
         home.path().join(FILE_NAME),
         activation_rows(&[
-            ("skill", project, &key, "mine", false),
+            ("skill", "project", &key, "mine", false),
             ("skill", "global", "", "off-one", false),
             ("skill", "global", "", "on-one", true),
         ]),

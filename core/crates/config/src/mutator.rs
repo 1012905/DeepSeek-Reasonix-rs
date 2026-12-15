@@ -503,17 +503,10 @@ impl Config {
 /// Validates a skill name key (`skill_name.go`): Unicode letters/numbers plus
 /// `_`, `-`, `.`, 1–64 chars, starting alphanumeric.
 pub fn validate_skill_name(name: &str) -> Result<(), MutatorError> {
-    let trimmed = name.trim();
-    let ok = !trimmed.is_empty()
-        && trimmed.chars().count() <= 64
-        && trimmed
-            .chars()
-            .next()
-            .is_some_and(|first| first.is_alphanumeric())
-        && trimmed
-            .chars()
-            .all(|r| r.is_alphanumeric() || matches!(r, '_' | '-' | '.'));
-    ok.then_some(())
+    // The activation record files its rows by the same rule, so the two never
+    // disagree about which name is switchable.
+    reasonix_contract::skill_name::is_valid_skill_name(name.trim())
+        .then_some(())
         .ok_or_else(|| MutatorError::SkillNameInvalid {
             name: name.to_owned(),
         })
