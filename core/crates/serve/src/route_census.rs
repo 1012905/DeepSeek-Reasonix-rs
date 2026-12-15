@@ -498,6 +498,11 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
     CensusEntry {
         family: "update",
         methods: &["GET", "POST"],
+        path: "/studio/update-mode",
+    },
+    CensusEntry {
+        family: "update",
+        methods: &["GET", "POST"],
         path: "/update/install",
     },
     CensusEntry {
@@ -614,7 +619,7 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: seventeen families, ninety-two mounted
+        // The matrix this wave freezes: seventeen families, ninety-three mounted
         // registrations. New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -634,7 +639,7 @@ mod tests {
                 ("status", 1),
                 ("tree", 6),
                 ("trust", 1),
-                ("update", 7),
+                ("update", 8),
                 ("wirelog", 2),
             ]
         );

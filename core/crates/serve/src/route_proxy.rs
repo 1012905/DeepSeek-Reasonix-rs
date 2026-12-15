@@ -133,6 +133,7 @@ mod tests {
         "/studio/versions",
         "/studio/versions/{version}/notes",
         "/studio/pin",
+        "/studio/update-mode",
         "/update/install",
         "/update/cancel",
         "/update/restart",
