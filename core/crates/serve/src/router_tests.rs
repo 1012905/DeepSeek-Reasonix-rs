@@ -253,6 +253,32 @@ fn composition_and_missing_runtime_refusals_carry_their_code() {
     }
 }
 
+#[test]
+fn already_open_and_missing_runtime_refusals_fill_their_sentence() {
+    // The two shell sentences interpolate {detail} and {kind}/{name}; a
+    // refusal that omits them renders the braces to the user.
+    match open_refusal(HubRefusal::AlreadyOpen {
+        id: "r7".to_owned(),
+    }) {
+        RefuseError::Coded { status, reason } => {
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert_eq!(reason.code, crate::refuse::SESSION_IN_USE);
+            assert_eq!(reason.params["id"], "r7");
+            assert_eq!(reason.params["detail"], reason.error);
+        }
+        other => panic!("expected a coded refusal, got {other:?}"),
+    }
+    match open_refusal(HubRefusal::RuntimeNotFound {
+        id: "r9".to_owned(),
+    }) {
+        RefuseError::Coded { reason, .. } => {
+            assert_eq!(reason.params["kind"], "runtime");
+            assert_eq!(reason.params["name"], "r9");
+        }
+        other => panic!("expected a coded refusal, got {other:?}"),
+    }
+}
+
 #[tokio::test]
 async fn unknown_runtime_prefix_is_a_typed_404_but_the_bare_id_falls_through() {
     let r = router(RouterConfig::default());

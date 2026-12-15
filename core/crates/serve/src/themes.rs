@@ -112,10 +112,7 @@ async fn activate_theme(State(state): State<RouterState>, request: Request) -> R
     if !id.is_empty()
         && let Err(error) = library(&state).load(&id)
     {
-        return refuse::refuse_response(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            &Reason::new(THEME_UNREADABLE, error.to_string()).with_param("id", id),
-        );
+        return theme_unreadable(&error, &id);
     }
 
     let _guard = state.appearance.write_lock();
@@ -204,10 +201,19 @@ async fn unported_folder() -> Response {
     )
 }
 
+/// Go `saveFailed(422, "theme.unreadable", err)`: the load error is the words a
+/// reader acts on, so it travels as `params.detail` beside the pack id.
+fn theme_unreadable(error: &Error, id: &str) -> Response {
+    refuse::refuse_response(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        &Reason::with_detail(THEME_UNREADABLE, error.to_string()).with_param("id", id),
+    )
+}
+
 fn remove_failed(error: &Error) -> Response {
     refuse::refuse_response(
         StatusCode::INTERNAL_SERVER_ERROR,
-        &Reason::new(THEME_REMOVE_FAILED, error.to_string()),
+        &Reason::with_detail(THEME_REMOVE_FAILED, error.to_string()),
     )
 }
 
@@ -287,4 +293,36 @@ fn etag_of(bytes: &[u8]) -> String {
 
 fn is_false(value: &bool) -> bool {
     !*value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn envelope(response: Response) -> (StatusCode, serde_json::Value) {
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        (status, serde_json::from_slice(&body).expect("refusal body"))
+    }
+
+    /// The shell sentences for both codes interpolate `{detail}`; a refusal
+    /// that leaves it out renders the token itself to the user.
+    #[tokio::test]
+    async fn theme_refusals_carry_the_detail_the_shell_interpolates() {
+        let error = Error::Unreadable {
+            id: "nope".to_owned(),
+            detail: "manifest is not TOML".to_owned(),
+        };
+        let (status, body) = envelope(theme_unreadable(&error, "nope")).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["code"], THEME_UNREADABLE);
+        assert_eq!(body["params"]["id"], "nope");
+        assert_eq!(body["params"]["detail"], "theme nope: manifest is not TOML");
+        let (status, body) = envelope(remove_failed(&error)).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(body["code"], THEME_REMOVE_FAILED);
+        assert_eq!(body["params"]["detail"], "theme nope: manifest is not TOML");
+    }
 }

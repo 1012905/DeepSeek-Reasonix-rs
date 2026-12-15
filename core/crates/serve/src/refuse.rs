@@ -420,12 +420,15 @@ pub fn missing_field(field: &str) -> Response {
 /// Go `notFound`: only for things that could exist and do not. A name that is
 /// merely invalid is a 400, never this.
 pub fn not_found(kind: &str, name: &str) -> Response {
-    refuse_response(
-        StatusCode::NOT_FOUND,
-        &Reason::new(NOT_FOUND, format!("no {kind} named {name}"))
-            .with_param("kind", kind)
-            .with_param("name", name),
-    )
+    refuse_response(StatusCode::NOT_FOUND, &not_found_reason(kind, name))
+}
+
+/// The same envelope as a caller that already knows its status, so a coded
+/// refusal elsewhere cannot drop the `{kind}`/`{name}` the sentence needs.
+pub fn not_found_reason(kind: &str, name: &str) -> Reason {
+    Reason::new(NOT_FOUND, format!("no {kind} named {name}"))
+        .with_param("kind", kind)
+        .with_param("name", name)
 }
 
 pub fn unknown_project(root: &str) -> Response {

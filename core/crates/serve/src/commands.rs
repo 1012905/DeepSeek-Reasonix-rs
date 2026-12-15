@@ -287,10 +287,7 @@ pub(crate) async fn runtime_answer(
     if ctrl.answer(&body.id, body.answers) {
         StatusCode::NO_CONTENT.into_response()
     } else {
-        refuse_response(
-            StatusCode::NOT_FOUND,
-            &Reason::new(crate::refuse::NOT_FOUND, "the ask is no longer pending"),
-        )
+        crate::refuse::not_found("ask", &body.id)
     }
 }
 
@@ -618,6 +615,25 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(json["code"], crate::refuse::NOT_FOUND);
+    }
+
+    /// The shell sentence for `request.not_found` is "No {kind} called {name}",
+    /// so a 404 that carries neither renders the braces instead of the ask.
+    #[tokio::test]
+    async fn answer_refusal_names_the_kind_and_the_missing_id() {
+        let (status, json) = envelope_of(
+            drive(
+                Some(dead_controller()),
+                "/answer",
+                br#"{"id":"a7","answers":[]}"#,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(json["code"], crate::refuse::NOT_FOUND);
+        assert_eq!(json["params"]["kind"], "ask");
+        assert_eq!(json["params"]["name"], "a7");
     }
 
     #[tokio::test]

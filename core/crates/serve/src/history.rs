@@ -27,7 +27,7 @@ use reasonix_state::sessionstore::session::{
     HistoryPageError, HistoryPageRead, HistoryPageRequest,
 };
 
-use crate::refuse::{Reason, refuse_response};
+use crate::refuse::{Reason, bad_value, refuse_response};
 use crate::router::write_json;
 
 // ---------------------------------------------------------------------------
@@ -211,17 +211,22 @@ async fn get_history_page(
             let response = project_history_page(page);
             write_json_cached(&headers, &response)
         }
-        Err(HistoryPageError::SnapshotChanged) => refuse_response(
+        Err(error) => page_refusal(error),
+    }
+}
+
+/// The two read-side refusals of `GET /history/page` (Go: the `errHistory*`
+/// sentinels behind `badValue` and a 409).
+fn page_refusal(error: HistoryPageError) -> Response {
+    match error {
+        HistoryPageError::SnapshotChanged => refuse_response(
             StatusCode::CONFLICT,
             &Reason::new(
                 "history.snapshot_changed",
                 "history changed; reload the latest page",
             ),
         ),
-        Err(HistoryPageError::PageRange) => refuse_response(
-            StatusCode::BAD_REQUEST,
-            &Reason::new("request.bad_value", "invalid history page range"),
-        ),
+        HistoryPageError::PageRange => bad_value("cursor", &["a valid history range"]),
     }
 }
 
@@ -235,22 +240,13 @@ fn parse_history_page_request(
     if let Some(raw) = params.get("limit") {
         let n: i64 = raw.parse().unwrap_or(-1);
         if n <= 0 || n > 500 {
-            return Err(Box::new(refuse_response(
-                StatusCode::BAD_REQUEST,
-                &Reason::new(
-                    "request.bad_value",
-                    "limit must be an integer from 1 to 500",
-                ),
-            )));
+            return Err(Box::new(bad_value("limit", &["an integer from 1 to 500"])));
         }
         request.limit = n;
     }
     if let Some(raw) = params.get("cursor") {
         if raw.len() > 1024 {
-            return Err(Box::new(refuse_response(
-                StatusCode::BAD_REQUEST,
-                &Reason::new("request.bad_value", "cursor is too long"),
-            )));
+            return Err(Box::new(bad_value("cursor", &["a history cursor"])));
         }
         let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
             .decode(raw.as_bytes())
@@ -265,10 +261,7 @@ fn parse_history_page_request(
                 request.before = c.before;
             }
             _ => {
-                return Err(Box::new(refuse_response(
-                    StatusCode::BAD_REQUEST,
-                    &Reason::new("request.bad_value", "cursor is not a valid history cursor"),
-                )));
+                return Err(Box::new(bad_value("cursor", &["a history cursor"])));
             }
         }
     }
@@ -655,5 +648,49 @@ mod tests {
         // The route is registered — axum::Router::routes() is not stable API,
         // so we just confirm it compiles and the factory produces a Router.
         let _ = router;
+    }
+
+    fn query(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+            .collect()
+    }
+
+    async fn refusal(response: Response) -> serde_json::Value {
+        let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        serde_json::from_slice(&body).expect("refusal body")
+    }
+
+    /// The shell sentence interpolates `{field}` and `{allowed}`; the Go
+    /// original named the accepted value at each of these four sites, so an
+    /// unfilled one shows the reader braces rather than what to send.
+    #[tokio::test]
+    async fn history_page_refusals_name_the_field_and_what_it_accepts() {
+        let json =
+            refusal(*parse_history_page_request(&query(&[("limit", "0")])).unwrap_err()).await;
+        assert_eq!(json["code"], crate::refuse::BAD_VALUE);
+        assert_eq!(json["params"]["field"], "limit");
+        assert_eq!(json["params"]["allowed"][0], "an integer from 1 to 500");
+
+        let json = refusal(
+            *parse_history_page_request(&query(&[("cursor", "not a cursor")])).unwrap_err(),
+        )
+        .await;
+        assert_eq!(json["params"]["field"], "cursor");
+        assert_eq!(json["params"]["allowed"][0], "a history cursor");
+
+        let long = "a".repeat(1025);
+        let json =
+            refusal(*parse_history_page_request(&query(&[("cursor", &long)])).unwrap_err()).await;
+        assert_eq!(json["params"]["field"], "cursor");
+        assert_eq!(json["params"]["allowed"][0], "a history cursor");
+
+        let json = refusal(page_refusal(HistoryPageError::PageRange)).await;
+        assert_eq!(json["code"], crate::refuse::BAD_VALUE);
+        assert_eq!(json["params"]["field"], "cursor");
+        assert_eq!(json["params"]["allowed"][0], "a valid history range");
     }
 }

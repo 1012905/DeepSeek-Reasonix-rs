@@ -30,8 +30,8 @@ use crate::auth::{
 };
 use crate::gate::{GateDecision, LoopbackGate};
 use crate::refuse::{
-    MISSING_FIELD, NO_RUNTIME_OPEN, NOT_FOUND, Reason, RefuseError, SESSION_IN_USE,
-    SESSION_OPEN_FAILED, WORKSPACE_FOLDER_MISSING, WORKSPACE_NONE, not_found, refuse_response,
+    MISSING_FIELD, NO_RUNTIME_OPEN, Reason, RefuseError, SESSION_IN_USE, SESSION_OPEN_FAILED,
+    WORKSPACE_FOLDER_MISSING, WORKSPACE_NONE, not_found, not_found_reason, refuse_response,
     write_err,
 };
 use crate::workspace_list::WorkspaceListContext;
@@ -517,7 +517,7 @@ fn open_refusal(err: HubRefusal) -> RefuseError {
         },
         HubRefusal::AlreadyOpen { ref id } => RefuseError::Coded {
             status: StatusCode::CONFLICT,
-            reason: Reason::new(SESSION_IN_USE, prose).with_param("id", id.clone()),
+            reason: Reason::with_detail(SESSION_IN_USE, prose.clone()).with_param("id", id.clone()),
         },
         HubRefusal::CompositionUnavailable { ref id } => RefuseError::Coded {
             status: StatusCode::CONFLICT,
@@ -526,7 +526,7 @@ fn open_refusal(err: HubRefusal) -> RefuseError {
         },
         HubRefusal::RuntimeNotFound { ref id } => RefuseError::Coded {
             status: StatusCode::NOT_FOUND,
-            reason: Reason::new(NOT_FOUND, prose).with_param("id", id.clone()),
+            reason: not_found_reason("runtime", id).with_param("id", id.clone()),
         },
         HubRefusal::ResumeTranscript {
             ref path,
