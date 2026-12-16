@@ -168,3 +168,62 @@ fn the_summary_prefers_the_prompt_and_falls_back_to_the_header() {
     assert_eq!(summary, "choose / header two");
     assert_eq!(barrier_summary(&[]), "");
 }
+
+/// The controller-side fold must emit the invalidation even when the append
+/// fails: clients re-read, and a lost event is a silent stale list (Go emits
+/// unconditionally at adjudication.go:73-97).
+#[test]
+fn the_barrier_log_invalidates_even_when_the_append_fails() {
+    use super::BarrierLog;
+    use reasonix_agent::approval::BarrierEnd;
+    use reasonix_agent::sink::Sink;
+    use reasonix_contract::eventwire::event::Event;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    struct Frames(Mutex<Vec<String>>);
+    impl Sink for Frames {
+        fn emit(&self, e: Event) {
+            self.0.lock().expect("frames lock").push(e.kind.clone());
+        }
+
+        fn record_memory_recall(&self, _a: reasonix_contract::memory_recall::MemoryRecallAudit) {}
+    }
+
+    let frames = Arc::new(Frames::default());
+    let missing = Arc::new(Mutex::new(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../..")
+            .join("target")
+            .join("test-tmp")
+            .join(".missing-barrier-dir")
+            .join("s.jsonl")
+            .to_string_lossy()
+            .into_owned(),
+    ));
+    let log = BarrierLog::new(missing, frames.clone());
+    let questions = [reasonix_contract::eventwire::ask::AskQuestion {
+        prompt: "pick one".to_owned(),
+        header: "Pick".to_owned(),
+        ..Default::default()
+    }];
+    assert!(
+        reasonix_agent::approval::AskBarriers::opened(
+            &*log,
+            "ask-9",
+            super::BARRIER_OPEN,
+            &questions,
+        )
+        .is_err(),
+        "an unwritable journal is reported, not swallowed"
+    );
+    reasonix_agent::approval::AskBarriers::closed(&*log, "ask-9", BarrierEnd::TimedOut);
+    assert_eq!(
+        *frames.0.lock().expect("frames lock"),
+        [
+            "adjudications_changed".to_owned(),
+            "adjudications_changed".to_owned()
+        ],
+        "one payload-free frame per attempted move"
+    );
+}

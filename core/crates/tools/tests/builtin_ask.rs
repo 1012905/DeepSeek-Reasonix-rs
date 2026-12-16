@@ -9,6 +9,7 @@ use reasonix_contract::eventwire::ask::AskQuestion;
 use reasonix_tools::abi::{CallContext, Tool, is_decision_barrier};
 use reasonix_tools::ask::{AskAnswer, AskOutcome, Asker};
 use reasonix_tools::builtin::{ASK_TOOL_NAME, AskTool, ask_tool, turn_exit_tools};
+use reasonix_tools::refusal::Refusal;
 use reasonix_tools::registry::{REACH_HOST_CONTROL, Registry, reach_of};
 use serde_json::{Value, json};
 
@@ -131,6 +132,7 @@ fn the_tool_routes_the_parsed_questions_to_the_asker() {
             }],
             timed_out: None,
             cancelled: false,
+            unrecorded: None,
         },
     });
     let bound: Arc<Arc<dyn Asker>> = Arc::new(asker.clone() as Arc<dyn Asker>);
@@ -163,6 +165,7 @@ fn a_timeout_is_rendered_as_a_skip_not_as_an_empty_answer() {
             answers: Vec::new(),
             timed_out: Some(std::time::Duration::from_secs(30)),
             cancelled: false,
+            unrecorded: None,
         },
     });
     let bound: Arc<Arc<dyn Asker>> = Arc::new(asker.clone() as Arc<dyn Asker>);
@@ -281,4 +284,22 @@ fn no_asker_leaves_the_decision_unresolved() {
         .expect("a literal, not an error");
     assert!(out.starts_with("unresolved:"), "{out}");
     assert!(out.contains("Do not choose on their behalf"));
+}
+
+#[test]
+fn an_unrecorded_ask_fails_with_a_typed_identity() {
+    let asker = Arc::new(RecordingAsker {
+        seen: std::sync::Mutex::new(Vec::new()),
+        outcome: AskOutcome {
+            unrecorded: Some("os error 28".to_owned()),
+            ..AskOutcome::default()
+        },
+    });
+    let bound: Arc<Arc<dyn Asker>> = Arc::new(asker.clone() as Arc<dyn Asker>);
+    let err = AskTool
+        .execute(&ctx_with(bound), &args())
+        .expect_err("nobody was asked, so the call did not answer");
+    let refusal = err.downcast_ref::<Refusal>().expect("typed refusal");
+    assert_eq!(refusal.code, "ask.unrecorded");
+    assert!(err.to_string().contains("ask.unrecorded"), "{err}");
 }
