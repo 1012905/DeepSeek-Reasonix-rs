@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use reasonix_contract::provider::Message;
+use reasonix_contract::provider::{Message, Role};
 use reasonix_provider::ChatCompletionRequest;
 use reasonix_tools::Registry;
 
@@ -216,6 +216,37 @@ pub mod fold_executor {
 /// in the in-memory transcript either way.
 pub trait TranscriptSaver: Send + Sync {
     fn save_admitted_message(&self);
+}
+
+/// Facts the host owes the request being built and keeps nowhere else (Go:
+/// `agent.HostContext`, host_context.go:12). Derived fresh on every request,
+/// so nothing can fold them into history or resurrect a stale copy. `None`
+/// means the host owes the request nothing beyond its transcript.
+pub trait HostContext: Send + Sync {
+    fn request_context_blocks(&self) -> Vec<String>;
+}
+
+/// Appends each non-blank block as one request-only user message (Go:
+/// `withHostContextTail`). The block rides the transcript tail and never the
+/// cache-stable prefix: the prefix is the system prompt and the tool schemas,
+/// and a dynamic block ahead of them cold-starts the provider's cache every
+/// turn. The bytes are not added to the transcript, so they cannot become
+/// fold input or frozen material.
+pub(crate) fn append_host_context_tail(
+    mut visible: Vec<Message>,
+    blocks: &[String],
+) -> Vec<Message> {
+    for block in blocks {
+        if block.trim().is_empty() {
+            continue;
+        }
+        visible.push(Message {
+            role: Role::USER,
+            content: block.clone(),
+            ..Message::default()
+        });
+    }
+    visible
 }
 
 /// Mid-turn guidance admitted while the turn runs (Go: `steerInbox` — the
