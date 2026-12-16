@@ -47,6 +47,7 @@ pub mod session_flags;
 pub mod session_import;
 pub mod session_sweep;
 pub mod sink;
+pub(crate) mod skill_routes;
 pub mod status;
 pub mod studio_logs;
 pub mod themes;

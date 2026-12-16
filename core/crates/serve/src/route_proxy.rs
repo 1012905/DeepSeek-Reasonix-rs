@@ -112,6 +112,7 @@ mod tests {
         "/mcp/enabled",
         "/mcp/load",
         "/mcp/follow",
+        "/skills/enabled",
         "/sessions",
         "/workspace-trust",
         "/submit",
