@@ -141,7 +141,8 @@ impl Agent {
     /// loop reaches). Its Prepare pass, output clip and overflow recovery
     /// join the request lifecycle from here.
     pub fn set_window(&self, window: Arc<crate::window::Window>) {
-        if let Some(host) = self.seams.lock().expect("seams lock").host_context.clone() {
+        let host = self.seams.lock().expect("seams lock").host_context.clone();
+        if let Some(host) = host {
             window.set_host_context(host);
         }
         *self.window.lock().expect("window lock") = Some(window);
