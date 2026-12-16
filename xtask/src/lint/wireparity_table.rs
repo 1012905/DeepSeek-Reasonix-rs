@@ -2389,6 +2389,9 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_type: "ShellSettings",
     },
     // tail: skill
+    // Rust has the row (ext/src/adapters.rs SkillEntry) but a `fields: None`
+    // comparison fails on removes/removesFolder/source, whose producers are the
+    // skill writer and the install-source sidecar. Promote with the /skills mount.
     PendingRow {
         go_file: "internal/frontend/serve/catalog.go",
         go_type: "skillEntry",
