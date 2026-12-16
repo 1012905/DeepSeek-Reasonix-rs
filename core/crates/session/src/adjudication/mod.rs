@@ -12,9 +12,15 @@ use std::collections::BTreeSet;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
+use reasonix_agent::approval::{AskBarriers, BarrierEnd};
+use reasonix_agent::sink::Sink;
+use reasonix_contract::event::Kind;
+use reasonix_contract::eventwire::ask::AskQuestion;
+use reasonix_contract::eventwire::event::Event;
 use reasonix_state::sessionstore::eventlog::record::{CreatedAt, deserialize_created_at};
 use reasonix_state::store::naming::session_adjudication;
 
@@ -348,6 +354,61 @@ pub fn interrupted_adjudication_context(
     );
     block.push_str("</interrupted-adjudication>");
     Some(block)
+}
+
+/// The controller-side fold (Go `Controller.openBarrier`/`closeBarrier`): the
+/// journal append and the payload-free invalidation travel together, so a
+/// caller cannot record one half and forget the event. The invalidation is
+/// emitted even when the append failed — clients re-read the list, so one
+/// authority answers all of them (Go adjudication.go:73-97).
+pub struct BarrierLog {
+    session_path: Arc<Mutex<String>>,
+    sink: Arc<dyn Sink>,
+}
+
+impl BarrierLog {
+    pub fn new(session_path: Arc<Mutex<String>>, sink: Arc<dyn Sink>) -> Arc<Self> {
+        Arc::new(Self { session_path, sink })
+    }
+
+    fn note_changed(&self) {
+        self.sink.emit(Event {
+            kind: Kind::AdjudicationsChanged.wire_name().to_owned(),
+            ..Default::default()
+        });
+    }
+}
+
+fn disposition(end: BarrierEnd) -> &'static str {
+    match end {
+        BarrierEnd::Resolved => BARRIER_RESOLVED,
+        BarrierEnd::Cancelled => BARRIER_CANCELLED,
+        BarrierEnd::TimedOut => BARRIER_TIMED_OUT,
+    }
+}
+
+impl AskBarriers for BarrierLog {
+    fn opened(
+        &self,
+        id: &str,
+        kind: &str,
+        questions: &[AskQuestion],
+    ) -> Result<(), std::io::Error> {
+        let path = self.session_path.lock().expect("path lock").clone();
+        let pairs: Vec<(String, String)> = questions
+            .iter()
+            .map(|q| (q.prompt.clone(), q.header.clone()))
+            .collect();
+        let result = open_barrier(Path::new(&path), id, kind, &barrier_summary(&pairs));
+        self.note_changed();
+        result
+    }
+
+    fn closed(&self, id: &str, end: BarrierEnd) {
+        let path = self.session_path.lock().expect("path lock").clone();
+        close_barrier(Path::new(&path), id, disposition(end));
+        self.note_changed();
+    }
 }
 
 #[cfg(test)]

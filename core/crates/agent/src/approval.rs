@@ -101,6 +101,32 @@ pub struct DecisionInput {
     pub persist: bool,
 }
 
+/// How an ask's wait ended, in the broker's own identities. The journal owner
+/// maps these to its dispositions (Go: `closeBarrier(id, barrier…)`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BarrierEnd {
+    Resolved,
+    Cancelled,
+    TimedOut,
+}
+
+/// The adjudication journal the ask lifecycle reports through (Go:
+/// `openBarrier`/`closeBarrier` from the control layer). The broker calls it
+/// around its own wait, so no caller can record one half and forget the other.
+pub trait AskBarriers: Send + Sync {
+    /// Records the debt before the card exists. A failing write aborts the ask:
+    /// the alternative is asking a person a question the host has no record of
+    /// owing (Go: `openBarrier` returns, never swallows, the error).
+    fn opened(&self, id: &str, kind: &str, questions: &[AskQuestion])
+    -> Result<(), std::io::Error>;
+    /// Records how the barrier ended, best-effort: the answer already reached
+    /// its owner, and refusing it here would strand a live turn.
+    fn closed(&self, id: &str, end: BarrierEnd);
+}
+
+/// The barrier kind an ask journal writes (Go: `string(DecisionAsk)`).
+pub const ASK_BARRIER_KIND: &str = "ask";
+
 /// A structured answer to one question, in wire shape (Go: `event.AskAnswer`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize)]
 #[serde(default)]
@@ -117,6 +143,10 @@ pub struct AskResult {
     pub answers: Vec<AskAnswer>,
     pub timed_out: bool,
     pub cancelled: bool,
+    /// The journal refused to record the barrier, so nobody was asked (Go:
+    /// `ask` returns the `openBarrier` error instead of asking unrecorded);
+    /// the string is the display cause, the identity is `Some`.
+    pub unrecorded: Option<String>,
     pub id: String,
 }
 
@@ -322,6 +352,7 @@ pub struct ApprovalBroker {
     config: ApprovalConfig,
     session: Arc<Session>,
     sink: Arc<dyn Sink>,
+    barriers: Arc<Mutex<Option<Arc<dyn AskBarriers>>>>,
 }
 
 impl ApprovalBroker {
@@ -333,7 +364,17 @@ impl ApprovalBroker {
             config,
             session,
             sink,
+            barriers: Arc::new(Mutex::new(None)),
         })
+    }
+
+    /// Installs the adjudication journal the ask lifecycle folds through.
+    pub fn install_barriers(&self, barriers: Arc<dyn AskBarriers>) {
+        *self.barriers.lock().expect("barriers lock") = Some(barriers);
+    }
+
+    fn barriers(&self) -> Option<Arc<dyn AskBarriers>> {
+        self.barriers.lock().expect("barriers lock").clone()
     }
 
     /// Answers a pending tool prompt by id. Unknown or answered ids are
@@ -593,7 +634,7 @@ impl ApprovalBroker {
     pub fn ask_questions(&self, questions: &[AskQuestion]) -> AskResult {
         let serial = self.prompt_serial.lock().unwrap_or_else(|e| e.into_inner());
         let subject = ask_subject(questions);
-        let (id, rx) = {
+        let id = {
             let mut m = self.manager.lock().expect("approval manager lock");
             if m.lifetime.cancelled {
                 return AskResult {
@@ -601,13 +642,40 @@ impl ApprovalBroker {
                     ..AskResult::default()
                 };
             }
-            let id = m.issue();
+            m.issue()
+        };
+        // The record comes before the registration: a question a frontend can
+        // already answer must never outrun the journal that owes it (Go
+        // openBarrier before registerAsk; a failed write aborts the ask).
+        let journal = self.barriers();
+        if let Some(journal) = &journal
+            && let Err(err) = journal.opened(&id, ASK_BARRIER_KIND, questions)
+        {
+            return AskResult {
+                id,
+                unrecorded: Some(err.to_string()),
+                ..AskResult::default()
+            };
+        }
+        let (tx, rx) = mpsc::channel();
+        {
+            let mut m = self.manager.lock().expect("approval manager lock");
+            if m.lifetime.cancelled {
+                drop(m);
+                if let Some(journal) = &journal {
+                    journal.closed(&id, BarrierEnd::Cancelled);
+                }
+                return AskResult {
+                    cancelled: true,
+                    id,
+                    ..AskResult::default()
+                };
+            }
             let ask = Ask {
                 id: id.clone(),
                 questions: questions.to_vec(),
                 ..Ask::default()
             };
-            let (tx, rx) = mpsc::channel();
             m.pending.insert(
                 id.clone(),
                 Pending {
@@ -616,14 +684,23 @@ impl ApprovalBroker {
                     shown: ShownPrompt::Ask(Box::new(ask)),
                 },
             );
-            (id, rx)
-        };
+        }
         // The shown payload is the one the pending record keeps, so a replayed
         // prompt and the original emission are the same bytes.
         if let Some(shown) = self.shown(&id) {
             self.emit_prompt(&shown);
         }
         let (answers, timed_out, cancelled) = self.wait_ask(&id, rx);
+        if let Some(journal) = &journal {
+            let end = if cancelled {
+                BarrierEnd::Cancelled
+            } else if timed_out {
+                BarrierEnd::TimedOut
+            } else {
+                BarrierEnd::Resolved
+            };
+            journal.closed(&id, end);
+        }
         let outcome = if cancelled {
             outcome::CANCELLED
         } else if timed_out {
@@ -637,6 +714,7 @@ impl ApprovalBroker {
             answers,
             timed_out,
             cancelled,
+            unrecorded: None,
             id,
         }
     }
@@ -1017,6 +1095,7 @@ impl crate::seams::Asker for BrokerAsker {
                 .collect(),
             timed_out: result.timed_out.then_some(self.0.config.timeout),
             cancelled: result.cancelled,
+            unrecorded: result.unrecorded,
         }
     }
 }
