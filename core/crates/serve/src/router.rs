@@ -748,7 +748,7 @@ pub(crate) fn runtime_routes(
             runtime.root.clone(),
         ))
         .merge(crate::trust_routes::trust_routes(
-            home,
+            home.clone(),
             runtime.root.clone(),
         ))
         .merge(crate::memory::memory_routes(
@@ -771,6 +771,11 @@ pub(crate) fn runtime_routes(
             ctrl.clone(),
         ))
         .merge(crate::wirelog::surface_routes(wire, ctrl))
+        .merge(crate::skill_routes::skill_routes(
+            home,
+            runtime.root.clone(),
+            binding.clone(),
+        ))
         .merge(crate::mcp_routes::mcp_routes(
             crate::mcp_routes::McpRouteState {
                 runtime: mcp,

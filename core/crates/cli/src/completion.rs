@@ -147,10 +147,8 @@ fn model_refs(binding: &RootEnv, workspace_root: &Path) -> Vec<String> {
         if !provider.configured(&provider.resolved_api_key) {
             continue;
         }
-        for model in provider.model_list() {
-            if is_likely_chat_model(&model) {
-                out.push(format!("{}/{}", provider.name, model));
-            }
+        for model in provider.chat_model_list() {
+            out.push(format!("{}/{}", provider.name, model));
         }
     }
     out
@@ -193,42 +191,6 @@ fn nearest_git_root(start: &Path) -> Option<std::path::PathBuf> {
         }
         dir = parent.to_path_buf();
     }
-}
-
-/// `IsLikelyChatModel`: whether a model id looks like something you can hold a
-/// conversation with. The OpenAI-compatible `/models` API carries no modality
-/// metadata, so the name is the only signal; `voice` is deliberately not a
-/// non-chat term.
-fn is_likely_chat_model(model: &str) -> bool {
-    let model = model.trim();
-    if model.is_empty() {
-        return false;
-    }
-    let lower = model.to_lowercase();
-    for compound in ["text-embedding", "text-to-speech", "speech-to-text"] {
-        if lower.contains(compound) {
-            return false;
-        }
-    }
-    const NON_CHAT_TOKENS: [&str; 12] = [
-        "asr",
-        "stt",
-        "tts",
-        "whisper",
-        "embedding",
-        "embeddings",
-        "embed",
-        "moderation",
-        "rerank",
-        "reranker",
-        "dall",
-        "transcription",
-    ];
-    let tokens: Vec<&str> = lower
-        .split(['-', '_', '.', '/', ':'])
-        .filter(|token| !token.is_empty())
-        .collect();
-    !tokens.iter().any(|token| NON_CHAT_TOKENS.contains(token))
 }
 
 /// `cliCompletionCandidatesWithValues`: walk the words against the registry,
@@ -544,49 +506,6 @@ mod tests {
             &dynamic,
         );
         assert!(got.is_empty());
-    }
-
-    #[test]
-    fn chat_model_filter_matches_the_reference_matrix() {
-        for model in [
-            "mimo-v2.5",
-            "mimo-v2.5-pro",
-            "mimo-v2-pro",
-            "mimo-v2-omni",
-            "deepseek-v4-flash",
-            "gpt-4o",
-            "gpt-4o-mini",
-            "claude-3.5-sonnet",
-            "qwen-max",
-            "voice-chat-model",
-            "gpt-4o-voice",
-        ] {
-            assert!(is_likely_chat_model(model), "{model} is a chat model");
-        }
-        for model in [
-            "",
-            "   ",
-            "mimo-v2.5-asr",
-            "mimo-v2.5-tts",
-            "mimo-v2.5-tts-voice",
-            "mimo-v2-tts-voiceclone",
-            "mimo-v2-tts-voicedesign",
-            "tts-1",
-            "whisper-1",
-            "text-embedding-3-small",
-            "text-embedding-ada-002",
-            "text-moderation-stable",
-            "rerank-v1",
-            "bge-reranker-v2",
-            "jina-reranker-v3",
-            "text-embeddings-inference",
-            "nomic-embed-text",
-            "dall-e-3",
-            "text-to-speech-v1",
-            "speech-to-text-v2",
-        ] {
-            assert!(!is_likely_chat_model(model), "{model} is not a chat model");
-        }
     }
 
     /// A disposable Reasonix home: the stated home is also the state root,

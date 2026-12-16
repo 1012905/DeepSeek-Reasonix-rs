@@ -240,6 +240,10 @@ impl Config {
     /// The stored prices a pinned display currency cannot convert: auto asks for
     /// nothing, a card already in that currency asks for nothing, and an endpoint
     /// that is not a vendor's own has no table to measure a card against.
+    ///
+    /// Enumerates the chat-model list, not the raw one (Go `ChatModelList`): a
+    /// specialised model never appears in the surface that reads this, so its
+    /// card is not a finding the user can be shown or asked to fix.
     pub fn unconverted_prices(&self) -> Vec<UnconvertedPrice> {
         let display = self.display_currency_pref();
         if display.is_empty() {
@@ -251,7 +255,7 @@ impl Config {
             if vendor.is_empty() {
                 continue;
             }
-            for model in entry.model_list() {
+            for model in entry.chat_model_list() {
                 let Some(price) = entry.price_for_model(&model) else {
                     continue;
                 };

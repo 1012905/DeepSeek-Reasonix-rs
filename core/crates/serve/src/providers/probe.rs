@@ -34,7 +34,7 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
 use tower::Service;
 
-use reasonix_config::ProviderEntry;
+use reasonix_config::{ProviderEntry, is_likely_chat_model};
 
 use crate::refuse::{Reason, decode_body, refuse_response};
 use crate::router::{RouterState, write_json};
@@ -638,40 +638,9 @@ fn merge_kinds(discovered: Vec<String>, declared: Vec<String>) -> Vec<String> {
 }
 
 // ---------------------------------------------------------------------------
-// Model name heuristics (Go `chat_model.go`, `vision.go`).
+// Model name heuristics (Go `vision.go`); the chat predicate lives in
+// `reasonix_config::chat_model`.
 // ---------------------------------------------------------------------------
-
-const NON_CHAT_TOKENS: [&str; 12] = [
-    "asr",
-    "stt",
-    "tts",
-    "whisper",
-    "embedding",
-    "embeddings",
-    "embed",
-    "moderation",
-    "rerank",
-    "reranker",
-    "dall",
-    "transcription",
-];
-const NON_CHAT_COMPOUNDS: [&str; 3] = ["text-embedding", "text-to-speech", "speech-to-text"];
-
-fn is_likely_chat_model(model: &str) -> bool {
-    let model = model.trim();
-    if model.is_empty() {
-        return false;
-    }
-    let lower = model.to_ascii_lowercase();
-    if NON_CHAT_COMPOUNDS.iter().any(|c| lower.contains(c)) {
-        return false;
-    }
-    let tokens: Vec<&str> = lower
-        .split(['-', '_', '.', '/', ':'])
-        .filter(|t| !t.is_empty())
-        .collect();
-    !tokens.iter().any(|token| NON_CHAT_TOKENS.contains(token))
-}
 
 const MIMO_VISION_MODELS: [&str; 2] = ["mimo-v2.5", "mimo-v2-omni"];
 const DEEPSEEK_IMAGE_MODELS: [&str; 3] = [
