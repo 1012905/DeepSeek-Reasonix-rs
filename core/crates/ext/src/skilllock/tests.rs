@@ -231,9 +231,7 @@ fn a_lock_written_by_go_is_read_and_re_emitted_byte_for_byte() {
     assert_eq!(imported[0].mode, "link");
     assert_eq!(imported[1].source, "C:\\skills\\demo");
     assert_eq!(
-        imported[1]
-            .installed_at
-            .to_rfc3339_opts(SecondsFormat::AutoSi, true),
+        go_time::rfc3339_nano(&imported[1].installed_at),
         "2026-12-16T10:20:30.123456Z"
     );
 
@@ -441,4 +439,44 @@ fn file_digest_is_the_lowercase_sha256_of_the_bytes() {
         file_digest(&written).expect("digest"),
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     );
+}
+
+/// Written by the real Go `skilllock.Record`: a hundred-nanosecond instant in a
+/// +08:00 zone, a tenth-of-a-second UTC one, and a whole second.
+const GO_RFC3339_BYTES: &[u8] = b"{\n  \"version\": 1,\n  \"entries\": [\n    {\n      \"name\": \"seven\",\n      \"scope\": \"global\",\n      \"source\": \"/s/seven\",\n      \"mode\": \"copy\",\n      \"digest\": \"d1\",\n      \"installedAt\": \"2026-12-16T17:25:13.1408579+08:00\"\n    },\n    {\n      \"name\": \"tenths\",\n      \"scope\": \"project\",\n      \"source\": \"/s/tenths\",\n      \"mode\": \"link\",\n      \"digest\": \"d2\",\n      \"installedAt\": \"2026-03-04T05:06:07.1Z\"\n    },\n    {\n      \"name\": \"zero\",\n      \"scope\": \"project\",\n      \"source\": \"/s/zero\",\n      \"mode\": \"copy\",\n      \"digest\": \"d3\",\n      \"installedAt\": \"2026-01-01T00:00:00Z\"\n    }\n  ]\n}\n";
+
+#[test]
+fn a_go_instant_keeps_its_significant_digits_and_zone() {
+    let home = scratch("go-tz");
+    fs::write(path(home.path()), GO_RFC3339_BYTES).expect("import the go lock");
+    let imported = entries(home.path()).expect("read the imported lock");
+    let spelled: Vec<String> = imported
+        .iter()
+        .map(|e| go_time::rfc3339_nano(&e.installed_at))
+        .collect();
+    assert_eq!(
+        spelled,
+        vec![
+            "2026-12-16T17:25:13.1408579+08:00",
+            "2026-03-04T05:06:07.1Z",
+            "2026-01-01T00:00:00Z",
+        ],
+        "a trimmed fraction and the recorded offset, not a padded unit and Z"
+    );
+
+    let f = read(&path(home.path())).expect("the same lock as a file");
+    let out = scratch("go-tz-out");
+    fs::create_dir_all(out.path()).expect("mkdir");
+    let reissued = out.path().join(FILE_NAME);
+    write(&reissued, &f).expect("re-emit");
+    assert_eq!(fs::read(&reissued).expect("read back"), GO_RFC3339_BYTES);
+
+    record(home.path(), entry("added", "global", "/s/added", "copy", "d"))
+        .expect("record a fourth skill");
+    let after = fs::read_to_string(path(home.path())).expect("read the rewritten lock");
+    assert!(
+        after.contains("\"installedAt\": \"2026-12-16T17:25:13.1408579+08:00\""),
+        "recording one skill must not rewrite another's instant: {after}"
+    );
+    assert!(after.contains("\"installedAt\": \"0001-01-01T00:00:00Z\""));
 }

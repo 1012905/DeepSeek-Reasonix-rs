@@ -19,7 +19,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, SecondsFormat, TimeZone, Utc};
+use chrono::{DateTime, FixedOffset, Offset, TimeZone, Timelike, Utc};
 use serde::de::{self, Deserializer};
 use serde::ser::Serializer;
 use serde::{Deserialize, Serialize};
@@ -50,7 +50,7 @@ pub struct Entry {
     /// Content digest of what was installed.
     pub digest: String,
     #[serde(rename = "installedAt", with = "go_time", default = "go_time::zero")]
-    pub installed_at: DateTime<Utc>,
+    pub installed_at: DateTime<FixedOffset>,
 }
 
 /// The lock's on-disk shape. Field order is the wire order Go wrote.
@@ -70,28 +70,45 @@ where
     Ok(Option::<Vec<Entry>>::deserialize(d)?.unwrap_or_default())
 }
 
-/// Go's `time.Time` JSON: RFC 3339, trailing zeroes trimmed, `Z` for UTC.
-/// Workspace chrono carries no `serde` feature, so the shape is spelled here.
+/// Go's `time.Time` JSON: `RFC3339Nano`, whose fraction is the significant
+/// digits of the nanoseconds and whose zone is the offset the time carries.
+/// chrono's `AutoSi` instead picks a milli/micro/nano bucket and zero-pads it,
+/// so it writes `.140857900` and `Z` where Go writes `.1408579` and `+08:00`.
 mod go_time {
     use super::*;
 
-    pub fn serialize<S: Serializer>(v: &DateTime<Utc>, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(&v.to_rfc3339_opts(SecondsFormat::AutoSi, true))
+    pub fn serialize<S: Serializer>(v: &DateTime<FixedOffset>, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&rfc3339_nano(v))
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<DateTime<Utc>, D::Error> {
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<DateTime<FixedOffset>, D::Error> {
         let raw = Option::<String>::deserialize(d)?;
         match raw {
-            Some(raw) => DateTime::parse_from_rfc3339(&raw)
-                .map(|v| v.with_timezone(&Utc))
-                .map_err(de::Error::custom),
+            Some(raw) => DateTime::parse_from_rfc3339(&raw).map_err(de::Error::custom),
             None => Ok(zero()),
         }
     }
 
     /// Go's zero `time.Time`, what a missing or null `installedAt` decodes to.
-    pub fn zero() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(1, 1, 1, 0, 0, 0).unwrap()
+    pub fn zero() -> DateTime<FixedOffset> {
+        Utc.with_ymd_and_hms(1, 1, 1, 0, 0, 0).unwrap().fixed_offset()
+    }
+
+    pub(super) fn rfc3339_nano(v: &DateTime<FixedOffset>) -> String {
+        let naive = v.naive_local();
+        let nano = naive.nanosecond();
+        let frac = match nano {
+            0 => String::new(),
+            nano => format!(".{}", format!("{nano:09}").trim_end_matches('0')),
+        };
+        let off = v.offset().fix().local_minus_utc();
+        let zone = if off == 0 {
+            "Z".to_owned()
+        } else {
+            let (sign, off) = if off < 0 { ('-', -off) } else { ('+', off) };
+            format!("{sign}{:02}:{:02}", off / 3600, (off % 3600) / 60)
+        };
+        format!("{}{frac}{zone}", naive.format("%Y-%m-%dT%H:%M:%S"))
     }
 }
 
