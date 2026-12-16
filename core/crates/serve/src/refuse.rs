@@ -15,6 +15,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::Response;
 
 use reasonix_config::SaveError;
+use reasonix_config::capability_activation::ActivationError;
 
 /// The recurring dotted codes (refuse_common.go:15-35). Codes are wire-stable:
 /// renaming one is a breaking change, the same as renaming a route.
@@ -95,6 +96,9 @@ pub const CONFIG_UNAVAILABLE: &str = "settings.config_unavailable";
 /// The machine-settings families' own write failure (`settings.save_failed`);
 /// the per-feature families spell their own code instead.
 pub const SETTINGS_SAVE_FAILED: &str = "settings.save_failed";
+/// The activation store could not be reached at all (Go `writeCatalogError`'s
+/// `config.ErrActivationUnavailable` arm, catalog.go:181).
+pub const ACTIVATION_UNAVAILABLE: &str = "activation.unavailable";
 
 /// The config-import family's own identities (`reasonix_config::import`). The
 /// kernel's prose for a failed entry is never carried: it is an I/O sentence
@@ -506,6 +510,26 @@ pub fn save_refusal(code: &'static str, error: &SaveError) -> Response {
         other => refuse_response(
             StatusCode::INTERNAL_SERVER_ERROR,
             &Reason::new(code, other.to_string()).with_param("detail", other.to_string()),
+        ),
+    }
+}
+
+/// The activation store's own classes, projected from the producer's typed
+/// error rather than re-derived from its sentence: a record that cannot be
+/// reached is 500 `activation.unavailable`, and a file that opened and parsed
+/// as nothing is the same `config.unparsed` a broken user config gets.
+pub fn activation_refusal(error: &ActivationError) -> Response {
+    match error {
+        ActivationError::Unavailable | ActivationError::UnavailableBecause { .. } => {
+            refuse_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &Reason::new(ACTIVATION_UNAVAILABLE, error.to_string()),
+            )
+        }
+        ActivationError::Unparsed { path, line } => refuse_response(
+            StatusCode::CONFLICT,
+            &Reason::unparsed_config(path, &error.to_string())
+                .with_param("line", Value::from(*line)),
         ),
     }
 }
