@@ -588,6 +588,16 @@ mod tests {
     }
 
     #[test]
+    fn the_adjudication_read_stays_on_the_kernel_mux() {
+        // Go registers GET /adjudications on the server's own mux
+        // (routes.go:25), never on `hostMux`, and leaves it out of
+        // `hostOnlyRoutes`: the journal is provenance a device reads to say
+        // what its own run stopped on, so neither table may claim it.
+        assert!(!host_only_route(&Method::GET, "/adjudications"));
+        assert!(!window_route(&Method::GET, "/adjudications"));
+    }
+
+    #[test]
     fn matching_judges_structure_not_spelling() {
         // HEAD is the GET it stands for; a wildcard takes one non-empty
         // segment; a longer path is a different route.

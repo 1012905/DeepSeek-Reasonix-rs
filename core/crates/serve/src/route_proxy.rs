@@ -126,6 +126,7 @@ mod tests {
         "/context/window",
         "/execution-graph",
         "/balance",
+        "/adjudications",
         "/events",
         "/events/replay",
         // The pending queue (inbox.go:13-24).

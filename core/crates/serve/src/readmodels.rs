@@ -61,6 +61,10 @@ pub(crate) fn readmodel_routes(
             "/execution-graph",
             get(runtime_execution_graph).fallback(wrong_method),
         )
+        .route(
+            "/adjudications",
+            get(runtime_adjudications).fallback(wrong_method),
+        )
         .with_state(ReadModelState {
             ctrl,
             bc,
@@ -265,6 +269,96 @@ async fn runtime_context_window(State(state): State<ReadModelState>, body: Bytes
         .with_param("model", model)
         .with_param("window", body.window),
     )
+}
+
+/// Go `adjudicationSchemaVersion`: the shape the shell's adjudication pane
+/// replaces its copy with.
+const ADJUDICATION_SCHEMA_VERSION: i64 = 1;
+
+/// Go `stateInterrupted`: the one state no journal row carries — an open
+/// barrier with nobody left waiting on it.
+const STATE_INTERRUPTED: &str = "interrupted";
+
+/// One barrier (Go `adjudicationItem`). `barrier_id` is provenance, not a
+/// handle: no owner is left to answer to it, so nothing accepts it back.
+#[derive(serde::Serialize)]
+struct AdjudicationItem {
+    barrier_id: String,
+    kind: String,
+    state: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    question: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    opened_at: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    settled_at: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    superseded_by: String,
+}
+
+/// The whole answer (Go `adjudicationView`): a client replaces its copy, and
+/// nothing here is a delta or derived on the far side. Both arrays always
+/// serialize, empty rather than absent.
+#[derive(serde::Serialize)]
+struct AdjudicationView {
+    schema_version: i64,
+    active: Vec<AdjudicationItem>,
+    history: Vec<AdjudicationItem>,
+}
+
+/// Go `rfc3339`: a moment, not a day, and a zero time renders empty rather
+/// than as year 1. The stamp is the journal writer's own encoding, so the
+/// reader that folds two barriers in one turn orders them the same way.
+fn rfc3339(at: &reasonix_state::sessionstore::eventlog::record::CreatedAt) -> String {
+    if at.is_zero() {
+        return String::new();
+    }
+    match serde_json::to_value(at) {
+        Ok(serde_json::Value::String(stamp)) => stamp,
+        _ => String::new(),
+    }
+}
+
+fn adjudication_item_of(
+    entry: &reasonix_session::adjudication::AdjudicationEntry,
+    state: &str,
+) -> AdjudicationItem {
+    AdjudicationItem {
+        barrier_id: entry.id.clone(),
+        kind: entry.kind.clone(),
+        state: state.to_owned(),
+        question: entry.summary.clone(),
+        opened_at: rfc3339(&entry.opened_at),
+        settled_at: rfc3339(&entry.ended_at),
+        superseded_by: entry.superseded_by.clone(),
+    }
+}
+
+/// `GET /adjudications`: what the host asked a person, and how it ended.
+/// The live ids are read at request time, so a barrier someone is answering
+/// now is not reported as an interruption.
+async fn runtime_adjudications(
+    State(state): State<ReadModelState>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(ctrl) = state.ctrl else {
+        return no_controller();
+    };
+    let (active, history) = tokio::task::spawn_blocking(move || ctrl.adjudications())
+        .await
+        .unwrap_or_default();
+    let view = AdjudicationView {
+        schema_version: ADJUDICATION_SCHEMA_VERSION,
+        active: active
+            .iter()
+            .map(|entry| adjudication_item_of(entry, STATE_INTERRUPTED))
+            .collect(),
+        history: history
+            .iter()
+            .map(|entry| adjudication_item_of(entry, &entry.disposition))
+            .collect(),
+    };
+    write_json_cached(&headers, &view)
 }
 
 /// Go `writeJSONCached`: a strong ETag over the encoded body, `304` when the

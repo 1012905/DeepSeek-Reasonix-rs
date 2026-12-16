@@ -4,11 +4,13 @@ use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::http::{Method, StatusCode};
 use reasonix_agent::config::AgentConfig;
 use reasonix_agent::sink::Sink;
+use reasonix_contract::eventwire::ask::AskQuestion;
 use reasonix_contract::eventwire::event::Event;
 use reasonix_contract::eventwire::tool::Tool;
 use reasonix_contract::memory_recall::MemoryRecallAudit;
 use reasonix_provider::config::{ClientConfig, build_client};
 use reasonix_session::turns::{TurnController, TurnControllerParts};
+use reasonix_state::sessionstore::eventlog::record::CreatedAt;
 use tower::ServiceExt as _;
 
 struct BlackHole;
@@ -169,6 +171,7 @@ async fn readmodels_require_a_runtime_controller() {
         (Method::GET, "/todos"),
         (Method::GET, "/context"),
         (Method::GET, "/execution-graph"),
+        (Method::GET, "/adjudications"),
         (Method::POST, "/context/window"),
     ] {
         let response = send(router.clone(), method, path, &[], r#"{"window":4096}"#).await;
@@ -527,6 +530,314 @@ async fn execution_graph_refuses_a_method_the_shell_never_drives() {
             readmodel_routes(Some(ctrl), None, tmp.path().join("config.toml")),
             Method::POST,
             "/execution-graph",
+            &[],
+            "{}",
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(json["code"], crate::refuse::METHOD_NOT_ALLOWED);
+}
+
+/// A controller holding an approval broker, so a prompt can be live: the
+/// journal alone cannot tell an interruption from a question being asked.
+fn approving_controller(root: &str) -> Arc<TurnController> {
+    TurnController::new(TurnControllerParts {
+        config: AgentConfig::default(),
+        provider: std::sync::Arc::new(
+            build_client(&ClientConfig::new("t", "http://127.0.0.1:1", "m"))
+                .expect("client builds"),
+        ),
+        registry: std::sync::Arc::new(reasonix_tools::Registry::new()),
+        sink: std::sync::Arc::new(BlackHole),
+        workspace_root: root.to_owned(),
+        session_dir: String::new(),
+        label: "m".to_owned(),
+        approval: Some(reasonix_agent::approval::ApprovalConfig {
+            mode: reasonix_agent::approval::mode::ASK,
+            timeout: std::time::Duration::from_secs(30),
+        }),
+        policy: reasonix_agent::approval::Policy::default(),
+        memory: None,
+    })
+}
+
+fn adjudication_router(ctrl: Arc<TurnController>, tmp: &Path) -> Router {
+    readmodel_routes(Some(ctrl), None, tmp.join("config.toml"))
+}
+
+/// The route's own stamp rule: a moment rather than a day, and the zero time
+/// says nothing instead of naming year 1.
+#[test]
+fn rfc3339_names_a_moment_and_leaves_the_zero_time_silent() {
+    assert_eq!(rfc3339(&CreatedAt::zero()), "");
+    let stamp = rfc3339(&CreatedAt::now());
+    assert!(stamp.contains('T') && stamp.ends_with('Z'), "{stamp}");
+    chrono::DateTime::parse_from_rfc3339(&stamp).expect("parses back");
+}
+
+/// `GET /adjudications` folds a real journal on disk into the shell's view: an
+/// open barrier with no live owner reads `interrupted`, a closed one reads its
+/// disposition, and every key is the snake_case the port declares.
+#[tokio::test]
+async fn adjudications_serves_the_journal_split_in_snake_case() {
+    let tmp = crate::test_support::tempdir();
+    let root = tmp.path();
+    let transcript = root.join("s1.jsonl");
+    let ctrl = controller(&root.to_string_lossy(), "vendor/m");
+    ctrl.set_session_path(&transcript.to_string_lossy());
+    reasonix_session::adjudication::open_barrier(&transcript, "ask-dead", "ask", "which library")
+        .expect("seed the dead barrier");
+    reasonix_session::adjudication::open_barrier(&transcript, "ask-done", "ask", "pick a branch")
+        .expect("seed the resolved barrier");
+    // `close_barrier` and `supersede_barrier` are best-effort writes: the
+    // answer already reached its owner, so they report nothing.
+    reasonix_session::adjudication::close_barrier(
+        &transcript,
+        "ask-done",
+        reasonix_session::adjudication::BARRIER_RESOLVED,
+    );
+    reasonix_session::adjudication::open_barrier(&transcript, "ask-taken", "approval", "may I")
+        .expect("seed the handed-over barrier");
+    reasonix_session::adjudication::supersede_barrier(&transcript, "ask-taken", "turn-9");
+
+    let (status, json, raw) = json_body(
+        send(
+            adjudication_router(ctrl, root),
+            Method::GET,
+            "/adjudications",
+            &[],
+            "",
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["schema_version"], 1);
+
+    let active: Vec<&str> = json["active"]
+        .as_array()
+        .expect("active array")
+        .iter()
+        .map(|row| row["barrier_id"].as_str().expect("id"))
+        .collect();
+    assert_eq!(active, vec!["ask-dead"]);
+    let dead = &json["active"][0];
+    assert_eq!(dead["state"], "interrupted");
+    assert_eq!(dead["kind"], "ask");
+    assert_eq!(dead["question"], "which library");
+    assert!(
+        dead.get("settled_at").is_none(),
+        "an open row settles nothing"
+    );
+    assert!(dead.get("superseded_by").is_none());
+    let opened = dead["opened_at"].as_str().expect("opened_at");
+    chrono::DateTime::parse_from_rfc3339(opened).expect("RFC3339 opened_at");
+
+    let history: Vec<(&str, &str)> = json["history"]
+        .as_array()
+        .expect("history array")
+        .iter()
+        .map(|row| {
+            (
+                row["barrier_id"].as_str().expect("id"),
+                row["state"].as_str().expect("state"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        history,
+        vec![("ask-done", "resolved"), ("ask-taken", "superseded")]
+    );
+    let taken = &json["history"][1];
+    assert_eq!(taken["superseded_by"], "turn-9");
+    assert!(
+        taken["settled_at"]
+            .as_str()
+            .is_some_and(|s| s.ends_with('Z')),
+        "a closed row carries its moment"
+    );
+
+    let mut keys: Vec<String> = dead.as_object().expect("object").keys().cloned().collect();
+    keys.sort();
+    assert_eq!(
+        keys,
+        vec!["barrier_id", "kind", "opened_at", "question", "state"]
+    );
+    for camel in [
+        "barrierId",
+        "schemaVersion",
+        "openedAt",
+        "settledAt",
+        "supersededBy",
+    ] {
+        assert!(!raw.contains(camel), "camelCase leaked: {camel}");
+    }
+    assert!(
+        !raw.contains("0001-01-01"),
+        "a zero time reached the body: {raw}"
+    );
+}
+
+/// No journal and no barriers is still an answer: both arrays are present and
+/// empty, because the pane replaces its copy from this body.
+#[tokio::test]
+async fn adjudications_answer_empty_arrays_when_nothing_was_recorded() {
+    let tmp = crate::test_support::tempdir();
+    let root = tmp.path();
+    let transcript = root.join("empty.jsonl");
+    let ctrl = controller(&root.to_string_lossy(), "vendor/m");
+    ctrl.set_session_path(&transcript.to_string_lossy());
+
+    let (status, _, raw) = json_body(
+        send(
+            adjudication_router(ctrl, root),
+            Method::GET,
+            "/adjudications",
+            &[],
+            "",
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(raw, r#"{"schema_version":1,"active":[],"history":[]}"#);
+}
+
+/// A barrier someone is answering right now is a question rather than an
+/// interruption: the live ids are read at request time, so the record the ask
+/// itself journaled stays out of `active` while a dead one does not.
+#[tokio::test]
+async fn a_barrier_with_a_live_owner_is_not_reported_as_interrupted() {
+    let tmp = crate::test_support::tempdir();
+    let root = tmp.path();
+    let transcript = root.join("live.jsonl");
+    let ctrl = approving_controller(&root.to_string_lossy());
+    ctrl.set_session_path(&transcript.to_string_lossy());
+    reasonix_session::adjudication::open_barrier(&transcript, "ask-dead", "ask", "a lost question")
+        .expect("seed the dead barrier");
+
+    let asker = ctrl.clone();
+    std::thread::spawn(move || {
+        asker.ask(&[AskQuestion {
+            header: "Library".to_owned(),
+            prompt: "which library".to_owned(),
+            ..AskQuestion::default()
+        }])
+    });
+    let live_id = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            if let Some(ask) = ctrl.pending_prompts().asks.first() {
+                break ask.id.clone();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+        }
+    })
+    .await
+    .expect("an ask became live");
+
+    let (_, json, _) = json_body(
+        send(
+            adjudication_router(ctrl.clone(), root),
+            Method::GET,
+            "/adjudications",
+            &[],
+            "",
+        )
+        .await,
+    )
+    .await;
+    let active: Vec<&str> = json["active"]
+        .as_array()
+        .expect("active array")
+        .iter()
+        .map(|row| row["barrier_id"].as_str().expect("id"))
+        .collect();
+    assert_eq!(
+        active,
+        vec!["ask-dead"],
+        "the live ask {live_id} was named an interruption"
+    );
+    assert!(
+        json["history"]
+            .as_array()
+            .expect("history array")
+            .iter()
+            .all(|row| row["barrier_id"] != serde_json::json!(live_id)),
+        "a prompt nobody answered is not history yet"
+    );
+
+    ctrl.answer(&live_id, vec![]);
+}
+
+/// The read is body-cached like the other runtime models: the validator is the
+/// hash of exactly the bytes sent, and the match is answered bare.
+#[tokio::test]
+async fn adjudications_are_cached_by_a_hash_of_the_body() {
+    let tmp = crate::test_support::tempdir();
+    let root = tmp.path();
+    let transcript = root.join("cached.jsonl");
+    let ctrl = controller(&root.to_string_lossy(), "vendor/m");
+    ctrl.set_session_path(&transcript.to_string_lossy());
+    reasonix_session::adjudication::open_barrier(&transcript, "ask-one", "ask", "first")
+        .expect("seed the journal");
+    let router = adjudication_router(ctrl, root);
+
+    let first = send(router.clone(), Method::GET, "/adjudications", &[], "").await;
+    let etag = first
+        .headers()
+        .get(ETAG)
+        .expect("etag")
+        .to_str()
+        .expect("etag text")
+        .to_owned();
+    let body = axum::body::to_bytes(first.into_body(), 1 << 20)
+        .await
+        .expect("body");
+    assert_eq!(
+        etag,
+        format!("\"{:x}\"", <sha2::Sha256 as sha2::Digest>::digest(&body)),
+        "the validator is the hash of the bytes the client got"
+    );
+
+    let (status, _, raw) = json_body(
+        send(
+            router.clone(),
+            Method::GET,
+            "/adjudications",
+            &[("if-none-match", etag.as_str())],
+            "",
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_MODIFIED);
+    assert_eq!(raw, "");
+
+    let other = send(
+        router,
+        Method::GET,
+        "/adjudications",
+        &[("if-none-match", "\"not-the-validator\"")],
+        "",
+    )
+    .await;
+    assert_eq!(other.status(), StatusCode::OK);
+    assert!(other.headers().contains_key(CACHE_CONTROL));
+}
+
+/// The route is a read: a method the shell never drives is the typed 405.
+#[tokio::test]
+async fn adjudications_refuse_a_method_the_shell_never_drives() {
+    let tmp = crate::test_support::tempdir();
+    let root = tmp.path();
+    let ctrl = controller(&root.to_string_lossy(), "vendor/m");
+    let (status, json, _) = json_body(
+        send(
+            adjudication_router(ctrl, root),
+            Method::POST,
+            "/adjudications",
             &[],
             "{}",
         )
