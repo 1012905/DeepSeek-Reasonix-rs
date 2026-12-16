@@ -486,8 +486,11 @@ fn a_go_instant_keeps_its_significant_digits_and_zone() {
     write(&reissued, &f).expect("re-emit");
     assert_eq!(fs::read(&reissued).expect("read back"), GO_RFC3339_BYTES);
 
-    record(home.path(), entry("added", "global", "/s/added", "copy", "d"))
-        .expect("record a fourth skill");
+    record(
+        home.path(),
+        entry("added", "global", "/s/added", "copy", "d"),
+    )
+    .expect("record a fourth skill");
     let after = fs::read_to_string(path(home.path())).expect("read the rewritten lock");
     assert!(
         after.contains("\"installedAt\": \"2026-12-16T17:25:13.1408579+08:00\""),

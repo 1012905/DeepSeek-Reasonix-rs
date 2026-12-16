@@ -91,7 +91,9 @@ mod go_time {
 
     /// Go's zero `time.Time`, what a missing or null `installedAt` decodes to.
     pub fn zero() -> DateTime<FixedOffset> {
-        Utc.with_ymd_and_hms(1, 1, 1, 0, 0, 0).unwrap().fixed_offset()
+        Utc.with_ymd_and_hms(1, 1, 1, 0, 0, 0)
+            .unwrap()
+            .fixed_offset()
     }
 
     pub(super) fn rfc3339_nano(v: &DateTime<FixedOffset>) -> String {
