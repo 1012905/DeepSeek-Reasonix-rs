@@ -88,6 +88,84 @@ impl SkillRecord {
     }
 }
 
+/// One skill as a management surface lists it (Go `serve.skillEntry`,
+/// `internal/frontend/serve/catalog.go:69`): the shell's camelCase spellings live
+/// here and nowhere on the record, because a record reused as a response body
+/// emits `slash_prefix` where the shell reads `slashName`.
+///
+/// What uninstalling would delete and where an installed copy came from
+/// (`catalog.go:76-79,99`) stay out: write-side state discovery cannot answer.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillEntry {
+    /// Row identity: the bare name, never the slash form.
+    pub name: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub slash_name: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub scope: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub plugin: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub path: String,
+    #[serde(skip_serializing_if = "is_false")]
+    pub subagent: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    pub read_only: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub model: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub effort: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub allowed_tools: Vec<String>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub license: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub compatibility: String,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub metadata: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub manual: bool,
+    /// Always emitted: Go leaves `enabled` out of omitempty, so an off row says so.
+    pub enabled: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub switch_scope: String,
+}
+
+impl SkillEntry {
+    /// Projects one discovered record onto its catalog row. Every field is
+    /// derived from the record (Go `catalog.go:122-148`); the activation pair
+    /// travels on the record because the store re-reads it per scan.
+    pub fn from_record(rec: &SkillRecord) -> Self {
+        Self {
+            name: rec.name.clone(),
+            slash_name: rec.offered_slash_name(),
+            description: rec.description.clone(),
+            scope: rec.scope.clone(),
+            plugin: rec.plugin.clone(),
+            path: rec.path.clone(),
+            subagent: rec.subagent,
+            read_only: rec.read_only,
+            model: rec.model.clone(),
+            effort: rec.effort.clone(),
+            allowed_tools: rec.allowed_tools.clone(),
+            license: rec.license.clone(),
+            compatibility: rec.compatibility.clone(),
+            metadata: rec.metadata.clone(),
+            manual: rec.is_manual(),
+            enabled: rec.enabled,
+            switch_scope: rec.switch_scope.clone(),
+        }
+    }
+}
+
+/// Go's `omitempty` on a bool: the false state is the absence of a claim.
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 /// A resolved command, after a root's own winner rule ran.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct CommandRecord {
@@ -504,6 +582,114 @@ mod tests {
         };
         assert!(by_invocation.is_manual() && by_flag.is_manual());
         assert!(!auto.is_manual());
+    }
+
+    /// The row's keys, in serializer order.
+    fn row_keys(rec: &SkillRecord) -> Vec<String> {
+        let row = serde_json::to_value(SkillEntry::from_record(rec)).expect("a row serializes");
+        row.as_object()
+            .expect("an object row")
+            .keys()
+            .cloned()
+            .collect()
+    }
+
+    #[test]
+    fn the_row_is_spelled_the_way_the_shell_reads_it() {
+        let rec = SkillRecord {
+            plugin: "acme".into(),
+            slash_prefix: "imported".into(),
+            read_only: true,
+            allowed_tools: vec!["read_file".into()],
+            switch_scope: "project".into(),
+            description: "Audits a tree".into(),
+            license: "MIT".into(),
+            ..discovered("audit", "project")
+        };
+        let keys = row_keys(&rec);
+        let row = serde_json::to_value(SkillEntry::from_record(&rec)).expect("a row serializes");
+        assert_eq!(row["slashName"], json!("imported:audit"));
+        assert_eq!(row["readOnly"], json!(true));
+        assert_eq!(row["allowedTools"], json!(["read_file"]));
+        assert_eq!(row["switchScope"], json!("project"));
+        assert_eq!(row["license"], json!("MIT"));
+        for snake in [
+            "slash_name",
+            "slash_prefix",
+            "read_only",
+            "allowed_tools",
+            "switch_scope",
+        ] {
+            assert!(
+                !keys.iter().any(|key| key == snake),
+                "{snake} reached the row: {keys:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_row_says_only_what_the_skill_declared() {
+        // Go marks every field but `name` and `enabled` `omitempty`, so an
+        // undeclared row carries no key a surface would read as a value. The
+        // plain skill still offers the slash name its identity gives it.
+        assert_eq!(
+            row_keys(&discovered("plain", "project")),
+            vec!["enabled", "name", "path", "scope", "slashName"]
+        );
+    }
+
+    #[test]
+    fn the_row_derives_manual_subagent_and_the_slash_name_from_the_record() {
+        // Go `catalog.go:141` (subagent), `:142` (readOnly), `:147` (manual) and
+        // `:126-129` (a hidden skill offers no slash name).
+        let declared = SkillRecord {
+            subagent: true,
+            read_only: true,
+            disable_model_invocation: true,
+            ..discovered("audit", "project")
+        };
+        let row = SkillEntry::from_record(&declared);
+        assert!(row.subagent && row.read_only && row.manual);
+
+        let by_word = SkillRecord {
+            invocation: "manual".into(),
+            ..discovered("audit", "project")
+        };
+        assert!(SkillEntry::from_record(&by_word).manual);
+
+        let hidden = SkillRecord {
+            disable_user_invocation: true,
+            ..discovered("audit", "project")
+        };
+        let hidden_row = SkillEntry::from_record(&hidden);
+        assert_eq!(hidden_row.slash_name, "");
+        assert_eq!(hidden_row.name, "audit");
+        assert!(!SkillEntry::from_record(&discovered("plain", "project")).manual);
+    }
+
+    #[test]
+    fn a_skill_hidden_from_typing_still_offers_its_other_answers() {
+        let rec = SkillRecord {
+            disable_user_invocation: true,
+            ..discovered("quiet", "global")
+        };
+        let row = serde_json::to_value(SkillEntry::from_record(&rec)).expect("a row serializes");
+        assert!(row.get("slashName").is_none());
+        assert_eq!(row["name"], json!("quiet"));
+        assert_eq!(row["enabled"], json!(true));
+    }
+
+    #[test]
+    fn a_disabled_skill_keeps_saying_so_and_where_the_answer_came_from() {
+        let rec = SkillRecord {
+            enabled: false,
+            switch_scope: "global".into(),
+            ..discovered("notes", "global")
+        };
+        let row = serde_json::to_value(SkillEntry::from_record(&rec)).expect("a row serializes");
+        assert_eq!(row["enabled"], json!(false));
+        assert_eq!(row["switchScope"], json!("global"));
+        assert!(!row.as_object().expect("object").contains_key("manual"));
     }
 
     #[test]
