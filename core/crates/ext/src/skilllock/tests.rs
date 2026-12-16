@@ -81,6 +81,15 @@ fn record_replaces_and_forget_removes() {
 
 #[test]
 fn record_orders_by_scope_then_name_and_forget_writes_nothing_when_it_removed_nothing() {
+    // A no-op forget over an absent lock must not create one: re-emitting the
+    // default file is otherwise invisible, since the bytes would be identical.
+    let fresh = scratch("order-absent");
+    forget(fresh.path(), "gone", "global").expect("a no-op forget is a success");
+    assert!(
+        !path(fresh.path()).exists(),
+        "forget invented a lock for a skill it never removed"
+    );
+
     let home = scratch("order");
     record(home.path(), entry("b", "global", "/s/b", "copy", "d")).expect("record");
     record(home.path(), entry("a", "project", "/s/a", "copy", "d")).expect("record");
@@ -94,8 +103,14 @@ fn record_orders_by_scope_then_name_and_forget_writes_nothing_when_it_removed_no
         order,
         vec![("global", "a"), ("global", "b"), ("project", "a")]
     );
+    let before_bytes = fs::read(path(home.path())).expect("read the lock");
     forget(home.path(), "gone", "global").expect("a no-op forget is a success");
     assert_eq!(entries(home.path()).expect("entries").len(), 3);
+    assert_eq!(
+        fs::read(path(home.path())).expect("read the lock"),
+        before_bytes,
+        "a forget that removed nothing rewrote the record"
+    );
 }
 
 #[test]
