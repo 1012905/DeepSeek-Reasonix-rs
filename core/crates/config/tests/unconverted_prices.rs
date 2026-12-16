@@ -172,6 +172,32 @@ fn the_legacy_desktop_currency_still_pins_the_display_and_billing_wins() {
 }
 
 #[test]
+fn a_non_chat_model_s_card_is_not_a_finding() {
+    let mut entry = vendor(&["deepseek-v4-pro", "text-embedding-3-small"], None);
+    entry
+        .prices
+        .insert("deepseek-v4-pro".to_owned(), price(0.02, 1.0, 5.0, "RMB"));
+    entry.prices.insert(
+        "text-embedding-3-small".to_owned(),
+        price(0.05, 0.5, 2.0, "RMB"),
+    );
+    // The filter, not the card, drops the second row: both cards are foreign.
+    assert_eq!(
+        entry.model_list(),
+        vec![
+            "deepseek-v4-pro".to_owned(),
+            "text-embedding-3-small".to_owned()
+        ]
+    );
+    assert_eq!(entry.chat_model_list(), vec!["deepseek-v4-pro".to_owned()]);
+    let cfg = with_display("USD", vec![entry]);
+    assert_eq!(
+        cfg.unconverted_prices(),
+        vec![finding("deepseek-v4-pro", "CNY")]
+    );
+}
+
+#[test]
 fn the_pinned_currency_and_the_stored_card_decode_from_one_document() {
     let text = "[billing]\ndisplay_currency = \"USD\"\n[[providers]]\nname = \"deepseek\"\nbase_url = \"https://api.deepseek.com\"\nmodel = \"deepseek-flash\"\n[providers.price]\ncache_hit = 0.02\ninput = 1.0\noutput = 5.0\ncurrency = \"RMB\"\n";
     let cfg: Config = toml::from_str(text).expect("config document decodes");
