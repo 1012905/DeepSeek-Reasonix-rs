@@ -1011,6 +1011,26 @@ pub(crate) const READY: &[ReadyPair] = &[
         reason: "the lease word and the wait that bounds it",
         fields: None,
     },
+    ReadyPair {
+        go_file: "internal/frontend/serve/adjudications.go",
+        go_type: "adjudicationItem",
+        ts_file: ADJUDICATION,
+        ts_type: "AdjudicationEntry",
+        rust_file: "core/crates/serve/src/readmodels.rs",
+        rust_type: "AdjudicationItem",
+        reason: "one barrier's host state, read back rather than answered",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/frontend/serve/adjudications.go",
+        go_type: "adjudicationView",
+        ts_file: ADJUDICATION,
+        ts_type: "Adjudications",
+        rust_file: "core/crates/serve/src/readmodels.rs",
+        rust_type: "AdjudicationView",
+        reason: "the full replace behind adjudications_changed",
+        fields: None,
+    },
 ];
 
 pub(crate) fn ready_count() -> usize {
@@ -1974,19 +1994,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "wallpaperView",
         ts_file: LOOK,
         ts_type: "Wallpaper",
-    },
-    // tail: adjudication
-    PendingRow {
-        go_file: "internal/frontend/serve/adjudications.go",
-        go_type: "adjudicationItem",
-        ts_file: ADJUDICATION,
-        ts_type: "AdjudicationEntry",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/adjudications.go",
-        go_type: "adjudicationView",
-        ts_file: ADJUDICATION,
-        ts_type: "Adjudications",
     },
     PendingRow {
         go_file: "internal/frontend/serve/drop.go",
