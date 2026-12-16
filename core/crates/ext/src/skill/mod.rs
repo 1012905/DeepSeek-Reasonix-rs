@@ -1503,4 +1503,109 @@ mod tests {
         assert_eq!(clip("a\u{301}bc", 2), "a\u{301}…");
         assert_eq!(clip("ab", 5), "ab");
     }
+
+    /// The workspace scratch convention: a repo-local target directory, so a
+    /// test that walks real roots writes nowhere inside a source tree.
+    fn scratch(tag: &str) -> tempfile::TempDir {
+        let base =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/test-tmp");
+        std::fs::create_dir_all(&base).expect("create test-tmp base");
+        tempfile::Builder::new()
+            .prefix(&format!(".tmpskill-{tag}"))
+            .tempdir_in(&base)
+            .expect("create test temp dir")
+    }
+
+    fn row_of(rec: &SkillRecord) -> serde_json::Value {
+        serde_json::to_value(crate::adapters::SkillEntry::from_record(rec))
+            .expect("a row serializes")
+    }
+
+    #[test]
+    fn a_skill_discovered_on_disk_reaches_the_row_in_the_names_the_shell_reads() {
+        let tmp = scratch("row");
+        write(
+            tmp.path(),
+            "audit/SKILL.md",
+            "---\ndescription: Reads the tree\nrunAs: subagent\nread-only: true\nallowed-tools: [read_file, grep]\nlicense: MIT\ncompatibility: needs git\nmetadata:\n  author: acme\n---\nBody\n",
+        );
+        let st = SkillStore::new(SkillStoreOptions {
+            roots: vec![root(tmp.path())],
+            max_depth: MAX_DEPTH_CEILING,
+            disabled: static_disabled(&[]),
+            // The activation store answers this pair and nothing else
+            // (Go `catalog.go:122-125,148`).
+            activations: Arc::new(|name| Activation {
+                enabled: name != "audit",
+                switch_scope: "project".to_owned(),
+            }),
+        });
+        let rec = st.read("audit").expect("discovered from disk");
+        let row = row_of(&rec);
+        assert_eq!(row["name"], "audit");
+        assert_eq!(row["slashName"], "audit");
+        assert_eq!(row["subagent"], true);
+        assert_eq!(row["readOnly"], true);
+        assert_eq!(
+            row["allowedTools"],
+            serde_json::json!(["read_file", "grep"])
+        );
+        assert_eq!(row["license"], "MIT");
+        assert_eq!(row["compatibility"], "needs git");
+        assert_eq!(row["metadata"]["author"], "acme");
+        assert_eq!(row["switchScope"], "project");
+        assert_eq!(row["enabled"], false);
+        assert_eq!(row["scope"], "project");
+        assert_eq!(row["path"], rec.path.as_str());
+        for snake in [
+            "slash_prefix",
+            "read_only",
+            "allowed_tools",
+            "switch_scope",
+            "slash_name",
+        ] {
+            assert!(row.get(snake).is_none(), "{snake} reached the row");
+        }
+    }
+
+    #[test]
+    fn a_declared_null_hide_flag_restricts_where_an_empty_key_does_not() {
+        let tmp = scratch("rownull");
+        write(
+            tmp.path(),
+            "bynull/SKILL.md",
+            "---\ndescription: d\ndisable-model-invocation: null\n---\n",
+        );
+        write(
+            tmp.path(),
+            "byempty/SKILL.md",
+            "---\ndescription: d\ndisable-model-invocation:\n---\n",
+        );
+        write(
+            tmp.path(),
+            "byfalse/SKILL.md",
+            "---\ndescription: d\ndisable-model-invocation: false\n---\n",
+        );
+        write(
+            tmp.path(),
+            "typed/SKILL.md",
+            "---\ndescription: d\nuser-invocable: false\n---\n",
+        );
+        write(
+            tmp.path(),
+            "typenull/SKILL.md",
+            "---\ndescription: d\nuser-invocable: null\n---\n",
+        );
+        let st = store(tmp.path());
+        let row = |name: &str| row_of(&st.read(name).expect("discovered from disk"));
+        // A written null is a declaration; a bare key is not one, so the row
+        // that read them alike would hide a skill nobody restricted (EXT-048).
+        assert_eq!(row("bynull")["manual"], true);
+        assert!(row("byempty").get("manual").is_none());
+        assert!(row("byfalse").get("manual").is_none());
+        // The typed name disappears on a refusal the author stated, not on a
+        // value the store had to decide for itself (Go `catalog.go:126-129`).
+        assert!(row("typed").get("slashName").is_none());
+        assert_eq!(row("typenull")["slashName"], "typenull");
+    }
 }
