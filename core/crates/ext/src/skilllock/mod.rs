@@ -129,7 +129,12 @@ pub fn path(reasonix_home: &Path) -> PathBuf {
 fn read(lock: &Path) -> Result<LockFile, Error> {
     let raw = match fs::read(lock) {
         Ok(raw) => raw,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(LockFile::default()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            return Ok(LockFile {
+                version: VERSION,
+                entries: Vec::new(),
+            });
+        }
         Err(err) => return Err(Error::unreadable(err)),
     };
     let f: LockFile = match serde_json::from_slice(&raw) {
@@ -218,10 +223,10 @@ pub struct File {
 pub fn tree(root: &Path) -> Result<Vec<File>, Error> {
     let base = fs::canonicalize(root)?;
     let mut walk = TreeWalk::default();
-    if base.is_file() {
-        walk.visit(&base, &base, &base)?;
-    } else {
+    if base.is_dir() {
         walk.dir(&base, &base)?;
+    } else if base.is_file() {
+        walk.visit(&base, &base, &base)?;
     }
     walk.files.sort_by(|a, b| a.rel.cmp(&b.rel));
     Ok(walk.files)
@@ -297,7 +302,7 @@ fn contained_target(base: &Path, link: &Path) -> Option<PathBuf> {
 /// Go's `filepath.Rel` plus `ToSlash`: the digest names files in slash form.
 fn rel_slash(base: &Path, at: &Path) -> Result<String, Error> {
     let rest = at.strip_prefix(base).map_err(|err| {
-        Error::unreadable(io::Error::new(
+        Error::Io(io::Error::new(
             io::ErrorKind::InvalidInput,
             format!(
                 "cannot relate {} to {}: {err}",

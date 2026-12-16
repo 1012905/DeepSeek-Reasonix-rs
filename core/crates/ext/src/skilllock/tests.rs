@@ -405,6 +405,34 @@ fn the_public_surface_speaks_go_wire_names() {
     assert_eq!(State::SourceChanged.to_string(), "source_changed");
 }
 
+/// Go's own `skilllock.Digest`, `FileDigest` and `Tree` run over this exact
+/// tree, so the composition (rel + 0x00 + per-file hex) is checked across the
+/// two encoders rather than only against itself.
+#[test]
+fn digest_matches_the_go_reference_on_the_same_tree() {
+    let root = scratch("go-oracle");
+    put_file(root.path(), "SKILL.md", "---\ndescription: x\n---\nbody");
+    put_file(root.path(), "scripts/run.sh", "echo hi");
+    put_file(root.path(), ".git/HEAD", "ref");
+    assert_eq!(
+        digest(root.path()).expect("tree digest"),
+        "81eebd3f349a83f5fd1855194eb71d2adc45d131a28aeebc71fa959b8f358305"
+    );
+    assert_eq!(
+        file_digest(&root.path().join("SKILL.md")).expect("file digest"),
+        "52e04bb88b5e71ca7c0ce38d4b0a23b870402f8186a4308a4295adc0baaa72ca"
+    );
+    let single = put_file(root.path(), "x.md", "abc");
+
+    let files = tree(root.path()).expect("tree");
+    let rels: Vec<&str> = files.iter().map(|f| f.rel.as_str()).collect();
+    assert_eq!(rels, vec!["SKILL.md", "scripts/run.sh", "x.md"]);
+    assert_eq!(
+        digest(&single).expect("single-file digest"),
+        "eb596bd30e9851e870e6986ffb2238c414bac336219af6ee931a09047f4d5e0f"
+    );
+}
+
 #[test]
 fn file_digest_is_the_lowercase_sha256_of_the_bytes() {
     let dir = scratch("fd");
