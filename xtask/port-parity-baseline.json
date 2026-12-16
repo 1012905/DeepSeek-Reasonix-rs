@@ -5,7 +5,6 @@
     "/guard"
   ],
   "unmounted": [
-    "/adjudications",
     "/agent-composition",
     "/agent-presets",
     "/agent-presets/:param",

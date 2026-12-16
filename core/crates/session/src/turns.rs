@@ -1169,6 +1169,23 @@ impl TurnController {
             .collect()
     }
 
+    /// The journal split for a reader: what still has to be told to the user,
+    /// and what ended (Go `Controller.Adjudications`). Live ids are read here
+    /// at request time, so a barrier someone is answering now is never an interruption.
+    pub fn adjudications(
+        &self,
+    ) -> (
+        Vec<crate::adjudication::AdjudicationEntry>,
+        Vec<crate::adjudication::AdjudicationEntry>,
+    ) {
+        let path = self.session_path();
+        if path.trim().is_empty() {
+            return (Vec::new(), Vec::new());
+        }
+        let live = self.live_barrier_ids();
+        crate::adjudication::adjudications(std::path::Path::new(&path), &live)
+    }
+
     /// Tells clients the adjudication list moved without saying how: they
     /// read it back, so one authority answers all of them (Go
     /// `noteAdjudicationsChanged`; payload-free by contract).
