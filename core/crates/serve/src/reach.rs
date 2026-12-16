@@ -588,6 +588,17 @@ mod tests {
     }
 
     #[test]
+    fn the_currency_pane_stays_on_the_kernel_mux() {
+        // Go registers both arms on the server's own mux
+        // (display_currency_settings.go:12-13) and names the path in neither
+        // table, so a paired device pins a currency exactly as the window does.
+        assert!(!host_only_route(&Method::GET, "/display-currency"));
+        assert!(!host_only_route(&Method::POST, "/display-currency"));
+        assert!(!window_route(&Method::GET, "/display-currency"));
+        assert!(!window_route(&Method::POST, "/display-currency"));
+    }
+
+    #[test]
     fn the_adjudication_read_stays_on_the_kernel_mux() {
         // Go registers GET /adjudications on the server's own mux
         // (routes.go:25), never on `hostMux`, and leaves it out of

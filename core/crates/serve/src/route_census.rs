@@ -603,6 +603,12 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET"],
         path: "/adjudications",
     },
+    // the pinned-currency pane (display_currency_settings.go:12-13)
+    CensusEntry {
+        family: "readmodels",
+        methods: &["GET", "POST"],
+        path: "/display-currency",
+    },
     // usage: what this machine spent (hub_settings.go:7-8)
     CensusEntry {
         family: "usage",
@@ -775,7 +781,7 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: twenty-one families, one hundred twenty
+        // The matrix this wave freezes: twenty-one families, one hundred twenty-one
         // mounted registrations. New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -792,7 +798,7 @@ mod tests {
                 ("memory", 10),
                 ("plugins", 6),
                 ("providers", 10),
-                ("readmodels", 6),
+                ("readmodels", 7),
                 ("sessions", 1),
                 ("skills", 1),
                 ("status", 1),

@@ -96,6 +96,12 @@ pub const CONFIG_UNAVAILABLE: &str = "settings.config_unavailable";
 /// The machine-settings families' own write failure (`settings.save_failed`);
 /// the per-feature families spell their own code instead.
 pub const SETTINGS_SAVE_FAILED: &str = "settings.save_failed";
+/// The pinned-currency pane's three arms (display_currency_settings.go:29-39):
+/// an unparseable mode, a runtime that no longer owns a live controller, and a
+/// write the file refused. The codes are the shell's i18n keys verbatim.
+pub const DISPLAY_CURRENCY_INVALID: &str = "display_currency.invalid";
+pub const DISPLAY_CURRENCY_RUNTIME_CHANGED: &str = "display_currency.runtime_changed";
+pub const DISPLAY_CURRENCY_SAVE_FAILED: &str = "display_currency.save_failed";
 /// The activation store could not be reached at all (Go `writeCatalogError`'s
 /// `config.ErrActivationUnavailable` arm, catalog.go:181).
 pub const ACTIVATION_UNAVAILABLE: &str = "activation.unavailable";

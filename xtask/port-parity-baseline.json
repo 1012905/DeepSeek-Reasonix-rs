@@ -40,7 +40,6 @@
     "/config/problem",
     "/config/repair",
     "/delete-session",
-    "/display-currency",
     "/drop",
     "/effort",
     "/extensions/action",

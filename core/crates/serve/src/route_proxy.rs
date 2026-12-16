@@ -128,6 +128,7 @@ mod tests {
         "/execution-graph",
         "/balance",
         "/adjudications",
+        "/display-currency",
         "/events",
         "/events/replay",
         // The pending queue (inbox.go:13-24).
