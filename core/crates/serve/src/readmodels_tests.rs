@@ -93,7 +93,7 @@ async fn todos_serves_the_canonical_list_in_the_desktop_shape() {
     let tmp = crate::test_support::tempdir();
     let ctrl = controller(&tmp.path().to_string_lossy(), "vendor/m");
 
-    let router = readmodel_routes(Some(ctrl.clone()), tmp.path().join("config.toml"));
+    let router = readmodel_routes(Some(ctrl.clone()), None, tmp.path().join("config.toml"));
     let (status, json, _) =
         json_body(send(router.clone(), Method::GET, "/todos", &[], "").await).await;
     assert_eq!(status, StatusCode::OK);
@@ -145,7 +145,7 @@ async fn a_refused_todo_write_leaves_the_list_alone() {
     ));
     let (status, json, _) = json_body(
         send(
-            readmodel_routes(Some(ctrl), tmp.path().join("config.toml")),
+            readmodel_routes(Some(ctrl), None, tmp.path().join("config.toml")),
             Method::GET,
             "/todos",
             &[],
@@ -163,11 +163,12 @@ async fn a_refused_todo_write_leaves_the_list_alone() {
 #[tokio::test]
 async fn readmodels_require_a_runtime_controller() {
     let tmp = crate::test_support::tempdir();
-    let router = readmodel_routes(None, tmp.path().join("config.toml"));
+    let router = readmodel_routes(None, None, tmp.path().join("config.toml"));
 
     for (method, path) in [
         (Method::GET, "/todos"),
         (Method::GET, "/context"),
+        (Method::GET, "/execution-graph"),
         (Method::POST, "/context/window"),
     ] {
         let response = send(router.clone(), method, path, &[], r#"{"window":4096}"#).await;
@@ -201,7 +202,7 @@ async fn readmodels_require_a_runtime_controller() {
 async fn context_serves_the_gauge_shape_and_honours_its_body_etag() {
     let tmp = crate::test_support::tempdir();
     let ctrl = controller(&tmp.path().to_string_lossy(), "vendor/m");
-    let router = readmodel_routes(Some(ctrl), tmp.path().join("config.toml"));
+    let router = readmodel_routes(Some(ctrl), None, tmp.path().join("config.toml"));
 
     let (status, json, _) =
         json_body(send(router.clone(), Method::GET, "/context", &[], "").await).await;
@@ -270,7 +271,7 @@ async fn context_window_saves_the_model_override_and_reports_the_deferred_apply(
     .expect("config");
 
     let ctrl = controller(&tmp.path().to_string_lossy(), "vendor/M");
-    let router = readmodel_routes(Some(ctrl), config.clone());
+    let router = readmodel_routes(Some(ctrl), None, config.clone());
     let (status, json, _) = json_body(
         send(
             router.clone(),
@@ -326,7 +327,7 @@ async fn context_window_refuses_without_a_current_model() {
     let ctrl = controller(&tmp.path().to_string_lossy(), "");
     let (status, json, _) = json_body(
         send(
-            readmodel_routes(Some(ctrl), tmp.path().join("config.toml")),
+            readmodel_routes(Some(ctrl), None, tmp.path().join("config.toml")),
             Method::POST,
             "/context/window",
             &[],
@@ -337,4 +338,201 @@ async fn context_window_refuses_without_a_current_model() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(json["code"], "provider.no_current_model");
+}
+
+/// Go `executionGraphView` embeds the snapshot, so the wire object is flat:
+/// a nested `"snapshot"` key would reach the shell as an empty graph. The
+/// envelope names the conversation and the frame the snapshot is at least as
+/// new as, and the body ETag answers a reconnecting client with 304.
+#[tokio::test]
+async fn execution_graph_answers_the_flat_read_the_shell_bootstraps_from() {
+    let tmp = crate::test_support::tempdir();
+    let ctrl = controller(&tmp.path().to_string_lossy(), "vendor/m");
+    ctrl.set_session_dir(&tmp.path().to_string_lossy());
+    ctrl.set_session_path(&tmp.path().join("alpha.jsonl").to_string_lossy());
+    let bc = Arc::new(crate::broadcaster::Broadcaster::new());
+    bc.emit(Event {
+        kind: "turn_done".to_owned(),
+        ..Event::default()
+    });
+    let router = readmodel_routes(Some(ctrl), Some(bc.clone()), tmp.path().join("config.toml"));
+
+    let response = send(router.clone(), Method::GET, "/execution-graph", &[], "").await;
+    let etag = response
+        .headers()
+        .get(ETAG)
+        .and_then(|v| v.to_str().ok())
+        .expect("strong ETag")
+        .to_owned();
+    assert_eq!(
+        response
+            .headers()
+            .get(CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok()),
+        Some("private, max-age=0, must-revalidate")
+    );
+    let (status, json, raw) = json_body(response).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["schemaVersion"], 1, "flat envelope: {raw}");
+    assert_eq!(json["sessionId"], "alpha", "the transcript stem: {raw}");
+    assert_eq!(json["watermark"], 1);
+    assert!(json["graph"].is_object(), "the graph rides flat: {raw}");
+    assert!(
+        json.get("snapshot").is_none(),
+        "the snapshot is never nested: {raw}"
+    );
+    assert!(
+        json.get("interruptions").is_none() && json.get("identityUnknown").is_none(),
+        "an empty list stays off the wire: {raw}"
+    );
+
+    let matched = send(
+        router.clone(),
+        Method::GET,
+        "/execution-graph",
+        &[("If-None-Match", etag.as_str())],
+        "",
+    )
+    .await;
+    assert_eq!(matched.status(), StatusCode::NOT_MODIFIED);
+    assert!(
+        matched.headers().get(ETAG).is_none(),
+        "Go's 304 carries no validator"
+    );
+    assert_eq!(
+        axum::body::to_bytes(matched.into_body(), 1 << 20)
+            .await
+            .expect("body")
+            .len(),
+        0,
+        "a 304 has no body"
+    );
+    let stale = send(
+        router,
+        Method::GET,
+        "/execution-graph",
+        &[("If-None-Match", "\"deadbeef\"")],
+        "",
+    )
+    .await;
+    assert_eq!(stale.status(), StatusCode::OK);
+    assert_eq!(
+        stale.headers().get(ETAG).and_then(|v| v.to_str().ok()),
+        Some(etag.as_str())
+    );
+}
+
+/// The route states one number, taken before the rebuild (Go
+/// `executiongraph.go:31-33`), and the frame that lands at that instant stays
+/// covered: resuming after the stated watermark still delivers it, so the
+/// client sees a duplicate rather than a gap. A second read after the rebuild
+/// would report the advanced log instead.
+#[tokio::test]
+async fn execution_graph_numbers_the_frame_read_before_the_snapshot_was_built() {
+    struct FrameAfterTheRead {
+        bc: Arc<crate::broadcaster::Broadcaster>,
+        reads: std::sync::atomic::AtomicUsize,
+    }
+    impl reasonix_session::controller::BroadcasterHandle for FrameAfterTheRead {
+        fn subscribe(
+            &self,
+            mode: reasonix_session::fanout::SubscriptionMode,
+        ) -> reasonix_session::fanout::Subscription {
+            self.bc.subscribe(mode)
+        }
+        /// The number the log holds at the instant of the read; the frame then
+        /// lands, so any later read reports the advanced log.
+        fn watermark(&self) -> i64 {
+            self.reads
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let seen = self.bc.watermark();
+            self.bc.emit(Event {
+                kind: "turn_done".to_owned(),
+                ..Event::default()
+            });
+            seen
+        }
+        fn replay(&self, after: i64) -> (Vec<axum::body::Bytes>, bool) {
+            self.bc.replay(after)
+        }
+    }
+
+    let tmp = crate::test_support::tempdir();
+    let ctrl = controller(&tmp.path().to_string_lossy(), "vendor/m");
+    ctrl.set_session_dir(&tmp.path().to_string_lossy());
+    let bc = Arc::new(crate::broadcaster::Broadcaster::new());
+    let racy = Arc::new(FrameAfterTheRead {
+        bc: bc.clone(),
+        reads: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let (status, json, _) = json_body(
+        send(
+            readmodel_routes(
+                Some(ctrl),
+                Some(racy.clone()),
+                tmp.path().join("config.toml"),
+            ),
+            Method::GET,
+            "/execution-graph",
+            &[],
+            "",
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["watermark"], 0, "the number read before the frame");
+    assert_eq!(
+        racy.reads.load(std::sync::atomic::Ordering::Relaxed),
+        1,
+        "one read answers the frame"
+    );
+    assert_eq!(bc.watermark(), 1, "the frame landed after that read");
+    assert_eq!(
+        bc.replay(0).0.len(),
+        1,
+        "resuming after the stated watermark still carries it"
+    );
+}
+
+/// Go `executionGraphSessionID` is a string rule over the stored path, not
+/// `Path::file_stem`: a Windows separator and the transcript's own extension
+/// both have to come off, and an unbound session says nothing.
+#[test]
+fn execution_graph_session_id_cuts_both_separators_and_the_extension() {
+    assert_eq!(
+        execution_graph_session_id(r"C:\sessions\alpha.jsonl"),
+        "alpha"
+    );
+    assert_eq!(execution_graph_session_id("/sessions/alpha.jsonl"), "alpha");
+    assert_eq!(execution_graph_session_id("  /sessions/beta  "), "beta");
+    assert_eq!(execution_graph_session_id("gamma"), "gamma");
+    assert_eq!(execution_graph_session_id(""), "");
+    assert_eq!(execution_graph_session_id(r"a/b\c.jsonl"), "c");
+    assert_eq!(
+        execution_graph_session_id("not_a_jsonl.json"),
+        "not_a_jsonl.json",
+        "only the transcript's own suffix comes off"
+    );
+}
+
+/// The route answers a method the shell never drives with the typed 405, the
+/// same envelope every other mounted family gives.
+#[tokio::test]
+async fn execution_graph_refuses_a_method_the_shell_never_drives() {
+    let tmp = crate::test_support::tempdir();
+    let ctrl = controller(&tmp.path().to_string_lossy(), "vendor/m");
+    let (status, json, _) = json_body(
+        send(
+            readmodel_routes(Some(ctrl), None, tmp.path().join("config.toml")),
+            Method::POST,
+            "/execution-graph",
+            &[],
+            "{}",
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(json["code"], crate::refuse::METHOD_NOT_ALLOWED);
 }

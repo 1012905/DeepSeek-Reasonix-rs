@@ -584,6 +584,12 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["POST"],
         path: "/context/window",
     },
+    // execution-graph bootstrap (executiongraph.go:24)
+    CensusEntry {
+        family: "readmodels",
+        methods: &["GET"],
+        path: "/execution-graph",
+    },
     // usage: what this machine spent (hub_settings.go:7-8)
     CensusEntry {
         family: "usage",
@@ -756,7 +762,7 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: twenty families, one hundred seventeen
+        // The matrix this wave freezes: twenty families, one hundred eighteen
         // mounted registrations. New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -773,7 +779,7 @@ mod tests {
                 ("memory", 10),
                 ("plugins", 6),
                 ("providers", 10),
-                ("readmodels", 4),
+                ("readmodels", 5),
                 ("sessions", 1),
                 ("status", 1),
                 ("tree", 10),

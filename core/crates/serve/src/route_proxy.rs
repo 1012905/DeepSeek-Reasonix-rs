@@ -124,6 +124,7 @@ mod tests {
         "/todos",
         "/context",
         "/context/window",
+        "/execution-graph",
         "/balance",
         "/events",
         "/events/replay",

@@ -741,7 +741,7 @@ pub(crate) fn runtime_routes(
     let memory = ctrl
         .as_ref()
         .and_then(|controller| controller.memory().cloned());
-    crate::eventstream::events_routes(bc, ctrl.clone())
+    crate::eventstream::events_routes(bc.clone(), ctrl.clone())
         .merge(sessions_routes(hub, runtime.root.clone()))
         .merge(crate::hook_routes::hook_routes(
             home.clone(),
@@ -760,6 +760,7 @@ pub(crate) fn runtime_routes(
         .merge(crate::history::history_routes(ctrl.clone()))
         .merge(crate::readmodels::readmodel_routes(
             ctrl.clone(),
+            bc.clone(),
             reasonix_config::user_config_path(),
         ))
         .merge(crate::balance::balance_routes(ctrl.clone()))

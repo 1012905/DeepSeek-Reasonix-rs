@@ -1,8 +1,9 @@
 //! The kernel read models the desktop's panes poll (Go `serve/todos.go`,
-//! `serve/context_window.go`): the canonical task list and the context gauge
-//! with its breakdown. `/context` answers a weak-ETag-cached body (Go
-//! `writeJSONCached`), so a reconnecting client does not refetch an unchanged
-//! gauge.
+//! `serve/context_window.go`, `serve/executiongraph.go`): the canonical task
+//! list, the context gauge with its breakdown, and the execution-graph
+//! bootstrap the shell resumes its delta stream from. `/context` answers a
+//! weak-ETag-cached body (Go `writeJSONCached`), so a reconnecting client does
+//! not refetch an unchanged gauge.
 //!
 //! `/context/window` is the write slice: the declared window is saved against
 //! the model's override in the user config. Go then rebuilds the runtime in
@@ -11,6 +12,7 @@
 //! deferred identity and the declaration applies when the session is next
 //! assembled.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use axum::Router;
@@ -24,24 +26,28 @@ use serde::Deserialize;
 use serde_json::json;
 
 use reasonix_config::Config;
+use reasonix_session::controller::{BroadcasterHandle, Controller};
+use reasonix_session::execution::ExecutionGraphSnapshot;
 use reasonix_session::turns::TurnController;
 use sha2::Digest as _;
 
 use crate::refuse::{self, Reason};
 
-/// The controller and the config file `/context/window` writes. The path is a
-/// parameter rather than a process-wide lookup so a test writes its own file
-/// and a host can point the route at the file it loaded.
+/// The controller, its fan-out handle, and the config file `/context/window`
+/// writes. The path is a parameter rather than a process-wide lookup so a test
+/// writes its own file and a host can point the route at the file it loaded.
 #[derive(Clone)]
 struct ReadModelState {
     ctrl: Option<Arc<TurnController>>,
+    bc: Option<Arc<dyn BroadcasterHandle>>,
     config_path: std::path::PathBuf,
 }
 
 /// The per-runtime read models (Go `routes.go`'s `GET /todos`,
-/// `GET /context`, `POST /context/window`).
+/// `GET /context`, `POST /context/window`, `GET /execution-graph`).
 pub(crate) fn readmodel_routes(
     ctrl: Option<Arc<TurnController>>,
+    bc: Option<Arc<dyn BroadcasterHandle>>,
     config_path: std::path::PathBuf,
 ) -> Router {
     Router::new()
@@ -51,7 +57,15 @@ pub(crate) fn readmodel_routes(
             "/context/window",
             post(runtime_context_window).fallback(wrong_method),
         )
-        .with_state(ReadModelState { ctrl, config_path })
+        .route(
+            "/execution-graph",
+            get(runtime_execution_graph).fallback(wrong_method),
+        )
+        .with_state(ReadModelState {
+            ctrl,
+            bc,
+            config_path,
+        })
 }
 
 async fn wrong_method() -> Response {
@@ -98,6 +112,77 @@ async fn runtime_context(State(state): State<ReadModelState>, headers: HeaderMap
     };
     let view = ctrl.context_view();
     write_json_cached(&headers, &view)
+}
+
+/// `executionGraphSchemaVersion`: the shape the shell's bootstrap reads.
+const EXECUTION_GRAPH_SCHEMA_VERSION: i64 = 1;
+
+/// The envelope naming which conversation a snapshot describes (Go
+/// `executionGraphView`). Frame numbers keep climbing across a session switch
+/// while the replay tail is cleared, so a client that merged a new snapshot
+/// with the previous session's deltas would fold two conversations into one.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ExecutionGraphView {
+    schema_version: i64,
+    session_id: String,
+    watermark: i64,
+}
+
+/// Go's embedded snapshot, flattened rather than nested: the shell reads one
+/// flat object, so a `"snapshot"` key arrives there as an empty graph.
+#[derive(serde::Serialize)]
+struct ExecutionGraphRead {
+    #[serde(flatten)]
+    view: ExecutionGraphView,
+    #[serde(flatten)]
+    snapshot: ExecutionGraphSnapshot,
+}
+
+/// Go `executionGraphSessionID`: the transcript's stem, said as a string rule
+/// over the stored path rather than `Path::file_stem`, because a Windows path
+/// separates with `\` and the extension is ours to know.
+fn execution_graph_session_id(path: &str) -> String {
+    let base = path.trim();
+    let base = match base.rfind(['/', '\\']) {
+        Some(at) => &base[at + 1..],
+        None => base,
+    };
+    base.strip_suffix(".jsonl").unwrap_or(base).to_owned()
+}
+
+/// `GET /execution-graph`: the rebuilt graph and the frame to resume after.
+async fn runtime_execution_graph(
+    State(state): State<ReadModelState>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(ctrl) = state.ctrl else {
+        return no_controller();
+    };
+    // The watermark is read before the rebuild, and that order is the contract:
+    // read after, a transition landing between the two is numbered below what
+    // the client resumes past, and that frame is lost. Gaps are not survivable.
+    let watermark = state
+        .bc
+        .as_ref()
+        .map(|bc| bc.watermark())
+        .unwrap_or_default();
+    let session_path = ctrl.session_path();
+    let snapshot = reasonix_session::execution::execution_graph(
+        Path::new(&session_path),
+        Path::new(&ctrl.session_dir()),
+    );
+    write_json_cached(
+        &headers,
+        &ExecutionGraphRead {
+            view: ExecutionGraphView {
+                schema_version: EXECUTION_GRAPH_SCHEMA_VERSION,
+                session_id: execution_graph_session_id(&session_path),
+                watermark,
+            },
+            snapshot,
+        },
+    )
 }
 
 #[derive(Debug, Default, Deserialize)]
