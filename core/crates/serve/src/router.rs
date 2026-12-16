@@ -763,6 +763,10 @@ pub(crate) fn runtime_routes(
             bc.clone(),
             reasonix_config::user_config_path(),
         ))
+        .merge(crate::display_currency::display_currency_routes(
+            ctrl.clone(),
+            binding.clone(),
+        ))
         .merge(crate::balance::balance_routes(ctrl.clone()))
         .merge(crate::inbox::inbox_routes(ctrl.clone()))
         .merge(crate::status::status_routes(ctrl.clone()))

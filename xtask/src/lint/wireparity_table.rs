@@ -78,6 +78,27 @@ const KERNEL_I18N: &str = "gui/desktop-tauri/src/i18n/kernel.ts";
 
 /// Pairs the gate enforces field-for-field today.
 pub(crate) const READY: &[ReadyPair] = &[
+    // the pinned-currency pane's read (GET /display-currency)
+    ReadyPair {
+        go_file: "internal/session/control/display_currency.go",
+        go_type: "DisplayCurrencySettings",
+        ts_file: BOUNDARY,
+        ts_type: "DisplayCurrencySettings",
+        rust_file: "core/crates/serve/src/display_currency.rs",
+        rust_type: "DisplayCurrencySettings",
+        reason: "the pinned-currency pane's read (GET /display-currency)",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/contract/config/unconverted_prices.go",
+        go_type: "UnconvertedPrice",
+        ts_file: BOUNDARY,
+        ts_type: "UnconvertedPrice",
+        rust_file: "core/crates/config/src/pricing.rs",
+        rust_type: "UnconvertedPrice",
+        reason: "one card a pinned currency cannot show, on that read",
+        fields: None,
+    },
     // eventwire ask frame
     ReadyPair {
         go_file: "internal/contract/eventwire/ask.go",
@@ -1474,12 +1495,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_type: "ContextHolder",
     },
     PendingRow {
-        go_file: "internal/session/control/display_currency.go",
-        go_type: "DisplayCurrencySettings",
-        ts_file: BOUNDARY,
-        ts_type: "DisplayCurrencySettings",
-    },
-    PendingRow {
         go_file: "internal/session/control/progress_watch_settings.go",
         go_type: "ProgressWatchSettings",
         ts_file: BOUNDARY,
@@ -2068,12 +2083,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "PersonaSettings",
         ts_file: BOUNDARY,
         ts_type: "PersonaSettings",
-    },
-    PendingRow {
-        go_file: "internal/contract/config/unconverted_prices.go",
-        go_type: "UnconvertedPrice",
-        ts_file: BOUNDARY,
-        ts_type: "UnconvertedPrice",
     },
     PendingRow {
         go_file: "internal/session/control/turn_narration_settings.go",

@@ -17,6 +17,7 @@ pub mod broadcaster;
 pub mod commands;
 pub mod config_import;
 pub mod device;
+pub mod display_currency;
 pub mod eventstream;
 pub mod gate;
 pub mod guard;
