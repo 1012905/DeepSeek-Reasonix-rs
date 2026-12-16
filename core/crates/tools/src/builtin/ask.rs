@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use crate::abi::{CallContext, Capability, CapabilitySet, DecisionBarrier, Tool, ToolResult};
 use crate::ask::{AskAnswer, asker_from};
+use crate::refusal::Refusal;
 use crate::registry::{REACH_HOST_CONTROL, ReachDeclarer};
 
 /// `ask`, the tool name the model calls.
@@ -38,6 +39,11 @@ stop and wait for the user's next message.";
 /// The host ended the turn before an answer arrived; no user choice exists.
 pub const ASK_CANCELLED: &str = "cancelled: the host cancelled this turn while waiting for the user's answer. \
 No answer was recorded and no choice may be inferred. Stop and wait for the user's next message.";
+
+/// The host could not journal the question before showing it, so nobody was
+/// asked. A caller that must tell this apart from a cancelled or dismissed ask
+/// reads the code, never the sentence.
+pub const CODE_ASK_UNRECORDED: &str = "ask.unrecorded";
 
 /// The `ask` tool (Go `AskTool`).
 #[derive(Debug, Default, Clone, Copy)]
@@ -127,6 +133,14 @@ impl Tool for AskTool {
             return Ok(ASK_UNRESOLVED.to_owned());
         };
         let outcome = asker.ask(&questions);
+        if let Some(reason) = &outcome.unrecorded {
+            return Err(Box::new(Refusal::code(
+                CODE_ASK_UNRECORDED,
+                format!(
+                    "the host could not journal this question before asking it, so nobody was asked: {reason}"
+                ),
+            )));
+        }
         Ok(render_outcome(&questions, &outcome))
     }
 

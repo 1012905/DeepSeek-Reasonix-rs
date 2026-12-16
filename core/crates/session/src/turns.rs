@@ -33,6 +33,12 @@ use reasonix_state::sessioninbox::{
     INTENT_STEER, InboxItemMeta, InboxReceipt, InboxSnapshot, PAUSE_TURN_RECORD, PAUSE_USER,
     PromptEnvelope, STATE_UNCERTAIN,
 };
+use reasonix_state::sessionstore::branch::{
+    InFlightTurnMeta, begin_session_in_flight_turn, clear_session_in_flight_turn_if_match,
+    prepare_session_in_flight_turn_commit,
+};
+use reasonix_state::sessionstore::eventlog::writer_id::digest_string;
+use reasonix_state::sessionstore::session::digest_session_messages;
 use reasonix_state::sessionstore::versions::{drop_version_matching, save_superseded_version};
 use reasonix_state::sessionstore::{Session, new_session_path};
 use reasonix_tools::Registry;
@@ -321,6 +327,7 @@ impl TurnController {
         let steer = Arc::new(MemorySteerInbox::default());
         agent.set_steer_inbox(steer.clone());
         let approval_policy = policy;
+        let session_path: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
         if let Some(memory) = &memory {
             agent.set_composer(Arc::new(MemoryComposer::with_sink(
                 memory.clone(),
@@ -335,6 +342,10 @@ impl TurnController {
                 memory.set_ask_before_remember(false);
             }
             let broker = ApprovalBroker::new(config, session.clone(), sink.clone());
+            broker.install_barriers(crate::adjudication::BarrierLog::new(
+                session_path.clone(),
+                sink.clone(),
+            ));
             let gate = InteractiveGate::new(&broker, &approval_policy, &config);
             let gate = match memory.clone() {
                 Some(memory) => gate.with_memory(memory),
@@ -386,7 +397,7 @@ impl TurnController {
             workspace_root,
             session_dir: Arc::new(Mutex::new(session_dir)),
             label,
-            session_path: Arc::new(Mutex::new(String::new())),
+            session_path,
             steer,
             admission: Mutex::new(TurnAdmission {
                 phase: TurnPhase::Idle,
@@ -1141,6 +1152,118 @@ impl TurnController {
         self.broker.as_ref().map(|b| b.ask_questions(questions))
     }
 
+    /// The prompts this process waits on (Go `approval.liveBarrierIDs`, the
+    /// union of ask and approval keys): an open barrier with one of these ids
+    /// is a question being asked, not an interruption.
+    fn live_barrier_ids(&self) -> std::collections::BTreeSet<String> {
+        let prompts = self.pending_prompts();
+        prompts
+            .approvals
+            .iter()
+            .map(|a| a.id.clone())
+            .chain(prompts.asks.iter().map(|a| a.id.clone()))
+            .collect()
+    }
+
+    /// Tells clients the adjudication list moved without saying how: they
+    /// read it back, so one authority answers all of them (Go
+    /// `noteAdjudicationsChanged`; payload-free by contract).
+    fn note_adjudications_changed(&self) {
+        self.sink.emit(Event {
+            kind: reasonix_contract::event::Kind::AdjudicationsChanged
+                .wire_name()
+                .to_owned(),
+            ..Event::default()
+        });
+    }
+
+    /// Records the handover of every interrupted barrier to the turn named by
+    /// `successor`, and invalidates the list only when something moved (Go
+    /// `inheritInterruptions`).
+    pub fn inherit_interruptions(&self, successor: &str) -> usize {
+        let path = self.session_path();
+        if path.is_empty() || successor.is_empty() {
+            return 0;
+        }
+        let live = self.live_barrier_ids();
+        let inherited = crate::adjudication::inherit_interruptions(
+            std::path::Path::new(&path),
+            successor,
+            &live,
+        );
+        if inherited > 0 {
+            self.note_adjudications_changed();
+        }
+        inherited
+    }
+
+    /// Marks the starting turn on disk and hands its interrupted barriers to
+    /// it (Go `markInFlightTurn` + `withInheritedInterruptions`): every path
+    /// that starts a turn records the handover once the turn is durable and
+    /// before the model is called.
+    fn mark_in_flight_turn(&self, start_message_index: i64) -> Option<InFlightTurnMeta> {
+        let path = self.session_path();
+        if path.is_empty() {
+            return None;
+        }
+        match begin_session_in_flight_turn(std::path::Path::new(&path), start_message_index, true) {
+            Ok(marker) => {
+                self.inherit_interruptions(&marker.id);
+                Some(marker)
+            }
+            Err(err) => {
+                tracing::warn!("controller: mark in-flight turn: {err}");
+                None
+            }
+        }
+    }
+
+    /// Persists the completed turn's commit evidence and removes the marker
+    /// (Go `finishInFlightTurn`): a crash leaves either a recoverable marker
+    /// or a durable completed transcript, never an unmarked in-memory tail.
+    fn finish_in_flight_turn(&self, marker: Option<InFlightTurnMeta>, saved: bool) {
+        let Some(mut marker) = marker else {
+            return;
+        };
+        let path = self.session_path();
+        if path.is_empty() {
+            return;
+        }
+        let digest = digest_session_messages(&self.session.snapshot())
+            .map(|digest| digest_string(&digest))
+            .unwrap_or_default();
+        let mut commit_prepared = marker.id.is_empty();
+        if !marker.id.is_empty() {
+            match prepare_session_in_flight_turn_commit(
+                std::path::Path::new(&path),
+                &marker,
+                &digest,
+            ) {
+                Ok(Some(prepared)) => {
+                    marker = prepared;
+                    commit_prepared = true;
+                }
+                Ok(None) => {}
+                Err(err) => tracing::warn!("controller: prepare in-flight turn commit: {err}"),
+            }
+        }
+        // Keep the marker when the transcript did not become durable: resume
+        // can then retry recovery instead of trusting an in-memory-only tail.
+        if !saved {
+            tracing::warn!("controller: keeping in-flight marker after failed turn snapshot");
+            return;
+        }
+        if !commit_prepared {
+            tracing::warn!("controller: keeping in-flight marker without commit digest");
+            return;
+        }
+        if let Err(err) =
+            clear_session_in_flight_turn_if_match(std::path::Path::new(&path), &marker)
+        {
+            tracing::warn!("controller: clear in-flight turn marker: {err}");
+        }
+    }
+
     /// The base policy used to shape the interactive gate, for a host that
     /// rebuilds the gate after a posture change (Go `refreshInteractiveGate`).
     pub fn approval_policy(&self) -> &reasonix_safety::permission::Policy {
@@ -1270,13 +1393,14 @@ impl TurnController {
             return self.refuse_unconfigured_turn();
         }
         self.ensure_session_path();
+        let marker = self.mark_in_flight_turn(i64::try_from(self.session.len()).unwrap_or(0));
         self.open_checkpoint_turn(input);
         let result = self.agent.run(input).await;
         let cancelled = self.begin_finish();
         if let Some(memory) = &self.memory {
             memory.clear_auto_memory_writes();
         }
-        let receipt = self.finish_turn(result, cancelled);
+        let receipt = self.finish_turn(result, cancelled, marker);
         self.end_turn();
         receipt
     }
@@ -1423,6 +1547,7 @@ impl TurnController {
         &self,
         result: Result<reasonix_agent::TurnOutput, TurnError>,
         cancelled: bool,
+        marker: Option<InFlightTurnMeta>,
     ) -> TurnReceipt {
         let (work_ms, error, turn_cancelled) = match result {
             Ok(out) => (out.work_duration_ms, None, cancelled),
@@ -1431,11 +1556,15 @@ impl TurnController {
                 (0, Some(err), was_cancelled)
             }
         };
-        if let Err(err) = self.snapshot() {
-            // A failed turn-end save is logged, never raised: the user's
-            // answer still reached the sink (Go: the snapshot warn paths).
-            tracing::warn!("controller: turn-end snapshot failed: {err}");
-        }
+        let saved = match self.snapshot() {
+            Ok(()) => true,
+            Err(err) => {
+                // A failed turn-end save is logged, never raised: the user's
+                // answer still reached the sink (Go: the snapshot warn paths).
+                tracing::warn!("controller: turn-end snapshot failed: {err}");
+                false
+            }
+        };
         // Turn-lifecycle checkpoint GC: expire past-retain checkpoints, enforce
         // the blob quota, prune orphaned blobs (Go `gcLocked`).
         self.gc_checkpoints();
@@ -1447,6 +1576,7 @@ impl TurnController {
             work_duration_ms: work_ms,
             ..Event::default()
         });
+        self.finish_in_flight_turn(marker, saved);
         TurnReceipt {
             cancelled: turn_cancelled,
             error,

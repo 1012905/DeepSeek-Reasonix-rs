@@ -25,6 +25,10 @@ pub struct AskOutcome {
     pub answers: Vec<AskAnswer>,
     pub timed_out: Option<std::time::Duration>,
     pub cancelled: bool,
+    /// The host could not durably record the question before showing it, so
+    /// nobody was asked (Go: `ask` fails with the `openBarrier` error); the
+    /// string is the display cause, `Some` is the identity.
+    pub unrecorded: Option<String>,
 }
 
 /// Puts structured questions to the user and blocks for the answers (Go:
