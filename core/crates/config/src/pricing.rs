@@ -13,7 +13,8 @@ use reasonix_contract::pricing::amount::{
     BILLING_MODE_SUBSCRIPTION_EQUIVALENT, currency_symbol, normalize_currency,
 };
 use reasonix_contract::pricing::rates::{
-    BILLING_MODE_PAYG, current_rate, default_currency as vendor_default_currency, rate_model_for,
+    BILLING_MODE_PAYG, OFFICIAL_RATES, RateCard, current_rate,
+    default_currency as vendor_default_currency, is_official_card, rate_model_for,
     superseded_rates,
 };
 
@@ -223,6 +224,58 @@ impl Config {
     /// prices and display-currency switches never rewrite a list price.
     pub fn apply_official_default_pricing(&mut self) {
         apply_official_default_pricing_with_override(self, false);
+    }
+
+    /// The user's pinned display currency: `""` is auto, and the pre-v6
+    /// `[desktop]` spelling still answers until it is rewritten (billing.go
+    /// `DisplayCurrencyPref`).
+    pub fn display_currency_pref(&self) -> String {
+        let pinned = normalize_display_currency(&self.billing.display_currency);
+        if !pinned.is_empty() {
+            return pinned;
+        }
+        self.desktop.currency().to_owned()
+    }
+
+    /// The stored prices a pinned display currency cannot convert: auto asks for
+    /// nothing, a card already in that currency asks for nothing, and an endpoint
+    /// that is not a vendor's own has no table to measure a card against.
+    pub fn unconverted_prices(&self) -> Vec<UnconvertedPrice> {
+        let display = self.display_currency_pref();
+        if display.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for entry in &self.providers {
+            let vendor = official_provider_kind(entry);
+            if vendor.is_empty() {
+                continue;
+            }
+            for model in entry.model_list() {
+                let Some(price) = entry.price_for_model(&model) else {
+                    continue;
+                };
+                let currency = normalize_currency(&price.currency);
+                if currency == display {
+                    continue;
+                }
+                let card = RateCard {
+                    cache_hit: price.cache_hit,
+                    input: price.input,
+                    output: price.output,
+                    currency: rate_book_currency(&currency),
+                };
+                if is_official_card(&vendor, &model, &card) {
+                    continue;
+                }
+                out.push(UnconvertedPrice {
+                    provider: entry.name.clone(),
+                    model: model.trim().to_owned(),
+                    currency,
+                });
+            }
+        }
+        out
     }
 }
 
@@ -461,6 +514,30 @@ pub fn normalize_display_currency(currency: &str) -> String {
         "USD" => "USD".to_owned(),
         _ => String::new(),
     }
+}
+
+/// A model of a vendor's own endpoint whose stored price cannot be shown in the
+/// pinned currency: another currency, and not a rate this project shipped, so
+/// the vendor's table has no peer for it (`unconverted_prices.go`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct UnconvertedPrice {
+    /// The provider name exactly as the file configures it.
+    pub provider: String,
+    /// The model, trimmed.
+    pub model: String,
+    /// The stored card's currency, normalized.
+    pub currency: String,
+}
+
+/// The rate book's own spelling of a normalized currency. `RateCard` carries a
+/// `'static` code, so the spelling is read off the rows rather than restated
+/// here; one the book never quotes matches no row, exactly as in the reference.
+fn rate_book_currency(currency: &str) -> &'static str {
+    OFFICIAL_RATES
+        .iter()
+        .map(|row| row.currency)
+        .find(|spelling| normalize_currency(spelling) == currency)
+        .unwrap_or("")
 }
 
 /// The v5 gate: automatic planning is retired, and the file stops claiming it.
