@@ -26,7 +26,7 @@ use reasonix_state::sessionstore::compaction_state::{CompactionState, ContextPro
 use reasonix_tools::Registry;
 
 use crate::error::TurnError;
-use crate::seams::{RequestComposer, fold_executor};
+use crate::seams::{HostContext, RequestComposer, append_host_context_tail, fold_executor};
 use crate::sink::Sink;
 
 pub mod budget;
@@ -189,6 +189,9 @@ pub struct Window {
     sink: Arc<dyn Sink>,
     composer: OnceLock<Arc<dyn RequestComposer>>,
     fold: Mutex<Option<Arc<dyn fold_executor::FoldExecutor>>>,
+    /// The host-fact seam whose blocks tail every request (Go: the
+    /// `windowHost` borrow behind `withHostContextTail`).
+    host_context: Mutex<Option<Arc<dyn HostContext>>>,
     /// The transcript path projection persistence is bound to (Go:
     /// `sess.path`).
     session_path: Mutex<String>,
@@ -217,6 +220,7 @@ impl Window {
             sink,
             composer: OnceLock::new(),
             fold: Mutex::new(None),
+            host_context: Mutex::new(None),
             session_path: Mutex::new(String::new()),
             active_turn_created_at: AtomicI64::new(0),
             fold_run: Mutex::new(()),
@@ -237,6 +241,22 @@ impl Window {
 
     pub(crate) fn fold_executor(&self) -> Option<Arc<dyn fold_executor::FoldExecutor>> {
         self.fold.lock().expect("window lock").clone()
+    }
+
+    /// Installs the host-fact seam whose blocks tail each request (Go: the
+    /// `windowHost` borrow). The agent forwards the seam it was given so the
+    /// tail is asked for at one place whichever request path runs.
+    pub fn set_host_context(&self, host: Arc<dyn HostContext>) {
+        *self.host_context.lock().expect("window lock") = Some(host);
+    }
+
+    /// Derived per request, never stored: caching a rendered block across
+    /// turns is what lets a barrier the journal already closed keep reading
+    /// as an open interruption.
+    fn host_context_blocks(&self) -> Vec<String> {
+        let host = self.host_context.lock().expect("window lock").clone();
+        host.map(|host| host.request_context_blocks())
+            .unwrap_or_default()
     }
 
     /// Installs the request composition the window builds its requests
@@ -317,12 +337,26 @@ impl Window {
             .projection_version
     }
 
-    /// The view a request carries: the installed projection spliced with the
-    /// canonical tail behind it, or the whole canonical transcript (Go:
-    /// `modelVisibleMessages` minus the host tails other waves add — the
-    /// host-context, tool-image-aging, todo and fold-progress tail machines
-    /// own those).
+    /// The view a request carries (Go: `modelVisibleMessages`): the projected
+    /// transcript followed by the host's derived blocks. They ride the tail
+    /// because the cache-stable prefix is the system prompt and the tool
+    /// schemas — a dynamic block ahead of them cold-starts the provider's
+    /// cache on every turn. A fold plans on [`Self::visible_history`], so
+    /// these bytes never become digest input or frozen material.
     pub fn model_visible_messages(&self) -> Vec<Message> {
+        let blocks = self.host_context_blocks();
+        let visible = self.visible_history();
+        if blocks.is_empty() {
+            return visible;
+        }
+        append_host_context_tail(visible, &blocks)
+    }
+
+    /// The transcript half of that view (Go: `modelVisibleHistory`): frozen
+    /// projection plus canonical tail, and nothing derived per request. The
+    /// tool-image-aging, todo and fold-progress tails other waves own are not
+    /// ported here either.
+    fn visible_history(&self) -> Vec<Message> {
         let (msgs, _version, rewrite_version) = self.session.snapshot_with_version();
         let key = self.prompt_cache_key();
         let (st, covered) = {

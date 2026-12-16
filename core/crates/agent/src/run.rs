@@ -25,8 +25,8 @@ use crate::config::{AgentConfig, MAX_EMPTY_FINAL_BLOCKS, MAX_SAMPLING_ATTEMPTS};
 use crate::error::{StopCause, TurnError};
 use crate::execute::{self, BatchInputs};
 use crate::seams::{
-    Asker, Compactor, Gate, MutationObserverSeam, RequestComposer, SteerInbox, TargetAccessSeam,
-    TranscriptSaver,
+    Asker, Compactor, Gate, HostContext, MutationObserverSeam, RequestComposer, SteerInbox,
+    TargetAccessSeam, TranscriptSaver, append_host_context_tail,
 };
 use crate::sink::{Sink, kind, level, notice_code, phase};
 use crate::stream::consume_stream;
@@ -88,6 +88,7 @@ struct Seams {
     steer: Option<Arc<dyn SteerInbox>>,
     observer: Option<Arc<dyn MutationObserverSeam>>,
     target_access: Option<Arc<dyn TargetAccessSeam>>,
+    host_context: Option<Arc<dyn HostContext>>,
 }
 
 /// The collaborator bundle one agent drives (Go: `agentServices` +
@@ -140,6 +141,10 @@ impl Agent {
     /// loop reaches). Its Prepare pass, output clip and overflow recovery
     /// join the request lifecycle from here.
     pub fn set_window(&self, window: Arc<crate::window::Window>) {
+        let host = self.seams.lock().expect("seams lock").host_context.clone();
+        if let Some(host) = host {
+            window.set_host_context(host);
+        }
         *self.window.lock().expect("window lock") = Some(window);
     }
 
@@ -194,6 +199,26 @@ impl Agent {
     /// binds the policy its registry was assembled under.
     pub fn set_target_access(&self, check: Arc<dyn TargetAccessSeam>) {
         self.seams.lock().expect("seams lock").target_access = Some(check);
+    }
+
+    /// Installs the host-fact seam (Go: `SetHostContext`, controller.go:517).
+    /// A window installed later receives it through [`Self::set_window`], and
+    /// one already installed receives it here, so the tail is derived at the
+    /// one place Go derives it — building the view a request carries.
+    pub fn set_host_context(&self, host: Arc<dyn HostContext>) {
+        self.seams.lock().expect("seams lock").host_context = Some(host.clone());
+        if let Some(window) = self.window() {
+            window.set_host_context(host);
+        }
+    }
+
+    /// The host facts this request carries (Go: the nil-safe `hostContext`
+    /// read). Read outside the seams lock because an implementation walks the
+    /// filesystem to answer.
+    pub(crate) fn host_context_blocks(&self) -> Vec<String> {
+        let host = self.seams.lock().expect("seams lock").host_context.clone();
+        host.map(|host| host.request_context_blocks())
+            .unwrap_or_default()
     }
 
     /// The transcript this agent appends to (Go: `Session()`).
@@ -515,7 +540,7 @@ impl Agent {
         }
         composer.compose(
             &self.config.system_prompt,
-            &self.session.snapshot(),
+            &append_host_context_tail(self.session.snapshot(), &self.host_context_blocks()),
             &self.registry,
             &base,
         )

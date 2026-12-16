@@ -17,7 +17,7 @@ use reasonix_agent::approval::{
     ApprovalBroker, ApprovalConfig, BrokerAsker, HeadlessGate, InteractiveGate, PendingPrompts,
 };
 use reasonix_agent::config::AgentConfig;
-use reasonix_agent::seams::{MutationObserverSeam, SteerInbox, TranscriptSaver};
+use reasonix_agent::seams::{HostContext, MutationObserverSeam, SteerInbox, TranscriptSaver};
 use reasonix_agent::sink::Sink;
 use reasonix_agent::{Agent, TurnError};
 use reasonix_contract::eventwire::event::Event;
@@ -35,7 +35,7 @@ use reasonix_state::sessioninbox::{
 };
 use reasonix_state::sessionstore::branch::{
     InFlightTurnMeta, begin_session_in_flight_turn, clear_session_in_flight_turn_if_match,
-    prepare_session_in_flight_turn_commit,
+    load_branch_meta, prepare_session_in_flight_turn_commit,
 };
 use reasonix_state::sessionstore::eventlog::writer_id::digest_string;
 use reasonix_state::sessionstore::session::digest_session_messages;
@@ -420,6 +420,10 @@ impl TurnController {
         });
         ctrl.agent
             .set_transcript_saver(Arc::new(AdmissionSave(ctrl.clone())));
+        // The controller is the host-context source (Go controller.go:517); the
+        // blocks are read off the journals per request, so the seam is the
+        // controller itself rather than a copy of its state.
+        ctrl.agent.set_host_context(ctrl.clone());
         ctrl
     }
 
@@ -1660,6 +1664,48 @@ impl RewindSaveSeam for ControllerSaveSeam {
         if let Err(err) = drop_version_matching(&path, msgs) {
             tracing::warn!("rewind: drop the version the restore made redundant: {err}");
         }
+    }
+}
+
+/// The turn the session is in the middle of, or empty when the last one
+/// committed (Go `runningTurnID`, adjudication.go:243-252). A completed turn
+/// clears its marker, which is what stops an inherited interruption from
+/// following every later request.
+fn running_turn_id(session_path: &std::path::Path) -> String {
+    match load_branch_meta(session_path) {
+        Ok(Some(meta)) => meta
+            .in_flight_turn
+            .map(|marker| marker.id)
+            .unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+
+/// What the host owes the next request about work that did not finish (Go
+/// `Controller.RequestContext`, installed on the executor at
+/// controller.go:517): questions nobody is left to answer, and delegations
+/// nobody is left to run. Both are read off the durable journals per request,
+/// so nothing has to remember having shown them and a barrier superseded
+/// mid-session cannot be re-announced from a stale copy.
+impl HostContext for TurnController {
+    fn request_context_blocks(&self) -> Vec<String> {
+        let raw = self.session_path();
+        if raw.trim().is_empty() {
+            return Vec::new();
+        }
+        let path = std::path::Path::new(&raw);
+        let live = self.live_barrier_ids();
+        let running = running_turn_id(path);
+        let mut blocks = Vec::new();
+        if let Some(block) =
+            crate::adjudication::interrupted_adjudication_context(path, &live, &running)
+        {
+            blocks.push(block);
+        }
+        if let Some(block) = crate::execution::interrupted_execution_context(path) {
+            blocks.push(block);
+        }
+        blocks
     }
 }
 
