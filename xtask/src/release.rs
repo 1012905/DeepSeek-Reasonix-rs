@@ -1,11 +1,14 @@
 //! Release bookkeeping gate (audit B7).
 //!
-//! `cargo xtask release --check` keeps the release identities in step: the
-//! workspace package version in the root `Cargo.toml`, the versions carried by
-//! the Tauri shell (`tauri.conf.json`, its `Cargo.toml`, its `package.json`),
-//! and the release notes for that version under `release-notes/studio/`. This
-//! gate never tags a release or creates a GitHub release; it only fails when
-//! the recorded identities drift apart.
+//! `cargo xtask release` checks that the release identities of each frontend
+//! line agree. Two lines are validated independently and never against each
+//! other: `studio` (the kernel `[workspace.package] version` in `Cargo.toml`,
+//! the versions the Tauri shell carries, and the notes under
+//! `release-notes/studio/`) and `tui` (the terminal `[workspace.package]
+//! version` in `tui/rikka/Cargo.toml` and the notes under `release-notes/tui/`).
+//! A line whose manifest is not in this tree carries no version and is not
+//! checked; every violation names its line. This gate never tags a release or
+//! creates a GitHub release.
 
 use std::cmp::Ordering;
 use std::fs;
@@ -14,11 +17,15 @@ use std::process::ExitCode;
 
 use crate::manifest::repo_root;
 
-const CARGO_TOML: &str = "Cargo.toml";
+const STUDIO: &str = "studio";
+const TUI: &str = "tui";
+
+const STUDIO_CARGO_TOML: &str = "Cargo.toml";
+const TUI_CARGO_TOML: &str = "tui/rikka/Cargo.toml";
 const TAURI_CONF: &str = "gui/desktop-tauri/src-tauri/tauri.conf.json";
 const SHELL_CARGO_TOML: &str = "gui/desktop-tauri/src-tauri/Cargo.toml";
 const SHELL_PACKAGE_JSON: &str = "gui/desktop-tauri/package.json";
-const NOTES_DIR: &str = "release-notes/studio";
+const NOTES_ROOT: &str = "release-notes";
 
 /// The renumbered releases: a note file under a retired `1.0.x` stem is that
 /// release's note, renumbered to `1.0.0-alpha.N`. Drop this table when a real
@@ -96,33 +103,52 @@ fn newer_than(note: &str, current: &str) -> Option<bool> {
     Some(order == Ordering::Greater)
 }
 
-/// Pure check: return one message per drifted identity. `mirrors` are the other
-/// release identities, labelled by the file that carries them; `notes` are the
-/// `<semver>` stems of the release-note files present under `release-notes/studio`.
-pub fn check(cargo_version: &str, mirrors: &[(&str, &str)], notes: &[String]) -> Vec<String> {
+/// One release line, checked against its own version.
+pub struct Line<'a> {
+    /// Names the line on every violation and keys `release-notes/<name>`.
+    pub name: &'a str,
+    /// `None` when this tree does not carry the frontend, so it has no version.
+    pub version: Option<&'a str>,
+    /// The other identities, labelled by the file that carries them.
+    pub mirrors: &'a [(&'a str, &'a str)],
+    /// The `<semver>` stems of the note files in this line's own note directory.
+    pub notes: &'a [String],
+}
+
+/// Pure check: return one message per drifted identity, each naming its line.
+pub fn check(lines: &[Line<'_>]) -> Vec<String> {
+    lines.iter().flat_map(check_line).collect()
+}
+
+fn check_line(line: &Line<'_>) -> Vec<String> {
+    let Some(version) = line.version else {
+        return Vec::new();
+    };
+    let name = line.name;
     let mut violations = Vec::new();
 
-    for (file, version) in mirrors {
-        if *version != cargo_version {
+    for (file, mirror) in line.mirrors {
+        if *mirror != version {
             violations.push(format!(
-                "workspace version {cargo_version} != {file} version {version}"
+                "{name}: version {version} != {file} version {mirror}"
             ));
         }
     }
 
-    let expected = format!("{cargo_version}.md");
-    if !notes.iter().any(|note| note == cargo_version) {
-        violations.push(format!("release-notes/studio/{expected} is missing"));
+    if !line.notes.iter().any(|note| note == version) {
+        violations.push(format!(
+            "{name}: {NOTES_ROOT}/{name}/{version}.md is missing"
+        ));
     }
 
-    if parse_semver(cargo_version).is_none() {
-        violations.push(format!("workspace version {cargo_version} is not semver"));
+    if parse_semver(version).is_none() {
+        violations.push(format!("{name}: version {version} is not semver"));
         return violations;
     }
-    for note in notes {
-        if newer_than(note, cargo_version) == Some(true) {
+    for note in line.notes {
+        if newer_than(note, version) == Some(true) {
             violations.push(format!(
-                "release notes {note}.md are newer than the workspace version {cargo_version}"
+                "{name}: release notes {note}.md are newer than the {name} version {version}"
             ));
         }
     }
@@ -166,6 +192,8 @@ fn json_version(json: &str) -> Option<String> {
     None
 }
 
+/// The `.md` stems one directory level deep. Not recursive: `archive/` carries the
+/// retired numbering, which would read as notes newer than the live line.
 fn note_stems(dir: &Path) -> Vec<String> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
@@ -189,11 +217,19 @@ fn read_at(root: &Path, rel: &str) -> Option<String> {
     }
 }
 
-pub fn run(_args: &[String]) -> ExitCode {
+pub fn run(args: &[String]) -> ExitCode {
+    match args {
+        [] => {}
+        other => {
+            eprintln!("xtask release: unknown arguments: {}", other.join(" "));
+            eprintln!("usage: cargo xtask release");
+            return ExitCode::from(2);
+        }
+    }
     let root = repo_root();
 
-    let (Some(cargo_toml), Some(tauri_conf), Some(shell_toml), Some(shell_json)) = (
-        read_at(&root, CARGO_TOML),
+    let (Some(studio_manifest), Some(tauri_conf), Some(shell_toml), Some(shell_json)) = (
+        read_at(&root, STUDIO_CARGO_TOML),
         read_at(&root, TAURI_CONF),
         read_at(&root, SHELL_CARGO_TOML),
         read_at(&root, SHELL_PACKAGE_JSON),
@@ -201,8 +237,8 @@ pub fn run(_args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     };
 
-    let Some(cargo_version) = table_version(&cargo_toml, "[workspace.package]") else {
-        eprintln!("xtask release: no version under [workspace.package] in {CARGO_TOML}");
+    let Some(studio_version) = table_version(&studio_manifest, "[workspace.package]") else {
+        eprintln!("xtask release: no version under [workspace.package] in {STUDIO_CARGO_TOML}");
         return ExitCode::FAILURE;
     };
     let shell = [
@@ -218,22 +254,71 @@ pub fn run(_args: &[String]) -> ExitCode {
         };
         mirrors.push((*file, version.as_str()));
     }
-    let notes = note_stems(&root.join(NOTES_DIR));
+    let studio_notes = note_stems(&root.join(NOTES_ROOT).join(STUDIO));
 
-    let violations = check(&cargo_version, &mirrors, &notes);
+    // Presence-tracking: no manifest here means no terminal line to check; a
+    // landed manifest missing its note or a mirror is ordinary drift and fails.
+    let tui_manifest = match fs::read_to_string(root.join(TUI_CARGO_TOML)) {
+        Ok(text) => Some(text),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(err) => {
+            eprintln!("xtask release: cannot read {TUI_CARGO_TOML}: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut tui_version = None;
+    let mut tui_notes = Vec::new();
+    if let Some(manifest) = tui_manifest.as_deref() {
+        let Some(version) = table_version(manifest, "[workspace.package]") else {
+            eprintln!("xtask release: no version under [workspace.package] in {TUI_CARGO_TOML}");
+            return ExitCode::FAILURE;
+        };
+        tui_notes = note_stems(&root.join(NOTES_ROOT).join(TUI));
+        tui_version = Some(version);
+    }
+
+    let lines = [
+        Line {
+            name: STUDIO,
+            version: Some(studio_version.as_str()),
+            mirrors: &mirrors,
+            notes: &studio_notes,
+        },
+        Line {
+            name: TUI,
+            version: tui_version.as_deref(),
+            mirrors: &[],
+            notes: &tui_notes,
+        },
+    ];
+
+    let violations = check(&lines);
     if !violations.is_empty() {
         for violation in &violations {
             eprintln!("xtask release: {violation}");
         }
         eprintln!(
-            "xtask release: FAILED; align the workspace version, the Tauri shell identities and the release notes"
+            "xtask release: FAILED; align each line's manifest version, its mirrors and its notes"
         );
         return ExitCode::FAILURE;
     }
 
-    println!(
-        "xtask release: OK (workspace {cargo_version}, shell mirrors agree, notes {NOTES_DIR}/{cargo_version}.md)"
-    );
+    for line in &lines {
+        let Some(version) = line.version else {
+            println!(
+                "xtask release: line {} is not in this tree, nothing to check",
+                line.name
+            );
+            continue;
+        };
+        println!(
+            "xtask release: line {} OK (version {version}, {} mirrors, {NOTES_ROOT}/{}/{}.md)",
+            line.name,
+            line.mirrors.len(),
+            line.name,
+            version
+        );
+    }
     ExitCode::SUCCESS
 }
 
@@ -249,50 +334,111 @@ mod tests {
             .collect()
     }
 
+    fn studio<'a>(
+        version: &'a str,
+        mirrors: &'a [(&'a str, &'a str)],
+        notes: &'a [String],
+    ) -> Line<'a> {
+        Line {
+            name: STUDIO,
+            version: Some(version),
+            mirrors,
+            notes,
+        }
+    }
+
+    fn tui<'a>(version: Option<&'a str>, notes: &'a [String]) -> Line<'a> {
+        Line {
+            name: TUI,
+            version,
+            mirrors: &[],
+            notes,
+        }
+    }
+
     #[test]
     fn matching_identities_pass() {
+        let m = mirrors(&["0.10.0", "0.10.0", "0.10.0"]);
         let notes = vec!["0.10.0".to_string(), "0.9.0".to_string()];
-        assert!(check("0.10.0", &mirrors(&["0.10.0", "0.10.0", "0.10.0"]), &notes).is_empty());
+        assert!(check(&[studio("0.10.0", &m, &notes)]).is_empty());
     }
 
     #[test]
     fn version_mismatch_fails() {
+        let m = mirrors(&["1.0.0", "0.10.0", "0.10.0"]);
         let notes = vec!["0.10.0".to_string()];
-        let violations = check("0.10.0", &mirrors(&["1.0.0", "0.10.0", "0.10.0"]), &notes);
+        let violations = check(&[studio("0.10.0", &m, &notes)]);
         assert_eq!(violations.len(), 1);
         assert!(violations[0].contains(TAURI_CONF));
     }
 
     #[test]
     fn a_stale_shell_identity_names_its_file() {
+        let m = mirrors(&["1.0.0-alpha.6", "1.0.0-alpha.6", "1.0.0-alpha.5"]);
         let notes = vec!["1.0.0-alpha.6".to_string()];
-        let violations = check(
-            "1.0.0-alpha.6",
-            &mirrors(&["1.0.0-alpha.6", "1.0.0-alpha.6", "1.0.0-alpha.5"]),
-            &notes,
-        );
+        let violations = check(&[studio("1.0.0-alpha.6", &m, &notes)]);
         assert_eq!(violations.len(), 1);
         assert!(violations[0].contains(SHELL_PACKAGE_JSON));
     }
 
     #[test]
     fn missing_notes_fails() {
-        let violations = check(
-            "1.0.0",
-            &mirrors(&["1.0.0", "1.0.0", "1.0.0"]),
-            &["0.10.0".to_string()],
-        );
+        let m = mirrors(&["1.0.0", "1.0.0", "1.0.0"]);
+        let notes = vec!["0.10.0".to_string()];
+        let violations = check(&[studio("1.0.0", &m, &notes)]);
         assert!(violations.iter().any(|v| v.contains("1.0.0.md is missing")));
     }
 
     #[test]
     fn newer_notes_fails() {
-        let violations = check(
-            "0.10.0",
-            &mirrors(&["0.10.0", "0.10.0", "0.10.0"]),
-            &["1.0.0".to_string()],
-        );
+        let m = mirrors(&["0.10.0", "0.10.0", "0.10.0"]);
+        let notes = vec!["1.0.0".to_string()];
+        let violations = check(&[studio("0.10.0", &m, &notes)]);
         assert!(violations.iter().any(|v| v.contains("1.0.0.md are newer")));
+    }
+
+    #[test]
+    fn a_line_without_its_manifest_is_not_checked() {
+        let notes = vec!["1.0.0-alpha.1".to_string()];
+        assert!(check(&[tui(None, &notes)]).is_empty());
+        let violations = check(&[tui(Some("1.0.0-alpha.2"), &notes)]);
+        assert_eq!(violations.len(), 1);
+    }
+
+    #[test]
+    fn a_violation_names_the_line_that_drifted() {
+        let notes = vec!["1.0.0-alpha.1".to_string()];
+        let m = mirrors(&["1.0.0-alpha.6", "1.0.0-alpha.6", "1.0.0-alpha.6"]);
+        let violations = check(&[
+            studio("1.0.0-alpha.6", &m, &["1.0.0-alpha.6".to_string()]),
+            tui(Some("1.0.0-alpha.2"), &notes),
+        ]);
+        assert_eq!(violations.len(), 1);
+        assert!(violations[0].starts_with("tui: "));
+        assert!(!violations[0].contains(STUDIO));
+        assert!(violations[0].contains("release-notes/tui/1.0.0-alpha.2.md"));
+    }
+
+    #[test]
+    fn a_note_is_judged_against_its_own_line_version() {
+        let alpha_one = vec!["1.0.0-alpha.1".to_string()];
+        let alpha_six = vec!["1.0.0-alpha.6".to_string()];
+        let m = mirrors(&["1.0.0-alpha.6", "1.0.0-alpha.6", "1.0.0-alpha.6"]);
+        // The terminal line opens at alpha.1: studio's higher number is neither
+        // its floor nor its ceiling.
+        assert!(
+            check(&[
+                studio("1.0.0-alpha.6", &m, &alpha_six),
+                tui(Some("1.0.0-alpha.1"), &alpha_one)
+            ])
+            .is_empty()
+        );
+        let violations = check(&[tui(Some("1.0.0-alpha.1"), &alpha_six)]);
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.starts_with("tui: ") && v.contains("1.0.0-alpha.6.md are newer"))
+        );
     }
 
     #[test]
@@ -328,6 +474,20 @@ mod tests {
     }
 
     #[test]
+    fn the_prerelease_helper_orders_both_lines() {
+        assert_eq!(newer_than("1.0.0-alpha.1", "1.0.0-alpha.6"), Some(false));
+        let notes = vec!["1.0.0-alpha.9".to_string(), "1.0.0-alpha.10".to_string()];
+        // Ordering is numeric, not lexicographic, on either line's own scale.
+        assert!(check(&[tui(Some("1.0.0-alpha.10"), &notes)]).is_empty());
+        let violations = check(&[tui(Some("1.0.0-alpha.9"), &["1.0.0-alpha.10".to_string()])]);
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.contains("1.0.0-alpha.10.md are newer"))
+        );
+    }
+
+    #[test]
     fn a_retired_note_stem_reads_as_its_alpha_twin() {
         assert_eq!(newer_than("1.0.3", "1.0.0-alpha.4"), Some(false));
         assert_eq!(newer_than("1.0.3", "1.0.0-alpha.5"), Some(false));
@@ -338,6 +498,17 @@ mod tests {
     fn the_renumbered_line_passes_its_own_gate() {
         let notes = ["1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.0.0-alpha.4"].map(String::from);
         let alpha = "1.0.0-alpha.4";
-        assert!(check(alpha, &mirrors(&[alpha, alpha, alpha]), &notes).is_empty());
+        let m = mirrors(&[alpha, alpha, alpha]);
+        assert!(check(&[studio(alpha, &m, &notes)]).is_empty());
+    }
+
+    #[test]
+    fn a_positional_argument_is_a_typed_failure() {
+        assert_eq!(run(&["1.0.0-alpha.6".to_string()]), ExitCode::from(2));
+        assert_eq!(
+            run(&["--line".to_string(), TUI.to_string()]),
+            ExitCode::from(2)
+        );
+        assert_eq!(run(&["--check".to_string()]), ExitCode::from(2));
     }
 }
