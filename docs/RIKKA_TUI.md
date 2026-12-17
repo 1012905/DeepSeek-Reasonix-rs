@@ -56,6 +56,19 @@ now here as files, still without upstream history.
 | Sub-workspaces | `adapters/` and the `tools/` trees keep their own manifests and lock files, unversioned here |
 | Licence | `tui/rikka/LICENSE`, upstream's MIT text as shipped; attribution in `NOTICE` |
 
+### The release line (`tui-v*`)
+
+| Fact | Value |
+| --- | --- |
+| Tag | `tui-v<version>`, opened by `tui-v1.0.0-alpha.1` |
+| Notes | `release-notes/tui/<version>.md`, one file per release |
+| Gate | `cargo xtask release` holds this line's manifest and note beside the three `gui/desktop-tauri` mirrors |
+| CI | `.github/workflows/tui.yml` on `tui/rikka/**` changes: fmt, clippy, tests, the imported tree's own xtask gates, `agent-tui --smoke`, and the three adapters |
+| Build | `.github/workflows/release-tui.yml` on tag: `x86_64-pc-windows-msvc` (static CRT) and `x86_64-unknown-linux-gnu` |
+| Assets | `ReasonixTUI-<version>-<target>.zip` / `.tar.gz` with a `.sha256` sidecar, assembled by `scripts/tui-dist.py` |
+| No catalog | The terminal frontend has no self-updating client, so the release page is the channel and the sidecar is the integrity check; `latest.json` stays a Studio asset |
+| No PGO | Upstream's release recipe trains a profile by driving an interactive terminal; this pipeline ships the uninstrumented release build instead |
+
 ## Boundaries
 
 1. Nothing here builds `tui/`. Neither the distribution nor `tui/rikka/` is a
@@ -66,8 +79,10 @@ now here as files, still without upstream history.
    the kernel `Cargo.lock`. `cargo xtask deps --check` and `deny.toml` scope to
    the kernel workspace and never reach it.
 3. `cargo xtask lint` is the exception and is recorded rather than hidden: it
-   walks tracked paths by extension, so it reads imported `.md` and `.ts` files.
-   ADR 0004 carries the measured counts and the two open dispositions.
+   walks tracked paths by extension, so it would read imported `.md` and `.ts`
+   files. `tui/rikka/` is therefore named in `FOREIGN_TREES` in
+   `xtask/src/lint/rules.rs` and leaves the lint universe; ADR 0004 carries the
+   measured counts behind that decision.
 4. `core/crates/tui` (`reasonix-tui`) is a different thing: the kernel's own
    terminal frontend. Nothing under `tui/` fills it, and `tui/rikka/` does not
    depend on it.
