@@ -300,6 +300,18 @@ fn render_ui_delta(buf: &mut String, c: &UiSection, d: &UiSection) {
         &quote_toml_string(&c.command_mode),
         &quote_toml_string(&d.command_mode),
     );
+    push_ui_flags(&mut section, c, d);
+    if !section.is_empty() {
+        buf.push_str("[ui]\n");
+        buf.push_str(&section);
+        buf.push('\n');
+    }
+}
+
+/// The `[ui]` drawing booleans, in template order. Both `[ui]` writers call this:
+/// the project delta opens its own section, and the user file's block names the
+/// theme first — a pane that flips one of these has to reach both files.
+fn push_ui_flags(section: &mut String, c: &UiSection, d: &UiSection) {
     if c.show_reasoning != d.show_reasoning {
         section.push_str(&format!("show_reasoning = {}\n", c.show_reasoning));
     }
@@ -320,11 +332,6 @@ fn render_ui_delta(buf: &mut String, c: &UiSection, d: &UiSection) {
     }
     if c.show_receipt != d.show_receipt {
         section.push_str(&format!("show_receipt = {}\n", c.show_receipt));
-    }
-    if !section.is_empty() {
-        buf.push_str("[ui]\n");
-        buf.push_str(&section);
-        buf.push('\n');
     }
 }
 
@@ -436,6 +443,7 @@ fn render_agent_boundary_delta(section: &mut String, c: &AgentSection, d: &Agent
         (&c.default_mode, &d.default_mode, "default_mode"),
         (&c.subagent_claims, &d.subagent_claims, "subagent_claims"),
         (&c.write_lease, &d.write_lease, "write_lease"),
+        (&c.turn_narration, &d.turn_narration, "turn_narration"),
     ] {
         if !value.is_empty() && value != default {
             section.push_str(&format!("{key} = {}\n", quote_toml_string(value.as_str())));
@@ -1170,6 +1178,7 @@ pub fn render_toml_for_scope(
                 quote_toml_string(c.ui.theme_style())
             ));
         }
+        push_ui_flags(&mut out, &c.ui, &defaults.ui);
         out.push('\n');
     }
 
@@ -1612,16 +1621,22 @@ mod tests {
         changed.agent.default_mode = "plan".to_owned();
         changed.agent.write_lease = "strict".to_owned();
         changed.agent.subagent_claims = "strict".to_owned();
+        changed.agent.turn_narration = "detailed".to_owned();
         changed.agent.write_lease_max_wait_minutes = 120;
         changed.agent.goal_auto_retry = 2;
+        changed.ui.fold_turn_work = true;
+        changed.ui.show_changed_files = false;
         let body = render_toml_for_scope(&changed, RenderScope::User, "x");
         for line in [
             "plan_approval = \"auto\"",
             "default_mode = \"plan\"",
             "write_lease = \"strict\"",
             "subagent_claims = \"strict\"",
+            "turn_narration = \"detailed\"",
             "write_lease_max_wait_minutes = 120",
             "goal_auto_retry = 2",
+            "fold_turn_work = true",
+            "show_changed_files = false",
         ] {
             assert!(body.contains(line), "missing {line} in\n{body}");
         }
@@ -1632,7 +1647,10 @@ mod tests {
             "default_mode",
             "write_lease",
             "subagent_claims",
+            "turn_narration",
             "goal_auto_retry",
+            "fold_turn_work",
+            "show_changed_files",
         ] {
             assert!(
                 !untouched.contains(&format!("{key} =")),
