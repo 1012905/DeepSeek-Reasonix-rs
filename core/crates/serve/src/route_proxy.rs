@@ -82,7 +82,9 @@ mod tests {
         "/models",
         "/model",
         "/default-model",
-        // The boundary panes (boundary.go), one user-file key each.
+        // The network pane's read and save (hub_settings.go:31-32), machine mux.
+        "/network",
+        // The boundary panes (boundary.go), one `[agent]` key each.
         "/plan-approval",
         "/default-mode",
         "/subagent-claims",

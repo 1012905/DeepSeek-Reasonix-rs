@@ -5,7 +5,7 @@
 
 use std::net::IpAddr;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::model::Config;
@@ -321,6 +321,21 @@ impl ProxySpec {
         })
     }
 
+    /// `Summary`: the redacted, user-facing description of where requests go.
+    /// A custom proxy that will not compose says so rather than guessing,
+    /// because the pane shows this sentence for a setting the user just typed.
+    pub fn summary(&self) -> String {
+        match ProxyMode::normalize(&self.mode) {
+            ProxyMode::Off => "off (direct)".to_owned(),
+            ProxyMode::Env => "env".to_owned(),
+            ProxyMode::Custom => match self.custom_proxy_url() {
+                Ok(url) => format!("custom ({})", url.redacted()),
+                Err(_) => "custom (invalid)".to_owned(),
+            },
+            ProxyMode::Auto => "auto (env)".to_owned(),
+        }
+    }
+
     fn bypasses(&self, target: ProxyTarget<'_>) -> bool {
         target_is_local(target.host)
             || direct_host_matches(&self.direct_hosts, target.host)
@@ -482,6 +497,50 @@ pub fn parse_proxy_url(raw: &str) -> Result<ProxyUrl, NetworkConfigError> {
     })
 }
 
+/// `RedactProxyURL`: masks a password written inside a proxy URL. A proxy line
+/// reaches screenshots and bug reports far more often than it gets typed, and
+/// this runs on text `parse_proxy_url` refuses, so it never parses at all.
+///
+/// Stricter than Go by intent: Go's `url.Parse` hands a scheme-less
+/// `user:pass@host` back untouched — one it itself refuses to load — and the
+/// pane would show it. This masks that form too, and never masks less.
+pub fn redact_proxy_url(raw: &str) -> String {
+    match raw.find("://") {
+        Some(scheme_end) => {
+            let rest = &raw[scheme_end + 3..];
+            let authority = rest.find(AUTHORITY_END).unwrap_or(rest.len());
+            mask_userinfo(raw, scheme_end + 3, scheme_end + 3 + authority)
+        }
+        None => match raw.rfind('@') {
+            Some(at) => {
+                let start = raw[..at].rfind(AUTHORITY_END).map_or(0, |i| i + 1);
+                mask_userinfo(raw, start, at + 1)
+            }
+            None => raw.to_owned(),
+        },
+    }
+}
+
+/// Ends the host part of a URL, and delimits a bare token holding credentials.
+const AUTHORITY_END: [char; 10] = ['/', '?', '#', ' ', '"', '\'', '<', '>', ',', ';'];
+
+/// Masks `span[..at]`'s password, where `span` is the region userinfo can live
+/// in. No `@` or no `:` inside it means there is nothing to hide.
+fn mask_userinfo(raw: &str, from: usize, to: usize) -> String {
+    let span = &raw[from..to];
+    let Some(at) = span.rfind('@') else {
+        return raw.to_owned();
+    };
+    let Some(colon) = span[..at].rfind(':') else {
+        return raw.to_owned();
+    };
+    let mut out = String::with_capacity(raw.len());
+    out.push_str(&raw[..from + colon + 1]);
+    out.push_str("••••");
+    out.push_str(&raw[from + at..]);
+    out
+}
+
 /// A NO_PROXY list parsed once (httpproxy `config.init`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NoProxyTable {
@@ -622,6 +681,44 @@ fn split_host_port(host_port: &str) -> Option<(&str, &str)> {
     Some((&host_port[..colon], &host_port[colon + 1..]))
 }
 
+/// The proxy configuration as an editor needs it (`control.NetworkSettings`).
+/// The stored secret is never a field: `has_password` reports that one exists so
+/// the pane can offer to keep or clear it, and both free-text surfaces — `url`
+/// and `effective` — pass through redaction, because the URL form can carry
+/// `user:pass@` inside it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct NetworkSettings {
+    pub mode: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub url: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub no_proxy: String,
+    #[serde(rename = "type", skip_serializing_if = "String::is_empty")]
+    pub kind: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub server: String,
+    #[serde(skip_serializing_if = "is_zero_port")]
+    pub port: i64,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub username: String,
+    #[serde(skip_serializing_if = "is_false")]
+    pub has_password: bool,
+    pub effective: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub direct: Vec<String>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub endpoint: String,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+fn is_zero_port(value: &i64) -> bool {
+    *value == 0
+}
+
 impl Config {
     /// `NetworkProxyMode`: the mode every consumer reads.
     pub fn network_proxy_mode(&self) -> ProxyMode {
@@ -663,6 +760,62 @@ impl Config {
             seen.push(host.to_owned());
         }
         seen
+    }
+
+    /// `NetworkSettings`: the read an editor needs, and nothing more. Writes
+    /// nothing; `model_ref` is the caller's active model, which decides whose
+    /// endpoint the pane shows (Go reads it off its controller).
+    pub fn network_settings(&self, model_ref: &str) -> NetworkSettings {
+        let spec = self.network_proxy_spec();
+        NetworkSettings {
+            mode: self.network_proxy_mode().as_str().to_owned(),
+            url: redact_proxy_url(&self.network.proxy_url),
+            no_proxy: self.network.no_proxy.clone(),
+            kind: self.network.proxy.kind.clone(),
+            server: self.network.proxy.server.clone(),
+            port: self.network.proxy.port,
+            username: self.network.proxy.username.clone(),
+            has_password: !self.network.proxy.password.trim().is_empty(),
+            effective: redact_proxy_url(&spec.summary()),
+            direct: spec.direct_hosts,
+            endpoint: self
+                .resolve_model(model_ref)
+                .map(|entry| entry.base_url.trim().to_owned())
+                .unwrap_or_default(),
+        }
+    }
+
+    /// The in-memory half of `SaveNetworkSettings`: the three password arms over
+    /// what is stored — clear, set, or keep when the pane sent nothing — then
+    /// `SetNetwork`'s validation. `[network].dns` and `doh` ride through: the
+    /// pane edits the proxy, not the resolver.
+    pub fn apply_network_input(
+        &mut self,
+        input: &NetworkSettings,
+        password: &str,
+        clear_password: bool,
+    ) -> Result<(), MutatorError> {
+        let kept = if clear_password {
+            String::new()
+        } else if password.trim().is_empty() {
+            self.network.proxy.password.clone()
+        } else {
+            password.to_owned()
+        };
+        self.set_network(NetworkSection {
+            dns: self.network.dns.clone(),
+            doh: self.network.doh.clone(),
+            proxy_mode: input.mode.clone(),
+            proxy_url: input.url.clone(),
+            no_proxy: input.no_proxy.clone(),
+            proxy: NetworkProxySection {
+                kind: input.kind.clone(),
+                server: input.server.clone(),
+                port: input.port,
+                username: input.username.clone(),
+                password: kept,
+            },
+        })
     }
 
     /// `SetNetwork`: normalize the spelling, trim, and validate the custom
@@ -1141,5 +1294,167 @@ doh = "https://1.1.1.1/dns-query"
         assert!(network.dns.is_empty());
         assert_eq!(network.doh, "");
         assert_eq!(ProxyMode::normalize(&network.proxy_mode), ProxyMode::Auto);
+    }
+
+    #[test]
+    fn the_summary_names_the_route_and_never_the_password() {
+        let url_mode = |mode: &str, url: &str| ProxySpec {
+            mode: mode.to_owned(),
+            url: url.to_owned(),
+            ..ProxySpec::default()
+        };
+        assert_eq!(url_mode("off", "").summary(), "off (direct)");
+        assert_eq!(url_mode(" ENV ", "").summary(), "env");
+        assert_eq!(url_mode("", "").summary(), "auto (env)");
+        assert_eq!(url_mode("wireguard", "").summary(), "auto (env)");
+        assert_eq!(
+            url_mode("custom", "socks5://ada:s3cret@127.0.0.1:7890").summary(),
+            "custom (socks5://ada@127.0.0.1:7890)"
+        );
+        assert_eq!(
+            url_mode("custom", "ftp://x.example:21").summary(),
+            "custom (invalid)"
+        );
+
+        let structured = ProxySpec {
+            mode: "custom".to_owned(),
+            kind: "socks5h".to_owned(),
+            server: "[10.0.0.1]".to_owned(),
+            port: 1080,
+            username: "ada".to_owned(),
+            password: "s3cret".to_owned(),
+            ..ProxySpec::default()
+        };
+        assert_eq!(structured.summary(), "custom (socks5h://ada@10.0.0.1:1080)");
+        assert_eq!(
+            ProxySpec {
+                port: 0,
+                ..structured.clone()
+            }
+            .summary(),
+            "custom (invalid)"
+        );
+        assert_eq!(
+            ProxySpec {
+                kind: "wireguard".to_owned(),
+                ..structured
+            }
+            .summary(),
+            "custom (invalid)"
+        );
+    }
+
+    #[test]
+    fn the_mask_covers_every_form_a_paste_arrives_in() {
+        assert_eq!(
+            redact_proxy_url("socks5://ada:s3cret@127.0.0.1:7890"),
+            "socks5://ada:••••@127.0.0.1:7890"
+        );
+        // A username alone is not a secret; Go keeps it, so does this.
+        for plain in [
+            "http://ada@proxy.example:8080",
+            "http://proxy.example:8080",
+            "http://proxy.example/path?a@b",
+            "",
+        ] {
+            assert_eq!(redact_proxy_url(plain), plain);
+        }
+        // Scheme-less text is the form the parser refuses and Go leaks outright.
+        assert_eq!(
+            redact_proxy_url("ada:s3cret@proxy.example:8080"),
+            "ada:••••@proxy.example:8080"
+        );
+        let quoted = r#"network proxy_url: parse "ada:s3cret@proxy.example:8080": colon"#;
+        assert_eq!(
+            redact_proxy_url(quoted),
+            r#"network proxy_url: parse "ada:••••@proxy.example:8080": colon"#
+        );
+    }
+
+    #[test]
+    fn the_projection_is_what_the_pane_drew_and_the_neighbours_stay() {
+        let mut config = Config::builtin_defaults();
+        config.providers.push(crate::provider::ProviderEntry {
+            name: "relay".to_owned(),
+            base_url: "https://relay.example/v1".to_owned(),
+            models: vec!["deepseek-chat".to_owned()],
+            ..crate::provider::ProviderEntry::default()
+        });
+        config.default_model = "relay/deepseek-chat".to_owned();
+        config.network = NetworkSection {
+            proxy_mode: "CUSTOM".to_owned(),
+            proxy_url: "socks5://ada:s3cret@127.0.0.1:7890".to_owned(),
+            no_proxy: "corp.example".to_owned(),
+            dns: vec!["1.1.1.1".to_owned()],
+            doh: "https://dns.example/dns-query".to_owned(),
+            proxy: NetworkProxySection {
+                kind: "socks5".to_owned(),
+                server: "127.0.0.1".to_owned(),
+                port: 7890,
+                username: "ada".to_owned(),
+                password: "s3cret".to_owned(),
+            },
+        };
+
+        let seen = config.network_settings("relay/deepseek-chat");
+        assert_eq!(seen.mode, "custom");
+        assert_eq!(seen.url, "socks5://ada:••••@127.0.0.1:7890");
+        assert_eq!(seen.no_proxy, "corp.example");
+        assert_eq!(seen.kind, "socks5");
+        assert_eq!(seen.server, "127.0.0.1");
+        assert_eq!(seen.port, 7890);
+        assert_eq!(seen.username, "ada");
+        assert!(seen.has_password);
+        assert_eq!(seen.effective, "custom (socks5://ada@127.0.0.1:7890)");
+        assert_eq!(seen.endpoint, "https://relay.example/v1");
+        assert!(seen.direct.is_empty());
+        let body = serde_json::to_string(&seen).expect("settings serialize");
+        assert!(!body.contains("s3cret"), "{body}");
+        // An unknown model leaves the endpoint blank rather than guessing one.
+        assert!(config.network_settings("nope/nope").endpoint.is_empty());
+
+        // The three password arms, against what would be written.
+        let input = NetworkSettings {
+            mode: "custom".to_owned(),
+            url: String::new(),
+            no_proxy: String::new(),
+            kind: "http".to_owned(),
+            server: "127.0.0.1".to_owned(),
+            port: 8080,
+            username: "ada".to_owned(),
+            ..NetworkSettings::default()
+        };
+        config
+            .apply_network_input(&input, "", false)
+            .expect("keeping the stored secret validates");
+        assert_eq!(config.network.proxy.password, "s3cret");
+        assert_eq!(config.network.dns, vec!["1.1.1.1"]);
+        assert_eq!(config.network.doh, "https://dns.example/dns-query");
+        config
+            .apply_network_input(&input, "rotated", false)
+            .expect("setting a secret validates");
+        assert_eq!(config.network.proxy.password, "rotated");
+        config
+            .apply_network_input(&input, "ignored", true)
+            .expect("clearing a secret validates");
+        assert_eq!(config.network.proxy.password, "");
+
+        let refused = config
+            .apply_network_input(
+                &NetworkSettings {
+                    mode: "custom".to_owned(),
+                    kind: "http".to_owned(),
+                    server: String::new(),
+                    port: 8080,
+                    ..NetworkSettings::default()
+                },
+                "",
+                false,
+            )
+            .expect_err("a hostless custom proxy is refused");
+        assert!(matches!(
+            refused,
+            MutatorError::Network(NetworkConfigError::ServerRequired)
+        ));
     }
 }

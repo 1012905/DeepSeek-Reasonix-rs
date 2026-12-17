@@ -1,0 +1,421 @@
+//! The network pane over the production router (HOST-075): the read answers the
+//! proxy projection with every credential masked, and the write lands in the user
+//! config file. Driven through `build_router_with_token_mode(.., true)`, because
+//! an unauthenticated 200 would prove the gate never ran, not that the route spoke.
+//!
+//! The three password arms are pinned against the file bytes, never against the
+//! response: the response is redacted by design, so it cannot show what stored.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::Request;
+use axum::http::Method;
+use axum::http::StatusCode;
+use axum::http::header::{CONTENT_TYPE, COOKIE};
+use reasonix_config::RootEnv;
+use reasonix_session::hub::{Hub, HubPaths};
+use serde_json::Value;
+use tempfile::TempDir;
+use tower::ServiceExt as _;
+
+use crate::gate::TOKEN_COOKIE;
+use crate::refuse::{
+    BAD_BODY, METHOD_NOT_ALLOWED, NETWORK_REJECTED, NO_RUNTIME_OPEN, SETTINGS_SAVE_FAILED,
+};
+use crate::router::{RouterConfig, build_router, build_router_with_token_mode};
+use crate::test_support::tempdir;
+
+fn surface(config: &str) -> (Router, TempDir, PathBuf) {
+    surface_at(config, true)
+}
+
+/// A hub whose stated home is the scratch dir, so the pane reads and writes the
+/// file this file created rather than the developer's live one.
+fn surface_at(config: &str, token_mode: bool) -> (Router, TempDir, PathBuf) {
+    let home = tempdir();
+    let state_root = home.path().join("hub");
+    std::fs::create_dir_all(&state_root).expect("create the hub state root");
+    let path = home.path().join("config.toml");
+    std::fs::write(&path, config).expect("fixture config");
+    let app = router_at(home.path(), state_root, token_mode);
+    (app, home, path)
+}
+
+fn router_at(home: &Path, state_root: PathBuf, token_mode: bool) -> Router {
+    let hub = Arc::new(Hub::new(HubPaths { state_root }));
+    let cfg = RouterConfig {
+        token: "tkn".to_owned(),
+        config_binding: Some(RootEnv::for_home(&home.to_string_lossy())),
+        ..RouterConfig::default()
+    };
+    if token_mode {
+        build_router_with_token_mode(hub, cfg, true)
+    } else {
+        build_router(hub, cfg)
+    }
+}
+
+async fn call(app: &Router, method: Method, path: &str, raw: &str) -> (StatusCode, Vec<u8>) {
+    send(app, method, path, raw, true).await
+}
+
+async fn send(
+    app: &Router,
+    method: Method,
+    path: &str,
+    raw: &str,
+    token: bool,
+) -> (StatusCode, Vec<u8>) {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(path)
+        .header(CONTENT_TYPE, "application/json");
+    if token {
+        builder = builder.header(COOKIE, format!("{TOKEN_COOKIE}=tkn"));
+    }
+    let request = builder
+        .body(Body::from(raw.to_owned()))
+        .expect("static request");
+    let response = app.clone().oneshot(request).await.expect("router call");
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .expect("body reads");
+    (status, bytes.to_vec())
+}
+
+fn body(bytes: &[u8]) -> Value {
+    serde_json::from_slice(bytes).unwrap_or(Value::Null)
+}
+
+fn code(bytes: &[u8]) -> String {
+    body(bytes)["code"].as_str().unwrap_or_default().to_owned()
+}
+
+/// A custom proxy stored in both shapes the config allows: credentials inside the
+/// URL, and the structured server/port/user/password block.
+const STORED: &str = r#"
+[network]
+proxy_mode = "custom"
+proxy_url = "socks5://ada:urlpass@127.0.0.1:7890"
+no_proxy = "localhost"
+
+[network.proxy]
+type = "socks5"
+server = "proxy.corp"
+port = 7891
+username = "ada"
+password = "storedpass"
+"#;
+
+/// The shell's mirror (`src/port/network.ts`), which wire-parity compares field
+/// for field against what this build sends.
+const SHELL_FIELDS: &[&str] = &[
+    "mode",
+    "url",
+    "noProxy",
+    "type",
+    "server",
+    "port",
+    "username",
+    "hasPassword",
+    "effective",
+    "direct",
+    "endpoint",
+];
+
+#[tokio::test]
+async fn the_read_answers_the_projection_with_every_credential_masked() {
+    let (app, _home, _path) = surface(STORED);
+    let (status, bytes) = call(&app, Method::GET, "/network", "").await;
+    assert_eq!(status, StatusCode::OK);
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    assert!(!text.contains("urlpass"), "the URL secret leaked: {text}");
+    assert!(
+        !text.contains("storedpass"),
+        "the field secret leaked: {text}"
+    );
+    let got = body(&bytes);
+    assert_eq!(got["mode"], "custom");
+    assert_eq!(got["url"], "socks5://ada:••••@127.0.0.1:7890");
+    assert_eq!(got["noProxy"], "localhost");
+    assert_eq!(got["type"], "socks5");
+    assert_eq!(got["server"], "proxy.corp");
+    assert_eq!(got["port"], 7891);
+    assert_eq!(got["username"], "ada");
+    assert_eq!(got["hasPassword"], true);
+    // Go's `Summary` runs `redactURL`, which drops the password outright rather
+    // than masking it, so the sentence carries the user and host only.
+    assert_eq!(got["effective"], "custom (socks5://ada@127.0.0.1:7890)");
+    assert!(got.get("password").is_none(), "the secret is not a field");
+}
+
+#[tokio::test]
+async fn the_projection_sends_no_field_the_shell_cannot_read() {
+    let (app, _home, _path) = surface(STORED);
+    let (_status, bytes) = call(&app, Method::GET, "/network", "").await;
+    let got = body(&bytes);
+    let fields: Vec<&str> = got
+        .as_object()
+        .expect("object body")
+        .keys()
+        .map(|key| key.as_str())
+        .collect();
+    for field in &fields {
+        assert!(
+            SHELL_FIELDS.contains(field),
+            "the kernel sends {field}, which src/port/network.ts does not declare"
+        );
+    }
+    for required in ["mode", "effective"] {
+        assert!(fields.contains(&required), "{required} is never optional");
+    }
+}
+
+#[tokio::test]
+async fn a_wrong_method_answers_the_typed_not_allowed() {
+    let (app, _home, _path) = surface("");
+    for method in [Method::PUT, Method::DELETE, Method::PATCH] {
+        let (status, bytes) = call(&app, method.clone(), "/network", "{}").await;
+        assert_eq!(
+            status,
+            StatusCode::METHOD_NOT_ALLOWED,
+            "{method}: {}",
+            String::from_utf8_lossy(&bytes)
+        );
+        assert_eq!(code(&bytes), METHOD_NOT_ALLOWED);
+    }
+}
+
+/// Go's `control/network.go:37-40`: an unreadable config is a 200 carrying mode
+/// `auto` and the one sentence, not an error the pane cannot render.
+#[tokio::test]
+async fn an_unreadable_config_answers_the_fallback_projection() {
+    let (app, _home, _path) = surface("proxy_mode = [");
+    let (status, bytes) = call(&app, Method::GET, "/network", "").await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    let got = body(&bytes);
+    assert_eq!(got["mode"], "auto");
+    assert_eq!(got["effective"], "读不到配置");
+    assert_eq!(got.get("url"), None);
+    assert_eq!(got.get("hasPassword"), None);
+}
+
+#[tokio::test]
+async fn a_stored_password_lands_in_the_user_config_and_reads_back_masked() {
+    let (app, _home, path) = surface("");
+    let (status, bytes) = call(
+        &app,
+        Method::POST,
+        "/network",
+        r#"{"mode":"custom","type":"http","server":"proxy.corp","port":8080,
+           "username":"ada","password":"freshpass"}"#,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    let written = std::fs::read_to_string(&path).expect("config after the save");
+    assert!(
+        written.contains("freshpass"),
+        "the secret never reached the user config: {written}"
+    );
+    assert!(written.contains("proxy_mode = \"custom\""));
+    assert!(written.contains("server = \"proxy.corp\""));
+    let got = body(&bytes);
+    assert_eq!(got["hasPassword"], true);
+    assert_eq!(got["effective"], "custom (http://ada@proxy.corp:8080)");
+    assert!(
+        !String::from_utf8_lossy(&bytes).contains("freshpass"),
+        "the write echoed the secret it stored"
+    );
+}
+
+#[tokio::test]
+async fn an_empty_password_keeps_the_stored_secret() {
+    let (app, _home, path) = surface(STORED);
+    let (status, bytes) = call(
+        &app,
+        Method::POST,
+        "/network",
+        r#"{"mode":"custom","type":"socks5","server":"proxy.corp","port":7891,
+           "username":"ada","password":""}"#,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    let written = std::fs::read_to_string(&path).expect("config after the save");
+    assert!(
+        written.contains("storedpass"),
+        "an untouched password arm dropped it: {written}"
+    );
+}
+
+#[tokio::test]
+async fn clear_password_removes_the_stored_secret_from_the_file() {
+    let (app, _home, path) = surface(STORED);
+    let (status, bytes) = call(
+        &app,
+        Method::POST,
+        "/network",
+        r#"{"mode":"custom","type":"socks5","server":"proxy.corp","port":7891,
+           "username":"ada","clearPassword":true}"#,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    let written = std::fs::read_to_string(&path).expect("config after the save");
+    assert!(
+        !written.contains("storedpass"),
+        "the clear arm left it in the file: {written}"
+    );
+    assert_eq!(body(&bytes)["hasPassword"], Value::Null);
+}
+
+/// A proxy that will not compose is the user's to fix, so it keeps Go's 400
+/// `network.rejected`. Two shapes are rejected: one whose error names the scheme
+/// only, and one whose error quotes the whole line, which is where a credential
+/// would ride out of the refusal if the detail were not masked.
+#[tokio::test]
+async fn a_rejected_composition_answers_network_rejected_with_a_masked_detail() {
+    for url in [
+        "ftp://ada:secret@proxy.corp:21",
+        "ada:secret@proxy.example:8080",
+    ] {
+        let (app, _home, path) = surface("");
+        let (status, bytes) = call(
+            &app,
+            Method::POST,
+            "/network",
+            &format!(r#"{{"mode":"custom","url":"{url}"}}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{url}");
+        assert_eq!(code(&bytes), NETWORK_REJECTED, "{url}");
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        assert!(!text.contains("secret"), "{url}: {text}");
+        let written = std::fs::read_to_string(&path).expect("config after the refusal");
+        assert!(
+            !written.contains("proxy.example") && !written.contains("proxy.corp"),
+            "the rejected proxy was persisted anyway: {written}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_body_that_does_not_decode_answers_bad_body() {
+    let (app, _home, path) = surface("");
+    let (status, bytes) = call(&app, Method::POST, "/network", "{\"mode\": ").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(code(&bytes), BAD_BODY);
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("config"),
+        "",
+        "a refused body wrote the config"
+    );
+}
+
+/// Go folds a failed disk write into the same 400 as a bad proxy; this build keeps
+/// the shared save-failure identity instead, because the input was fine and only
+/// the file is not.
+#[tokio::test]
+async fn a_write_the_file_refused_does_not_blame_the_user() {
+    let home = tempdir();
+    let state_root = home.path().join("hub");
+    std::fs::create_dir_all(&state_root).expect("create the hub state root");
+    // A directory standing where the config file goes: the write cannot land, and
+    // no permission trick is needed to make that hold on Windows.
+    std::fs::create_dir_all(home.path().join("config.toml")).expect("occupy the config path");
+    let app = router_at(home.path(), state_root, true);
+    let (status, bytes) = call(&app, Method::POST, "/network", r#"{"mode":"off"}"#).await;
+    let got = body(&bytes);
+    assert_ne!(
+        got["code"], NETWORK_REJECTED,
+        "a write failure read as the user's mistake: {got}"
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{got}");
+    assert_eq!(got["code"], SETTINGS_SAVE_FAILED);
+}
+
+/// The family mounts no diagnose handler: `POST /network/diagnose` stays in the
+/// ports baseline, so it must still reach the hub's fallthrough rather than an
+/// invented empty probe list.
+#[tokio::test]
+async fn the_diagnose_path_stays_unmounted_and_unanswered_by_this_family() {
+    let (app, _home, _path) = surface("");
+    for (method, path) in [
+        (Method::POST, "/network/diagnose"),
+        (Method::GET, "/network/diagnose"),
+    ] {
+        let (_status, bytes) = call(&app, method.clone(), path, "{}").await;
+        let got = body(&bytes);
+        assert_ne!(
+            got["code"], NETWORK_REJECTED,
+            "{method} {path} is answered by the new family: {got}"
+        );
+        assert_eq!(
+            got["code"], NO_RUNTIME_OPEN,
+            "{method} {path} left the hub's fallthrough: {got}"
+        );
+    }
+}
+
+/// Auth is live in this build, so the credential decides before the route speaks.
+/// The same mount behind `build_router` (auth none) answers 200, which is why this
+/// pin cannot ride the plain builder.
+#[tokio::test]
+async fn an_unauthenticated_call_is_refused_before_the_route_answers() {
+    let (app, _home, _path) = surface(STORED);
+    for method in [Method::GET, Method::POST] {
+        let (status, bytes) = send(&app, method.clone(), "/network", "{}", false).await;
+        assert_eq!(
+            status,
+            StatusCode::UNAUTHORIZED,
+            "unauthenticated {method}: {}",
+            String::from_utf8_lossy(&bytes)
+        );
+    }
+    let (status, bytes) = call(&app, Method::GET, "/network", "").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body(&bytes)["mode"], "custom");
+
+    // The control that makes the 401 a reading: the same mount built with auth
+    // none answers the pane, so nothing was unmounted underneath it.
+    let (open, _home, _path) = surface_at(STORED, false);
+    let (status, bytes) = send(&open, Method::GET, "/network", "", false).await;
+    assert_eq!(status, StatusCode::OK, "{bytes:?}");
+}
+
+#[tokio::test]
+async fn the_pane_answers_with_no_runtime_open() {
+    let (app, _home, _path) = surface(STORED);
+    for (method, raw) in [(Method::GET, ""), (Method::POST, r#"{"mode":"off"}"#)] {
+        let (status, bytes) = call(&app, method.clone(), "/network", raw).await;
+        assert_ne!(
+            code(&bytes),
+            NO_RUNTIME_OPEN,
+            "{method} fell through to the hub: {}",
+            String::from_utf8_lossy(&bytes)
+        );
+        assert_eq!(status, StatusCode::OK, "{method}");
+    }
+}
