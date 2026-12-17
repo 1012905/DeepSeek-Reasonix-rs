@@ -112,6 +112,7 @@ mod tests {
         "/mcp/enabled",
         "/mcp/load",
         "/mcp/follow",
+        "/skills",
         "/skills/enabled",
         "/skills/remove",
         "/sessions",

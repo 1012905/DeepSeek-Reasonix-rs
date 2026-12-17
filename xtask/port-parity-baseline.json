@@ -140,7 +140,6 @@
     "/shell",
     "/side",
     "/side/:param",
-    "/skills",
     "/skills/:param/update/apply",
     "/skills/:param/update/plan",
     "/storage",

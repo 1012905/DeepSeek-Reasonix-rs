@@ -93,8 +93,9 @@ impl SkillRecord {
 /// here and nowhere on the record, because a record reused as a response body
 /// emits `slash_prefix` where the shell reads `slashName`.
 ///
-/// What uninstalling would delete and where an installed copy came from
-/// (`catalog.go:76-79,99`) stay out: write-side state discovery cannot answer.
+/// `removes`, `removes_folder` and `source` are write-side facts: the store
+/// names the deletion target and the install record names the origin, so
+/// `from_record` leaves all three empty and `SkillStore::entry` fills them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillEntry {
@@ -110,6 +111,12 @@ pub struct SkillEntry {
     pub plugin: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub path: String,
+    /// What uninstalling would delete; empty when the skill cannot be removed.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub removes: String,
+    /// Whether `removes` is a whole folder rather than one file.
+    #[serde(skip_serializing_if = "is_false")]
+    pub removes_folder: bool,
     #[serde(skip_serializing_if = "is_false")]
     pub subagent: bool,
     #[serde(skip_serializing_if = "is_false")]
@@ -132,11 +139,14 @@ pub struct SkillEntry {
     pub enabled: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub switch_scope: String,
+    /// Where an installed copy came from; absent when the installer recorded none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<crate::skill::SkillSource>,
 }
 
 impl SkillEntry {
-    /// Projects one discovered record onto its catalog row. Every field is
-    /// derived from the record (Go `catalog.go:122-148`); the activation pair
+    /// Projects one discovered record onto its catalog row. Everything the record
+    /// answers is derived here (Go `catalog.go:122-148`); the activation pair
     /// travels on the record because the store re-reads it per scan.
     pub fn from_record(rec: &SkillRecord) -> Self {
         Self {
@@ -146,6 +156,8 @@ impl SkillEntry {
             scope: rec.scope.clone(),
             plugin: rec.plugin.clone(),
             path: rec.path.clone(),
+            removes: String::new(),
+            removes_folder: false,
             subagent: rec.subagent,
             read_only: rec.read_only,
             model: rec.model.clone(),
@@ -157,6 +169,7 @@ impl SkillEntry {
             manual: rec.is_manual(),
             enabled: rec.enabled,
             switch_scope: rec.switch_scope.clone(),
+            source: None,
         }
     }
 }
