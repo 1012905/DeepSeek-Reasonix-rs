@@ -1115,6 +1115,27 @@ pub(crate) const READY: &[ReadyPair] = &[
         reason: "the proxy projection; the secret is `hasPassword`, never a field",
         fields: None,
     },
+    // HOST-080: the updater's plan, as `POST /skills/{name}/update/plan` answers it.
+    ReadyPair {
+        go_file: "internal/ext/skillupdate/skillupdate.go",
+        go_type: "Change",
+        ts_file: SKILL,
+        ts_type: "SkillUpdateChange",
+        rust_file: "core/crates/ext/src/skillupdate/mod.rs",
+        rust_type: "Change",
+        reason: "one file an update would touch, with the diff the pane opens",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/ext/skillupdate/skillupdate.go",
+        go_type: "Plan",
+        ts_file: SKILL,
+        ts_type: "SkillUpdatePlan",
+        rust_file: "core/crates/ext/src/skillupdate/mod.rs",
+        rust_type: "Plan",
+        reason: "the whole plan the update pane shows before it applies",
+        fields: None,
+    },
 ];
 
 pub(crate) fn ready_count() -> usize {
@@ -2450,19 +2471,9 @@ pub(crate) const PENDING: &[PendingRow] = &[
     // the removal writer (EXT-051) and the install-source sidecar (EXT-052) supply
     // the three names that used to fail a whole-body comparison. The enclosing
     // `SkillCatalog` declares no pair, so its `implicit` and `scope` halves stay
-    // HOST-069's ledger record rather than a wire comparison.
-    PendingRow {
-        go_file: "internal/ext/skillupdate/skillupdate.go",
-        go_type: "Change",
-        ts_file: SKILL,
-        ts_type: "SkillUpdateChange",
-    },
-    PendingRow {
-        go_file: "internal/ext/skillupdate/skillupdate.go",
-        go_type: "Plan",
-        ts_file: SKILL,
-        ts_type: "SkillUpdatePlan",
-    },
+    // HOST-069's ledger record rather than a wire comparison. `Change` and `Plan`
+    // moved with the updater's own mount (HOST-080), which sends both bodies and
+    // the shell reads every name.
     // tail: storage
     PendingRow {
         go_file: "internal/frontend/serve/storage.go",
