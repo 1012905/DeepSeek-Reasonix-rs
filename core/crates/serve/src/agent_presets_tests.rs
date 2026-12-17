@@ -12,7 +12,7 @@ use axum::body::Body;
 use axum::extract::Request;
 use axum::http::Method;
 use axum::http::StatusCode;
-use axum::http::header::{CONTENT_TYPE, COOKIE};
+use axum::http::header::COOKIE;
 use reasonix_config::RootEnv;
 use reasonix_contract::agentcomposition::{self as composition, Definition};
 use reasonix_session::hub::{Hub, HubPaths};
