@@ -604,7 +604,7 @@ pub fn normalize_shell_prefer(prefer: &str) -> Result<&'static str, MutatorError
 /// "between 1 and" while its own predicate admits zero, so the wording is kept
 /// verbatim rather than improved: a shell phrasing a rejected value quotes it.
 pub fn validate_auto_archive_days(days: i64) -> Result<(), MutatorError> {
-    if days < 0 || days > bounds::AUTO_ARCHIVE_MAX_DAYS {
+    if !(0..=bounds::AUTO_ARCHIVE_MAX_DAYS).contains(&days) {
         return Err(MutatorError::AutoArchiveOutOfRange {
             max: bounds::AUTO_ARCHIVE_MAX_DAYS,
         });

@@ -187,10 +187,8 @@ impl LayerDelta {
             }
             // `[auto_archive]` is the user's alone (load_project.go
             // `userGlobals`): a repository cannot hide the user's conversations.
-            if !project_scope {
-                if let Some(auto_archive) = &self.auto_archive {
-                    auto_archive.apply(&mut config.auto_archive);
-                }
+            if !project_scope && let Some(auto_archive) = &self.auto_archive {
+                auto_archive.apply(&mut config.auto_archive);
             }
         }
     }
