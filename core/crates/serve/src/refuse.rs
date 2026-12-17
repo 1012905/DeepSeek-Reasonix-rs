@@ -303,6 +303,15 @@ pub const MCP_ALREADY_CONFIGURED: &str = "mcp.already_configured";
 /// manager, so every verb answers the gate Go's unconfigured build answers.
 pub const REMOTE_NOT_AVAILABLE: &str = "remote.not_available";
 
+/// The `/agent-presets*` reads (`agent_presets.go:236-249`): the store's own
+/// identity set, one dotted code per arm the shell already phrases.
+pub const PRESET_INVALID: &str = "agent_composition.invalid";
+pub const PRESET_UNAVAILABLE: &str = "agent_composition.unavailable";
+pub const PRESET_LOCKED: &str = "agent_composition.locked";
+pub const PRESET_WORKSPACE_BOUND: &str = "agent_composition.workspace_bound";
+pub const PRESET_NOT_FOUND: &str = "agent_composition.not_found";
+pub const PRESET_READ_ONLY: &str = "agent_composition.read_only";
+
 /// `decodeBody` caps bodies at 64KiB (refuse_common.go:94) with real
 /// truncation semantics: the stream is read up to the cap and anything past
 /// it refuses, whatever Content-Length claimed.
