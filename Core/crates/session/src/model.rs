@@ -384,6 +384,29 @@ impl fmt::Display for SessionTreeRefusal {
     }
 }
 
+/// Typed refusal of a workspace git read (`WorkspaceGit`'s repository listing and
+/// the name a request supplies). Serve maps each arm to exactly one code: a name
+/// the workspace does not list and a root no search can start are different
+/// things to say, and neither is a repository that failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GitReadRefusal {
+    /// The name is not a repository this workspace lists (Go
+    /// `gitrepos.ErrNotListed`).
+    NotListed,
+    /// The workspace root names no folder the OS can read, so no search could
+    /// start (Go `gitrepos.Unrooted`).
+    Unrooted,
+}
+
+impl fmt::Display for GitReadRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            GitReadRefusal::NotListed => f.write_str("that repository is not part of this workspace"),
+            GitReadRefusal::Unrooted => f.write_str("the workspace root names no folder"),
+        }
+    }
+}
+
 fn is_false(v: &bool) -> bool {
     !*v
 }

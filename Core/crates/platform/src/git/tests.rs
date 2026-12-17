@@ -919,3 +919,797 @@ fn programs_probe() -> Option<Result<Vec<String>, super::RepositoryDrivers>> {
         |root| repository_programs(root, None),
     )
 }
+
+// The read side: parser pins run on byte-literal fixtures; the live cases are
+// the ones that say they ask git.
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use super::branches::{branches, parse_refs};
+use super::commits::{
+    CommitError, MAX_COMMIT_FILES, commit_diff, commit_files, parse_name_status_z, valid_commit_id,
+};
+use super::repos::{Finder, Listing, MAX_DEPTH, MAX_REPOS, MAX_WATCHED, NotListed, discover};
+use super::status::{
+    MAX_DIFF_BYTES, NEW_FILE_COUNT_LIMIT, ReadError, diff, parse_numstat_z, parse_porcelain_z,
+    rel_path, safe_rel, status, take_bytes,
+};
+use super::summary::{identity, summary};
+
+/// Porcelain v1 with `-z` is two status columns, a space, then the path, and a
+/// rename spends a second field on the source, which the entry reports as
+/// `old_path`.
+#[test]
+fn porcelain_z_entries_are_read_by_value() {
+    let raw = b"M  staged.txt\0 M unstaged.txt\0AM added.txt\0?? new.txt\0\
+                R  new-name.txt\0old-name.txt\0D  gone.txt\0";
+    let out = parse_porcelain_z(raw);
+    let rows: Vec<(&str, &str, &str, bool, bool)> = out
+        .iter()
+        .map(|c| {
+            (
+                c.path.as_str(),
+                c.old_path.as_str(),
+                c.status.as_str(),
+                c.staged,
+                c.unstaged,
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            ("staged.txt", "", "M", true, false),
+            ("unstaged.txt", "", "M", false, true),
+            ("added.txt", "", "AM", true, true),
+            ("new.txt", "", "??", false, true),
+            ("new-name.txt", "old-name.txt", "R", true, false),
+            ("gone.txt", "", "D", true, false),
+        ]
+    );
+    assert!(out[3].added(), "an untracked path is new");
+    assert!(out[5].deleted(), "a removed path is gone");
+    assert_eq!(out[4].status, "R", "a rename keeps its own code");
+}
+
+/// A `-z` record carries paths verbatim: no quoting and no escaping, so a name
+/// holding a quote or a space survives the decode whole.
+#[test]
+fn porcelain_z_leaves_a_quoted_or_spaced_path_verbatim() {
+    let out = parse_porcelain_z(b"M  \"quoted name.txt\"\0?? two words.txt\0");
+    assert_eq!(out.len(), 2);
+    assert_eq!(out[0].path, "\"quoted name.txt\"");
+    assert_eq!(out[1].path, "two words.txt");
+}
+
+/// A submodule gitlink differs by its committed SHA (index column) or by its own
+/// working tree (work-tree column, lower case); either way it is a row.
+#[test]
+fn porcelain_z_reads_a_submodule_entry_as_a_change() {
+    let out = parse_porcelain_z(b"M  vendor/lib\0 m nested\0");
+    let rows: Vec<(&str, &str, bool, bool)> = out
+        .iter()
+        .map(|c| (c.path.as_str(), c.status.as_str(), c.staged, c.unstaged))
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            ("vendor/lib", "M", true, false),
+            ("nested", "m", false, true),
+        ]
+    );
+}
+
+/// Ignored paths appear only when the caller asked for them, and a record shorter
+/// than one status pair plus its separator is not an entry at all.
+#[test]
+fn porcelain_z_keeps_only_complete_records() {
+    assert!(parse_porcelain_z(b"").is_empty());
+    assert!(parse_porcelain_z(b"\0").is_empty());
+    assert!(parse_porcelain_z(b"??x").is_empty());
+    let out = parse_porcelain_z(b"!! ignored/dir/\0");
+    assert_eq!(out.len(), 1);
+    assert_eq!((out[0].status.as_str(), out[0].path.as_str()), ("!!", "ignored/dir/"));
+}
+
+/// A plain numstat record is the counts and the path; `-` is git declining to
+/// count, which is not zero; and a rename's counts are filed under the new name,
+/// which is the name porcelain status reports.
+#[test]
+fn numstat_z_counts_and_rename_records_are_decoded() {
+    let raw = b"12\t3\tfile.go\0-\t-\timg.png\07\t0\t\0old.go\0new.go\0";
+    let out = parse_numstat_z(raw);
+    assert_eq!(out.len(), 3);
+    assert_eq!(
+        (out["file.go"].added, out["file.go"].removed),
+        (Some(12), Some(3))
+    );
+    assert_eq!(
+        (out["img.png"].added, out["img.png"].removed),
+        (None, None),
+        "a binary file is not a file changed by nothing"
+    );
+    assert_eq!(
+        (out["new.go"].added, out["new.go"].removed),
+        (Some(7), Some(0))
+    );
+    assert!(!out.contains_key("old.go"), "the source of a rename is no row");
+}
+
+/// A truncated rename record is dropped rather than read as a short line, because
+/// trimming the record first would eat the tab that marks it.
+#[test]
+fn numstat_z_drops_a_record_it_cannot_complete() {
+    assert!(parse_numstat_z(b"1\t2\t\0old.go\0").is_empty());
+    assert!(parse_numstat_z(b"no tabs here\0").is_empty());
+    assert!(parse_numstat_z(b"1\t2\t\0").is_empty());
+}
+
+/// A status path stays inside the base it was taken relative to: a traversal, the
+/// base itself, and anything above it answer empty, and a kept path is
+/// slash-separated whatever the platform.
+#[test]
+fn rel_path_keeps_a_status_path_inside_its_base() {
+    let base = if cfg!(windows) { r"C:\work" } else { "/work" };
+    let inside = if cfg!(windows) {
+        r"C:\work\inside.txt"
+    } else {
+        "/work/inside.txt"
+    };
+    let outside = if cfg!(windows) {
+        r"C:\other\out.txt"
+    } else {
+        "/other/out.txt"
+    };
+    assert_eq!(rel_path(base, "a/b.txt"), "a/b.txt");
+    // A backslash is a separator only where the OS reads it as one, so a Unix
+    // file literally named `a\b.txt` keeps the name git printed.
+    let backslash = if cfg!(windows) {
+        "a/b.txt"
+    } else {
+        "a\\b.txt"
+    };
+    assert_eq!(rel_path(base, "a\\b.txt"), backslash);
+    assert_eq!(rel_path(base, "./a/../b.txt"), "b.txt");
+    assert_eq!(rel_path(base, "../out.txt"), "");
+    assert_eq!(rel_path(base, "a/../../out.txt"), "");
+    assert_eq!(rel_path(base, "."), "");
+    assert_eq!(rel_path(base, ".."), "");
+    assert_eq!(rel_path(base, "  "), "");
+    assert_eq!(rel_path(base, inside), "inside.txt");
+    assert_eq!(rel_path(base, outside), "");
+    // A leading dash is a path to this function: porcelain never prints one that
+    // way, and `safe_rel` is what refuses a caller's argument.
+    assert_eq!(rel_path(base, "-dash.txt"), "-dash.txt");
+}
+
+/// A caller-supplied operand is kept inside the tree and out of the option
+/// position before it ever reaches git.
+#[test]
+fn safe_rels_keep_operands_inside_the_tree() {
+    for bad in [
+        "",
+        "   ",
+        "-u",
+        "--output=/tmp/x",
+        "../x",
+        "/etc/passwd",
+        "a/../../x",
+        "a\0b",
+        "\0",
+    ] {
+        assert_eq!(
+            safe_rel(bad),
+            Err(ReadError::PathOutsideTree),
+            "{bad:?} names nothing inside the tree"
+        );
+    }
+    assert_eq!(safe_rel("a/b.txt").unwrap(), "a/b.txt");
+    assert_eq!(safe_rel("./a//b.txt").unwrap(), "a/b.txt");
+    assert_eq!(safe_rel("a/./b.txt").unwrap(), "a/b.txt");
+    assert_eq!(safe_rel("a\\b.txt").unwrap(), backslash_rule());
+}
+
+/// What one backslash-spelled operand becomes on the running platform: a
+/// separator on Windows, an ordinary character elsewhere.
+fn backslash_rule() -> &'static str {
+    if cfg!(windows) { "a/b.txt" } else { "a\\b.txt" }
+}
+
+#[test]
+#[cfg(unix)]
+fn a_safe_rel_traversal_out_of_a_real_tree_is_refused() {
+    let dir = scratch();
+    std::fs::create_dir_all(dir.path().join("sub")).expect("create sub");
+    assert_eq!(
+        safe_rel("sub/../../escape"),
+        Err(ReadError::PathOutsideTree)
+    );
+    assert_eq!(safe_rel("sub/inside").unwrap(), "sub/inside");
+}
+
+/// One path's diff is bounded, and the bound is stated on the answer.
+#[test]
+fn the_diff_cap_is_stated_and_applied() {
+    assert_eq!(MAX_DIFF_BYTES, 512 << 10);
+    let long = "x".repeat(MAX_DIFF_BYTES + 1024);
+    assert!(long.len() > MAX_DIFF_BYTES);
+    assert_eq!(take_bytes(&long, MAX_DIFF_BYTES).len(), MAX_DIFF_BYTES);
+    // A cut that lands inside a character keeps the answer valid text.
+    let text = "é".repeat(400);
+    let cut = take_bytes(&text, 101);
+    assert!(cut.len() <= 101 && text.starts_with(&cut), "{cut:?}");
+}
+
+/// A commit id is 7 to 64 hex digits — the shape that also keeps a caller's text
+/// from ever reaching an option position.
+#[test]
+fn commit_ids_are_checked_structurally() {
+    assert!(valid_commit_id("0123456"));
+    assert!(valid_commit_id(&"a".repeat(40)));
+    assert!(valid_commit_id(&"F".repeat(64)));
+    for bad in ["", "012345", &"a".repeat(65), "--output=x", "HEAD", "deadbeef\0tail", "012345g"] {
+        assert!(!valid_commit_id(bad), "{bad:?} is no id");
+    }
+}
+
+/// The two commit refusals are different facts with different identities: text
+/// that is not an id at all, and a well-formed id naming nothing in this repo.
+#[test]
+fn a_live_git_answers_a_bad_commit_and_an_absent_one_differently() {
+    let Some(fx) = Fixture::new(&[]) else {
+        eprintln!("skipping: git is not installed");
+        return;
+    };
+    assert_eq!(
+        commit_files(&fx.repo, "not-a-sha", None).unwrap_err(),
+        CommitError::BadCommit
+    );
+    assert_eq!(
+        commit_files(&fx.repo, "--output=x", None).unwrap_err(),
+        CommitError::BadCommit,
+        "an option never reaches git"
+    );
+    assert_eq!(
+        commit_files(&fx.repo, "0000000000000000000000000000000000000000", None).unwrap_err(),
+        CommitError::NoSuchCommit,
+        "git answered and found nothing"
+    );
+    assert_eq!(
+        commit_diff(&fx.repo, "000000000000000000000000000000000000000", "file.txt", None).unwrap_err(),
+        CommitError::NoSuchCommit
+    );
+}
+
+/// A git stopped by its deadline says nothing about the repository, so it is never
+/// answered as a commit that does not exist.
+#[test]
+fn a_live_git_stopped_by_its_deadline_is_not_a_missing_commit() {
+    let Some(fx) = Fixture::new(&[]) else {
+        eprintln!("skipping: git is not installed");
+        return;
+    };
+    let head = head_id(&fx);
+    let expired = Instant::now() - Duration::from_millis(1);
+    let err = commit_files(&fx.repo, &head, Some(expired)).unwrap_err();
+    assert!(
+        matches!(err, CommitError::Git(GitError::Unavailable(_))),
+        "a stopped git is not a refusal: {err:?}"
+    );
+}
+
+#[test]
+fn a_live_git_lists_a_commit_with_its_files_and_counts() {
+    let Some(fx) = Fixture::new(&[]) else {
+        eprintln!("skipping: git is not installed");
+        return;
+    };
+    std::fs::write(
+        std::path::Path::new(&fx.root).join("file.txt"),
+        "one\ntwo\n",
+    )
+    .expect("write");
+    run_git_in(&fx.root, &["add", "-A"]);
+    run_git_in(&fx.root, &["commit", "--quiet", "-m", "second"]);
+    let id = head_id(&fx);
+    let (files, truncated, ok) = commit_files(&fx.repo, &id, None).expect("the commit is readable");
+    assert!(ok, "the workspace is a repository");
+    assert!(!truncated, "one file is under the ceiling");
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert_eq!(files[0].path, "file.txt");
+    assert_eq!(files[0].status, "M");
+    assert_eq!((files[0].insertions, files[0].deletions), (Some(1), Some(1)));
+    let (text, truncated) = commit_diff(&fx.repo, &id, "file.txt", None).expect("the diff reads");
+    assert!(!truncated);
+    assert!(text.contains("-content") && text.contains("+two"), "{text}");
+    assert_eq!(
+        commit_diff(&fx.repo, &id, "../escape", None).unwrap_err(),
+        CommitError::PathOutsideTree,
+        "a commit diff cannot be aimed outside the tree"
+    );
+}
+
+/// A root commit has no first parent, so it is measured against the empty tree
+/// rather than answered as nothing.
+#[test]
+fn a_live_git_lists_what_a_root_commit_added() {
+    let Some(fx) = Fixture::new(&[]) else {
+        eprintln!("skipping: git is not installed");
+        return;
+    };
+    let id = head_id(&fx);
+    let (files, truncated, ok) = commit_files(&fx.repo, &id, None).expect("readable");
+    assert!(ok && !truncated);
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert_eq!((files[0].path.as_str(), files[0].status.as_str()), ("file.txt", "A"));
+    assert_eq!(files[0].insertions, Some(1));
+}
+
+#[test]
+fn a_live_git_lists_the_working_tree_changes_with_counts() {
+    let Some(fx) = Fixture::new(&[]) else {
+        eprintln!("skipping: git is not installed");
+        return;
+    };
+    std::fs::write(
+        std::path::Path::new(&fx.root).join("file.txt"),
+        "one\ntwo\n",
+    )
+    .expect("write");
+    std::fs::write(
+        std::path::Path::new(&fx.root).join("fresh.txt"),
+        "a\nb\nc\n",
+    )
+    .expect("write");
+    let (changes, ok) = status(&fx.repo, None).expect("the tree answered");
+    assert!(ok, "the workspace is a repository");
+    let rows: Vec<(&str, &str, Option<i64>)> = changes
+        .iter()
+        .map(|c| (c.path.as_str(), c.status.as_str(), c.insertions))
+        .collect();
+    assert!(rows.contains(&("file.txt", "M", Some(2))), "{rows:?}");
+    assert!(
+        rows.contains(&("fresh.txt", "??", Some(3))),
+        "an untracked file's whole length is the addition: {rows:?}"
+    );
+    assert!(
+        !rows.iter().any(|(path, _, _)| path.contains(".git")),
+        "an administrative directory is no change: {rows:?}"
+    );
+    // An unresolved identity is the absence of a repository, not a failure.
+    assert_eq!(status(&Repo::default(), None).expect("nothing asked").1, false);
+}
+
+/// A rename is one row with the source beside it, and the counts ride the new name.
+#[test]
+fn a_live_git_reads_a_rename_as_one_change_with_its_source() {
+    let Some(fx) = Fixture::new(&[]) else {
+        eprintln!("skipping: git is not installed");
+        return;
+    };
+    std::fs::rename(
+        std::path::Path::new(&fx.root).join("file.txt"),
+        std::path::Path::new(&fx.root).join("renamed.txt"),
+    )
+    .expect("rename");
+    run_git_in(&fx.root, &["add", "-A"]);
+    let (changes, ok) = status(&fx.repo, None).expect("the tree answered");
+    assert!(ok);
+    let row = changes
+        .iter()
+        .find(|c| c.status.contains('R'))
+        .unwrap_or_else(|| panic!("no rename row in {changes:?}"));
+    assert_eq!(row.path, "renamed.txt");
+    assert_eq!(row.old_path, "file.txt");
+    assert_eq!(
+        status(&fx.repo.top(), None).expect("the work tree answered").0.len(),
+        changes.len(),
+        "asking from the root is the same answer"
+    );
+}
+
+#[test]
+fn a_live_git_diffs_an_untracked_and_a_tracked_file_differently() {
+    let Some(fx) = Fixture::new(&[]) else {
+        eprintln!("skipping: git is not installed");
+        return;
+    };
+    std::fs::write(
+        std::path::Path::new(&fx.root).join("file.txt"),
+        "one\ntwo\n",
+    )
+    .expect("write");
+    let (text, truncated) = diff(&fx.repo, "file.txt", None).expect("tracked diff");
+    assert!(!truncated);
+    assert!(text.contains("-content") && text.contains("+two"), "{text}");
+    std::fs::write(
+        std::path::Path::new(&fx.root).join("fresh.txt"),
+        "brand new\n",
+    )
+    .expect("write");
+    let (text, truncated) = diff(&fx.repo, "fresh.txt", None).expect("untracked diff");
+    assert!(!truncated);
+    assert!(
+        text.contains("+brand new"),
+        "an untracked file diffs against the null device: {text}"
+    );
+    for bad in ["../escape", "-u", "/etc/passwd", ""] {
+        assert_eq!(
+            diff(&fx.repo, bad, None).unwrap_err(),
+            ReadError::PathOutsideTree,
+            "{bad:?} is a bad request, not a broken repository"
+        );
+    }
+}
+
+/// A big generated file is capped and the cap is said, so a panel cannot be
+/// filled by one path and a reader is not shown a half-truth.
+#[test]
+fn a_live_git_caps_one_diff_and_says_so() {
+    let Some(fx) = Fixture::new(&[]) else {
+        eprintln!("skipping: git is not installed");
+        return;
+    };
+    let body = "line of generated text\n".repeat(MAX_DIFF_BYTES / 24 + 64);
+    std::fs::write(std::path::Path::new(&fx.root).join("file.txt"), &body).expect("write big");
+    let (text, truncated) = diff(&fx.repo, "file.txt", None).expect("the diff is readable");
+    assert!(truncated, "the panel is told the answer is not whole");
+    assert!(text.len() <= MAX_DIFF_BYTES, "{} bytes", text.len());
+}
+
+/// A commit's file list comes from the `-z` name-status payload: one status letter
+/// per path, a rename spending two fields on its paths, and the numstat counts
+/// riding the destination name.
+#[test]
+fn name_status_z_records_are_decoded_with_their_counts() {
+    let mut stat = std::collections::HashMap::new();
+    stat.insert(
+        "src/new.go".to_owned(),
+        super::status::Numstat { added: Some(4), removed: Some(1) },
+    );
+    stat.insert(
+        "img.png".to_owned(),
+        super::status::Numstat { added: None, removed: None },
+    );
+    let raw = b"M\0README.md\0D\0img.png\0R100\0src/old.go\0src/new.go\0";
+    let (files, truncated) = parse_name_status_z(raw, &stat);
+    assert!(!truncated);
+    let rows: Vec<(&str, &str, &str, Option<i64>)> = files
+        .iter()
+        .map(|f| (f.status.as_str(), f.path.as_str(), f.old_path.as_str(), f.insertions))
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            ("M", "README.md", "", None),
+            ("D", "img.png", "", None),
+            ("R", "src/new.go", "src/old.go", Some(4)),
+        ],
+        "a rename is one row filed under its destination"
+    );
+}
+
+/// A record cut in the middle is dropped rather than half-read: the payload ends
+/// where its last complete pair does.
+#[test]
+fn a_name_status_record_cut_in_the_middle_ends_the_list() {
+    let empty = std::collections::HashMap::new();
+    let (files, truncated) = parse_name_status_z(b"M\0kept.go\0R100\0lost.go\0", &empty);
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert!(!truncated, "a short tail is not the ceiling");
+    assert!(parse_name_status_z(b"", &empty).0.is_empty());
+    assert!(parse_name_status_z(b"\0\0", &empty).0.is_empty());
+}
+
+/// The ceiling is a stated truncation, not a silently shorter list.
+#[test]
+fn the_commit_file_ceiling_is_stated() {
+    assert_eq!(MAX_COMMIT_FILES, 500);
+    let mut raw = Vec::new();
+    for i in 0..MAX_COMMIT_FILES + 1 {
+        raw.extend_from_slice(format!("M\0file{i}.txt\0").as_bytes());
+    }
+    let (files, truncated) = parse_name_status_z(&raw, &std::collections::HashMap::new());
+    assert_eq!(files.len(), MAX_COMMIT_FILES);
+    assert!(truncated, "a list cut at the ceiling says so");
+}
+
+/// One branch record is the name, the HEAD marker, and the work tree holding it:
+/// the workspace's own tree is no blocker, a branch nobody else holds carries no
+/// work tree, and a row without its HEAD field is not a branch.
+#[test]
+fn branch_records_are_decoded_by_value() {
+    let raw = b"main\0*\0/work\ncode\0 \0/elsewhere\nplain\0 \0\nbroken\n\n";
+    let list = parse_refs(raw, "/work");
+    let rows: Vec<(&str, bool, &str)> = list
+        .iter()
+        .map(|b| (b.name.as_str(), b.current, b.worktree.as_str()))
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            ("main", true, ""),
+            ("code", false, "/elsewhere"),
+            ("plain", false, ""),
+        ],
+        "the tree the list was read from never blocks itself"
+    );
+}
+
+/// The bound past which an untracked file's line count is not worth the read.
+#[test]
+fn an_untracked_count_stops_being_worth_reading() {
+    assert_eq!(NEW_FILE_COUNT_LIMIT, 2 << 20);
+}
+
+#[test]
+fn a_live_git_branch_list_marks_the_current_one() {
+    let Some(fx) = Fixture::new(&[]) else {
+        eprintln!("skipping: git is not installed");
+        return;
+    };
+    run_git_in(&fx.root, &["branch", "second"]);
+    let (list, ok) = branches(&fx.repo, None).expect("refs read");
+    assert!(ok);
+    let rows: Vec<(&str, bool)> = list.iter().map(|b| (b.name.as_str(), b.current)).collect();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows.iter().filter(|(_, current)| *current).count(), 1, "{rows:?}");
+    assert!(rows.iter().any(|(name, _)| *name == "second"));
+    assert!(
+        list.iter().all(|b| b.worktree.is_empty()),
+        "the workspace's own tree is no blocker: {list:?}"
+    );
+    assert!(!branches(&Repo::default(), None).expect("nothing asked").1);
+}
+
+#[test]
+fn a_live_git_names_a_repository_by_its_work_tree_and_branch() {
+    let Some(fx) = Fixture::new(&[]) else {
+        eprintln!("skipping: git is not installed");
+        return;
+    };
+    let (info, ok) = identity(&fx.repo, None);
+    assert!(ok, "the workspace is a repository");
+    let name = std::path::Path::new(&fx.root)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .expect("a named folder");
+    assert_eq!(info.name, name, "{info:?}");
+    assert!(!info.branch.is_empty() && !info.detached, "{info:?}");
+    assert!(!identity(&Repo::default(), None).1, "no repository, no heading");
+}
+
+/// The workspace itself is the only repository when it is one: nothing inside it is
+/// looked for, and `repo=` names it as the empty string.
+#[test]
+fn a_live_git_workspace_that_is_a_repository_lists_only_itself() {
+    let Some(fx) = Fixture::new(&[]) else {
+        eprintln!("skipping: git is not installed");
+        return;
+    };
+    std::fs::create_dir_all(std::path::Path::new(&fx.root).join("inner/.git")).expect("inner");
+    let listing = discover(std::path::Path::new(&fx.root), None).expect("the walk answered");
+    assert!(!listing.truncated);
+    assert_eq!(listing.repos.len(), 1, "{:?}", listing.repos);
+    assert_eq!(listing.repos[0].dir, "");
+    assert!(listing.repos[0].repo.valid());
+    assert!(listing.find("").expect("the workspace is listed").valid());
+    assert_eq!(listing.find("inner"), Err(NotListed));
+}
+
+/// Folders below a workspace that is not itself a repository are searched to the
+/// stated depth: a repository is kept and not entered, and a folder inside another
+/// work tree is not a repository of its own.
+#[test]
+fn a_live_git_finds_the_repositories_below_a_workspace() {
+    let Some(found) = nested_workspace() else {
+        eprintln!("skipping: git is not installed");
+        return;
+    };
+    let (dir, listing) = found;
+    let names: Vec<&str> = listing.repos.iter().map(|f| f.dir.as_str()).collect();
+    assert!(names.contains(&"alpha"), "{names:?}");
+    assert!(
+        names.contains(&"nested/beta"),
+        "two levels are searched: {names:?}"
+    );
+    assert!(
+        !names.iter().any(|n| n.starts_with("alpha/")),
+        "a repository is not entered looking for more: {names:?}"
+    );
+    assert!(
+        !names.iter().any(|n| n.contains(".git")),
+        "an administrative directory is no repository: {names:?}"
+    );
+    assert!(!listing.truncated, "a handful of folders is under every bound");
+    assert_eq!(names, {
+        let mut sorted = names.clone();
+        sorted.sort_unstable();
+        sorted
+    });
+    // A name the search did not find is refused, and nothing is read for it.
+    assert_eq!(listing.find("../outside"), Err(NotListed));
+    assert_eq!(listing.find("alpha/deeper"), Err(NotListed));
+    assert!(listing.find("nested/beta").expect("listed").valid());
+    drop(dir);
+}
+
+/// The bounds a search answers with are the ones the port states.
+#[test]
+fn a_search_states_its_own_bounds() {
+    assert_eq!(MAX_DEPTH, 2);
+    assert_eq!(MAX_REPOS, 24);
+    assert_eq!(MAX_WATCHED, 2000);
+}
+
+/// A cached search answers only its own workspace and is redone when the structure
+/// changes: a repository appearing is what invalidates it, not work inside one.
+#[test]
+fn a_live_git_cached_search_answers_one_workspace_and_rechecks_structure() {
+    let Some(found) = nested_workspace() else {
+        eprintln!("skipping: git is not installed");
+        return;
+    };
+    let (dir, first) = found;
+    let finder = Finder::new();
+    let again = finder.find(dir.path(), None).expect("the first search");
+    assert_eq!(again.repos.len(), first.repos.len(), "{:?}", again.repos);
+    assert_eq!(finder.runs(), 1, "the search ran once");
+    let cached = finder.find(dir.path(), None).expect("the cached answer");
+    assert_eq!(finder.runs(), 1, "a cached answer asks nothing of git");
+    assert_eq!(cached.repos.len(), again.repos.len());
+    // A repository added below the workspace changes a directory the search read.
+    let added = dir.path().join("gamma");
+    std::fs::create_dir_all(&added).expect("create gamma");
+    run_git_in(&added.to_string_lossy(), &["init", "--quiet"]);
+    let after = finder.find(dir.path(), None).expect("the search after a change");
+    assert!(
+        after.repos.iter().any(|f| f.dir == "gamma"),
+        "{:?}",
+        after.repos
+    );
+    assert_eq!(finder.runs(), 2, "the structure changed, so it ran again");
+    // Work inside a repository moves neither watched directory nor marker.
+    let notes = dir.path().join("gamma/notes.txt");
+    std::fs::write(&notes, "committed\n").expect("write");
+    run_git_in(&added.to_string_lossy(), &["add", "-A"]);
+    run_git_in(&added.to_string_lossy(), &["commit", "--quiet", "-m", "note"]);
+    let settled = finder.find(dir.path(), None).expect("the answer after a commit");
+    assert_eq!(finder.runs(), 2, "a commit is not a structure change");
+    assert_eq!(settled.repos.len(), after.repos.len());
+    // Another workspace is not answered from this one's cache.
+    let other = scratch();
+    finder.find(other.path(), None).expect("the second workspace");
+    assert_eq!(finder.runs(), 3, "a cache answers one workspace only");
+    drop(dir);
+}
+
+/// A symbolic link is not followed out of the workspace, so the repository it
+/// names is neither listed nor read.
+#[test]
+#[cfg(unix)]
+fn a_live_git_skips_a_link_out_of_the_workspace() {
+    let Some(outside) = single_repo() else {
+        eprintln!("skipping: git is not installed");
+        return;
+    };
+    let workspace = scratch();
+    std::os::unix::fs::symlink(outside.path(), workspace.path().join("linked")).expect("symlink");
+    let listing = discover(workspace.path(), None).expect("the walk answered");
+    let names: Vec<&str> = listing.repos.iter().map(|f| f.dir.as_str()).collect();
+    assert!(
+        !names.contains(&"linked"),
+        "a link is not entered as a repository: {names:?}"
+    );
+    assert_eq!(listing.find("linked"), Err(NotListed));
+    drop(outside);
+}
+
+/// A folder with no repositories answers an empty list rather than an error, so a
+/// frontend shows "no version control" instead of a failure.
+#[test]
+fn a_live_git_lists_no_repositories_for_a_plain_folder() {
+    if !super::run::git_available() {
+        eprintln!("skipping: git is not installed");
+        return;
+    }
+    let dir = scratch();
+    std::fs::create_dir_all(dir.path().join("plain")).expect("create plain");
+    std::fs::write(dir.path().join("plain/keep.txt"), "text\n").expect("write");
+    let listing = discover(dir.path(), None).expect("the walk answered");
+    assert!(listing.repos.is_empty(), "{:?}", listing.repos);
+    assert!(!listing.truncated);
+    assert_eq!(listing.find(""), Err(NotListed));
+}
+
+/// A workspace with nothing to watch keeps no answer, so a repository created
+/// afterwards is found on the next ask rather than hidden by a cache.
+#[test]
+fn a_live_git_redoes_a_search_with_nothing_to_watch() {
+    if !super::run::git_available() {
+        eprintln!("skipping: git is not installed");
+        return;
+    }
+    let dir = scratch();
+    let finder = Finder::new();
+    finder.find(dir.path(), None).expect("the first walk");
+    finder.find(dir.path(), None).expect("the second walk");
+    assert_eq!(finder.runs(), 2, "nothing was watched, so nothing is cached");
+    let repo = dir.path().join("late");
+    std::fs::create_dir_all(&repo).expect("create late");
+    run_git_in(&repo.to_string_lossy(), &["init", "--quiet"]);
+    let after = finder.find(dir.path(), None).expect("the walk after a repository appears");
+    assert!(
+        after.repos.iter().any(|f| f.dir == "late"),
+        "{:?}",
+        after.repos
+    );
+}
+
+/// The drift counts are the tree's own: a clean tree drifts by nothing, an edit
+/// moves the line counts, an untracked path is counted once and never as lines.
+#[test]
+fn a_live_git_counts_what_the_tree_has_drifted_by() {
+    let Some(fx) = Fixture::new(&[]) else {
+        eprintln!("skipping: git is not installed");
+        return;
+    };
+    let (plain, ok) = identity(&fx.repo, None);
+    assert!(ok);
+    assert_eq!(summary(&fx.repo, None).0, plain, "a clean tree is no drift");
+    std::fs::write(
+        std::path::Path::new(&fx.root).join("file.txt"),
+        "one\ntwo\n",
+    )
+    .expect("write");
+    std::fs::write(
+        std::path::Path::new(&fx.root).join("fresh.txt"),
+        "a\nb\nc\n",
+    )
+    .expect("write");
+    let (info, ok) = summary(&fx.repo, None);
+    assert!(ok);
+    assert_eq!(info.added, 2, "{info:?}");
+    assert_eq!(info.removed, 1, "{info:?}");
+    assert_eq!(info.untracked, 1, "{info:?}");
+    assert_eq!(info.name, plain.name);
+    assert_eq!(info.branch, plain.branch);
+}
+
+/// Reads HEAD of the fixture, so no test depends on which branch name this
+/// machine's `git init` chose.
+fn head_id(fx: &Fixture) -> String {
+    let out = fx.repo.run(&["rev-parse", "HEAD"], None).expect("rev-parse");
+    assert!(out.ok(), "{}", first_line(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).trim().to_ascii_lowercase()
+}
+
+/// A workspace that is not itself a repository, with folders below it: two
+/// repository tops, one of which holds a deeper repository of its own.
+fn nested_workspace() -> Option<(tempfile::TempDir, Listing)> {
+    if !super::run::git_available() {
+        return None;
+    }
+    let dir = scratch();
+    for name in ["alpha", "nested/beta"] {
+        let path = dir.path().join(name);
+        std::fs::create_dir_all(&path).expect("create workspace folder");
+        run_git_in(&path.to_string_lossy(), &["init", "--quiet"]);
+    }
+    let deep = dir.path().join("alpha/deeper");
+    std::fs::create_dir_all(&deep).expect("create deeper folder");
+    run_git_in(&deep.to_string_lossy(), &["init", "--quiet"]);
+    let listing = discover(dir.path(), None).ok()?;
+    Some((dir, listing))
+}
+
+/// One repository of its own, as the outside target of the link test.
+fn single_repo() -> Option<tempfile::TempDir> {
+    if !super::run::git_available() {
+        return None;
+    }
+    let dir = scratch();
+    run_git_in(&dir.path().to_string_lossy(), &["init", "--quiet"]);
+    Some(dir)
+}
