@@ -31,37 +31,31 @@ use super::session_removal::{SessionRemovalGuard, try_acquire_session_removal_gu
 
 /// Grace period a recovery branch must stay idle before the reclaim
 /// scan may collect it (Go: `RecoveryGCGracePeriod`).
-#[allow(dead_code)] // wired by the reclaim scan (SESS-039)
 pub const RECOVERY_GC_GRACE_PERIOD: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Shorter grace applied to scans triggered at startup (Go:
 /// `RecoveryGCStartupGracePeriod`).
-#[allow(dead_code)] // wired by the reclaim scan (SESS-039)
+#[allow(dead_code)] // Go sweeps at boot with this grace; this tree has no boot sweep yet
 pub const RECOVERY_GC_STARTUP_GRACE_PERIOD: Duration = Duration::from_secs(15 * 60);
 
 /// Directory holding trashed recovery sessions inside a sessions
 /// directory (Go: `recoveryTrashDir`).
-#[allow(dead_code)] // wired by the trash pipeline (SESS-040)
 pub const RECOVERY_TRASH_DIR: &str = ".trash";
 
 /// Name of the per-item trash metadata file (Go:
 /// `recoveryTrashMetaFile`).
-#[allow(dead_code)] // wired by the trash pipeline (SESS-040)
 pub const RECOVERY_TRASH_META_FILE: &str = ".trash-meta.json";
 
 /// Prefix every recovery-trash operation carries in logs (Go:
 /// `recoveryTrashOperationPrefix`).
-#[allow(dead_code)] // wired by the trash pipeline (SESS-040)
 pub const RECOVERY_TRASH_OPERATION_PREFIX: &str = "recovery-trash:";
 
 /// Pending-move marker written before the artifacts move (Go:
 /// `recoveryTrashPendingFile`).
-#[allow(dead_code)] // wired by the trash pipeline (SESS-040)
 pub const RECOVERY_TRASH_PENDING_FILE: &str = ".recovery-trash-pending.json";
 
 /// Staging directory prefix for in-progress trashes (Go:
 /// `recoveryTrashStagingPrefix`).
-#[allow(dead_code)] // wired by the trash pipeline (SESS-040)
 pub const RECOVERY_TRASH_STAGING_PREFIX: &str = ".recovery-trash-staging-";
 
 /// Sentinel error text when a guard proves a branch uncovered (Go:
