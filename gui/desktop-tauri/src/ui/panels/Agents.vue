@@ -12,6 +12,7 @@ export interface AgentsPanelProps {
 import { computed, onUnmounted, ref, watch } from "vue";
 import { t } from "../../i18n";
 import { elapsed } from "../../i18n/format";
+import { reason } from "../../i18n/kernel";
 import type { SubagentRun, SubagentState } from "../../port/subagent";
 import type { ProcessEntry } from "../../port/process";
 import { delegateStateLabel } from "../delegation";
@@ -47,7 +48,7 @@ const read = () => {
       // A pane that is not the session's own is refused this list, and saying so
       // as an empty panel would claim "nothing is running" — a different answer.
       // The poll stops because the refusal will not change by itself.
-      failed.value = e instanceof Error ? e.message : String(e);
+      failed.value = reason(e);
       props.onError(e);
     });
 };

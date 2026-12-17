@@ -20,6 +20,7 @@ export const surfaceKey = (s: { pluginId: string; surfaceId: string }) => `${s.p
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { t } from "../../i18n";
+import { reason } from "../../i18n/kernel";
 import type { ExtensionSurface } from "../../port/wire";
 import SlottedView from "../SlottedView.vue";
 
@@ -46,7 +47,7 @@ const read = () => {
       note.value = "";
     })
     .catch((e: unknown) => {
-      note.value = e instanceof Error ? e.message : String(e);
+      note.value = reason(e);
       props.onError(e);
     });
 };
@@ -81,7 +82,9 @@ const invoke = (name: string) => {
       <span class="c">{{ total }}</span>
     </div>
     <p v-if="note" class="ctxnote" role="alert">{{ note }}</p>
-    <p v-if="incomplete" class="ctxnote">{{ t("ext.n_more_are_not_listed", { n: "" }) }}</p>
+    <!-- The kernel's replay says a surface frame was refused, never how many, so
+         this is the count-free wording the pane's own replay read already uses. -->
+    <p v-if="incomplete" class="ctxnote">{{ t("chat.some_extension_surfaces_may_not") }}</p>
 
     <div v-for="v in views" :key="surfaceKey(v)" class="extpanel">
       <SlottedView :ext="v" :on-action="invoke" :on-move="() => onOpenSettings?.('extensions')" />
