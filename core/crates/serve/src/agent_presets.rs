@@ -130,7 +130,7 @@ fn preset_refusal(refusal: AgentPresetRefusal) -> Response {
     }
 }
 
-fn refused(status: StatusCode, code: &str, detail: &str) -> Response {
+fn refused(status: StatusCode, code: &'static str, detail: &str) -> Response {
     refuse_response(status, &Reason::new(code, detail))
 }
 
