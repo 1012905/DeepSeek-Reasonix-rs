@@ -47,7 +47,7 @@ impl GuardStatus {
 }
 
 /// `GET /guard`: the guard verdict for the router's data root.
-pub async fn get_guard(State(state): State<crate::router::RouterState>) -> Response {
+pub(crate) async fn get_guard(State(state): State<crate::router::RouterState>) -> Response {
     crate::router::write_json(&GuardStatus::assess(&state.config_binding))
 }
 
