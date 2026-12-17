@@ -213,7 +213,9 @@ fn path_within_root(root: &Path, path: &Path) -> bool {
 /// Saves `cfg` to the user config at `resolved`, routing through the
 /// save-by-patch preserve path (CONFIG-030, `preserve.rs`). The chosen body is
 /// written atomically; a body that will not load leaves the file unchanged.
-pub fn save_user_config(
+/// Crate-internal: `Config::save_to_in` is the path that decides whether a save
+/// may overwrite its source, and a caller that skips it writes unguarded.
+pub(crate) fn save_user_config(
     cfg: &crate::model::Config,
     logical: &Path,
     resolved: &Path,

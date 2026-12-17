@@ -40,7 +40,7 @@ use crate::write::write_config_file_resolved;
 type Tree = Map<String, Value>;
 
 /// Why a user-scope save was refused (`preserve.go renderLoadError`).
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum PreserveError {
     /// The rendered settings do not load; the hand-written file is left
