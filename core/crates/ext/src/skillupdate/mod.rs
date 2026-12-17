@@ -316,8 +316,9 @@ fn mkdir_temp(dir: &Path, prefix: &str) -> io::Result<PathBuf> {
 }
 
 /// Writes one file the way an install does: new, with ordinary permissions and
-/// the executable bit kept (Go `skillupdate.materialise`).
-fn materialise(file: &File, dst: &Path) -> io::Result<()> {
+/// the executable bit kept (Go `skillupdate.materialise`). An install of a local
+/// folder writes its files through the same step.
+pub(crate) fn materialise(file: &File, dst: &Path) -> io::Result<()> {
     if let Some(parent) = dst.parent() {
         reasonix_core::fileutil::mkdir_all_mode(parent, 0o755)?;
     }

@@ -11,6 +11,7 @@
 //! whose target only the store can name.
 
 mod frontmatter;
+pub mod install;
 mod removal;
 mod source;
 
