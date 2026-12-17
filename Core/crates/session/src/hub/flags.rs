@@ -11,8 +11,10 @@
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
-use reasonix_state::sessionstore::auto_archive::pin_sessions;
+use reasonix_state::sessionstore::auto_archive::{archive_inactive_sessions, pin_sessions};
 use reasonix_state::sessionstore::branch::{BranchMetaError, branch_id, set_session_pinned};
 use reasonix_state::sessionstore::cleanup_pending::clear_cleanup_pending;
 use reasonix_state::sessionstore::composition_archive::export_native_archive;
@@ -140,8 +142,62 @@ impl Hub {
                 paths.len(),
                 store_messages(&failures)
             );
+            return paths.len() - failures.len();
         }
-        paths.len() - failures.len()
+        // Go sets `pinsSynced` only after the store took the report: a pin it
+        // could not write is a pin this process does not have, and the sweep
+        // that cannot say what the user wanted kept archives nothing.
+        self.pins_synced.store(true, Ordering::Release);
+        paths.len()
+    }
+
+    /// Whether a window has reported its pins, which is the only thing that
+    /// lets an idle sweep archive anything (Go `pinsSynced`).
+    pub fn pins_synced(&self) -> bool {
+        self.pins_synced.load(Ordering::Acquire)
+    }
+
+    /// Archives conversations idle past `idle` under every workspace this hub
+    /// lists (Go `Controller.ArchiveInactiveSessions`). Zero `idle` is the
+    /// setting being off, and nothing is walked; an unreported pin list is the
+    /// same answer, since the kernel cannot tell what the user wanted kept.
+    /// Returns how many transcripts moved.
+    ///
+    /// Go holds the one conversation its controller has open. A hub publishes
+    /// many runtimes, so the hold covers each session an open runtime writes —
+    /// strictly the wider keep, never a narrower one.
+    pub fn archive_inactive_sessions(&self, idle: Duration) -> usize {
+        if idle.is_zero() || !self.pins_synced() {
+            return 0;
+        }
+        let inputs = self.paths.tree_inputs();
+        let held = self.open_session_paths();
+        let now = CreatedAt::now();
+        let mut archived = 0;
+        for root in remembered_roots(&inputs) {
+            let dir = session_dir_for(&inputs.state_root, &root.dir);
+            let report = archive_inactive_sessions(
+                &dir,
+                now,
+                idle,
+                Some(&|path: &Path| {
+                    held.contains(&canonical_session_path(&path.to_string_lossy()))
+                }),
+                None,
+            );
+            if !report.failures.is_empty() {
+                tracing::warn!(
+                    "hub: idle sweep incomplete under {}: {}",
+                    dir.display(),
+                    store_messages(&report.failures)
+                );
+            }
+            archived += report.archived;
+        }
+        if archived > 0 {
+            tracing::info!("hub: archived {archived} inactive conversations");
+        }
+        archived
     }
 
     /// Hands the shell the bytes of a listed conversation (Go

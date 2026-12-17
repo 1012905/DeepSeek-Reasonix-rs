@@ -1019,6 +1019,25 @@ fn render_passthrough_table(out: &mut String, name: &str, table: &BTreeMap<Strin
 /// `[network]` (model.rs NetworkSection): the nameservers, the DoH endpoint,
 /// and the proxy the config carries. Written only when the config differs from
 /// the defaults, like every other delta section.
+/// `[auto_archive]` (`auto_archive.go:54-62`): written only once the user has
+/// said something, and the period is the resolved one, so a hand-edited value
+/// past the limit is written back held at it.
+fn render_auto_archive_section(out: &mut String, c: &Config) {
+    if c.auto_archive == crate::auto_archive::AutoArchiveSection::default() {
+        return;
+    }
+    out.push_str("[auto_archive]\n");
+    out.push_str(&format!(
+        "enabled = {}   # archive conversations idle for `days`; reversible, default off\n",
+        c.auto_archive.enabled
+    ));
+    out.push_str(&format!(
+        "days = {}   # idle days before a conversation is archived\n",
+        c.auto_archive_days()
+    ));
+    out.push('\n');
+}
+
 fn render_network_config(
     out: &mut String,
     c: &crate::network::NetworkSection,
@@ -1329,6 +1348,13 @@ pub fn render_toml_for_scope(
     render_passthrough_table(&mut out, "bot", &c.bot);
 
     render_memory_config(&mut out, &c.memory);
+
+    // `[auto_archive]` is user-global (render.go:83-85): a project file never
+    // renders it, so a repository cannot hide the user's conversations by
+    // saving one back.
+    if !matches!(scope, RenderScope::Project) {
+        render_auto_archive_section(&mut out, c);
+    }
 
     // `[network]` is user-global: a resolver the user chose applies to every
     // project, and the import must be able to write back what it read.
@@ -1724,6 +1750,37 @@ mod tests {
         assert_eq!(RenderScope::parse("USER"), RenderScope::User);
         assert_eq!(RenderScope::parse("project"), RenderScope::Project);
         assert_eq!(RenderScope::parse("remote"), RenderScope::Full);
+    }
+
+    /// The auto-archive pane's write is only real if the file it renders
+    /// decodes back to the same section: an unrendered family answers a pane
+    /// that contradicts itself on the next read.
+    #[test]
+    fn the_auto_archive_section_round_trips_through_the_user_body() {
+        let mut config = Config::builtin_defaults();
+        config
+            .set_auto_archive(true, 0)
+            .expect("the default period is accepted");
+        let body = render_toml_for_scope(&config, RenderScope::User, "C:/u/reasonix.toml");
+        let document: toml::Value = toml::from_str(&body).expect("rendered body parses");
+        let section = document
+            .get("auto_archive")
+            .and_then(toml::Value::as_table)
+            .expect("the section is written");
+        assert_eq!(section.get("enabled").and_then(toml::Value::as_bool), Some(true));
+        assert_eq!(section.get("days").and_then(toml::Value::as_integer), Some(30));
+
+        let untouched = Config::builtin_defaults();
+        assert!(
+            !render_toml_for_scope(&untouched, RenderScope::User, "C:/u/reasonix.toml")
+                .contains("[auto_archive]"),
+            "an unsaid section stays out of the file"
+        );
+        assert!(
+            !render_toml_for_scope(&config, RenderScope::Project, "C:/w/reasonix.toml")
+                .contains("[auto_archive]"),
+            "a project body never carries the user's archiving choice"
+        );
     }
 
     #[test]

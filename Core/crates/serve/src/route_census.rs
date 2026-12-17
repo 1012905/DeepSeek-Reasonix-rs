@@ -861,6 +861,11 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["POST"],
         path: "/update/health",
     },
+    CensusEntry {
+        family: "auto_archive",
+        methods: &["GET", "POST"],
+        path: "/auto-archive",
+    },
 ];
 
 /// Whether the census declares this method on this path. A caller that holds a
@@ -969,12 +974,13 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: twenty-five families, one hundred
-        // fifty-five mounted registrations, each number the sum of the vec
+        // The matrix this wave freezes: twenty-six families, one hundred
+        // fifty-six mounted registrations, each number the sum of the vec
         // below. New families land here as their runtime slices do.
         assert_eq!(
             counts,
             vec![
+                ("auto_archive", 1),
                 ("boundary", 7),
                 ("commands", 7),
                 ("events", 2),

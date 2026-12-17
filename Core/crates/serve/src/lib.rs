@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 pub(crate) mod agent_presets;
+pub(crate) mod auto_archive;
 pub mod appearance;
 pub mod auth;
 pub mod balance;

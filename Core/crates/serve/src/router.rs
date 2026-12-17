@@ -360,6 +360,7 @@ pub(crate) fn build_router_with_auth(
     routes = routes.merge(crate::machine_settings::machine_settings_routes());
     routes = routes.merge(crate::network::network_routes());
     routes = routes.merge(crate::boundary::boundary_routes());
+    routes = routes.merge(crate::auto_archive::auto_archive_routes());
     routes = routes.merge(crate::config_import::config_import_routes());
     routes = routes.merge(crate::machine::machine_routes());
     routes = routes.merge(crate::studio_logs::studio_logs_routes());
