@@ -1,8 +1,10 @@
-//! The session-tree flag family against the production router (HOST-056): the
-//! pin, the viewed mark, the archive flag and the pin replay the Studio window
-//! drives, each success answering 204 with no body (`port/hub.ts` posts them as
-//! `post<void>`) and each refusal carrying one dotted code. Nothing here needs a
-//! provider: the seam is sidecar I/O.
+//! The session-tree flag family against the production router (HOST-056,
+//! HOST-071): the pin, the viewed mark, the archive flag, the transcript
+//! export and the pin replay the Studio window drives. Each flag success
+//! answers 204 with no body (`port/hub.ts` posts them as `post<void>`), the
+//! export answers 200 with the `{name, content}` the save dialog is handed,
+//! and every refusal carries one dotted code. Nothing here needs a provider:
+//! the seam is sidecar and transcript I/O.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -202,6 +204,20 @@ fn meta(fix: &Surface) -> Option<reasonix_state::sessionstore::branch::BranchMet
         .expect("the sidecar reads")
 }
 
+/// Re-seeds the fixture's transcript through the store's own writer, which is
+/// what makes `LoadSession` — run by the export seam before it hands anything
+/// back — accept it. `bound` attaches the composition the archive swap reads.
+fn rewrite(fix: &Surface, body: &str, bound: bool) {
+    std::fs::remove_file(&fix.transcript).expect("the seeded transcript goes first");
+    let session = reasonix_state::sessionstore::session::Session::new(body);
+    if bound {
+        session.bind_composition(&reasonix_contract::agentcomposition::Binding::default());
+    }
+    session
+        .save(&fix.transcript.to_string_lossy())
+        .expect("the transcript saves");
+}
+
 fn path_value(fix: &Surface) -> String {
     fix.transcript.to_string_lossy().into_owned()
 }
@@ -328,6 +344,22 @@ async fn an_unlisted_transcript_is_refused_outside_the_workspace() {
     }
     let (status, json) = post(
         &fix,
+        "/tree/sessions/export",
+        serde_json::json!({ "path": foreign }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "export answered {status}");
+    assert_eq!(
+        json["code"],
+        reasonix_serve::refuse::SESSION_OUTSIDE_WORKSPACE
+    );
+    assert_eq!(
+        std::fs::read_to_string(&foreign).expect("the foreign transcript reads"),
+        "{\"role\":\"user\",\"content\":\"elsewhere\"}\n",
+        "a refused export must leave the file it would not read as it was"
+    );
+    let (status, json) = post(
+        &fix,
         "/tree/sessions/archive",
         serde_json::json!({ "path": foreign, "archived": true }),
     )
@@ -356,6 +388,10 @@ async fn a_name_that_is_not_a_transcript_is_refused_as_a_bad_path() {
             "/tree/sessions/archive",
             serde_json::json!({ "path": sidecar, "archived": true }),
         ),
+        (
+            "/tree/sessions/export",
+            serde_json::json!({ "path": sidecar }),
+        ),
     ] {
         let (status, json) = post(&fix, route, body).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{route} answered {status}");
@@ -371,6 +407,7 @@ async fn a_malformed_body_answers_the_same_refusal_as_the_sibling_routes() {
         "/tree/sessions/viewed",
         "/tree/sessions/archive",
         "/tree/sessions/pins",
+        "/tree/sessions/export",
     ] {
         let request = Request::builder()
             .method(Method::POST)
@@ -400,6 +437,111 @@ async fn a_malformed_body_answers_the_same_refusal_as_the_sibling_routes() {
             "{route} wrote a sidecar for a body it refused"
         );
     }
+}
+
+#[tokio::test]
+async fn exporting_a_listed_conversation_answers_200_with_its_own_bytes() {
+    let fix = surface(".tree-flags-export");
+    rewrite(&fix, "a saved turn", false);
+    let (status, json) = post(
+        &fix,
+        "/tree/sessions/export",
+        serde_json::json!({ "path": path_value(&fix) }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "export answered {status}");
+    assert_eq!(json["name"], "20261117-120000.000000000-model");
+    assert_eq!(
+        json["content"].as_str().expect("content is a string"),
+        std::fs::read_to_string(&fix.transcript).expect("the transcript reads")
+    );
+}
+
+#[tokio::test]
+async fn a_composition_bound_conversation_exports_the_native_archive() {
+    let fix = surface(".tree-flags-export-bound");
+    rewrite(&fix, "the stable prefix", true);
+    let (status, json) = post(
+        &fix,
+        "/tree/sessions/export",
+        serde_json::json!({ "path": path_value(&fix) }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "export answered {status}");
+    let content = json["content"].as_str().expect("content is a string");
+    assert_ne!(
+        content,
+        std::fs::read_to_string(&fix.transcript).expect("the transcript reads"),
+        "a bound session must not export the transcript it holds"
+    );
+    let envelope: serde_json::Value =
+        serde_json::from_str(content).expect("the archive is one JSON document");
+    assert_eq!(envelope["format"], "reasonix-native-session");
+}
+
+#[tokio::test]
+async fn an_undecodable_checkpoint_byte_reaches_the_window_as_replacement_text() {
+    let fix = surface(".tree-flags-export-lossy");
+    rewrite(&fix, "a saved turn", false);
+    std::fs::write(
+        &fix.transcript,
+        [
+            b"{\"role\":\"user\",\"content\":\"".as_slice(),
+            b"\xff bad",
+            b"\"}\n",
+        ]
+        .concat(),
+    )
+    .expect("a transcript holding an undecodable byte");
+    let (status, json) = post(
+        &fix,
+        "/tree/sessions/export",
+        serde_json::json!({ "path": path_value(&fix) }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "Go's string(content) is lossy, so an undecodable byte is never a 500"
+    );
+    assert_eq!(
+        json["content"],
+        "{\"role\":\"user\",\"content\":\"\u{fffd} bad\"}\n"
+    );
+}
+
+#[tokio::test]
+async fn exporting_a_directory_in_the_transcript_slot_is_refused_outside_the_workspace() {
+    let fix = surface(".tree-flags-export-dir");
+    let slot = session_dir_for(&fix.state_root, &fix.workspace)
+        .join("20261117-120001.000000000-dir.jsonl");
+    std::fs::create_dir(&slot).expect("a directory in the slot");
+    let (status, json) = post(
+        &fix,
+        "/tree/sessions/export",
+        serde_json::json!({ "path": slot.to_string_lossy() }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        json["code"],
+        reasonix_serve::refuse::SESSION_OUTSIDE_WORKSPACE
+    );
+}
+
+#[tokio::test]
+async fn a_path_whose_base_is_a_parent_directory_is_refused_as_a_bad_path() {
+    let fix = surface(".tree-flags-export-parent");
+    let dir = session_dir_for(&fix.state_root, &fix.workspace);
+    let up = dir.join(std::path::MAIN_SEPARATOR_STR).join("..");
+    let (status, json) = post(
+        &fix,
+        "/tree/sessions/export",
+        serde_json::json!({ "path": up.to_string_lossy() }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(json["code"], reasonix_serve::refuse::SESSION_BAD_PATH);
 }
 
 #[tokio::test]
@@ -465,7 +607,11 @@ async fn a_held_and_unprovable_session_refuses_the_archive_as_running() {
 #[tokio::test]
 async fn a_wrong_method_on_a_flag_route_answers_the_typed_405() {
     let fix = surface(".tree-flags-method");
-    for route in ["/tree/sessions/pin", "/tree/sessions/pins"] {
+    for route in [
+        "/tree/sessions/pin",
+        "/tree/sessions/pins",
+        "/tree/sessions/export",
+    ] {
         let (status, headers, _) = call(&fix, Method::GET, route, None).await;
         assert_eq!(
             status,

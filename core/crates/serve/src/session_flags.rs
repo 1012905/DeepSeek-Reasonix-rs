@@ -1,14 +1,15 @@
-//! The four session-tree write routes the desktop window drives (Go
-//! `hub_tree.go::pinSession`/`archiveSession`/`syncPins`,
+//! The five session-tree write routes the desktop window drives (Go
+//! `hub_tree.go::pinSession`/`archiveSession`/`syncPins`/`exportSession`,
 //! `hub_viewed.go::markSessionViewed`).
 //!
 //! Confinement is the hub seam's job: it trims, absolutises, checks the
 //! transcript name and keeps only a conversation this kernel lists. This
 //! module maps the refusal it gets back onto one code each and nothing more.
 //!
-//! Every verb answers 204 with no body — `port/hub.ts` posts them all as
+//! Every flag verb answers 204 with no body — `port/hub.ts` posts them as
 //! `post<void>` — so a success carries its meaning in the sidecar the seam
-//! wrote, not in a payload.
+//! wrote, not in a payload. Only the export answers 200, with the
+//! `{name, content}` the shell's save dialog is handed.
 
 use axum::extract::{Request, State};
 use axum::http::StatusCode;
@@ -37,7 +38,7 @@ struct FlagBody {
     archived: bool,
 }
 
-/// `POST /tree/sessions/viewed`.
+/// `POST /tree/sessions/viewed` and `/export`: one transcript, no flag.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct ViewedBody {
@@ -114,20 +115,61 @@ pub(crate) async fn sync_pins(State(state): State<RouterState>, request: Request
     StatusCode::NO_CONTENT.into_response()
 }
 
+/// Go `exportSession`: the only verb of the family that answers a payload.
+pub(crate) async fn export_session(State(state): State<RouterState>, request: Request) -> Response {
+    let body: ViewedBody = match read_lenient(request).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let hub = state.hub;
+    let outcome = tokio::task::spawn_blocking(move || hub.export_session(&body.path))
+        .await
+        .unwrap_or_else(|err| std::panic::resume_unwind(err.into_panic()));
+    match outcome {
+        Ok(exported) => crate::router::write_json(&ExportedPayload {
+            name: exported.name,
+            content: exported.content,
+        }),
+        Err(refusal) => refusal_response(refusal),
+    }
+}
+
+/// The shell's declaration (`port/hub.ts`): one name and one content string.
+#[derive(serde::Serialize)]
+struct ExportedPayload {
+    name: String,
+    content: String,
+}
+
 /// One refusal variant, one code. Go sends `params {n}` with the running
 /// refusal; the shell's sentence has no placeholder, so nothing rides here.
 fn tree_refusal(outcome: Result<(), SessionTreeRefusal>) -> Response {
     match outcome {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(SessionTreeRefusal::BadPath) => refuse_response(
+        Err(refusal) => refusal_response(refusal),
+    }
+}
+
+fn refusal_response(refusal: SessionTreeRefusal) -> Response {
+    match refusal {
+        SessionTreeRefusal::BadPath => refuse_response(
             StatusCode::BAD_REQUEST,
             &Reason::new(SESSION_BAD_PATH, "the session path could not be resolved"),
         ),
-        Err(SessionTreeRefusal::OutsideWorkspace) => refuse_response(
+        SessionTreeRefusal::OutsideWorkspace => refuse_response(
             StatusCode::FORBIDDEN,
             &Reason::new(SESSION_OUTSIDE_WORKSPACE, "path outside a known workspace"),
         ),
-        Err(SessionTreeRefusal::Running { .. }) => refuse_response(
+        // Go sends this as the same code as the one above, with its own
+        // sentence; the variant is what keeps the two causes apart here.
+        SessionTreeRefusal::NotRegular => refuse_response(
+            StatusCode::FORBIDDEN,
+            &Reason::new(
+                SESSION_OUTSIDE_WORKSPACE,
+                "session export requires a regular transcript",
+            ),
+        ),
+        SessionTreeRefusal::Running { .. } => refuse_response(
             StatusCode::CONFLICT,
             &Reason::new(
                 SESSION_RUNNING,
@@ -135,7 +177,7 @@ fn tree_refusal(outcome: Result<(), SessionTreeRefusal>) -> Response {
             ),
         ),
         // The store's words stay the detail; the code is what a caller reads.
-        Err(SessionTreeRefusal::Store(detail)) => write_err(
+        SessionTreeRefusal::Store(detail) => write_err(
             StatusCode::INTERNAL_SERVER_ERROR,
             &RefuseError::Plain(detail),
         ),

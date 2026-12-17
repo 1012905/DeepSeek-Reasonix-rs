@@ -302,6 +302,10 @@ pub(crate) fn build_router_with_auth(
             post(crate::session_flags::sync_pins).fallback(method_not_allowed_response),
         )
         .route(
+            "/tree/sessions/export",
+            post(crate::session_flags::export_session).fallback(method_not_allowed_response),
+        )
+        .route(
             "/tree/sessions/import-legacy",
             post(crate::session_import::import_legacy_sessions)
                 .fallback(method_not_allowed_response),
