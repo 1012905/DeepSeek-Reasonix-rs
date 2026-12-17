@@ -790,6 +790,23 @@ mod tests {
         }
     }
 
+    /// Go registers the three preset reads on the host mux and gates only the
+    /// mutations (`agent_presets.go:19-49`, `:59`), so this slice adds no
+    /// `HOST_ONLY_ROUTES` or `WINDOW_ROUTES` row and neither table grows.
+    #[test]
+    fn the_preset_reads_stay_on_the_kernel_mux() {
+        for (method, path) in [
+            (Method::GET, "/agent-presets"),
+            (Method::GET, "/agent-presets/user:alpha"),
+            (Method::GET, "/agent-presets/user:alpha/export"),
+        ] {
+            assert!(
+                !host_only_route(&method, path) && !window_route(&method, path),
+                "{method} {path} belongs to the kernel mux, not a declared table"
+            );
+        }
+    }
+
     #[test]
     fn reach_marks_read_off_the_request() {
         let window = request(Method::GET, "/runtimes", None);

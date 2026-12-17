@@ -12,6 +12,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod agentpreset;
 pub mod checkpoint;
 pub mod execgraph;
 pub mod execjournal;
