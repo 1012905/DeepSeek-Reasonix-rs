@@ -974,10 +974,7 @@ fn a_changed_page_structure_rebuilds_the_panel() {
     reissue(&mut shell, &session, changed, 900);
     let text = render(&mut ui, &shell, 100, 30, 1_000).snapshot().text();
     assert!(!text.contains("拒绝 ✓"), "结构变了旧答案要作废: {text}");
-    assert!(
-        !text.contains("2. 拒绝"),
-        "结构变了旧选项要撤掉: {text}"
-    );
+    assert!(!text.contains("2. 拒绝"), "结构变了旧选项要撤掉: {text}");
 }
 
 #[test]
@@ -1117,7 +1114,10 @@ fn a_single_choice_marks_the_answer_with_a_green_tick_after_the_label() {
     press(&mut ui, &shell, key(KeyCode::Char(' ')));
     let frame = render(&mut ui, &shell, 100, 30, 1_000);
     let text = frame.snapshot().text();
-    assert!(text.contains("2. 302 Found ✓"), "选中项标签后要跟勾:\n{text}");
+    assert!(
+        text.contains("2. 302 Found ✓"),
+        "选中项标签后要跟勾:\n{text}"
+    );
     assert_eq!(text.matches('✓').count(), 1, "只给选中的选项打勾:\n{text}");
     let (x, y) = cell_of(&text, "302 Found ✓", 10);
     let style = frame.snapshot().style_at(x, y).expect("勾格");
