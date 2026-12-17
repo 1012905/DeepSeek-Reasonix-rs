@@ -335,8 +335,8 @@ async fn a_body_that_does_not_decode_answers_bad_body() {
 }
 
 /// Go folds a failed disk write into the same 400 as a bad proxy; this build keeps
-/// the shared save-failure identity instead, because the input was fine and only
-/// the file is not.
+/// the shared save-failure identity and its status instead, because the input was
+/// fine and only the file is not.
 #[tokio::test]
 async fn a_write_the_file_refused_does_not_blame_the_user() {
     let home = tempdir();
@@ -352,8 +352,25 @@ async fn a_write_the_file_refused_does_not_blame_the_user() {
         got["code"], NETWORK_REJECTED,
         "a write failure read as the user's mistake: {got}"
     );
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{got}");
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{got}");
     assert_eq!(got["code"], SETTINGS_SAVE_FAILED);
+}
+
+/// The other side of that arm: a config that simply is not there yet is not an
+/// unreadable one. Go's loader skips a missing file (`statConfigPath`) and
+/// answers defaults, and this projection keeps that under the strict read.
+#[tokio::test]
+async fn an_absent_config_answers_the_default_projection_and_not_the_fallback() {
+    let home = tempdir();
+    let state_root = home.path().join("hub");
+    std::fs::create_dir_all(&state_root).expect("create the hub state root");
+    let app = router_at(home.path(), state_root, true);
+    let (status, bytes) = call(&app, Method::GET, "/network", "").await;
+    assert_eq!(status, StatusCode::OK);
+    let got = body(&bytes);
+    assert_eq!(got["mode"], "auto");
+    assert_ne!(got["effective"], "读不到配置", "{got}");
+    assert_eq!(got["effective"], "auto (env)");
 }
 
 /// The family mounts no diagnose handler: `POST /network/diagnose` stays in the

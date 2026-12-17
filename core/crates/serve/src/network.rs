@@ -38,12 +38,14 @@ pub(crate) fn network_routes() -> Router<RouterState> {
     )
 }
 
-/// `control.NetworkSettings` on an unreadable config: mode `auto`, and the one
-/// sentence Go puts in its place (`control/network.go:37-40`).
+/// Go's fallback sentence for a config it cannot read (`control/network.go:37-40`).
 const UNREADABLE: &str = "读不到配置";
 
+/// Go's `config.Load` skips an absent file and fails only when the path cannot
+/// be resolved or read, so the strict loader is its counterpart. Divergence: Go
+/// warns and answers defaults for bytes that will not parse; this pane says so.
 fn settings_at(path: &Path) -> NetworkSettings {
-    match Config::load(&[path]) {
+    match Config::load_strict(&[path]) {
         Ok(config) => config.network_settings(&config.default_model),
         Err(_) => NetworkSettings {
             mode: reasonix_config::ProxyMode::Auto.as_str().to_owned(),
