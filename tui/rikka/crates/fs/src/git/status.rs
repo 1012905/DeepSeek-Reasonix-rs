@@ -49,6 +49,14 @@ pub fn status(dir: &Path, timeout: Duration, max_entries: usize) -> Result<GitSt
         return Err(GitError::NotRepo);
     }
     let top = path_from_bytes(&top);
+    // 拼条目用的根：git 报的是解析过符号链接的物理路径，调用方手里可能是同一
+    // 目录的另一条拼写（软链、Windows 短名）。按物理路径拼出来的绝对路径与树根
+    // 词法不同源，UI 侧逐段裁剪会整批落空——改动标记与「只看改动」就都空了
+    let base = if same_dir(dir, &top) {
+        dir
+    } else {
+        top.as_path()
+    };
     let raw = run(
         dir,
         &[
@@ -60,8 +68,16 @@ pub fn status(dir: &Path, timeout: Duration, max_entries: usize) -> Result<GitSt
         ],
         timeout,
     )?;
-    let (branch, entries) = parse_v2(&top, &raw, max_entries);
+    let (branch, entries) = parse_v2(base, &raw, max_entries);
     Ok(GitStatus { branch, entries })
+}
+
+/// 两条路径是否指向同一个目录：只问文件系统，词法比较认不出短名与软链
+fn same_dir(a: &Path, b: &Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(one), Ok(other)) => one == other,
+        _ => false,
+    }
 }
 
 /// porcelain v2 的 `-z` 解析。`2` 记录后面还跟一段原路径，要一并吃掉

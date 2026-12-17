@@ -220,7 +220,7 @@ pub fn default_keymap() -> Keymap<Action> {
     // 文件树的屏级键位：解析顺序在 GLOBAL 之前，Ctrl+R/Ctrl+Z 在树里
     // 不再开历史、不再撤销。Ctrl+H 在 win32 记录里被折成 0x08，视图按
     // 带 ctrl 的 Backspace 接住；没开键盘增强的纯 VT 终端仍收不到
-    let mut files = vec![
+    let files = [
         (Chord::new(KeyCode::Char('r'), ctrl), Action::FilesRefresh),
         (
             Chord::new(KeyCode::Char('h'), ctrl),
@@ -231,21 +231,21 @@ pub fn default_keymap() -> Keymap<Action> {
             Action::FilesToggleChanged,
         ),
         (Chord::new(KeyCode::Enter, ctrl), Action::FilesOpen),
+        // 资源管理器只有 Windows 有；别的平台不占这个键
+        #[cfg(windows)]
+        (Chord::new(KeyCode::Char('e'), ctrl), Action::FilesReveal),
     ];
-    // 资源管理器只有 Windows 有；别的平台不占这个键
-    #[cfg(windows)]
-    files.push((Chord::new(KeyCode::Char('e'), ctrl), Action::FilesReveal));
     // 文件选择器浮层：同一组动作在浮层里先于宿主屏与 GLOBAL 解析。Ctrl+H
     // 在 win32 记录里仍走视图的 Backspace 兜底，这里管键盘增强与 rebind
-    let mut file_picker = vec![
+    let file_picker = [
         (Chord::new(KeyCode::Char('r'), ctrl), Action::FilesRefresh),
         (
             Chord::new(KeyCode::Char('h'), ctrl),
             Action::FilesToggleHidden,
         ),
+        #[cfg(windows)]
+        (Chord::new(KeyCode::Char('e'), ctrl), Action::FilesReveal),
     ];
-    #[cfg(windows)]
-    file_picker.push((Chord::new(KeyCode::Char('e'), ctrl), Action::FilesReveal));
     let mut keymap = Keymap::empty();
     for (chord, action) in global {
         keymap.push(GLOBAL, chord, action);

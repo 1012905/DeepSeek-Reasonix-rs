@@ -250,3 +250,29 @@ fn a_new_branch_worktree_rejects_non_repositories() {
         other => panic!("expected NotRepo or Unavailable, got {other:?}"),
     }
 }
+
+/// 树根经软链指向仓库时，条目仍要能从树根裁下来：按 git 的物理顶层拼绝对路径
+/// 会让两侧词法不同源，UI 逐段裁剪整批落空，改动标记与「只看改动」一起变空
+#[cfg(unix)]
+#[test]
+fn status_entries_follow_the_root_through_a_symlink() {
+    use super::status::status;
+    let Some((root, repo, _worktrees)) = repo_fixture() else {
+        return;
+    };
+    std::fs::write(repo.join("dirty.txt"), b"dirty\n").unwrap();
+    std::fs::create_dir(repo.join("sub")).unwrap();
+    std::fs::write(repo.join("sub").join("new.txt"), b"new\n").unwrap();
+    let link = root.path().join("link");
+    std::os::unix::fs::symlink(&repo, &link).unwrap();
+    let snapshot = status(&link, Duration::from_secs(10), 200).expect("仓库状态");
+    assert!(!snapshot.entries.is_empty());
+    for entry in &snapshot.entries {
+        assert!(
+            crate::relative_to(&link, &entry.path).is_some(),
+            "条目 {} 裁不出 {}",
+            entry.path.display(),
+            link.display()
+        );
+    }
+}
