@@ -87,7 +87,7 @@ mod windows {
     use super::KeyringState;
 
     const CRED_TYPE_GENERIC: u32 = 1;
-    #[allow(dead_code)] // used by the test-only store/erase roundtrip
+    #[allow(dead_code)] // read by store(), which is test or keyring-test only
     const CRED_PERSIST_ENTERPRISE: u32 = 3;
     const ERROR_NOT_FOUND: u32 = 1168;
 
@@ -117,9 +117,9 @@ mod windows {
     #[link(name = "advapi32")]
     unsafe extern "system" {
         fn CredReadW(target: *const u16, kind: u32, flags: u32, out: *mut *mut CredentialW) -> i32;
-        #[allow(dead_code)] // test-only store roundtrip
+        #[allow(dead_code)] // store() roundtrip, test or keyring-test only
         fn CredWriteW(cred: *const CredentialW, flags: u32) -> i32;
-        #[allow(dead_code)] // test-only erase cleanup
+        #[allow(dead_code)] // erase() cleanup, test or keyring-test only
         fn CredDeleteW(target: *const u16, kind: u32, flags: u32) -> i32;
         fn CredFree(buf: *const core::ffi::c_void);
     }
