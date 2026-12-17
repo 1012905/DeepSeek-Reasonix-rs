@@ -53,6 +53,8 @@ mod tests {
         "/tree/sessions/viewed",
         "/tree/sessions/archive",
         "/tree/sessions/export",
+        // Go registers the archiving pane beside the session marks (hub.go:547).
+        "/auto-archive",
         "/device",
         "/device/leave",
         "/guard",
