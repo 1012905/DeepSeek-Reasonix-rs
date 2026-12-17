@@ -285,7 +285,10 @@ fn close_drains_the_inflight_dial_within_budget() {
     let d1 = Double::new(Era::legacy(), vec![Err(TransportError::Gone)]);
     let d2 = Double::new(Era::legacy(), vec![Ok(json!(1))]);
     let dialer = TestDialer::new(vec![d2.clone()]);
-    dialer.set_delay(Duration::from_millis(150));
+    // The wait below parks on the dial's own entry, so teardown lands inside
+    // the in-flight window instead of racing a wall-clock sleep the leader
+    // thread may already have overshot on a loaded runner.
+    dialer.set_delay(Duration::from_millis(400));
     let wrapper = Arc::new(ReconnectingTransport::new(
         Arc::new(d1.clone()),
         dialer.clone(),
@@ -295,7 +298,7 @@ fn close_drains_the_inflight_dial_within_budget() {
         let wrapper = wrapper.clone();
         move || wrapper.call("ping", None)
     });
-    std::thread::sleep(Duration::from_millis(30));
+    wait_for(|| dialer.dial_count() == 1, "the replacement dial to start");
 
     let started = Instant::now();
     wrapper.close();
@@ -303,10 +306,14 @@ fn close_drains_the_inflight_dial_within_budget() {
         started.elapsed() < Duration::from_secs(1),
         "close waited beyond the dial budget"
     );
-
-    wait_for(
-        || dialer.produced().first().is_some_and(|d| d.closed()),
-        "late dial to self-close",
+    assert_eq!(
+        dialer.produced().len(),
+        1,
+        "teardown returned before the dial it drains had settled"
+    );
+    assert!(
+        dialer.produced()[0].closed(),
+        "the drained connection was left open"
     );
     assert!(leader.join().expect("leader joined").is_err());
 }
@@ -330,7 +337,7 @@ fn late_dial_arriving_after_close_self_closes() {
         let wrapper = wrapper.clone();
         move || wrapper.call("ping", None)
     });
-    std::thread::sleep(Duration::from_millis(30));
+    wait_for(|| dialer.dial_count() == 1, "the replacement dial to start");
 
     let started = Instant::now();
     wrapper.close();
@@ -338,6 +345,10 @@ fn late_dial_arriving_after_close_self_closes() {
     assert!(
         closed_after < Duration::from_secs(1),
         "close waited out the in-flight dial: {closed_after:?}"
+    );
+    assert!(
+        dialer.produced().is_empty(),
+        "close waited for a dial its teardown budget had given up on"
     );
 
     wait_for(
