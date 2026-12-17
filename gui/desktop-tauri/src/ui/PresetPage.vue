@@ -9,6 +9,7 @@ import CompositionEditor from "./CompositionEditor.vue";
 import PresetActions from "./PresetActions.vue";
 import StudioIcon from "./StudioIcon.vue";
 import { useSettingsLeaveGuard } from "./SettingsLeave";
+import { useModalFocus } from "./useModalFocus";
 import { presetChanges, samePreset, cloneComposition } from "./presetDraft";
 
 export interface PresetEntry {
@@ -36,6 +37,17 @@ const valid = ref(true);
 const titleId = useId();
 const root = ref<HTMLFormElement | null>(null);
 const confirmLeave = ref<null | { leave: () => void }>(null);
+const confirmSheet = ref<HTMLElement | null>(null);
+const confirmTitleId = useId();
+const keep = ref<HTMLButtonElement | null>(null);
+
+useModalFocus(confirmSheet, () => !!confirmLeave.value);
+
+// The way out takes the focus, not the destructive half: Enter is a reflex, and
+// this dialog exists to ask before a draft is lost.
+watch(confirmLeave, (next) => {
+  if (next) void nextTick(() => keep.value?.focus());
+});
 
 const immutable = computed(() => draft.value.id.startsWith("builtin:"));
 const changed = computed(() => !samePreset(draft.value, props.entry.definition));
@@ -137,9 +149,10 @@ async function save() {
 
   <Teleport v-if="confirmLeave" to="body">
     <div class="preset-confirm-veil">
-      <div class="preset-confirm" role="alertdialog" aria-modal="true">
+      <div ref="confirmSheet" class="preset-confirm" role="alertdialog" aria-modal="true"
+        :aria-labelledby="confirmTitleId" tabindex="-1">
         <header>
-          <h3>{{ t("persona.discard_unsaved_changes") }}</h3>
+          <h3 :id="confirmTitleId">{{ t("persona.discard_unsaved_changes") }}</h3>
           <button type="button" class="pc-x" data-action="agent-preset.leave-cancel"
             :aria-label="t('common.close')" :title="t('common.close')" @click="keepEditing">
             <StudioIcon name="close" />
@@ -156,7 +169,7 @@ async function save() {
             @click="() => { const l = confirmLeave?.leave; confirmLeave = null; l?.(); }">
             {{ t("persona.discard_changes") }}
           </button>
-          <button class="btn" data-primary="" data-action="agent-preset.leave-cancel" @click="keepEditing">
+          <button ref="keep" class="btn" data-primary="" data-action="agent-preset.leave-cancel" @click="keepEditing">
             {{ t("persona.keep_editing") }}
           </button>
         </div>
