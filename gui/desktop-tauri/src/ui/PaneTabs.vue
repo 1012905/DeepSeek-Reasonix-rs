@@ -203,23 +203,24 @@ function dropMark(index: number): CSSProperties | undefined {
 </script>
 
 <template>
-  <div v-if="shown && runtimes.length > 0" ref="bar" class="panetabs" role="tablist"
-    :aria-label="t('app.session_panes')" @keydown="arrowTabs">
-    <div v-for="(rt, index) in runtimes" :key="rt.id" class="ptab" :data-pane="rt.id" :title="rt.root"
-      :data-drop="at === index ? 'before' : at === index + 1 ? 'after' : undefined"
-      role="tab" draggable="true" :tabindex="rt.id === active ? 0 : -1" :aria-selected="rt.id === active"
-      @click="onSelect(rt.id)" @dragstart="dragStart($event, index)" @dragover="dragOver($event, index)"
-      @drop="drop($event)" @dragend="dragEnd">
-      <span class="ptab-drop" aria-hidden="true" :style="dropMark(index)" />
-      <i class="pip" :data-unread="unread.has(rt.id) ? '' : undefined" :role="unread.has(rt.id) ? 'img' : undefined"
-        :aria-label="unread.has(rt.id) ? t('common.unread') : undefined" />
-      <span class="ptab-nm">{{ labelOf(rt) }}</span>
-      <span v-if="rt.host" class="ptab-host"><StudioIcon name="server" />{{ rt.host }}</span>
-      <button class="ptab-x" type="button" data-action="pane.close" data-value="one" :data-target="rt.id"
-        :title="t('app.close_this_pane')" :aria-label="t('app.close_this_pane')"
-        @click.stop="onClose(rt.id)">
-        <StudioIcon name="close" />
-      </button>
+  <div v-if="shown && runtimes.length > 0" ref="bar" class="panetabs">
+    <div class="ptab-list" role="tablist" :aria-label="t('app.session_panes')" @keydown="arrowTabs">
+      <div v-for="(rt, index) in runtimes" :key="rt.id" class="ptab" :data-pane="rt.id" :title="rt.root"
+        :data-drop="at === index ? 'before' : at === index + 1 ? 'after' : undefined"
+        role="tab" draggable="true" :tabindex="rt.id === active ? 0 : -1" :aria-selected="rt.id === active"
+        @click="onSelect(rt.id)" @dragstart="dragStart($event, index)" @dragover="dragOver($event, index)"
+        @drop="drop($event)" @dragend="dragEnd">
+        <span class="ptab-drop" aria-hidden="true" :style="dropMark(index)" />
+        <i class="pip" :data-unread="unread.has(rt.id) ? '' : undefined" :role="unread.has(rt.id) ? 'img' : undefined"
+          :aria-label="unread.has(rt.id) ? t('common.unread') : undefined" />
+        <span class="ptab-nm">{{ labelOf(rt) }}</span>
+        <span v-if="rt.host" class="ptab-host"><StudioIcon name="server" />{{ rt.host }}</span>
+        <button class="ptab-x" type="button" data-action="pane.close" data-value="one" :data-target="rt.id"
+          :title="t('app.close_this_pane')" :aria-label="t('app.close_this_pane')"
+          @click.stop="onClose(rt.id)">
+          <StudioIcon name="close" />
+        </button>
+      </div>
     </div>
 
     <button class="ptab ptab-new" type="button" data-action="session.new" :title="t('common.start_a_new_session')"
@@ -246,3 +247,9 @@ function dropMark(index: number): CSSProperties | undefined {
     </Teleport>
   </div>
 </template>
+
+<style scoped>
+/* The strip stays one flex row of its own; the tablist is the tabs' box rather
+   than a second box beside them, and never shrinks, so the row still scrolls. */
+.ptab-list { flex: none; display: flex; align-items: stretch; gap: 2px; }
+</style>
