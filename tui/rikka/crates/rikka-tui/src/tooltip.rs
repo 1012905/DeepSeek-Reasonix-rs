@@ -58,7 +58,7 @@ impl Trigger {
 pub struct Tooltip {
     trigger: Trigger,
     max_width: u16,
-    content: Box<dyn Fn(&Theme) -> Node<'static>>,
+    content: Box<dyn Fn(&Theme) -> Node<'static> + Send + Sync>,
 }
 
 impl fmt::Debug for Tooltip {
@@ -71,7 +71,10 @@ impl fmt::Debug for Tooltip {
 }
 
 impl Tooltip {
-    pub fn new(trigger: Trigger, content: impl Fn(&Theme) -> Node<'static> + 'static) -> Self {
+    pub fn new(
+        trigger: Trigger,
+        content: impl Fn(&Theme) -> Node<'static> + Send + Sync + 'static,
+    ) -> Self {
         Self {
             trigger,
             max_width: MAX_WIDTH,

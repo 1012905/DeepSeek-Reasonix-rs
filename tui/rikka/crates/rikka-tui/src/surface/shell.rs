@@ -427,7 +427,7 @@ pub fn selectable_row(
 }
 
 /// `push_line` 与 `SelectRow::span` 都带行尾换行；拆成单行节点时不需要它
-pub fn strip_break(spans: &mut Vec<TextSpan>) {
+pub fn strip_break(spans: &mut [TextSpan]) {
     if let Some(last) = spans.last_mut()
         && last.text.ends_with('\n')
     {

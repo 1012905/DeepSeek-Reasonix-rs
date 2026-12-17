@@ -12,6 +12,10 @@ pub(crate) const NAV_SESSIONS: Chord = Chord::new(KeyCode::Char('s'), Modifiers:
 pub(crate) const NAV_SETTINGS: Chord = Chord::new(KeyCode::Char(','), Modifiers::ctrl());
 
 /// 保留命令的落点：换屏归 ui，其余仍是 app 动作
+///
+/// app 动作比屏幕与 id 大一档,但一条命令只生灭一次:装箱省下的是栈上两百字节,
+/// 换来的是每次分派多一次分配与一层解引用,对输入路径没有可测收益
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum Reserved {
     Show(Screen),
     /// `/provide`：供应商/模型管理屏，进屏前取支持矩阵
@@ -234,7 +238,7 @@ pub(crate) fn adapter_command(
     if !capabilities.has(tui_model::caps::COMMANDS_INVOKE) {
         return None;
     }
-    let mut parts = text.trim_start().split_whitespace();
+    let mut parts = text.split_whitespace();
     let name = parts.next()?.strip_prefix('/')?;
     if name.is_empty() {
         return None;

@@ -401,7 +401,7 @@ fn vim_escape_leaves_insert_before_the_full_draft_closes() {
         "打字不该收起全屏草稿"
     );
     assert_eq!(
-        ui.draft_text(&session).as_deref(),
+        ui.draft_text(&session),
         Some("x"),
         "i 应该进插入模式，而不是写进草稿"
     );
@@ -414,7 +414,7 @@ fn vim_escape_leaves_insert_before_the_full_draft_closes() {
             .is_some(),
         "第一次 Esc 只该退出插入模式"
     );
-    assert_eq!(ui.draft_text(&session).as_deref(), Some("x"));
+    assert_eq!(ui.draft_text(&session), Some("x"));
 
     press(&mut ui, &shell, Effect::Action(Action::Escape));
     assert!(
@@ -424,7 +424,7 @@ fn vim_escape_leaves_insert_before_the_full_draft_closes() {
             .is_none(),
         "普通模式下的 Esc 才收起全屏草稿"
     );
-    assert_eq!(ui.draft_text(&session).as_deref(), Some("x"));
+    assert_eq!(ui.draft_text(&session), Some("x"));
 }
 
 #[cfg(feature = "vim")]

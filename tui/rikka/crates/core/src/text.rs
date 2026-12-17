@@ -936,7 +936,8 @@ mod tests {
     fn an_atom_wider_than_the_row_still_wraps_terminating() {
         let mut cache = TextCache::new();
         let text = "@skill:review";
-        let node = TextNode::styled(text, Style::default()).keep_together([0..text.len()]);
+        let node =
+            TextNode::styled(text, Style::default()).keep_together(std::iter::once(0..text.len()));
         let wrapped = cache.wrap_node(&node, 6);
         assert!(wrapped.height() > 1);
         let joined: String = (0..wrapped.line_count())

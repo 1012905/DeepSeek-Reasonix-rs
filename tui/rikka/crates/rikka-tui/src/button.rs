@@ -39,6 +39,7 @@ impl<'a> Button<'a> {
     }
 
     /// 绑定提示：指针停留或点击时由提示层弹出
+    // 提示本体要与命中区共享同一份装箱，而 `HitTip::from_arc` 只收 `Arc`：留 `Arc`，`Rc` 接不上
     pub fn tooltip(mut self, tooltip: Tooltip) -> Self {
         self.tip = Some(Arc::new(tooltip));
         self
@@ -145,6 +146,7 @@ impl Primary {
     }
 
     /// 绑定提示：指针停留或点击时由提示层弹出
+    // 提示本体要与命中区共享同一份装箱，而 `HitTip::from_arc` 只收 `Arc`：留 `Arc`，`Rc` 接不上
     pub fn tooltip(mut self, tooltip: Tooltip) -> Self {
         self.tip = Some(Arc::new(tooltip));
         self

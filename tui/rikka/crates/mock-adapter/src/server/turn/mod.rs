@@ -260,12 +260,11 @@ pub(super) fn run_turn(
     }
 }
 
+/// 立成当前回合后要带走的整包：回合 id、正文、附件、技能与会话快照
+type Admitted = (TurnId, String, Vec<BlobRef>, Vec<String>, SessionMeta);
+
 /// 收尾后取一个排队项并把它立成当前回合；已有别的回合在跑就不抢
-fn next_queued(
-    state: &Arc<Mutex<State>>,
-    session: &SessionId,
-    turn: &TurnId,
-) -> Option<(TurnId, String, Vec<BlobRef>, Vec<String>, SessionMeta)> {
+fn next_queued(state: &Arc<Mutex<State>>, session: &SessionId, turn: &TurnId) -> Option<Admitted> {
     let mut guard = state.lock().unwrap();
     let entry = guard.sessions.get_mut(session)?;
     if entry.active_turn.as_ref() == Some(turn) {

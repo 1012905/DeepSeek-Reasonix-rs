@@ -230,7 +230,7 @@ impl Choice<'_> {
         }
         spans.push(TextSpan::new(label.clone(), self.label_style));
         let tail = self.tick.tail_glyph(self.checked);
-        let tail_used = tail.map_or(0, |glyph| text::width(glyph));
+        let tail_used = tail.map_or(0, text::width);
         if let Some(glyph) = tail {
             spans.push(TextSpan::new(glyph, self.tick_style));
         }

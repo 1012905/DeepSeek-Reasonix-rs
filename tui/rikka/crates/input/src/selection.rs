@@ -1168,7 +1168,7 @@ mod tests {
                 break_after: TextBreak::Hard,
                 ellipsis: false,
             }],
-            atoms: vec![0..chip],
+            atoms: std::iter::once(0..chip).collect(),
         });
         let mut selection = TextSelection::default();
         selection.start(

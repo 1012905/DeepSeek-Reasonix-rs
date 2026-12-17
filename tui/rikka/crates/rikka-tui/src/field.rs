@@ -961,8 +961,10 @@ mod tests {
         let snapshot = frame.snapshot();
         let row = &snapshot.rows[0];
         let start = usize::from(text::width("❯ ") + 2);
-        for column in start..start + usize::from(text::width("[chip]")) {
-            assert_eq!(row.styles[column], theme.accent(), "第 {column} 列");
+        let chip_cols = usize::from(text::width("[chip]"));
+        for (offset, style) in row.styles[start..start + chip_cols].iter().enumerate() {
+            let column = start + offset;
+            assert_eq!(*style, theme.accent(), "第 {column} 列");
         }
     }
 

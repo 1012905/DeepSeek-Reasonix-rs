@@ -591,7 +591,7 @@ fn vim_normal_mode_lets_a_slash_command_through() {
     for ch in ['/', 'v', 'i', 'm'] {
         type_key(&mut ui, &shell, KeyCode::Char(ch));
     }
-    assert_eq!(ui.draft_text(&session).as_deref(), Some("/vim"));
+    assert_eq!(ui.draft_text(&session), Some("/vim"));
 }
 
 #[cfg(feature = "vim")]

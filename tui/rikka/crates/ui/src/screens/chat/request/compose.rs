@@ -503,7 +503,7 @@ fn custom_item(
     let mut spans = custom_mark(&lead, checked, tick, theme, Some(&hit));
     spans.push(TextSpan::new(label.clone(), label_style).hit(hit.clone()));
     let tail = tick.tail_glyph(checked);
-    let tail_used = tail.map_or(0, |glyph| text::width(glyph));
+    let tail_used = tail.map_or(0, text::width);
     if let Some(glyph) = tail {
         spans.push(TextSpan::new(glyph, tick_color(tick, checked, theme)).hit(hit.clone()));
     }

@@ -40,6 +40,7 @@ pub fn hit_action(rect: Rect, id: impl Into<String>, action: HitAction) -> Node<
 }
 
 /// 绑定提示的命中区：指针停留或点击时由提示层弹出，供非按钮组件声明
+// 提示本体要与命中区共享同一份装箱，而 `HitTip::from_arc` 只收 `Arc`：留 `Arc`，`Rc` 接不上
 pub fn hit_tooltip(rect: Rect, id: impl Into<String>, tooltip: Tooltip) -> Node<'static> {
     Node::Custom(Box::new(Hit {
         at: rect,

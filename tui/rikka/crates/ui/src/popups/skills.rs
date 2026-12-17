@@ -212,15 +212,15 @@ impl Overlay for SkillsOverlay {
     }
 
     fn claims(&self, key: KeyEvent) -> bool {
-        match key.code {
+        matches!(
+            key.code,
             KeyCode::Esc
-            | KeyCode::Enter
-            | KeyCode::Up
-            | KeyCode::Down
-            | KeyCode::PageUp
-            | KeyCode::PageDown => true,
-            _ => false,
-        }
+                | KeyCode::Enter
+                | KeyCode::Up
+                | KeyCode::Down
+                | KeyCode::PageUp
+                | KeyCode::PageDown
+        )
     }
 
     fn shortcuts(&self, _session: Option<&SessionEntry>) -> Vec<Entry> {
