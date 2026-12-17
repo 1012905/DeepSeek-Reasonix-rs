@@ -149,7 +149,7 @@ pub fn discover(root: &Path, deadline: Option<Instant>) -> Result<Listing, Unroo
                     continue;
                 }
                 out.repos.push(Found {
-                    dir: to_slash(&child.strip_prefix(&abs).unwrap_or(Path::new(""))),
+                    dir: to_slash(&child.strip_prefix(abs.as_path()).unwrap_or(Path::new(""))),
                     repo,
                 });
                 continue;
@@ -169,7 +169,7 @@ fn top_of_its_own_tree(dir: &Path, deadline: Instant) -> Option<Repo> {
     std::fs::symlink_metadata(git_marker(dir)).ok()?;
     let repo = Repo::open(dir, Some(deadline)).ok()?;
     let real = real_path(&dir.to_string_lossy())?;
-    same_tree(&real.to_string_lossy(), &repo.work_tree).then_some(repo)
+        same_tree(&real.to_string_lossy(), &repo.work_tree).then_some(repo)
 }
 
 fn git_marker(dir: &Path) -> PathBuf {

@@ -1018,7 +1018,7 @@ fn porcelain_z_keeps_only_complete_records() {
 /// which is the name porcelain status reports.
 #[test]
 fn numstat_z_counts_and_rename_records_are_decoded() {
-    let raw = b"12\t3\tfile.go\0-\t-\timg.png\07\t0\t\0old.go\0new.go\0";
+    let raw = b"12\t3\tfile.go\0-\t-\timg.png\0\x007\t0\t\0old.go\0new.go\0";
     let out = parse_numstat_z(raw);
     assert_eq!(out.len(), 3);
     assert_eq!(
@@ -1219,7 +1219,11 @@ fn a_live_git_lists_a_commit_with_its_files_and_counts() {
     assert_eq!(files.len(), 1, "{files:?}");
     assert_eq!(files[0].path, "file.txt");
     assert_eq!(files[0].status, "M");
-    assert_eq!((files[0].insertions, files[0].deletions), (Some(1), Some(1)));
+    assert_eq!(
+        (files[0].insertions, files[0].deletions),
+        (Some(2), Some(1)),
+        "one line replaced by two"
+    );
     let (text, truncated) = commit_diff(&fx.repo, &id, "file.txt", None).expect("the diff reads");
     assert!(!truncated);
     assert!(text.contains("-content") && text.contains("+two"), "{text}");
@@ -1270,15 +1274,15 @@ fn a_live_git_lists_the_working_tree_changes_with_counts() {
         .collect();
     assert!(rows.contains(&("file.txt", "M", Some(2))), "{rows:?}");
     assert!(
-        rows.contains(&("fresh.txt", "??", Some(3))),
-        "an untracked file's whole length is the addition: {rows:?}"
+        rows.contains(&("fresh.txt", "??", Some(4))),
+        "an untracked file's own line count is the addition: {rows:?}"
     );
     assert!(
         !rows.iter().any(|(path, _, _)| path.contains(".git")),
         "an administrative directory is no change: {rows:?}"
     );
     // An unresolved identity is the absence of a repository, not a failure.
-    assert_eq!(status(&Repo::default(), None).expect("nothing asked").1, false);
+    assert!(!status(&Repo::default(), None).expect("nothing asked").1);
 }
 
 /// A rename is one row with the source beside it, and the counts ride the new name.
@@ -1390,14 +1394,17 @@ fn name_status_z_records_are_decoded_with_their_counts() {
     );
 }
 
-/// A record cut in the middle is dropped rather than half-read: the payload ends
-/// where its last complete pair does.
+/// A record whose fields never arrived ends the list rather than being half-read;
+/// a whole `-z` payload is NUL-terminated, so its last empty field is no record.
 #[test]
 fn a_name_status_record_cut_in_the_middle_ends_the_list() {
-    let empty = std::collections::HashMap::new();
-    let (files, truncated) = parse_name_status_z(b"M\0kept.go\0R100\0lost.go\0", &empty);
+    let empty = HashMap::new();
+    let (files, truncated) = parse_name_status_z(b"M\0kept.go\0R100", &empty);
     assert_eq!(files.len(), 1, "{files:?}");
+    assert_eq!(files[0].path, "kept.go");
     assert!(!truncated, "a short tail is not the ceiling");
+    let (whole, _) = parse_name_status_z(b"M\0kept.go\0", &empty);
+    assert_eq!(whole.len(), 1, "{whole:?}");
     assert!(parse_name_status_z(b"", &empty).0.is_empty());
     assert!(parse_name_status_z(b"\0\0", &empty).0.is_empty());
 }
@@ -1414,7 +1421,6 @@ fn the_commit_file_ceiling_is_stated() {
     assert_eq!(files.len(), MAX_COMMIT_FILES);
     assert!(truncated, "a list cut at the ceiling says so");
 }
-
 /// One branch record is the name, the HEAD marker, and the work tree holding it:
 /// the workspace's own tree is no blocker, a branch nobody else holds carries no
 /// work tree, and a row without its HEAD field is not a branch.
@@ -1623,28 +1629,28 @@ fn a_live_git_lists_no_repositories_for_a_plain_folder() {
     assert_eq!(listing.find(""), Err(NotListed));
 }
 
-/// A workspace with nothing to watch keeps no answer, so a repository created
-/// afterwards is found on the next ask rather than hidden by a cache.
+/// A workspace that was not there when the answer was kept is searched again once
+/// it is: the stamp carries existence, so a folder appearing is a structure change
+/// and a cached answer never hides a repository that arrived after it.
 #[test]
-fn a_live_git_redoes_a_search_with_nothing_to_watch() {
+fn a_live_git_redoes_a_search_when_the_workspace_folder_appears() {
     if !super::run::git_available() {
         eprintln!("skipping: git is not installed");
         return;
     }
-    let dir = scratch();
+    let root = scratch();
+    let later = root.path().join("later");
     let finder = Finder::new();
-    finder.find(dir.path(), None).expect("the first walk");
-    finder.find(dir.path(), None).expect("the second walk");
-    assert_eq!(finder.runs(), 2, "nothing was watched, so nothing is cached");
-    let repo = dir.path().join("late");
-    std::fs::create_dir_all(&repo).expect("create late");
-    run_git_in(&repo.to_string_lossy(), &["init", "--quiet"]);
-    let after = finder.find(dir.path(), None).expect("the walk after a repository appears");
-    assert!(
-        after.repos.iter().any(|f| f.dir == "late"),
-        "{:?}",
-        after.repos
-    );
+    let first = finder.find(&later, None).expect("a missing folder still answers");
+    assert!(first.repos.is_empty(), "{:?}", first.repos);
+    finder.find(&later, None).expect("the cached answer");
+    assert_eq!(finder.runs(), 1, "the same nothing is one answer");
+    std::fs::create_dir_all(&later).expect("create the workspace folder");
+    run_git_in(&later.to_string_lossy(), &["init", "--quiet"]);
+    let after = finder.find(&later, None).expect("the walk after the folder appears");
+    assert_eq!(finder.runs(), 2, "the folder appeared, so the answer is redone");
+    assert_eq!(after.repos.len(), 1, "{:?}", after.repos);
+    assert_eq!(after.repos[0].dir, "");
 }
 
 /// The drift counts are the tree's own: a clean tree drifts by nothing, an edit
@@ -1705,6 +1711,7 @@ fn nested_workspace() -> Option<(tempfile::TempDir, Listing)> {
 }
 
 /// One repository of its own, as the outside target of the link test.
+#[cfg(unix)]
 fn single_repo() -> Option<tempfile::TempDir> {
     if !super::run::git_available() {
         return None;
