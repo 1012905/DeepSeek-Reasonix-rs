@@ -351,11 +351,12 @@ impl fmt::Display for SessionTreeRefusal {
                 write!(f, "runtime {runtime} is running; stop it first")
             }
             SessionTreeRefusal::InUseBy { pid, host } => {
-                write!(f, "another process holds this conversation open ({pid}@{host})")
+                write!(
+                    f,
+                    "another process holds this conversation open ({pid}@{host})"
+                )
             }
-            SessionTreeRefusal::InUse => {
-                f.write_str("this conversation is still being written to")
-            }
+            SessionTreeRefusal::InUse => f.write_str("this conversation is still being written to"),
             SessionTreeRefusal::Store(detail) => f.write_str(detail),
         }
     }

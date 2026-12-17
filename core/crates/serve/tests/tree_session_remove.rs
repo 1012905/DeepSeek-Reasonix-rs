@@ -17,9 +17,7 @@ use reasonix_session::paths::session_dir_for;
 use reasonix_state::sessionstore::branch::{BranchMeta, branch_id, load_branch_meta};
 use reasonix_state::sessionstore::eventlog::record::CreatedAt;
 use reasonix_state::sessionstore::eventlog::writer_id::digest_string;
-use reasonix_state::sessionstore::session::{
-    Session, digest_session_messages, load_session,
-};
+use reasonix_state::sessionstore::session::{Session, digest_session_messages, load_session};
 use reasonix_state::store::naming;
 use tempfile::TempDir;
 use tower::ServiceExt as _;
@@ -162,7 +160,11 @@ fn assistant(content: &str) -> reasonix_contract::provider::Message {
     }
 }
 
-async fn post(fix: &Surface, path: &str, body: serde_json::Value) -> (StatusCode, serde_json::Value) {
+async fn post(
+    fix: &Surface,
+    path: &str,
+    body: serde_json::Value,
+) -> (StatusCode, serde_json::Value) {
     let request = Request::builder()
         .method(Method::POST)
         .uri(path)
@@ -229,7 +231,12 @@ fn read(path: &Path) -> String {
 /// Every artifact a delete owes the lead, seeded through the store's own
 /// writers so the erase machine sees what production gives it.
 fn seed_lead_sidecars(fix: &Surface) -> Vec<PathBuf> {
-    let stem = fix.transcript.file_stem().unwrap().to_string_lossy().into_owned();
+    let stem = fix
+        .transcript
+        .file_stem()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
     let mut seeded = Vec::new();
 
     let meta = naming::session_meta(&fix.transcript);
@@ -258,7 +265,9 @@ fn seed_covered_branch(fix: &Surface, stem: &str) -> PathBuf {
     let branch = fix.dir.join(format!("{stem}.jsonl"));
     let session = Session::new("the stable prefix");
     session.add(user("first"));
-    session.save(&branch.to_string_lossy()).expect("seed the branch");
+    session
+        .save(&branch.to_string_lossy())
+        .expect("seed the branch");
     let digest = digest_session_messages(&session.snapshot()).expect("digest the branch");
     let meta = BranchMeta {
         id: branch_id(&branch.to_string_lossy()),
@@ -268,7 +277,8 @@ fn seed_covered_branch(fix: &Surface, stem: &str) -> PathBuf {
         recovery_depth: 1,
         ..Default::default()
     };
-    reasonix_state::sessionstore::branch::save_branch_meta(&branch, meta).expect("seed branch meta");
+    reasonix_state::sessionstore::branch::save_branch_meta(&branch, meta)
+        .expect("seed branch meta");
     assert!(
         reasonix_state::sessionstore::recovery_gc::recovery_branch_covered_by_parent(
             &branch, &fix.dir
@@ -284,7 +294,11 @@ fn seed_subagent(fix: &Surface, parent: &str) -> (PathBuf, PathBuf) {
     std::fs::create_dir_all(&dir).expect("create the subagents dir");
     let transcript = dir.join("sa_worker.jsonl");
     let meta = dir.join("sa_worker.meta.json");
-    std::fs::write(&transcript, "{\"role\":\"user\",\"content\":\"delegated\"}\n").unwrap();
+    std::fs::write(
+        &transcript,
+        "{\"role\":\"user\",\"content\":\"delegated\"}\n",
+    )
+    .unwrap();
     std::fs::write(
         &meta,
         serde_json::json!({ "ref": "sa_worker", "parentSession": parent }).to_string(),
@@ -298,14 +312,17 @@ fn seed_version(fix: &Surface) -> PathBuf {
     let version = fix.dir.join("20261117-115000.000000000-version.jsonl");
     let session = Session::new("the stable prefix");
     session.add(user("first"));
-    session.save(&version.to_string_lossy()).expect("seed the version");
+    session
+        .save(&version.to_string_lossy())
+        .expect("seed the version");
     let meta = BranchMeta {
         id: branch_id(&version.to_string_lossy()),
         parent_id: branch_id(&fix.transcript.to_string_lossy()),
         superseded: true,
         ..Default::default()
     };
-    reasonix_state::sessionstore::branch::save_branch_meta(&version, meta).expect("seed version meta");
+    reasonix_state::sessionstore::branch::save_branch_meta(&version, meta)
+        .expect("seed version meta");
     assert_eq!(
         reasonix_state::sessionstore::versions::session_version_paths(&path_value(fix)),
         vec![version.to_string_lossy().into_owned()],
@@ -322,14 +339,26 @@ async fn removing_a_listed_conversation_erases_it_and_answers_204() {
     let (subagent, subagent_meta) =
         seed_subagent(&fix, &branch_id(&fix.transcript.to_string_lossy()));
 
-    accepted(&fix, REMOVE, serde_json::json!({ "path": path_value(&fix) })).await;
+    accepted(
+        &fix,
+        REMOVE,
+        serde_json::json!({ "path": path_value(&fix) }),
+    )
+    .await;
 
     assert!(!fix.transcript.exists(), "the lead transcript survived");
     for artifact in seeded {
-        assert!(!artifact.exists(), "{} survived the erase", artifact.display());
+        assert!(
+            !artifact.exists(),
+            "{} survived the erase",
+            artifact.display()
+        );
     }
     assert!(!version.exists(), "a version outlived the conversation");
-    assert!(!subagent.exists(), "a sub-agent transcript outlived its parent");
+    assert!(
+        !subagent.exists(),
+        "a sub-agent transcript outlived its parent"
+    );
     assert!(
         !subagent_meta.exists(),
         "a sub-agent record outlived its parent"
@@ -367,7 +396,12 @@ async fn a_covered_lineage_is_erased_with_the_lead() {
         .save(&uncovered.to_string_lossy())
         .expect("seed an unrelated conversation");
 
-    accepted(&fix, REMOVE, serde_json::json!({ "path": path_value(&fix) })).await;
+    accepted(
+        &fix,
+        REMOVE,
+        serde_json::json!({ "path": path_value(&fix) }),
+    )
+    .await;
 
     assert!(!fix.transcript.exists(), "the lead transcript survived");
     assert!(
@@ -397,8 +431,17 @@ async fn a_held_copy_refuses_the_delete_with_the_lead_whole() {
     let lead_before = read(&fix.transcript);
     let branch_before = read(&branch);
 
-    let (status, json) = post(&fix, REMOVE, serde_json::json!({ "path": path_value(&fix) })).await;
-    assert_eq!(status, StatusCode::CONFLICT, "a held copy was erased: {json}");
+    let (status, json) = post(
+        &fix,
+        REMOVE,
+        serde_json::json!({ "path": path_value(&fix) }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "a held copy was erased: {json}"
+    );
     assert_eq!(json["code"], reasonix_serve::refuse::SESSION_STILL_WRITING);
     assert_eq!(
         read(&fix.transcript),
@@ -411,7 +454,11 @@ async fn a_held_copy_refuses_the_delete_with_the_lead_whole() {
         "the held copy was erased under its guard"
     );
     for artifact in seeded {
-        assert!(artifact.exists(), "the refusal erased {}", artifact.display());
+        assert!(
+            artifact.exists(),
+            "the refusal erased {}",
+            artifact.display()
+        );
     }
     for path in [&fix.transcript, &branch] {
         assert!(
@@ -436,7 +483,12 @@ async fn a_held_artifact_hides_the_copy_and_the_lead_still_goes() {
     std::fs::create_dir_all(&stuck).expect("stage the held artifact");
     std::fs::write(stuck.join("open-bytes"), "x").expect("the held artifact refuses unlink");
 
-    accepted(&fix, REMOVE, serde_json::json!({ "path": path_value(&fix) })).await;
+    accepted(
+        &fix,
+        REMOVE,
+        serde_json::json!({ "path": path_value(&fix) }),
+    )
+    .await;
 
     assert!(!fix.transcript.exists(), "a held copy stopped the lead");
     assert!(!branch.exists(), "the copy's own transcript survived");
@@ -483,10 +535,19 @@ async fn a_running_pane_is_refused_before_anything_is_erased() {
     );
     let before = read(&fix.transcript);
 
-    let (status, json) = post(&fix, REMOVE, serde_json::json!({ "path": path_value(&fix) })).await;
+    let (status, json) = post(
+        &fix,
+        REMOVE,
+        serde_json::json!({ "path": path_value(&fix) }),
+    )
+    .await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(json["code"], reasonix_serve::refuse::SESSION_RUNNING);
-    assert_eq!(read(&fix.transcript), before, "a refused delete erased bytes");
+    assert_eq!(
+        read(&fix.transcript),
+        before,
+        "a refused delete erased bytes"
+    );
     assert!(
         !naming::session_cleanup_pending(&fix.transcript).exists(),
         "a refused delete wrote the erase marker"
@@ -540,7 +601,10 @@ async fn a_write_in_flight_here_answers_the_guard_without_a_holder() {
         serde_json::Value::Null,
         "the unnamed guard carries nothing to name"
     );
-    assert!(fix.transcript.exists(), "an in-flight write was erased under");
+    assert!(
+        fix.transcript.exists(),
+        "an in-flight write was erased under"
+    );
     lease.release();
 }
 
@@ -616,7 +680,10 @@ async fn a_malformed_body_answers_the_bad_body_refusal_without_touching_disk() {
     let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(json["code"], reasonix_serve::refuse::BAD_BODY);
-    assert!(fix.transcript.exists(), "a refused body erased a transcript");
+    assert!(
+        fix.transcript.exists(),
+        "a refused body erased a transcript"
+    );
 }
 
 #[tokio::test]
@@ -653,7 +720,10 @@ async fn a_get_on_the_remove_route_answers_the_typed_405() {
 #[test]
 fn the_delete_is_a_tree_write_the_sync_watch_sees() {
     assert!(tree_write(REMOVE), "a delete hid itself from the watch");
-    assert!(!tree_write("/tree/sessions/export"), "the export stays read-only");
+    assert!(
+        !tree_write("/tree/sessions/export"),
+        "the export stays read-only"
+    );
 }
 
 /// Scope of this slice: one path. The batch verb and `/delete-session` stay
@@ -662,13 +732,18 @@ fn the_delete_is_a_tree_write_the_sync_watch_sees() {
 async fn the_batch_and_acp_delete_paths_stay_unmounted() {
     let fix = surface(".tree-remove-scope");
     for route in ["/tree/sessions/remove-many", "/delete-session"] {
-        let (status, json) = post(&fix, route, serde_json::json!({ "path": path_value(&fix) })).await;
+        let (status, json) =
+            post(&fix, route, serde_json::json!({ "path": path_value(&fix) })).await;
         assert_eq!(
             status,
             StatusCode::SERVICE_UNAVAILABLE,
             "{route} answered {status}: it should not be mounted"
         );
-        assert_eq!(json["code"], reasonix_serve::refuse::NO_RUNTIME_OPEN, "{route}");
+        assert_eq!(
+            json["code"],
+            reasonix_serve::refuse::NO_RUNTIME_OPEN,
+            "{route}"
+        );
         assert!(
             fix.transcript.exists(),
             "{route} erased a transcript it does not implement"
@@ -693,10 +768,14 @@ fn the_guard_codes_are_the_ones_the_shell_already_phrases() {
             "the shell has no sentence for {code}"
         );
     }
-    assert_eq!(reasonix_serve::refuse::SESSION_STILL_WRITING, "session.in_use");
+    assert_eq!(
+        reasonix_serve::refuse::SESSION_STILL_WRITING,
+        "session.in_use"
+    );
     assert_eq!(reasonix_serve::refuse::SESSION_HELD_BY, "session.in_use_by");
     assert_ne!(
-        reasonix_serve::refuse::SESSION_IN_USE, "session.in_use",
+        reasonix_serve::refuse::SESSION_IN_USE,
+        "session.in_use",
         "the ACP lease identity is a third answer and must not be reused"
     );
 }
@@ -713,9 +792,18 @@ async fn an_unreadable_lineage_listing_refuses_without_erasing() {
     std::fs::write(&meta, b"{\"id\": ").expect("tear the copy's sidecar");
     let lead_before = read(&fix.transcript);
 
-    let (status, json) = post(&fix, REMOVE, serde_json::json!({ "path": path_value(&fix) })).await;
+    let (status, json) = post(
+        &fix,
+        REMOVE,
+        serde_json::json!({ "path": path_value(&fix) }),
+    )
+    .await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
-    assert_eq!(read(&fix.transcript), lead_before, "a refused listing erased");
+    assert_eq!(
+        read(&fix.transcript),
+        lead_before,
+        "a refused listing erased"
+    );
     assert!(branch.exists(), "a refused listing erased the copy");
     assert!(
         !naming::session_cleanup_pending(&fix.transcript).exists(),
@@ -735,6 +823,9 @@ async fn a_relative_path_resolves_against_the_kernel_directory() {
         json["code"],
         reasonix_serve::refuse::SESSION_OUTSIDE_WORKSPACE
     );
-    assert!(fix.transcript.exists(), "a relative spelling erased the lead");
-    assert_eq!(load_session(&relative).is_err(), true, "fixture sanity");
+    assert!(
+        fix.transcript.exists(),
+        "a relative spelling erased the lead"
+    );
+    assert!(load_session(&relative).is_err(), "fixture sanity");
 }
