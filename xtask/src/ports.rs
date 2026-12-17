@@ -1,15 +1,20 @@
 //! Controller-port parity gate (audit B4).
 //!
 //! Replaces the retired `go/types` frontend-parity matrix. Host registrations
-//! are extracted from the `.route("...")` calls in `core/crates/serve/src`; the ports
-//! the desktop shell actually calls are extracted from path literals in
-//! `gui/desktop-tauri/src/port`. The gate compares both directions: host
-//! routes no frontend module drives (host minus frontend), and shell call
-//! sites the kernel never mounts (frontend calls minus host). Each direction
-//! has its own array in the recorded baseline and each only shrinks: a newly
-//! undriven host route or a newly unmounted shell port fails the gate; a
-//! baseline entry the tree no longer reproduces is reported as reclaimable
-//! slack.
+//! are extracted from the `.route("...")` calls in `core/crates/serve/src` that
+//! the composition root actually merges; the ports the desktop shell actually
+//! calls are extracted from path literals in `gui/desktop-tauri/src/port`. The
+//! gate compares both directions: host routes no frontend module drives (host
+//! minus frontend), and shell call sites the kernel never mounts (frontend
+//! calls minus host). Each direction has its own array in the recorded baseline
+//! and each only shrinks: a newly undriven host route or a newly unmounted
+//! shell port fails the gate; a baseline entry the tree no longer reproduces is
+//! reported as reclaimable slack.
+//!
+//! A family the router never merges is not a registration: reading `.route(`
+//! literals alone let a written-but-unmounted family satisfy the gate, so the
+//! inventory is the reachable subset and an unreachable family fails the
+//! command instead of disappearing from the counts.
 //!
 //! The reverse direction needs a narrower frontend rule than the forward one.
 //! A subtractend tolerates noise, a minuend turns noise into failures, so the
@@ -19,7 +24,8 @@
 //! verb helpers, and `/studio/update-mode` was driven that way when #400 mounted
 //! the route the shell had been calling since porting.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
@@ -29,6 +35,11 @@ use crate::manifest::repo_root;
 const HOST_DIR: &str = "core/crates/serve/src";
 const FRONTEND_DIR: &str = "gui/desktop-tauri/src/port";
 const BASELINE: &str = "xtask/port-parity-baseline.json";
+/// The composition root: the module whose merge calls decide which family the
+/// assembled router answers.
+const ROOT_FILE: &str = "router.rs";
+/// The call shape a route literal is registered through.
+const ROUTE_CALL: &str = ".route(";
 
 /// Strip a literal query string from an already interpolation-cleaned segment.
 fn strip_query(cleaned: &str) -> &str {
@@ -83,23 +94,115 @@ fn is_catch_all(route: &str) -> bool {
     route.starts_with("/rt/")
 }
 
-/// Host registrations: `.route("...")` literals in production serve sources.
-/// Test sidecars (`*_tests.rs`) and inline `#[cfg(test)]` modules are stripped,
-/// mirroring the serve route-census scanner.
-pub fn host_routes(root: &Path) -> BTreeSet<String> {
+/// The scan's inventory, for tests that compare a reading with the old scan.
+/// A tree with no composition root is a scan failure, not an empty inventory.
+#[cfg(test)]
+fn host_routes(root: &Path) -> BTreeSet<String> {
+    host_scan(root)
+        .expect("fixture tree carries its composition root")
+        .routes
+}
+
+/// A route family the router never merges, with what it would have contributed.
+pub struct Unmerged {
+    /// Source path relative to `HOST_DIR`.
+    pub file: String,
+    /// The declaring function's name.
+    pub function: String,
+    /// `.route("...")` literals the body carries.
+    pub literals: usize,
+    /// Inventory paths the family owns.
+    pub routes: Vec<String>,
+}
+
+/// The host side of the gate read against the composition root.
+pub struct HostScan {
+    /// Paths the reachable families register.
+    pub routes: BTreeSet<String>,
+    /// Families written but never merged; non-empty fails the gate.
+    pub unmerged: Vec<Unmerged>,
+    /// Families recognised, merged or not; a scan seeing none proves nothing.
+    pub families: usize,
+}
+
+/// Why the host scan could not answer, carried as an identity the caller reads
+/// instead of a sentence it would have to match.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ScanError {
+    /// `HOST_DIR` or its `router.rs` could not be read, so no merge can be
+    /// judged and no route may be claimed.
+    MissingRoot,
+}
+
+impl ScanError {
+    /// The dotted code the gate prints; the prose is only its projection.
+    pub fn code(&self) -> &'static str {
+        match self {
+            ScanError::MissingRoot => "ports.scan.composition-root-missing",
+        }
+    }
+}
+
+/// Inventory and reachability in one walk, so the two readings can never
+/// disagree. Test sidecars (`*_tests.rs`), inline `#[cfg(test)]` modules and
+/// whole-line comments are cut the way the serve route census cuts them, so the
+/// exclusions cannot drift between the inventory and the merge check.
+pub fn host_scan(root: &Path) -> Result<HostScan, ScanError> {
+    let sources = host_sources(root);
+    let composed = sources
+        .iter()
+        .find(|src| src.file == ROOT_FILE)
+        .ok_or(ScanError::MissingRoot)?;
+    let reached = reached(composed, &sources);
+    let mut routes = BTreeSet::new();
+    let mut unmerged = Vec::new();
+    let mut families = 0usize;
+    for src in &sources {
+        routes.extend(src.loose.iter().cloned());
+        for shape in &src.shapes {
+            if !shape.family {
+                routes.extend(shape.routes.iter().cloned());
+                continue;
+            }
+            families += 1;
+            if reached.contains(&shape.name) {
+                routes.extend(shape.routes.iter().cloned());
+            } else {
+                unmerged.push(Unmerged {
+                    file: src.file.clone(),
+                    function: shape.name.clone(),
+                    literals: shape.literals,
+                    routes: shape.routes.clone(),
+                });
+            }
+        }
+    }
+    Ok(HostScan {
+        routes,
+        unmerged,
+        families,
+    })
+}
+
+/// The pre-reachability reading: every `.route("...")` literal in a production
+/// serve source, merged or not. A test oracle, not a gate path — the equality
+/// between it and `host_scan` is what proves the merge walk dropped nothing.
+#[cfg(test)]
+fn literal_routes(root: &Path) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
-    scan_host(&root.join(HOST_DIR), &mut out);
+    scan_literals(&root.join(HOST_DIR), &mut out);
     out
 }
 
-fn scan_host(dir: &Path, out: &mut BTreeSet<String>) {
+#[cfg(test)]
+fn scan_literals(dir: &Path, out: &mut BTreeSet<String>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
-            scan_host(&path, out);
+            scan_literals(&path, out);
             continue;
         }
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
@@ -111,34 +214,542 @@ fn scan_host(dir: &Path, out: &mut BTreeSet<String>) {
         let Ok(body) = fs::read_to_string(&path) else {
             continue;
         };
-        let production = match body.find("#[cfg(test)]") {
-            Some(at) => &body[..at],
-            None => &body[..],
-        };
-        let production: String = production
-            .lines()
-            .filter(|line| !line.trim_start().starts_with("//"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let mut from = 0;
-        while let Some(call) = production[from..].find(".route(") {
-            let at = from + call;
-            let after = &production[at + ".route(".len()..];
-            if let Some(quote) = after.find('"') {
-                let lit: String = after[quote + 1..]
-                    .chars()
-                    .take_while(|&c| c != '"')
-                    .collect();
-                let route = canonical(&lit);
-                // A `{*rest}` tail answers a subtree, not one port, so no
-                // frontend module calls it by name.
-                if !route.is_empty() && !is_catch_all(&route) && !lit.contains("{*") {
-                    out.insert(route);
-                }
+        for lit in route_literals(&production(&body)) {
+            if let Some(route) = lit.route {
+                out.insert(route);
             }
-            from = at + ".route(".len();
         }
     }
+}
+
+fn host_sources(root: &Path) -> Vec<Source> {
+    let mut out = Vec::new();
+    collect_sources(&root.join(HOST_DIR), Path::new(""), &mut out);
+    out.sort_by(|a, b| a.file.cmp(&b.file));
+    out
+}
+
+fn collect_sources(dir: &Path, rel: &Path, out: &mut Vec<Source>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(OsStr::to_str) else {
+            continue;
+        };
+        if path.is_dir() {
+            collect_sources(&path, &rel.join(name), out);
+            continue;
+        }
+        if !name.ends_with(".rs") || name.ends_with("_tests.rs") {
+            continue;
+        }
+        let Ok(body) = fs::read_to_string(&path) else {
+            continue;
+        };
+        out.push(Source::new(&rel.join(name), &body));
+    }
+}
+
+/// A name is mounted when the composition root reaches it: defined or called in
+/// `router.rs`, or called by a body that is itself mounted. Mounting reads call
+/// shape, so a mention in a comment or a string never claims a family; and it
+/// reads the name, so one reached name mounts every same-named builder — the
+/// over-mounting side, since a false hole would blame a lane that merged.
+fn reached(root: &Source, sources: &[Source]) -> BTreeSet<String> {
+    let mut bodies: BTreeMap<&str, Vec<&Shape>> = BTreeMap::new();
+    for src in sources {
+        for shape in &src.shapes {
+            bodies.entry(&shape.name).or_default().push(shape);
+        }
+    }
+    let mut seen = root.roots.clone();
+    let mut queue: Vec<&str> = root.roots.iter().map(String::as_str).collect();
+    while let Some(name) = queue.pop() {
+        for shape in bodies.get(name).into_iter().flatten() {
+            for call in &shape.calls {
+                if seen.insert(call.clone()) {
+                    queue.push(call.as_str());
+                }
+            }
+        }
+    }
+    seen
+}
+
+/// A function read out of one production source.
+struct Shape {
+    name: String,
+    /// The return type names `Router` and the body carries a `.route("...")`,
+    /// so this is a family the composition root is expected to merge.
+    family: bool,
+    /// `.route("...")` literals the body owns, kept and rejected alike.
+    literals: usize,
+    /// Inventory paths the body owns.
+    routes: Vec<String>,
+    /// Names the body calls: how a merge reaches a nested sub-router.
+    calls: BTreeSet<String>,
+}
+
+/// One scanned source under `HOST_DIR`.
+struct Source {
+    /// Path relative to `HOST_DIR`, naming the file a human has to open.
+    file: String,
+    shapes: Vec<Shape>,
+    /// Paths from literals outside every function: a file-level builder.
+    loose: Vec<String>,
+    /// Names this source defines or calls; the seed of the merge walk.
+    roots: BTreeSet<String>,
+}
+
+impl Source {
+    fn new(file: &Path, body: &str) -> Self {
+        let text = production(body);
+        let masked = mask(&text);
+        let spans = fn_spans(&masked);
+        let mut shapes: Vec<Shape> = spans
+            .iter()
+            .map(|span| Shape {
+                name: span.name.clone(),
+                family: span.mux,
+                literals: 0,
+                routes: Vec::new(),
+                calls: BTreeSet::new(),
+            })
+            .collect();
+        let mut roots: BTreeSet<String> = spans.iter().map(|span| span.name.clone()).collect();
+        let mut loose = Vec::new();
+        for lit in route_literals(&text) {
+            let owner = innermost(&spans, lit.at);
+            let Some(route) = lit.route else {
+                if let Some(i) = owner {
+                    shapes[i].literals += 1;
+                }
+                continue;
+            };
+            match owner {
+                Some(i) => {
+                    shapes[i].literals += 1;
+                    shapes[i].routes.push(route);
+                }
+                None => loose.push(route),
+            }
+        }
+        for call in call_sites(&masked) {
+            roots.insert(call.name.clone());
+            if let Some(i) = innermost(&spans, call.at) {
+                shapes[i].calls.insert(call.name);
+            }
+        }
+        for shape in &mut shapes {
+            shape.family &= shape.literals > 0;
+        }
+        Source {
+            file: file.display().to_string().replace('\\', "/"),
+            shapes,
+            loose,
+            roots,
+        }
+    }
+}
+
+/// The smallest function body holding `at`.
+fn innermost(spans: &[Span], at: usize) -> Option<usize> {
+    let mut best: Option<(usize, usize)> = None;
+    for (idx, span) in spans.iter().enumerate() {
+        if at < span.start || at >= span.end {
+            continue;
+        }
+        let width = span.end - span.start;
+        if best.is_none_or(|(_, held)| width < held) {
+            best = Some((idx, width));
+        }
+    }
+    best.map(|(idx, _)| idx)
+}
+
+/// Production text: everything before the first `#[cfg(test)]`, minus the lines
+/// that are only a comment.
+fn production(body: &str) -> String {
+    let cut = match body.find("#[cfg(test)]") {
+        Some(at) => &body[..at],
+        None => body,
+    };
+    cut.lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// One `.route("...")` literal: where it sits and what it contributes.
+struct Literal {
+    at: usize,
+    /// `None` when canonicalization rejects the literal, so the family still
+    /// counts the call it made without adding a path.
+    route: Option<String>,
+}
+
+fn route_literals(text: &str) -> Vec<Literal> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(call) = text[from..].find(ROUTE_CALL) {
+        let at = from + call;
+        let after = &text[at + ROUTE_CALL.len()..];
+        if let Some(quote) = after.find('"') {
+            let lit: String = after[quote + 1..]
+                .chars()
+                .take_while(|&c| c != '"')
+                .collect();
+            let route = canonical(&lit);
+            // A `{*rest}` tail answers a subtree, not one port, so no
+            // frontend module calls it by name.
+            let kept = (!route.is_empty() && !is_catch_all(&route) && !lit.contains("{*"))
+                .then_some(route);
+            out.push(Literal { at, route: kept });
+        }
+        from = at + ROUTE_CALL.len();
+    }
+    out
+}
+
+/// Blank string, char and comment bytes with spaces at their own offsets, so
+/// the brace and call walk reads structure instead of what a literal says.
+/// A byte that only looks like an opener — the `r` of `route`, the `'` of a
+/// lifetime — stays visible, or the identifiers the walk is built on vanish.
+fn mask(text: &str) -> Vec<u8> {
+    let b = text.as_bytes();
+    let mut out = b.to_vec();
+    let mut i = 0;
+    while i < b.len() {
+        let run = match b[i] {
+            b'/' if b.get(i + 1) == Some(&b'/') => Some(blank_line(b, i)),
+            b'/' if b.get(i + 1) == Some(&b'*') => Some(block_comment(b, i)),
+            b'"' => quoted(b, i),
+            // A lifetime spells the same and opens nothing: only a literal
+            // closes within one character, so `&'a str` stays visible.
+            b'\'' => char_literal(b, i),
+            b'r' => raw_string(b, i),
+            _ => None,
+        };
+        let Some(stop) = run else {
+            i += 1;
+            continue;
+        };
+        blank(&mut out, i, stop);
+        i = stop;
+    }
+    out
+}
+
+/// Index after a `"…"` run opened at `open`, refusing to cross a newline so a
+/// stray quote cannot swallow the rest of a file.
+fn quoted(b: &[u8], open: usize) -> Option<usize> {
+    let mut p = open + 1;
+    while p < b.len() && b[p] != b'\n' {
+        if b[p] == b'\\' {
+            p += 2;
+            continue;
+        }
+        if b[p] == b'"' {
+            return Some(p + 1);
+        }
+        p += 1;
+    }
+    None
+}
+
+/// Index after a one-character `'x'` or `'\n'` literal, or `None` for a
+/// lifetime or an escaped-codepoint literal, whose braces stay counted.
+fn char_literal(b: &[u8], open: usize) -> Option<usize> {
+    let mut p = open + 1;
+    if b.get(p) == Some(&b'\\') {
+        p += 1;
+    }
+    p += 1;
+    (b.get(p) == Some(&b'\'')).then_some(p + 1)
+}
+
+/// Index after a `//` comment.
+fn blank_line(b: &[u8], open: usize) -> usize {
+    let mut p = open;
+    while p < b.len() && b[p] != b'\n' {
+        p += 1;
+    }
+    p
+}
+
+/// Index after a `/* … */` comment, tracking the nesting Rust allows.
+fn block_comment(b: &[u8], open: usize) -> usize {
+    let mut p = open + 2;
+    let mut depth = 1usize;
+    while p < b.len() && depth > 0 {
+        if b[p..].starts_with(b"/*") {
+            depth += 1;
+            p += 2;
+        } else if b[p..].starts_with(b"*/") {
+            depth -= 1;
+            p += 2;
+        } else {
+            p += 1;
+        }
+    }
+    p
+}
+
+/// Index after an `r"…"`, `r#"…"#` run, or `None` when `r` starts an identifier.
+fn raw_string(b: &[u8], open: usize) -> Option<usize> {
+    let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    if open > 0 && word(b[open - 1]) {
+        return None;
+    }
+    let mut hashes = 0usize;
+    let mut p = open + 1;
+    while b.get(p) == Some(&b'#') {
+        hashes += 1;
+        p += 1;
+    }
+    if b.get(p) != Some(&b'"') {
+        return None;
+    }
+    let mut q = p + 1;
+    loop {
+        if q >= b.len() {
+            return Some(b.len());
+        }
+        if b[q] == b'"'
+            && b.get(q + 1..).is_some_and(|rest| {
+                rest.len() >= hashes && rest[..hashes].iter().all(|&c| c == b'#')
+            })
+        {
+            return Some(q + 1 + hashes);
+        }
+        q += 1;
+    }
+}
+
+fn blank(out: &mut [u8], from: usize, to: usize) {
+    for byte in out.iter_mut().take(to).skip(from) {
+        if *byte != b'\n' {
+            *byte = b' ';
+        }
+    }
+}
+
+/// One function definition: its name, whether it hands back a `Router`, and the
+/// byte range of its brace-matched body.
+struct Span {
+    name: String,
+    mux: bool,
+    start: usize,
+    end: usize,
+}
+
+/// Every `fn` in a masked source, outermost first.
+fn fn_spans(masked: &[u8]) -> Vec<Span> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let Some(at) = keyword(masked, i, b"fn") {
+        let name_at = skip_blank(masked, at + 2);
+        let Some((name, after)) = ident(masked, name_at) else {
+            i = at + 2;
+            continue;
+        };
+        let Some(paren) = masked[after..].iter().position(|&c| c == b'(') else {
+            i = at + 2;
+            continue;
+        };
+        let Some(after_params) = close_paren(masked, after + paren) else {
+            i = at + 2;
+            continue;
+        };
+        let Some(open) = body_brace(masked, after_params) else {
+            i = after_params;
+            continue;
+        };
+        let Some(end) = close_brace(masked, open) else {
+            i = open + 1;
+            continue;
+        };
+        let mux = names_router(&masked[after_params..open]);
+        out.push(Span {
+            name,
+            mux,
+            start: open + 1,
+            end,
+        });
+        i = open + 1;
+    }
+    out
+}
+
+/// Index of the next standalone keyword occurrence: masked text has already
+/// blanked literals, so only the boundaries need checking.
+fn keyword(masked: &[u8], from: usize, want: &[u8]) -> Option<usize> {
+    let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let mut p = from;
+    while p + want.len() <= masked.len() {
+        let head = !p
+            .checked_sub(1)
+            .is_some_and(|q| masked.get(q).is_some_and(|&c| word(c)));
+        let tail = !matches!(masked.get(p + want.len()), Some(&c) if word(c));
+        if head && tail && masked[p..p + want.len()] == *want {
+            return Some(p);
+        }
+        p += 1;
+    }
+    None
+}
+
+/// The identifier starting at `at`, with the index after it.
+fn ident(masked: &[u8], at: usize) -> Option<(String, usize)> {
+    let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    if !masked.get(at).is_some_and(|&c| word(c)) {
+        return None;
+    }
+    let mut p = at;
+    while p < masked.len() && word(masked[p]) {
+        p += 1;
+    }
+    std::str::from_utf8(&masked[at..p])
+        .ok()
+        .map(|s| (s.to_owned(), p))
+}
+
+/// Index after the `)` closing the `(` at `open`.
+fn close_paren(masked: &[u8], open: usize) -> Option<usize> {
+    let mut depth = 0isize;
+    let mut p = open;
+    while p < masked.len() {
+        match masked[p] {
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(p + 1);
+                }
+            }
+            _ => {}
+        }
+        p += 1;
+    }
+    None
+}
+
+/// Index of the body's `{`, rejecting a trait signature and a `where` clause's
+/// braces by stopping at a `;` first.
+fn body_brace(masked: &[u8], from: usize) -> Option<usize> {
+    let mut p = from;
+    while p < masked.len() {
+        match masked[p] {
+            b'{' => return Some(p),
+            b';' => return None,
+            _ => p += 1,
+        }
+    }
+    None
+}
+
+/// Index after the `}` matching the `{` at `open`.
+fn close_brace(masked: &[u8], open: usize) -> Option<usize> {
+    let mut depth = 0isize;
+    let mut p = open;
+    while p < masked.len() {
+        match masked[p] {
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(p + 1);
+                }
+            }
+            _ => {}
+        }
+        p += 1;
+    }
+    None
+}
+
+/// Whether a signature tail declares a `Router` return type.
+fn names_router(tail: &[u8]) -> bool {
+    let arrow = tail
+        .windows(2)
+        .rposition(|w| w == b"->")
+        .map(|at| at + 2)
+        .unwrap_or(tail.len());
+    let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let mut p = arrow;
+    while p + 6 <= tail.len() {
+        if &tail[p..p + 6] == b"Router"
+            && !matches!(p.checked_sub(1).and_then(|q| tail.get(q)), Some(&c) if word(c))
+            && !matches!(tail.get(p + 6), Some(&c) if word(c))
+        {
+            return true;
+        }
+        p += 1;
+    }
+    false
+}
+
+/// One call site: the offset of the callee and the name it spells.
+struct Call {
+    at: usize,
+    name: String,
+}
+
+/// Every `name(…)` in a masked source, skipping the callee a `fn name(…)`
+/// defines. A turbofish is read through its angle list, so `mux::<State>()`
+/// still names `mux`.
+fn call_sites(masked: &[u8]) -> Vec<Call> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    let mut defined = false;
+    while i < masked.len() {
+        let Some((name, after)) = ident(masked, i) else {
+            i += 1;
+            continue;
+        };
+        let at = i;
+        i = after;
+        if masked.get(i).is_some_and(|&c| c == b'<') {
+            i = close_angle(masked, i).unwrap_or(i);
+        }
+        let is_fn = name == "fn";
+        let called = !is_fn && !defined && masked.get(skip_blank(masked, i)) == Some(&b'(');
+        defined = is_fn;
+        if called {
+            out.push(Call { at, name });
+        }
+    }
+    out
+}
+
+/// Index after the `>` closing the `<` at `open`, bailing on a comparison.
+fn close_angle(masked: &[u8], open: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut p = open;
+    while p < masked.len() {
+        match masked[p] {
+            b'<' => depth += 1,
+            b'>' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(p + 1);
+                }
+            }
+            b'(' | b')' | b';' | b'{' | b'}' => return None,
+            _ => {}
+        }
+        p += 1;
+    }
+    None
+}
+
+fn skip_blank(masked: &[u8], mut at: usize) -> usize {
+    while masked.get(at).is_some_and(u8::is_ascii_whitespace) {
+        at += 1;
+    }
+    at
 }
 
 /// Frontend calls: path literals in non-test, non-mock port modules. One half
@@ -664,12 +1275,71 @@ fn baseline_shape_ok(text: &str) -> bool {
     !in_string && stack.is_empty()
 }
 
+/// Fail the command on a family the router never merges. Dropping its paths
+/// and passing would raise `unmounted` by exactly that many, turning a dead
+/// family into somebody else's shell-port gap, so the reading is a refusal.
+fn report_unmerged(unmerged: &[Unmerged]) -> Option<ExitCode> {
+    if unmerged.is_empty() {
+        return None;
+    }
+    let literals: usize = unmerged.iter().map(|gap| gap.literals).sum();
+    for gap in unmerged {
+        // A family of nothing but `{*rest}` mounts carries literals the
+        // inventory never names, so the count and the list can disagree.
+        let paths = if gap.routes.is_empty() {
+            "no inventory path: every literal is a catch-all mount".to_string()
+        } else {
+            gap.routes.join(", ")
+        };
+        eprintln!(
+            "xtask ports: {HOST_DIR}/{}: `{}` carries {} route literal{} the router never \
+             merges: {}",
+            gap.file,
+            gap.function,
+            gap.literals,
+            if gap.literals == 1 { "" } else { "s" },
+            paths
+        );
+    }
+    eprintln!(
+        "xtask ports: FAILED ({} unmerged route famil{}, {} route literal{}); merge {} in \
+         {ROOT_FILE} or delete the family",
+        unmerged.len(),
+        if unmerged.len() == 1 { "y" } else { "ies" },
+        literals,
+        if literals == 1 { "" } else { "s" },
+        if unmerged.len() == 1 { "it" } else { "them" }
+    );
+    Some(ExitCode::FAILURE)
+}
+
 /// `--update` records what the tree says now; entries the tree no longer
 /// reproduces are dropped, and adding one needs `--allow-widen`, the same split
 /// `xtask lint` uses so a ratchet cannot quietly grow.
 pub fn run(args: &[String]) -> ExitCode {
     let root = repo_root();
-    let host = host_routes(&root);
+    let scan = match host_scan(&root) {
+        Ok(scan) => scan,
+        Err(err) => {
+            eprintln!(
+                "xtask ports: {} under {HOST_DIR}: with no composition root to read, no host \
+                 route can be claimed, so the gate cannot answer",
+                err.code()
+            );
+            return ExitCode::from(2);
+        }
+    };
+    if let Some(gap) = report_unmerged(&scan.unmerged) {
+        return gap;
+    }
+    if scan.families == 0 {
+        eprintln!(
+            "xtask ports: FAILED (no route family recognised under {HOST_DIR}); a walk that \
+             finds none inventories nothing, so the gate refuses instead of reading clean"
+        );
+        return ExitCode::from(2);
+    }
+    let host = scan.routes;
     let ports = frontend_ports(&root);
     let driven = driven_routes(&root);
     let current = undriven(&host, &driven);
@@ -850,6 +1520,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("xtask-ports-prefix-{}", std::process::id()));
         let host_dir = dir.join(HOST_DIR);
         fs::create_dir_all(&host_dir).unwrap();
+        fs::write(
+            host_dir.join("router.rs"),
+            "fn build() -> Router { Router::new() }\n",
+        )
+        .unwrap();
         fs::write(
             host_dir.join("machine.rs"),
             "Router::new().route(\"/host/settings/{*rest}\", any(dispatch))\n",
@@ -1088,6 +1763,11 @@ mod tests {
         fs::create_dir_all(&host_dir).unwrap();
         fs::create_dir_all(&fe_dir).unwrap();
         fs::write(
+            host_dir.join("router.rs"),
+            "fn build() -> Router { Router::new() }\n",
+        )
+        .unwrap();
+        fs::write(
             host_dir.join("eventstream.rs"),
             ".route(\"/events/replay\", get(replay))\n",
         )
@@ -1188,6 +1868,11 @@ mod tests {
         )
         .unwrap();
         fs::write(
+            host_dir.join("router.rs"),
+            "fn build() -> Router { Router::new() }\n",
+        )
+        .unwrap();
+        fs::write(
             fe_dir.join("sse_workspace.ts"),
             "return this.get<ToolOutputPage>(\"/history/tool/\" + encodeURIComponent(callId) + \"?\" + q);\n",
         )
@@ -1222,6 +1907,11 @@ mod tests {
         fs::write(
             host_dir.join("machine.rs"),
             ".route(\"/rt/{id}/{*rest}\", any(rt))\n.route(\"/host/settings/{*rest}\", any(s))\n",
+        )
+        .unwrap();
+        fs::write(
+            host_dir.join("router.rs"),
+            "fn build() -> Router { Router::new() }\n",
         )
         .unwrap();
         fs::write(
@@ -1264,5 +1954,419 @@ mod tests {
 
     fn temp_fixture(tag: &str) -> std::path::PathBuf {
         std::env::temp_dir().join(format!("xtask-ports-{tag}-{}", std::process::id()))
+    }
+
+    /// Writes one family source under a fixture's `HOST_DIR`.
+    fn fixture_source(dir: &Path, rel: &str, body: &str) {
+        let path = dir.join(HOST_DIR).join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, body).unwrap();
+    }
+
+    #[test]
+    fn a_family_the_root_never_merges_is_reported_and_left_out() {
+        let dir = temp_fixture("unmerged-family");
+        fixture_source(
+            &dir,
+            "router.rs",
+            "fn build() -> Router {\n    Router::new()\n        .route(\"/a\", get(a))\n\
+             \x20       .merge(crate::live::live_routes())\n}\n",
+        );
+        fixture_source(
+            &dir,
+            "live.rs",
+            "pub(crate) fn live_routes() -> Router {\n    Router::new().route(\"/live\", get(l))\n}\n",
+        );
+        fixture_source(
+            &dir,
+            "dead.rs",
+            "pub(crate) fn dead_routes() -> Router {\n    Router::new()\n        \
+             .route(\"/dead\", get(d))\n        .route(\"/dead/{id}\", get(d2))\n}\n",
+        );
+
+        let scan = host_scan(&dir).unwrap();
+        assert!(scan.routes.contains("/a"), "the root's own route vanished");
+        assert!(scan.routes.contains("/live"), "a merged family vanished");
+        assert!(
+            !scan.routes.contains("/dead") && !scan.routes.contains("/dead/:param"),
+            "an unmerged family still counts: {:?}",
+            scan.routes
+        );
+        let gaps: Vec<(&str, &str, usize)> = scan
+            .unmerged
+            .iter()
+            .map(|gap| (gap.file.as_str(), gap.function.as_str(), gap.literals))
+            .collect();
+        assert_eq!(gaps, vec![("dead.rs", "dead_routes", 2)]);
+        assert_eq!(
+            scan.unmerged[0].routes,
+            vec!["/dead".to_string(), "/dead/:param".to_string()]
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_family_count_reads_every_builder_holding_a_route_literal() {
+        // The gate refuses a zero reading, so the counted unit is pinned: a
+        // `Router` body with a literal is a family whether the root merges it
+        // or not, and a root that only merges carries none of its own.
+        let dir = temp_fixture("family-count");
+        fixture_source(
+            &dir,
+            "router.rs",
+            "fn build() -> Router {\n    Router::new()\n        .route(\"/a\", get(a))\n\
+             \x20       .merge(crate::live::live_routes())\n}\n",
+        );
+        fixture_source(
+            &dir,
+            "live.rs",
+            "pub(crate) fn live_routes() -> Router {\n    Router::new().route(\"/live\", get(l))\n}\n",
+        );
+        fixture_source(
+            &dir,
+            "dead.rs",
+            "pub(crate) fn dead_routes() -> Router {\n    Router::new().route(\"/dead\", get(d))\n}\n",
+        );
+        assert_eq!(host_scan(&dir).unwrap().families, 3);
+        let _ = fs::remove_dir_all(&dir);
+
+        let merging = temp_fixture("family-count-merging");
+        fixture_source(
+            &merging,
+            "router.rs",
+            "fn build() -> Router {\n    Router::new().merge(crate::live::live_routes())\n}\n",
+        );
+        fixture_source(
+            &merging,
+            "live.rs",
+            "pub(crate) fn live_routes() -> Router {\n    Router::new().route(\"/live\", get(l))\n}\n",
+        );
+        assert_eq!(host_scan(&merging).unwrap().families, 1);
+        let _ = fs::remove_dir_all(&merging);
+
+        let empty = temp_fixture("family-count-empty");
+        fixture_source(
+            &empty,
+            "router.rs",
+            "fn build() -> Router {\n    Router::new().merge(crate::live::live_routes())\n}\n",
+        );
+        assert_eq!(host_scan(&empty).unwrap().families, 0);
+        let _ = fs::remove_dir_all(&empty);
+    }
+
+    #[test]
+    fn a_merged_family_is_counted_once_and_never_reported() {
+        let dir = temp_fixture("merged-family");
+        fixture_source(
+            &dir,
+            "router.rs",
+            "fn build() -> Router {\n    Router::new()\n        .route(\"/a\", get(a))\n\
+             \x20       .merge(crate::dead::dead_routes())\n}\n",
+        );
+        fixture_source(
+            &dir,
+            "dead.rs",
+            "pub(crate) fn dead_routes() -> Router {\n    Router::new().route(\"/dead\", get(d))\n}\n",
+        );
+
+        let scan = host_scan(&dir).unwrap();
+        assert!(scan.unmerged.is_empty(), "a merged family was reported");
+        assert_eq!(
+            scan.routes,
+            ["/a".to_string(), "/dead".to_string()]
+                .into_iter()
+                .collect::<BTreeSet<String>>()
+        );
+        assert_eq!(
+            scan.routes,
+            literal_routes(&dir),
+            "a path was counted twice"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_family_merged_inside_a_mounted_one_is_mounted() {
+        let dir = temp_fixture("nested-family");
+        fixture_source(
+            &dir,
+            "router.rs",
+            "fn build() -> Router {\n    Router::new().merge(crate::outer::outer_routes())\n}\n",
+        );
+        fixture_source(
+            &dir,
+            "outer.rs",
+            "pub(crate) fn outer_routes() -> Router {\n    Router::new()\n        \
+             .route(\"/outer\", get(o))\n        .merge(crate::inner::inner_routes())\n}\n",
+        );
+        fixture_source(
+            &dir,
+            "inner.rs",
+            "pub(crate) fn inner_routes() -> Router {\n    Router::new().route(\"/inner\", get(i))\n}\n",
+        );
+
+        let scan = host_scan(&dir).unwrap();
+        assert!(scan.unmerged.is_empty(), "{:?}", names(&scan.unmerged));
+        assert!(
+            scan.routes.contains("/inner"),
+            "a two-hop merge was missed: {:?}",
+            scan.routes
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_family_merged_only_inside_an_unmounted_one_is_unmounted() {
+        let dir = temp_fixture("nested-dead");
+        fixture_source(
+            &dir,
+            "router.rs",
+            "fn build() -> Router {\n    Router::new().route(\"/a\", get(a))\n}\n",
+        );
+        fixture_source(
+            &dir,
+            "outer.rs",
+            "pub(crate) fn outer_routes() -> Router {\n    Router::new()\n        \
+             .route(\"/outer\", get(o))\n        .merge(crate::inner::inner_routes())\n}\n",
+        );
+        fixture_source(
+            &dir,
+            "inner.rs",
+            "pub(crate) fn inner_routes() -> Router {\n    Router::new().route(\"/inner\", get(i))\n}\n",
+        );
+
+        let scan = host_scan(&dir).unwrap();
+        assert_eq!(names(&scan.unmerged), vec!["inner_routes", "outer_routes"]);
+        assert!(!scan.routes.contains("/inner"));
+        assert!(!scan.routes.contains("/outer"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_merge_reached_through_a_helper_body_is_mounted() {
+        // The `machine_routes` → `machine_mux` shape: the helper declares no
+        // route itself, so only a walk through non-declaring bodies mounts it.
+        let dir = temp_fixture("helper-hop");
+        fixture_source(
+            &dir,
+            "router.rs",
+            "fn build() -> Router {\n    Router::new().merge(crate::outer::outer_routes())\n}\n",
+        );
+        fixture_source(
+            &dir,
+            "outer.rs",
+            "pub(crate) fn outer_routes() -> Router {\n    Router::new()\n        \
+             .route(\"/outer\", get(o))\n        .merge(mux())\n}\n\n\
+             fn mux() -> Router {\n    Router::new().merge(crate::inner::inner_routes())\n}\n",
+        );
+        fixture_source(
+            &dir,
+            "inner.rs",
+            "pub(crate) fn inner_routes() -> Router {\n    Router::new().route(\"/inner\", get(i))\n}\n",
+        );
+
+        let scan = host_scan(&dir).unwrap();
+        assert!(scan.unmerged.is_empty(), "{:?}", names(&scan.unmerged));
+        assert!(scan.routes.contains("/inner"), "{:?}", scan.routes);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_builder_without_a_route_literal_is_not_a_family() {
+        let dir = temp_fixture("mux-only");
+        fixture_source(
+            &dir,
+            "router.rs",
+            "fn build() -> Router {\n    Router::new().merge(crate::mux::mux_router())\n}\n",
+        );
+        fixture_source(
+            &dir,
+            "mux.rs",
+            "pub(crate) fn mux_router() -> Router {\n    Router::new().fallback(none)\n}\n",
+        );
+
+        let scan = host_scan(&dir).unwrap();
+        assert!(
+            scan.unmerged.is_empty(),
+            "a route-less helper was judged a family: {:?}",
+            names(&scan.unmerged)
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_plain_function_holding_route_text_is_not_a_family() {
+        // A `fn` whose return type names no `Router` cannot be merged as a
+        // family, whatever `.route(` text its body carries.
+        let dir = temp_fixture("plain-fn");
+        fixture_source(
+            &dir,
+            "router.rs",
+            "fn build() -> Router {\n    Router::new().route(\"/a\", get(a))\n}\n",
+        );
+        fixture_source(
+            &dir,
+            "notes.rs",
+            "pub(crate) fn census_note() -> Vec<String> {\n    Vec::new()\n}\n",
+        );
+
+        let scan = host_scan(&dir).unwrap();
+        assert!(
+            scan.unmerged.is_empty(),
+            "a non-router function was judged a family: {:?}",
+            names(&scan.unmerged)
+        );
+        assert_eq!(scan.routes, literal_routes(&dir));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_exclusions_stay_invisible_to_the_merge_walk() {
+        // A test sidecar, an inline test module and a comment each hide the same
+        // family the inventory already hides; none of them may mount it either.
+        let dir = temp_fixture("exclusions");
+        fixture_source(
+            &dir,
+            "router.rs",
+            "fn build() -> Router {\n    Router::new().route(\"/a\", get(a))\n}\n\n\
+             #[cfg(test)]\nmod tests {\n    use super::*;\n}\n",
+        );
+        fixture_source(
+            &dir,
+            "ghost.rs",
+            "// mounted: crate::ghost::ghost_routes()\n\npub(crate) fn ghost_routes() -> Router \
+             {\n    Router::new().route(\"/ghost\", get(g))\n}\n\n#[cfg(test)]\nmod hidden {\n    \
+             fn test_only() -> Router {\n        Router::new().route(\"/test-only\", get(t))\n  \
+             }\n}\n",
+        );
+        fixture_source(
+            &dir,
+            "side_tests.rs",
+            "pub(crate) fn sidecar_routes() -> Router {\n    \
+             Router::new().route(\"/sidecar\", get(s))\n}\n",
+        );
+
+        let scan = host_scan(&dir).unwrap();
+        assert_eq!(
+            names(&scan.unmerged),
+            vec!["ghost_routes"],
+            "a comment mounted a family, or a test sidecar was read as production"
+        );
+        assert!(!scan.routes.contains("/ghost"), "{:?}", scan.routes);
+        assert!(!scan.routes.contains("/test-only"), "{:?}", scan.routes);
+        assert!(!scan.routes.contains("/sidecar"), "{:?}", scan.routes);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_merged_catch_all_stays_out_of_the_inventory() {
+        // The reachability step may not resurrect what `scan_host` excluded.
+        let dir = temp_fixture("catch-all-merged");
+        fixture_source(
+            &dir,
+            "router.rs",
+            "fn build() -> Router {\n    Router::new().merge(crate::mux::mux_routes())\n}\n",
+        );
+        fixture_source(
+            &dir,
+            "mux.rs",
+            "pub(crate) fn mux_routes() -> Router {\n    Router::new()\n        \
+             .route(\"/rt/{id}/{*rest}\", any(rt))\n        .route(\"/named\", get(n))\n}\n",
+        );
+
+        let scan = host_scan(&dir).unwrap();
+        assert!(scan.unmerged.is_empty(), "{:?}", names(&scan.unmerged));
+        assert_eq!(
+            scan.routes,
+            ["/named".to_string()].into_iter().collect::<BTreeSet<_>>()
+        );
+        assert_eq!(scan.routes, literal_routes(&dir));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_tree_without_a_composition_root_is_a_typed_scan_failure() {
+        let dir = temp_fixture("no-root");
+        fixture_source(
+            &dir,
+            "dead.rs",
+            "pub(crate) fn dead_routes() -> Router {\n    Router::new().route(\"/dead\", get(d))\n}\n",
+        );
+
+        assert_eq!(host_scan(&dir).err(), Some(ScanError::MissingRoot));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_unmerged_family_of_only_catch_all_mounts_is_still_reported() {
+        // Its paths never reach the inventory, so a reading keyed on paths
+        // alone would let the family pass unseen.
+        let dir = temp_fixture("catch-all-unmerged");
+        fixture_source(
+            &dir,
+            "router.rs",
+            "fn build() -> Router {\n    Router::new().route(\"/a\", get(a))\n}\n",
+        );
+        fixture_source(
+            &dir,
+            "mux.rs",
+            "pub(crate) fn mux_routes() -> Router {\n    Router::new()\n        \
+             .route(\"/rt/{id}/{*rest}\", any(rt))\n        .route(\"/host/settings/{*rest}\", any(s))\n}\n",
+        );
+
+        let scan = host_scan(&dir).unwrap();
+        assert_eq!(names(&scan.unmerged), vec!["mux_routes"]);
+        assert_eq!(scan.unmerged[0].literals, 2);
+        assert!(
+            scan.unmerged[0].routes.is_empty(),
+            "a catch-all mount entered the inventory: {:?}",
+            scan.unmerged[0].routes
+        );
+        assert!(
+            !scan.routes.contains("/rt/:param"),
+            "an unmerged family still counted: {:?}",
+            scan.routes
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_real_tree_merges_every_family_it_declares() {
+        // The rule may not land red on the tree that ships it, and it may not
+        // move one reading: the same inventory, computed both ways.
+        let root = repo_root();
+        let scan = host_scan(&root).expect("the kernel carries its composition root");
+        assert!(
+            scan.families > 0,
+            "the detector fired on no source, so the two readings agree by seeing nothing"
+        );
+        assert!(
+            scan.unmerged.is_empty(),
+            "unmerged route families: {:?}",
+            names(&scan.unmerged)
+        );
+        assert_eq!(
+            scan.routes,
+            literal_routes(&root),
+            "the merge walk changed the host inventory"
+        );
+    }
+
+    fn names(unmerged: &[Unmerged]) -> Vec<&str> {
+        unmerged
+            .iter()
+            .map(|gap| gap.function.as_str())
+            .collect::<Vec<_>>()
     }
 }
