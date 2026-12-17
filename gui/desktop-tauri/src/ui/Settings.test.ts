@@ -247,6 +247,9 @@ describe("the settings sheet", () => {
     await options[0].trigger("keydown", { key: "Escape" });
     expect(query(wrapper)).toBe("");
     expect(wrapper.find(".prefs-found").exists()).toBe(false);
+    // The row that held the keys is gone with the query, so the filter takes them:
+    // focus dropped to the body would leave the list unreadable from here.
+    expect(document.activeElement).toBe(box.element);
   });
 
   it("closes on Escape only while no section's guard is holding the sheet", async () => {
