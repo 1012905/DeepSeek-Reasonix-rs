@@ -20,8 +20,8 @@
 //   node scripts/studio-update-manifest.mjs <dist-dir> <version> <tag> <notes-url> <out>
 
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { join, basename } from "node:path";
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { studioVersion } from "./release-version.mjs";
 
 const [dist, versionArg, tag, notesUrl, out] = process.argv.slice(2);
@@ -40,34 +40,44 @@ for (const [name, value] of [
   }
 }
 
-function platformKey(fileName) {
-  if (fileName.includes("-windows-amd64")) return "windows-x86_64";
-  if (fileName.includes("-darwin-arm64")) return "darwin-arm64";
-  if (fileName.includes("-linux-amd64")) return "linux-x86_64";
-  return null;
-}
+// Each platform key names exactly one artifact, so the pairing is written out
+// rather than read off a platform substring: one leg ships several files that
+// share its suffix (Windows an installer and a bootstrap, macOS a dmg and a
+// zip, Linux a deb, an rpm and an AppImage), and a substring test lets
+// whichever the directory happened to list last become what every client on
+// that platform downloads.
+const SERVED = [
+  ["windows-x86_64", "-windows-amd64-installer.exe"],
+  ["darwin-arm64", "-darwin-arm64.zip"],
+  ["linux-x86_64", "-linux-amd64.rpm"],
+];
 
 const repo = process.env.GITHUB_REPOSITORY || "1012905/DeepSeek-Reasonix-rs";
 const assetBase = `https://github.com/${repo}/releases/download/${tag}`;
 
-const platforms = {};
 const files = readdirSync(dist).filter((name) => !name.endsWith(".minisig"));
+const platforms = {};
+const unserved = [];
 
-for (const fileName of files) {
-  const key = platformKey(fileName);
-  if (!key) continue;
-  const filePath = join(dist, fileName);
-  if (!statSync(filePath).isFile()) continue;
-
-  const bytes = readFileSync(filePath);
-  const sha256 = createHash("sha256").update(bytes).digest("hex");
-  const sigName = `${fileName}.minisig`;
-  const sigPath = join(dist, sigName);
-  if (!statSync(sigPath).isFile()) {
-    console.error(`::error::missing signature asset ${ sigName }`);
+for (const [key, suffix] of SERVED) {
+  const matches = files.filter((name) => name.endsWith(suffix) && statSync(join(dist, name)).isFile());
+  if (matches.length === 0) {
+    unserved.push(`${key}: no artifact ending ${suffix}`);
+    continue;
+  }
+  if (matches.length > 1) {
+    console.error(`::error::${key} would be served by ${matches.length} artifacts: ${matches.join(", ")}`);
     process.exit(1);
   }
-
+  const fileName = matches[0];
+  const filePath = join(dist, fileName);
+  const sigName = `${fileName}.minisig`;
+  if (!existsSync(join(dist, sigName))) {
+    console.error(`::error::missing signature asset ${sigName}`);
+    process.exit(1);
+  }
+  const bytes = readFileSync(filePath);
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
   platforms[key] = {
     url: `${assetBase}/${encodeURIComponent(fileName)}`,
     sha256,
@@ -76,8 +86,8 @@ for (const fileName of files) {
   };
 }
 
-if (Object.keys(platforms).length === 0) {
-  console.error("::error::no platform artifacts matched the manifest");
+if (unserved.length > 0) {
+  console.error(`::error::the catalog would leave a platform with nothing to fetch: ${unserved.join("; ")}`);
   process.exit(1);
 }
 
