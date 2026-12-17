@@ -207,4 +207,26 @@ describe("the container", () => {
     } });
     expect(container.querySelector('[data-b="files"]')).toBeNull();
   });
+
+  // A failed context read nulled the reading and the section left with it, so
+  // the rail went silent about a transport the person can see failing. The
+  // pane hands the reason down and the block stays to caption it, the way the
+  // cost and cache panels caption their own failed reads.
+  it("keeps the context block and names the failure when the read fails", () => {
+    const { container } = render(Metrics, { props: {
+      port: port(), context: null, contextError: "the kernel cannot be reached", mcp: [], surfaces: 0, onError: noop,
+    } });
+    const block = container.querySelector('[data-panel="context"] [data-b="ctx"]');
+    expect(block).not.toBeNull();
+    expect(block!.querySelector('[role="alert"]')?.textContent).toContain("the kernel cannot be reached");
+  });
+
+  // Silence is still the answer before the first read settles; only a stated
+  // failure speaks.
+  it("draws no context block while the reading is merely absent", () => {
+    const { container } = render(Metrics, { props: {
+      port: port(), context: null, mcp: [], surfaces: 0, onError: noop,
+    } });
+    expect(container.querySelector('[data-b="ctx"]')).toBeNull();
+  });
 });
