@@ -111,11 +111,11 @@ const hint = computed(() => {
 });
 
 const patch = (p: Partial<ScheduleDraft>) => { if (form.value) form.value = { ...form.value, ...p }; };
-const onPick = (key: "workspace" | "everySec") => (e: Event) => {
+const onPick = (key: "workspace" | "everySec", e: Event) => {
   const value = (e.target as HTMLSelectElement).value;
   patch(key === "everySec" ? { everySec: Number(value) } : { workspace: value });
 };
-const onText = (key: "prompt" | "label") => (e: Event) => patch({ [key]: (e.target as HTMLTextAreaElement | HTMLInputElement).value });
+const onText = (key: "prompt" | "label", e: Event) => patch({ [key]: (e.target as HTMLTextAreaElement | HTMLInputElement).value });
 
 const startNew = () => { error.value = ""; preview.value = null; form.value = { label: "", everySec: 86400, workspace: "", prompt: "" }; };
 const askPreview = () => void run(async () => {
@@ -213,16 +213,16 @@ const showResult = (r: ScheduleRunView) => void run(async () => { result.value =
             <button class="act" data-action="workspace.trust" data-value="trusted" :disabled="busy" @click="run(() => port.decideWorkspaceTrust('trusted'))">{{ t("common.trust_this_folder") }}</button>
           </div>
           <div v-if="board.folders.length === 0" class="peernote" id="sched-folder">{{ t("panels.there_is_no_trusted_project") }}</div>
-          <select v-else id="sched-folder" class="peerfield" data-action-change="schedule.folder" :value="form.workspace" :disabled="busy" @change="onPick('workspace')">
+          <select v-else id="sched-folder" class="peerfield" data-action-change="schedule.folder" :value="form.workspace" :disabled="busy" @change="onPick('workspace', $event)">
             <option value="">{{ t("panels.choose_a_trusted_project") }}</option>
             <option v-for="f in board.folders" :key="f.path" :value="f.path">{{ `${f.name} — ${f.path}` }}</option>
           </select>
           <label class="peernote" for="sched-prompt">{{ t("panels.what_to_do") }}</label>
-          <textarea id="sched-prompt" class="peerfield" data-action-change="schedule.prompt" :value="form.prompt" :disabled="busy" @input="onText('prompt')" />
+          <textarea id="sched-prompt" class="peerfield" data-action-change="schedule.prompt" :value="form.prompt" :disabled="busy" @input="onText('prompt', $event)" />
           <label class="peernote" for="sched-label">{{ t("panels.name_optional") }}</label>
-          <input id="sched-label" class="peerfield" data-action-change="schedule.label" :value="form.label" :disabled="busy" @input="onText('label')" />
+          <input id="sched-label" class="peerfield" data-action-change="schedule.label" :value="form.label" :disabled="busy" @input="onText('label', $event)" />
           <label class="peernote" for="sched-every">{{ t("panels.how_often") }}</label>
-          <select id="sched-every" class="peerfield" data-action-change="schedule.every" :value="form.everySec ?? 86400" :disabled="busy" @change="onPick('everySec')">
+          <select id="sched-every" class="peerfield" data-action-change="schedule.every" :value="form.everySec ?? 86400" :disabled="busy" @change="onPick('everySec', $event)">
             <option v-for="[sec, label] in EVERY" :key="sec" :value="sec" :disabled="sec < board.policy.minIntervalMinutes * 60">{{ t(label) }}</option>
           </select>
           <span class="acts">

@@ -32,6 +32,7 @@ export const SETTINGS: Messages = {
   "settings.controls_and_performance": { zh: "操作与性能", en: "Controls and performance" },
   "settings.conversation_display": { zh: "对话显示", en: "Conversation display" },
   "settings.could_not_read_or_change": { zh: "无法读取或更改 shell 快捷键状态。请重新打开设置后再试。", en: "Could not read or change shell shortcut status. Reopen settings to try again." },
+  "settings.could_not_read_the_narration": { zh: "无法读取回合间叙述设置。", en: "Could not read the narration setting." },
   "settings.could_not_save_the_shortcut": { zh: "快捷键未能保存；原设置保持不变。", en: "Could not save the shortcut; the previous setting is unchanged." },
   "settings.data": { zh: "数据", en: "Data" },
   "settings.default_0_nothing_is_folded": { zh: "默认 0：不自动收起，打开的会话都保留。设成一个数字后，打开的会话超过它时，会收起最久没动的空闲会话；对话仍在列表里，随时可以重新打开。保留得越多，占用的内存越多。", en: "Default 0: nothing is folded away and every open session stays. Set a number and, once more sessions than that are open, the idle one untouched longest is folded away; its conversation stays in the list and can be opened again. The more you keep, the more memory it uses." },

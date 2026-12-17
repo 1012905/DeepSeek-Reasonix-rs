@@ -99,7 +99,7 @@ async function diagnose(): Promise<void> {
 }
 
 const digits = (e: Event) => patch({ port: Number((e.target as HTMLInputElement).value.replace(/\D/g, "")) || 0 });
-const text = (key: keyof NetworkSettings) => (e: Event) => patch({ [key]: (e.target as HTMLInputElement).value } as Partial<NetworkSettings>);
+const text = (key: keyof NetworkSettings, e: Event) => patch({ [key]: (e.target as HTMLInputElement).value } as Partial<NetworkSettings>);
 // Only the automatic mode needs a sentence of its own: the other two are what
 // the form below already shows.
 const modeSaid = computed(() => (draft.value?.mode === "auto" ? t("models.uses_whatever_proxy_the_system") : ""));
@@ -149,7 +149,7 @@ const modeSaid = computed(() => (draft.value?.mode === "auto" ? t("models.uses_w
       </label>
       <label class="grow">
         <span>{{ t("models.server") }}</span>
-        <input :aria-label="t('models.server')" data-action="network.server" :value="draft.server ?? ''" :disabled="busy === 'save'" placeholder="proxy.corp" @input="text('server')" />
+        <input :aria-label="t('models.server')" data-action="network.server" :value="draft.server ?? ''" :disabled="busy === 'save'" placeholder="proxy.corp" @input="text('server', $event)" />
       </label>
       <label>
         <span>{{ t("common.port") }}</span>
@@ -157,7 +157,7 @@ const modeSaid = computed(() => (draft.value?.mode === "auto" ? t("models.uses_w
       </label>
       <label class="grow">
         <span>{{ t("models.username_optional") }}</span>
-        <input :aria-label="t('models.username_optional')" data-action="network.username" :value="draft.username ?? ''" :disabled="busy === 'save'" @input="text('username')" />
+        <input :aria-label="t('models.username_optional')" data-action="network.username" :value="draft.username ?? ''" :disabled="busy === 'save'" @input="text('username', $event)" />
       </label>
       <label class="grow">
         <span>{{ t("models.password_optional") }}</span>
@@ -177,7 +177,7 @@ const modeSaid = computed(() => (draft.value?.mode === "auto" ? t("models.uses_w
       </label>
       <label class="grow full">
         <span>{{ t("models.reach_these_addresses_directly") }}</span>
-        <input :aria-label="t('models.reach_these_addresses_directly')" data-action="network.no-proxy" :value="draft.noProxy ?? ''" :disabled="busy === 'save'" placeholder="localhost, 127.0.0.1, *.internal" @input="text('noProxy')" />
+        <input :aria-label="t('models.reach_these_addresses_directly')" data-action="network.no-proxy" :value="draft.noProxy ?? ''" :disabled="busy === 'save'" placeholder="localhost, 127.0.0.1, *.internal" @input="text('noProxy', $event)" />
       </label>
     </div>
 

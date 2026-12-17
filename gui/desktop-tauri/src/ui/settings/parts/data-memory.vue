@@ -140,6 +140,14 @@ async function run(name: string, action: () => Promise<void>): Promise<void> {
   }
 }
 
+// The detail block speaks of a live selection: a reload can empty it between the paint and the
+// click, so the name is read at click time and a write against a memory that has gone is skipped
+// rather than thrown.
+const act = (action: (name: string) => Promise<void>) => {
+  const m = selected.value;
+  if (m) void run(m.name, () => action(m.name));
+};
+
 const save = () => {
   const held = edit.value;
   if (!held) return;
@@ -159,7 +167,10 @@ async function history(name: string): Promise<void> {
   }
 }
 
-const beginEdit = (m: MemoryEntry) => {
+// The detail block is drawn from a selection read at render time; a reload can empty it before a
+// click lands. Editing nothing is the honest answer to that, not a thrown read of `undefined`.
+const beginEdit = (m: MemoryEntry | undefined) => {
+  if (!m) return;
   edit.value = {
     name: m.name, title: m.title ?? "", description: m.description ?? "", body: m.body ?? "",
     activation: m.activation, type: typeOf(m), galaxy: m.galaxy ?? "", importance: m.importance ?? 2,
@@ -310,7 +321,7 @@ const patch = (p: Partial<MemoryEdit>) => { if (edit.value) edit.value = { ...ed
                 {{ t(busy.has(current.name) ? "common.saving_2" : "common.save") }}
               </button>
               <button type="button" class="btn" data-action="memory.cancel" :data-target="current.name" @click="edit = null">{{ t("common.cancel") }}</button>
-              <button type="button" class="btn" data-action="memory.forget" :data-target="current.name" :disabled="busy.has(current.name)" @click="run(current.name, () => port.forgetMemory(current.name))">
+              <button type="button" class="btn" data-action="memory.forget" :data-target="current.name" :disabled="busy.has(current.name)" @click="act((name) => port.forgetMemory(name))">
                 {{ t("common.archived_2") }}
               </button>
               <span class="hint">{{ t("memory.saving_records_a_new_revision") }}</span>
@@ -323,11 +334,11 @@ const patch = (p: Partial<MemoryEdit>) => { if (edit.value) edit.value = { ...ed
                 <div class="ti">{{ current.title || current.name }}</div>
                 <p v-if="current.description" class="ds">{{ current.description }}</p>
               </div>
-              <button type="button" class="btn" data-action="memory.confirm" :data-target="current.name" :disabled="busy.has(current.name)" @click="run(current.name, () => port.confirmMemory(current.name))">
+              <button type="button" class="btn" data-action="memory.confirm" :data-target="current.name" :disabled="busy.has(current.name)" @click="act((name) => port.confirmMemory(name))">
                 {{ t("memory.thats_right") }}
               </button>
               <button type="button" class="btn" data-action="memory.edit" :data-target="current.name" @click="beginEdit(selected)">{{ t("common.edit") }}</button>
-              <button type="button" class="btn" data-action="memory.forget" :data-target="current.name" :disabled="busy.has(current.name)" :aria-label="t('common.archived_2')" :title="t('common.archived_2')" @click="run(current.name, () => port.forgetMemory(current.name))">
+              <button type="button" class="btn" data-action="memory.forget" :data-target="current.name" :disabled="busy.has(current.name)" :aria-label="t('common.archived_2')" :title="t('common.archived_2')" @click="act((name) => port.forgetMemory(name))">
                 {{ t("common.archived_2") }}
               </button>
             </div>
