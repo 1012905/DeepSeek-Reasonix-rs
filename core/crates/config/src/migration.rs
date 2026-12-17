@@ -12,6 +12,7 @@ use crate::model::Config;
 use crate::paths::clean_path;
 use crate::plugin::{PluginEntry, PluginSource, normalize_plugin_command_line};
 use crate::roots::{RootEnv, same_path};
+use crate::save::SaveError;
 
 /// What a one-time import carried across, for the boot-time notice.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -73,9 +74,16 @@ pub enum MigrationError {
     /// The config directory could not be created.
     #[error("create config dir: {message}")]
     CreateDir { message: String },
-    /// The new config could not be written.
-    #[error("write {path}: {message}")]
-    Write { path: String, message: String },
+    /// The config the import would publish was refused by the save path. The
+    /// variant is the caller-facing identity and `source` keeps the save's own
+    /// reason, so a caller tells an unparsable source from a disk refusal
+    /// without reading a sentence.
+    #[error("write {path}: {source}")]
+    Write { path: String, source: SaveError },
+    /// The completion marker could not be recorded; the config it follows did
+    /// land, so the next start will scan again rather than lose the write.
+    #[error("write marker {path}: {message}")]
+    Marker { path: String, message: String },
     /// The key could not reach the credentials store.
     #[error("write credentials: {message}")]
     Credentials { message: String },
@@ -373,7 +381,7 @@ fn write_config(cfg: &Config, dest: &Path) -> Result<(), MigrationError> {
     crate::write::write_config_file(dest, body.as_bytes(), true).map_err(|error| {
         MigrationError::Write {
             path: path_text(dest),
-            message: error.to_string(),
+            source: error.into(),
         }
     })
 }
@@ -433,7 +441,7 @@ pub fn migrate_mcp_to_user_config_on_upgrade(
             message: error.to_string(),
         })?;
     }
-    std::fs::write(&marker, b"v1\n").map_err(|error| MigrationError::Write {
+    std::fs::write(&marker, b"v1\n").map_err(|error| MigrationError::Marker {
         path: path_text(&marker),
         message: error.to_string(),
     })?;
@@ -523,14 +531,24 @@ fn migrate_mcp_to_user_config(
         return Ok(None);
     }
     if result.added > 0 {
-        crate::write::save_user_config(&user_cfg, dest, dest).map_err(|error| {
-            MigrationError::Write {
-                path: path_text(dest),
-                message: error.to_string(),
-            }
-        })?;
+        save_migrated_config(&user_cfg, binding, dest)?;
     }
     Ok(Some(result))
+}
+
+/// The backfill's write, on the shared save path (migrate.go `userCfg.SaveTo`):
+/// the path decides whether it may overwrite its own source, so a config the
+/// loader recovered from an unparsable file is refused, never published over.
+fn save_migrated_config(
+    cfg: &Config,
+    binding: &RootEnv,
+    dest: &Path,
+) -> Result<(), MigrationError> {
+    cfg.save_to_in(binding, dest)
+        .map_err(|error| MigrationError::Write {
+            path: path_text(dest),
+            source: error,
+        })
 }
 
 /// Reads the declared plugins from one legacy TOML file; an absent or
@@ -605,8 +623,13 @@ mod tests {
     /// instead of the real profile.
     fn setup() -> (RootEnv, tempfile::TempDir) {
         let tmp = tempfile::tempdir().unwrap();
-        let home = tmp.path().join("home");
-        let config = tmp.path().join("config");
+        (binding_under(tmp.path()), tmp)
+    }
+
+    /// A binding whose home, config and cache all resolve under `dir`.
+    fn binding_under(dir: &Path) -> RootEnv {
+        let home = dir.join("home");
+        let config = dir.join("config");
         std::fs::create_dir_all(&home).unwrap();
         std::fs::create_dir_all(&config).unwrap();
         let mut vars = BTreeMap::new();
@@ -634,12 +657,11 @@ mod tests {
                 config.join("cache").to_string_lossy().into_owned(),
             );
         }
-        let binding = RootEnv {
+        RootEnv {
             env: DirEnv::with_vars(vars, home.clone()),
             stated_home: PathBuf::new(),
             configured: Vec::new(),
-        };
-        (binding, tmp)
+        }
     }
 
     fn saved_plugins(binding: &RootEnv) -> Vec<PluginEntry> {
@@ -1020,7 +1042,14 @@ api_key_env = "WORKSPACE_KEY"
         std::fs::create_dir_all(home.join(".reasonix")).unwrap();
         std::fs::write(
             home.join(".reasonix").join("config.json"),
-            r#"{"apiKey":"sk-json-key","baseUrl":"https://relay.example/v1","model":"deepseek-chat"}"#,
+            // One key per line: the standards linter reads braces inside a raw
+            // string, so a single-line JSON with a `//` URL mis-truncates its own
+            // closing brace and the function then measures to end of file.
+            r#"{
+  "apiKey": "sk-json-key",
+  "baseUrl": "https://relay.example/v1",
+  "model": "deepseek-chat"
+}"#,
         )
         .unwrap();
 
@@ -1039,5 +1068,208 @@ api_key_env = "WORKSPACE_KEY"
             &binding.user_credentials_path(),
             "DEEPSEEK_API_KEY"
         ));
+    }
+
+    /// Scratch under the workspace `target/`: the system temp path is denied in
+    /// some environments, and these cases inspect the directory for a temp the
+    /// atomic writer failed to clean up.
+    fn scratch(name: &str) -> PathBuf {
+        let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../target/test-tmp");
+        std::fs::create_dir_all(&base).expect("create test-tmp base");
+        let dir = base.join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create scratch dir");
+        dir
+    }
+
+    fn stray_temps(dir: &Path) -> Vec<String> {
+        std::fs::read_dir(dir)
+            .expect("read scratch dir")
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(".atomic-"))
+            .collect()
+    }
+
+    /// One project root holding a server the backfill would lift.
+    fn root_with_server(dir: &Path, name: &str, command: &str) -> Vec<String> {
+        std::fs::create_dir_all(dir).expect("create project root");
+        std::fs::write(
+            dir.join("reasonix.toml"),
+            format!("[[plugins]]\nname = \"{name}\"\ncommand = \"{command}\"\n"),
+        )
+        .expect("write project config");
+        vec![dir.to_string_lossy().into_owned()]
+    }
+
+    #[test]
+    fn a_damaged_destination_is_never_rewritten_even_with_a_server_to_add() {
+        let dir = scratch("backfill-damaged-destination");
+        let binding = binding_under(&dir);
+        let dest = binding.user_config_path();
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        std::fs::write(&dest, "[[plugins\nname = \"cut-off\"\n").unwrap();
+        let original = std::fs::read(&dest).unwrap();
+        let roots = root_with_server(&dir.join("project"), "legacy-srv", "npx legacy");
+
+        let error = migrate_mcp_to_user_config_on_upgrade(&binding, &roots).unwrap_err();
+        // The strict load refuses this today; the save carries the same refusal
+        // so it holds whatever reaches the write.
+        assert!(
+            matches!(
+                error,
+                MigrationError::StrictLoad { .. }
+                    | MigrationError::Write {
+                        source: SaveError::LoadedFromUnparsed { .. },
+                        ..
+                    }
+            ),
+            "error = {error:?}"
+        );
+        assert_eq!(
+            std::fs::read(&dest).unwrap(),
+            original,
+            "the damaged bytes were rewritten"
+        );
+        assert!(stray_temps(dest.parent().unwrap()).is_empty());
+        assert!(!binding.mcp_global_migration_marker_path().exists());
+    }
+
+    #[test]
+    fn the_backfill_save_refuses_a_source_the_loader_could_not_parse() {
+        // Pinned on the unit the backfill calls: `load_for_edit` recovers to
+        // built-in defaults today, so the entry point refuses at its strict load
+        // and this arm goes live when the last-known-good recovery lands.
+        let dir = scratch("backfill-save-unparsable");
+        let binding = binding_under(&dir);
+        let dest = binding.user_config_path();
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        std::fs::write(&dest, "[[plugins\nname = \"cut-off\"\n").unwrap();
+        let original = std::fs::read(&dest).unwrap();
+
+        let mut recovered = Config::load_for_edit(&dest);
+        recovered.plugins.push(PluginEntry {
+            name: "legacy-srv".to_owned(),
+            command: "npx legacy".to_owned(),
+            ..Default::default()
+        });
+
+        let error = save_migrated_config(&recovered, &binding, &dest).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                MigrationError::Write {
+                    source: SaveError::LoadedFromUnparsed { .. },
+                    ..
+                }
+            ),
+            "error = {error:?}"
+        );
+        assert_eq!(
+            std::fs::read(&dest).unwrap(),
+            original,
+            "recovered defaults were published over the damaged file"
+        );
+        assert!(stray_temps(dest.parent().unwrap()).is_empty());
+    }
+
+    #[test]
+    fn the_backfill_still_writes_the_merged_servers_to_the_user_config() {
+        let dir = scratch("backfill-user-scope-write");
+        let binding = binding_under(&dir);
+        let dest = binding.user_config_path();
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        std::fs::write(
+            &dest,
+            "[[providers]]\nname = \"relay\"\nkind = \"relay\"\n\
+             base_url = \"https://relay.example/v1\"\napi_key_env = \"RELAY_KEY\"\n\n\
+             [[plugins]]\nname = \"kept\"\ncommand = \"kept-cmd\"\n",
+        )
+        .unwrap();
+        let roots = root_with_server(&dir.join("project"), "legacy-srv", "npx legacy");
+
+        let result = migrate_mcp_to_user_config_on_upgrade(&binding, &roots)
+            .unwrap()
+            .expect("backfill runs");
+        assert_eq!(result.added, 1);
+        // The shared save reads its scope from the binding, so the destination
+        // has to stay one of the user candidates or the write turns project-side.
+        assert!(binding.is_user_config_path(&dest));
+        let bytes = std::fs::read_to_string(&dest).unwrap();
+        assert!(
+            bytes.contains("kept-cmd") && bytes.contains("legacy-srv"),
+            "{bytes}"
+        );
+        let saved = Config::load(&[&dest]).unwrap();
+        let names: Vec<String> = saved.plugins.iter().map(|p| p.name.clone()).collect();
+        assert!(
+            names.contains(&"kept".to_owned()) && names.contains(&"legacy-srv".to_owned()),
+            "{names:?}"
+        );
+        assert!(
+            saved.providers.iter().any(|p| p.name == "relay"),
+            "the user-scoped provider did not survive the write"
+        );
+        assert!(stray_temps(dest.parent().unwrap()).is_empty());
+        assert!(binding.mcp_global_migration_marker_path().exists());
+    }
+
+    #[test]
+    fn an_unresolvable_destination_keeps_its_own_typed_arm() {
+        let dir = scratch("backfill-blank-destination");
+        let binding = binding_under(&dir);
+        let error = save_migrated_config(&Config::builtin_defaults(), &binding, Path::new("   "))
+            .unwrap_err();
+        assert_eq!(
+            error,
+            MigrationError::Write {
+                path: "   ".to_owned(),
+                source: SaveError::EmptyPath,
+            }
+        );
+        // Two refusals that read identically and mean different things: the
+        // caller tells them apart on the arm, never on the sentence.
+        let same_text = MigrationError::Write {
+            path: "   ".to_owned(),
+            source: SaveError::Write(crate::WriteError::EmptyPath),
+        };
+        assert_eq!(error.to_string(), same_text.to_string());
+        assert_ne!(error, same_text);
+    }
+
+    #[test]
+    fn a_destination_the_disk_refuses_keeps_its_detail_under_a_stable_identity() {
+        // The config home sits under a regular file: the destination reads as
+        // absent and no directory can be made for the write.
+        let dir = scratch("backfill-disk-refusal");
+        std::fs::write(dir.join("blocker"), b"not a directory").unwrap();
+        let home = dir.join("blocker").join("reasonix");
+        let mut vars = BTreeMap::new();
+        #[cfg(windows)]
+        vars.insert(
+            "USERPROFILE".to_owned(),
+            home.to_string_lossy().into_owned(),
+        );
+        #[cfg(not(windows))]
+        vars.insert("HOME".to_owned(), home.to_string_lossy().into_owned());
+        let binding = RootEnv {
+            env: DirEnv::with_vars(vars, dir.clone()),
+            stated_home: PathBuf::new(),
+            configured: Vec::new(),
+        };
+        let dest = binding.user_config_path();
+        assert!(!dest.as_os_str().is_empty());
+        assert!(binding.is_user_config_path(&dest));
+
+        let error = save_migrated_config(&Config::builtin_defaults(), &binding, &dest).unwrap_err();
+        let MigrationError::Write { path, source } = &error else {
+            panic!("error = {error:?}");
+        };
+        assert!(
+            matches!(source, SaveError::Write(_) | SaveError::Preserve(_)),
+            "source = {source:?}"
+        );
+        assert!(error.to_string().contains(&source.to_string()), "{error}");
+        assert!(error.to_string().contains(path), "{error}");
     }
 }

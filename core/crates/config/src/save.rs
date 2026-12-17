@@ -20,7 +20,7 @@ use crate::roots::RootEnv;
 use crate::surgery::{merge_toml_delta, remove_toml_section};
 use crate::write::{WriteError, save_user_config, write_config_file_resolved};
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum SaveError {
     /// A caller-supplied path is empty or whitespace-only before any file
