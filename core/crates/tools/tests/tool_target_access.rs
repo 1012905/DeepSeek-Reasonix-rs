@@ -164,7 +164,9 @@ fn writers_declare_the_directory_the_root_resolves_to_under_two_spellings() {
     let real = dir.path().join("real");
     let alias = dir.path().join("alias");
     std::fs::create_dir_all(&real).unwrap();
-    dir_link(&real, &alias);
+    if !dir_link(&real, &alias) {
+        return;
+    }
     let target = physical(&real).join("src").join("main.rs");
     assert_ne!(
         alias.join("src").join("main.rs"),
@@ -357,12 +359,24 @@ fn non_file_calls_are_admitted_without_a_path_policy() {
 
 /// A directory link under another name, so one directory answers to two
 /// spellings on every platform (`/var` vs `/private/var`, an 8.3 short name
-/// vs its long form).
-fn dir_link(target: &std::path::Path, link: &std::path::Path) {
+/// vs its long form). Answers false where Windows refuses the link for want of
+/// a privilege, which is the machine's state rather than a verdict on admission.
+fn dir_link(target: &std::path::Path, link: &std::path::Path) -> bool {
     #[cfg(unix)]
-    std::os::unix::fs::symlink(target, link).unwrap();
+    {
+        std::os::unix::fs::symlink(target, link).is_ok()
+    }
     #[cfg(windows)]
-    std::os::windows::fs::symlink_dir(target, link).unwrap();
+    {
+        match std::os::windows::fs::symlink_dir(target, link) {
+            Ok(()) => true,
+            Err(e) if e.raw_os_error() == Some(1314) => {
+                eprintln!("no privilege for directory symlinks; this case needs an elevated shell");
+                false
+            }
+            Err(e) => panic!("directory link: {e}"),
+        }
+    }
 }
 
 #[test]
@@ -375,7 +389,9 @@ fn assembled_admission_admits_a_read_root_spelled_through_a_link() {
     let alias = dir.path().join("alias");
     std::fs::create_dir_all(&scope).unwrap();
     std::fs::create_dir_all(&other).unwrap();
-    dir_link(&scope, &alias);
+    if !dir_link(&scope, &alias) {
+        return;
+    }
     std::fs::write(scope.join("note.txt"), "ok").unwrap();
 
     let env = wire(&dir).with_read_roots(vec![alias.to_string_lossy().into_owned()], Vec::new());
@@ -398,7 +414,9 @@ fn assembled_admission_admits_a_read_root_spelled_through_a_link() {
 
     // A link inside the root that leaves it is still an escape.
     let escape = scope.join("out");
-    dir_link(&other, &escape);
+    if !dir_link(&other, &escape) {
+        return;
+    }
     let escaped = escape.join("evil.txt").to_string_lossy().into_owned();
     let error = assembled
         .admit("read_file", &CallContext::new(), &json!({"path": escaped}))
@@ -418,7 +436,9 @@ fn assembled_admission_refuses_a_forbidden_root_spelled_through_a_link() {
     let hidden = dir.path().join("hidden");
     let alias = dir.path().join("alias");
     std::fs::create_dir_all(&hidden).unwrap();
-    dir_link(&hidden, &alias);
+    if !dir_link(&hidden, &alias) {
+        return;
+    }
     std::fs::write(hidden.join("note.txt"), "secret").unwrap();
 
     let env = wire(&dir).with_read_roots(Vec::new(), vec![alias.to_string_lossy().into_owned()]);

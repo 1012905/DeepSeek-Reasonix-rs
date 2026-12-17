@@ -263,12 +263,24 @@ async fn a_read_only_batch_runs_and_a_malformed_argument_echoes_the_schema() {
 
 /// A directory link under another name, so one directory answers to two
 /// spellings on every platform (`/var` vs `/private/var`, an 8.3 short name
-/// vs its long form).
-fn dir_link(target: &std::path::Path, link: &std::path::Path) {
+/// vs its long form). Answers false where Windows refuses the link for want of
+/// a privilege, which is the machine's state rather than a verdict on admission.
+fn dir_link(target: &std::path::Path, link: &std::path::Path) -> bool {
     #[cfg(unix)]
-    std::os::unix::fs::symlink(target, link).unwrap();
+    {
+        std::os::unix::fs::symlink(target, link).is_ok()
+    }
     #[cfg(windows)]
-    std::os::windows::fs::symlink_dir(target, link).unwrap();
+    {
+        match std::os::windows::fs::symlink_dir(target, link) {
+            Ok(()) => true,
+            Err(e) if e.raw_os_error() == Some(1314) => {
+                eprintln!("no privilege for directory symlinks; this case needs an elevated shell");
+                false
+            }
+            Err(e) => panic!("directory link: {e}"),
+        }
+    }
 }
 
 /// The bound read root and the read target name one directory under two
@@ -279,7 +291,9 @@ async fn a_read_root_spelled_through_a_link_still_reaches_the_tool() {
     let scope = dir.path().join("scope");
     let alias = dir.path().join("alias");
     std::fs::create_dir_all(&scope).unwrap();
-    dir_link(&scope, &alias);
+    if !dir_link(&scope, &alias) {
+        return;
+    }
     let file = scope.join("note.txt");
     std::fs::write(&file, "linked notes").expect("write");
 
