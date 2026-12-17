@@ -137,7 +137,11 @@ fn a_remote_branch_creates_a_local_tracking_branch_and_worktree() {
     let bare = root.path().join("origin.git");
     let bare_arg = crate::path::display_slash(&bare);
     git(root.path(), &["init", "-q", "--bare", &bare_arg]);
-    git(&repo, &["remote", "add", "origin", &bare_arg]);
+    // The remote is registered from inside the repo, so it travels as the
+    // sibling path it is. An absolute Windows path reaches `git remote add`
+    // looking like `C:/…`, which git reads as the transport `C` and refuses to
+    // talk to: the push fails with "Could not read from remote repository".
+    git(&repo, &["remote", "add", "origin", "../origin.git"]);
     git(&repo, &["branch", "feat/remote"]);
     git(
         &repo,
