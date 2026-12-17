@@ -9,6 +9,7 @@
 
 pub mod crashreport;
 pub mod fatallog;
+pub mod git;
 pub mod handle;
 pub mod keyring;
 pub mod locale;
