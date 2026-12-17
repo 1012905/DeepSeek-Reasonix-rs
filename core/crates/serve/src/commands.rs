@@ -349,19 +349,10 @@ pub(crate) async fn runtime_rewind_commit(
         return crate::refuse::missing_field("planId");
     }
     match ctrl.rewind_commit(&body.plan_id) {
-        Ok(result) => {
-            let mut body = serde_json::to_vec(&result).unwrap_or_default();
-            body.push(b'\n');
-            let mut headers = axum::http::HeaderMap::new();
-            headers.insert(
-                axum::http::header::CONTENT_TYPE,
-                axum::http::HeaderValue::from_static("application/json; charset=utf-8"),
-            );
-            let mut response = Response::new(Body::from(body));
-            *response.status_mut() = StatusCode::OK;
-            *response.headers_mut() = headers;
-            response
-        }
+        // The payload rides the shared encoder: an encode that cannot finish
+        // answers a typed 500 instead of a 200 with nothing in it, which the
+        // window would read as a rewind that committed no result.
+        Ok(result) => crate::router::write_json(&result),
         Err(refusal) => rewind_refusal(refusal),
     }
 }
@@ -755,6 +746,31 @@ mod tests {
             envelope_of(drive(Some(ctrl), "/rewind/commit", br#"{"planId":"nope"}"#).await).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(json["code"], crate::refuse::REWIND_UNKNOWN_PLAN);
+    }
+
+    /// `/rewind/commit` writes its payload through `router::write_json`, the
+    /// crate's only encoder-failure arm: a value the serializer refuses answers
+    /// a typed 500 with a body, not the 200-with-nothing the route's own
+    /// `unwrap_or_default` encode produced after the rewind had committed.
+    #[tokio::test]
+    async fn an_unencodable_payload_answers_a_typed_failure_not_an_empty_body() {
+        struct Unencodable;
+
+        impl Serialize for Unencodable {
+            fn serialize<S: serde::Serializer>(&self, _serializer: S) -> Result<S::Ok, S::Error> {
+                Err(serde::ser::Error::custom("the payload cannot be written"))
+            }
+        }
+
+        let (status, json) = envelope_of(crate::router::write_json(&Unencodable)).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(json["code"], crate::refuse::INTERNAL_FAILED);
+        assert!(
+            json["error"]
+                .as_str()
+                .is_some_and(|error| !error.is_empty()),
+            "the failure carries the sentence the shell renders: {json}"
+        );
     }
 
     #[tokio::test]
