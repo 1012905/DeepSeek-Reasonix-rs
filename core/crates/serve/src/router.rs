@@ -762,6 +762,9 @@ pub(crate) fn runtime_routes(
             ctrl.clone(),
             bc.clone(),
             reasonix_config::user_config_path(),
+            // The binding that resolved the path above: `user_config_path` is
+            // the process profile's, so the save keeps the user-config scope.
+            reasonix_config::RootEnv::process(),
         ))
         .merge(crate::display_currency::display_currency_routes(
             ctrl.clone(),
