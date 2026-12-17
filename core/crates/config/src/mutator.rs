@@ -505,6 +505,23 @@ impl Config {
             "ask".to_owned()
         };
     }
+
+    /// Writes `agent.turn_narration` (`turn_narration_settings.go:34`). The
+    /// reference normalizes before the store, so the file only ever holds the
+    /// two words and never the pane's raw text.
+    pub fn set_turn_narration(&mut self, level: &str) {
+        self.agent.turn_narration = crate::agent::normalize_turn_narration(level).to_owned();
+    }
+
+    /// Writes `ui.show_changed_files` (`changed_files_settings.go:24`).
+    pub fn set_show_changed_files(&mut self, show: bool) {
+        self.ui.show_changed_files = show;
+    }
+
+    /// Writes `ui.fold_turn_work` (`fold_work_settings.go:23`).
+    pub fn set_fold_turn_work(&mut self, fold: bool) {
+        self.ui.fold_turn_work = fold;
+    }
 }
 
 /// Validates a skill name key (`skill_name.go`): Unicode letters/numbers plus
@@ -624,6 +641,22 @@ pub fn validate_persona(prefix: &str, suffix: &str) -> Result<(), MutatorError> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_narration_and_display_setters_store_a_key_the_file_can_hold() {
+        let mut config = Config::default();
+        config.set_turn_narration("  DETAILED ");
+        assert_eq!(config.agent.turn_narration, "detailed");
+        assert_eq!(config.turn_narration(), "detailed");
+        // The store keeps a word, never the pane's text, and `brief` is written
+        // rather than cleared: Go stores the normalized value too.
+        config.set_turn_narration("verbose");
+        assert_eq!(config.agent.turn_narration, "brief");
+        config.set_fold_turn_work(true);
+        assert!(config.ui.fold_turn_work);
+        config.set_show_changed_files(false);
+        assert!(!config.ui.show_changed_files);
+    }
 
     #[test]
     fn default_mode_accepts_only_normal_and_plan() {

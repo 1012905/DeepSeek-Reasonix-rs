@@ -104,8 +104,9 @@ pub mod workspace_grants;
 pub mod write;
 
 pub use agent::{
-    AgentSection, DEFAULT_SYSTEM_PROMPT, default_plan_mode, default_system_prompt,
-    normalize_reasoning_language,
+    AgentSection, DEFAULT_SYSTEM_PROMPT, TURN_NARRATION_BRIEF, TURN_NARRATION_DETAILED,
+    default_plan_mode, default_system_prompt, normalize_reasoning_language,
+    normalize_turn_narration,
 };
 pub use apikey_env::{
     CredentialSlotError, PRIVATE_SLOT_PREFIX, PRIVATE_SLOT_SUFFIX, api_key_env_for,

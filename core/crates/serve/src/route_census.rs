@@ -216,7 +216,7 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["POST"],
         path: "/config-import/run",
     },
-    // boundary.go: the settings panes that write one `[agent]` key each. Go
+    // boundary.go: the settings panes that write one user-file key each. Go
     // registers them on the runtime mux; they read and write only the user
     // config, so this build answers them with no runtime open.
     CensusEntry {
@@ -238,6 +238,23 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         family: "boundary",
         methods: &["GET", "POST"],
         path: "/write-lease",
+    },
+    // The three display panes (changed_files_settings.go, fold_work_settings.go,
+    // turn_narration_settings.go): one user-file drawing key each, no grant.
+    CensusEntry {
+        family: "boundary",
+        methods: &["GET", "POST"],
+        path: "/changed-files-settings",
+    },
+    CensusEntry {
+        family: "boundary",
+        methods: &["GET", "POST"],
+        path: "/fold-work-settings",
+    },
+    CensusEntry {
+        family: "boundary",
+        methods: &["GET", "POST"],
+        path: "/turn-narration-settings",
     },
     // mcp.go: the server directory and the settings verbs the card drives.
     CensusEntry {
@@ -870,12 +887,12 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: twenty-two families, one hundred thirty-eight
+        // The matrix this wave freezes: twenty-two families, one hundred forty-one
         // mounted registrations. New families land here as their runtime slices do.
         assert_eq!(
             counts,
             vec![
-                ("boundary", 4),
+                ("boundary", 7),
                 ("commands", 7),
                 ("events", 2),
                 ("history", 3),

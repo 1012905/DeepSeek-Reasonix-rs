@@ -160,6 +160,14 @@ pub const WRITE_LEASE_SAVE_FAILED: &str = "write_lease.save_failed";
 pub const PLAN_APPROVAL_SAVE_FAILED: &str = "plan_approval.save_failed";
 pub const DEFAULT_MODE_SAVE_FAILED: &str = "default_mode.save_failed";
 
+/// The three display panes' write failure (changed_files_settings.go:26,
+/// fold_work_settings.go:26, turn_narration_settings.go:30). They have no
+/// `no_choice` code: Go answers the shared `request.bad_body` for a missing
+/// flag and an unknown level alike, so the family speaks only for the disk.
+pub const CHANGED_FILES_SAVE_FAILED: &str = "changed_files.save_failed";
+pub const FOLD_WORK_SAVE_FAILED: &str = "fold_work.save_failed";
+pub const TURN_NARRATION_SAVE_FAILED: &str = "turn_narration.save_failed";
+
 /// Go `rebuildFailed`'s busy arm (fail.go:183-189): the file holds the choice
 /// and this build has no in-place rebuild, so a live session keeps the one it
 /// was assembled with. No params, as there.

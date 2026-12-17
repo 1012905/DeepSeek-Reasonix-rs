@@ -12,15 +12,17 @@ use axum::extract::Request;
 use axum::http::Method;
 use axum::http::StatusCode;
 use axum::http::header::{CONTENT_TYPE, COOKIE};
+use reasonix_config::Config;
 use reasonix_config::RootEnv;
 use reasonix_config::paths::DirEnv;
 use reasonix_serve::gate::TOKEN_COOKIE;
 use reasonix_serve::host_grants::HostGrants;
 use reasonix_serve::reach::mark_device_reach;
 use reasonix_serve::refuse::{
-    BAD_BODY, DEFAULT_MODE_EDITING_DISABLED, DEFAULT_MODE_NO_CHOICE, METHOD_NOT_ALLOWED,
-    PLAN_APPROVAL_EDITING_DISABLED, PLAN_APPROVAL_NO_CHOICE, SUBAGENT_CLAIMS_EDITING_DISABLED,
-    SUBAGENT_CLAIMS_NO_CHOICE, WRITE_LEASE_BAD_WAIT, WRITE_LEASE_EDITING_DISABLED,
+    BAD_BODY, CHANGED_FILES_SAVE_FAILED, DEFAULT_MODE_EDITING_DISABLED, DEFAULT_MODE_NO_CHOICE,
+    FOLD_WORK_SAVE_FAILED, METHOD_NOT_ALLOWED, PLAN_APPROVAL_EDITING_DISABLED,
+    PLAN_APPROVAL_NO_CHOICE, SUBAGENT_CLAIMS_EDITING_DISABLED, SUBAGENT_CLAIMS_NO_CHOICE,
+    TURN_NARRATION_SAVE_FAILED, WRITE_LEASE_BAD_WAIT, WRITE_LEASE_EDITING_DISABLED,
     WRITE_LEASE_NO_CHOICE,
 };
 use reasonix_serve::router::{RouterConfig, build_router};
@@ -676,4 +678,524 @@ async fn a_write_lease_body_refuses_no_choice_and_a_negative_wait() {
         before,
         "a refused write moved the lease"
     );
+}
+
+// ---------------------------------------------------------------------------
+// The three display panes: the changed-files pill, the turn fold, the narration.
+// ---------------------------------------------------------------------------
+
+/// Go `ChangedFilesSettings` (changed_files_settings.go:13-16) answers the flag
+/// and the user file that holds it, and the built-in is "shown".
+#[tokio::test]
+async fn the_changed_files_read_answers_the_file_behind_the_pill() {
+    let host = surface(
+        "cf-read",
+        "[ui]\nshow_changed_files = false\n",
+        HostGrants::NONE,
+    );
+    let (status, json) = call(&host.app, Method::GET, "/changed-files-settings", "", false).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["show"], false);
+    assert_eq!(json["path"], host.config.to_string_lossy().as_ref());
+    assert_eq!(
+        json.as_object().expect("an object").len(),
+        2,
+        "Go sends exactly `show` and `path`: {json}"
+    );
+
+    let unconfigured = surface("cf-read-default", "", HostGrants::NONE);
+    let (_, json) = call(
+        &unconfigured.app,
+        Method::GET,
+        "/changed-files-settings",
+        "",
+        false,
+    )
+    .await;
+    assert_eq!(json["show"], true, "the built-in draws the pill: {json}");
+}
+
+/// Go `FoldWorkSettings` (fold_work_settings.go:12-15) answers the fold flag,
+/// whose built-in is off: every step stays drawn until the file says otherwise.
+#[tokio::test]
+async fn the_fold_work_read_answers_the_file_behind_the_fold() {
+    let host = surface("fw-read", "[ui]\nfold_turn_work = true\n", HostGrants::NONE);
+    let (status, json) = call(&host.app, Method::GET, "/fold-work-settings", "", false).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["fold"], true);
+    assert_eq!(json["path"], host.config.to_string_lossy().as_ref());
+    assert_eq!(
+        json.as_object().expect("an object").len(),
+        2,
+        "Go sends exactly `fold` and `path`: {json}"
+    );
+
+    let unconfigured = surface("fw-read-default", "", HostGrants::NONE);
+    let (_, json) = call(
+        &unconfigured.app,
+        Method::GET,
+        "/fold-work-settings",
+        "",
+        false,
+    )
+    .await;
+    assert_eq!(json["fold"], false, "the built-in draws every step: {json}");
+}
+
+/// Go reads the resolved accessor, not the stored string
+/// (turn_narration_settings.go:21-24): an unset key and a hand-written stray word
+/// both answer `brief`, and only that word reads as detailed.
+#[tokio::test]
+async fn the_turn_narration_read_answers_the_resolved_word() {
+    for (seed, want) in [
+        ("", "brief"),
+        ("[agent]\nturn_narration = \"verbose\"\n", "brief"),
+        ("[agent]\nturn_narration = \"DETAILED\"\n", "detailed"),
+        ("[agent]\nturn_narration = \"detailed\"\n", "detailed"),
+    ] {
+        let host = surface("narr-read", seed, HostGrants::NONE);
+        let (status, json) = call(
+            &host.app,
+            Method::GET,
+            "/turn-narration-settings",
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "seed {seed:?}: {json}");
+        assert_eq!(json["level"], want, "seed {seed:?} read {json}");
+        assert_eq!(json["path"], host.config.to_string_lossy().as_ref());
+        assert_eq!(
+            json.as_object().expect("an object").len(),
+            2,
+            "Go sends exactly `level` and `path`: {json}"
+        );
+    }
+}
+
+/// The read is the bound user file and nothing else: a project-spelled
+/// `reasonix.toml` beside it never moves the answer, because Go's three panes
+/// read `UserConfigPath()` alone.
+#[tokio::test]
+async fn the_display_panes_read_the_bound_user_file_alone() {
+    let host = surface(
+        "pane-scope",
+        "[ui]\nfold_turn_work = true\n",
+        HostGrants::NONE,
+    );
+    std::fs::write(
+        host.config.with_file_name("reasonix.toml"),
+        "[ui]\nshow_changed_files = false\nfold_turn_work = false\n[agent]\nturn_narration = \"detailed\"\n",
+    )
+    .expect("seed the project-shaped file");
+
+    let (_, json) = call(&host.app, Method::GET, "/fold-work-settings", "", false).await;
+    assert_eq!(json["fold"], true, "a second file moved the fold: {json}");
+    let (_, json) = call(&host.app, Method::GET, "/changed-files-settings", "", false).await;
+    assert_eq!(json["show"], true, "a second file moved the pill: {json}");
+    let (_, json) = call(
+        &host.app,
+        Method::GET,
+        "/turn-narration-settings",
+        "",
+        false,
+    )
+    .await;
+    assert_eq!(
+        json["level"], "brief",
+        "a second file moved the level: {json}"
+    );
+}
+
+/// A write reaches the file, and back at the built-in the key leaves it rather
+/// than being stored as its own default (changed_files_settings.go:19-25).
+#[tokio::test]
+async fn a_changed_files_write_lands_in_the_user_file_and_reads_back() {
+    let host = surface("cf-write", "", HostGrants::NONE);
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/changed-files-settings",
+        r#"{"show":false}"#,
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["show"], false);
+    assert!(
+        written(&host.config).contains("show_changed_files = false"),
+        "the write did not reach the file: {}",
+        written(&host.config)
+    );
+    assert!(
+        !Config::load_for_edit(&host.config).ui.show_changed_files,
+        "the next read contradicts the write"
+    );
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/changed-files-settings",
+        r#"{"show":true}"#,
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert!(
+        !written(&host.config).contains("show_changed_files"),
+        "the default is not a stored choice: {}",
+        written(&host.config)
+    );
+}
+
+/// The fold's built-in is off, so `true` is the stored choice and `false` the
+/// value that leaves the file (fold_work_settings.go:18-24). The reload is the
+/// render-gap pin: a field named in the struct but not in the renderer passes
+/// every other assertion here and fails `Config::load_for_edit`.
+#[tokio::test]
+async fn a_fold_work_write_lands_in_the_user_file_and_survives_a_reload() {
+    let host = surface("fw-write", "", HostGrants::NONE);
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/fold-work-settings",
+        r#"{"fold":true}"#,
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["fold"], true);
+    let file = written(&host.config);
+    assert!(
+        file.contains("[ui]") && file.contains("fold_turn_work = true"),
+        "the write did not reach the file: {file}"
+    );
+    assert!(
+        Config::load_for_edit(&host.config).ui.fold_turn_work,
+        "the next read contradicts the write: {file}"
+    );
+
+    let (status, _) = call(
+        &host.app,
+        Method::POST,
+        "/fold-work-settings",
+        r#"{"fold":false}"#,
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        !written(&host.config).contains("fold_turn_work"),
+        "the default is not a stored choice: {}",
+        written(&host.config)
+    );
+    assert!(
+        !Config::load_for_edit(&host.config).ui.fold_turn_work,
+        "turning it back off did not reach the file"
+    );
+}
+
+/// Go stores the normalized word, so `brief` is a written choice rather than the
+/// empty key the file started with (turn_narration_settings.go:28-35 with
+/// `NormalizeTurnNarration` at turn_narration.go:12-17).
+#[tokio::test]
+async fn a_turn_narration_write_lands_in_the_user_file_and_survives_a_reload() {
+    let host = surface("narr-write", "", HostGrants::NONE);
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/turn-narration-settings",
+        r#"{"level":"detailed"}"#,
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["level"], "detailed");
+    let file = written(&host.config);
+    assert!(
+        file.contains(r#"turn_narration = "detailed""#),
+        "the write did not reach the file: {file}"
+    );
+    assert_eq!(
+        Config::load_for_edit(&host.config).turn_narration(),
+        "detailed",
+        "the next read contradicts the write: {file}"
+    );
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/turn-narration-settings",
+        r#"{"level":"brief"}"#,
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["level"], "brief");
+    let file = written(&host.config);
+    assert!(
+        file.contains(r#"turn_narration = "brief""#),
+        "Go writes the resolved word, not the empty key: {file}"
+    );
+    assert_eq!(
+        Config::load_for_edit(&host.config).turn_narration(),
+        "brief",
+        "the reload contradicts the store: {file}"
+    );
+}
+
+/// The two flag panes answer Go's shared bad body for a body that named nothing
+/// (changed_files_settings.go:21, fold_work_settings.go:21) — not a family
+/// `no_choice` code, which is what the `[agent]` panes spell.
+#[tokio::test]
+async fn the_flag_panes_refuse_a_body_that_named_nothing() {
+    for (path, body) in [
+        ("/changed-files-settings", "{}"),
+        ("/fold-work-settings", "{}"),
+        ("/changed-files-settings", "not json"),
+        ("/fold-work-settings", "not json"),
+    ] {
+        let host = surface(
+            "pane-no-choice",
+            "[ui]\nshow_changed_files = false\nfold_turn_work = true\n",
+            HostGrants::NONE,
+        );
+        let before = written(&host.config);
+
+        let (status, json) = call(&host.app, Method::POST, path, body, false).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path} {body:?}: {json}");
+        assert_eq!(json["code"], BAD_BODY, "{path} {body:?}: {json}");
+        assert_eq!(written(&host.config), before, "{path} wrote on a refusal");
+    }
+}
+
+/// Go's level check (turn_narration_settings.go:25) runs before any write, so an
+/// unknown word is the shared bad body and never the normalized `brief`.
+#[tokio::test]
+async fn the_turn_narration_pane_refuses_an_unknown_level_before_it_writes() {
+    let host = surface(
+        "narr-bad-level",
+        "[agent]\nturn_narration = \"detailed\"\n",
+        HostGrants::NONE,
+    );
+    let before = written(&host.config);
+
+    for body in [
+        "{}",
+        r#"{"level":""}"#,
+        r#"{"level":"verbose"}"#,
+        r#"{"level":null}"#,
+    ] {
+        let (status, json) = call(
+            &host.app,
+            Method::POST,
+            "/turn-narration-settings",
+            body,
+            false,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {json}");
+        assert_eq!(json["code"], BAD_BODY, "{body}: {json}");
+    }
+    assert_eq!(
+        written(&host.config),
+        before,
+        "a refused level moved the file"
+    );
+}
+
+/// Go caps each of the three bodies at 1KiB (changed_files_settings.go:21 and its
+/// two siblings), tighter than the `[agent]` panes' 4KiB, and reads it leniently:
+/// an unknown field is ignored, not rejected.
+#[tokio::test]
+async fn the_display_pane_bodies_are_bounded_where_go_bounds_them() {
+    let host = surface("pane-body", "", HostGrants::NONE);
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/fold-work-settings",
+        r#"{"fold":true,"extra":[1,2]}"#,
+        false,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "an unknown field is ignored: {json}"
+    );
+
+    let just_under = format!(r#"{{"fold":true,"pad":"{}"}}"#, "x".repeat(900));
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/fold-work-settings",
+        &just_under,
+        false,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "900 bytes of pad is under the cap: {json}"
+    );
+
+    let oversized = format!(r#"{{"fold":true,"pad":"{}"}}"#, "x".repeat(1 << 10));
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/fold-work-settings",
+        &oversized,
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
+    assert_eq!(json["code"], BAD_BODY);
+}
+
+/// Go gates none of the three on `providerEdit`: the handlers read no `s.grants`,
+/// unlike plan_approval.go:16, so a paired device may move the drawing flags of
+/// the window it watches and no grant row exists for them.
+#[tokio::test]
+async fn a_paired_device_may_move_the_drawing_flags_it_watches() {
+    let host = surface("pane-device", "", HostGrants::NONE);
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/fold-work-settings",
+        r#"{"fold":true}"#,
+        true,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "no grant gates this pane: {json}");
+    assert!(
+        written(&host.config).contains("fold_turn_work = true"),
+        "the write did not reach the file: {}",
+        written(&host.config)
+    );
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/changed-files-settings",
+        r#"{"show":false}"#,
+        true,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/turn-narration-settings",
+        r#"{"level":"detailed"}"#,
+        true,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["level"], "detailed");
+}
+
+/// A config the loader could not parse is the shared `config.unparsed` conflict,
+/// never a 400 blaming a caller who sent a well-formed body
+/// (Go's `saveFailed` → `refuseUnparsedConfig`, fail.go:139-141).
+#[tokio::test]
+async fn an_unparsable_user_config_refuses_the_write_as_the_file_it_is() {
+    let host = surface(
+        "pane-unparsed",
+        "[ui\nfold_turn_work = true\n",
+        HostGrants::NONE,
+    );
+    let before = written(&host.config);
+
+    for (path, body) in [
+        ("/changed-files-settings", r#"{"show":false}"#),
+        ("/fold-work-settings", r#"{"fold":true}"#),
+        ("/turn-narration-settings", r#"{"level":"detailed"}"#),
+    ] {
+        let (status, json) = call(&host.app, Method::POST, path, body, false).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{path}: {json}");
+        assert_eq!(json["code"], "config.unparsed", "{path}: {json}");
+        assert_eq!(
+            json["params"]["path"].as_str().unwrap_or_default(),
+            host.config.to_string_lossy(),
+            "{path} must name the file to fix"
+        );
+    }
+    assert_eq!(
+        written(&host.config),
+        before,
+        "a refused save rewrote the file"
+    );
+}
+
+/// A write the disk refused carries the family's own identity and the cause as
+/// `params.detail` (the three `saveFailed` sites), so the shell tells the pill
+/// pane's failure from the fold pane's without matching a sentence.
+#[tokio::test]
+async fn a_refused_display_write_names_the_family_that_failed() {
+    for (path, body, code) in [
+        (
+            "/changed-files-settings",
+            r#"{"show":false}"#,
+            CHANGED_FILES_SAVE_FAILED,
+        ),
+        (
+            "/fold-work-settings",
+            r#"{"fold":true}"#,
+            FOLD_WORK_SAVE_FAILED,
+        ),
+        (
+            "/turn-narration-settings",
+            r#"{"level":"detailed"}"#,
+            TURN_NARRATION_SAVE_FAILED,
+        ),
+    ] {
+        let host = surface("pane-save-failed", "", HostGrants::NONE);
+        // A directory where the user config belongs: the save has nowhere to put
+        // its temp file, and nothing about the request is wrong.
+        std::fs::remove_file(&host.config).expect("clear the config file");
+        std::fs::create_dir(&host.config).expect("a directory in its place");
+
+        let (status, json) = call(&host.app, Method::POST, path, body, false).await;
+        assert_eq!(
+            status,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{path}: {json} for a body the pane may send"
+        );
+        assert_eq!(json["code"], code, "{path}: {json}");
+        assert!(
+            !json["params"]["detail"]
+                .as_str()
+                .unwrap_or_default()
+                .is_empty(),
+            "{path} lost the cause: {json}"
+        );
+    }
+}
+
+/// Each pane answers a verb Go never registered with the typed 405, so the shell
+/// gets one envelope for a wrong method across the whole family.
+#[tokio::test]
+async fn a_verb_the_display_panes_do_not_drive_answers_the_typed_method_refusal() {
+    let host = surface("pane-method", "", HostGrants::NONE);
+    for path in [
+        "/changed-files-settings",
+        "/fold-work-settings",
+        "/turn-narration-settings",
+    ] {
+        for method in [Method::DELETE, Method::PUT] {
+            let (status, json) = call(&host.app, method.clone(), path, "", false).await;
+            assert_eq!(
+                status,
+                StatusCode::METHOD_NOT_ALLOWED,
+                "{method} {path}: {json}"
+            );
+            assert_eq!(json["code"], METHOD_NOT_ALLOWED, "{method} {path}: {json}");
+        }
+    }
 }

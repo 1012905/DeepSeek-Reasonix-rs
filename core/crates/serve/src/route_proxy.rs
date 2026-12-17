@@ -82,11 +82,16 @@ mod tests {
         "/models",
         "/model",
         "/default-model",
-        // The boundary panes (boundary.go), one `[agent]` key each.
+        // The boundary panes (boundary.go), one user-file key each.
         "/plan-approval",
         "/default-mode",
         "/subagent-claims",
         "/write-lease",
+        // The display panes (changed_files_settings.go, fold_work_settings.go,
+        // turn_narration_settings.go): drawing flags, ungated on both sides.
+        "/changed-files-settings",
+        "/fold-work-settings",
+        "/turn-narration-settings",
         "/config-import/sources",
         "/config-import/plan",
         "/config-import/run",

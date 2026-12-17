@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
+use crate::model::Config;
+
 /// Used when config provides none (config.go DefaultSystemPrompt).
 pub const DEFAULT_SYSTEM_PROMPT: &str = "You are Reasonix, a coding agent.
 Use the available tools when they help you complete the user's request.
@@ -165,12 +167,71 @@ pub fn default_plan_mode(raw: &str) -> bool {
     raw.trim().eq_ignore_ascii_case("plan")
 }
 
+/// The two narration levels the pane offers (`turn_narration.go:6-9`).
+pub const TURN_NARRATION_BRIEF: &str = "brief";
+pub const TURN_NARRATION_DETAILED: &str = "detailed";
+
+/// Normalizes agent.turn_narration: `detailed` in no other spelling, and every
+/// other word — including an unset key — is brief (turn_narration.go:12-17).
+pub fn normalize_turn_narration(raw: &str) -> &'static str {
+    if raw.trim().eq_ignore_ascii_case(TURN_NARRATION_DETAILED) {
+        TURN_NARRATION_DETAILED
+    } else {
+        TURN_NARRATION_BRIEF
+    }
+}
+
+impl Config {
+    /// The level the next turn carries (Go `Config.TurnNarration`): the stored
+    /// word resolved, so a reader sees what the file means rather than how it
+    /// was spelled.
+    pub fn turn_narration(&self) -> &'static str {
+        normalize_turn_narration(&self.agent.turn_narration)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        AgentSection, DEFAULT_SYSTEM_PROMPT, PersonaSection, default_plan_mode,
-        default_system_prompt, normalize_reasoning_language,
+        AgentSection, Config, DEFAULT_SYSTEM_PROMPT, PersonaSection, TURN_NARRATION_BRIEF,
+        TURN_NARRATION_DETAILED, default_plan_mode, default_system_prompt,
+        normalize_reasoning_language, normalize_turn_narration,
     };
+
+    /// `NormalizeTurnNarration` (turn_narration.go:12-17) has two answers and no
+    /// error arm: only the one word, trimmed and case-folded, is detailed.
+    #[test]
+    fn turn_narration_resolves_to_brief_or_detailed() {
+        for (raw, want) in [
+            ("", TURN_NARRATION_BRIEF),
+            ("   ", TURN_NARRATION_BRIEF),
+            ("brief", TURN_NARRATION_BRIEF),
+            ("BRIEF", TURN_NARRATION_BRIEF),
+            ("detailed", TURN_NARRATION_DETAILED),
+            (" DETAILED ", TURN_NARRATION_DETAILED),
+            ("Detailed", TURN_NARRATION_DETAILED),
+            ("verbose", TURN_NARRATION_BRIEF),
+            ("off", TURN_NARRATION_BRIEF),
+            ("detail", TURN_NARRATION_BRIEF),
+        ] {
+            assert_eq!(normalize_turn_narration(raw), want, "level = {raw:?}");
+        }
+    }
+
+    /// The accessor is what a pane reads (turn_narration_settings.go:23), so an
+    /// unset key resolves rather than answering the empty string it stores.
+    #[test]
+    fn the_resolved_level_reads_through_the_accessor() {
+        let mut config = Config::default();
+        assert!(config.agent.turn_narration.is_empty());
+        assert_eq!(config.turn_narration(), TURN_NARRATION_BRIEF);
+
+        config.agent.turn_narration = "verbose".to_owned();
+        assert_eq!(config.turn_narration(), TURN_NARRATION_BRIEF);
+
+        config.agent.turn_narration = " detailed ".to_owned();
+        assert_eq!(config.turn_narration(), TURN_NARRATION_DETAILED);
+    }
 
     #[test]
     fn the_default_prompt_is_the_three_reference_lines() {
