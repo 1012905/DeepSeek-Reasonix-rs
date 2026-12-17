@@ -167,9 +167,9 @@ async function tryOne(h: HookEntry, at: number) {
 const patchRule = (at: number, p: Partial<HookEntry>) => {
   draft.value = draft.value.map((h, i) => (i === at ? { ...h, ...p } : h));
 };
-const onEvent = (at: number) => (e: Event) => patchRule(at, { event: (e.target as HTMLSelectElement).value });
-const onMatch = (at: number) => (e: Event) => patchRule(at, { match: (e.target as HTMLInputElement).value });
-const onCommand = (at: number) => (e: Event) => patchRule(at, { command: (e.target as HTMLInputElement).value });
+const onEvent = (at: number, e: Event) => patchRule(at, { event: (e.target as HTMLSelectElement).value });
+const onMatch = (at: number, e: Event) => patchRule(at, { match: (e.target as HTMLInputElement).value });
+const onCommand = (at: number, e: Event) => patchRule(at, { command: (e.target as HTMLInputElement).value });
 
 const removeRule = (at: number) => void save(draft.value.filter((_, i) => i !== at));
 const addRule = () => { draft.value = [...draft.value, { event: "PostToolUse", command: "", scope: scope.value }]; };
@@ -217,16 +217,16 @@ const verdict = (res: HookDryRun): string =>
       <div v-if="expert" class="expert">
         <div v-for="(h, i) in draft" :key="i" class="rule" :data-blocking="blocking(h.event) ? '' : undefined">
           <div class="line">
-            <select :value="h.event" :aria-label="t('ext.events_it_hooks')" :disabled="!!busy" @change="onEvent(i)">
+            <select data-action="hooks.event" :value="h.event" :aria-label="t('ext.events_it_hooks')" :disabled="!!busy" @change="onEvent(i, $event)">
               <option v-for="e in cat.events" :key="e.name" :value="e.name">{{ eventLabel(e.name) }}</option>
             </select>
-            <input v-if="usesMatch(h.event)" class="match" :value="h.match ?? ''" :placeholder="t('ext.which_tools_to_match_regex')"
-              :aria-label="t('ext.which_tools_to_match_regex')" :disabled="!!busy" @input="onMatch(i)" />
+            <input v-if="usesMatch(h.event)" class="match" data-action="hooks.match" :value="h.match ?? ''" :placeholder="t('ext.which_tools_to_match_regex')"
+              :aria-label="t('ext.which_tools_to_match_regex')" :disabled="!!busy" @input="onMatch(i, $event)" />
             <i v-if="blocking(h.event)" class="warn">{{ t("ext.can_stop_the_agent") }}</i>
             <button class="act ghost" type="button" data-action="hooks.remove" :disabled="busy === 'save'" @click="removeRule(i)">{{ t("common.delete") }}</button>
           </div>
-          <input class="cmd" :value="h.command" :placeholder="t('ext.the_command_to_run')" :aria-label="t('ext.the_command_to_run')"
-            :disabled="!!busy" @input="onCommand(i)" />
+          <input class="cmd" data-action="hooks.command" :value="h.command" :placeholder="t('ext.the_command_to_run')" :aria-label="t('ext.the_command_to_run')"
+            :disabled="!!busy" @input="onCommand(i, $event)" />
           <div v-for="msg in h.issues ?? []" :key="msg" class="why">{{ msg }}</div>
           <div class="line">
             <button class="act" type="button" data-action="hooks.run-once" :disabled="!!busy" @click="tryOne(h, i)">
