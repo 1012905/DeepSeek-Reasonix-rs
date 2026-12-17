@@ -1,0 +1,29 @@
+[package]
+name = "termgrid"
+version = "0.1.0"
+description = "终端 UI 设计台"
+edition = "2021"
+
+# 独立成 workspace：上层仓库也有 Cargo.toml，否则这里会被当成它的成员
+[workspace]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-clipboard-manager = "2"
+tauri-plugin-single-instance = "2"
+# AI 请求走 Rust 侧发出，避开 WebView 的 CORS；TLS 根证书读系统，兼容企业代理
+tauri-plugin-http = { version = "2", default-features = false, features = ["rustls-tls-native-roots", "http2", "system-proxy"] }
+base64 = "0.22"
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+panic = "abort"
+strip = true

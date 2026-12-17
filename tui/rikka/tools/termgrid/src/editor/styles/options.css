@@ -1,0 +1,438 @@
+/* 第二栏工具选项与图形样式浮层 */
+
+/* ---------- 工具选项栏 ---------- */
+
+.ed-options {
+  flex: 0 0 auto;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 12px;
+  background: linear-gradient(#2b2b2b, #252525);
+  border-bottom: 1px solid #141414;
+  box-shadow: inset 0 -1px 0 #3b3b3b;
+  min-width: 0;
+}
+
+/* 最左装饰标：2×3 个单元格比例的方块，六格由亮到暗，只做点缀，不参与交互 */
+.ed-options-mark {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: repeat(2, 4px);
+  grid-template-rows: repeat(3, 5px);
+  gap: 1px;
+  width: 9px;
+  height: 17px;
+}
+
+.ed-options-mark i:nth-child(1) { background: #6a6a6a; }
+
+.ed-options-mark i:nth-child(2) { background: #626262; }
+
+.ed-options-mark i:nth-child(3) { background: #585858; }
+
+.ed-options-mark i:nth-child(4) { background: #505050; }
+
+.ed-options-mark i:nth-child(5) { background: #484848; }
+
+.ed-options-mark i:nth-child(6) { background: #444444; }
+
+/* 当前工具图标只做状态显示 */
+.ed-options-tool {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  color: #c8c8c8;
+}
+
+.ed-options-clip {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.ed-options-clip::-webkit-scrollbar {
+  display: none;
+}
+
+.ed-options-sep {
+  flex: 0 0 1px;
+  width: 1px;
+  height: 16px;
+  background: #3b3b3b;
+}
+
+.ed-options-field,
+.ed-options-group {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ed-options-label {
+  color: var(--ed-dim);
+  font-size: 10px;
+  letter-spacing: 0.4px;
+  white-space: nowrap;
+}
+
+.ed-options-select {
+  height: 22px;
+  padding: 0 4px;
+  background: #1c1c1c;
+  border: 1px solid #404040;
+  border-radius: 3px;
+  color: var(--ed-text);
+  font-size: 10px;
+  outline: none;
+}
+
+.ed-options-select:focus {
+  border-color: var(--ed-accent);
+}
+
+/* 第二栏数字输入：只收 0~3 的整格参数，宽度按两位数留足 */
+.ed-options-number {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 22px;
+  padding: 0 3px;
+  background: #1c1c1c;
+  border: 1px solid #404040;
+  border-radius: 3px;
+  color: var(--ed-text);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+}
+
+.ed-options-number:focus {
+  border-color: var(--ed-accent);
+}
+
+.ed-options-number::-webkit-inner-spin-button,
+.ed-options-number::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
+.ed-options .ed-seg {
+  flex: 0 0 auto;
+  margin-top: 0;
+}
+
+/* 画笔粗细：整格方笔 1~5，滑杆只做档位选择 */
+.ed-options-range {
+  flex: 0 0 auto;
+  width: 112px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--ed-accent);
+  cursor: pointer;
+}
+
+.ed-options-value {
+  flex: 0 0 auto;
+  min-width: 26px;
+  color: var(--ed-text);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.ed-options .ed-seg button {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 10px;
+}
+
+/* 文本第二栏的折行开关跟栏内标签同一字号 */
+.ed-options .ed-switch {
+  flex: 0 0 auto;
+  font-size: 10px;
+}
+
+/* 图形样式浮层的内容分组 */
+.ed-shape-style {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ed-options-action {
+  flex: 0 0 auto;
+  height: 20px;
+  padding: 0 6px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  color: #8f8f8f;
+  font-size: 9.5px;
+  cursor: pointer;
+}
+
+.ed-options-action:hover {
+  background: #3a3a3a;
+  color: #e8e8e8;
+}
+
+.ed-options-action:focus-visible {
+  outline: 1px solid var(--ed-accent);
+  outline-offset: 1px;
+}
+
+/* 组标题即整组开关：虚线下边提示可点 */
+.ed-options-group-toggle {
+  flex: 0 0 auto;
+  height: 20px;
+  padding: 0 2px;
+  background: none;
+  border: 0;
+  border-bottom: 1px dotted rgba(255, 255, 255, 0.22);
+  color: var(--ed-dim);
+  font-size: 10px;
+  letter-spacing: 0.4px;
+  cursor: pointer;
+}
+
+.ed-options-group-toggle:hover {
+  color: var(--ed-text);
+  border-bottom-color: var(--ed-accent);
+}
+
+.ed-options-group-toggle.is-off {
+  color: var(--ed-faint);
+}
+
+.ed-options-group-toggle.is-off:hover {
+  color: var(--ed-dim);
+}
+
+.ed-options-group-toggle:focus-visible {
+  outline: 1px solid var(--ed-accent);
+  outline-offset: 1px;
+}
+
+.ed-opt-chips {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.ed-opt-chip {
+  position: relative;
+  flex: 0 0 auto;
+  height: 20px;
+  padding: 0 6px;
+  background: #2a2a2a;
+  border: 1px solid #454545;
+  border-radius: 3px;
+  color: #d0d0d0;
+  font-size: 9.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.ed-opt-chip:hover {
+  border-color: #5a5a5a;
+  color: #eee;
+}
+
+/* 开：蓝描边加 1px 外圈，与预设样式胶囊的选中同一读法；关：虚线淡字 */
+.ed-opt-chip.is-on {
+  border-color: var(--ed-accent);
+  box-shadow: 0 0 0 1px var(--ed-accent);
+  color: #e8e8e8;
+}
+
+.ed-opt-chip.is-on:hover {
+  border-color: var(--ed-accent);
+  color: #fff;
+}
+
+.ed-opt-chip.is-off {
+  background: transparent;
+  border-style: dashed;
+  border-color: #3a3a3a;
+  color: var(--ed-faint);
+}
+
+.ed-opt-chip.is-off:hover {
+  border-color: #4a4a4a;
+  color: var(--ed-dim);
+}
+
+/* 整组关闭：子芯片禁用，灰实线框加一条斜杠，与图形预览 / 属性卡片的「关」同一读法 */
+.ed-opt-chip.is-group-off {
+  background: #1c1c1c;
+  border: 1px solid #414141;
+  color: var(--ed-faint);
+  cursor: default;
+}
+
+.ed-opt-chip.is-group-off:hover {
+  border-color: #414141;
+  color: var(--ed-faint);
+}
+
+.ed-opt-chip.is-group-off::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 140%;
+  height: 1px;
+  background: #8d8d8d;
+  transform: translate(-50%, -50%) rotate(-44deg);
+  pointer-events: none;
+}
+
+.ed-opt-chip:focus-visible {
+  outline: 1px solid var(--ed-accent);
+  outline-offset: 1px;
+}
+
+/* ---------- 画笔第二栏：填充与阴影 ---------- */
+
+/* 画笔模式分段：贴在第二栏最左，不跟属性面板的 6px 上边距 */
+.ed-pen-mode {
+  margin-top: 0;
+}
+
+.ed-pen-mode button {
+  height: 22px;
+  font-size: 10px;
+}
+
+/* 第二栏：笔头 / 字形摘要开浮层，画笔色块直接开取色器 */
+.ed-pen-summary {
+  width: auto;
+  min-width: 76px;
+  height: 24px;
+  padding: 0 5px;
+  gap: 4px;
+}
+
+.ed-pen-summary .ed-nib-glyph {
+  width: 18px;
+  height: 18px;
+}
+
+.ed-pen-summary .ed-nib-grid {
+  gap: 1px;
+  padding: 2px;
+}
+
+.ed-pen-summary .ed-options-value {
+  min-width: 0;
+  font-size: 9.5px;
+}
+
+/* 画笔色块：点开取色器；与预览样张同高，色值由填充笔 / 阴影笔的 color 求值 */
+.ed-pen-color {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid #414141;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+  cursor: pointer;
+}
+
+.ed-pen-color:hover {
+  border-color: #616161;
+}
+
+.ed-pen-color.is-open {
+  border-color: var(--ed-accent);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18), 0 0 0 1px var(--ed-accent);
+}
+
+.ed-pen-color:focus-visible {
+  outline: 1px solid var(--ed-accent);
+  outline-offset: 1px;
+}
+
+/* 笔头 / 字形磁贴四列：填充八种笔头，阴影四种字形 */
+.ed-pen-tile-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
+.ed-pen-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 2px 4px;
+  background: #1c1c1c;
+  border: 1px solid #3d3d3d;
+  border-radius: 4px;
+  color: var(--ed-dim);
+  font-size: 9px;
+  cursor: pointer;
+}
+
+.ed-pen-tile:hover {
+  border-color: #5a5a5a;
+  color: var(--ed-text);
+}
+
+.ed-pen-tile.is-active {
+  border-color: var(--ed-accent);
+  box-shadow: 0 0 0 1px var(--ed-accent);
+  color: #fff;
+}
+
+.ed-pen-tile:focus-visible {
+  outline: 1px solid var(--ed-accent);
+  outline-offset: 1px;
+}
+
+/* 填充 / 阴影模式下常驻样式只服务自定义笔与新文本，提示颜色在第二栏 */
+.ed-style-hint {
+  margin: 6px 0 0;
+  color: var(--ed-faint);
+  font-size: 9px;
+  line-height: 1.4;
+}
+
+/* 工具种类菜单：图形 / 线共用，项样式走 ui 的菜单项表，壳与顶栏下拉同宽 */
+.ed-kind-menu-shell {
+  width: auto;
+  min-width: 208px;
+  padding: 5px;
+}
+
+.ed-kind-menu {
+  display: flex;
+  flex-direction: column;
+}
+
+.ed-kind-menu-item:focus-visible {
+  outline: 1px solid var(--ed-accent);
+  outline-offset: -1px;
+}
+
+.ed-kind-menu-item.is-active {
+  color: #fff;
+}
+
+.ed-kind-menu-check {
+  margin-left: auto;
+  color: var(--ed-accent);
+}

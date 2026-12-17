@@ -1,0 +1,7 @@
+{"kind":"expect","method":"initialize","reply":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"close":{},"delete":{}}},"authMethods":[]}}
+{"kind":"expect","method":"session/new","reply":{"sessionId":"a-1"}}
+{"kind":"expect","method":"session/new","reply":{"sessionId":"a-2"}}
+{"kind":"on","method":"session/prompt","emit":[{"notification":"session/update","params":{"sessionId":"a-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"first"}}}}],"awaitMethod":"session/cancel","reply":{"stopReason":"end_turn"}}
+{"kind":"on","method":"session/prompt","emit":[{"notification":"session/update","params":{"sessionId":"a-2","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"second"}}}}],"reply":{"stopReason":"end_turn"}}
+{"kind":"expect","method":"session/close","reply":{}}
+{"kind":"expect","method":"session/delete","reply":{}}

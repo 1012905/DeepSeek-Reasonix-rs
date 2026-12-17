@@ -1,0 +1,135 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            rustflags: "-C target-feature=+crt-static"
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            rustflags: ""
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: adapters/opencode-adapter/package-lock.json
+
+      - name: Build opencode adapter
+        working-directory: adapters/opencode-adapter
+        run: |
+          npm ci
+          npm run build
+          npm ci --omit=dev
+
+      - name: Build Rust adapters
+        env:
+          RUSTFLAGS: ${{ matrix.rustflags }}
+        run: |
+          cargo build --release --locked --manifest-path adapters/acp2rsjp/Cargo.toml --target ${{ matrix.target }}
+          cargo build --release --locked --manifest-path adapters/reasonix-adapter/Cargo.toml --target ${{ matrix.target }}
+
+      # 两遍 PGO：插桩构建 -> 无头训练 -> 合并 profile -> 按 profile 重编
+      - name: Build release binaries (PGO)
+        if: runner.os == 'Windows'
+        env:
+          RUSTFLAGS: ${{ matrix.rustflags }}
+        run: python scripts/release_pgo.py --target ${{ matrix.target }}
+
+      - name: Build release binaries (PGO)
+        if: runner.os != 'Windows'
+        env:
+          RUSTFLAGS: ${{ matrix.rustflags }}
+        run: python3 scripts/release_pgo.py --target ${{ matrix.target }}
+
+      - name: Smoke the release binaries
+        shell: pwsh
+        if: runner.os == 'Windows'
+        run: |
+          & "target/${{ matrix.target }}/release/agent-tui.exe" --version
+          & "target/${{ matrix.target }}/release/agent-tui.exe" --smoke
+
+      - name: Smoke the release binaries
+        if: runner.os != 'Windows'
+        run: |
+          "target/${{ matrix.target }}/release/agent-tui" --version
+          "target/${{ matrix.target }}/release/agent-tui" --smoke
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $target = "${{ matrix.target }}"
+          $stage = "dist/stage"
+          New-Item -ItemType Directory -Force "$stage/adapters/acp2rsjp", "$stage/adapters/reasonix", "$stage/adapters/opencode" | Out-Null
+          Copy-Item "target/$target/release/agent-tui.exe" $stage
+          Copy-Item LICENSE, THIRD_PARTY_LICENSES.md, startup.toml $stage
+          Copy-Item "adapters/acp2rsjp/target/$target/release/acp2rsjp.exe" "$stage/adapters/acp2rsjp/"
+          Copy-Item "adapters/acp2rsjp/profiles" "$stage/adapters/acp2rsjp/" -Recurse
+          Copy-Item "adapters/reasonix-adapter/target/$target/release/reasonix-adapter.exe" "$stage/adapters/reasonix/"
+          Copy-Item "adapters/opencode-adapter/dist/*" "$stage/adapters/opencode/" -Recurse
+          Get-ChildItem "$stage/adapters/opencode" -Recurse -Filter *.js.map | Remove-Item -Force
+          Copy-Item adapters/opencode-adapter/package.json "$stage/adapters/opencode/"
+          Copy-Item adapters/opencode-adapter/node_modules "$stage/adapters/opencode/" -Recurse
+          $archive = "dist/agent-tui-${{ github.ref_name }}-$target.zip"
+          Compress-Archive -Path "$stage/*" -DestinationPath $archive
+          $hash = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLower()
+          "$hash  $(Split-Path -Leaf $archive)" | Out-File -Encoding ascii "$archive.sha256"
+          Remove-Item -Recurse -Force $stage
+
+      - name: Package (Linux)
+        if: runner.os != 'Windows'
+        run: |
+          target="${{ matrix.target }}"
+          stage="dist/stage"
+          mkdir -p "$stage/adapters/acp2rsjp" "$stage/adapters/reasonix" "$stage/adapters/opencode"
+          cp "target/$target/release/agent-tui" "$stage/"
+          cp LICENSE THIRD_PARTY_LICENSES.md startup.toml "$stage/"
+          cp "adapters/acp2rsjp/target/$target/release/acp2rsjp" "$stage/adapters/acp2rsjp/"
+          cp -R adapters/acp2rsjp/profiles "$stage/adapters/acp2rsjp/"
+          cp "adapters/reasonix-adapter/target/$target/release/reasonix-adapter" "$stage/adapters/reasonix/"
+          cp -R adapters/opencode-adapter/dist/. "$stage/adapters/opencode/"
+          find "$stage/adapters/opencode" -name '*.js.map' -delete
+          cp adapters/opencode-adapter/package.json "$stage/adapters/opencode/"
+          cp -R adapters/opencode-adapter/node_modules "$stage/adapters/opencode/"
+          archive="dist/agent-tui-${{ github.ref_name }}-$target.tar.gz"
+          tar -czf "$archive" -C "$stage" .
+          rm -rf "$stage"
+          (cd dist && sha256sum "$(basename "$archive")") > "$archive.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.target }}
+          path: dist/*
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --generate-notes --title "$GITHUB_REF_NAME"

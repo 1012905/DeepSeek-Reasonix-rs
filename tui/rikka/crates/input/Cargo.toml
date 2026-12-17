@@ -1,0 +1,17 @@
+[package]
+name = "tui-input"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+tui-core = { path = "../core" }
+unicode-segmentation.workspace = true
+unicode-width.workspace = true
+
+[dev-dependencies]
+tui-render = { path = "../render" }

@@ -1,0 +1,1 @@
+{"kind":"expect","method":"initialize","reply":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"mcpCapabilities":{"http":true,"sse":false},"sessionCapabilities":{"close":{},"delete":{}}},"authMethods":[],"agentInfo":{"name":"fake","version":"0.1.0"}}}

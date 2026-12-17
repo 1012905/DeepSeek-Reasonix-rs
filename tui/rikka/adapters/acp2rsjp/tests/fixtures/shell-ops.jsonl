@@ -1,0 +1,4 @@
+{"op":"create","cwd":"C:/Users/rikka/AppData/Local/Temp"}
+{"op":"prompt","session":"s-1","text":"hello"}
+{"op":"stop","session":"s-1"}
+{"op":"quit"}

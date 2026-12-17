@@ -1,0 +1,405 @@
+:root {
+	color-scheme: light;
+}
+
+* {
+	box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+	height: 100%;
+}
+
+body {
+	margin: 0;
+	background: #f5f4f1;
+	color: #2f3440;
+	font-family:
+		-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+	-webkit-font-smoothing: antialiased;
+}
+
+#root {
+	height: 100%;
+	padding: 20px 16px;
+	overflow: auto;
+}
+
+.layout {
+	display: flex;
+	align-items: flex-start;
+	justify-content: center;
+	gap: 20px;
+	min-height: 100%;
+}
+
+.app {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 14px;
+	width: fit-content;
+	max-width: 100%;
+	margin: 0;
+}
+
+/* ---------- 顶部信息 ---------- */
+.topbar {
+	display: flex;
+	align-items: flex-end;
+	justify-content: space-between;
+	gap: 24px;
+	width: 100%;
+}
+
+.title {
+	margin: 0;
+	font-size: 20px;
+	font-weight: 600;
+	letter-spacing: 0.06em;
+	color: #2b303b;
+}
+
+.level-label {
+	margin: 5px 0 0;
+	font-size: 13px;
+	color: #8c919a;
+}
+
+.stats {
+	display: flex;
+	gap: 18px;
+	padding-bottom: 2px;
+	font-size: 13px;
+	color: #8c919a;
+}
+
+.stats b {
+	margin-left: 5px;
+	font-size: 15px;
+	font-weight: 600;
+	color: #3a404c;
+	font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 棋盘 ---------- */
+.board-shell {
+	position: relative;
+	padding: 10px;
+	border-radius: 16px;
+	background: #e8e5de;
+	box-shadow:
+		0 1px 2px rgba(45, 50, 60, 0.05),
+		0 10px 24px rgba(45, 50, 60, 0.08);
+}
+
+.board {
+	--cell: clamp(
+		26px,
+		min(calc((100vw - 440px) / var(--cols)), calc((100vh - 320px) / var(--rows)), 54px),
+		54px
+	);
+	display: grid;
+	grid-template-columns: repeat(var(--cols), var(--cell));
+	grid-auto-rows: var(--cell);
+	border-radius: 9px;
+	overflow: hidden;
+}
+
+.tile {
+	position: relative;
+}
+
+.slab {
+	position: absolute;
+	inset: 1px;
+	border-radius: 4px;
+}
+
+.tile.wall .slab {
+	background: linear-gradient(180deg, #5c6579 0%, #485060 100%);
+	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.tile.floor .slab,
+.tile.goal .slab {
+	background: #fbfaf6;
+}
+
+.goal-mark {
+	position: absolute;
+	inset: 30%;
+	z-index: 1;
+	border: 2px dashed #d7a05c;
+	border-radius: 50%;
+	background: rgba(215, 160, 92, 0.12);
+}
+
+.box {
+	position: absolute;
+	inset: 13%;
+	z-index: 2;
+	border-radius: 4px;
+	background: linear-gradient(180deg, #d29c61 0%, #bc8249 100%);
+	box-shadow:
+		inset 0 0 0 2px rgba(255, 255, 255, 0.18),
+		0 2px 3px rgba(52, 42, 30, 0.18);
+	transition: background 0.15s ease;
+}
+
+.box::after {
+	content: '';
+	position: absolute;
+	inset: 20%;
+	border: 1.5px solid rgba(255, 255, 255, 0.34);
+	border-radius: 2px;
+}
+
+.box.done {
+	background: linear-gradient(180deg, #76ae85 0%, #5d9470 100%);
+	box-shadow:
+		inset 0 0 0 2px rgba(255, 255, 255, 0.24),
+		0 2px 3px rgba(38, 62, 45, 0.18);
+}
+
+.player {
+	position: absolute;
+	inset: 16%;
+	z-index: 3;
+	border-radius: 50%;
+	background: radial-gradient(circle at 34% 28%, #7d9ce1 0%, #4366b9 78%);
+	box-shadow: 0 2px 4px rgba(31, 44, 78, 0.25);
+}
+
+.player::before,
+.player::after {
+	content: '';
+	position: absolute;
+	top: 32%;
+	width: 16%;
+	height: 16%;
+	border-radius: 50%;
+	background: #fff;
+}
+
+.player::before {
+	left: 27%;
+}
+
+.player::after {
+	right: 27%;
+}
+
+/* ---------- 通关遮罩 ---------- */
+.win-layer {
+	position: absolute;
+	inset: 0;
+	z-index: 4;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: 16px;
+	background: rgba(248, 247, 244, 0.34);
+	backdrop-filter: blur(1.5px);
+	animation: fade-in 0.18s ease-out;
+}
+
+.win-card {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 8px;
+	padding: 20px 30px 22px;
+	background: #fff;
+	border-radius: 14px;
+	box-shadow: 0 10px 28px rgba(35, 42, 55, 0.16);
+}
+
+.win-title {
+	margin: 0;
+	font-size: 21px;
+	font-weight: 600;
+	letter-spacing: 0.12em;
+}
+
+.win-detail {
+	margin: 0;
+	font-size: 13px;
+	color: #8c919a;
+}
+
+@keyframes fade-in {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 1;
+	}
+}
+
+/* ---------- 按钮 ---------- */
+.app button {
+	height: 34px;
+	padding: 0 14px;
+	font: inherit;
+	font-size: 13px;
+	line-height: 1;
+	color: #3a404c;
+	background: #fff;
+	border: 1px solid #dcd8d0;
+	border-radius: 8px;
+	cursor: pointer;
+	transition:
+		background-color 0.15s ease,
+		border-color 0.15s ease,
+		color 0.15s ease;
+}
+
+.app button:hover:not(:disabled) {
+	background: #f3f6fc;
+	border-color: #c3cddf;
+}
+
+.app button:active:not(:disabled) {
+	transform: translateY(1px);
+}
+
+.app button:disabled {
+	opacity: 0.4;
+	cursor: default;
+}
+
+.app button.primary {
+	padding: 0 22px;
+	color: #fff;
+	background: #4a6cbb;
+	border-color: #4a6cbb;
+}
+
+.app button.primary:hover:not(:disabled) {
+	background: #3f5fa8;
+	border-color: #3f5fa8;
+}
+
+.toolbar {
+	display: flex;
+	gap: 8px;
+	width: 100%;
+}
+
+.toolbar-gap {
+	flex: 1;
+}
+
+/* ---------- 关卡选择 ---------- */
+.level-picker {
+	display: flex;
+	gap: 8px;
+}
+
+.app button.level-chip {
+	width: 30px;
+	height: 30px;
+	padding: 0;
+	font-size: 12px;
+	color: #6b7079;
+	border-radius: 7px;
+	background: #fdfcf9;
+}
+
+.app button.level-chip.active {
+	color: #fff;
+	background: #4a6cbb;
+	border-color: #4a6cbb;
+}
+
+.app button.level-chip.active:hover:not(:disabled) {
+	background: #4a6cbb;
+	border-color: #4a6cbb;
+}
+
+.hint {
+	margin: -2px 0 0;
+	font-size: 12px;
+	color: #a3a7ae;
+	text-align: center;
+}
+
+/* ---------- AI 助手 ---------- */
+.chat-sidebar {
+	position: sticky;
+	top: 0;
+	display: flex;
+	width: 360px;
+	flex: 0 0 360px;
+	height: calc(100vh - 40px);
+	overflow: hidden;
+	border: 1px solid #e2ded6;
+	border-radius: 14px;
+	box-shadow: 0 10px 24px rgba(45, 50, 60, 0.08);
+}
+
+.chat-sidebar .rk-chat {
+	--rk-accent: #4a6cbb;
+	--rk-accent-soft: rgba(74, 108, 187, 0.12);
+	--rk-radius: 10px;
+	--rk-radius-sm: 7px;
+	flex: 1;
+	min-width: 0;
+}
+
+.chat-sidebar .rk-chat__head,
+.chat-sidebar .rk-chat__head-tools {
+	flex-wrap: wrap;
+}
+
+@media (max-width: 900px) {
+	.layout {
+		flex-direction: column;
+		align-items: stretch;
+	}
+
+	.chat-sidebar {
+		position: static;
+		width: 100%;
+		flex: none;
+		height: 60vh;
+		min-height: 360px;
+	}
+
+	.board {
+		--cell: clamp(
+			26px,
+			min(calc((100vw - 72px) / var(--cols)), calc((100vh - 320px) / var(--rows)), 54px),
+			54px
+		);
+	}
+}
+
+@media (max-width: 520px) {
+	.app {
+		gap: 12px;
+	}
+
+	.title {
+		font-size: 18px;
+	}
+
+	.stats {
+		gap: 12px;
+	}
+
+	.toolbar {
+		gap: 6px;
+	}
+
+	.app button {
+		padding: 0 10px;
+	}
+
+	.hint {
+		font-size: 11px;
+	}
+}

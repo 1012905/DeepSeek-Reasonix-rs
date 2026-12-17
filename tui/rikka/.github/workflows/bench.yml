@@ -1,0 +1,33 @@
+name: bench
+
+on:
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+
+jobs:
+  bench:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build release binaries
+        run: cargo build --release -p agent-tui -p tui-mock-adapter
+
+      - name: Startup and idle RSS
+        run: cargo test --release -p agent-tui --test adapter_pty idle_memory_and_startup_baseline -- --ignored --nocapture
+
+      - name: 100k transcript scroll
+        run: cargo run --release -p agent-tui --bin render-gallery -- --bench
+
+      - name: Media baseline (informational)
+        run: cargo run --release -p agent-tui --bin media-lab -- --bench
+
+      - name: Release binary size
+        shell: pwsh
+        run: |
+          $exe = Get-Item "target/release/agent-tui.exe"
+          "release binary: $($exe.Length) bytes"

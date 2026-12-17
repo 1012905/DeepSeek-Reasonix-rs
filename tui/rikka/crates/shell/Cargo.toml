@@ -1,0 +1,23 @@
+[package]
+name = "tui-shell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["media"]
+media = []
+
+[dependencies]
+serde_json.workspace = true
+thiserror.workspace = true
+tui-input = { path = "../input" }
+tui-model = { path = "../model" }
+tui-rcip = { path = "../rcip" }
+
+[dev-dependencies]
+tui-model = { path = "../model", features = ["test-support"] }

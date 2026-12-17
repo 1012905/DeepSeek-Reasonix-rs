@@ -1,0 +1,87 @@
+{
+    "name": "rikka-agentjs",
+    "private": true,
+    "version": "0.1.0",
+    "type": "module",
+    "workspaces": [
+        "packages/llms",
+        "packages/agent",
+        "packages/code-runtime",
+        "packages/browser",
+        "packages/react",
+        "packages/chat-core",
+        "packages/chat-react",
+        "packages/trace-inspector",
+        "packages/page-agent",
+        "demos/sokoban",
+        "demos/chat"
+    ],
+    "description": "General-purpose web AI agent SDK",
+    "author": "rikka",
+    "license": "MIT",
+    "engines": {
+        "node": "^22.22.1 || >=24",
+        "npm": "^11.6.3"
+    },
+    "scripts": {
+        "build": "node scripts/build-libs.js",
+        "build:libs": "node scripts/build-libs.js",
+        "typecheck": "tsc --noEmit -p tsconfig.typecheck.json",
+        "test": "npm test --workspaces --if-present",
+        "test:live": "npm run test:live --workspaces --if-present",
+        "lint": "eslint .",
+        "cleanup": "rm -rf packages/*/dist"
+    },
+    "devDependencies": {
+        "@eslint/js": "^10.0.1",
+        "@microsoft/api-extractor": "^7.59.0",
+        "@trivago/prettier-plugin-sort-imports": "^6.0.2",
+        "@types/node": "^26.4.1",
+        "chalk": "^6.0.0",
+        "dotenv": "^17.4.2",
+        "eslint": "^10.9.1",
+        "globals": "^17.12.0",
+        "happy-dom": "^20.13.2",
+        "prettier": "^3.9.6",
+        "typescript": "^6.0.3",
+        "typescript-eslint": "^8.69.0",
+        "unplugin-dts": "^1.0.3",
+        "vite": "^8.2.2",
+        "vite-plugin-css-injected-by-js": "^5.0.2",
+        "vitest": "^4.1.11"
+    },
+    "prettier": {
+        "singleQuote": true,
+        "semi": false,
+        "useTabs": true,
+        "printWidth": 100,
+        "trailingComma": "es5",
+        "plugins": [
+            "@trivago/prettier-plugin-sort-imports"
+        ],
+        "importOrder": [
+            "<THIRD_PARTY_MODULES>",
+            "^(@/).*(?<!css)$",
+            "^[./].*(?<!css)$",
+            ".css$"
+        ],
+        "importOrderSeparation": true,
+        "importOrderSortSpecifiers": true,
+        "overrides": [
+            {
+                "files": "*.md",
+                "options": {
+                    "useTabs": false,
+                    "tabWidth": 4
+                }
+            },
+            {
+                "files": "*.json",
+                "options": {
+                    "useTabs": false,
+                    "tabWidth": 4
+                }
+            }
+        ]
+    }
+}

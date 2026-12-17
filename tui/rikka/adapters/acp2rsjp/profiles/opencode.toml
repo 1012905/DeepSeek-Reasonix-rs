@@ -1,0 +1,11 @@
+# OpenCode：npm 包装器由桥按 PATHEXT 解析；Windows 不需要写 .cmd
+[agent]
+command = "opencode"
+args = ["acp"]
+
+[limits]
+max_concurrent_turns = 100
+
+[auth]
+# OpenCode 只提供一个 agent 侧登录方法；需要时取消注释，首次会拉起浏览器
+# method = "opencode-login"

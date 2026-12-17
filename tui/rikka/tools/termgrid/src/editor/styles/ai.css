@@ -1,0 +1,67 @@
+/* AI 面板：独立于编辑器布局的全窗高列，贴窗口右缘；打开时占位，关闭时只隐藏不卸载以保留会话 */
+
+.ed-ai {
+  flex: 0 0 auto;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  border-left: 1px solid var(--ed-line);
+  background: var(--ed-panel);
+}
+
+.ed-ai[data-open='false'] {
+  display: none;
+}
+
+/* 左缘拖宽手柄：7px 命中区压在边框上 */
+.ed-ai-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  width: 7px;
+  z-index: 40;
+  cursor: col-resize;
+}
+
+.ed-ai-handle:hover,
+.ed-ai-handle.is-dragging {
+  background: rgba(45, 140, 240, 0.32);
+}
+
+.ed-ai-handle:focus-visible {
+  outline: 1px solid var(--ed-accent);
+  outline-offset: -1px;
+}
+
+.ed-ai-chat {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+
+.ed-ai-chat > .rk-chat {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+}
+
+.ed-ai-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px;
+}
+
+.ed-ai-empty p {
+  margin: 0;
+  color: var(--ed-dim);
+}
+
+.ed-ai-empty p:first-child {
+  color: var(--ed-text);
+  font-size: 13px;
+}

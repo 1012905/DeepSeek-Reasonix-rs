@@ -1,0 +1,54 @@
+# 内置图片资产清单：组名只是数据，处理方式由 recipe 决定
+# output 相对仓库根；groups.<name>.path 相对本文件所在目录
+# assets/logo 归 logo 组：按 24×12 格盒预生成三档，app 按终端格像素挑档
+
+[output]
+rust = "crates/media/src/asset/generated.rs"
+data = "assets/generated"
+
+[groups.icons]
+path = "icons"
+recipe = "ladder"
+sizes = [16, 24, 32, 40, 48, 64]
+embed_svg = true
+
+[groups.icons.variants]
+light = "#2b2b2b"
+dark = "#e8e8e8"
+
+[groups.icons.sixel]
+colors = 128
+diffusion = 0.0
+
+[groups.portraits]
+path = "portraits"
+recipe = "tiers"
+cell_widths = [8, 10, 12]
+columns = 28
+rows = 13
+cell_aspect = [1, 2]
+
+[groups.portraits.sixel]
+colors = 64
+diffusion = 0.6
+
+[groups.logo]
+path = "logo"
+recipe = "tiers"
+cell_widths = [8, 10, 12]
+columns = 24
+rows = 12
+cell_aspect = [1, 2]
+
+[groups.logo.sixel]
+colors = 64
+diffusion = 0.6
+
+[groups.mark]
+path = "mark"
+recipe = "ladder"
+sizes = [60]
+
+[groups.mark.sixel]
+colors = 16
+diffusion = 0.0

@@ -1,0 +1,4 @@
+{"kind":"expect","method":"initialize","reply":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"close":{},"delete":{}}},"authMethods":[],"agentInfo":{"name":"fake","version":"0.1.0"}}}
+{"kind":"expect","method":"session/new","reply":{"sessionId":"a-1"}}
+{"kind":"on","method":"session/prompt","awaitMethod":"session/cancel","reply":{"stopReason":"cancelled"}}
+{"kind":"expect","method":"session/close","reply":{}}

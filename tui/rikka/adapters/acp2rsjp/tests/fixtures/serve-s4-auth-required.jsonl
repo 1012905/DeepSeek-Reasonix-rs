@@ -1,0 +1,5 @@
+{"kind":"expect","method":"initialize","reply":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"close":{},"delete":{}}},"authMethods":[{"id":"oauth","name":"OAuth"}]}}
+{"kind":"expect","method":"session/new","reply":{"sessionId":"a-1"}}
+{"kind":"on","method":"session/prompt","error":{"code":-32000,"message":"login required"},"reply":null}
+{"kind":"expect","method":"session/close","reply":{}}
+{"kind":"expect","method":"session/delete","reply":{}}

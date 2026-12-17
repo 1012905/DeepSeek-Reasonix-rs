@@ -1,0 +1,37 @@
+[package]
+name = "acp2rsjp"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+license = "MIT"
+description = "ACP to agent-tui adapter bridge"
+
+[[bin]]
+name = "acp2rsjp"
+path = "src/main.rs"
+
+[[bin]]
+name = "fake-acp-agent"
+path = "src/bin/fake_agent.rs"
+
+[dependencies]
+agent-client-protocol-schema = { version = "1.22", default-features = false }
+base64 = "0.22"
+clap = { version = "4.5", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+toml = "0.8"
+
+[workspace]
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+debug = 0

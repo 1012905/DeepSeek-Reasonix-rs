@@ -1,0 +1,42 @@
+{
+  "name": "termgrid",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "tauri": "tauri",
+    "desktop:dev": "tauri dev",
+    "desktop:build": "tauri build"
+  },
+  "dependencies": {
+    "@rikka-agentjs/agent": "file:../rikka-agentjs/packages/agent",
+    "@rikka-agentjs/chat-core": "file:../rikka-agentjs/packages/chat-core",
+    "@rikka-agentjs/chat-react": "file:../rikka-agentjs/packages/chat-react",
+    "@rikka-agentjs/code-runtime": "file:../rikka-agentjs/packages/code-runtime",
+    "@rikka-agentjs/llms": "file:../rikka-agentjs/packages/llms",
+    "@tauri-apps/api": "2.12.5",
+    "@tauri-apps/plugin-clipboard-manager": "^2.5.0",
+    "@tauri-apps/plugin-dialog": "^2.8.4",
+    "@tauri-apps/plugin-http": "^2.9.0",
+    "colord": "^2.14.1",
+    "lucide-react": "^0.468.0",
+    "nanoid": "^6.0.2",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "zod": "^4.6.7",
+    "zustand": "^4.5.5"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.11",
+    "vitest": "^2.1.9"
+  }
+}

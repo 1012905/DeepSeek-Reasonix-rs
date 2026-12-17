@@ -1,0 +1,24 @@
+// Unified typecheck config for the core SDK packages.
+// Run: tsc --noEmit -p tsconfig.typecheck.json
+//
+// With source-first package.json exports, TS resolves @rikka-agentjs/*
+// to sibling src/ via workspace symlinks — no paths mapping needed.
+{
+    "extends": "./tsconfig.base.json",
+    "compilerOptions": {
+        "composite": false,
+        "noEmit": true,
+        "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.typecheck.tsbuildinfo"
+    },
+    "include": [
+        "packages/llms/src/**/*",
+        "packages/agent/src/**/*",
+        "packages/code-runtime/src/**/*",
+        "packages/browser/src/**/*",
+        "packages/react/src/**/*",
+        "packages/chat-core/src/**/*",
+        "packages/chat-react/src/**/*",
+        "packages/trace-inspector/src/**/*",
+        "packages/page-agent/src/**/*"
+    ]
+}
