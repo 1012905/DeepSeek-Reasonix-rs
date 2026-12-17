@@ -63,7 +63,6 @@ pub(crate) fn messages_have_prefix(full: &[Message], prefix: &[Message]) -> bool
 
 /// Prefix test that tolerates a different leading system message (Go:
 /// `messagesHavePrefixWithCompatibleSystem`).
-#[allow(dead_code)] // wired by the save-pipeline slice (SESS-016+)
 pub(crate) fn messages_have_prefix_with_compatible_system(
     full: &[Message],
     prefix: &[Message],
@@ -103,7 +102,6 @@ pub(crate) fn messages_prefix_digest_depth(msgs: &[Message], target: &[u8; 32]) 
 /// differing system messages, the check retries with the existing system
 /// message spliced in front of `next` (a system swap alone must
 /// not force a rewrite).
-#[allow(dead_code)] // wired by the save-pipeline slice (SESS-016+)
 pub(crate) fn append_covers_persisted_baseline(
     next: &[Message],
     existing: &[Message],

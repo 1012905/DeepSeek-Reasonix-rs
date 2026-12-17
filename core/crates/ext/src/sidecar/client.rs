@@ -25,7 +25,7 @@ use crate::lifecycle::{
 };
 use crate::rawjson::RawJson;
 use crate::redact::redact_error_text;
-use crate::rpcwire::{Conn, ConnOptions, HandlerResponse, RpcHandlerError};
+use crate::rpcwire::{Conn, ConnOptions, RpcHandlerError};
 use crate::sidecar::installed::{CapabilityRef, InstalledRuntimePackage};
 use crate::sidecar::process::{CLOSE_WAIT, ProcessFactory, SidecarProcess, SpawnError};
 use crate::sidecar::{StartupFailure, startup_failure};
@@ -883,10 +883,6 @@ fn capability_detail(result: &InitializeResult, plugin_id: &str) -> String {
     }
     format!("extension {plugin_id} declared capabilities its manifest does not")
 }
-
-/// Silences the unused-import lint for the handler type used in tests only.
-#[allow(dead_code)]
-fn _assert_handler_response(_: HandlerResponse) {}
 
 #[cfg(test)]
 mod tests {

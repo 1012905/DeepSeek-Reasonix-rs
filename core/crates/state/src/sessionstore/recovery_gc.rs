@@ -33,9 +33,9 @@ use super::session_removal::{SessionRemovalGuard, try_acquire_session_removal_gu
 /// scan may collect it (Go: `RecoveryGCGracePeriod`).
 pub const RECOVERY_GC_GRACE_PERIOD: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// Shorter grace applied to scans triggered at startup (Go:
-/// `RecoveryGCStartupGracePeriod`).
-#[allow(dead_code)] // Go sweeps at boot with this grace; this tree has no boot sweep yet
+/// The grace Go applies to scans triggered at startup (Go:
+/// `RecoveryGCStartupGracePeriod`). This tree has no boot sweep, so the
+/// constant records the Go value rather than driving one.
 pub const RECOVERY_GC_STARTUP_GRACE_PERIOD: Duration = Duration::from_secs(15 * 60);
 
 /// Directory holding trashed recovery sessions inside a sessions
@@ -59,13 +59,11 @@ pub const RECOVERY_TRASH_PENDING_FILE: &str = ".recovery-trash-pending.json";
 pub const RECOVERY_TRASH_STAGING_PREFIX: &str = ".recovery-trash-staging-";
 
 /// Sentinel error text when a guard proves a branch uncovered (Go:
-/// `ErrRecoveryBranchNotCovered`).
-#[allow(dead_code)] // wired by guard acquisition (SESS-043)
+/// `ErrRecoveryBranchNotCovered`); [`RecoveryGcError::NotCovered`] renders it.
 pub const ERR_RECOVERY_BRANCH_NOT_COVERED: &str = "recovery branch is not covered by its parent";
 
 /// Sentinel error text when a branch is still inside its grace period
-/// (Go: `ErrRecoveryBranchNotIdle`).
-#[allow(dead_code)] // wired by guard acquisition (SESS-043)
+/// (Go: `ErrRecoveryBranchNotIdle`); [`RecoveryGcError::NotIdle`] renders it.
 pub const ERR_RECOVERY_BRANCH_NOT_IDLE: &str =
     "recovery branch is still inside its safety grace period";
 

@@ -46,8 +46,9 @@ pub const CODE_VIDEO_DECODE_FAILED: &str = "video.decode_failed";
 
 const READ_VIDEO_DEFAULT_FRAMES: i64 = 8;
 const READ_VIDEO_MAX_FRAMES: i64 = 12;
-/// Size and frame limits the ffmpeg seam enforces; the pure layer only names
-/// them so the host can check the same caps (Go readvideo.go:36–43).
+/// The byte and frame-size caps from Go's readvideo (Go readvideo.go:36–43).
+/// Recorded, not enforced: no `VideoHost` implementation exists in this tree,
+/// so nothing reads these private constants.
 #[allow(dead_code)]
 const READ_VIDEO_FRAME_WIDTH: i64 = 768;
 #[allow(dead_code)]

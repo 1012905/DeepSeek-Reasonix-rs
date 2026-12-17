@@ -253,7 +253,7 @@ struct JobInner {
     tail: Vec<u8>,
     written: i64,
     /// Incremental reader offset; the artifact file branch that advances it
-    /// is WIP (matrix §6.2).
+    /// is WIP, as this module's header records.
     #[allow(dead_code)]
     read_offset: i64,
     status: Status,
