@@ -28,6 +28,7 @@ import { t } from "../../i18n";
 import { reason, WORKSPACE_FILE_MISSING } from "../../i18n/kernel";
 import { host } from "../../port/host";
 import { HttpError } from "../../port/http_error";
+import { noRoute } from "../../port/http_error";
 import type { WorkspaceChange, WorkspaceFile } from "../../port/port";
 import { setShowsHiddenFiles, showsHiddenFiles } from "../../state/prefs";
 import { locate } from "../../state/gittree";
@@ -88,6 +89,10 @@ const files = ref<string[]>([]);
 const directories = ref<string[]>([]);
 const listFailed = ref("");
 const treeSettled = ref(false);
+// Set when this kernel never mounted /workspace/files, as distinct from the read
+// failing: the first is a version fact and ends the pane's work, the second is a
+// fault the person has to see.
+const treeAbsent = ref(false);
 const failed = ref("");
 const changesOpen = ref(false);
 const openFiles = ref<string[]>([]);
@@ -170,14 +175,32 @@ const readTree = async () => {
     listFailed.value = "";
     treeSettled.value = true;
   } catch (e) {
-    if (live()) listFailed.value = reason(e);
+    if (!live()) return;
+    // A kernel that never mounted /workspace/files will not mount it while this
+    // window lives, so the read has an ending: the pane settles on "not
+    // available" instead of staying busy with a retry that must fail again.
+    // A failure of a route the kernel does have is left exactly as loud as it
+    // was — never folded into the not-available state.
+    if (noRoute(e)) {
+      treeAbsent.value = true;
+      listFailed.value = "";
+      files.value = [];
+      directories.value = [];
+      collapsed.value = new Set();
+      openFolders.value = [];
+    } else {
+      listFailed.value = reason(e);
+    }
+    treeSettled.value = true;
   }
 };
 
-watch([() => props.port, () => props.root], () => { treeSettled.value = false; });
+watch([() => props.port, () => props.root], () => { treeSettled.value = false; treeAbsent.value = false; });
 
 watch([() => props.port, () => props.root, () => props.visible, query, hidden, changeKey, glance], () => {
-  if (props.visible) void readTree();
+  // Settled for this kernel: asking again would restart the read the answer
+  // already ended. The watches above clear the state when the kernel changes.
+  if (props.visible && !treeAbsent.value) void readTree();
 }, { immediate: true });
 
 onMounted(() => {
@@ -875,6 +898,9 @@ const canSave = computed(() => !buffer.value.loading && !buffer.value.file?.read
         </label>
         <p v-if="listFailed" class="workbench-error" role="alert">{{ listFailed }}</p>
         <TreeReading v-else-if="!treeSettled" :on-retry="() => { treeSettled = false; void readTree(); }" />
+        <p v-else-if="treeAbsent" class="workbench-error" role="status">
+          {{ t("workbench.files_not_in_this_kernel") }} — {{ t("workbench.files_not_in_this_kernel_hint") }}
+        </p>
         <WorkbenchGit
           :port="port"
           :workspace-root="root"

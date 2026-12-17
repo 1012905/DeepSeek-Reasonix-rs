@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from "vue";
 import { t } from "../../i18n";
+import { reason } from "../../i18n/kernel";
 import type { RememberedFact } from "../../state/session";
 import NoteCard from "./NoteCard.vue";
 
@@ -19,12 +20,19 @@ const props = withDefaults(defineProps<{
 }>(), { forgotten: false });
 
 const busy = ref(false);
+// Why the last forget was refused, in words; "" when it was not refused. The
+// sibling memory panel keeps the refusal next to the button rather than
+// swallowing it, so the person is left with neither a quiet retry nor a lie.
+const failed = ref("");
 // The wait is the call's own: a refused forget settles too, so the button goes
 // back to "Forget" rather than latching a busy state no answer can clear.
 const forget = async () => {
   busy.value = true;
+  failed.value = "";
   try {
     await props.onForget?.(props.m.name);
+  } catch (e) {
+    failed.value = reason(e);
   } finally {
     busy.value = false;
   }
@@ -44,6 +52,7 @@ const forget = async () => {
         {{ t(busy ? "chat.forgetting" : "chat.forget") }}
       </button>
     </template>
+    <div v-if="failed" class="note-text" role="alert">{{ failed }}</div>
     <div v-if="m.description" class="note-text">{{ m.description }}</div>
   </NoteCard>
 </template>

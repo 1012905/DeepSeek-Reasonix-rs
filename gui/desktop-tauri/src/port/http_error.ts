@@ -27,6 +27,21 @@ export class HttpError extends Error {
 
 export type DeliveryFault = "kernel_busy" | "unreachable" | "ui_stalled";
 
+// Whether a failure means the kernel never mounted this route at all, rather
+// than that a route it does have answered badly.
+//
+// The Rust router has no coded fallback: an unmounted path is answered by a
+// plain 404 (or 501 where a method is refused) with no machine-readable code,
+// while a mounted route that refuses always carries one — even its own
+// `request.not_found`, which names the thing that was not found. So the absent
+// code is the whole signal, and a caller may treat the answer as a version
+// fact about the kernel rather than a fault to report.
+//
+// Anything carrying a code stays a failure: a kernel that has the route and
+// refused must never be made to look like one that does not.
+export const noRoute = (e: unknown): boolean =>
+  e instanceof HttpError && (e.status === 404 || e.status === 501) && !e.reason?.code;
+
 // A call the kernel never answered within its bounded wait. The request may or
 // may not have landed, so the identity is the fault: the kernel was slow, could
 // not be reached, or this window's own event loop was too starved to say which.

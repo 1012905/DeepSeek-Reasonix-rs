@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MockPort } from "../../port/mock";
+import { HttpError } from "../../port/port";
 import WorkbenchPanel from "./WorkbenchPanel.vue";
 import "../testkit";
 
@@ -26,6 +27,37 @@ describe("the workbench panel", () => {
     await fireEvent.click(await findByText("a.ts"));
     await settle();
     expect(container.querySelector('[data-key="file:a.ts"]')).not.toBeNull();
+  });
+
+  // /workspace/files is not mounted on every kernel. A plain 404 ends the read
+  // on an honest "not available" rather than a pane that reads forever behind a
+  // retry that can only fail again.
+  it("settles the tree on not-available when this kernel has no file listing", async () => {
+    const port = new MockPort();
+    const listing = vi.spyOn(port, "workspaceFiles").mockRejectedValue(new HttpError(404, "/workspace/files: 404", undefined, false));
+    const { container } = render(WorkbenchPanel, {
+      props: { port, root: "/w", onError: () => {}, onClose: () => {}, visible: true },
+    });
+    await settle();
+    await settle();
+    await waitFor(() => expect(container.textContent).toContain("这台内核不提供工作区文件清单"));
+    expect(container.querySelector(".ws-reading")).toBeNull();
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(listing).toHaveBeenCalledTimes(1);
+  });
+
+  // A route the kernel does have, answering badly, stays a visible fault.
+  it("still reports a plain failure of the listing as what it was", async () => {
+    const port = new MockPort();
+    vi.spyOn(port, "workspaceFiles").mockRejectedValue(new HttpError(500, "disk unreadable", undefined, true));
+    const { container } = render(WorkbenchPanel, {
+      props: { port, root: "/w", onError: () => {}, onClose: () => {}, visible: true },
+    });
+    await settle();
+    await settle();
+    await waitFor(() => expect(container.querySelector('[role="alert"]')).not.toBeNull());
+    expect(container.textContent).not.toContain("这台内核不提供工作区文件清单");
+    expect(container.querySelector(".ws-reading")).toBeNull();
   });
 
   it("opens the changes the workspace lists, and reads one path's diff", async () => {
