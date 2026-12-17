@@ -25,6 +25,10 @@ const MAX_FILE_LINES: usize = 1000;
 /// a ceiling there fires on every new label without pointing at anything worth
 /// splitting.
 const SIZE_EXEMPT_PREFIXES: [&str; 1] = ["gui/desktop-tauri/src/i18n/"];
+/// Source imported from another product's own repository. Its prose headers,
+/// file lengths and Rust style follow that repository, so the ratchet here has
+/// no standing to report them.
+const FOREIGN_TREES: [&str; 1] = ["tui/rikka/"];
 const TRANSLATED_DOCS: [&str; 3] = [
     "README.zh-CN.md",
     "docs/GUIDE.zh-CN.md",
@@ -32,7 +36,10 @@ const TRANSLATED_DOCS: [&str; 3] = [
 ];
 
 pub fn collect(root: &Path) -> Result<Vec<Finding>, String> {
-    let files = repo_files(root)?;
+    let files: Vec<String> = repo_files(root)?
+        .into_iter()
+        .filter(|rel| !is_foreign_tree(rel))
+        .collect();
     let owners = load_owner_rules(root).ok();
     let mut out = Vec::new();
     out.extend(check_stray_files(root));
@@ -107,6 +114,10 @@ fn is_skip_dir(name: &str) -> bool {
 
 fn has_skip_segment(rel: &str) -> bool {
     rel.split('/').any(is_skip_dir)
+}
+
+fn is_foreign_tree(rel: &str) -> bool {
+    FOREIGN_TREES.iter().any(|root| rel.starts_with(root))
 }
 
 fn to_slash(path: &Path) -> String {
@@ -977,6 +988,17 @@ mod tests {
         let dir = Matcher::compile("/scripts/");
         assert!(dir.is_match("scripts/x.sh"));
         assert!(!dir.is_match("scripts"));
+    }
+
+    #[test]
+    fn an_imported_tree_leaves_the_lint_universe() {
+        // A foreign workspace arrives under its own standards, while a path that
+        // merely shares its parent directory stays answerable to the ratchet.
+        assert!(is_foreign_tree("tui/rikka/docs/architecture.md"));
+        assert!(is_foreign_tree("tui/rikka/crates/app/src/lib.rs"));
+        assert!(!is_foreign_tree("tui/launch/README.md"));
+        assert!(!is_foreign_tree("core/crates/serve/src/lib.rs"));
+        assert!(!is_foreign_tree("docs/parity/LEDGER.md"));
     }
 
     #[test]
