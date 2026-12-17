@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { t } from "../../i18n";
 import StudioIcon from "../StudioIcon.vue";
+import { arrowTabs } from "../tablist";
 import { staticDocument } from "./staticDocument";
 import { readWorkbook, SHEET_COLUMN_LIMIT, SHEET_ROW_LIMIT, type SheetView } from "./officeSheet";
 import { fitZoom, readWordDocument, type WordView } from "./officeWord";
@@ -38,9 +39,15 @@ watch([() => props.data, () => props.path], ([data, path], _o, onCleanup) => {
   onCleanup(() => { live = false; });
 }, { immediate: true });
 
+// Which tab is the strip's stop: the same clamped index the sheet is read at, so
+// a stale view state cannot leave the roving tabindex on a sheet that is not there.
+const shown = computed(() => {
+  const p = parsed.value;
+  return p?.kind === "sheets" ? Math.min(sheet.value, p.sheets.length - 1) : 0;
+});
 const current = computed(() => {
   const p = parsed.value;
-  return p?.kind === "sheets" ? p.sheets[Math.min(sheet.value, p.sheets.length - 1)] : undefined;
+  return p?.kind === "sheets" ? p.sheets[shown.value] : undefined;
 });
 const fit = computed(() => {
   const p = parsed.value;
@@ -74,8 +81,8 @@ const step = (dir: 1 | -1) => setZoom(Math.min(3, Math.max(0.25, Math.round((zoo
     <p v-else-if="parsed.kind === 'sheets' && !current" role="status">{{ t("chat.this_workbook_has_no_visible") }}</p>
     <iframe v-else class="document-html document-office" :title="t('common.office_document_preview')" sandbox="" :srcdoc="doc" />
     <div v-if="parsed?.kind === 'sheets' && current" class="office-sheets">
-      <div role="tablist" :aria-label="t('chat.sheets')">
-        <button v-for="(s, i) in parsed.sheets" :key="s.name" type="button" role="tab" :aria-selected="s === current" data-action="document.sheet" :data-target="s.name" @click="setSheet(i)">{{ s.name }}</button>
+      <div role="tablist" :aria-label="t('chat.sheets')" @keydown="arrowTabs">
+        <button v-for="(s, i) in parsed.sheets" :key="s.name" type="button" role="tab" :aria-selected="s === current" :tabindex="i === shown ? 0 : -1" data-action="document.sheet" :data-target="s.name" @click="setSheet(i)">{{ s.name }}</button>
       </div>
       <span class="office-fill" />
       <small v-if="current.clipped">{{ t("chat.showing_the_first_rows_rows", { rows: SHEET_ROW_LIMIT, cols: SHEET_COLUMN_LIMIT }) }}</small>

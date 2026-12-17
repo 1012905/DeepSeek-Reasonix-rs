@@ -76,4 +76,18 @@ describe("the PDF toolbar", () => {
     await fireEvent.click(screen.getByRole("button", { name: t("chat.open_in_system_application") }));
     expect(onOpenExternal).toHaveBeenCalled();
   });
+
+  // The preview sits inside a sheet that closes on Escape, so a reader who
+  // backs out of a mistyped page number must not lose the document with it.
+  it("keeps an Escape typed in the page field inside the field", async () => {
+    open();
+    const box = await screen.findByRole("textbox", { name: t("chat.page_number") }) as HTMLInputElement;
+    await fireEvent.update(box, "7");
+    const seen = vi.fn();
+    document.addEventListener("keydown", seen);
+    await fireEvent.keyDown(box, { key: "Escape" });
+    document.removeEventListener("keydown", seen);
+    expect(seen).not.toHaveBeenCalled();
+    expect(box.value).toBe("1");
+  });
 });
