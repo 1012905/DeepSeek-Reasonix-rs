@@ -21,6 +21,7 @@ pub mod repair;
 pub mod state_entries;
 pub mod studio_logs;
 pub mod user_config;
+pub mod wsl;
 
 mod path_clean;
 

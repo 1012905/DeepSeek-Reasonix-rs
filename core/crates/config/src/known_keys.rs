@@ -310,7 +310,7 @@ const REMOTE_HOST_KEYS: &[&str] = &[
     "disabled",
 ];
 
-const REMOTE_FORWARD_KEYS: &[&str] = &["bind", "target"];
+const REMOTE_FORWARD_KEYS: &[&str] = &["type", "bind", "target"];
 
 const PEERS_KEYS: &[&str] = &[
     "enabled",

@@ -241,7 +241,11 @@ pub use provider_write::{
     ExtraBodyError, extra_body_from_json, remove_provider_table, render_provider_entry,
     upsert_provider_table,
 };
-pub use remote::{RemoteForwardEntry, RemoteHostEntry, RemoteSection};
+pub use remote::{
+    MAX_WSL_DISTRO_NAME, REMOTE_KIND_SSH, REMOTE_KIND_WSL, REMOTE_PROVIDER_LOCAL,
+    REMOTE_PROVIDER_REMOTE, REMOTE_SERVE_INSTALL_MODES, RemoteHostError, RemoteForwardEntry,
+    RemoteHostEntry, RemoteSection, valid_wsl_distro_name,
+};
 pub use render_scope::RenderScope;
 pub use resolve::{ModelError, ResolvedModel, unconfigured_entry, unconfigured_ref};
 pub use retired::{
