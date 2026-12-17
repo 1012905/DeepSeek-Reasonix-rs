@@ -79,8 +79,9 @@ mod tests {
     }
 
     /// The production router over a hub state root in a temp dir; the temp dir
-    /// is returned so the caller keeps it alive.
-    fn app(binding: RootEnv) -> (axum::Router, tempfile::TempDir) {
+    /// is returned so the caller keeps it alive. `token` is the launch token the
+    /// gates in front of the route table demand of a mutation.
+    fn app(binding: RootEnv, token: &str) -> (axum::Router, tempfile::TempDir) {
         let state_root = tempdir();
         let app = crate::router::build_router(
             std::sync::Arc::new(Hub::new(HubPaths {
@@ -88,22 +89,38 @@ mod tests {
             })),
             crate::router::RouterConfig {
                 config_binding: Some(binding),
+                token: token.to_owned(),
                 ..crate::router::RouterConfig::default()
             },
         );
         (app, state_root)
     }
 
-    async fn drive(
-        app: &axum::Router,
-        method: Method,
-        path: &str,
-    ) -> (StatusCode, HeaderMap, Vec<u8>) {
-        let request = Request::builder()
+    fn request(method: Method, path: &str) -> Request {
+        Request::builder()
             .method(method)
             .uri(path)
             .body(Body::empty())
-            .expect("static request");
+            .expect("static request")
+    }
+
+    /// A mutation as the shell sends one: the JSON body type the csrf gate
+    /// wants, and the launch-token cookie the mutation gate wants.
+    fn post(path: &str, json_body: bool, token: Option<&str>) -> Request {
+        let mut builder = Request::builder().method(Method::POST).uri(path);
+        if json_body {
+            builder = builder.header(axum::http::header::CONTENT_TYPE, "application/json");
+        }
+        if let Some(token) = token {
+            builder = builder.header(
+                axum::http::header::COOKIE,
+                format!("{}={token}", crate::gate::TOKEN_COOKIE),
+            );
+        }
+        builder.body(Body::empty()).expect("static request")
+    }
+
+    async fn drive(app: &axum::Router, request: Request) -> (StatusCode, HeaderMap, Vec<u8>) {
         let response = app.clone().oneshot(request).await.expect("router call");
         let status = response.status();
         let headers = response.headers().clone();
@@ -168,9 +185,9 @@ mod tests {
     async fn the_route_reports_the_root_the_router_carries() {
         let found = FRESH_CONFIG_VERSION + 3;
         let (binding, _keep) = root(Some(found));
-        let (app, _state) = app(binding.clone());
+        let (app, _state) = app(binding.clone(), "");
 
-        let (status, headers, raw) = drive(&app, Method::GET, "/guard").await;
+        let (status, headers, raw) = drive(&app, request(Method::GET, "/guard")).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(
             headers.get(axum::http::header::CONTENT_TYPE),
@@ -200,9 +217,9 @@ mod tests {
     #[tokio::test]
     async fn a_writable_root_routes_without_a_reason() {
         let (binding, _keep) = root(None);
-        let (app, _state) = app(binding);
+        let (app, _state) = app(binding, "");
 
-        let (status, _, raw) = drive(&app, Method::GET, "/guard").await;
+        let (status, _, raw) = drive(&app, request(Method::GET, "/guard")).await;
         assert_eq!(status, StatusCode::OK);
         let json = json_of(&raw);
         assert_eq!(json["read_only"], false, "{json}");
@@ -217,10 +234,38 @@ mod tests {
     #[tokio::test]
     async fn the_route_refuses_a_wrong_method_with_the_envelope() {
         let (binding, _keep) = root(None);
-        let (app, _state) = app(binding);
+        let (app, _state) = app(binding, "tkn");
 
-        let (status, _, raw) = drive(&app, Method::POST, "/guard").await;
-        assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
-        assert_eq!(json_of(&raw)["code"], crate::refuse::METHOD_NOT_ALLOWED);
+        // A mutation meets the gates before it meets the mount, and each answers
+        // with its own identity: the body type, then the credential. Only past
+        // both is it /guard that replies, saying it is a GET route.
+        for (request, want, code) in [
+            (
+                post("/guard", false, None),
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                crate::refuse::BAD_CONTENT_TYPE,
+            ),
+            (
+                post("/guard", true, None),
+                StatusCode::FORBIDDEN,
+                crate::refuse::AUTH_LAUNCH_TOKEN_REQUIRED,
+            ),
+            (
+                post("/guard", true, Some("tkn")),
+                StatusCode::METHOD_NOT_ALLOWED,
+                crate::refuse::METHOD_NOT_ALLOWED,
+            ),
+        ] {
+            let (status, _, raw) = drive(&app, request).await;
+            let json = json_of(&raw);
+            assert_eq!(status, want, "{json}");
+            assert_eq!(json["code"], code, "{json}");
+            assert!(
+                json["error"]
+                    .as_str()
+                    .is_some_and(|error| !error.is_empty()),
+                "a refusal sentences itself: {json}"
+            );
+        }
     }
 }
