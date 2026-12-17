@@ -527,6 +527,11 @@ fn each_refusal_carries_its_own_identity() {
         SessionTreeRefusal::Running {
             runtime: "r1".into(),
         },
+        SessionTreeRefusal::InUseBy {
+            pid: 4242,
+            host: "other-box".into(),
+        },
+        SessionTreeRefusal::InUse,
         SessionTreeRefusal::Store("sidecar locked".into()),
     ];
     for (at, left) in refusals.iter().enumerate() {
@@ -547,4 +552,162 @@ fn each_refusal_carries_its_own_identity() {
             runtime: "r7".into()
         }
     );
+}
+
+/// A transcript written by the store, carrying one user turn per entry of
+/// `turns`, and — when `covered` names one — the branch sidecar that makes it a
+/// recovery copy of that parent.
+fn lineage_transcript(state_root: &Path, workspace: &Path, name: &str, turns: &[&str], covered: Option<&Path>) -> PathBuf {
+    let dir = session_dir_for(state_root, &workspace.to_string_lossy());
+    std::fs::create_dir_all(&dir).expect("session dir");
+    let path = dir.join(name);
+    let session = reasonix_state::sessionstore::session::Session::new("the stable prefix");
+    for turn in turns {
+        session.add(reasonix_contract::provider::Message {
+            role: reasonix_contract::provider::Role::USER,
+            content: (*turn).to_owned(),
+            ..Default::default()
+        });
+    }
+    session.save(&path.to_string_lossy()).expect("transcript saved");
+    if let Some(parent) = covered {
+        let digest = reasonix_state::sessionstore::session::digest_session_messages(&session.snapshot())
+            .expect("the copy digests");
+        reasonix_state::sessionstore::branch::save_branch_meta(
+            &path,
+            BranchMeta {
+                id: reasonix_state::sessionstore::branch::branch_id(&path.to_string_lossy()),
+                parent_id: reasonix_state::sessionstore::branch::branch_id(&parent.to_string_lossy()),
+                recovered: true,
+                recovery_digest: reasonix_state::sessionstore::eventlog::writer_id::digest_string(&digest),
+                recovery_depth: 1,
+                ..Default::default()
+            },
+        )
+        .expect("branch meta saved");
+    }
+    path
+}
+
+#[test]
+fn removal_erases_the_lead_and_the_copy_it_covers() {
+    let tmp = tempfile::tempdir().expect("state root");
+    let root = tmp.path().join("listed");
+    let hub = hub_over(tmp.path(), &[&root]);
+    let lead = lineage_transcript(tmp.path(), &root, "lead.jsonl", &["first", "second"], None);
+    let copy = lineage_transcript(tmp.path(), &root, "copy.jsonl", &["first"], Some(&lead));
+    let other = lineage_transcript(tmp.path(), &root, "other.jsonl", &["another"], None);
+    assert!(
+        reasonix_state::sessionstore::recovery_gc::recovery_branch_covered_by_parent(
+            &copy,
+            &lead.parent().expect("session dir"),
+        ),
+        "the fixture must be a copy the lead covers"
+    );
+
+    hub.remove_session(&lead.to_string_lossy()).expect("erase the lineage");
+
+    assert!(!lead.exists(), "the conversation the request named survived");
+    assert!(!copy.exists(), "a covered copy took the lead's place instead");
+    assert!(other.exists(), "a conversation the lead does not cover was erased");
+    for artifact in [
+        reasonix_state::store::naming::session_meta(&lead),
+        reasonix_state::store::naming::session_event_log(&lead),
+    ] {
+        assert!(!artifact.exists(), "{} survived the erase", artifact.display());
+    }
+    assert!(
+        !reasonix_state::store::naming::session_cleanup_pending(&lead).exists(),
+        "a completed erase left the conversation pending"
+    );
+}
+
+#[test]
+fn removal_takes_every_guard_before_it_erases_anything() {
+    let tmp = tempfile::tempdir().expect("state root");
+    let root = tmp.path().join("listed");
+    let hub = hub_over(tmp.path(), &[&root]);
+    let lead = lineage_transcript(tmp.path(), &root, "lead.jsonl", &["first", "second"], None);
+    let copy = lineage_transcript(tmp.path(), &root, "copy.jsonl", &["first"], Some(&lead));
+    let held = reasonix_state::sessionstore::session_removal::try_acquire_session_removal_guard(
+        &copy.to_string_lossy(),
+    )
+    .expect("hold the copy");
+    let lead_before = std::fs::read_to_string(&lead).expect("lead readable");
+
+    assert_eq!(
+        hub.remove_session(&lead.to_string_lossy()),
+        Err(SessionTreeRefusal::InUse),
+        "a copy someone is writing to refuses the whole delete"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&lead).expect("lead readable"),
+        lead_before,
+        "the lead was erased while a copy was held"
+    );
+    assert!(copy.exists(), "the held copy was erased under its guard");
+    for path in [&lead, &copy] {
+        assert!(
+            !reasonix_state::store::naming::session_cleanup_pending(path).exists(),
+            "a refused delete marked {} for cleanup",
+            path.display()
+        );
+    }
+    drop(held);
+    hub.remove_session(&lead.to_string_lossy()).expect("free now");
+    assert!(!lead.exists() && !copy.exists(), "the same delete lands once released");
+}
+
+#[test]
+fn removal_names_the_process_holding_a_lineage_copy() {
+    let tmp = tempfile::tempdir().expect("state root");
+    let root = tmp.path().join("listed");
+    let hub = hub_over(tmp.path(), &[&root]);
+    let lead = lineage_transcript(tmp.path(), &root, "lead.jsonl", &["first", "second"], None);
+    let copy = lineage_transcript(tmp.path(), &root, "copy.jsonl", &["first"], Some(&lead));
+    let spelled = copy.to_string_lossy().into_owned();
+    // The guard reads the holder from the sidecar, never from the lock, so a
+    // foreign process is a lease whose recorded pid is not this one's.
+    let lease = reasonix_state::sessionstore::session_lease::try_acquire_session_lease(&spelled)
+        .expect("a lease to hold the copy");
+    let mut info = reasonix_state::sessionstore::session_lease::load_session_lease_info(&spelled)
+        .expect("the lease wrote its holder");
+    info.pid = 4242;
+    info.hostname = "other-box".to_owned();
+    reasonix_state::sessionstore::session_lease::save_session_lease_info(&spelled, &info)
+        .expect("the holder is stamped");
+
+    assert_eq!(
+        hub.remove_session(&lead.to_string_lossy()),
+        Err(SessionTreeRefusal::InUseBy {
+            pid: 4242,
+            host: "other-box".to_owned(),
+        }),
+        "a holder this process cannot reach has to be named, not just refused"
+    );
+    assert!(lead.exists() && copy.exists(), "the refusal erased anyway");
+    lease.release();
+}
+
+#[test]
+fn removal_releases_the_idle_pane_showing_the_conversation() {
+    let tmp = tempfile::tempdir().expect("state root");
+    let root = tmp.path().join("listed");
+    let hub = machine_hub(tmp.path(), &root);
+    let lead = lineage_transcript(tmp.path(), &root, "shown.jsonl", &["first"], None);
+    let spelled = lead.to_string_lossy().into_owned();
+    hub.open_runtime(OpenRuntimeRequest {
+        root: root.to_string_lossy().into_owned(),
+        session_path: spelled.clone(),
+        ..OpenRuntimeRequest::default()
+    })
+    .expect("runtime opened on the transcript");
+
+    hub.remove_session(&spelled).expect("an idle pane is closed, not refused");
+    assert_eq!(
+        hub.find_session(&spelled),
+        None,
+        "a pane was left running on a deleted conversation"
+    );
+    assert!(!lead.exists(), "the transcript outlived the pane showing it");
 }

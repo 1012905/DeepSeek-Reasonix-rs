@@ -262,8 +262,8 @@ pub enum HubRefusal {
 }
 
 /// Typed refusal of a session-tree write verb (`Hub`'s pin, viewed, archive,
-/// and pin sync). The variant is the identity; serve maps each to exactly
-/// one refusal code and never reads the message to decide.
+/// export, removal, and pin sync). The variant is the identity; serve maps
+/// each to exactly one refusal code and never reads the message to decide.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionTreeRefusal {
     /// The path resolves to nothing, or its name is not a session transcript
@@ -281,6 +281,15 @@ pub enum SessionTreeRefusal {
     /// A runtime still holds the session and the hub cannot prove its turn
     /// is idle, so archiving would race a live writer (Go `session.running`).
     Running { runtime: String },
+    /// Another process holds the removal guard of a transcript in this
+    /// lineage, and the lease names it (Go `session.in_use_by`, sent with
+    /// params `{pid, host}`). Not `busy.session_in_use`, which is the
+    /// ACP/lease identity a different shell phrases.
+    InUseBy { pid: i64, host: String },
+    /// A transcript in this lineage is held with no holder this process can
+    /// name, because the write in flight is this one's or the sidecar was
+    /// unreadable (Go `session.in_use`, "still being written to").
+    InUse,
     /// The store refused the sidecar write. `detail` is the store's own
     /// message, carried for the operator; the caller's action is the same
     /// for every one of them.
@@ -340,6 +349,12 @@ impl fmt::Display for SessionTreeRefusal {
             }
             SessionTreeRefusal::Running { runtime } => {
                 write!(f, "runtime {runtime} is running; stop it first")
+            }
+            SessionTreeRefusal::InUseBy { pid, host } => {
+                write!(f, "another process holds this conversation open ({pid}@{host})")
+            }
+            SessionTreeRefusal::InUse => {
+                f.write_str("this conversation is still being written to")
             }
             SessionTreeRefusal::Store(detail) => f.write_str(detail),
         }

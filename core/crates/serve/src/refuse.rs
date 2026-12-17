@@ -37,6 +37,14 @@ pub const SESSION_OUTSIDE_WORKSPACE: &str = "session.outside_workspace";
 /// is idle (hub_tree.go:186); Go adds `params {n}`, which the shell's
 /// sentence has no placeholder for.
 pub const SESSION_RUNNING: &str = "session.running";
+/// A session-removal guard this kernel could not take because another process
+/// holds the lease and the sidecar names it (hub_tree.go:509). It rides params
+/// `{pid, host}`. Distinct from `SESSION_IN_USE` below, which is the ACP/lease
+/// identity, and from `busy.session_in_use`, which is a third answer.
+pub const SESSION_HELD_BY: &str = "session.in_use_by";
+/// The same guard refused with no holder to name, because the write in flight
+/// is this process's or the sidecar was unreadable (hub_tree.go:512).
+pub const SESSION_STILL_WRITING: &str = "session.in_use";
 pub const SESSION_PATH_UNREADABLE: &str = "session.path_unreadable";
 pub const SESSION_UNKNOWN: &str = "session.unknown";
 pub const SESSION_REPLAY_LIMIT: &str = "session.replay_limit";

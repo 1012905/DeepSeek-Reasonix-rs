@@ -298,6 +298,10 @@ pub(crate) fn build_router_with_auth(
             post(crate::session_flags::archive_session).fallback(method_not_allowed_response),
         )
         .route(
+            "/tree/sessions/remove",
+            post(crate::session_flags::remove_session).fallback(method_not_allowed_response),
+        )
+        .route(
             "/tree/sessions/pins",
             post(crate::session_flags::sync_pins).fallback(method_not_allowed_response),
         )
