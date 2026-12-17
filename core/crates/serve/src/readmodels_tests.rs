@@ -95,7 +95,12 @@ async fn todos_serves_the_canonical_list_in_the_desktop_shape() {
     let tmp = crate::test_support::tempdir();
     let ctrl = controller(&tmp.path().to_string_lossy(), "vendor/m");
 
-    let router = readmodel_routes(Some(ctrl.clone()), None, tmp.path().join("config.toml"));
+    let router = readmodel_routes(
+        Some(ctrl.clone()),
+        None,
+        tmp.path().join("config.toml"),
+        binding(tmp.path()),
+    );
     let (status, json, _) =
         json_body(send(router.clone(), Method::GET, "/todos", &[], "").await).await;
     assert_eq!(status, StatusCode::OK);
@@ -147,7 +152,12 @@ async fn a_refused_todo_write_leaves_the_list_alone() {
     ));
     let (status, json, _) = json_body(
         send(
-            readmodel_routes(Some(ctrl), None, tmp.path().join("config.toml")),
+            readmodel_routes(
+                Some(ctrl),
+                None,
+                tmp.path().join("config.toml"),
+                binding(tmp.path()),
+            ),
             Method::GET,
             "/todos",
             &[],
@@ -165,7 +175,12 @@ async fn a_refused_todo_write_leaves_the_list_alone() {
 #[tokio::test]
 async fn readmodels_require_a_runtime_controller() {
     let tmp = crate::test_support::tempdir();
-    let router = readmodel_routes(None, None, tmp.path().join("config.toml"));
+    let router = readmodel_routes(
+        None,
+        None,
+        tmp.path().join("config.toml"),
+        binding(tmp.path()),
+    );
 
     for (method, path) in [
         (Method::GET, "/todos"),
@@ -205,7 +220,12 @@ async fn readmodels_require_a_runtime_controller() {
 async fn context_serves_the_gauge_shape_and_honours_its_body_etag() {
     let tmp = crate::test_support::tempdir();
     let ctrl = controller(&tmp.path().to_string_lossy(), "vendor/m");
-    let router = readmodel_routes(Some(ctrl), None, tmp.path().join("config.toml"));
+    let router = readmodel_routes(
+        Some(ctrl),
+        None,
+        tmp.path().join("config.toml"),
+        binding(tmp.path()),
+    );
 
     let (status, json, _) =
         json_body(send(router.clone(), Method::GET, "/context", &[], "").await).await;
@@ -267,14 +287,10 @@ async fn context_serves_the_gauge_shape_and_honours_its_body_etag() {
 async fn context_window_saves_the_model_override_and_reports_the_deferred_apply() {
     let tmp = crate::test_support::tempdir();
     let config = tmp.path().join("config.toml");
-    std::fs::write(
-        &config,
-        "[[providers]]\nname = \"vendor\"\nkind = \"openai\"\nbase_url = \"http://127.0.0.1:1/v1\"\nmodel = \"m\"\n\n[providers.model_overrides.M]\ncontext_window = 1024\n",
-    )
-    .expect("config");
+    std::fs::write(&config, PROVIDER_CONFIG).expect("config");
 
     let ctrl = controller(&tmp.path().to_string_lossy(), "vendor/M");
-    let router = readmodel_routes(Some(ctrl), None, config.clone());
+    let router = readmodel_routes(Some(ctrl), None, config.clone(), binding(tmp.path()));
     let (status, json, _) = json_body(
         send(
             router.clone(),
@@ -330,7 +346,12 @@ async fn context_window_refuses_without_a_current_model() {
     let ctrl = controller(&tmp.path().to_string_lossy(), "");
     let (status, json, _) = json_body(
         send(
-            readmodel_routes(Some(ctrl), None, tmp.path().join("config.toml")),
+            readmodel_routes(
+                Some(ctrl),
+                None,
+                tmp.path().join("config.toml"),
+                binding(tmp.path()),
+            ),
             Method::POST,
             "/context/window",
             &[],
@@ -341,6 +362,129 @@ async fn context_window_refuses_without_a_current_model() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(json["code"], "provider.no_current_model");
+}
+
+/// The route's file, and the same file with a line no parser accepts.
+const PROVIDER_CONFIG: &str = "[[providers]]\nname = \"vendor\"\nkind = \"openai\"\nbase_url = \"http://127.0.0.1:1/v1\"\nmodel = \"m\"\n\n[providers.model_overrides.M]\ncontext_window = 1024\n";
+const DAMAGED_CONFIG: &str = "[[providers]]\nname = \"vendor\"\nkind = \"openai\"\nmodels = [\n";
+
+/// A source that does not parse reads back as the loader's recovery, which names
+/// no provider, so this route never reaches its write and the damaged text
+/// stands. Go answers 409 here only when its last-known-good snapshot restores
+/// the provider; this build's edit loader has no snapshot recovery yet.
+#[tokio::test]
+async fn a_damaged_source_is_never_rewritten_by_the_window_route() {
+    let tmp = crate::test_support::tempdir();
+    let config = tmp.path().join("config.toml");
+    std::fs::write(&config, DAMAGED_CONFIG).expect("config");
+    let before = std::fs::read(&config).expect("bytes");
+
+    let ctrl = controller(&tmp.path().to_string_lossy(), "vendor/M");
+    let (status, json, _) = json_body(
+        send(
+            readmodel_routes(Some(ctrl), None, config.clone(), binding(tmp.path())),
+            Method::POST,
+            "/context/window",
+            &[],
+            r#"{"window":4096}"#,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{json}");
+    assert_eq!(std::fs::read(&config).expect("bytes after"), before);
+    assert_eq!(stray_temps(tmp.path()), Vec::<String>::new());
+}
+
+/// The write on a source that does not parse is the `config.unparsed` conflict
+/// naming that file — not a save that quietly replaces the user's own text with
+/// the recovery. This is what the raw write pair did: no guard, and a success it
+/// never earned.
+#[test]
+fn the_window_write_refuses_an_unparsable_source_and_keeps_its_bytes() {
+    let tmp = crate::test_support::tempdir();
+    let config = tmp.path().join("config.toml");
+    std::fs::write(&config, DAMAGED_CONFIG).expect("config");
+    let before = std::fs::read(&config).expect("bytes");
+    let edit = Config::load_for_edit(&config);
+    let outcome = save_window(&edit, &binding(tmp.path()), &config);
+    assert_eq!(
+        std::fs::read(&config).expect("bytes after"),
+        before,
+        "the damaged file was rewritten from the recovery"
+    );
+    assert_eq!(stray_temps(tmp.path()), Vec::<String>::new());
+    assert_eq!(outcome.expect("a refusal").status(), StatusCode::CONFLICT);
+}
+
+/// The same refusal read as an envelope: the shell's `config.unparsed` sentence
+/// interpolates `params.path`, and the position the save error never carried
+/// stays unwritten rather than invented.
+#[tokio::test]
+async fn the_unparsable_source_refusal_names_the_file_it_refused() {
+    let tmp = crate::test_support::tempdir();
+    let config = tmp.path().join("config.toml");
+    std::fs::write(&config, DAMAGED_CONFIG).expect("config");
+    let edit = Config::load_for_edit(&config);
+
+    let (status, json, _) =
+        json_body(save_window(&edit, &binding(tmp.path()), &config).expect("a refusal")).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{json}");
+    assert_eq!(json["code"], "config.unparsed");
+    assert_eq!(
+        json["params"]["path"].as_str().expect("a named file"),
+        config.to_string_lossy(),
+        "the refusal names the file to fix"
+    );
+    assert!(json["params"].get("line").is_none(), "{json}");
+}
+
+/// Nothing was written because nowhere resolved is not the disk refusing: the
+/// shared projection gives it the profile-availability code across every family.
+#[tokio::test]
+async fn an_unresolvable_config_path_keeps_the_availability_code() {
+    let tmp = crate::test_support::tempdir();
+    let config = tmp.path().join("config.toml");
+    std::fs::write(&config, PROVIDER_CONFIG).expect("config");
+    let edit = Config::load_for_edit(&config);
+
+    let (status, json, _) =
+        json_body(save_window(&edit, &binding(tmp.path()), Path::new("   ")).expect("a refusal"))
+            .await;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{json}");
+    assert_eq!(json["code"], refuse::CONFIG_UNAVAILABLE);
+}
+
+/// A write the disk refused carries the family's own identity and the cause as
+/// `params.detail`; the raw pair answered the same failure as bare text, which a
+/// frontend cannot tell apart from any other 500.
+#[tokio::test]
+async fn a_refused_window_write_names_the_family_that_failed() {
+    let tmp = crate::test_support::tempdir();
+    let config = tmp.path().join("config.toml");
+    std::fs::write(tmp.path().join("seed.toml"), PROVIDER_CONFIG).expect("seed");
+    std::fs::create_dir(&config).expect("a directory where the user config belongs");
+    let edit = Config::load_for_edit(tmp.path().join("seed.toml"));
+
+    let (status, json, _) =
+        json_body(save_window(&edit, &binding(tmp.path()), &config).expect("a refusal")).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
+    assert_eq!(json["code"], refuse::SETTINGS_SAVE_FAILED);
+    assert!(
+        !json["params"]["detail"].as_str().unwrap_or("").is_empty(),
+        "the cause rides along: {json}"
+    );
+}
+
+/// Temp files the save prepared but never published, by name.
+fn stray_temps(dir: &Path) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .expect("read dir")
+        .filter_map(|entry| {
+            let name = entry.ok()?.file_name().to_string_lossy().into_owned();
+            name.ends_with(".tmp").then_some(name)
+        })
+        .collect()
 }
 
 /// Go `executionGraphView` embeds the snapshot, so the wire object is flat:
@@ -358,7 +502,12 @@ async fn execution_graph_answers_the_flat_read_the_shell_bootstraps_from() {
         kind: "turn_done".to_owned(),
         ..Event::default()
     });
-    let router = readmodel_routes(Some(ctrl), Some(bc.clone()), tmp.path().join("config.toml"));
+    let router = readmodel_routes(
+        Some(ctrl),
+        Some(bc.clone()),
+        tmp.path().join("config.toml"),
+        binding(tmp.path()),
+    );
 
     let response = send(router.clone(), Method::GET, "/execution-graph", &[], "").await;
     let etag = response
@@ -474,6 +623,7 @@ async fn execution_graph_numbers_the_frame_read_before_the_snapshot_was_built() 
                 Some(ctrl),
                 Some(racy.clone()),
                 tmp.path().join("config.toml"),
+                binding(tmp.path()),
             ),
             Method::GET,
             "/execution-graph",
@@ -527,7 +677,12 @@ async fn execution_graph_refuses_a_method_the_shell_never_drives() {
     let ctrl = controller(&tmp.path().to_string_lossy(), "vendor/m");
     let (status, json, _) = json_body(
         send(
-            readmodel_routes(Some(ctrl), None, tmp.path().join("config.toml")),
+            readmodel_routes(
+                Some(ctrl),
+                None,
+                tmp.path().join("config.toml"),
+                binding(tmp.path()),
+            ),
             Method::POST,
             "/execution-graph",
             &[],
@@ -564,7 +719,13 @@ fn approving_controller(root: &str) -> Arc<TurnController> {
 }
 
 fn adjudication_router(ctrl: Arc<TurnController>, tmp: &Path) -> Router {
-    readmodel_routes(Some(ctrl), None, tmp.join("config.toml"))
+    readmodel_routes(Some(ctrl), None, tmp.join("config.toml"), binding(tmp))
+}
+
+/// A profile whose user config is `<home>/config.toml`, so a scratch file is
+/// saved in the user scope the route writes instead of as a project config.
+fn binding(home: &Path) -> RootEnv {
+    RootEnv::for_home(&home.to_string_lossy())
 }
 
 /// The route's own stamp rule: a moment rather than a day, and the zero time
