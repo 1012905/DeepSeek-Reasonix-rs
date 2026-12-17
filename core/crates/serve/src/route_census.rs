@@ -640,6 +640,75 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET"],
         path: "/usage/upload",
     },
+    // the remote family (hub.go:560-572, remote_session_flags.go:9-12): every
+    // verb answers Go's unconfigured-arm refusal, because no remote manager is
+    // wired here. `GET /remotes/wsl` and `GET /remotes/{host}/tree` are Go's
+    // registrations this build leaves unmounted; the ledger row carries why.
+    CensusEntry {
+        family: "remote",
+        methods: &["GET", "POST"],
+        path: "/remotes",
+    },
+    CensusEntry {
+        family: "remote",
+        methods: &["GET"],
+        path: "/remotes/candidates",
+    },
+    CensusEntry {
+        family: "remote",
+        methods: &["GET"],
+        path: "/remotes/{host}/dirs",
+    },
+    CensusEntry {
+        family: "remote",
+        methods: &["GET"],
+        path: "/remotes/{host}/probe",
+    },
+    CensusEntry {
+        family: "remote",
+        methods: &["POST"],
+        path: "/remotes/{host}/workspaces",
+    },
+    CensusEntry {
+        family: "remote",
+        methods: &["POST"],
+        path: "/remotes/{host}/workspaces/remove",
+    },
+    CensusEntry {
+        family: "remote",
+        methods: &["POST"],
+        path: "/remotes/{host}/place",
+    },
+    CensusEntry {
+        family: "remote",
+        methods: &["POST"],
+        path: "/remotes/{host}/sessions/archive",
+    },
+    CensusEntry {
+        family: "remote",
+        methods: &["POST"],
+        path: "/remotes/{host}/sessions/pin",
+    },
+    CensusEntry {
+        family: "remote",
+        methods: &["POST"],
+        path: "/remotes/{host}/sessions/remove",
+    },
+    CensusEntry {
+        family: "remote",
+        methods: &["POST"],
+        path: "/remotes/{host}/sessions/viewed",
+    },
+    CensusEntry {
+        family: "remote",
+        methods: &["POST"],
+        path: "/remotes/remove",
+    },
+    CensusEntry {
+        family: "remote",
+        methods: &["POST"],
+        path: "/remotes/open",
+    },
     // wire log: trajectory replay + extension surfaces
     CensusEntry {
         family: "wirelog",
@@ -801,7 +870,7 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: twenty-one families, one hundred twenty-five
+        // The matrix this wave freezes: twenty-two families, one hundred thirty-eight
         // mounted registrations. New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -819,6 +888,7 @@ mod tests {
                 ("plugins", 6),
                 ("providers", 10),
                 ("readmodels", 7),
+                ("remote", 13),
                 ("sessions", 1),
                 ("skills", 3),
                 ("status", 1),
