@@ -72,13 +72,12 @@ enum AutoArchiveRefusal {
 
 /// The pane's two verbs (Go `registerAutoArchiveRoutes`, on the kernel mux).
 pub(crate) fn auto_archive_routes() -> Router<RouterState> {
-    Router::new()
-        .route(
-            "/auto-archive",
-            get(read_settings)
-                .post(save_settings)
-                .fallback(wrong_method),
-        )
+    Router::new().route(
+        "/auto-archive",
+        get(read_settings)
+            .post(save_settings)
+            .fallback(wrong_method),
+    )
 }
 
 async fn wrong_method() -> Response {
@@ -137,19 +136,15 @@ async fn save_settings(State(state): State<RouterState>, request: Request) -> Re
 
 /// `SetAutoArchive` (`auto_archive.go:46-52`): zero days keeps the default, so
 /// a blank field cannot archive everything.
-fn store_section(
-    config: &mut Config,
-    enabled: bool,
-    days: i64,
-) -> Result<(), AutoArchiveRefusal> {
-    config.set_auto_archive(enabled, days).map_err(|error| {
-        match error {
+fn store_section(config: &mut Config, enabled: bool, days: i64) -> Result<(), AutoArchiveRefusal> {
+    config
+        .set_auto_archive(enabled, days)
+        .map_err(|error| match error {
             MutatorError::AutoArchiveOutOfRange { .. } => {
                 AutoArchiveRefusal::OutOfRange(error.to_string())
             }
             other => AutoArchiveRefusal::Rejected(other.to_string()),
-        }
-    })
+        })
 }
 
 /// One mapper, one code each (Go `saveFailed`'s status argument): the range is

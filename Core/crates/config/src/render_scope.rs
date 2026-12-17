@@ -1767,8 +1767,14 @@ mod tests {
             .get("auto_archive")
             .and_then(toml::Value::as_table)
             .expect("the section is written");
-        assert_eq!(section.get("enabled").and_then(toml::Value::as_bool), Some(true));
-        assert_eq!(section.get("days").and_then(toml::Value::as_integer), Some(30));
+        assert_eq!(
+            section.get("enabled").and_then(toml::Value::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            section.get("days").and_then(toml::Value::as_integer),
+            Some(30)
+        );
 
         let untouched = Config::builtin_defaults();
         assert!(
