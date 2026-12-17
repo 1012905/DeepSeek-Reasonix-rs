@@ -482,7 +482,7 @@ pub fn assess(entry: &Entry, installed: &Path) -> State {
 
 /// Go's `filepath.IsAbs`, which reads a leading separator as absolute even on
 /// Windows, where [`Path::is_absolute`] additionally demands a drive.
-fn is_abs(p: &str) -> bool {
+pub(crate) fn is_abs(p: &str) -> bool {
     p.starts_with('/') || p.starts_with('\\') || Path::new(p).is_absolute()
 }
 

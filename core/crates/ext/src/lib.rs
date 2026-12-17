@@ -61,6 +61,7 @@ pub mod sessionstate;
 pub mod sidecar;
 pub mod skill;
 pub mod skilllock;
+pub mod skillupdate;
 pub mod snapshot;
 pub mod source;
 pub mod stability;
