@@ -228,14 +228,14 @@ async fn no_spelling_of_a_path_escapes_the_definitions_directory() {
     plant(&state, "safe", "user:safe");
 
     for hostile in [
-        // `..` in any spelling, absolute, a leading dash, and a device name.
+        // `..` in every one-segment spelling, absolute, a leading dash, a device
+        // name. A separator spelling is not one segment, so it is pinned below.
         "user:%2e%2e%2fe",
         "user:..%2Fe",
         "user:..",
         "user:%2fetc%2fpasswd",
         "user:C:%5cwindows%5ca",
         "user:-escape",
-        "user:../../escape",
         "builtin:none",
     ] {
         let (status, bytes) = send(
@@ -268,6 +268,24 @@ async fn no_spelling_of_a_path_escapes_the_definitions_directory() {
         assert!(
             !String::from_utf8_lossy(&export_body).contains("user:escape"),
             "the export served the file outside the root"
+        );
+    }
+
+    // A separator spelling is more than one path segment, so no mounted pattern
+    // matches it and the hub's default answers; Go's ServeMux cleans `..` before
+    // matching, so there the same request reaches the handler as an unknown id.
+    for path in [
+        "/agent-presets/user:../../escape",
+        "/agent-presets/user:../../escape/export",
+    ] {
+        let (status, bytes) = send(&app, Method::GET, path, true).await;
+        assert!(
+            !status.is_success(),
+            "{path}: a separator spelling answered {status}"
+        );
+        assert!(
+            !String::from_utf8_lossy(&bytes).contains("user:escape"),
+            "{path}: served the file outside the root"
         );
     }
 
