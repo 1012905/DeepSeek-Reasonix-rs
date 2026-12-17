@@ -123,12 +123,25 @@ fn test_confine_rejects_symlink_escape() {
 }
 
 /// A directory link under another name, so one directory answers to two
-/// spellings on every platform (`/var` vs `/private/var` is this shape).
-fn dir_link(target: &str, link: &str) {
+/// spellings on every platform (`/var` vs `/private/var` is this shape). Answers
+/// false where Windows refuses the link for want of a privilege, which is the
+/// machine's state rather than a verdict on the confine.
+fn dir_link(target: &str, link: &str) -> bool {
     #[cfg(unix)]
-    std::os::unix::fs::symlink(target, link).unwrap();
+    {
+        std::os::unix::fs::symlink(target, link).is_ok()
+    }
     #[cfg(windows)]
-    std::os::windows::fs::symlink_dir(target, link).unwrap();
+    {
+        match std::os::windows::fs::symlink_dir(target, link) {
+            Ok(()) => true,
+            Err(e) if e.raw_os_error() == Some(1314) => {
+                eprintln!("no privilege for directory symlinks; this case needs an elevated shell");
+                false
+            }
+            Err(e) => panic!("directory link: {e}"),
+        }
+    }
 }
 
 #[test]
@@ -139,7 +152,9 @@ fn test_confine_decides_on_the_directory_a_linked_root_names() {
     let other = format!("{root}{}other", sep());
     std::fs::create_dir_all(&real).unwrap();
     std::fs::create_dir_all(&other).unwrap();
-    dir_link(&real, &link);
+    if !dir_link(&real, &link) {
+        return;
+    }
 
     // The bound root and the target are one directory under two spellings.
     confine(
@@ -155,7 +170,9 @@ fn test_confine_decides_on_the_directory_a_linked_root_names() {
     .unwrap_err();
     // A link inside the root that leaves it is still an escape.
     let escape = format!("{real}{}out", sep());
-    dir_link(&other, &escape);
+    if !dir_link(&other, &escape) {
+        return;
+    }
     confine(
         std::slice::from_ref(&link),
         &format!("{escape}{}evil.txt", sep()),
