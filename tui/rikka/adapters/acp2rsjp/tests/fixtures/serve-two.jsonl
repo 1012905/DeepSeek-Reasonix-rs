@@ -1,0 +1,5 @@
+{"kind":"expect","method":"initialize","reply":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"close":{},"delete":{}}},"authMethods":[]}}
+{"kind":"expect","method":"session/new","reply":{"sessionId":"a-1"}}
+{"kind":"expect","method":"session/new","reply":{"sessionId":"a-2"}}
+{"kind":"expect","method":"session/close","reply":{}}
+{"kind":"expect","method":"session/delete","reply":{}}

@@ -1,0 +1,445 @@
+/* 样式字段、属性卡片与形状样张 */
+
+/* 预览样张：按形状种类绘制，缩到预览按钮内 */
+.ed-shape-swatch {
+  display: block;
+  flex: 0 0 auto;
+  max-width: 28px;
+  max-height: 22px;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+/* 属性面板图形的开关行：分段开关与样张同一行居中对齐 */
+.ed-props-shape-row .ed-seg {
+  margin-top: 0;
+  flex: 0 0 auto;
+}
+
+.ed-style-label {
+  flex: 0 0 44px;
+  color: var(--ed-dim);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.ed-style-char {
+  flex: 1;
+  min-width: 0;
+  height: 20px;
+  padding: 0 4px;
+  background: #1c1c1c;
+  border: 1px solid #3a3a3a;
+  border-radius: 3px;
+  color: #fff;
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: 12px;
+  text-align: center;
+  outline: none;
+}
+
+/* ---------- 样式字段与预设磁贴 ---------- */
+
+.ed-style-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* 前景 / 背景常显在预设样式下方，不再藏进「风格属性」折叠区；行距交给 .ed-style-field 的统一 gap */
+.ed-inline-colors {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* 折叠行：标题与上面的属性行同规格，行末是「收起 / 编辑」与箭头；整行可点 */
+.ed-style-fold {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: 24px;
+  margin-top: 2px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 3px;
+  color: var(--ed-dim);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.ed-style-fold:hover {
+  background: #2a2a2a;
+}
+
+.ed-style-fold:focus-visible {
+  outline: 1px solid var(--ed-accent);
+  outline-offset: 1px;
+}
+
+.ed-style-fold-side {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: #828282;
+}
+
+.ed-style-fold-side svg {
+  transition: transform 0.15s;
+}
+
+.ed-style-fold.is-open .ed-style-fold-side svg {
+  transform: rotate(180deg);
+}
+
+.ed-style-select {
+  height: 20px;
+  padding: 0 3px;
+  background: #1c1c1c;
+  border: 1px solid #3a3a3a;
+  border-radius: 3px;
+  color: var(--ed-text);
+  font-size: 10.5px;
+  outline: none;
+}
+
+/* ---------- 属性卡片 ---------- */
+
+.ed-attr-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.ed-attr-cell {
+  position: relative;
+  height: 54px;
+}
+
+.ed-attr-card {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  display: block;
+  border: 1px solid #343434;
+  border-radius: 3px;
+  background: #181818;
+  overflow: hidden;
+  color: inherit;
+  font-family: inherit;
+  text-align: center;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+
+.ed-attr-card:hover {
+  border-color: #565656;
+}
+
+.ed-attr-card.is-unset {
+  opacity: 0.5;
+}
+
+/* 关：卡面打一条灰色斜杠 */
+.ed-attr-card.is-clear::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 140%;
+  height: 1px;
+  background: #8d8d8d;
+  transform: translate(-50%, -50%) rotate(-44deg);
+  pointer-events: none;
+}
+
+.ed-attr-card.is-value {
+  border-color: var(--ed-accent);
+}
+
+/* 多值：斜纹铺在预览区，右上角挂「多」角标 */
+.ed-attr-card.is-mixed {
+  border-color: #4a6f95;
+}
+
+.ed-attr-card.is-mixed::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 19px;
+  background: repeating-linear-gradient(
+    135deg,
+    rgba(45, 140, 240, 0.18) 0 3px,
+    transparent 3px 7px
+  );
+  pointer-events: none;
+}
+
+.ed-attr-mixed {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  z-index: 3;
+  min-width: 12px;
+  height: 12px;
+  padding: 0 3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(45, 140, 240, 0.82);
+  border-radius: 2px;
+  color: #fff;
+  font-size: 8px;
+  line-height: 1;
+  pointer-events: none;
+}
+
+/* 选型浮层打开时用外圈虚线，和「开」的描边区分 */
+.ed-attr-card.is-open {
+  outline: 1px dashed var(--ed-accent);
+  outline-offset: 1px;
+}
+
+.ed-attr-card:focus-visible {
+  outline: 1px solid var(--ed-accent);
+  outline-offset: 1px;
+}
+
+.ed-attr-pv {
+  position: relative;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.ed-attr-name {
+  height: 19px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #1f1f1f;
+  border-top: 1px solid #272727;
+  color: #7f7f7f;
+  font-size: 9px;
+  letter-spacing: 0.1px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.ed-attr-card.is-value .ed-attr-name {
+  color: #d0d0d0;
+}
+
+/* 多选型：右下角三角角标，右键整卡开浮层 */
+.ed-attr-badge {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  z-index: 3;
+  width: 7px;
+  height: 7px;
+  background: #7d7d7d;
+  clip-path: polygon(100% 0, 100% 100%, 0 100%);
+  pointer-events: none;
+}
+
+.ed-attr-card:hover .ed-attr-badge {
+  background: #b0b0b0;
+}
+
+/* 预设磁贴里的预览撑满磁贴 */
+.ed-attr-pv.is-compact {
+  width: 100%;
+  height: 100%;
+  border-radius: 2px;
+}
+
+/* 属性选型浮层 */
+
+.ed-attr-flyout {
+  position: fixed;
+  z-index: 80;
+  width: 236px;
+  padding: 8px;
+  background: #2b2b2b;
+  border: 1px solid #4a4a4a;
+  border-radius: 4px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.62), 0 2px 6px rgba(0, 0, 0, 0.4);
+  color: var(--ed-text);
+}
+
+.ed-attr-flyout::before {
+  content: "";
+  position: absolute;
+  top: var(--arrow-top, 40px);
+  width: 8px;
+  height: 8px;
+  background: #2b2b2b;
+  transform: rotate(-45deg);
+}
+
+.ed-attr-flyout.is-side-right::before {
+  left: -5px;
+  border-left: 1px solid #4a4a4a;
+  border-top: 1px solid #4a4a4a;
+}
+
+.ed-attr-flyout.is-side-left::before {
+  right: -5px;
+  border-right: 1px solid #4a4a4a;
+  border-bottom: 1px solid #4a4a4a;
+}
+
+.ed-attr-flyout-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 16px;
+}
+
+.ed-attr-flyout-head span {
+  font-size: 11px;
+  font-weight: 600;
+  color: #e3e3e3;
+  letter-spacing: 0.2px;
+}
+
+.ed-attr-flyout-x {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: #8d8d8d;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ed-attr-flyout-x:hover {
+  color: #fff;
+}
+
+.ed-attr-flyout-label {
+  margin: 7px 0 2px;
+  font-size: 9.5px;
+  color: #6f6f6f;
+  letter-spacing: 0.3px;
+}
+
+.ed-attr-variants {
+  display: grid;
+  gap: 4px;
+}
+
+.ed-attr-chip {
+  height: 22px;
+  padding: 0 2px;
+  background: #1c1c1c;
+  border: 1px solid #3a3a3a;
+  border-radius: 2px;
+  color: #9a9a9a;
+  font-size: 9.5px;
+  font-family: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ed-attr-chip:hover {
+  border-color: #5a5a5a;
+  color: #cfcfcf;
+}
+
+.ed-attr-chip.is-active {
+  border-color: var(--ed-accent);
+  background: rgba(45, 140, 240, 0.12);
+  color: #fff;
+}
+
+.ed-char-current {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  color: #9d9d9d;
+  font-size: 10.5px;
+}
+
+.ed-char-current code {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 6px;
+  background: #1b1b1b;
+  border: 1px solid #414141;
+  border-radius: 3px;
+  color: #fff;
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: 18px;
+}
+
+.ed-char-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-bottom: 9px;
+}
+
+.ed-char-tabs button {
+  height: 23px;
+  padding: 0 9px;
+  background: #2b2b2b;
+  border: 1px solid #3d3d3d;
+  border-radius: 3px;
+  color: #999;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.ed-char-tabs button.is-active {
+  background: #303a46;
+  border-color: #4a90d9;
+  color: #fff;
+}
+
+.ed-char-grid {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  gap: 3px;
+  padding: 7px;
+  background: #1c1c1c;
+  border: 1px solid #353535;
+  border-radius: 3px;
+}
+
+.ed-char-grid button {
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #262626;
+  border: 1px solid #383838;
+  border-radius: 2px;
+  color: #d8d8d8;
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.ed-char-grid button:hover {
+  background: #333;
+  color: #fff;
+}
+
+.ed-char-grid button.is-active {
+  border-color: #4a90d9;
+  background: #303a46;
+  color: #fff;
+}

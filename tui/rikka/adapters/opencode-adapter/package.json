@@ -1,0 +1,28 @@
+{
+  "name": "rikka-tui-opencode-adapter",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/main.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test scripts/effort.test.mjs scripts/forms.test.mjs scripts/blobs.test.mjs scripts/replay.test.mjs scripts/delegation.test.mjs scripts/preferences.test.mjs scripts/turns.test.mjs scripts/tool-names.test.mjs scripts/rewind.test.mjs scripts/prompt.test.mjs scripts/dismiss.test.mjs scripts/goal.test.mjs scripts/usage.test.mjs scripts/cli.test.mjs scripts/reconnect.test.mjs scripts/manage.test.mjs scripts/inject.test.mjs",
+    "smoke": "npm run build && node scripts/smoke.mjs",
+    "smoke:link": "npm run build && node scripts/link.smoke.mjs",
+    "smoke:provider": "npm run build && node scripts/provider-smoke.mjs",
+    "smoke:inject": "npm run build && node scripts/inject.smoke.mjs"
+  },
+  "dependencies": {
+    "@opencode/client": "2.2.6",
+    "@opencode/schema": "2.2.6",
+    "jsonc-parser": "^3.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}

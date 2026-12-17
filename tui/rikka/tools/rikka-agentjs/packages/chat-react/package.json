@@ -1,0 +1,61 @@
+{
+    "name": "@rikka-agentjs/chat-react",
+    "version": "0.1.0",
+    "type": "module",
+    "main": "./src/index.ts",
+    "types": "./src/index.ts",
+    "exports": {
+        ".": {
+            "types": "./src/index.ts",
+            "default": "./src/index.ts"
+        },
+        "./theme.css": "./theme.css"
+    },
+    "publishConfig": {
+        "main": "./dist/lib/index.js",
+        "module": "./dist/lib/index.js",
+        "types": "./dist/lib/index.d.ts",
+        "exports": {
+            ".": {
+                "types": "./dist/lib/index.d.ts",
+                "import": "./dist/lib/index.js",
+                "default": "./dist/lib/index.js"
+            },
+            "./theme.css": "./theme.css"
+        }
+    },
+    "files": [
+        "dist/",
+        "theme.css"
+    ],
+    "description": "Minimal React chat UI for rikka-agentjs",
+    "keywords": [
+        "rikka-agentjs",
+        "react",
+        "chat",
+        "ui",
+        "agent"
+    ],
+    "author": "rikka",
+    "license": "MIT",
+    "scripts": {
+        "build": "vite build",
+        "test": "vitest run"
+    },
+    "dependencies": {
+        "@rikka-agentjs/agent": "0.1.0",
+        "@rikka-agentjs/chat-core": "0.1.0",
+        "react-markdown": "^10.1.0",
+        "remark-breaks": "^4.0.0",
+        "remark-gfm": "^4.0.1"
+    },
+    "peerDependencies": {
+        "react": ">=18"
+    },
+    "devDependencies": {
+        "@types/react": "^19.3.0",
+        "@types/react-dom": "^19.3.0",
+        "react": "^19.3.1",
+        "react-dom": "^19.3.1"
+    }
+}

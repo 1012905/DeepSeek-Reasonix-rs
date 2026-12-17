@@ -1,0 +1,88 @@
+/* 舞台、标尺、画布与覆盖层 */
+
+/* ---------- 舞台 ---------- */
+
+.ed-stage {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  background: #161616;
+  background-image:
+    radial-gradient(circle at 50% 40%, rgba(255, 255, 255, 0.028), transparent 62%),
+    linear-gradient(180deg, #181818, #121212);
+}
+
+.ed-stage-scroll {
+  min-width: 100%;
+  min-height: 100%;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  padding: 30px;
+}
+
+.ed-board {
+  display: grid;
+  grid-template-columns: 22px auto;
+  grid-template-rows: 22px auto;
+  flex: 0 0 auto;
+  margin: auto;
+}
+
+.ed-ruler-corner {
+  grid-column: 1;
+  grid-row: 1;
+  background: #1c1c1c;
+  border-right: 1px solid #333;
+  border-bottom: 1px solid #333;
+}
+
+.ed-ruler-top {
+  grid-column: 2;
+  grid-row: 1;
+  display: block;
+}
+
+.ed-ruler-left {
+  grid-column: 1;
+  grid-row: 2;
+  display: block;
+}
+
+.ed-artboard {
+  grid-column: 2;
+  grid-row: 2;
+  position: relative;
+  box-shadow: 0 0 0 1px #3f3f3f, 0 20px 46px rgba(0, 0, 0, 0.58);
+}
+
+.ed-canvas {
+  display: block;
+  image-rendering: auto;
+}
+
+.ed-overlay {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: block;
+  touch-action: none;
+  outline: none;
+}
+
+.ed-text-editor {
+  position: absolute;
+  z-index: 8;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+  tab-size: 1;
+}
+
+.ed-text-editor::selection {
+  background: rgba(45, 140, 240, 0.32);
+}

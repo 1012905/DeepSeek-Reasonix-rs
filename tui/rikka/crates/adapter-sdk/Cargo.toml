@@ -1,0 +1,13 @@
+[package]
+name = "tui-adapter-sdk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+tui-model = { path = "../model" }
+tui-protocol = { path = "../protocol" }

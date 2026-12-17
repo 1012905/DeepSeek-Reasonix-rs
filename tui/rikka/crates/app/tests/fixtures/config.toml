@@ -1,0 +1,19 @@
+# PTY tests pin Chinese so assertions do not depend on the host locale.
+[ui]
+theme = "light"
+language = "zh-CN"
+mouse = true
+# PTY 用例按普通编辑器逐字输入；Vim 默认开启会先等普通模式命令
+vim = false
+media_mode = "auto"
+notifications = "off"
+
+# 测试屏只重放单元格，不解析图像协议；钉成半块，别让宿主的 WT_SESSION
+# 把落地页 Logo 切成 sixel。需要 sixel 的用例自己用 --image-protocol 覆盖
+[ui.image]
+protocol = "halfblocks"
+
+[inject]
+# PTY 用例不校验提示词注入；关掉这两条，首帧更稳定
+rcip_brief = false
+time_context = false

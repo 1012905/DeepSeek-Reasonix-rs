@@ -1,0 +1,26 @@
+[package]
+name = "tui-mock-adapter"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "mock-adapter"
+path = "src/main.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tui-model = { path = "../model" }
+tui-protocol = { path = "../protocol" }
+tui-rcip = { path = "../rcip" }
+
+[dev-dependencies]
+tempfile.workspace = true
+tui-adapter = { path = "../adapter" }
+tui-shell = { path = "../shell", default-features = false }

@@ -1,0 +1,81 @@
+/* 变量、元素重置与全局滚动条 */
+
+:root {
+  --ed-bg: #181818;
+  --ed-chrome: #262626;
+  --ed-panel: #232323;
+  --ed-panel-2: #2b2b2b;
+  --ed-line: #3a3a3a;
+  --ed-line-soft: #303030;
+  --ed-text: #d2d2d2;
+  --ed-dim: #8d8d8d;
+  --ed-faint: #6a6a6a;
+  --ed-accent: #2d8cf0;
+  --ed-accent-deep: #1a5fa8;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--ed-bg);
+  color: var(--ed-text);
+  font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  font-size: 12px;
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: #1c1c1c;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #3b3b3b;
+  border-radius: 5px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #4d4d4d;
+}
+
+::-webkit-scrollbar-corner {
+  background: #1c1c1c;
+}
+
+button {
+  font-family: inherit;
+  color: inherit;
+}
+
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+body.ed-dragging-x,
+body.ed-dragging-x * {
+  cursor: col-resize !important;
+  user-select: none;
+}
+
+body.ed-dragging-y,
+body.ed-dragging-y * {
+  cursor: row-resize !important;
+  user-select: none;
+}

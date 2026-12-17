@@ -1,0 +1,49 @@
+{
+    "name": "@rikka-agentjs/llms",
+    "version": "0.1.0",
+    "type": "module",
+    "main": "./src/index.ts",
+    "types": "./src/index.ts",
+    "exports": {
+        ".": {
+            "types": "./src/index.ts",
+            "default": "./src/index.ts"
+        }
+    },
+    "publishConfig": {
+        "main": "./dist/lib/rikka-agentjs-llms.js",
+        "module": "./dist/lib/rikka-agentjs-llms.js",
+        "types": "./dist/lib/index.d.ts",
+        "exports": {
+            ".": {
+                "types": "./dist/lib/index.d.ts",
+                "import": "./dist/lib/rikka-agentjs-llms.js",
+                "default": "./dist/lib/rikka-agentjs-llms.js"
+            }
+        }
+    },
+    "files": [
+        "dist/"
+    ],
+    "description": "OpenAI-compatible transport for rikka-agentjs",
+    "keywords": [
+        "rikka-agentjs",
+        "llm",
+        "openai",
+        "tool-calling",
+        "agent"
+    ],
+    "author": "rikka",
+    "license": "MIT",
+    "scripts": {
+        "build": "vite build",
+        "test": "vitest run --project llms",
+        "test:live": "vitest run --project llms:live"
+    },
+    "peerDependencies": {
+        "zod": "^3.25.0 || ^4.0.0"
+    },
+    "devDependencies": {
+        "zod": "^4.5.1"
+    }
+}

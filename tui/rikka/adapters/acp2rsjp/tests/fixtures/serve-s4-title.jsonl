@@ -1,0 +1,5 @@
+{"kind":"expect","method":"initialize","reply":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"title":{},"close":{},"delete":{}}},"authMethods":[]}}
+{"kind":"expect","method":"session/new","reply":{"sessionId":"a-1"}}
+{"kind":"on","method":"session/set_title","paramsMatch":{"sessionId":"a-1","title":"Renamed"},"emit":[{"notification":"session/update","params":{"sessionId":"a-1","update":{"sessionUpdate":"session_info_update","title":"Renamed (stored)"}}}],"reply":{"title":"Renamed (stored)"}}
+{"kind":"expect","method":"session/close","reply":{}}
+{"kind":"expect","method":"session/delete","reply":{}}

@@ -1,0 +1,32 @@
+[package]
+name = "tui-media"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+fontdb.workspace = true
+image.workspace = true
+mermaid-svg.workspace = true
+mermaid-text.workspace = true
+ratex-font.workspace = true
+ratex-layout.workspace = true
+ratex-parser.workspace = true
+ratex-render.workspace = true
+ratex-types.workspace = true
+resvg.workspace = true
+tui-cache = { path = "../cache" }
+tui-core = { path = "../core" }
+tui-model = { path = "../model" }
+unicode-width.workspace = true
+
+[build-dependencies]
+resvg.workspace = true
+image.workspace = true
+icy_sixel.workspace = true
+serde.workspace = true
+toml_edit = { workspace = true, features = ["serde"] }

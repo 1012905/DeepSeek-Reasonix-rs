@@ -1,0 +1,13 @@
+# doubao CLI 的 ACP 子命令；没有认证方法，也没有 close/delete 能力
+[agent]
+command = "doubao"
+args = ["acp", "serve", "--yolo"]
+
+# doubao 的 session/list 把 cwd 当 scope：请求里同时带 cwd 和游标一律 -32603
+# （Invalid pagination cursor），第一页之后的会话全拿不到。它的首屏本来也不按
+# cwd 过滤，所以干脆不下发
+[session]
+list_cwd = false
+
+[limits]
+max_concurrent_turns = 100

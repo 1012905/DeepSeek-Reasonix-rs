@@ -1,0 +1,54 @@
+{
+    "name": "rikka-agentjs",
+    "private": false,
+    "version": "0.1.0",
+    "type": "module",
+    "main": "./src/index.ts",
+    "types": "./src/index.ts",
+    "exports": {
+        ".": {
+            "types": "./src/index.ts",
+            "default": "./src/index.ts"
+        }
+    },
+    "publishConfig": {
+        "main": "./dist/esm/index.js",
+        "module": "./dist/esm/index.js",
+        "types": "./dist/esm/index.d.ts",
+        "exports": {
+            ".": {
+                "types": "./dist/esm/index.d.ts",
+                "import": "./dist/esm/index.js",
+                "default": "./dist/esm/index.js"
+            }
+        }
+    },
+    "files": [
+        "dist/"
+    ],
+    "description": "Browser AI agent built on rikka-agentjs",
+    "keywords": [
+        "rikka-agentjs",
+        "ai",
+        "agent",
+        "browser-automation",
+        "web-agent"
+    ],
+    "author": "rikka",
+    "license": "MIT",
+    "scripts": {
+        "build": "vite build",
+        "build:demo": "vite build -c vite.demo.config.js",
+        "test": "vitest run"
+    },
+    "dependencies": {
+        "@rikka-agentjs/agent": "0.1.0",
+        "@rikka-agentjs/browser": "0.1.0"
+    },
+    "peerDependencies": {
+        "zod": "^3.25.0 || ^4.0.0"
+    },
+    "devDependencies": {
+        "zod": "^4.5.1"
+    }
+}

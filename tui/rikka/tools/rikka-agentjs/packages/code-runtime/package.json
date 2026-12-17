@@ -1,0 +1,50 @@
+{
+    "name": "@rikka-agentjs/code-runtime",
+    "version": "0.1.0",
+    "type": "module",
+    "main": "./src/index.ts",
+    "types": "./src/index.ts",
+    "exports": {
+        ".": {
+            "types": "./src/index.ts",
+            "default": "./src/index.ts"
+        },
+        "./worker": {
+            "types": "./src/worker-entry.ts",
+            "default": "./src/worker-entry.ts"
+        }
+    },
+    "publishConfig": {
+        "main": "./dist/lib/index.js",
+        "module": "./dist/lib/index.js",
+        "types": "./dist/lib/index.d.ts",
+        "exports": {
+            ".": {
+                "types": "./dist/lib/index.d.ts",
+                "import": "./dist/lib/index.js",
+                "default": "./dist/lib/index.js"
+            },
+            "./worker": {
+                "types": "./dist/lib/worker-entry.d.ts",
+                "import": "./dist/lib/worker-entry.js",
+                "default": "./dist/lib/worker-entry.js"
+            }
+        }
+    },
+    "files": [
+        "dist/"
+    ],
+    "description": "Code execution runtime for rikka-agentjs",
+    "keywords": [
+        "rikka-agentjs",
+        "code-mode",
+        "worker",
+        "sandbox"
+    ],
+    "author": "rikka",
+    "license": "MIT",
+    "scripts": {
+        "build": "vite build",
+        "test": "vitest run --project code-runtime"
+    }
+}

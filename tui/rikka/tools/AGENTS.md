@@ -1,0 +1,4 @@
+- `tools\`与主项目独立，主项目与子项目，子项目之间不要互相引用
+- `docgen`是主项目的文档工具：独立 workspace 构建，运行时按`--root`读取目标 workspace，不反向依赖主项目
+- `llm-gateway`是本地跨域代理网关：命令行指定上游，单文件零依赖，供浏览器端调试 LLM 接口
+- `rikka-agentjs`是`termgrid`一个依赖，用于实现 Agent 设计功能，但是`rikka-agentjs`是独立发布的项目，内部不能提及也不认识`termgrid`，提供的接口也不可以为`termgrid`定制，但是可以通过`termgrid`辅助`rikka-agentjs`弄清定位与需求从而帮助开发

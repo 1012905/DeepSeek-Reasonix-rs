@@ -1,0 +1,33 @@
+[package]
+name = "tui-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["media", "vim"]
+media = ["dep:flate2", "dep:tui-cache", "dep:tui-media", "tui-shell/media"]
+vim = ["rikka-tui/vim"]
+
+[dependencies]
+flate2 = { workspace = true, optional = true }
+serde_json.workspace = true
+tui-cache = { path = "../cache", optional = true }
+tui-fs = { path = "../fs" }
+tui-input = { path = "../input" }
+tui-media = { path = "../media", optional = true }
+tui-model = { path = "../model" }
+tui-render = { path = "../render" }
+rikka-tui = { path = "../rikka-tui", default-features = false }
+tui-shell = { path = "../shell", default-features = false }
+unicode-segmentation.workspace = true
+unicode-width.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tui-rcip = { path = "../rcip" }
+tui-model = { path = "../model", features = ["test-support"] }

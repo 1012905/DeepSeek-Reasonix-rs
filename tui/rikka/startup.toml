@@ -1,0 +1,19 @@
+[[kernel]]
+id = "opencode"
+description = "OpenCode"
+args = ["--adapter", "node", "--", "${RIKKA_TUI_EXE_DIR}/adapters/opencode/main.js"]
+
+[[kernel]]
+id = "acp-opencode"
+description = "ACP · OpenCode"
+args = ["--adapter", "${RIKKA_TUI_EXE_DIR}/adapters/acp2rsjp/acp2rsjp", "--", "--serve", "--profile", "${RIKKA_TUI_EXE_DIR}/adapters/acp2rsjp/profiles/opencode.toml"]
+
+[[kernel]]
+id = "acp-doubao"
+description = "ACP · Doubao"
+args = ["--adapter", "${RIKKA_TUI_EXE_DIR}/adapters/acp2rsjp/acp2rsjp", "--", "--serve", "--profile", "${RIKKA_TUI_EXE_DIR}/adapters/acp2rsjp/profiles/doubao.toml"]
+
+[[kernel]]
+id = "reasonix"
+description = "Reasonix Studio"
+args = ["--adapter", "${RIKKA_TUI_EXE_DIR}/adapters/reasonix/reasonix-adapter", "--", "--host-bin", "reasonix-studio-host"]

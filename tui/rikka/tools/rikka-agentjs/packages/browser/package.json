@@ -1,0 +1,51 @@
+{
+    "name": "@rikka-agentjs/browser",
+    "version": "0.1.0",
+    "type": "module",
+    "main": "./src/index.ts",
+    "types": "./src/index.ts",
+    "exports": {
+        ".": {
+            "types": "./src/index.ts",
+            "default": "./src/index.ts"
+        }
+    },
+    "publishConfig": {
+        "main": "./dist/lib/index.js",
+        "module": "./dist/lib/index.js",
+        "types": "./dist/lib/index.d.ts",
+        "exports": {
+            ".": {
+                "types": "./dist/lib/index.d.ts",
+                "import": "./dist/lib/index.js",
+                "default": "./dist/lib/index.js"
+            }
+        }
+    },
+    "files": [
+        "dist/"
+    ],
+    "description": "Browser plugin for rikka-agentjs",
+    "keywords": [
+        "rikka-agentjs",
+        "browser",
+        "dom",
+        "agent"
+    ],
+    "author": "rikka",
+    "license": "MIT",
+    "scripts": {
+        "build": "vite build",
+        "test": "vitest run"
+    },
+    "dependencies": {
+        "@rikka-agentjs/agent": "0.1.0",
+        "ai-motion": "^0.4.8"
+    },
+    "peerDependencies": {
+        "zod": "^3.25.0 || ^4.0.0"
+    },
+    "devDependencies": {
+        "zod": "^4.5.1"
+    }
+}

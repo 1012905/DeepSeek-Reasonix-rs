@@ -1,0 +1,9 @@
+{"kind":"expect","method":"initialize","reply":{"protocolVersion":1,"agentCapabilities":{"loadSession":true},"authMethods":[],"agentInfo":{"name":"fake","version":"0.1.0"}}}
+{"kind":"expect","method":"session/new","reply":{"sessionId":"a-1","modes":{"currentModeId":"code","availableModes":[{"id":"code","name":"Code"},{"id":"plan","name":"Plan"}]},"configOptions":[{"id":"model","name":"Model","type":"select","currentValue":"m1","options":[{"value":"m1","name":"Model 1"},{"value":"m2","name":"Model 2"}]}]}}
+{"kind":"expect","method":"session/list","reply":{"sessions":[{"sessionId":"a-1","cwd":"/tmp"}]}}
+{"kind":"expect","method":"session/set_mode","reply":{}}
+{"kind":"expect","method":"session/set_config_option","reply":{}}
+{"kind":"expect","method":"session/load","reply":{}}
+{"kind":"expect","method":"session/resume","reply":{}}
+{"kind":"expect","method":"session/close","reply":{}}
+{"kind":"expect","method":"session/delete","reply":{}}
