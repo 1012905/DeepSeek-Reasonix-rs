@@ -9,7 +9,8 @@
 //! calls minus host). Each direction has its own array in the recorded baseline
 //! and each only shrinks: a newly undriven host route or a newly unmounted
 //! shell port fails the gate; a baseline entry the tree no longer reproduces is
-//! reported as reclaimable slack.
+//! a finished gap and fails it too, so the file cannot hide new debt inside rows
+//! that were already paid.
 //!
 //! A family the router never merges is not a registration: reading `.route(`
 //! literals alone let a written-but-unmounted family satisfy the gate, so the
@@ -846,6 +847,21 @@ pub fn undriven<'a>(host: &'a BTreeSet<String>, frontend: &BTreeSet<String>) -> 
         .collect()
 }
 
+/// Baseline entries the tree no longer reproduces: gaps that were paid and left
+/// recorded. Slack like this is not inert, because a new gap written over a paid
+/// one is indistinguishable from the debt the file was meant to carry.
+fn paid_debt<'a>(
+    baseline: impl IntoIterator<Item = &'a String>,
+    live: impl IntoIterator<Item = &'a str>,
+) -> Vec<String> {
+    let live: BTreeSet<&'a str> = live.into_iter().collect();
+    baseline
+        .into_iter()
+        .filter(|entry| !live.contains(entry.as_str()))
+        .cloned()
+        .collect()
+}
+
 /// Verbs taking a path as their first argument: the `SseHttp` set `SsePort`
 /// inherits (`sse_http.ts`) and the same-named `SseHub` pair (`hub.ts`), all
 /// called through a `this.` receiver.
@@ -1410,21 +1426,13 @@ pub fn run(args: &[String]) -> ExitCode {
         .copied()
         .filter(|route| !baseline.contains(*route))
         .collect();
-    let slack: Vec<&str> = baseline
-        .iter()
-        .filter(|route| !current.contains(route.as_str()))
-        .map(String::as_str)
-        .collect();
+    let slack = paid_debt(&baseline, current.iter().copied());
     let fresh_absent: Vec<&str> = absent
         .iter()
         .copied()
         .filter(|port| !absent_baseline.contains(*port))
         .collect();
-    let slack_absent: Vec<&str> = absent_baseline
-        .iter()
-        .filter(|port| !absent.contains(port.as_str()))
-        .map(String::as_str)
-        .collect();
+    let slack_absent = paid_debt(&absent_baseline, absent.iter().copied());
 
     if !fresh.is_empty() {
         for route in &fresh {
@@ -1448,6 +1456,28 @@ pub fn run(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
 
+    // A finished gap stays in the baseline: silently trimming it is how the
+    // next unmounted port hides inside a file that reads as reviewed debt.
+    if !slack.is_empty() || !slack_absent.is_empty() {
+        eprintln!(
+            "xtask ports: FAILED ({} undriven and {} unmounted baseline entries no longer \
+             describe the tree)",
+            slack.len(),
+            slack_absent.len()
+        );
+        for route in &slack {
+            eprintln!("xtask ports: {BASELINE} lists finished gap {route}");
+        }
+        for port in &slack_absent {
+            eprintln!("xtask ports: {BASELINE} lists finished gap {port}");
+        }
+        eprintln!(
+            "xtask ports: a gap whose consumer is gone is closed debt, not headroom; trim it or \
+             re-record the baseline with --update"
+        );
+        return ExitCode::FAILURE;
+    }
+
     let driven = host.len() - current.len();
     let mounted = ports.len() - absent.len();
     println!(
@@ -1460,12 +1490,6 @@ pub fn run(args: &[String]) -> ExitCode {
         mounted,
         absent_baseline.len()
     );
-    if !slack.is_empty() {
-        println!("  reclaimable undriven: {}", slack.join(", "));
-    }
-    if !slack_absent.is_empty() {
-        println!("  reclaimable unmounted: {}", slack_absent.join(", "));
-    }
     ExitCode::SUCCESS
 }
 
@@ -1482,6 +1506,13 @@ mod tests {
         );
         assert_eq!(canonical("/memory/revisions?name=abc"), "/memory/revisions");
         assert_eq!(canonical("/rt/${this.rt}"), "/rt/:param");
+    }
+
+    #[test]
+    fn a_recorded_gap_the_tree_no_longer_owes_is_paid_debt() {
+        let baseline: Vec<String> = ["/a", "/gone"].iter().map(|s| (*s).to_string()).collect();
+        assert_eq!(paid_debt(&baseline, ["/a"].into_iter()), vec!["/gone"]);
+        assert!(paid_debt(&baseline, ["/a", "/gone"].into_iter()).is_empty());
     }
 
     #[test]
