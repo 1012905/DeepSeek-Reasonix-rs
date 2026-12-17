@@ -6,10 +6,14 @@
 //! What the caller owns stays injected: the root list, the scan depth, the
 //! disabled switch, and the activation answer all arrive as inputs, because the
 //! config section and the activation record live in crates this one may not
-//! reach. Composing those inputs, and everything that writes or runs a skill,
-//! lives behind this seam.
+//! reach. Composing those inputs, and everything that runs a skill, lives behind
+//! this seam; removal is the one write the store owns, because it is the one
+//! whose target only the store can name.
 
 mod frontmatter;
+mod removal;
+
+pub use removal::{RemovalError, RemovalTarget, removable};
 
 use crate::adapters::SkillRecord;
 use frontmatter::{Document, Value, raw_block, scan_lines, split_block, strict_bool};
