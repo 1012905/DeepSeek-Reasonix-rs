@@ -52,6 +52,7 @@ mod tests {
         "/tree/sessions/pins",
         "/tree/sessions/viewed",
         "/tree/sessions/archive",
+        "/tree/sessions/remove",
         "/tree/sessions/export",
         "/device",
         "/device/leave",

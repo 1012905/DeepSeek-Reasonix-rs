@@ -1,28 +1,36 @@
 //! The hub's session-tree write verbs (Go serve `hub_tree.go`,
 //! `hub_viewed.go`): the pin, the viewed mark, the archive flag, the
-//! transcript export, and the pin sync a window replays. The store primitives
-//! live in `reasonix-state`; this seam supplies the confinement that keeps a
-//! client-supplied path inside what the kernel itself lists, and the typed
-//! refusal a frontend maps to one code.
+//! transcript export, the removal, and the pin sync a window replays. The
+//! store primitives live in `reasonix-state`; this seam supplies the
+//! confinement that keeps a client-supplied path inside what the kernel
+//! itself lists, and the typed refusal a frontend maps to one code.
 //!
 //! Every method here is synchronous file I/O: a frontend calls it through
 //! `spawn_blocking`, never from an async context.
 
 use std::collections::HashMap;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use reasonix_state::sessionstore::auto_archive::pin_sessions;
-use reasonix_state::sessionstore::branch::{BranchMetaError, set_session_pinned};
+use reasonix_state::sessionstore::branch::{BranchMetaError, branch_id, set_session_pinned};
+use reasonix_state::sessionstore::cleanup_pending::clear_cleanup_pending;
 use reasonix_state::sessionstore::composition_archive::export_native_archive;
 use reasonix_state::sessionstore::eventlog::record::CreatedAt;
 use reasonix_state::sessionstore::recovery_archive::{
-    LineageArchiveError, set_session_lineage_archived,
+    LineageArchiveError, recovery_lineage_paths, set_session_lineage_archived,
 };
+use reasonix_state::sessionstore::recovery_gc::recovery_branch_covered_by_parent;
 use reasonix_state::sessionstore::session::canonical_session_path;
 use reasonix_state::sessionstore::session::load_session;
-use reasonix_state::sessionstore::session_order::list_session_order;
+use reasonix_state::sessionstore::session_lease::{SessionLeaseError, SessionLeaseInfo};
+use reasonix_state::sessionstore::session_order::{list_session_order, mark_cleanup_pending};
+use reasonix_state::sessionstore::session_removal::try_acquire_session_removal_guard;
 use reasonix_state::sessionstore::session_unread::mark_session_viewed;
-use reasonix_state::store::{is_session_transcript_name, session_stem};
+use reasonix_state::sessionstore::subagent_records::list_subagents_by_parent;
+use reasonix_state::sessionstore::versions::session_version_paths;
+use reasonix_state::store::naming;
+use reasonix_state::store::{is_session_transcript_name, remove_session_artifacts, session_stem};
 
 use crate::model::SessionTreeRefusal;
 use crate::paths::session_dir_for;
@@ -166,6 +174,51 @@ impl Hub {
         })
     }
 
+    /// Erases a listed conversation and the recovery copies that provably go
+    /// with it (Go `removeSession`). A pane holding it is closed first, so the
+    /// pane tears down its own jobs; one whose turn this seam cannot prove
+    /// idle is refused. Every removal guard is taken before anything is
+    /// erased, and the lead transcript goes last.
+    pub fn remove_session(&self, raw: &str) -> Result<(), SessionTreeRefusal> {
+        let abs = resolved_transcript(raw)?;
+        let spelled = abs.to_string_lossy().into_owned();
+        if let Some(holder) = self.find_session(&spelled) {
+            match self.turn_controller(holder.clone()) {
+                Some(turn) if !turn.running() => {
+                    self.close_runtime(&holder.0)
+                        .map_err(|_| SessionTreeRefusal::Running {
+                            runtime: holder.0.clone(),
+                        })?;
+                }
+                _ => {
+                    return Err(SessionTreeRefusal::Running {
+                        runtime: holder.0.clone(),
+                    });
+                }
+            }
+        }
+        let path = self.listed_session(&spelled)?;
+        let dir = path.parent().unwrap_or(Path::new("")).to_path_buf();
+        // Removing only the lead lets a covered recovery copy take its place
+        // and the delete reads as having done nothing. Copies holding content
+        // their parent lacks, and any a pane has open, are left alone.
+        let excluded = self.open_session_paths();
+        let except: Vec<&str> = excluded.iter().map(String::as_str).collect();
+        let lead = path.to_string_lossy().into_owned();
+        let mut paths = vec![path];
+        let lineage = recovery_lineage_paths(&lead, &except).map_err(store_io_refusal)?;
+        for sibling in lineage {
+            if canonical_session_path(&sibling) == canonical_session_path(&lead) {
+                continue;
+            }
+            let sibling = PathBuf::from(&sibling);
+            if recovery_branch_covered_by_parent(&sibling, &dir) {
+                paths.push(sibling);
+            }
+        }
+        erase_lineage(&dir, paths)
+    }
+
     /// The listed path a client path resolves to: trimmed, absolutised, a
     /// transcript name, and one the hub lists. Go applies the last two
     /// checks here and only the name check to the archive verb.
@@ -226,4 +279,115 @@ fn store_messages(errors: &[BranchMetaError]) -> String {
         .map(|err| err.to_string())
         .collect::<Vec<_>>()
         .join("; ")
+}
+
+/// Takes every removal guard before erasing anything, then erases backward so
+/// the lead transcript goes last (Go's `acquireRemovalGuard` loop plus
+/// `slices.Backward`). A guard held by another writer refuses with the whole
+/// lineage intact.
+fn erase_lineage(dir: &Path, mut paths: Vec<PathBuf>) -> Result<(), SessionTreeRefusal> {
+    let mut guards = Vec::with_capacity(paths.len());
+    for path in &paths {
+        match try_acquire_session_removal_guard(&path.to_string_lossy()) {
+            Ok(guard) => guards.push(guard),
+            Err(err) => {
+                for taken in guards {
+                    taken.release();
+                }
+                return Err(lease_refusal(err));
+            }
+        }
+    }
+    let mut remaining = paths.drain(..).zip(guards).rev();
+    while let Some((path, guard)) = remaining.next() {
+        if let Err(err) = erase_session_files(dir, &path) {
+            guard.release();
+            for (_left, taken) in remaining {
+                taken.release();
+            }
+            return Err(SessionTreeRefusal::Store(err.to_string()));
+        }
+        if let Err(err) = guard.remove_sidecars_and_release() {
+            // The conversation is already gone; surviving lock files are
+            // stale bookkeeping, not a failed delete.
+            tracing::warn!(
+                "serve: session removed, lock files survived: {} ({err})",
+                path.display()
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Go `removeSessionFiles` (serve.go:901): the marker hides the conversation
+/// first, so a sweep that dies halfway is one act a later reconcile finishes
+/// rather than a transcript neither present nor gone. Bytes still held are
+/// logged, not an error; only the marker's own failure is.
+fn erase_session_files(dir: &Path, path: &Path) -> io::Result<()> {
+    let text = path.to_string_lossy().into_owned();
+    mark_cleanup_pending(&text, "remove")?;
+    let mut held: Vec<io::Error> = Vec::new();
+    let no_extras: &[&Path] = &[];
+    if let Err(err) = remove_session_artifacts(path, no_extras) {
+        held.push(io::Error::other(err));
+    }
+    for version in session_version_paths(&text) {
+        if let Err(err) = erase_session_files(dir, Path::new(&version)) {
+            held.push(err);
+        }
+    }
+    match list_subagents_by_parent(dir, &branch_id(&text)) {
+        Ok(artifacts) => {
+            for artifact in artifacts {
+                if let Err(err) =
+                    remove_session_artifacts(&artifact.session_path, &[&artifact.meta_path])
+                {
+                    held.push(io::Error::other(err));
+                }
+            }
+        }
+        Err(err) => held.push(err),
+    }
+    let jobs = naming::session_jobs_dir(path);
+    if !jobs.as_os_str().is_empty()
+        && let Err(err) = std::fs::remove_dir_all(&jobs)
+        && err.kind() != io::ErrorKind::NotFound
+    {
+        held.push(err);
+    }
+    if !held.is_empty() {
+        tracing::warn!(
+            "serve: session hidden, artifacts still held; cleanup stays pending: {}",
+            store_joined(&held)
+        );
+        return Ok(());
+    }
+    clear_cleanup_pending(&text)
+}
+
+/// Go `sessionHolder` beside `acquireRemovalGuard`'s two refusals: a lease
+/// this process holds means a write is in flight here, which is a different
+/// cause carrying a different code.
+fn lease_refusal(err: SessionLeaseError) -> SessionTreeRefusal {
+    match err {
+        SessionLeaseError::Held { info, .. } => match holder_of(info.as_ref()) {
+            Some((pid, host)) => SessionTreeRefusal::InUseBy { pid, host },
+            None => SessionTreeRefusal::InUse,
+        },
+        other => SessionTreeRefusal::Store(other.to_string()),
+    }
+}
+
+fn holder_of(info: Option<&SessionLeaseInfo>) -> Option<(i64, String)> {
+    let info = info?;
+    (info.pid != 0 && info.pid != i64::from(std::process::id()))
+        .then(|| (info.pid, info.hostname.clone()))
+}
+
+fn store_joined(errors: &[io::Error]) -> String {
+    errors
+        .iter()
+        .map(|err| err.to_string())
+        .collect::<Vec<_>>()
+        .join("\n")
 }

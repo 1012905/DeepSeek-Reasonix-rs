@@ -1,6 +1,6 @@
-//! The five session-tree write routes the desktop window drives (Go
-//! `hub_tree.go::pinSession`/`archiveSession`/`syncPins`/`exportSession`,
-//! `hub_viewed.go::markSessionViewed`).
+//! The six session-tree write routes the desktop window drives (Go
+//! `hub_tree.go::pinSession`/`archiveSession`/`syncPins`/`removeSession`/
+//! `exportSession`, `hub_viewed.go::markSessionViewed`).
 //!
 //! Confinement is the hub seam's job: it trims, absolutises, checks the
 //! transcript name and keeps only a conversation this kernel lists. This
@@ -19,8 +19,9 @@ use serde::Deserialize;
 use reasonix_session::model::SessionTreeRefusal;
 
 use crate::refuse::{
-    Reason, RefuseError, SESSION_BAD_PATH, SESSION_OUTSIDE_WORKSPACE, SESSION_RUNNING,
-    read_lenient, read_lenient_bounded, refuse_response, write_err,
+    Reason, RefuseError, SESSION_BAD_PATH, SESSION_HELD_BY, SESSION_OUTSIDE_WORKSPACE,
+    SESSION_RUNNING, SESSION_STILL_WRITING, read_lenient, read_lenient_bounded, refuse_response,
+    write_err,
 };
 use crate::router::RouterState;
 
@@ -134,6 +135,21 @@ pub(crate) async fn export_session(State(state): State<RouterState>, request: Re
     }
 }
 
+/// Go `removeSession`: one transcript and the recovery copies covered by it go
+/// to the seam, which answers before it erases anything when a pane is running
+/// or another process holds the lineage.
+pub(crate) async fn remove_session(State(state): State<RouterState>, request: Request) -> Response {
+    let body: ViewedBody = match read_lenient(request).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let hub = state.hub;
+    let outcome = tokio::task::spawn_blocking(move || hub.remove_session(&body.path))
+        .await
+        .unwrap_or_else(|err| std::panic::resume_unwind(err.into_panic()));
+    tree_refusal(outcome)
+}
+
 /// The shell's declaration (`port/hub.ts`): one name and one content string.
 #[derive(serde::Serialize)]
 struct ExportedPayload {
@@ -174,6 +190,24 @@ fn refusal_response(refusal: SessionTreeRefusal) -> Response {
             &Reason::new(
                 SESSION_RUNNING,
                 "this conversation is running; stop it first",
+            ),
+        ),
+        // The holder is the only actionable fact: this window has no pane of
+        // another process to close, so its sentence interpolates pid and host.
+        SessionTreeRefusal::InUseBy { pid, host } => refuse_response(
+            StatusCode::CONFLICT,
+            &Reason::new(
+                SESSION_HELD_BY,
+                "another process holds this conversation open",
+            )
+            .with_param("pid", pid)
+            .with_param("host", host),
+        ),
+        SessionTreeRefusal::InUse => refuse_response(
+            StatusCode::CONFLICT,
+            &Reason::new(
+                SESSION_STILL_WRITING,
+                "this conversation is still being written to",
             ),
         ),
         // The store's words stay the detail; the code is what a caller reads.
