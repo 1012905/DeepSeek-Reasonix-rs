@@ -9,14 +9,14 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use chrono::{DateTime, FixedOffset, Local};
 use serde::Serialize;
 
 use reasonix_state::sessionstore::branch::load_branch_meta;
 use reasonix_state::sessionstore::recovery_gc::{
-    reclaimable_recovery_branches, session_lease_held, trash_covered_recovery_branch,
+    RECOVERY_GC_GRACE_PERIOD, reclaimable_recovery_branches, session_lease_held,
+    trash_covered_recovery_branch,
 };
 use reasonix_state::sessionstore::session_order::list_session_order;
 
@@ -169,7 +169,7 @@ fn inspect_directory(
             }
         }
     }
-    let candidates = match reclaimable_recovery_branches(dir, now, Duration::ZERO) {
+    let candidates = match reclaimable_recovery_branches(dir, now, RECOVERY_GC_GRACE_PERIOD) {
         Ok(candidates) => candidates,
         Err(err) => {
             report.errors.push(err.to_string());
@@ -296,10 +296,23 @@ mod tests {
         assert_eq!(report.unindexed_sessions, 0);
         assert_eq!(report.stale_directories, 0);
         assert_eq!(report.branches, 1);
-        assert_eq!(report.cleanup_eligible, 1);
+        assert_eq!(
+            report.cleanup_eligible, 0,
+            "the census honours the grace, so a fork made moments ago is nobody's to collect"
+        );
         assert_eq!(report.moved_to_trash, 0);
         assert!(report.dry_run);
         assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert!(branch.exists(), "diagnose must not move the branch");
+
+        // Past the grace the same read-only census names the branch, and still
+        // leaves it on its slot: the count is a forecast, never a side effect.
+        let later = now
+            .checked_add_signed(chrono::Duration::hours(25))
+            .expect("a day ahead");
+        let report = inspect(&[dir.path().to_path_buf()], &later, false);
+        assert_eq!(report.cleanup_eligible, 1);
+        assert_eq!(report.moved_to_trash, 0);
         assert!(branch.exists(), "diagnose must not move the branch");
     }
 
@@ -317,7 +330,12 @@ mod tests {
         save_branch_meta(&branch, recovery_meta(&branch, &parent, &copy.snapshot()))
             .expect("save meta");
 
-        let now = Local::now().fixed_offset();
+        // Go's CLI passes the day-long grace, so the clock the census reads has
+        // to sit past it before the branch is anyone's to collect.
+        let now = Local::now()
+            .checked_add_signed(chrono::Duration::hours(25))
+            .expect("a day ahead")
+            .fixed_offset();
         let report = inspect(&[dir.path().to_path_buf()], &now, true);
         assert!(!report.dry_run);
         assert_eq!(report.cleanup_eligible, 1);
@@ -328,6 +346,30 @@ mod tests {
             dir.path().join(".trash").exists(),
             "cleanup keeps the branch recoverable"
         );
+    }
+
+    #[test]
+    fn cleanup_spares_a_branch_the_grace_has_not_run_out() {
+        let dir = tempdir();
+        let parent = dir.path().join("parent.jsonl");
+        let live = Session::new("sys");
+        live.add(user("first"));
+        live.save(&parent.to_string_lossy()).expect("save parent");
+        let branch = dir.path().join("branch-recovery.jsonl");
+        let copy = Session::new("sys");
+        copy.add(user("first"));
+        copy.save(&branch.to_string_lossy()).expect("save branch");
+        save_branch_meta(&branch, recovery_meta(&branch, &parent, &copy.snapshot()))
+            .expect("save meta");
+
+        let report = inspect(
+            &[dir.path().to_path_buf()],
+            &Local::now().fixed_offset(),
+            true,
+        );
+        assert_eq!(report.cleanup_eligible, 0, "a fresh fork is still wanted");
+        assert_eq!(report.moved_to_trash, 0);
+        assert!(branch.exists(), "the grace keeps the branch on its slot");
     }
 
     #[test]

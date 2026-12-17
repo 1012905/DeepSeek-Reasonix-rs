@@ -12,6 +12,7 @@ use reasonix_state::sessionstore::Session;
 use reasonix_state::sessionstore::branch::{BranchMeta, save_branch_meta};
 use reasonix_state::sessionstore::eventlog::writer_id::digest_string;
 use reasonix_state::sessionstore::session::digest_session_messages;
+use reasonix_state::store::naming::session_meta;
 
 fn info() -> BuildInfo {
     BuildInfo::from_build()
@@ -96,6 +97,24 @@ fn seed_recovery_branch(dir: &Path) -> PathBuf {
     )
     .expect("save recovery meta");
     branch
+}
+
+/// The census holds a recovery branch for the grace Go gives it before any
+/// reclaim may touch it, so a branch seeded this second is nobody's to collect.
+/// The reclaim tests sit their fixture behind that hold. `save_branch_meta`
+/// always stamps `updated_at` with the present, so the fixture rewrites the
+/// sidecar field the scan actually reads rather than the file's mtime.
+fn stamp_the_branch_behind_the_grace(branch: &Path) {
+    let sidecar = session_meta(branch);
+    let mut raw: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&sidecar).expect("read the sidecar"))
+            .expect("the sidecar is a json object");
+    raw["updated_at"] = serde_json::Value::String("2026-01-01T00:00:00Z".to_owned());
+    std::fs::write(
+        &sidecar,
+        serde_json::to_vec(&raw).expect("encode the sidecar"),
+    )
+    .expect("write the aged sidecar");
 }
 
 /// The three maintenance verbs land on the sessions-maintenance route with an
@@ -203,6 +222,7 @@ fn sessions_diagnose_reports_keys_and_stays_dry() {
     let home = scratch("diagnose");
     let dir = home.join("store");
     let branch = seed_recovery_branch(&dir);
+    stamp_the_branch_behind_the_grace(&branch);
     let (_, flags) = maintenance_flags(&[
         "sessions",
         "diagnose",
@@ -246,6 +266,7 @@ fn sessions_cleanup_without_apply_is_a_dry_run() {
     let home = scratch("cleanup-dry");
     let dir = home.join("store");
     let branch = seed_recovery_branch(&dir);
+    stamp_the_branch_behind_the_grace(&branch);
     let (_, flags) = maintenance_flags(&["sessions", "cleanup", "--dir", &dir.to_string_lossy()]);
     let (stdout, _, code) =
         reasonix_cli::sessions_maintenance::execute_with("cleanup", &flags, &binding(&home));
@@ -264,6 +285,7 @@ fn sessions_cleanup_apply_moves_the_safe_branch() {
     let home = scratch("cleanup-apply");
     let dir = home.join("store");
     let branch = seed_recovery_branch(&dir);
+    stamp_the_branch_behind_the_grace(&branch);
     let (_, flags) = maintenance_flags(&[
         "sessions",
         "cleanup",
@@ -280,6 +302,33 @@ fn sessions_cleanup_apply_moves_the_safe_branch() {
     assert_eq!(value["movedToTrash"], 1);
     assert!(!branch.exists(), "the covered branch moved to trash");
     assert!(dir.join(".trash").exists(), "trash keeps it recoverable");
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// The grace, held from the other side: a branch recovered moments ago is
+/// covered by its parent and idle on every other count, and `--apply` still
+/// leaves it alone. This is the seed's own state — nothing ages it.
+#[test]
+fn sessions_cleanup_holds_a_branch_younger_than_the_grace() {
+    let home = scratch("cleanup-grace");
+    let dir = home.join("store");
+    let branch = seed_recovery_branch(&dir);
+    let (_, flags) = maintenance_flags(&[
+        "sessions",
+        "cleanup",
+        "--apply",
+        "--json",
+        "--dir",
+        &dir.to_string_lossy(),
+    ]);
+    let (stdout, stderr, code) =
+        reasonix_cli::sessions_maintenance::execute_with("cleanup", &flags, &binding(&home));
+    assert_eq!(code, 0, "{stderr}");
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("json report");
+    assert_eq!(value["branches"], 1);
+    assert_eq!(value["cleanupEligible"], 0, "{stdout}");
+    assert_eq!(value["movedToTrash"], 0, "{stdout}");
+    assert!(branch.exists(), "the fresh branch outlives the run");
     let _ = std::fs::remove_dir_all(&home);
 }
 
