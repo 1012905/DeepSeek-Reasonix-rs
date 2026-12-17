@@ -7,7 +7,7 @@ use std::sync::Arc;
 use reasonix_tools::abi::{
     CallContext, CapabilitySet, PreviewChange, Previewer, Tool, ToolResult, preview_change,
 };
-use reasonix_tools::arguments::unwrap_arguments;
+use reasonix_tools::arguments::{UniqueJsonError, unwrap_arguments};
 use reasonix_tools::invoke::{is_nested_call_of, nested_call_id};
 use reasonix_tools::provenance::{
     Provenance, ProvenanceDeclarer, ProvenanceKind, ProvenanceSink, host_of, provenance_header,
@@ -328,74 +328,144 @@ fn sink_keeps_the_first_external_origin_and_ignores_the_workspace() {
 #[test]
 fn unwrap_arguments_cases() {
     let schema = json!({"type":"object","properties":{"path":{"type":"string"},"limit":{"type":"integer","minimum":1}},"required":["path"],"additionalProperties":false});
-    for (name, raw, want) in [
+    // The fourth column is the arm the outer document must fail the uniqueness
+    // gate with; `None` means the document passes and the third column decides.
+    for (name, raw, want, refusal) in [
         (
             "object",
             r#"{"arguments":{"path":"a","limit":80}}"#,
             Some(json!({"path":"a","limit":80})),
+            None,
         ),
         (
             "string",
             r#"{"arguments":"{\"path\":\"a\",\"limit\":80}"}"#,
             Some(json!({"path":"a","limit":80})),
+            None,
         ),
-        ("valid", r#"{"path":"a"}"#, None),
-        ("mixed", r#"{"path":"a","arguments":{"path":"b"}}"#, None),
+        ("valid", r#"{"path":"a"}"#, None, None),
+        (
+            "mixed",
+            r#"{"path":"a","arguments":{"path":"b"}}"#,
+            None,
+            None,
+        ),
         (
             "extra outer",
             r#"{"arguments":{"path":"a"},"timeout":1}"#,
+            None,
             None,
         ),
         (
             "nested",
             r#"{"arguments":{"arguments":{"path":"a"}}}"#,
             None,
+            None,
         ),
-        ("boolean", r#"{"arguments":true}"#, None),
-        ("null", r#"{"arguments":null}"#, None),
-        ("array", r#"{"arguments":[{"path":"a"}]}"#, None),
-        ("top string", r#""{\"path\":\"a\"}""#, None),
-        ("missing", r#"{"arguments":{"limit":1}}"#, None),
-        ("type", r#"{"arguments":{"path":false}}"#, None),
-        ("range", r#"{"arguments":{"path":"a","limit":0}}"#, None),
+        ("boolean", r#"{"arguments":true}"#, None, None),
+        ("null", r#"{"arguments":null}"#, None, None),
+        ("array", r#"{"arguments":[{"path":"a"}]}"#, None, None),
+        ("top string", r#""{\"path\":\"a\"}""#, None, None),
+        ("missing", r#"{"arguments":{"limit":1}}"#, None, None),
+        ("type", r#"{"arguments":{"path":false}}"#, None, None),
+        (
+            "range",
+            r#"{"arguments":{"path":"a","limit":0}}"#,
+            None,
+            None,
+        ),
         (
             "fraction",
             r#"{"arguments":{"path":"a","limit":1.5}}"#,
             None,
+            None,
         ),
-        ("unknown", r#"{"arguments":{"path":"a","other":1}}"#, None),
+        (
+            "unknown",
+            r#"{"arguments":{"path":"a","other":1}}"#,
+            None,
+            None,
+        ),
         // Duplicate keys, escapes, truncation and trailing bytes fail the
         // uniqueness gate before any unwrap decision.
         (
             "duplicate outer",
             r#"{"arguments":{"path":"a"},"arguments":{"path":"b"}}"#,
             None,
+            Some(UniqueJsonError::DuplicateKey),
         ),
         (
             "duplicate inner",
             r#"{"arguments":{"path":"a","path":"b"}}"#,
             None,
+            Some(UniqueJsonError::DuplicateKey),
         ),
         (
             "duplicate escaped",
             r#"{"arguments":"{\"path\":\"a\",\"\\u0070ath\":\"b\"}"}"#,
             None,
+            None,
         ),
-        ("truncated", r#"{"arguments":"{\"path\":\"a\"""#, None),
-        ("trailing", r#"{"arguments":"{\"path\":\"a\"} {}"}"#, None),
+        (
+            "truncated",
+            r#"{"arguments":"{\"path\":\"a\"""#,
+            None,
+            Some(UniqueJsonError::Malformed),
+        ),
+        (
+            "trailing",
+            r#"{"arguments":"{\"path\":\"a\"} {}"}"#,
+            None,
+            None,
+        ),
     ] {
         let value = match reasonix_tools::arguments::parse_unique(raw) {
-            Ok(v) => v,
+            Ok(v) => {
+                assert_eq!(
+                    refusal, None,
+                    "case {name}: gate accepted a document that must refuse it"
+                );
+                v
+            }
             Err(e) => {
                 assert_eq!(
                     want, None,
                     "case {name}: parse gate error {e:?} must not unwrap"
+                );
+                assert_eq!(
+                    Some(e),
+                    refusal,
+                    "case {name}: the gate answered another arm"
                 );
                 continue;
             }
         };
         let got = unwrap_arguments(&schema, &value);
         assert_eq!(got, want, "case {name}");
+    }
+
+    // A double-encoded payload meets the gate a second time, inside the
+    // unwrap: the outer document is well-formed there, so the arm the model
+    // ends up answered by is the inner document's own.
+    for (inner, refusal) in [
+        (
+            r#"{"path":"a","\u0070ath":"b"}"#,
+            UniqueJsonError::DuplicateKey,
+        ),
+        (r#"{"path":"a"} {}"#, UniqueJsonError::Trailing),
+    ] {
+        let outer = json!({"arguments": inner});
+        assert_eq!(
+            reasonix_tools::arguments::parse_unique(inner)
+                .expect_err("the encoded payload must fail the gate"),
+            refusal,
+            "encoded payload {inner}"
+        );
+        assert_eq!(
+            unwrap_arguments(&schema, &outer),
+            None,
+            "a payload the gate refuses never unwraps: {inner}"
+        );
     }
 }
 
