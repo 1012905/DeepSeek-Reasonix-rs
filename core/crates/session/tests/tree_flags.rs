@@ -450,7 +450,12 @@ fn a_link_standing_in_the_transcript_slot_is_not_exported() {
         false,
     );
     let slot = dir.join("20261117-120000.000000000-linked.jsonl");
-    link_file(&victim, &slot).expect("symlink created");
+    if link_file(&victim, &slot).is_err() {
+        // Windows gates even a file link behind developer mode or elevation; a
+        // host without it has no link to stand in the slot, so say so.
+        eprintln!("no link privilege here, so the slot-link case cannot be shown");
+        return;
+    }
 
     assert_eq!(
         hub.export_session(&slot.to_string_lossy()),
