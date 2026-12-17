@@ -30,7 +30,9 @@ const noop = async () => undefined as never;
 const none = {
   entering: [] as string[], onEntered: () => {}, waiting: {}, onExtInvoke: () => {},
   checkpoints: new Map(), onOpenProject: () => {}, onKeepHere: () => {}, takeovers: {}, needsProject: false,
-  onApprove: noop, onFullAccess: noop, onPlan: noop, onAnswer: noop, onForget: noop, onExtSubmit: noop,
+  // No onForget: this tab reads a run's record and forgets nothing, so the memory
+  // card it draws offers no control that would answer with nothing.
+  onApprove: noop, onFullAccess: noop, onPlan: noop, onAnswer: noop, onExtSubmit: noop,
   onPrepareRewind: noop, onCommitRewind: noop, onPrepareFileRevert: noop, onCommitFileRevert: noop,
 };
 

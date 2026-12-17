@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import "./testkit";
 import AgentRunView from "./AgentRunView.vue";
+import Transcript from "./Transcript.vue";
 import { boot, t } from "../i18n";
 import type { AgentPort, HistoryMessage } from "../port/port";
 import type { SubagentRun, SubagentTranscript } from "../port/subagent";
@@ -155,5 +156,19 @@ describe("the sub-agent tab's frame", () => {
     expect(back.text()).toBe(t("subagent.tab.back"));
     await back.trigger("click");
     expect(onShowCall).toHaveBeenCalledWith("call-9");
+  });
+});
+
+// The tab says in its own note that it only reads the run over. A control wired to
+// a handler that answers with nothing is the one thing that note promises against,
+// so the transcript it mounts is handed no forget at all and its card offers none.
+describe("what the read-only tab may do to the record it shows", () => {
+  it("hands its transcript no forget", async () => {
+    const { port } = reader([page([asked("note it"), say("prefers pnpm", 1)], 0, { live: false, run: run({ state: "completed" }) })]);
+    const w = draw(port);
+    await flushPromises();
+    const transcript = w.findComponent(Transcript);
+    expect(transcript.exists()).toBe(true);
+    expect(transcript.props("onForget")).toBeUndefined();
   });
 });

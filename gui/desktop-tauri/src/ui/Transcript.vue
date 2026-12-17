@@ -54,7 +54,10 @@ interface Props {
   onFullAccess: (itemId: string) => Promise<void>;
   onPlan: (itemId: string, id: string, action: PlanAction) => Promise<void>;
   onAnswer: (itemId: string, id: string, answers: { questionId: string; selected: string[]; value?: Record<string, unknown> }[]) => Promise<void>;
-  onForget: (itemId: string, name: string) => void;
+  // Absent where nothing may be taken back — a read-only run tab has no memory
+  // of its own to forget — and the settled promise is what the card's own busy
+  // state waits on.
+  onForget?: (itemId: string, name: string) => void | Promise<void>;
   onSettings?: (at?: string) => void;
   onExtInvoke: (name: string) => void;
   takeovers?: Record<string, ExtensionSurface>;
@@ -359,7 +362,11 @@ export default defineComponent((props: Props) => {
       case "compaction":
         return h(CompactionCard, { c: item.c, done: item.done });
       case "remember":
-        return h(RememberCard, { m: item.m, forgotten: item.forgotten, onForget: (name: string) => props.onForget(item.id, name) });
+        return h(RememberCard, {
+          m: item.m,
+          forgotten: item.forgotten,
+          onForget: props.onForget ? (name: string) => props.onForget!(item.id, name) : undefined,
+        });
       case "worked":
         return h(WorkedLine, { ms: item.ms, startedAt: item.startedAt });
       case "extension":

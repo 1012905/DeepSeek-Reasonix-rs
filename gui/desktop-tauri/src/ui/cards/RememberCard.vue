@@ -14,13 +14,20 @@ const SCOPE: Record<string, string> = { project: "chat.remember_scope_project", 
 const props = withDefaults(defineProps<{
   m: RememberedFact;
   forgotten?: boolean;
-  onForget: (name: string) => void;
+  /** Absent where no forget is offered, as in a read-only run tab. */
+  onForget?: (name: string) => void | Promise<void>;
 }>(), { forgotten: false });
 
 const busy = ref(false);
-const forget = () => {
+// The wait is the call's own: a refused forget settles too, so the button goes
+// back to "Forget" rather than latching a busy state no answer can clear.
+const forget = async () => {
   busy.value = true;
-  props.onForget(props.m.name);
+  try {
+    await props.onForget?.(props.m.name);
+  } finally {
+    busy.value = false;
+  }
 };
 </script>
 
@@ -32,7 +39,7 @@ const forget = () => {
     :strong="m.title"
     :meta="forgotten ? `· ${t(SCOPE[m.scope] ?? m.scope)}` : `· ${t(SCOPE[m.scope] ?? m.scope)} · ${t(ACTIVATION[m.activation] ?? m.activation)}`"
   >
-    <template v-if="!forgotten" #action>
+    <template v-if="!forgotten && onForget" #action>
       <button class="note-act" data-action="memory.forget" :data-target="m.name" :disabled="busy" @click="forget">
         {{ t(busy ? "chat.forgetting" : "chat.forget") }}
       </button>
