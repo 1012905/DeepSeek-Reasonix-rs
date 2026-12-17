@@ -609,3 +609,38 @@ fn precheck_prefers_final_after_identity_over_earliest_preimage() {
     assert_eq!(conflicts[0].last_owned_sha, digest(b"latest"));
     assert_eq!(conflicts[0].current_sha, digest(b"middle"));
 }
+
+fn plan(scope: RewindScope, can_files: bool, coverage: Coverage, gaps: usize) -> RewindPlan {
+    RewindPlan {
+        scope,
+        can_files,
+        coverage,
+        coverage_gaps: (0..gaps)
+            .map(|_| CoverageGap::new(GAP_EXPIRED_PAYLOAD, "detail"))
+            .collect(),
+        ..RewindPlan::default()
+    }
+}
+
+#[test]
+fn a_code_plan_with_partial_coverage_asks_for_confirmation() {
+    assert!(plan(RewindScope::Code, true, Coverage::Partial, 0).requires_confirmation());
+    assert!(plan(RewindScope::Both, true, Coverage::Complete, 1).requires_confirmation());
+}
+
+#[test]
+fn a_conversation_only_plan_never_asks_for_confirmation() {
+    assert!(!plan(RewindScope::Conversation, true, Coverage::Partial, 2).requires_confirmation());
+}
+
+#[test]
+fn a_plan_that_cannot_restore_files_has_nothing_to_confirm() {
+    assert!(!plan(RewindScope::Code, false, Coverage::Partial, 2).requires_confirmation());
+    assert!(!plan(RewindScope::Both, false, Coverage::Complete, 1).requires_confirmation());
+}
+
+#[test]
+fn full_coverage_without_gaps_needs_no_confirmation() {
+    assert!(!plan(RewindScope::Code, true, Coverage::Complete, 0).requires_confirmation());
+    assert!(!plan(RewindScope::Both, true, Coverage::None, 0).requires_confirmation());
+}

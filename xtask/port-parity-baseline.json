@@ -114,7 +114,6 @@
     "/resume",
     "/rewind/file/commit",
     "/rewind/file/prepare",
-    "/rewind/prepare",
     "/rewind/undo",
     "/roles",
     "/roles/overrides",

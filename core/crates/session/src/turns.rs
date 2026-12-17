@@ -26,7 +26,7 @@ use reasonix_contract::provider::Message;
 use reasonix_provider::Provider;
 use reasonix_state::checkpoint::{
     CaptureSource, ConflictResolution, MutationObserver, ObserverOptions, RewindPlan, RewindResult,
-    Store,
+    RewindScope, Store,
 };
 use reasonix_state::sessioninbox::{
     self, BLOCK_ACK_FAILED, BLOCK_SNAPSHOT_FAILED, EnqueueRequest, Error as InboxStoreError,
@@ -45,7 +45,7 @@ use reasonix_tools::Registry;
 
 use crate::controller::Controller;
 use crate::memory_prompt::MemoryComposer;
-use crate::rewind::{RewindCommitRefusal, RewindController};
+use crate::rewind::{RewindCommitRefusal, RewindController, RewindPrepareRefusal};
 use crate::seams::{
     ExtensionSurfaceProvider, InboxTurnRunner, LegacyListingsMount, LegacyMigrationRunner,
     ProjectionRevalidator, RewindSaveSeam,
@@ -558,6 +558,37 @@ impl TurnController {
             self.gc_checkpoints();
         }
         Ok(result)
+    }
+
+    /// Previews a turn-scoped rewind without mutating anything (Go
+    /// `PrepareRewind`). Go holds a rotation flag across the build; this tree
+    /// has no rotation concept, so the gate is the admission phase read once —
+    /// what a plan that straddles a turn costs is settled at commit, not here.
+    /// The conversation boundary comes from the checkpoint store's own records
+    /// (`Store::bounds`), and a `both` scope whose boundary is absent loses file
+    /// restore too, which is Go's downgrade and the reason the preview and the
+    /// commit answer the same question.
+    pub fn rewind_prepare(
+        &self,
+        turn: i64,
+        scope: RewindScope,
+    ) -> Result<RewindPlan, RewindPrepareRefusal> {
+        let Some(rewind) = &self.rewind else {
+            return Err(RewindPrepareRefusal::CheckpointsUnavailable);
+        };
+        if self.running() {
+            return Err(RewindPrepareRefusal::TurnRunning);
+        }
+        let revision = self.session_revision.load(Ordering::Relaxed);
+        let bound = rewind.store().bounds().get(&turn).copied();
+        let mut plan = rewind.prepare(turn, scope, revision, bound.unwrap_or(0), bound.is_some());
+        if scope == RewindScope::Both && !plan.can_conversation {
+            plan.can_files = false;
+            if plan.disabled_reason.is_empty() {
+                plan.disabled_reason = "conversation boundary unavailable".to_owned();
+            }
+        }
+        Ok(plan)
     }
 
     /// Previews a single-file restore to the session's first-touch preimage

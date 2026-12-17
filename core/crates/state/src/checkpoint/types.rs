@@ -539,6 +539,18 @@ pub struct RewindPlan {
     pub conflict_resolution: String,
 }
 
+impl RewindPlan {
+    /// Whether committing this plan can lose workspace state the checkpoint
+    /// never captured: it restores files, and its own coverage says the
+    /// capture was incomplete (Go `RewindPlanRequiresConfirmation`).
+    pub fn requires_confirmation(&self) -> bool {
+        let wants_files = matches!(self.scope, RewindScope::Code | RewindScope::Both);
+        wants_files
+            && self.can_files
+            && (self.coverage == Coverage::Partial || !self.coverage_gaps.is_empty())
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RewindUndo {
