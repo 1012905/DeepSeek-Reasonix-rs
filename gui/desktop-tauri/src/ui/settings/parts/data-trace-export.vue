@@ -57,7 +57,7 @@ function commit(field: Field): void {
   if (next !== held[field]) void apply({ [field]: next } as ObservabilityPatch);
 }
 
-const field = (key: Field) => (e: Event) => { draft.value = { ...draft.value, [key]: (e.target as HTMLInputElement).value }; };
+const field = (key: Field, e: Event) => { draft.value = { ...draft.value, [key]: (e.target as HTMLInputElement).value }; };
 
 // The address first, then what authenticates to it, then what names this build
 // in the traces: the order a collector's own documentation is read in.
@@ -104,7 +104,7 @@ const FIELDS: [Field, string, string][] = [
             :value="draft[key]"
             :disabled="busy || readOnly"
             spellcheck="false"
-            @input="field(key)"
+            @input="field(key, $event)"
             @blur="commit(key)"
           />
         </label>
