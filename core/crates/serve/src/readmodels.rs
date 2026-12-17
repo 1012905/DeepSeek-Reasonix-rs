@@ -26,6 +26,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use reasonix_config::Config;
+use reasonix_config::RootEnv;
 use reasonix_session::controller::{BroadcasterHandle, Controller};
 use reasonix_session::execution::ExecutionGraphSnapshot;
 use reasonix_session::turns::TurnController;
@@ -34,13 +35,14 @@ use sha2::Digest as _;
 use crate::refuse::{self, Reason};
 
 /// The controller, its fan-out handle, and the config file `/context/window`
-/// writes. The path is a parameter rather than a process-wide lookup so a test
-/// writes its own file and a host can point the route at the file it loaded.
+/// writes with the profile owning it — the shared save path reads the write's
+/// scope from the binding, so a host states both and a test writes its own file.
 #[derive(Clone)]
 struct ReadModelState {
     ctrl: Option<Arc<TurnController>>,
     bc: Option<Arc<dyn BroadcasterHandle>>,
     config_path: std::path::PathBuf,
+    binding: RootEnv,
 }
 
 /// The per-runtime read models (Go `routes.go`'s `GET /todos`,
@@ -49,6 +51,7 @@ pub(crate) fn readmodel_routes(
     ctrl: Option<Arc<TurnController>>,
     bc: Option<Arc<dyn BroadcasterHandle>>,
     config_path: std::path::PathBuf,
+    binding: RootEnv,
 ) -> Router {
     Router::new()
         .route("/todos", get(runtime_todos).fallback(wrong_method))
@@ -69,6 +72,7 @@ pub(crate) fn readmodel_routes(
             ctrl,
             bc,
             config_path,
+            binding,
         })
 }
 
@@ -245,15 +249,8 @@ async fn runtime_context_window(State(state): State<ReadModelState>, body: Bytes
     let mut override_ = entry.model_overrides.remove(&key).unwrap_or_default();
     override_.context_window = body.window;
     entry.model_overrides.insert(key, override_);
-    let logical = path.clone();
-    let Ok(resolved) = reasonix_config::resolve_config_write_path(&path, true) else {
-        return refuse::http_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "the user config path could not be resolved",
-        );
-    };
-    if let Err(err) = reasonix_config::write::save_user_config(&edit, &logical, &resolved) {
-        return refuse::http_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string());
+    if let Some(refusal) = save_window(&edit, &state.binding, &path) {
+        return refusal;
     }
     // Go's rebuild is not part of this build: the declaration is on disk, and
     // the reference's own deferred identity says it starts counting later.
@@ -269,6 +266,16 @@ async fn runtime_context_window(State(state): State<ReadModelState>, body: Bytes
         .with_param("model", model)
         .with_param("window", body.window),
     )
+}
+
+/// The write and its refusal, one unit: `save_to_in` is the path that refuses to
+/// overwrite a source it could not parse, and `save_refusal` is the code that
+/// says so. `None` means the file now holds the declared window.
+fn save_window(edit: &Config, binding: &RootEnv, path: &Path) -> Option<Response> {
+    match edit.save_to_in(binding, path) {
+        Ok(()) => None,
+        Err(error) => Some(refuse::save_refusal(refuse::SETTINGS_SAVE_FAILED, &error)),
+    }
 }
 
 /// Go `adjudicationSchemaVersion`: the shape the shell's adjudication pane
