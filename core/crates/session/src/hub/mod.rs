@@ -9,11 +9,15 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
+use reasonix_contract::agentcomposition::Version;
+use reasonix_state::agentpreset::{Catalog, Store};
 use reasonix_state::sessionstore::session::canonical_session_path;
 
 use crate::controller::{BroadcasterHandle, Controller};
 use crate::listing::session_rows;
-use crate::model::{RuntimeId, RuntimeSummary, SessionRow, WorkspaceTreeSnapshot};
+use crate::model::{
+    AgentPresetRefusal, RuntimeId, RuntimeSummary, SessionRow, WorkspaceTreeSnapshot,
+};
 use crate::paths::{root_name, session_dir_for};
 use crate::title::TitleCache;
 use crate::tree::{self, TreeInputs};
@@ -165,6 +169,44 @@ impl Hub {
         }
         let titles = TitleCache::new(&dir);
         session_rows(&dir, "", &titles)
+    }
+
+    /// Go `Controller.AgentPresets`: the state root names the user scope and
+    /// the runtime this hub answers with names the project scope. Go fills
+    /// `modules` from the composition inventory; this build has no inventory
+    /// producer, so the field stays absent and the catalog answers from disk.
+    pub fn agent_presets(&self) -> Result<Catalog, AgentPresetRefusal> {
+        self.preset_store()
+            .list()
+            .map_err(AgentPresetRefusal::Store)
+    }
+
+    /// Go `getAgentPreset` / `exportAgentPreset`: the identity must be one the
+    /// catalog lists, so a declaration the catalog could not read is absent
+    /// here rather than a second answer off its own file.
+    pub fn agent_preset(&self, id: &str) -> Result<Version, AgentPresetRefusal> {
+        let catalog = self.agent_presets()?;
+        catalog
+            .presets
+            .into_iter()
+            .find(|version| version.definition.id == id)
+            .ok_or(AgentPresetRefusal::NotListed)
+    }
+
+    /// Go `Controller.PresetStore`, with the roots already resolved: this crate
+    /// may not reach the config crate, and the hub owns the state root.
+    fn preset_store(&self) -> Store {
+        Store::new(self.paths.state_root.clone(), self.project_workspace())
+    }
+
+    /// The workspace of the runtime `route_default` answers with (Go
+    /// `s.ctl().WorkspaceRoot()`); with no runtime the project scope has
+    /// nothing to read.
+    fn project_workspace(&self) -> Option<PathBuf> {
+        self.runtimes()
+            .first()
+            .map(|runtime| PathBuf::from(&runtime.root))
+            .filter(|root| !root.as_os_str().is_empty())
     }
 
     /// Frozen: the runtime's event fan-out, when one is published. The
@@ -323,6 +365,86 @@ mod tests {
         assert!(tree.0[0].root.ends_with("b"), "{:?}", tree.0[0].root);
         assert!(tree.0[0].remembered);
         assert_eq!(tree.0[0].sessions, Vec::<SessionRow>::new());
+    }
+
+    /// The preset read side resolves both roots itself: the hub's state root
+    /// names the user scope, and the runtime this hub answers with names the
+    /// project scope — the same controller `route_default` forwards to.
+    #[test]
+    fn the_preset_read_side_takes_its_workspace_from_the_runtime_it_answers_with() {
+        let state = crate::test_support::tempdir();
+        let workspace = crate::test_support::tempdir();
+        let hub = Hub::new(HubPaths {
+            state_root: state.path().to_path_buf(),
+        });
+
+        let bare = hub.agent_presets().expect("catalog");
+        assert!(
+            bare.presets
+                .iter()
+                .all(|version| !version.definition.id.starts_with("project:")),
+            "a hub with no runtime read a project scope: {:?}",
+            bare.presets
+                .iter()
+                .map(|version| version.definition.id.clone())
+                .collect::<Vec<_>>()
+        );
+
+        let definitions = workspace
+            .path()
+            .join(".reasonix")
+            .join("agent-presets")
+            .join("definitions");
+        std::fs::create_dir_all(&definitions).expect("definitions directory");
+        let mut declaration = reasonix_contract::agentcomposition::builtins().remove(0);
+        declaration.id = "project:beta".to_owned();
+        reasonix_state::agentpreset::write_json_file(&definitions.join("beta.json"), &declaration)
+            .expect("planted");
+        let key = workspace.path().to_string_lossy().into_owned();
+        // A read creates nothing, so planting settings makes its own parent; and
+        // the body is encoded rather than formatted, because a Windows root
+        // carries backslashes no JSON string literal may hold.
+        std::fs::create_dir_all(state.path().join("agent-presets")).expect("settings parent");
+        let mut workspaces = serde_json::Map::new();
+        workspaces.insert(key.clone(), serde_json::Value::from("project:beta"));
+        std::fs::write(
+            state.path().join("agent-presets").join("settings.json"),
+            serde_json::json!({ "default": "builtin:general", "workspaces": workspaces })
+                .to_string(),
+        )
+        .expect("settings");
+
+        hub.adopt(
+            RuntimeId("r1".into()),
+            Arc::new(FixedController {
+                session_path: String::new(),
+                session_dir: String::new(),
+                workspace_root: key.clone(),
+            }),
+            None,
+        );
+
+        let listed = hub.agent_presets().expect("catalog with a workspace");
+        assert!(
+            listed
+                .presets
+                .iter()
+                .any(|version| version.definition.id == "project:beta"),
+            "the runtime's scope was never listed",
+        );
+        // The workspace's own choice beats the stored global default.
+        assert_eq!(listed.default, "project:beta");
+        let version = hub
+            .agent_preset("project:beta")
+            .expect("project declaration");
+        assert_eq!(
+            version.revision,
+            reasonix_contract::agentcomposition::revision(&declaration)
+        );
+        assert!(matches!(
+            hub.agent_preset("user:absent"),
+            Err(crate::model::AgentPresetRefusal::NotListed)
+        ));
     }
 
     #[test]

@@ -287,6 +287,28 @@ pub enum SessionTreeRefusal {
     Store(String),
 }
 
+/// Typed refusal of a preset read. The store arm keeps the store's own
+/// identity, because a jail refusal, a read-only scope, and a missing scope
+/// are three answers with three different things to do next; serve maps each
+/// variant to exactly one code and never reads a message to decide.
+#[derive(Debug)]
+pub enum AgentPresetRefusal {
+    /// No catalog entry carries this identity (Go's handler-loop fallthrough
+    /// to `agentpreset.ErrNotFound`).
+    NotListed,
+    /// The store itself refused (Go's `compositionError(err)` arm).
+    Store(reasonix_state::agentpreset::PresetError),
+}
+
+impl fmt::Display for AgentPresetRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            AgentPresetRefusal::NotListed => f.write_str("agent preset not found"),
+            AgentPresetRefusal::Store(error) => error.fmt(f),
+        }
+    }
+}
+
 impl fmt::Display for HubRefusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
