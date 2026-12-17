@@ -1,5 +1,5 @@
-//! The hub's session-tree flag seam: pin, viewed, archive, and the pin sync
-//! a window replays. Every case is written through the real store over a
+//! The hub's session-tree flag seam: pin, viewed, archive, export, and the
+//! pin sync a window replays. Every case is written through the real store over a
 //! disposable state root, so a refusal that only looked right in the guard
 //! code still has to show up in the sidecar.
 
@@ -130,6 +130,40 @@ fn transcript(state_root: &Path, workspace: &Path, name: &str) -> PathBuf {
     path
 }
 
+/// A transcript written by the store's own writer, so `LoadSession` — which
+/// the export seam runs before it hands anything back — accepts it. `bound`
+/// attaches the composition the archive swap reads.
+fn saved_transcript(
+    state_root: &Path,
+    workspace: &Path,
+    name: &str,
+    body: &str,
+    bound: bool,
+) -> PathBuf {
+    let dir = session_dir_for(state_root, &workspace.to_string_lossy());
+    std::fs::create_dir_all(&dir).expect("session dir");
+    let path = dir.join(name);
+    let session = reasonix_state::sessionstore::session::Session::new(body);
+    if bound {
+        session.bind_composition(&reasonix_contract::agentcomposition::Binding::default());
+    }
+    session
+        .save(&path.to_string_lossy())
+        .expect("transcript saved");
+    path
+}
+
+/// One file symlink, spelled the way each platform names it.
+#[cfg(windows)]
+fn link_file(target: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::windows::fs::symlink_file(target, link)
+}
+
+#[cfg(not(windows))]
+fn link_file(target: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
 fn meta(path: &Path) -> BranchMeta {
     load_branch_meta(path)
         .expect("sidecar read")
@@ -151,6 +185,11 @@ fn outside_case(hub: &Hub, path: &Path) {
         hub.archive_session(&path.to_string_lossy(), true),
         Err(SessionTreeRefusal::OutsideWorkspace),
         "archive must not reach an unlisted transcript"
+    );
+    assert_eq!(
+        hub.export_session(&path.to_string_lossy()),
+        Err(SessionTreeRefusal::OutsideWorkspace),
+        "export must not reach an unlisted transcript"
     );
 }
 
@@ -191,6 +230,11 @@ fn a_name_that_is_not_a_transcript_refuses_bad_path() {
         );
         assert_eq!(
             hub.archive_session(raw, true),
+            Err(SessionTreeRefusal::BadPath),
+            "{raw:?} is not a session transcript"
+        );
+        assert_eq!(
+            hub.export_session(raw),
             Err(SessionTreeRefusal::BadPath),
             "{raw:?} is not a session transcript"
         );
@@ -337,21 +381,157 @@ fn archive_releases_the_idle_runtime_the_hub_built() {
 }
 
 #[test]
+fn a_listed_transcript_exports_its_own_bytes_under_a_stemmed_name() {
+    let tmp = tempfile::tempdir().expect("state root");
+    let root = tmp.path().join("listed");
+    let hub = hub_over(tmp.path(), &[&root]);
+    let path = saved_transcript(
+        tmp.path(),
+        &root,
+        "20261117-120000.000000000-model.jsonl",
+        "a saved turn",
+        false,
+    );
+
+    let exported = hub
+        .export_session(&path.to_string_lossy())
+        .expect("a listed transcript exports");
+    assert_eq!(exported.name, "20261117-120000.000000000-model");
+    assert_eq!(
+        exported.content,
+        String::from_utf8_lossy(&std::fs::read(&path).expect("the transcript reads"))
+    );
+}
+
+#[test]
+fn a_composition_bound_transcript_exports_the_archive_instead_of_the_transcript() {
+    let tmp = tempfile::tempdir().expect("state root");
+    let root = tmp.path().join("listed");
+    let hub = hub_over(tmp.path(), &[&root]);
+    let path = saved_transcript(
+        tmp.path(),
+        &root,
+        "20261117-120000.000000001-bound.jsonl",
+        "the stable prefix",
+        true,
+    );
+    let raw = std::fs::read_to_string(&path).expect("the transcript reads");
+
+    let exported = hub
+        .export_session(&path.to_string_lossy())
+        .expect("a bound transcript exports");
+    assert_ne!(
+        exported.content, raw,
+        "a bound session must not export the transcript it holds"
+    );
+    let envelope: serde_json::Value =
+        serde_json::from_str(&exported.content).expect("the archive is one JSON document");
+    assert_eq!(envelope["format"], "reasonix-native-session");
+    assert!(
+        raw.contains("the stable prefix"),
+        "the transcript the swap avoided is the one on disk"
+    );
+}
+
+#[test]
+fn a_link_standing_in_the_transcript_slot_is_not_exported() {
+    let tmp = tempfile::tempdir().expect("state root");
+    let root = tmp.path().join("listed");
+    let hub = hub_over(tmp.path(), &[&root]);
+    let dir = session_dir_for(tmp.path(), &root.to_string_lossy());
+    std::fs::create_dir_all(&dir).expect("session dir");
+    let victim = tmp.path().join("elsewhere");
+    std::fs::create_dir_all(&victim).expect("victim root");
+    let victim = saved_transcript(
+        tmp.path(),
+        &victim,
+        "victim.jsonl",
+        "not the listed one",
+        false,
+    );
+    let slot = dir.join("20261117-120000.000000000-linked.jsonl");
+    link_file(&victim, &slot).expect("symlink created");
+
+    assert_eq!(
+        hub.export_session(&slot.to_string_lossy()),
+        Err(SessionTreeRefusal::NotRegular),
+        "a link is listed but is no regular transcript"
+    );
+    assert_eq!(
+        hub.export_session(&victim.to_string_lossy()),
+        Err(SessionTreeRefusal::NotRegular),
+        "naming the target only ever yields the hub's own listed path, which is the link"
+    );
+}
+
+#[test]
+fn a_directory_in_a_known_session_dir_is_still_refused() {
+    let tmp = tempfile::tempdir().expect("state root");
+    let root = tmp.path().join("listed");
+    let hub = hub_over(tmp.path(), &[&root]);
+    let dir = session_dir_for(tmp.path(), &root.to_string_lossy());
+    std::fs::create_dir_all(&dir).expect("session dir");
+    let slot = dir.join("20261117-120000.000000000-dir.jsonl");
+    std::fs::create_dir(&slot).expect("directory in the slot");
+
+    assert_eq!(
+        hub.export_session(&slot.to_string_lossy()),
+        Err(SessionTreeRefusal::OutsideWorkspace),
+        "the listing never admits a directory, so it is not a session this kernel vouches for"
+    );
+}
+
+#[test]
+fn an_undecodable_checkpoint_byte_exports_as_replacement_text() {
+    let tmp = tempfile::tempdir().expect("state root");
+    let root = tmp.path().join("listed");
+    let hub = hub_over(tmp.path(), &[&root]);
+    let path = saved_transcript(
+        tmp.path(),
+        &root,
+        "20261117-120000.000000002-text.jsonl",
+        "a saved turn",
+        false,
+    );
+    std::fs::write(
+        &path,
+        [
+            b"{\"role\":\"user\",\"content\":\"".as_slice(),
+            b"\xff bad",
+            b"\"}\n",
+        ]
+        .concat(),
+    )
+    .expect("a transcript holding an undecodable byte");
+
+    let exported = hub
+        .export_session(&path.to_string_lossy())
+        .expect("the event log owns the read, so Go's lossy string(content) applies");
+    assert_eq!(
+        exported.content,
+        "{\"role\":\"user\",\"content\":\"\u{fffd} bad\"}\n"
+    );
+}
+
+#[test]
 fn each_refusal_carries_its_own_identity() {
     let refusals = [
         SessionTreeRefusal::BadPath,
         SessionTreeRefusal::OutsideWorkspace,
+        SessionTreeRefusal::NotRegular,
         SessionTreeRefusal::Running {
             runtime: "r1".into(),
         },
         SessionTreeRefusal::Store("sidecar locked".into()),
     ];
-    for (left, right) in refusals.iter().zip(refusals.iter().skip(1)) {
-        assert_ne!(left, right, "one code per variant");
+    for (at, left) in refusals.iter().enumerate() {
+        for right in &refusals[at + 1..] {
+            assert_ne!(left, right, "one code per variant");
+        }
     }
     // The store's words survive inside the variant that names the store.
-    match refusals[3].clone() {
-        SessionTreeRefusal::Store(detail) => assert_eq!(detail, "sidecar locked"),
+    match refusals.last().cloned() {
+        Some(SessionTreeRefusal::Store(detail)) => assert_eq!(detail, "sidecar locked"),
         other => panic!("wrong variant: {other:?}"),
     }
     assert_eq!(

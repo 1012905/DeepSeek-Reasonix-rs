@@ -1,9 +1,9 @@
 //! The hub's session-tree write verbs (Go serve `hub_tree.go`,
-//! `hub_viewed.go`): the pin, the viewed mark, the archive flag, and the pin
-//! sync a window replays. The store primitives live in `reasonix-state`;
-//! this seam supplies the confinement that keeps a client-supplied path
-//! inside what the kernel itself lists, and the typed refusal a frontend
-//! maps to one code.
+//! `hub_viewed.go`): the pin, the viewed mark, the archive flag, the
+//! transcript export, and the pin sync a window replays. The store primitives
+//! live in `reasonix-state`; this seam supplies the confinement that keeps a
+//! client-supplied path inside what the kernel itself lists, and the typed
+//! refusal a frontend maps to one code.
 //!
 //! Every method here is synchronous file I/O: a frontend calls it through
 //! `spawn_blocking`, never from an async context.
@@ -13,20 +13,33 @@ use std::path::{Path, PathBuf};
 
 use reasonix_state::sessionstore::auto_archive::pin_sessions;
 use reasonix_state::sessionstore::branch::{BranchMetaError, set_session_pinned};
+use reasonix_state::sessionstore::composition_archive::export_native_archive;
 use reasonix_state::sessionstore::eventlog::record::CreatedAt;
 use reasonix_state::sessionstore::recovery_archive::{
     LineageArchiveError, set_session_lineage_archived,
 };
 use reasonix_state::sessionstore::session::canonical_session_path;
+use reasonix_state::sessionstore::session::load_session;
 use reasonix_state::sessionstore::session_order::list_session_order;
 use reasonix_state::sessionstore::session_unread::mark_session_viewed;
-use reasonix_state::store::is_session_transcript_name;
+use reasonix_state::store::{is_session_transcript_name, session_stem};
 
 use crate::model::SessionTreeRefusal;
 use crate::paths::session_dir_for;
 use crate::tree::remembered_roots;
 
 use super::Hub;
+
+/// What one export hands back (Go `exportSession`'s response struct): the
+/// transcript basename with its extension trimmed, and the bytes rendered the
+/// way Go's `string(content)` renders them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportedSession {
+    /// Export name offered to the user, without the `.jsonl`.
+    pub name: String,
+    /// Transcript bytes, or the native archive for a bound session.
+    pub content: String,
+}
 
 impl Hub {
     /// Every conversation the hub lists under a remembered workspace, keyed
@@ -123,6 +136,36 @@ impl Hub {
         paths.len() - failures.len()
     }
 
+    /// Hands the shell the bytes of a listed conversation (Go
+    /// `exportSession`). A session whose leading system message carries a
+    /// composition binding exports the native archive instead; either way the
+    /// client's directory is dropped and the hub's own listed path is read.
+    pub fn export_session(&self, raw: &str) -> Result<ExportedSession, SessionTreeRefusal> {
+        let path = self.listed_session(raw)?;
+        // `symlink_metadata`, not `metadata`: Go's `Lstat` refuses a link the
+        // listing let through rather than exporting what it points at.
+        let meta = std::fs::symlink_metadata(&path).map_err(store_io_refusal)?;
+        if !meta.is_file() {
+            return Err(SessionTreeRefusal::NotRegular);
+        }
+        let spelled = path.to_string_lossy();
+        let loaded = load_session(&spelled).map_err(store_io_refusal)?;
+        let bytes = if loaded.composition().is_some() {
+            export_native_archive(&spelled).map_err(store_io_refusal)?
+        } else {
+            std::fs::read(&path).map_err(store_io_refusal)?
+        };
+        let base = path.file_name().unwrap_or_default();
+        let stem = session_stem(Path::new(base));
+        Ok(ExportedSession {
+            name: stem
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            content: String::from_utf8_lossy(&bytes).into_owned(),
+        })
+    }
+
     /// The listed path a client path resolves to: trimmed, absolutised, a
     /// transcript name, and one the hub lists. Go applies the last two
     /// checks here and only the name check to the archive verb.
@@ -168,6 +211,12 @@ fn store_refusal(err: BranchMetaError) -> SessionTreeRefusal {
 }
 
 fn lineage_refusal(err: LineageArchiveError) -> SessionTreeRefusal {
+    SessionTreeRefusal::Store(err.to_string())
+}
+
+/// A read the store or the filesystem refused. Go answers each of these with
+/// `writeErr`; the variant is what the caller branches on, not this text.
+fn store_io_refusal<E: std::fmt::Display>(err: E) -> SessionTreeRefusal {
     SessionTreeRefusal::Store(err.to_string())
 }
 

@@ -273,6 +273,11 @@ pub enum SessionTreeRefusal {
     /// workspace, so nothing here vouches for writing it (Go
     /// `session.outside_workspace`).
     OutsideWorkspace,
+    /// The listed name is not a regular file — Go's `Lstat` arm of
+    /// `exportSession`, which the same code carries with a different
+    /// sentence. Kept as its own variant because the hub knows which one it
+    /// hit.
+    NotRegular,
     /// A runtime still holds the session and the hub cannot prove its turn
     /// is idle, so archiving would race a live writer (Go `session.running`).
     Running { runtime: String },
@@ -330,6 +335,9 @@ impl fmt::Display for SessionTreeRefusal {
         match self {
             SessionTreeRefusal::BadPath => f.write_str("the session path could not be resolved"),
             SessionTreeRefusal::OutsideWorkspace => f.write_str("path outside a known workspace"),
+            SessionTreeRefusal::NotRegular => {
+                f.write_str("session export requires a regular transcript")
+            }
             SessionTreeRefusal::Running { runtime } => {
                 write!(f, "runtime {runtime} is running; stop it first")
             }
