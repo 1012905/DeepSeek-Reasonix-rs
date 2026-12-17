@@ -242,9 +242,13 @@ const pickClaims = (next: Claims) => {
     <div v-if="ask.error.value" class="why" role="alert">{{ ask.error.value }}</div>
 
     <SettingRow id="turn-narration" :title="t('settings.narration_between_tool_calls')" :desc="t('settings.say_what_a_step_did')">
-      <div class="seg" data-text="true" role="radiogroup" :aria-label="t('settings.narration_between_tool_calls')">
+      <!-- A read that came back refused says so, the way every other row on this
+           page does: greyed-out buttons over a default the kernel never gave read
+           as a setting that is merely switched off. -->
+      <div v-if="!narration.state.value" class="empty">{{ t("settings.could_not_read_the_narration") }}</div>
+      <div v-else class="seg" data-text="true" role="radiogroup" :aria-label="t('settings.narration_between_tool_calls')">
         <button v-for="opt in NARRATION_OPTIONS" :key="opt.id" type="button" role="radio" data-action="chrome.turn-narration"
-          :data-value="opt.id" :aria-checked="narrationLevel === opt.id" :disabled="narration.state.value === null"
+          :data-value="opt.id" :aria-checked="narrationLevel === opt.id" :disabled="narration.busy.value"
           @click="pickNarration(opt.id)">
           {{ t(opt.label) }}
         </button>
