@@ -257,6 +257,8 @@ jobs:
             -ignore 'label "ubuntu-22.04-arm" is unknown' \
             .github/workflows/studio-tauri.yml \
             .github/workflows/release-studio-tauri.yml \
+            .github/workflows/tui.yml \
+            .github/workflows/release-tui.yml \
             .github/workflows/deploy-remote.yml \
             .github/workflows/ci.yml \
             .github/workflows/coverage.yml \
