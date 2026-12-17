@@ -187,6 +187,11 @@ pub const REWIND_WORKSPACE_TOKEN_MISMATCH: &str = "rewind.workspace_token_mismat
 pub const REWIND_FILE_CONFLICTS: &str = "rewind.file_conflicts";
 pub const REWIND_PLAN_DISABLED: &str = "rewind.plan_disabled";
 
+/// The runtime holds no checkpoint store, so no plan can be previewed at all
+/// (Go `PrepareRewind`'s `checkpoints unavailable`, which reaches the client as
+/// a plain-text 500). The busy arm needs no new code: `busy.session_running`.
+pub const REWIND_CHECKPOINTS_UNAVAILABLE: &str = "rewind.checkpoints_unavailable";
+
 /// The pending-queue family (`serve/inbox.go` `writeInboxError`). One row per
 /// condition the store names; the shell holds a sentence for each but the last
 /// two, which have no Go table row and answer with this kernel's English.

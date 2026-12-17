@@ -24,6 +24,21 @@ use reasonix_state::sessionstore::Session;
 use crate::recovery_applier::SessionRewindApplier;
 use crate::seams::RewindSaveSeam;
 
+/// Why a turn-scoped preview was refused before any plan was built (Go
+/// `PrepareRewind`'s gate arms). Go hands these to `writeErr`, which reaches
+/// the client as an untranslated plain-text 500; here each arm carries an
+/// identity because a caller must tell a busy runtime from an uncheckpointed
+/// one. `Store::prepare_rewind` is infallible — its own failures are plan
+/// fields (`can_files`, `disabled_reason`, `conflicts`), not refusals.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RewindPrepareRefusal {
+    /// The runtime holds no checkpoint handle (Go: `checkpoints unavailable`).
+    CheckpointsUnavailable,
+    /// A turn owns the session, so no boundary is stable to preview (Go:
+    /// `errTurnRunningRotation`, wording "cannot rewind while a turn is running").
+    TurnRunning,
+}
+
 /// Why a prepared plan was refused at the controller boundary. The identity
 /// is the variant, never a sentence (Go's typed admission errors).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

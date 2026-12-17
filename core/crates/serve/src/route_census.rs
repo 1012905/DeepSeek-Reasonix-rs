@@ -574,6 +574,11 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["POST"],
         path: "/rewind/commit",
     },
+    CensusEntry {
+        family: "commands",
+        methods: &["POST"],
+        path: "/rewind/prepare",
+    },
     // runtime status snapshot (routes.go:89)
     CensusEntry {
         family: "status",
@@ -791,13 +796,13 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: twenty-one families, one hundred twenty-three
+        // The matrix this wave freezes: twenty-one families, one hundred twenty-four
         // mounted registrations. New families land here as their runtime slices do.
         assert_eq!(
             counts,
             vec![
                 ("boundary", 4),
-                ("commands", 6),
+                ("commands", 7),
                 ("events", 2),
                 ("history", 3),
                 ("hooks", 2),
@@ -934,6 +939,12 @@ mod tests {
                 crate::commands::command_routes(None),
                 Method::GET,
                 "/rewind/commit",
+            ),
+            (
+                "commands",
+                crate::commands::command_routes(None),
+                Method::GET,
+                "/rewind/prepare",
             ),
             (
                 "inbox",

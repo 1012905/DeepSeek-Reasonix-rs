@@ -6,15 +6,16 @@
 
 use std::sync::Arc;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 
-use reasonix_session::rewind::RewindCommitRefusal;
+use reasonix_session::rewind::{RewindCommitRefusal, RewindPrepareRefusal};
 use reasonix_session::turns::TurnController;
+use reasonix_state::checkpoint::{RewindPlan, RewindScope};
 
 use crate::refuse::{Reason, refuse_response};
 
@@ -46,6 +47,10 @@ pub(crate) fn command_routes(ctrl: Option<Arc<TurnController>>) -> axum::Router 
         .route(
             "/rewind/commit",
             axum::routing::post(runtime_rewind_commit).fallback(wrong_method),
+        )
+        .route(
+            "/rewind/prepare",
+            axum::routing::post(runtime_rewind_prepare).fallback(wrong_method),
         )
         .with_state(ctrl)
 }
@@ -107,6 +112,37 @@ struct AnswerBody {
 struct RewindCommitBody {
     #[serde(rename = "planId")]
     plan_id: String,
+}
+
+/// POST /rewind/prepare's body (serve `rewind.go:29-32`). `turn` is an `Option`
+/// because Go's decoder reads a JSON null as the zero turn, which a bare
+/// `i64` would refuse.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct RewindPrepareBody {
+    turn: Option<i64>,
+    scope: String,
+}
+
+/// Go `rewindScope` (rewind.go:18-26): an unknown or absent name means `both`,
+/// the fold the single-shot endpoint has always made — never a refusal.
+fn rewind_scope(name: &str) -> RewindScope {
+    match name {
+        "code" => RewindScope::Code,
+        "conversation" => RewindScope::Conversation,
+        _ => RewindScope::Both,
+    }
+}
+
+/// The prepare envelope (Go `rewind.go:42-45`): the plan embedded, so its
+/// fields stay at the top level, plus the one key the plan itself does not
+/// carry. `/rewind/file/prepare` answers the bare plan and must not gain this.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RewindPrepareResponse {
+    #[serde(flatten)]
+    plan: RewindPlan,
+    requires_confirmation: bool,
 }
 
 /// Reads the first JSON value out of the body, tolerating unknown fields and
@@ -330,6 +366,58 @@ pub(crate) async fn runtime_rewind_commit(
     }
 }
 
+/// Go `s.rewindPrepare` (rewind.go:28-46): the preview a rewind card shows
+/// before it commits. A body that did not read or a negative turn share Go's
+/// one refusal; each controller refusal carries its own code instead of the
+/// plain-text 500 Go's `writeErr` produces.
+pub(crate) async fn runtime_rewind_prepare(
+    State(ctrl): State<Option<Arc<TurnController>>>,
+    request: axum::extract::Request<Body>,
+) -> Response {
+    let Some(ctrl) = ctrl else {
+        return not_in_this_build("rewind orchestration is not part of this build");
+    };
+    let raw = match axum::body::to_bytes(request.into_body(), crate::refuse::BODY_LIMIT).await {
+        Ok(raw) => raw,
+        Err(_) => return crate::refuse::missing_field("turn"),
+    };
+    let body: RewindPrepareBody = match parse_body(&raw) {
+        Some(body) => body,
+        None => return crate::refuse::missing_field("turn"),
+    };
+    let turn = body.turn.unwrap_or_default();
+    if turn < 0 {
+        return crate::refuse::missing_field("turn");
+    }
+    match ctrl.rewind_prepare(turn, rewind_scope(&body.scope)) {
+        Ok(plan) => {
+            let requires_confirmation = plan.requires_confirmation();
+            crate::router::write_json(&RewindPrepareResponse {
+                plan,
+                requires_confirmation,
+            })
+        }
+        Err(refusal) => rewind_prepare_refusal(refusal),
+    }
+}
+
+/// Go has no identity for either arm (`rewindFail`'s `fmt.Errorf` reaches
+/// `writeErr`, i.e. a plain-text 500). A busy session is the condition the
+/// shell already phrases as `busy.session_running`, so it reuses that code
+/// rather than minting one the frontend can only render generically.
+fn rewind_prepare_refusal(refusal: RewindPrepareRefusal) -> Response {
+    match refusal {
+        RewindPrepareRefusal::TurnRunning => crate::refuse::session_busy(),
+        RewindPrepareRefusal::CheckpointsUnavailable => refuse_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &Reason::new(
+                crate::refuse::REWIND_CHECKPOINTS_UNAVAILABLE,
+                "this session has no checkpoint store to rewind",
+            ),
+        ),
+    }
+}
+
 fn rewind_refusal(refusal: RewindCommitRefusal) -> Response {
     let (status, code, message) = match refusal {
         RewindCommitRefusal::UnknownOrExpiredPlan => (
@@ -384,6 +472,7 @@ mod tests {
     use reasonix_provider::config::{ClientConfig, build_client};
     use reasonix_session::turns::TurnControllerParts;
     use reasonix_tools::Registry;
+    use std::path::Path;
 
     /// A controller over a client pointed at a closed port: admission and
     /// the shape refusals never reach a provider, and a spawned turn fails
@@ -717,5 +806,268 @@ mod tests {
         let response = rewind_refusal(RewindCommitRefusal::Other("boom".to_owned()));
         assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(text_of(response).await, "boom\n");
+    }
+
+    /// Drives the production `command_routes` mount rather than the local
+    /// helper, so passing here proves the registration exists.
+    async fn drive_mounted(
+        ctrl: Option<Arc<TurnController>>,
+        method: axum::http::Method,
+        path: &str,
+        raw: &[u8],
+    ) -> Response {
+        let request = axum::extract::Request::builder()
+            .method(method)
+            .uri(path)
+            .header(axum::http::header::CONTENT_TYPE, "application/json")
+            .body(Body::from(raw.to_vec()))
+            .unwrap();
+        use tower::ServiceExt as _;
+        command_routes(ctrl)
+            .oneshot(request)
+            .await
+            .expect("router call")
+    }
+
+    fn live_mode() -> u32 {
+        #[cfg(windows)]
+        {
+            0o666
+        }
+        #[cfg(not(windows))]
+        {
+            0o644
+        }
+    }
+
+    fn controller_over(root: &Path, session_dir: &Path) -> Arc<TurnController> {
+        TurnController::new(TurnControllerParts {
+            config: AgentConfig::default(),
+            provider: Arc::new(
+                build_client(&ClientConfig::new("t", "http://127.0.0.1:1", "m")).expect("client"),
+            ),
+            registry: Arc::new(Registry::new()),
+            sink: Arc::new(BlackHole),
+            workspace_root: root.to_string_lossy().into_owned(),
+            session_dir: session_dir.to_string_lossy().into_owned(),
+            label: "t".to_owned(),
+            approval: None,
+            policy: reasonix_agent::approval::Policy::default(),
+            memory: None,
+        })
+    }
+
+    /// A runtime whose checkpoint store was loaded from disk with one
+    /// partial-coverage turn over a file that has not moved since capture, so
+    /// the plan is restorable and still reports a gap.
+    fn partial_coverage_runtime() -> (tempfile::TempDir, Arc<TurnController>) {
+        use reasonix_state::checkpoint::{
+            Checkpoint, Coverage, CoverageGap, FileSnap, GAP_BASH_SIDE_EFFECT, SCHEMA_V2, digest,
+        };
+        let temp = tempfile::tempdir().expect("temp dir");
+        let root = temp.path().join("work");
+        let session = temp.path().join("sess");
+        let ckpt = session.join("session.ckpt");
+        std::fs::create_dir_all(&ckpt).expect("checkpoint dir");
+        std::fs::create_dir_all(&root).expect("workspace root");
+        std::fs::write(root.join("a.txt"), "after").expect("seed file");
+        let captured = Checkpoint {
+            schema_version: SCHEMA_V2,
+            turn: 0,
+            msg_index: 4,
+            coverage: Coverage::Partial,
+            coverage_gaps: vec![CoverageGap::new(GAP_BASH_SIDE_EFFECT, "untracked write")],
+            files: vec![FileSnap {
+                path: "a.txt".to_owned(),
+                content: Some("before".to_owned()),
+                mode: live_mode(),
+                sha256: digest(b"before"),
+                after_sha256: digest(b"after"),
+                after_existed: Some(true),
+                after_mode: live_mode(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        std::fs::write(
+            ckpt.join("turn-0.json"),
+            serde_json::to_vec(&captured).expect("encode checkpoint"),
+        )
+        .expect("write checkpoint");
+        let ctrl = controller_over(&root, &session);
+        assert!(
+            ctrl.checkpoint_store()
+                .is_some_and(|store| !store.bounds().is_empty()),
+            "the seeded checkpoint did not load"
+        );
+        (temp, ctrl)
+    }
+
+    #[tokio::test]
+    async fn rewind_prepare_answers_the_flattened_plan_plus_the_confirmation_key() {
+        let (_temp, ctrl) = partial_coverage_runtime();
+        let (status, json) = envelope_of(
+            drive_mounted(
+                Some(ctrl),
+                axum::http::Method::POST,
+                "/rewind/prepare",
+                br#"{"turn":0,"scope":"code"}"#,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(
+            json.get("plan").is_none(),
+            "Go embeds the plan; its fields stay at the top level"
+        );
+        for key in [
+            "planId",
+            "turn",
+            "scope",
+            "coverage",
+            "canFiles",
+            "canConversation",
+            "fileCount",
+            "files",
+            "coverageGaps",
+            "sessionRevision",
+            "hasBoundary",
+            "boundaryIndex",
+            "workspaceToken",
+            "createdAt",
+            "requiresConfirmation",
+        ] {
+            assert!(json.get(key).is_some(), "envelope is missing {key}");
+        }
+        assert_eq!(json["turn"], 0);
+        assert_eq!(json["fileCount"], 1);
+        assert_eq!(json["coverage"], "partial");
+        assert_eq!(json["canFiles"], true);
+        assert_eq!(json["hasBoundary"], true);
+        assert_eq!(json["boundaryIndex"], 4);
+        assert_eq!(
+            json["requiresConfirmation"], true,
+            "a restorable plan with partial coverage is the case the flag names"
+        );
+    }
+
+    #[tokio::test]
+    async fn rewind_confirmation_flag_is_absent_from_the_plan_only_route() {
+        // `/rewind/file/prepare` is not mounted here; the envelope key belongs to
+        // this route alone, so the predicate must not have leaked onto the type.
+        let value = serde_json::to_value(reasonix_state::checkpoint::RewindPlan::default())
+            .expect("plan encodes");
+        assert!(
+            value.get("requiresConfirmation").is_none(),
+            "the flag is an envelope field, never a plan field"
+        );
+    }
+
+    #[tokio::test]
+    async fn rewind_prepare_folds_an_unknown_scope_to_both_and_downgrades_it() {
+        let ctrl = dead_controller();
+        let (status, json) = envelope_of(
+            drive_mounted(
+                Some(ctrl),
+                axum::http::Method::POST,
+                "/rewind/prepare",
+                br#"{"turn":4,"scope":"everything"}"#,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            json["scope"], 2,
+            "unrecognised names mean both, never a refusal"
+        );
+        assert_eq!(json["canConversation"], false);
+        assert_eq!(
+            json["canFiles"], false,
+            "the controller's both-scope downgrade clears file restore"
+        );
+        assert_eq!(json["disabledReason"], "conversation boundary unavailable");
+        assert_eq!(json["requiresConfirmation"], false);
+    }
+
+    #[tokio::test]
+    async fn rewind_prepare_shares_one_refusal_between_a_bad_body_and_a_negative_turn() {
+        for raw in [br#"{"turn":-1}"#.as_slice(), br#"not json"#.as_slice()] {
+            let (status, json) = envelope_of(
+                drive_mounted(
+                    Some(dead_controller()),
+                    axum::http::Method::POST,
+                    "/rewind/prepare",
+                    raw,
+                )
+                .await,
+            )
+            .await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "body {raw:?}");
+            assert_eq!(json["code"], crate::refuse::MISSING_FIELD);
+            assert_eq!(json["params"]["field"], "turn");
+        }
+        // Go's decoder leaves an absent turn at zero, so this is a plan, not a 400.
+        let (status, json) = envelope_of(
+            drive_mounted(
+                Some(dead_controller()),
+                axum::http::Method::POST,
+                "/rewind/prepare",
+                br#"{"scope":"conversation"}"#,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(json["turn"], 0);
+        assert_eq!(json["scope"], 1);
+    }
+
+    #[tokio::test]
+    async fn rewind_prepare_refuses_a_method_the_shell_never_drives() {
+        let (status, json) = envelope_of(
+            drive_mounted(
+                Some(dead_controller()),
+                axum::http::Method::GET,
+                "/rewind/prepare",
+                b"",
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+        assert_eq!(json["code"], crate::refuse::METHOD_NOT_ALLOWED);
+    }
+
+    #[tokio::test]
+    async fn rewind_prepare_without_a_controller_refuses_exactly_like_commit() {
+        let prepare = drive_mounted(None, axum::http::Method::POST, "/rewind/prepare", b"{}").await;
+        let commit = drive_mounted(None, axum::http::Method::POST, "/rewind/commit", b"{}").await;
+        assert_eq!(prepare.status(), commit.status());
+        assert_eq!(text_of(prepare).await, text_of(commit).await);
+    }
+
+    #[tokio::test]
+    async fn rewind_prepare_refusal_maps_each_identity_to_its_code() {
+        let response = rewind_prepare_refusal(RewindPrepareRefusal::TurnRunning);
+        let (status, json) = envelope_of(response).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(json["code"], crate::refuse::SESSION_BUSY);
+
+        let response = rewind_prepare_refusal(RewindPrepareRefusal::CheckpointsUnavailable);
+        let (status, json) = envelope_of(response).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(json["code"], crate::refuse::REWIND_CHECKPOINTS_UNAVAILABLE);
+    }
+
+    #[test]
+    fn rewind_scope_names_fold_the_way_go_folds_them() {
+        use reasonix_state::checkpoint::RewindScope;
+        assert_eq!(rewind_scope("code"), RewindScope::Code);
+        assert_eq!(rewind_scope("conversation"), RewindScope::Conversation);
+        assert_eq!(rewind_scope("both"), RewindScope::Both);
+        assert_eq!(rewind_scope(""), RewindScope::Both);
+        assert_eq!(rewind_scope("Code"), RewindScope::Both);
     }
 }

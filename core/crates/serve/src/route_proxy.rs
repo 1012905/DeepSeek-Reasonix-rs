@@ -123,6 +123,7 @@ mod tests {
         "/approve",
         "/answer",
         "/rewind/commit",
+        "/rewind/prepare",
         "/status",
         "/todos",
         "/context",
