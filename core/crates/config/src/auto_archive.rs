@@ -95,7 +95,10 @@ mod tests {
             (0, DEFAULT_AUTO_ARCHIVE_DAYS),
             (1, 1),
             (bounds::AUTO_ARCHIVE_MAX_DAYS, bounds::AUTO_ARCHIVE_MAX_DAYS),
-            (bounds::AUTO_ARCHIVE_MAX_DAYS + 1, bounds::AUTO_ARCHIVE_MAX_DAYS),
+            (
+                bounds::AUTO_ARCHIVE_MAX_DAYS + 1,
+                bounds::AUTO_ARCHIVE_MAX_DAYS,
+            ),
             (213_504, bounds::AUTO_ARCHIVE_MAX_DAYS),
             (i64::MAX, bounds::AUTO_ARCHIVE_MAX_DAYS),
         ] {

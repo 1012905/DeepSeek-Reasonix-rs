@@ -124,7 +124,10 @@ async fn call(app: &Router, method: Method, path: &str, raw: &str) -> (StatusCod
     let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
         .await
         .expect("body");
-    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
 }
 
 /// A conversation the sweep finds idle: one record and an epoch mtime. The
@@ -179,7 +182,10 @@ async fn the_read_answers_the_users_resolved_section_field_for_field() {
     assert_eq!(body["enabled"], Value::Bool(true));
     assert_eq!(body["days"], Value::from(14));
     assert_eq!(body["defaultDays"], Value::from(30));
-    assert_eq!(body["path"], Value::String(surface.config.display().to_string()));
+    assert_eq!(
+        body["path"],
+        Value::String(surface.config.display().to_string())
+    );
     assert_eq!(
         body.as_object().expect("an object").len(),
         4,
@@ -255,7 +261,10 @@ async fn a_period_the_section_refuses_answers_the_typed_refusal_and_writes_nothi
         )
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "days {days}");
-        assert_eq!(body["code"], Value::String(AUTO_ARCHIVE_OUT_OF_RANGE.into()));
+        assert_eq!(
+            body["code"],
+            Value::String(AUTO_ARCHIVE_OUT_OF_RANGE.into())
+        );
         assert_eq!(
             config_text(&surface),
             before,
@@ -288,7 +297,11 @@ async fn the_pane_refuses_a_method_it_does_not_serve() {
     for method in [Method::PUT, Method::DELETE, Method::PATCH] {
         let (status, body) = call(&surface.app, method.clone(), "/auto-archive", "").await;
         assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{method}");
-        assert_eq!(body["code"], Value::String(METHOD_NOT_ALLOWED.into()), "{method}");
+        assert_eq!(
+            body["code"],
+            Value::String(METHOD_NOT_ALLOWED.into()),
+            "{method}"
+        );
     }
 }
 
@@ -434,9 +447,7 @@ async fn each_refusal_identity_maps_to_its_own_code() {
 }
 
 /// A refusal read back as its status, its dotted code, and its detail.
-async fn reason(
-    response: axum::response::Response,
-) -> (StatusCode, String, Value) {
+async fn reason(response: axum::response::Response) -> (StatusCode, String, Value) {
     let status = response.status();
     let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
         .await

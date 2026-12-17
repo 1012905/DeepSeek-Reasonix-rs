@@ -7,9 +7,9 @@
 
 #![forbid(unsafe_code)]
 
-pub(crate) mod auto_archive;
 pub mod appearance;
 pub mod auth;
+pub(crate) mod auto_archive;
 pub mod balance;
 pub mod bind;
 pub mod boot;
