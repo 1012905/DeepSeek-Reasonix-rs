@@ -349,6 +349,7 @@ pub(crate) fn build_router_with_auth(
     routes = routes.merge(crate::machine::machine_routes());
     routes = routes.merge(crate::studio_logs::studio_logs_routes());
     routes = routes.merge(crate::usage::usage_routes());
+    routes = routes.merge(crate::remote::remote_routes());
 
     if state.updater.is_some() {
         routes = routes.merge(crate::updater::routes::updater_routes());

@@ -41,6 +41,7 @@ pub mod providers;
 pub mod reach;
 pub mod readmodels;
 pub mod refuse;
+pub(crate) mod remote;
 pub mod route_census;
 pub mod route_proxy;
 pub mod router;

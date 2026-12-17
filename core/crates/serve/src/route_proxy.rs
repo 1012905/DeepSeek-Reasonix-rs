@@ -173,6 +173,21 @@ mod tests {
         // Machine-level usage reads (usage.go).
         "/usage",
         "/usage/upload",
+        // Remote panes (hub.go:560-572, remote_session_flags.go:9-12): mounted,
+        // and every verb answers the unconfigured-arm refusal.
+        "/remotes",
+        "/remotes/candidates",
+        "/remotes/{host}/dirs",
+        "/remotes/{host}/probe",
+        "/remotes/{host}/workspaces",
+        "/remotes/{host}/workspaces/remove",
+        "/remotes/{host}/place",
+        "/remotes/{host}/sessions/archive",
+        "/remotes/{host}/sessions/pin",
+        "/remotes/{host}/sessions/remove",
+        "/remotes/{host}/sessions/viewed",
+        "/remotes/remove",
+        "/remotes/open",
     ];
 
     /// Proxy prefixes frozen stale by contract §6 / §8.1: no kernel route in
@@ -376,9 +391,17 @@ mod tests {
             vec!["/rt/{id}/", "/rt/{id}/{*rest}"],
             "only the /rt dispatch patterns may sit under /rt"
         );
+        // A segment-bound compare, not a prefix one: `/remotes` is a kernel
+        // family and `/remote` is the host's relay surface, and the two share
+        // their first seven characters.
         for special in ["/pair", "/remote"] {
+            let under = |route: &str| {
+                route
+                    .strip_prefix(special)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+            };
             assert!(
-                !kernel.iter().any(|route| route.starts_with(special)),
+                !kernel.iter().any(|route| under(route)),
                 "non-kernel prefix {special} reached a registered kernel route"
             );
         }

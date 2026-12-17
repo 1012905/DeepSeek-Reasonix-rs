@@ -291,6 +291,10 @@ pub const MCP_ACTIVATION_FAILED: &str = "mcp.activation_failed";
 pub const MCP_MANAGED_BY_PACKAGE: &str = "mcp.managed_by_package";
 pub const MCP_ALREADY_CONFIGURED: &str = "mcp.already_configured";
 
+/// The `/remotes*` family (hub.go:560-572): this kernel wires no remote
+/// manager, so every verb answers the gate Go's unconfigured build answers.
+pub const REMOTE_NOT_AVAILABLE: &str = "remote.not_available";
+
 /// `decodeBody` caps bodies at 64KiB (refuse_common.go:94) with real
 /// truncation semantics: the stream is read up to the cap and anything past
 /// it refuses, whatever Content-Length claimed.
@@ -504,6 +508,19 @@ pub fn bad_body() -> Response {
     refuse_response(
         StatusCode::BAD_REQUEST,
         &Reason::new(BAD_BODY, "the request body could not be read"),
+    )
+}
+
+/// Go `refuseNoRemote` (remote_book.go:406-409): the one answer of every
+/// gate-first handler in the remote family, so the status is decided here and
+/// never repeated at a mount.
+pub fn no_remote() -> Response {
+    refuse_response(
+        StatusCode::NOT_IMPLEMENTED,
+        &Reason::new(
+            REMOTE_NOT_AVAILABLE,
+            "this kernel does not open panes on other machines",
+        ),
     )
 }
 
