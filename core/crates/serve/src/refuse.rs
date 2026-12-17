@@ -227,6 +227,14 @@ pub const HOOKS_SAVE_FAILED: &str = "hooks.save_failed";
 pub const MEMORY_DIRECTORY_UNREADABLE: &str = "memory.directory_unreadable";
 pub const MEMORY_FACT_UNREADABLE: &str = "memory.fact_unreadable";
 
+/// Skill removal family (`serve/skill_remove.go:53-66`): the pane was shown a
+/// skill this build will not delete. Go's fourth arm, `skill.other_project`, has
+/// no producer here because no root this runtime is not opened on resolves (see
+/// the HOST-066 root lane), so nothing sends a code the kernel cannot answer.
+pub const SKILL_NOT_REMOVABLE: &str = "skill.not_removable";
+pub const SKILL_CHANGED: &str = "skill.changed";
+pub const SKILL_REMOVE_FAILED: &str = "skill.remove_failed";
+
 /// Theme pack identities (themes.go): a name that cannot address a pack, a
 /// pack this build cannot read, and a removal that did not happen. The two
 /// unported verbs say so by name instead of answering a shape that would read
@@ -536,6 +544,32 @@ pub fn activation_refusal(error: &ActivationError) -> Response {
             StatusCode::CONFLICT,
             &Reason::unparsed_config(path, &error.to_string())
                 .with_param("line", Value::from(*line)),
+        ),
+    }
+}
+
+/// The removal writer's classes, projected from the producer's typed error and
+/// never re-derived from its sentence: a skill that is not the user's own and one
+/// that moved under the listing are different answers a pane acts on differently,
+/// and only the writer knows which file it tried to delete.
+pub fn skill_removal(error: &reasonix_ext::skill::RemovalError) -> Response {
+    use reasonix_ext::skill::RemovalError;
+    match error {
+        // Go passes the sentinel's own text (`err.Error()`) with no params.
+        RemovalError::NotRemovable | RemovalError::Changed => {
+            let code = if matches!(error, RemovalError::NotRemovable) {
+                SKILL_NOT_REMOVABLE
+            } else {
+                SKILL_CHANGED
+            };
+            refuse_response(StatusCode::CONFLICT, &Reason::new(code, error.to_string()))
+        }
+        RemovalError::NotFound { name } => not_found("skill", name),
+        // Go sends `err.Error()` for both the message and `params.detail`, and its
+        // own text names the path that failed, so the shell can say what went.
+        RemovalError::Io { .. } => refuse_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &Reason::with_detail(SKILL_REMOVE_FAILED, error.to_string()),
         ),
     }
 }

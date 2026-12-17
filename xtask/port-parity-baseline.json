@@ -143,7 +143,6 @@
     "/skills",
     "/skills/:param/update/apply",
     "/skills/:param/update/plan",
-    "/skills/remove",
     "/storage",
     "/storage/move",
     "/storage/plan",
