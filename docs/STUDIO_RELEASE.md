@@ -191,11 +191,14 @@ artifact names by `scripts/studio-update-manifest.mjs`; the running kernel resol
 the same keys (`core/crates/serve/src/updater/manifest.rs`). The key is the binary's own architecture,
 not the machine's.
 
-- Each key names exactly one artifact, and the manifest script picks it by the name's platform suffix,
-  so read the published URLs rather than assuming which of a leg's bundles won: the catalog for
-  `studio-v1.0.0-alpha.6` names the macOS `.zip`, the Windows `-installer.exe`, and the `.rpm`. The
-  `-bootstrap.exe` carries the same Windows suffix and rides the same signing loop, so a Windows entry
-  naming it is a wrong manifest, not a different channel.
+- Each key names exactly one artifact, and the script pairs key to file through a written table rather
+  than a platform-suffix match: a leg ships several bundles under one suffix, so a suffix match would
+  let directory order decide what every client on that platform downloads.
+- The table names what `studio-v1.0.0-alpha.6` already served — the macOS `.zip`, the Windows
+  `-installer.exe`, the `.rpm`. A platform whose package is missing, or which two files answer, fails
+  the job rather than shipping a catalog that cannot update anyone on it.
+- The `-bootstrap.exe` carries the same Windows suffix and rides the same signing loop, so a Windows
+  entry naming it is a wrong manifest, not a different channel.
 - There is no `native_packages` map, no `deltas`, and no per-format key in this schema, so nothing here
   chooses a package manager for the client. A release with no entry for the running platform is refused
   as `update.no_package`.
