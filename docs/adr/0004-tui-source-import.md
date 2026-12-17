@@ -41,7 +41,7 @@ members under `crates/`, `exclude = ["adapters"]`, and
 | `tui/rikka/` | the terminal product's own source, an independent Cargo workspace | this ADR |
 
 The upstream tree was imported verbatim, preserving relative paths: 1475 files,
-12,575,094 bytes, each stored blob equal to the upstream git blob SHA-1. No
+12,575,270 bytes (summed from this tree's blobs), each stored blob equal to the upstream git blob SHA-1. No
 upstream file was renamed, merged, edited or dropped, and no directory was
 pruned. `tui/rikka/LICENSE` is upstream's MIT text as shipped.
 
@@ -64,16 +64,30 @@ files under `tools/`. These two files are the only deviation from upstream bytes
 in the imported tree.
 
 No path dependency inside the imported workspace carries a version requirement,
-so the bump needs no companion edit in the 21 member manifests. The follow-up
-that confirms the 21 hand-moved lock lines equal what cargo computes is
-`cd tui/rikka && cargo update --workspace --locked`; it was not run here, because
-resolving 400 third-party packages is outside this lane.
+so the bump needs no companion edit in the 21 member manifests.
 
-`cargo xtask release` reads the root `Cargo.toml`, the three `gui/desktop-tauri`
-mirrors and `release-notes/studio/`. It never reads `tui/`, so `1.0.0-alpha.1` is
-a number no gate holds to yet; giving the release gate a second frontend line is
-open work. `cargo xtask deps --check` reports 20 manifests and 58 internal edges
-on this commit, unchanged by the import.
+The lock was then confirmed against the manifests rather than assumed:
+`cargo metadata --locked --format-version 1` in `tui/rikka` exits 0 and reports
+`1.0.0-alpha.1` for each of the 21 workspace members and for no other package,
+which is what `cargo update --workspace --locked` would have computed.
+
+The 400 third-party packages resolve; they are not built by any kernel lane.
+
+`cargo xtask release` reads the kernel root `Cargo.toml`, the three
+`gui/desktop-tauri` mirrors and `release-notes/studio/`, and now the same set for
+the terminal line: `tui/rikka/Cargo.toml` and `release-notes/tui/`.
+`1.0.0-alpha.1` is therefore a number a gate holds.
+
+The release pipeline is `.github/workflows/release-tui.yml`, which builds the
+workspace and the three adapters on Windows and Linux, packages them with
+`scripts/tui-dist.py`, and publishes one archive plus one sha256 sidecar per
+platform.
+
+`.github/workflows/tui.yml` runs the imported tree's own checks on
+`tui/rikka/**` changes, because upstream's workflows land inert here.
+
+`cargo xtask deps --check` reports 20 manifests and 58 internal edges on this
+commit, unchanged by the import: the terminal workspace is not in that graph.
 
 Nothing in the kernel builds, tests or reads `tui/rikka/`. It is not a member of
 the kernel workspace, is not a path dependency of any kernel crate, and appears
@@ -96,11 +110,22 @@ them:
 | `file-size` | 2 | 2 | 665 over 486 |
 
 The gate therefore fails on this commit, and the kernel's own files contribute
-nothing new. Two dispositions are open and neither is decided here: exempt the
-imported tree from the document rules the way `node_modules` and `vendor` are
-exempted, or record the imported debt with `cargo xtask lint --update` and hold
-the terminal lane to it. Widening a recorded budget needs the justification in
-the pull request either way.
+nothing new. The disposition taken is the first of the two that were open: the
+imported tree leaves the lint universe.
+
+`xtask/src/lint/rules.rs` names it in one constant, `FOREIGN_TREES`, applied
+before any rule collects a file, the way `node_modules` and `vendor` are already
+skipped.
+
+Measured on the same tree with the filter reverted, `cargo xtask lint` exits 1 on
+the counts above; with the filter in place it exits 0, and `cargo xtask deps
+--check` and `cargo xtask ports` are unchanged by it.
+
+No debt was recorded instead, because `cargo xtask lint --update` would have held
+the terminal lane to a ratchet written for the kernel's own prose conventions, and
+those are not the conventions this snapshot follows. The exemption is a scope
+statement, not a claim that the imported tree is clean: it is judged by its own
+repository's gates, which `.github/workflows/tui.yml` runs.
 
 The imported tree brings its own `.gitattributes`, and git resolves attributes
 from the deepest file. It therefore governs `tui/rikka/**` in place of the root
@@ -112,12 +137,20 @@ them under the same rules. No override was added, because
 `tui/rikka/.gitattributes` is itself one of the 1475 imported files and replacing
 it would break the verbatim property.
 
-Three dispositions follow from the shape of the tree and are recorded as gaps,
+Four dispositions follow from the shape of the tree and are recorded as gaps,
 not as decisions:
 
 - Upstream's four `.github/workflows/*.yml` files land inert. GitHub reads
   workflows only from the repository root, so `tui/rikka/.github/` is source
-  that no runner here will execute.
+  that no runner here will execute. `.github/workflows/tui.yml` covers its
+  `check` job on two of three platforms: no macOS leg, no
+  `--no-default-features` pass, and no smoke of the four lab binaries
+  (`render-gallery`, `input-lab`, `shell-repl`, `media-lab`) that upstream runs
+  beside `agent-tui`.
+- Upstream's `deny` job is not reproduced. `tui/rikka/deny.toml` ships with the
+  snapshot and states that tree's licence and advisory policy; the kernel runs
+  `cargo deny` against its own graph, which does not contain the terminal
+  workspace, so nothing here reads that file yet.
 - The upstream `.gitignore` at `tui/rikka/.gitignore` becomes live for our
   `git add` under that subtree, while none of the 1475 imported paths was
   ignored by our own rules at import time.

@@ -1,0 +1,124 @@
+name: TUI
+
+# The terminal frontend is an independent Cargo workspace imported at tui/rikka
+# (ADR 0004). Its own repository's workflows land inert here, because GitHub
+# reads workflow files only from the repository root, so this file is the kernel's
+# standing check that the imported tree still builds, tests and passes its own
+# gates. The Studio pipeline never reads tui/rikka; this one never reads core/.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'tui/rikka/**'
+      - '.github/workflows/tui.yml'
+  pull_request:
+    paths:
+      - 'tui/rikka/**'
+      - '.github/workflows/tui.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tui-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  MANIFEST: tui/rikka/Cargo.toml
+
+jobs:
+  check:
+    name: check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Format
+        run: cargo fmt --all --check --manifest-path "$MANIFEST"
+
+      - name: Clippy
+        run: cargo clippy --manifest-path "$MANIFEST" --workspace --all-targets --locked -- -D warnings
+
+      # The terminal's PTY tests spawn the mock adapter from target/debug, and
+      # cargo test does not link a binary no test asks for, so the workspace is
+      # built before its tests run.
+      - name: Build the workspace for the tests
+        run: cargo build --locked --manifest-path "$MANIFEST" --workspace
+
+      - name: Test
+        run: cargo test --manifest-path "$MANIFEST" --workspace --locked --no-fail-fast
+
+      # The workspace's own gates: the same three checks the imported ci.yml runs,
+      # so a snapshot bump is judged by the terminal product's rules and not only
+      # by ours.
+      - name: Workspace gates
+        working-directory: tui/rikka
+        run: |
+          set -euo pipefail
+          cargo run --locked -p xtask -- check
+          cargo run --locked -p xtask -- assets --check
+          cargo run --locked -p xtask -- schema --check
+
+      - name: Build the release binaries
+        run: cargo build --release --locked --manifest-path "$MANIFEST" --workspace
+
+      # --smoke starts the terminal against its mock adapter and exits; a build
+      # that cannot answer is not a release candidate.
+      - name: Smoke the terminal binary
+        run: |
+          set -euo pipefail
+          exe=""
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            exe=".exe"
+          fi
+          bin="tui/rikka/target/release/agent-tui$exe"
+          "$bin" --version
+          "$bin" --smoke
+
+  adapters:
+    name: build adapters (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "22"
+
+      - name: Build the TypeScript adapter
+        working-directory: tui/rikka/adapters/opencode-adapter
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run build
+
+      - name: Build the Rust adapters
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --manifest-path tui/rikka/adapters/acp2rsjp/Cargo.toml
+          cargo build --release --locked --manifest-path tui/rikka/adapters/reasonix-adapter/Cargo.toml
