@@ -1073,6 +1073,17 @@ pub(crate) const READY: &[ReadyPair] = &[
         reason: "where an installed copy came from, beside the row that cites it",
         fields: None,
     },
+    // The idle-archiving pane's read (HOST-076): `GET`/`POST /auto-archive`.
+    ReadyPair {
+        go_file: "internal/session/control/auto_archive.go",
+        go_type: "AutoArchiveSettings",
+        ts_file: BOUNDARY,
+        ts_type: "AutoArchiveSettings",
+        rust_file: "core/crates/serve/src/auto_archive.rs",
+        rust_type: "AutoArchiveSettings",
+        reason: "the pane's four keys, all of which the shell reads and sends",
+        fields: None,
+    },
 ];
 
 pub(crate) fn ready_count() -> usize {
@@ -1616,12 +1627,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "SessionRefSettings",
         ts_file: BOUNDARY,
         ts_type: "SessionRefSettings",
-    },
-    PendingRow {
-        go_file: "internal/session/control/auto_archive.go",
-        go_type: "AutoArchiveSettings",
-        ts_file: BOUNDARY,
-        ts_type: "AutoArchiveSettings",
     },
     PendingRow {
         go_file: "internal/frontend/serve/notifications.go",
