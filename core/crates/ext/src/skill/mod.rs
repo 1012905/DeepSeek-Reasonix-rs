@@ -12,10 +12,12 @@
 
 mod frontmatter;
 mod removal;
+mod source;
 
 pub use removal::{RemovalError, RemovalTarget, removable};
+pub use source::{SkillSource, SkillSources};
 
-use crate::adapters::SkillRecord;
+use crate::adapters::{SkillEntry, SkillRecord};
 use frontmatter::{Document, Value, raw_block, scan_lines, split_block, strict_bool};
 use reasonix_contract::skill_name::{is_valid_skill_name, resolve_skill_name, skill_name_key};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -244,6 +246,33 @@ impl SkillStore {
         let mut out: Vec<SkillRecord> = by_name.into_values().collect();
         out.sort_by(|a, b| a.name.cmp(&b.name));
         out
+    }
+
+    /// The management listing's rows: every discovered skill plus the two
+    /// write-side facts a record cannot answer — what uninstalling would delete,
+    /// and where an installed copy came from (Go `serve.skills`, :119-151).
+    pub fn entries(&self, sources: &SkillSources) -> Vec<SkillEntry> {
+        self.list()
+            .iter()
+            .map(|rec| self.entry(rec, sources))
+            .collect()
+    }
+
+    /// One row, including the removal target the store itself names (Go
+    /// `Controller.SkillRemoval`, control/skill.go:231-238).
+    pub fn entry(&self, rec: &SkillRecord, sources: &SkillSources) -> SkillEntry {
+        let mut row = SkillEntry::from_record(rec);
+        if removable(rec) {
+            match self.removal_target(rec) {
+                RemovalTarget::Folder(dir) => {
+                    row.removes = dir.to_string_lossy().into_owned();
+                    row.removes_folder = true;
+                }
+                RemovalTarget::File(file) => row.removes = file.to_string_lossy().into_owned(),
+            }
+        }
+        row.source = sources.of(rec);
+        row
     }
 
     /// The user-facing slash directory: one row per slash name, a skill the

@@ -1,6 +1,8 @@
-//! The skill write side: the activation switch (Go `serve/catalog.go`
-//! `skillEnabled`, registered at `routes.go:101`) and the removal route (Go
-//! `serve/skill_remove.go`), both durable writes the paired device may not make.
+//! The skill surface: the catalogue read (Go `serve.skills`, registered at
+//! `routes.go:100`), the activation switch (Go `serve/catalog.go` `skillEnabled`,
+//! registered at `routes.go:101`) and the removal route (Go
+//! `serve/skill_remove.go`), the last two being durable writes the paired device
+//! may not make.
 //!
 //! Nothing here re-projects the running session. Go's comment at
 //! `catalog.go:188-191` promises the flip is live in the session; this build has
@@ -15,7 +17,7 @@ use axum::Router;
 use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::post;
+use axum::routing::{get, post};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -57,10 +59,11 @@ struct SkillState {
     binding: RootEnv,
 }
 
-/// The skill family's two mounted verbs. Go registers the `/skills` read and the
-/// update pair beside them; those slices have not landed.
+/// The skill family's three mounted verbs. Go registers the skill update pair
+/// beside them; that slice has not landed.
 pub(crate) fn skill_routes(home: PathBuf, root: String, binding: RootEnv) -> Router {
     Router::new()
+        .route("/skills", get(skill_catalogue).fallback(wrong_method))
         .route(
             "/skills/enabled",
             post(skill_enabled).fallback(wrong_method),
@@ -75,6 +78,42 @@ pub(crate) fn skill_routes(home: PathBuf, root: String, binding: RootEnv) -> Rou
 
 async fn wrong_method() -> Response {
     refuse::method_not_allowed()
+}
+
+/// Go `serve.skills` (catalog.go:106-157): every discoverable skill, disabled
+/// ones included, plus the session-wide discovery switch. Go also carries
+/// `scope`, the capability-scope view of which project is answering; no Rust
+/// producer of that view exists yet, so the field is absent rather than invented
+/// — the shell declares it optional.
+async fn skill_catalogue(State(state): State<SkillState>, request: Request) -> Response {
+    let asked = request
+        .uri()
+        .query()
+        .and_then(|query| crate::auth::query_param(query, "root"))
+        .unwrap_or_default();
+    let asked = asked.trim().to_owned();
+    if !asked.is_empty() && asked != state.root {
+        return refuse::unknown_project(&asked);
+    }
+    match tokio::task::spawn_blocking(move || catalogue_blocking(&state)).await {
+        Ok(response) => response,
+        Err(error) => refuse_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &Reason::new(
+                refuse::ACTIVATION_UNAVAILABLE,
+                format!("the listing task ended: {error}"),
+            ),
+        ),
+    }
+}
+
+fn catalogue_blocking(state: &SkillState) -> Response {
+    let sources = reasonix_ext::skill::SkillSources::load(&state.home);
+    let skills = all_skill_store(state).entries(&sources);
+    write_json(&json!({
+        "implicit": !loaded(state).skills.disable_implicit_invocation,
+        "skills": skills,
+    }))
 }
 
 async fn skill_enabled(State(state): State<SkillState>, request: Request) -> Response {
@@ -236,13 +275,28 @@ const CONVENTION_DIRS: [&str; 4] = [".reasonix", ".agents", ".agent", ".claude"]
 /// Go `skill.SkillsDirname`.
 const SKILLS_DIRNAME: &str = "skills";
 
-/// The store `remove` reads, over the roots Go's controller store walks
+/// The store `remove` reads, filtered by what the config hides (Go's writer-side
+/// `SkillStore`, whose scan drops `skills.disabled_skills`).
+fn skill_store(state: &SkillState) -> reasonix_ext::skill::SkillStore {
+    let disabled = loaded(state).skills.disabled_skills;
+    skill_store_with(state, &disabled)
+}
+
+/// The store the catalogue lists through. Go keeps a second store whose scan
+/// ignores the hidden list (`allSkillStore`, boot/prompt.go) precisely so a
+/// management surface can re-enable what the config hid; the activation answer
+/// still reports the hidden skill as off, because `declared` reads the config.
+fn all_skill_store(state: &SkillState) -> reasonix_ext::skill::SkillStore {
+    skill_store_with(state, &[])
+}
+
+/// One root composition, over the roots Go's controller store walks
 /// (`Store.roots`, skill.go:431-478): the project's convention dirs, the config's
 /// custom paths — which the enabled plugin packages append to, so a package's
 /// skill is discovered and then refused as not the user's — the Reasonix home's
 /// skills dir, and the user home's convention dirs. `reasonix-ext` may not reach
 /// `reasonix-config` (xtask/src/deps.rs:96), so the composition lives here.
-fn skill_store(state: &SkillState) -> reasonix_ext::skill::SkillStore {
+fn skill_store_with(state: &SkillState, disabled: &[String]) -> reasonix_ext::skill::SkillStore {
     use reasonix_ext::skill::{SkillRoot, SkillScope};
     let mut config = loaded(state);
     let overlay =
@@ -299,12 +353,7 @@ fn skill_store(state: &SkillState) -> reasonix_ext::skill::SkillStore {
             add(dir, SkillScope::Global, convention == ".claude");
         }
     }
-    let names: Vec<&str> = config
-        .skills
-        .disabled_skills
-        .iter()
-        .map(|n| n.as_str())
-        .collect();
+    let names: Vec<&str> = disabled.iter().map(|n| n.as_str()).collect();
     reasonix_ext::skill::SkillStore::new(reasonix_ext::skill::SkillStoreOptions {
         roots,
         max_depth: config.skills.max_depth.max(0) as usize,

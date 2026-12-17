@@ -295,8 +295,13 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["POST"],
         path: "/mcp/follow",
     },
-    // catalog.go:192 and serve/skill_remove.go:14, registered at routes.go:101 and
-    // :102 — the catalogue read and the update pair stay pending.
+    // catalog.go:106 and :192 and serve/skill_remove.go:14, registered at
+    // routes.go:100-102 — the skill update pair stays pending.
+    CensusEntry {
+        family: "skills",
+        methods: &["GET"],
+        path: "/skills",
+    },
     CensusEntry {
         family: "skills",
         methods: &["POST"],
@@ -786,7 +791,7 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: twenty-one families, one hundred twenty-two
+        // The matrix this wave freezes: twenty-one families, one hundred twenty-three
         // mounted registrations. New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -805,7 +810,7 @@ mod tests {
                 ("providers", 10),
                 ("readmodels", 7),
                 ("sessions", 1),
-                ("skills", 2),
+                ("skills", 3),
                 ("status", 1),
                 ("tree", 10),
                 ("trust", 1),

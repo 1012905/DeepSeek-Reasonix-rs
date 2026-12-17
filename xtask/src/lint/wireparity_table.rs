@@ -1052,6 +1052,27 @@ pub(crate) const READY: &[ReadyPair] = &[
         reason: "the full replace behind adjudications_changed",
         fields: None,
     },
+    // The catalogue rows `GET /skills` answers with (HOST-069).
+    ReadyPair {
+        go_file: "internal/frontend/serve/catalog.go",
+        go_type: "skillEntry",
+        ts_file: SKILL,
+        ts_type: "SkillEntry",
+        rust_file: "core/crates/ext/src/adapters.rs",
+        rust_type: "SkillEntry",
+        reason: "one discoverable skill as the management pane reads it",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/frontend/serve/skill_source.go",
+        go_type: "skillSource",
+        ts_file: SKILL,
+        ts_type: "SkillSource",
+        rust_file: "core/crates/ext/src/skill/source.rs",
+        rust_type: "SkillSource",
+        reason: "where an installed copy came from, beside the row that cites it",
+        fields: None,
+    },
 ];
 
 pub(crate) fn ready_count() -> usize {
@@ -2405,15 +2426,11 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_type: "ShellSettings",
     },
     // tail: skill
-    // Rust has the row (ext/src/adapters.rs SkillEntry) but a `fields: None`
-    // comparison fails on removes/removesFolder/source, whose producers are the
-    // skill writer and the install-source sidecar. Promote with the /skills mount.
-    PendingRow {
-        go_file: "internal/frontend/serve/catalog.go",
-        go_type: "skillEntry",
-        ts_file: SKILL,
-        ts_type: "SkillEntry",
-    },
+    // `skillEntry` and `skillSource` moved to READY with the `GET /skills` mount:
+    // the removal writer (EXT-051) and the install-source sidecar (EXT-052) supply
+    // the three names that used to fail a whole-body comparison. The enclosing
+    // `SkillCatalog` declares no pair, so its `implicit` and `scope` halves stay
+    // HOST-069's ledger record rather than a wire comparison.
     PendingRow {
         go_file: "internal/ext/skillupdate/skillupdate.go",
         go_type: "Change",
@@ -2425,12 +2442,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "Plan",
         ts_file: SKILL,
         ts_type: "SkillUpdatePlan",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/skill_source.go",
-        go_type: "skillSource",
-        ts_file: SKILL,
-        ts_type: "SkillSource",
     },
     // tail: storage
     PendingRow {
