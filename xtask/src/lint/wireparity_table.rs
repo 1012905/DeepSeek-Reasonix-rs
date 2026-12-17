@@ -1104,6 +1104,17 @@ pub(crate) const READY: &[ReadyPair] = &[
         reason: "where an installed copy came from, beside the row that cites it",
         fields: None,
     },
+    // the network pane's read and save (GET|POST /network, hub_settings.go:31-32)
+    ReadyPair {
+        go_file: "internal/session/control/network.go",
+        go_type: "NetworkSettings",
+        ts_file: NETWORK,
+        ts_type: "NetworkSettings",
+        rust_file: "core/crates/config/src/network.rs",
+        rust_type: "NetworkSettings",
+        reason: "the proxy projection; the secret is `hasPassword`, never a field",
+        fields: None,
+    },
 ];
 
 pub(crate) fn ready_count() -> usize {
@@ -2293,13 +2304,9 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_file: MODEL,
         ts_type: "ModelPrice",
     },
-    // tail: network
-    PendingRow {
-        go_file: "internal/session/control/network.go",
-        go_type: "NetworkSettings",
-        ts_file: NETWORK,
-        ts_type: "NetworkSettings",
-    },
+    // tail: network — `NetworkSettings` moved to READY with the GET|POST /network
+    // mount; the probe pair stays pending because POST /network/diagnose is not
+    // mounted, so nothing on this side sends those bytes.
     PendingRow {
         go_file: "internal/base/netclient/diagnose.go",
         go_type: "Probe",

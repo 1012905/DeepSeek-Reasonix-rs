@@ -32,6 +32,7 @@ pub mod machine;
 pub mod machine_settings;
 pub mod mcp_routes;
 pub mod memory;
+pub(crate) mod network;
 pub mod page;
 pub mod password;
 pub mod plugin_routes;

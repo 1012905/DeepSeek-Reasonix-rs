@@ -192,8 +192,9 @@ pub use model::{BillingSection, Config, FRESH_CONFIG_VERSION, SystemPromptFileSo
 pub use mods::ModsSection;
 pub use mutator::MutatorError;
 pub use network::{
-    NetworkConfigError, NetworkProxySection, NetworkSection, NoProxyTable, ProxyMode, ProxyRoute,
-    ProxyScheme, ProxySpec, ProxyTarget, ProxyUrl, parse_proxy_url,
+    NetworkConfigError, NetworkProxySection, NetworkSection, NetworkSettings, NoProxyTable,
+    ProxyMode, ProxyRoute, ProxyScheme, ProxySpec, ProxyTarget, ProxyUrl, parse_proxy_url,
+    redact_proxy_url,
 };
 pub use notifications::{NotificationsSection, PhoneNotificationsSection};
 pub use observability::{ObservabilitySection, OtlpSection};

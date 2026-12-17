@@ -807,6 +807,20 @@ mod tests {
         }
     }
 
+    /// Go registers the proxy pane on the same machine-settings mux
+    /// (`hub_settings.go:31-32`) and names neither verb host-only, so the pane
+    /// reads and saves with the authority the window already has. The diagnose
+    /// verb is not mounted here at all, so it is classified by nothing.
+    #[test]
+    fn the_network_pane_stays_on_the_kernel_mux() {
+        for (method, path) in [(Method::GET, "/network"), (Method::POST, "/network")] {
+            assert!(
+                !host_only_route(&method, path) && !window_route(&method, path),
+                "{method} {path} belongs to the kernel mux, not a declared table"
+            );
+        }
+    }
+
     #[test]
     fn reach_marks_read_off_the_request() {
         let window = request(Method::GET, "/runtimes", None);

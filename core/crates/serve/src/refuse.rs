@@ -96,6 +96,9 @@ pub const CONFIG_UNAVAILABLE: &str = "settings.config_unavailable";
 /// The machine-settings families' own write failure (`settings.save_failed`);
 /// the per-feature families spell their own code instead.
 pub const SETTINGS_SAVE_FAILED: &str = "settings.save_failed";
+/// The network pane's own rejection (`serve/network.go:29-31`): a proxy that
+/// will not compose. The shell already phrases it (`i18n/kernel.ts:642`).
+pub const NETWORK_REJECTED: &str = "network.rejected";
 /// The pinned-currency pane's three arms (display_currency_settings.go:29-39):
 /// an unparseable mode, a runtime that no longer owns a live controller, and a
 /// write the file refused. The codes are the shell's i18n keys verbatim.
