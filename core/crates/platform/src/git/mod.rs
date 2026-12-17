@@ -17,6 +17,15 @@ mod env;
 mod repo;
 mod run;
 
+// The read-side families keep the Go package names they mirror (`gitstatus`,
+// `gitrepos`, …) so a caller reads `git::status::status` the way Go reads
+// `gitstatus.Status`.
+pub mod branches;
+pub mod commits;
+pub mod repos;
+pub mod status;
+pub mod summary;
+
 #[cfg(test)]
 mod tests;
 

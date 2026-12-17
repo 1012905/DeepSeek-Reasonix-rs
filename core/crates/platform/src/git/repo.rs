@@ -346,7 +346,7 @@ fn clean(path: &Path) -> PathBuf {
 
 /// Windows' `\\?\` device prefix is an artifact of the Win32 call, not part of
 /// the path git prints or a person reads.
-fn strip_verbatim(path: &Path) -> PathBuf {
+pub(crate) fn strip_verbatim(path: &Path) -> PathBuf {
     let text = path.to_string_lossy();
     if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
         return PathBuf::from(format!(r"\\{rest}"));
@@ -375,7 +375,7 @@ fn within(root: &str, dir: &str) -> bool {
     text.is_empty() || (text != ".." && !text.starts_with("../") && !text.starts_with("..\\"))
 }
 
-fn real_path(path: &str) -> Option<PathBuf> {
+pub(crate) fn real_path(path: &str) -> Option<PathBuf> {
     let cleaned = clean(Path::new(path));
     std::fs::canonicalize(&cleaned)
         .map(|real| clean(&strip_verbatim(&real)))

@@ -1356,6 +1356,7 @@ dependencies = [
  "criterion",
  "reasonix-agent",
  "reasonix-contract",
+ "reasonix-platform",
  "reasonix-provider",
  "reasonix-safety",
  "reasonix-state",
