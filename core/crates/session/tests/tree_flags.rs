@@ -557,7 +557,13 @@ fn each_refusal_carries_its_own_identity() {
 /// A transcript written by the store, carrying one user turn per entry of
 /// `turns`, and — when `covered` names one — the branch sidecar that makes it a
 /// recovery copy of that parent.
-fn lineage_transcript(state_root: &Path, workspace: &Path, name: &str, turns: &[&str], covered: Option<&Path>) -> PathBuf {
+fn lineage_transcript(
+    state_root: &Path,
+    workspace: &Path,
+    name: &str,
+    turns: &[&str],
+    covered: Option<&Path>,
+) -> PathBuf {
     let dir = session_dir_for(state_root, &workspace.to_string_lossy());
     std::fs::create_dir_all(&dir).expect("session dir");
     let path = dir.join(name);
@@ -569,17 +575,24 @@ fn lineage_transcript(state_root: &Path, workspace: &Path, name: &str, turns: &[
             ..Default::default()
         });
     }
-    session.save(&path.to_string_lossy()).expect("transcript saved");
+    session
+        .save(&path.to_string_lossy())
+        .expect("transcript saved");
     if let Some(parent) = covered {
-        let digest = reasonix_state::sessionstore::session::digest_session_messages(&session.snapshot())
-            .expect("the copy digests");
+        let digest =
+            reasonix_state::sessionstore::session::digest_session_messages(&session.snapshot())
+                .expect("the copy digests");
         reasonix_state::sessionstore::branch::save_branch_meta(
             &path,
             BranchMeta {
                 id: reasonix_state::sessionstore::branch::branch_id(&path.to_string_lossy()),
-                parent_id: reasonix_state::sessionstore::branch::branch_id(&parent.to_string_lossy()),
+                parent_id: reasonix_state::sessionstore::branch::branch_id(
+                    &parent.to_string_lossy(),
+                ),
                 recovered: true,
-                recovery_digest: reasonix_state::sessionstore::eventlog::writer_id::digest_string(&digest),
+                recovery_digest: reasonix_state::sessionstore::eventlog::writer_id::digest_string(
+                    &digest,
+                ),
                 recovery_depth: 1,
                 ..Default::default()
             },
@@ -600,21 +613,35 @@ fn removal_erases_the_lead_and_the_copy_it_covers() {
     assert!(
         reasonix_state::sessionstore::recovery_gc::recovery_branch_covered_by_parent(
             &copy,
-            &lead.parent().expect("session dir"),
+            lead.parent().expect("session dir"),
         ),
         "the fixture must be a copy the lead covers"
     );
 
-    hub.remove_session(&lead.to_string_lossy()).expect("erase the lineage");
+    hub.remove_session(&lead.to_string_lossy())
+        .expect("erase the lineage");
 
-    assert!(!lead.exists(), "the conversation the request named survived");
-    assert!(!copy.exists(), "a covered copy took the lead's place instead");
-    assert!(other.exists(), "a conversation the lead does not cover was erased");
+    assert!(
+        !lead.exists(),
+        "the conversation the request named survived"
+    );
+    assert!(
+        !copy.exists(),
+        "a covered copy took the lead's place instead"
+    );
+    assert!(
+        other.exists(),
+        "a conversation the lead does not cover was erased"
+    );
     for artifact in [
         reasonix_state::store::naming::session_meta(&lead),
         reasonix_state::store::naming::session_event_log(&lead),
     ] {
-        assert!(!artifact.exists(), "{} survived the erase", artifact.display());
+        assert!(
+            !artifact.exists(),
+            "{} survived the erase",
+            artifact.display()
+        );
     }
     assert!(
         !reasonix_state::store::naming::session_cleanup_pending(&lead).exists(),
@@ -654,8 +681,12 @@ fn removal_takes_every_guard_before_it_erases_anything() {
         );
     }
     drop(held);
-    hub.remove_session(&lead.to_string_lossy()).expect("free now");
-    assert!(!lead.exists() && !copy.exists(), "the same delete lands once released");
+    hub.remove_session(&lead.to_string_lossy())
+        .expect("free now");
+    assert!(
+        !lead.exists() && !copy.exists(),
+        "the same delete lands once released"
+    );
 }
 
 #[test]
@@ -703,11 +734,15 @@ fn removal_releases_the_idle_pane_showing_the_conversation() {
     })
     .expect("runtime opened on the transcript");
 
-    hub.remove_session(&spelled).expect("an idle pane is closed, not refused");
+    hub.remove_session(&spelled)
+        .expect("an idle pane is closed, not refused");
     assert_eq!(
         hub.find_session(&spelled),
         None,
         "a pane was left running on a deleted conversation"
     );
-    assert!(!lead.exists(), "the transcript outlived the pane showing it");
+    assert!(
+        !lead.exists(),
+        "the transcript outlived the pane showing it"
+    );
 }

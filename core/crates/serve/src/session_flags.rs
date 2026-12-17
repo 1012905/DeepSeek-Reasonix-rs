@@ -138,10 +138,7 @@ pub(crate) async fn export_session(State(state): State<RouterState>, request: Re
 /// Go `removeSession`: one transcript and the recovery copies covered by it go
 /// to the seam, which answers before it erases anything when a pane is running
 /// or another process holds the lineage.
-pub(crate) async fn remove_session(
-    State(state): State<RouterState>,
-    request: Request,
-) -> Response {
+pub(crate) async fn remove_session(State(state): State<RouterState>, request: Request) -> Response {
     let body: ViewedBody = match read_lenient(request).await {
         Ok(body) => body,
         Err(response) => return response,
@@ -208,7 +205,10 @@ fn refusal_response(refusal: SessionTreeRefusal) -> Response {
         ),
         SessionTreeRefusal::InUse => refuse_response(
             StatusCode::CONFLICT,
-            &Reason::new(SESSION_STILL_WRITING, "this conversation is still being written to"),
+            &Reason::new(
+                SESSION_STILL_WRITING,
+                "this conversation is still being written to",
+            ),
         ),
         // The store's words stay the detail; the code is what a caller reads.
         SessionTreeRefusal::Store(detail) => write_err(
