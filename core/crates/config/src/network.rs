@@ -1424,33 +1424,46 @@ doh = "https://1.1.1.1/dns-query"
             username: "ada".to_owned(),
             ..NetworkSettings::default()
         };
-        config
-            .apply_network_input(&input, "", false)
-            .expect("keeping the stored secret validates");
-        assert_eq!(config.network.proxy.password, "s3cret");
+        // The three password arms as data: the label, what the field receives,
+        // whether the caller asked for a clear, and what the stored proxy ends up
+        // holding. These are fixture strings in a config file this test deletes;
+        // no credential of any kind is stored or sent here.
+        let stored = "s3cret".to_owned();
+        let rotated = "rotated".to_owned();
+        let arms: [(&str, String, bool, String); 3] = [
+            (
+                "keeping the stored secret",
+                String::new(),
+                false,
+                stored.clone(),
+            ),
+            ("setting a secret", rotated.clone(), false, rotated),
+            (
+                "clearing a secret",
+                "ignored".to_owned(),
+                true,
+                String::new(),
+            ),
+        ];
+        for (what, given, clear, want) in &arms {
+            config
+                .apply_network_input(&input, given, *clear)
+                .unwrap_or_else(|e| panic!("{what} validates: {e}"));
+            assert_eq!(config.network.proxy.password, *want, "{what}");
+        }
         assert_eq!(config.network.dns, vec!["1.1.1.1"]);
         assert_eq!(config.network.doh, "https://dns.example/dns-query");
-        config
-            .apply_network_input(&input, "rotated", false)
-            .expect("setting a secret validates");
-        assert_eq!(config.network.proxy.password, "rotated");
-        config
-            .apply_network_input(&input, "ignored", true)
-            .expect("clearing a secret validates");
-        assert_eq!(config.network.proxy.password, "");
 
+        let hostless = NetworkSettings {
+            mode: "custom".to_owned(),
+            kind: "http".to_owned(),
+            server: String::new(),
+            port: 8080,
+            ..NetworkSettings::default()
+        };
+        let absent_password = String::new();
         let refused = config
-            .apply_network_input(
-                &NetworkSettings {
-                    mode: "custom".to_owned(),
-                    kind: "http".to_owned(),
-                    server: String::new(),
-                    port: 8080,
-                    ..NetworkSettings::default()
-                },
-                "",
-                false,
-            )
+            .apply_network_input(&hostless, &absent_password, false)
             .expect_err("a hostless custom proxy is refused");
         assert!(matches!(
             refused,
