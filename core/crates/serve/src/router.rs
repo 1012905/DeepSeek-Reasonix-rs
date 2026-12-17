@@ -692,6 +692,7 @@ async fn route_runtime(State(state): State<RouterState>, request: Request) -> Re
         state.home_dir.clone(),
         state.mcp.clone(),
         state.config_binding.clone(),
+        state.config_path.clone(),
     )
     // Go mounts the whole `Server.routes()` under `/rt/{id}`, so a pane's own
     // port reaches the model sources too; the window drives them through
@@ -734,6 +735,7 @@ pub(crate) fn runtime_routes(
     home: PathBuf,
     mcp: Option<Arc<dyn crate::mcp_routes::McpRuntime>>,
     binding: reasonix_config::RootEnv,
+    config_path: PathBuf,
 ) -> Router {
     let runtime_id = reasonix_session::model::RuntimeId(runtime.id.clone());
     let ctrl = hub.turn_controller(runtime_id.clone());
@@ -753,7 +755,7 @@ pub(crate) fn runtime_routes(
         ))
         .merge(crate::memory::memory_routes(
             memory,
-            reasonix_config::user_config_path(),
+            config_path.clone(),
             ctrl.clone(),
         ))
         .merge(crate::commands::command_routes(ctrl.clone()))
@@ -761,10 +763,11 @@ pub(crate) fn runtime_routes(
         .merge(crate::readmodels::readmodel_routes(
             ctrl.clone(),
             bc.clone(),
-            reasonix_config::user_config_path(),
-            // The binding that resolved the path above: `user_config_path` is
-            // the process profile's, so the save keeps the user-config scope.
-            reasonix_config::RootEnv::process(),
+            // The binding and path resolved together by the hub: `save_to_in`
+            // reads the write's scope from the binding, so a path from another
+            // profile would silently switch the save to project-delta semantics.
+            config_path,
+            binding.clone(),
         ))
         .merge(crate::display_currency::display_currency_routes(
             ctrl.clone(),
@@ -834,6 +837,7 @@ async fn route_default(State(state): State<RouterState>, request: Request) -> Re
             state.home_dir.clone(),
             state.mcp.clone(),
             state.config_binding.clone(),
+            state.config_path.clone(),
         );
         return serve_mounted(router, request).await;
     }

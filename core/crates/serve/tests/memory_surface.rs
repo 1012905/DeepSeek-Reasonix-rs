@@ -2,8 +2,13 @@
 //! runtime whose controller owns an on-disk store, and every verb the Studio
 //! memory panel drives is answered at the hub mount — the catalog, the edit,
 //! the forget, the confirmation, the history, and bringing a revision back.
+//!
+//! The last two tests pin the router's config binding: the memory and readmodel
+//! families write the config the host's stated profile owns, never a
+//! re-derived process profile.
 
-use std::path::PathBuf;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use axum::Router;
@@ -11,9 +16,12 @@ use axum::body::Body;
 use axum::http::Method;
 use axum::http::header::{CONTENT_TYPE, COOKIE};
 use reasonix_agent::sink::Sink;
+use reasonix_config::RootEnv;
+use reasonix_config::paths::DirEnv;
 use reasonix_contract::eventwire::event::Event;
 use reasonix_contract::memory_recall::MemoryRecallAudit;
 use reasonix_serve::gate::TOKEN_COOKIE;
+use reasonix_serve::host_grants::HostGrants;
 use reasonix_serve::router::{RouterConfig, build_router};
 use reasonix_session::fanout::{BroadcasterHandle, Subscription, SubscriptionMode};
 use reasonix_session::hub::{
@@ -357,4 +365,236 @@ async fn the_memory_family_refuses_a_wrong_method_with_the_typed_envelope() {
         assert_eq!(status, 405, "{verb} {path} is not mounted: {refusal}");
         assert_eq!(refusal["code"], "request.method_not_allowed");
     }
+}
+
+/// A profile whose home is `home`, spelled the way an embedded host states it:
+/// the bound config and the process profile's are then two distinct files.
+fn binding(home: &Path) -> RootEnv {
+    let mut vars = BTreeMap::new();
+    #[cfg(windows)]
+    {
+        vars.insert(
+            "USERPROFILE".to_owned(),
+            home.to_string_lossy().into_owned(),
+        );
+        vars.insert(
+            "APPDATA".to_owned(),
+            home.join("config").to_string_lossy().into_owned(),
+        );
+        vars.insert(
+            "LOCALAPPDATA".to_owned(),
+            home.join("cache").to_string_lossy().into_owned(),
+        );
+    }
+    #[cfg(not(windows))]
+    {
+        vars.insert("HOME".to_owned(), home.to_string_lossy().into_owned());
+        vars.insert(
+            "XDG_CONFIG_HOME".to_owned(),
+            home.join("config").to_string_lossy().into_owned(),
+        );
+        vars.insert(
+            "XDG_CACHE_HOME".to_owned(),
+            home.join("cache").to_string_lossy().into_owned(),
+        );
+    }
+    RootEnv {
+        env: DirEnv::with_vars(vars, home.to_path_buf()),
+        stated_home: PathBuf::new(),
+        configured: Vec::new(),
+    }
+}
+
+/// The provider the window route declares its override against and the
+/// `[memory]` table the proactive route upserts into.
+const RELAY_CONFIG: &str = "[[providers]]\nname = \"relay\"\nkind = \"openai\"\nbase_url = \"http://127.0.0.1:1/v1\"\nmodel = \"m\"\n";
+
+/// Both tests arm the process-wide home root, so they take turns.
+static HOME_ROOT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// The hub's own open path with a runtime on `relay/m`, so the memory store
+/// exists and the window route has a current model; the router config states
+/// whatever profile the test is pinning.
+fn runtime_router(scratch: &TempDir, cfg: RouterConfig) -> Router {
+    let workspace = scratch.path().join("proj");
+    std::fs::create_dir_all(&workspace).expect("create workspace");
+    let root = workspace.to_string_lossy().into_owned();
+    let hub = Arc::new(Hub::with_options(
+        HubPaths {
+            state_root: scratch.path().join("state"),
+        },
+        HubOptions {
+            spec: RuntimeSpec {
+                model: String::new(),
+                provider_posture: ProviderPosture::Unconfigured,
+                workspace_root: root.clone(),
+                ..RuntimeSpec::default()
+            },
+            kit: Arc::new(TestKit),
+            extension_surfaces: None,
+            legacy_migration: None,
+            legacy_listings: None,
+        },
+    ));
+    hub.open_runtime(OpenRuntimeRequest {
+        root,
+        model: "relay/m".to_owned(),
+        ..OpenRuntimeRequest::default()
+    })
+    .expect("runtime opens");
+    build_router(hub, cfg)
+}
+
+fn restore_home(previous: Option<std::ffi::OsString>) {
+    match previous {
+        // SAFETY: the serial lock holds the only other writer of this variable.
+        Some(value) => unsafe { std::env::set_var("REASONIX_RS_HOME", value) },
+        None => unsafe { std::env::remove_var("REASONIX_RS_HOME") },
+    }
+}
+
+/// The router resolves one (binding, path) pair for the whole hub; the memory
+/// and readmodel families ride that pair, so the bound config takes the bytes
+/// and the process profile keeps every one it had.
+#[tokio::test]
+async fn a_bound_home_owns_the_memory_and_window_writes() {
+    let _serial = HOME_ROOT.lock().await;
+    let scratch = scratch("memory-bound-home");
+    let process_home = scratch.path().join("process-home");
+    std::fs::create_dir_all(&process_home).expect("process home");
+    let process_config = process_home.join("config.toml");
+    std::fs::write(&process_config, RELAY_CONFIG).expect("seed process config");
+    // A pinned process home keeps the untouched assertion off the machine's own
+    // profile: a stray write is still bytes this test can read back.
+    let previous = std::env::var_os("REASONIX_RS_HOME");
+    // SAFETY: the serial lock holds the only other writer of this variable, and
+    // the guard below restores it.
+    unsafe { std::env::set_var("REASONIX_RS_HOME", &process_home) };
+    // The resolver cleans the scratch spelling, so the identity is checked on
+    // canonicalized bytes: same file, not the same string.
+    assert_eq!(
+        reasonix_config::user_config_path()
+            .canonicalize()
+            .expect("resolved config"),
+        process_config.canonicalize().expect("seeded config"),
+        "the process profile resolves the file this test seeded"
+    );
+    let env = binding(&process_home.join("bound-home"));
+    let bound_config = env.user_config_load_path();
+    std::fs::create_dir_all(bound_config.parent().expect("bound home")).expect("bound home");
+    std::fs::write(&bound_config, RELAY_CONFIG).expect("seed bound config");
+    let app = runtime_router(
+        &scratch,
+        RouterConfig {
+            token: "tkn".to_owned(),
+            config_binding: Some(env),
+            config_path: Some(bound_config.clone()),
+            grants: HostGrants::NONE.allow_provider_edit(),
+            ..RouterConfig::default()
+        },
+    );
+    let process_before = std::fs::read(&process_config).expect("process bytes");
+    let bound_before = std::fs::read(&bound_config).expect("bound bytes");
+
+    let (status, body, text) = call(
+        &app,
+        Method::POST,
+        "/rt/r1/memory/proactive",
+        r#"{"mode":"auto"}"#,
+    )
+    .await;
+    assert_eq!(status, 200, "the proactive save answers: {text}");
+    assert_eq!(body["mode"], "auto");
+    assert_eq!(
+        body["path"].as_str(),
+        Some(bound_config.to_string_lossy().as_ref()),
+        "the read names the file the stated binding owns: {body}"
+    );
+
+    let (status, body, text) = call(
+        &app,
+        Method::POST,
+        "/rt/r1/context/window",
+        r#"{"window":4096}"#,
+    )
+    .await;
+    assert_eq!(
+        status, 409,
+        "the declaration defers, it does not fail: {text}"
+    );
+    assert_eq!(body["code"], "context.window_after_this_turn");
+
+    let bound_after = std::fs::read(&bound_config).expect("bound bytes after");
+    let bound_text = String::from_utf8_lossy(&bound_after).into_owned();
+    assert_ne!(
+        bound_after, bound_before,
+        "the bound config took both writes"
+    );
+    assert!(
+        bound_text.contains("proactive = \"auto\""),
+        "the memory write is in the bound file: {bound_text}"
+    );
+    assert!(
+        bound_text.contains("context_window = 4096"),
+        "the window write is in the bound file: {bound_text}"
+    );
+    assert_eq!(
+        std::fs::read(&process_config).expect("process bytes after"),
+        process_before,
+        "the process profile kept every byte, so a stated binding never rides it"
+    );
+    restore_home(previous);
+}
+
+/// Nothing that works today changes scope: with no binding stated, both
+/// families still resolve to the process profile and write it.
+#[tokio::test]
+async fn an_unbound_router_writes_the_process_profile_it_resolved() {
+    let _serial = HOME_ROOT.lock().await;
+    let scratch = scratch("memory-process-profile");
+    let process_config = scratch.path().join("process-home").join("config.toml");
+    std::fs::create_dir_all(process_config.parent().expect("home")).expect("home");
+    std::fs::write(&process_config, RELAY_CONFIG).expect("seed config");
+    let previous = std::env::var_os("REASONIX_RS_HOME");
+    // SAFETY: as above — the serial lock and the restore guard own this variable.
+    unsafe { std::env::set_var("REASONIX_RS_HOME", process_config.parent().expect("home")) };
+    let app = runtime_router(
+        &scratch,
+        RouterConfig {
+            token: "tkn".to_owned(),
+            grants: HostGrants::NONE.allow_provider_edit(),
+            ..RouterConfig::default()
+        },
+    );
+    let before = std::fs::read(&process_config).expect("bytes before");
+
+    let (status, _, text) = call(
+        &app,
+        Method::POST,
+        "/rt/r1/memory/proactive",
+        r#"{"mode":"off"}"#,
+    )
+    .await;
+    assert_eq!(status, 200, "the unbound save answers: {text}");
+    let (status, body, _) = call(
+        &app,
+        Method::POST,
+        "/rt/r1/context/window",
+        r#"{"window":2048}"#,
+    )
+    .await;
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(body["code"], "context.window_after_this_turn");
+
+    let after = std::fs::read(&process_config).expect("bytes after");
+    let text = String::from_utf8_lossy(&after).into_owned();
+    assert_ne!(
+        after, before,
+        "the process profile is still the write target"
+    );
+    assert!(
+        text.contains("proactive = \"off\"") && text.contains("context_window = 2048"),
+        "both writes landed in it: {text}"
+    );
+    restore_home(previous);
 }
