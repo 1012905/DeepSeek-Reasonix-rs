@@ -259,6 +259,21 @@ pub const SKILL_NOT_REMOVABLE: &str = "skill.not_removable";
 pub const SKILL_CHANGED: &str = "skill.changed";
 pub const SKILL_REMOVE_FAILED: &str = "skill.remove_failed";
 
+/// The skill update family (`serve/skill_update.go:13-24`): why an update of an
+/// installed skill did not happen. Each is a different thing to do next, so none
+/// shares a code, and the shell's kernel table has a sentence for every one
+/// (`i18n/kernel.ts:798-810`). The first eight are the producer's classes; the
+/// ninth is this route's body arm.
+pub const SKILLS_UPDATE_BAD_NAME: &str = "skills.update_bad_name";
+pub const SKILLS_UPDATE_NOT_RECORDED: &str = "skills.update_not_recorded";
+pub const SKILLS_UPDATE_NOT_LOCAL: &str = "skills.update_not_local";
+pub const SKILLS_UPDATE_SOURCE_MISSING: &str = "skills.update_source_missing";
+pub const SKILLS_UPDATE_PLAN_STALE: &str = "skills.update_plan_stale";
+pub const SKILLS_UPDATE_NEEDS_CONFIRM: &str = "skills.update_needs_confirm";
+pub const SKILLS_UPDATE_TOO_LARGE: &str = "skills.update_too_large";
+pub const SKILLS_UPDATE_FAILED: &str = "skills.update_failed";
+pub const SKILLS_UPDATE_PLAN_REQUIRED: &str = "skills.update_plan_required";
+
 /// Theme pack identities (themes.go): a name that cannot address a pack, a
 /// pack this build cannot read, and a removal that did not happen. The two
 /// unported verbs say so by name instead of answering a shape that would read
@@ -615,6 +630,32 @@ pub fn skill_removal(error: &reasonix_ext::skill::RemovalError) -> Response {
             &Reason::with_detail(SKILL_REMOVE_FAILED, error.to_string()),
         ),
     }
+}
+
+/// The updater's classes, projected from the producer's typed error and never
+/// re-derived from its sentence (skill_update.go:68-86). Go answers each with
+/// `err.Error()` and no params; a failure is the one arm whose sentence names the
+/// path it could not move, so it goes out under `params.detail` like the removal
+/// writer's does.
+pub fn skill_update(error: &reasonix_ext::skillupdate::Error) -> Response {
+    use reasonix_ext::skillupdate::Error;
+    if let Error::Failed { .. } = error {
+        return refuse_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &Reason::with_detail(SKILLS_UPDATE_FAILED, error.to_string()),
+        );
+    }
+    let (status, code) = match error {
+        Error::BadName => (StatusCode::BAD_REQUEST, SKILLS_UPDATE_BAD_NAME),
+        Error::NotRecorded => (StatusCode::NOT_FOUND, SKILLS_UPDATE_NOT_RECORDED),
+        Error::NotLocal => (StatusCode::CONFLICT, SKILLS_UPDATE_NOT_LOCAL),
+        Error::SourceMissing => (StatusCode::CONFLICT, SKILLS_UPDATE_SOURCE_MISSING),
+        Error::Stale => (StatusCode::CONFLICT, SKILLS_UPDATE_PLAN_STALE),
+        Error::NeedsConfirm => (StatusCode::CONFLICT, SKILLS_UPDATE_NEEDS_CONFIRM),
+        Error::TooLarge => (StatusCode::PAYLOAD_TOO_LARGE, SKILLS_UPDATE_TOO_LARGE),
+        Error::Failed { .. } => (StatusCode::INTERNAL_SERVER_ERROR, SKILLS_UPDATE_FAILED),
+    };
+    refuse_response(status, &Reason::new(code, error.to_string()))
 }
 
 pub fn missing_field(field: &str) -> Response {

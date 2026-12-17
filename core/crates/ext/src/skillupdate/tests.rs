@@ -54,7 +54,10 @@ fn install(tag: &str) -> (Updater, tempfile::TempDir, tempfile::TempDir, PathBuf
             source: src.path().to_string_lossy().into_owned(),
             mode: "copy".to_owned(),
             digest,
-            installed_at: Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap().fixed_offset(),
+            installed_at: Utc
+                .with_ymd_and_hms(2026, 1, 1, 0, 0, 0)
+                .unwrap()
+                .fixed_offset(),
         },
     )
     .expect("record");
@@ -64,10 +67,7 @@ fn install(tag: &str) -> (Updater, tempfile::TempDir, tempfile::TempDir, PathBuf
 }
 
 fn changes_by_path(plan: &Plan) -> std::collections::BTreeMap<&str, &Change> {
-    plan.changes
-        .iter()
-        .map(|c| (c.path.as_str(), c))
-        .collect()
+    plan.changes.iter().map(|c| (c.path.as_str(), c)).collect()
 }
 
 /// The record writer Go swaps out to make one write fail, then another succeed.
@@ -135,7 +135,10 @@ fn apply_brings_the_copy_in_line_with_the_source_and_records_it() {
     let leftovers = std::fs::read_dir(&work).map(|d| d.count()).unwrap_or(0);
     assert_eq!(leftovers, 0, "working files were left behind");
     let again = u.plan("mine").expect("re-plan");
-    assert!(again.changes.is_empty(), "a second plan still finds changes");
+    assert!(
+        again.changes.is_empty(),
+        "a second plan still finds changes"
+    );
 }
 
 #[test]
@@ -187,13 +190,17 @@ fn overwriting_an_edited_copy_needs_an_explicit_confirmation() {
     let plan = u.plan("mine").expect("plan");
     assert!(plan.overwrites_local, "plan = {plan:?}");
     assert_eq!(plan.state, "diverged");
-    assert_eq!(u.apply("mine", &plan.plan_id, false), Err(Error::NeedsConfirm));
+    assert_eq!(
+        u.apply("mine", &plan.plan_id, false),
+        Err(Error::NeedsConfirm)
+    );
     assert_eq!(
         read(&installed, "scripts/run.sh"),
         "echo local edit\n",
         "an unconfirmed update overwrote the local edit"
     );
-    u.apply("mine", &plan.plan_id, true).expect("confirmed apply");
+    u.apply("mine", &plan.plan_id, true)
+        .expect("confirmed apply");
     assert_eq!(read(&installed, "scripts/run.sh"), "echo one\n");
 }
 
@@ -217,7 +224,9 @@ fn a_failed_swap_leaves_the_old_copy_intact() {
     SWAP_CALLS.store(0, Ordering::SeqCst);
     let mut u = u;
     u.rename = rename_second_fails;
-    let err = u.apply("mine", &plan.plan_id, false).expect_err("want ErrFailed");
+    let err = u
+        .apply("mine", &plan.plan_id, false)
+        .expect_err("want ErrFailed");
     assert!(matches!(err, Error::Failed { .. }), "Apply = {err}");
     assert_eq!(skilllock::digest(&installed).expect("digest"), old_digest);
     assert_eq!(read(&installed, "SKILL.md"), old_skill);
@@ -265,7 +274,11 @@ fn only_a_copy_from_a_local_folder_can_be_updated() {
         assert_eq!(u.plan("mine"), Err(Error::NotLocal));
     }
     let mut gone = entry.clone();
-    gone.source = scratch("only-copy-gone").path().join("gone").to_string_lossy().into_owned();
+    gone.source = scratch("only-copy-gone")
+        .path()
+        .join("gone")
+        .to_string_lossy()
+        .into_owned();
     skilllock::record(home.path(), gone).expect("record");
     assert_eq!(u.plan("mine"), Err(Error::SourceMissing));
 }
@@ -277,7 +290,10 @@ fn an_update_never_copies_what_an_install_would_not() {
     put(src.path(), "SKILL.md", SKILL_V2);
     let plan = u.plan("mine").expect("plan");
     assert_eq!(
-        plan.changes.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(),
+        plan.changes
+            .iter()
+            .map(|c| c.path.as_str())
+            .collect::<Vec<_>>(),
         vec!["SKILL.md"],
         "plan = {:?}",
         plan.changes
@@ -293,11 +309,7 @@ fn an_update_never_copies_what_an_install_would_not() {
 fn a_too_large_skill_is_refused_not_truncated() {
     let (u, _home, src, _installed) = install("too-large");
     for i in 0..=skilllock::MAX_FILES {
-        put(
-            src.path(),
-            &format!("bulk/{}", format_args!("{i:04}")),
-            "x",
-        );
+        put(src.path(), &format!("bulk/{}", format_args!("{i:04}")), "x");
     }
     assert_eq!(u.plan("mine"), Err(Error::TooLarge));
 }
@@ -305,11 +317,22 @@ fn a_too_large_skill_is_refused_not_truncated() {
 #[test]
 fn a_plan_keeps_what_it_shows_bounded() {
     let (u, _home, src, _installed) = install("bounded");
-    put(src.path(), "scripts/big.sh", &"line of a long script\n".repeat(4000));
+    put(
+        src.path(),
+        "scripts/big.sh",
+        &"line of a long script\n".repeat(4000),
+    );
     let plan = u.plan("mine").expect("plan");
     let change = changes_by_path(&plan)["scripts/big.sh"];
-    assert!(change.truncated, "an oversized file must be marked truncated");
-    assert!(change.diff.is_empty(), "and not shown cut: {:?}", change.diff);
+    assert!(
+        change.truncated,
+        "an oversized file must be marked truncated"
+    );
+    assert!(
+        change.diff.is_empty(),
+        "and not shown cut: {:?}",
+        change.diff
+    );
 }
 
 #[test]
@@ -317,7 +340,11 @@ fn a_plan_id_is_deterministic_and_moves_with_anything_it_describes() {
     let (u, _home, src, installed) = install("plan-id");
     put(src.path(), "SKILL.md", SKILL_V2);
     let first = u.plan("mine").expect("plan").plan_id;
-    assert_eq!(u.plan("mine").expect("plan").plan_id, first, "same state, same id");
+    assert_eq!(
+        u.plan("mine").expect("plan").plan_id,
+        first,
+        "same state, same id"
+    );
     put(&installed, "extra.md", "nothing to compare\n");
     let _ = std::fs::remove_file(installed.join("extra.md"));
     assert_eq!(u.plan("mine").expect("plan").plan_id, first);
@@ -330,8 +357,8 @@ fn a_plan_id_is_deterministic_and_moves_with_anything_it_describes() {
 }
 
 #[test]
-fn a_record_write_that_fails_once_is_retried_and_one_that_keeps_failing_is_healed_by_the_next_apply(
-) {
+fn a_record_write_that_fails_once_is_retried_and_one_that_keeps_failing_is_healed_by_the_next_apply()
+ {
     let (u, home, src, installed) = install("record-retry");
     put(src.path(), "SKILL.md", SKILL_V2);
     let plan = u.plan("mine").expect("plan");
@@ -339,7 +366,8 @@ fn a_record_write_that_fails_once_is_retried_and_one_that_keeps_failing_is_heale
     RECORD_FAILURES.store(1, Ordering::SeqCst);
     let mut u = u;
     u.record_entry = flaky_record;
-    u.apply("mine", &plan.plan_id, false).expect("a record that fails once");
+    u.apply("mine", &plan.plan_id, false)
+        .expect("a record that fails once");
     let entry = skilllock::find(home.path(), "mine", "global")
         .expect("lock")
         .expect("entry");
@@ -347,7 +375,11 @@ fn a_record_write_that_fails_once_is_retried_and_one_that_keeps_failing_is_heale
 
     // The record keeps failing: the copy is still updated, and the failure says
     // so rather than claiming nothing happened.
-    put(src.path(), "SKILL.md", "---\nname: mine\ndescription: d\n---\nv3\n");
+    put(
+        src.path(),
+        "SKILL.md",
+        "---\nname: mine\ndescription: d\n---\nv3\n",
+    );
     let plan = u.plan("mine").expect("plan");
     RECORD_FAILURES.store(usize::MAX, Ordering::SeqCst);
     let err = u
@@ -363,8 +395,12 @@ fn a_record_write_that_fails_once_is_retried_and_one_that_keeps_failing_is_heale
     // The next apply with a working writer heals the record.
     u.record_entry = skilllock::record;
     let healed = u.plan("mine").expect("plan");
-    assert!(healed.changes.is_empty(), "the copy already matches: {healed:?}");
-    u.apply("mine", &healed.plan_id, true).expect("healed apply");
+    assert!(
+        healed.changes.is_empty(),
+        "the copy already matches: {healed:?}"
+    );
+    u.apply("mine", &healed.plan_id, true)
+        .expect("healed apply");
     let entry = skilllock::find(home.path(), "mine", "global")
         .expect("lock")
         .expect("entry");
@@ -381,7 +417,10 @@ fn planning_touches_neither_copy_nor_record() {
     let before_lock = std::fs::read(skilllock::path(home.path())).expect("lock bytes");
     let plan = u.plan("mine").expect("plan");
     assert!(!plan.changes.is_empty());
-    assert_eq!(skilllock::digest(&installed).expect("installed digest"), before_tree);
+    assert_eq!(
+        skilllock::digest(&installed).expect("installed digest"),
+        before_tree
+    );
     assert_eq!(
         std::fs::read(skilllock::path(home.path())).expect("lock bytes"),
         before_lock,

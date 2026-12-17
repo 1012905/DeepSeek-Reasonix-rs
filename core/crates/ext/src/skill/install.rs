@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
-use crate::skill::{SKILLS_DIRNAME, SKILL_FILE};
+use crate::skill::{SKILL_FILE, SKILLS_DIRNAME};
 use crate::skilllock::{self, Entry, File};
 use crate::skillupdate::materialise;
 
@@ -125,7 +125,10 @@ pub fn plan(home: &Path, req: &Request) -> Result<Plan, Error> {
         (Vec::new(), digest, false)
     } else {
         return Err(Error::SourceUnreadable {
-            cause: format!("{} is neither a skill folder nor a Markdown file", source.display()),
+            cause: format!(
+                "{} is neither a skill folder nor a Markdown file",
+                source.display()
+            ),
         });
     };
     let skills_dir = home.join(SKILLS_DIRNAME);
@@ -133,7 +136,11 @@ pub fn plan(home: &Path, req: &Request) -> Result<Plan, Error> {
     let canonical_path = target.join(SKILL_FILE);
     // Go checks all three layouts at once, so a new canonical install cannot
     // silently shadow a legacy flat file of the same name.
-    for conflict in [target.clone(), canonical_path.clone(), skills_dir.join(format!("{}.md", req.name))] {
+    for conflict in [
+        target.clone(),
+        canonical_path.clone(),
+        skills_dir.join(format!("{}.md", req.name)),
+    ] {
         if std::fs::symlink_metadata(&conflict).is_ok() {
             return Err(Error::AlreadyExists {
                 path: conflict.display().to_string(),
@@ -199,7 +206,7 @@ fn copy(plan: &Plan) -> Result<(), Error> {
 }
 
 fn link(plan: &Plan) -> Result<(), Error> {
-    reasonix_core::fileutil::mkdir_all_mode(&plan.target.parent().expect("skills dir"), 0o755)
+    reasonix_core::fileutil::mkdir_all_mode(plan.target.parent().expect("skills dir"), 0o755)
         .map_err(failed)?;
     let dst = if plan.is_dir {
         &plan.target
@@ -214,7 +221,11 @@ fn link(plan: &Plan) -> Result<(), Error> {
 /// Remembers where a global skill's content came from, so the installed copy can
 /// later be told apart from its source (Go `recordSkillSource`). A failed write
 /// is not an install failure; it is swallowed here exactly as Go swallows it.
-fn record_source(home: &Path, plan: &Plan, record: fn(&Path, Entry) -> Result<(), skilllock::Error>) {
+fn record_source(
+    home: &Path,
+    plan: &Plan,
+    record: fn(&Path, Entry) -> Result<(), skilllock::Error>,
+) {
     let (source, installed) = match plan.mode {
         Mode::Link => (plan.resolved.display().to_string(), plan.resolved.clone()),
         Mode::Copy if plan.is_dir => (plan.source.clone(), plan.target.clone()),
@@ -393,7 +404,10 @@ mod tests {
         let src = source("record-fails-src");
         let plan = install_with(home.path(), &request(src.path(), Mode::Copy), record_fails)
             .expect("a failed record write must not fail the install");
-        assert_eq!(std::fs::read_to_string(&plan.canonical_path).expect("installed"), BODY);
+        assert_eq!(
+            std::fs::read_to_string(&plan.canonical_path).expect("installed"),
+            BODY
+        );
         assert!(
             !skilllock::path(home.path()).exists(),
             "a writer that failed left a record nobody made"
@@ -423,7 +437,11 @@ mod tests {
         assert_eq!(entry["scope"], "global");
         assert_eq!(entry["mode"], "copy");
         assert_eq!(entry["source"], src.path().display().to_string());
-        assert_eq!(rows(home.path()).len(), 1, "the lock has a production writer");
+        assert_eq!(
+            rows(home.path()).len(),
+            1,
+            "the lock has a production writer"
+        );
 
         #[cfg(unix)]
         {
@@ -553,7 +571,8 @@ mod tests {
         let home = scratch("conflict-home");
         let src = source("conflict-src");
         install(home.path(), &request(src.path(), Mode::Copy)).expect("first install");
-        std::fs::write(home.path().join("skills").join("other.md"), BODY).expect("legacy flat file");
+        std::fs::write(home.path().join("skills").join("other.md"), BODY)
+            .expect("legacy flat file");
         let taken = Request {
             name: "other".to_owned(),
             ..request(src.path(), Mode::Copy)
@@ -569,7 +588,10 @@ mod tests {
             Err(Error::SourceUnreadable { .. })
         ));
         assert!(matches!(
-            plan(home.path(), &request(&home.path().join("nowhere"), Mode::Copy)),
+            plan(
+                home.path(),
+                &request(&home.path().join("nowhere"), Mode::Copy)
+            ),
             Err(Error::SourceUnreadable { .. })
         ));
         assert!(matches!(
@@ -601,11 +623,15 @@ mod tests {
         let home = scratch("listing-home");
         let src = source("listing-src");
         let installed = home.path().join("skills");
-        put(&installed, "handwritten/SKILL.md", "---
+        put(
+            &installed,
+            "handwritten/SKILL.md",
+            "---
 description: d
 ---
 v1
-");
+",
+        );
         let before = discover(&installed, "handwritten");
         assert!(
             SkillSources::load(home.path()).of(&before).is_none(),
