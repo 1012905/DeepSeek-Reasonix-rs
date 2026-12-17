@@ -2,23 +2,32 @@
 owner: @SivanCola
 backup: @esengine
 status: active
-reviewed: 2026-12-12
+reviewed: 2026-12-18
 ---
 
-# Reasonix TUI distribution
+# Reasonix TUI distribution and source
 
 ## Purpose
 
-`tui/` is an ordinary directory of this repository. It holds the unpacked
-ReasonixTUI v0.1.3 Windows distribution: prebuilt executables, two launch
-scripts, configuration examples, and a bundled Windows Terminal under `t/`.
+`tui/` is an ordinary directory of this repository and holds the terminal
+interaction set in two forms. `tui/` itself is the unpacked ReasonixTUI v0.1.3
+Windows distribution: prebuilt executables, two launch scripts, configuration
+examples, and a bundled Windows Terminal under `t/`. `tui/rikka/` is that
+product's own source, imported as an independent Cargo workspace.
+
+The terminal frontend and the desktop frontend are two independent interaction
+sets over one kernel. Neither is a layer of the other; each reaches the kernel
+and neither reaches the other. `gui/` is the desktop set, `core/` is the kernel.
 
 Until ADR 0003 this path was a git submodule pinned to the terminal product's
 own repository, `https://gitee.com/rikkarikka/rikka-tui.git` at commit
 `f64c42febd89c7384e0d15e94c4d6b2a4e7e7c74`. The gitlink and `.gitmodules` are
-gone, and nothing here fetches that upstream any more.
+gone. ADR 0004 records the source import in place of that submodule: the tree is
+now here as files, still without upstream history.
 
 ## Reference
+
+### The vendored distribution (`tui/`)
 
 | Fact | Value |
 | --- | --- |
@@ -27,19 +36,47 @@ gone, and nothing here fetches that upstream any more.
 | Size | 70 files, about 146 MB |
 | Kernel binaries | `reasonix-rs.exe`, `reasonix-studio-host.exe` |
 | Terminal product | `agent-tui.exe`, `reasonix-adapter.exe`, built upstream |
-| Other binaries | `acp2rsjp.exe`, `switch-model.exe`; no source for either lives here |
+| Other binaries | `acp2rsjp.exe`, `switch-model.exe`; no source for either lives at `tui/` |
 | Launchers | two `.cmd` scripts, one per launch mode |
 | Configuration examples | `.env.example`, `config.toml.example`, `reasonix-rs.toml` |
 | Bundled terminal | `t/`, Microsoft Windows Terminal, with its own `t/NOTICE.html` |
 
+### The imported source (`tui/rikka/`)
+
+| Fact | Value |
+| --- | --- |
+| Path | `tui/rikka/` |
+| Upstream | `https://gitee.com/rikkarikka/rikka-tui`, public, MIT, Rust |
+| Pin | commit `6151e4ce07d16e712e8d072c326091e1dd4ea16a`, 2026-12-17 |
+| Shape | snapshot import, no upstream history, no submodule, no remote |
+| Size | 1475 files, 12,575,094 bytes, every blob equal to the upstream SHA-1 |
+| Workspace | `[workspace] resolver = "3"`, 21 members under `crates/`, `exclude = ["adapters"]` |
+| Edition | `edition = "2024"`, `rust-version = "1.92"`, `license = "MIT"` |
+| Version line | `[workspace.package] version = "1.0.0-alpha.1"`; the kernel and desktop line is `1.0.0-alpha.6` |
+| Sub-workspaces | `adapters/` and the `tools/` trees keep their own manifests and lock files, unversioned here |
+| Licence | `tui/rikka/LICENSE`, upstream's MIT text as shipped; attribution in `NOTICE` |
+
 ## Boundaries
 
-1. Nothing here builds `tui/`. It is not a Cargo workspace member, no kernel
-   crate reads it, and every binary in it was built elsewhere.
-2. No gate scans `tui/`. `cargo xtask deps --check`, `cargo xtask lint` and
-   `deny.toml` all scope to the kernel workspace; the lint rules that read
-   file contents match source extensions only.
-3. `core/crates/tui` (`reasonix-tui`) is a different thing: the kernel's own
-   terminal frontend. Nothing under `tui/` fills it.
-4. The distribution is Windows-only. Its `.exe` files and its bundled terminal
-   do not run on macOS or Linux.
+1. Nothing here builds `tui/`. Neither the distribution nor `tui/rikka/` is a
+   Cargo workspace member of the kernel, no kernel crate reads either, and every
+   binary in the distribution was built elsewhere.
+2. `cargo metadata --no-deps` at the repository root returns the same 21 kernel
+   packages with `tui/rikka/` on disk as without it, so `tui/rikka/` cannot enter
+   the kernel `Cargo.lock`. `cargo xtask deps --check` and `deny.toml` scope to
+   the kernel workspace and never reach it.
+3. `cargo xtask lint` is the exception and is recorded rather than hidden: it
+   walks tracked paths by extension, so it reads imported `.md` and `.ts` files.
+   ADR 0004 carries the measured counts and the two open dispositions.
+4. `core/crates/tui` (`reasonix-tui`) is a different thing: the kernel's own
+   terminal frontend. Nothing under `tui/` fills it, and `tui/rikka/` does not
+   depend on it.
+5. The distribution is Windows-only. Its `.exe` files and its bundled terminal do
+   not run on macOS or Linux. `tui/rikka/` is source and is not limited that way.
+6. The import is verbatim, so the tree carries what upstream carries, including
+   upstream's `.gitattributes`, `.gitignore` and four `.github/workflows/*.yml`
+   files. Those workflows are inert here: GitHub reads workflows only from the
+   repository root. Upstream's `.gitattributes` governs line endings under
+   `tui/rikka/` — see ADR 0004.
+7. Re-pinning is a future import of a new upstream commit, not
+   `git submodule update`. `docs/adr/0004-tui-source-import.md` is the record.
