@@ -401,9 +401,16 @@ mod tests {
         reasonix_state::agentpreset::write_json_file(&definitions.join("beta.json"), &declaration)
             .expect("planted");
         let key = workspace.path().to_string_lossy().into_owned();
+        // A read creates nothing, so planting settings makes its own parent; and
+        // the body is encoded rather than formatted, because a Windows root
+        // carries backslashes no JSON string literal may hold.
+        std::fs::create_dir_all(state.path().join("agent-presets")).expect("settings parent");
+        let mut workspaces = serde_json::Map::new();
+        workspaces.insert(key.clone(), serde_json::Value::from("project:beta"));
         std::fs::write(
             state.path().join("agent-presets").join("settings.json"),
-            format!(r#"{{"default":"builtin:general","workspaces":{{"{key}":"project:beta"}}}}"#),
+            serde_json::json!({ "default": "builtin:general", "workspaces": workspaces })
+                .to_string(),
         )
         .expect("settings");
 
