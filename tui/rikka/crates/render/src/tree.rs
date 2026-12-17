@@ -688,7 +688,7 @@ impl VirtualState {
 }
 
 fn lowest_bit(value: usize) -> usize {
-    value & value.wrapping_neg()
+    value.isolate_lowest_one()
 }
 
 /// 叠加层：按顺序绘制，后面的盖住前面的

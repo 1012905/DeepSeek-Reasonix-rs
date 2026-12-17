@@ -189,9 +189,7 @@ impl Choice<'_> {
         let lead_width = text::width(self.lead);
         let lead_tick = self.tick.lead_width();
         let tail_tick = self.tick.tail_width();
-        let label_x = rect.x
-            .saturating_add(lead_width)
-            .saturating_add(lead_tick);
+        let label_x = rect.x.saturating_add(lead_width).saturating_add(lead_tick);
         let mark_room = if self.mark.is_empty() { 0 } else { MARK_WIDTH };
         let trailing_width = text::width(self.trailing);
         let trailing_room = if trailing_width > 0 {
@@ -412,7 +410,11 @@ mod tests {
         assert!(!line.contains('['), "不能出现方框: {line:?}");
         assert!(!line.contains('✓'), "未选中不留勾: {line:?}");
         let byte = line.find("note").expect("说明");
-        assert_eq!(text::width(&line[..byte]), column, "说明列不能移动: {line:?}");
+        assert_eq!(
+            text::width(&line[..byte]),
+            column,
+            "说明列不能移动: {line:?}"
+        );
 
         let mut marked = choice("ab", "note", column);
         marked.tick = Tick::Mark;
@@ -430,7 +432,11 @@ mod tests {
             "勾用调用方给的颜色"
         );
         let byte = line.find("note").expect("说明");
-        assert_eq!(text::width(&line[..byte]), column, "选中后说明列也不动: {line:?}");
+        assert_eq!(
+            text::width(&line[..byte]),
+            column,
+            "选中后说明列也不动: {line:?}"
+        );
     }
 
     #[test]

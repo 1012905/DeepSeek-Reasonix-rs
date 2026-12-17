@@ -78,7 +78,7 @@ fn settings_screen_keeps_appearance_adapter_and_about() {
     assert!(text.contains("消息注入"), "{text}");
     assert!(text.contains("RCIP 自动注入"), "{text}");
     assert!(text.contains("时间感知"), "{text}");
-        assert!(text.contains("Mock"), "{text}");
+    assert!(text.contains("Mock"), "{text}");
 }
 
 #[test]

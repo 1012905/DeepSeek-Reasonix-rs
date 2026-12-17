@@ -404,14 +404,7 @@ fn the_panel_keys_lead_the_sheet_while_an_approval_is_open() {
 
     press(&mut ui, &shell, Effect::Action(Action::OpenShortcuts));
     let text = render(&mut ui, &shell, 140, 50, 0).snapshot().text();
-    for needle in [
-        "快捷键",
-        "当前屏",
-        "Ctrl+P",
-        "直接提交",
-        "提交",
-        "拒绝",
-    ] {
+    for needle in ["快捷键", "当前屏", "Ctrl+P", "直接提交", "提交", "拒绝"] {
         assert!(text.contains(needle), "`{needle}` missing: {text}");
     }
     let screen = text.find("当前屏").expect("screen group missing");
