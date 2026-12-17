@@ -17,6 +17,9 @@ type Field = "endpoint" | "headerName" | "headerEnv" | "serviceName";
 const props = defineProps<{ port: AgentPort }>();
 
 const state = ref<ObservabilitySettings | null>(null);
+// The read has answered, one way or the other. Without it a refused read and an
+// answer still in flight look the same, and the block says "Loading…" forever.
+const loaded = ref(false);
 const draft = ref<Record<Field, string>>({ endpoint: "", headerName: "", headerEnv: "", serviceName: "" });
 const busy = ref(false);
 const error = ref("");
@@ -29,7 +32,11 @@ const adopt = (s: ObservabilitySettings) => {
 
 watch(() => props.port, (port) => {
   let live = true;
-  port.observabilitySettings().then((s) => { if (live) adopt(s); }).catch(() => { if (live) state.value = null; });
+  loaded.value = false;
+  port.observabilitySettings()
+    .then((s) => { if (live) adopt(s); })
+    .catch(() => { if (live) state.value = null; })
+    .finally(() => { if (live) loaded.value = true; });
   return () => { live = false; };
 }, { immediate: true });
 
@@ -73,7 +80,7 @@ const FIELDS: [Field, string, string][] = [
   <!-- The block is drawn before its state arrives: a setting with no row on
        screen is one the search can find and not scroll to. -->
   <Group id="trace-export" :title="t('data.trace_export')" :hint="t('settings.trace_hint')">
-    <div v-if="!state" class="empty">{{ t("common.loading") }}</div>
+    <div v-if="!state" class="empty">{{ t(loaded ? "data.could_not_read_the_traces" : "common.loading") }}</div>
     <div v-else class="box">
       <div class="lrow">
         <span class="tx">
