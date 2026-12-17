@@ -1032,6 +1032,37 @@ pub(crate) const READY: &[ReadyPair] = &[
         reason: "the lease word and the wait that bounds it",
         fields: None,
     },
+    // the three display panes (serve/boundary.rs), one drawing flag each
+    ReadyPair {
+        go_file: "internal/session/control/changed_files_settings.go",
+        go_type: "ChangedFilesSettings",
+        ts_file: BOUNDARY,
+        ts_type: "ChangedFilesSettings",
+        rust_file: BOUNDARY_RS,
+        rust_type: "ChangedFilesView",
+        reason: "whether the changed-files pill is drawn above the composer",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/session/control/fold_work_settings.go",
+        go_type: "FoldWorkSettings",
+        ts_file: BOUNDARY,
+        ts_type: "FoldWorkSettings",
+        rust_file: BOUNDARY_RS,
+        rust_type: "FoldWorkView",
+        reason: "whether a turn's intermediate work folds under one line",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/session/control/turn_narration_settings.go",
+        go_type: "TurnNarrationSettings",
+        ts_file: BOUNDARY,
+        ts_type: "TurnNarrationSettings",
+        rust_file: BOUNDARY_RS,
+        rust_type: "TurnNarrationView",
+        reason: "how much the model says between tool calls",
+        fields: None,
+    },
     ReadyPair {
         go_file: "internal/frontend/serve/adjudications.go",
         go_type: "adjudicationItem",
@@ -1522,12 +1553,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_type: "ProgressWatchSettings",
     },
     PendingRow {
-        go_file: "internal/session/control/changed_files_settings.go",
-        go_type: "ChangedFilesSettings",
-        ts_file: BOUNDARY,
-        ts_type: "ChangedFilesSettings",
-    },
-    PendingRow {
         go_file: "internal/session/control/observability_settings.go",
         go_type: "ObservabilitySettings",
         ts_file: BOUNDARY,
@@ -1592,12 +1617,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "ScheduleResultView",
         ts_file: SCHEDULE,
         ts_type: "ScheduleResultView",
-    },
-    PendingRow {
-        go_file: "internal/session/control/fold_work_settings.go",
-        go_type: "FoldWorkSettings",
-        ts_file: BOUNDARY,
-        ts_type: "FoldWorkSettings",
     },
     PendingRow {
         go_file: "internal/session/control/changed_settings.go",
@@ -2104,12 +2123,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "PersonaSettings",
         ts_file: BOUNDARY,
         ts_type: "PersonaSettings",
-    },
-    PendingRow {
-        go_file: "internal/session/control/turn_narration_settings.go",
-        go_type: "TurnNarrationSettings",
-        ts_file: BOUNDARY,
-        ts_type: "TurnNarrationSettings",
     },
     PendingRow {
         go_file: "internal/session/control/web_access_settings.go",

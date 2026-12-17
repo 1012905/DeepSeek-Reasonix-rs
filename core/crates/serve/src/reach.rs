@@ -769,6 +769,27 @@ mod tests {
         }
     }
 
+    /// Go registers the display panes plainly (`changed_files_settings.go:9-10`,
+    /// `fold_work_settings.go:9-10`, `turn_narration_settings.go:12-13`) and
+    /// reads no `hostReach` or `s.grants` in either arm, so a paired device may
+    /// move the drawing flags of the window it is watching.
+    #[test]
+    fn the_display_panes_stay_on_the_kernel_mux() {
+        for (method, path) in [
+            (Method::GET, "/changed-files-settings"),
+            (Method::POST, "/changed-files-settings"),
+            (Method::GET, "/fold-work-settings"),
+            (Method::POST, "/fold-work-settings"),
+            (Method::GET, "/turn-narration-settings"),
+            (Method::POST, "/turn-narration-settings"),
+        ] {
+            assert!(
+                !host_only_route(&method, path) && !window_route(&method, path),
+                "{method} {path} belongs to the kernel mux, not a declared table"
+            );
+        }
+    }
+
     #[test]
     fn reach_marks_read_off_the_request() {
         let window = request(Method::GET, "/runtimes", None);

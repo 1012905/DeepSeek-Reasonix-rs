@@ -25,8 +25,13 @@ use crate::router::{RouterState, write_json};
 /// anything wider is a client mistake rather than a settings write.
 const BODY_LIMIT: usize = 4 << 10;
 
-/// The `[agent]` settings panes, each one key in the user file, so they share a
-/// read-back and a refusal path.
+/// Go's cap on the three display panes (`changed_files_settings.go:21`,
+/// `fold_work_settings.go:21`, `turn_narration_settings.go:25`): one word each.
+const PANE_BODY_LIMIT: usize = 1 << 10;
+
+/// The user-file panes: each edits one key, so they share a read-back and a
+/// refusal path. The `[agent]` four decide what a turn may do; the display three
+/// decide only how a turn is drawn, which is why none of them carries a grant.
 pub(crate) fn boundary_routes() -> Router<RouterState> {
     Router::new()
         .route(
@@ -51,6 +56,24 @@ pub(crate) fn boundary_routes() -> Router<RouterState> {
             "/write-lease",
             get(read_write_lease)
                 .post(save_write_lease)
+                .fallback(wrong_method),
+        )
+        .route(
+            "/changed-files-settings",
+            get(read_changed_files)
+                .post(save_changed_files)
+                .fallback(wrong_method),
+        )
+        .route(
+            "/fold-work-settings",
+            get(read_fold_work)
+                .post(save_fold_work)
+                .fallback(wrong_method),
+        )
+        .route(
+            "/turn-narration-settings",
+            get(read_turn_narration)
+                .post(save_turn_narration)
                 .fallback(wrong_method),
         )
 }
@@ -317,5 +340,152 @@ async fn save_write_lease(State(state): State<RouterState>, request: Request) ->
     match config.save_to_in(binding, path) {
         Ok(()) => write_json(&write_lease_view(&config, path)),
         Err(error) => save_refusal(refuse::WRITE_LEASE_SAVE_FAILED, &error),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// /changed-files-settings, /fold-work-settings (Go changed_files_settings.go,
+// fold_work_settings.go) — two `[ui]` drawing flags, same shape
+// ---------------------------------------------------------------------------
+
+/// What each pane reads (Go `control.ChangedFilesSettings` / `FoldWorkSettings`):
+/// the flag and the file holding it.
+#[derive(Serialize)]
+struct ChangedFilesView {
+    show: bool,
+    path: String,
+}
+
+#[derive(Serialize)]
+struct FoldWorkView {
+    fold: bool,
+    path: String,
+}
+
+fn changed_files_view(config: &Config, path: &Path) -> ChangedFilesView {
+    ChangedFilesView {
+        show: config.ui.show_changed_files,
+        path: path.to_string_lossy().into_owned(),
+    }
+}
+
+fn fold_work_view(config: &Config, path: &Path) -> FoldWorkView {
+    FoldWorkView {
+        fold: config.ui.fold_turn_work,
+        path: path.to_string_lossy().into_owned(),
+    }
+}
+
+async fn read_changed_files(State(state): State<RouterState>) -> Response {
+    let (path, _) = state.appearance.config_target();
+    write_json(&changed_files_view(&Config::load_for_edit(path), path))
+}
+
+async fn read_fold_work(State(state): State<RouterState>) -> Response {
+    let (path, _) = state.appearance.config_target();
+    write_json(&fold_work_view(&Config::load_for_edit(path), path))
+}
+
+/// Go decodes one pointer and answers its shared `badBody` when it is nil
+/// (changed_files_settings.go:21, fold_work_settings.go:21) — unlike the
+/// `[agent]` panes, which spell a family `no_choice` code.
+#[derive(Deserialize)]
+struct ChangedFilesBody {
+    show: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct FoldWorkBody {
+    fold: Option<bool>,
+}
+
+async fn save_changed_files(State(state): State<RouterState>, request: Request) -> Response {
+    let body: ChangedFilesBody = match read_lenient_bounded(request, PANE_BODY_LIMIT).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let Some(show) = body.show else {
+        return refuse::bad_body();
+    };
+    let (path, binding) = state.appearance.config_target();
+    let _guard = state.appearance.write_lock();
+    let mut config = Config::load_for_edit(path);
+    config.set_show_changed_files(show);
+    match config.save_to_in(binding, path) {
+        Ok(()) => write_json(&changed_files_view(&config, path)),
+        Err(error) => save_refusal(refuse::CHANGED_FILES_SAVE_FAILED, &error),
+    }
+}
+
+async fn save_fold_work(State(state): State<RouterState>, request: Request) -> Response {
+    let body: FoldWorkBody = match read_lenient_bounded(request, PANE_BODY_LIMIT).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let Some(fold) = body.fold else {
+        return refuse::bad_body();
+    };
+    let (path, binding) = state.appearance.config_target();
+    let _guard = state.appearance.write_lock();
+    let mut config = Config::load_for_edit(path);
+    config.set_fold_turn_work(fold);
+    match config.save_to_in(binding, path) {
+        Ok(()) => write_json(&fold_work_view(&config, path)),
+        Err(error) => save_refusal(refuse::FOLD_WORK_SAVE_FAILED, &error),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// /turn-narration-settings (Go turn_narration_settings.go)
+// ---------------------------------------------------------------------------
+
+/// What the pane reads (Go `control.TurnNarrationSettings`): the level as the
+/// next turn carries it, never the raw key — Go reads the accessor for the same
+/// reason (turn_narration_settings.go:21-24).
+#[derive(Serialize)]
+struct TurnNarrationView {
+    level: &'static str,
+    path: String,
+}
+
+fn turn_narration_view(config: &Config, path: &Path) -> TurnNarrationView {
+    TurnNarrationView {
+        level: config.turn_narration(),
+        path: path.to_string_lossy().into_owned(),
+    }
+}
+
+async fn read_turn_narration(State(state): State<RouterState>) -> Response {
+    let (path, _) = state.appearance.config_target();
+    write_json(&turn_narration_view(&Config::load_for_edit(path), path))
+}
+
+/// Go's `Level string` plus the two-word vocabulary check
+/// (turn_narration_settings.go:25): an unknown or absent level is the shared
+/// bad body, so the normalization below never sees a stray word from here.
+#[derive(Deserialize)]
+struct TurnNarrationBody {
+    #[serde(default)]
+    level: String,
+}
+
+async fn save_turn_narration(State(state): State<RouterState>, request: Request) -> Response {
+    let body: TurnNarrationBody = match read_lenient_bounded(request, PANE_BODY_LIMIT).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    if !matches!(
+        body.level.as_str(),
+        reasonix_config::TURN_NARRATION_BRIEF | reasonix_config::TURN_NARRATION_DETAILED
+    ) {
+        return refuse::bad_body();
+    }
+    let (path, binding) = state.appearance.config_target();
+    let _guard = state.appearance.write_lock();
+    let mut config = Config::load_for_edit(path);
+    config.set_turn_narration(&body.level);
+    match config.save_to_in(binding, path) {
+        Ok(()) => write_json(&turn_narration_view(&config, path)),
+        Err(error) => save_refusal(refuse::TURN_NARRATION_SAVE_FAILED, &error),
     }
 }
