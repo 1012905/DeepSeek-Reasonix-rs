@@ -169,7 +169,7 @@ const commit = async () => {
           <input inputmode="numeric" :value="draft" placeholder="131072" :disabled="busy"
             :aria-label="t('panels.context_window_tokens')"
             @input="draft = ($event.target as HTMLInputElement).value.replace(/\D/g, '')"
-            @keydown.enter="commit" @keydown.esc="editing = false" />
+            @keydown.enter="commit" @keydown.esc.stop="editing = false" />
           <button type="button" :disabled="busy || !draft" @click="commit">{{ t("common.save") }}</button>
         </div>
         <SaveNote :note="note" />
@@ -194,7 +194,7 @@ const commit = async () => {
           <input inputmode="numeric" :value="draft" placeholder="131072" :disabled="busy"
             :aria-label="t('panels.context_window_tokens')"
             @input="draft = ($event.target as HTMLInputElement).value.replace(/\D/g, '')"
-            @keydown.enter="commit" @keydown.esc="editing = false" />
+            @keydown.enter="commit" @keydown.esc.stop="editing = false" />
           <button type="button" :disabled="busy || !draft || Number(draft) === ctx.window" @click="commit">{{ t("common.save") }}</button>
         </div>
         <SaveNote :note="note" />

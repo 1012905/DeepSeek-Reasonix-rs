@@ -11,6 +11,7 @@ export interface RuntimePanelProps {
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from "vue";
 import { t } from "../../i18n";
+import { reason } from "../../i18n/kernel";
 import type { SessionUsage } from "../../port/session";
 import type { Decision } from "../../port/session";
 import { useTrail } from "../num";
@@ -49,7 +50,7 @@ const read = () => {
       if (running.value) timer = setTimeout(read, SAMPLE_MS);
     })
     .catch((e: unknown) => {
-      note.value = e instanceof Error ? e.message : String(e);
+      note.value = reason(e);
       props.onError(e);
     });
 };

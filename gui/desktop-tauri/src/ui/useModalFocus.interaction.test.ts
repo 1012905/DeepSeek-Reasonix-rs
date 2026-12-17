@@ -80,19 +80,21 @@ it("lets only the innermost of two open dialogs hold Tab", async () => {
   expect(document.activeElement).toBe(screen.getByText("inner last"));
 });
 
-it.each([
-  { visible: false, expected: { preventScroll: true, focusVisible: false } },
-  { visible: true, expected: { preventScroll: true } },
-])("gives focus back with the ring only if the opener had one (visible=$visible)", async ({ visible, expected }) => {
-  const user = userEvent.setup();
-  render(Page);
-  const opener = screen.getByRole("button", { name: "open" });
-  const realMatches = opener.matches.bind(opener);
-  vi.spyOn(opener, "matches").mockImplementation(((selector: string) => (selector === ":focus-visible" ? visible : realMatches(selector))) as typeof opener.matches);
-  const focus = vi.spyOn(opener, "focus");
-  await user.click(opener);
-  await nextTick();
-  await user.click(screen.getByRole("button", { name: "close outer" }));
-  await nextTick();
-  expect(focus).toHaveBeenLastCalledWith(expected);
-});
+it.each([{ ringed: true }, { ringed: false }])(
+  "restores the opener with only { preventScroll: true }, ringed=$ringed",
+  async ({ ringed }) => {
+    // FocusOptions has no `focusVisible` member: an option asking for an unringed
+    // restore is dropped by the browser, so one call shape is the honest one.
+    // Whether the restored control looks focused is `:focus-visible`'s to decide.
+    const user = userEvent.setup();
+    render(Page);
+    const opener = screen.getByRole("button", { name: "open" });
+    const realMatches = opener.matches.bind(opener);
+    vi.spyOn(opener, "matches").mockImplementation(((selector: string) => (selector === ":focus-visible" ? ringed : realMatches(selector))) as typeof opener.matches);
+    const focus = vi.spyOn(opener, "focus");
+    await user.click(opener);
+    await nextTick();
+    await user.click(screen.getByRole("button", { name: "close outer" }));
+    await nextTick();
+    expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+  });

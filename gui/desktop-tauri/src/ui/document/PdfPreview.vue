@@ -110,7 +110,7 @@ const onType = (e: Event) => { typed.value = (e.target as HTMLInputElement).valu
       <span class="pdf-count">
         <input data-action-keydown="document.page" data-action-change="document.page" data-action-blur="document.page" inputmode="numeric" :aria-label="t('chat.page_number')" :disabled="!doc"
           :value="typed ?? String(page)" @input="onType"
-          @keydown.enter="go(($event.target as HTMLInputElement).value)" @keydown.escape="typed = null"
+          @keydown.enter="go(($event.target as HTMLInputElement).value)" @keydown.escape.stop="typed = null"
           @blur="go(($event.target as HTMLInputElement).value)" />
         / {{ pages || "—" }}
       </span>

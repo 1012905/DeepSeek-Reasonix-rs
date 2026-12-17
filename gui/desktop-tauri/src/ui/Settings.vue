@@ -57,6 +57,7 @@ const at = ref<Section>(opened.section);
 const landed = ref(opened.anchor);
 const query = ref("");
 const root = ref<HTMLDivElement | null>(null);
+const box = ref<HTMLInputElement | null>(null);
 const results = ref<HTMLElement | null>(null);
 useModalFocus(root);
 
@@ -156,6 +157,10 @@ function listKey(event: KeyboardEvent) {
   event.stopPropagation();
   if (event.key === "Escape") {
     query.value = "";
+    // The row under the keys is drawn by the query it was reached with, so clearing
+    // takes it out of the document: the filter is the one control still on screen
+    // that answers for the same list.
+    box.value?.focus();
     return;
   }
   event.preventDefault();
@@ -198,6 +203,7 @@ const failed = () => h("div", { class: "find", "data-lvl": "err", role: "alert" 
       <div class="prefs-hd">
         <h1 id="prefs-title">{{ t("common.settings") }}</h1>
         <input
+          ref="box"
           v-model="query"
           class="prefs-find"
           type="search"

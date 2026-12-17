@@ -81,6 +81,28 @@ it("keeps the read-only note at the top and switches sheets from the bottom", as
   await waitFor(() => expect(screen.getByTitle(t("common.office_document_preview")).getAttribute("srcdoc")).toContain("12480"));
 });
 
+it("moves between the sheet tabs with the arrow keys and hands Tab to the one in front", async () => {
+  const { port } = officePort(await twoSheets());
+  preview(port, "budget.xlsx");
+  await screen.findByTitle(t("common.office_document_preview"), undefined, { timeout: 5000 });
+  const list = screen.getByRole("tablist", { name: t("chat.sheets") });
+  const [first, second] = within(list).getAllByRole("tab");
+  // One stop for the whole strip: the sheet on screen is the one Tab reaches.
+  expect(first.getAttribute("tabindex")).toBe("0");
+  expect(second.getAttribute("tabindex")).toBe("-1");
+
+  first.focus();
+  await fireEvent.keyDown(first, { key: "ArrowRight" });
+  expect(document.activeElement).toBe(second);
+  await waitFor(() => expect(screen.getByTitle(t("common.office_document_preview")).getAttribute("srcdoc")).toContain("12480"));
+  expect(second.getAttribute("tabindex")).toBe("0");
+  expect(first.getAttribute("tabindex")).toBe("-1");
+
+  await fireEvent.keyDown(second, { key: "ArrowLeft" });
+  expect(document.activeElement).toBe(first);
+  await waitFor(() => expect(screen.getByTitle(t("common.office_document_preview")).getAttribute("srcdoc")).toContain("月份"));
+});
+
 it("with the setting off names the file and offers both ways out", async () => {
   setPreviewsOffice(false);
   const { port } = officePort(await sheetBytes());

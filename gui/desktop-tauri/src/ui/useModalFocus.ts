@@ -21,15 +21,14 @@ const reachable = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>(
 
 /** Keeps Tab inside a dialog that declares itself modal, and gives focus back to
  *  whatever had it when the dialog opened. Without it a keyboard user tabs out of
- *  the sheet into the page it covers and cannot see where focus went. The opener
- *  gets its ring back only if it had one: a mouse click that opened the dialog
- *  must not turn into a keyboard-focus look because Esc closed it. */
+ *  the sheet into the page it covers and cannot see where focus went. Whether the
+ *  restored control shows a ring is `:focus-visible`'s to decide: FocusOptions has
+ *  no member that asks for an unringed focus. */
 export function useModalFocus(ref: Ref<HTMLElement | null>, active: MaybeRefOrGetter<boolean> = true) {
   watch([ref, () => toValue(active)], (_v, _was, onCleanup) => {
     const root = ref.value;
     if (!toValue(active) || !root) return;
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const ringed = opener?.matches(":focus-visible") ?? false;
     open.push(root);
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Tab" || open[open.length - 1] !== root) return;
@@ -58,7 +57,7 @@ export function useModalFocus(ref: Ref<HTMLElement | null>, active: MaybeRefOrGe
       document.removeEventListener("keydown", onKey, true);
       const i = open.lastIndexOf(root);
       if (i >= 0) open.splice(i, 1);
-      if (opener?.isConnected) opener.focus(ringed ? { preventScroll: true } : { preventScroll: true, focusVisible: false } as FocusOptions);
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
     });
   }, { immediate: true, flush: "post" });
 }

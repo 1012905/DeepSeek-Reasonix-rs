@@ -60,9 +60,9 @@ export function useGateActions({ port, dispatch, refreshStatus, fail, onRevise }
 
   // Taking it back is only cheap while the conversation that caused it is still
   // on screen; the card stays, marked, so the record of what happened survives.
-  const onForget = (itemId: string, name: string) => {
+  // The promise is returned because the card's own busy state waits on it.
+  const onForget = (itemId: string, name: string) =>
     port.forgetMemory(name).then(() => dispatch({ kind: "__forgot", id: itemId } as never)).catch(fail);
-  };
 
   // An extension action reports back in its own words. Surfacing the result as
   // a notice keeps it in the transcript where the card that offered it sits.

@@ -54,7 +54,10 @@ interface Props {
   onFullAccess: (itemId: string) => Promise<void>;
   onPlan: (itemId: string, id: string, action: PlanAction) => Promise<void>;
   onAnswer: (itemId: string, id: string, answers: { questionId: string; selected: string[]; value?: Record<string, unknown> }[]) => Promise<void>;
-  onForget: (itemId: string, name: string) => void;
+  // Absent where nothing may be taken back — a read-only run tab has no memory
+  // of its own to forget — and the settled promise is what the card's own busy
+  // state waits on.
+  onForget?: (itemId: string, name: string) => void | Promise<void>;
   onSettings?: (at?: string) => void;
   onExtInvoke: (name: string) => void;
   takeovers?: Record<string, ExtensionSurface>;
@@ -152,6 +155,9 @@ export default defineComponent((props: Props) => {
   };
 
   const landed = ref(0);
+  // How many times a jump re-derives where its host group sits: once on the row
+  // estimate, once more from what that pass mounted.
+  const LAND_PASSES = 2;
   const esc = (value: string) => value.replace(/[\\"]/g, (ch) => `\\${ch}`);
   const selectorOf = (focus: NonNullable<Props["focus"]>) =>
     "item" in focus ? `[data-item="${esc(focus.item)}"]` : `[data-call="${esc(focus.call)}"]`;
@@ -179,13 +185,34 @@ export default defineComponent((props: Props) => {
       await nextTick();
       target = root.querySelector<HTMLElement>(selector);
       // The target may sit outside the mounted window: scroll its host group
-      // into range first, then look again once that slice has mounted.
+      // into range first, then look again once that slice has mounted. The row
+      // height is an estimate, so a second, bounded pass corrects it from the
+      // offset the host chunk actually landed at; a jump that still finds nothing
+      // gives the position back instead of leaving the view parked on the guess,
+      // and the request stays unspent so the next revision may answer it.
       if (!target && hostIndex >= 0) {
-        pinned.value = false;
-        root.scrollTop = hostIndex * DEFAULT_ROW_PX;
-        scrollTop.value = root.scrollTop;
-        await nextTick();
-        target = root.querySelector<HTMLElement>(selector);
+        const was = root.scrollTop;
+        const wasPinned = pinned.value;
+        for (let pass = 0; pass < LAND_PASSES && !target; pass++) {
+          pinned.value = false;
+          const mounted = hostIndex >= win.value.start
+            ? root.querySelectorAll<HTMLElement>(".chunk")[hostIndex - win.value.start]
+            : undefined;
+          // offsetTop is measured against the offset parent, not this scroller's
+          // content, so the correction moves by the difference it really sits at.
+          const at = mounted
+            ? root.scrollTop + mounted.getBoundingClientRect().top - root.getBoundingClientRect().top
+            : hostIndex * DEFAULT_ROW_PX;
+          root.scrollTop = at;
+          scrollTop.value = root.scrollTop;
+          await nextTick();
+          target = root.querySelector<HTMLElement>(selector);
+        }
+        if (!target) {
+          root.scrollTop = was;
+          scrollTop.value = root.scrollTop;
+          pinned.value = wasPinned;
+        }
       }
     }
     if (!target) return false;
@@ -359,7 +386,11 @@ export default defineComponent((props: Props) => {
       case "compaction":
         return h(CompactionCard, { c: item.c, done: item.done });
       case "remember":
-        return h(RememberCard, { m: item.m, forgotten: item.forgotten, onForget: (name: string) => props.onForget(item.id, name) });
+        return h(RememberCard, {
+          m: item.m,
+          forgotten: item.forgotten,
+          onForget: props.onForget ? (name: string) => props.onForget!(item.id, name) : undefined,
+        });
       case "worked":
         return h(WorkedLine, { ms: item.ms, startedAt: item.startedAt });
       case "extension":

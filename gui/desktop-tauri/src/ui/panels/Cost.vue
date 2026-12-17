@@ -14,6 +14,7 @@ export interface CostPanelProps {
 import { computed, ref, watch } from "vue";
 import { t } from "../../i18n";
 import { money, tokens } from "../../i18n/format";
+import { reason } from "../../i18n/kernel";
 import type { CurrencyAmount } from "../../state/session_types";
 import { DEFAULT_CURRENCY, ledgerBuckets } from "../../state/usage";
 import { warmCacheRate } from "../../state/overview";
@@ -86,7 +87,7 @@ const read = () => {
       failed.value = "";
     })
     .catch((e: unknown) => {
-      failed.value = e instanceof Error ? e.message : String(e);
+      failed.value = reason(e);
       props.onError(e);
     });
 };

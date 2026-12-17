@@ -30,6 +30,7 @@ export const DATA: Messages = {
   "data.copy_the_log_folder": { zh: "复制日志目录", en: "Copy the log folder" },
   "data.copying": { zh: "正在复制", en: "Copying" },
   "data.could_not_read_the_auto": { zh: "无法读取自动归档设置。", en: "Could not read the auto-archive settings." },
+  "data.could_not_read_the_traces": { zh: "无法读取追踪导出设置。", en: "Could not read the trace export settings." },
   "data.data_remains_in_the_previous": { zh: "原位置仍有残留数据", en: "Data remains in the previous location" },
   "data.days": { zh: "天", en: "days" },
   "data.decrypting": { zh: "正在解密…", en: "Decrypting…" },

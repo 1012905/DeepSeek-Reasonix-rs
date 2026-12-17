@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render } from "@testing-library/vue";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/vue";
 import { nextTick } from "vue";
 import PaneTabs from "./PaneTabs.vue";
+import { t } from "../i18n";
 import { setShowsSessionTabs } from "../state/prefs";
 import type { RuntimeView } from "../port/hub";
 
@@ -133,5 +134,44 @@ describe("reordering by dragging", () => {
     drag(first, "dragend");
     drag(second, "drop");
     expect(p.onReorder).not.toHaveBeenCalled();
+  });
+});
+
+describe("the strip as a tablist", () => {
+  it("holds only tabs, so the other controls are not announced as one more session", () => {
+    const { container } = render(PaneTabs, { props: props([rt("a"), rt("b")], "a") });
+    const list = screen.getByRole("tablist", { name: t("app.session_panes") });
+    expect(within(list).getAllByRole("tab")).toHaveLength(2);
+    // The new-session button shares the strip and shares no role with a tab.
+    const fresh = container.querySelector<HTMLElement>('[data-action="session.new"]')!;
+    expect(list.contains(fresh)).toBe(false);
+    expect(fresh.getAttribute("role")).toBeNull();
+    expect(within(list).queryAllByRole("button", { name: t("common.start_a_new_session") })).toHaveLength(0);
+    // The scroll box is the strip, not the tablist: it holds the mark and the
+    // overflow control as well.
+    expect(container.querySelector(".panetabs")?.getAttribute("role")).toBeNull();
+  });
+
+  it("moves the selection along the tabs with the arrow keys", () => {
+    const p = props([rt("a"), rt("b"), rt("c")], "a");
+    const { container } = render(PaneTabs, { props: p });
+    const list = screen.getByRole("tablist", { name: t("app.session_panes") });
+    const [first, second] = tabs(container);
+
+    first.focus();
+    fireEvent.keyDown(first, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(second);
+    expect(p.onSelect).toHaveBeenLastCalledWith("b");
+    fireEvent.keyDown(second, { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(first);
+    expect(p.onSelect).toHaveBeenLastCalledWith("a");
+
+    // Past either end the strip holds still, and Tab reaches it once: only the
+    // selected tab is a stop.
+    first.focus();
+    fireEvent.keyDown(first, { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(first);
+    expect(list.querySelectorAll('[role="tab"][tabindex="0"]')).toHaveLength(1);
+    expect(list.querySelector('[role="tab"][tabindex="0"]')).toBe(first);
   });
 });

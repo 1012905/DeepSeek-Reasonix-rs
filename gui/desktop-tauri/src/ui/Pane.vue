@@ -184,6 +184,7 @@ export default defineComponent((props: PaneProps) => {
     void props.port.trajectory().then((r) => { if (current()) replayTrajectory(r); }).catch(() => {});
     void props.port.checkpoints().then((cps) => { if (current()) checkpoints.value = cps; }).catch(() => { if (current()) checkpoints.value = []; });
     readChanges(current);
+    readContext(current);
     const history = readHistory(current);
     void props.port.status().then((st) => { if (current()) applyStatus(st); }).catch((e) => { if (current()) fail(e, "status"); });
     void refreshWallet();
@@ -327,6 +328,16 @@ export default defineComponent((props: PaneProps) => {
   watch(() => props.filesPulse, (beat) => { if (beat && props.active) openColumn("files"); });
   watch(() => props.terminalPulse, (beat) => { if (beat && props.active) openColumn("terminal"); });
   const contextRead = ref<ContextBreakdown | null>(null);
+  // The rail keeps this so a failed read says why in the section it vacated,
+  // the way the cost and cache panels caption their own failed reads.
+  const contextFault = ref("");
+  // The breakdown is a poll, not a stream frame: the pane has to ask again at
+  // each point the window moves, or the gauge below the mount-time number is a
+  // portrait of a session that no longer exists.
+  const readContext = (current: () => boolean = () => true) => {
+    void props.port.context().then((c) => { if (current()) { contextRead.value = c; contextFault.value = ""; } })
+      .catch((e: unknown) => { if (current()) { contextRead.value = null; contextFault.value = reason(e); } });
+  };
   const mcpRead = ref<McpEntry[]>([]);
 
   const report = computed<PaneReport>(() => ({
@@ -365,7 +376,7 @@ export default defineComponent((props: PaneProps) => {
     void props.port.checkpoints().then((cps) => { checkpoints.value = cps; }).catch(() => { checkpoints.value = []; });
     void props.port.workspaceGit().then((g) => { git.value = g; }).catch(() => { git.value = null; });
     readChanges();
-    void props.port.context().then((c) => { contextRead.value = c; }).catch(() => { contextRead.value = null; });
+    readContext();
     void props.port.mcp().then((c) => { mcpRead.value = c.servers; }).catch(() => { mcpRead.value = []; });
     const subscription = props.port.subscribe(
       (ev) => {
@@ -377,7 +388,11 @@ export default defineComponent((props: PaneProps) => {
         if (ev.kind === "todo_progress") void refreshTodos(props.port, dispatch);
         if (ev.kind === "turn_started" || ev.kind === "turn_done" || ev.kind === "approval_request" || ev.kind === "ask_request") refreshStatus();
         else if ("decisionReceipt" in ev && ev.decisionReceipt) refreshStatus();
-        if (ev.kind === "turn_done") { props.onTurnDone?.(props.rt.id); readChanges(); }
+        // The window moves when a turn lands its answer and when a fold retires
+        // one — the compact button in the context panel changes it with no turn
+        // ending, so that event reads it too.
+        if (ev.kind === "turn_done") { props.onTurnDone?.(props.rt.id); readChanges(); readContext(); }
+        else if (ev.kind === "compaction_done") readContext();
       },
       () => { rebuild(); refreshStatus(); },
     );
@@ -485,6 +500,7 @@ export default defineComponent((props: PaneProps) => {
           h(Metrics, {
             port: props.port,
             context: contextRead.value,
+            contextError: contextFault.value,
             mcp: mcpRead.value,
             surfaces: s.value.panels.length + s.value.views.length,
             changes: rail.value.changes,

@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, defineComponent, h, onMounted, onUnmounted, ref, Teleport, watch } from "vue";
+import { computed, defineComponent, h, nextTick, onMounted, onUnmounted, ref, Teleport, watch } from "vue";
 import { t } from "../i18n";
 import { useEscape } from "./dismiss";
 import StudioIcon from "./StudioIcon.vue";
+import { useModalFocus } from "./useModalFocus";
 
 const props = defineProps<{
   src?: string;
@@ -27,6 +28,7 @@ const ImageViewer = defineComponent({
   emits: ["close"],
   setup(viewerProps, { emit }) {
     const closeBtn = ref<HTMLButtonElement | null>(null);
+    const dialog = ref<HTMLElement | null>(null);
     const failed = ref(false);
     const scale = ref(1);
     const pan = ref({ x: 0, y: 0 });
@@ -47,39 +49,34 @@ const ImageViewer = defineComponent({
       scale.value = Math.min(8, Math.max(0.2, scale.value * factor));
     };
 
-    let previous: Element | null = null;
+    // One trap for every modal sheet in the app: the bar's zoom and download
+    // controls are stops of this dialog, not just the way out of it.
+    useModalFocus(dialog);
+
     let overflow = "";
     onMounted(() => {
-      previous = document.activeElement;
       overflow = document.body.style.overflow;
       document.body.style.overflow = "hidden";
-      closeBtn.value?.focus();
+      void nextTick(() => closeBtn.value?.focus());
     });
-    onUnmounted(() => {
-      document.body.style.overflow = overflow;
-      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
-    });
+    onUnmounted(() => { document.body.style.overflow = overflow; });
 
     // Transcript and composer ancestors can scroll or carry backdrop filters;
     // the body portal keeps the viewer outside those containing blocks.
     return () => h(Teleport, { to: "body" }, [
       h("div", {
+        ref: dialog,
         class: "image-preview",
         role: "dialog",
         "aria-modal": "true",
         "aria-label": viewerProps.name,
+        tabindex: "-1",
         "data-action-click": "image.close",
         "data-action-keydown": "image.focus-trap",
         "data-action-mousedown": "image.focus-trap",
         onClick: backdrop,
         onMousedown: (event: MouseEvent) => {
           if (!(event.target as HTMLElement).closest("button")) event.preventDefault();
-        },
-        onKeydown: (event: KeyboardEvent) => {
-          if (event.key === "Tab") {
-            event.preventDefault();
-            closeBtn.value?.focus();
-          }
         },
       }, [
         h("div", { class: "image-preview-bar" }, [

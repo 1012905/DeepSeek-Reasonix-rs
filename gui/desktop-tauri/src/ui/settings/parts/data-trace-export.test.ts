@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { mount, flushPromises } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { t } from "../../../i18n";
 import type { AgentPort } from "../../../port/port";
 import type { ObservabilitySettings } from "../../../port/boundary";
 import Trace from "./data-trace-export.vue";
@@ -57,5 +58,25 @@ describe("the trace-export panel's four text boxes", () => {
 
     expect(port.saveObservabilitySettings).toHaveBeenCalledTimes(1);
     expect(vi.mocked(port.saveObservabilitySettings).mock.calls[0][0]).toEqual({ [key]: text });
+  });
+});
+
+// The read is the one thing standing between this block and an empty form, so it
+// says which of the two it is waiting on: an answer still in flight, or one that
+// will not come.
+describe("the trace-export panel's first read", () => {
+  it("says it is loading while the answer is outstanding", () => {
+    const port = { observabilitySettings: () => new Promise(() => {}) } as unknown as AgentPort;
+    const wrapper = mount(Trace, { props: { port } });
+    opened.push(wrapper);
+    expect(wrapper.get(".empty").text()).toBe(t("common.loading"));
+  });
+
+  it("reports the failed read instead of claiming it is still loading", async () => {
+    const port = { observabilitySettings: vi.fn(async () => { throw new Error("socket closed"); }) } as unknown as AgentPort;
+    const wrapper = mount(Trace, { props: { port } });
+    opened.push(wrapper);
+    await flushPromises();
+    expect(wrapper.get(".empty").text()).toBe(t("data.could_not_read_the_traces"));
   });
 });

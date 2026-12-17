@@ -13,6 +13,10 @@ export type MetricsSection = "context" | "runtime" | "agents" | "plan" | "jobs" 
 export interface MetricsProps {
   port: AgentPort;
   context: ContextBreakdown | null;
+  /** Why the pane's context read failed, empty while it holds. A failed read
+   *  must not take the section out with it: the rail says so where the gauge
+   *  was, the way the cost and cache panels caption their own failed reads. */
+  contextError?: string;
   mcp: McpEntry[];
   surfaces: number;
   onError: (e: unknown) => void;
@@ -47,6 +51,7 @@ const ORDER: Record<Posture, readonly MetricsSection[]> = {
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
+import { t } from "../i18n";
 import AgentsPanel from "./panels/Agents.vue";
 import JobsPanel from "./panels/Jobs.vue";
 import CachePanel from "./panels/Cache.vue";
@@ -89,6 +94,10 @@ watch(landing, async (id) => {
   <div ref="box" class="scroll">
     <div v-for="id in order" :key="id" :data-panel="id" style="display: contents">
       <ContextPanel v-if="id === 'context' && context" :port="port" :context="context" :compact="compact" :on-error="onError" />
+      <div v-else-if="id === 'context' && contextError" class="block" data-b="ctx">
+        <div class="lbl"><span>{{ t("common.context") }}</span></div>
+        <p class="ctxnote" role="alert">{{ contextError }}</p>
+      </div>
       <RuntimePanel v-else-if="id === 'runtime'" :port="port" :on-error="onError" />
       <AgentsPanel v-else-if="id === 'agents'" :port="port" :on-error="onError" />
       <JobsPanel v-else-if="id === 'jobs'" :port="port" :on-error="onError" />
