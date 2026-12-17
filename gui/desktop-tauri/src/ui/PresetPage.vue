@@ -9,7 +9,7 @@ import CompositionEditor from "./CompositionEditor.vue";
 import PresetActions from "./PresetActions.vue";
 import StudioIcon from "./StudioIcon.vue";
 import { useSettingsLeaveGuard } from "./SettingsLeave";
-import { presetChanges, samePreset } from "./presetDraft";
+import { presetChanges, samePreset, cloneComposition } from "./presetDraft";
 
 export interface PresetEntry {
   definition: AgentComposition;
@@ -29,7 +29,7 @@ const props = defineProps<{
   onPersona: () => void;
 }>();
 
-const draft = ref<AgentComposition>(structuredClone(props.entry.definition));
+const draft = ref<AgentComposition>(cloneComposition(props.entry.definition));
 const busy = ref(false);
 const error = ref("");
 const valid = ref(true);
