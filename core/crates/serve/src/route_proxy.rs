@@ -178,6 +178,11 @@ mod tests {
         // Machine-level usage reads (usage.go).
         "/usage",
         "/usage/upload",
+        // The preset reads (agent_presets.go:19-49, :170-179): the catalog, one
+        // identity's version, and its export. Writes stay unmounted (HOST-078).
+        "/agent-presets",
+        "/agent-presets/{id}",
+        "/agent-presets/{id}/export",
         // Remote panes (hub.go:560-572, remote_session_flags.go:9-12): mounted,
         // and every verb answers the unconfigured-arm refusal.
         "/remotes",

@@ -657,6 +657,26 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET"],
         path: "/usage/upload",
     },
+    // the preset reads (agent_presets.go:19-49, :170-179): the three reads Go
+    // registers on the host mux. Go's four mutation verbs and the
+    // `/agent-composition` pair stay unmounted with this build, so a write to
+    // a mounted path answers the typed 405 and an unmounted path falls to the
+    // hub's default; HOST-078 carries the split.
+    CensusEntry {
+        family: "presets",
+        methods: &["GET"],
+        path: "/agent-presets",
+    },
+    CensusEntry {
+        family: "presets",
+        methods: &["GET"],
+        path: "/agent-presets/{id}",
+    },
+    CensusEntry {
+        family: "presets",
+        methods: &["GET"],
+        path: "/agent-presets/{id}/export",
+    },
     // the remote family (hub.go:560-572, remote_session_flags.go:9-12): every
     // verb answers Go's unconfigured-arm refusal, because no remote manager is
     // wired here. `GET /remotes/wsl` and `GET /remotes/{host}/tree` are Go's
@@ -887,7 +907,7 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: twenty-two families, one hundred forty-one
+        // The matrix this wave freezes: twenty-three families, one hundred forty-four
         // mounted registrations. New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -903,6 +923,7 @@ mod tests {
                 ("mcp", 11),
                 ("memory", 10),
                 ("plugins", 6),
+                ("presets", 3),
                 ("providers", 10),
                 ("readmodels", 7),
                 ("remote", 13),

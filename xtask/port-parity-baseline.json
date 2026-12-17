@@ -6,9 +6,6 @@
   ],
   "unmounted": [
     "/agent-composition",
-    "/agent-presets",
-    "/agent-presets/:param",
-    "/agent-presets/:param/export",
     "/agent-presets/default",
     "/agent-presets/import",
     "/ask-timeout",
