@@ -416,13 +416,6 @@ impl RefuseError {
     }
 }
 
-fn json_params(entries: &[(&str, Value)]) -> JsonMap<String, Value> {
-    entries
-        .iter()
-        .map(|(k, v)| ((*k).to_owned(), v.clone()))
-        .collect()
-}
-
 /// Renders the envelope exactly as Go `refuse` writes it: JSON with the
 /// encoder's trailing newline, `application/json; charset=utf-8`, and
 /// `nosniff` so a client never sniffs the refusal body into another type.
@@ -738,11 +731,6 @@ pub fn decode_json<T: serde::de::DeserializeOwned>(raw: &[u8]) -> Result<T, Refu
     Ok(value)
 }
 
-#[allow(dead_code)]
-fn _params_shape_check(entries: &[(&str, Value)]) -> JsonMap<String, Value> {
-    json_params(entries)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -774,6 +762,36 @@ mod tests {
         assert_eq!(json["code"], NOT_FOUND);
         assert_eq!(json["params"]["kind"], "runtime");
         assert_eq!(json["params"]["name"], "r9");
+    }
+
+    #[tokio::test]
+    async fn params_given_as_a_pair_list_reach_the_envelope() {
+        // `Reason::with_param` is the only route into `params`: a set given one
+        // pair at a time, of mixed value types, is the envelope the shell reads.
+        let mut reason = Reason::new(BAD_VALUE, "that value is not accepted");
+        for (key, value) in [
+            ("field", Value::from("timeout")),
+            ("min", Value::from(0)),
+            ("max", Value::from(120)),
+            ("required", Value::from(true)),
+        ] {
+            reason = reason.with_param(key, value);
+        }
+        let (status, body) = body_of(refuse_response(StatusCode::BAD_REQUEST, &reason)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(
+            json["params"]
+                .as_object()
+                .expect("the params field is an object")
+                .len(),
+            4,
+            "every pair given is a pair written: {json}"
+        );
+        assert_eq!(json["params"]["field"], "timeout");
+        assert_eq!(json["params"]["min"], 0);
+        assert_eq!(json["params"]["max"], 120);
+        assert_eq!(json["params"]["required"], true);
     }
 
     #[tokio::test]

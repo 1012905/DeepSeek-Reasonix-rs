@@ -91,33 +91,54 @@ pub enum UniqueJsonError {
 
 const MAX_DEPTH: usize = 64;
 
+/// The visitor's refusal, recorded where the error channel cannot carry it:
+/// `serde_json::Error` keeps only prose, so the arm that refused is written
+/// here at the throw site and read back as a variant.
+#[derive(Default)]
+struct Gate(std::cell::Cell<Option<UniqueJsonError>>);
+
+impl Gate {
+    /// Records the arm and returns the error that stops the deserializer.
+    fn raise<E: serde::de::Error>(&self, kind: UniqueJsonError) -> E {
+        self.0.set(Some(kind));
+        E::custom(kind)
+    }
+}
+
 /// `Value` deserialization carrying the Go uniqueness gate: object keys are
 /// checked while the raw text is still on the wire, so a last-wins map can
 /// never erase a duplicate.
 fn deserialize_unique_checked<'de, R: serde_json::de::Read<'de>>(
     de: &mut serde_json::Deserializer<R>,
 ) -> Result<Value, UniqueJsonError> {
-    serde::Deserializer::deserialize_any(de, UniqueVisitor { depth: 0 }).map_err(gate_error)
+    let gate = Gate::default();
+    serde::Deserializer::deserialize_any(
+        de,
+        UniqueVisitor {
+            depth: 0,
+            gate: &gate,
+        },
+    )
+    .map_err(|err| gate_error(&gate, err))
 }
 
-fn gate_error(err: serde_json::Error) -> UniqueJsonError {
-    match (err.classify(), err.to_string().as_str()) {
-        (serde_json::error::Category::Data, s) if s.contains("duplicate object key") => {
-            UniqueJsonError::DuplicateKey
-        }
-        (serde_json::error::Category::Data, s) if s.contains("nesting") => UniqueJsonError::Depth,
-        (serde_json::error::Category::Io, _) => UniqueJsonError::Trailing,
-        (serde_json::error::Category::Syntax, _) => UniqueJsonError::Malformed,
-        (serde_json::error::Category::Eof, _) => UniqueJsonError::Malformed,
+fn gate_error(gate: &Gate, err: serde_json::Error) -> UniqueJsonError {
+    if let Some(kind) = gate.0.get() {
+        return kind;
+    }
+    // Nothing under the visitor refused, so the document itself did not parse.
+    match err.classify() {
+        serde_json::error::Category::Io => UniqueJsonError::Trailing,
         _ => UniqueJsonError::Malformed,
     }
 }
 
-struct UniqueVisitor {
+struct UniqueVisitor<'gate> {
     depth: usize,
+    gate: &'gate Gate,
 }
 
-impl<'de> serde::de::Visitor<'de> for UniqueVisitor {
+impl<'de> serde::de::Visitor<'de> for UniqueVisitor<'_> {
     type Value = Value;
 
     fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -126,16 +147,19 @@ impl<'de> serde::de::Visitor<'de> for UniqueVisitor {
 
     fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
         if self.depth > MAX_DEPTH {
-            return Err(serde::de::Error::custom("nesting limit"));
+            return Err(self.gate.raise(UniqueJsonError::Depth));
         }
         let mut seen = Vec::new();
         let mut out = Map::new();
         while let Some(key) = map.next_key::<String>()? {
             if seen.contains(&key) {
-                return Err(serde::de::Error::custom("duplicate object key"));
+                return Err(self.gate.raise(UniqueJsonError::DuplicateKey));
             }
             seen.push(key.clone());
-            let value: Value = map.next_value_seed(Nested { depth: self.depth })?;
+            let value: Value = map.next_value_seed(Nested {
+                depth: self.depth,
+                gate: self.gate,
+            })?;
             out.insert(key, value);
         }
         Ok(Value::Object(out))
@@ -143,10 +167,13 @@ impl<'de> serde::de::Visitor<'de> for UniqueVisitor {
 
     fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
         if self.depth > MAX_DEPTH {
-            return Err(serde::de::Error::custom("nesting limit"));
+            return Err(self.gate.raise(UniqueJsonError::Depth));
         }
         let mut out = Vec::new();
-        while let Some(item) = seq.next_element_seed(Nested { depth: self.depth })? {
+        while let Some(item) = seq.next_element_seed(Nested {
+            depth: self.depth,
+            gate: self.gate,
+        })? {
             out.push(item);
         }
         Ok(Value::Array(out))
@@ -187,16 +214,18 @@ impl<'de> serde::de::Visitor<'de> for UniqueVisitor {
     }
 }
 
-struct Nested {
+struct Nested<'gate> {
     depth: usize,
+    gate: &'gate Gate,
 }
 
-impl<'de> serde::de::DeserializeSeed<'de> for Nested {
+impl<'de> serde::de::DeserializeSeed<'de> for Nested<'_> {
     type Value = Value;
 
     fn deserialize<D: serde::de::Deserializer<'de>>(self, de: D) -> Result<Self::Value, D::Error> {
         de.deserialize_any(UniqueVisitor {
             depth: self.depth + 1,
+            gate: self.gate,
         })
     }
 }
