@@ -12,6 +12,7 @@ use axum::body::Body;
 use axum::extract::Request;
 use axum::http::Method;
 use axum::http::StatusCode;
+use axum::http::header::CONTENT_TYPE;
 use axum::http::header::COOKIE;
 use reasonix_config::RootEnv;
 use reasonix_contract::agentcomposition::{self as composition, Definition};
@@ -72,6 +73,10 @@ async fn send(app: &Router, method: Method, path: &str, token: bool) -> (StatusC
     if token {
         builder = builder.header(COOKIE, format!("{TOKEN_COOKIE}=tkn"));
     }
+    // The gate's content-type arm (`auth.rs:757`) answers 415 before routing,
+    // so a verb-only request would never reach the handler the test is about;
+    // every shell write declares JSON (`sse_boundary.ts:13-17`).
+    let builder = builder.header(CONTENT_TYPE, "application/json");
     let request = builder.body(Body::from("{}")).expect("static request");
     let response = app.clone().oneshot(request).await.expect("router call");
     let status = response.status();
