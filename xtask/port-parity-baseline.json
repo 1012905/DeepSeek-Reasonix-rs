@@ -13,7 +13,6 @@
     "/asks/:param/answer",
     "/attachments",
     "/attachments/upload",
-    "/auto-archive",
     "/backups/file",
     "/backups/file/apply",
     "/backups/file/export",
