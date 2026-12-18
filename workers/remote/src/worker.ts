@@ -35,6 +35,11 @@ interface DeviceRecord {
   createdAt: number;
 }
 
+type PairVerdict =
+  | { kind: "issued"; deviceId: string }
+  | { kind: "limited"; retryAfterSeconds: number }
+  | { kind: "rejected" };
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const { pathname } = new URL(request.url);
@@ -127,23 +132,26 @@ async function requestPairCode(request: Request, env: Env, deviceId: string): Pr
 }
 
 async function redeemPairCode(request: Request, env: Env, code: string): Promise<Response> {
-  const deviceId = await consumePairCode(request, env, code);
-  if (deviceId === null) {
+  const verdict = await consumePairCode(request, env, code);
+  if (verdict.kind === "limited") {
+    return throttled(verdict.retryAfterSeconds);
+  }
+  if (verdict.kind === "rejected") {
     return rejectPairCode();
   }
 
-  const record = await loadDevice(env, deviceId);
+  const record = await loadDevice(env, verdict.deviceId);
   if (record === null) {
     // The code is already gone, so this cannot be told apart from a wrong one.
     return rejectPairCode();
   }
 
-  const controlTicket = mintControlTicket(deviceId);
-  await env.PAIRING.put(ticketKey(await sha256Hex(controlTicket)), deviceId, {
+  const controlTicket = mintControlTicket(verdict.deviceId);
+  await env.PAIRING.put(ticketKey(await sha256Hex(controlTicket)), verdict.deviceId, {
     expirationTtl: TICKET_TTL_SECONDS,
   });
   return json({
-    deviceId,
+    deviceId: verdict.deviceId,
     publicKey: record.publicKey,
     relay: relayOrigin(request),
     controlTicket,
@@ -162,13 +170,24 @@ async function reservePairCode(
 
 /** Resolves to the paired device only when the ledger committed the consume;
  *  a ledger that cannot answer fails the redemption closed. */
-async function consumePairCode(request: Request, env: Env, code: string): Promise<string | null> {
-  const answer = await ledgerFetch(request, env, "/redeem", { code });
-  if (answer === null || answer.status !== 200 || answer.body["status"] !== "issued") {
-    return null;
+async function consumePairCode(request: Request, env: Env, code: string): Promise<PairVerdict> {
+  const answer = await ledgerFetch(request, env, "/redeem", {
+    code,
+    source: pairingSource(request),
+  });
+  if (answer === null || answer.status !== 200) {
+    return { kind: "rejected" };
+  }
+  if (answer.body["status"] === "limited") {
+    const wait = answer.body["retryAfterSeconds"];
+    const seconds = typeof wait === "number" && wait > 0 ? Math.ceil(wait) : 1;
+    return { kind: "limited", retryAfterSeconds: seconds };
+  }
+  if (answer.body["status"] !== "issued") {
+    return { kind: "rejected" };
   }
   const deviceId = answer.body["deviceId"];
-  return typeof deviceId === "string" ? deviceId : null;
+  return typeof deviceId === "string" ? { kind: "issued", deviceId } : { kind: "rejected" };
 }
 
 async function ledgerFetch(
@@ -177,8 +196,8 @@ async function ledgerFetch(
   path: string,
   body: Record<string, string>,
 ): Promise<{ status: number; body: Record<string, unknown> } | null> {
-  const stub = env.PAIRS.get(env.PAIRS.idFromName(LEDGER));
   try {
+    const stub = env.PAIRS.get(env.PAIRS.idFromName(LEDGER));
     const answer = await stub.fetch(
       new Request(new URL(path, request.url), { method: "POST", body: JSON.stringify(body) }),
     );
@@ -192,8 +211,20 @@ async function ledgerFetch(
   }
 }
 
+/** The edge sets and replaces this on every proxied request, so a client cannot
+ *  pick its own bucket; without it only the ledger-wide backstop applies. */
+function pairingSource(request: Request): string {
+  return request.headers.get("cf-connecting-ip") ?? "";
+}
+
 function rejectPairCode(): Response {
   return error(404, "invalid_pair_code", "Pairing code is unknown or expired.");
+}
+
+function throttled(seconds: number): Response {
+  return error(429, "pairing_throttled", "Too many pairing attempts. Try again shortly.", {
+    "retry-after": String(seconds),
+  });
 }
 
 async function rotateDevice(request: Request, env: Env, deviceId: string): Promise<Response> {
@@ -286,8 +317,8 @@ async function authenticateDevice(
   return digestEquals(record.credentialHash, await sha256Hex(credential)) ? record : null;
 }
 
-/** Fixed work over the longer of the two, so neither a length nor a prefix
- *  match short-circuits the comparison of a presented secret. */
+/** Kept rather than `===` because a V8 string compare stops at the first differing
+ *  character, and this comparison decides whether a presented device secret is accepted. */
 function digestEquals(left: string, right: string): boolean {
   const length = Math.max(left.length, right.length);
   let difference = left.length - right.length;
@@ -390,16 +421,17 @@ async function sha256Hex(value: string): Promise<string> {
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-function json(body: unknown, status = 200): Response {
+function json(body: unknown, status = 200, headers?: Record<string, string>): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store",
+      ...headers,
     },
   });
 }
 
-function error(status: number, code: string, message: string): Response {
-  return json({ error: { code, message } }, status);
+function error(status: number, code: string, message: string, headers?: Record<string, string>): Response {
+  return json({ error: { code, message } }, status, headers);
 }

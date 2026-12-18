@@ -5,13 +5,21 @@ export const PAIR_CODE_SPACE = 1_000_000;
 export const PAIR_CODE_DRAW_LIMIT = 4_294_000_000;
 export const PAIR_CODE_TTL_SECONDS = 300;
 export const MINT_ATTEMPTS = 5;
-
-/** A wrong guess names no live code, so there is no code to charge it to: the
- *  enumeration bound has to sit on the ledger, and a source address is both
- *  spoofable and shared by a whole NAT. */
-export const REDEEM_MISS_BUDGET = 120;
-export const REDEEM_MISS_REFILL_PER_SECOND = 2;
 export const PAIR_CODE_MAX_PROBES = 3;
+
+/** Adversary model: a redeemer is anonymous by design, so a guess carries nothing
+ *  but its code string and the address it came from. Misses are charged to that
+ *  address and to the ledger's own write budget, and exhaustion answers 429 with
+ *  the honest wait rather than 404. Rented or rotating addresses and a shared NAT
+ *  are knowingly not defended: the first buys more per-address budget, the second
+ *  borrows a neighbour's delay. See the throttle section of README.md. */
+export const SOURCE_MISS_BUDGET = 30;
+export const SOURCE_MISS_REFILL_PER_SECOND = 0.1;
+export const MISS_GLOBAL_BUDGET = 120;
+export const MISS_GLOBAL_REFILL_PER_SECOND = 4;
+
+const SOURCE_TABLE_MAX = 512;
+const SOURCE_IDLE_MILLISECONDS = 600_000;
 
 const CODE_PATTERN = /^\d{6}$/;
 const DEVICE_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
@@ -22,12 +30,22 @@ interface PairRow {
   probes: number;
 }
 
+interface OwnerRow {
+  code: string;
+  expiresAt: number;
+}
+
 interface BudgetRow {
   tokens: number;
   updatedAt: number;
 }
 
-type Redemption = { status: "issued"; deviceId: string } | { status: "rejected" };
+type SourceTable = Record<string, BudgetRow>;
+
+type Redemption =
+  | { status: "issued"; deviceId: string }
+  | { status: "limited"; retryAfterSeconds: number }
+  | { status: "rejected" };
 
 export function pairCodeFromDraw(draw: number): string | null {
   if (!Number.isInteger(draw) || draw < 0 || draw >= PAIR_CODE_DRAW_LIMIT) {
@@ -57,6 +75,28 @@ function ownerKey(deviceId: string): string {
 }
 
 const BUDGET_KEY = "budget";
+const SOURCES_KEY = "sources";
+
+function tokensAt(row: BudgetRow | undefined, capacity: number, perSecond: number, now: number): number {
+  const base = row ?? { tokens: capacity, updatedAt: now };
+  const elapsed = Math.max(0, now - base.updatedAt) / 1000;
+  return Math.min(capacity, base.tokens + elapsed * perSecond);
+}
+
+function secondsUntil(tokens: number, perSecond: number): number {
+  return tokens >= 1 ? 0 : Math.ceil((1 - tokens) / perSecond);
+}
+
+/** One row holding every source's bucket, rather than one key per source: the
+ *  ledger's write and `list` cost stays flat however many addresses arrive, and an
+ *  attacker cannot grow the keyspace by sprouting addresses. */
+function pruneSources(sources: SourceTable, now: number): SourceTable {
+  const kept = Object.entries(sources)
+    .filter(([, row]) => now - row.updatedAt < SOURCE_IDLE_MILLISECONDS)
+    .sort(([, left], [, right]) => left.updatedAt - right.updatedAt)
+    .slice(-SOURCE_TABLE_MAX);
+  return Object.fromEntries(kept);
+}
 
 /**
  * The pending pairing codes, held where a redemption can be decided atomically.
@@ -94,8 +134,11 @@ export class PairLedger {
     }
 
     if (path === "/redeem") {
-      const outcome = this.redeem(code);
-      return respond(200, outcome);
+      const source = body["source"];
+      if (typeof source !== "string") {
+        return respond(400, { status: "rejected" });
+      }
+      return respond(200, this.redeem(code, source));
     }
 
     return respond(404, { status: "rejected" });
@@ -106,42 +149,51 @@ export class PairLedger {
       const kv = this.ctx.storage.kv;
       const now = Date.now();
       this.sweep(kv, now);
-      const previous = kv.get<string>(ownerKey(deviceId));
-      if (previous !== undefined) {
-        kv.delete(pairKey(previous));
+      const previous = kv.get<OwnerRow>(ownerKey(deviceId));
+      if (previous !== undefined && typeof previous === "object") {
+        kv.delete(pairKey(previous.code));
       }
       if (kv.get(pairKey(code)) !== undefined) {
         return false;
       }
-      const row: PairRow = {
-        deviceId,
-        expiresAt: now + PAIR_CODE_TTL_SECONDS * 1000,
-        probes: 0,
-      };
+      const expiresAt = now + PAIR_CODE_TTL_SECONDS * 1000;
+      const row: PairRow = { deviceId, expiresAt, probes: 0 };
       kv.put(pairKey(code), row);
-      kv.put(ownerKey(deviceId), code);
+      kv.put(ownerKey(deviceId), { code, expiresAt } satisfies OwnerRow);
       return true;
     });
   }
 
-  private redeem(code: string): Redemption {
+  private redeem(code: string, source: string): Redemption {
     return this.ctx.storage.transactionSync(() => {
       const kv = this.ctx.storage.kv;
       const now = Date.now();
-      const budget = this.refill(kv, now);
-      // Over budget is answered before the row is read, so a throttled guess
-      // carries no more information than a wrong one.
-      if (budget.tokens < 1) {
-        return { status: "rejected" };
+      const sources = this.sources(kv);
+
+      // Decided before the row is read, and identical for every code, so a
+      // throttle describes the requester and can never name a live code.
+      const wait = Math.max(
+        secondsUntil(
+          tokensAt(kv.get<BudgetRow>(BUDGET_KEY), MISS_GLOBAL_BUDGET, MISS_GLOBAL_REFILL_PER_SECOND, now),
+          MISS_GLOBAL_REFILL_PER_SECOND,
+        ),
+        source === ""
+          ? 0
+          : secondsUntil(
+              tokensAt(sources[source], SOURCE_MISS_BUDGET, SOURCE_MISS_REFILL_PER_SECOND, now),
+              SOURCE_MISS_REFILL_PER_SECOND,
+            ),
+      );
+      if (wait > 0) {
+        return { status: "limited", retryAfterSeconds: wait };
       }
 
+      this.charge(kv, sources, source, now);
       const row = kv.get<PairRow>(pairKey(code));
       if (row === undefined) {
-        this.spend(kv, budget, now);
         return { status: "rejected" };
       }
 
-      this.spend(kv, budget, now);
       if (row.expiresAt <= now) {
         if (row.probes + 1 >= PAIR_CODE_MAX_PROBES) {
           this.drop(kv, row.deviceId, code);
@@ -156,34 +208,39 @@ export class PairLedger {
     });
   }
 
+  private sources(kv: SyncKvStorage): SourceTable {
+    const stored = kv.get<SourceTable>(SOURCES_KEY);
+    return stored !== undefined && typeof stored === "object" ? stored : {};
+  }
+
+  /** A guess is charged whether or not it named a row; a redemption that issues
+   *  is not a guess, so a real user never spends the budget they are gated on. */
+  private charge(kv: SyncKvStorage, sources: SourceTable, source: string, now: number): void {
+    const global = tokensAt(kv.get<BudgetRow>(BUDGET_KEY), MISS_GLOBAL_BUDGET, MISS_GLOBAL_REFILL_PER_SECOND, now);
+    kv.put<BudgetRow>(BUDGET_KEY, { tokens: global - 1, updatedAt: now });
+    if (source === "") {
+      return;
+    }
+    const held = tokensAt(sources[source], SOURCE_MISS_BUDGET, SOURCE_MISS_REFILL_PER_SECOND, now) - 1;
+    kv.put<SourceTable>(SOURCES_KEY, pruneSources({ ...sources, [source]: { tokens: held, updatedAt: now } }, now));
+  }
+
   private drop(kv: SyncKvStorage, deviceId: string, code: string): void {
     kv.delete(pairKey(code));
-    const owner = kv.get<string>(ownerKey(deviceId));
-    if (owner === code) {
+    const owner = kv.get<OwnerRow>(ownerKey(deviceId));
+    if (owner !== undefined && typeof owner === "object" && owner.code === code) {
       kv.delete(ownerKey(deviceId));
     }
   }
 
-  private refill(kv: SyncKvStorage, now: number): BudgetRow {
-    const stored = kv.get<BudgetRow>(BUDGET_KEY);
-    if (stored === undefined) {
-      return { tokens: REDEEM_MISS_BUDGET, updatedAt: now };
-    }
-    const elapsed = Math.max(0, now - stored.updatedAt) / 1000;
-    return {
-      tokens: Math.min(REDEEM_MISS_BUDGET, stored.tokens + elapsed * REDEEM_MISS_REFILL_PER_SECOND),
-      updatedAt: stored.updatedAt,
-    };
-  }
-
-  private spend(kv: SyncKvStorage, budget: BudgetRow, now: number): void {
-    kv.put<BudgetRow>(BUDGET_KEY, { tokens: budget.tokens - 1, updatedAt: now });
-  }
-
+  /** Runs where rows are made, and only there: sweeping on a redemption would
+   *  delete the stale row before its own probe counter could see it. */
   private sweep(kv: SyncKvStorage, now: number): void {
-    for (const [key, row] of kv.list<PairRow>({ prefix: "pair:" })) {
-      if (row === null || typeof row !== "object" || row.expiresAt <= now) {
-        kv.delete(key);
+    for (const prefix of ["pair:", "owner:"]) {
+      for (const [key, row] of kv.list<{ expiresAt?: number }>({ prefix })) {
+        if (row === null || typeof row !== "object" || typeof row.expiresAt !== "number" || row.expiresAt <= now) {
+          kv.delete(key);
+        }
       }
     }
   }

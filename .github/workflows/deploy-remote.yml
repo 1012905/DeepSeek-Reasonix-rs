@@ -44,6 +44,11 @@ jobs:
       - name: Install worker dependencies
         working-directory: workers/remote
         run: npm ci --no-audit --no-fund
+      - name: Validate
+        working-directory: workers/remote
+        run: |
+          npm run typecheck
+          npm test
       - name: Deploy
         working-directory: workers/remote
         env:

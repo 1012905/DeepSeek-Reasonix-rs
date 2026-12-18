@@ -22,7 +22,7 @@ the payload.
 | --- | --- | --- | --- |
 | `POST` | `/v1/devices` | none | `{publicKey, capabilities}` → `201 {deviceId, deviceCredential}` |
 | `POST` | `/v1/devices/{deviceId}/pair` | `Bearer <deviceCredential>` | `{code, expiresIn}`; code is 6 digits, single-use, 300 s TTL, and a fresh mint retires that device's previous code |
-| `GET` | `/v1/pair/{code}` | none | `{deviceId, publicKey, relay, controlTicket}`; consumes the code; ticket lives 600 s. Unknown, expired, and throttled codes all answer the same `404 invalid_pair_code` |
+| `GET` | `/v1/pair/{code}` | none | `{deviceId, publicKey, relay, controlTicket}`; consumes the code; ticket lives 600 s. Unknown, expired, and revoked-device codes all answer the same `404 invalid_pair_code`; a throttled address answers `429 pairing_throttled` with `Retry-After` |
 | `POST` | `/v1/devices/{deviceId}/rotate` | `Bearer <deviceCredential>` | `{deviceId, deviceCredential}`; the old credential stops working |
 | `DELETE` | `/v1/devices/{deviceId}` | `Bearer <deviceCredential>` | `204`; closes both sockets with `4403` |
 | `GET` (WebSocket) | `/v1/devices/{deviceId}/connect` | `Bearer <deviceCredential>` | desktop socket; speaks the Go host's gateway envelope |
@@ -73,11 +73,25 @@ KV (`PAIRING`):
 
 Durable Object `PairLedger` (`PAIRS`, one instance named `ledger`), SQLite-backed:
 
-| Key | Value |
-| --- | --- |
-| `pair:<code>` | `{deviceId, expiresAt, probes}` |
-| `owner:<deviceId>` | the device's one live code |
-| `budget` | `{tokens, updatedAt}` — the failed-redemption budget |
+| Key | Value | Lifetime |
+| --- | --- | --- |
+| `pair:<code>` | `{deviceId, expiresAt, probes}` | `expiresAt` = mint + 300 s |
+| `owner:<deviceId>` | `{code, expiresAt}` — the device's one live code | the same `expiresAt` as its pair row |
+| `budget` | `{tokens, updatedAt}` — the ledger-wide miss budget | refills, never grows |
+| `sources` | `{<ip>: {tokens, updatedAt}, …}` — per-address miss budgets | entries older than 600 s are dropped, capped at 512 |
+
+Every row carries an expiry and `sweep` honours it, so a device that registers,
+mints, and abandons leaves nothing behind once the code ages out; the sweep runs on
+mint, which is the only path that creates rows. `sources` is one row rather than one
+key per address for the same reason: the ledger's key count and `list` cost stay flat
+however many addresses show up.
+
+The limit being protected is Durable Object storage — 10 GB per SQLite-backed object
+on Workers Paid and 1 GB per object / 5 GB per account on the Free plan
+([DO limits](https://developers.cloudflare.com/durable-objects/platform/limits/)).
+`v2` is a `new_sqlite_classes` migration, so those are the numbers that apply; the
+key-value backend's 128 KiB value cap would instead have bounded the `sources` row
+(~20 KiB at the 512-entry cap).
 
 Credentials and tickets are stored only as SHA-256 hashes, and a ticket is
 resolved by hashing what the socket presents, so the KV contents alone cannot
@@ -85,24 +99,68 @@ authenticate a device or a browser.
 
 ### Pairing code throttle
 
-The six-digit code is a `10^6` secret with a 300 s life, so redemption is
-bounded by state the requester cannot reset:
+The six-digit code is a `10^6` secret with a 300 s life, and redemption is
+unauthenticated by design: a guess carries nothing but its code string and the
+address it came from. The row a wrong guess names does not exist, so there is
+nothing to charge it against, and the device that minted the code is the victim
+rather than the guesser — the charge goes to the address, plus a ledger-wide
+backstop, and both answer with a delay rather than a refusal.
 
-- `REDEEM_MISS_BUDGET = 120` misses, refilling at
-  `REDEEM_MISS_REFILL_PER_SECOND = 2`. A miss is charged before the code is
-  answered, and once the budget is dry the ledger rejects without reading the
-  row. Minting, expiring, and redeeming never refund it, so an attacker sweeps
-  at most `120 + 2·T` codes in any window of `T` seconds — 600 in one code's
-  300 s life, about 600× below the space.
-- A row that outlives its own expiry tolerates `PAIR_CODE_MAX_PROBES = 3`
-  probes and is then destroyed.
+- **Per address** — `SOURCE_MISS_BUDGET = 30` misses, refilling at
+  `SOURCE_MISS_REFILL_PER_SECOND = 0.1` (one token per 10 s). The address comes from
+  `CF-Connecting-IP`, which the Cloudflare edge sets and replaces on every proxied
+  request, so a client cannot pick its own bucket. A request that arrives without it
+  is gated only by the backstop.
+- **Ledger-wide** — `MISS_GLOBAL_BUDGET = 120`, refilling at
+  `MISS_GLOBAL_REFILL_PER_SECOND = 4`. It bounds writes and CPU for the singleton,
+  which is what a flood is actually aimed at; it is not part of the secrecy argument.
+- A miss is charged before the code is answered; a redemption that issues is not a
+  guess and is not charged. `PAIR_CODE_MAX_PROBES = 3` then destroys a row that keeps
+  being probed past its own expiry.
+- Exhaustion answers `429 pairing_throttled` with the honest `Retry-After`
+  (`ceil` of the seconds until the binding bucket holds one token: at most 10 s for an
+  address, 1 s for the backstop). It is emitted before the row is read, so it is the
+  same answer for every code and cannot name a live one. Only an actual rejection
+  answers 404.
 - Every decision — consume, charge, destroy — happens in one
   `ctx.storage.transactionSync`, so a code is single-use even under concurrent
-  redemption. KV cannot host this: its binding API has no compare-and-swap, its
-  reads may be 60 s stale, and a key accepts one write per second.
+  redemption. KV cannot host this: its binding API has no compare-and-swap, its reads
+  may be 60 s stale, and a key accepts one write per second.
 - Codes come from rejection sampling: draws at or above
   `PAIR_CODE_DRAW_LIMIT = 4_294_000_000` are discarded, leaving exactly 4294
   preimages per code instead of the 4294/4295 split `% 1_000_000` produced.
+
+**Guessing math.** A throttle cannot lower the number of guesses a `10^6` space
+needs — a 50% hit against one specific live code is `ln(0.5)/ln(1 − 10⁻⁶) ≈ 693,000
+guesses — it only sets the rate at which they can be spent:
+
+| Who | Guesses per 300 s code-life | Code-lives to 50% | Wall clock | Requests |
+| --- | --- | --- | --- | --- |
+| One address, no rotation | `30 + 0.1·300 = 60` | ≈ 11,552 | ≈ 40 days | ≈ 693,000 |
+| Any number of addresses | `120 + 4·300 = 1,320` | ≈ 525 | ≈ 44 hours | ≈ 693,000 |
+
+The second row is the worst case and it is not free: spending 1,320 misses per window
+takes at least `1,320 / 60 = 22` distinct live addresses and a sustained 4 requests per
+second, and a guess only pays if it lands inside the 300 s window of a code that is
+still unused. Because one device holds one live code, the number of live codes equals
+the number of people pairing at that moment, so guessing "any" code rather than one
+victim's improves the attacker by at most that small factor.
+
+**What this knowingly does not defend.** Source addresses are rentable by the
+thousand, so per-address budgets slow a lazy attacker and not a botnet; a shared NAT
+makes one household's misses everybody's delay, which is why the answer is a delay and
+not a refusal.
+
+Holding the backstop open costs an attacker ≥ 345,600 requests a day to buy every
+legitimate user a ≤ 1 s wait, which is the trade being made on purpose. What an
+attacker cannot do is make pairing indefinitely impossible, and cannot read a live
+code out of any answer.
+
+**Worst legitimate impact.** A user who mistypes repeatedly, or who shares an address
+with an abuser, waits at most 10 s per attempt (one token per 10 s) and gets 30 attempts
+for free after any quiet period; under a flooded backstop the wait is 1 s. The page's
+`429` path is the existing `rate_limited` view ("Too many requests. Wait Ns, then
+connect again."), so a throttle is never reported as bad typing.
 
 ## Deploy
 
@@ -131,7 +189,30 @@ Secrets:
 - The Worker itself has none. `PAIRING`, `RELAY`, and `PAIRS` are bindings.
 - CI reads `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` from repository
   secrets; `.github/workflows/deploy-remote.yml` passes them as environment
-  variables to `wrangler deploy`.
+  variables to `wrangler deploy`, and the `Validate` step ahead of it runs
+  `npm run typecheck` and `npm test` so a broken ledger never reaches `deploy`.
+
+### Cutting over from KV to the ledger
+
+Codes minted before this deploy live in the `PAIRING` namespace, and the Durable
+Object does not read that namespace, so any pairing in flight across the deploy
+answers the same `404 invalid_pair_code` a wrong code does. That is deliberate: a
+KV fallback read on the redeem path would hand back the unthrottled probe this
+whole section exists to close. The safe sequence is therefore
+
+1. Deploy the worker (wrangler applies the `v2` migration on the same release, so
+   the ledger exists before the new code serves a request).
+2. Wait `PAIR_CODE_TTL_SECONDS` — 300 s — so every pre-deploy code is past its own
+   lifetime anyway, and tell users pairing did not finish to try again.
+3. Ask them to open the pairing screen again; the desktop mints from the ledger.
+
+Rolling back is the mirror image: the old worker reads `PAIRING` only, so codes
+minted by the ledgered worker are unknown to it for the same reason.
+
+If the `PAIRS` binding is missing or the migration has not been applied, every
+ledger call throws inside the guarded acquisition, and the worker fails closed:
+redemptions answer the ordinary 404 and mints answer `503 pairing_unavailable`,
+rather than a Cloudflare 500.
 
 ## Deliberately unimplemented
 
@@ -139,10 +220,14 @@ Secrets:
   authority comes from the KV record, not from the token's claims.
 - **Rate limits outside pairing.** Registration, device-credential checks, and
   socket upgrades are unthrottled; they guard 256-bit secrets rather than a
-  six-digit code, so enumeration is not the threat there. The pairing budget is
-  global, which means a sustained attacker can hold redemption at the rejection
-  answer for as long as they keep spending it: that trades pairing availability
-  for device secrecy, and it is the intended direction.
+  six-digit code, so enumeration is not the threat there. Registration is the
+  unauthenticated write that the ledger's row count ultimately tracks, and it is
+  bounded only by the code's own lifetime: `register → pair → abandon` leaves rows
+  for at most 300 s, and the next mint sweeps them.
+- **Per-address budgets under address rotation.** See "What this knowingly does not
+  defend" above: the miss budget is charged to `CF-Connecting-IP`, which an attacker
+  cannot forge but can multiply, and which a NAT shares. Both failure modes are a
+  bounded delay, and no throttle event is ever reported as a wrong code.
 - **End-to-end tests.** `src/pairing.test.ts` drives the worker against a fake
   KV and a fake ledger whose storage API matches the Durable Object's; no
   browser or desktop socket round-trip is covered.

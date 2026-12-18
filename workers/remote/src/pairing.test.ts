@@ -1,19 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker, { type Env } from "./worker";
 import {
+  MISS_GLOBAL_BUDGET,
   PAIR_CODE_DRAW_LIMIT,
   PAIR_CODE_MAX_PROBES,
   PAIR_CODE_SPACE,
   PAIR_CODE_TTL_SECONDS,
   PairLedger,
-  REDEEM_MISS_BUDGET,
-  REDEEM_MISS_REFILL_PER_SECOND,
+  SOURCE_MISS_BUDGET,
+  SOURCE_MISS_REFILL_PER_SECOND,
   pairCodeFromDraw,
   randomPairCode,
 } from "./pairing";
 
 const ORIGIN = "https://relay.example.test";
 const START = 1_765_000_000_000;
+const HOME = "198.51.100.9";
 
 const tick = () => Promise.resolve();
 
@@ -92,19 +94,43 @@ class FakeLedgerNamespace {
     return { fetch: (request: Request) => ledger.fetch(request) };
   }
 
-  budget(id = "ledger"): { tokens: number; updatedAt: number } {
-    return (this.states.get(id)?.rows.get("budget") ?? { tokens: REDEEM_MISS_BUDGET, updatedAt: START }) as {
-      tokens: number;
-      updatedAt: number;
-    };
+  /** Reads the committed bucket state the way an operator would: out of the row,
+   *  not out of the answer, so a response cannot be made honest by itself. */
+  row<T = unknown>(key: string): T | undefined {
+    return this.states.get("ledger")?.rows.get(key) as T | undefined;
+  }
+
+  globalTokens(): number {
+    return this.row<{ tokens: number }>("budget")?.tokens ?? MISS_GLOBAL_BUDGET;
+  }
+
+  sourceTokens(ip: string): number {
+    return this.row<Record<string, { tokens: number }>>("sources")?.[ip]?.tokens ?? SOURCE_MISS_BUDGET;
+  }
+
+  sourceCount(): number {
+    return Object.keys(this.row<Record<string, unknown>>("sources") ?? {}).length;
+  }
+
+  keys(id = "ledger"): string[] {
+    return [...(this.states.get(id)?.rows.keys() ?? [])].sort();
   }
 
   liveCodes(): string[] {
-    const state = this.states.get("ledger");
-    if (state === undefined) {
-      return [];
-    }
-    return [...state.rows.keys()].filter((key) => key.startsWith("pair:")).sort();
+    return this.keys().filter((key) => key.startsWith("pair:"));
+  }
+
+  owners(): string[] {
+    return this.keys().filter((key) => key.startsWith("owner:"));
+  }
+
+  /** The ledger's own rows, ids stripped, so an assertion reads as the pairing
+   *  state rather than as key strings. */
+  rows(): string[] {
+    return this.keys()
+      .filter((key) => !key.startsWith("budget") && !key.startsWith("sources"))
+      .map((key) => key.slice(key.indexOf(":") + 1))
+      .sort();
   }
 }
 
@@ -170,19 +196,41 @@ async function mint(env: Env, deviceId: string, credential: string): Promise<str
   return ((await answer.json()) as { code: string }).code;
 }
 
-function redeem(env: Env, code: string): Promise<Response> {
-  return call(env, `/v1/pair/${code}`);
+function redeem(env: Env, code: string, ip = HOME): Promise<Response> {
+  return call(env, `/v1/pair/${code}`, { headers: { "cf-connecting-ip": ip } });
 }
 
-async function drain(env: Env, ledger: FakeLedgerNamespace): Promise<void> {
-  for (let index = 0; index < REDEEM_MISS_BUDGET + 8; index += 1) {
-    await redeem(env, String(300000 + index).padStart(6, "0"));
+/** Guesses that name no live code, from one address, without touching the clock. */
+async function exhaustSource(env: Env, first: number, count = SOURCE_MISS_BUDGET, ip = HOME): Promise<void> {
+  for (let index = 0; index < count; index += 1) {
+    const answer = await redeem(env, String(first + index).padStart(6, "0"), ip);
+    expect(answer.status).toBe(404);
   }
-  expect(ledger.budget().tokens).toBeLessThan(1);
 }
 
-async function shape(answer: Response): Promise<string> {
-  return [answer.status, answer.headers.get("content-type"), answer.headers.get("cache-control"), await answer.text()].join("\n");
+/** Drains the shared budget through distinct addresses, so no per-address bucket
+ *  is what stops the flood. */
+async function exhaustGlobal(env: Env, ledger: FakeLedgerNamespace): Promise<void> {
+  let sprayed = 0;
+  outer: for (let address = 0; address < 40; address += 1) {
+    for (let index = 0; index < SOURCE_MISS_BUDGET; index += 1) {
+      sprayed += 1;
+      const answer = await redeem(env, String(600000 + sprayed).padStart(6, "0"), `203.0.113.${address}`);
+      if (answer.status === 429) {
+        break outer;
+      }
+    }
+  }
+  expect(sprayed).toBeLessThanOrEqual(MISS_GLOBAL_BUDGET + 1);
+  expect(ledger.globalTokens()).toBeLessThan(1);
+}
+
+function shape(answer: Response): Promise<string> {
+  return Promise.all([
+    Promise.resolve(String(answer.status)),
+    Promise.resolve(answer.headers.get("cache-control")),
+    answer.text(),
+  ]).then(([status, cache, body]) => `${status}\n${cache}\n${body}`);
 }
 
 beforeEach(() => {
@@ -194,17 +242,87 @@ afterEach(() => {
 });
 
 describe("pairing code redemption throttle", () => {
-  it("refuses a valid code once the failed-attempt budget is spent", async () => {
+  it("answers a drained address with a retryable delay, not a refusal of the code", async () => {
     const { env, ledger } = makeEnv();
     const { deviceId, deviceCredential } = await register(env);
-    const live = await mint(env, deviceId, deviceCredential);
+    await exhaustSource(env, 100);
 
-    expect((await redeem(env, live)).status).toBe(200);
+    const held = await mint(env, deviceId, deviceCredential);
+    const throttled = await redeem(env, held);
+    expect(throttled.status).toBe(429);
+    expect(throttled.headers.get("retry-after")).toBe("10");
+    expect(ledger.sourceTokens(HOME)).toBeCloseTo(0);
 
-    const second = await register(env);
-    await drain(env, ledger);
-    const held = await mint(env, second.deviceId, second.deviceCredential);
-    expect((await redeem(env, held)).status).toBe(404);
+    vi.advanceTimersByTime(10_000);
+    expect((await redeem(env, held)).status).toBe(200);
+  });
+
+  it("leaves an untouched address pairing normally while another is spent", async () => {
+    const { env } = makeEnv();
+    const neighbour = await register(env);
+    await exhaustSource(env, 100, SOURCE_MISS_BUDGET, "203.0.113.7");
+
+    const code = await mint(env, neighbour.deviceId, neighbour.deviceCredential);
+    expect((await redeem(env, code)).status).toBe(200);
+    expect((await redeem(env, "000001", "203.0.113.7")).status).toBe(429);
+  });
+
+  it("cannot be reset by minting a fresh pairing", async () => {
+    const { env, ledger } = makeEnv();
+    const { deviceId, deviceCredential } = await register(env);
+    await exhaustSource(env, 100);
+
+    const code = await mint(env, deviceId, deviceCredential);
+    expect(ledger.sourceTokens(HOME)).toBeCloseTo(0);
+    expect((await redeem(env, code)).status).toBe(429);
+  });
+
+  it("refills at a fixed rate rather than on the code's lifetime", async () => {
+    const { env, ledger } = makeEnv();
+    await exhaustSource(env, 100);
+    const quietSeconds = 100;
+    vi.advanceTimersByTime(quietSeconds * 1000);
+
+    let charged = 0;
+    for (let index = 0; index < SOURCE_MISS_BUDGET; index += 1) {
+      const answer = await redeem(env, String(400000 + index).padStart(6, "0"));
+      if (answer.status === 404) {
+        charged += 1;
+      } else {
+        expect(answer.status).toBe(429);
+      }
+    }
+    expect(charged).toBe(quietSeconds * SOURCE_MISS_REFILL_PER_SECOND);
+    expect(ledger.sourceTokens(HOME)).toBeCloseTo(0);
+  });
+
+  it("bounds the whole ledger at a rate an attacker has to keep paying for", async () => {
+    const { env, ledger } = makeEnv();
+    const holder = await register(env);
+    await exhaustGlobal(env, ledger);
+
+    const code = await mint(env, holder.deviceId, holder.deviceCredential);
+    const throttled = await redeem(env, code, "192.0.2.200");
+    expect(throttled.status).toBe(429);
+    const retryAfter = Number(throttled.headers.get("retry-after"));
+    expect(retryAfter).toBeGreaterThanOrEqual(1);
+
+    // The delay is the whole penalty: honouring the stated Retry-After is enough.
+    vi.advanceTimersByTime(retryAfter * 1000);
+    expect((await redeem(env, code, "192.0.2.201")).status).toBe(200);
+  });
+
+  it("charges a probe that hits a stale code, not only one that misses it", async () => {
+    const { env, ledger } = makeEnv();
+    const { deviceId, deviceCredential } = await register(env);
+    const code = await mint(env, deviceId, deviceCredential);
+    vi.advanceTimersByTime(PAIR_CODE_TTL_SECONDS * 1000);
+
+    for (let probe = 0; probe < PAIR_CODE_MAX_PROBES; probe += 1) {
+      expect((await redeem(env, code)).status).toBe(404);
+    }
+    expect(ledger.sourceTokens(HOME)).toBeCloseTo(SOURCE_MISS_BUDGET - PAIR_CODE_MAX_PROBES);
+    expect(ledger.globalTokens()).toBeCloseTo(MISS_GLOBAL_BUDGET - PAIR_CODE_MAX_PROBES);
   });
 
   it("destroys a code that is probed past its own budget", async () => {
@@ -219,43 +337,6 @@ describe("pairing code redemption throttle", () => {
     }
     expect((await redeem(env, code)).status).toBe(404);
     expect(ledger.liveCodes()).not.toContain(`pair:${code}`);
-  });
-
-  it("cannot be reset by minting a fresh pairing", async () => {
-    const { env, ledger } = makeEnv();
-    const { deviceId, deviceCredential } = await register(env);
-    await drain(env, ledger);
-
-    const code = await mint(env, deviceId, deviceCredential);
-    expect(ledger.budget().tokens).toBeLessThan(1);
-    expect((await redeem(env, code)).status).toBe(404);
-  });
-
-  it("refills at a fixed rate rather than on the code's lifetime", async () => {
-    const { env, ledger } = makeEnv();
-    await drain(env, ledger);
-
-    const seconds = REDEEM_MISS_BUDGET / REDEEM_MISS_REFILL_PER_SECOND / 2;
-    vi.advanceTimersByTime(seconds * 1000);
-    let charged = 0;
-    let previous = ledger.budget().tokens;
-    for (let index = 0; index < REDEEM_MISS_BUDGET; index += 1) {
-      await redeem(env, String(400000 + index).padStart(6, "0"));
-      const tokens = ledger.budget().tokens;
-      if (tokens !== previous) {
-        charged += 1;
-        previous = tokens;
-      }
-    }
-    expect(charged).toBe(seconds * REDEEM_MISS_REFILL_PER_SECOND);
-
-    // Waiting out the whole TTL buys at most the budget's capacity, never more.
-    vi.advanceTimersByTime(PAIR_CODE_TTL_SECONDS * 1000);
-    const holder = await register(env);
-    const code = await mint(env, holder.deviceId, holder.deviceCredential);
-    expect((await redeem(env, code)).status).toBe(200);
-    await drain(env, ledger);
-    expect(ledger.budget().tokens).toBeLessThan(1);
   });
 
   it("mints at most one ticket when a code is redeemed concurrently", async () => {
@@ -275,8 +356,8 @@ describe("pairing code redemption throttle", () => {
     expect(tickets.size).toBe(1);
   });
 
-  it("answers unknown, expired, and throttled redemption identically", async () => {
-    const { env, ledger } = makeEnv();
+  it("answers unknown, expired, and revoked-device redemption identically", async () => {
+    const { env } = makeEnv();
     const { deviceId, deviceCredential } = await register(env);
 
     const unknown = await shape(await redeem(env, "000001"));
@@ -290,14 +371,18 @@ describe("pairing code redemption throttle", () => {
     await env.PAIRING.delete(`device:${revoked.deviceId}`);
     const orphaned = await shape(await redeem(env, orphan));
 
-    await drain(env, ledger);
-    const held = await mint(env, deviceId, deviceCredential);
-    const throttled = await shape(await redeem(env, held));
-
     expect(expired).toBe(unknown);
     expect(orphaned).toBe(unknown);
-    expect(throttled).toBe(unknown);
     expect(unknown).toContain("invalid_pair_code");
+  });
+
+  it("does not tell a throttled code from another throttled code", async () => {
+    const { env } = makeEnv();
+    const { deviceId, deviceCredential } = await register(env);
+    await exhaustSource(env, 100);
+
+    const live = await mint(env, deviceId, deviceCredential);
+    expect(await shape(await redeem(env, live))).toBe(await shape(await redeem(env, "000002")));
   });
 
   it("consumes the code and the device index exactly once", async () => {
@@ -305,10 +390,54 @@ describe("pairing code redemption throttle", () => {
     const { deviceId, deviceCredential } = await register(env);
     const code = await mint(env, deviceId, deviceCredential);
     expect(ledger.liveCodes()).toEqual([`pair:${code}`]);
+    expect(ledger.owners()).toEqual([`owner:${deviceId}`]);
 
     expect((await redeem(env, code)).status).toBe(200);
     expect(ledger.liveCodes()).toEqual([]);
+    expect(ledger.owners()).toEqual([]);
     expect((await redeem(env, code)).status).toBe(404);
+  });
+
+  it("sweeps abandoned rows once their lifetime ends", async () => {
+    const { env, ledger } = makeEnv();
+    const abandoned = await register(env);
+    const code = await mint(env, abandoned.deviceId, abandoned.deviceCredential);
+    expect(ledger.keys()).toEqual([`owner:${abandoned.deviceId}`, `pair:${code}`]);
+
+    vi.advanceTimersByTime(200_000);
+    const holder = await register(env);
+    const held = await mint(env, holder.deviceId, holder.deviceCredential);
+    expect(ledger.rows()).toEqual([abandoned.deviceId, code, holder.deviceId, held].sort());
+
+    // The abandoned pair and its device index both age out; the live pair does not.
+    vi.advanceTimersByTime(100_001);
+    const third = await register(env);
+    const now = await mint(env, third.deviceId, third.deviceCredential);
+    expect(ledger.rows()).toEqual([held, holder.deviceId, now, third.deviceId].sort());
+  });
+
+  it("fails closed when the ledger binding is not there at all", async () => {
+    const { env } = makeEnv();
+    const { deviceId, deviceCredential } = await register(env);
+    const broken = { ...env, PAIRS: undefined } as unknown as Env;
+
+    expect((await redeem(broken, "123456")).status).toBe(404);
+    const mint = await call(broken, `/v1/devices/${deviceId}/pair`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${deviceCredential}` },
+    });
+    expect(mint.status).toBe(503);
+  });
+
+  it("bounds the ledger's source table however many addresses arrive", async () => {
+    const { env, ledger } = makeEnv();
+    for (let round = 0; round < 4; round += 1) {
+      for (let address = 0; address < 300; address += 1) {
+        await redeem(env, String(100000 + address + round * 300).padStart(6, "0"), `203.0.${round}.${address}`);
+      }
+      vi.advanceTimersByTime(250);
+    }
+    expect(ledger.sourceCount()).toBeLessThanOrEqual(512);
   });
 });
 
@@ -352,7 +481,9 @@ describe("pairing code sampling", () => {
     expect(pairCodeFromDraw(2 ** 32 - 1)).toBeNull();
   });
 
-  it("rejects the expected share of draws and spreads the rest evenly", () => {
+  // This exercises `pairCodeFromDraw`'s rejection and mapping over a seeded stream;
+  // it says nothing about the platform CSPRNG behind `crypto.getRandomValues`.
+  it("maps a seeded draw stream onto the code space without bias", () => {
     const samples = draws(400_000);
     const buckets = new Array<number>(10).fill(0);
     let rejected = 0;

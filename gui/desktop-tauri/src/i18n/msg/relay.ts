@@ -8,7 +8,7 @@ export const RELAY: Messages = {
   "relay.connected": { zh: "已连接", en: "Connected" },
   "relay.connecting": { zh: "正在连接…", en: "Connecting…" },
   "relay.err_ended": { zh: "桌面端已断开这次连接，请重新获取配对码。", en: "The desktop closed this session. Ask it for a new pairing code." },
-  "relay.err_invalid_code": { zh: "配对码无效或已过期，请核对这六位数字。", en: "That code is unknown or has expired. Check the six digits and try again." },
+  "relay.err_invalid_code": { zh: "这个配对码没有打开会话。请在 Reasonix Studio (Rust) 的「设置 → 远程 → 网页访问」里重新获取一个配对码，再试一次。", en: "That pairing code did not open a session. Get a fresh code from Reasonix Studio (Rust) under Settings → Remote → Web access, and try that one." },
   "relay.err_offline": { zh: "连不上中继服务，请检查网络后重试。", en: "The relay cannot be reached. Check the connection and try again." },
   "relay.err_protocol": { zh: "网页和桌面端未能完成握手，请更新 Reasonix Studio (Rust) 或刷新本页。", en: "The page and the desktop could not complete the handshake. Update Reasonix Studio (Rust) or reload this page." },
   "relay.offline": { zh: "离线", en: "Offline" },
