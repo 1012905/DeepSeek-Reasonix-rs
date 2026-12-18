@@ -244,6 +244,33 @@ test("an unreachable code API distinguishes could-not-ask from no-protection", (
   assert.match(rendered.lines.join(" "), /API tail:/, "the stderr tail must reach the document");
 });
 
+test("CodeQL severities sort by count while refs keep first-seen order", () => {
+  // Two orderings the report publishes for the same alert list: severities are
+  // sorted count-descending, refs stay in insertion order. They disagree here —
+  // high is seen last yet leads, release is seen first and stays first. So a
+  // mutation that randomises or re-sorts either column flips a line, and this
+  // single assertion catches both.
+  const alerts = [
+    { rule: { security_severity_level: "low" }, most_recent_instance: { ref: "refs/heads/release" } },
+    { rule: { security_severity_level: "moderate" }, most_recent_instance: { ref: "refs/heads/release" } },
+    { rule: { security_severity_level: "moderate" }, most_recent_instance: { ref: "refs/heads/main" } },
+    { rule: { security_severity_level: "moderate" }, most_recent_instance: { ref: "refs/heads/main" } },
+    { rule: { security_severity_level: "high" }, most_recent_instance: { ref: "refs/heads/main" } },
+    { rule: { security_severity_level: "high" }, most_recent_instance: { ref: "refs/heads/main" } },
+    { rule: { security_severity_level: "high" }, most_recent_instance: { ref: "refs/heads/main" } },
+    { rule: { security_severity_level: "high" }, most_recent_instance: { ref: "refs/heads/main" } },
+    { rule: { security_severity_level: "high" }, most_recent_instance: { ref: "refs/heads/main" } },
+  ];
+  const body = JSON.stringify(alerts);
+  const run = runner([
+    [/^gh --version/, { status: 0, stdout: "gh version 2.104.0", stderr: "" }],
+    [/^gh api/, { status: 0, stdout: body, stderr: "" }],
+  ]);
+  const rendered = codeqlSection("codeql-open-alerts", "t", run, [{ path: ".github/workflows/codeql.yml" }], () => "uses: github/codeql-action/analyze@abc123def # v4.39.5\n", "o/r");
+  assert.ok(rendered.lines.includes("Open alerts: 9 (5 high / 3 moderate / 1 low)."), `severity column must be count-sorted, saw: ${rendered.lines.find((l) => l.startsWith("Open alerts"))}`);
+  assert.ok(rendered.lines.includes("Recorded against: 2 on `refs/heads/release` / 7 on `refs/heads/main`."), `ref column must keep first-seen order, saw: ${rendered.lines.find((l) => l.startsWith("Recorded against"))}`);
+});
+
 test("paths resolve case-insensitively against the index, never against the filesystem", () => {
   // core.ignorecase=true on this host makes fs.existsSync("core/…") succeed on a
   // tree that tracks "Core/…", so only the index can decide which spelling ships.
@@ -456,6 +483,31 @@ jobs:
   assert.match(result.lines.join(" "), /ci\.yml:9` job `govulncheck`/);
   assert.match(result.lines.join(" "), /standing false negative/);
   assert.equal(stubSection("x", "t", entries, () => "jobs:\n  real:\n    steps:\n      - uses: a/b@1\n").state, CLEAN);
+});
+
+test("the always-green detector only fires on a job that has a run step", () => {
+  // A `needs`-only gate job carries no `run:` block, so its runs array is empty
+  // and `[].every(...)` is vacuously true. Without the `runs.length > 0` guard
+  // that gate is reported as a retired stub, inventing a finding that misleads
+  // a reader hunting for a real always-green required context.
+  const workflow = `name: CI
+on: push
+jobs:
+  gate:
+    needs: build
+    runs-on: ubuntu-latest
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - run: cargo build
+  stub:
+    runs-on: ubuntu-latest
+    steps:
+      - name: retired
+        run: echo retired
+`;
+  const hits = alwaysGreenJobs([{ path: ".github/workflows/ci.yml" }], () => workflow);
+  assert.deepEqual(hits.map((hit) => hit.job), ["stub"], `a job with no run step is not a stub, saw ${hits.map((hit) => hit.job)}`);
 });
 
 test("the drift comparison ignores the run record but never a section state", () => {
