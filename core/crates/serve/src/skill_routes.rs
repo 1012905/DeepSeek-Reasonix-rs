@@ -1,8 +1,10 @@
 //! The skill surface: the catalogue read (Go `serve.skills`, registered at
 //! `routes.go:100`), the activation switch (Go `serve/catalog.go` `skillEnabled`,
-//! registered at `routes.go:101`) and the removal route (Go
-//! `serve/skill_remove.go`), the last two being durable writes the paired device
-//! may not make.
+//! registered at `routes.go:101`), the removal route (Go `serve/skill_remove.go`)
+//! and the update pair (Go `serve/skill_update.go`, `routes.go:103`). Only removal
+//! asks for host reach in Go; an update replaces a copy the listing already
+//! showed, so the pair carries the launch token every mutation needs and nothing
+//! more.
 //!
 //! Nothing here re-projects the running session. Go's comment at
 //! `catalog.go:188-191` promises the flip is live in the session; this build has
@@ -14,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use axum::Router;
-use axum::extract::{Request, State};
+use axum::extract::{Path as UrlPath, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -59,8 +61,9 @@ struct SkillState {
     binding: RootEnv,
 }
 
-/// The skill family's three mounted verbs. Go registers the skill update pair
-/// beside them; that slice has not landed.
+/// The skill family's five mounted verbs. The update pair carries the skill name
+/// as a path segment, as Go registers it (`routes.go:103`), because the plan and
+/// the apply address one installed copy and nothing else.
 pub(crate) fn skill_routes(home: PathBuf, root: String, binding: RootEnv) -> Router {
     Router::new()
         .route("/skills", get(skill_catalogue).fallback(wrong_method))
@@ -69,6 +72,14 @@ pub(crate) fn skill_routes(home: PathBuf, root: String, binding: RootEnv) -> Rou
             post(skill_enabled).fallback(wrong_method),
         )
         .route("/skills/remove", post(skill_remove).fallback(wrong_method))
+        .route(
+            "/skills/{name}/update/plan",
+            post(skill_update_plan).fallback(wrong_method),
+        )
+        .route(
+            "/skills/{name}/update/apply",
+            post(skill_update_apply).fallback(wrong_method),
+        )
         .with_state(SkillState {
             home,
             root,
@@ -266,6 +277,93 @@ fn remove_blocking(state: &SkillState, body: RemoveBody) -> Response {
         // activation row survives the delete, as it does in Go.
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(error) => refuse::skill_removal(&error),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// POST /skills/{name}/update/plan · /apply (skill_update.go:29-86)
+// ---------------------------------------------------------------------------
+
+/// Go `applySkillUpdate`'s body: the id of the plan the person was shown, and the
+/// yes that lets an edited installed copy be replaced.
+#[derive(Debug, Default, Deserialize)]
+struct UpdateBody {
+    #[serde(default, rename = "planId")]
+    plan_id: String,
+    #[serde(default, rename = "overwriteLocal")]
+    overwrite_local: bool,
+}
+
+/// One skill's name off the route. A named struct, not `Path<String>`: the hub's
+/// `/rt/{id}/{*rest}` dispatch leaves its own params in the map axum appends ours
+/// to, and a scalar target counts every one of them.
+#[derive(Debug, Deserialize)]
+struct SkillPath {
+    name: String,
+}
+
+/// An update reads both trees and the record, so it runs on the blocking thread
+/// like every other route here that walks the home.
+async fn skill_update_plan(
+    State(state): State<SkillState>,
+    UrlPath(SkillPath { name }): UrlPath<SkillPath>,
+) -> Response {
+    let name = name.trim().to_owned();
+    let work = tokio::task::spawn_blocking(move || {
+        reasonix_ext::skillupdate::Updater::new(state.home).plan(&name)
+    })
+    .await;
+    match joined(work, "the plan") {
+        Ok(plan) => write_json(&plan),
+        Err(error) => refuse::skill_update(&error),
+    }
+}
+
+async fn skill_update_apply(
+    State(state): State<SkillState>,
+    UrlPath(SkillPath { name }): UrlPath<SkillPath>,
+    request: Request,
+) -> Response {
+    let body: UpdateBody = match refuse::read_lenient_bounded(request, BODY_LIMIT).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    // Go's arm before the updater runs: an apply carries the plan it answers, so
+    // a body that named none is not a stale plan, it is no request at all.
+    if body.plan_id.trim().is_empty() {
+        return refuse_response(
+            StatusCode::BAD_REQUEST,
+            &Reason::new(
+                refuse::SKILLS_UPDATE_PLAN_REQUIRED,
+                "an update applies the plan that was shown; planId is required",
+            ),
+        );
+    }
+    let name = name.trim().to_owned();
+    let work = tokio::task::spawn_blocking(move || {
+        reasonix_ext::skillupdate::Updater::new(state.home)
+            .apply(&name, &body.plan_id, body.overwrite_local)
+            .map(|_| name.clone())
+    })
+    .await;
+    match joined(work, "the update") {
+        // Go's `reloadError` arm is absent here on purpose: this host has no
+        // extension-reload seam yet (`plugin_store.rs:49`), and the shell's
+        // declared port for apply reads no body at all (`port/skill.ts:50-53`).
+        Ok(name) => write_json(&json!({ "name": name, "updated": true })),
+        Err(error) => refuse::skill_update(&error),
+    }
+}
+
+fn joined<T>(
+    work: Result<Result<T, reasonix_ext::skillupdate::Error>, tokio::task::JoinError>,
+    what: &str,
+) -> Result<T, reasonix_ext::skillupdate::Error> {
+    match work {
+        Ok(done) => done,
+        Err(error) => Err(reasonix_ext::skillupdate::Error::Failed {
+            cause: format!(": {what} task ended: {error}"),
+        }),
     }
 }
 

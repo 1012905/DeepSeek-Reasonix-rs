@@ -11,6 +11,7 @@
 //! whose target only the store can name.
 
 mod frontmatter;
+pub mod install;
 mod removal;
 mod source;
 
@@ -27,6 +28,10 @@ use unicode_segmentation::UnicodeSegmentation;
 
 /// The canonical filename inside a directory-layout skill (Go `SkillFile`).
 pub const SKILL_FILE: &str = "SKILL.md";
+
+/// The folder skills are discovered under and installed into, inside a scope's
+/// root (Go `skill.SkillsDirname`).
+pub const SKILLS_DIRNAME: &str = "skills";
 
 /// Where a skill came from. Higher-priority scopes win a name collision, and the
 /// spellings are the ones `adapters::SkillRecord` carries.

@@ -124,6 +124,8 @@ mod tests {
         "/skills",
         "/skills/enabled",
         "/skills/remove",
+        "/skills/{name}/update/plan",
+        "/skills/{name}/update/apply",
         "/sessions",
         "/workspace-trust",
         "/submit",
