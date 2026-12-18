@@ -49,15 +49,17 @@ function defaultRun(command, args, options = {}) {
 
 // cmd.exe is the shell here, so every metacharacter needs quoting: an unquoted
 // `&` in an API URL would split the command in two and report success. cmd does
-// not honour `\"`, so a quote or a newline cannot be quoted away at all.
-const quote = (value) => (/["&|<>^()%! ]/.test(value) ? `"${value.replace(/"/g, '\\"')}"` : value);
+// not honour `\"`, so a quote or newline is refused, never escaped into looking safe.
 const UNQUOTEABLE = /["\r\n]/;
 
+export const quote = (value) => (UNQUOTEABLE.test(value) ? null : /[&|<>^()%! ]/.test(value) ? `"${value}"` : value);
+
 export function attemptShell(command, args, options) {
-  if ([command, ...args].some((value) => UNQUOTEABLE.test(String(value)))) {
+  const quoted = [command, ...args].map((value) => quote(String(value)));
+  if (quoted.some((token) => token === null)) {
     return { status: null, stdout: "", stderr: "an argument carries a character cmd.exe cannot be quoted around, so it was refused" };
   }
-  const line = [command, ...args].map(quote).join(" ");
+  const line = quoted.join(" ");
   const spawned = spawnSync(line, [], {
     encoding: "utf8",
     windowsHide: true,

@@ -25,6 +25,7 @@ import {
   indexEntries,
   npmAuditSection,
   parseDependabot,
+  quote,
   redact,
   registryOriginSection,
   renderHeader,
@@ -552,6 +553,29 @@ test("an argument cmd.exe cannot be quoted around is refused before a shell sees
   const paged = attemptShell("echo", ["repos/o/r/code-scanning/alerts?state=open&per_page=100&page=1"], {});
   assert.equal(paged.status, 0, "a quotable metacharacter must still run, or every paged API call breaks");
   assert.match(paged.stdout, /per_page=100&page=1/);
+});
+
+test("the quoter answers null where cmd.exe has no quoting form, never an escape", () => {
+  // The refusal is quote's own result, not a check the caller may forget: an
+  // escaped `\"` here would be dead code today and a live hole for the next caller.
+  for (const value of ['x"&echo PWNED&y', "a\nb", "a\rb", '"', "line1\nline2&echo PWNED"]) {
+    assert.equal(quote(value), null, `cmd.exe cannot quote around ${JSON.stringify(value)}, so it must refuse it`);
+  }
+  assert.equal(quote("cargo"), "cargo", "a value with no metacharacter must reach cmd unchanged");
+  const wrapped = quote("alerts?state=open&per_page=100&page=1");
+  assert.equal(wrapped, '"alerts?state=open&per_page=100&page=1"', "the `&` must be wrapped, or the line splits in two");
+  assert.ok(!wrapped.includes("\\"), `a backslash escape cmd.exe does not read leaked into ${wrapped}`);
+});
+
+test("a newline argument never reaches the shell, quoted or not", () => {
+  // Inside cmd's double quotes a newline still terminates the command, so this
+  // is the second half of the refusal: the spawn must not happen at all.
+  for (const value of ["a\nb", "a\rb"]) {
+    const out = attemptShell("echo", [value], {});
+    assert.equal(out.status, null, `${JSON.stringify(value)} was handed to cmd.exe instead of refused`);
+    assert.match(out.stderr, /refused/);
+    assert.equal(out.stdout, "", "a refused argument must produce no output");
+  }
 });
 
 test("the rendered document keeps every state distinct", () => {
