@@ -1,0 +1,2 @@
+{"kind":"raw","line":"this is not json"}
+{"kind":"expect","method":"initialize","reply":{"protocolVersion":1,"agentCapabilities":{},"authMethods":[]}}

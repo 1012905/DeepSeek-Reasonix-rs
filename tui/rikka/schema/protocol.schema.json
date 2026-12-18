@@ -1,0 +1,4936 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ProtocolCatalog",
+  "description": "Root schema object that pulls every method, event and model type into one\ngenerated document. It is not itself sent on the wire.",
+  "type": "object",
+  "properties": {
+    "adapter_command": {
+      "$ref": "#/$defs/AdapterCommand"
+    },
+    "adapter_event": {
+      "$ref": "#/$defs/AdapterEvent"
+    },
+    "agent_set_params": {
+      "$ref": "#/$defs/AgentSetParams"
+    },
+    "agents_list_params": {
+      "$ref": "#/$defs/AgentsListParams"
+    },
+    "agents_list_result": {
+      "$ref": "#/$defs/AgentsListResult"
+    },
+    "attach_history": {
+      "$ref": "#/$defs/AttachHistory"
+    },
+    "blob_get_params": {
+      "$ref": "#/$defs/BlobGetParams"
+    },
+    "blob_get_result": {
+      "$ref": "#/$defs/BlobGetResult"
+    },
+    "blob_put_params": {
+      "$ref": "#/$defs/BlobPutParams"
+    },
+    "blob_put_result": {
+      "$ref": "#/$defs/BlobPutResult"
+    },
+    "capability_set": {
+      "$ref": "#/$defs/CapabilitySet"
+    },
+    "client_info": {
+      "$ref": "#/$defs/ClientInfo"
+    },
+    "command_invoke_params": {
+      "$ref": "#/$defs/CommandInvokeParams"
+    },
+    "command_invoke_result": {
+      "$ref": "#/$defs/CommandInvokeResult"
+    },
+    "commands_list_params": {
+      "$ref": "#/$defs/CommandsListParams"
+    },
+    "commands_list_result": {
+      "$ref": "#/$defs/CommandsListResult"
+    },
+    "effort_set_params": {
+      "$ref": "#/$defs/EffortSetParams"
+    },
+    "event_notification": {
+      "$ref": "#/$defs/EventNotification"
+    },
+    "files_complete_params": {
+      "$ref": "#/$defs/FilesCompleteParams"
+    },
+    "files_complete_result": {
+      "$ref": "#/$defs/FilesCompleteResult"
+    },
+    "flow_pause_params": {
+      "$ref": "#/$defs/FlowPauseParams"
+    },
+    "flow_resume_params": {
+      "$ref": "#/$defs/FlowResumeParams"
+    },
+    "goal_clear_params": {
+      "$ref": "#/$defs/GoalClearParams"
+    },
+    "goal_pause_params": {
+      "$ref": "#/$defs/GoalPauseParams"
+    },
+    "goal_resume_params": {
+      "$ref": "#/$defs/GoalResumeParams"
+    },
+    "goal_set_params": {
+      "$ref": "#/$defs/GoalSetParams"
+    },
+    "initialize_params": {
+      "$ref": "#/$defs/InitializeParams"
+    },
+    "initialize_result": {
+      "$ref": "#/$defs/InitializeResult"
+    },
+    "limits": {
+      "$ref": "#/$defs/Limits"
+    },
+    "manage_support": {
+      "$ref": "#/$defs/ManageSupport"
+    },
+    "manage_support_params": {
+      "$ref": "#/$defs/ManageSupportParams"
+    },
+    "mcp_apply_params": {
+      "$ref": "#/$defs/McpApplyParams"
+    },
+    "mcp_apply_result": {
+      "$ref": "#/$defs/McpApplyResult"
+    },
+    "mcp_list_params": {
+      "$ref": "#/$defs/McpListParams"
+    },
+    "mcp_list_result": {
+      "$ref": "#/$defs/McpListResult"
+    },
+    "mcp_server_spec": {
+      "$ref": "#/$defs/McpServerSpec"
+    },
+    "mcp_state": {
+      "$ref": "#/$defs/McpState"
+    },
+    "mcp_status": {
+      "$ref": "#/$defs/McpStatus"
+    },
+    "mcp_transport": {
+      "$ref": "#/$defs/McpTransport"
+    },
+    "model_save_params": {
+      "$ref": "#/$defs/ModelSaveParams"
+    },
+    "model_save_result": {
+      "$ref": "#/$defs/ModelSaveResult"
+    },
+    "model_set_params": {
+      "$ref": "#/$defs/ModelSetParams"
+    },
+    "models_list_params": {
+      "$ref": "#/$defs/ModelsListParams"
+    },
+    "models_list_result": {
+      "$ref": "#/$defs/ModelsListResult"
+    },
+    "permission_set_params": {
+      "$ref": "#/$defs/PermissionSetParams"
+    },
+    "prompt_params": {
+      "$ref": "#/$defs/PromptParams"
+    },
+    "prompt_result": {
+      "$ref": "#/$defs/PromptResult"
+    },
+    "protocol_version": {
+      "$ref": "#/$defs/ProtocolVersion"
+    },
+    "provider_probe_params": {
+      "$ref": "#/$defs/ProviderProbeParams"
+    },
+    "provider_probe_result": {
+      "$ref": "#/$defs/ProviderProbeResult"
+    },
+    "provider_remove_params": {
+      "$ref": "#/$defs/ProviderRemoveParams"
+    },
+    "provider_save_params": {
+      "$ref": "#/$defs/ProviderSaveParams"
+    },
+    "provider_save_result": {
+      "$ref": "#/$defs/ProviderSaveResult"
+    },
+    "provider_spec": {
+      "$ref": "#/$defs/ProviderSpec"
+    },
+    "providers_list_params": {
+      "$ref": "#/$defs/ProvidersListParams"
+    },
+    "providers_list_result": {
+      "$ref": "#/$defs/ProvidersListResult"
+    },
+    "replay_event": {
+      "$ref": "#/$defs/ReplayEvent"
+    },
+    "response_error": {
+      "$ref": "#/$defs/ResponseError"
+    },
+    "session_attach_params": {
+      "$ref": "#/$defs/SessionAttachParams"
+    },
+    "session_compact_params": {
+      "$ref": "#/$defs/SessionCompactParams"
+    },
+    "session_create_params": {
+      "$ref": "#/$defs/SessionCreateParams"
+    },
+    "session_create_result": {
+      "$ref": "#/$defs/SessionCreateResult"
+    },
+    "session_delete_params": {
+      "$ref": "#/$defs/SessionDeleteParams"
+    },
+    "session_fork_params": {
+      "$ref": "#/$defs/SessionForkParams"
+    },
+    "session_fork_result": {
+      "$ref": "#/$defs/SessionForkResult"
+    },
+    "session_interrupt_params": {
+      "$ref": "#/$defs/SessionInterruptParams"
+    },
+    "session_list_params": {
+      "$ref": "#/$defs/SessionListParams"
+    },
+    "session_list_result": {
+      "$ref": "#/$defs/SessionListResult"
+    },
+    "session_rename_params": {
+      "$ref": "#/$defs/SessionRenameParams"
+    },
+    "session_rewind_params": {
+      "$ref": "#/$defs/SessionRewindParams"
+    },
+    "shutdown_params": {
+      "$ref": "#/$defs/ShutdownParams"
+    },
+    "skill_draft": {
+      "$ref": "#/$defs/SkillDraft"
+    },
+    "skill_enabled_params": {
+      "$ref": "#/$defs/SkillEnabledParams"
+    },
+    "skill_invoke_params": {
+      "$ref": "#/$defs/SkillInvokeParams"
+    },
+    "skill_invoke_result": {
+      "$ref": "#/$defs/SkillInvokeResult"
+    },
+    "skill_mount_params": {
+      "$ref": "#/$defs/SkillMountParams"
+    },
+    "skill_remove_params": {
+      "$ref": "#/$defs/SkillRemoveParams"
+    },
+    "skill_save_params": {
+      "$ref": "#/$defs/SkillSaveParams"
+    },
+    "skill_save_result": {
+      "$ref": "#/$defs/SkillSaveResult"
+    },
+    "skill_scope": {
+      "$ref": "#/$defs/SkillScope"
+    },
+    "skill_spec": {
+      "$ref": "#/$defs/SkillSpec"
+    },
+    "skills_list_params": {
+      "$ref": "#/$defs/SkillsListParams"
+    },
+    "skills_list_result": {
+      "$ref": "#/$defs/SkillsListResult"
+    },
+    "ui_dismiss_params": {
+      "$ref": "#/$defs/UiDismissParams"
+    },
+    "ui_response_params": {
+      "$ref": "#/$defs/UiResponseParams"
+    }
+  },
+  "required": [
+    "protocol_version",
+    "limits",
+    "client_info",
+    "initialize_params",
+    "initialize_result",
+    "session_create_params",
+    "session_create_result",
+    "session_list_params",
+    "session_list_result",
+    "models_list_params",
+    "models_list_result",
+    "model_set_params",
+    "effort_set_params",
+    "manage_support_params",
+    "manage_support",
+    "providers_list_params",
+    "providers_list_result",
+    "provider_save_params",
+    "provider_save_result",
+    "provider_remove_params",
+    "provider_probe_params",
+    "provider_probe_result",
+    "model_save_params",
+    "model_save_result",
+    "provider_spec",
+    "agents_list_params",
+    "agents_list_result",
+    "agent_set_params",
+    "permission_set_params",
+    "session_attach_params",
+    "attach_history",
+    "session_fork_params",
+    "session_fork_result",
+    "session_rewind_params",
+    "session_interrupt_params",
+    "session_rename_params",
+    "session_delete_params",
+    "prompt_params",
+    "prompt_result",
+    "session_compact_params",
+    "command_invoke_params",
+    "command_invoke_result",
+    "commands_list_params",
+    "commands_list_result",
+    "skills_list_params",
+    "skills_list_result",
+    "skill_invoke_params",
+    "skill_invoke_result",
+    "skill_save_params",
+    "skill_save_result",
+    "skill_remove_params",
+    "skill_enabled_params",
+    "skill_mount_params",
+    "skill_spec",
+    "skill_draft",
+    "skill_scope",
+    "mcp_list_params",
+    "mcp_list_result",
+    "mcp_apply_params",
+    "mcp_apply_result",
+    "mcp_server_spec",
+    "mcp_state",
+    "mcp_transport",
+    "mcp_status",
+    "goal_set_params",
+    "goal_pause_params",
+    "goal_resume_params",
+    "goal_clear_params",
+    "files_complete_params",
+    "files_complete_result",
+    "blob_get_params",
+    "blob_get_result",
+    "blob_put_params",
+    "blob_put_result",
+    "ui_response_params",
+    "ui_dismiss_params",
+    "flow_pause_params",
+    "flow_resume_params",
+    "shutdown_params",
+    "event_notification",
+    "replay_event",
+    "adapter_event",
+    "adapter_command",
+    "capability_set",
+    "response_error"
+  ],
+  "$defs": {
+    "AdapterCommand": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "agent": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "cwd": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "effort": {
+              "description": "只作用于这次新建；缺省表示跟随默认档",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "create_session"
+            },
+            "mcp": {
+              "description": "会话级 MCP 集合；只有声明了 `mcp.session` 的适配器才收，空表示跟随",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/McpServerSpec"
+              }
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "list_sessions"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "list_models"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "list_agents"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "cursor": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "attach_session"
+            },
+            "limit": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            },
+            "mcp": {
+              "description": "会话级 MCP 集合；恢复未载入的会话时按它重连。已载入的会话忽略",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/McpServerSpec"
+              }
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            }
+          },
+          "required": [
+            "kind",
+            "session"
+          ]
+        },
+        {
+          "description": "分叉出新会话，历史截到 `at` 这一轮为止并包含该轮\n应答是新会话的元数据；新会话的历史由适配器准备，前端随后照常 `attach`",
+          "type": "object",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/TurnId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "fork_session"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            }
+          },
+          "required": [
+            "kind",
+            "session",
+            "at"
+          ]
+        },
+        {
+          "description": "回退到 `at` 这一轮之前：删除该轮及之后的全部回合，保留更早的历史。\n应答为 `null`；真正的删除结果由 `session_rewound` 事件确认",
+          "type": "object",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/TurnId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "rewind_session"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            }
+          },
+          "required": [
+            "kind",
+            "session",
+            "at"
+          ]
+        },
+        {
+          "description": "打断当前回合：停止正在跑的执行，会话保留并回到空闲。\n`keep_queue` 为真时保留排队中的 `follow_up`，需要\n`sessions.interrupt_keep_queue`",
+          "type": "object",
+          "properties": {
+            "keep_queue": {
+              "type": "boolean"
+            },
+            "kind": {
+              "type": "string",
+              "const": "interrupt_session"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            }
+          },
+          "required": [
+            "kind",
+            "session"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "attachments": {
+              "description": "随回合送出的附件；字节已由 `blob.put` 推到适配器，这里只带引用",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/BlobRef"
+              }
+            },
+            "delivery": {
+              "$ref": "#/$defs/PromptDelivery"
+            },
+            "kind": {
+              "type": "string",
+              "const": "prompt"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "session",
+            "text",
+            "delivery",
+            "attachments"
+          ]
+        },
+        {
+          "description": "压缩会话上下文。应答为 `null`；适配器随后发 `compaction` 事件推进状态",
+          "type": "object",
+          "properties": {
+            "delivery": {
+              "$ref": "#/$defs/PromptDelivery"
+            },
+            "kind": {
+              "type": "string",
+              "const": "compact_session"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            }
+          },
+          "required": [
+            "kind",
+            "session",
+            "delivery"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "command": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "command_invoke"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            }
+          },
+          "required": [
+            "kind",
+            "session",
+            "command",
+            "args"
+          ]
+        },
+        {
+          "description": "设定或替换会话目标。应答为 `null`，生效结果由 `goal` 事件回传；\n`token_budget` 只有声明了 `goal.budget` 的适配器才收",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "goal_set"
+            },
+            "objective": {
+              "type": "string"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            },
+            "token_budget": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "kind",
+            "session",
+            "objective"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "goal_pause"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            }
+          },
+          "required": [
+            "kind",
+            "session"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "goal_resume"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            }
+          },
+          "required": [
+            "kind",
+            "session"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "goal_clear"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            }
+          },
+          "required": [
+            "kind",
+            "session"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "list_commands"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            }
+          },
+          "required": [
+            "kind",
+            "session"
+          ]
+        },
+        {
+          "description": "列出技能。`session` 有值时按会话，cwd 由会话状态给出；没有会话时按\n`cwd`，缺省表示适配器自己的 cwd。应答只是元数据，正文由模型侧自己加载",
+          "type": "object",
+          "properties": {
+            "cwd": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "list_skills"
+            },
+            "session": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SessionId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "触发一次技能。`text` 是附带的用户任务，允许为空串（只加载技能）；\n应答是这次回合的标识，回合语义与 `prompt` 一致",
+          "type": "object",
+          "properties": {
+            "delivery": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PromptDelivery"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "invoke_skill"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            },
+            "skill": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "session",
+            "skill",
+            "text"
+          ]
+        },
+        {
+          "description": "注入面：列 agent 侧的 MCP 集合与状态，只覆盖前端注入过的那一份",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "list_mcp"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "把前端清单整份对齐到 agent：不在 `servers` 里的即从自己那一份撤掉。\n差异基线是适配器自己的记账，不是 agent 侧列表",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "apply_mcp"
+            },
+            "servers": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/McpServerSpec"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "servers"
+          ]
+        },
+        {
+          "description": "新建或覆盖一个注入的技能；`name` 已存在时覆盖描述与正文",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "save_skill"
+            },
+            "skill": {
+              "$ref": "#/$defs/SkillDraft"
+            }
+          },
+          "required": [
+            "kind",
+            "skill"
+          ]
+        },
+        {
+          "description": "删掉前端注入过的技能；agent 自带的技能一律拒绝",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "remove_skill"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "kind": {
+              "type": "string",
+              "const": "set_skill_enabled"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name",
+            "enabled"
+          ]
+        },
+        {
+          "description": "把技能根注册给 agent 或注销；同一路径重复挂载是幂等的",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "mount_skill"
+            },
+            "mounted": {
+              "type": "boolean"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "path",
+            "mounted"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "set_model"
+            },
+            "model": {
+              "type": "string"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            }
+          },
+          "required": [
+            "kind",
+            "session",
+            "model"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "agent": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "set_agent"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            }
+          },
+          "required": [
+            "kind",
+            "session",
+            "agent"
+          ]
+        },
+        {
+          "description": "会话内切权限档位，取值来自 `SessionMeta.permission.modes` 的某一项；\n应答为 `null`，生效结果由 `session_updated` 的 `permission` 确认",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "set_permission"
+            },
+            "mode": {
+              "type": "string"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            }
+          },
+          "required": [
+            "kind",
+            "session",
+            "mode"
+          ]
+        },
+        {
+          "description": "会话内切思考等级，取值来自该模型 [`ModelSpec::efforts`] 的某一项；\n应答为 `null`，生效结果由 `session_updated` 的 `effort` 确认",
+          "type": "object",
+          "properties": {
+            "effort": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "set_effort"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            }
+          },
+          "required": [
+            "kind",
+            "session",
+            "effort"
+          ]
+        },
+        {
+          "description": "管理面能力：供应商/模型各自哪些字段可改、能做哪些操作",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "manage_support"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "list_providers"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "新建或修改一条供应商；`api_key` 只写不回读，缺省表示保持原密钥",
+          "type": "object",
+          "properties": {
+            "api_key": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "save_provider"
+            },
+            "provider": {
+              "$ref": "#/$defs/ProviderSpec"
+            }
+          },
+          "required": [
+            "kind",
+            "provider"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "remove_provider"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ]
+        },
+        {
+          "description": "用草稿参数探测端点并返回候选模型，不落配置",
+          "type": "object",
+          "properties": {
+            "api_key": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "base_url": {
+              "type": "string"
+            },
+            "headers": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "probe_provider"
+            },
+            "protocol": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "provider": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "base_url"
+          ]
+        },
+        {
+          "description": "没有供应商概念的适配器编辑单条模型元数据",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "save_model"
+            },
+            "model": {
+              "$ref": "#/$defs/ModelSpec"
+            }
+          },
+          "required": [
+            "kind",
+            "model"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "complete_files"
+            },
+            "limit": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            },
+            "query": {
+              "type": "string"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            }
+          },
+          "required": [
+            "kind",
+            "session",
+            "query"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "blob": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "get_blob"
+            },
+            "max_bytes": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "offset": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            }
+          },
+          "required": [
+            "kind",
+            "session",
+            "blob",
+            "offset",
+            "max_bytes"
+          ]
+        },
+        {
+          "description": "上传一块用户附件字节；全部到齐后 `prompt` 才能引用这个 blob",
+          "type": "object",
+          "properties": {
+            "blob": {
+              "type": "string"
+            },
+            "bytes": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "put_blob"
+            },
+            "mime": {
+              "type": "string"
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "offset": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            },
+            "sha256": {
+              "type": "string"
+            },
+            "size": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "kind",
+            "session",
+            "blob",
+            "mime",
+            "size",
+            "sha256",
+            "offset",
+            "bytes"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "rename_session"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "session",
+            "title"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "delete_session"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            }
+          },
+          "required": [
+            "kind",
+            "session"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "respond_request"
+            },
+            "request": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            },
+            "value": true
+          },
+          "required": [
+            "kind",
+            "session",
+            "request",
+            "value"
+          ]
+        },
+        {
+          "description": "用户放弃这条请求：不带答案。拒绝或取消由适配器按自己的协议决定",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "dismiss_request"
+            },
+            "request": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            }
+          },
+          "required": [
+            "kind",
+            "session",
+            "request"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "pause_session"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            }
+          },
+          "required": [
+            "kind",
+            "session"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "resume_session"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            }
+          },
+          "required": [
+            "kind",
+            "session"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "shutdown"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    },
+    "AdapterError": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/ErrorCode"
+        },
+        "message": {
+          "type": "string"
+        },
+        "retryable": {
+          "type": "boolean"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "turn": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TurnId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "retryable"
+      ]
+    },
+    "AdapterEvent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "adapter": {
+              "$ref": "#/$defs/AdapterInfo"
+            },
+            "capabilities": {
+              "$ref": "#/$defs/CapabilitySet"
+            },
+            "kind": {
+              "type": "string",
+              "const": "initialized"
+            }
+          },
+          "required": [
+            "kind",
+            "adapter",
+            "capabilities"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "capabilities": {
+              "$ref": "#/$defs/CapabilitySet"
+            },
+            "kind": {
+              "type": "string",
+              "const": "capabilities_changed"
+            }
+          },
+          "required": [
+            "kind",
+            "capabilities"
+          ]
+        },
+        {
+          "description": "前端进入挂起态：全屏加载圈与适配器文案，输入全部屏蔽。`id` 与 `resume`\n配对；同 id 重发只更新文案，新 id 替换当前挂起",
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "suspend"
+            },
+            "text": {
+              "type": "string"
+            },
+            "title": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "text"
+          ]
+        },
+        {
+          "description": "解除当前挂起或退出请求；只认 id 匹配的那一次",
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "resume"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ]
+        },
+        {
+          "description": "请求前端退出：模态确认，确认后走正常退出路径；`id` 与 `resume`\n配对，条件消失后可用匹配的 `resume` 撤回",
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "exit_request"
+            },
+            "text": {
+              "type": "string"
+            },
+            "title": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "session_created"
+            },
+            "meta": {
+              "$ref": "#/$defs/SessionMeta"
+            }
+          },
+          "required": [
+            "kind",
+            "meta"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "session_updated"
+            },
+            "meta": {
+              "$ref": "#/$defs/SessionMeta"
+            }
+          },
+          "required": [
+            "kind",
+            "meta"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "session_removed"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            }
+          },
+          "required": [
+            "kind",
+            "session"
+          ]
+        },
+        {
+          "description": "会话已回退：`at` 是第一条被删除的回合。适配器删除历史后再发这条，前端据\n它截断投影；事件是唯一权威，应答不改历史",
+          "type": "object",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/TurnId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "session_rewound"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            }
+          },
+          "required": [
+            "kind",
+            "session",
+            "at"
+          ]
+        },
+        {
+          "description": "会话级系统提示词。允许重发，后到的覆盖先到的，空文本表示清空；不进回合条目",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "system_prompt"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "session",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "turn_started"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            },
+            "turn": {
+              "$ref": "#/$defs/TurnId"
+            }
+          },
+          "required": [
+            "kind",
+            "session",
+            "turn"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "attachments": {
+              "description": "随这条用户消息上行的附件；适配器原样回显引用，不重传字节",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/BlobRef"
+              }
+            },
+            "delivery": {
+              "$ref": "#/$defs/PromptDelivery"
+            },
+            "kind": {
+              "type": "string",
+              "const": "user_message"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            },
+            "skills": {
+              "description": "技能触发回显的技能名；`@skill:<name>` 展示用，`text` 只留任务正文",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "text": {
+              "type": "string"
+            },
+            "turn": {
+              "$ref": "#/$defs/TurnId"
+            }
+          },
+          "required": [
+            "kind",
+            "session",
+            "turn",
+            "text",
+            "delivery"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "block": {
+              "$ref": "#/$defs/ContentBlock"
+            },
+            "kind": {
+              "type": "string",
+              "const": "content_delta"
+            },
+            "seq": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            },
+            "turn": {
+              "$ref": "#/$defs/TurnId"
+            }
+          },
+          "required": [
+            "kind",
+            "session",
+            "turn",
+            "seq",
+            "block"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "ended_at_ms": {
+              "description": "适配器记录的结束时刻。缺省即没提供，回合落款不显示时间",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "kind": {
+              "type": "string",
+              "const": "turn_completed"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            },
+            "turn": {
+              "$ref": "#/$defs/TurnId"
+            },
+            "usage": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Usage"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "session",
+            "turn"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "ended_at_ms": {
+              "description": "同 `TurnCompleted::ended_at_ms`",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "error": {
+              "$ref": "#/$defs/AdapterError"
+            },
+            "kind": {
+              "type": "string",
+              "const": "turn_failed"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            },
+            "turn": {
+              "$ref": "#/$defs/TurnId"
+            }
+          },
+          "required": [
+            "kind",
+            "session",
+            "turn",
+            "error"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "request"
+            },
+            "request": {
+              "$ref": "#/$defs/UiRequest"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            }
+          },
+          "required": [
+            "kind",
+            "session",
+            "request"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "request_cancelled"
+            },
+            "reason": {
+              "$ref": "#/$defs/RequestCancelReason"
+            },
+            "request": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            }
+          },
+          "required": [
+            "kind",
+            "session",
+            "request",
+            "reason"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "request_resolved"
+            },
+            "request": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            },
+            "value": true
+          },
+          "required": [
+            "kind",
+            "session",
+            "request",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "compaction": {
+              "$ref": "#/$defs/CompactionState"
+            },
+            "kind": {
+              "type": "string",
+              "const": "compaction"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            }
+          },
+          "required": [
+            "kind",
+            "session",
+            "compaction"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "todos"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            },
+            "todos": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/TodoItem"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "session",
+            "todos"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "subagents"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            },
+            "subagents": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/SubagentState"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "session",
+            "subagents"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "fields": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/StatusField"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "status_fields"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            }
+          },
+          "required": [
+            "kind",
+            "session",
+            "fields"
+          ]
+        },
+        {
+          "description": "会话 token 的统计口径。`reported` 模式下 `usage` 是会话累计总量；\n其余模式不带 `usage`，前端按对应规则自己算",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "status_usage"
+            },
+            "mode": {
+              "$ref": "#/$defs/UsageMode"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            },
+            "usage": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Usage"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "session",
+            "mode"
+          ]
+        },
+        {
+          "description": "会话目标整份快照；`goal` 为空即清除。前端不数轮次、不判完成，只显示",
+          "type": "object",
+          "properties": {
+            "goal": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/GoalState"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "goal"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            }
+          },
+          "required": [
+            "kind",
+            "session"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "notice"
+            },
+            "params": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "session": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SessionId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "code",
+            "params"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "error": {
+              "$ref": "#/$defs/AdapterError"
+            },
+            "kind": {
+              "type": "string",
+              "const": "error"
+            }
+          },
+          "required": [
+            "kind",
+            "error"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int32"
+            },
+            "kind": {
+              "type": "string",
+              "const": "exited"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    },
+    "AdapterInfo": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "version"
+      ]
+    },
+    "AgentSetParams": {
+      "type": "object",
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session",
+        "agent"
+      ]
+    },
+    "AgentSpec": {
+      "description": "One selectable agent published by an adapter. `is_default` marks the\nadapter's preferred agent for new sessions.",
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "is_default": {
+          "type": "boolean",
+          "default": false
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ]
+    },
+    "AgentsListParams": {
+      "type": "object"
+    },
+    "AgentsListResult": {
+      "type": "object",
+      "properties": {
+        "agents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AgentSpec"
+          }
+        }
+      },
+      "required": [
+        "agents"
+      ]
+    },
+    "AttachHistory": {
+      "type": "object",
+      "properties": {
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReplayEvent"
+          }
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session": {
+          "$ref": "#/$defs/SessionMeta"
+        }
+      },
+      "required": [
+        "session",
+        "events"
+      ]
+    },
+    "BlobGetParams": {
+      "type": "object",
+      "properties": {
+        "blob": {
+          "type": "string"
+        },
+        "max_bytes": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "offset": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session",
+        "blob",
+        "offset",
+        "max_bytes"
+      ]
+    },
+    "BlobGetResult": {
+      "type": "object",
+      "properties": {
+        "bytes_b64": {
+          "type": "string"
+        },
+        "next_offset": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "bytes_b64"
+      ]
+    },
+    "BlobPutParams": {
+      "description": "`blob.put` 请求：前端把一份字节分块推给适配器，好让后续引用一定可读。\n`blob` 由前端分配，会话内唯一，同一 id 只能对应同一份字节",
+      "type": "object",
+      "properties": {
+        "blob": {
+          "type": "string"
+        },
+        "bytes_b64": {
+          "type": "string"
+        },
+        "mime": {
+          "type": "string"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "offset": {
+          "description": "本块在整份字节里的起点；首块为 0，之后必须等于上一块的 `next_offset`",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "size": {
+          "description": "整份字节的总长与 sha256，首块即声明，末块由适配器核对",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "session",
+        "blob",
+        "mime",
+        "size",
+        "sha256",
+        "offset",
+        "bytes_b64"
+      ]
+    },
+    "BlobPutResult": {
+      "type": "object",
+      "properties": {
+        "next_offset": {
+          "description": "整份已收齐并核对通过时为 `null`，否则是下一块的起点",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      }
+    },
+    "BlobRef": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "mime": {
+          "type": "string"
+        },
+        "name": {
+          "description": "Display name; consumers fall back to `id` when absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sha256": {
+          "description": "Lowercase SHA-256 of the blob bytes; the app's blob client verifies it while reassembling chunks.",
+          "type": "string"
+        },
+        "size": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "mime",
+        "size",
+        "sha256"
+      ]
+    },
+    "CapabilitySet": {
+      "description": "适配器发布的能力 id 集合，序列化为 JSON 字符串数组",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "ClientInfo": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ]
+    },
+    "CommandInvokeParams": {
+      "type": "object",
+      "properties": {
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "command": {
+          "type": "string"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session",
+        "command"
+      ]
+    },
+    "CommandInvokeResult": {
+      "type": "object",
+      "properties": {
+        "output": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "CommandSpec": {
+      "type": "object",
+      "properties": {
+        "args_hint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "description"
+      ]
+    },
+    "CommandsListParams": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session"
+      ]
+    },
+    "CommandsListResult": {
+      "type": "object",
+      "properties": {
+        "commands": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CommandSpec"
+          }
+        }
+      },
+      "required": [
+        "commands"
+      ]
+    },
+    "CompactionReason": {
+      "oneOf": [
+        {
+          "description": "用户显式发起（`/compact`）",
+          "type": "string",
+          "const": "manual"
+        },
+        {
+          "description": "适配器在上下文接近上限时自己触发",
+          "type": "string",
+          "const": "auto"
+        }
+      ]
+    },
+    "CompactionState": {
+      "description": "一次上下文压缩。`id` 是适配器内稳定的段标识：同一 id 的多帧在正文里归成\n一条，实时与回放共用同一套归并",
+      "type": "object",
+      "properties": {
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdapterError"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/$defs/CompactionReason"
+        },
+        "status": {
+          "$ref": "#/$defs/CompactionStatus"
+        },
+        "summary": {
+          "description": "摘要正文；运行中可为空或只到已生成的部分",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tokens_after": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "tokens_before": {
+          "description": "压缩前后的上下文 token；适配器不给就不显示",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "reason",
+        "status"
+      ]
+    },
+    "CompactionStatus": {
+      "type": "string",
+      "enum": [
+        "running",
+        "completed",
+        "failed"
+      ]
+    },
+    "CompletionItem": {
+      "type": "object",
+      "properties": {
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/CompletionKind"
+        },
+        "label": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "label",
+        "kind"
+      ]
+    },
+    "CompletionKind": {
+      "type": "string",
+      "enum": [
+        "file",
+        "directory"
+      ]
+    },
+    "ContentBlock": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "text"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "elapsed_ms": {
+              "description": "适配器实测的推理耗时。缺省即适配器未提供，UI 不显示耗时",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "kind": {
+              "type": "string",
+              "const": "thinking"
+            },
+            "segment": {
+              "description": "推理段标识。同一段的 delta 与收尾帧共用，前端按它归并，展开键也认它",
+              "type": "string"
+            },
+            "text": {
+              "description": "`elapsed_ms` 缺省时是本段增量；携带时是本段完整文本\n（可为空，表示沿用已收到的增量）",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "segment",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "arguments": {
+              "description": "工具参数的原始串，惯例是 JSON；协议不解析",
+              "type": "string"
+            },
+            "call_id": {
+              "type": "string"
+            },
+            "key_field": {
+              "description": "适配器声明的关键字段名。`arguments` 是 JSON 对象时，视图取该字段的值\n代替整段参数展示，字符串按 JSON 转义后加双引号；缺省即没有声明，展示原始串",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "tool_call"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "call_id",
+            "name",
+            "arguments"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "call_id": {
+              "type": "string"
+            },
+            "is_error": {
+              "type": "boolean"
+            },
+            "kind": {
+              "type": "string",
+              "const": "tool_result"
+            },
+            "output": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "call_id",
+            "output",
+            "is_error"
+          ]
+        },
+        {
+          "description": "工具执行中的过程帧：只改写折叠行的结果预览，终态由 `tool_result` 给",
+          "type": "object",
+          "properties": {
+            "call_id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "tool_progress"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "call_id",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "additions": {
+              "description": "适配器给出的增删行数；缺省时前端按 patch 自行数",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            },
+            "call_id": {
+              "description": "产出该变更的工具调用。缺省表示独立变更，没有对应的工具卡",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "deletions": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            },
+            "kind": {
+              "type": "string",
+              "const": "diff"
+            },
+            "patch": {
+              "description": "unified diff 文本",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "status": {
+              "$ref": "#/$defs/DiffStatus"
+            }
+          },
+          "required": [
+            "kind",
+            "path",
+            "patch",
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "blob": {
+              "$ref": "#/$defs/BlobRef"
+            },
+            "call_id": {
+              "description": "产出该图的工具调用。缺省表示独立图片（例如用户附件），\n带上时视图把它排进对应的工具卡片",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "image"
+            }
+          },
+          "required": [
+            "kind",
+            "blob"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "file_ref"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "path"
+          ]
+        },
+        {
+          "description": "工具产出的文件正文。与 diff 分开：write/read 都不表达旧/新增删语义",
+          "type": "object",
+          "properties": {
+            "call_id": {
+              "description": "产出该正文的工具调用。缺省表示独立正文，没有对应的工具卡",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "file_content"
+            },
+            "path": {
+              "type": "string"
+            },
+            "start_line": {
+              "description": "正文第一行在文件里的行号；缺省为 1",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            },
+            "text": {
+              "type": "string"
+            },
+            "truncated": {
+              "description": "结果本身已被分页/截断；与前端按字节截断分开，由适配器标记",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "path",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "notice"
+            },
+            "params": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "code",
+            "params"
+          ]
+        },
+        {
+          "description": "适配器注入给模型的上下文文本（system-reminder、工作区说明之类）。\n落在回合内的位置由所在 `ContentDelta` 的 `seq` 决定；只有轨迹屏画它",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "context"
+            },
+            "source": {
+              "description": "注入来源，例如 `system_reminder` / `workspace`；空串表示未分类",
+              "type": "string",
+              "default": ""
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ]
+        },
+        {
+          "description": "子代理声明：登记\"这个子代理的活动挂在哪个调用下\"，本身不产生可见行",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "子代理 id，会话内唯一；`delegated.delegate` 认它",
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "subagent"
+            },
+            "parent_call_id": {
+              "description": "发起它的工具调用；缺省表示没有父卡，活动按顶层落地",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ]
+        },
+        {
+          "description": "归属包装：里面的块发生在某个子代理内部",
+          "type": "object",
+          "properties": {
+            "block": {
+              "$ref": "#/$defs/ContentBlock"
+            },
+            "delegate": {
+              "description": "`subagent.id`",
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "delegated"
+            }
+          },
+          "required": [
+            "kind",
+            "delegate",
+            "block"
+          ]
+        }
+      ]
+    },
+    "DiffStatus": {
+      "description": "文件变更的类型",
+      "type": "string",
+      "enum": [
+        "added",
+        "deleted",
+        "modified"
+      ]
+    },
+    "EffortSetParams": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "type": "string"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session",
+        "effort"
+      ]
+    },
+    "ErrorCode": {
+      "type": "string",
+      "enum": [
+        "auth",
+        "rate_limit",
+        "context_overflow",
+        "cancelled",
+        "tool_failed",
+        "protocol",
+        "internal"
+      ]
+    },
+    "EventNotification": {
+      "description": "One adapter-to-shell event notification. Session events carry a per-session\n`seq`; global events omit it.",
+      "type": "object",
+      "properties": {
+        "at_ms": {
+          "description": "适配器发出该事件的墙钟时刻；缺省即没提供",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "event": {
+          "$ref": "#/$defs/AdapterEvent"
+        },
+        "seq": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "event"
+      ]
+    },
+    "FilesCompleteParams": {
+      "type": "object",
+      "properties": {
+        "limit": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "query": {
+          "type": "string"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session",
+        "query"
+      ]
+    },
+    "FilesCompleteResult": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CompletionItem"
+          }
+        }
+      },
+      "required": [
+        "items"
+      ]
+    },
+    "FlowPauseParams": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session"
+      ]
+    },
+    "FlowResumeParams": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session"
+      ]
+    },
+    "GoalClearParams": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session"
+      ]
+    },
+    "GoalPauseParams": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session"
+      ]
+    },
+    "GoalPhase": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "active",
+            "paused",
+            "complete"
+          ]
+        },
+        {
+          "description": "卡在外部条件上：额度、预算这类硬上限",
+          "type": "string",
+          "const": "blocked"
+        }
+      ]
+    },
+    "GoalProgress": {
+      "description": "进度只有两种形态：轮次与 token/时间预算，适配器给自己的那一种",
+      "oneOf": [
+        {
+          "description": "已续跑的轮数；`max` 缺省表示不设上限",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "rounds"
+            },
+            "max": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            },
+            "started": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "kind",
+            "started"
+          ]
+        },
+        {
+          "description": "预算消耗；`token_budget` 缺省表示不设上限",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "budget"
+            },
+            "time_used_s": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "token_budget": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "tokens_used": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "kind",
+            "tokens_used"
+          ]
+        }
+      ]
+    },
+    "GoalResumeParams": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session"
+      ]
+    },
+    "GoalSetParams": {
+      "description": "`goal.set` 设置或替换目标。应答为 `null`，生效以 `goal` 事件为准；带\n`token_budget` 时适配器还必须声明 `goal.budget`",
+      "type": "object",
+      "properties": {
+        "objective": {
+          "type": "string"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "token_budget": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "session",
+        "objective"
+      ]
+    },
+    "GoalState": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "适配器内稳定；同 id 的新快照即覆盖上一份",
+          "type": "string"
+        },
+        "label": {
+          "description": "阶段显示文字覆盖；缺省走前端本地化",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "objective": {
+          "type": "string"
+        },
+        "phase": {
+          "$ref": "#/$defs/GoalPhase"
+        },
+        "progress": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GoalProgress"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "description": "任意非 active 状态的附注：暂停原因、评审判词、完成理由",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "objective",
+        "phase"
+      ]
+    },
+    "InitializeParams": {
+      "type": "object",
+      "properties": {
+        "client": {
+          "$ref": "#/$defs/ClientInfo"
+        },
+        "limits": {
+          "$ref": "#/$defs/Limits"
+        },
+        "protocol": {
+          "$ref": "#/$defs/ProtocolVersion"
+        }
+      },
+      "required": [
+        "protocol",
+        "client",
+        "limits"
+      ]
+    },
+    "InitializeResult": {
+      "type": "object",
+      "properties": {
+        "adapter": {
+          "$ref": "#/$defs/AdapterInfo"
+        },
+        "capabilities": {
+          "$ref": "#/$defs/CapabilitySet"
+        },
+        "limits": {
+          "$ref": "#/$defs/Limits"
+        },
+        "protocol": {
+          "$ref": "#/$defs/ProtocolVersion"
+        }
+      },
+      "required": [
+        "protocol",
+        "adapter",
+        "capabilities",
+        "limits"
+      ]
+    },
+    "Limits": {
+      "type": "object",
+      "properties": {
+        "max_blob_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "max_inflight_events_per_session": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "max_inflight_events_per_session",
+        "max_blob_bytes"
+      ]
+    },
+    "ManageSupport": {
+      "description": "当前适配器支持的管理形态\n\n`provider` 为 `None` 表示没有供应商概念，前端只提供模型编辑；`models` 在\n供应商模式下只描述模型字段与增删，在兜底模式下描述整张模型表",
+      "type": "object",
+      "properties": {
+        "models": {
+          "$ref": "#/$defs/ModelSupport",
+          "default": {
+            "create": false,
+            "fetch": false,
+            "fields": {
+              "context_window": false,
+              "efforts": false,
+              "input": false,
+              "label": false,
+              "max_output_tokens": false
+            },
+            "remove": false,
+            "update": false
+          }
+        },
+        "provider": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProviderSupport"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "ManageSupportParams": {
+      "type": "object"
+    },
+    "McpApplyParams": {
+      "description": "`mcp.apply`：传的是适配器自己管理的那一份的整份快照，缺的即删除。\n差异基线是适配器自己的记账，不是 agent 侧列表——后者常常没有来源标记",
+      "type": "object",
+      "properties": {
+        "servers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/McpServerSpec"
+          }
+        }
+      },
+      "required": [
+        "servers"
+      ]
+    },
+    "McpApplyResult": {
+      "type": "object",
+      "properties": {
+        "servers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/McpState"
+          }
+        }
+      },
+      "required": [
+        "servers"
+      ]
+    },
+    "McpListParams": {
+      "type": "object"
+    },
+    "McpListResult": {
+      "type": "object",
+      "properties": {
+        "servers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/McpState"
+          }
+        }
+      },
+      "required": [
+        "servers"
+      ]
+    },
+    "McpServerSpec": {
+      "description": "清单里的一条，也是注入时传下去的形状\n\n`stdio` 看 `command`/`args`/`env`，`http` 与 `sse` 看 `url`/`headers`；\n与 `transport` 对不上的字段适配器忽略，不因此拒绝整条",
+      "type": "object",
+      "properties": {
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "command": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "enabled": {
+          "description": "注入但不连接；缺省为启用",
+          "type": "boolean",
+          "default": true
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "id": {
+          "description": "注入后在 agent 侧的名字，也是差异比较与删除的键",
+          "type": "string"
+        },
+        "transport": {
+          "$ref": "#/$defs/McpTransport"
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "transport"
+      ]
+    },
+    "McpState": {
+      "description": "agent 侧的一行投影。`title`/`tools`/`error` 报不出就省略",
+      "type": "object",
+      "properties": {
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/McpStatus"
+        },
+        "title": {
+          "description": "服务自报的显示标题",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tools": {
+          "description": "工具数",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "status"
+      ]
+    },
+    "McpStatus": {
+      "description": "agent 侧的连接状态。五态是各家状态的最小公共集",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "connected",
+            "failed",
+            "needs_auth"
+          ]
+        },
+        {
+          "description": "连上了但工具清单还没就绪",
+          "type": "string",
+          "const": "pending"
+        },
+        {
+          "description": "已登记、按配置不连接",
+          "type": "string",
+          "const": "disabled"
+        }
+      ]
+    },
+    "McpTransport": {
+      "description": "MCP 传输方式。`sse` 只有部分后端认，按声明过滤比事后报错便宜",
+      "type": "string",
+      "enum": [
+        "stdio",
+        "http",
+        "sse"
+      ]
+    },
+    "ModelFields": {
+      "description": "模型级字段是否可编辑",
+      "type": "object",
+      "properties": {
+        "context_window": {
+          "type": "boolean",
+          "default": false
+        },
+        "efforts": {
+          "type": "boolean",
+          "default": false
+        },
+        "input": {
+          "description": "输入类型（文本/图片等）",
+          "type": "boolean",
+          "default": false
+        },
+        "label": {
+          "type": "boolean",
+          "default": false
+        },
+        "max_output_tokens": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "ModelSaveParams": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "$ref": "#/$defs/ModelSpec"
+        }
+      },
+      "required": [
+        "model"
+      ]
+    },
+    "ModelSaveResult": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "$ref": "#/$defs/ModelSpec"
+        }
+      },
+      "required": [
+        "model"
+      ]
+    },
+    "ModelSetParams": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "string"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session",
+        "model"
+      ]
+    },
+    "ModelSpec": {
+      "description": "One selectable model published by an adapter. `is_default` marks the\nadapter's preferred model for new sessions.",
+      "type": "object",
+      "properties": {
+        "context_window": {
+          "description": "上下文窗口 token 数；适配器不报或未知时缺省",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "efforts": {
+          "description": "该模型可选的思考等级，按适配器给的顺序排列；空表示没有可调档位。\n只列 id，显示文本就是 id —— 等级名本来就是模型自带的词（`low`、`high`），\n唯一的例外是保留档 [`DEFAULT_EFFORT`]，由前端自己本地化",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "id": {
+          "type": "string"
+        },
+        "input": {
+          "description": "模型接受的输入类型（`text`、`image` 等）；空表示未声明",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "is_default": {
+          "type": "boolean",
+          "default": false
+        },
+        "label": {
+          "type": "string"
+        },
+        "max_output_tokens": {
+          "description": "单次输出 token 上限；缺省表示未知或由 agent 自己决定",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "provider": {
+          "description": "供应商 id；目录能分出供应商时填，选择器按它分节，缺省则平铺",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ]
+    },
+    "ModelSupport": {
+      "description": "模型目录的管理面",
+      "type": "object",
+      "properties": {
+        "create": {
+          "type": "boolean",
+          "default": false
+        },
+        "fetch": {
+          "description": "能否从端点拉取候选模型；不支持时前端隐藏「拉取模型」",
+          "type": "boolean",
+          "default": false
+        },
+        "fields": {
+          "$ref": "#/$defs/ModelFields",
+          "default": {
+            "context_window": false,
+            "efforts": false,
+            "input": false,
+            "label": false,
+            "max_output_tokens": false
+          }
+        },
+        "remove": {
+          "type": "boolean",
+          "default": false
+        },
+        "update": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "ModelsListParams": {
+      "type": "object"
+    },
+    "ModelsListResult": {
+      "type": "object",
+      "properties": {
+        "models": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ModelSpec"
+          }
+        }
+      },
+      "required": [
+        "models"
+      ]
+    },
+    "PermissionMode": {
+      "description": "一个可选权限档位：`id` 是适配器交给宿主的值，`label` 是展示名（兜底）。\n档位集合由适配器定义，前端不枚举；只对认识的 id 本地化，其余原样用 `label`",
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ]
+    },
+    "PermissionSetParams": {
+      "description": "切换会话权限档位；`mode` 来自该会话 `SessionMeta.permission.modes` 的 id",
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session",
+        "mode"
+      ]
+    },
+    "PermissionState": {
+      "description": "会话当前权限：`mode` 是生效档位，`modes` 是可选档位，顺序即展示顺序",
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string"
+        },
+        "modes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PermissionMode"
+          }
+        }
+      },
+      "required": [
+        "mode"
+      ]
+    },
+    "PromptDelivery": {
+      "type": "string",
+      "enum": [
+        "steer",
+        "follow_up",
+        "interrupt"
+      ]
+    },
+    "PromptParams": {
+      "description": "`prompt` 请求。`attachments` 里的字节必须先经 `blob.put` 推完：引用读不回来\n就整条拒绝，不做「先收下再补字节」",
+      "type": "object",
+      "properties": {
+        "attachments": {
+          "description": "随这次回合一起送出的附件。`text` 里保留 chip 文字（如 `[图片 #1]`），\n附件与文字靠适配器自行配对",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BlobRef"
+          }
+        },
+        "delivery": {
+          "$ref": "#/$defs/PromptDelivery"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session",
+        "text",
+        "delivery"
+      ]
+    },
+    "PromptResult": {
+      "type": "object",
+      "properties": {
+        "turn": {
+          "$ref": "#/$defs/TurnId"
+        }
+      },
+      "required": [
+        "turn"
+      ]
+    },
+    "ProtocolChoice": {
+      "description": "协议类型的可选项；`id` 是适配器侧取值，`label` 由适配器给",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ]
+    },
+    "ProtocolVersion": {
+      "type": "object",
+      "properties": {
+        "major": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "minor": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "required": [
+        "major",
+        "minor"
+      ]
+    },
+    "ProviderFields": {
+      "description": "供应商级字段是否可编辑",
+      "type": "object",
+      "properties": {
+        "api_key": {
+          "description": "密钥只支持写入；读取状态看 [`ProviderSpec::has_key`]",
+          "type": "boolean",
+          "default": false
+        },
+        "base_url": {
+          "type": "boolean",
+          "default": false
+        },
+        "headers": {
+          "type": "boolean",
+          "default": false
+        },
+        "label": {
+          "type": "boolean",
+          "default": false
+        },
+        "protocol": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "ProviderProbeParams": {
+      "type": "object",
+      "properties": {
+        "api_key": {
+          "description": "探测用的草稿密钥；缺省时由适配器决定复用已保存密钥或无密钥探测",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "base_url": {
+          "type": "string"
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "protocol": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "provider": {
+          "description": "已保存的供应商 id；适配器可据此复用凭据，读不到时按本次参数探测",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "base_url"
+      ]
+    },
+    "ProviderProbeResult": {
+      "description": "`provider.probe` 的结果：探测只产出候选，不落配置",
+      "type": "object",
+      "properties": {
+        "base_url": {
+          "description": "端点归一化后的地址；缺省表示沿用请求里的地址",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ModelSpec"
+          }
+        },
+        "protocol": {
+          "description": "探测推荐的协议；`protocols` 是同一端点可能接受的其它选择",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "protocols": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "ProviderRemoveParams": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "ProviderSaveParams": {
+      "description": "`provider.save`：`id` 已存在时修改，否则新建。`api_key` 只写不回读",
+      "type": "object",
+      "properties": {
+        "api_key": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "provider": {
+          "$ref": "#/$defs/ProviderSpec"
+        }
+      },
+      "required": [
+        "provider"
+      ]
+    },
+    "ProviderSaveResult": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "$ref": "#/$defs/ProviderSpec"
+        }
+      },
+      "required": [
+        "provider"
+      ]
+    },
+    "ProviderSpec": {
+      "description": "一个供应商及其模型目录。`id` 是适配器侧的稳定标识，编辑时不可改",
+      "type": "object",
+      "properties": {
+        "base_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "editable": {
+          "description": "这条供应商是否可以修改",
+          "type": "boolean",
+          "default": false
+        },
+        "has_key": {
+          "description": "适配器是否已持有该供应商的密钥；读取永不回传密钥本身",
+          "type": "boolean",
+          "default": false
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "description": "对外显示名；空串表示沿用 `id`",
+          "type": "string"
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ModelSpec"
+          }
+        },
+        "protocol": {
+          "description": "协议类型 id；可选项与显示名由 [`ProviderSupport::protocols`] 给",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "removable": {
+          "description": "这条供应商是否可以删除",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "ProviderSupport": {
+      "description": "供应商目录的管理面",
+      "type": "object",
+      "properties": {
+        "create": {
+          "type": "boolean",
+          "default": false
+        },
+        "fields": {
+          "$ref": "#/$defs/ProviderFields",
+          "default": {
+            "api_key": false,
+            "base_url": false,
+            "headers": false,
+            "label": false,
+            "protocol": false
+          }
+        },
+        "models": {
+          "$ref": "#/$defs/ModelSupport",
+          "default": {
+            "create": false,
+            "fetch": false,
+            "fields": {
+              "context_window": false,
+              "efforts": false,
+              "input": false,
+              "label": false,
+              "max_output_tokens": false
+            },
+            "remove": false,
+            "update": false
+          }
+        },
+        "probe": {
+          "description": "能否用草稿参数探测端点并返回候选模型",
+          "type": "boolean",
+          "default": false
+        },
+        "protocols": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProtocolChoice"
+          }
+        },
+        "remove": {
+          "type": "boolean",
+          "default": false
+        },
+        "update": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "ProvidersListParams": {
+      "type": "object"
+    },
+    "ProvidersListResult": {
+      "type": "object",
+      "properties": {
+        "providers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProviderSpec"
+          }
+        }
+      },
+      "required": [
+        "providers"
+      ]
+    },
+    "ReplayEvent": {
+      "description": "One sequenced event inside an attach history page.",
+      "type": "object",
+      "properties": {
+        "at_ms": {
+          "description": "回放条目的时刻；适配器给不出就缺省，按无时长处理",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "event": {
+          "$ref": "#/$defs/AdapterEvent"
+        },
+        "seq": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "seq",
+        "event"
+      ]
+    },
+    "RequestCancelReason": {
+      "oneOf": [
+        {
+          "description": "The user dismissed the request without answering.",
+          "type": "string",
+          "const": "dismissed"
+        },
+        {
+          "description": "A newer request replaced this one.",
+          "type": "string",
+          "const": "superseded"
+        },
+        {
+          "description": "The adapter's expiry timer fired.",
+          "type": "string",
+          "const": "timeout"
+        },
+        {
+          "description": "The session was stopped.",
+          "type": "string",
+          "const": "session_stopped"
+        },
+        {
+          "description": "The adapter process is shutting down.",
+          "type": "string",
+          "const": "adapter_shutdown"
+        }
+      ]
+    },
+    "RequestId": {
+      "description": "Identifier of a UI request raised by an adapter.",
+      "type": "string"
+    },
+    "RequestKind": {
+      "type": "string",
+      "enum": [
+        "approval",
+        "question",
+        "plan_review",
+        "select",
+        "confirm",
+        "form"
+      ]
+    },
+    "ResponseError": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "data": true,
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ]
+    },
+    "SessionAttachParams": {
+      "type": "object",
+      "properties": {
+        "cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limit": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "mcp": {
+          "description": "恢复未载入会话时带下去的 MCP 集合；已载入的会话忽略",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/McpServerSpec"
+          }
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session"
+      ]
+    },
+    "SessionCompactParams": {
+      "description": "`session.compact` 请求。`delivery` 只在回合运行中有意义：适配器据此决定\n插队、排队还是先打断当前回合。应答为 `null`，进度由 `compaction` 事件推进",
+      "type": "object",
+      "properties": {
+        "delivery": {
+          "$ref": "#/$defs/PromptDelivery"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session",
+        "delivery"
+      ]
+    },
+    "SessionCreateParams": {
+      "type": "object",
+      "properties": {
+        "agent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cwd": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "effort": {
+          "description": "只作用于这次新建；缺省表示跟随默认档",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mcp": {
+          "description": "会话级 MCP 集合，只作用于这个新会话；需要 `mcp.session`。缺省表示\n跟随适配器已有的集合",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/McpServerSpec"
+          }
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "SessionCreateResult": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/SessionMeta"
+        }
+      },
+      "required": [
+        "session"
+      ]
+    },
+    "SessionDeleteParams": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session"
+      ]
+    },
+    "SessionForkParams": {
+      "description": "`session.fork` 请求。`at` 是分叉边界：新会话的历史停在该回合，含该回合的\n用户消息与回复；应答为新建会话的元数据",
+      "type": "object",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/TurnId"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session",
+        "at"
+      ]
+    },
+    "SessionForkResult": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/SessionMeta"
+        }
+      },
+      "required": [
+        "session"
+      ]
+    },
+    "SessionId": {
+      "description": "Stable identifier of an agent session.",
+      "type": "string"
+    },
+    "SessionInterruptParams": {
+      "description": "`session.interrupt` 请求。`keep_queue` 为真时保留排队中的 `follow_up`；\n缺省清空，与旧语义一致",
+      "type": "object",
+      "properties": {
+        "keep_queue": {
+          "type": "boolean"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session"
+      ]
+    },
+    "SessionListParams": {
+      "type": "object"
+    },
+    "SessionListResult": {
+      "type": "object",
+      "properties": {
+        "sessions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SessionMeta"
+          }
+        }
+      },
+      "required": [
+        "sessions"
+      ]
+    },
+    "SessionMeta": {
+      "type": "object",
+      "properties": {
+        "agent": {
+          "description": "Effective agent id, with the same create-time resolution as `model`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cwd": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "effort": {
+          "description": "当前生效的思考等级 id，只报显式选择过的档位：跟随默认或缺省时不填，\n状态行据此决定要不要画等级段",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "model": {
+          "description": "Effective model id; adapters resolve a create-time `None` to their\ndefault and keep this current in every session snapshot.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "permission": {
+          "description": "当前权限档位与可选档位；声明 `interaction.permission` 时给出",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionState"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/SessionStatus"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updated_at_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "status",
+        "updated_at_ms"
+      ]
+    },
+    "SessionRenameParams": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session",
+        "title"
+      ]
+    },
+    "SessionRewindParams": {
+      "description": "`session.rewind` 请求。`at` 是回退边界：该回合及其之后的回合全部删除；\n应答为 `null`，适配器删除历史后发 `session_rewound`，前端据此截断投影",
+      "type": "object",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/TurnId"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session",
+        "at"
+      ]
+    },
+    "SessionStatus": {
+      "type": "string",
+      "enum": [
+        "idle",
+        "working",
+        "waiting",
+        "error"
+      ]
+    },
+    "ShutdownParams": {
+      "type": "object"
+    },
+    "SkillDraft": {
+      "description": "新建或覆盖一个技能。`body` 是 `SKILL.md` 正文，不含 frontmatter；\n`name` 与 `description` 由适配器写进 frontmatter",
+      "type": "object",
+      "properties": {
+        "body": {
+          "type": "string"
+        },
+        "description": {
+          "description": "空串合法，但会削弱模型侧的选择",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/SkillScope"
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "body",
+        "scope"
+      ]
+    },
+    "SkillEnabledParams": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "enabled"
+      ]
+    },
+    "SkillInvokeParams": {
+      "description": "`skill.invoke` 请求。触发一次技能：`text` 是附带的用户任务，允许为空串\n（只加载技能、不给任务）；`delivery` 缺省表示直接发送，与 `prompt` 同规则",
+      "type": "object",
+      "properties": {
+        "delivery": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PromptDelivery"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "skill": {
+          "type": "string"
+        },
+        "text": {
+          "description": "空的 `text` 表示只加载技能",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session",
+        "skill",
+        "text"
+      ]
+    },
+    "SkillInvokeResult": {
+      "type": "object",
+      "properties": {
+        "turn": {
+          "$ref": "#/$defs/TurnId"
+        }
+      },
+      "required": [
+        "turn"
+      ]
+    },
+    "SkillMountParams": {
+      "description": "`skill.mount`：把一个技能根注册给 agent，`mounted = false` 表示注销。\n同一路径重复挂载是幂等的",
+      "type": "object",
+      "properties": {
+        "mounted": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "mounted"
+      ]
+    },
+    "SkillRemoveParams": {
+      "description": "`skill.remove` 只删前端注入过的那一份，碰到 agent 自带技能按业务错误拒绝",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "SkillSaveParams": {
+      "description": "`skill.save`：`name` 不存在则新建、已注入过的则覆盖描述与正文；同名的是\nagent 自带技能时按业务错误拒绝。`scope` 由适配器决定落在哪个根，不支持该\n作用域的后端同样按业务错误拒绝",
+      "type": "object",
+      "properties": {
+        "skill": {
+          "$ref": "#/$defs/SkillDraft"
+        }
+      },
+      "required": [
+        "skill"
+      ]
+    },
+    "SkillSaveResult": {
+      "type": "object",
+      "properties": {
+        "skill": {
+          "$ref": "#/$defs/SkillSpec"
+        }
+      },
+      "required": [
+        "skill"
+      ]
+    },
+    "SkillScope": {
+      "description": "技能作用域。会话级激活走 `skill.invoke`，不在注入面里出现",
+      "type": "string",
+      "enum": [
+        "project",
+        "user"
+      ]
+    },
+    "SkillSpec": {
+      "description": "一个可触发的技能。`name` 是用户输入 `/skill:<name>` 时写的那一段，\n正文与来源都在适配器手里，前端只拿来说明与补全\n\n`scope`/`enabled`/`path`/`injected` 是注入管理面用的元数据，适配器报得出\n才填；只做补全的消费者不看它们",
+      "type": "object",
+      "properties": {
+        "description": {
+          "description": "补全与列举的说明行；空串合法",
+          "type": "string"
+        },
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "injected": {
+          "description": "由 rikka-tui 注入的那一份；缺省省略表示 agent 自带，不归前端管",
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "description": "技能文件所在路径；排障用，适配器报得出才填",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SkillScope"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "when_to_use": {
+          "description": "何时该用；有则追加在说明之后",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "description"
+      ]
+    },
+    "SkillsListParams": {
+      "description": "`skills.list` 参数：会话与目录二选一。有会话时按会话的 cwd，\n没有会话（落地页）时按 `cwd`；两者都缺时适配器用自己的 cwd",
+      "type": "object",
+      "properties": {
+        "cwd": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "SkillsListResult": {
+      "type": "object",
+      "properties": {
+        "skills": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SkillSpec"
+          }
+        }
+      },
+      "required": [
+        "skills"
+      ]
+    },
+    "StatusField": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "priority": {
+          "description": "Larger values survive narrower terminals longer.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "tone": {
+          "$ref": "#/$defs/StatusTone"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "value",
+        "tone",
+        "priority"
+      ]
+    },
+    "StatusTone": {
+      "type": "string",
+      "enum": [
+        "dim",
+        "normal",
+        "accent",
+        "success",
+        "warning",
+        "error"
+      ]
+    },
+    "SubagentState": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "parent_call_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/SubagentStatus"
+        },
+        "summary": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "status"
+      ]
+    },
+    "SubagentStatus": {
+      "type": "string",
+      "enum": [
+        "running",
+        "completed",
+        "failed"
+      ]
+    },
+    "TodoItem": {
+      "type": "object",
+      "properties": {
+        "active_form": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "content": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/TodoStatus"
+        }
+      },
+      "required": [
+        "id",
+        "content",
+        "status"
+      ]
+    },
+    "TodoStatus": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "in_progress",
+        "completed"
+      ]
+    },
+    "TurnId": {
+      "description": "Identifier of one model turn inside a session.",
+      "type": "string"
+    },
+    "UiDismissParams": {
+      "description": "The user dismisses a pending request without an answer; form field\nvalidation does not apply.",
+      "type": "object",
+      "properties": {
+        "request": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session",
+        "request"
+      ]
+    },
+    "UiField": {
+      "type": "object",
+      "properties": {
+        "custom": {
+          "description": "A `select` also accepts answers outside `options`.",
+          "type": "boolean"
+        },
+        "default": {
+          "description": "Pre-filled value; the JSON type follows the field kind."
+        },
+        "description": {
+          "description": "Supporting line drawn above the field's choices.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/UiFieldKind"
+        },
+        "label": {
+          "type": "string"
+        },
+        "max_len": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "multiple": {
+          "description": "`select` only: the answer is an array of option ids, with free text mixed in\nwhen `custom` is set.",
+          "type": "boolean"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UiOption"
+          }
+        },
+        "placeholder": {
+          "description": "Prompt shown inside an empty input; the question itself goes in `description`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "required": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "kind",
+        "required"
+      ]
+    },
+    "UiFieldKind": {
+      "type": "string",
+      "enum": [
+        "text",
+        "multiline",
+        "bool",
+        "select"
+      ]
+    },
+    "UiOption": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "destructive": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "destructive"
+      ]
+    },
+    "UiRequest": {
+      "type": "object",
+      "properties": {
+        "body": {
+          "type": "string"
+        },
+        "custom": {
+          "description": "选项之外是否还能直接回答自由文本",
+          "type": "boolean"
+        },
+        "expires_at_ms": {
+          "description": "Absolute Unix timestamp in milliseconds. The adapter is responsible for\nemitting `request_cancelled` when it expires.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "fields": {
+          "description": "Flat field descriptors for `form` requests; empty for other kinds.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UiField"
+          }
+        },
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "kind": {
+          "$ref": "#/$defs/RequestKind"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UiOption"
+          }
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "title",
+        "body",
+        "options",
+        "custom"
+      ]
+    },
+    "UiResponseParams": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "value": {
+          "description": "For `form` requests this is an object keyed by field id, with each value\ntyped by its field kind. Other request kinds are adapter-defined and pass\nthrough untouched."
+        }
+      },
+      "required": [
+        "session",
+        "request",
+        "value"
+      ]
+    },
+    "Usage": {
+      "type": "object",
+      "properties": {
+        "cache_hit_tokens": {
+          "description": "缓存命中的输入；适配器不报缓存时省略，不用 0 冒充",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "cache_miss_tokens": {
+          "description": "未命中缓存的输入，含写入缓存的新 token",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "cost_usd": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "input_tokens": {
+          "description": "输入总量；命中和未命中两部分相加应等于它（适配器不报缓存时未知）",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "output_tokens": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "input_tokens",
+        "output_tokens"
+      ]
+    },
+    "UsageMode": {
+      "description": "会话 token 的统计口径。适配器发 `status_usage` 时选一种，前端不再猜。",
+      "oneOf": [
+        {
+          "description": "适配器直接给会话累计总量；`status_usage.usage` 必填",
+          "type": "string",
+          "const": "reported"
+        },
+        {
+          "description": "前端累加每回合的 `turn_completed.usage`",
+          "type": "string",
+          "const": "accumulate"
+        },
+        {
+          "description": "前端按正文估算，不依赖适配器给的 token 数据",
+          "type": "string",
+          "const": "estimate"
+        }
+      ]
+    }
+  }
+}

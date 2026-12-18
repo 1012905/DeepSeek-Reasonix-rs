@@ -124,7 +124,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "22"
-      - run: node --test scripts/ci-automation.test.mjs scripts/cli-archive-contents.test.mjs scripts/release-credits.test.mjs scripts/update-contributors.test.mjs scripts/update-acknowledgments.test.mjs scripts/markdown-refs.test.mjs scripts/studio-release-notes.test.mjs scripts/studio-release-flags.test.mjs scripts/publish-cli-pointer.test.mjs scripts/studio-notes-publish.test.mjs scripts/withdraw-version.test.mjs scripts/studio-versions-index.test.mjs scripts/brew-cask-guard.test.mjs scripts/feedback-sync.test.mjs scripts/studio-update-manifest.test.mjs npm/publish.test.mjs
+      - run: node --test scripts/ci-automation.test.mjs scripts/cli-archive-contents.test.mjs scripts/release-credits.test.mjs scripts/update-contributors.test.mjs scripts/update-acknowledgments.test.mjs scripts/markdown-refs.test.mjs scripts/studio-release-notes.test.mjs scripts/studio-release-flags.test.mjs scripts/publish-cli-pointer.test.mjs scripts/studio-notes-publish.test.mjs scripts/withdraw-version.test.mjs scripts/studio-versions-index.test.mjs scripts/brew-cask-guard.test.mjs scripts/feedback-sync.test.mjs scripts/studio-update-manifest.test.mjs scripts/tui-dist.test.mjs npm/publish.test.mjs
 
   # The ruleset requires the per-OS check names (test (ubuntu-latest) etc.).
   # A matrix job skipped at job level reports no per-leg checks at all, so
@@ -257,6 +257,8 @@ jobs:
             -ignore 'label "ubuntu-22.04-arm" is unknown' \
             .github/workflows/studio-tauri.yml \
             .github/workflows/release-studio-tauri.yml \
+            .github/workflows/tui.yml \
+            .github/workflows/release-tui.yml \
             .github/workflows/deploy-remote.yml \
             .github/workflows/ci.yml \
             .github/workflows/coverage.yml \

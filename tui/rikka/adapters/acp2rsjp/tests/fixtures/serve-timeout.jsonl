@@ -1,0 +1,2 @@
+{"kind":"expect","method":"initialize","reply":{"protocolVersion":1,"agentCapabilities":{},"authMethods":[]}}
+{"kind":"hang","method":"session/new"}

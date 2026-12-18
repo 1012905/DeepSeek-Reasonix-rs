@@ -1,0 +1,48 @@
+[package]
+name = "tui-terminal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["media"]
+media = ["dep:icy_sixel", "dep:image"]
+
+[[bin]]
+name = "terminal-lab"
+path = "src/bin/terminal-lab.rs"
+required-features = ["media"]
+
+[[test]]
+name = "pty_lifecycle"
+required-features = ["media"]
+
+[dependencies]
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
+base64.workspace = true
+crossterm.workspace = true
+ctrlc = { version = "3", features = ["termination"] }
+icy_sixel = { workspace = true, optional = true }
+image = { workspace = true, optional = true }
+png.workspace = true
+ratatui.workspace = true
+tui-core = { path = "../core" }
+tui-input = { path = "../input" }
+tui-work = { path = "../work" }
+which-terminal.workspace = true
+
+[dev-dependencies]
+portable-pty = "0.9.0"
+tui-render = { path = "../render" }
+
+[target."cfg(windows)".dependencies]
+clipboard-win = "5.4"
+crossterm_winapi = "0.9"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+tempfile.workspace = true
+

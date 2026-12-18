@@ -1,0 +1,17 @@
+reference/
+target/
+/dist/
+__pycache__/
+node_modules/
+**/*.rs.bk
+*.exe
+
+/.workbuddy/
+/.qoder/
+/.zwork/
+/.screenshots/
+/.trae/
+/.zcode/
+.tmp/
+
+tmp-*

@@ -1,0 +1,304 @@
+/*
+ * Rikka Agent trace inspector · 可选主题（极简浅色）
+ *
+ * 用法：import '@rikka-agentjs/trace-inspector/theme.css'
+ * 不引入本文件时只有结构；覆盖优先改变量，其次用 `.rk-trace__xxx`
+ */
+
+.rk-trace {
+	--rk-bg: #ffffff;
+	--rk-surface: #f5f5f5;
+	--rk-border: #e4e4e4;
+	--rk-text: #171717;
+	--rk-text-muted: #7d7d7d;
+	--rk-accent: #171717;
+	--rk-accent-soft: #ededed;
+	--rk-danger: #b3261e;
+	--rk-danger-soft: #fdf0ee;
+	--rk-warning: #8a5a00;
+	--rk-radius: 6px;
+	--rk-radius-sm: 4px;
+	--rk-font:
+		ui-sans-serif, system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei',
+		sans-serif;
+	--rk-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	min-height: 240px;
+	overflow-y: auto;
+	background: var(--rk-bg);
+	color: var(--rk-text);
+	font: 12px/1.6 var(--rk-font);
+}
+
+.rk-trace[data-rk-theme='dark'] {
+	--rk-bg: #0f0f0f;
+	--rk-surface: #1a1a1a;
+	--rk-border: #2b2b2b;
+	--rk-text: #ededed;
+	--rk-text-muted: #9a9a9a;
+	--rk-accent: #ededed;
+	--rk-accent-soft: #262626;
+	--rk-danger: #ff8a80;
+	--rk-danger-soft: #2a1513;
+	--rk-warning: #e3b341;
+}
+
+.rk-trace__head {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	padding: 8px 12px;
+	border-bottom: 1px solid var(--rk-border);
+	background: var(--rk-bg);
+}
+
+.rk-trace__title {
+	font-size: 13px;
+	font-weight: 600;
+}
+
+.rk-trace__count {
+	color: var(--rk-text-muted);
+}
+
+.rk-trace__empty {
+	margin: 0;
+	padding: 24px 12px;
+	color: var(--rk-text-muted);
+	text-align: center;
+}
+
+.rk-trace__turns,
+.rk-trace__steps,
+.rk-trace__tools,
+.rk-trace__calls,
+.rk-trace__messages {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.rk-trace__turns {
+	padding: 8px;
+}
+
+.rk-trace__turn {
+	margin-bottom: 8px;
+	border: 1px solid var(--rk-border);
+	border-radius: var(--rk-radius);
+	overflow: hidden;
+}
+
+.rk-trace__turn[data-state='error'] {
+	border-color: var(--rk-danger);
+}
+
+.rk-trace__turn-head,
+.rk-trace__step-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	padding: 6px 10px;
+	border: 0;
+	background: var(--rk-surface);
+	color: var(--rk-text);
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.rk-trace__turn-head:hover,
+.rk-trace__step-head:hover {
+	background: var(--rk-accent-soft);
+}
+
+.rk-trace__turn-index,
+.rk-trace__step-index {
+	font-weight: 600;
+}
+
+.rk-trace__steps {
+	padding: 6px;
+}
+
+.rk-trace__step {
+	margin-bottom: 6px;
+	border: 1px solid var(--rk-border);
+	border-radius: var(--rk-radius-sm);
+}
+
+.rk-trace__step:last-child {
+	margin-bottom: 0;
+}
+
+.rk-trace__step[data-state='running'] {
+	border-color: var(--rk-accent);
+}
+
+.rk-trace__step[data-state='error'] {
+	border-color: var(--rk-danger);
+}
+
+.rk-trace__step-head {
+	background: transparent;
+	font-size: 11px;
+}
+
+.rk-trace__step-body {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding: 8px 10px 10px;
+}
+
+.rk-trace__meta {
+	color: var(--rk-text-muted);
+	font-size: 11px;
+	white-space: nowrap;
+}
+
+.rk-trace__chip {
+	padding: 0 6px;
+	border-radius: var(--rk-radius-sm);
+	background: var(--rk-surface);
+	color: var(--rk-text-muted);
+	font-size: 10px;
+	line-height: 16px;
+	white-space: nowrap;
+}
+
+.rk-trace__chip[data-tone='source'] {
+	background: var(--rk-accent-soft);
+	color: var(--rk-text);
+}
+
+.rk-trace__chip[data-tone='warn'] {
+	background: var(--rk-surface);
+	color: var(--rk-warning);
+}
+
+.rk-trace__chip[data-tone='error'] {
+	background: var(--rk-danger-soft);
+	color: var(--rk-danger);
+}
+
+.rk-trace__block {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.rk-trace__block-head,
+.rk-trace__row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+.rk-trace__label {
+	color: var(--rk-text-muted);
+	font-size: 11px;
+}
+
+.rk-trace__segment {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: 6px 8px;
+	border: 1px solid var(--rk-border);
+	border-radius: var(--rk-radius-sm);
+}
+
+.rk-trace__segment-label {
+	color: var(--rk-text-muted);
+	font-size: 11px;
+}
+
+.rk-trace__pre {
+	max-height: 240px;
+	margin: 0;
+	overflow: auto;
+	color: var(--rk-text);
+	font: 11px/1.6 var(--rk-mono);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.rk-trace__section {
+	padding-top: 4px;
+	border-top: 1px solid var(--rk-border);
+}
+
+.rk-trace__section summary {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--rk-text-muted);
+	font-size: 11px;
+	cursor: pointer;
+}
+
+.rk-trace__section .rk-trace__pre {
+	margin-top: 4px;
+}
+
+.rk-trace__calls li,
+.rk-trace__messages li {
+	display: flex;
+	gap: 6px;
+	padding: 2px 0;
+	border-bottom: 1px solid var(--rk-border);
+}
+
+.rk-trace__calls li:last-child,
+.rk-trace__messages li:last-child {
+	border-bottom: 0;
+}
+
+.rk-trace__tools {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.rk-trace__tool {
+	padding: 6px 8px;
+	border: 1px solid var(--rk-border);
+	border-radius: var(--rk-radius-sm);
+	background: var(--rk-bg);
+}
+
+.rk-trace__tool[data-state='error'] {
+	border-color: var(--rk-danger);
+	background: var(--rk-danger-soft);
+}
+
+.rk-trace__tool-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+}
+
+.rk-trace__tool-name {
+	font: 11px/1.6 var(--rk-mono);
+	font-weight: 600;
+}
+
+.rk-trace__error {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	padding: 6px 8px;
+	border-radius: var(--rk-radius-sm);
+	background: var(--rk-danger-soft);
+	color: var(--rk-danger);
+}

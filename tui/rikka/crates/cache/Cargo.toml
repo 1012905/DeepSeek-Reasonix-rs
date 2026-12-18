@@ -1,0 +1,12 @@
+[package]
+name = "tui-cache"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+quick_cache.workspace = true

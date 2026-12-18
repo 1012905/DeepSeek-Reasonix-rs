@@ -1,0 +1,42 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - run: cargo clippy --workspace --all-targets --no-default-features -- -D warnings
+      - run: cargo test --workspace --no-default-features
+      - run: cargo fmt --manifest-path tools/docgen/Cargo.toml -- --check
+      - run: cargo clippy --manifest-path tools/docgen/Cargo.toml --all-targets -- -D warnings
+      - run: cargo test --manifest-path tools/docgen/Cargo.toml
+      - run: cargo run -p xtask -- check
+      - run: cargo run -p xtask -- assets --check
+      - run: cargo run -p xtask -- schema --check
+      - run: cargo run -p agent-tui -- --smoke
+      - run: cargo run -p agent-tui --bin render-gallery -- --smoke
+      - run: cargo run -p agent-tui --bin input-lab -- --smoke
+      - run: cargo run -p agent-tui --bin shell-repl -- --smoke
+      - run: cargo run -p agent-tui --bin media-lab -- --smoke
+      - run: cargo build --workspace
+
+  deny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2

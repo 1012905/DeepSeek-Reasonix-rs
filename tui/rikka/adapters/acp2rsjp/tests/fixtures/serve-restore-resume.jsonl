@@ -1,0 +1,5 @@
+{"kind":"expect","method":"initialize","reply":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"list":{},"resume":{}}},"authMethods":[]}}
+{"kind":"expect","method":"session/new","reply":{"sessionId":"a-1"}}
+{"kind":"expect","method":"session/list","reply":{"sessions":[{"sessionId":"a-1","cwd":"/tmp"},{"sessionId":"a-2","cwd":"/tmp","title":"from agent"}]}}
+{"kind":"expect","method":"session/resume","paramsMatch":{"cwd":"/tmp"},"reply":{}}
+{"kind":"on","method":"session/prompt","emit":[{"notification":"session/update","params":{"sessionId":"a-2","update":{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"resumed reply"}}}}],"reply":{"stopReason":"end_turn"}}

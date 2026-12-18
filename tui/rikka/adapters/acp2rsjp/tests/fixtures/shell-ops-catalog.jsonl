@@ -1,0 +1,4 @@
+{"op":"create","cwd":"C:/Users/rikka/AppData/Local/Temp"}
+{"op":"create","cwd":"C:/Users/rikka/AppData/Local/Temp","model":"pro","agent":"edit","effort":"high"}
+{"op":"await","session":"s-2","status":"idle"}
+{"op":"quit"}

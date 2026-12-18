@@ -1,0 +1,96 @@
+name: release-debug
+
+on:
+  workflow_dispatch:
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: adapters/opencode-adapter/package-lock.json
+
+      - name: Build opencode adapter
+        working-directory: adapters/opencode-adapter
+        run: |
+          npm ci
+          npm run build
+          npm ci --omit=dev
+
+      - name: Build debug binaries
+        run: |
+          cargo build --locked -p agent-tui --bin agent-tui
+          cargo build --locked --manifest-path adapters/acp2rsjp/Cargo.toml
+          cargo build --locked --manifest-path adapters/reasonix-adapter/Cargo.toml
+
+      - name: Smoke the debug binaries
+        shell: pwsh
+        if: runner.os == 'Windows'
+        run: |
+          & "target/debug/agent-tui.exe" --version
+          & "target/debug/agent-tui.exe" --smoke
+
+      - name: Smoke the debug binaries
+        if: runner.os != 'Windows'
+        run: |
+          target/debug/agent-tui --version
+          target/debug/agent-tui --smoke
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $stage = "dist/stage"
+          New-Item -ItemType Directory -Force "$stage/adapters/acp2rsjp", "$stage/adapters/reasonix", "$stage/adapters/opencode" | Out-Null
+          Copy-Item "target/debug/agent-tui.exe" $stage
+          Copy-Item LICENSE, THIRD_PARTY_LICENSES.md, startup.toml $stage
+          Copy-Item "adapters/acp2rsjp/target/debug/acp2rsjp.exe" "$stage/adapters/acp2rsjp/"
+          Copy-Item "adapters/acp2rsjp/profiles" "$stage/adapters/acp2rsjp/" -Recurse
+          Copy-Item "adapters/reasonix-adapter/target/debug/reasonix-adapter.exe" "$stage/adapters/reasonix/"
+          Copy-Item "adapters/opencode-adapter/dist/*" "$stage/adapters/opencode/" -Recurse
+          Get-ChildItem "$stage/adapters/opencode" -Recurse -Filter *.js.map | Remove-Item -Force
+          Copy-Item adapters/opencode-adapter/package.json "$stage/adapters/opencode/"
+          Copy-Item adapters/opencode-adapter/node_modules "$stage/adapters/opencode/" -Recurse
+          $archive = "dist/agent-tui-debug-${{ matrix.target }}.zip"
+          Compress-Archive -Path "$stage/*" -DestinationPath $archive
+          $hash = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLower()
+          "$hash  $(Split-Path -Leaf $archive)" | Out-File -Encoding ascii "$archive.sha256"
+          Remove-Item -Recurse -Force $stage
+
+      - name: Package (Linux)
+        if: runner.os != 'Windows'
+        run: |
+          stage="dist/stage"
+          mkdir -p "$stage/adapters/acp2rsjp" "$stage/adapters/reasonix" "$stage/adapters/opencode"
+          cp "target/debug/agent-tui" "$stage/"
+          cp LICENSE THIRD_PARTY_LICENSES.md startup.toml "$stage/"
+          cp "adapters/acp2rsjp/target/debug/acp2rsjp" "$stage/adapters/acp2rsjp/"
+          cp -R adapters/acp2rsjp/profiles "$stage/adapters/acp2rsjp/"
+          cp "adapters/reasonix-adapter/target/debug/reasonix-adapter" "$stage/adapters/reasonix/"
+          cp -R adapters/opencode-adapter/dist/. "$stage/adapters/opencode/"
+          find "$stage/adapters/opencode" -name '*.js.map' -delete
+          cp adapters/opencode-adapter/package.json "$stage/adapters/opencode/"
+          cp -R adapters/opencode-adapter/node_modules "$stage/adapters/opencode/"
+          archive="dist/agent-tui-debug-${{ matrix.target }}.tar.gz"
+          tar -czf "$archive" -C "$stage" .
+          rm -rf "$stage"
+          (cd dist && sha256sum "$(basename "$archive")") > "$archive.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-debug-${{ matrix.target }}
+          path: dist/*

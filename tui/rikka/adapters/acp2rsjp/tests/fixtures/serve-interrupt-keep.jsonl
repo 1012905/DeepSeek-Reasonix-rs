@@ -1,0 +1,5 @@
+{"kind":"expect","method":"initialize","reply":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"close":{},"delete":{}}},"authMethods":[]}}
+{"kind":"expect","method":"session/new","reply":{"sessionId":"a-1"}}
+{"kind":"on","method":"session/prompt","emit":[{"notification":"session/update","params":{"sessionId":"a-1","update":{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"running"}}}}],"awaitMethod":"session/cancel","reply":{"stopReason":"cancelled"}}
+{"kind":"on","method":"session/prompt","reply":{"stopReason":"end_turn"}}
+{"kind":"expect","method":"session/delete","reply":{}}

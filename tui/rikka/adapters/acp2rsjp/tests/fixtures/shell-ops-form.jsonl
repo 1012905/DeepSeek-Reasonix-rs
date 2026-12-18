@@ -1,0 +1,6 @@
+{"op":"create","cwd":"C:/Users/rikka/AppData/Local/Temp"}
+{"op":"attach","session":"s-1"}
+{"op":"prompt","session":"s-1","text":"ask me","wait":false}
+{"op":"respond","session":"s-1","request":"r-1","value":{"name":"demo","count":"3","confirm":true}}
+{"op":"await","session":"s-1","status":"idle"}
+{"op":"quit"}

@@ -1,0 +1,547 @@
+/* 原语：图标按钮、停靠页签、浮层壳、预设磁贴、单元格预览、笔头小样 */
+
+/* 预览画布：尺寸由终端渲染器按格算出 */
+.ed-cell-preview {
+  display: block;
+  flex: 0 0 auto;
+}
+
+.ed-dock {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  border-bottom: 1px solid var(--ed-line-soft);
+}
+
+.ed-dock-grow {
+  flex: 1 1 auto;
+  min-height: 120px;
+}
+
+.ed-dock-head {
+  flex: 0 0 auto;
+  min-height: 27px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  padding-right: 5px;
+  background: #272727;
+  border-bottom: 1px solid #1b1b1b;
+  box-shadow: inset 0 1px 0 #333;
+}
+
+.ed-dock-tabs {
+  display: flex;
+  align-self: flex-start;
+  flex: 0 0 auto;
+  height: 27px;
+}
+
+.ed-dock-tabs button {
+  height: 100%;
+  padding: 0 13px;
+  white-space: nowrap;
+  background: transparent;
+  border: 0;
+  border-right: 1px solid #303030;
+  color: #8f8f8f;
+  font-size: 10.5px;
+  letter-spacing: 0.6px;
+  cursor: pointer;
+}
+
+.ed-dock-tabs button:hover {
+  color: #ddd;
+}
+
+.ed-dock-tabs button.is-active {
+  background: var(--ed-panel);
+  color: #e6e6e6;
+  box-shadow: inset 0 2px 0 var(--ed-accent);
+}
+
+.ed-dock-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 7px 8px 9px;
+}
+
+/* 笔头小样：只做识别，方笔用 N×N 小格表示边长，不参与画布几何 */
+.ed-nib-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  line-height: 1;
+  font-family: "Consolas", "Cascadia Mono", monospace;
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.ed-nib-glyph.ed-nib-grid {
+  display: grid;
+  grid-auto-rows: 1fr;
+  align-items: stretch;
+  justify-content: stretch;
+  gap: 1px;
+  padding: 3px;
+}
+
+.ed-nib-grid > i {
+  display: block;
+  min-width: 0;
+  min-height: 0;
+  background: currentColor;
+  border-radius: 1px;
+}
+
+.ed-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  color: #9c9c9c;
+  cursor: pointer;
+}
+
+.ed-icon-btn:hover:not(:disabled) {
+  background: #3a3a3a;
+  color: var(--ed-text);
+}
+
+.ed-icon-btn.is-active {
+  background: rgba(45, 140, 240, 0.22);
+  border-color: rgba(45, 140, 240, 0.5);
+  color: #8fc6ff;
+}
+
+.ed-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* ---------- 菜单项：顶栏下拉与工具种类菜单共用 ---------- */
+
+.ed-menu-list button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  background: transparent;
+  border: 0;
+  border-radius: 3px;
+  color: var(--ed-text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ed-menu-list button:hover:not(:disabled) {
+  background: var(--ed-accent-deep);
+}
+
+.ed-menu-list button:disabled {
+  color: #5f5f5f;
+  cursor: default;
+}
+
+/* ---------- 预设磁贴与右键菜单 ---------- */
+
+.ed-preset-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 4px;
+}
+
+.ed-preset-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 42px;
+}
+
+.ed-preset-name {
+  width: 100%;
+  height: 11px;
+  line-height: 11px;
+  color: var(--ed-dim);
+  font-size: 9px;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: none;
+}
+
+.ed-preset-name:hover {
+  color: var(--ed-text);
+}
+
+.ed-preset-name.is-editing {
+  height: 13px;
+  padding: 0 2px;
+  background: #101010;
+  border: 1px solid var(--ed-accent);
+  border-radius: 3px;
+  color: var(--ed-text);
+  font: inherit;
+  font-size: 9px;
+  text-align: center;
+  outline: none;
+}
+
+.ed-preset-tile {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background: #181818;
+  border: 1px solid #3a3a3a;
+  border-radius: 3px;
+  color: inherit;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+}
+
+.ed-preset-tile:hover {
+  border-color: #5a5a5a;
+}
+
+.ed-preset-tile.is-active {
+  border-color: var(--ed-accent);
+  box-shadow: 0 0 0 1px var(--ed-accent);
+}
+
+.ed-preset-tile.is-draggable {
+  cursor: grab;
+}
+
+.ed-preset-tile.is-dragging {
+  opacity: 0.35;
+  cursor: grabbing;
+}
+
+.ed-preset-tile.is-drop-before::before,
+.ed-preset-tile.is-drop-after::after {
+  content: "";
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  background: #fff;
+  box-shadow: 0 0 0 1px #000;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.ed-preset-tile.is-drop-before::before {
+  left: -4px;
+}
+
+.ed-preset-tile.is-drop-after::after {
+  right: -4px;
+}
+
+.ed-preset-pin {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  display: block;
+  width: 7px;
+  height: 7px;
+  padding: 0.5px;
+  background: rgba(0, 0, 0, 0.55);
+  border-radius: 50%;
+  color: #fff;
+  pointer-events: none;
+}
+
+.ed-preset-lock {
+  position: absolute;
+  bottom: 1px;
+  left: 1px;
+  display: block;
+  width: 7px;
+  height: 7px;
+  padding: 0.5px;
+  background: rgba(0, 0, 0, 0.55);
+  border-radius: 50%;
+  color: #fff;
+  pointer-events: none;
+}
+
+/* 末尾“自定义”是状态位：虚线框、不可拖；单击断开引用，双击收录当前值 */
+.ed-preset-card.is-custom.is-color {
+  width: auto;
+}
+
+.ed-preset-tile.is-custom {
+  border-style: dashed;
+  background: transparent;
+  color: var(--ed-faint);
+  cursor: default;
+  touch-action: auto;
+}
+
+.ed-preset-tile.is-custom.is-clickable {
+  cursor: pointer;
+  font: inherit;
+}
+
+.ed-preset-tile.is-custom.is-clickable:focus-visible {
+  outline: 1px solid var(--ed-accent);
+  outline-offset: 2px;
+}
+
+.ed-preset-tile.is-custom:hover {
+  border-color: #3a3a3a;
+}
+
+.ed-preset-tile.is-custom.is-color {
+  width: auto;
+  min-width: 40px;
+  height: 18px;
+  padding: 0 5px;
+}
+
+.ed-preset-tile.is-custom.is-style {
+  width: 42px;
+  height: 26px;
+}
+
+.ed-preset-tile.is-custom.is-active {
+  border-color: var(--ed-accent);
+  color: var(--ed-text);
+  box-shadow: 0 0 0 1px var(--ed-accent);
+}
+
+.ed-preset-custom-text {
+  font-size: 8.5px;
+  line-height: 1;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+}
+
+.ed-preset-menu {
+  position: fixed;
+  z-index: 90;
+  min-width: 104px;
+  padding: 3px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  background: #262626;
+  border: 1px solid #454545;
+  border-radius: 5px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+}
+
+.ed-preset-menu button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
+  background: transparent;
+  border: 0;
+  border-radius: 3px;
+  color: #d0d0d0;
+  font-size: 10.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ed-preset-menu button:hover {
+  background: #3a3a3a;
+  color: #fff;
+}
+
+.ed-preset-menu button.is-danger:hover {
+  background: #5a2626;
+  color: #ffe0e0;
+}
+
+/* 工具设置浮层：图形样式面板用，贴在锚点下方并避让视口边缘 */
+.ed-tool-menu {
+  position: fixed;
+  z-index: 90;
+  width: 246px;
+  padding: 8px 9px 9px;
+  background: #232323;
+  border: 1px solid #454545;
+  border-radius: 5px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+
+.ed-tool-menu.is-wide {
+  width: 270px;
+  max-width: calc(100vw - 12px);
+  max-height: calc(100vh - 96px);
+  overflow-y: auto;
+  z-index: 70;
+}
+
+.ed-tool-menu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+.ed-tool-menu-title {
+  color: #e2e2e2;
+  font-size: 10.5px;
+  letter-spacing: 0.2px;
+}
+
+/* 预设样式：与属性行同构，A 与名字收在同一颗胶囊里；间距与 .ed-style-row 一致，胶囊左边与三态控件对齐 */
+.ed-preset-row {
+  display: flex;
+  gap: 5px;
+  align-items: flex-start;
+}
+
+/* 胶囊 22px 高，标签按首行坐齐；换行后不跟着往下跑 */
+.ed-preset-row .ed-style-label {
+  line-height: 22px;
+}
+
+.ed-preset-chips {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.ed-preset-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 5px;
+  background: #1b1b1b;
+  border: 1px solid #3a3a3a;
+  border-radius: 3px;
+  color: #9a9a9a;
+  font-size: 9.5px;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+}
+
+.ed-preset-chip:hover {
+  border-color: #5a5a5a;
+  color: #c8c8c8;
+}
+
+.ed-preset-chip.is-active {
+  border-color: var(--ed-accent);
+  box-shadow: 0 0 0 1px var(--ed-accent);
+  color: var(--ed-text);
+}
+
+.ed-preset-chip.is-draggable {
+  cursor: grab;
+}
+
+.ed-preset-chip.is-dragging {
+  opacity: 0.35;
+  cursor: grabbing;
+}
+
+.ed-preset-chip.is-drop-before::before,
+.ed-preset-chip.is-drop-after::after {
+  content: "";
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  background: #fff;
+  box-shadow: 0 0 0 1px #000;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.ed-preset-chip.is-drop-before::before {
+  left: -4px;
+}
+
+.ed-preset-chip.is-drop-after::after {
+  right: -4px;
+}
+
+.ed-preset-chip-pv {
+  position: relative;
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.ed-preset-chip-name {
+  max-width: 64px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ed-preset-chip.is-editing {
+  cursor: default;
+}
+
+.ed-preset-chip-input {
+  width: 64px;
+  height: 18px;
+  padding: 0 3px;
+  background: #101010;
+  border: 1px solid var(--ed-accent);
+  border-radius: 3px;
+  color: var(--ed-text);
+  font: inherit;
+  font-size: 9.5px;
+  outline: none;
+}
+
+.ed-preset-chip.is-custom {
+  padding: 0 5px;
+  border-style: dashed;
+  color: var(--ed-faint);
+}
+
+.ed-preset-chip.is-custom:hover {
+  color: var(--ed-dim);
+}
+
+.ed-preset-chip.is-custom.is-active {
+  border-color: var(--ed-accent);
+  color: var(--ed-text);
+}
+
+/* 胶囊里的固定 / 锁定排到名字后面，不再压角 */
+.ed-preset-chip .ed-preset-pin,
+.ed-preset-chip .ed-preset-lock {
+  position: static;
+  flex: 0 0 8px;
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  background: none;
+  border-radius: 0;
+  color: #9a9a9a;
+}

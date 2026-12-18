@@ -1,0 +1,4 @@
+{"kind":"expect","method":"initialize","reply":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"close":{},"delete":{}}},"authMethods":[]}}
+{"kind":"expect","method":"session/new","reply":{"sessionId":"a-1"}}
+{"kind":"on","method":"session/prompt","emit":[{"request":"session/request_permission","params":{"sessionId":"a-1","toolCall":{"toolCallId":"c1","title":"Run tests","rawInput":{"command":"cargo test"}},"options":[{"optionId":"allow","name":"Allow once","kind":"allow_once"},{"optionId":"deny","name":"Reject","kind":"reject_once"}]}},{"notification":"session/update","params":{"sessionId":"a-1","update":{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"done"}}}}],"reply":{"stopReason":"end_turn"}}
+{"kind":"expect","method":"session/close","reply":{}}

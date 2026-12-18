@@ -1,0 +1,406 @@
+/* 宿主样式表：随二进制编译，注入到每个 SVG 根元素里，位置在模型自己的 style 元素之前
+ * 颜色只能写具体值：resvg 不解析 var()
+ * 暗色主题由宿主在根元素上加 class="dark"，下面那半段才会生效
+ */
+
+/* 文本类 */
+.t {
+  font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", Arial, sans-serif;
+  font-size: 14px;
+  fill: #1a1a1a;
+}
+
+.ts {
+  font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", Arial, sans-serif;
+  font-size: 12px;
+  fill: #666666;
+}
+
+.th {
+  font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", Arial, sans-serif;
+  font-size: 14px;
+  font-weight: 500;
+  fill: #1a1a1a;
+}
+
+/* 容器类 */
+.box {
+  fill: #f5f5f5;
+  stroke: rgba(0, 0, 0, 0.15);
+  stroke-width: 1;
+}
+
+/* .node 只作为语义分组，不附加样式 */
+
+/* 线条类 */
+.arr {
+  stroke: #666666;
+  stroke-width: 1.5;
+  fill: none;
+  marker-end: url(#arrow);
+}
+
+.leader {
+  stroke: rgba(0, 0, 0, 0.15);
+  stroke-width: 0.5;
+  stroke-dasharray: 4 2;
+  fill: none;
+}
+
+/* 箭头头部：marker 不会继承引用者的描边色，跟 .arr 保持一致 */
+marker path {
+  stroke: #666666;
+}
+
+/* 浅色语义配色 */
+.c-purple .box,
+.c-purple rect,
+.c-purple circle,
+.c-purple ellipse {
+  fill: #EEEDFE;
+  stroke: #7F77DD;
+}
+
+.c-purple .t,
+.c-purple .th,
+.c-purple text {
+  fill: #26215C;
+}
+
+.c-purple .ts {
+  fill: #534AB7;
+}
+
+.c-teal .box,
+.c-teal rect,
+.c-teal circle,
+.c-teal ellipse {
+  fill: #E1F5EE;
+  stroke: #1D9E75;
+}
+
+.c-teal .t,
+.c-teal .th,
+.c-teal text {
+  fill: #04342C;
+}
+
+.c-teal .ts {
+  fill: #0F6E56;
+}
+
+.c-coral .box,
+.c-coral rect,
+.c-coral circle,
+.c-coral ellipse {
+  fill: #FAECE7;
+  stroke: #D85A30;
+}
+
+.c-coral .t,
+.c-coral .th,
+.c-coral text {
+  fill: #4A1B0C;
+}
+
+.c-coral .ts {
+  fill: #993C1D;
+}
+
+.c-pink .box,
+.c-pink rect,
+.c-pink circle,
+.c-pink ellipse {
+  fill: #FBEAF0;
+  stroke: #D4537E;
+}
+
+.c-pink .t,
+.c-pink .th,
+.c-pink text {
+  fill: #4B1528;
+}
+
+.c-pink .ts {
+  fill: #993556;
+}
+
+.c-gray .box,
+.c-gray rect,
+.c-gray circle,
+.c-gray ellipse {
+  fill: #F1EFE8;
+  stroke: #888780;
+}
+
+.c-gray .t,
+.c-gray .th,
+.c-gray text {
+  fill: #2C2C2A;
+}
+
+.c-gray .ts {
+  fill: #5F5E5A;
+}
+
+.c-blue .box,
+.c-blue rect,
+.c-blue circle,
+.c-blue ellipse {
+  fill: #E6F1FB;
+  stroke: #378ADD;
+}
+
+.c-blue .t,
+.c-blue .th,
+.c-blue text {
+  fill: #042C53;
+}
+
+.c-blue .ts {
+  fill: #185FA5;
+}
+
+.c-green .box,
+.c-green rect,
+.c-green circle,
+.c-green ellipse {
+  fill: #EAF3DE;
+  stroke: #639922;
+}
+
+.c-green .t,
+.c-green .th,
+.c-green text {
+  fill: #173404;
+}
+
+.c-green .ts {
+  fill: #3B6D11;
+}
+
+.c-amber .box,
+.c-amber rect,
+.c-amber circle,
+.c-amber ellipse {
+  fill: #FAEEDA;
+  stroke: #BA7517;
+}
+
+.c-amber .t,
+.c-amber .th,
+.c-amber text {
+  fill: #412402;
+}
+
+.c-amber .ts {
+  fill: #854F0B;
+}
+
+.c-red .box,
+.c-red rect,
+.c-red circle,
+.c-red ellipse {
+  fill: #FCEBEB;
+  stroke: #E24B4A;
+}
+
+.c-red .t,
+.c-red .th,
+.c-red text {
+  fill: #501313;
+}
+
+.c-red .ts {
+  fill: #A32D2D;
+}
+
+/* 暗色基础样式 */
+.dark .t,
+.dark .th {
+  fill: #e0e0e0;
+}
+
+.dark .ts {
+  fill: #a0a0a0;
+}
+
+.dark .box {
+  fill: #2a2a2a;
+  stroke: rgba(255, 255, 255, 0.15);
+}
+
+.dark .arr {
+  stroke: #a0a0a0;
+}
+
+.dark .leader {
+  stroke: rgba(255, 255, 255, 0.15);
+}
+
+.dark marker path {
+  stroke: #a0a0a0;
+}
+
+/* 暗色语义配色 */
+.dark .c-purple .box,
+.dark .c-purple rect,
+.dark .c-purple circle,
+.dark .c-purple ellipse {
+  fill: #26215C;
+  stroke: #7F77DD;
+}
+
+.dark .c-purple .t,
+.dark .c-purple .th,
+.dark .c-purple text {
+  fill: #EEEDFE;
+}
+
+.dark .c-purple .ts {
+  fill: #B8B4F5;
+}
+
+.dark .c-teal .box,
+.dark .c-teal rect,
+.dark .c-teal circle,
+.dark .c-teal ellipse {
+  fill: #04342C;
+  stroke: #1D9E75;
+}
+
+.dark .c-teal .t,
+.dark .c-teal .th,
+.dark .c-teal text {
+  fill: #E1F5EE;
+}
+
+.dark .c-teal .ts {
+  fill: #7DDDC0;
+}
+
+.dark .c-coral .box,
+.dark .c-coral rect,
+.dark .c-coral circle,
+.dark .c-coral ellipse {
+  fill: #4A1B0C;
+  stroke: #D85A30;
+}
+
+.dark .c-coral .t,
+.dark .c-coral .th,
+.dark .c-coral text {
+  fill: #FAECE7;
+}
+
+.dark .c-coral .ts {
+  fill: #F0A080;
+}
+
+.dark .c-pink .box,
+.dark .c-pink rect,
+.dark .c-pink circle,
+.dark .c-pink ellipse {
+  fill: #4B1528;
+  stroke: #D4537E;
+}
+
+.dark .c-pink .t,
+.dark .c-pink .th,
+.dark .c-pink text {
+  fill: #FBEAF0;
+}
+
+.dark .c-pink .ts {
+  fill: #F0A0C0;
+}
+
+.dark .c-gray .box,
+.dark .c-gray rect,
+.dark .c-gray circle,
+.dark .c-gray ellipse {
+  fill: #2C2C2A;
+  stroke: #888780;
+}
+
+.dark .c-gray .t,
+.dark .c-gray .th,
+.dark .c-gray text {
+  fill: #F1EFE8;
+}
+
+.dark .c-gray .ts {
+  fill: #B8B6B0;
+}
+
+.dark .c-blue .box,
+.dark .c-blue rect,
+.dark .c-blue circle,
+.dark .c-blue ellipse {
+  fill: #042C53;
+  stroke: #378ADD;
+}
+
+.dark .c-blue .t,
+.dark .c-blue .th,
+.dark .c-blue text {
+  fill: #E6F1FB;
+}
+
+.dark .c-blue .ts {
+  fill: #90C4F0;
+}
+
+.dark .c-green .box,
+.dark .c-green rect,
+.dark .c-green circle,
+.dark .c-green ellipse {
+  fill: #173404;
+  stroke: #639922;
+}
+
+.dark .c-green .t,
+.dark .c-green .th,
+.dark .c-green text {
+  fill: #EAF3DE;
+}
+
+.dark .c-green .ts {
+  fill: #A0D060;
+}
+
+.dark .c-amber .box,
+.dark .c-amber rect,
+.dark .c-amber circle,
+.dark .c-amber ellipse {
+  fill: #412402;
+  stroke: #BA7517;
+}
+
+.dark .c-amber .t,
+.dark .c-amber .th,
+.dark .c-amber text {
+  fill: #FAEEDA;
+}
+
+.dark .c-amber .ts {
+  fill: #E0A860;
+}
+
+.dark .c-red .box,
+.dark .c-red rect,
+.dark .c-red circle,
+.dark .c-red ellipse {
+  fill: #501313;
+  stroke: #E24B4A;
+}
+
+.dark .c-red .t,
+.dark .c-red .th,
+.dark .c-red text {
+  fill: #FCEBEB;
+}
+
+.dark .c-red .ts {
+  fill: #F09090;
+}

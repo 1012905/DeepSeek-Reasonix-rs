@@ -1,0 +1,214 @@
+/* 顶栏、菜单、工具条与项目名 */
+
+/* ---------- 顶栏 ---------- */
+
+.ed-menubar {
+  flex: 0 0 auto;
+  min-height: 40px;
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr);
+  grid-template-areas: "left tools right";
+  grid-template-rows: 40px;
+  align-items: center;
+  column-gap: 10px;
+  padding: 0 10px 0 12px;
+  background: linear-gradient(#303030, #292929);
+  border-bottom: 1px solid #141414;
+  box-shadow: inset 0 -1px 0 #3b3b3b;
+  position: relative;
+  z-index: 20;
+}
+
+/* 一行放不下菜单、工具条与右侧操作时，工具条折到第二行 */
+.ed-menubar.is-stacked {
+  grid-template-columns: minmax(max-content, 1fr) auto;
+  grid-template-areas:
+    "left right"
+    "tools tools";
+  grid-template-rows: 40px 34px;
+}
+
+.ed-menubar.is-stacked::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 40px;
+  height: 1px;
+  background: #1b1b1b;
+  box-shadow: 0 1px 0 #383838;
+  pointer-events: none;
+}
+
+.ed-menubar-left {
+  grid-area: left;
+  justify-self: start;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ed-brand {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  padding-right: 8px;
+}
+
+.ed-brand-mark {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: 15px;
+  color: var(--ed-accent);
+  line-height: 1;
+}
+
+.ed-brand-name {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 1.8px;
+}
+
+.ed-project-name {
+  width: 150px;
+  height: 20px;
+  padding: 0 6px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  color: #a8a8a8;
+  font-size: 11px;
+  text-align: right;
+  outline: none;
+}
+
+.ed-project-name:hover {
+  border-color: #3f3f3f;
+  background: rgba(0, 0, 0, 0.18);
+  color: var(--ed-text);
+}
+
+.ed-project-name:focus {
+  border-color: var(--ed-accent);
+  background: #1c1c1c;
+  color: var(--ed-text);
+  text-align: left;
+}
+
+.ed-menubar-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 5px;
+  background: #3b3b3b;
+}
+
+.ed-menus {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.ed-menu {
+  position: relative;
+}
+
+.ed-menu > button {
+  height: 22px;
+  padding: 0 9px;
+  background: transparent;
+  border: 0;
+  border-radius: 3px;
+  color: #d8d8d8;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.ed-menu > button:hover,
+.ed-menu > button.is-open {
+  background: #3d3d3d;
+}
+
+.ed-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 208px;
+  padding: 5px;
+  background: #242424;
+  border: 1px solid #414141;
+  border-radius: 4px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+  z-index: 40;
+}
+
+.ed-dropdown-sep {
+  height: 1px;
+  margin: 4px 2px;
+  background: #383838;
+}
+
+.ed-menu-tick {
+  margin-left: auto;
+  color: var(--ed-accent);
+  font-size: 11px;
+}
+
+.ed-menubar-right {
+  grid-area: right;
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.ed-menubar-right > * {
+  flex: 0 0 auto;
+}
+
+.ed-export-btn {
+  margin-left: 8px;
+}
+
+/* ---------- 顶栏工具 ---------- */
+
+.ed-toolbar {
+  grid-area: tools;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+}
+
+.ed-toolbar-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ed-tool {
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: #a6a6a6;
+  cursor: pointer;
+}
+
+.ed-tool:hover {
+  background: #3a3a3a;
+  color: #eee;
+}
+
+.ed-tool.is-active {
+  background: #2f66a0;
+  border-color: #4a90d9;
+  color: #fff;
+}

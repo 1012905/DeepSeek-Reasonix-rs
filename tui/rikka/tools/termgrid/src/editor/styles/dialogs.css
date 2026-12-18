@@ -1,0 +1,253 @@
+/* 对话框、导出与快捷键一览 */
+
+/* ---------- 对话框 ---------- */
+
+.ed-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(1px);
+}
+
+.ed-modal {
+  width: 420px;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 32px);
+  display: flex;
+  flex-direction: column;
+  background: #262626;
+  border: 1px solid #454545;
+  border-radius: 5px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.62);
+}
+
+.ed-modal-sm {
+  width: 330px;
+}
+
+.ed-modal-keys {
+  width: min(760px, calc(100vw - 32px));
+}
+
+.ed-modal:focus {
+  outline: none;
+}
+
+.ed-modal-about {
+  width: 360px;
+}
+
+.ed-modal-keys .ed-modal-body {
+  padding: 16px 20px 14px;
+}
+
+.ed-keys {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.ed-keys-col {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  padding-right: 24px;
+}
+
+.ed-keys-col + .ed-keys-col {
+  padding: 0 0 0 24px;
+  border-left: 1px solid var(--ed-line-soft);
+}
+
+.ed-keys-group h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 5px;
+  color: var(--ed-dim);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 1.1px;
+}
+
+.ed-keys-group h3::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--ed-line-soft);
+}
+
+.ed-keys-row {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  margin: 0 -6px;
+  padding: 2px 6px;
+  border-radius: 3px;
+  color: #c3c3c3;
+  font-size: 11.5px;
+}
+
+.ed-keys-row:hover {
+  background: #2b2b2b;
+}
+
+.ed-keys-chords {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ed-keys-chords kbd {
+  max-width: 100%;
+  min-height: 21px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 7px;
+  background: linear-gradient(#242424, #1c1c1c);
+  border: 1px solid #414141;
+  border-bottom-color: #161616;
+  border-radius: 3px;
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.45);
+  color: #cfcfcf;
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: 10px;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+.ed-keys-label {
+  color: #bdbdbd;
+  line-height: 1.5;
+}
+
+@media (max-width: 720px) {
+  .ed-keys {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ed-keys-col {
+    padding-right: 0;
+  }
+
+  .ed-keys-col + .ed-keys-col {
+    padding: 16px 0 0;
+    border-left: 0;
+    border-top: 1px solid var(--ed-line-soft);
+  }
+}
+
+.ed-about-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.ed-about-brand .ed-brand-mark {
+  font-size: 24px;
+}
+
+.ed-about-brand strong {
+  display: block;
+  color: #e2e2e2;
+  font-size: 13px;
+  letter-spacing: 1.4px;
+}
+
+.ed-about-sub {
+  display: block;
+  color: var(--ed-dim);
+  font-size: 10.5px;
+}
+
+.ed-modal-chars {
+  width: 460px;
+}
+
+.ed-modal-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  height: 36px;
+  padding: 0 10px 0 14px;
+  border-bottom: 1px solid #383838;
+  color: #dedede;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ed-modal-head .ed-icon-btn {
+  margin-left: auto;
+}
+
+.ed-modal-body {
+  padding: 14px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.ed-modal-text {
+  margin: 0;
+  color: #c3c3c3;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.ed-modal-label {
+  margin: 12px 0 6px;
+  color: var(--ed-dim);
+  font-size: 10px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+
+.ed-modal-label:first-child {
+  margin-top: 0;
+}
+
+.ed-modal-foot {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 14px;
+  border-top: 1px solid #383838;
+}
+
+.ed-spacer {
+  flex: 1;
+}
+
+.ed-export-size {
+  margin-top: 12px;
+  padding: 8px 10px;
+  background: #1d1d1d;
+  border: 1px solid #353535;
+  border-radius: 3px;
+  max-height: 150px;
+  overflow-y: auto;
+}
+
+.ed-export-size > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 0;
+  color: #bdbdbd;
+  font-size: 11px;
+}
+
+.ed-export-size code {
+  color: #7f7f7f;
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: 10px;
+}

@@ -1,0 +1,4 @@
+{"kind":"expect","method":"initialize","reply":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{}}},"authMethods":[]}}
+{"kind":"expect","method":"session/new","reply":{"sessionId":"a-1"}}
+{"kind":"expect","method":"session/list","paramsExact":{},"reply":{"sessions":[{"sessionId":"a-1","cwd":"/tmp","title":"local one"}],"nextCursor":"page-2"}}
+{"kind":"expect","method":"session/list","paramsExact":{"cursor":"page-2"},"reply":{"sessions":[{"sessionId":"a-2","cwd":"/tmp","title":"from agent"}]}}

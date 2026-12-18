@@ -1,0 +1,4 @@
+{"kind":"expect","method":"initialize","reply":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"mcpCapabilities":{"http":true,"sse":false},"sessionCapabilities":{"close":{},"delete":{}}},"authMethods":[],"agentInfo":{"name":"fake","version":"0.1.0"}}}
+{"kind":"expect","method":"session/new","paramsMatch":{"mcpServers":[{"type":"http","name":"docs","url":"https://docs.example/mcp","headers":[{"name":"Authorization","value":"Bearer x"}]}]},"reply":{"sessionId":"a-1"}}
+{"kind":"expect","method":"session/close","reply":{}}
+{"kind":"expect","method":"session/delete","reply":{}}
