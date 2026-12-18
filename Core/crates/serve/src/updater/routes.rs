@@ -13,7 +13,9 @@ use crate::refuse::{Reason, refuse_response};
 use crate::router::{RouterState, write_json};
 use crate::updater::mode::{self, ModeError};
 use crate::updater::pin::VersionHold;
-use crate::updater::{CancelError, InstallStartError, NotesError, RestartError, Updater};
+use crate::updater::{
+    CancelError, InstallStartError, NotesError, RestartError, Updater, Withdrawal,
+};
 
 /// Coded refusals shared with the frontend's failure copy.
 const CODE_INSTALL_RUNNING: &str = "update.install_running";
@@ -32,6 +34,10 @@ const NO_WRITABLE_CONFIG: &str = "no writable user config resolved for this kern
 /// Produced by the index read the install resolves through, refused here so a
 /// pulled release never starts a download.
 const CODE_WITHDRAWN: &str = crate::updater::CODE_WITHDRAWN;
+/// The same read failing. Distinct identity, distinct status: one refusal says
+/// the publisher took the release back, the other says this machine could not
+/// tell, and only the first is a reason to stop trying.
+const CODE_WITHDRAWAL_UNCONFIRMED: &str = crate::updater::CODE_WITHDRAWAL_UNCONFIRMED;
 
 /// Mounts the update family onto the hub state. The router merges it only
 /// when an updater is wired.
@@ -257,20 +263,50 @@ async fn start_install(
         Err(_) => return crate::refuse::bad_body(),
     };
     let rollback = body.rollback.unwrap_or(false);
-    // 409, not 400: the request names a real release and this machine refuses to
-    // be moved onto it. The same identity is refused again inside the pipeline.
-    if let Some(gone) = updater.withdrawal_for(&body.version).await {
-        let detail = match gone.reason.trim() {
-            "" => format!("release {} was withdrawn", gone.entry.version),
-            reason => format!("release {} was withdrawn: {reason}", gone.entry.version),
-        };
-        return refuse_response(StatusCode::CONFLICT, &Reason::new(CODE_WITHDRAWN, detail));
+    if let Some(refusal) =
+        withdrawal_refusal(&body.version, &updater.withdrawal_gate(&body.version).await)
+    {
+        return refusal;
     }
     // The move is handed the hold's writer at the request that starts it: the
     // handler owns the appearance runtime, the background pipeline does not.
     match updater.start_install(&body.version, rollback, state.appearance.clone()) {
         Ok(()) => StatusCode::ACCEPTED.into_response(),
         Err(err) => install_refusal(err),
+    }
+}
+
+/// The answers the index read gives about a named release, as the refusals they
+/// are. Only `Clear` lets the move start.
+///
+/// A confirmed withdrawal is 409: the request names a real release and this machine
+/// refuses to be moved onto it, and no retry changes that. An unconfirmed one is
+/// 503: nothing was learned about the release, only about this machine's read of the
+/// channel, so the move waits for a working read instead of being refused for a
+/// publisher's decision nobody heard. Both identities are refused again inside the
+/// pipeline, so neither can be raced past.
+pub(super) fn withdrawal_refusal(target: &str, gate: &Withdrawal) -> Option<Response> {
+    match gate {
+        Withdrawal::Clear => None,
+        Withdrawal::Withdrawn(gone) => {
+            let detail = match gone.reason.trim() {
+                "" => format!("release {} was withdrawn", gone.entry.version),
+                reason => format!("release {} was withdrawn: {reason}", gone.entry.version),
+            };
+            Some(refuse_response(
+                StatusCode::CONFLICT,
+                &Reason::new(CODE_WITHDRAWN, detail),
+            ))
+        }
+        Withdrawal::Unconfirmed(cause) => Some(refuse_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            &Reason::with_detail(
+                CODE_WITHDRAWAL_UNCONFIRMED,
+                format!(
+                    "release {target} could not be checked against the published index: {cause}"
+                ),
+            ),
+        )),
     }
 }
 

@@ -17,8 +17,8 @@ use crate::updater::transport::{
 };
 use crate::updater::verify::{verify_trusted_comment, verify_with, verify_with_file};
 use crate::updater::{
-    InstallStartError, Phase, Updater, UpdaterConfig, VersionHubBody, WithdrawnBody,
-    downgrade_refused, version_entry,
+    CODE_WITHDRAWAL_UNCONFIRMED, CODE_WITHDRAWN, InstallStartError, Phase, Updater, UpdaterConfig,
+    VersionHubBody, WithdrawnBody, downgrade_refused, version_entry,
 };
 
 // ---------------------------------------------------------------------------
@@ -1355,7 +1355,7 @@ async fn a_row_naming_another_releases_manifest_resolves_to_neither() {
 }
 
 #[tokio::test]
-async fn an_unreadable_index_never_degrades_the_panel_and_never_names_a_withdrawal() {
+async fn an_unreadable_index_keeps_the_panel_intact_and_names_itself_as_unconfirmed() {
     let mut mirror = Mirror::open(
         "0.9.0",
         Some(host_platform_manifest(
@@ -1375,7 +1375,8 @@ async fn an_unreadable_index_never_degrades_the_panel_and_never_names_a_withdraw
     let updater = mirror.updater();
     let hub = updater.versions_hub("").await;
 
-    assert!(hub.err.is_none(), "a bad index is not a bad read: {hub:?}");
+    // What this machine holds stays true: a garbage body says nothing about the
+    // channel manifest's own rows, so the panel is not degraded by it.
     assert_eq!(
         listed(&hub),
         vec!["0.9.0:true", "0.10.1:false"],
@@ -1383,13 +1384,34 @@ async fn an_unreadable_index_never_degrades_the_panel_and_never_names_a_withdraw
     );
     assert_eq!(hub.latest, "0.10.1");
     assert!(hub.newer);
-    assert!(hub.withdrawn.is_none());
-    // Without the index, only the build the channel published is installable.
+    assert!(
+        hub.withdrawn.is_none(),
+        "a hub that never saw an index does not invent a withdrawal list: {hub:?}"
+    );
+    // And the failed read says so, as itself: not silence, and not a withdrawal —
+    // only one of those two is a reason to stop offering the build forever.
+    assert!(
+        hub.err.is_some(),
+        "an index that did not answer is reported, not folded into the channel's rows: {hub:?}"
+    );
+    assert_eq!(
+        hub.err_code,
+        Some(CODE_WITHDRAWAL_UNCONFIRMED),
+        "the refusal names the failed read: {hub:?}"
+    );
+    assert_ne!(
+        hub.err_code,
+        Some(CODE_WITHDRAWN),
+        "a read that could not check is not the publisher pulling the release"
+    );
+    // The refusal lands before any row lookup, so a version neither document
+    // lists is refused for the unconfirmed read rather than reported as never
+    // published: the machine cannot tell which of the two it is until it can read.
     let err = updater
         .manifest_for("0.8.0")
         .await
-        .expect_err("no index, no row");
-    assert_eq!(err.code(), "update.not_published");
+        .expect_err("an unreadable index does not license an install");
+    assert_eq!(err.code(), CODE_WITHDRAWAL_UNCONFIRMED);
 }
 
 #[tokio::test]

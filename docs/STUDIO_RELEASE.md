@@ -279,6 +279,43 @@ channel and an install. Protect `studio-update` with a ruleset (`Settings → Ru
 the branch protection only `main` carries today: force-push and deletion blocked, and no tag of
 that name — a tag answers the same raw segment, as `studio-update-catalog` still does.
 
+### The index read is the only withdrawal enforcement on the client
+
+`withdraw-studio-version.yml` demotes the release and rewrites `studio-versions.json`; it leaves
+`latest.json` naming the pulled build on purpose, because the tag is immutable and a withdrawal does
+not rewrite the channel pointer. The published channel therefore keeps advertising a release the
+publisher took back, and the index is the document that says it came down.
+
+Nothing else does. The minisign key proves who signed a bundle, never whether it was recalled, so the
+read of that one document is the enforcement point — and a read that answers nothing used to be
+reported as a read that cleared the release.
+
+`Core/crates/serve/src/updater/mod.rs` reads that document as three answers rather than two, in the
+same shape `scripts/studio-update-channel.sh` keeps `absent` apart from a request that never answered:
+
+- **Listed** — a document was read, fresh or from a copy held no longer than `INDEX_STALE_AFTER`. Its
+  `withdrawn` list is the channel's answer, and a release the index does not carry may still resolve
+  through `latest.json`.
+- **NotListed** — the address answered 404, so the branch publishes no index. Absence is knowledge, and
+  every channel that has never withdrawn a release sits here.
+- **Unknown** — the fetch failed, or the body is not an index, and no held copy inside the bound
+  answered for it. Whether the release was pulled is open, so it is not installed: `/update/install`
+  answers 503 `update.withdrawal_unconfirmed`, the pipeline refuses again before the swap, and the
+  version panel keeps its rows under that same code instead of reporting them as checked.
+
+The bound is 900 s: `CATALOG_TTL`'s 600 s plus the 300 s edge cache above. A copy that age is already
+the oldest one a healthy read returns, so admitting it gives up no visibility the channel does not
+give up on its own, and a copy past it is a guess about a document nobody has re-read — which is not a
+basis for installing a build.
+
+Two things the fail-closed does not claim:
+
+- A 404 on `studio-versions.json` reads as "no withdrawal recorded", so deleting that document, or the
+  branch, un-refuses every pulled release. The ruleset above is what covers it; the client cannot.
+- An unconfirmed read does not make the panel forget the release. The rows, the running build and the
+  channel's own version stay, because they are news about this machine; `errCode` is what says the
+  withdrawal list behind them was not consulted.
+
 ### Platform keys
 
 `latest.json` keys `platforms` as `windows-x86_64`, `darwin-arm64`, `linux-x86_64`, mapped from the

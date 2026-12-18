@@ -578,7 +578,9 @@ impl Transport {
 
     /// Fetches one bounded JSON document: the channel catalog, the rollback
     /// index, or a release's own manifest. `etag` is sent as `If-None-Match`; a
-    /// 304 is reported back as `NotModified` so the caller keeps its cached copy.
+    /// 304 is reported back as `NotModified` so the caller keeps its cached copy,
+    /// and a 404 as `Absent` so the caller keeps its history rather than its bytes.
+    /// Every other non-success status is a failed read.
     pub async fn get_catalog(
         &self,
         url: &str,
@@ -592,6 +594,9 @@ impl Transport {
         let status = response.status();
         if status == hyper::StatusCode::NOT_MODIFIED {
             return Ok(CatalogResponse::NotModified);
+        }
+        if status == hyper::StatusCode::NOT_FOUND {
+            return Ok(CatalogResponse::Absent);
         }
         if !status.is_success() {
             return Err(TransportError::CatalogUnreachable(format!(
@@ -755,8 +760,17 @@ fn join_target(current: &Uri, raw: &str) -> Result<String, TransportError> {
 /// The catalog fetch outcome against the cached ETag.
 #[derive(Debug)]
 pub enum CatalogResponse {
-    Changed { etag: Option<String>, body: Vec<u8> },
+    Changed {
+        etag: Option<String>,
+        body: Vec<u8>,
+    },
     NotModified,
+    /// The origin answered that this document does not exist (HTTP 404). An
+    /// answer, not a failure: a channel that has never published a rollback index
+    /// reads here, and a reader that folds it in with a dropped socket cannot tell
+    /// "nothing was published" from "we could not look". `absent` and `000` are the
+    /// same pair `scripts/studio-update-channel.sh` separates on.
+    Absent,
 }
 
 async fn cancel_wait(cancel: &Arc<AtomicBool>) {
