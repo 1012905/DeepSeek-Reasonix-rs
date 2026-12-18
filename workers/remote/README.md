@@ -136,9 +136,10 @@ one bucket as well.
 What the per-address layer really protects is direct traffic to this origin. Every other path
 is bounded by the ledger-wide backstop alone.
 
-- A miss is charged before the code is answered; a redemption that issues is not a
-  guess and is not charged. `PAIR_CODE_MAX_PROBES = 3` then destroys a row that keeps
-  being probed past its own expiry.
+- A guess is charged before it is answered: a code that names no row, and a probe of a row
+  that had already expired. A redemption that issues spends neither bucket, so an honest user
+  is never gated on a budget their own pairing consumed. `PAIR_CODE_MAX_PROBES = 3` then
+  destroys a row that keeps being probed past its own expiry.
 - Exhaustion answers `429 pairing_throttled` with the honest `Retry-After`
   (`ceil` of the seconds until the binding bucket holds one token: at most 10 s for an
   address, 1 s for the backstop). It is emitted before the row is read, so it is the

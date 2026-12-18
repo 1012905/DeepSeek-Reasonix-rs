@@ -206,23 +206,23 @@ export class PairLedger {
         return { status: "limited", retryAfterSeconds: wait };
       }
 
-      this.charge(kv, key, shard, bucket, now);
       const row = kv.get<PairRow>(pairKey(code));
+      if (row !== undefined && row.expiresAt > now) {
+        this.drop(kv, row.deviceId, code);
+        return { status: "issued", deviceId: row.deviceId };
+      }
+
+      this.charge(kv, key, shard, bucket, now);
       if (row === undefined) {
         return { status: "rejected" };
       }
 
-      if (row.expiresAt <= now) {
-        if (row.probes + 1 >= PAIR_CODE_MAX_PROBES) {
-          this.drop(kv, row.deviceId, code);
-        } else {
-          kv.put<PairRow>(pairKey(code), { ...row, probes: row.probes + 1 });
-        }
-        return { status: "rejected" };
+      if (row.probes + 1 >= PAIR_CODE_MAX_PROBES) {
+        this.drop(kv, row.deviceId, code);
+      } else {
+        kv.put<PairRow>(pairKey(code), { ...row, probes: row.probes + 1 });
       }
-
-      this.drop(kv, row.deviceId, code);
-      return { status: "issued", deviceId: row.deviceId };
+      return { status: "rejected" };
     });
   }
 
@@ -231,8 +231,8 @@ export class PairLedger {
     return stored !== undefined && typeof stored === "object" ? stored : {};
   }
 
-  /** A guess is charged whether or not it named a row; a redemption that issues
-   *  is not a guess, so a real user never spends the budget they are gated on. */
+  /** Runs only on the paths that did not issue, so a guess is charged whether or not it
+   *  named a row, while an honest redemption spends neither bucket it is gated on. */
   private charge(
     kv: SyncKvStorage,
     key: string,

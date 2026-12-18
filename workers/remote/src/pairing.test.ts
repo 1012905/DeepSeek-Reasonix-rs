@@ -430,6 +430,26 @@ describe("pairing code redemption throttle", () => {
     expect(ledger.sourceTokens("203.0.113.179")).toBeCloseTo(SOURCE_MISS_BUDGET);
   });
 
+  it("leaves both buckets exactly where it found them when a redemption issues", async () => {
+    const { env, ledger } = makeEnv();
+    const { deviceId, deviceCredential } = await register(env);
+    const code = await mint(env, deviceId, deviceCredential);
+    expect((await redeem(env, "000001")).status).toBe(404);
+
+    const held = ledger.globalTokens();
+    const source = ledger.sourceTokens(HOME);
+    expect((await redeem(env, code)).status).toBe(200);
+    expect(ledger.globalTokens()).toBeCloseTo(held);
+    expect(ledger.sourceTokens(HOME)).toBeCloseTo(source);
+  });
+
+  it("charges the ledger-wide budget as well as the address for a guess that misses", async () => {
+    const { env, ledger } = makeEnv();
+    expect((await redeem(env, "000001")).status).toBe(404);
+    expect(ledger.globalTokens()).toBeCloseTo(MISS_GLOBAL_BUDGET - 1);
+    expect(ledger.sourceTokens(HOME)).toBeCloseTo(SOURCE_MISS_BUDGET - 1);
+  });
+
   it("charges a probe that hits a stale code, not only one that misses it", async () => {
     const { env, ledger } = makeEnv();
     const { deviceId, deviceCredential } = await register(env);
