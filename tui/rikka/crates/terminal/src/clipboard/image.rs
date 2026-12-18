@@ -328,7 +328,7 @@ fn capture(program: &str, args: &[&str]) -> Result<Vec<u8>, Reject> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| Reject::Malformed)?;
-    let Some(mut stdout) = child.stdout.take() else {
+    let Some(stdout) = child.stdout.take() else {
         let _ = child.kill();
         let _ = child.wait();
         return Err(Reject::Malformed);
