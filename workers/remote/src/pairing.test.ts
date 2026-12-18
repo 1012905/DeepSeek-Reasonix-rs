@@ -573,6 +573,44 @@ describe("pairing code redemption throttle", () => {
     expect(ledger.sourceRows().neighbour).toBeUndefined();
   });
 
+  it.each([
+    ["is not an object at all", null],
+    ["has no fields", {}],
+    ["has no expiry", { deviceId: "holder" }],
+    ["has no device", { expiresAt: START + PAIR_CODE_TTL_SECONDS * 1000 }],
+    ["has a string expiry", { deviceId: "holder", expiresAt: "253402300799000" }],
+    ["has a non-finite probe count", { deviceId: "holder", expiresAt: START + PAIR_CODE_TTL_SECONDS * 1000, probes: NaN }],
+    ["has a string probe count", { deviceId: "holder", expiresAt: START + PAIR_CODE_TTL_SECONDS * 1000, probes: "2" }],
+    ["names a device no mint could reserve", { deviceId: "ho lder", expiresAt: START + PAIR_CODE_TTL_SECONDS * 1000, probes: 0 }],
+  ])("reads a pairing row whose shape %s as the unknown code it is", async (_label, poison) => {
+    const { env, ledger } = makeEnv();
+    const unknown = await shape(await redeem(env, "000001"));
+    const source = ledger.sourceTokens(HOME);
+    const global = ledger.globalTokens();
+    const code = "654321";
+    ledger.seed({ [`pair:${code}`]: poison });
+
+    // Byte for byte the unknown code's answer. A row this class could not have written must not
+    // describe itself, and a throw inside the transaction must not reach the caller either.
+    expect(await shape(await redeem(env, code)), _label).toBe(unknown);
+
+    // Charged exactly like the miss it was. Read straight through, the `null` row threw and the
+    // rollback took the charge with it, and a live row that named no device was destroyed on the
+    // issuing path, which never charges.
+    expect(ledger.sourceTokens(HOME), _label).toBeCloseTo(source - 1);
+    expect(ledger.globalTokens(), _label).toBeCloseTo(global - 1);
+
+    // Left as found: no non-finite probe count is persisted, and no `drop` spends the code on an
+    // identity the row does not carry. The next mint's sweep reaps it on expiry instead.
+    expect(ledger.row(`pair:${code}`), _label).toEqual(poison);
+    expect(ledger.liveCodes(), _label).toContain(`pair:${code}`);
+
+    // And meeting a corrupt row does not stop the ledger serving an honest pairing.
+    const holder = await register(env);
+    const held = await mint(env, holder.deviceId, holder.deviceCredential);
+    expect((await redeem(env, held)).status).toBe(200);
+  });
+
   it("charges a probe that hits a stale code, not only one that misses it", async () => {
     const { env, ledger } = makeEnv();
     const { deviceId, deviceCredential } = await register(env);

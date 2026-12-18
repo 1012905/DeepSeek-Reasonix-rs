@@ -107,6 +107,31 @@ function readBudget(value: unknown): BudgetRow | null {
     : null;
 }
 
+/** Reads a stored pairing row, or `null` when it cannot be trusted — the same standard
+ *  `readBudget` holds a bucket to, and for the reasons the throttle is stated in terms of.
+ *  Read straight through, a row that is not one `reserve` could have written does three things
+ *  none of them is safe to rest on a write-path argument for: with no `expiresAt` it is treated
+ *  as spent and the probe counter becomes `NaN`, which the increment then *persists*; with a live
+ *  `expiresAt` and no `deviceId` it is destroyed under `drop(undefined)`, which spends a code
+ *  while charging neither bucket; and a `null` row throws inside `transactionSync`, so the
+ *  charge is rolled back and the guess is free. Each still answers a plain 404, so this is not a
+ *  disclosure: it is the charge-every-miss rule and the nothing-non-finite rule holding on the
+ *  strength of the row alone rather than on who wrote it. An untrusted row is read as absent, so
+ *  the guess is charged as the ordinary miss it is, the row is left as found, and the next mint's
+ *  sweep reaps it — `sweep` already deletes any row whose `expiresAt` is not a number. */
+function readPairRow(value: unknown): PairRow | null {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return null;
+  }
+  const row = value as Partial<PairRow>;
+  return typeof row.deviceId === "string" &&
+    DEVICE_PATTERN.test(row.deviceId) &&
+    finiteNumber(row.expiresAt) &&
+    Number.isInteger(row.probes)
+    ? { deviceId: row.deviceId, expiresAt: row.expiresAt, probes: row.probes }
+    : null;
+}
+
 function tokensAt(value: unknown, capacity: number, perSecond: number, now: number): number {
   const row = readBudget(value);
   if (row === null) {
@@ -206,6 +231,11 @@ export class PairLedger {
       const now = Date.now();
       this.sweep(kv, now);
       const previous = kv.get<OwnerRow>(ownerKey(deviceId));
+      // The owner row is the one read here that is not validated, deliberately. Its value drives
+      // a single key delete rather than a charge or an issue decision, so the worst a corrupt row
+      // can do is delete `pair:undefined` — a key no mint can create, since `code` arrives through
+      // `CODE_PATTERN` and a row is only ever written as `pair:<six digits>`. A stale index is
+      // repaired by the next sweep, which reaps owner rows by expiry like any other.
       if (previous !== undefined && typeof previous === "object") {
         kv.delete(pairKey(previous.code));
       }
@@ -254,14 +284,17 @@ export class PairLedger {
         return { status: "limited", retryAfterSeconds: secondsUntil(held, SOURCE_MISS_REFILL_PER_SECOND) };
       }
 
-      const row = kv.get<PairRow>(pairKey(code));
-      if (row !== undefined && row.expiresAt > now) {
+      const row = readPairRow(kv.get<unknown>(pairKey(code)));
+      if (row !== null && row.expiresAt > now) {
         this.drop(kv, row.deviceId, code);
         return { status: "issued", deviceId: row.deviceId };
       }
 
       this.charge(kv, key, shard, bucket, global, held, now);
-      if (row === undefined) {
+      if (row === null) {
+        // Absent, spent, or a row this class could not have written: all three answer alike, and
+        // all three are charged, so naming a malformed row buys nothing a miss does not already
+        // cost — and no value this read cannot describe reaches storage from here.
         return { status: "rejected" };
       }
 
