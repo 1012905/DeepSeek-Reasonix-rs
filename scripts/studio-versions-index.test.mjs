@@ -9,12 +9,13 @@ import { fileURLToPath } from "node:url";
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const indexScript = path.join(dir, "studio-versions-index.sh");
 const indexText = readFileSync(indexScript, "utf8");
+const channelText = readFileSync(path.join(dir, "studio-update-channel.sh"), "utf8");
 const validator = path.join(dir, "validate-studio-versions-index.mjs");
 
 const REPO = "1012905/DeepSeek-Reasonix-rs";
 const BRANCH = "studio-update";
 const ASSET = "studio-versions.json";
-const RAW_HOST = "https://raw.githubusercontent.com";
+const RAW_HOST = "https://raw.githubusercontent.com"; // the host the transport defaults to, mirrored by the stub
 const BASE = `https://github.com/${REPO}/releases/download`;
 const PUBLISHED_AT = "2026-12-13T09:08:07Z";
 
@@ -235,29 +236,59 @@ exit 99
 
 // The read-back goes through the address an installed client asks, so the fake
 // serves files out of a directory of its own — that is where a stale CDN lives.
+//
+// The cache key is the path: the `?cb=` the transport carries is dropped here exactly as the
+// edge drops it, so a run that passes this fake passes on waiting and not on busting. That is
+// the property measured on 2026-12-18, and the merge's read-back is the guarantee it was
+// measured against.
 const CURL_STUB = `#!/bin/sh
 echo "curl $*" >> "$CALLS"
 url=""
 out=""
+hdr=""
+want=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -o) out="$2"; shift 2 ;;
+    -D|--dump-header) hdr="$2"; shift 2 ;;
+    -w|--write-out) want="$2"; shift 2 ;;
+    --max-time) shift 2 ;;
+    --proto|--proto-redir|--max-redirs) shift 2 ;;
     -*) shift ;;
     *) url="$1"; shift ;;
   esac
 done
-public="$RAW_HOST/$GITHUB_REPOSITORY/$BRANCH"
+# Not set by the harness any more: naming it even at its default value makes the transport
+# announce an override that nobody made.
+public="\${RAW_HOST:-https://raw.githubusercontent.com}/$GITHUB_REPOSITORY/$BRANCH"
 case "$url" in
   "$public"/*) ;;
   *) echo "curl: $url is not the channel address" >&2; exit 22 ;;
 esac
 name="\${url#$public/}"
-name="\${name%%\\?*}"
-if [ -n "$SERVE_NOTHING" ] || [ ! -f "$SERVE/$name" ]; then
-  echo "curl: (22) The requested URL returned error: 404" >&2
-  exit 22
+path="\${name%%\\?*}"
+if [ -n "$SERVE_DOWN" ]; then echo "curl: (7) Failed to connect" >&2; exit 7; fi
+# The transport asks for the status and the address the answer arrived at, and refuses a probe
+# answered anywhere off the branch. Nothing here follows a hop, so the effective address is the
+# one that was asked unless SERVE_EFFECTIVE says otherwise.
+report() {
+  case "$want" in *'%{http_code}'*) printf '%s %s\\n' "$1" "\${2:-$url}";; esac
+}
+# SERVE_LATE is the propagation lag itself: the edge keeps answering from its old copy until
+# that many probes have been made, then it catches up with what the branch committed. Paired
+# with SERVE_STALE, which is what stops the publish from syncing the copy on its own.
+if [ -n "$SERVE_LATE" ] && [ -f "$COMMIT/$path" ]; then
+  if [ "$(grep -c '^curl ' "$CALLS")" -ge "$SERVE_LATE" ]; then cp "$COMMIT/$path" "$SERVE/$path"; fi
 fi
-cp "$SERVE/$name" "$out"
+if [ -n "$SERVE_NOTHING" ] || [ ! -f "$SERVE/$path" ]; then
+  if [ -n "$hdr" ]; then printf 'HTTP/1.1 404 Not Found\\r\\nx-cache: MISS\\r\\n\\r\\n' > "$hdr"; fi
+  if [ -n "$out" ]; then printf '404: Not Found\\n' > "$out"; fi
+  report 404
+  exit 0
+fi
+if [ -n "$hdr" ]; then printf 'HTTP/1.1 200 OK\\r\\ncache-control: max-age=%s\\r\\n\\r\\n' "\${SERVE_MAXAGE:-300}" > "$hdr"; fi
+if [ -n "$out" ]; then cp "$SERVE/$path" "$out"; fi
+report 200 "\${SERVE_EFFECTIVE:-$url}"
 `;
 
 /**
@@ -290,8 +321,14 @@ function harness(seed = INDEX, overrides = {}) {
     writeFileSync(stub, text);
     chmodSync(stub, 0o755);
   }
+  // Ambient tuning would silently rewrite every budget these tests price, and an inherited
+  // RAW_HOST would have the transport announce an override nobody made.
+  const ambient = { ...process.env };
+  for (const knob of ["CHANNEL_VERIFY_TRIES", "CHANNEL_VERIFY_WAIT", "CHANNEL_VERIFY_MAX_WAIT", "RAW_HOST"]) {
+    delete ambient[knob];
+  }
   const env = {
-    ...process.env,
+    ...ambient,
     PATH: `${root}:${process.env.PATH}`,
     CALLS: calls,
     COMMIT: commit,
@@ -302,7 +339,6 @@ function harness(seed = INDEX, overrides = {}) {
     GITHUB_REPOSITORY: REPO,
     CHANNEL_BRANCH: BRANCH,
     CHANNEL_ASSET: ASSET,
-    RAW_HOST,
     // The transport retries a read-back; a failure-path test must not wait for it.
     CHANNEL_VERIFY_TRIES: "1",
     CHANNEL_VERIFY_WAIT: "0",
@@ -311,6 +347,9 @@ function harness(seed = INDEX, overrides = {}) {
     REF_STATE: "ok",
     ...overrides,
   };
+  // A caller that says `null` means "let the transport answer for itself", which is the only way
+  // these runs can be made to exercise the shipped budget rather than the pinned one.
+  for (const key of Object.keys(env)) if (env[key] === null) delete env[key];
   const run = (args, input = "") =>
     spawnSync("bash", [indexScript, ...args], { encoding: "utf8", env, input, cwd: path.dirname(dir) });
   return {
@@ -353,7 +392,15 @@ test("a merge lists the new release first and keeps the older row untouched", ()
   const calls = setup.calls();
   const put = hits(calls, PUT);
   assert.equal(put.length, 1);
-  assert.match(calls, /curl -fsSL \S+\/studio-versions\.json\?cb=\S+ -o /, "the read-back probes past the cache key");
+  // The read-back asks the client's own address, with the per-attempt query the transport still
+  // carries, and it asks for the response headers because the wait is read out of them. The
+  // query is not what defeats a stale entry — measured, raw's cache key is the path — so this
+  // pin is about the address and the freshness read, not about busting anything.
+  assert.match(
+    calls,
+    /curl -sS --proto =https --max-redirs 0 --max-time \d+ -D \S+ -o \S+ -w %\{http_code\} %\{url_effective\} \S+\/studio-versions\.json\?cb=/,
+    "the read-back does not ask the address a client asks, with the freshness the answer carries",
+  );
   assert.ok(put[0] < hits(calls, READ_BACK)[0], "the public address is asked only after the write");
   assert.ok(hits(calls, READ_BACK)[0] < hits(calls, RAW_GET).at(-1), "the branch is re-read once the address agrees");
   assert.equal(setup.served(), setup.committed(), "a finished merge leaves no gap between branch and address");
@@ -551,9 +598,10 @@ test("an upload the channel cannot serve back fails the release", () => {
 });
 
 test("a public address still serving the previous body fails the release", () => {
-  // The cache-busting probe defeats the CDN's key, but bytes that merely lag are
-  // still a mismatch, and a channel serving an old index is the failure a client
-  // would never report.
+  // The address is still serving the previous body while the branch has the new one. Busting
+  // the query does not argue with that — raw's cache key is the path, measured 2026-12-18 — so
+  // what the transport does with it is wait, and when waiting runs out this is still a failure:
+  // a channel serving an old index is exactly the one a client would never report.
   const setup = harness(INDEX, { SERVE_STALE: "1" });
   const run = merge(setup);
   assert.notEqual(run.status, 0);
@@ -561,7 +609,75 @@ test("a public address still serving the previous body fails the release", () =>
   assert.equal(setup.served(), `${JSON.stringify(INDEX)}\n`);
 });
 
+// The other side of the same scenario, and the one that was wrong: an address that catches up
+// a few probes later is a healthy channel on a cold edge, not a corrupt one. The merge used to
+// run its read-back with one probe, so the ordinary propagation lag after a contents-API write
+// read as "published but cannot be read back" and stopped a release whose publish had
+// succeeded. These two runs differ only in the allowance, which is what the claim is about.
+test("a channel that catches up inside the allowance is a merge that succeeded", () => {
+  const lagged = { SERVE_STALE: "1", SERVE_LATE: "3" };
+  const patient = harness(INDEX, {
+    ...lagged, SERVE_MAXAGE: "1", CHANNEL_VERIFY_TRIES: "3", CHANNEL_VERIFY_WAIT: "0", CHANNEL_VERIFY_MAX_WAIT: "60",
+  });
+  const healed = merge(patient);
+  assert.equal(healed.status, 0, `a read-back that caught up on probe 2 stopped the release: ${healed.stderr}`);
+  assert.deepEqual(patient.body().versions.map((entry) => entry.version), ["v2.40.0", "v2.37.0"]);
+  assert.equal(patient.served(), patient.committed(), "the merge finished with the address still behind the branch");
+
+  // The identical lag, with no allowance to ride it out, is still a failure — and still
+  // reported as the read-back, not as a corrupt document. Waiting longer is the fix; reading
+  // a slow channel as a broken one, or a broken one as slow, are both still stops.
+  const impatient = harness(INDEX, {
+    ...lagged, SERVE_MAXAGE: "1", CHANNEL_VERIFY_TRIES: "2", CHANNEL_VERIFY_WAIT: "0", CHANNEL_VERIFY_MAX_WAIT: "60",
+  });
+  const run = impatient.run(["merge", "v2.40.0", "studio-v2.40.0", "false"], "studio-v2.37.0\nstudio-v2.40.0\n");
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /was published to studio-update but cannot be read back/);
+  assert.doesNotMatch(run.stderr, /is not a versions index|not a publishable index/,
+    "a slow address was diagnosed as a corrupt channel");
+});
+
+// Everything above the two runs above pins a *test* budget, and a pinned budget is unfalsifiable:
+// had the transport's shipped CHANNEL_VERIFY_TRIES collapsed to 1, every read-back here would have
+// stayed green while a real release started failing. This run asks the merge the question the
+// suite has never asked — does the read-back the script actually performs, with the knobs the
+// script actually ships, ride out a channel that catches up on its second answer?
+test("the merge's read-back succeeds at the budget the transport ships", () => {
+  const shipped = (knob) => {
+    const found = channelText.match(new RegExp(`${knob}:-(\\d+)\\}`));
+    assert.ok(found, `studio-update-channel.sh no longer defaults ${knob} in one assignment`);
+    return Number(found[1]);
+  };
+  const tries = shipped("CHANNEL_VERIFY_TRIES");
+  const ceiling = shipped("CHANNEL_VERIFY_MAX_WAIT");
+  assert.ok(tries > 1, `the transport ships CHANNEL_VERIFY_TRIES=${tries}, which is no allowance at all`);
+  assert.ok(
+    ceiling >= 300,
+    `the transport ships a ${ceiling}s allowance, under the 300s raw.githubusercontent.com holds these documents at`,
+  );
+  // No budget of its own anywhere in the script's commands (comments describe the transport's):
+  // a copy here is the drift that lets a caller be shorter than the network without noticing.
+  const commands = indexText.split(/\r?\n/).filter((line) => !/^\s*#/.test(line)).join("\n");
+  assert.doesNotMatch(commands, /CHANNEL_VERIFY_[A-Z_]+=/,
+    "studio-versions-index.sh carries a propagation budget of its own instead of the transport's");
+
+  // The floor is pinned so the run costs five seconds rather than the shipped ceiling; the
+  // address is a probe behind, which the shipped probe count covers and one probe would not.
+  const setup = harness(INDEX, {
+    SERVE_STALE: "1",
+    SERVE_LATE: "2",
+    SERVE_MAXAGE: "1",
+    CHANNEL_VERIFY_TRIES: null,
+    CHANNEL_VERIFY_MAX_WAIT: null,
+    CHANNEL_VERIFY_WAIT: "1",
+  });
+  const healed = merge(setup);
+  assert.equal(healed.status, 0, `the shipped budget did not ride out a one-probe lag: ${healed.stderr}`);
+  assert.equal(setup.served(), setup.committed(), "the merge finished with the address still behind the branch");
+});
+
 test("a branch that never kept the new version stops the release", () => {
+
   // The address serves what was uploaded, so the serve check passes; only the
   // re-read of the branch shows that the commit never landed.
   const setup = harness(PUBLISHED, { COMMIT_STALE: "1" });

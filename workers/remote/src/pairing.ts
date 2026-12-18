@@ -1,0 +1,303 @@
+export const PAIR_CODE_SPACE = 1_000_000;
+/** Draws at or above this would complete a partial turn of the modulus, which is where
+ *  `% 1_000_000` took its bias; 4_294_000_000 is 4294 whole turns, so every code gets exactly
+ *  4294 preimages. Kept for uniform code generation, which is not what the throttle fixes. */
+export const PAIR_CODE_DRAW_LIMIT = 4_294_000_000;
+export const PAIR_CODE_TTL_SECONDS = 300;
+export const MINT_ATTEMPTS = 5;
+export const PAIR_CODE_MAX_PROBES = 3;
+
+/** A guess carries nothing but its code and its address, so misses are charged to the
+ *  address and to the ledger's own write budget, and exhaustion answers 429 with the honest
+ *  wait. Rented addresses and a shared NAT are knowingly not defended; see README. */
+export const SOURCE_MISS_BUDGET = 30;
+export const SOURCE_MISS_REFILL_PER_SECOND = 0.1;
+export const MISS_GLOBAL_BUDGET = 120;
+export const MISS_GLOBAL_REFILL_PER_SECOND = 4;
+
+/** Buckets are sharded into 32 rows of 16 (the 512 a single row used to hold) because
+ *  the synchronous DO KV API has no partial-row read: one row for every address made
+ *  each redemption fetch and re-write the whole ~25 KB table. Shard cost is flat. */
+const SOURCE_SHARDS = 32;
+const SOURCE_SHARD_MAX = 16;
+const SOURCE_IDLE_MILLISECONDS = 600_000;
+/** Rows a single mint may list per prefix; past it a cursor resumes on the next mint. */
+export const SWEEP_LIMIT = 256;
+
+/** The bucket every caller whose address the platform did not name shares, so an
+ *  unattributable request is throttled as one address rather than not at all. */
+export const UNKNOWN_SOURCE = "unknown";
+
+const CODE_PATTERN = /^\d{6}$/;
+const DEVICE_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+
+interface PairRow {
+  deviceId: string;
+  expiresAt: number;
+  probes: number;
+}
+
+interface OwnerRow {
+  code: string;
+  expiresAt: number;
+}
+
+interface BudgetRow {
+  tokens: number;
+  updatedAt: number;
+}
+
+type SourceTable = Record<string, BudgetRow>;
+
+type Redemption =
+  | { status: "issued"; deviceId: string }
+  | { status: "limited"; retryAfterSeconds: number }
+  | { status: "rejected" };
+
+export function pairCodeFromDraw(draw: number): string | null {
+  if (!Number.isInteger(draw) || draw < 0 || draw >= PAIR_CODE_DRAW_LIMIT) {
+    return null;
+  }
+  return String(draw % PAIR_CODE_SPACE).padStart(6, "0");
+}
+
+export function randomPairCode(): string | null {
+  const draw = new Uint32Array(1);
+  for (let attempt = 0; attempt < MINT_ATTEMPTS; attempt += 1) {
+    crypto.getRandomValues(draw);
+    const code = pairCodeFromDraw(draw[0] ?? 0);
+    if (code !== null) {
+      return code;
+    }
+  }
+  return null;
+}
+
+function pairKey(code: string): string {
+  return `pair:${code}`;
+}
+
+function ownerKey(deviceId: string): string {
+  return `owner:${deviceId}`;
+}
+
+const BUDGET_KEY = "budget";
+
+function tokensAt(row: BudgetRow | undefined, capacity: number, perSecond: number, now: number): number {
+  const base = row ?? { tokens: capacity, updatedAt: now };
+  const elapsed = Math.max(0, now - base.updatedAt) / 1000;
+  return Math.min(capacity, base.tokens + elapsed * perSecond);
+}
+
+function secondsUntil(tokens: number, perSecond: number): number {
+  return tokens >= 1 ? 0 : Math.ceil((1 - tokens) / perSecond);
+}
+
+/** One row per shard rather than one key per source: an attacker cannot grow the
+ *  ledger's keyspace by sprouting addresses, and the read stays a fixed ~16 entries. */
+function shardKey(source: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < source.length; index += 1) {
+    hash = Math.imul(hash ^ source.charCodeAt(index), 0x01000193) >>> 0;
+  }
+  return `sources:${hash % SOURCE_SHARDS}`;
+}
+
+/** Prunes only when the shard actually overflows, so admitting a charge is not a
+ *  re-sort and re-write of every address the ledger has ever seen. */
+function pruneShard(shard: SourceTable, now: number): SourceTable {
+  const entries = Object.entries(shard);
+  if (entries.length <= SOURCE_SHARD_MAX) {
+    return shard;
+  }
+  const kept = entries
+    .filter(([, row]) => now - row.updatedAt < SOURCE_IDLE_MILLISECONDS)
+    .sort(([, left], [, right]) => left.updatedAt - right.updatedAt)
+    .slice(-SOURCE_SHARD_MAX);
+  return Object.fromEntries(kept);
+}
+
+/**
+ * The pending pairing codes, held where a redemption can be decided atomically: KV has no
+ * compare-and-swap, its reads may be 60 s stale and a key takes one write per second, so a
+ * miss counter there is both racy and skippable. A DO is single-threaded and consistent.
+ */
+export class PairLedger {
+  constructor(private readonly ctx: DurableObjectState) {}
+
+  async fetch(request: Request): Promise<Response> {
+    const path = new URL(request.url).pathname;
+    if (request.method !== "POST") {
+      return respond(405, { status: "rejected" });
+    }
+    const body = await readBody(request);
+    if (body === null) {
+      return respond(400, { status: "rejected" });
+    }
+
+    const code = body["code"];
+    if (typeof code !== "string" || !CODE_PATTERN.test(code)) {
+      return respond(400, { status: "rejected" });
+    }
+
+    if (path === "/reserve") {
+      const deviceId = body["deviceId"];
+      if (typeof deviceId !== "string" || !DEVICE_PATTERN.test(deviceId)) {
+        return respond(400, { reserved: false });
+      }
+      return respond(200, { reserved: this.reserve(code, deviceId) });
+    }
+
+    if (path === "/redeem") {
+      const source = body["source"];
+      if (typeof source !== "string") {
+        return respond(400, { status: "rejected" });
+      }
+      return respond(200, this.redeem(code, source));
+    }
+
+    return respond(404, { status: "rejected" });
+  }
+
+  private reserve(code: string, deviceId: string): boolean {
+    return this.ctx.storage.transactionSync(() => {
+      const kv = this.ctx.storage.kv;
+      const now = Date.now();
+      this.sweep(kv, now);
+      const previous = kv.get<OwnerRow>(ownerKey(deviceId));
+      if (previous !== undefined && typeof previous === "object") {
+        kv.delete(pairKey(previous.code));
+      }
+      if (kv.get(pairKey(code)) !== undefined) {
+        return false;
+      }
+      const expiresAt = now + PAIR_CODE_TTL_SECONDS * 1000;
+      const row: PairRow = { deviceId, expiresAt, probes: 0 };
+      kv.put(pairKey(code), row);
+      kv.put(ownerKey(deviceId), { code, expiresAt } satisfies OwnerRow);
+      return true;
+    });
+  }
+
+  private redeem(code: string, source: string): Redemption {
+    return this.ctx.storage.transactionSync(() => {
+      const kv = this.ctx.storage.kv;
+      const now = Date.now();
+      const bucket = source === "" ? UNKNOWN_SOURCE : source;
+      const key = shardKey(bucket);
+
+      // Decided before the row is read, and identical for every code, so a throttle
+      // describes the requester and can never name a live code. The backstop is read
+      // first and alone: once it is spent, a flood costs one tiny row and no write.
+      const globalWait = secondsUntil(
+        tokensAt(kv.get<BudgetRow>(BUDGET_KEY), MISS_GLOBAL_BUDGET, MISS_GLOBAL_REFILL_PER_SECOND, now),
+        MISS_GLOBAL_REFILL_PER_SECOND,
+      );
+      if (globalWait > 0) {
+        return { status: "limited", retryAfterSeconds: globalWait };
+      }
+
+      const shard = this.sourceTable(kv, key);
+      const wait = secondsUntil(
+        tokensAt(shard[bucket], SOURCE_MISS_BUDGET, SOURCE_MISS_REFILL_PER_SECOND, now),
+        SOURCE_MISS_REFILL_PER_SECOND,
+      );
+      if (wait > 0) {
+        return { status: "limited", retryAfterSeconds: wait };
+      }
+
+      this.charge(kv, key, shard, bucket, now);
+      const row = kv.get<PairRow>(pairKey(code));
+      if (row === undefined) {
+        return { status: "rejected" };
+      }
+
+      if (row.expiresAt <= now) {
+        if (row.probes + 1 >= PAIR_CODE_MAX_PROBES) {
+          this.drop(kv, row.deviceId, code);
+        } else {
+          kv.put<PairRow>(pairKey(code), { ...row, probes: row.probes + 1 });
+        }
+        return { status: "rejected" };
+      }
+
+      this.drop(kv, row.deviceId, code);
+      return { status: "issued", deviceId: row.deviceId };
+    });
+  }
+
+  private sourceTable(kv: SyncKvStorage, key: string): SourceTable {
+    const stored = kv.get<SourceTable>(key);
+    return stored !== undefined && typeof stored === "object" ? stored : {};
+  }
+
+  /** A guess is charged whether or not it named a row; a redemption that issues
+   *  is not a guess, so a real user never spends the budget they are gated on. */
+  private charge(
+    kv: SyncKvStorage,
+    key: string,
+    shard: SourceTable,
+    bucket: string,
+    now: number,
+  ): void {
+    const global = tokensAt(kv.get<BudgetRow>(BUDGET_KEY), MISS_GLOBAL_BUDGET, MISS_GLOBAL_REFILL_PER_SECOND, now);
+    kv.put<BudgetRow>(BUDGET_KEY, { tokens: global - 1, updatedAt: now });
+    const held = tokensAt(shard[bucket], SOURCE_MISS_BUDGET, SOURCE_MISS_REFILL_PER_SECOND, now) - 1;
+    kv.put<SourceTable>(key, pruneShard({ ...shard, [bucket]: { tokens: held, updatedAt: now } }, now));
+  }
+
+  private drop(kv: SyncKvStorage, deviceId: string, code: string): void {
+    kv.delete(pairKey(code));
+    const owner = kv.get<OwnerRow>(ownerKey(deviceId));
+    if (owner !== undefined && typeof owner === "object" && owner.code === code) {
+      kv.delete(ownerKey(deviceId));
+    }
+  }
+
+  /** Bounded: one page of `SWEEP_LIMIT` rows per prefix, plus a cursor resuming where the
+   *  last mint stopped, so a stored row count cannot become the price of making one. Only
+   *  mints sweep: sweeping at redemption would reap a stale row before its probes count. */
+  private sweep(kv: SyncKvStorage, now: number): void {
+    for (const prefix of ["pair:", "owner:"]) {
+      const cursor = `sweep:${prefix.slice(0, -1)}`;
+      const after = kv.get<string>(cursor);
+      const page =
+        typeof after === "string" && after !== ""
+          ? kv.list<{ expiresAt?: number }>({ prefix, limit: SWEEP_LIMIT, startAfter: after })
+          : kv.list<{ expiresAt?: number }>({ prefix, limit: SWEEP_LIMIT });
+      let last = "";
+      let rows = 0;
+      for (const [key, row] of page) {
+        rows += 1;
+        last = key;
+        if (row === null || typeof row !== "object" || typeof row.expiresAt !== "number" || row.expiresAt <= now) {
+          kv.delete(key);
+        }
+      }
+      if (rows >= SWEEP_LIMIT) {
+        kv.put(cursor, last);
+      } else {
+        kv.delete(cursor);
+      }
+    }
+  }
+}
+
+async function readBody(request: Request): Promise<Record<string, unknown> | null> {
+  try {
+    const parsed: unknown = await request.json();
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      return null;
+    }
+    return parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+function respond(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8" },
+  });
+}

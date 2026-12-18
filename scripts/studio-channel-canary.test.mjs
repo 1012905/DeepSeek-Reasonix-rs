@@ -389,12 +389,26 @@ test("the retired versions.json probe asks the channel transport, so it cannot p
   );
   // The retired name is still the one being probed, and it is probed rather than
   // uploaded: the check expects 404 and stops the release on anything else. Only the
-  // address's source and the 404 are pinned here — how many times the probe is retried,
-  // and what query string it carries to get past a cached body, belong to the step's
-  // owner and have moved twice while this file was written.
-  assert.match(step, /curl[^\n]*-w\s*'%\{http_code\}'[^\n]*"\$legacy_index/);
-  assert.match(step, /\[\s*"\$code"\s*!=\s*"404"\s*\]/);
+  // address's source and the 404 are pinned here — the retry allowance, the query string
+  // and the status classification belong to the transport, and the step owning a private
+  // copy of them is exactly the drift this file exists to catch.
+  assert.match(step, /bash scripts\/studio-update-channel\.sh "\$@"/);
+  assert.match(step, /probe retired absent "\$legacy_index"/);
+  // …and it is still a gate: a non-404 stops the release, in the step that asked. The ask and the
+  // stop are in different phases on purpose — the retired name is read beside the two live
+  // documents so the step waits out one propagation window rather than three — so the gate is read
+  // where that read's outcome is named, and both halves hold: naming it cannot be the end of the
+  // story, and the step cannot finish green with an outcome marked.
   assert.match(step, /::error::versions\.json must 404/);
+  const named = step.indexOf("::error::versions.json must 404");
+  assert.ok(named > -1, "the retired-index check names nothing it stops for");
+  assert.match(step.slice(named, named + 400), /exit 1|failed=1/, "the retired-index probe reports without stopping the release");
+  assert.match(step.slice(named), /exit 1/, "an outcome marked after the retired-index probe can still end green");
+  ban(step, /\bcurl\b/, "the self-check probes the retired name with a request of its own again");
+  const transport = channelScript.match(/poll_public\(\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(transport, "studio-update-channel.sh no longer defines poll_public()");
+  assert.match(transport[1], /\[ "\$CHANNEL_LAST_STATUS" = "404" \]/, "absence is decided on something other than the status");
+  assert.match(channelScript, /\|\| answer=""/, "a probe that cannot be made has no status to classify");
   ban(step, /studio-update-channel\.sh +publish +\S+ +"?versions\.json/, "the release uploads the retired index to the channel");
   // Nothing in the step reaches for the old shape, and nothing hands it a literal URL.
   ban(step, /releases\/download|raw\.githubusercontent|https?:\/\//, "the retired-index probe builds its own address");
@@ -404,6 +418,72 @@ test("the retired versions.json probe asks the channel transport, so it cannot p
   assert.equal(legacy, `${catalog.root}/versions.json`, "the retired index is probed somewhere other than the channel root");
   assert.notEqual(legacy, catalog.raw);
   assert.notEqual(legacy, rollback.raw);
+});
+
+// The propagation rule, and the drift this exists to catch. `raw.githubusercontent.com`
+// answers these documents with `Cache-Control: max-age=300` and no `Age`, and it keys on the
+// path — the query string a probe carries is not part of the key, measured 2026-12-18 when 24
+// unique `?cb=` values over 186 seconds each returned the pre-write body and the address
+// flipped at 236 to 248 seconds. So the only thing that makes a read-back after a write
+// reliable is an allowance at least as long as that window, and an allowance is a property of
+// the transport, not of whoever calls it: the moment a caller keeps its own copy of the budget
+// it can be shorter than the network without anything noticing. That is the state this
+// repository shipped, and it is the state a release trips on the first overwrite of
+// latest.json. Every number below is parsed out of the transport rather than retyped here.
+test("the channel read-back outwaits the freshness the edge advertises", () => {
+  // The measured window, pinned here rather than read back out of the transport's own prose. It
+  // used to be parsed out of the warning sentence the budget is argued with, which made the guard
+  // self-referential: rewriting that sentence to `60s` left this green, and a guard whose input is
+  // the text it is meant to check is not a guard. The measurement lives in docs/STUDIO_RELEASE.md
+  // (2026-12-18: `Cache-Control: max-age=300`, the address still serving the pre-write body for
+  // 236 to 248 seconds after a write), so the doc pins below keep these numbers stale-proof.
+  const maxAge = 300;
+  const observedLag = 248;
+  assert.ok(observedLag <= maxAge, `the measured flip at ${observedLag}s is past the ${maxAge}s freshness, so the two numbers disagree`);
+  const docs = read("../docs/STUDIO_RELEASE.md");
+  assert.match(docs, /max-age=300/, "docs/STUDIO_RELEASE.md no longer records the freshness this budget is priced against");
+  assert.match(docs, /236 to 248 seconds/, "docs/STUDIO_RELEASE.md no longer records the measured propagation lag this budget is priced against");
+  const declared = (knob) => {
+    const found = channelScript.match(new RegExp(`${knob}:-(\\d+)\\}`));
+    assert.ok(found, `studio-update-channel.sh no longer defaults ${knob} in one assignment`);
+    return Number(found[1]);
+  };
+  const tries = declared("CHANNEL_VERIFY_TRIES");
+  const floor = declared("CHANNEL_VERIFY_WAIT");
+  const ceiling = declared("CHANNEL_VERIFY_MAX_WAIT");
+  assert.ok(tries > 1, `the read-back probes ${tries} time, which is no allowance against a ${maxAge}s window`);
+  assert.ok(
+    ceiling >= maxAge,
+    `one adaptive wait tops out at ${ceiling}s, under the ${maxAge}s the stale entry is allowed to be served for`,
+  );
+  assert.ok(ceiling >= floor, `the ceiling ${ceiling}s is below the floor ${floor}s, so the clamp is a lie`);
+  // The loop's own shape, asked of the source rather than assumed: the ceiling is what a stale
+  // answer is argued with, and it is spent at most once, so the rest of the probes are cheap.
+  const loop = channelScript.match(/poll_public\(\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(loop, "studio-update-channel.sh no longer defines poll_public()");
+  assert.match(loop[1], /while :; do/, "the probe loop is bounded by a retry count rather than by the wall clock it allows itself");
+  assert.match(loop[1], /deadline=\$\(\(\ \$\(date \+%s\) \+ verify_max_wait \)\)/, "the read carries no ceiling to run to");
+  assert.match(loop[1], /\[ "\$left" -lt "\$verify_wait" \]; then break/, "nothing ends the read once the ceiling is spent");
+  assert.match(loop[1], /\[ "\$gap" -gt "\$left" \] && gap="\$left"/, "one wait can outlive the ceiling the read is running on");
+  assert.match(loop[1], /freshness="\$\(remaining_freshness "\$headers"\)/, "the adaptive wait is not the freshness this response advertised");
+  // More than one stale answer buys a wait: an entry re-created inside the window would otherwise
+  // sit outside it, which is the shape the once-per-run guard shipped with.
+  assert.doesNotMatch(loop[1], /waited=1/, "the read allows itself one adaptive wait per run, so an entry re-created mid-window is never waited out");
+  assert.match(loop[1], /gap="\${freshness:-\$verify_max_wait}"/, "an answer naming no freshness falls through without waiting");
+
+  // No reader may hold its own copy of the budget, because a copy is the thing that goes stale
+  // when the transport moves. `studio-update-channel.sh verify` is the read-back; a workflow
+  // that defaults a CHANNEL_VERIFY_* knob has reimplemented it, weaker.
+  for (const name of ["release-studio-tauri", "withdraw-studio-version"]) {
+    const body = code(workflow(name));
+    ban(body, /CHANNEL_VERIFY_[A-Z_]+:-\d/, `${name} defaults a propagation knob the transport also defaults`);
+    ban(body, /\bsleep\b/, `${name} waits between channel probes on its own clock`);
+  }
+  // And the transport is the only thing that reads the public address in either workflow: the
+  // guarantee is worthless if a caller can ask once, unbusted, and call that verification.
+  for (const name of ["release-studio-tauri", "withdraw-studio-version"]) {
+    ban(code(workflow(name)), /\bcurl\b/, `${name} fetches a channel document without the transport's probe`);
+  }
 });
 
 test("the channel canary runs on the CI gate", () => {

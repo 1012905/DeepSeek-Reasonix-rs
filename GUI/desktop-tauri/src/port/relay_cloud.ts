@@ -114,7 +114,7 @@ async function redeem(base: string, code: string): Promise<Pairing> {
     throw offline();
   }
   if (answer.status === 404 || answer.status === 410) {
-    throw new RelayLinkError("invalid_code", "That code is unknown or has expired.");
+    throw new RelayLinkError("invalid_code", "The relay did not open a session for this code.");
   }
   if (!answer.ok) throw await refusal(answer);
   const body = (await answer.json().catch(() => null)) as Partial<Pairing> | null;

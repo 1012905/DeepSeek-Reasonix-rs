@@ -57,6 +57,18 @@ route a Rust install has back to an older release. The kernel reads both: the
 index is `Core/crates/serve/src/updater/index.rs`, and the channel pointer is
 `Core/crates/serve/src/updater/manifest.rs`.
 
+The edge serving those paths caches each one for the freshness it advertises —
+`Cache-Control: max-age=300` today, measured 2026-12-18 — and the cache key is
+the path, so a query string is not what gets a client a fresh answer.
+
+A release that overwrites `latest.json` is therefore not served by the public
+address for up to that long; publishing waits the window out rather than trying
+to bust it. The 236–248 s figure is a maintainer-machine observation of
+2026-12-18 against the throwaway `studio-update-dryrun` branch, recorded in
+`docs/STUDIO_RELEASE.md`. A check made inside the window sees
+the previous document, which is the same answer the release before this one
+gave.
+
 Both addresses are compiled in as constants (`CATALOG_URL`, `INDEX_URL`): a build
 asks exactly the address it was built against, and nothing at runtime redirects
 it elsewhere.
@@ -317,10 +329,24 @@ release and carries no artifact.
 A post-publish self-check re-reads every published document through the same public
 address a client fetches, so a write GitHub refused or rewrote stops the release:
 
-- The channel's `latest.json` parses and reports the release version.
-- The channel's `studio-versions.json` parses, lists the release just published,
-  carries its `manifest` under that release's own tag, and stays newest-first.
+- The channel's `latest.json` is the bytes this job published, byte for byte — the read is
+  `studio-update-channel.sh pull`, which has no mode that accepts whatever the address serves —
+  and it parses to the release version.
+- The channel's `studio-versions.json` is compared the same way, against the committed bytes the
+  step captures with `studio-update-channel.sh fetch`, and then parses, lists the release just
+  published, carries its `manifest` under that release's own tag, and stays newest-first.
 - `versions.json` on the channel returns `404`.
+- Neither read follows a redirect: the transport asks with `--proto '=https' --max-redirs 0`, and
+  it re-checks the address curl reports as effective against the same branch rule, so a hop can
+  never attest to a body this channel's path did not serve.
+- What the read-back waits is the freshness the response advertises, up to a wall-clock allowance:
+  measured at `max-age=300` with the address flipping at 236 to 248 seconds, in the
+  maintainer-machine series of 2026-12-18 against the throwaway `studio-update-dryrun` branch.
+
+That is what the check proves, and its limit is stated in `docs/STUDIO_RELEASE.md`: it attests that
+the public address serves the bytes this branch held when they were captured, not that nobody wrote
+the branch afterwards, and it attests no signature — the documents are unsigned, and the minisign
+key compiled into the client carries the rest.
 
 ## The rollback index the release job publishes
 
@@ -342,6 +368,11 @@ The index is written after the channel carries `latest.json`, in the same job:
   `scripts/withdraw-version.sh`: withdrawing demands a reason and records it,
   restoring clears the record and puts the row back. Both re-read the channel and
   fail unless the published body says what the run claimed to do.
+- A withdrawal that stops between the release demotion and the channel write is the one failure
+  this workflow must not leave ambiguous, so it prints the exact commands to resume from:
+  `bash scripts/studio-versions-index.sh withdraw <version> "<reason>"`, then the re-verify pair —
+  fetch the committed document through `scripts/studio-update-channel.sh fetch` and run the index
+  validator over it. Those are the commands the job would have run next, not a summary of them.
 - Both writers — the release job and `withdraw-studio-version.yml` — hold the
   `studio-catalog` concurrency group, so neither can merge against the other's
   read.

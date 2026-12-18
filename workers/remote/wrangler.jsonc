@@ -10,6 +10,11 @@
     "not_found_handling": "single-page-application"
   },
 
+  // No platform limit is configured: wrangler 4.165.0 drops `rate_limits` as an
+  // unexpected field (see README "Pairing code throttle"), and the `ratelimits`
+  // binding it does support is a fixed request counter, not a miss budget, and needs a
+  // provisioned namespace_id. A zone WAF rate rule, if one is ever attached, bounds
+  // per-IP arrivals best-effort at the edge; it never bounds the ledger-wide total.
   "kv_namespaces": [
     {
       "binding": "PAIRING",
@@ -23,7 +28,13 @@
   // "routes": [{ "pattern": "studio.<your-domain>", "custom_domain": true }],
 
   "durable_objects": {
-    "bindings": [{ "name": "RELAY", "class_name": "RelayRoom" }]
+    "bindings": [
+      { "name": "RELAY", "class_name": "RelayRoom" },
+      { "name": "PAIRS", "class_name": "PairLedger" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RelayRoom"] }]
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["RelayRoom"] },
+    { "tag": "v2", "new_sqlite_classes": ["PairLedger"] }
+  ]
 }
