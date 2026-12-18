@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { t } from "../../../i18n";
 import { reason } from "../../../i18n/kernel";
 import type { AgentPort } from "../../../port/port";
@@ -39,6 +39,25 @@ const relay = ref<RelayStatus | null>(null);
 const pairing = ref<RelayCode | null>(null);
 const relayBusy = ref(false);
 
+// The kernel lapses a code on its own clock whether or not this sheet is looking
+// at it, so the wait is counted here from when it was handed out.
+const deadline = ref(0);
+const beat = ref(Date.now());
+let codeTimer: ReturnType<typeof setInterval> | undefined;
+
+function countCode(): void {
+  if (codeTimer) clearInterval(codeTimer);
+  codeTimer = undefined;
+  const shown = pairing.value;
+  if (!shown) return;
+  beat.value = Date.now();
+  deadline.value = beat.value + shown.expiresIn * 1000;
+  codeTimer = setInterval(() => {
+    beat.value = Date.now();
+    if (beat.value >= deadline.value && codeTimer) { clearInterval(codeTimer); codeTimer = undefined; }
+  }, 1000);
+}
+
 async function readRelay(): Promise<void> {
   try {
     relay.value = await props.port.relayStatus();
@@ -49,6 +68,8 @@ async function readRelay(): Promise<void> {
 }
 
 watch(() => props.port, () => { void readRelay(); }, { immediate: true });
+watch(pairing, countCode);
+onBeforeUnmount(() => { if (codeTimer) clearInterval(codeTimer); });
 
 async function read(): Promise<void> {
   try {
@@ -181,7 +202,9 @@ const shortDevice = computed(() => {
   const id = relay.value?.deviceId ?? "";
   return id.length > 12 ? `${id.slice(0, 12)}…` : id;
 });
-const relayMinutes = computed(() => Math.max(1, Math.round((pairing.value?.expiresIn ?? 0) / 60)));
+const codeLeft = computed(() => Math.max(0, deadline.value - beat.value));
+const codeDead = computed(() => !!pairing.value && codeLeft.value <= 0);
+const relayMinutes = computed(() => Math.max(1, Math.ceil(codeLeft.value / 60_000)));
 
 const enableRelay = () => relayRun(async () => {
   await props.port.relayEnable();
@@ -296,7 +319,7 @@ const showCode = () => relayRun(async () => {
       <div v-if="pairing" class="sharehow" data-relay-code>
         <span class="lb">{{ t("relay.code_label") }}</span>
         <code dir="ltr">{{ pairing.code }}</code>
-        <span class="ds">{{ t("relay.code_expires", { n: relayMinutes }) }}</span>
+        <span class="ds" :role="codeDead ? 'alert' : null">{{ codeDead ? t("relay.err_invalid_code") : t("relay.code_expires", { n: relayMinutes }) }}</span>
         <span class="ds">{{ t("relay.web_access_hint") }}</span>
       </div>
     </div>
