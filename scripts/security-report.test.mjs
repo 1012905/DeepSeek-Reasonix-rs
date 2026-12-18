@@ -203,10 +203,10 @@ test("a missing advisory database date renders unknown freshness rather than ass
   assert.doesNotMatch(header, /\*\*fresh\*\*/, "a database with no date must never be presented as fresh");
 });
 
-test("a dirty working tree is recorded in the header", () => {
+test("the run record names the tree state affirmatively", () => {
   const header = renderHeader(meta({ dirty: true }));
-  assert.match(header, /dirty working tree/, "the reader must see that the run is not reproducible from the commit");
-  assert.doesNotMatch(renderHeader(meta()), /dirty/);
+  assert.match(header, /\(dirty working tree\)/, "the reader must see that the run is not reproducible from the commit");
+  assert.match(renderHeader(meta()), /\(clean working tree\)/, "a clean tree must carry a positive clean flag, not a silent omission");
 });
 
 test("dropping a section makes the render fail instead of publishing a shorter report", () => {
