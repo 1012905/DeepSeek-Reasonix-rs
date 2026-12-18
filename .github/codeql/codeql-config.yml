@@ -1,0 +1,9 @@
+name: "Reasonix CodeQL"
+
+# `tui/rikka/tools/` is the imported terminal tree's companion tooling: two
+# TypeScript packages and two generators. None of it is built into a shipped
+# artifact — the release pipeline builds `agent-tui` from `crates/` and the
+# three adapters from `adapters/`, and both stay in scope here. The tooling
+# keeps its own upstream gates, so its findings are triaged there.
+paths-ignore:
+  - "tui/rikka/tools/**"

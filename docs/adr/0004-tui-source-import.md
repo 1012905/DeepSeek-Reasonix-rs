@@ -40,8 +40,9 @@ members under `crates/`, `exclude = ["adapters"]`, and
 | `tui/*.cmd`, `tui/*.exe`, `tui/*.toml`, `tui/*.example`, `tui/t/` | the vendored v0.1.3 Windows distribution, 70 files, unmodified | ADR 0003 |
 | `tui/rikka/` | the terminal product's own source, an independent Cargo workspace | this ADR |
 
-The upstream tree was imported verbatim, preserving relative paths: 1475 files,
-12,575,270 bytes (summed from this tree's blobs), each stored blob equal to the upstream git blob SHA-1. No
+The upstream tree entered at the import commit `7f4bf8a052` verbatim, preserving
+relative paths: 1475 files, 12,575,270 bytes (summed from that tree's blobs),
+each stored blob equal to the upstream git blob SHA-1. No
 upstream file was renamed, merged, edited or dropped, and no directory was
 pruned. `tui/rikka/LICENSE` is upstream's MIT text as shipped.
 
@@ -60,8 +61,9 @@ records that number for each of them; those 21 lines moved and no others.
 
 The `adapters/` sub-workspaces are excluded from the upstream workspace by
 upstream's own manifest and keep their own versions, as do the four further lock
-files under `tools/`. These two files are the only deviation from upstream bytes
-in the imported tree.
+files under `tools/`. At the import commit these two files were the only
+deviation from upstream bytes; the divergence this branch now carries over the
+snapshot is recorded under Consequences.
 
 No path dependency inside the imported workspace carries a version requirement,
 so the bump needs no companion edit in the 21 member manifests.
@@ -127,15 +129,29 @@ those are not the conventions this snapshot follows. The exemption is a scope
 statement, not a claim that the imported tree is clean: it is judged by its own
 repository's gates, which `.github/workflows/tui.yml` runs.
 
+The snapshot is not frozen at its import commit. Between `7f4bf8a052` and the
+`tui-v*` tag, this repository changed the tree in two ways:
+
+| Change | Count | What it is |
+| --- | --- | --- |
+| files edited | 26 | 18 to meet the pinned 1.99.1 `fmt` and `clippy` under `-D warnings`, 8 on the Windows input path, the git-status path join and the gates that cover them |
+| files added | 80 | the generated asset baseline `xtask assets --check` audits, which upstream does not store |
+
+So the terminal archive a user downloads is not upstream's build of `6151e4c`; it
+is that commit with these 26 edits. `git diff --name-status 7f4bf8a052 HEAD --
+tui/rikka` is the list, and the next import reconciles them instead of
+overwriting them.
+
 The imported tree brings its own `.gitattributes`, and git resolves attributes
 from the deepest file. It therefore governs `tui/rikka/**` in place of the root
 rule `tui/** -text`: text files are detected and normalised to `eol=lf`, with
 `.bat`, `.cmd` and `.ps1` checked out `eol=crlf`.
 
-The stored blobs still match upstream byte-for-byte, because upstream committed
-them under the same rules. No override was added, because
+The stored blobs matched upstream byte-for-byte at the import commit, because
+upstream committed them under the same rules. No override was added, because
 `tui/rikka/.gitattributes` is itself one of the 1475 imported files and replacing
-it would break the verbatim property.
+it would break the verbatim property at that commit; the 26 files edited here
+since were edited through git, so they are normalised by the same rules.
 
 Four dispositions follow from the shape of the tree and are recorded as gaps,
 not as decisions:
