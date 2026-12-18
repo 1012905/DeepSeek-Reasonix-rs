@@ -57,6 +57,16 @@ route a Rust install has back to an older release. The kernel reads both: the
 index is `core/crates/serve/src/updater/index.rs`, and the channel pointer is
 `core/crates/serve/src/updater/manifest.rs`.
 
+The edge serving those paths caches each one for the freshness it advertises —
+`Cache-Control: max-age=300` today, measured 2026-12-18 — and the cache key is
+the path, so a query string is not what gets a client a fresh answer.
+
+A release that overwrites `latest.json` is therefore not served by the public
+address for up to that long (236–248 s were observed); publishing waits the
+window out rather than trying to bust it. A check made inside the window sees
+the previous document, which is the same answer the release before this one
+gave.
+
 Both addresses are compiled in as constants (`CATALOG_URL`, `INDEX_URL`): a build
 asks exactly the address it was built against, and nothing at runtime redirects
 it elsewhere.

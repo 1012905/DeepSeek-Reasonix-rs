@@ -194,6 +194,15 @@ The channel branch is an orphan cut at an empty tree, not a snapshot of `main`, 
 through the contents API: one commit per changed document, no tag, no release entry. The release list
 therefore holds versions only — which is the whole reason the channel left the shape it had.
 
+A write is not readable at the public address for as long as the edge caches the path:
+`Cache-Control: max-age=300`, measured 2026-12-18 on this repository, where a document
+rewritten through the contents API was still served in its previous form 186 seconds later
+across 24 probes, and the address flipped at 236–248 s.
+
+The cache key is the path, so a cache-bust query does not defeat that wait —
+`studio-update-channel.sh` reads the advertised freshness off the response and waits it out,
+which is what the release's read-back does too.
+
 Both channel documents are unsigned, and the `withdrawn` list lives on the branch it revokes
 releases from, so the minisign key compiled into the client is the only control between a rewritten
 channel and an install. Protect `studio-update` with a ruleset (`Settings → Rules → Rulesets`), or

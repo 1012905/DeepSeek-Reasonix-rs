@@ -15,20 +15,33 @@
 # And a write is not done until the public address serves the bytes, so verification
 # goes through the same URL an installed client fetches.
 #
+# The second rule has a cost that was only measured on 2026-12-18, against this
+# repository's own channel: a path that has already been fetched is served from the
+# edge copy for the freshness its response advertises — `Cache-Control: max-age=300` —
+# and NOTHING a caller puts in the URL changes that, because raw's cache key is the
+# path and does not include the query string. So the read-back has to WAIT, over an
+# allowance at least as long as that TTL. See busted_url() and poll_public().
+#
 # Usage (repo, branch and host come from the environment, with defaults):
 #   studio-update-channel.sh url     <file>              # public address, for docs and curl
 #   studio-update-channel.sh exists                      # ok when the branch answers 2xx
 #   studio-update-channel.sh fetch   <dest-dir> <file…>  # committed bytes (404 = absent)
 #   studio-update-channel.sh publish <src-dir>  <file…>  # one commit per changed file
 #   studio-update-channel.sh verify  <file> <local-file> # the public URL must serve these bytes
+#   studio-update-channel.sh pull    <url> <dest> [expected-file] # same probe, keeps the body
+#   studio-update-channel.sh absent  <url>               # the public URL must answer 404
 set -euo pipefail
 
 mode="${1:-}"
 repo="${GITHUB_REPOSITORY:-1012905/DeepSeek-Reasonix-rs}"
 branch="${CHANNEL_BRANCH:-studio-update}"
 raw_host="${RAW_HOST:-https://raw.githubusercontent.com}"
-verify_tries="${CHANNEL_VERIFY_TRIES:-6}"
+verify_tries="${CHANNEL_VERIFY_TRIES:-12}"
 verify_wait="${CHANNEL_VERIFY_WAIT:-5}"
+# The measured freshness a channel object carries (`Cache-Control: max-age=300`, see
+# remaining_freshness) plus margin. One adaptive wait is allowed to last this long, and a
+# stale answer that names no TTL is waited out for this long rather than for the floor.
+verify_max_wait="${CHANNEL_VERIFY_MAX_WAIT:-330}"
 # git's canonical empty tree — the one object every repository has, named by
 # `git hash-object -t tree /dev/null`. It is a literal here on purpose; see
 # create_branch() for why no API call can produce it.
@@ -64,7 +77,7 @@ if [ -n "${RAW_HOST:-}" ]; then
   # written somewhere the compiled `CATALOG_URL` does not point updates nobody.
   echo "::warning::RAW_HOST overrides the channel host clients are built with: $raw_host" >&2
 fi
-for knob in "CHANNEL_VERIFY_TRIES=$verify_tries" "CHANNEL_VERIFY_WAIT=$verify_wait"; do
+for knob in "CHANNEL_VERIFY_TRIES=$verify_tries" "CHANNEL_VERIFY_WAIT=$verify_wait" "CHANNEL_VERIFY_MAX_WAIT=$verify_max_wait"; do
   case "${knob#*=}" in
     ''|*[!0-9]*) die "$knob must be a non-negative integer, the retry loop counts on it" ;;
   esac
@@ -72,17 +85,146 @@ done
 if [ "$verify_tries" -lt 1 ]; then
   die "CHANNEL_VERIFY_TRIES must be at least 1, got $verify_tries"
 fi
+# The ceiling only means something above the floor: `wait for the TTL, but never less than
+# the floor` cannot be honoured by a ceiling below it, and the clamp would silently hand
+# back a number neither the operator nor the loop believes.
+if [ "$verify_max_wait" -lt "$verify_wait" ]; then
+  die "CHANNEL_VERIFY_MAX_WAIT ($verify_max_wait) must be at least CHANNEL_VERIFY_WAIT ($verify_wait), the shorter would never be waited"
+fi
 # 1 is a drill against a local mirror, so it stays legal — and it is named, because a release must not read a lagging address once.
 if [ "$verify_tries" -eq 1 ]; then echo "::warning::CHANNEL_VERIFY_TRIES=1 reads the channel once, with no propagation allowance" >&2; fi
+# The other shape of the same mistake: an allowance that is a number but is shorter than
+# the freshness the edge is known to hold. Loud, not fatal — an operator aiming this at a
+# mirror with no cache may well be right, and the network answers that question, not this
+# file. Measured 2026-12-18: a channel path re-fetched for 186 seconds after a write, 24
+# probes, every one a HIT on the pre-write copy.
+if [ "$verify_tries" -gt 1 ]; then
+  allowance=$(( verify_max_wait + verify_wait * (verify_tries - 2) ))
+  if [ "$allowance" -lt 300 ]; then
+    echo "::warning::the channel read-back allows ${allowance}s, under the 300s raw.githubusercontent.com advertises for these documents" >&2
+  fi
+fi
 
 public_url() {
   printf '%s/%s/%s/%s\n' "$raw_host" "$repo" "$branch" "$1"
 }
 
-# A path the contents API has never served still has to be readable, so the
-# probe carries a query string the CDN cache key has never seen.
+# A cache-bust, kept for the two cases it does serve, and NOT for the one it was written
+# for. Measured 2026-12-18 against this repository's channel: raw's cache key is the PATH,
+# the query string is not part of it. Twenty-four probes over 186 seconds, each with a
+# unique `?cb=`, every one answered `X-Cache: HIT` from the pre-write body; the address
+# flipped between 236 and 248 seconds, and the plain unbusted URL flipped inside the same
+# window as the busted ones. No unique query ever bought an earlier answer, so nothing here
+# depends on this one doing so — poll_public waits the advertised TTL out, which is what
+# actually works.
+#
+# Where it still earns its place, and the reason it stays on every probe: a path nobody has
+# fetched yet is not in any entry, so the bust guarantees the answer is the origin's and not
+# an intermediary's cached negative for a URL someone asked in another shape. That is the
+# first publish of a document, and the retired `versions.json` 404 probe, where a stale
+# answer is the difference between a pass and a false report.
 busted_url() {
-  printf '%s?cb=%s-%s-%s\n' "$(public_url "$1")" "$$" "$RANDOM" "$2"
+  printf '%s?cb=%s-%s-%s\n' "$1" "$$" "$RANDOM" "$2"
+}
+
+# The seconds a response says its body may still be served from cache. The header is remote
+# input that lands in an arithmetic expression, so only digits survive it; `Age` is subtracted
+# when the edge sends one, and this repository's channel answers without it, so the whole TTL
+# is waited. A response that advertises no freshness prints nothing at all, which the caller
+# treats as the worst measured TTL rather than the best; a window that has already been used up
+# (`max-age=0`, or an `Age` past the freshness) prints 0, because there is nothing left to wait.
+remaining_freshness() { # <header-file>
+  local ttl age left
+  ttl="$(tr -d '\r' < "$1" | awk '
+    tolower($1) == "cache-control:" {
+      best = -1
+      for (i = 2; i <= NF; i++) {
+        eq = index($i, "=")
+        if (eq > 1) {
+          key = substr($i, 1, eq - 1)
+          val = substr($i, eq + 1) + 0
+          if ((key == "max-age" || key == "s-maxage") && val > best) best = val
+        }
+      }
+      if (best >= 0) last = best
+    }
+    END { if (last >= 0) print last }')"
+  case "$ttl" in '' | *[!0-9]*) return 0 ;; esac
+  age="$(tr -d '\r' < "$1" | awk 'tolower($1) == "age:" { if ($2 + 0 > last) last = $2 + 0 } END { if (last > 0) print last }')"
+  case "$age" in '' | *[!0-9]*) age=0 ;; esac
+  left=$(( ttl - age ))
+  if [ "$left" -lt 0 ]; then left=0; fi
+  printf '%s\n' "$left"
+}
+
+# Ask one address for its body and its headers, and report the status the way every other
+# read here reports it: from the number, never from the sentence a failed request prints.
+# 000 is what a request that never got an answer is, and it is never treated as absence.
+# The timeout bounds one probe; the loop bounds the wait, and a hung probe must not spend
+# the whole release allowance on a socket that is no longer going to answer.
+ask_public() { # <url> <body-dest> <header-dest>
+  CHANNEL_LAST_STATUS="$(curl -sS -L --max-time 30 -D "$3" -o "$2" -w '%{http_code}' "$1" 2>/dev/null)" || CHANNEL_LAST_STATUS=000
+  case "$CHANNEL_LAST_STATUS" in
+    '' | *[!0-9]*) CHANNEL_LAST_STATUS=000 ;;
+  esac
+  [ -s "$3" ] || : > "$3"
+}
+
+# The public read the transport runs on the address a client runs on, shared by `verify`, by
+# `pull` and by `absent`, so no caller has to keep its own copy of the cache behaviour — a
+# private copy is how the release job ended up with a weaker rule than the script it calls.
+#
+#   serve  a 200 whose body is non-empty and, when <expected-file> is given, byte-equal to
+#          it. A non-empty body is NOT this document: a CDN error page is non-empty, and so
+#          is the copy cached before the write landed.
+#   absent a 404, and nothing else.
+#
+# Answers 0 when the address served what was asked, 1 when it never answered at all, and 2
+# when it answered something else. Those two failures are different work for whoever reads
+# the log — an unreachable edge versus a channel holding the wrong bytes — so they stay
+# separate here instead of collapsing into one non-zero, which is the guarantee the release
+# step was written around.
+#
+# Waiting: the floor between probes is CHANNEL_VERIFY_WAIT. Once per run — and only once, or
+# a genuinely wrong body costs tries x the TTL — a stale body buys a wait of the freshness
+# this response advertises, because that is exactly how long the entry is going to keep
+# answering. A cold path (404, or a body that matches) never sleeps past the floor, so it
+# still returns on the first probe.
+poll_public() { # <serve|absent> <address> <body-dest> <expected-file>
+  local kind="$1" base="$2" dest="$3" expected="$4"
+  local tried=1 headers freshness want result waited=0
+  headers="$(mktemp)"
+  while [ "$tried" -le "$verify_tries" ]; do
+    ask_public "$(busted_url "$base" "$tried")" "$dest" "$headers"
+    result=2
+    if [ "$CHANNEL_LAST_STATUS" = "000" ]; then result=1; fi
+    if [ "$kind" = "absent" ]; then
+      if [ "$CHANNEL_LAST_STATUS" = "404" ]; then
+        rm -f "$headers"
+        return 0
+      fi
+    elif [ "$CHANNEL_LAST_STATUS" = "200" ] && [ -s "$dest" ] &&
+      { [ -z "$expected" ] || cmp -s "$dest" "$expected"; }; then
+      rm -f "$headers"
+      return 0
+    fi
+    if [ "$tried" -lt "$verify_tries" ]; then
+      # A TTL to wait out exists only when the edge handed back a body that was not the one
+      # wanted. Nothing was cached, or nothing answered: the floor is the right retry gap.
+      want="$verify_wait"
+      if [ "$waited" = 0 ] && [ "$CHANNEL_LAST_STATUS" = "200" ] && [ -s "$dest" ]; then
+        waited=1
+        freshness="$(remaining_freshness "$headers")"
+        want="${freshness:-$verify_max_wait}"
+        [ "$want" -gt "$verify_max_wait" ] && want="$verify_max_wait"
+        [ "$want" -lt "$verify_wait" ] && want="$verify_wait"
+      fi
+      sleep "$want"
+    fi
+    tried=$((tried + 1))
+  done
+  rm -f "$headers"
+  return "$result"
 }
 
 case "$mode" in
@@ -100,7 +242,13 @@ case "$mode" in
   verify)
     [ "$#" -eq 3 ] || die "usage: $0 verify <file> <local-file>"
     ;;
-  *) die "usage: $0 url|exists|fetch|publish|verify …" ;;
+  pull)
+    [ "$#" -ge 3 ] && [ "$#" -le 4 ] || die "usage: $0 pull <url> <dest> [expected-file]"
+    ;;
+  absent)
+    [ "$#" -eq 2 ] || die "usage: $0 absent <url>"
+    ;;
+  *) die "usage: $0 url|exists|fetch|publish|verify|pull|absent …" ;;
 esac
 
 # Absence is decided from the response's status line, never from the prose a failed
@@ -301,19 +449,75 @@ if [ "$mode" = "publish" ]; then
   exit 0
 fi
 
+# The two read verbs the release job calls, on the address `url` printed for it. They take an
+# address rather than a file name because the job needs the same string it compares against the
+# compiled client constant — but the address is still validated against the channel root here, so
+# a hand-built URL cannot be handed to these verbs and attested to. Passing an address that is
+# not on this branch is a mistake of exactly the kind `pull()` in the release step used to be able
+# to make on its own, and it stops the run.
+channel_address() { # <url>
+  case "$1" in
+    # curl collapses a dot segment out of the path before it sends the request, so a prefix
+    # match alone would let `studio-update/../main/x` be attested to as a channel address.
+    *..* | */./*)
+      die "$1 is not an address on the $branch branch: it carries a dot segment, which curl collapses before the request is made"
+      ;;
+    "$(public_url "")"*) return 0 ;;
+    *) die "$1 is not an address on the $branch branch: ask studio-update-channel.sh url <file>" ;;
+  esac
+}
+
+if [ "$mode" = "pull" ]; then
+  channel_address "$2"
+  expected=""
+  if [ "$#" -eq 4 ]; then
+    [ -s "$4" ] || die "the bytes $2 is expected to serve, $4, are not there or are empty"
+    expected="$4"
+  fi
+  result=0
+  poll_public serve "$2" "$3" "$expected" || result=$?
+  if [ "$result" = 0 ]; then exit 0; fi
+  if [ "$result" = 1 ]; then
+    die "$2 was asked $verify_tries times and never answered at all"
+  fi
+  die "$2 answers HTTP $CHANNEL_LAST_STATUS, which is not the document this run published"
+fi
+
+if [ "$mode" = "absent" ]; then
+  channel_address "$2"
+  sink="$(mktemp)"
+  trap 'rm -f "$sink"' EXIT
+  result=0
+  # Only a 404 is absence, and an address that never answered is not absence either: it is
+  # a channel this run cannot see, which is the same broken pipeline every other read here
+  # refuses to read as a first run.
+  poll_public absent "$2" "$sink" "" || result=$?
+  if [ "$result" = 0 ]; then exit 0; fi
+  if [ "$result" = 1 ]; then
+    die "$2 was asked $verify_tries times and never answered, so its absence cannot be confirmed"
+  fi
+  die "$2 answers HTTP $CHANNEL_LAST_STATUS where only a 404 is acceptable"
+fi
+
 # verify asks the address a client asks. The contents API is authoritative for
-# what was committed; only this URL proves the channel is serving it.
+# what was committed; only this URL proves the channel is serving it. The probe
+# is poll_public's, so the allowance and the cache behaviour live in one place
+# and a release cannot run a weaker read-back than the transport describes.
 file="$2"
 local_file="$3"
+address="$(public_url "$file")"
 probe="$(mktemp)"
 trap 'rm -f "$probe"' EXIT
-tried=1
-while [ "$tried" -le "$verify_tries" ]; do
-  if curl -fsSL "$(busted_url "$file" "$tried")" -o "$probe" && cmp -s "$probe" "$local_file"; then
-    echo "$branch serves $file as written"
-    exit 0
-  fi
-  tried=$((tried + 1))
-  sleep "$verify_wait"
-done
-die "$file was published to $branch but $(public_url "$file") does not serve it"
+result=0
+poll_public serve "$address" "$probe" "$local_file" || result=$?
+if [ "$result" = 0 ]; then
+  echo "$branch serves $file as written"
+  exit 0
+fi
+# The two failures are different work for whoever reads the log — an address that
+# answers nothing is not an address serving an old document — so the reason rides
+# along with the sentence every caller already matches on.
+if [ "$result" = 1 ]; then
+  die "$file was published to $branch but $address does not serve it: $verify_tries probes, none of them answered"
+fi
+die "$file was published to $branch but $address does not serve it: the last probe answered HTTP $CHANNEL_LAST_STATUS with $(wc -c < "$probe" | tr -d ' ') bytes"

@@ -213,13 +213,23 @@ exit 99
 
 // The read-back goes through the address an installed client asks, so the fake answers
 // out of its own directory — that is where a stale CDN body would live.
+//
+// It models the one property the real edge was measured to have on 2026-12-18: the cache key
+// is the PATH, so the `?cb=` the transport carries is logged and then dropped, and what is
+// served depends only on how many times the path has been asked for. A test that passes
+// against this fake therefore passes on waiting, not on busting.
 const CURL_STUB = `#!/bin/sh
 echo "curl $*" >> "$CALLS"
 url=""
 out=""
+hdr=""
+want=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -o) out="$2"; shift 2 ;;
+    -D|--dump-header) hdr="$2"; shift 2 ;;
+    -w|--write-out) want="$2"; shift 2 ;;
+    --max-time) shift 2 ;;
     -*) shift ;;
     *) url="$1"; shift ;;
   esac
@@ -230,18 +240,34 @@ case "$url" in
   *) echo "curl: $url is not the channel address" >&2; exit 22 ;;
 esac
 name="\${url#$public/}"
-name="\${name%%\\?*}"
+# The bust is stripped here exactly as the edge strips it: two requests that differ only in
+# their query string are the same cache entry, which is the whole measured finding.
+path="\${name%%\\?*}"
+# SERVE_DOWN is a probe that never gets an answer: no status, no body, a non-zero exit.
+if [ -n "$SERVE_DOWN" ]; then echo "curl: (7) Failed to connect" >&2; exit 7; fi
 # SERVE_LATE is the propagation lag of an eventually consistent address: it keeps answering
 # from its own copy until that many requests have been made, then it catches up with the
 # bytes the branch committed.
-if [ -n "$SERVE_LATE" ] && [ -f "$COMMIT/$name" ]; then
-  if [ "$(grep -c '^curl ' "$CALLS")" -ge "$SERVE_LATE" ]; then cp "$COMMIT/$name" "$SERVE/$name"; fi
+if [ -n "$SERVE_LATE" ] && [ -f "$COMMIT/$path" ]; then
+  if [ "$(grep -c '^curl ' "$CALLS")" -ge "$SERVE_LATE" ]; then cp "$COMMIT/$path" "$SERVE/$path"; fi
 fi
-if [ ! -f "$SERVE/$name" ]; then
-  echo "curl: (22) The requested URL returned error: 404" >&2
-  exit 22
+if [ ! -f "$SERVE/$path" ]; then
+  # Measured: a 404 from this host carries no Cache-Control at all, so there is no freshness
+  # to wait out and the caller's floor is the right gap between probes.
+  if [ -n "$hdr" ]; then printf 'HTTP/1.1 404 Not Found\\r\\nx-cache: MISS\\r\\n\\r\\n' > "$hdr"; fi
+  if [ -n "$out" ]; then printf '404: Not Found\\n' > "$out"; fi
+  if [ "$want" = "%{http_code}" ]; then echo 404; fi
+  exit 0
 fi
-cp "$SERVE/$name" "$out"
+# A 200 advertises the freshness this repository's channel answers with: max-age=300 and no
+# Age header, which is why the transport waits the whole window rather than a fixed five seconds.
+if [ -n "$hdr" ]; then
+  printf 'HTTP/1.1 200 OK\\r\\ncache-control: max-age=%s\\r\\n' "\${SERVE_MAXAGE:-300}" > "$hdr"
+  if [ -n "$SERVE_AGE" ]; then printf 'age: %s\\r\\n' "$SERVE_AGE" >> "$hdr"; fi
+  printf 'x-cache: HIT\\r\\n\\r\\n' >> "$hdr"
+fi
+if [ -n "$out" ]; then cp "$SERVE/$path" "$out"; fi
+if [ "$want" = "%{http_code}" ]; then echo 200; fi
 `;
 
 // The read-back waits five seconds between attempts, which is the point of it and the one
@@ -280,6 +306,7 @@ function harness(options = {}) {
   // Stripped before anything is set, so "no override" means no override here too.
   delete ambient.CHANNEL_VERIFY_TRIES;
   delete ambient.CHANNEL_VERIFY_WAIT;
+  delete ambient.CHANNEL_VERIFY_MAX_WAIT;
   const full = {
     ...ambient,
     PATH: `${root}:${process.env.PATH}`,
@@ -294,8 +321,9 @@ function harness(options = {}) {
     ROOT_COMMIT,
     GITHUB_REPOSITORY: REPO,
     CHANNEL_BRANCH: BRANCH,
-    // The read-back retries; a failure-path test must not wait for the retries out.
-    ...(defaults ? {} : { CHANNEL_VERIFY_TRIES: "2", CHANNEL_VERIFY_WAIT: "0" }),
+    // The read-back retries; a failure-path test must not wait for the retries out. The
+    // adaptive wait collapses with the ceiling, so the floor is all these runs ever ask for.
+    ...(defaults ? {} : { CHANNEL_VERIFY_TRIES: "2", CHANNEL_VERIFY_WAIT: "0", CHANNEL_VERIFY_MAX_WAIT: "0" }),
     ...env,
     ...rest,
   };
@@ -639,14 +667,22 @@ test("a write the channel never accepts is reported as a refusal after the retri
   assert.doesNotMatch(run.stderr, /could not read latest\.json/);
 });
 
-test("verify asks the address a client asks, past the cache key", () => {
+test("verify asks the address a client asks, and reads the headers that decide the wait", () => {
   const body = '{"version":"1.0.0-alpha.7"}\n';
   const setup = harness({ seed: { [FILE]: body } });
   writeFileSync(path.join(setup.upload, FILE), body);
   const run = setup.run(["verify", FILE, path.join(setup.upload, FILE)]);
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, /studio-update serves latest\.json as written/);
-  assert.match(setup.calls(), /curl -fsSL \S+\/latest\.json\?cb=\S+ -o /);
+  // The probe still carries a per-attempt query string, and it still asks for the response
+  // headers: not because the query defeats the cache — measured, it does not, because raw's
+  // key is the path — but because the bust is what keeps a never-fetched path answering for
+  // itself, and the headers are the only place the real length of the wait is written down.
+  assert.match(setup.calls(), /curl -sS -L --max-time \d+ -D \S+ -o \S+ -w '?%\{http_code\}'? \S+\/latest\.json\?cb=\S+(?=\r?\n)/);
+  // One probe answered with the committed bytes, so no wait was needed at all: the fast path
+  // of a cold address is a single request, exactly as it was before.
+  assert.equal(hits(setup.calls(), PROBE).length, 1);
+  assert.deepEqual(setup.waits(), []);
 });
 
 test("verify fails when the published bytes are not the bytes served", () => {
@@ -658,6 +694,9 @@ test("verify fails when the published bytes are not the bytes served", () => {
     run.stderr,
     /latest\.json was published to studio-update but https:\/\/raw\.githubusercontent\.com\/\S+\/latest\.json does not serve it/,
   );
+  // The failure names what the address actually answered, because "does not serve it" cannot
+  // be acted on from the log: HTTP 404 and HTTP 200-with-somebody-else are different work.
+  assert.match(run.stderr, /the last probe answered HTTP 200/);
   // The retries are the lag allowance; the failure is reported once they run out.
   assert.equal(hits(setup.calls(), /curl /).length, 2);
 });
@@ -668,13 +707,38 @@ test("verify fails when the address serves nothing at all", () => {
   const run = setup.run(["verify", name, path.join(setup.upload, name)]);
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /does not serve it/);
+  // A 404 answers with no freshness to wait out, so every gap is the floor and none of them
+  // is a TTL: the budget is spent asking, not sleeping on a header that was never sent.
+  assert.match(run.stderr, /HTTP 404/);
+  assert.deepEqual(setup.waits(), ["0"]);
 });
 
-// Every other verify test overrides both retry knobs, so the values a release actually runs
-// on are never executed: the loop could collapse to one immediate probe against an address
-// that is eventually consistent, and the whole suite would stay green. Here they are stripped
-// from the environment, and the budget is read off the transport's own behavior — how many
-// times it asked, and what it waited for — against the default the script declares.
+// A probe that cannot be completed at all is a third case, and it used to be indistinguishable
+// from a mismatch. It is not: an address that never answers is a transport failure, and saying
+// so is what stops an operator reading a network fault as a channel that holds the wrong file.
+test("an address that never answers is reported apart from one that answers wrongly", () => {
+  const setup = harness({ seed: { [FILE]: '{"a":1}\n' }, SERVE_DOWN: "1" });
+  const name = stage(setup);
+  const run = setup.run(["verify", name, path.join(setup.upload, name)]);
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /does not serve it: 2 probes, none of them answered/);
+  assert.doesNotMatch(run.stderr, /HTTP /);
+});
+
+// Every other verify test overrides the retry knobs, so the values a release actually runs on
+// are never executed: the loop could collapse to one immediate probe against an address that is
+// eventually consistent, and the whole suite would stay green. Here they are stripped from the
+// environment, and the budget is read off the transport's own behavior — how many times it
+// asked, and what it waited for — against the defaults the script declares.
+//
+// The number the budget has to clear is not this file's opinion. Measured 2026-12-18 on
+// 1012905/DeepSeek-Reasonix-rs/studio-update-dryrun: a document rewritten through the contents
+// API at 12:20:22 was still not served by the public address at 12:23:34, and was served at
+// 12:24:24 — between 236 and 248 seconds of lag, every one of 24 unique `?cb=` probes answered
+// `X-Cache: HIT` from the pre-write copy, with `Cache-Control: max-age=300` on each.
+const RAW_MAX_AGE = 300;
+const OBSERVED_LAG = 248;
+
 test("verify runs the retry budget the transport ships with", () => {
   const declared = (knob) => {
     const found = readFileSync(channelScript, "utf8").match(new RegExp(`${knob}:-(\\d+)\\}`));
@@ -683,8 +747,24 @@ test("verify runs the retry budget the transport ships with", () => {
   };
   const tries = declared("CHANNEL_VERIFY_TRIES");
   const wait = declared("CHANNEL_VERIFY_WAIT");
+  const ceiling = declared("CHANNEL_VERIFY_MAX_WAIT");
   assert.ok(tries > 1, `the shipped allowance is ${tries} probe, which is not an allowance`);
   assert.ok(wait > 0, `the shipped propagation allowance is ${wait}s, which is no wait at all`);
+  assert.ok(ceiling >= wait, `the ceiling ${ceiling}s is below the floor ${wait}s, so the clamp never holds`);
+
+  // The budget, stated the way the loop spends it: one adaptive wait up to the ceiling, then
+  // the floor between the probes that follow. Collapsing the defaults back to anything under
+  // the measured lag is what this assertion is for, and it is the assertion the shipped
+  // 6 x 5s = 30s transport failed against the real network.
+  const allowance = ceiling + wait * Math.max(tries - 2, 0);
+  assert.ok(
+    ceiling >= RAW_MAX_AGE,
+    `one adaptive wait tops out at ${ceiling}s, under the ${RAW_MAX_AGE}s raw advertises for these documents`,
+  );
+  assert.ok(
+    allowance >= OBSERVED_LAG,
+    `the shipped read-back allows ${allowance}s, under the ${OBSERVED_LAG}s of lag measured on the live channel`,
+  );
 
   // The address lags and then catches up with the committed bytes, which is the ordinary
   // shape of a read taken moments after a contents-API write.
@@ -698,7 +778,11 @@ test("verify runs the retry budget the transport ships with", () => {
   const caught = late.run(["verify", name, path.join(late.upload, name)]);
   assert.equal(caught.status, 0, `a channel that caught up on request 3 was read as a failure: ${caught.stderr}`);
   assert.equal(hits(late.calls(), PROBE).length, 3, "a single probe was accepted as the read-back");
-  assert.deepEqual(late.waits(), [String(wait), String(wait)], "the retry ran without waiting out the propagation lag");
+  // The waits are the measured behaviour, in order: the first stale answer is argued with by
+  // waiting out the freshness it advertised, and only after that window is spent does the loop
+  // fall back to the floor. A fixed sleep here would be the defect this suite exists for.
+  assert.deepEqual(late.waits(), [String(RAW_MAX_AGE), String(wait)],
+    "the read-back did not wait out the TTL the stale response advertised");
 
   // The exhaustion count is the declared budget, and the wait between attempts is the
   // declared one: a loop that kept the same exit code but stopped asking twice, or asked
@@ -709,7 +793,9 @@ test("verify runs the retry budget the transport ships with", () => {
   assert.notEqual(never.status, 0);
   assert.match(never.stderr, /does not serve it/);
   assert.equal(hits(stale.calls(), PROBE).length, tries, "verify did not spend the budget it declares");
-  assert.deepEqual(stale.waits(), Array.from({ length: tries }, () => String(wait)));
+  // Nothing was ever served, so there was no TTL to wait out and every gap is the floor —
+  // and the last probe is not followed by a sleep, which the old loop spent for nothing.
+  assert.deepEqual(stale.waits(), Array.from({ length: tries - 1 }, () => String(wait)));
 
   // An allowance of one is a legitimate drill against a mirror, so it is not refused — but a
   // release that runs it silently has no propagation allowance left, and says so.
@@ -718,6 +804,7 @@ test("verify runs the retry budget the transport ships with", () => {
   const single = once.run(["verify", collapsed, path.join(once.upload, collapsed)]);
   assert.notEqual(single.status, 0);
   assert.equal(hits(once.calls(), PROBE).length, 1);
+  assert.deepEqual(once.waits(), [], "a single probe was still followed by a sleep nobody would use");
   assert.match(
     single.stderr,
     /::warning::CHANNEL_VERIFY_TRIES=1/,
@@ -727,8 +814,175 @@ test("verify runs the retry budget the transport ships with", () => {
   assert.doesNotMatch(full.run(["verify", stage(full), path.join(full.upload, FILE)]).stderr, /::warning::CHANNEL_VERIFY_TRIES/);
 });
 
-// The channel coordinates come from the environment, and they run only where a person or
-// a tag put them there — so the failure to protect against is the operator's own typo.
+// A budget that is a number rather than an allowance is the release-blocking shape of this bug.
+// The ceiling is what a stale entry is argued with, so a shipped default under the advertised
+// max-age is named out loud, on every read, rather than discovered when a release goes red.
+test("a read-back allowance shorter than the advertised freshness is named", () => {
+  const short = harness({ seed: {}, serve: {}, CHANNEL_VERIFY_TRIES: "3", CHANNEL_VERIFY_WAIT: "1", CHANNEL_VERIFY_MAX_WAIT: "2" });
+  const name = stage(short);
+  const run = short.run(["verify", name, path.join(short.upload, name)]);
+  assert.notEqual(run.status, 0, "the channel is still not read back");
+  assert.match(
+    run.stderr,
+    /::warning::the channel read-back allows \d+s, under the 300s raw\.githubusercontent\.com advertises/,
+  );
+  // The shipped defaults do not warn, because they cover it.
+  const shipped = harness({ seed: {}, serve: {}, defaults: true });
+  assert.doesNotMatch(shipped.run(["verify", stage(shipped), path.join(shipped.upload, FILE)]).stderr, /under the 300s/);
+});
+
+// The whole point of reading the response headers: the wait is the freshness the edge actually
+// advertised, not a constant this repository hopes for. A different TTL must produce a
+// different sleep, and `Age` must shorten it, or the loop is not adaptive and the comment in the
+// transport is the one that lies.
+test("the wait is the freshness the response advertises, not a fixed sleep", () => {
+  const staleWaits = (extra) => {
+    const setup = harness({
+      seed: { [FILE]: '{"version":"1.0.0-alpha.8"}\n' },
+      serve: { [FILE]: '{"version":"1.0.0-alpha.6"}\n' },
+      CHANNEL_VERIFY_TRIES: "3",
+      CHANNEL_VERIFY_WAIT: "1",
+      CHANNEL_VERIFY_MAX_WAIT: "600",
+      ...extra,
+    });
+    const name = stage(setup, '{"version":"1.0.0-alpha.8"}\n');
+    const run = setup.run(["verify", name, path.join(setup.upload, name)]);
+    assert.notEqual(run.status, 0, "a channel that never caught up was read as a success");
+    return setup.waits();
+  };
+  assert.deepEqual(staleWaits({ SERVE_MAXAGE: "120" }), ["120", "1"], "a 120s entry was not waited out for 120s");
+  // Age is how long the edge has already held the copy, so the wait is what is left of it.
+  assert.deepEqual(staleWaits({ SERVE_MAXAGE: "120", SERVE_AGE: "45" }), ["75", "1"],
+    "the response's Age was ignored, so the loop waits for a window that has mostly passed");
+  // A ceiling is a ceiling: an absurd advertisement cannot buy an unbounded sleep.
+  assert.deepEqual(staleWaits({ SERVE_MAXAGE: "99999" }), ["600", "1"],
+    "the advertised freshness overran CHANNEL_VERIFY_MAX_WAIT");
+  // A window shorter than the floor is not a reason to sleep less than the floor.
+  assert.deepEqual(staleWaits({ SERVE_MAXAGE: "0" }), ["1", "1"], "max-age=0 bought a sleep shorter than the floor");
+  // The measurement this whole change rests on: a stale body is waited out once, and the
+  // probes after that window are cheap. Twelve probes at the full TTL would be an hour.
+  const onceOnly = harness({
+    seed: { [FILE]: '{"version":"1.0.0-alpha.8"}\n' },
+    serve: { [FILE]: '{"version":"1.0.0-alpha.6"}\n' },
+    defaults: true,
+  });
+  const name = stage(onceOnly, '{"version":"1.0.0-alpha.8"}\n');
+  const never = onceOnly.run(["verify", name, path.join(onceOnly.upload, name)]);
+  assert.notEqual(never.status, 0);
+  const waits = onceOnly.waits();
+  assert.equal(waits.filter((w) => w === "300").length, 1, "the TTL was waited out more than once, so a wrong body costs an hour");
+  assert.deepEqual(waits.slice(1), Array.from({ length: waits.length - 1 }, () => "5"));
+});
+
+
+// `pull` and `absent` exist so the release job's self-check asks the transport to read the
+// channel instead of keeping its own copy of the cache behaviour. They are the same probe
+// `verify` runs, and they share its failure rule: a read that cannot be completed stops the
+// caller, and it is never downgraded to a note.
+test("pull keeps the body the address serves, and only accepts the bytes it was given", () => {
+  const body = '{"version":"1.0.0-alpha.8"}\n';
+  const setup = harness({ seed: { [FILE]: body } });
+  const address = `${RAW_HOST}/${REPO}/${BRANCH}/${FILE}`;
+  const dest = path.join(setup.dest, "fetched.json");
+  const expected = path.join(setup.upload, FILE);
+  writeFileSync(expected, body);
+  const run = setup.run(["pull", address, dest, expected]);
+  assert.equal(run.status, 0, run.stderr);
+  // The whole reason the step cannot just use `verify`: the bytes stay where they can be
+  // validated, instead of being compared and thrown away.
+  assert.equal(readFileSync(dest, "utf8"), body);
+  assert.match(setup.calls(), /curl -sS -L --max-time \d+ -D \S+ -o \S+ -w '?%\{http_code\}'? \S+\?cb=\S+(?=\r?\n)/);
+});
+
+test("pull refuses a body that is not the published one, and names the status it saw", () => {
+  const setup = harness({ seed: { [FILE]: '{"version":"1.0.0-alpha-6-old"}\n' } });
+  const address = `${RAW_HOST}/${REPO}/${BRANCH}/${FILE}`;
+  const dest = path.join(setup.dest, "fetched.json");
+  const expected = path.join(setup.upload, FILE);
+  writeFileSync(expected, '{"version":"1.0.0-alpha.8"}\n');
+  const run = setup.run(["pull", address, dest, expected]);
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /::error::https:\/\/raw\.githubusercontent\.com\/\S+ answers HTTP 200, which is not the document this run published/);
+});
+
+// The reason the step kept two failure codes rather than one: an address that answers nothing
+// and an address that answers the wrong thing are different work, and a self-check that blurs
+// them sends the operator to the CDN when the branch is what moved.
+test("pull distinguishes an address that never answered from one that answered otherwise", () => {
+  const address = `${RAW_HOST}/${REPO}/${BRANCH}/${FILE}`;
+  const down = harness({ seed: { [FILE]: "{}\n" }, SERVE_DOWN: "1" });
+  const unreachable = down.run(["pull", address, path.join(down.dest, "x")]);
+  assert.notEqual(unreachable.status, 0);
+  assert.match(unreachable.stderr, /was asked 2 times and never answered at all/);
+
+  // With no expected file, any non-empty 2xx body is the document — which is what the rollback
+  // index read is, since this job holds no local copy of it to compare against.
+  const served = harness({ seed: { [FILE]: "{}\n" } });
+  assert.equal(served.run(["pull", address, path.join(served.dest, "x")]).status, 0);
+
+  // An empty body is not a document, whatever the status said.
+  const blank = harness({ seed: { [FILE]: "" } });
+  const empty = blank.run(["pull", address, path.join(blank.dest, "x")]);
+  assert.notEqual(empty.status, 0);
+  assert.match(empty.stderr, /answers HTTP /);
+});
+
+test("absent passes only on a 404 and stops on anything else", () => {
+  const legacy = `${RAW_HOST}/${REPO}/${BRANCH}/versions.json`;
+  const gone = harness({ seed: { [FILE]: "{}\n" } });
+  assert.equal(gone.run(["absent", legacy]).status, 0, gone.stderr);
+  assert.match(gone.calls(), /curl -sS -L [^\n]*\/versions\.json\?cb=/, "the 404 probe is not cache-busted");
+
+  for (const [name, options] of [
+    ["a body served under the retired name", { seed: { "versions.json": "{}\n" } }],
+    ["an address that never answers", { seed: {}, SERVE_DOWN: "1" }],
+  ]) {
+    const setup = harness(options);
+    const run = setup.run(["absent", `${RAW_HOST}/${REPO}/${BRANCH}/versions.json`]);
+    assert.notEqual(run.status, 0, name);
+    assert.match(run.stderr, /::error::/, name);
+    if (name.startsWith("a body")) {
+      assert.match(run.stderr, /answers HTTP 200 where only a 404 is acceptable/, name);
+    } else {
+      assert.match(run.stderr, /never answered, so its absence cannot be confirmed/, name);
+    }
+  }
+});
+
+// These two verbs take an address rather than a file name, because the caller needs the same
+// string it compares against the address compiled into the client. That is only safe if the
+// address is still this channel's: otherwise the release attests to bytes on some other path,
+// which is the exact failure the host guard at the top of the script refuses for RAW_HOST.
+test("pull and absent refuse an address that is not on the channel branch", () => {
+  for (const argv of [
+    ["pull", `${RAW_HOST}/${REPO}/main/latest.json`, "/tmp/x"],
+    ["pull", "https://mirror.example/1012905/DeepSeek-Reasonix-rs/studio-update/latest.json", "/tmp/x"],
+    ["absent", `${RAW_HOST}/${REPO}/studio-update/../studio-update/versions.json`],
+    ["absent", `${RAW_HOST}/${REPO}/main/versions.json`],
+    ["absent", `${RAW_HOST}/studio-update/versions.json`],
+  ]) {
+    const setup = harness();
+    const run = setup.run(argv);
+    assert.notEqual(run.status, 0, argv.join(" "));
+    assert.match(run.stderr, /is not an address on the studio-update branch/, argv.join(" "));
+    // Rejected before the network: no probe was made, so nothing was attested to.
+    assert.equal(setup.calls(), "", `${argv.join(" ")}: an off-channel address still reached curl`);
+  }
+});
+
+// An expected file that is missing or empty cannot be honoured: byte-comparing against nothing
+// would accept any body, which is the weaker rule the release step used to run.
+test("pull refuses an expected file that holds no bytes", () => {
+  const setup = harness({ seed: { [FILE]: "{}\n" } });
+  const address = `${RAW_HOST}/${REPO}/${BRANCH}/${FILE}`;
+  const missing = path.join(setup.upload, "not-staged.json");
+  const run = setup.run(["pull", address, path.join(setup.dest, "x"), missing]);
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /the bytes \S+ is expected to serve, \S+not-staged\.json, are not there or are empty/);
+  assert.equal(setup.calls(), "");
+});
+
+
 // A branch name reaching `refs/heads/$branch` and every URL built from it is one shape of
 // it; a host that is not the one compiled into the client is the other, because then the
 // read-back attests to bytes no installed client will ever ask for. Rejected values are
@@ -795,8 +1049,12 @@ test("a retry knob that is not a number is refused before any request", () => {
     [{ CHANNEL_VERIFY_TRIES: "6;rm" }, "a command where a count belongs"],
     [{ CHANNEL_VERIFY_TRIES: "0" }, "an allowance of zero, which never asks the address at all"],
     [{ CHANNEL_VERIFY_WAIT: "1.5" }, "a fraction where a whole second belongs"],
+    [{ CHANNEL_VERIFY_WAIT: "$((3*3))" }, "an arithmetic expansion where a whole second belongs"],
+    [{ CHANNEL_VERIFY_MAX_WAIT: "1e3" }, "an exponent where a whole second belongs"],
+    [{ CHANNEL_VERIFY_MAX_WAIT: "330 && curl evil" }, "a command where the ceiling belongs"],
     [{ CHANNEL_VERIFY_TRIES: "-1" }, "a negative allowance"],
     [{ CHANNEL_VERIFY_WAIT: "-3" }, "a negative wait"],
+    [{ CHANNEL_VERIFY_MAX_WAIT: "-3" }, "a negative ceiling"],
   ]) {
     const setup = harness(env);
     const run = setup.run(["exists"]);
@@ -804,4 +1062,18 @@ test("a retry knob that is not a number is refused before any request", () => {
     assert.match(run.stderr, /::error::/, why);
     assert.equal(setup.calls(), "", `${why}: the knob was used anyway`);
   }
+});
+
+// The ceiling is the number the adaptive wait is clamped to, so a ceiling under the floor makes
+// the clamp a lie: the loop would advertise "wait the TTL, never less than the floor" and then
+// sleep something else entirely. Refused, and both numbers named.
+test("a ceiling below the floor is refused rather than silently clamped", () => {
+  const setup = harness({ CHANNEL_VERIFY_WAIT: "30", CHANNEL_VERIFY_MAX_WAIT: "10" });
+  const run = setup.run(["exists"]);
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /::error::CHANNEL_VERIFY_MAX_WAIT \(10\) must be at least CHANNEL_VERIFY_WAIT \(30\)/);
+  assert.equal(setup.calls(), "", "an inconsistent budget was used anyway");
+  // Equal is consistent, and a drill with the ceiling switched off entirely is the shipped
+  // shape of every other test in this file.
+  assert.equal(harness({ CHANNEL_VERIFY_WAIT: "30", CHANNEL_VERIFY_MAX_WAIT: "30" }).run(["url", FILE]).status, 0);
 });
