@@ -22,6 +22,7 @@ const DESKTOP_DIR = "gui/desktop-tauri";
 const TAURI_DIR = "gui/desktop-tauri/src-tauri";
 const ADVISORY_DB_DAYS = 7;
 const NPM_OFFICIAL_HOSTS = new Set(["registry.npmjs.org", "registry.yarnpkg.com"]);
+const NPM_LEVELS = ["critical", "high", "moderate", "low", "info"];
 const OWNER = "@SivanCola";
 const BACKUP = "@esengine";
 
@@ -47,10 +48,15 @@ function defaultRun(command, args, options = {}) {
 }
 
 // cmd.exe is the shell here, so every metacharacter needs quoting: an unquoted
-// `&` in an API URL would split the command in two and report success.
+// `&` in an API URL would split the command in two and report success. cmd does
+// not honour `\"`, so a quote or a newline cannot be quoted away at all.
 const quote = (value) => (/["&|<>^()%! ]/.test(value) ? `"${value.replace(/"/g, '\\"')}"` : value);
+const UNQUOTEABLE = /["\r\n]/;
 
-function attemptShell(command, args, options) {
+export function attemptShell(command, args, options) {
+  if ([command, ...args].some((value) => UNQUOTEABLE.test(String(value)))) {
+    return { status: null, stdout: "", stderr: "an argument carries a character cmd.exe cannot be quoted around, so it was refused" };
+  }
   const line = [command, ...args].map(quote).join(" ");
   const spawned = spawnSync(line, [], {
     encoding: "utf8",
@@ -248,8 +254,10 @@ export function auditVerdict(parsed) {
     const key = record.github_advisory_id || `${record.module_name}@${record.vulnerable_versions}`;
     if (!byId.has(key)) byId.set(key, record);
   }
-  const total = Object.values(severities).reduce((sum, count) => sum + count, 0);
-  return { severities, advisories: [...byId.values()], count: byId.size || total };
+  // `total` is the sum of the levels, so folding it in counts everything twice.
+  // An npm 7+ body carries no `advisories` map, leaving only these counts.
+  const total = NPM_LEVELS.reduce((sum, level) => sum + (severities[level] || 0), 0);
+  return { severities, advisories: [...byId.values()], count: byId.size || total, listed: byId.size > 0 };
 }
 
 export function npmAuditSection(id, title, run, root, desktop, desktopLock) {
@@ -267,24 +275,38 @@ export function npmAuditSection(id, title, run, root, desktop, desktopLock) {
   } catch {
     parsed = null;
   }
-  if (!parsed || typeof parsed !== "object" || !parsed.metadata) {
-    return unavailable(id, title, `${manager} audit exited ${result.status} without a parseable report, so nothing was verified`, [
+  // metadata.vulnerabilities is the audit's own success token: a body without it
+  // means the service answered with something other than a verdict on this
+  // graph, which is not the same fact as an empty one.
+  const reported = parsed && parsed.metadata && parsed.metadata.vulnerabilities;
+  if (typeof reported !== "object" || reported === null) {
+    return unavailable(id, title, `${manager} audit exited ${result.status} without a metadata.vulnerabilities map, so nothing was verified`, [
       `stderr tail: ${tail(result.stderr)}`,
     ]);
   }
   const verdict = auditVerdict(parsed);
   const lines = [`Ran \`${manager} audit --json\` in \`${desktop}\` against \`${desktopLock}\`.`];
-  for (const level of ["critical", "high", "moderate", "low", "info"]) {
+  for (const level of NPM_LEVELS) {
     if (verdict.severities[level]) lines.push(`${level}: ${verdict.severities[level]}`);
   }
   if (!verdict.count) {
-    lines.push("The advisory service reported nothing against this graph; exit was not forced.");
+    if (result.status !== 0) {
+      return unavailable(id, title, `${manager} audit exited ${result.status} while reporting no advisory, so the run never certified this graph`, [
+        ...lines,
+        `stderr tail: ${tail(result.stderr)}`,
+      ]);
+    }
+    lines.push("The advisory service reported nothing against this graph, and the tool exited 0.");
     return section(id, title, CLEAN, lines);
   }
   for (const record of verdict.advisories) {
     lines.push(`- \`${record.module_name}\` \`${record.vulnerable_versions}\` — ${record.github_advisory_id || "no GHSA"} (${record.severity})`);
   }
-  lines.push(`Exit ${result.status}; advisories are deduplicated by GHSA id.`);
+  // An npm 7+ body lists vulnerabilities per package with no advisory ids, so
+  // naming the counting basis is the only honest line available there.
+  lines.push(verdict.listed
+    ? `Exit ${result.status}; advisories are deduplicated by GHSA id.`
+    : `Exit ${result.status}; the body carried no advisory records, so ${verdict.count} is the sum of the severity counts, not a list of GHSAs.`);
   return withFindings(id, title, verdict.count, lines);
 }
 

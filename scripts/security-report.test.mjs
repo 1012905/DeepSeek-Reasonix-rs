@@ -7,10 +7,12 @@ import {
   SECTIONS,
   UNAVAILABLE,
   alwaysGreenJobs,
+  attemptShell,
   auditVerdict,
   cargoDenySection,
   codeqlInventory,
   codeqlSection,
+  collectMeta,
   dependabotCoverage,
   dependabotSection,
   denyVerdict,
@@ -233,6 +235,92 @@ test("an npm audit that cannot produce a report is unavailable, not zero finding
   assert.equal(npmAuditSection("npm-advisory-desktop", "t", clean, "/repo", "gui/desktop-tauri", "lock").state, CLEAN);
 });
 
+test("an audit that fails while reporting nothing is never certified clean", () => {
+  // Exit status is part of the clean gate: a tool that failed and printed an
+  // empty vulnerability map has not certified anything.
+  const failed = runner([
+    [/^pnpm --version/, { status: 0, stdout: "12.10.1", stderr: "" }],
+    [/^pnpm audit/, { status: 1, stdout: JSON.stringify({ advisories: {}, metadata: { vulnerabilities: {} } }), stderr: "ERR_PNPM_AUDIT 500" }],
+  ]);
+  const result = npmAuditSection("npm-advisory-desktop", "t", failed, "/repo", "gui/desktop-tauri", "lock");
+  assert.notEqual(result.state, CLEAN, "a non-zero audit is not a clean dependency graph");
+  assert.equal(result.state, UNAVAILABLE);
+  assert.match(result.lines.join(" "), /exited 1 while reporting no advisory/);
+
+  const zero = runner([
+    [/^pnpm --version/, { status: 0, stdout: "12.10.1", stderr: "" }],
+    [/^pnpm audit/, { status: 0, stdout: JSON.stringify({ advisories: {}, metadata: { vulnerabilities: {} } }), stderr: "" }],
+  ]);
+  assert.equal(npmAuditSection("npm-advisory-desktop", "t", zero, "/repo", "gui/desktop-tauri", "lock").state, CLEAN);
+});
+
+test("an audit body without a vulnerabilities map is unavailable, not zero findings", () => {
+  // A report shape this script does not read must never fall through to the
+  // empty-count branch; that is how a tool upgrade would silently print green.
+  const shifted = runner([
+    [/^pnpm --version/, { status: 0, stdout: "12.10.1", stderr: "" }],
+    [/^pnpm audit/, { status: 0, stdout: JSON.stringify({ issues: { zod: {} }, metadata: { dependencies: {} } }), stderr: "" }],
+  ]);
+  const result = npmAuditSection("npm-advisory-desktop", "t", shifted, "/repo", "gui/desktop-tauri", "lock");
+  assert.equal(result.state, UNAVAILABLE, `a shape change gave ${result.state}`);
+  assert.match(result.lines.join(" "), /metadata\.vulnerabilities/);
+  assert.ok(!result.lines.join(" ").includes("nothing against this graph"), "an unreadable body must not read as an empty one");
+});
+
+test("the npm report shape counts severity levels once and says what it counted", () => {
+  // npm 7+ prints `vulnerabilities` with a metadata.total that already sums the
+  // levels; adding it back doubles the finding count and lists no advisory.
+  const body = {
+    auditReportVersion: 2,
+    vulnerabilities: { zod: { severity: "high" }, glob: { severity: "moderate" } },
+    metadata: { vulnerabilities: { info: 0, low: 0, moderate: 4, high: 2, critical: 0, total: 6 } },
+  };
+  const run = runner([
+    [/^pnpm --version/, { status: null, stdout: "", stderr: "ENOENT" }],
+    [/^npm --version/, { status: 0, stdout: "11.6.2", stderr: "" }],
+    [/^npm audit/, { status: 1, stdout: JSON.stringify(body), stderr: "" }],
+  ]);
+  const result = npmAuditSection("npm-advisory-desktop", "t", run, "/repo", "gui/desktop-tauri", "lock");
+  assert.equal(result.state, FINDINGS);
+  assert.equal(result.count, 6, "metadata.total must not be summed with the levels it already totals");
+  assert.match(result.lines.join(" "), /sum of the severity counts/, "the basis of the count must be named");
+  assert.doesNotMatch(result.lines.join(" "), /deduplicated by GHSA/, "no advisory record was listed, so no dedup may be claimed");
+  assert.equal(auditVerdict(body).count, 6);
+});
+
+test("a non-zero cargo deny with a zero-error summary is not certified clean", () => {
+  const run = runner(denyHandlers([[/^cargo deny -f json check all/, denyRun(denySummary(0), 1)]]));
+  const result = cargoDenySection("cargo-deny-root", "t", run, "/repo", "deny.toml", "Cargo.lock", DB);
+  assert.notEqual(result.state, CLEAN, "an exit this script did not expect cannot be a verdict of clean");
+  assert.equal(result.state, FINDINGS);
+  assert.match(result.lines.join(" "), /Exit 1/);
+});
+
+test("the run record takes HEAD and the dirty flag from git, never from a default", () => {
+  const now = new Date("2026-12-18T12:00:00Z");
+  const dirty = runner([
+    [/^git rev-parse HEAD/, { status: 0, stdout: "abc123\n", stderr: "" }],
+    [/^git status --porcelain/, { status: 0, stdout: " M Cargo.lock\n", stderr: "" }],
+    [/^cargo deny --version/, denyVersion],
+    [/^gh --version/, { status: 0, stdout: "gh version 2.104.0", stderr: "" }],
+    [/^ls /, { status: 1, stdout: "", stderr: "not found" }],
+  ]);
+  const record = collectMeta({ GITHUB_REPOSITORY: "o/r" }, dirty, "/repo", now);
+  assert.equal(record.sha, "abc123", "the header commit must be the one HEAD names");
+  assert.equal(record.dirty, true, "an uncommitted change must be visible to the reader");
+  assert.match(renderHeader(record), /dirty working tree/);
+  assert.equal(record.freshness.label, "unknown", "an unreadable advisory database is never assumed fresh");
+
+  const unreadable = runner([
+    [/^git rev-parse HEAD/, { status: 0, stdout: "abc123\n", stderr: "" }],
+    [/^git status --porcelain/, { status: null, stdout: "", stderr: "spawnSync git ENOENT" }],
+    [/^cargo deny --version/, { status: null, stdout: "", stderr: "no" }],
+    [/^gh --version/, { status: null, stdout: "", stderr: "no" }],
+    [/^ls /, { status: 1, stdout: "", stderr: "not found" }],
+  ]);
+  assert.equal(collectMeta({ GITHUB_REPOSITORY: "o/r" }, unreadable, "/repo", now).dirty, true, "a failed status query reads as dirty, not clean");
+});
+
 test("audit advisories are counted once per GHSA even when a module repeats", () => {
   const parsed = {
     advisories: {
@@ -333,6 +421,18 @@ test("the drift comparison ignores the run record but never a section state", ()
     meta(),
   );
   assert.notEqual(stripRunRecord(base), stripRunRecord(moved), "a section changing state must stay visible to the drift check");
+});
+
+test("an argument cmd.exe cannot be quoted around is refused before a shell sees it", () => {
+  // cmd ignores backslash-escaped quotes, so `\"` inside a quoted argument ends
+  // the quoting and the rest of the value becomes a new command on the line.
+  const hostile = attemptShell("echo", ['x"&echo PWNED&y'], {});
+  assert.equal(hostile.status, null, "the value must never reach a shell at all");
+  assert.match(hostile.stderr, /refused/);
+  assert.ok(!String(hostile.stdout).includes("PWNED"), "a split command line executed the payload");
+  const paged = attemptShell("echo", ["repos/o/r/code-scanning/alerts?state=open&per_page=100&page=1"], {});
+  assert.equal(paged.status, 0, "a quotable metacharacter must still run, or every paged API call breaks");
+  assert.match(paged.stdout, /per_page=100&page=1/);
 });
 
 test("the rendered document keeps every state distinct", () => {
