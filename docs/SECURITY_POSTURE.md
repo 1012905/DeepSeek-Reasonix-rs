@@ -21,13 +21,33 @@ it could not run.
 
 A tool that could not run is never folded into `checked-clean`.
 
+## What is machine-checked, and how often
+
+- `.github/workflows/security-posture.yml` regenerates this document from a fresh
+  run on a Tuesday schedule and on `workflow_dispatch`, and fails the run when the
+  committed copy no longer matches it. Nothing here gates a pull request.
+- The comparison drops the Run record, the tool versions this host happens to
+  carry, and the finding counts a different tool version or advisory snapshot
+  produces. It keeps every section state, every path, which sections exist, and
+  every truncation or unreadable-shape note.
+- A section the checking host could not ask about is reported as skipped rather
+  than as current, and a run that could skip every section fails instead.
+- `CodeQL open alert inventory` is
+  reconciled on a maintainer's run only: the code-scanning endpoint answers 401 to
+  an unauthenticated caller even on a public repository, and the scheduled job
+  holds no token, so the number below is machine-checked on a reviewer's machine
+  and merely copied forward on the runner.
+- A section whose verdict rests on a working-tree file is certified only when that
+  file — the lockfile and the configuration that gates it — is tracked and
+  byte-identical to HEAD; otherwise the run describes bytes no commit carries.
+
 ## Run record
 
 | Field | Value |
 | --- | --- |
-| Commit | `d688424ad258b88baa0a78f00e9835586ca1e4f5` (clean working tree) |
-| Generated (UTC) | 2026-12-18T16:31:56Z |
-| Repository | `1012905/DeepSeek-Reasonix-rs` |
+| Commit | `13f3438dc1a2a7f80572044dc8c3fc0ab9e03a73` (clean working tree) |
+| Generated (UTC) | 2026-12-18T19:32:48Z |
+| Repository | `1012905/DeepSeek-Reasonix-rs` — named by the origin remote of this checkout |
 | cargo-deny | cargo-deny 0.22.3 |
 | node | v24.15.0 |
 | gh | gh version 2.104.0 (2026-11-12) |
@@ -36,7 +56,8 @@ A tool that could not run is never folded into `checked-clean`.
 
 - The Commit row names the tree these bytes were generated from, not the commit carrying this file.
 - A report regenerates only from a clean tree, and committing it moves HEAD, so this row is the audited commit — its child carries the file.
-- The drift step strips this whole Run record block and compares only the Section states and Sections.
+- The drift step strips this whole Run record block, normalises the host-derived
+  tallies named above, and compares the Section states table and every Section.
 - So a fresh run from any later commit reconciles against these verdicts without re-naming a commit.
 
 ## Section states
@@ -47,7 +68,7 @@ A tool that could not run is never folded into `checked-clean`.
 | cargo-deny, shipped desktop crate | `checked-clean` |
 | npm advisory audit, desktop app | `findings(8)` |
 | Lockfile registry origin | `findings(4)` |
-| CodeQL open alert inventory | `findings(136)` |
+| CodeQL open alert inventory | `findings(141)` |
 | Dependabot coverage | `findings(7)` |
 | Retired tools still reported as checks | `findings(3)` |
 
@@ -62,24 +83,26 @@ State: `checked-clean`
 - Version: cargo-deny 0.22.3; database d1dd20e (fresh).
 - Summary: `{"advisories":{"errors":0,"helps":0,"notes":2,"warnings":0},"bans":{"errors":0,"helps":0,"notes":0,"warnings":4},"licenses":{"errors":0,"helps":190,"notes":0,"warnings":6},"sources":{"errors":0,"helps":0,"notes":0,"warnings":0}}`.
 - 10 warning(s); the tool could have failed this job and did not.
-- The audited lockfile was tracked and byte-identical to HEAD before the run.
+- The audited lockfile and deny.toml were tracked and byte-identical to HEAD before the run.
+- The summary's error column and the error diagnostics both read 0, so the count published here is the count printed above.
 
 ### cargo-deny, shipped desktop crate
 
 State: `checked-clean`
 
-- Ran in `gui/desktop-tauri/src-tauri` against `gui/desktop-tauri/src-tauri/Cargo.lock`.
+- Ran in `GUI/desktop-tauri/src-tauri` against `GUI/desktop-tauri/src-tauri/Cargo.lock`.
 - cargo-deny finds `deny.toml` by walking up from the crate; no `--manifest-path` exists.
 - Version: cargo-deny 0.22.3; database d1dd20e (fresh).
 - Summary: `{"advisories":{"errors":0,"helps":0,"notes":0,"warnings":1},"bans":{"errors":0,"helps":0,"notes":0,"warnings":28},"licenses":{"errors":0,"helps":450,"notes":0,"warnings":3},"sources":{"errors":0,"helps":0,"notes":0,"warnings":0}}`.
 - 32 warning(s); the tool could have failed this job and did not.
-- The audited lockfile was tracked and byte-identical to HEAD before the run.
+- The audited lockfile and deny.toml were tracked and byte-identical to HEAD before the run.
+- The summary's error column and the error diagnostics both read 0, so the count published here is the count printed above.
 
 ### npm advisory audit, desktop app
 
 State: `findings(8)`
 
-- Ran `pnpm 12.10.1 audit --json` in `gui/desktop-tauri` against `gui/desktop-tauri/pnpm-lock.yaml`.
+- Ran `pnpm 12.10.1 audit --json` in `GUI/desktop-tauri` against `GUI/desktop-tauri/pnpm-lock.yaml`.
 - high: 2
 - moderate: 5
 - low: 1
@@ -97,21 +120,23 @@ State: `findings(8)`
 
 State: `findings(4)`
 
-- 4 tracked npm lockfile(s) resolve away from registry.npmjs.org; 1 of them are first-party trees.
-- `tui/rikka/adapters/opencode-adapter/package-lock.json` (mirrored tree) — registry.npmmirror.com ×1; sha512 integrity on 9/9 entries.
-- `tui/rikka/tools/rikka-agentjs/package-lock.json` (mirrored tree) — registry.npmmirror.com ×226; sha512 integrity on 518/529 entries.
-- `tui/rikka/tools/termgrid/package-lock.json` (mirrored tree) — registry.npmmirror.com ×148; sha512 integrity on 167/172 entries.
-- `workers/remote/package-lock.json` — registry.npmmirror.com ×135; sha512 integrity on 135/135 entries.
+- 4 tracked npm lockfile(s) resolve away from registry.npmjs.org, of 9 read from the index; 1 of them are first-party trees.
+- `TUI/rikka/adapters/opencode-adapter/package-lock.json` (mirrored tree) — registry.npmmirror.com ×1; sha512 integrity on 9/9 entries.
+- `TUI/rikka/tools/rikka-agentjs/package-lock.json` (mirrored tree) — registry.npmmirror.com ×226; sha512 integrity on 518/529 entries.
+- `TUI/rikka/tools/termgrid/package-lock.json` (mirrored tree) — registry.npmmirror.com ×148; sha512 integrity on 167/172 entries.
+- `workers/remote/package-lock.json` — registry.npmmirror.com ×207; sha512 integrity on 207/207 entries.
 - Integrity hashes are present on these entries, so this is provenance hygiene, not a byte-pinning hole.
 
 ### CodeQL open alert inventory
 
-State: `findings(136)`
+State: `findings(141)`
 
 - Workflow: `.github/workflows/codeql.yml` (7 steps).
 - Analyze pinned at v4.39.5 (915412ff23e8).
-- Open alerts: 136 (72 high / 64 critical).
-- Recorded against: 136 on `refs/heads/main`.
+- Inventory target: `1012905/DeepSeek-Reasonix-rs` — taken from the origin remote of this checkout — which the scheduled run cannot re-read, since the endpoint needs a token this repository does not grant it.
+- Open alerts: 141 (77 high / 64 critical).
+- Recorded against: 141 on `refs/heads/main`.
+- Read across 2 page(s) of 100, ending on a short page, so the count is the whole set.
 - The analyze step sets no `mode:` input, so a pull request analysis reports only NEW alerts.
 - Every open alert sits on the default branch ref, so no existing alert can fail a pull request check.
 - Green CodeQL therefore does not mean these alerts were triaged.
@@ -120,8 +145,8 @@ State: `findings(136)`
 
 State: `findings(7)`
 
-- Floated: `npm` at `/gui/desktop-tauri`, `cargo` at `/gui/desktop-tauri/src-tauri`, `github-actions` at `/`.
-- Dependabot security updates: unconfirmed. The endpoint answers 404 to a caller without admin, which reads the same as disabled.
+- Floated: `npm` at `/GUI/desktop-tauri`, `cargo` at `/GUI/desktop-tauri/src-tauri`, `github-actions` at `/`.
+- Dependabot security updates: unconfirmed, on `1012905/DeepSeek-Reasonix-rs` named by the origin remote of this checkout. The endpoint answers 404 to a caller without admin, which reads the same as disabled.
 - Tracked Rust and npm lockfiles: 2 floated, 7 unowned, 9 mirrored.
 - unowned `Cargo.lock`
 - unowned `docs/examples/plugins/mcp-line-counter-kit/Cargo.lock`
@@ -130,13 +155,13 @@ State: `findings(7)`
 - unowned `workers/crash-report/package-lock.json`
 - unowned `workers/forum/pnpm-lock.yaml`
 - unowned `workers/remote/package-lock.json`
-- Not counted: 9 lockfile(s) under `tui/rikka/`, the imported tree this repository declines elsewhere by policy.
+- Not counted: 9 lockfile(s) under `TUI/rikka/`, the imported tree this repository declines elsewhere by policy.
 
 ### Retired tools still reported as checks
 
 State: `findings(3)`
 
-- 3 job(s) execute nothing but `echo`, so they are green whatever the state of the tree.
+- 26 tracked workflow(s) were read from the index; 3 job(s) execute nothing but `echo`, so they are green whatever the state of the tree.
 - `.github/workflows/ci.yml:184` job `race` (`if: always()`).
 - `.github/workflows/ci.yml:198` job `sdk` (`if: always()`).
 - `.github/workflows/ci.yml:271` job `govulncheck` (`if: always()`).
