@@ -405,8 +405,8 @@ jobs:
               END { if (found == 1 && url != "") print url; else exit 3 }
             ' "$1"
           }
-          client_latest="$(client_url core/crates/serve/src/updater/manifest.rs)" || :
-          client_index="$(client_url core/crates/serve/src/updater/index.rs)" || :
+          client_latest="$(client_url Core/crates/serve/src/updater/manifest.rs)" || :
+          client_index="$(client_url Core/crates/serve/src/updater/index.rs)" || :
           if [ -z "$client_latest" ] || [ -z "$client_index" ]; then
             echo "::error::the updater sources no longer declare exactly one channel address each, so this job cannot prove the channel it writes is the channel clients read"
             exit 1

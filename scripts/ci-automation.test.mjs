@@ -418,8 +418,8 @@ test("the release job asserts the channel it writes is the channel the client re
     3,
     "the self-check resolves a channel address anywhere other than the three documents it probes",
   );
-  assert.match(step, /client_latest="\$\(client_url core\/crates\/serve\/src\/updater\/manifest\.rs\)" \|\| :/);
-  assert.match(step, /client_index="\$\(client_url core\/crates\/serve\/src\/updater\/index\.rs\)" \|\| :/);
+  assert.match(step, /client_latest="\$\(client_url Core\/crates\/serve\/src\/updater\/manifest\.rs\)" \|\| :/);
+  assert.match(step, /client_index="\$\(client_url Core\/crates\/serve\/src\/updater\/index\.rs\)" \|\| :/);
   // The read side is found by shape — one `pub const <NAME>_URL` in the file it is
   // compiled from — so this workflow holds no copy of either address or of the identifiers
   // that name them, and the comparison cannot be satisfied by a constant nobody reads.
