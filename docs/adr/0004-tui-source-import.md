@@ -86,7 +86,7 @@ workspace and the three adapters on Windows and Linux, packages them with
 platform.
 
 `.github/workflows/tui.yml` runs the imported tree's own checks on
-`tui/rikka/**` changes, because upstream's workflows land inert here.
+`TUI/rikka/**` changes, because upstream's workflows land inert here.
 
 `cargo xtask deps --check` reports 20 manifests and 58 internal edges on this
 commit, unchanged by the import: the terminal workspace is not in that graph.
@@ -137,7 +137,7 @@ it to create, and a token-count assertion whose local variable is misnamed `uuid
 Two of the three are intended output, not leakage. So the open choices were to
 rewrite shipped vendored code to satisfy a scanner, to exclude the query repo-wide
 and lose the verdict on this repository's own 550 baseline findings, or to narrow
-the scanned universe. `.github/codeql/codeql-config.yml` narrows it: `tui/rikka/**`
+the scanned universe. `.github/codeql/codeql-config.yml` narrows it: `TUI/rikka/**`
 is ignored, and everything this repository writes stays in scope.
 
 The cost is stated rather than implied: a terminal archive a user downloads carries
@@ -155,12 +155,12 @@ The snapshot is not frozen at its import commit. Between `7f4bf8a052` and the
 
 So the terminal archive a user downloads is not upstream's build of `6151e4c`; it
 is that commit with these 26 edits. `git diff --name-status 7f4bf8a052 HEAD --
-tui/rikka` is the list, and the next import reconciles them instead of
+TUI/rikka` is the list, and the next import reconciles them instead of
 overwriting them.
 
 The imported tree brings its own `.gitattributes`, and git resolves attributes
-from the deepest file. It therefore governs `tui/rikka/**` in place of the root
-rule `tui/** -text`: text files are detected and normalised to `eol=lf`, with
+from the deepest file. It therefore governs `TUI/rikka/**` in place of the root
+rule `TUI/** -text`: text files are detected and normalised to `eol=lf`, with
 `.bat`, `.cmd` and `.ps1` checked out `eol=crlf`.
 
 The stored blobs matched upstream byte-for-byte at the import commit, because

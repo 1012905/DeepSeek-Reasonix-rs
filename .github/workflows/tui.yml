@@ -1,20 +1,20 @@
 name: TUI
 
-# The terminal frontend is an independent Cargo workspace imported at tui/rikka
+# The terminal frontend is an independent Cargo workspace imported at TUI/rikka
 # (ADR 0004). Its own repository's workflows land inert here, because GitHub
 # reads workflow files only from the repository root, so this file is the kernel's
 # standing check that the imported tree still builds, tests and passes its own
-# gates. The Studio pipeline never reads tui/rikka; this one never reads core/.
+# gates. The Studio pipeline never reads TUI/rikka; this one never reads Core/.
 
 on:
   push:
     branches: [main]
     paths:
-      - 'tui/rikka/**'
+      - 'TUI/rikka/**'
       - '.github/workflows/tui.yml'
   pull_request:
     paths:
-      - 'tui/rikka/**'
+      - 'TUI/rikka/**'
       - '.github/workflows/tui.yml'
 
 permissions:
@@ -29,7 +29,7 @@ defaults:
     shell: bash
 
 env:
-  MANIFEST: tui/rikka/Cargo.toml
+  MANIFEST: TUI/rikka/Cargo.toml
 
 jobs:
   check:
@@ -68,7 +68,7 @@ jobs:
       # so a snapshot bump is judged by the terminal product's rules and not only
       # by ours.
       - name: Workspace gates
-        working-directory: tui/rikka
+        working-directory: TUI/rikka
         run: |
           set -euo pipefail
           cargo run --locked -p xtask -- check
@@ -87,7 +87,7 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then
             exe=".exe"
           fi
-          bin="tui/rikka/target/release/agent-tui$exe"
+          bin="TUI/rikka/target/release/agent-tui$exe"
           "$bin" --version
           "$bin" --smoke
 
@@ -111,7 +111,7 @@ jobs:
           node-version: "22"
 
       - name: Build the TypeScript adapter
-        working-directory: tui/rikka/adapters/opencode-adapter
+        working-directory: TUI/rikka/adapters/opencode-adapter
         run: |
           set -euo pipefail
           npm ci
@@ -120,5 +120,5 @@ jobs:
       - name: Build the Rust adapters
         run: |
           set -euo pipefail
-          cargo build --release --locked --manifest-path tui/rikka/adapters/acp2rsjp/Cargo.toml
-          cargo build --release --locked --manifest-path tui/rikka/adapters/reasonix-adapter/Cargo.toml
+          cargo build --release --locked --manifest-path TUI/rikka/adapters/acp2rsjp/Cargo.toml
+          cargo build --release --locked --manifest-path TUI/rikka/adapters/reasonix-adapter/Cargo.toml

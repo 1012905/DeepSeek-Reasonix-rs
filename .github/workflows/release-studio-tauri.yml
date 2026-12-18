@@ -76,7 +76,7 @@ jobs:
           VERSION: ${{ steps.release.outputs.version }}
         run: |
           set -euo pipefail
-          conf="$(git show "$SHA:gui/desktop-tauri/src-tauri/tauri.conf.json" | jq -r .version)"
+          conf="$(git show "$SHA:GUI/desktop-tauri/src-tauri/tauri.conf.json" | jq -r .version)"
           if [ "$conf" != "${VERSION#v}" ]; then
             echo "::error::tauri.conf.json version ($conf) does not match the release tag (${VERSION#v}); the updater manifest would disagree with the installed product"
             exit 1
@@ -136,7 +136,7 @@ jobs:
         with:
           node-version: "22"
           cache: pnpm
-          cache-dependency-path: gui/desktop-tauri/pnpm-lock.yaml
+          cache-dependency-path: GUI/desktop-tauri/pnpm-lock.yaml
 
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
 
@@ -149,13 +149,13 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev libpipewire-0.3-dev libgbm-dev rpm file
 
       - name: Install frontend dependencies
-        run: pnpm -C gui/desktop-tauri install --frozen-lockfile
+        run: pnpm -C GUI/desktop-tauri install --frozen-lockfile
 
       # beforeBuildCommand builds the Rust host into src-tauri/bin and the page
-      # into gui/desktop-tauri/dist; bundle.resources lifts both into the package
+      # into GUI/desktop-tauri/dist; bundle.resources lifts both into the package
       # where src-tauri/src/layout.rs reads them.
       - name: Build the Tauri bundles
-        run: pnpm -C gui/desktop-tauri tauri build --bundles ${{ matrix.bundles }}
+        run: pnpm -C GUI/desktop-tauri tauri build --bundles ${{ matrix.bundles }}
 
       # The Windows bootstrap migrates 0.3.0 / 0.9.0 installs onto the Rust
       # target. It ships beside the NSIS installer and rides the same minisign
@@ -204,7 +204,7 @@ jobs:
       - name: Collect artifacts
         run: |
           set -euo pipefail
-          bundle="gui/desktop-tauri/src-tauri/target/release/bundle"
+          bundle="GUI/desktop-tauri/src-tauri/target/release/bundle"
           mkdir -p dist
           case "$PLATFORM" in
             darwin)
@@ -235,7 +235,10 @@ jobs:
     name: sign, publish and update the catalog
     needs: [resolve, build]
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The channel read-backs below wait out the freshness the edge advertises, and that wait
+    # is work this job cannot skip: 30 minutes was budgeted when a probe slept five seconds.
+    # The arithmetic, including the measured 302s, is in the self-check step.
+    timeout-minutes: 45
     # Owner approval for the whole line, given with the artifacts already
     # proven to build.
     environment: studio-release
@@ -361,7 +364,7 @@ jobs:
           bash scripts/studio-update-channel.sh publish dist latest.json
           # A write is not done until the public address serves the bytes, so the
           # read-back goes through the transport: it asks the address an installed
-          # client asks, past the cache key, and waits out the propagation lag. The
+          # client asks and waits out the freshness that address advertises. The
           # bytes compared are the ones just published, still in dist/ from the
           # catalog step. A channel that accepted the write but does not serve it
           # stops the release here rather than shipping a broken update path.
@@ -405,8 +408,8 @@ jobs:
               END { if (found == 1 && url != "") print url; else exit 3 }
             ' "$1"
           }
-          client_latest="$(client_url core/crates/serve/src/updater/manifest.rs)" || :
-          client_index="$(client_url core/crates/serve/src/updater/index.rs)" || :
+          client_latest="$(client_url Core/crates/serve/src/updater/manifest.rs)" || :
+          client_index="$(client_url Core/crates/serve/src/updater/index.rs)" || :
           if [ -z "$client_latest" ] || [ -z "$client_index" ]; then
             echo "::error::the updater sources no longer declare exactly one channel address each, so this job cannot prove the channel it writes is the channel clients read"
             exit 1
@@ -415,79 +418,127 @@ jobs:
             echo "::error::this job publishes to a channel the shipped client does not read: latest.json $latest vs $client_latest, studio-versions.json $index vs $client_index"
             exit 1
           fi
-          # The three probes below have to be retried past the cache key, and they
-          # cannot just call the transport's verify: this step validates the body the
-          # public address serves, and verify compares a probe it then discards — with
-          # no local copy of the rollback index in this job to compare it against. So
-          # the reads take the same two knobs verify reads, and the same query string
-          # verify carries, from the transport's own url verb. Asking a raw path once
-          # turns the propagation lag after a contents-API write into a red release
-          # whose publish succeeded.
-          tries="${CHANNEL_VERIFY_TRIES:-6}"
-          lag="${CHANNEL_VERIFY_WAIT:-5}"
-          # pull <address> <dest> [<bytes it must equal>]: keep the bytes a client would
-          # actually get. A non-empty body is not this release's document — a CDN error
-          # page, or a body cached before the write, is non-empty too — so a caller that
-          # holds the published bytes passes them, and the probe is byte-compared the way
-          # the transport's own verify is. A mismatch keeps retrying: the fix for a stale
-          # answer is another busted request, and the failure at the end of the allowance
-          # is the same stop it always was.
-          pull() {
-            local tried=1 short=1
-            while [ "$tried" -le "$tries" ]; do
-              short=1
-              if curl -fsSL "$1?cb=$$-$RANDOM-$tried" -o "$2" && [ -s "$2" ]; then
-                if [ $# -lt 3 ] || cmp -s "$2" "$3"; then
-                  return 0
-                fi
-                short=2
-              fi
-              tried=$((tried + 1))
-              sleep "$lag"
-            done
-            return "$short"
-          }
-          # latest.json must parse and report this release's version, and be the file
-          # this job published: dist/latest.json is what the channel write took.
-          if ! pull "$latest" "$RUNNER_TEMP/latest.json" dist/latest.json; then
-            echo "::error::$CHANNEL_BRANCH does not serve the latest.json this job published for $TAG"
-            exit 1
-          fi
-          node scripts/validate-studio-update-manifest.mjs "$RUNNER_TEMP/latest.json" "${VERSION#v}"
-          # The rollback index is read through the same public path the client uses, so
-          # a body this job cannot fetch stops the release instead of a warning.
-          if ! pull "$index" "$RUNNER_TEMP/studio-versions.json"; then
-            echo "::error::$CHANNEL_BRANCH serves no studio-versions.json; the rollback index was not published"
-            exit 1
-          fi
-          node scripts/validate-studio-versions-index.mjs "$RUNNER_TEMP/studio-versions.json" "${VERSION#v}" "$TAG"
-          # The retired Go client's index must NOT ride the channel: a 404 keeps
-          # old clients from auto-upgrading onto the new application identifier.
-          # Redirects are followed: a raw path the branch has never carried answers
-          # its own status, while one that moved there lands on the 404 only after
-          # the hop. The probe then carries a query string the CDN cache key has
-          # never seen, the way the transport's own read-back does, and is retried:
-          # a body cached before the retirement answers 200 for a branch that never
-          # served the file, and that must not fail a release which correctly never
-          # uploaded it. The meaning is unchanged — anything but a 404 once the
-          # allowance runs out is still the failure it always was.
-          legacy_base="$legacy_index"
-          code=000
-          tried=1
-          while [ "$tried" -le "$tries" ]; do
-            legacy_index="$legacy_base?cb=$$-$RANDOM-$tried"
-            # A probe that cannot be made at all — no route, a timeout — is not a 404,
-            # and must not abort the step on its exit status: it is retried, and a
-            # channel that never answers is reported by the check below.
-            code="$(curl -sL -o /dev/null -w '%{http_code}' "$legacy_index")" || code=000
-            if [ "$code" = "404" ]; then
-              break
-            fi
-            tried=$((tried + 1))
-            sleep "$lag"
+          # Every channel read below is the transport's own probe, so this step holds no
+          # second copy of the propagation allowance or of raw's cache behaviour. It used to
+          # keep one, and the copy was weaker in both ways: `tries` here was a duplicate of
+          # the transport's default rather than a read of it, so moving that default left
+          # this step behind, and the fixed five-second sleep was tuned against a lag that
+          # was measured on 2026-12-18 at 236 to 248 seconds — the transport's read-back
+          # failed live, 24 probes with 24 different cache-bust queries, every one answered
+          # from the pre-write copy, because raw's cache key is the path and the query is
+          # not part of it. What a stale entry needs is the wait the response advertises,
+          # and only the transport knows how to do that.
+          #
+          # `pull` is `verify` with the body kept, and its byte rule is the same one: the
+          # address must serve the file it is handed. Accepted on being served is not a check —
+          # a re-run, a concurrent publish, or a stale copy of an index whose `withdrawn` or
+          # `candidate` fields moved all answer 200 with a shape-valid body, and the validator
+          # below reads version order and tag identity, never the published bytes. So both
+          # documents are compared here. The rollback index is merged into the merge step's own
+          # scratch directory, which is gone by now, and its merged form depends on the release's
+          # publishedAt and on whatever the branch held, so it is not reproducible from this step;
+          # what is reproducible is what the branch committed, read back through the contents API
+          # a few steps later, and that is what `pull` is made to match. Attested, then: the public
+          # address serves, byte for byte, the bytes this branch holds for each document at the
+          # moment the capture below took them, and the index names $TAG first. Not attested: that
+          # a writer between the capture and this probe left the branch alone — the merge step's
+          # own read-back covers the payload it published, and this one covers the channel.
+          #
+          # Three reads, one window. A read that finds a warm path sleeps the whole freshness
+          # that address advertises, and that is the measured cost: 302s elapsed, against this
+          # repository's own channel on 2026-12-18, with the shipped defaults and no override.
+          # Left in sequence, the three below are three such waits on top of the two read-backs
+          # above them — five waits, about 25 minutes of sleeping in a job that also signs and
+          # uploads, which is a release that times out on an ordinary day. The three addresses are
+          # independent, so they are asked together. What remains is three sequential windows, and
+          # the ceiling is derived from the transport's own defaults: the read runs to
+          # CHANNEL_VERIFY_MAX_WAIT (420s) of wall clock with every probe bounded at 30s, so a
+          # window is 450s, hence `timeout-minutes: 45`.
+          #
+          # Recorded outcomes, not exit codes: the subshell's own status is the status of the
+          # write into the status file, and a subshell killed before it wrote leaves no file. A
+          # record left behind by an earlier execution of this same path is not this run's verdict
+          # either, so the files are removed and marked unread before anything is launched, and
+          # each probe publishes its outcome by renaming a file it just wrote — a killed probe
+          # leaves the marker standing, and the step reads `unread`, never `0`.
+          rm -f "$RUNNER_TEMP"/probe-*.status "$RUNNER_TEMP"/probe-*.pending
+          for name in latest index retired; do
+            printf 'unread\n' >"$RUNNER_TEMP/probe-$name.status"
           done
-          if [ "$code" != "404" ]; then
-            echo "::error::versions.json must 404, got HTTP $code"
-            exit 1
+          probe() { # <name> <transport verb and its operands>
+            local name="$1" status=0
+            shift
+            bash scripts/studio-update-channel.sh "$@" || status=$?
+            printf '%s\n' "$status" >"$RUNNER_TEMP/probe-$name.pending"
+            mv -f "$RUNNER_TEMP/probe-$name.pending" "$RUNNER_TEMP/probe-$name.status"
+          }
+          bash scripts/studio-update-channel.sh fetch "$RUNNER_TEMP/published" studio-versions.json
+          # The retired document must NOT ride the channel: a 404 there keeps the Go client's
+          # installs from auto-upgrading onto the new application identifier.
+          pids=""
+          probe latest pull "$latest" "$RUNNER_TEMP/latest.json" dist/latest.json & pids="$pids $!"
+          probe index pull "$index" "$RUNNER_TEMP/studio-versions.json" "$RUNNER_TEMP/published/studio-versions.json" & pids="$pids $!"
+          probe retired absent "$legacy_index" & pids="$pids $!"
+          for pid in $pids; do wait "$pid" || :; done
+          # The transport classifies its own failure — an address that never answered, one that
+          # answered other bytes, one that answered 404 where a body is required — and each of
+          # the three reads above says which in the log. What is collected here is only whether
+          # each address came out of it intact, so a probe that recorded nothing, or anything
+          # other than success, fails the step; an empty file is not a zero either.
+          status_of() { # <name>
+            cat "$RUNNER_TEMP/probe-$1.status" 2>/dev/null || printf 'unread\n'
+          }
+          failed=0
+          # One recorded code, the cause that code supports, and no other. `poll_public` answers 1
+          # when the address never replied and 2 when it replied with something other than what was
+          # asked, and a probe killed before it wrote leaves the `unread` marker standing. The step
+          # used to report every non-zero of the retired probe as the transport refusing the
+          # address, which is false for the commonest case — an edge serving the old document at
+          # length — and sends the operator to the pipeline instead of to the cache. A refusal
+          # raised before the loop also exits 1, so code 1's sentence is a summary: the transport's
+          # own `::error::` line above it is the one that names a guard.
+          cause_of() { # <probe status>
+            case "$1" in
+              1) echo "the address never answered the transport's probes" ;;
+              2) echo "the address answered, and with other bytes than the ones this run published" ;;
+              unread) echo "the probe was killed before it recorded an outcome" ;;
+              *) echo "the transport stopped with exit $1 before it classified the read" ;;
+            esac
+          }
+          if [ "$(status_of latest)" != 0 ]; then
+            echo "::error::$CHANNEL_BRANCH does not serve the latest.json this job published for $TAG: $(cause_of "$(status_of latest)")"
+            failed=1
           fi
-          echo "self-check ok: $CHANNEL_BRANCH serves latest.json + studio-versions.json carrying $VERSION, versions.json=404"
+          if [ "$(status_of index)" != 0 ]; then
+            echo "::error::$CHANNEL_BRANCH does not serve the committed bytes of the rollback index: $(cause_of "$(status_of index)")"
+            failed=1
+          fi
+          if [ "$(status_of retired)" != 0 ]; then
+            echo "::error::versions.json must 404 on $CHANNEL_BRANCH: $(cause_of "$(status_of retired)")"
+            failed=1
+          fi
+          # This is the job's last step and the channel is already mutated, so a red has to carry
+          # the next command rather than only the verdict. The lines below hand this run's own
+          # coordinates back to the transport and to the withdrawal workflow: the first group asks
+          # the public address again, which is cheap once the window has passed and is the only way
+          # to tell a stale cache from a branch that never took the write; the withdraw takes this
+          # version out of the catalog. Neither is an undo — rerunning this publish republishes the
+          # same bytes onto the same channel, and only the withdrawal changes what clients are
+          # offered. The tool is named through a variable for the reason the withdrawal gives for the
+          # same line: a runbook printed after a failure is not a call site, and the propagation
+          # budget test counts this job's reads off those literals.
+          remediate() {
+            local channel_tool=scripts/studio-update-channel.sh
+            echo "::notice::re-verify: GITHUB_REPOSITORY=$GITHUB_REPOSITORY CHANNEL_BRANCH=$CHANNEL_BRANCH bash $channel_tool exists"
+            echo "               GITHUB_REPOSITORY=$GITHUB_REPOSITORY CHANNEL_BRANCH=$CHANNEL_BRANCH bash $channel_tool verify latest.json dist/latest.json"
+            echo "               GITHUB_REPOSITORY=$GITHUB_REPOSITORY CHANNEL_BRANCH=$CHANNEL_BRANCH bash $channel_tool verify studio-versions.json \"$RUNNER_TEMP/published/studio-versions.json\""
+            echo "               GITHUB_REPOSITORY=$GITHUB_REPOSITORY CHANNEL_BRANCH=$CHANNEL_BRANCH bash $channel_tool absent \"$legacy_index\""
+            echo "::notice::withdraw: gh workflow run withdraw-studio-version.yml --ref main -f version=${VERSION#v} -f reason=\"post-publish self-check failed for $TAG\""
+            echo "               rerunning this publish republishes the same bytes; it rolls nothing back."
+          }
+          # The gate precedes both validators: a body that never arrived is not a document with
+          # a shape problem, and it must not reach the validator as one.
+          if [ "$failed" != 0 ]; then remediate; exit 1; fi
+          node scripts/validate-studio-update-manifest.mjs "$RUNNER_TEMP/latest.json" "${VERSION#v}"
+          node scripts/validate-studio-versions-index.mjs "$RUNNER_TEMP/studio-versions.json" "${VERSION#v}" "$TAG"
+          echo "self-check ok: $CHANNEL_BRANCH serves latest.json + studio-versions.json as committed, carrying $VERSION, versions.json=404"

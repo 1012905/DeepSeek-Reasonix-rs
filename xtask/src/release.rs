@@ -5,7 +5,7 @@
 //! other: `studio` (the kernel `[workspace.package] version` in `Cargo.toml`,
 //! the versions the Tauri shell carries, and the notes under
 //! `release-notes/studio/`) and `tui` (the terminal `[workspace.package]
-//! version` in `tui/rikka/Cargo.toml` and the notes under `release-notes/tui/`).
+//! version` in `TUI/rikka/Cargo.toml` and the notes under `release-notes/tui/`).
 //! A line whose manifest is not in this tree carries no version and is not
 //! checked; every violation names its line. This gate never tags a release or
 //! creates a GitHub release.
@@ -21,10 +21,10 @@ const STUDIO: &str = "studio";
 const TUI: &str = "tui";
 
 const STUDIO_CARGO_TOML: &str = "Cargo.toml";
-const TUI_CARGO_TOML: &str = "tui/rikka/Cargo.toml";
-const TAURI_CONF: &str = "gui/desktop-tauri/src-tauri/tauri.conf.json";
-const SHELL_CARGO_TOML: &str = "gui/desktop-tauri/src-tauri/Cargo.toml";
-const SHELL_PACKAGE_JSON: &str = "gui/desktop-tauri/package.json";
+const TUI_CARGO_TOML: &str = "TUI/rikka/Cargo.toml";
+const TAURI_CONF: &str = "GUI/desktop-tauri/src-tauri/tauri.conf.json";
+const SHELL_CARGO_TOML: &str = "GUI/desktop-tauri/src-tauri/Cargo.toml";
+const SHELL_PACKAGE_JSON: &str = "GUI/desktop-tauri/package.json";
 const NOTES_ROOT: &str = "release-notes";
 
 /// The renumbered releases: a note file under a retired `1.0.x` stem is that

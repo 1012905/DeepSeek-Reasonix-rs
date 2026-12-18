@@ -21,7 +21,7 @@ retired Go client's index.
   stays manual: the application identifier changed, so an automatic upgrade
   would install a second application rather than replace the first. The legacy
   installs that migration names are `0.3.0` and `0.9.0`, both of which still ran
-  the Go kernel (`gui/apps/reasonix-studio-bootstrap/src/main.rs`).
+  the Go kernel (`GUI/apps/reasonix-studio-bootstrap/src/main.rs`).
 - The refactor line publishes `1.0.0-alpha.N` and no `1.0.0` stable until it is
   ready. The releases formerly numbered `1.0.0` to `1.0.3` are now
   `1.0.0-alpha.1` to `1.0.0-alpha.4`; an install still reporting a retired
@@ -30,7 +30,7 @@ retired Go client's index.
   screen), then repeats on a 6-hour interval. Both are fixed by
   `UpdaterConfig::production`, which is the only config the host builds.
 - The launch passes `desktop.check_updates` to the updater it builds
-  (`build_host_updater` in `core/crates/assembly/src/host.rs`), so the switch is
+  (`build_host_updater` in `Core/crates/assembly/src/host.rs`), so the switch is
   the config's own value: off means the loop issues no request and no update
   prompt follows. A change made in the settings page reaches the running
   process at the next launch, because nothing in this tree calls
@@ -54,8 +54,20 @@ https://raw.githubusercontent.com/1012905/DeepSeek-Reasonix-rs/studio-update/stu
 `latest.json` answers which version to move forward to; `studio-versions.json`
 is the rollback index, the published history the version panel lists and the only
 route a Rust install has back to an older release. The kernel reads both: the
-index is `core/crates/serve/src/updater/index.rs`, and the channel pointer is
-`core/crates/serve/src/updater/manifest.rs`.
+index is `Core/crates/serve/src/updater/index.rs`, and the channel pointer is
+`Core/crates/serve/src/updater/manifest.rs`.
+
+The edge serving those paths caches each one for the freshness it advertises —
+`Cache-Control: max-age=300` today, measured 2026-12-18 — and the cache key is
+the path, so a query string is not what gets a client a fresh answer.
+
+A release that overwrites `latest.json` is therefore not served by the public
+address for up to that long; publishing waits the window out rather than trying
+to bust it. The 236–248 s figure is a maintainer-machine observation of
+2026-12-18 against the throwaway `studio-update-dryrun` branch, recorded in
+`docs/STUDIO_RELEASE.md`. A check made inside the window sees
+the previous document, which is the same answer the release before this one
+gave.
 
 Both addresses are compiled in as constants (`CATALOG_URL`, `INDEX_URL`): a build
 asks exactly the address it was built against, and nothing at runtime redirects
@@ -174,7 +186,7 @@ than ship an unverifiable artifact.
 ### The held release
 
 - The hold is `desktop.pinned_version` in the user config, not updater state, so
-  it survives a reinstall and stays editable (`core/crates/serve/src/updater/pin.rs`).
+  it survives a reinstall and stays editable (`Core/crates/serve/src/updater/pin.rs`).
 - `POST /studio/pin` writes it and answers `204`; an empty `version` is the value
   that releases the hold and returns the machine to following the channel. No
   check that the named release exists runs there — a hold is a request about a
@@ -184,7 +196,7 @@ than ship an unverifiable artifact.
   given. A hold naming a build other than the one running is stale, and a stale
   hold resumes updates rather than suppressing them forever.
 - A stale hold is dropped at the next launch by the host (`release_stale_pin` in
-  `core/crates/assembly/src/host.rs`). A build that is not a published release —
+  `Core/crates/assembly/src/host.rs`). A build that is not a published release —
   a source build — proves nothing about its own hold and keeps it.
 - A version move carries the hold with it (`Updater::run_install`): a rollback
   writes the release it landed on, so nothing offers the build just fled; a
@@ -199,7 +211,7 @@ than ship an unverifiable artifact.
 - The mode is `desktop.update_mode` in the user config — `manual`, `notify`, or
   `download` — and it is user-scope alone: a project file cannot carry it, so the
   user config is the whole authority for the read and no catalog or network
-  answer belongs in it (`core/crates/serve/src/updater/mode.rs`).
+  answer belongs in it (`Core/crates/serve/src/updater/mode.rs`).
 - `GET /studio/update-mode` answers that file and nothing else. Nobody chose and
   a hand-edited value outside the three both read back `notify`; a config the
   kernel cannot parse reads `manual`, because an unreadable file must never turn
@@ -218,7 +230,7 @@ than ship an unverifiable artifact.
 ## HTTP surface
 
 The host injects the updater into the hub router; the frontend calls these
-routes from `gui/desktop-tauri/src/port/sse.ts`.
+routes from `GUI/desktop-tauri/src/port/sse.ts`.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -263,7 +275,7 @@ follow, and the whole workflow holds the `studio-catalog` concurrency group with
 cancellation, because the channel is one branch two workflows commit to:
 
 - `resolve` rejects a tag that is not `studio-vMAJOR.MINOR.PATCH[-PRERELEASE]`, requires
-  `gui/desktop-tauri/src-tauri/tauri.conf.json` in the tagged commit to carry that same
+  `GUI/desktop-tauri/src-tauri/tauri.conf.json` in the tagged commit to carry that same
   version, and requires `release-notes/studio/<version>.md` to exist there. A semver
   prerelease segment is what makes the release a candidate.
 - `build` compiles the Tauri shell on three legs — `darwin-arm64`, `windows-amd64`,
@@ -317,10 +329,24 @@ release and carries no artifact.
 A post-publish self-check re-reads every published document through the same public
 address a client fetches, so a write GitHub refused or rewrote stops the release:
 
-- The channel's `latest.json` parses and reports the release version.
-- The channel's `studio-versions.json` parses, lists the release just published,
-  carries its `manifest` under that release's own tag, and stays newest-first.
+- The channel's `latest.json` is the bytes this job published, byte for byte — the read is
+  `studio-update-channel.sh pull`, which has no mode that accepts whatever the address serves —
+  and it parses to the release version.
+- The channel's `studio-versions.json` is compared the same way, against the committed bytes the
+  step captures with `studio-update-channel.sh fetch`, and then parses, lists the release just
+  published, carries its `manifest` under that release's own tag, and stays newest-first.
 - `versions.json` on the channel returns `404`.
+- Neither read follows a redirect: the transport asks with `--proto '=https' --max-redirs 0`, and
+  it re-checks the address curl reports as effective against the same branch rule, so a hop can
+  never attest to a body this channel's path did not serve.
+- What the read-back waits is the freshness the response advertises, up to a wall-clock allowance:
+  measured at `max-age=300` with the address flipping at 236 to 248 seconds, in the
+  maintainer-machine series of 2026-12-18 against the throwaway `studio-update-dryrun` branch.
+
+That is what the check proves, and its limit is stated in `docs/STUDIO_RELEASE.md`: it attests that
+the public address serves the bytes this branch held when they were captured, not that nobody wrote
+the branch afterwards, and it attests no signature — the documents are unsigned, and the minisign
+key compiled into the client carries the rest.
 
 ## The rollback index the release job publishes
 
@@ -342,6 +368,11 @@ The index is written after the channel carries `latest.json`, in the same job:
   `scripts/withdraw-version.sh`: withdrawing demands a reason and records it,
   restoring clears the record and puts the row back. Both re-read the channel and
   fail unless the published body says what the run claimed to do.
+- A withdrawal that stops between the release demotion and the channel write is the one failure
+  this workflow must not leave ambiguous, so it prints the exact commands to resume from:
+  `bash scripts/studio-versions-index.sh withdraw <version> "<reason>"`, then the re-verify pair —
+  fetch the committed document through `scripts/studio-update-channel.sh fetch` and run the index
+  validator over it. Those are the commands the job would have run next, not a summary of them.
 - Both writers — the release job and `withdraw-studio-version.yml` — hold the
   `studio-catalog` concurrency group, so neither can merge against the other's
   read.

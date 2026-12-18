@@ -34,8 +34,8 @@ operator's procedure: how to cut a release, and which checks say it landed.
 | ID | Check | Command |
 | --- | --- | --- |
 | P1 | The release commit is the fetched head of `origin/main`. | `git fetch origin main && git rev-parse origin/main` |
-| P2 | `CI` succeeded on that commit — it runs on every push to `main`. `studio-tauri` ran there too when the commit touched `gui/desktop-tauri/**` or the eventwire contract, since it is path-filtered; `dsh-plugin` answers on the pull request, not on the merged commit. A flaky job is rerun, not ignored. | `gh run list --branch main --commit <sha> --json name,conclusion` |
-| P3 | The four shipped identities agree and the notes for that version exist. `cargo xtask release` compares the workspace `[workspace.package]` version against `gui/desktop-tauri/src-tauri/Cargo.toml`, `tauri.conf.json` and `package.json`, requires `release-notes/studio/<version>.md`, and fails when a note is newer than the workspace version. | `cargo xtask release` |
+| P2 | `CI` succeeded on that commit — it runs on every push to `main`. `studio-tauri` ran there too when the commit touched `GUI/desktop-tauri/**` or the eventwire contract, since it is path-filtered; `dsh-plugin` answers on the pull request, not on the merged commit. A flaky job is rerun, not ignored. | `gh run list --branch main --commit <sha> --json name,conclusion` |
+| P3 | The four shipped identities agree and the notes for that version exist. `cargo xtask release` compares the workspace `[workspace.package]` version against `GUI/desktop-tauri/src-tauri/Cargo.toml`, `tauri.conf.json` and `package.json`, requires `release-notes/studio/<version>.md`, and fails when a note is newer than the workspace version. | `cargo xtask release` |
 | P4 | The version is valid semver with no leading `v`, and the tag will be `studio-v` plus it. A prerelease segment (`-alpha.N`) is read by the workflow as a candidate. | `git tag -l 'studio-v*' --sort=-v:refname \| head -1` |
 | P5 | The notes pass the standards gate: the `release-note` rule holds their headings and references, `doc-prose` their width. | `cargo xtask lint --only release-notes/studio/X.Y.Z.md` (whole tree: `make check`) |
 | P6 | The `studio-release` environment and the two minisign secrets exist. `publish` cannot start without the environment's approval, and signing fails without the pair. | `gh api repos/1012905/DeepSeek-Reasonix-rs/actions/environments --jq '.environments[].name'`; `gh secret list \| grep MINISIGN` |
@@ -67,8 +67,8 @@ Jobs in the run:
 
 | Job | Does | Gate |
 | --- | --- | --- |
-| `resolve` | Rejects a tag that is not `studio-vMAJOR.MINOR.PATCH[-PRERELEASE]`, requires the tagged commit's `gui/desktop-tauri/src-tauri/tauri.conf.json` to carry that same version, and requires `release-notes/studio/<version>.md` in that commit. Emits `tag`, `version`, `sha`, `candidate`. | fails the run on any of the three |
-| `build` | Three legs, `fail-fast: false`: `darwin-arm64`, `windows-amd64`, `linux-amd64`. Each checks out the tagged commit, runs `pnpm -C gui/desktop-tauri tauri build --bundles <bundles>` for its bundle set, and collects the output under the `ReasonixStudio-<os>-<arch>` names the updater resolves, refusing an empty one. The Windows leg also builds `reasonix-studio-bootstrap` and stops unless its `--build-info` names both the release version and the tagged commit. | none |
+| `resolve` | Rejects a tag that is not `studio-vMAJOR.MINOR.PATCH[-PRERELEASE]`, requires the tagged commit's `GUI/desktop-tauri/src-tauri/tauri.conf.json` to carry that same version, and requires `release-notes/studio/<version>.md` in that commit. Emits `tag`, `version`, `sha`, `candidate`. | fails the run on any of the three |
+| `build` | Three legs, `fail-fast: false`: `darwin-arm64`, `windows-amd64`, `linux-amd64`. Each checks out the tagged commit, runs `pnpm -C GUI/desktop-tauri tauri build --bundles <bundles>` for its bundle set, and collects the output under the `ReasonixStudio-<os>-<arch>` names the updater resolves, refusing an empty one. The Windows leg also builds `reasonix-studio-bootstrap` and stops unless its `--build-info` names both the release version and the tagged commit. | none |
 | `publish` | Downloads the three build artifacts by their exact names, minisigns and verifies every `ReasonixStudio-*` file against the key compiled into the client, renders the notes, writes `latest.json` and validates it, creates or repairs the tag release, commits `latest.json` to the channel branch, merges the rollback index onto that branch, then re-reads everything through the public raw address. | environment `studio-release` |
 
 `publish` is the only job with `contents: write`, the only job that reads a secret, and the only job
@@ -194,6 +194,85 @@ The channel branch is an orphan cut at an empty tree, not a snapshot of `main`, 
 through the contents API: one commit per changed document, no tag, no release entry. The release list
 therefore holds versions only — which is the whole reason the channel left the shape it had.
 
+A write is not readable at the public address for as long as the edge caches the path:
+`Cache-Control: max-age=300`, with no `Age`, where a document rewritten through the contents API
+was still served in its previous form 186 seconds later across 24 probes, and the address flipped
+at 236 to 248 seconds.
+
+Those are one machine's observations on one day, not a property of the service: measured
+2026-12-18 from the maintainer machine against the throwaway `studio-update-dryrun` branch of this
+repository, which is where the transport was exercised end to end. Treat them as the size of the
+window to budget, not as a limit the edge promises.
+
+The same run recorded the other end of the window, on this repository's own channel and with the
+shipped defaults and no override: a `verify` that returned green after 302 seconds, because the
+entry it was waiting on was created near the start of the read.
+
+The cache key is the path, so a cache-bust query does not defeat that wait —
+`studio-update-channel.sh` reads the advertised freshness off the response and waits it out,
+which is what the release's read-back does too:
+
+- The wait is a wall-clock allowance (`CHANNEL_VERIFY_MAX_WAIT`, 420 s), not a probe count, and
+  every stale answer buys another wait: an entry re-created inside the window would otherwise sit
+  outside it, which is how the old once-per-run read lost a flip it had budgeted for.
+- `CHANNEL_VERIFY_TRIES` is the backstop for a clock that stops moving, derived from that ceiling
+  and the floor, and it is not the budget.
+- An advertisement longer than that ceiling is clamped to it, and the clamp is said out loud: a
+  `::warning::` names the freshness, the ceiling and `CHANNEL_VERIFY_MAX_WAIT` as the knob to
+  raise. It stays a warning, because the read-back usually lands anyway and a slow edge is not a
+  reason to fail a release — but a silent clamp is how an over-advertising mirror turns into a
+  false red on every warm path.
+
+The longer wait is an operational cost on top of a job ceiling. Both workflows hold the same
+`studio-catalog` group with `cancel-in-progress: false`, so a withdrawal queued behind a publish
+does not start until that job finishes.
+
+A publish that waits out its windows holds the group roughly 15 minutes longer than the probe-count
+budget it replaced: one 450 s window per channel read — the merge step's read-back, the index
+cycle's own `verify`, the self-check's fanned reads — against the ~60 s twelve probes used to spend.
+
+That queue is the feature, not the fault: nothing is cancelled and no run races another's read.
+When a bad version has to come down now, cancel the in-progress publish in the Actions UI — its
+channel writes land in the merge step, before any read-back runs — and the queued withdrawal
+starts on the next tick. Re-publish afterwards if the release was meant to stand; the withdrawal
+itself rolls nothing else back.
+
+Redirects are refused, not followed, so a hop can never hand a probe a body from a host the
+address guard did not check. Measured 2026-12-18, on the throwaway `studio-update-dryrun` branch
+of this repository and on public repositories:
+
+- A channel GET answers `HTTP/1.1 200`, reports `num_redirects=0` and `X-Cache: HIT`, carries no
+  `Location`, and curl's `%{url_effective}` names the address that was asked.
+- A wrong branch (`…/facebook/react/maIn/…`) answers `404` at that same address; a wrong
+  repository (`…/Facebook/react/main/README.md`) answers `200` at it. Neither hops.
+- The one `301` this host produces for these shapes is the plain `http://` one: measured again on
+  2026-12-18, `http://…/studio-update/latest.json` answers `301` with
+  `Location: https://…/studio-update/latest.json`, and with `--proto '=https'` curl answers
+  `Protocol "http" is disabled` and reports status `000`, which every read here treats as a probe
+  that never answered rather than as an absence.
+- `ask_public` re-checks the effective address against the same rule the requested address was
+  checked by, so both halves are guarded.
+- A path segment is one name of letters, digits, dot, dash or underscore, with no `%`. Measured
+  again on 2026-12-18, `…/studio-update/%2e%2e/main/README.md` answers `200` while curl reports its
+  effective URL as `…/DeepSeek-Reasonix-rs/main/README.md`, and `…/studio-update/%2e%2e/../main/…`
+  lands on `…/1012905/main/…` — a third repository path, in both cases off the branch with
+  `num_redirects=0`. No prefix guard can see that collapse coming; a name that bans `%` never
+  asks for it.
+
+What the post-publish self-check attests, and what it does not:
+
+- `latest.json` is compared byte for byte against the file this job published, and
+  `studio-versions.json` against the committed bytes the same step captured with
+  `studio-update-channel.sh fetch`. There is no mode that accepts whatever the address happens to
+  serve, and no read that follows a hop.
+- `versions.json` answers 404, so the retired Go client's installs cannot adopt this identifier.
+- The branch is the one the shipped binary asks: the addresses the transport prints are compared
+  against the constants lifted out of `core/crates/serve/src/updater/manifest.rs` and `index.rs`.
+- Not attested: that nobody wrote the branch between the capture and the probe. The merge step's
+  own read-back covers the payload it published; this one covers the channel as it stood when the
+  capture was taken. Neither attests to a signature, because the documents are unsigned — see the
+  minisign paragraph below, which is the whole remaining integrity story.
+
 Both channel documents are unsigned, and the `withdrawn` list lives on the branch it revokes
 releases from, so the minisign key compiled into the client is the only control between a rewritten
 channel and an install. Protect `studio-update` with a ruleset (`Settings → Rules → Rulesets`), or
@@ -204,7 +283,7 @@ that name — a tag answers the same raw segment, as `studio-update-catalog` sti
 
 `latest.json` keys `platforms` as `windows-x86_64`, `darwin-arm64`, `linux-x86_64`, mapped from the
 artifact names by `scripts/studio-update-manifest.mjs`; the running kernel resolves its own platform to
-the same keys (`core/crates/serve/src/updater/manifest.rs`). The key is the binary's own architecture,
+the same keys (`Core/crates/serve/src/updater/manifest.rs`). The key is the binary's own architecture,
 not the machine's.
 
 - Each key names exactly one artifact, and the script pairs key to file through a written table rather

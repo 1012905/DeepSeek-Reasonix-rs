@@ -1,9 +1,9 @@
 //! Controller-port parity gate (audit B4).
 //!
 //! Replaces the retired `go/types` frontend-parity matrix. Host registrations
-//! are extracted from the `.route("...")` calls in `core/crates/serve/src` that
+//! are extracted from the `.route("...")` calls in `Core/crates/serve/src` that
 //! the composition root actually merges; the ports the desktop shell actually
-//! calls are extracted from path literals in `gui/desktop-tauri/src/port`. The
+//! calls are extracted from path literals in `GUI/desktop-tauri/src/port`. The
 //! gate compares both directions: host routes no frontend module drives (host
 //! minus frontend), and shell call sites the kernel never mounts (frontend
 //! calls minus host). Each direction has its own array in the recorded baseline
@@ -33,8 +33,8 @@ use std::process::ExitCode;
 
 use crate::manifest::repo_root;
 
-const HOST_DIR: &str = "core/crates/serve/src";
-const FRONTEND_DIR: &str = "gui/desktop-tauri/src/port";
+const HOST_DIR: &str = "Core/crates/serve/src";
+const FRONTEND_DIR: &str = "GUI/desktop-tauri/src/port";
 const BASELINE: &str = "xtask/port-parity-baseline.json";
 /// The composition root: the module whose merge calls decide which family the
 /// assembled router answers.

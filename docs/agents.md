@@ -30,14 +30,14 @@ the same file.
 
 | Sub-lane | Paths | Scope |
 | --- | --- | --- |
-| Foundation and contracts | `core/crates/core/**`, `core/crates/contract/**`, `core/crates/config/**`, `core/crates/platform/**` | Encoding, envvars, secrets, shell AST, VCS, wire types, error codes, pricing book, schema and path roots, OS primitives. |
-| Safety and permissions | `core/crates/safety/**` | Path validation, shell AST rules, redaction, egress and redirect guards, permission decisions, sandbox seam. |
-| State, session, agent loop | `core/crates/state/**`, `core/crates/session/**`, `core/crates/agent/**` | Store and SQLite, checkpoints, memory, inbox, listings, turn control and steering, projection and fold, approval, cancellation, sink, stream. |
-| Provider and tools | `core/crates/provider/**`, `core/crates/tools/**` | OpenAI-compatible client, SSE decode, usage normalization, typed error classification, tool ABI, registry, built-in tools. |
-| Extensions | `core/crates/ext/**` | MCP clients, plugins, skills, hooks, themes, Extension Protocol v2 surface. |
-| Frontends and binaries | `core/crates/tui/**`, `core/crates/serve/**`, `core/crates/acp/**`, `core/crates/cli/**`, `core/crates/assembly/**`, `core/apps/**`, `gui/apps/**` | Terminal, HTTP/SSE, ACP, CLI entry, composition root, the two shippable binaries. |
+| Foundation and contracts | `Core/crates/core/**`, `Core/crates/contract/**`, `Core/crates/config/**`, `Core/crates/platform/**` | Encoding, envvars, secrets, shell AST, VCS, wire types, error codes, pricing book, schema and path roots, OS primitives. |
+| Safety and permissions | `Core/crates/safety/**` | Path validation, shell AST rules, redaction, egress and redirect guards, permission decisions, sandbox seam. |
+| State, session, agent loop | `Core/crates/state/**`, `Core/crates/session/**`, `Core/crates/agent/**` | Store and SQLite, checkpoints, memory, inbox, listings, turn control and steering, projection and fold, approval, cancellation, sink, stream. |
+| Provider and tools | `Core/crates/provider/**`, `Core/crates/tools/**` | OpenAI-compatible client, SSE decode, usage normalization, typed error classification, tool ABI, registry, built-in tools. |
+| Extensions | `Core/crates/ext/**` | MCP clients, plugins, skills, hooks, themes, Extension Protocol v2 surface. |
+| Frontends and binaries | `Core/crates/tui/**`, `Core/crates/serve/**`, `Core/crates/acp/**`, `Core/crates/cli/**`, `Core/crates/assembly/**`, `Core/apps/**`, `GUI/apps/**` | Terminal, HTTP/SSE, ACP, CLI entry, composition root, the two shippable binaries. |
 | Tooling and scripts | `xtask/**`, `scripts/**`, `.github/**` | Parity, dependency-direction, and lint gates; release and packaging helpers; CI workflows. |
-| Desktop shell | `gui/desktop-tauri/**` | Tauri shell, Vue SPA, port mirrors; own npm and Cargo root. |
+| Desktop shell | `GUI/desktop-tauri/**` | Tauri shell, Vue SPA, port mirrors; own npm and Cargo root. |
 
 ## Documentation lanes
 

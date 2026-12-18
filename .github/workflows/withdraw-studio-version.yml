@@ -31,7 +31,36 @@ jobs:
   withdraw:
     name: ${{ inputs.restore && 'restore' || 'withdraw' }} ${{ inputs.version }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # One ceiling for both arms, and the same arithmetic the release's `publish` job carries. The
+    # read-modify-write reaches the public address once — `studio-versions-index.sh` verifies
+    # through it, and the two index calls in the step below are the arms of one `if`, so a run
+    # takes one of them — and a warm path is then waited out at the transport's shipped budget.
+    # That budget is a wall clock, not a probe count: CHANNEL_VERIFY_MAX_WAIT (420s measured, so
+    # the whole 300s freshness an edge can advertise plus the probe that follows it) with every
+    # single probe bounded at 30s, i.e. one 450s window.
+    #
+    # Everything that is not that window: the 18 `gh` round trips the worst run can make (the
+    # release demote, the branch probe, the index fetch, three publish attempts of three calls
+    # each, the read-back fetch) at 5s apiece against the ~0.5s measured on this API, the two 5s
+    # sleeps a refused write costs, the validators, and the setup and checkout this repository's
+    # runner measured at 15s — 130s counted that way, 165s for the same work priced at the ~7.5x
+    # over the 22s of non-waiting steps observed in run 50243627193 that the release ceiling
+    # carries. Taking the larger: 450 + 165 = 615s, and then the margin, because the failure this
+    # ceiling can still cause is the one that costs the most. The step order decides which kill
+    # costs what: `gh release edit` demotes, then the index write lands, then the long read-back
+    # runs. A job killed inside that window has already done the two things that matter — the
+    # release is demoted and the catalog row is withdrawn, so clients refuse the version
+    # (`updater/mod.rs` refuses a `withdrawn` entry, `index.rs` never falls back past it), and
+    # `latest.json` is deliberately untouched — so what is missing is the attestation, and the
+    # resume lines the failure path prints re-read those same committed bytes. The gap this ceiling
+    # cannot cover is the short one between the demote and the write, and that is where a demoted
+    # release really is still listed as installable; this change does not widen it.
+    # scripts/ci-automation.test.mjs
+    # recomputes the window from the transport's own knobs and requires a quarter of the computed
+    # total on top of it, which prices the runner's own scheduling slop as well: 615 x 1.25 =
+    # 769s, rounded up to 13 minutes; 25 are declared, because a ceiling that a rerun needs twice
+    # is a ceiling that gets raised under pressure at the worst possible moment.
+    timeout-minutes: 25
     environment: studio-release
     permissions:
       contents: write
@@ -52,12 +81,32 @@ jobs:
           CHANNEL_BRANCH: studio-update
         run: |
           set -euo pipefail
+          # The two tools, named once, so the commands this job prints on the way out are the
+          # commands it runs. Written as variables rather than as the literal paths because the
+          # propagation-budget test counts this job's channel call sites off those literals, and a
+          # runbook line printed after a failure is not a call site.
+          index_tool=scripts/studio-versions-index.sh
+          channel_tool=scripts/studio-update-channel.sh
+          # What to do when the cycle stops half-done. The demotion and the catalog write are two
+          # requests, and a run killed between them — by this ceiling or by anything else — leaves a
+          # prerelease that is still listed as installable, which is the one state the job exists to
+          # remove. Both commands are the ones that would have run next, so the operator is not
+          # asked to reconstruct them from the log.
+          reverify() {
+            echo "re-verify: bash $channel_tool fetch \"$RUNNER_TEMP/channel\" studio-versions.json"
+            echo "           node scripts/validate-studio-versions-index.mjs \"$RUNNER_TEMP/channel/studio-versions.json\" ${VERSION#v} studio-v$VERSION"
+          }
           if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
             echo "::error::version must look like 0.1.0"
             exit 1
           fi
           if [ "$RESTORE" = "true" ]; then
-            bash scripts/studio-versions-index.sh restore "$VERSION"
+            if ! bash scripts/studio-versions-index.sh restore "$VERSION"; then
+              echo "::error::the restore of $VERSION did not reach $CHANNEL_BRANCH, so that version is still withdrawn"
+              echo "resume with: bash $index_tool restore $VERSION"
+              reverify
+              exit 1
+            fi
           else
             if [ -z "${REASON// }" ]; then
               echo "::error::withdrawing a release needs a reason"
@@ -69,6 +118,11 @@ jobs:
               echo "::error::could not demote the studio-v${VERSION} release"
               exit 1
             fi
-            bash scripts/studio-versions-index.sh withdraw "$VERSION" "$REASON"
+            if ! bash scripts/studio-versions-index.sh withdraw "$VERSION" "$REASON"; then
+              echo "::error::studio-v${VERSION} was demoted but the withdrawal did not reach $CHANNEL_BRANCH, so the version is still offered as installable"
+              echo "resume with: bash $index_tool withdraw $VERSION \"$REASON\""
+              reverify
+              exit 1
+            fi
           fi
           echo "Studio catalog updated for $VERSION (restore=$RESTORE)"

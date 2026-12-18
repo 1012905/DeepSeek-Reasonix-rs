@@ -1,0 +1,97 @@
+name: Security posture report
+
+# Weekly inventory of what the security tooling actually verified, written to
+# an artifact. Only `schedule` and `workflow_dispatch` trigger it, so no pull
+# request can ever wait on it.
+#
+# Deliberately NOT a required context, and deliberately not a gate that PRs
+# must pass. A PR-blocking supply-chain check would land red on day one — the
+# desktop npm audit is 2-high right now — and the fix people reach for is
+# `continue-on-error`, which is exactly how `govulncheck` became a permanently
+# green required context (ci.yml:271) and how pr-gate-and-labels.yml failed
+# silent with 583 `startup_failure`. A report that only describes reality is
+# honest; a report that must be green gets muted.
+on:
+  schedule:
+    - cron: "17 6 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-posture-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10
+          run_install: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: GUI/desktop-tauri/pnpm-lock.yaml
+      # Same prebuilt-binary install the CI leg uses, pinned to a commit rather
+      # than a moving tag: this job reads the advisory databases, so the tool
+      # that fetches them is part of what is being trusted here.
+      - name: install cargo-deny
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
+        with:
+          tool: cargo-deny
+
+      - name: report script contracts
+        run: node --test scripts/security-report.test.mjs
+
+      - name: generate the posture report
+        run: |
+          set -euo pipefail
+          node scripts/security-report.mjs "$RUNNER_TEMP/SECURITY_POSTURE.md"
+          cp "$RUNNER_TEMP/SECURITY_POSTURE.md" security-posture-report.md
+
+      - name: publish the section states to the run summary
+        if: always()
+        run: |
+          set -euo pipefail
+          {
+            echo "## Security posture"
+            echo
+            echo "Sections resolve to \`checked-clean\`, \`findings(N)\`, \`unavailable(reason)\` or \`not-applicable(why)\`."
+            echo
+            if [ -f security-posture-report.md ]; then
+              sed -n '/^## Section states/,/^## Sections/p' security-posture-report.md | sed '$d'
+            else
+              echo "The report did not render: see the failing step above. No section is assumed clean."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: security-posture-report
+          path: security-posture-report.md
+          if-no-files-found: error
+          retention-days: 90
+
+      # The committed document is refreshed by a reviewed pull request, never
+      # pushed by this job: writing it from a scheduled run needs
+      # `contents: write`, and numbers nobody reviewed are the thing this lane
+      # exists to stop publishing. So the job stays read-only and the staleness
+      # question is answered only when a human asks it.
+      #
+      # A scheduled drift check would fail weekly (the runner's tool set and
+      # tokens differ from the reviewer's machine) and be muted within a month.
+      # Under workflow_dispatch a red step is the answer, not an accident.
+      - name: committed document is current
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          SECURITY_REPORT_DRIFT: docs/SECURITY_POSTURE.md
+        run: node scripts/security-report.mjs

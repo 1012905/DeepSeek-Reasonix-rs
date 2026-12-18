@@ -1,13 +1,21 @@
 import { RELAY_CONNECTION_HEADER, RELAY_ROLE_HEADER, RelayRoom, REMOTE_PROTOCOL, type SocketRole } from "./relay";
+import {
+  MINT_ATTEMPTS,
+  PAIR_CODE_TTL_SECONDS,
+  PairLedger,
+  UNKNOWN_SOURCE,
+  randomPairCode,
+} from "./pairing";
 
-export { RelayRoom };
+export { PairLedger, RelayRoom };
 
 export interface Env {
   PAIRING: KVNamespace;
   RELAY: DurableObjectNamespace;
+  PAIRS: DurableObjectNamespace;
 }
 
-const PAIR_CODE_TTL_SECONDS = 300;
+const LEDGER = "ledger";
 const TICKET_TTL_SECONDS = 600;
 const MAX_PUBLIC_KEY_LENGTH = 4096;
 const MAX_CAPABILITIES = 64;
@@ -27,6 +35,11 @@ interface DeviceRecord {
   credentialHash: string;
   createdAt: number;
 }
+
+type PairVerdict =
+  | { kind: "issued"; deviceId: string }
+  | { kind: "limited"; retryAfterSeconds: number }
+  | { kind: "rejected" };
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -107,38 +120,117 @@ async function requestPairCode(request: Request, env: Env, deviceId: string): Pr
     return error(401, "unauthorized", "A valid device credential is required.");
   }
 
-  for (let attempt = 0; attempt < 5; attempt += 1) {
+  for (let attempt = 0; attempt < MINT_ATTEMPTS; attempt += 1) {
     const code = randomPairCode();
-    if ((await env.PAIRING.get(pairKey(code))) !== null) {
-      continue;
+    if (code === null) {
+      break;
     }
-    await env.PAIRING.put(pairKey(code), deviceId, { expirationTtl: PAIR_CODE_TTL_SECONDS });
-    return json({ code, expiresIn: PAIR_CODE_TTL_SECONDS });
+    if (await reservePairCode(request, env, deviceId, code)) {
+      return json({ code, expiresIn: PAIR_CODE_TTL_SECONDS });
+    }
   }
   return error(503, "pairing_unavailable", "Could not allocate a pairing code.");
 }
 
 async function redeemPairCode(request: Request, env: Env, code: string): Promise<Response> {
-  const deviceId = await env.PAIRING.get(pairKey(code));
-  if (deviceId === null) {
-    return error(404, "invalid_pair_code", "Pairing code is unknown or expired.");
+  const verdict = await consumePairCode(request, env, code);
+  if (verdict.kind === "limited") {
+    return throttled(verdict.retryAfterSeconds);
   }
-  await env.PAIRING.delete(pairKey(code));
+  if (verdict.kind === "rejected") {
+    return rejectPairCode();
+  }
 
-  const record = await loadDevice(env, deviceId);
+  const record = await loadDevice(env, verdict.deviceId);
   if (record === null) {
-    return error(404, "unknown_device", "The paired device no longer exists.");
+    // The code is already gone, so this cannot be told apart from a wrong one.
+    return rejectPairCode();
   }
 
-  const controlTicket = mintControlTicket(deviceId);
-  await env.PAIRING.put(ticketKey(await sha256Hex(controlTicket)), deviceId, {
+  const controlTicket = mintControlTicket(verdict.deviceId);
+  await env.PAIRING.put(ticketKey(await sha256Hex(controlTicket)), verdict.deviceId, {
     expirationTtl: TICKET_TTL_SECONDS,
   });
   return json({
-    deviceId,
+    deviceId: verdict.deviceId,
     publicKey: record.publicKey,
     relay: relayOrigin(request),
     controlTicket,
+  });
+}
+
+async function reservePairCode(
+  request: Request,
+  env: Env,
+  deviceId: string,
+  code: string,
+): Promise<boolean> {
+  const answer = await ledgerFetch(request, env, "/reserve", { deviceId, code });
+  return answer !== null && answer.status === 200 && answer.body["reserved"] === true;
+}
+
+/** Resolves to the paired device only when the ledger committed the consume;
+ *  a ledger that cannot answer fails the redemption closed. */
+async function consumePairCode(request: Request, env: Env, code: string): Promise<PairVerdict> {
+  const answer = await ledgerFetch(request, env, "/redeem", {
+    code,
+    source: pairingSource(request),
+  });
+  if (answer === null || answer.status !== 200) {
+    return { kind: "rejected" };
+  }
+  if (answer.body["status"] === "limited") {
+    const wait = answer.body["retryAfterSeconds"];
+    const seconds = typeof wait === "number" && wait > 0 ? Math.ceil(wait) : 1;
+    return { kind: "limited", retryAfterSeconds: seconds };
+  }
+  if (answer.body["status"] !== "issued") {
+    return { kind: "rejected" };
+  }
+  const deviceId = answer.body["deviceId"];
+  return typeof deviceId === "string" ? { kind: "issued", deviceId } : { kind: "rejected" };
+}
+
+async function ledgerFetch(
+  request: Request,
+  env: Env,
+  path: string,
+  body: Record<string, string>,
+): Promise<{ status: number; body: Record<string, unknown> } | null> {
+  try {
+    const stub = env.PAIRS.get(env.PAIRS.idFromName(LEDGER));
+    const answer = await stub.fetch(
+      new Request(new URL(path, request.url), { method: "POST", body: JSON.stringify(body) }),
+    );
+    const parsed: unknown = await answer.json();
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      return null;
+    }
+    return { status: answer.status, body: parsed as Record<string, unknown> };
+  } catch {
+    return null;
+  }
+}
+
+/** `@cloudflare/workers-types@5.20260724.1` has no `connectingIp` on the `cf` object,
+ *  so the platform's own field is read through this narrow shape. The `cf-connecting-ip`
+ *  header is never read: a client-set value would let a guesser pick its own bucket. */
+interface SourcedRequest {
+  cf?: { connectingIp?: unknown };
+}
+
+function pairingSource(request: Request): string {
+  const ip = (request as unknown as SourcedRequest).cf?.connectingIp;
+  return typeof ip === "string" && ip !== "" ? ip : UNKNOWN_SOURCE;
+}
+
+function rejectPairCode(): Response {
+  return error(404, "invalid_pair_code", "Pairing code is unknown or expired.");
+}
+
+function throttled(seconds: number): Response {
+  return error(429, "pairing_throttled", "Too many pairing attempts. Try again shortly.", {
+    "retry-after": String(seconds),
   });
 }
 
@@ -229,7 +321,19 @@ async function authenticateDevice(
   if (record === null) {
     return null;
   }
-  return record.credentialHash === (await sha256Hex(credential)) ? record : null;
+  return digestEquals(record.credentialHash, await sha256Hex(credential)) ? record : null;
+}
+
+/** Kept rather than `===` because a V8 string compare stops at the first differing character.
+ *  Out of scope for the pairing throttle: this compares a credential digest the caller already
+ *  proved possession of, so it is timing hygiene on an existing path, not part of that fix. */
+function digestEquals(left: string, right: string): boolean {
+  const length = Math.max(left.length, right.length);
+  let difference = left.length - right.length;
+  for (let index = 0; index < length; index += 1) {
+    difference |= (left.charCodeAt(index) | 0) ^ (right.charCodeAt(index) | 0);
+  }
+  return difference === 0;
 }
 
 async function ticketDevice(env: Env, ticket: string): Promise<string | null> {
@@ -282,10 +386,6 @@ function deviceKey(deviceId: string): string {
   return `device:${deviceId}`;
 }
 
-function pairKey(code: string): string {
-  return `pair:${code}`;
-}
-
 function ticketKey(ticketHash: string): string {
   return `ticket:${ticketHash}`;
 }
@@ -293,11 +393,6 @@ function ticketKey(ticketHash: string): string {
 function relayOrigin(request: Request): string {
   const url = new URL(request.url);
   return `${url.protocol === "https:" ? "wss:" : "ws:"}//${url.host}`;
-}
-
-function randomPairCode(): string {
-  const value = crypto.getRandomValues(new Uint32Array(1))[0] ?? 0;
-  return String(value % 1_000_000).padStart(6, "0");
 }
 
 function randomToken(byteLength: number): string {
@@ -334,16 +429,17 @@ async function sha256Hex(value: string): Promise<string> {
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-function json(body: unknown, status = 200): Response {
+function json(body: unknown, status = 200, headers?: Record<string, string>): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store",
+      ...headers,
     },
   });
 }
 
-function error(status: number, code: string, message: string): Response {
-  return json({ error: { code, message } }, status);
+function error(status: number, code: string, message: string, headers?: Record<string, string>): Response {
+  return json({ error: { code, message } }, status, headers);
 }

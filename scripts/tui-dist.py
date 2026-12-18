@@ -2,7 +2,7 @@
 """Assemble one terminal-frontend release archive from built artifacts.
 
 The layout follows the recipe the imported tree ships for itself
-(tui/rikka/.github/workflows/release.yml): the agent binary beside the three
+(TUI/rikka/.github/workflows/release.yml): the agent binary beside the three
 adapters, its licences and its startup file. This is the same contents without
 the upstream PGO pass, so an asset here is a plain release build of the tagged
 source. A missing input is a hard failure: a partial archive named after a
@@ -17,7 +17,7 @@ import sys
 import tarfile
 import zipfile
 
-ROOT = os.path.join("tui", "rikka")
+ROOT = os.path.join("TUI", "rikka")
 
 
 def main() -> int:
