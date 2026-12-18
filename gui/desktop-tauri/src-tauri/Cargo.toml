@@ -1,6 +1,6 @@
 [package]
 name = "reasonix-studio"
-version = "1.0.0-alpha.6"
+version = "1.0.0-alpha.7"
 edition = "2024"
 # Own Cargo workspace, so there is no [workspace.package] to inherit: this
 # restates the pin in rust-toolchain.toml rather than a separately-tracked floor.

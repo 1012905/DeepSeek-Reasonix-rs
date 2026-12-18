@@ -10,32 +10,57 @@ reviewed: 2026-12-15
 每条都写明：试了什么、被什么挡住、解锁条件是什么。凡 `migration-plan.md` 里
 不是 `done` 的交付物，都在这里带着原因。
 
-最后更新：2026-11-18（波次 8：采纳上游 Rust 内核，D14）。2026-12-11 复核 B15 的账本快照；其余条目未重审。2026-12-18 关闭 B17（→ C8）。
+最后更新：2026-12-18（复核 B1：真实 Tauri 窗口在本机已能起，边界见该条；新增 B18–B22）。2026-12-11 复核 B15 的账本快照；其余条目未重审。
 
 ## Open
 
-### B1 —— 本机无法把 Tauri 窗口跑起来
+### B1 —— 本机无法把 Tauri 窗口跑起来（复核：2026-12-18 已不复现，边界见下）
 
-- **试了什么**：直接启动壳，让 Vue 界面在真实 WebView2 里被驱动。
-- **被什么挡住**：release 二进制启动后立即退出，退出码 1，stdout/stderr 全空。
+- **原记录（2026-11-16）**：release 二进制启动后立即退出，退出码 1，stdout/stderr 全空；
   debug 二进制能让 host 起来并打出 `host: handshake from http://127.0.0.1:6442`，
-  但随后报 `the kernel exited with 1 before saying anything; retrying once`，
-  重试后 `startup failed`。
-- **直接原因**：host 日志显示内核跑完 `runtime` 阶段后在 `cleanup stale subagents`
-  失败，`acquire parent session lease "...deepseek-v4.1-flash": Access is denied.`。
-  另有 `secure lock directory: chmod ...\locks\config-edits-a27e2bb0209f0d07:
-  Access is denied.` 与多份 `.jsonl.lock: Access is denied.`。
-- **判断**：这是当前会话进程的锁文件权限问题，不是壳或界面的缺陷。
-- **后果**：界面验证只能跑在 `vite dev` / `vitest`（jsdom）。只在真实 WebView2 里
-  才表现出的差异都是**未验证**。波次 1–5 的「界面已接线」结论来自源码与单测，
-  不来自一次成功的窗口启动。波次 6 新增的原生子 WebView 隔离、拖放路径合成、
-  登录/证书询问、元素挑选同样在此列 —— 它们的策略与答案清洗在
-  `policy.rs`/`pick.rs`/`protocol.rs` 单测边界证明，但「在真实窗口里确实如此」未验证。
-  macOS/Linux 的子 WebView 与拖放未在本机（Windows）运行，标 partial。
-- **解锁条件**：清掉 `C:\Users\10129\.reasonix\locks\` 与 `...\sessions\*.lock`
-  上的占用。多半是同机另几个 `Reasonix Studio.exe` / `reasonix-studio-host.exe`
-  持有 —— 实测 `tasklist` 里同时有 4 个前者与 1 个后者。或换干净主机。
-- **状态**：跳过，2026-11-16 记录。
+  但随后报 `the kernel exited with 1 before saying anything; retrying once`，重试后 `startup failed`。
+  - host 日志显示内核跑完 `runtime` 阶段后在 `cleanup stale subagents` 失败，
+    `acquire parent session lease "...deepseek-v4.1-flash": Access is denied.`，另有
+    `secure lock directory: chmod ...\locks\config-edits-a27e2bb0209f0d07: Access is denied.`
+    与多份 `.jsonl.lock: Access is denied.`。
+  - 当时 `tasklist` 里有 4 个 `Reasonix Studio.exe` 与 1 个 `reasonix-studio-host.exe`。
+- **复核条件**：`tasklist` 里两者均为 0；`~/.reasonix/sessions` 无 `.lock`；
+  `~/.reasonix/locks/config-edits-a27e2bb0209f0d07` 可写（实测建删探针文件成功，
+  目录内仍留着 32 个 11 月的 0 字节 `.lock`）。
+- **复核结果：窗口确实起来了。** 用现成的安装包（非 HEAD 构建）
+  `C:/Users/10129/AppData/Local/Reasonix Studio (Rust)/reasonix-studio.exe`
+  （2026-12-13 的 release，14,682,624 字节）与同目录 `bin/reasonix-studio-host.exe`：
+  - `--version` → `Reasonix Studio 1.0.0-alpha.6 (Rust)`，退出码 0 —— 直接推翻「release
+    二进制立即退出 code 1 且输出全空」。
+  - 按 `src-tauri/src/host.rs` 的方式 spawn host（piped stdio、stdin 保活为 lease、
+    stderr 持续 drain）：26s 内走完 `startup phase=…announce elapsed_ms=0`，stdout 打出
+    合法握手 JSON `{"version":1,"origin":"http://127.0.0.1:56619","token":"…"}`，
+    关 stdin 后 `code=0`。
+  - 壳跑 4 次，`shell.log` 每次都到 `host: handshake from http://127.0.0.1:31490`，
+    **没有** `startup failed`、**没有** `retrying once`、**没有** `Access is denied`
+    （对全部 `*.log*` grep 为空）。窗口采样两次独立命中：
+    `pid=14364 title=[Reasonix Studio 1.0.0-alpha.6 (Rust)] responding=True`，
+    子进程 `reasonix-studio-host` 存活，`msedgewebview2.exe` 进程树在场，`netstat`
+    有十余条到内核 origin 的连接。
+  - 单实例门有效：重复启动 3.9s 以 `code=0` 自退（`already_running`）。
+  - `curl http://127.0.0.1:31490/` → 403 `loopback.unauthorized`：**设计如此**
+    （未带 launch token），不是缺陷。
+- **原诊断错位**：`cleanup stale subagents` 这一步在 Rust 内核源码里 grep 不到，只存在于
+  兄弟 Go 仓 `internal/assembly/boot/boot.go`。也就是说当年那批 Access-is-denied 是
+  **Go 主机**的阶段；Rust 内核没有该阶段，锁目录残留也不再触发拒绝。
+- **对照组（排除「宿主环境不让跑 GUI」）**：node 里 spawn `ping` / `cmd /c echo` 均正常，
+  无 0xC0000142；**同一个壳在 detached 后台调用里**同样 25s `alive=true` 并打出握手行 ——
+  B16 曾猜的「代理宿主对 GUI/COM 有限制」不成立。
+- **边界（别把它读大）**：起的是 2026-12-13 的 **alpha.6 安装包**，不是 HEAD 构建；
+  任何 worktree 都没有 `src-tauri/target`，`src-tauri/bin/` 只有 `.gitkeep`，
+  所以 `tauri dev` 需要先 `pnpm host`（cargo release 编两个 crate）——这条昂贵路径没走。
+  「窗口能起」≠「波次 1–12 的界面结论已在真实 WebView2 里逐项跑通」；后者仍需一次
+  对 HEAD 的 `pnpm host && tauri dev` 实跑才能签收。
+- **另有一条不依赖 Tauri host 的界面验证通道**（同日补齐）：
+  `gui/desktop-tauri/playwright.config.ts` 用 vite dev + MockPort 在真实 Chromium
+  （1440×900）里跑 `e2e/shots/*.shot.ts`，17 个用例全绿（基线按平台分目录）。它证明的是
+  「壳在真实浏览器引擎里的绘制与交互」，与 WebView2 仍是两个引擎。
+- **状态**：resolved（2026-12-18，装上包实测），HEAD 构建的 WebView2 逐项复验另计。
 
 ### B2 —— MockPort 没有历史分页（裁决：不播种，恢复已在 state 层实测）
 
@@ -321,6 +346,93 @@ reviewed: 2026-12-15
   疑为代理宿主对 GUI/COM 的限制，待用户在自己终端复跑确认。Electron 版 Studio 正在运行，
   共用 `~/.reasonix` 锁（chmod 警告，不致命）。
 - **状态**：resolved（2026-11-19）；D5（删 pinia）自此可单独执行。
+
+### B18 —— 待办队列没有生产派发接缝（入队的后续不会自己走）
+
+- **证据（2026-12-18，origin/main）**：`core/crates/session/src/turns.rs:962`
+  `dispatch_next_inbox_item` 与 `:1008` `ack_active_inbox_items` 在 `core/crates` 里的调用者只有
+  `core/crates/session/tests/inbox_runner.rs`；`InboxTurnRunner`（`core/crates/session/src/seams.rs:63`）
+  没有任何生产实现。
+  - 入队、清单、编辑、重排、放行、撤回这些动词都挂上了
+    （`core/crates/serve/src/inbox.rs`，计入 `route_census.rs` 的 inbox 族），但一条已排队的后续
+    永远不会被跑起来：Go 的 `TryEnqueueFollowup` 在没有回合时直接派发。
+- **已有账本**：`docs/parity/LEDGER.md` 的 HOST-053 residual 段已记录同一件事，并且指出
+  Go 的 `freezeInboxReferences`（inbox_refs.go:10）也没有 Rust 移植——本构建拒绝编辑一条
+  已带冻结上下文的行，而不是让它引用过期块。
+- **裁决：不在 alpha.7 里接。** 补这条需要一个把 envelope 组好并驱动回合的 runner 绑定，
+  牵动 turn 收尾的 ack/pause 与 `STATE_UNCERTAIN` 语义；在发版前一次深夜改动回合生命周期的
+  风险高于收益。发版说明里已按「入队的后续要等下一次回合」写明，不写成已对等。
+- **状态**：open，下一波的第一条。
+
+### B19 —— 外壳会调八个 Rust 内核未挂载的路由，失败此前被静默吞掉
+
+- **证据（2026-12-18，origin/main）**：`/terminals`、`/workspace/files`、`/notifications`、`/market/packages`、
+  `/roles/overrides`、`/storage/move`、`/schedules/result`、`/update/apply`
+  在 `core/crates` 里没有已挂载的同名路由。（`/hooks/dry-run` 一度列在本条里，实测
+  `core/crates/serve/src/hook_routes.rs:105` 已挂载，剔除。）判定依据是挂载点：
+  `route_census.rs` 按条目记录（origin/main 实测 149 条 `family:` 条目），不是按族冻结的名单。
+  - 外壳侧：`gui/desktop-tauri/src/port/sse_terminal.ts:9`、`src/port/sse.ts:466`、
+    `src/port/sse.ts:342` 等。未挂载路径由 axum 兜底回普通 404（无 machine code），
+    所以 `src/ui/useGitRepos.ts:20` 的 `noRoute` 能认出「没有这条路由」，但只有六处端口真的用了它。
+- **影响**：终端页 `src/ui/useTerminalTabs.ts:49` 与 `:56` 的失败分支是空的 `() => {}`，
+  `:52` 还挂着 `window.setInterval(read, POLL_MS)`；
+  工作台文件树 `src/ui/workbench/WorkbenchPanel.vue:877` 的 `treeSettled` 只在成功分支置真，
+  于是主面板永远停在「正在读」+ 一个必然再次失败的 Retry。用户无法区分「这个内核还没有这项」
+  与「这个功能坏了」。
+- **已做**：外壳侧统一 missing-route 呈现（`fix/studio-kernel-missing-route`）。
+- **未做**：`/terminals` 与 `/workspace/files` 两族内核移植本身。
+- **状态**：open（呈现已收口，路由仍欠）。
+
+### B20 —— 网络面板：URL 内嵌凭证回写会把掩码存成密码
+
+- **证据（2026-12-18）**：读侧投影统一掩码（`core/crates/config/src/network.rs:771`
+  `url: redact_proxy_url(&self.network.proxy_url)`），写侧 `core/crates/serve/src/network.rs:69`
+  把 `NetworkSettings` flatten 收进来，`apply_network_input` 对独立的 `password` 臂有三态处理
+  （空=保留、给值=替换、`clear_password`=清除），但 `proxy_url: input.url.clone()` 是原样落盘。
+  把 GET 的投影直接 POST 回去时，`http://user:••••@host` 这种写法里的凭证会被字面量覆盖。
+- **对照**：Go 同形（`internal/session/control/network.go:66` 直接 `ProxyURL = TrimSpace(in.URL)`），
+  所以这是上游等位缺陷，不是本通道回归；`network_tests.rs` 钉了三个 password 臂，没钉这条回环。
+- **建议**：写侧识别掩码占位并拒绝（带新的 dotted code）或保留原值；两条都要先补 wire 对等行。
+- **状态**：open，非阻塞。
+
+### B21 —— 配对设备可写网络面板：授权表里根本没有 `/network`
+
+- **证据（2026-12-18，origin/main）**：`core/crates/serve/src/reach.rs:465` `device_refusal` 只拒
+  `host_only_route` 表内的路由，而 `core/crates/serve/src/host_grants.rs` 的 16 条受管路由里没有
+  `/network`；同文件 `:815` 的测试 `the_network_pane_stays_on_the_kernel_mux` 明确断言
+  `GET /network` 与 `POST /network` 既不在 HOST_ONLY 也不在 WINDOW 表里。
+- **影响**：持有配对设备令牌的人可以改代理主机、端口与密码，把 provider 流量导向任意主机——
+  这是窃取 API key 的前置条件，不是本机才能做的修改。
+- **为什么没顺手改**：Go 的 `host_routes.go` 同样没声明这两个动词，把它加进表里会让
+  `xtask parity`/wire 对等与这条测试一起改口径；发版前动授权表的风险大于收益。
+  同一波次里 `skill_routes.rs:22-24` 已按逐路由 `host_reach` 的写法收口，说明机制现成。
+- **建议**：下一波把 `POST /network` 加进 HOST_ONLY（读侧维持掩码即可），并同步改这条测试
+  为「写侧在表内、读侧不在」，另在 Go 参考树提同样的缺口。
+- **状态**：resolved（2026-12-18，#454）。`POST /network` 已入 `HOST_ONLY_ROUTES`（27→28），
+  表注与 `host_only_table_is_the_frozen_28_routes` 明示与 Go 的分歧，新增的接缝用例
+  `the_forwarding_guard_refuses_a_device_saving_the_proxy_settings` 证明拒绝发生在路由之前；
+  读侧仍走内核 mux（投影掩码）。Go 参考树的同一缺口未动，留在 ROUTE-016/HOST-075 的行注里。
+
+### B22 —— CodeQL 不再看整棵导入树，那里的发现本仓库未审
+
+- **证据（2026-12-18，#451）**：`tui/rikka/` 并入后，CodeQL 的 `CodeQL` 汇总检查首次变红：
+  7 条新发现里 4 条落在 `tui/rikka/tools/`（`rikka-agentjs` 的示例与设置、`termgrid` 的
+  web 适配层），3 条落在 `adapters/acp2rsjp` 与 `crates/token/tests`（三条同为
+  `rust/cleartext-logging`：迟到的孤儿会话诊断、探测命令回显刚创建的会话号、
+  一个把 token 数误命名为 `uuid` 的断言）。三个 Analyze 腿本身是绿的，红的是上传门禁
+  按「新发现」判定，合并保护因此直接拦住这个 PR。
+- **已做**：`.github/codeql/codeql-config.yml` 的 `paths-ignore` 划到 `tui/rikka/**`。
+  本仓库自己的 `core/`、`gui/`、`scripts/`、`xtask/` 照旧全扫。
+- **为什么不是逐条修**：两条发现落在适配器本该打的输出上——`acp2rsjp` 的探测命令把刚建好的
+  会话号回给操作者就是它的功能；为迁就扫描器改写镜像来的源码，会把快照与上游的逐字节比对
+  弄坏（ADR-0004 靠它审下一次导入）。另一条备选是把 `rust/cleartext-logging` 整仓关掉，
+  那会连本仓库 550 条基线发现一起抹掉，代价更大。
+- **未做**：整棵导入树的发现本仓库不再出结论；`tools/` 里那四条（密钥明文、慢正则）也未逐条判定。
+  按本仓库的书面口径（`docs/ISOLATED_RECORD_SECURITY.md:95` 等）作者判定不等于撤销发现，
+  所以既不批量标记误报，也不改上游字节去凑门禁。
+- **建议**：下一次导入上游提交时把这条缺口的处置一并带上，或给该树单独挂一条只读扫描（本仓库
+  不据此拦合并），同时在 `tui/rikka` 的发版说明里保留这条缺口。
+- **状态**：open，非阻塞（范围已在 ADR-0004 与 TUI 发版说明里写明）。
 
 ## Closed
 
