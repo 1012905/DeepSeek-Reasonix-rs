@@ -14,14 +14,11 @@ name: Deploy remote worker
 #       - "gui/desktop-tauri/**"
 #       - ".github/workflows/deploy-remote.yml"
 on:
+  # Run this outside pairing hours: codes already in flight live in the store the
+  # previous release wrote and the new ledger does not know them, so a mid-pairing
+  # user reads the same 404 a wrong code gives until they start over (see the
+  # README's deploy-cutover note). Preview uploads nothing; acceptance verifies.
   workflow_dispatch:
-    description: >-
-      Deploy workers/remote to Cloudflare. Run this outside pairing hours: codes already
-      in flight live in the store the previous release wrote, and the new ledger does not
-      know them, so anyone mid-pairing reads the same 404 a wrong code gives until they
-      start over. The preview step uploads nothing; the acceptance step registers, mints
-      and redeems one code against the deployed origin, so a missing PAIRS binding or an
-      unapplied v2 migration fails this run instead of silently 404-ing every user.
 
 permissions:
   contents: read
