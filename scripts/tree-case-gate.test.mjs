@@ -58,6 +58,16 @@ const PROSE = [
     lines: [52, 53, 68, 69],
     why: "input fixture quoting a frozen docs/parity/LEDGER.md row; markdownRefs parses #n refs and never opens the path",
   },
+  {
+    file: "scripts/security-report.test.mjs",
+    lines: [285, 287],
+    why: "wrong-case inputs whose whole job is to prove resolveTracked folds case, which is what keeps the desktop legs applicable on a renamed tree",
+  },
+  {
+    file: "scripts/security-report.test.mjs",
+    lines: [289, 290],
+    why: "a synthetic index-entry list standing for a tree that never renamed, not a repo path; it proves the fold answers with the index's own casing",
+  },
 ];
 const exempt = (hit) => PROSE.some((p) => p.file === hit.rel && p.lines.includes(hit.at));
 

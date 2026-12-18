@@ -18,8 +18,10 @@ export const FINDINGS = "findings";
 export const UNAVAILABLE = "unavailable";
 export const NOT_APPLICABLE = "not-applicable";
 
-const DESKTOP_DIR = "gui/desktop-tauri";
-const TAURI_DIR = "gui/desktop-tauri/src-tauri";
+// Handed to resolveTracked, which folds case, so either spelling resolves; these
+// carry the index's case because the section text echoes them back to a reader.
+const DESKTOP_DIR = "GUI/desktop-tauri";
+const TAURI_DIR = "GUI/desktop-tauri/src-tauri";
 const ADVISORY_DB_DAYS = 7;
 const NPM_OFFICIAL_HOSTS = new Set(["registry.npmjs.org", "registry.yarnpkg.com"]);
 const NPM_LEVELS = ["critical", "high", "moderate", "low", "info"];
@@ -332,7 +334,10 @@ export function npmAuditSection(id, title, run, root, desktop, desktopLock) {
   return withFindings(id, title, verdict.count, lines);
 }
 
-export const MIRRORED_PREFIX = "tui/rikka/";
+// Tested with startsWith against index paths, so unlike resolveTracked's fold this one
+// is byte-for-byte: a prefix at the wrong case drops the carve-out silently, and the
+// mirrored rows are then published as first-party graphs.
+export const MIRRORED_PREFIX = "TUI/rikka/";
 
 export function foreignLockfiles(entries, read) {
   const rows = [];

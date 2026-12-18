@@ -39,7 +39,7 @@ jobs:
         with:
           node-version: "22"
           cache: pnpm
-          cache-dependency-path: gui/desktop-tauri/pnpm-lock.yaml
+          cache-dependency-path: GUI/desktop-tauri/pnpm-lock.yaml
       # Same prebuilt-binary install the CI leg uses, pinned to a commit rather
       # than a moving tag: this job reads the advisory databases, so the tool
       # that fetches them is part of what is being trusted here.
