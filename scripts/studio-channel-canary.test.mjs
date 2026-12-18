@@ -244,16 +244,48 @@ test("the transport allow-list admits the host both channel documents are read f
   assert.ok(decl, "ALLOWED_HOSTS is no longer a static array of string literals");
   const hosts = [...decl[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
   assert.ok(hosts.length > 0, "ALLOWED_HOSTS is empty: every update fetch would be refused");
+  // The array holds one entry per dialable host, so membership is exact equality on an
+  // entry: nothing here asks whether a host *contains* a name, and no entry can admit a
+  // host it merely appears inside.
+  const listed = (host) => hosts.some((entry) => entry === host);
   // The literal that caused the incident this file exists for.
   assert.ok(
-    hosts.includes("raw.githubusercontent.com"),
+    listed("raw.githubusercontent.com"),
     `raw.githubusercontent.com is missing from ALLOWED_HOSTS (${hosts.join(", ")}); host_rejected on every channel read`,
   );
-  // Refusal happens per host, with subdomains of a listed root admitted — the same
-  // rule `host_allowed()` applies before dialing.
-  const admits = (host) => hosts.some((root) => host === root || host.endsWith(`.${root}`));
+  // Refusal happens per host, with subdomains of a listed root admitted. `admits` mirrors
+  // `host_allowed()` rather than paraphrasing it, and the mirror is read against the
+  // shipped body first: a JS copy of a Rust decision is only worth its assertions.
+  const rule = transportRs.match(/pub fn host_allowed\(host: &str\)\s*->\s*bool\s*\{([\s\S]*?)\n\}/);
+  assert.ok(rule, "host_allowed() is no longer a pub fn with a plain block body");
+  const ruleBody = rule[1];
+  assert.match(ruleBody, /ALLOWED_HOSTS/, "host_allowed() no longer consults the array parsed above");
+  assert.match(
+    ruleBody,
+    /host\.trim_end_matches\(['"]\.['"]\)/,
+    "host_allowed() no longer strips trailing dots, so admits() must stop stripping them too",
+  );
+  assert.match(
+    ruleBody,
+    /host\s*==\s*\*root/,
+    "host_allowed() no longer compares a listed root for equality",
+  );
+  assert.match(
+    ruleBody,
+    /host\.ends_with\(&format!\(['"]\.\{root\}['"]\)\)/,
+    "host_allowed() no longer requires a dot before a listed root, so subdomains now mean something else",
+  );
+  const admits = (host) => {
+    const name = host.replace(/\.+$/, "");
+    return hosts.some((root) => name === root || name.endsWith(`.${root}`));
+  };
   assert.ok(admits(catalog.host), `the transport refuses CATALOG_URL's host ${catalog.host}`);
   assert.ok(admits(rollback.host), `the transport refuses INDEX_URL's host ${rollback.host}`);
+  // A listed root used as a substring, not a boundary, is what `updater_tests.rs`'s
+  // `host_allow_list_blocks_foreign_and_spoofed_hosts` refuses; the dotted form has no
+  // Rust counterpart, so the `trim_end_matches` pin above is what licenses admitting it.
+  assert.ok(admits(`${catalog.host}.`), `admits() refuses ${catalog.host} once it carries a trailing dot`);
+  assert.ok(!admits("github.com.evil.com"), "admits() treats a listed root as a substring, not a boundary");
 });
 
 test("every channel writer pins CHANNEL_BRANCH to the transport's default and never names another branch", () => {
