@@ -260,7 +260,7 @@ export class PairLedger {
         return { status: "issued", deviceId: row.deviceId };
       }
 
-      this.charge(kv, key, shard, bucket, global, now);
+      this.charge(kv, key, shard, bucket, global, held, now);
       if (row === undefined) {
         return { status: "rejected" };
       }
@@ -289,11 +289,14 @@ export class PairLedger {
     shard: SourceTable,
     bucket: string,
     global: number,
+    held: number,
     now: number,
   ): void {
     this.chargeGlobal(kv, global, now);
-    const held = tokensAt(shard[bucket], SOURCE_MISS_BUDGET, SOURCE_MISS_REFILL_PER_SECOND, now) - 1;
-    kv.put<SourceTable>(key, pruneShard({ ...shard, [bucket]: { tokens: held, updatedAt: now } }, now));
+    kv.put<SourceTable>(
+      key,
+      pruneShard({ ...shard, [bucket]: { tokens: held - 1, updatedAt: now } }, now),
+    );
   }
 
   /** The only write a refused request makes, and the only place the backstop's floor is
