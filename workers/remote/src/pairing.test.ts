@@ -14,6 +14,7 @@ import {
   UNKNOWN_SOURCE,
   pairCodeFromDraw,
   randomPairCode,
+  shardKey,
 } from "./pairing";
 
 const ORIGIN = "https://relay.example.test";
@@ -491,6 +492,57 @@ describe("pairing code redemption throttle", () => {
     expect((await redeem(env, "000001")).status).toBe(404);
     expect(ledger.globalTokens()).toBeCloseTo(MISS_GLOBAL_BUDGET - 1);
     expect(ledger.sourceTokens(HOME)).toBeCloseTo(SOURCE_MISS_BUDGET - 1);
+  });
+
+  it.each([
+    ["a non-numeric token", { tokens: "12", updatedAt: START }],
+    ["a missing token", { updatedAt: START }],
+    ["a missing timestamp", { tokens: 0 }],
+    ["a non-finite token", { tokens: NaN, updatedAt: START }],
+    ["no row shape at all", "budget"],
+  ])("repairs the backstop from %s instead of losing the cap to it", async (_label, poison) => {
+    const { env, ledger } = makeEnv();
+    ledger.seed({ budget: poison });
+
+    // The first request lands on the unusable row. Read through, it yields NaN, which clears
+    // both the `>= 1` and the `> 0` test, so the gate is skipped and NaN is written back.
+    expect((await redeem(env, "000001", "203.0.20.0")).status).toBe(404);
+    const repaired = ledger.row<{ tokens: unknown }>("budget");
+    expect(typeof repaired?.tokens).toBe("number");
+    expect(Number.isFinite(repaired!.tokens as number)).toBe(true);
+
+    // And the cap is real again from that row onward, not permanently gone.
+    let admitted = 1;
+    for (let index = 1; index < MISS_GLOBAL_BUDGET * 2; index += 1) {
+      const answer = await redeem(
+        env,
+        String(index).padStart(6, "0"),
+        `203.0.${Math.floor(index / 256)}.${index % 256}`,
+      );
+      expect([404, 429]).toContain(answer.status);
+      if (answer.status === 404) {
+        admitted += 1;
+      }
+    }
+    expect(admitted).toBe(MISS_GLOBAL_BUDGET);
+  });
+
+  it("repairs an unusable per-address bucket rather than latching NaN into the shard", async () => {
+    const { env, ledger } = makeEnv();
+    ledger.seed({
+      [shardKey(HOME)]: {
+        [HOME]: { tokens: NaN, updatedAt: START },
+        neighbour: { tokens: NaN, updatedAt: START },
+      },
+    });
+
+    expect((await redeem(env, "000001")).status).toBe(404);
+    const held = ledger.sourceTokens(HOME);
+    expect(Number.isFinite(held)).toBe(true);
+    expect(held).toBeCloseTo(SOURCE_MISS_BUDGET - 1);
+
+    // A poisoned sibling is not carried forward by the spread in `charge` either.
+    expect(ledger.sourceRows().neighbour).toBeUndefined();
   });
 
   it("charges a probe that hits a stale code, not only one that misses it", async () => {

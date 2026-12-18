@@ -87,10 +87,33 @@ function ownerKey(deviceId: string): string {
 
 const BUDGET_KEY = "budget";
 
-function tokensAt(row: BudgetRow | undefined, capacity: number, perSecond: number, now: number): number {
-  const base = row ?? { tokens: capacity, updatedAt: now };
-  const elapsed = Math.max(0, now - base.updatedAt) / 1000;
-  return Math.min(capacity, base.tokens + elapsed * perSecond);
+function finiteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+/** Reads a stored bucket, or `null` when it cannot be trusted. An unusable row is read as
+ *  absent rather than as spent: read straight through, a non-numeric `tokens` hands `NaN` to
+ *  `tokensAt`, and `NaN >= 1` and `NaN > 0` are both false, so the gate is skipped, the same
+ *  `NaN` is written back, and the cap is gone permanently and without signal. Treating it as
+ *  full capacity costs one window of refill instead of the whole limit, and no non-finite
+ *  value can reach storage from here because nothing non-finite leaves it. */
+function readBudget(value: unknown): BudgetRow | null {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return null;
+  }
+  const row = value as Partial<BudgetRow>;
+  return finiteNumber(row.tokens) && finiteNumber(row.updatedAt)
+    ? { tokens: row.tokens, updatedAt: row.updatedAt }
+    : null;
+}
+
+function tokensAt(value: unknown, capacity: number, perSecond: number, now: number): number {
+  const row = readBudget(value);
+  if (row === null) {
+    return capacity;
+  }
+  const elapsed = Math.max(0, now - row.updatedAt) / 1000;
+  return Math.min(capacity, row.tokens + elapsed * perSecond);
 }
 
 function secondsUntil(tokens: number, perSecond: number): number {
@@ -105,7 +128,7 @@ function globalRetryAfter(tokens: number): number {
 
 /** One row per shard rather than one key per source: an attacker cannot grow the
  *  ledger's keyspace by sprouting addresses, and the read stays a fixed ~16 entries. */
-function shardKey(source: string): string {
+export function shardKey(source: string): string {
   let hash = 0x811c9dc5;
   for (let index = 0; index < source.length; index += 1) {
     hash = Math.imul(hash ^ source.charCodeAt(index), 0x01000193) >>> 0;
@@ -114,11 +137,19 @@ function shardKey(source: string): string {
 }
 
 /** Prunes only when the shard actually overflows, so admitting a charge is not a
- *  re-sort and re-write of every address the ledger has ever seen. */
+ *  re-sort and re-write of every address the ledger has ever seen. Every entry is rebuilt
+ *  through `readBudget` on the way, so a poisoned sibling cannot be carried forward by the
+ *  spread in `charge` and a repaired bucket is the only thing that lands back in storage. */
 function pruneShard(shard: SourceTable, now: number): SourceTable {
-  const entries = Object.entries(shard);
+  const entries: Array<[string, BudgetRow]> = [];
+  for (const [source, stored] of Object.entries(shard)) {
+    const row = readBudget(stored);
+    if (row !== null) {
+      entries.push([source, row]);
+    }
+  }
   if (entries.length <= SOURCE_SHARD_MAX) {
-    return shard;
+    return Object.fromEntries(entries);
   }
   const kept = entries
     .filter(([, row]) => now - row.updatedAt < SOURCE_IDLE_MILLISECONDS)
@@ -245,7 +276,9 @@ export class PairLedger {
 
   private sourceTable(kv: SyncKvStorage, key: string): SourceTable {
     const stored = kv.get<SourceTable>(key);
-    return stored !== undefined && typeof stored === "object" ? stored : {};
+    return stored !== undefined && stored !== null && typeof stored === "object" && !Array.isArray(stored)
+      ? stored
+      : {};
   }
 
   /** Runs only on the paths that did not issue, so a guess is charged whether or not it

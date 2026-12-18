@@ -152,6 +152,11 @@ is bounded by the ledger-wide backstop alone.
   ends when the flood does. The trade is one small row write per refused request, and it is
   deliberate. A caller under a flooded backstop is told that backstop wait first, and learns its
   own 10 s on the following attempt.
+- A stored bucket whose shape cannot be read — non-numeric or non-finite `tokens` or `updatedAt` —
+  is treated as absent, so it costs one window of refill rather than the limit. Read straight
+  through it yields `NaN`, and `NaN >= 1` and `NaN > 0` are both false: the gate is skipped, the
+  same `NaN` is written back, and the cap is gone permanently with no signal. Nothing non-finite
+  is ever persisted, and an unusable shard entry is dropped on the next write to its row.
 - Every decision — consume, charge, destroy — happens in one
   `ctx.storage.transactionSync`, so a code is single-use even under concurrent
   redemption. KV cannot host this: its binding API has no compare-and-swap, its reads
