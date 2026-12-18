@@ -5,7 +5,7 @@ status: active
 reviewed: 2026-12-18
 ---
 
-# ADR 0004 — Terminal frontend source is imported at `TUI/rikka/`
+# ADR 0004 — Terminal frontend source is imported at `tui/rikka/`
 
 - Status: accepted
 - Date: 2026-12-18
@@ -13,14 +13,14 @@ reviewed: 2026-12-18
 ## Context
 
 ADR 0002 reserved `/core`, `/tui` and `/gui` for the kernel, the terminal
-frontend and the desktop frontend, and ADR 0003 made `TUI/` an ordinary
+frontend and the desktop frontend, and ADR 0003 made `tui/` an ordinary
 directory holding the unpacked `ReasonixTUI_v0.1.3.zip`: 70 files, about 146 MB,
 every binary built elsewhere. That left the terminal product's source outside
 this repository, so a change to it had no landing place here.
 
 The terminal frontend and the desktop frontend are two independent interaction
-sets over one kernel. `Core/crates/tui` (`reasonix-tui`) and
-`Core/crates/serve` with `GUI/desktop-tauri` are each a frontend; neither is a
+sets over one kernel. `core/crates/tui` (`reasonix-tui`) and
+`core/crates/serve` with `gui/desktop-tauri` are each a frontend; neither is a
 layer of the other, and neither reaches the other except through the kernel.
 The desktop line is released at `1.0.0-alpha.6`. The terminal line had never
 been given a version of its own.
@@ -33,18 +33,18 @@ members under `crates/`, `exclude = ["adapters"]`, and
 
 ## Decision
 
-`TUI/` now carries two things, and ADR 0003 stands unchanged for the first.
+`tui/` now carries two things, and ADR 0003 stands unchanged for the first.
 
 | Path | Content | Authority |
 | --- | --- | --- |
-| `TUI/*.cmd`, `TUI/*.exe`, `TUI/*.toml`, `TUI/*.example`, `TUI/t/` | the vendored v0.1.3 Windows distribution, 70 files, unmodified | ADR 0003 |
-| `TUI/rikka/` | the terminal product's own source, an independent Cargo workspace | this ADR |
+| `tui/*.cmd`, `tui/*.exe`, `tui/*.toml`, `tui/*.example`, `tui/t/` | the vendored v0.1.3 Windows distribution, 70 files, unmodified | ADR 0003 |
+| `tui/rikka/` | the terminal product's own source, an independent Cargo workspace | this ADR |
 
 The upstream tree entered at the import commit `7f4bf8a052` verbatim, preserving
 relative paths: 1475 files, 12,575,270 bytes (summed from that tree's blobs),
 each stored blob equal to the upstream git blob SHA-1. No
 upstream file was renamed, merged, edited or dropped, and no directory was
-pruned. `TUI/rikka/LICENSE` is upstream's MIT text as shipped.
+pruned. `tui/rikka/LICENSE` is upstream's MIT text as shipped.
 
 The import is a **snapshot without history**, pinned to upstream commit
 `6151e4ce07d16e712e8d072c326091e1dd4ea16a`, dated 2026-12-17T19:21:41+08:00. It
@@ -52,11 +52,11 @@ is not a submodule and carries no remote. Re-pinning the terminal frontend is a
 future import of a new commit, the same shape ADR 0003 named: not
 `git submodule update`.
 
-The version line was opened at `1.0.0-alpha.1` in `TUI/rikka/Cargo.toml`, so the
+The version line was opened at `1.0.0-alpha.1` in `tui/rikka/Cargo.toml`, so the
 terminal line has a first release number beside the desktop line's
 `1.0.0-alpha.6`.
 
-All 21 members inherit `[workspace.package] version`, and `TUI/rikka/Cargo.lock`
+All 21 members inherit `[workspace.package] version`, and `tui/rikka/Cargo.lock`
 records that number for each of them; those 21 lines moved and no others.
 
 The `adapters/` sub-workspaces are excluded from the upstream workspace by
@@ -69,15 +69,15 @@ No path dependency inside the imported workspace carries a version requirement,
 so the bump needs no companion edit in the 21 member manifests.
 
 The lock was then confirmed against the manifests rather than assumed:
-`cargo metadata --locked --format-version 1` in `TUI/rikka` exits 0 and reports
+`cargo metadata --locked --format-version 1` in `tui/rikka` exits 0 and reports
 `1.0.0-alpha.1` for each of the 21 workspace members and for no other package,
 which is what `cargo update --workspace --locked` would have computed.
 
 The 400 third-party packages resolve; they are not built by any kernel lane.
 
 `cargo xtask release` reads the kernel root `Cargo.toml`, the three
-`GUI/desktop-tauri` mirrors and `release-notes/studio/`, and now the same set for
-the terminal line: `TUI/rikka/Cargo.toml` and `release-notes/tui/`.
+`gui/desktop-tauri` mirrors and `release-notes/studio/`, and now the same set for
+the terminal line: `tui/rikka/Cargo.toml` and `release-notes/tui/`.
 `1.0.0-alpha.1` is therefore a number a gate holds.
 
 The release pipeline is `.github/workflows/release-tui.yml`, which builds the
@@ -91,7 +91,7 @@ platform.
 `cargo xtask deps --check` reports 20 manifests and 58 internal edges on this
 commit, unchanged by the import: the terminal workspace is not in that graph.
 
-Nothing in the kernel builds, tests or reads `TUI/rikka/`. It is not a member of
+Nothing in the kernel builds, tests or reads `tui/rikka/`. It is not a member of
 the kernel workspace, is not a path dependency of any kernel crate, and appears
 in no kernel `Cargo.lock`. `cargo metadata --no-deps --format-version 1` at the
 repository root returns an identical 21-member set with the tree on disk and
@@ -165,7 +165,7 @@ rule `TUI/** -text`: text files are detected and normalised to `eol=lf`, with
 
 The stored blobs matched upstream byte-for-byte at the import commit, because
 upstream committed them under the same rules. No override was added, because
-`TUI/rikka/.gitattributes` is itself one of the 1475 imported files and replacing
+`tui/rikka/.gitattributes` is itself one of the 1475 imported files and replacing
 it would break the verbatim property at that commit; the 26 files edited here
 since were edited through git, so they are normalised by the same rules.
 
@@ -173,17 +173,17 @@ Four dispositions follow from the shape of the tree and are recorded as gaps,
 not as decisions:
 
 - Upstream's four `.github/workflows/*.yml` files land inert. GitHub reads
-  workflows only from the repository root, so `TUI/rikka/.github/` is source
+  workflows only from the repository root, so `tui/rikka/.github/` is source
   that no runner here will execute. `.github/workflows/tui.yml` covers its
   `check` job on two of three platforms: no macOS leg, no
   `--no-default-features` pass, and no smoke of the four lab binaries
   (`render-gallery`, `input-lab`, `shell-repl`, `media-lab`) that upstream runs
   beside `agent-tui`.
-- Upstream's `deny` job is not reproduced. `TUI/rikka/deny.toml` ships with the
+- Upstream's `deny` job is not reproduced. `tui/rikka/deny.toml` ships with the
   snapshot and states that tree's licence and advisory policy; the kernel runs
   `cargo deny` against its own graph, which does not contain the terminal
   workspace, so nothing here reads that file yet.
-- The upstream `.gitignore` at `TUI/rikka/.gitignore` becomes live for our
+- The upstream `.gitignore` at `tui/rikka/.gitignore` becomes live for our
   `git add` under that subtree, while none of the 1475 imported paths was
   ignored by our own rules at import time.
 - The kernel's `.gitattributes` checkout rules and `core.autocrlf=true` mean a
