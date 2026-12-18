@@ -7,7 +7,7 @@ import { writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defaultRepository, isBotAccount } from "./release-credits.mjs";
 
-export const outputPath = fileURLToPath(new URL("../desktop/frontend-next/src/data/contributors.json", import.meta.url));
+export const outputPath = fileURLToPath(new URL("../GUI/desktop-tauri/src/data/contributors.json", import.meta.url));
 
 export function ownerOf(repository) {
   return repository.split("/")[0];
