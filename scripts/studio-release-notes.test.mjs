@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { markdownRefs } from "./markdown-refs.mjs";
-import { CreditError, CreditErrorCode, resolveCredits } from "./release-credits.mjs";
-import { renderStudioNotes } from "./studio-release-notes.mjs";
+import { CreditError, CreditErrorCode, defaultRepository, resolveCredits } from "./release-credits.mjs";
+import { notesRefLookup, renderStudioNotes } from "./studio-release-notes.mjs";
 
 const notes = `本版修复两件事。
 
@@ -114,4 +114,54 @@ This release fixes one thing.
   assert.match(english, /Sessions are no longer lost \(#20 by @alice\)/);
   assert.match(english, /## Contributors\n\nThanks to this release's contributors: @alice\n$/);
   assert.equal(rendered.split("## 贡献者").length, 2);
+});
+
+// Records the GraphQL variables each ref is asked with; every ref is a pull
+// request by the named login.
+function fakeReleaseGitHub(authors) {
+  const queries = [];
+  const fetchImpl = async (_url, init) => {
+    const { variables } = JSON.parse(init.body);
+    queries.push(variables);
+    const login = authors[variables.number];
+    const node = login ? { __typename: "PullRequest", author: { login, __typename: "User" } } : null;
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      json: async () => ({ data: { repository: { discussion: null, issueOrPullRequest: node } } }),
+    };
+  };
+  return { queries, fetchImpl };
+}
+
+const twoRefs = "摘要。\n\n## 修复\n\n- 窗口可以打开 #373\n- 依赖已升级 #374\n";
+
+test("a citation of the repository being released credits its author and not its owner", async () => {
+  const { queries, fetchImpl } = fakeReleaseGitHub({ 373: "grace", 374: "octo" });
+  const lookup = notesRefLookup({ GITHUB_REPOSITORY: "octo/space", GH_TOKEN: "t" }, { fetchImpl });
+  const { credits, failures, warnings } = await resolveCredits(markdownRefs(twoRefs), lookup);
+  assert.deepEqual(failures, []);
+  assert.deepEqual(warnings, []);
+  assert.deepEqual(
+    queries.map((q) => `${q.owner}/${q.name}#${q.number}`).sort(),
+    ["octo/space#373", "octo/space#374"],
+  );
+  const rendered = renderStudioNotes(twoRefs, credits);
+  assert.match(rendered, /#373 by @grace/);
+  assert.doesNotMatch(rendered, /#374 by/);
+  assert.match(rendered, /## 贡献者\n\n感谢本版本的贡献者：@grace\n$/);
+});
+
+test("without GITHUB_REPOSITORY the retired default is still queried, owner exclusion included", async () => {
+  const { queries, fetchImpl } = fakeReleaseGitHub({ 373: "grace", 374: "octo" });
+  const lookup = notesRefLookup({ GH_TOKEN: "t" }, { fetchImpl });
+  const { credits } = await resolveCredits(markdownRefs(twoRefs), lookup);
+  const [owner, name] = defaultRepository.split("/");
+  assert.deepEqual(
+    queries.map((q) => `${q.owner}/${q.name}#${q.number}`).sort(),
+    [`${owner}/${name}#373`, `${owner}/${name}#374`],
+  );
+  // Neither author is that repository's owner, so a local preview credits both.
+  assert.match(renderStudioNotes(twoRefs, credits), /#374 by @octo/);
 });
