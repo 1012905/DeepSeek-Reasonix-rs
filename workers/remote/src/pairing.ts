@@ -21,9 +21,10 @@ export const GLOBAL_RETRY_AFTER_CAP_SECONDS = 30;
 
 /** Buckets are sharded into 32 rows of 16 (the 512 a single row used to hold) because
  *  the synchronous DO KV API has no partial-row read: one row for every address made
- *  each redemption fetch and re-write the whole ~25 KB table. Shard cost is flat. */
-const SOURCE_SHARDS = 32;
-const SOURCE_SHARD_MAX = 16;
+ *  each redemption fetch and re-write the whole ~25 KB table. Shard cost is flat.
+ *  Exported so the bound the suite asserts is this layout's, not a number it repeats. */
+export const SOURCE_SHARDS = 32;
+export const SOURCE_SHARD_MAX = 16;
 const SOURCE_IDLE_MILLISECONDS = 600_000;
 /** Rows a single mint may list per prefix; past it a cursor resumes on the next mint. */
 export const SWEEP_LIMIT = 256;
@@ -127,6 +128,7 @@ function readPairRow(value: unknown): PairRow | null {
   return typeof row.deviceId === "string" &&
     DEVICE_PATTERN.test(row.deviceId) &&
     finiteNumber(row.expiresAt) &&
+    typeof row.probes === "number" &&
     Number.isInteger(row.probes)
     ? { deviceId: row.deviceId, expiresAt: row.expiresAt, probes: row.probes }
     : null;

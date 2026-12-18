@@ -10,6 +10,8 @@ import {
   PairLedger,
   SOURCE_MISS_BUDGET,
   SOURCE_MISS_REFILL_PER_SECOND,
+  SOURCE_SHARDS,
+  SOURCE_SHARD_MAX,
   SWEEP_LIMIT,
   UNKNOWN_SOURCE,
   pairCodeFromDraw,
@@ -413,10 +415,13 @@ describe("pairing code redemption throttle", () => {
     const { env, ledger } = makeEnv();
     const holder = await register(env);
 
-    // Eight requests a second, every one from an address the ledger has never seen, so no
-    // per-source bucket is what refuses: the backstop alone, and only its debt.
-    const FLOOD_PER_SECOND = 8;
-    const FLOOD_SECONDS = 75;
+    // Forty requests a second, every one from an address the ledger has never seen, so no
+    // per-source bucket is what refuses: the backstop alone, and only its debt. The rate is what
+    // makes the run short rather than the property weak — at 40/s against a 4/s refill the bucket
+    // loses 0.9 tokens per request, so it crosses from capacity to the floor in about 265 of them,
+    // and the surplus past that is what the debt floor is there to clamp.
+    const FLOOD_PER_SECOND = 40;
+    const FLOOD_SECONDS = 8;
     let widest = 0;
     for (let index = 0; index < FLOOD_PER_SECOND * FLOOD_SECONDS; index += 1) {
       const answer = await redeem(
@@ -440,8 +445,9 @@ describe("pairing code redemption throttle", () => {
     expect(ledger.globalTokens()).toBeLessThan(1);
     expect(ledger.globalTokens()).toBeGreaterThanOrEqual(-MISS_GLOBAL_BUDGET);
 
-    // (c) because the debt is floored, the honest wait after a 75-second flood is the cap
-    // plus the tick it under-promises by — not a function of how long the flood ran.
+    // (c) because the debt is floored, the honest wait after a flood that ran long enough to
+    // bury the floor is the cap plus the tick it under-promises by — not a function of how long
+    // the flood ran.
     const code = await mint(env, holder.deviceId, holder.deviceCredential);
     expect((await redeem(env, code, "198.51.100.4")).status).toBe(429);
     vi.advanceTimersByTime((GLOBAL_RETRY_AFTER_CAP_SECONDS + 1) * 1000);
@@ -453,7 +459,9 @@ describe("pairing code redemption throttle", () => {
     const { deviceId, deviceCredential } = await register(env);
 
     let admitted = 0;
-    for (let index = 0; index < 130; index += 1) {
+    // Thirty-one attempts is all the bound needs; the window runs to forty, which stays inside
+    // the backstop's own 120 so that what refuses here is provably the shared address bucket.
+    for (let index = 0; index < SOURCE_MISS_BUDGET + 10; index += 1) {
       const answer = await redeemWith(env, String(200 + index).padStart(6, "0"), {}, null);
       expect([404, 429]).toContain(answer.status);
       if (answer.status === 404) {
@@ -487,7 +495,9 @@ describe("pairing code redemption throttle", () => {
   it("lets a rotating source refill its bucket, which is what the backstop is for", async () => {
     const { env, ledger } = makeEnv();
     let admitted = 0;
-    for (let round = 0; round < MISS_GLOBAL_BUDGET + 60; round += 1) {
+    // One attempt past the capacity is what proves the cap, and thirty past it show it holding;
+    // the surplus over that is requests the ledger refuses without learning anything new.
+    for (let round = 0; round < MISS_GLOBAL_BUDGET + 30; round += 1) {
       const answer = await redeem(env, String(round).padStart(6, "0"), `203.0.113.${round}`);
       expect([404, 429]).toContain(answer.status);
       if (answer.status === 404) {
@@ -539,9 +549,11 @@ describe("pairing code redemption throttle", () => {
     expect(typeof repaired?.tokens).toBe("number");
     expect(Number.isFinite(repaired!.tokens as number)).toBe(true);
 
-    // And the cap is real again from that row onward, not permanently gone.
+    // And the cap is real again from that row onward, not permanently gone. The window runs
+    // thirty attempts past the capacity it is checking, which is enough to show the bound holding
+    // without the extra hundred and twenty that only re-measured it.
     let admitted = 1;
-    for (let index = 1; index < MISS_GLOBAL_BUDGET * 2; index += 1) {
+    for (let index = 1; index < MISS_GLOBAL_BUDGET + 30; index += 1) {
       const answer = await redeem(
         env,
         String(index).padStart(6, "0"),
@@ -770,13 +782,40 @@ describe("pairing code redemption throttle", () => {
 
   it("bounds the ledger's source table however many addresses arrive", async () => {
     const { env, ledger } = makeEnv();
-    for (let round = 0; round < 4; round += 1) {
-      for (let address = 0; address < 300; address += 1) {
-        await redeem(env, String(100000 + address + round * 300).padStart(6, "0"), `203.0.${round}.${address}`);
+
+    // The ceiling is one row per shard entry, so a test that names it has to fill a row. Volume
+    // alone does not: the loop this replaces sprayed 1,200 addresses, the backstop drained after
+    // 120 of them and refused the rest before any of them reached the table, and the widest shard
+    // held 6 entries against a cap of 16 — `pruneShard` never ran, and 120 <= 512 passed without
+    // it. Which address arrives is the attacker's choice and `shardKey` is a public function of
+    // it, so concentrating arrivals in one shard is the worst case the layout has to hold, and
+    // twenty colliding requests bound it as well as twenty thousand would.
+    const shard = shardKey("203.0.100.0");
+    const crowd: string[] = [];
+    for (let index = 0; crowd.length < SOURCE_SHARD_MAX + 4 && index < 100_000; index += 1) {
+      const address = `203.1.${index >> 8}.${index & 0xff}`;
+      if (shardKey(address) === shard) {
+        crowd.push(address);
       }
-      vi.advanceTimersByTime(250);
     }
-    expect(ledger.sourceCount()).toBeLessThanOrEqual(512);
+    expect(crowd).toHaveLength(SOURCE_SHARD_MAX + 4);
+
+    // A second apart, so which entries are the idlest is a fact about the row rather than about
+    // the stability of a sort over equal timestamps.
+    for (const address of crowd) {
+      expect((await redeem(env, "000001", address)).status).toBe(404);
+      vi.advanceTimersByTime(1000);
+    }
+
+    const held = ledger.row<Record<string, unknown>>(shard);
+    expect(Object.keys(held ?? {})).toHaveLength(SOURCE_SHARD_MAX);
+    for (const address of crowd.slice(0, 4)) {
+      expect(held?.[address], `${address} was the idlest, so it should have been reaped`).toBeUndefined();
+    }
+    for (const address of crowd.slice(4)) {
+      expect(held?.[address], `${address} should have survived the prune`).toBeDefined();
+    }
+    expect(ledger.sourceCount()).toBeLessThanOrEqual(SOURCE_SHARDS * SOURCE_SHARD_MAX);
   });
 });
 
@@ -951,12 +990,19 @@ describe("pairing code sampling", () => {
   it("keeps the six digit display, leading zeros included", () => {
     expect(pairCodeFromDraw(0)).toBe("000000");
     expect(pairCodeFromDraw(PAIR_CODE_DRAW_LIMIT - 1)).toBe("999999");
-    const seen = new Set<string>();
+
+    // Twenty thousand draws through the call the desktop makes, and one decision over them. The
+    // shape check itself is unchanged; what changed is that it used to be made by twenty thousand
+    // `expect` calls, which cost several times what the code under test costs and put this test
+    // within a factor of five of the runner's wall-clock budget on an idle machine. That budget
+    // is real time and ignores the virtual clock, so on a busy one the test's verdict was a fact
+    // about the machine rather than about the code — a timeout, never a failed shape.
+    const drawn: Array<string | null> = [];
     for (let index = 0; index < 20_000; index += 1) {
-      const code = randomPairCode();
-      expect(code).toMatch(/^\d{6}$/);
-      seen.add(code!);
+      drawn.push(randomPairCode());
     }
-    expect(seen.size).toBeGreaterThan(19_500);
+    const malformed = drawn.filter((code) => code === null || !/^\d{6}$/.test(code));
+    expect(malformed.slice(0, 3)).toEqual([]);
+    expect(new Set(drawn).size).toBeGreaterThan(19_500);
   });
 });
