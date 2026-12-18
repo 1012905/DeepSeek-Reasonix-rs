@@ -34,8 +34,40 @@ const PASTE_END: &str = "\x1b[201~";
 const MOUSE_PREFIX: &str = "\x1b[<";
 /// Upper bound for a decomposed SGR mouse report (`ESC [ < b;x;y M`).
 const MAX_SGR_LEN: usize = 32;
-/// Upper bound for a reassembled probe reply (`CSI ? … c`, `CSI … t`).
+/// Upper bound for a reassembled probe reply (`CSI ? … c`, `CSI … t`) or a
+/// host-spelled key sequence (`CSI … A`).
 const MAX_REPLY_LEN: usize = 64;
+/// Final bytes of the classic key sequences a host spells out one record at a
+/// time: arrows, home/end, backtab and the `CSI n ~` keypad keys. Probe replies
+/// (`c`, `t`), win32 records (`_`) and the enhanced protocols (`u`, `M`) are
+/// deliberately absent — those already have their own decoder.
+const CSI_KEY_FINALS: &[u8] = b"ABCDFHZ~";
+
+/// The candidate reassembled so far is a complete classic CSI key sequence.
+///
+/// A physically typed key never reaches this: its record carries Vk and Sc, so
+/// it is emitted as a key instead of fed to the reassembler. Only the
+/// `Vk=Sc=Cs=0` records conhost synthesizes for bytes written into the terminal
+/// from outside — a nested terminal, a script, a paste of raw sequences — spell
+/// a sequence this way, and the sequence is what the sender meant.
+fn csi_key_sequence(candidate: &str) -> Option<&[u8]> {
+    let bytes = candidate.as_bytes();
+    let body = bytes.strip_prefix(b"\x1b[")?;
+    let (&final_byte, params) = body.split_last()?;
+    if !CSI_KEY_FINALS.contains(&final_byte) || candidate.len() > MAX_REPLY_LEN {
+        return None;
+    }
+    let digits_only = params
+        .iter()
+        .all(|&byte| byte.is_ascii_digit() || byte == b';');
+    // `CSI n ~` always names a key with a parameter; a bare `CSI ~` decodes to
+    // nothing and must stay the literal characters the host wrote.
+    let bare_tilde = final_byte == b'~' && params.is_empty();
+    if !digits_only || bare_tilde {
+        return None;
+    }
+    Some(bytes)
+}
 
 impl Default for VtParser {
     fn default() -> Self {
@@ -471,8 +503,23 @@ impl VtParser {
                                 self.decomposed.held.push((event, ch));
                             }
                             ReplyKind::Invalid => {
-                                self.decomposed.release(out);
-                                retry = Some((event, ch));
+                                // Before releasing the held characters as
+                                // literal keys, check for a classic CSI key
+                                // sequence: a host writing escape-prefixed bytes
+                                // into the terminal from outside synthesizes one
+                                // `Vk=Sc=Cs=0` record per character, so an arrow
+                                // arrives spelled out and only reassembly turns
+                                // it back into the key that was meant.
+                                match csi_key_sequence(&candidate) {
+                                    Some(sequence) => {
+                                        self.decomposed.reset_prefix();
+                                        self.handle_csi(sequence, out);
+                                    }
+                                    None => {
+                                        self.decomposed.release(out);
+                                        retry = Some((event, ch));
+                                    }
+                                }
                             }
                         }
                     }
@@ -1010,6 +1057,23 @@ mod tests {
         assert!(modifiers.shift);
     }
 
+    /// A host that honours `?9001h` reports a physically held Alt as the
+    /// LEFT_ALT_PRESSED bit of one record (`Cs=2`). This is the only shape the
+    /// app can read Alt from on Windows: the `input_pty` alt cases cannot drive
+    /// it, because ConPTY re-synthesizes escape-prefixed bytes written from
+    /// outside into records without the bit.
+    #[test]
+    fn win32_alt_records_keep_the_alt_modifier() {
+        let out = events(b"\x1b[87;46;119;1;2;1_\x1b[37;75;0;1;2;1_");
+        assert_eq!(out.len(), 2, "{out:?}");
+        let (code, modifiers) = key(&out[0]);
+        assert_eq!(code, &KeyCode::Char('w'));
+        assert!(modifiers.alt);
+        let (code, modifiers) = key(&out[1]);
+        assert_eq!(code, &KeyCode::Left);
+        assert!(modifiers.alt);
+    }
+
     #[test]
     fn win32_keyup_and_repeat_are_handled() {
         assert!(events(b"\x1b[13;28;13;0;0;1_").is_empty());
@@ -1146,6 +1210,27 @@ mod tests {
         assert_eq!(out.len(), 1);
         let (code, _) = key(&out[0]);
         assert_eq!(code, &KeyCode::Esc);
+    }
+
+    /// 外部写进终端的 `\x1b[B` 被 conhost 拆成一行 `Vk=Sc=Cs=0` 记录：重组必须还原
+    /// 成方向键，而不是退化成 Esc 加两个字母
+    #[test]
+    fn decomposed_classic_key_sequence_becomes_the_key() {
+        let out = events(&synthesized("\x1b[B"));
+        assert_eq!(out.len(), 1, "{out:?}");
+        let (code, modifiers) = key(&out[0]);
+        assert_eq!(code, &KeyCode::Down);
+        assert_eq!(*modifiers, Modifiers::default());
+
+        let out = events(&synthesized("\x1b[1;3D"));
+        assert_eq!(out.len(), 1, "{out:?}");
+        let (code, modifiers) = key(&out[0]);
+        assert_eq!(code, &KeyCode::Left);
+        assert!(modifiers.alt);
+
+        let out = events(&synthesized("\x1b[3~"));
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(key(&out[0]).0, &KeyCode::Delete);
     }
 
     // ---- decomposed protocol stream (see PASTE_START) ---------------------

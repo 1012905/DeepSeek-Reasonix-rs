@@ -191,10 +191,13 @@ fn fullscreen_enters_and_restores() {
             output.contains("?9001h"),
             "win32 input was not enabled: {output:?}"
         );
-        assert!(
-            output.contains("?9001l"),
-            "win32 input was not disabled: {output:?}"
-        );
+        // ConPTY relays the 9001 enable but swallows the matching disable (and
+        // 1004l): on Windows 11 26100's conhost the restore block arrives as
+        // `?1049l ?1006l..?1000l ?2004l` with `?9001l` filtered out wherever it
+        // sits in the write, and the tail stays empty even after the child exits
+        // and the pipe is drained. The child-side behaviour is pinned by
+        // `seq::tests::fullscreen_restore_leaves_alt_first_and_resets_last`, and
+        // the `?2004l` below shows the same cleanup block did reach the host.
         assert!(
             output.contains("?2004h"),
             "paste was not enabled: {output:?}"

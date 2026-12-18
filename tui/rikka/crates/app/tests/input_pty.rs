@@ -1,7 +1,9 @@
 //! PTY regression for the real input path: terminal bytes -> VT parser ->
-//! InputRouter. Windows ConPTY consumes raw SGR mouse and bracketed-paste
-//! markers instead of forwarding them, so those cases run on Unix only; the
-//! keymap path runs on both.
+//! InputRouter. Windows ConPTY consumes raw SGR mouse and bracketed-paste markers
+//! instead of forwarding them, and it degrades an escape-prefixed write from
+//! outside into one `Vk=Sc=Cs=0` record per byte, so a bare Alt combination cannot
+//! be driven there; those cases run on Unix only. A spelled-out `CSI … D` does
+//! arrive, reassembled by the parser, so the Alt+arrow case runs on both.
 
 use std::io::{Read, Write};
 use std::sync::mpsc::{Receiver, channel};
@@ -255,6 +257,9 @@ fn bracketed_paste_is_sanitized() {
 }
 
 /// Alt 系键的字节路径：列容器的 Alt+←/→、Alt+W、Alt+\ 都靠它们
+///
+/// `\x1b[1;3D` 在 `?9001h` 下被 conhost 拆成六条 Vk=Sc=Cs=0 记录，Alt 位却留在
+/// `Cs=3` 里，所以解析器重组回序列才有 Left+alt；这里同时是那条路径的端到端门禁。
 #[test]
 fn alt_arrows_arrive_with_the_alt_modifier() {
     let mut harness = start();
@@ -279,6 +284,10 @@ fn alt_arrows_arrive_with_the_alt_modifier() {
     assert!(status.success(), "lab failed: {status:?}\n{output:?}");
 }
 
+/// 门禁：同样的宿主降级把 `\x1bw` 拆成两条无修饰记录（Esc 与 `Char('w')`），
+/// Alt 位在这个形状里根本不存在，产品无从判定；宿主真给 Alt 记录时的判定见
+/// `vt::tests::win32_alt_records_keep_the_alt_modifier`
+#[cfg(unix)]
 #[test]
 fn alt_letters_arrive_with_the_alt_modifier() {
     let mut harness = start();
