@@ -42,6 +42,17 @@ export type DeliveryFault = "kernel_busy" | "unreachable" | "ui_stalled";
 export const noRoute = (e: unknown): boolean =>
   e instanceof HttpError && (e.status === 404 || e.status === 501) && !e.reason?.code;
 
+// A device this kernel will not let in with what it holds. Only a fresh pairing
+// changes that answer, so it is the one refusal a page can act on itself; the
+// wording of it belongs to i18n/kernel, which maps the same code.
+export const DEVICE_UNPAIRED = "device.unauthorized";
+
+// Whether a failure is the refusal of a pairing, not of the way here: the page
+// can offer a new code, and nothing else. Routed on the code the kernel sent,
+// never on its sentence.
+export const needsPairing = (e: unknown): boolean =>
+  e instanceof HttpError && e.status === 401 && e.reason?.code === DEVICE_UNPAIRED;
+
 // A call the kernel never answered within its bounded wait. The request may or
 // may not have landed, so the identity is the fault: the kernel was slow, could
 // not be reached, or this window's own event loop was too starved to say which.

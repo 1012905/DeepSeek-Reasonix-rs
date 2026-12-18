@@ -13,11 +13,15 @@ const SAID: Record<RelayLinkError["kind"], string> = {
   ended: "relay.err_ended",
 };
 
+// `notice` is a refusal this page was opened by — a device whose pairing is
+// gone — said once above the form that answers it.
+const props = defineProps<{ notice?: string }>();
+
 const code = ref("");
 const busy = ref(false);
 const hub = ref<HubPort | null>(null);
 const failure = ref<RelayLinkError["kind"] | "">("");
-const other = ref("");
+const other = ref(props.notice ?? "");
 let stop: (() => void) | null = null;
 
 // redeemAndConnect routes same-origin fetch through the link it opens, so an
