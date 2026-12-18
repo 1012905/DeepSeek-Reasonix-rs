@@ -88,7 +88,11 @@ function ownerKey(deviceId: string): string {
 
 const BUDGET_KEY = "budget";
 
-function finiteNumber(value: unknown): value is number {
+/** Shared by every reader that decides whether a stored number is usable: a row whose counter
+ *  is not finite either throws or writes that non-finite value back, which is how a throttle
+ *  limit quietly disappears. Exported so the device read and the pairing read cannot drift on
+ *  what "a number" means. */
+export function finiteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 

@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import worker, { DEVICE_PROVISIONAL_TTL_SECONDS, type Env } from "./worker";
+import worker, {
+  DEVICE_PROVISIONAL_TTL_SECONDS,
+  MAX_CAPABILITIES,
+  MAX_PUBLIC_KEY_LENGTH,
+  type Env,
+} from "./worker";
 import {
   GLOBAL_RETRY_AFTER_CAP_SECONDS,
   MISS_GLOBAL_BUDGET,
@@ -917,6 +922,198 @@ describe("device record lifetime", () => {
       headers: { authorization: `Bearer ${next}` },
     });
     expect(mint.status).toBe(200);
+  });
+});
+
+/** Every shape below is one bend of a row this worker actually wrote, with the digest that real
+ *  credential produces left in place, so the only thing an answer can be reacting to is the shape.
+ *  A bare string or array stands for a row whose JSON parsed to something that is not a record. */
+const devicePoisons: Array<[string, (row: Record<string, unknown>) => unknown]> = [
+  ["has no credential hash", (row) => { delete row.credentialHash; return row; }],
+  ["has no public key", (row) => { delete row.publicKey; return row; }],
+  ["has no capabilities", (row) => { delete row.capabilities; return row; }],
+  ["has no created timestamp", (row) => { delete row.createdAt; return row; }],
+  ["has a created timestamp that is not a number", (row) => ({ ...row, createdAt: String(START) })],
+  ["has an empty public key", (row) => ({ ...row, publicKey: "" })],
+  ["has a public key past the bound registration admits", (row) => ({ ...row, publicKey: "k".repeat(MAX_PUBLIC_KEY_LENGTH + 1) })],
+  ["carries more capabilities than registration admits", (row) => ({ ...row, capabilities: new Array(MAX_CAPABILITIES + 1).fill("desktop") })],
+  ["is a bare string rather than a record", () => "device"],
+  ["is an array rather than a record", (row) => [row]],
+];
+
+/** Reads back the row `registerDevice` wrote, so a case bends a real one instead of inventing one. */
+async function honestDeviceRow(env: Env, deviceId: string): Promise<Record<string, unknown>> {
+  return JSON.parse((await env.PAIRING.get(`device:${deviceId}`)) ?? "{}") as Record<string, unknown>;
+}
+
+/** Writes `value` over a live device's row and returns the exact bytes planted, so the assertion
+ *  that the row was left alone is a byte comparison rather than a deep-equal of a new object. */
+async function poisonDevice(env: Env, deviceId: string, value: unknown): Promise<string> {
+  const raw = JSON.stringify(value);
+  await env.PAIRING.put(`device:${deviceId}`, raw);
+  return raw;
+}
+
+function credentialFor(secret: string, method = "POST"): RequestInit {
+  return { method, headers: { authorization: `Bearer ${secret}` } };
+}
+
+describe("device record shape", () => {
+  it.each(devicePoisons)(
+    "reads a device row whose shape %s as the device that is not paired",
+    async (_label, plant) => {
+      const { env, ledger } = makeEnv();
+      const { deviceId, deviceCredential } = await register(env);
+      const honest = await honestDeviceRow(env, deviceId);
+
+      // Byte for byte what the worker already answers for a device it cannot find. No new status
+      // code is invented here: an unusable row is refused as the absent device it must read as.
+      const unpaired = await shape(
+        await call(env, "/v1/devices/nobody/pair", credentialFor("not-a-credential")),
+      );
+      const planted = await poisonDevice(env, deviceId, plant(structuredClone(honest)));
+
+      expect(
+        await shape(await call(env, `/v1/devices/${deviceId}/pair`, credentialFor(deviceCredential))),
+        _label,
+      ).toBe(unpaired);
+
+      // Charged nothing. The pairing buckets meter guesses at a six-digit code, and a row this
+      // read cannot describe is not such a guess: the device never reaches the ledger at all.
+      expect(ledger.sourceTokens(HOME), _label).toBe(SOURCE_MISS_BUDGET);
+      expect(ledger.globalTokens(), _label).toBe(MISS_GLOBAL_BUDGET);
+
+      // Left as found. Read straight through, a row that authenticates on a hole has that hole
+      // written forward by `rotate`, and a row that throws leaves itself standing behind the 500.
+      expect(await env.PAIRING.get(`device:${deviceId}`), _label).toBe(planted);
+
+      // And the refusal is about the shape alone: put the honest row back and the same credential
+      // pairs, so the hardened read cannot lock a real device out of its own record.
+      await poisonDevice(env, deviceId, honest);
+      expect(
+        (await call(env, `/v1/devices/${deviceId}/pair`, credentialFor(deviceCredential))).status,
+        _label,
+      ).toBe(200);
+      expect(ledger.liveCodes(), _label).toHaveLength(1);
+    },
+  );
+
+  it("refuses the same row on every route that authenticates a device, not only on the mint", async () => {
+    const { env } = makeEnv();
+    const { deviceId, deviceCredential } = await register(env);
+    const honest = await honestDeviceRow(env, deviceId);
+    const row = structuredClone(honest);
+    delete row.publicKey;
+    const planted = await poisonDevice(env, deviceId, row);
+
+    // The hole is a missing field, so the row keeps the digest a real credential matches and
+    // authenticates under a read that does not look. Every route below takes the same cast, so
+    // each one has to answer a row it cannot describe the way it answers no row at all.
+    for (const [name, method, suffix] of [
+      ["pair", "POST", "/pair"],
+      ["rotate", "POST", "/rotate"],
+      ["revoke", "DELETE", ""],
+      ["connect", "GET", "/connect"],
+    ] as const) {
+      const path = (device: string) => `/v1/devices/${device}${suffix}`;
+      const unpaired = await shape(await call(env, path("nobody"), credentialFor("not-a-credential", method)));
+      const answer = await shape(await call(env, path(deviceId), credentialFor(deviceCredential, method)));
+      expect(answer, name).toBe(unpaired);
+    }
+
+    // Nothing was destroyed on the way there: `revoke` deletes the row only once the credential
+    // has been accepted, and the relay room is only opened behind that same gate.
+    expect(await env.PAIRING.get(`device:${deviceId}`)).toBe(planted);
+  });
+
+  it("keeps a field registration cannot write out of the record the read hands on", async () => {
+    const { env } = makeEnv();
+    const { deviceId, deviceCredential } = await register(env);
+    const honest = await honestDeviceRow(env, deviceId);
+    await poisonDevice(env, deviceId, { ...structuredClone(honest), provenance: "ledger" });
+
+    // An unrecognised key is not a reason to refuse a device: the four fields this worker reads
+    // are all present and correct, so the row authenticates. What the read has to do is decline to
+    // describe a field it cannot, because `rotate` writes the record it was handed.
+    expect((await call(env, `/v1/devices/${deviceId}/pair`, credentialFor(deviceCredential))).status).toBe(200);
+
+    const rotated = await call(env, `/v1/devices/${deviceId}/rotate`, credentialFor(deviceCredential));
+    expect(rotated.status).toBe(200);
+    expect(Object.keys(await honestDeviceRow(env, deviceId)).sort()).toEqual([
+      "capabilities",
+      "createdAt",
+      "credentialHash",
+      "publicKey",
+    ]);
+  });
+
+  it.each(devicePoisons.slice(0, 5))(
+    "answers a spent code whose device row has shape %s as the unknown code it became",
+    async (_label, plant) => {
+      const { env, ledger } = makeEnv();
+      const { deviceId, deviceCredential } = await register(env);
+      const honest = await honestDeviceRow(env, deviceId);
+      const code = await mint(env, deviceId, deviceCredential);
+
+      // The unknown code's answer, taken first so the counters below read from after the probe.
+      // Chosen against the minted code so the probe cannot be the live pairing itself.
+      const probe = code === "999999" ? "899999" : "999999";
+      const unknown = await shape(await redeem(env, probe));
+      const source = ledger.sourceTokens(HOME);
+      const global = ledger.globalTokens();
+      const planted = await poisonDevice(env, deviceId, plant(structuredClone(honest)));
+
+      expect(await shape(await redeem(env, code)), _label).toBe(unknown);
+
+      // The ledger committed the consume before this read ever ran, so the code stays spent —
+      // which is exactly why the answer has to be the ordinary one and not a 500.
+      expect(ledger.liveCodes(), _label).toEqual([]);
+      expect(ledger.owners(), _label).toEqual([]);
+
+      // No ticket is left readable for a device this worker cannot describe: the refusal happens
+      // before the ticket write, so there is nothing for a page to connect with.
+      expect(await storedKeys(env, "ticket:"), _label).toEqual([]);
+
+      // Neither bucket moved, because the pairing row was honest and the ledger issued. What
+      // failed is the read after it, which is not a guess about anyone's code.
+      expect(ledger.sourceTokens(HOME), _label).toBeCloseTo(source);
+      expect(ledger.globalTokens(), _label).toBeCloseTo(global);
+      expect(await env.PAIRING.get(`device:${deviceId}`), _label).toBe(planted);
+
+      // Repair the row and a fresh pairing still hands the page the key it needs, which is the
+      // hole the cast used to ship: a 200 that carried no `publicKey`.
+      await poisonDevice(env, deviceId, honest);
+      const answer = await redeem(env, await mint(env, deviceId, deviceCredential));
+      expect(answer.status, _label).toBe(200);
+      const body = (await answer.json()) as Record<string, unknown>;
+      expect(body.publicKey, _label).toBe(honest.publicKey);
+    },
+  );
+
+  it("keeps the row registration wrote readable, and rotated, past the shape check", async () => {
+    const { env } = makeEnv();
+    const { deviceId, deviceCredential } = await register(env);
+    const honest = await honestDeviceRow(env, deviceId);
+
+    // The control for the ten cases above: a real row is not refused by the check that refuses
+    // them, so the hardening costs an honest device nothing.
+    const rotated = await call(env, `/v1/devices/${deviceId}/rotate`, credentialFor(deviceCredential));
+    expect(rotated.status).toBe(200);
+    const { deviceCredential: next } = (await rotated.json()) as { deviceCredential: string };
+
+    // Rebuilding the record at the read is what lets `rotate` be trusted to write it: the row that
+    // comes back carries exactly the four fields, the timestamp registration chose survives, and
+    // the digest is still the shape the read demands.
+    const after = await honestDeviceRow(env, deviceId);
+    expect(Object.keys(after).sort()).toEqual(["capabilities", "createdAt", "credentialHash", "publicKey"]);
+    expect(after.publicKey).toBe(honest.publicKey);
+    expect(after.capabilities).toEqual(honest.capabilities);
+    expect(after.createdAt).toBe(honest.createdAt);
+    expect(after.credentialHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(after.credentialHash).not.toBe(honest.credentialHash);
+
+    expect((await call(env, `/v1/devices/${deviceId}/pair`, credentialFor(deviceCredential))).status).toBe(401);
+    expect((await call(env, `/v1/devices/${deviceId}/pair`, credentialFor(next))).status).toBe(200);
   });
 });
 
