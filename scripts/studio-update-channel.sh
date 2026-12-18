@@ -322,7 +322,7 @@ ask_public() { # <url> <body-dest> <header-dest>
 # body that matches) never sleeps past the floor and still returns on the first probe.
 poll_public() { # <serve|absent> <address> <body-dest> <expected-file>
   local kind="$1" base="$2" dest="$3" expected="$4"
-  local deadline gap left headers freshness tried=0 result=1
+  local deadline gap left headers freshness tried=0 result=1 clamped=0
   # The loop returns `result`, so a run that never entered it must not hand back whatever the
   # last caller left there. Guarded here, where the shape is used, and not only by the operator
   # check at the top of the file: this function is what a probe is, and it refuses to answer for
@@ -359,6 +359,17 @@ poll_public() { # <serve|absent> <address> <body-dest> <expected-file>
     gap="$verify_wait"
     if [ "$kind" = "serve" ] && [ "$CHANNEL_LAST_STATUS" = "200" ] && [ -s "$dest" ]; then
       freshness="$(remaining_freshness "$headers")"
+      # The clamp below is silent unless it bites, and when it bites the read is short: an edge
+      # holding the entry longer than the ceiling is waited out only as far as the ceiling goes, so
+      # the flip lands outside the window and every release on that path is a deterministic false
+      # red. That is not worth failing the read over — the document usually turns up anyway, and a
+      # ceiling is a real bound on the job — but the operator has to be told the ceiling is the
+      # thing to raise, and not left to infer it from a `does not serve it` line. Once per read,
+      # because every probe in a long window would otherwise print the same sentence.
+      if [ -n "$freshness" ] && [ "$freshness" -gt "$verify_max_wait" ] && [ "$clamped" = 0 ]; then
+        clamped=1
+        echo "::warning::$base advertises ${freshness}s of freshness, over the CHANNEL_VERIFY_MAX_WAIT=${verify_max_wait}s this read is capped at; the wait is clamped, so raise that ceiling if this address keeps flipping late" >&2
+      fi
       gap="${freshness:-$verify_max_wait}"
       [ "$gap" -gt "$verify_max_wait" ] && gap="$verify_max_wait"
       [ "$gap" -lt "$verify_wait" ] && gap="$verify_wait"

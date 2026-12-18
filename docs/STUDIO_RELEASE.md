@@ -195,9 +195,18 @@ through the contents API: one commit per changed document, no tag, no release en
 therefore holds versions only — which is the whole reason the channel left the shape it had.
 
 A write is not readable at the public address for as long as the edge caches the path:
-`Cache-Control: max-age=300`, measured 2026-12-18 on this repository, where a document
-rewritten through the contents API was still served in its previous form 186 seconds later
-across 24 probes, and the address flipped at 236 to 248 seconds.
+`Cache-Control: max-age=300`, with no `Age`, where a document rewritten through the contents API
+was still served in its previous form 186 seconds later across 24 probes, and the address flipped
+at 236 to 248 seconds.
+
+Those are one machine's observations on one day, not a property of the service: measured
+2026-12-18 from the maintainer machine against the throwaway `studio-update-dryrun` branch of this
+repository, which is where the transport was exercised end to end. Treat them as the size of the
+window to budget, not as a limit the edge promises.
+
+The same run recorded the other end of the window, on this repository's own channel and with the
+shipped defaults and no override: a `verify` that returned green after 302 seconds, because the
+entry it was waiting on was created near the start of the read.
 
 The cache key is the path, so a cache-bust query does not defeat that wait —
 `studio-update-channel.sh` reads the advertised freshness off the response and waits it out,
@@ -208,6 +217,25 @@ which is what the release's read-back does too:
   outside it, which is how the old once-per-run read lost a flip it had budgeted for.
 - `CHANNEL_VERIFY_TRIES` is the backstop for a clock that stops moving, derived from that ceiling
   and the floor, and it is not the budget.
+- An advertisement longer than that ceiling is clamped to it, and the clamp is said out loud: a
+  `::warning::` names the freshness, the ceiling and `CHANNEL_VERIFY_MAX_WAIT` as the knob to
+  raise. It stays a warning, because the read-back usually lands anyway and a slow edge is not a
+  reason to fail a release — but a silent clamp is how an over-advertising mirror turns into a
+  false red on every warm path.
+
+The longer wait is an operational cost on top of a job ceiling. Both workflows hold the same
+`studio-catalog` group with `cancel-in-progress: false`, so a withdrawal queued behind a publish
+does not start until that job finishes.
+
+A publish that waits out its windows holds the group roughly 15 minutes longer than the probe-count
+budget it replaced: one 450 s window per channel read — the merge step's read-back, the index
+cycle's own `verify`, the self-check's fanned reads — against the ~60 s twelve probes used to spend.
+
+That queue is the feature, not the fault: nothing is cancelled and no run races another's read.
+When a bad version has to come down now, cancel the in-progress publish in the Actions UI — its
+channel writes land in the merge step, before any read-back runs — and the queued withdrawal
+starts on the next tick. Re-publish afterwards if the release was meant to stand; the withdrawal
+itself rolls nothing else back.
 
 Redirects are refused, not followed, so a hop can never hand a probe a body from a host the
 address guard did not check. Measured 2026-12-18, on the throwaway `studio-update-dryrun` branch

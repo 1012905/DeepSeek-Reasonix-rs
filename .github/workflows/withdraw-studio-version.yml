@@ -46,9 +46,16 @@ jobs:
     # runner measured at 15s — 130s counted that way, 165s for the same work priced at the ~7.5x
     # over the 22s of non-waiting steps observed in run 50243627193 that the release ceiling
     # carries. Taking the larger: 450 + 165 = 615s, and then the margin, because the failure this
-    # ceiling can still cause is the one that costs the most: the job is killed wherever it stands,
-    # and killed after `gh release edit` it leaves a demoted release whose catalog row is still
-    # listed as installable, reporting red for work that half-landed. scripts/ci-automation.test.mjs
+    # ceiling can still cause is the one that costs the most. The step order decides which kill
+    # costs what: `gh release edit` demotes, then the index write lands, then the long read-back
+    # runs. A job killed inside that window has already done the two things that matter — the
+    # release is demoted and the catalog row is withdrawn, so clients refuse the version
+    # (`updater/mod.rs` refuses a `withdrawn` entry, `index.rs` never falls back past it), and
+    # `latest.json` is deliberately untouched — so what is missing is the attestation, and the
+    # resume lines the failure path prints re-read those same committed bytes. The gap this ceiling
+    # cannot cover is the short one between the demote and the write, and that is where a demoted
+    # release really is still listed as installable; this change does not widen it.
+    # scripts/ci-automation.test.mjs
     # recomputes the window from the transport's own knobs and requires a quarter of the computed
     # total on top of it, which prices the runner's own scheduling slop as well: 615 x 1.25 =
     # 769s, rounded up to 13 minutes; 25 are declared, because a ceiling that a rerun needs twice

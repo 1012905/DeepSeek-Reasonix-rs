@@ -316,7 +316,7 @@ esac
  * answers from `$SERVE`, and whose ref exists while `ref` is left true.
  */
 function harness(options = {}) {
-  const { ref = true, seed = {}, serve = null, env = {}, defaults = false, ...rest } = options;
+  const { ref = true, seed = {}, serve = null, env = {}, defaults = false, mutate = null, ...rest } = options;
   const root = mkdtempSync(path.join(tmpdir(), "studio-channel-"));
   const commit = path.join(root, "commit");
   const served = path.join(root, "serve");
@@ -364,8 +364,19 @@ function harness(options = {}) {
     ...env,
     ...rest,
   };
+  // `mutate` is how a pin below proves it is reading the transport and not its own hope: the run
+  // executes a copy with one guard taken out, and an unrecognised rewrite is a mutation that
+  // silently did not happen.
+  let script = channelScript;
+  if (mutate !== null) {
+    const text = readFileSync(channelScript, "utf8");
+    const next = mutate(text);
+    assert.notEqual(next, text, "the mutation this run is built to prove did not apply");
+    script = path.join(root, "channel-mutated.sh");
+    writeFileSync(script, next);
+  }
   const run = (args) =>
-    spawnSync("bash", [channelScript, ...args], { encoding: "utf8", env: full, cwd: path.dirname(dir) });
+    spawnSync("bash", [script, ...args], { encoding: "utf8", env: full, cwd: path.dirname(dir) });
   return {
     run,
     upload,
@@ -922,6 +933,44 @@ test("the wait is the freshness the response advertises, not a fixed sleep", () 
   // A window shorter than the floor is not a reason to sleep less than the floor.
   assert.deepEqual(staleWaits({ SERVE_MAXAGE: "0" }).waits, ["1", "1", "1", "1", "1"],
     "max-age=0 bought a sleep shorter than the floor");
+});
+
+// The clamp above is a bound, and a bound that bites in silence is the release-blocking shape of
+// it: an edge holding the entry longer than CHANNEL_VERIFY_MAX_WAIT is waited out only as far as
+// the ceiling goes, so the flip lands outside the window and every release on that path reads red
+// against a channel that is fine. Kept a warning rather than a refusal, because the read-back
+// still usually succeeds and a false green is worse than a slow one.
+test("a clamp that bites on an over-long advertisement is said out loud", () => {
+  const stale = (maxAge, ceiling, extra = {}) => {
+    const setup = harness({
+      seed: { [FILE]: '{"version":"1.0.0-alpha.8"}\n' },
+      serve: { [FILE]: '{"version":"1.0.0-alpha.6"}\n' },
+      CHANNEL_VERIFY_TRIES: "6",
+      CHANNEL_VERIFY_WAIT: "1",
+      CHANNEL_VERIFY_MAX_WAIT: String(ceiling),
+      SERVE_MAXAGE: String(maxAge),
+      ...extra,
+    });
+    const name = stage(setup, '{"version":"1.0.0-alpha.8"}\n');
+    return { run: setup.run(["verify", name, path.join(setup.upload, name)]), setup };
+  };
+  const over = stale(99999, 600);
+  assert.notEqual(over.run.status, 0, "a channel that never caught up was read as a success");
+  assert.match(over.run.stderr, /::warning::.*advertises 99999s of freshness, over the CHANNEL_VERIFY_MAX_WAIT=600s/,
+    "the read clamped an advertisement longer than its ceiling and said nothing about it");
+  assert.match(over.run.stderr, /raise that ceiling/,
+    "the clamp is named without the knob that would lift it");
+  assert.equal(over.run.stderr.split(/\r?\n/).filter((line) => /of freshness, over the/.test(line)).length, 1,
+    "the clamp is printed once per stale probe, so the log buries it");
+  // An advertisement the ceiling already covers is not a clamp, and must not read as one.
+  assert.doesNotMatch(stale(120, 600).run.stderr, /of freshness, over the/,
+    "a freshness inside the ceiling is reported as though the wait were short");
+  // Non-vacuity: guard the sentence out of the transport and the run above goes quiet, which is
+  // exactly the state this test exists to refuse.
+  const quiet = stale(99999, 600, { mutate: (text) => text.replace('[ "$clamped" = 0 ]', '[ "0" = 1 ]') });
+  assert.doesNotMatch(quiet.run.stderr, /of freshness, over the/,
+    "this run's mutation did not silence the warning, so the pin above is not reading the transport");
+  assert.deepEqual(quiet.setup.waits(), ["600"], "silencing the warning changed what the loop waited, so the mutation reached the clamp itself");
 });
 
 // The false red this loop used to guarantee. An edge that advertises `max-age=1` — a misconfigured

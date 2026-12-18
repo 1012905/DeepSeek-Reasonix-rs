@@ -501,8 +501,8 @@ test("the channel read compares the bytes it downloads, in the transport", () =>
   assert.match(loop, /\[ "\$CHANNEL_LAST_STATUS" = "404" \]/, "a stale cached 200 decides the retired-index check on one answer");
   assert.match(text, /never answered, so its absence cannot be confirmed/);
   // The step still names what stopped it, and still hands the comparison file for the catalog.
-  assert.match(step, /::error::\$CHANNEL_BRANCH does not serve the latest\.json this job published for \$TAG/);
-  assert.match(step, /::error::\$CHANNEL_BRANCH does not serve the committed bytes of the rollback index; the merge did not reach the channel/);
+  assert.match(step, /::error::\$CHANNEL_BRANCH does not serve the latest\.json this job published for \$TAG: \$\(cause_of "\$\(status_of latest\)"\)/);
+  assert.match(step, /::error::\$CHANNEL_BRANCH does not serve the committed bytes of the rollback index: \$\(cause_of "\$\(status_of index\)"\)/);
   assert.match(step, /::error::versions\.json must 404/);
   const { launches } = channelReads();
   assert.equal(launches.length, 3, "the self-check does not probe the two documents and the retired name");
@@ -752,6 +752,66 @@ test("the self-check's probe fan-out is executed, and a writer cannot report a g
   });
   assert.equal(leftover.status, 0,
     "the pre-launch clear is not what keeps a stale green record from being read as this run's verdict — without it the step goes green on somebody else's verdict");
+});
+
+// A status value is one observation, not two diagnoses. Each probe below runs through the step's
+// own shell, so what is asserted is the sentence the shell prints for the code the transport
+// recorded — the only way to catch a mapping that names the wrong cause while the YAML and the
+// wording around it stay in place.
+test("the self-check prints the cause its recorded code supports, then the operator's next command", () => {
+  // The case the shipped sentence got backwards: an edge that served the retired document at
+  // length was reported as a transport that refused to ask for it.
+  const served = runSelfCheck({ FAKE_RETIRED: "2" });
+  assert.equal(served.status, 1, `a retired name answered with a body ended the step ${served.status}, not 1: ${served.out}`);
+  assert.match(served.out, /versions\.json must 404 on studio-update: the address answered, and with other bytes/,
+    "a retired name served with a body is not reported as what it was served with");
+  assert.doesNotMatch(served.out, /refused the address|never answered/,
+    `the body-served case is still blamed on the transport: ${served.out}`);
+  // …and its opposite, which that one sentence used to cover for both.
+  const unreachable = runSelfCheck({ FAKE_RETIRED: "1" });
+  assert.match(unreachable.out, /versions\.json must 404 on studio-update: the address never answered the transport/,
+    "an address that never answered is not reported as one that answered");
+  assert.doesNotMatch(unreachable.out, /with other bytes/, "the unreachable case claims a body it never saw");
+  // The two pulls read the same code the same way, and a killed probe is a third cause.
+  assert.match(runSelfCheck({ FAKE_LATEST: "2" }).out,
+    /does not serve the latest\.json this job published for studio-v2\.40\.0: the address answered, and with other bytes/,
+    "the catalog read reports a failure without saying what the address did");
+  assert.match(runSelfCheck({ FAKE_INDEX: "1" }).out,
+    /does not serve the committed bytes of the rollback index: the address never answered the transport/,
+    "the rollback index read reports a failure without saying what the address did");
+  assert.match(runSelfCheck({ FAKE_DIE: "1" }).out,
+    /does not serve the committed bytes of the rollback index: the probe was killed before it recorded/,
+    "a probe that recorded nothing is reported as one that answered");
+  // Non-vacuity: collapse the two arms the way the shipped step used to and the sentence printed
+  // above stops being printable. If this run were green, the pins would be reading YAML, not shell.
+  const collapsed = runSelfCheck({
+    FAKE_RETIRED: "2",
+    mutate: (text) => text.replace(
+      /2\) echo "the address answered, and with other bytes[^"]*"/,
+      "2) echo \"the address never answered the transport's probes\"",
+    ),
+  });
+  assert.doesNotMatch(collapsed.out, /versions\.json must 404 on studio-update: the address answered/,
+    "this run's mutation did not re-create the conflation, so the pins above prove nothing");
+  assert.match(collapsed.out, /versions\.json must 404 on studio-update: the address never answered/,
+    "the mutated step did not print the wrong cause, so this harness is not executing the case arms");
+
+  // The step is the job's last one and the channel is already written, so a red has to carry the
+  // next command rather than only the verdict — and say what that command is not.
+  const failed = runSelfCheck({ FAKE_INDEX: "2" });
+  for (const [pattern, name] of [
+    [/studio-update-channel\.sh exists/, "the branch probe"],
+    [/studio-update-channel\.sh verify latest\.json dist\/latest\.json/, "the catalog re-verify"],
+    [/studio-update-channel\.sh verify studio-versions\.json \S*published\/studio-versions\.json/, "the index re-verify"],
+    [/studio-update-channel\.sh absent \S+versions\.json/, "the retired-name re-probe"],
+    [/gh workflow run withdraw-studio-version\.yml .*-f version=2\.40\.0/, "the withdraw for this version"],
+  ]) assert.match(failed.out, pattern, `a red self-check does not print ${name}`);
+  assert.match(failed.out, /GITHUB_REPOSITORY=1012905\/DeepSeek-Reasonix-rs CHANNEL_BRANCH=studio-update bash scripts\/studio-update-channel\.sh exists/,
+    "the printed re-verify does not carry this run's coordinates, so it cannot be pasted and run");
+  assert.match(failed.out, /republishes the same bytes|rolls nothing back/,
+    "the remediation leaves a rerun looking like a rollback");
+  assert.doesNotMatch(runSelfCheck().out, /withdraw-studio-version\.yml/,
+    "a green self-check prints a withdraw command no operator asked for");
 });
 
 test("the publish job's ceiling covers the propagation window the transport can make it wait", () => {

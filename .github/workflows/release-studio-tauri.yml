@@ -489,21 +489,56 @@ jobs:
             cat "$RUNNER_TEMP/probe-$1.status" 2>/dev/null || printf 'unread\n'
           }
           failed=0
+          # One recorded code, the cause that code supports, and no other. `poll_public` answers 1
+          # when the address never replied and 2 when it replied with something other than what was
+          # asked, and a probe killed before it wrote leaves the `unread` marker standing. The step
+          # used to report every non-zero of the retired probe as the transport refusing the
+          # address, which is false for the commonest case — an edge serving the old document at
+          # length — and sends the operator to the pipeline instead of to the cache. A refusal
+          # raised before the loop also exits 1, so code 1's sentence is a summary: the transport's
+          # own `::error::` line above it is the one that names a guard.
+          cause_of() { # <probe status>
+            case "$1" in
+              1) echo "the address never answered the transport's probes" ;;
+              2) echo "the address answered, and with other bytes than the ones this run published" ;;
+              unread) echo "the probe was killed before it recorded an outcome" ;;
+              *) echo "the transport stopped with exit $1 before it classified the read" ;;
+            esac
+          }
           if [ "$(status_of latest)" != 0 ]; then
-            echo "::error::$CHANNEL_BRANCH does not serve the latest.json this job published for $TAG"
+            echo "::error::$CHANNEL_BRANCH does not serve the latest.json this job published for $TAG: $(cause_of "$(status_of latest)")"
             failed=1
           fi
           if [ "$(status_of index)" != 0 ]; then
-            echo "::error::$CHANNEL_BRANCH does not serve the committed bytes of the rollback index; the merge did not reach the channel"
+            echo "::error::$CHANNEL_BRANCH does not serve the committed bytes of the rollback index: $(cause_of "$(status_of index)")"
             failed=1
           fi
           if [ "$(status_of retired)" != 0 ]; then
-            echo "::error::versions.json must 404 on $CHANNEL_BRANCH; the channel transport refused the address it printed"
+            echo "::error::versions.json must 404 on $CHANNEL_BRANCH: $(cause_of "$(status_of retired)")"
             failed=1
           fi
+          # This is the job's last step and the channel is already mutated, so a red has to carry
+          # the next command rather than only the verdict. The lines below hand this run's own
+          # coordinates back to the transport and to the withdrawal workflow: the first group asks
+          # the public address again, which is cheap once the window has passed and is the only way
+          # to tell a stale cache from a branch that never took the write; the withdraw takes this
+          # version out of the catalog. Neither is an undo — rerunning this publish republishes the
+          # same bytes onto the same channel, and only the withdrawal changes what clients are
+          # offered. The tool is named through a variable for the reason the withdrawal gives for the
+          # same line: a runbook printed after a failure is not a call site, and the propagation
+          # budget test counts this job's reads off those literals.
+          remediate() {
+            local channel_tool=scripts/studio-update-channel.sh
+            echo "::notice::re-verify: GITHUB_REPOSITORY=$GITHUB_REPOSITORY CHANNEL_BRANCH=$CHANNEL_BRANCH bash $channel_tool exists"
+            echo "               GITHUB_REPOSITORY=$GITHUB_REPOSITORY CHANNEL_BRANCH=$CHANNEL_BRANCH bash $channel_tool verify latest.json dist/latest.json"
+            echo "               GITHUB_REPOSITORY=$GITHUB_REPOSITORY CHANNEL_BRANCH=$CHANNEL_BRANCH bash $channel_tool verify studio-versions.json \"$RUNNER_TEMP/published/studio-versions.json\""
+            echo "               GITHUB_REPOSITORY=$GITHUB_REPOSITORY CHANNEL_BRANCH=$CHANNEL_BRANCH bash $channel_tool absent \"$legacy_index\""
+            echo "::notice::withdraw: gh workflow run withdraw-studio-version.yml --ref main -f version=${VERSION#v} -f reason=\"post-publish self-check failed for $TAG\""
+            echo "               rerunning this publish republishes the same bytes; it rolls nothing back."
+          }
           # The gate precedes both validators: a body that never arrived is not a document with
           # a shape problem, and it must not reach the validator as one.
-          if [ "$failed" != 0 ]; then exit 1; fi
+          if [ "$failed" != 0 ]; then remediate; exit 1; fi
           node scripts/validate-studio-update-manifest.mjs "$RUNNER_TEMP/latest.json" "${VERSION#v}"
           node scripts/validate-studio-versions-index.mjs "$RUNNER_TEMP/studio-versions.json" "${VERSION#v}" "$TAG"
           echo "self-check ok: $CHANNEL_BRANCH serves latest.json + studio-versions.json as committed, carrying $VERSION, versions.json=404"

@@ -62,8 +62,10 @@ The edge serving those paths caches each one for the freshness it advertises —
 the path, so a query string is not what gets a client a fresh answer.
 
 A release that overwrites `latest.json` is therefore not served by the public
-address for up to that long (236–248 s were observed); publishing waits the
-window out rather than trying to bust it. A check made inside the window sees
+address for up to that long; publishing waits the window out rather than trying
+to bust it. The 236–248 s figure is a maintainer-machine observation of
+2026-12-18 against the throwaway `studio-update-dryrun` branch, recorded in
+`docs/STUDIO_RELEASE.md`. A check made inside the window sees
 the previous document, which is the same answer the release before this one
 gave.
 
@@ -336,9 +338,10 @@ address a client fetches, so a write GitHub refused or rewrote stops the release
 - `versions.json` on the channel returns `404`.
 - Neither read follows a redirect: the transport asks with `--proto '=https' --max-redirs 0`, and
   it re-checks the address curl reports as effective against the same branch rule, so a hop can
-  never attest to a body this channel's path did not serve. What the read-back waits is the
-  freshness the response advertises, up to a wall-clock allowance, measured 2026-12-18 at
-  `max-age=300` with the address flipping at 236 to 248 seconds.
+  never attest to a body this channel's path did not serve.
+- What the read-back waits is the freshness the response advertises, up to a wall-clock allowance:
+  measured at `max-age=300` with the address flipping at 236 to 248 seconds, in the
+  maintainer-machine series of 2026-12-18 against the throwaway `studio-update-dryrun` branch.
 
 That is what the check proves, and its limit is stated in `docs/STUDIO_RELEASE.md`: it attests that
 the public address serves the bytes this branch held when they were captured, not that nobody wrote
