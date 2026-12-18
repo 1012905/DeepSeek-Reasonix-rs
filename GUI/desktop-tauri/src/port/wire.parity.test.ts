@@ -5,7 +5,7 @@
 // dropped types the manifest still declares, so those witnesses need a deliberate
 // contract reconciliation rather than a restore of the HEAD version of this file.
 import { describe, expect, it } from "vitest";
-import manifestJson from "../../../../core/crates/contract/src/eventwire_manifest.json";
+import manifestJson from "../../../../Core/crates/contract/src/eventwire_manifest.json";
 import * as wire from "./wire";
 
 describe("wire kind-set parity", () => {

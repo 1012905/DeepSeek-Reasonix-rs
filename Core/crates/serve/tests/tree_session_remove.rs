@@ -757,7 +757,7 @@ async fn the_batch_and_acp_delete_paths_stay_unmounted() {
 #[test]
 fn the_guard_codes_are_the_ones_the_shell_already_phrases() {
     let ts = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../gui/desktop-tauri/src/i18n/kernel.ts");
+        .join("../../../GUI/desktop-tauri/src/i18n/kernel.ts");
     let map = std::fs::read_to_string(&ts).expect("read the shell's kernel reason map");
     for code in [
         reasonix_serve::refuse::SESSION_STILL_WRITING,

@@ -1,7 +1,7 @@
 name: "Reasonix CodeQL"
 
 # The imported terminal tree is mirrored, not authored, here: `xtask`'s lint
-# universe already declines it for the same reason (`tui/rikka/` in
+# universe already declines it for the same reason (`TUI/rikka/` in
 # `xtask/src/lint/rules.rs`). Its companion tooling under `tools/` reaches no
 # artifact at all; the `crates/` and `adapters/` inside the tree do ship, and
 # this repository has no standing to rewrite them — an edit here diverges the
@@ -12,7 +12,7 @@ name: "Reasonix CodeQL"
 # verdict from this repository. The terminal line's own gates still run here —
 # format, clippy with `-D warnings`, tests, the tree's xtask gates,
 # `agent-tui --smoke`, and the three adapter builds — and everything this
-# repository writes (`core/`, `gui/`, `scripts/`, `xtask/`) stays scanned.
+# repository writes (`Core/`, `GUI/`, `scripts/`, `xtask/`) stays scanned.
 # Tracked as B22 in docs/blockers.md.
 paths-ignore:
-  - "tui/rikka/**"
+  - "TUI/rikka/**"

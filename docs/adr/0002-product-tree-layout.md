@@ -9,7 +9,7 @@ reviewed: 2026-12-10
 
 - Status: accepted
 - Date: 2026-12-10
-- Superseded in part: the `tui/` row is superseded by ADR 0003.
+- Superseded in part: the `TUI/` row is superseded by ADR 0003.
 
 ## Context
 
@@ -38,9 +38,9 @@ manifest. The three product trees are:
 
 | Tree | Contents |
 | --- | --- |
-| `core/` | The 17 kernel library crates under `core/crates/`, and the `reasonix` CLI binary under `core/apps/reasonix`. |
-| `gui/` | The Tauri shell and its Vue SPA at `gui/desktop-tauri/`, plus `gui/apps/reasonix-studio-host` and `gui/apps/reasonix-studio-bootstrap`. |
-| `tui/` | The submodule pinned to the terminal product's own repository. Unchanged by this ADR; see `docs/RIKKA_TUI.md`. |
+| `Core/` | The 17 kernel library crates under `Core/crates/`, and the `reasonix` CLI binary under `Core/apps/reasonix`. |
+| `GUI/` | The Tauri shell and its Vue SPA at `GUI/desktop-tauri/`, plus `GUI/apps/reasonix-studio-host` and `GUI/apps/reasonix-studio-bootstrap`. |
+| `TUI/` | The submodule pinned to the terminal product's own repository. Unchanged by this ADR; see `docs/RIKKA_TUI.md`. |
 
 Every moved path gained exactly one directory level, so every relative path
 that escaped a crate directory to reach the repository root gained one `..`.
@@ -55,17 +55,17 @@ lowered to accommodate the move.
 
 | Artefact | Re-keyed to |
 | --- | --- |
-| `xtask/src/manifest.rs` member discovery | `core/crates`, `core/apps`, `gui/apps` |
-| `xtask/src/panic_stats.rs`, `xtask/src/lint/rust.rs` `RUST_PREFIXES` | `core/crates/`, `core/apps/`, `gui/apps/`, `gui/desktop-tauri/src-tauri/` |
-| `xtask/src/ports.rs` `HOST_DIR` / `FRONTEND_DIR` | `core/crates/serve/src`, `gui/desktop-tauri/src/port` |
-| `xtask/src/release.rs` `TAURI_CONF` | `gui/desktop-tauri/src-tauri/tauri.conf.json` |
-| `xtask/src/lint/rules.rs` `STYLES_DIR`, `SIZE_EXEMPT_PREFIXES` | `gui/desktop-tauri/src/styles`, `gui/desktop-tauri/src/i18n/` |
-| `xtask/src/lint/wireparity_table.rs` pair table | `core/crates/...`, `gui/desktop-tauri/src/...` |
-| `xtask/lint-baseline.json` `files` keys | `core/crates/...` |
-| `xtask/coverage-baseline.json` `path` values | `core/crates/...` |
-| `.github/labeler.yml`, `.github/dependabot.yml`, `.github/workflows/*` | `core/...`, `gui/...` |
-| `.gitignore` build-artifact rules | `core/crates/*/target/`, `gui/desktop-tauri/...` |
-| `REASONIX.md` sensitive-area declarations | `core/crates/safety/**`, `core/crates/platform/**`, `core/crates/ext/src/mcp/**`, `core/crates/serve/src/**`, `core/crates/agent/src/approval/**` |
+| `xtask/src/manifest.rs` member discovery | `Core/crates`, `Core/apps`, `GUI/apps` |
+| `xtask/src/panic_stats.rs`, `xtask/src/lint/rust.rs` `RUST_PREFIXES` | `Core/crates/`, `Core/apps/`, `GUI/apps/`, `GUI/desktop-tauri/src-tauri/` |
+| `xtask/src/ports.rs` `HOST_DIR` / `FRONTEND_DIR` | `Core/crates/serve/src`, `GUI/desktop-tauri/src/port` |
+| `xtask/src/release.rs` `TAURI_CONF` | `GUI/desktop-tauri/src-tauri/tauri.conf.json` |
+| `xtask/src/lint/rules.rs` `STYLES_DIR`, `SIZE_EXEMPT_PREFIXES` | `GUI/desktop-tauri/src/styles`, `GUI/desktop-tauri/src/i18n/` |
+| `xtask/src/lint/wireparity_table.rs` pair table | `Core/crates/...`, `GUI/desktop-tauri/src/...` |
+| `xtask/lint-baseline.json` `files` keys | `Core/crates/...` |
+| `xtask/coverage-baseline.json` `path` values | `Core/crates/...` |
+| `.github/labeler.yml`, `.github/dependabot.yml`, `.github/workflows/*` | `Core/...`, `GUI/...` |
+| `.gitignore` build-artifact rules | `Core/crates/*/target/`, `GUI/desktop-tauri/...` |
+| `REASONIX.md` sensitive-area declarations | `Core/crates/safety/**`, `Core/crates/platform/**`, `Core/crates/ext/src/mcp/**`, `Core/crates/serve/src/**`, `Core/crates/agent/src/approval/**` |
 
 The `crates` key in `xtask/coverage-baseline.json` is a JSON key the gate
 splits on, not a path, and it was left alone; only the `path` values moved.
@@ -77,7 +77,7 @@ Re-run after the move: `cargo fmt --all --check`, `cargo clippy --workspace
 Also re-run: `cargo xtask ports`, `cargo xtask release`, `cargo xtask coverage
 --check`, `cargo deny check`, and the Tauri shell's own `pnpm typecheck`,
 `pnpm test` and `cargo test --manifest-path
-gui/desktop-tauri/src-tauri/Cargo.toml`.
+GUI/desktop-tauri/src-tauri/Cargo.toml`.
 
 ## Deliberately left holding the old paths
 
@@ -103,7 +103,7 @@ rule would fail for matching nothing.
 
 - A reader can place any path by its first segment, and the crate direction
   graph in ADR 0001 is untouched by the move.
-- `gui/desktop-tauri` remains its own npm and Cargo root and stays excluded
+- `GUI/desktop-tauri` remains its own npm and Cargo root and stays excluded
   from the kernel workspace; only its location changed.
 - The path-keyed gates now key on the new prefixes, so a future move of a
   product tree has to re-key the same table again.

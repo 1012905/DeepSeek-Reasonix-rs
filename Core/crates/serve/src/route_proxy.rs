@@ -2,7 +2,7 @@
 //! ROUTE-033).
 //!
 //! The dev server proxies a declared list of path prefixes (`ROUTES` in
-//! `gui/desktop-tauri/vite.config.ts`) to a running kernel and answers everything
+//! `GUI/desktop-tauri/vite.config.ts`) to a running kernel and answers everything
 //! else with the SPA shell. A kernel route missing from that list therefore
 //! answers HTML where JSON belongs — indistinguishable from a broken endpoint,
 //! and only in `vite dev`, so tests and production stay green while the thing
@@ -230,13 +230,13 @@ mod tests {
         path == "/" || path.starts_with("/assets/")
     }
 
-    /// Reads the `ROUTES` prefix list from `gui/desktop-tauri/vite.config.ts`, the
+    /// Reads the `ROUTES` prefix list from `GUI/desktop-tauri/vite.config.ts`, the
     /// Vue/Tauri port of the Studio client. Fails closed: a missing config or
     /// an empty list means this guard is watching nothing, not that there are
     /// no routes to check.
     fn proxy_prefixes() -> Vec<String> {
         let config = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../gui/desktop-tauri/vite.config.ts");
+            .join("../../../GUI/desktop-tauri/vite.config.ts");
         let body = std::fs::read_to_string(&config)
             .unwrap_or_else(|err| panic!("route proxy config {}: {err}", config.display()));
 

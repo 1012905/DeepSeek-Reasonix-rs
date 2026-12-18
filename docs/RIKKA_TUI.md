@@ -9,15 +9,15 @@ reviewed: 2026-12-18
 
 ## Purpose
 
-`tui/` is an ordinary directory of this repository and holds the terminal
-interaction set in two forms. `tui/` itself is the unpacked ReasonixTUI v0.1.3
+`TUI/` is an ordinary directory of this repository and holds the terminal
+interaction set in two forms. `TUI/` itself is the unpacked ReasonixTUI v0.1.3
 Windows distribution: prebuilt executables, two launch scripts, configuration
-examples, and a bundled Windows Terminal under `t/`. `tui/rikka/` is that
+examples, and a bundled Windows Terminal under `t/`. `TUI/rikka/` is that
 product's own source, imported as an independent Cargo workspace.
 
 The terminal frontend and the desktop frontend are two independent interaction
 sets over one kernel. Neither is a layer of the other; each reaches the kernel
-and neither reaches the other. `gui/` is the desktop set, `core/` is the kernel.
+and neither reaches the other. `GUI/` is the desktop set, `Core/` is the kernel.
 
 Until ADR 0003 this path was a git submodule pinned to the terminal product's
 own repository, `https://gitee.com/rikkarikka/rikka-tui.git` at commit
@@ -27,25 +27,25 @@ now here as files, still without upstream history.
 
 ## Reference
 
-### The vendored distribution (`tui/`)
+### The vendored distribution (`TUI/`)
 
 | Fact | Value |
 | --- | --- |
-| Path | `tui/` |
+| Path | `TUI/` |
 | Source | `ReasonixTUI_v0.1.3.zip`, unpacked verbatim |
 | Size | 70 files, about 146 MB |
 | Kernel binaries | `reasonix-rs.exe`, `reasonix-studio-host.exe` |
 | Terminal product | `agent-tui.exe`, `reasonix-adapter.exe`, built upstream |
-| Other binaries | `acp2rsjp.exe`, `switch-model.exe`; no source for either lives at `tui/` |
+| Other binaries | `acp2rsjp.exe`, `switch-model.exe`; no source for either lives at `TUI/` |
 | Launchers | two `.cmd` scripts, one per launch mode |
 | Configuration examples | `.env.example`, `config.toml.example`, `reasonix-rs.toml` |
 | Bundled terminal | `t/`, Microsoft Windows Terminal, with its own `t/NOTICE.html` |
 
-### The imported source (`tui/rikka/`)
+### The imported source (`TUI/rikka/`)
 
 | Fact | Value |
 | --- | --- |
-| Path | `tui/rikka/` |
+| Path | `TUI/rikka/` |
 | Upstream | `https://gitee.com/rikkarikka/rikka-tui`, public, MIT, Rust |
 | Pin | commit `6151e4ce07d16e712e8d072c326091e1dd4ea16a`, 2026-12-17 |
 | Shape | snapshot import, no upstream history, no submodule, no remote |
@@ -54,7 +54,7 @@ now here as files, still without upstream history.
 | Edition | `edition = "2024"`, `rust-version = "1.92"`, `license = "MIT"` |
 | Version line | `[workspace.package] version = "1.0.0-alpha.1"`; the kernel and desktop line is `1.0.0-alpha.6` |
 | Sub-workspaces | `adapters/` and the `tools/` trees keep their own manifests and lock files, unversioned here |
-| Licence | `tui/rikka/LICENSE`, upstream's MIT text as shipped; attribution in `NOTICE` |
+| Licence | `TUI/rikka/LICENSE`, upstream's MIT text as shipped; attribution in `NOTICE` |
 
 ### The release line (`tui-v*`)
 
@@ -62,8 +62,8 @@ now here as files, still without upstream history.
 | --- | --- |
 | Tag | `tui-v<version>`, opened by `tui-v1.0.0-alpha.1` |
 | Notes | `release-notes/tui/<version>.md`, one file per release |
-| Gate | `cargo xtask release` holds this line's manifest and note beside the three `gui/desktop-tauri` mirrors |
-| CI | `.github/workflows/tui.yml` on `tui/rikka/**` changes: fmt, clippy, tests, the imported tree's own xtask gates, `agent-tui --smoke`, and the three adapters |
+| Gate | `cargo xtask release` holds this line's manifest and note beside the three `GUI/desktop-tauri` mirrors |
+| CI | `.github/workflows/tui.yml` on `TUI/rikka/**` changes: fmt, clippy, tests, the imported tree's own xtask gates, `agent-tui --smoke`, and the three adapters |
 | Build | `.github/workflows/release-tui.yml` on tag: `x86_64-pc-windows-msvc` (static CRT) and `x86_64-unknown-linux-gnu` |
 | Assets | `ReasonixTUI-<version>-<target>.zip` / `.tar.gz` with a `.sha256` sidecar, assembled by `scripts/tui-dist.py` |
 | No catalog | The terminal frontend has no self-updating client, so the release page is the channel and the sidecar is the integrity check; `latest.json` stays a Studio asset |
@@ -71,27 +71,27 @@ now here as files, still without upstream history.
 
 ## Boundaries
 
-1. Nothing here builds `tui/`. Neither the distribution nor `tui/rikka/` is a
+1. Nothing here builds `TUI/`. Neither the distribution nor `TUI/rikka/` is a
    Cargo workspace member of the kernel, no kernel crate reads either, and every
    binary in the distribution was built elsewhere.
 2. `cargo metadata --no-deps` at the repository root returns the same 21 kernel
-   packages with `tui/rikka/` on disk as without it, so `tui/rikka/` cannot enter
+   packages with `TUI/rikka/` on disk as without it, so `TUI/rikka/` cannot enter
    the kernel `Cargo.lock`. `cargo xtask deps --check` and `deny.toml` scope to
    the kernel workspace and never reach it.
 3. `cargo xtask lint` is the exception and is recorded rather than hidden: it
    walks tracked paths by extension, so it would read imported `.md` and `.ts`
-   files. `tui/rikka/` is therefore named in `FOREIGN_TREES` in
+   files. `TUI/rikka/` is therefore named in `FOREIGN_TREES` in
    `xtask/src/lint/rules.rs` and leaves the lint universe; ADR 0004 carries the
    measured counts behind that decision.
-4. `core/crates/tui` (`reasonix-tui`) is a different thing: the kernel's own
-   terminal frontend. Nothing under `tui/` fills it, and `tui/rikka/` does not
+4. `Core/crates/tui` (`reasonix-tui`) is a different thing: the kernel's own
+   terminal frontend. Nothing under `TUI/` fills it, and `TUI/rikka/` does not
    depend on it.
 5. The distribution is Windows-only. Its `.exe` files and its bundled terminal do
-   not run on macOS or Linux. `tui/rikka/` is source and is not limited that way.
+   not run on macOS or Linux. `TUI/rikka/` is source and is not limited that way.
 6. The import is verbatim, so the tree carries what upstream carries, including
    upstream's `.gitattributes`, `.gitignore` and four `.github/workflows/*.yml`
    files. Those workflows are inert here: GitHub reads workflows only from the
    repository root. Upstream's `.gitattributes` governs line endings under
-   `tui/rikka/` — see ADR 0004.
+   `TUI/rikka/` — see ADR 0004.
 7. Re-pinning is a future import of a new upstream commit, not
    `git submodule update`. `docs/adr/0004-tui-source-import.md` is the record.

@@ -42,8 +42,8 @@
 
 # Product trees (docs/adr/0002). They carry the default pair for now: the move
 # named the trees, it did not decide who answers for each one.
-# `/tui/` carries a trailing slash since ADR 0003: the path is a directory
+# `/TUI/` carries a trailing slash since ADR 0003: the path is a directory
 # holding a vendored distribution, no longer a submodule gitlink.
-/core/                                    @esengine @SivanCola
-/gui/                                     @esengine @SivanCola
-/tui/                                     @esengine @SivanCola
+/Core/                                    @esengine @SivanCola
+/GUI/                                     @esengine @SivanCola
+/TUI/                                     @esengine @SivanCola

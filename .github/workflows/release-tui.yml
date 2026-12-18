@@ -2,7 +2,7 @@ name: Release TUI
 run-name: Release TUI ${{ github.ref_name }}
 
 # The terminal line's release: a tui-v* tag builds the imported workspace at
-# tui/rikka plus its three adapters on Windows and Linux, packages each side as
+# TUI/rikka plus its three adapters on Windows and Linux, packages each side as
 # one archive with a sha256 sidecar, and publishes them on the release with the
 # note from release-notes/tui/<version>.md. There is no updater catalog here: the
 # terminal frontend has no self-updating client, so the release page is the
@@ -76,9 +76,9 @@ jobs:
           VERSION: ${{ steps.release.outputs.version }}
         run: |
           set -euo pipefail
-          got="$(git show "$SHA:tui/rikka/Cargo.toml" | sed -n '/^\[workspace.package\]/,/^\[/p' | sed -n 's/^version = "\([^"]*\)".*/\1/p' | head -1)"
+          got="$(git show "$SHA:TUI/rikka/Cargo.toml" | sed -n '/^\[workspace.package\]/,/^\[/p' | sed -n 's/^version = "\([^"]*\)".*/\1/p' | head -1)"
           if [ "$got" != "${VERSION#v}" ]; then
-            echo "::error::tui/rikka/Cargo.toml version ($got) does not match the release tag (${VERSION#v})"
+            echo "::error::TUI/rikka/Cargo.toml version ($got) does not match the release tag (${VERSION#v})"
             exit 1
           fi
 
@@ -142,7 +142,7 @@ jobs:
       # The opencode adapter is npm-built and ships its production dependencies,
       # so the archive starts without a build step on the user's machine.
       - name: Build the opencode adapter
-        working-directory: tui/rikka/adapters/opencode-adapter
+        working-directory: TUI/rikka/adapters/opencode-adapter
         run: |
           set -euo pipefail
           npm ci
@@ -152,8 +152,8 @@ jobs:
       - name: Build the Rust adapters
         run: |
           set -euo pipefail
-          cargo build --release --locked --target "$TARGET" --manifest-path tui/rikka/adapters/acp2rsjp/Cargo.toml
-          cargo build --release --locked --target "$TARGET" --manifest-path tui/rikka/adapters/reasonix-adapter/Cargo.toml
+          cargo build --release --locked --target "$TARGET" --manifest-path TUI/rikka/adapters/acp2rsjp/Cargo.toml
+          cargo build --release --locked --target "$TARGET" --manifest-path TUI/rikka/adapters/reasonix-adapter/Cargo.toml
 
       # No PGO here, unlike upstream's release recipe: that training run drives an
       # interactive terminal, so a profile collected on a runner would not be the
@@ -162,7 +162,7 @@ jobs:
       - name: Build the terminal
         run: |
           set -euo pipefail
-          cargo build --release --locked --target "$TARGET" --manifest-path tui/rikka/Cargo.toml -p agent-tui
+          cargo build --release --locked --target "$TARGET" --manifest-path TUI/rikka/Cargo.toml -p agent-tui
 
       - name: Smoke the release binary
         run: |
@@ -171,7 +171,7 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then
             exe=".exe"
           fi
-          bin="tui/rikka/target/$TARGET/release/agent-tui$exe"
+          bin="TUI/rikka/target/$TARGET/release/agent-tui$exe"
           out="$("$bin" --version)"
           echo "agent-tui --version: $out"
           case "$out" in

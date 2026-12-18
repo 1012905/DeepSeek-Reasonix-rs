@@ -5,14 +5,14 @@ status: active
 reviewed: 2026-12-12
 ---
 
-# ADR 0003 — `tui/` holds a vendored binary distribution
+# ADR 0003 — `TUI/` holds a vendored binary distribution
 
 - Status: accepted
 - Date: 2026-12-12
 
 ## Context
 
-ADR 0002 recorded `tui/` as a submodule pinned to the terminal product's own
+ADR 0002 recorded `TUI/` as a submodule pinned to the terminal product's own
 repository, and `docs/RIKKA_TUI.md` described how to fetch and re-pin it.
 
 No gate read that submodule: the kernel workspace, `cargo xtask deps --check`,
@@ -26,11 +26,11 @@ Windows Terminal.
 
 ## Decision
 
-`tui/` becomes an ordinary directory of this repository and holds that
+`TUI/` becomes an ordinary directory of this repository and holds that
 distribution, unpacked verbatim. The submodule gitlink and `.gitmodules` are
 removed, and `docs/RIKKA_TUI.md` describes what the directory contains.
 
-Nothing builds, lints or tests `tui/`. It is not a Cargo workspace member and
+Nothing builds, lints or tests `TUI/`. It is not a Cargo workspace member and
 no kernel crate reads it.
 
 ## Consequences
@@ -43,7 +43,7 @@ no kernel crate reads it.
 - The terminal product's own repository is no longer referenced from here. A
   future re-pin is a new decision, not a `git submodule update`.
 - The distribution bundles third-party binaries. Microsoft Windows Terminal
-  keeps its notice at `tui/t/NOTICE.html`, and the terminal product is
+  keeps its notice at `TUI/t/NOTICE.html`, and the terminal product is
   redistributed here as a binary only.
-- ADR 0002's `tui/` row is superseded by this ADR; the rest of ADR 0002
+- ADR 0002's `TUI/` row is superseded by this ADR; the rest of ADR 0002
   stands.

@@ -228,16 +228,16 @@ mod tests {
 
     fn sample_lcov() -> &'static str {
         "\
-SF:/repo/core/crates/safety/src/sandbox.rs
+SF:/repo/Core/crates/safety/src/sandbox.rs
 DA:1,1
 DA:2,0
 DA:3,1
 end_of_record
-SF:/repo/core/crates/platform/src/config.rs
+SF:/repo/Core/crates/platform/src/config.rs
 DA:1,1
 DA:2,1
 end_of_record
-SF:/repo/core/crates/ext/src/adapters.rs
+SF:/repo/Core/crates/ext/src/adapters.rs
 DA:1,0
 end_of_record"
     }
@@ -246,7 +246,7 @@ end_of_record"
     fn parse_lcov_counts_hits_per_file() {
         let files = parse_lcov(sample_lcov());
         let safety = files
-            .get("/repo/core/crates/safety/src/sandbox.rs")
+            .get("/repo/Core/crates/safety/src/sandbox.rs")
             .unwrap();
         assert_eq!(safety.total, 3);
         assert_eq!(safety.covered, 2);
@@ -256,7 +256,7 @@ end_of_record"
     #[test]
     fn aggregate_groups_by_subtree() {
         let files = parse_lcov(sample_lcov());
-        let platform = aggregate(&files, "core/crates/platform/src");
+        let platform = aggregate(&files, "Core/crates/platform/src");
         assert_eq!(platform.total, 2);
         assert_eq!(platform.covered, 2);
     }
@@ -267,14 +267,14 @@ end_of_record"
         baseline.insert(
             "reasonix-safety".to_string(),
             BaselineEntry {
-                path: "core/crates/safety/src".to_string(),
+                path: "Core/crates/safety/src".to_string(),
                 line_pct: 90.0,
             },
         );
         baseline.insert(
             "reasonix-platform".to_string(),
             BaselineEntry {
-                path: "core/crates/platform/src".to_string(),
+                path: "Core/crates/platform/src".to_string(),
                 line_pct: 50.0,
             },
         );
@@ -290,7 +290,7 @@ end_of_record"
         baseline.insert(
             "reasonix-ext".to_string(),
             BaselineEntry {
-                path: "core/crates/ext/src".to_string(),
+                path: "Core/crates/ext/src".to_string(),
                 line_pct: 50.0,
             },
         );

@@ -1,4 +1,4 @@
-import definitions from "../../../../core/crates/contract/src/agentcomposition/builtins.json";
+import definitions from "../../../../Core/crates/contract/src/agentcomposition/builtins.json";
 
 export type CompositionKind = "tools" | "skills" | "mcp" | "extensions" | "hooks" | "commands";
 export interface CompositionModule { id: string; parameters?: Record<string, unknown>; optional?: boolean }

@@ -11,7 +11,7 @@ use super::Finding;
 use super::wireparity::{self, PairView};
 use super::wireparity_table;
 
-const STYLES_DIR: &str = "gui/desktop-tauri/src/styles";
+const STYLES_DIR: &str = "GUI/desktop-tauri/src/styles";
 const CODEOWNERS_PATH: &str = ".github/CODEOWNERS";
 /// Prose budget in columns; a CJK character counts as two.
 const PROSE_WIDTH: usize = 500;
@@ -24,11 +24,11 @@ const MAX_FILE_LINES: usize = 1000;
 /// Translation tables are data, not code: they gain one entry per UI string, so
 /// a ceiling there fires on every new label without pointing at anything worth
 /// splitting.
-const SIZE_EXEMPT_PREFIXES: [&str; 1] = ["gui/desktop-tauri/src/i18n/"];
+const SIZE_EXEMPT_PREFIXES: [&str; 1] = ["GUI/desktop-tauri/src/i18n/"];
 /// Source imported from another product's own repository. Its prose headers,
 /// file lengths and Rust style follow that repository, so the ratchet here has
 /// no standing to report them.
-const FOREIGN_TREES: [&str; 1] = ["tui/rikka/"];
+const FOREIGN_TREES: [&str; 1] = ["TUI/rikka/"];
 const TRANSLATED_DOCS: [&str; 3] = [
     "README.zh-CN.md",
     "docs/GUIDE.zh-CN.md",
@@ -994,10 +994,10 @@ mod tests {
     fn an_imported_tree_leaves_the_lint_universe() {
         // A foreign workspace arrives under its own standards, while a path that
         // merely shares its parent directory stays answerable to the ratchet.
-        assert!(is_foreign_tree("tui/rikka/docs/architecture.md"));
-        assert!(is_foreign_tree("tui/rikka/crates/app/src/lib.rs"));
-        assert!(!is_foreign_tree("tui/launch/README.md"));
-        assert!(!is_foreign_tree("core/crates/serve/src/lib.rs"));
+        assert!(is_foreign_tree("TUI/rikka/docs/architecture.md"));
+        assert!(is_foreign_tree("TUI/rikka/crates/app/src/lib.rs"));
+        assert!(!is_foreign_tree("TUI/launch/README.md"));
+        assert!(!is_foreign_tree("Core/crates/serve/src/lib.rs"));
         assert!(!is_foreign_tree("docs/parity/LEDGER.md"));
     }
 

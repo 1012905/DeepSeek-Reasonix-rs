@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { initialState, reduce, type Item, type SessionEvent } from "./session";
-import rust from "../../../../core/crates/contract/src/eventwire/vocab.rs?raw";
+import rust from "../../../../Core/crates/contract/src/eventwire/vocab.rs?raw";
 import { SUBAGENT_PROGRESS_PREFIX } from "./fold";
 import { railOf } from "../ui/panels/derive";
 

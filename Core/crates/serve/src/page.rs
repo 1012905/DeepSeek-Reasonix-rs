@@ -68,7 +68,7 @@ pub fn find_page(dir: Option<&Path>) -> Result<Option<PathBuf>, FindPageError> {
     if let Some(page) = page_beside(&exe) {
         return Ok(Some(page));
     }
-    for candidate in ["../gui/desktop-tauri/dist", "gui/desktop-tauri/dist"] {
+    for candidate in ["../GUI/desktop-tauri/dist", "GUI/desktop-tauri/dist"] {
         if has_index(Path::new(candidate)) {
             return Ok(Some(PathBuf::from(candidate)));
         }
