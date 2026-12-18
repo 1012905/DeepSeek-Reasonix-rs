@@ -31,7 +31,26 @@ jobs:
   withdraw:
     name: ${{ inputs.restore && 'restore' || 'withdraw' }} ${{ inputs.version }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # One ceiling for both arms, and the same arithmetic the release's `publish` job carries. The
+    # read-modify-write reaches the public address once — `studio-versions-index.sh` verifies
+    # through it, and the two index calls in the step below are the arms of one `if`, so a run
+    # takes one of them — and a warm path is then waited out at the transport's shipped budget: 12
+    # probes bounded at 30s, one adaptive wait capped at 330s, the 5s floor between the rest, i.e.
+    # one 740s window.
+    #
+    # Everything that is not that window: the 18 `gh` round trips the worst run can make (the
+    # release demote, the branch probe, the index fetch, three publish attempts of three calls
+    # each, the read-back fetch) at 5s apiece against the ~0.5s measured on this API, the two 5s
+    # sleeps a refused write costs, the validators, and the setup and checkout this repository's
+    # runner measured at 15s — 130s counted that way, 165s for the same work priced at the ~7.5x
+    # over the 22s of non-waiting steps observed in run 50243627193 that the release ceiling
+    # carries. Taking the larger: 740 + 165 = 905s, hence 16 minutes.
+    #
+    # scripts/ci-automation.test.mjs recomputes the window from the transport's own knobs and goes
+    # red when a ceiling stops covering it. Here that matters more than anywhere else in this file:
+    # a withdrawal that dies inside its own ceiling leaves the bad release listed as installable,
+    # which is the one outcome this workflow exists to prevent.
+    timeout-minutes: 16
     environment: studio-release
     permissions:
       contents: write

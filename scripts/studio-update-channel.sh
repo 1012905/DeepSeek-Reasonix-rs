@@ -252,7 +252,7 @@ case "$mode" in
 esac
 
 # Absence is decided from the response's status line, never from the prose a failed
-# request prints. Measured against this repository with gh 2.104 (2026-12-23):
+# request prints. Measured against this repository with gh 2.104 (2026-12-18):
 # `gh api -i` writes `HTTP/2.0 404 Not Found` as the first line of stdout for an error
 # response too, `--silent` drops the body and keeps that line, and `--jq` is IGNORED on
 # an error body, which is why this reads a status line rather than a field. A request

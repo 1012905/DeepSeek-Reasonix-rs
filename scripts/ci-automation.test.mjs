@@ -588,6 +588,149 @@ test("the publish job's ceiling covers the propagation window the transport can 
   assert.deepEqual(others, { resolve: 10, build: 60 }, "a job that reads no channel document moved its ceiling for this wait");
 });
 
+// Every job that can make the transport wait, and what one execution of it can spend. The release
+// job was budgeted first above; the operator-facing path that reaches the same read was left at the
+// ceiling it had when a probe slept five seconds. The same arithmetic binds both, and here it
+// matters more, not less: a withdrawal that dies inside its own ceiling leaves the bad release
+// listed as installable, which is the one outcome that workflow exists to prevent.
+//
+// Nothing here is remembered from the workflows. The windows are recomputed from the transport's
+// shipped knobs every run, the call sites the table states are re-read from the job's own code, and
+// the set of reaching jobs is discovered across `.github/workflows/`, so a new caller of the
+// channel read has to be budgeted before it can merge.
+//
+//   `polls`    the job's own literal `studio-update-channel.sh verify|pull|absent` call sites.
+//   `index`    the index cycles one run can reach. Each carries `publish_next`'s read-back, and
+//              how many that is comes out of studio-versions-index.sh below, not out of here.
+//   `fan`      one propagation window for a fan-out issued through the transport helper: the whole
+//              point of backgrounding those reads is that they share a window, and the test above
+//              is what proves they are still backgrounded and still joined after the last launch.
+//   `headroom` the job's non-waiting work. Release: the 45 the ceiling carries over the three
+//              windows, against the 64s of non-waiting steps the same job measured end to end in
+//              run 50243627193. Withdraw: 22s of equivalent steps there — setup and checkout 15s,
+//              the catalog write 2s, the index cycle 2s, the self-check 1s, the notes render 2s —
+//              taken at the same ~7.5x margin, which also covers the 18 `gh` round trips the worst
+//              run can make at 5s apiece (measured ~0.5s against this API) and the write retry's
+//              two 5s sleeps.
+//   `ceiling`  the shipped `timeout-minutes`, pinned whole so a quiet trim goes red.
+const CHANNEL_WAITERS = [
+  {
+    workflow: "release-studio-tauri", job: "publish",
+    polls: 1, indexSites: 1, index: 1, fan: 1,
+    headroom: 480, ceiling: 45,
+  },
+  {
+    workflow: "withdraw-studio-version", job: "withdraw",
+    polls: 0, indexSites: 2, index: 1, fan: 0,
+    headroom: 165, ceiling: 16,
+  },
+];
+
+const jobIds = (text) =>
+  [...text.slice(text.search(/^jobs:$/m)).matchAll(/^ {2}([a-z][\w-]*):$/gm)].map((m) => m[1]);
+const workflowNames = () =>
+  readdirSync(new URL("../.github/workflows/", import.meta.url))
+    .filter((entry) => entry.endsWith(".yml"))
+    .map((entry) => entry.replace(/\.yml$/, ""));
+// Which channel reads a job's code can make, counted on the lines the runner executes: a remark
+// that quotes `studio-update-channel.sh verify` buys no window for anybody.
+const channelCallSites = (body) => ({
+  polls: (body.match(/studio-update-channel\.sh (verify|pull|absent) /g) ?? []).length,
+  fan: (body.match(/studio-update-channel\.sh "\$@"/g) ?? []).length,
+  indexSites: (body.match(/studio-versions-index\.sh (merge|withdraw|restore) /g) ?? []).length,
+});
+const channelReachingJobs = () => {
+  const found = [];
+  for (const name of workflowNames()) {
+    const text = workflow(name);
+    for (const id of jobIds(text)) {
+      const sites = channelCallSites(code(job(text, id)));
+      if (sites.polls + sites.fan + sites.indexSites > 0) found.push({ name, id, sites });
+    }
+  }
+  return found;
+};
+
+test("every job that reaches the channel read is covered by the transport's worst case", () => {
+  const budget = transportBudget();
+  const indexScript = readFileSync(new URL("../scripts/studio-versions-index.sh", import.meta.url), "utf8");
+  // The index cycle the release and the withdrawal both drive: one public read-back per run.
+  const indexWindows = (code(indexScript).match(/channel_script" verify /g) ?? []).length;
+  assert.equal(indexWindows, 1, "an index cycle no longer reads the public address back exactly once");
+
+  const reached = channelReachingJobs();
+  assert.deepEqual(
+    reached.map((read) => `${read.name}#${read.id}`).sort(),
+    CHANNEL_WAITERS.map((entry) => `${entry.workflow}#${entry.job}`).sort(),
+    "the jobs that can reach the channel read are not the jobs budgeted in CHANNEL_WAITERS",
+  );
+  for (const entry of CHANNEL_WAITERS) {
+    const found = reached.find((read) => read.name === entry.workflow && read.id === entry.job);
+    assert.ok(found, `${entry.workflow}#${entry.job} no longer reaches the channel read at all`);
+    assert.deepEqual(
+      found.sites,
+      { polls: entry.polls, fan: entry.fan, indexSites: entry.indexSites },
+      `${entry.workflow}#${entry.job} changed the channel reads it issues without its budget moving`,
+    );
+    const text = workflow(entry.workflow);
+    const ceiling = Number(scalarOf(job(text, entry.job), "timeout-minutes"));
+    assert.ok(
+      Number.isInteger(ceiling) && ceiling > 0,
+      `${entry.workflow}#${entry.job} declares no usable timeout-minutes`,
+    );
+    const windows = entry.polls + entry.index * indexWindows + entry.fan;
+    const waiting = windows * budget.seconds;
+    assert.ok(
+      ceiling * 60 >= waiting,
+      `${entry.workflow}#${entry.job}: timeout-minutes ${ceiling} is ${ceiling * 60}s, under the ${waiting}s the ` +
+      `${windows} channel windows can take at the shipped budget (${budget.tries} probes of ${budget.probeBound}s, ` +
+      `one wait capped at ${budget.ceiling}s, the rest at ${budget.floor}s)`,
+    );
+    assert.ok(
+      ceiling * 60 >= waiting + entry.headroom,
+      `${entry.workflow}#${entry.job}: ${ceiling * 60}s leaves ${ceiling * 60 - waiting}s for the work that is not a ` +
+      `wait, under the ${entry.headroom}s priced beside this job in CHANNEL_WAITERS`,
+    );
+    assert.equal(ceiling, entry.ceiling, `${entry.workflow}#${entry.job} moved its ceiling without this pin moving`);
+  }
+});
+
+// The table counts the withdraw job's index cycles as one although the file holds two writers, and
+// that is only honest because a run takes a single branch: the ceiling has to cover whichever arm
+// it chose, and it may not be sized for a run that does both, which cannot happen. Read off the
+// step's own structure — one `if` on the input, the two writers either side of its `else` — and the
+// heavier arm is named, because the round trips priced above belong to it.
+test("a withdraw run reaches one index writer, and its ceiling covers that arm", () => {
+  const steps = stepsOf(job(workflow("withdraw-studio-version"), "withdraw"));
+  const at = steps.findIndex((step) => /studio-versions-index\.sh (withdraw|restore) /.test(code(step)));
+  assert.ok(at > -1, "the withdraw job writes the rollback index nowhere");
+  const lines = commandLines([steps[at]])[0];
+  const writers = lines
+    .map((line, index) => ({ line, index }))
+    .filter(({ line }) => /studio-versions-index\.sh (withdraw|restore) /.test(line));
+  assert.equal(writers.length, 2, `the step holds ${writers.length} index writers, expected the withdraw and restore arms`);
+  const guard = lines.findIndex((line) => /^if \[ "\$RESTORE" = "true" \]; then$/.test(line));
+  const split = lines.findIndex((line, index) => index > guard && /^else$/.test(line));
+  assert.ok(
+    guard > -1 && split > guard,
+    "the two index writers are not the branches of one if on the restore input, so a run can reach both",
+  );
+  const taken = writers.filter(({ index }) => index > guard);
+  assert.equal(taken.length, 2, "an index writer sits outside the branch that chooses it");
+  const before = taken.filter(({ index }) => index < split);
+  const after = taken.filter(({ index }) => index > split);
+  assert.deepEqual(
+    [before.length, after.length],
+    [1, 1],
+    "the two index writers are not one to a side of the else, so a single run can reach both windows",
+  );
+  assert.match(before[0].line, /studio-versions-index\.sh restore /, "restore is no longer the arm the input selects");
+  assert.match(after[0].line, /studio-versions-index\.sh withdraw /, "withdraw is no longer the else arm");
+  // The arm the budget is sized for: withdrawing also demotes the release before the catalog moves.
+  const demote = lines.findIndex((line) => /^if ! gh release edit "studio-v\$\{VERSION\}"/.test(line));
+  assert.ok(demote > split, "the release demote is no longer inside the withdraw arm this budget counts");
+});
+
 // Nothing in the pipeline used to connect the address the transport writes to with the
 // address the shipped binary reads. The transport composes its own out of
 // GITHUB_REPOSITORY, CHANNEL_BRANCH and RAW_HOST — all three movable from a dispatch —
