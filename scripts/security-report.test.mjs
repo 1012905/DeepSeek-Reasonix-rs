@@ -413,12 +413,15 @@ jobs:
 });
 
 test("the drift comparison ignores the run record but never a section state", () => {
-  const base = renderReport(fullSections(), meta());
-  const later = renderReport(fullSections(), meta({ sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", dirty: true, generated: "2027-01-01T00:00:00Z" }));
+  // A committed report ages by its front-matter date alone, so a comparison
+  // that kept it would be red on every run after the day it was written.
+  const base = renderReport(fullSections(), meta({ reviewed: "2026-12-17" }));
+  const later = renderReport(fullSections(), meta({ sha: "00112233445566778899aabbccddeeff00112233", dirty: true, generated: "2026-12-18T00:00:00Z", reviewed: "2026-12-18" }));
+  assert.notEqual(base, later, "the two runs must differ outside the stripped block");
   assert.equal(stripRunRecord(base), stripRunRecord(later), "a newer run record is not a change in verdict");
   const moved = renderReport(
     fullSections().map((item, index) => (index === 0 ? { ...item, state: FINDINGS, count: 3 } : item)),
-    meta(),
+    meta({ reviewed: "2026-12-17" }),
   );
   assert.notEqual(stripRunRecord(base), stripRunRecord(moved), "a section changing state must stay visible to the drift check");
 });

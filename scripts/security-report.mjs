@@ -718,11 +718,13 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   return 0;
 }
 
-// The run record says when and where the report was produced; the section
-// states say what was verified. Only the second is a claim worth pinning, and
-// the commit line can never match anyway: committing the document moves HEAD.
+// The run record says when and where; the section states say what was verified.
+// `reviewed` is the generation date lifted into the front matter, so comparing
+// it would make the drift step red on every run after day one.
 export const stripRunRecord = (text) =>
-  text.replace(/## Run record[\s\S]*?\n## Section states/, "## Run record\n\n## Section states");
+  text
+    .replace(/^reviewed: .*$/m, "reviewed: —")
+    .replace(/## Run record[\s\S]*?\n## Section states/, "## Run record\n\n## Section states");
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main().then(
