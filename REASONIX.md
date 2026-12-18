@@ -14,6 +14,11 @@ and its Vue SPA are `GUI/desktop-tauri/`, their own npm and Cargo root, excluded
 from the kernel `Cargo.lock`. Release, packaging, and CI helper scripts are
 under `scripts/`.
 
+Product roots are uppercase: `Core/`, `GUI/`, `TUI/` (`docs/adr/0005`). Dated
+records — `docs/adr/**`, `docs/parity/**`, `release-notes/**` — keep the casing
+they were written with; do not capitalize history. The enforcer is
+`scripts/tree-case-gate.test.mjs`, which checks opened paths and skips `.md`.
+
 The crate dependency graph and the reason for every edge are frozen in
 `docs/adr/0001-crate-layout.md` §4.2; do not restate the graph here.
 `cargo xtask deps --check` walks every member manifest against that graph and
