@@ -14,7 +14,7 @@ const validator = path.join(dir, "validate-studio-versions-index.mjs");
 const REPO = "1012905/DeepSeek-Reasonix-rs";
 const BRANCH = "studio-update";
 const ASSET = "studio-versions.json";
-const RAW_HOST = "https://raw.githubusercontent.com";
+const RAW_HOST = "https://raw.githubusercontent.com"; // the host the transport defaults to, mirrored by the stub
 const BASE = `https://github.com/${REPO}/releases/download`;
 const PUBLISHED_AT = "2026-12-13T09:08:07Z";
 
@@ -252,11 +252,14 @@ while [ $# -gt 0 ]; do
     -D|--dump-header) hdr="$2"; shift 2 ;;
     -w|--write-out) want="$2"; shift 2 ;;
     --max-time) shift 2 ;;
+    --proto|--proto-redir|--max-redirs) shift 2 ;;
     -*) shift ;;
     *) url="$1"; shift ;;
   esac
 done
-public="$RAW_HOST/$GITHUB_REPOSITORY/$BRANCH"
+# Not set by the harness any more: naming it even at its default value makes the transport
+# announce an override that nobody made.
+public="\${RAW_HOST:-https://raw.githubusercontent.com}/$GITHUB_REPOSITORY/$BRANCH"
 case "$url" in
   "$public"/*) ;;
   *) echo "curl: $url is not the channel address" >&2; exit 22 ;;
@@ -264,6 +267,12 @@ esac
 name="\${url#$public/}"
 path="\${name%%\\?*}"
 if [ -n "$SERVE_DOWN" ]; then echo "curl: (7) Failed to connect" >&2; exit 7; fi
+# The transport asks for the status and the address the answer arrived at, and refuses a probe
+# answered anywhere off the branch. Nothing here follows a hop, so the effective address is the
+# one that was asked unless SERVE_EFFECTIVE says otherwise.
+report() {
+  case "$want" in *'%{http_code}'*) printf '%s %s\\n' "$1" "\${2:-$url}";; esac
+}
 # SERVE_LATE is the propagation lag itself: the edge keeps answering from its old copy until
 # that many probes have been made, then it catches up with what the branch committed. Paired
 # with SERVE_STALE, which is what stops the publish from syncing the copy on its own.
@@ -273,12 +282,12 @@ fi
 if [ -n "$SERVE_NOTHING" ] || [ ! -f "$SERVE/$path" ]; then
   if [ -n "$hdr" ]; then printf 'HTTP/1.1 404 Not Found\\r\\nx-cache: MISS\\r\\n\\r\\n' > "$hdr"; fi
   if [ -n "$out" ]; then printf '404: Not Found\\n' > "$out"; fi
-  if [ "$want" = "%{http_code}" ]; then echo 404; fi
+  report 404
   exit 0
 fi
 if [ -n "$hdr" ]; then printf 'HTTP/1.1 200 OK\\r\\ncache-control: max-age=%s\\r\\n\\r\\n' "\${SERVE_MAXAGE:-300}" > "$hdr"; fi
 if [ -n "$out" ]; then cp "$SERVE/$path" "$out"; fi
-if [ "$want" = "%{http_code}" ]; then echo 200; fi
+report 200 "\${SERVE_EFFECTIVE:-$url}"
 `;
 
 /**
@@ -311,8 +320,14 @@ function harness(seed = INDEX, overrides = {}) {
     writeFileSync(stub, text);
     chmodSync(stub, 0o755);
   }
+  // Ambient tuning would silently rewrite every budget these tests price, and an inherited
+  // RAW_HOST would have the transport announce an override nobody made.
+  const ambient = { ...process.env };
+  for (const knob of ["CHANNEL_VERIFY_TRIES", "CHANNEL_VERIFY_WAIT", "CHANNEL_VERIFY_MAX_WAIT", "RAW_HOST"]) {
+    delete ambient[knob];
+  }
   const env = {
-    ...process.env,
+    ...ambient,
     PATH: `${root}:${process.env.PATH}`,
     CALLS: calls,
     COMMIT: commit,
@@ -323,7 +338,6 @@ function harness(seed = INDEX, overrides = {}) {
     GITHUB_REPOSITORY: REPO,
     CHANNEL_BRANCH: BRANCH,
     CHANNEL_ASSET: ASSET,
-    RAW_HOST,
     // The transport retries a read-back; a failure-path test must not wait for it.
     CHANNEL_VERIFY_TRIES: "1",
     CHANNEL_VERIFY_WAIT: "0",
@@ -332,6 +346,9 @@ function harness(seed = INDEX, overrides = {}) {
     REF_STATE: "ok",
     ...overrides,
   };
+  // A caller that says `null` means "let the transport answer for itself", which is the only way
+  // these runs can be made to exercise the shipped budget rather than the pinned one.
+  for (const key of Object.keys(env)) if (env[key] === null) delete env[key];
   const run = (args, input = "") =>
     spawnSync("bash", [indexScript, ...args], { encoding: "utf8", env, input, cwd: path.dirname(dir) });
   return {
@@ -380,7 +397,7 @@ test("a merge lists the new release first and keeps the older row untouched", ()
   // pin is about the address and the freshness read, not about busting anything.
   assert.match(
     calls,
-    /curl -sS -L --max-time \d+ -D \S+ -o \S+ -w '?%\{http_code\}'? \S+\/studio-versions\.json\?cb=/,
+    /curl -sS --proto =https --max-redirs 0 --max-time \d+ -D \S+ -o \S+ -w %\{http_code\} %\{url_effective\} \S+\/studio-versions\.json\?cb=/,
     "the read-back does not ask the address a client asks, with the freshness the answer carries",
   );
   assert.ok(put[0] < hits(calls, READ_BACK)[0], "the public address is asked only after the write");
@@ -598,7 +615,9 @@ test("a public address still serving the previous body fails the release", () =>
 // succeeded. These two runs differ only in the allowance, which is what the claim is about.
 test("a channel that catches up inside the allowance is a merge that succeeded", () => {
   const lagged = { SERVE_STALE: "1", SERVE_LATE: "3" };
-  const patient = harness(INDEX, { ...lagged, CHANNEL_VERIFY_TRIES: "3", CHANNEL_VERIFY_WAIT: "0", CHANNEL_VERIFY_MAX_WAIT: "0" });
+  const patient = harness(INDEX, {
+    ...lagged, SERVE_MAXAGE: "1", CHANNEL_VERIFY_TRIES: "3", CHANNEL_VERIFY_WAIT: "0", CHANNEL_VERIFY_MAX_WAIT: "60",
+  });
   const healed = merge(patient);
   assert.equal(healed.status, 0, `a read-back that caught up on probe 2 stopped the release: ${healed.stderr}`);
   assert.deepEqual(patient.body().versions.map((entry) => entry.version), ["v2.40.0", "v2.37.0"]);
@@ -607,7 +626,9 @@ test("a channel that catches up inside the allowance is a merge that succeeded",
   // The identical lag, with no allowance to ride it out, is still a failure — and still
   // reported as the read-back, not as a corrupt document. Waiting longer is the fix; reading
   // a slow channel as a broken one, or a broken one as slow, are both still stops.
-  const impatient = harness(INDEX, { ...lagged, CHANNEL_VERIFY_TRIES: "2", CHANNEL_VERIFY_WAIT: "0", CHANNEL_VERIFY_MAX_WAIT: "0" });
+  const impatient = harness(INDEX, {
+    ...lagged, SERVE_MAXAGE: "1", CHANNEL_VERIFY_TRIES: "2", CHANNEL_VERIFY_WAIT: "0", CHANNEL_VERIFY_MAX_WAIT: "60",
+  });
   const run = impatient.run(["merge", "v2.40.0", "studio-v2.40.0", "false"], "studio-v2.37.0\nstudio-v2.40.0\n");
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /was published to studio-update but cannot be read back/);
