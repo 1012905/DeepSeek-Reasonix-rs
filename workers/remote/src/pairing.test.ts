@@ -624,9 +624,10 @@ describe("pairing code sampling", () => {
     expect(pairCodeFromDraw(2 ** 32 - 1)).toBeNull();
   });
 
-  // This exercises `pairCodeFromDraw`'s rejection and mapping over a seeded stream;
-  // it says nothing about the platform CSPRNG behind `crypto.getRandomValues`.
-  it("maps a seeded draw stream onto the code space without bias", () => {
+  // What bites on the biased `% 1_000_000` version is the rejection count: nothing would be
+  // rejected. The chi-square itself cannot fail there — over 10 deciles the bias shifts each
+  // bucket by ~0.3 counts against a 27.88 threshold, on a fixed seed; it is a mapping smoke test.
+  it("fills the code space evenly over a seeded draw stream", () => {
     const samples = draws(400_000);
     const buckets = new Array<number>(10).fill(0);
     let rejected = 0;

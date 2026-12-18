@@ -1,18 +1,15 @@
 export const PAIR_CODE_SPACE = 1_000_000;
-/** Draws at or above this would complete a partial turn of the modulus, which is
- *  where `% 1_000_000` took its bias. 4_294_000_000 is 4294 whole turns, so every
- *  code ends up with exactly 4294 preimages. */
+/** Draws at or above this would complete a partial turn of the modulus, which is where
+ *  `% 1_000_000` took its bias; 4_294_000_000 is 4294 whole turns, so every code gets exactly
+ *  4294 preimages. Kept for uniform code generation, which is not what the throttle fixes. */
 export const PAIR_CODE_DRAW_LIMIT = 4_294_000_000;
 export const PAIR_CODE_TTL_SECONDS = 300;
 export const MINT_ATTEMPTS = 5;
 export const PAIR_CODE_MAX_PROBES = 3;
 
-/** Adversary model: a redeemer is anonymous by design, so a guess carries nothing
- *  but its code string and the address it came from. Misses are charged to that
- *  address and to the ledger's own write budget, and exhaustion answers 429 with
- *  the honest wait rather than 404. Rented or rotating addresses and a shared NAT
- *  are knowingly not defended: the first buys more per-address budget, the second
- *  borrows a neighbour's delay. See the throttle section of README.md. */
+/** A guess carries nothing but its code and its address, so misses are charged to the
+ *  address and to the ledger's own write budget, and exhaustion answers 429 with the honest
+ *  wait. Rented addresses and a shared NAT are knowingly not defended; see README. */
 export const SOURCE_MISS_BUDGET = 30;
 export const SOURCE_MISS_REFILL_PER_SECOND = 0.1;
 export const MISS_GLOBAL_BUDGET = 120;
@@ -121,13 +118,9 @@ function pruneShard(shard: SourceTable, now: number): SourceTable {
 }
 
 /**
- * The pending pairing codes, held where a redemption can be decided atomically.
- *
- * Workers KV cannot do this: its binding API has no compare-and-swap, its reads
- * may be up to 60 s stale, and a key takes one write per second, so a miss
- * counter kept in KV is both racy and slow enough to skip under load. A
- * Durable Object is single-threaded with strongly consistent storage, so one
- * `transactionSync` over the synchronous KV API is a real compare-and-delete.
+ * The pending pairing codes, held where a redemption can be decided atomically: KV has no
+ * compare-and-swap, its reads may be 60 s stale and a key takes one write per second, so a
+ * miss counter there is both racy and skippable. A DO is single-threaded and consistent.
  */
 export class PairLedger {
   constructor(private readonly ctx: DurableObjectState) {}

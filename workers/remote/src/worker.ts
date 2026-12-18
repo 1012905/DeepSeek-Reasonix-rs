@@ -324,8 +324,9 @@ async function authenticateDevice(
   return digestEquals(record.credentialHash, await sha256Hex(credential)) ? record : null;
 }
 
-/** Kept rather than `===` because a V8 string compare stops at the first differing
- *  character, and this comparison decides whether a presented device secret is accepted. */
+/** Kept rather than `===` because a V8 string compare stops at the first differing character.
+ *  Out of scope for the pairing throttle: this compares a credential digest the caller already
+ *  proved possession of, so it is timing hygiene on an existing path, not part of that fix. */
 function digestEquals(left: string, right: string): boolean {
   const length = Math.max(left.length, right.length);
   let difference = left.length - right.length;

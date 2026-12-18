@@ -83,12 +83,15 @@ Durable Object `PairLedger` (`PAIRS`, one instance named `ledger`), SQLite-backe
 Every row carries an expiry and `sweep` honours it, so a device that registers, mints,
 and abandons leaves nothing behind once the code ages out. The sweep runs on mint, the only
 path that creates rows, and it is bounded: one page of `SWEEP_LIMIT` (256) rows per prefix,
-resuming from a cursor row where the previous mint stopped. A mint lists a fixed number of
-rows whether the ledger holds ten or ten thousand, and a backlog takes several mints to
-drain rather than making any one mint slower. `sources` is 32 rows of 16 rather than one key
-per address because the synchronous Durable Object KV API has no partial-row read: one row
-for the whole table made every redemption fetch and rewrite ~25 KB, and sharding keeps that
-cost constant while still denying an attacker a way to grow the ledger's key count.
+resuming from a cursor row where the previous mint stopped.
+
+A mint therefore lists a fixed number of rows whether the ledger holds ten or ten thousand,
+and a backlog takes several mints to drain rather than making any one of them slower.
+
+`sources` is 32 rows of 16 rather than one key per address because the synchronous Durable
+Object KV API has no partial-row read: one row for the whole table made every redemption
+fetch and rewrite ~25 KB, and sharding keeps that cost constant while still denying an
+attacker a way to grow the ledger's key count.
 
 The limit being protected is Durable Object storage — 10 GB per SQLite-backed object
 on Workers Paid and 1 GB per object / 5 GB per account on the Free plan
@@ -111,24 +114,28 @@ rather than the guesser — the charge goes to the address, plus a ledger-wide
 backstop, and both answer with a delay rather than a refusal.
 
 - **Per address** — `SOURCE_MISS_BUDGET = 30` misses, refilling at
-  `SOURCE_MISS_REFILL_PER_SECOND = 0.1` (one token per 10 s). The address comes from
+  `SOURCE_MISS_REFILL_PER_SECOND = 0.1` (one token per 10 s). The address is read from
   `request.cf.connectingIp`, the field the platform writes; the `CF-Connecting-IP` header is
-  never read, because a handler that trusts a client-set header lets a guesser pick its own
-  bucket. A caller the platform cannot attribute at all shares one bucket named `unknown`:
-  unattributable traffic is throttled as a single address, never left unlimited.
+  never read, because a client-set value would let a guesser pick its own bucket.
+- A caller the platform cannot attribute at all shares one bucket named `unknown`, so it is
+  throttled as a single address. Unattributable is never treated as unlimited.
 - **Ledger-wide** — `MISS_GLOBAL_BUDGET = 120`, refilling at
   `MISS_GLOBAL_REFILL_PER_SECOND = 4`. It bounds writes and CPU for the singleton,
   which is what a flood is actually aimed at; it is not part of the secrecy argument.
 
 **The address layer is fragile, and `cf.connectingIp` is not unspoofable in general.**
 Ordinary configuration removes it: the "Remove visitor IP headers" transform strips the
-visitor address, and a worker-to-worker binding reaches this handler with no external
-client, so every such caller lands in the one `unknown` bucket. Per Cloudflare's header
-documentation, a same-zone subrequest derives `cf.connectingIp` from the attacker-settable
-`X-Real-IP` — there a guesser can still name its bucket — while cross-zone traffic is
-pinned to a fixed IPv6 address, which collapses all callers on that path into one bucket
-too. What the per-address layer really protects is direct traffic to this origin; each of
-the other paths is bounded by the ledger-wide backstop alone.
+visitor address, and a worker-to-worker binding reaches this handler with no external client,
+so every caller on that path lands in the one `unknown` bucket.
+
+Per Cloudflare's header documentation, a same-zone subrequest derives `cf.connectingIp` from
+the attacker-settable `X-Real-IP` — there a guesser can still name its own bucket — while
+cross-zone traffic is pinned to a fixed IPv6 address, which collapses all such callers into
+one bucket as well.
+
+What the per-address layer really protects is direct traffic to this origin. Every other path
+is bounded by the ledger-wide backstop alone.
+
 - A miss is charged before the code is answered; a redemption that issues is not a
   guess and is not charged. `PAIR_CODE_MAX_PROBES = 3` then destroys a row that keeps
   being probed past its own expiry.
@@ -136,16 +143,20 @@ the other paths is bounded by the ledger-wide backstop alone.
   (`ceil` of the seconds until the binding bucket holds one token: at most 10 s for an
   address, 1 s for the backstop). It is emitted before the row is read, so it is the
   same answer for every code and cannot name a live one. Only an actual rejection
-  answers 404. The backstop is evaluated first and short-circuits, which is what keeps a
-  flood off the sharded table; the cost is that a caller under a flooded backstop is first
-  told the ≤1 s backstop wait, and learns its own 10 s on the next attempt.
+  answers 404.
+- The backstop is evaluated first and short-circuits, which is what keeps a flood off the
+  sharded table. The cost is that a caller under a flooded backstop is first told the ≤1 s
+  backstop wait, and learns its own 10 s on the following attempt.
 - Every decision — consume, charge, destroy — happens in one
   `ctx.storage.transactionSync`, so a code is single-use even under concurrent
   redemption. KV cannot host this: its binding API has no compare-and-swap, its reads
   may be 60 s stale, and a key accepts one write per second.
-- Codes come from rejection sampling: draws at or above
-  `PAIR_CODE_DRAW_LIMIT = 4_294_000_000` are discarded, leaving exactly 4294
-  preimages per code instead of the 4294/4295 split `% 1_000_000` produced.
+
+Codes are drawn by rejection sampling over the 32-bit space: draws at or above
+`PAIR_CODE_DRAW_LIMIT = 4_294_000_000` are discarded, leaving exactly 4294 preimages per
+code instead of the 4294/4295 split `% 1_000_000` produced. That is code generation, not part
+of the throttle below, and neither it nor the constant-time digest compare closes a pairing
+weakness.
 
 **Guessing math.** A throttle cannot lower the number of guesses a `10^6` space
 needs — a 50% hit against one specific live code is `ln(0.5)/ln(1 − 10⁻⁶) ≈ 693,147
@@ -160,13 +171,15 @@ the opening burst buys one extra window at most and then disappears from the ave
 
 The second row is the worst case, and reaching it is not free: holding the backstop at
 1,200 misses a window means consuming the entire global refill, and each address may draw
-only its own 30, so it takes `1,200 / 30 = 40` distinct addresses spending their full
-budget — equivalently 40 addresses each arriving at 0.1/s — never the 22 that adding the
-burst to the refill suggested. A guess only pays if it lands inside the 300 s window of a
-code that is still unused. Because one device holds one live code, the number of live codes
-is the number of people pairing at that moment, and with `C` of them one guess hits *some*
-code with probability `C · 10⁻⁶`: the guesses are charged to the one shared budget, so
-concurrency shortens that ≈48 h by the factor `C` instead of costing the attacker anything.
+only its own 30, so it takes `1,200 / 30 = 40` distinct addresses spending their full budget —
+equivalently 40 addresses each arriving at 0.1/s — never the 22 that adding the burst to the
+refill suggested.
+
+A guess only pays if it lands inside the 300 s window of a code that is still unused. Because
+one device holds one live code, the number of live codes is the number of people pairing at
+that moment, and with `C` of them one guess hits *some* code with probability `C · 10⁻⁶`:
+the guesses are charged to the one shared budget, so concurrency shortens that ≈48 h by the
+factor `C` instead of costing the attacker anything.
 
 **What this knowingly does not defend.** Source addresses are rentable by the
 thousand, so per-address budgets slow a lazy attacker and not a botnet; a shared NAT
@@ -174,15 +187,16 @@ makes one household's misses everybody's delay, which is why the answer is a del
 not a refusal.
 
 Holding the backstop open costs an attacker ≥ 345,600 requests a day to buy every
-legitimate user a ≤ 1 s wait, which is the trade being made on purpose. That is also
-the honest limit of what the throttle buys. It does not protect pairing's availability:
-a sustained ~4 requests per second consumes the whole global refill, so every first
-attempt from every address, fresh or not, answers `429` for as long as the flood is kept
-up, and 4/s is cheap. What it buys is time on a guessing run — ≈48 h of sustained flood,
-≈80 days from a single address, against one specific code — and an answer that never
-discloses whether a code is live. What it does not buy is a smaller keyspace, nor a
-pairing flow that stays usable under someone who tries. That residual risk is tracked as
-B25 in `docs/blockers.md`, not settled here.
+legitimate user a ≤ 1 s wait, which is the trade being made on purpose. That is also the
+honest limit of what the throttle buys. It does not protect pairing's availability: a
+sustained ~4 requests per second consumes the whole global refill, so every first attempt
+from every address, fresh or not, answers `429` for as long as the flood is kept up.
+
+What the throttle buys is time on a guessing run against one specific code — ≈48 h of
+sustained flood, ≈80 days from a single address — and an answer that never discloses whether
+a code is live. What it does not buy is a smaller keyspace, nor a pairing flow that stays
+usable under someone who tries. That residual risk is tracked as B25 in `docs/blockers.md`,
+not settled here.
 
 **Worst legitimate impact.** A user who mistypes repeatedly, or who shares an address
 with an abuser, waits at most 10 s per attempt (one token per 10 s) and gets 30 attempts
@@ -247,13 +261,12 @@ rather than a Cloudflare 500.
 - **JWT signing and verification.** `controlTicket` is JWT-shaped but unsigned;
   authority comes from the KV record, not from the token's claims.
 - **Rate limits outside pairing.** Registration, device-credential checks, and
-  socket upgrades are unthrottled; they guard 256-bit secrets rather than a
-  six-digit code, so enumeration is not the threat there. Registration is the
-  unauthenticated write that the ledger's row count ultimately tracks, and it is
-  bounded only by the code's own lifetime: `register → pair → abandon` leaves rows
-  for at most 300 s. Successive mints reap them one bounded page at a time (256 rows
-  per prefix, from a cursor), so an attacker who registers and mints in bulk cannot make
-  a mint cost more, only make the ledger bigger until the sweep catches up.
+  socket upgrades are unthrottled; they guard 256-bit secrets rather than a six-digit
+  code, so enumeration is not the threat there.
+  - Registration is the unauthenticated write the ledger's row count tracks, bounded only by
+    the code's own lifetime: `register → pair → abandon` leaves rows for at most 300 s, and
+    successive mints reap them one bounded page at a time, so bulk registration cannot make a
+    mint cost more — only make the ledger bigger until the sweep catches up.
 - **Per-address budgets under address rotation.** See "What this knowingly does not
   defend" above: the miss budget is charged to the platform's `cf.connectingIp`, which a
   client cannot set but can multiply, and which the configuration described under
