@@ -1,0 +1,343 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  CLEAN,
+  FINDINGS,
+  NOT_APPLICABLE,
+  SECTIONS,
+  UNAVAILABLE,
+  alwaysGreenJobs,
+  auditVerdict,
+  cargoDenySection,
+  codeqlInventory,
+  codeqlSection,
+  dependabotCoverage,
+  dependabotSection,
+  denyVerdict,
+  foreignLockfiles,
+  freshness,
+  indexEntries,
+  npmAuditSection,
+  parseDependabot,
+  registryOriginSection,
+  renderHeader,
+  renderReport,
+  resolveTracked,
+  section,
+  stubSection,
+} from "./security-report.mjs";
+
+const quiet = { status: 0, stdout: "", stderr: "" };
+const denyVersion = { status: 0, stdout: "cargo-deny 0.22.3" + String.fromCharCode(10), stderr: "" };
+
+// Each handler is [pattern, result]: the first whose pattern appears in
+// `<command> <args>` answers, so a call the script should not make falls
+// through to the loud default rather than passing unnoticed.
+function runner(handlers) {
+  const calls = [];
+  const run = (command, args = [], options = {}) => {
+    const key = `${command} ${(args || []).join(" ")}`;
+    calls.push(key);
+    for (const [pattern, result] of handlers) {
+      if (pattern.test(key)) return typeof result === "function" ? result(command, args, options) : result;
+    }
+    return { status: 99, stdout: "", stderr: `stub has no handler for: ${key}` };
+  };
+  run.calls = calls;
+  return run;
+}
+
+const denyDiagnostic = (code, severity, span) =>
+  JSON.stringify({ type: "diagnostic", fields: { code, severity, message: `${code} ${span}`, labels: [{ span, message: "l" }] } });
+
+const denySummary = (errors) =>
+  JSON.stringify({ type: "summary", fields: { advisories: { errors, warnings: 0 }, bans: { errors: 0, warnings: 0 }, licenses: { errors: 0, warnings: 0 }, sources: { errors: 0, warnings: 0 } } });
+
+const denyRun = (stderr, status = 0) => ({ status, stdout: "", stderr });
+
+const denyHandlers = (extra = []) => [
+  // The caller's overrides win, so a test can replace the run and keep the rest.
+  ...extra,
+  [/^cargo deny --version/, denyVersion],
+  [/^git ls-files --error-unmatch/, quiet],
+  [/^git diff --quiet/, quiet],
+  [/^git status --porcelain/, quiet],
+];
+
+const DB = { head: "d1dd20eee77ca1ca60ed63d7bc9c0d1db691e284", date: "2026-12-18", label: "fresh" };
+
+const meta = (over = {}) => ({
+  sha: "d5624dfd623f3cc01ee611e8409ab7adb6442ac1",
+  dirty: false,
+  generated: "2026-12-18T12:00:00Z",
+  reviewed: "2026-12-18",
+  repository: "1012905/DeepSeek-Reasonix-rs",
+  versions: { cargoDeny: "cargo-deny 0.22.3", node: "v24.0.0", gh: "gh version 2.104.0" },
+  db: DB,
+  freshness: { label: "fresh", detail: "2026-12-18, 0 day(s) old" },
+  ...over,
+});
+
+const fullSections = () =>
+  SECTIONS.map((expected) => section(expected.id, expected.title, CLEAN, ["Ran."]));
+
+const titled = (id, state, over = {}) => section(id, "t", state, over.lines || ["Ran."], over.count ?? null);
+
+test("exit 0 without the tool's machine-readable summary is unavailable, not clean", () => {
+  // A real cargo-deny prints its human channel to stderr; the JSON summary on
+  // the machine channel is the only proof the checks actually ran.
+  const run = runner(denyHandlers([[/^cargo deny -f json check all/, denyRun("warning: everything looks great")]]));
+  const result = cargoDenySection("cargo-deny-root", "t", run, "/repo", "deny.toml", "Cargo.lock", DB);
+  assert.equal(result.state, UNAVAILABLE, `expected unavailable, got ${result.state}`);
+  assert.match(result.lines.join(" "), /no machine-readable summary/, "a silent zero-exit must name its reason");
+  assert.ok(!result.lines.join(" ").includes("checked-clean"), "unavailable must not carry clean wording");
+});
+
+test("a missing cargo-deny binary is unavailable even though nothing failed", () => {
+  const run = runner([[/^cargo deny --version/, { status: 101, stdout: "", stderr: "no such command" }]]);
+  const result = cargoDenySection("cargo-deny-root", "t", run, "/repo", "deny.toml", "Cargo.lock", DB);
+  assert.equal(result.state, UNAVAILABLE);
+  assert.match(result.lines.join(" "), /not installed/);
+});
+
+test("exit 1 with injected advisories renders findings, deduplicated by advisory id", () => {
+  const stderr = [
+    denyDiagnostic("advisory", "error", "RUSTSEC-2026-0001"),
+    denyDiagnostic("advisory", "error", "RUSTSEC-2026-0001"),
+    denyDiagnostic("advisory", "error", "RUSTSEC-2026-0042"),
+    denySummary(3),
+  ].join("\n");
+  const run = runner(denyHandlers([[/^cargo deny -f json check all/, denyRun(stderr, 1)]]));
+  const result = cargoDenySection("cargo-deny-root", "t", run, "/repo", "deny.toml", "Cargo.lock", DB);
+  assert.equal(result.state, FINDINGS, `expected findings, got ${result.state}`);
+  assert.equal(result.count, 2, "one advisory reaching two crates is one finding, not two");
+  assert.match(result.lines.join(" "), /Exit 1/);
+});
+
+test("warnings alone never become findings, and errors never vanish from the summary", () => {
+  const verdict = denyVerdict(JSON.parse(`[${[denyDiagnostic("duplicate", "warning", "1.2.3"), denySummary(0)].join(",")}]`));
+  assert.equal(verdict.count, 0, "a warning-severity diagnostic is not an advisory finding");
+  assert.equal(verdict.warnings, 0);
+  const summaryOnly = denyVerdict(JSON.parse(`[${[denySummary(4)].join(",")}]`));
+  assert.equal(summaryOnly.count, 4, "an error count with no parseable labels still counts");
+});
+
+test("a src-tauri Cargo.lock that differs from the index refuses checked-clean", () => {
+  const run = runner(denyHandlers([
+    [/^cargo deny -f json check all/, denyRun(denySummary(0))],
+    [/^git diff --quiet/, { status: 1, stdout: "", stderr: "" }],
+  ]));
+  const result = cargoDenySection("cargo-deny-desktop", "t", run, "/repo", "deny.toml", "gui/desktop-tauri/src-tauri/Cargo.lock", DB);
+  assert.notEqual(result.state, CLEAN, "a run over uncommitted bytes is not a verdict on the shipped graph");
+  assert.equal(result.state, UNAVAILABLE);
+  assert.match(result.lines.join(" "), /differs from the index/);
+});
+
+test("cargo deny rewriting the lockfile it audited is unavailable, not clean", () => {
+  const hashes = ["aaaa", "bbbb"];
+  const run = runner(denyHandlers([[/^cargo deny -f json check all/, denyRun(denySummary(0))]]));
+  const result = cargoDenySection("cargo-deny-desktop", "t", run, "/repo", "deny.toml", "src-tauri/Cargo.lock", DB, () => hashes.shift());
+  assert.notEqual(result.state, CLEAN, "a graph the tool edited was never the graph that ships");
+  assert.match(result.lines.join(" "), /rewrote the lockfile/);
+});
+
+test("a missing advisory database date renders unknown freshness rather than assumed fresh", () => {
+  const now = new Date("2026-12-18T12:00:00Z");
+  const missing = freshness({ head: null, date: null, note: "no cached advisory database under $CARGO_HOME/advisory-dbs" }, now);
+  assert.equal(missing.label, "unknown", `expected unknown, got ${missing.label}`);
+  assert.match(missing.detail, /no cached advisory database/);
+  assert.equal(freshness({ head: "abc", date: "2026-11-01" }, now).label, "stale", "a 47-day-old database must not read as current");
+  assert.equal(freshness({ head: "abc", date: "2026-12-17" }, now).label, "fresh");
+  const header = renderHeader(meta({ db: { head: null, date: null }, freshness: missing }));
+  assert.match(header, /unknown/, "the header must print the unknown label");
+  assert.doesNotMatch(header, /\*\*fresh\*\*/, "a database with no date must never be presented as fresh");
+});
+
+test("a dirty working tree is recorded in the header", () => {
+  const header = renderHeader(meta({ dirty: true }));
+  assert.match(header, /dirty working tree/, "the reader must see that the run is not reproducible from the commit");
+  assert.doesNotMatch(renderHeader(meta()), /dirty/);
+});
+
+test("dropping a section makes the render fail instead of publishing a shorter report", () => {
+  assert.throws(() => renderReport(fullSections().slice(0, 6), meta()), /refusing to render: retired-tool-stubs produced no state/);
+  assert.throws(() => renderReport([titled("cargo-deny-root", FINDINGS), ...fullSections().slice(1)], meta()), /reports findings without a count/);
+  assert.throws(() => renderReport([titled("cargo-deny-root", UNAVAILABLE, { lines: [] }), ...fullSections().slice(1)], meta()), /is unavailable without a reason/);
+  assert.throws(() => renderReport([titled("cargo-deny-root", "probably-clean"), ...fullSections().slice(1)], meta()), /reports state probably-clean/);
+  const rendered = renderReport(fullSections(), meta());
+  for (const expected of SECTIONS) assert.ok(rendered.includes(`### ${expected.title}`), `${expected.title} missing from the document`);
+});
+
+test("an unreachable code API distinguishes could-not-ask from no-protection", () => {
+  const unreachable = runner([
+    [/^gh --version/, { status: 0, stdout: "gh version 2.104.0", stderr: "" }],
+    [/^gh api/, { status: 1, stdout: "", stderr: "Post \"https://api.github.com/graphql\": dial tcp: lookup api.github.com: no such host" }],
+  ]);
+  const asked = codeqlInventory(unreachable, "1012905/DeepSeek-Reasonix-rs");
+  assert.equal(asked.state, UNAVAILABLE, "a failed request is not evidence that the scan is clean");
+  assert.match(asked.reason, /could not be asked/);
+
+  const absent = runner([
+    [/^gh --version/, { status: 0, stdout: "gh version 2.104.0", stderr: "" }],
+    [/^gh api/, { status: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" }],
+  ]);
+  const protection = codeqlInventory(absent, "1012905/DeepSeek-Reasonix-rs");
+  assert.equal(protection.state, NOT_APPLICABLE, "a repository with no code scanning is a different fact from a failed query");
+  assert.match(protection.reason, /no CodeQL protection is configured/);
+
+  const toolless = runner([[/^gh --version/, { status: null, stdout: "", stderr: "spawnSync gh ENOENT" }]]);
+  assert.match(codeqlInventory(toolless, "o/r").reason, /not installed/);
+
+  const entries = [{ path: ".github/workflows/codeql.yml" }];
+  const read = () => "uses: github/codeql-action/analyze@abc123def # v4.39.5\n";
+  const rendered = codeqlSection("codeql-open-alerts", "t", unreachable, entries, read, "1012905/DeepSeek-Reasonix-rs");
+  assert.equal(rendered.state, UNAVAILABLE);
+  assert.match(rendered.lines.join(" "), /API tail:/, "the stderr tail must reach the document");
+});
+
+test("paths resolve case-insensitively against the index, never against the filesystem", () => {
+  // core.ignorecase=true on this host makes fs.existsSync("core/…") succeed on a
+  // tree that tracks "Core/…", so only the index can decide which spelling ships.
+  const renamed = [
+    { path: "Core/crates/cli" },
+    { path: "GUI/desktop-tauri/pnpm-lock.yaml" },
+    { path: "GUI/desktop-tauri/src-tauri/Cargo.lock" },
+    { path: "TUI/rikka/Cargo.lock" },
+    { path: "deny.toml" },
+    { path: "Cargo.lock" },
+  ];
+  assert.equal(resolveTracked(renamed, "gui/desktop-tauri/src-tauri"), "GUI/desktop-tauri/src-tauri");
+  assert.equal(resolveTracked(renamed, "GUI/DESKTOP-TAURI/src-tauri"), "GUI/desktop-tauri/src-tauri");
+  assert.equal(resolveTracked(renamed, "core/crates"), "Core/crates");
+  assert.equal(resolveTracked(renamed, "workers/remote"), null, "an untracked prefix must not resolve");
+  const lowercase = [{ path: "gui/desktop-tauri/src-tauri/Cargo.lock" }];
+  assert.equal(resolveTracked(lowercase, "gui/desktop-tauri/src-tauri"), "gui/desktop-tauri/src-tauri");
+  const parsed = indexEntries(runner([[/^git ls-files -s/, { status: 0, stdout: "100644 abc 0\tCore/crates/cli/main.rs", stderr: "" }]]));
+  assert.equal(parsed[0].path, "Core/crates/cli/main.rs", "an index path containing a tab must survive parsing");
+});
+
+test("an npm audit that cannot produce a report is unavailable, not zero findings", () => {
+  const network = runner([
+    [/^pnpm --version/, { status: 0, stdout: "10.0.0", stderr: "" }],
+    [/^pnpm audit/, { status: 1, stdout: "", stderr: "ERR_PNPM_AUDIT_FAILED 500 Internal Server Error" }],
+  ]);
+  const result = npmAuditSection("npm-advisory-desktop", "t", network, "/repo", "gui/desktop-tauri", "gui/desktop-tauri/pnpm-lock.yaml");
+  assert.equal(result.state, UNAVAILABLE, "a failed audit must not be read as a clean dependency tree");
+  assert.match(result.lines.join(" "), /stderr tail:.*ERR_PNPM_AUDIT_FAILED/);
+
+  const clean = runner([
+    [/^pnpm --version/, { status: 0, stdout: "10.0.0", stderr: "" }],
+    [/^pnpm audit/, { status: 0, stdout: JSON.stringify({ advisories: {}, metadata: { vulnerabilities: { info: 0, low: 0, moderate: 0, high: 0, critical: 0 } } }), stderr: "" }],
+  ]);
+  assert.equal(npmAuditSection("npm-advisory-desktop", "t", clean, "/repo", "gui/desktop-tauri", "lock").state, CLEAN);
+});
+
+test("audit advisories are counted once per GHSA even when a module repeats", () => {
+  const parsed = {
+    advisories: {
+      1: { module_name: "minimatch", github_advisory_id: "GHSA-a", severity: "moderate", vulnerable_versions: ">=7" },
+      2: { module_name: "minimatch", github_advisory_id: "GHSA-a", severity: "moderate", vulnerable_versions: ">=7" },
+      3: { module_name: "glob", github_advisory_id: "GHSA-b", severity: "high", vulnerable_versions: ">=13" },
+    },
+    metadata: { vulnerabilities: { moderate: 2, high: 1 } },
+  };
+  const verdict = auditVerdict(parsed);
+  assert.equal(verdict.count, 2, "two GHSAs, not three rows");
+  assert.equal(verdict.advisories.length, 2);
+});
+
+test("registry origin reports the mirror as hygiene and stays clean for npmjs", () => {
+  const mirror = [{ path: "workers/remote/package-lock.json" }];
+  const mirrorText = `{
+  "packages": {
+    "node_modules/a": { "resolved": "https://registry.npmmirror.com/a/-/a-1.tgz", "integrity": "sha512-aaa" },
+    "node_modules/b": { "resolved": "https://registry.npmmirror.com/b/-/b-1.tgz", "integrity": "sha512-bbb" }
+  }
+}`;
+  const found = registryOriginSection("lockfile-registry-origin", "t", mirror, () => mirrorText);
+  assert.equal(found.state, FINDINGS);
+  assert.equal(found.count, 1);
+  assert.match(found.lines.join(" "), /integrity on 2\/2 entries/, "the pinning ratio must be measured, not assumed");
+  assert.match(found.lines.join(" "), /provenance hygiene, not a byte-pinning hole/);
+  const official = registryOriginSection("lockfile-registry-origin", "t", [{ path: "x/package-lock.json" }], () => '"resolved": "https://registry.npmjs.org/a/-/a.tgz"');
+  assert.equal(official.state, CLEAN);
+  assert.deepEqual(foreignLockfiles([{ path: "notes.md" }], () => "https://registry.npmmirror.com/x"), [], "only lockfiles are examined");
+});
+
+test("dependabot coverage counts first-party gaps and excludes the mirrored tree", () => {
+  const entries = [
+    { path: ".github/dependabot.yml" },
+    { path: "Cargo.lock" },
+    { path: "gui/desktop-tauri/pnpm-lock.yaml" },
+    { path: "gui/desktop-tauri/src-tauri/Cargo.lock" },
+    { path: "tui/rikka/Cargo.lock" },
+    { path: "workers/remote/package-lock.json" },
+  ];
+  const config = `version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/gui/desktop-tauri"
+  - package-ecosystem: "cargo"
+    directory: "/gui/desktop-tauri/src-tauri"
+  - package-ecosystem: "github-actions"
+    directory: "/"
+`;
+  const coverage = dependabotCoverage(entries, () => config);
+  assert.equal(coverage.floated.length, 3);
+  assert.deepEqual(coverage.owned, ["gui/desktop-tauri/pnpm-lock.yaml", "gui/desktop-tauri/src-tauri/Cargo.lock"]);
+  assert.deepEqual(coverage.unowned, ["Cargo.lock", "workers/remote/package-lock.json"], "the kernel lockfile is the gap that matters");
+  assert.deepEqual(coverage.mirrored, ["tui/rikka/Cargo.lock"], "an imported tree is out of scope, not an unowned graph");
+  assert.equal(parseDependabot(config).find((row) => row.ecosystem === "github-actions").directory, "/");
+  const run = runner([[/^gh --version/, { status: 0, stdout: "gh 2.104", stderr: "" }], [/^gh api/, { status: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" }]]);
+  const rendered = dependabotSection("dependabot-coverage", "t", run, entries, (rel) => (rel === ".github/dependabot.yml" ? config : ""), "o/r");
+  assert.equal(rendered.state, FINDINGS);
+  assert.equal(rendered.count, 2);
+  assert.match(rendered.lines.join(" "), /unconfirmed/, "a 404 must be reported as unconfirmed, never as disabled or enabled");
+});
+
+test("the retired govulncheck stub is named where a reader would trust it", () => {
+  const workflow = `name: CI
+on: pull_request
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@1
+      - run: node scripts/x.mjs
+  govulncheck:
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: retired
+        run: |
+          echo "govulncheck: retired with the Go tree"
+`;
+  const entries = [{ path: ".github/workflows/ci.yml" }];
+  const hits = alwaysGreenJobs(entries, () => workflow);
+  assert.deepEqual(hits.map((hit) => hit.job), ["govulncheck"], `only the stub should be named, saw ${hits.map((hit) => hit.job)}`);
+  assert.equal(hits[0].line, 9);
+  const result = stubSection("retired-tool-stubs", "t", entries, () => workflow);
+  assert.equal(result.state, FINDINGS);
+  assert.match(result.lines.join(" "), /ci\.yml:9` job `govulncheck`/);
+  assert.match(result.lines.join(" "), /standing false negative/);
+  assert.equal(stubSection("x", "t", entries, () => "jobs:\n  real:\n    steps:\n      - uses: a/b@1\n").state, CLEAN);
+});
+
+test("the rendered document keeps every state distinct", () => {
+  const sections = [
+    titled("cargo-deny-root", CLEAN, { lines: ["Ran at the root."] }),
+    titled("cargo-deny-desktop", UNAVAILABLE, { lines: ["Reason: cargo-deny is not installed"] }),
+    titled("npm-advisory-desktop", FINDINGS, { lines: ["- `zod` — GHSA-x (high)"], count: 8 }),
+    titled("lockfile-registry-origin", FINDINGS, { lines: ["- `x` — mirror"], count: 4 }),
+    titled("codeql-open-alerts", FINDINGS, { lines: ["Open alerts: 136."], count: 136 }),
+    titled("dependabot-coverage", NOT_APPLICABLE, { lines: ["Reason: no dependabot config"] }),
+    titled("retired-tool-stubs", FINDINGS, { lines: ["- `ci.yml:271`"], count: 3 }),
+  ];
+  const document = renderReport(sections, meta());
+  for (const needle of ["`checked-clean`", "`findings(8)`", "`unavailable`", "`not-applicable`", "never folded into `checked-clean`"]) {
+    assert.ok(document.includes(needle), `rendered report lost the state marker ${needle}`);
+  }
+  assert.match(document, /owner: @SivanCola/, "the front-matter must satisfy the docs lint rules");
+  assert.match(document, /reviewed: 2026-12-18/);
+  assert.match(document, /findings\(136\)/);
+});
