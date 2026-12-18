@@ -29,7 +29,7 @@ export interface SessionRowProps {
 </script>
 
 <script setup lang="ts">
-import { computed, nextTick, ref } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { t } from "../../i18n";
 import StudioIcon from "../StudioIcon.vue";
 import Hit from "../Hit.vue";
@@ -62,6 +62,28 @@ const row = ref<HTMLElement | null>(null);
 const editing = ref(false);
 const draft = ref("");
 const field = ref<HTMLInputElement | null>(null);
+
+// The question the trash asks. A conversation is only reachable from this row,
+// so a press that ran at once would leave nothing here to undo it with.
+const asking = ref(false);
+let askBox: HTMLElement | null = null;
+
+function holdAsk(el: unknown) {
+  askBox = (el as HTMLElement | null) ?? null;
+}
+
+// The question replaces the row that held the keyboard, so it takes the keyboard
+// itself, and hands it back to the row when it is answered with a no.
+watch(asking, async (asked) => {
+  await nextTick();
+  if (asked) askBox?.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
+  else row.value?.focus({ preventScroll: true });
+});
+
+function drop() {
+  asking.value = false;
+  props.onDelete?.(props.sessionPath);
+}
 
 // Whether there is anything to do to this row at all, which decides whether the
 // hover buttons are drawn: a button that calls nothing is a promise it cannot keep.
@@ -123,6 +145,25 @@ function onContext(event: MouseEvent) {
 
 <template>
   <div
+    v-if="asking"
+    :ref="holdAsk"
+    class="wsconfirm"
+    role="alertdialog"
+    :aria-label="t('session.delete_this_session')"
+    :data-target="sessionPath"
+    @keydown.esc.stop.prevent="asking = false"
+  >
+    <div class="wsconfirm-t">
+      <span class="q">{{ t("session.delete_this_session") }}</span>
+      <span class="h">{{ t("common.deletes_it_together_with_its") }}</span>
+    </div>
+    <div class="wsconfirm-a">
+      <button type="button" data-action="layer.dismiss" @click="asking = false">{{ t("common.cancel") }}</button>
+      <button type="button" data-action="session.delete" :data-target="sessionPath" data-danger="" @click="drop">{{ t("common.delete") }}</button>
+    </div>
+  </div>
+  <div
+    v-else
     ref="row"
     class="sessrow ds-row"
     role="treeitem"
@@ -190,7 +231,7 @@ function onContext(event: MouseEvent) {
         :data-target="sessionPath"
         :title="t('common.delete_session')"
         :aria-label="t('common.delete_session')"
-        @click.stop="onDelete?.(sessionPath)"
+        @click.stop="asking = true"
       ><StudioIcon name="trash" /></button>
     </span>
     <button
