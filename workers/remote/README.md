@@ -77,7 +77,7 @@ Durable Object `PairLedger` (`PAIRS`, one instance named `ledger`), SQLite-backe
 | --- | --- | --- |
 | `pair:<code>` | `{deviceId, expiresAt, probes}` | `expiresAt` = mint + 300 s |
 | `owner:<deviceId>` | `{code, expiresAt}` — the device's one live code | the same `expiresAt` as its pair row |
-| `budget` | `{tokens, updatedAt}` — the ledger-wide miss budget | refills, never grows |
+| `budget` | `{tokens, updatedAt}` — the ledger-wide miss budget | refills toward capacity; may sit negative while a flood banks debt, floored at `-MISS_GLOBAL_BUDGET` |
 | `sources:<0..31>` | `{<ip>: {tokens, updatedAt}, …}` — per-address miss budgets, sharded by address | ≤16 entries per row; idle entries dropped when a shard overflows |
 
 Every row carries an expiry and `sweep` honours it, so a device that registers, mints,
@@ -140,14 +140,18 @@ is bounded by the ledger-wide backstop alone.
   that had already expired. A redemption that issues spends neither bucket, so an honest user
   is never gated on a budget their own pairing consumed. `PAIR_CODE_MAX_PROBES = 3` then
   destroys a row that keeps being probed past its own expiry.
-- Exhaustion answers `429 pairing_throttled` with the honest `Retry-After`
-  (`ceil` of the seconds until the binding bucket holds one token: at most 10 s for an
-  address, 1 s for the backstop). It is emitted before the row is read, so it is the
-  same answer for every code and cannot name a live one. Only an actual rejection
+- Exhaustion answers `429 pairing_throttled` with the honest `Retry-After` — the `ceil` of the
+  seconds until the binding bucket holds one token, at most 10 s for an address and at most
+  `GLOBAL_RETRY_AFTER_CAP_SECONDS = 30` for the backstop. It is emitted before the row is read,
+  so it is the same answer for every code and cannot name a live one. Only an actual rejection
   answers 404.
 - The backstop is evaluated first and short-circuits, which is what keeps a flood off the
-  sharded table. The cost is that a caller under a flooded backstop is first told the ≤1 s
-  backstop wait, and learns its own 10 s on the following attempt.
+  sharded table. Unlike the address bucket, a request the backstop refuses is still charged, so
+  sustained pressure banks negative tokens and the published wait grows to its 30 s cap instead
+  of sitting at one refill tick; stored debt is floored at `-MISS_GLOBAL_BUDGET` so the wait
+  ends when the flood does. The trade is one small row write per refused request, and it is
+  deliberate. A caller under a flooded backstop is told that backstop wait first, and learns its
+  own 10 s on the following attempt.
 - Every decision — consume, charge, destroy — happens in one
   `ctx.storage.transactionSync`, so a code is single-use even under concurrent
   redemption. KV cannot host this: its binding API has no compare-and-swap, its reads
@@ -187,11 +191,14 @@ thousand, so per-address budgets slow a lazy attacker and not a botnet; a shared
 makes one household's misses everybody's delay, which is why the answer is a delay and
 not a refusal.
 
-Holding the backstop open costs an attacker ≥ 345,600 requests a day to buy every
-legitimate user a ≤ 1 s wait, which is the trade being made on purpose. That is also the
-honest limit of what the throttle buys. It does not protect pairing's availability: a
-sustained ~4 requests per second consumes the whole global refill, so every first attempt
-from every address, fresh or not, answers `429` for as long as the flood is kept up.
+Holding the backstop open costs an attacker ≥ 345,600 requests a day, and the bucket they spend
+against now runs into debt: past the point where it drains, a sustained flood pushes the
+advertised wait from one second up to the 30 s cap, and every legitimate first attempt inherits
+that wait until the flood stops. Stored debt is floored at `-MISS_GLOBAL_BUDGET`, so recovery
+takes about 31 s rather than a time proportional to how long the flood ran. That is the trade
+being made on purpose. It is still only an availability trade and not a secrecy one: a sustained
+~4 requests per second consumes the whole global refill, so every first attempt from every
+address, fresh or not, answers `429` for as long as the flood is kept up.
 
 What the throttle buys is time on a guessing run against one specific code — ≈48 h of
 sustained flood, ≈80 days from a single address — and an answer that never discloses whether
@@ -201,7 +208,8 @@ not settled here.
 
 **Worst legitimate impact.** A user who mistypes repeatedly, or who shares an address
 with an abuser, waits at most 10 s per attempt (one token per 10 s) and gets 30 attempts
-for free after any quiet period; under a flooded backstop the wait is 1 s. The page's
+for free after any quiet period; under a flooded backstop the inherited wait is up to the
+30 s cap, and it is charged to the ledger rather than to anything that user did. The page's
 `429` path is the existing `rate_limited` view ("Too many requests. Wait Ns, then
 connect again."), so a throttle is never reported as bad typing.
 

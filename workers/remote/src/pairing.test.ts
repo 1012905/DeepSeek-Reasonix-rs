@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker, { type Env } from "./worker";
 import {
+  GLOBAL_RETRY_AFTER_CAP_SECONDS,
   MISS_GLOBAL_BUDGET,
   PAIR_CODE_DRAW_LIMIT,
   PAIR_CODE_MAX_PROBES,
@@ -360,7 +361,7 @@ describe("pairing code redemption throttle", () => {
     expect(ledger.sourceTokens(HOME)).toBeCloseTo(0);
   });
 
-  it("bounds the whole ledger at a rate an attacker has to keep paying for", async () => {
+  it("clears a spent backstop within its own advertised wait once the flood stops", async () => {
     const { env, ledger } = makeEnv();
     const holder = await register(env);
     await exhaustGlobal(env, ledger);
@@ -371,9 +372,51 @@ describe("pairing code redemption throttle", () => {
     const retryAfter = Number(throttled.headers.get("retry-after"));
     expect(retryAfter).toBeGreaterThanOrEqual(1);
 
-    // The delay is the whole penalty: honouring the stated Retry-After is enough.
+    // What this leg shows is recovery from a flood that has already *stopped*: a bucket
+    // drained to its floor with nothing banking debt behind it costs one token's refill.
+    // That is not the attacker's cost, and calling it that is what the old name claimed —
+    // the continuing flood, whose wait grows, is the next test.
     vi.advanceTimersByTime(retryAfter * 1000);
     expect((await redeem(env, code, "192.0.2.201")).status).toBe(200);
+  });
+
+  it("makes a flood that keeps going bank a wait it has to outlast", async () => {
+    const { env, ledger } = makeEnv();
+    const holder = await register(env);
+
+    // Eight requests a second, every one from an address the ledger has never seen, so no
+    // per-source bucket is what refuses: the backstop alone, and only its debt.
+    const FLOOD_PER_SECOND = 8;
+    const FLOOD_SECONDS = 75;
+    let widest = 0;
+    for (let index = 0; index < FLOOD_PER_SECOND * FLOOD_SECONDS; index += 1) {
+      const answer = await redeem(
+        env,
+        String(500_000 + index).padStart(6, "0"),
+        `203.0.${Math.floor(index / 256)}.${index % 256}`,
+      );
+      expect([404, 429]).toContain(answer.status);
+      if (answer.status === 429) {
+        const wait = Number(answer.headers.get("retry-after"));
+        expect(wait).toBeLessThanOrEqual(GLOBAL_RETRY_AFTER_CAP_SECONDS);
+        widest = Math.max(widest, wait);
+      }
+      vi.advanceTimersByTime(1000 / FLOOD_PER_SECOND);
+    }
+
+    // (a) the wait leaves the one-second floor a floor-bound bucket can never pass, and
+    // (b) it is capped rather than growing with the length of the flood.
+    expect(widest).toBeGreaterThan(1);
+    expect(widest).toBe(GLOBAL_RETRY_AFTER_CAP_SECONDS);
+    expect(ledger.globalTokens()).toBeLessThan(1);
+    expect(ledger.globalTokens()).toBeGreaterThanOrEqual(-MISS_GLOBAL_BUDGET);
+
+    // (c) because the debt is floored, the honest wait after a 75-second flood is the cap
+    // plus the tick it under-promises by — not a function of how long the flood ran.
+    const code = await mint(env, holder.deviceId, holder.deviceCredential);
+    expect((await redeem(env, code, "198.51.100.4")).status).toBe(429);
+    vi.advanceTimersByTime((GLOBAL_RETRY_AFTER_CAP_SECONDS + 1) * 1000);
+    expect((await redeem(env, code, "198.51.100.5")).status).toBe(200);
   });
 
   it("gives a caller whose address the platform did not name one shared bucket", async () => {

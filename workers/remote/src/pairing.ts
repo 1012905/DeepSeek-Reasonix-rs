@@ -14,6 +14,10 @@ export const SOURCE_MISS_BUDGET = 30;
 export const SOURCE_MISS_REFILL_PER_SECOND = 0.1;
 export const MISS_GLOBAL_BUDGET = 120;
 export const MISS_GLOBAL_REFILL_PER_SECOND = 4;
+/** The backstop banks debt down to `-MISS_GLOBAL_BUDGET`, worth `ceil(121 / 4)` = 31 s at its
+ *  refill. The wait is published capped here so a page is never told to sleep longer than the
+ *  debt can actually cost, and the debt floor is what keeps recovery after a flood finite. */
+export const GLOBAL_RETRY_AFTER_CAP_SECONDS = 30;
 
 /** Buckets are sharded into 32 rows of 16 (the 512 a single row used to hold) because
  *  the synchronous DO KV API has no partial-row read: one row for every address made
@@ -91,6 +95,12 @@ function tokensAt(row: BudgetRow | undefined, capacity: number, perSecond: numbe
 
 function secondsUntil(tokens: number, perSecond: number): number {
   return tokens >= 1 ? 0 : Math.ceil((1 - tokens) / perSecond);
+}
+
+/** The wait a spent backstop advertises. Negative token counts are the point of the debt,
+ *  so this is the only bucket whose published delay is capped. */
+function globalRetryAfter(tokens: number): number {
+  return Math.min(GLOBAL_RETRY_AFTER_CAP_SECONDS, secondsUntil(tokens, MISS_GLOBAL_REFILL_PER_SECOND));
 }
 
 /** One row per shard rather than one key per source: an attacker cannot grow the
@@ -187,23 +197,30 @@ export class PairLedger {
       const key = shardKey(bucket);
 
       // Decided before the row is read, and identical for every code, so a throttle
-      // describes the requester and can never name a live code. The backstop is read
-      // first and alone: once it is spent, a flood costs one tiny row and no write.
-      const globalWait = secondsUntil(
-        tokensAt(kv.get<BudgetRow>(BUDGET_KEY), MISS_GLOBAL_BUDGET, MISS_GLOBAL_REFILL_PER_SECOND, now),
+      // describes the requester and can never name a live code.
+      const global = tokensAt(
+        kv.get<BudgetRow>(BUDGET_KEY),
+        MISS_GLOBAL_BUDGET,
         MISS_GLOBAL_REFILL_PER_SECOND,
+        now,
       );
-      if (globalWait > 0) {
-        return { status: "limited", retryAfterSeconds: globalWait };
+      if (global < 1) {
+        // A refusal spends the backstop as well as the guess it turns away. Charged only
+        // against the floor above, a bucket emptied by a flood spread over fresh addresses
+        // refills a token per tick, so the wait never leaves one second and the flood is
+        // free to sustain; letting the count go negative is what makes it expensive to hold.
+        // The cost is one small row write per refused request, and that trade is the fix.
+        this.chargeGlobal(kv, global, now);
+        return { status: "limited", retryAfterSeconds: globalRetryAfter(global) };
       }
 
       const shard = this.sourceTable(kv, key);
-      const wait = secondsUntil(
-        tokensAt(shard[bucket], SOURCE_MISS_BUDGET, SOURCE_MISS_REFILL_PER_SECOND, now),
-        SOURCE_MISS_REFILL_PER_SECOND,
-      );
-      if (wait > 0) {
-        return { status: "limited", retryAfterSeconds: wait };
+      const held = tokensAt(shard[bucket], SOURCE_MISS_BUDGET, SOURCE_MISS_REFILL_PER_SECOND, now);
+      if (held < 1) {
+        // Deliberately read-only, unlike the backstop: an address already under its limit
+        // refills on the clock, so asking again cannot raise its cost, and leaving the
+        // per-attacker work bounded by a read is the point.
+        return { status: "limited", retryAfterSeconds: secondsUntil(held, SOURCE_MISS_REFILL_PER_SECOND) };
       }
 
       const row = kv.get<PairRow>(pairKey(code));
@@ -212,7 +229,7 @@ export class PairLedger {
         return { status: "issued", deviceId: row.deviceId };
       }
 
-      this.charge(kv, key, shard, bucket, now);
+      this.charge(kv, key, shard, bucket, global, now);
       if (row === undefined) {
         return { status: "rejected" };
       }
@@ -238,12 +255,21 @@ export class PairLedger {
     key: string,
     shard: SourceTable,
     bucket: string,
+    global: number,
     now: number,
   ): void {
-    const global = tokensAt(kv.get<BudgetRow>(BUDGET_KEY), MISS_GLOBAL_BUDGET, MISS_GLOBAL_REFILL_PER_SECOND, now);
-    kv.put<BudgetRow>(BUDGET_KEY, { tokens: global - 1, updatedAt: now });
+    this.chargeGlobal(kv, global, now);
     const held = tokensAt(shard[bucket], SOURCE_MISS_BUDGET, SOURCE_MISS_REFILL_PER_SECOND, now) - 1;
     kv.put<SourceTable>(key, pruneShard({ ...shard, [bucket]: { tokens: held, updatedAt: now } }, now));
+  }
+
+  /** The only write a refused request makes, and the only place the backstop's floor is
+   *  applied: the debt a flood banks is real, so its wait grows, and bounded, so it ends. */
+  private chargeGlobal(kv: SyncKvStorage, tokens: number, now: number): void {
+    kv.put<BudgetRow>(BUDGET_KEY, {
+      tokens: Math.max(-MISS_GLOBAL_BUDGET, tokens - 1),
+      updatedAt: now,
+    });
   }
 
   private drop(kv: SyncKvStorage, deviceId: string, code: string): void {
