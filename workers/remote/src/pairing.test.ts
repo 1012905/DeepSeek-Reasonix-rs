@@ -630,6 +630,21 @@ describe("pairing code redemption throttle", () => {
     expect(unknown).toContain("invalid_pair_code");
   });
 
+  it("answers a malformed code with the exact bytes of a code that is simply unknown", async () => {
+    const { env } = makeEnv();
+    await register(env);
+    const unknown = await shape(await redeem(env, "000001"));
+
+    for (const raw of ["12345", "1234567", "abcdef", "12-45", "12.45", "000001 ", "123456/extra"]) {
+      const answer = await handler(
+        withCf(new Request(`${ORIGIN}/v1/pair/${encodeURIComponent(raw)}`), HOME),
+        env,
+        { waitUntil: () => {} },
+      );
+      expect(await shape(answer), raw).toBe(unknown);
+    }
+  });
+
   it("does not tell a throttled code from another throttled code", async () => {
     const { env } = makeEnv();
     const { deviceId, deviceCredential } = await register(env);

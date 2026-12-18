@@ -31,6 +31,7 @@ const DEVICE_PAIR_ROUTE = /^\/v1\/devices\/([A-Za-z0-9_-]+)\/pair$/;
 const DEVICE_ROTATE_ROUTE = /^\/v1\/devices\/([A-Za-z0-9_-]+)\/rotate$/;
 const DEVICE_CONNECT_ROUTE = /^\/v1\/devices\/([A-Za-z0-9_-]+)\/connect$/;
 const CONTROLLER_CONNECT_ROUTE = /^\/v1\/sessions\/connect$/;
+const PAIR_CODE_PREFIX = "/v1/pair/";
 const PAIR_CODE_ROUTE = /^\/v1\/pair\/(\d{6})$/;
 
 interface DeviceRecord {
@@ -71,6 +72,13 @@ export default {
     const code = PAIR_CODE_ROUTE.exec(pathname);
     if (request.method === "GET" && code !== null) {
       return redeemPairCode(request, env, code[1]!);
+    }
+
+    // Everything else under the pairing path is a mistyped code, and it has to be answered
+    // with the refusal a wrong code gets: a `not_found` here would tell a guesser that its
+    // syntax was merely malformed, which is a fact about the code it did not already have.
+    if (request.method === "GET" && pathname.startsWith(PAIR_CODE_PREFIX)) {
+      return rejectPairCode();
     }
 
     const connect = DEVICE_CONNECT_ROUTE.exec(pathname);

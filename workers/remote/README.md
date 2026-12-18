@@ -22,7 +22,7 @@ the payload.
 | --- | --- | --- | --- |
 | `POST` | `/v1/devices` | none | `{publicKey, capabilities}` → `201 {deviceId, deviceCredential}` |
 | `POST` | `/v1/devices/{deviceId}/pair` | `Bearer <deviceCredential>` | `{code, expiresIn}`; code is 6 digits, single-use, 300 s TTL, and a fresh mint retires that device's previous code |
-| `GET` | `/v1/pair/{code}` | none | `{deviceId, publicKey, relay, controlTicket}`; consumes the code; ticket lives 600 s. Unknown, expired, and revoked-device codes all answer the same `404 invalid_pair_code`; a throttled address answers `429 pairing_throttled` with `Retry-After` |
+| `GET` | `/v1/pair/{code}` | none | `{deviceId, publicKey, relay, controlTicket}`; consumes the code; ticket lives 600 s. Unknown, malformed, expired, and revoked-device codes all answer the same `404 invalid_pair_code`; a throttled address answers `429 pairing_throttled` with `Retry-After`. Uniform in response *shape*, not in time — see the throttle section |
 | `POST` | `/v1/devices/{deviceId}/rotate` | `Bearer <deviceCredential>` | `{deviceId, deviceCredential}`; the old credential stops working |
 | `DELETE` | `/v1/devices/{deviceId}` | `Bearer <deviceCredential>` | `204`; closes both sockets with `4403` |
 | `GET` (WebSocket) | `/v1/devices/{deviceId}/connect` | `Bearer <deviceCredential>` | desktop socket; speaks the Go host's gateway envelope |
@@ -171,8 +171,17 @@ is bounded by the ledger-wide backstop alone.
 Codes are drawn by rejection sampling over the 32-bit space: draws at or above
 `PAIR_CODE_DRAW_LIMIT = 4_294_000_000` are discarded, leaving exactly 4294 preimages per
 code instead of the 4294/4295 split `% 1_000_000` produced. That is code generation, not part
-of the throttle below, and neither it nor the constant-time digest compare closes a pairing
-weakness.
+of the throttle below, and neither it nor the digest compare in `authenticateDevice` closes a
+pairing weakness.
+
+**The uniformity on offer is in response shape, not in time.** Nothing here is constant-time and
+nothing here claims to be: an issuing redemption destroys the pair row and its device index and
+spends neither bucket, a charged miss writes both buckets, a code probed past its own expiry
+writes the row it is counting, and a refusal the backstop turns away writes the backstop alone.
+Those are different numbers of storage operations, so they are not the same duration, and no
+test pretends otherwise. What *is* identical — and what the suite compares byte for byte, status,
+`content-type` and body together — is the answer to an unknown, malformed, expired, or
+revoked-device code, so a refusal never tells a guesser anything about the code it named.
 
 **Guessing math.** A throttle cannot lower the number of guesses a `10^6` space
 needs — a 50% hit against one specific live code is `ln(0.5)/ln(1 − 10⁻⁶) ≈ 693,147
