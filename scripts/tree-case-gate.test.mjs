@@ -60,12 +60,12 @@ const PROSE = [
   },
   {
     file: "scripts/security-report.test.mjs",
-    lines: [285, 287],
+    lines: [293, 295],
     why: "wrong-case inputs whose whole job is to prove resolveTracked folds case, which is what keeps the desktop legs applicable on a renamed tree",
   },
   {
     file: "scripts/security-report.test.mjs",
-    lines: [289, 290],
+    lines: [297, 298],
     why: "a synthetic index-entry list standing for a tree that never renamed, not a repo path; it proves the fold answers with the index's own casing",
   },
 ];

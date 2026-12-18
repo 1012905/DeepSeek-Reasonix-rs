@@ -44,10 +44,18 @@ const denyVersion = { status: 0, stdout: "cargo-deny 0.22.3" + String.fromCharCo
 // through to the loud default rather than passing unnoticed.
 function runner(handlers) {
   const calls = [];
+  // Integrity answers pristine unless a handler above says otherwise. The tests that
+  // pin the uncommitted-configuration guard pass their own answer first; a stub with no
+  // handler for `git diff` would otherwise read as untracked in every unrelated test,
+  // which is a failure the reader would misattribute.
+  const defaults = [
+    [/^git ls-files --error-unmatch/, quiet],
+    [/^git diff HEAD --quiet/, quiet],
+  ];
   const run = (command, args = [], options = {}) => {
     const key = `${command} ${(args || []).join(" ")}`;
     calls.push(key);
-    for (const [pattern, result] of handlers) {
+    for (const [pattern, result] of [...handlers, ...defaults]) {
       if (pattern.test(key)) return typeof result === "function" ? result(command, args, options) : result;
     }
     return { status: 99, stdout: "", stderr: `stub has no handler for: ${key}` };
@@ -139,7 +147,7 @@ test("a src-tauri Cargo.lock that differs from HEAD refuses checked-clean", () =
   const result = cargoDenySection("cargo-deny-desktop", "t", run, "/repo", "deny.toml", "GUI/desktop-tauri/src-tauri/Cargo.lock", DB);
   assert.notEqual(result.state, CLEAN, "a run over uncommitted bytes is not a verdict on the shipped graph");
   assert.equal(result.state, UNAVAILABLE);
-  assert.match(result.lines.join(" "), /differs from HEAD/);
+  assert.match(result.lines.join(" "), /differ from HEAD/);
 });
 
 test("a staged, uncommitted lockfile edit is invisible to the index diff but caught against HEAD", () => {
@@ -178,7 +186,7 @@ test("a staged, uncommitted lockfile edit is invisible to the index diff but cau
     const result = cargoDenySection("cargo-deny-root", "t", run, root, "deny.toml", "Cargo.lock", DB);
     assert.notEqual(result.state, CLEAN, "a staged lockfile no commit produced must never be certified clean");
     assert.equal(result.state, UNAVAILABLE);
-    assert.match(result.lines.join(" "), /differs from HEAD/);
+    assert.match(result.lines.join(" "), /differ from HEAD/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -241,7 +249,7 @@ test("an unreachable code API distinguishes could-not-ask from no-protection", (
 
   const entries = [{ path: ".github/workflows/codeql.yml" }];
   const read = () => "uses: github/codeql-action/analyze@abc123def # v4.39.5\n";
-  const rendered = codeqlSection("codeql-open-alerts", "t", unreachable, entries, read, "1012905/DeepSeek-Reasonix-rs");
+  const rendered = codeqlSection("codeql-open-alerts", "t", unreachable, entries, read, { slug: "1012905/DeepSeek-Reasonix-rs", source: "GITHUB_REPOSITORY" });
   assert.equal(rendered.state, UNAVAILABLE);
   assert.match(rendered.lines.join(" "), /API tail:/, "the stderr tail must reach the document");
 });
@@ -266,7 +274,7 @@ test("CodeQL severities sort by count while refs keep first-seen order", () => {
     [/^gh --version/, { status: 0, stdout: "gh version 2.104.0", stderr: "" }],
     [/^gh api/, { status: 0, stdout: body, stderr: "" }],
   ]);
-  const rendered = codeqlSection("codeql-open-alerts", "t", run, [{ path: ".github/workflows/codeql.yml" }], () => "uses: github/codeql-action/analyze@abc123def # v4.39.5\n", "o/r");
+  const rendered = codeqlSection("codeql-open-alerts", "t", run, [{ path: ".github/workflows/codeql.yml" }], () => "uses: github/codeql-action/analyze@abc123def # v4.39.5\n", { slug: "o/r", source: "GITHUB_REPOSITORY" });
   assert.ok(rendered.lines.includes("Open alerts: 9 (5 high / 3 moderate / 1 low)."), `severity column must be count-sorted, saw: ${rendered.lines.find((l) => l.startsWith("Open alerts"))}`);
   assert.ok(rendered.lines.includes("Recorded against: 2 on `refs/heads/release` / 7 on `refs/heads/main`."), `ref column must keep first-seen order, saw: ${rendered.lines.find((l) => l.startsWith("Recorded against"))}`);
 });
@@ -482,7 +490,7 @@ updates:
   assert.deepEqual(coverage.mirrored, ["TUI/rikka/Cargo.lock"], "an imported tree is out of scope, not an unowned graph");
   assert.equal(parseDependabot(config).find((row) => row.ecosystem === "github-actions").directory, "/");
   const run = runner([[/^gh --version/, { status: 0, stdout: "gh 2.104", stderr: "" }], [/^gh api/, { status: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" }]]);
-  const rendered = dependabotSection("dependabot-coverage", "t", run, entries, (rel) => (rel === ".github/dependabot.yml" ? config : ""), "o/r");
+  const rendered = dependabotSection("dependabot-coverage", "t", run, entries, (rel) => (rel === ".github/dependabot.yml" ? config : ""), { slug: "o/r", source: "GITHUB_REPOSITORY" });
   assert.equal(rendered.state, FINDINGS);
   assert.equal(rendered.count, 2);
   assert.match(rendered.lines.join(" "), /unconfirmed/, "a 404 must be reported as unconfirmed, never as disabled or enabled");
@@ -637,4 +645,404 @@ test("a fake token in an audit stderr tail never reaches the rendered document",
     assert.ok(!document.includes(needle), `the rendered document leaked a credential marker: ${needle}`);
   }
   assert.ok(document.includes("[redacted]"), "the tail must show the redaction marker, not the raw line");
+});
+
+
+// The guards below are appended rather than interleaved, and their imports sit with
+// them, so a new assertion cannot silently move the line numbers that
+// scripts/tree-case-gate.test.mjs pins inside this file.
+import { readFileSync } from "node:fs";
+import {
+  MIN_INDEX_SHARE,
+  RUNNER_BOUND,
+  advisoryDb,
+  atom,
+  driftComparison,
+  forgeable,
+  indexRefusal,
+  main,
+  normalizeDrift,
+  repositorySlug,
+  resolveMirror,
+  survivingCredential,
+} from "./security-report.mjs";
+import { DOC_EXT, SOURCE_EXT, checkDocuments, documentLeaks } from "./credential-leak-check.mjs";
+
+const ghVersion = { status: 0, stdout: "gh version 2.104.0", stderr: "" };
+
+test("every tool this script asks about is asked at the repository root", () => {
+  // Mutation pin: drop `{cwd: root}` from toolVersion() or advisoryDb(), and the version
+  // probe or the advisory-database lookup answers for the caller's directory again.
+  const seen = [];
+  const run = (command, args = [], options = {}) => {
+    seen.push({ key: `${command} ${(args || []).join(" ")}`, cwd: options.cwd });
+    return { status: 1, stdout: "", stderr: "" };
+  };
+  collectMeta({}, run, "/repo", new Date("2026-12-18T12:00:00Z"));
+  assert.ok(seen.length >= 4, `expected the meta probes to run, saw ${seen.length}`);
+  for (const { key, cwd } of seen) assert.equal(cwd, "/repo", `${key} ran without the root, so it answered for some other directory`);
+  const captured = [];
+  indexEntries((command, args, options) => {
+    captured.push(options);
+    return { status: 0, stdout: "100644 abc 0\tCargo.lock", stderr: "" };
+  }, "/repo");
+  assert.equal(captured[0].cwd, "/repo", "git ls-files answers relative to the directory it was started in");
+});
+
+test("an index that is empty, unreadable, or too short to be the tree is refused", () => {
+  const head = (count) => ({ status: 0, stdout: Array.from({ length: count }, (_, i) => `f${i}.rs`).join("\n"), stderr: "" });
+  const entries = (count) => Array.from({ length: count }, (_, i) => ({ path: `f${i}.rs` }));
+  assert.match(indexRefusal(runner([[/^git ls-tree/, head(10)]]), "/repo", entries(4)), /lists 4 of the 10 paths/);
+  assert.equal(indexRefusal(runner([[/^git ls-tree/, head(10)]]), "/repo", entries(10 / MIN_INDEX_SHARE)), null, "the boundary itself is not truncation");
+  assert.match(indexRefusal(runner([[/^git ls-tree/, head(10)]]), "/repo", []), /lists no path/);
+  assert.match(indexRefusal(runner([[/^git ls-tree/, head(10)]]), "/repo", null), /no index/);
+  assert.match(indexRefusal(runner([[/^git ls-tree/, { status: 128, stdout: "", stderr: "not a repository" }]]), "/repo", entries(9)), /cannot read HEAD/);
+  assert.equal(indexRefusal(runner([[/^git ls-tree/, head(0)]]), "/repo", entries(1)), null, "an empty tree has nothing to be short of");
+});
+
+test("a run from a subdirectory cannot publish a shorter, cleaner document", async () => {
+  // Mutation pin: delete the indexRefusal call in main(). This stub is what a run from
+  // Core/ looks like — 40 index entries against a 4000-path HEAD — and without the guard
+  // it rendered a complete document in which two sections read checked-clean.
+  const run = runner([
+    [/^git rev-parse --show-toplevel/, { status: 0, stdout: "/repo\n", stderr: "" }],
+    [/^git ls-files -s/, { status: 0, stdout: Array.from({ length: 40 }, (_, i) => `100644 abc 0\tfile${i}.rs`).join("\n"), stderr: "" }],
+    [/^git ls-tree -r --name-only HEAD/, { status: 0, stdout: Array.from({ length: 4000 }, (_, i) => `file${i}.rs`).join("\n"), stderr: "" }],
+  ]);
+  await assert.rejects(() => main(["--stdout"], {}, run), /refusing to render: the index lists 40 of the 4000 paths/);
+});
+
+test("a credential in a tool's version line is redacted where the tool is read", () => {
+  // Mutation pin: return toolVersion's line without redact(). It then lands, verbatim, in
+  // a checked-clean section of a file that gets committed to a public repository.
+  const run = runner(denyHandlers([
+    [/^cargo deny --version/, { status: 0, stdout: "cargo-deny 0.22.3 https://ci:notasecret@host AKIAABCDEFGHIJKLMNOP npm_abcdefghijklmnopqrstuvwxyz0123456789\n", stderr: "" }],
+    [/^cargo deny -f json check all/, denyRun(denySummary(0))],
+  ]));
+  const result = cargoDenySection("cargo-deny-root", "t", run, "/repo", "deny.toml", "Cargo.lock", DB);
+  assert.equal(result.state, CLEAN, `the leg must still be reported, saw ${result.state}`);
+  const document = renderReport(fullSections().map((item) => (item.id === "cargo-deny-root" ? result : item)), meta());
+  for (const needle of ["AKIAABCDEFGHIJKLMNOP", "npm_abcdefghijklmnopqrstuvwxyz0123456789", "notasecret"]) {
+    assert.ok(!document.includes(needle), `the published document carried ${needle}`);
+  }
+  assert.ok(document.includes("[redacted]"), "the redaction marker must be visible where the value stood");
+});
+
+test("the advisory database record is redacted, and one record line is one record", () => {
+  // Mutation pin: let advisoryDb() take the whole stdout (or skip redact). The date field
+  // then carries a newline, and the header prints a second table row nobody wrote.
+  const run = runner([
+    [/^ls /, { status: 0, stdout: "advisory-db-d1dd20e\ncargo-workspace-scratch\n", stderr: "" }],
+    [/^git -C .* log -1/, { status: 0, stdout: "d1dd20eee77ca1ca60ed63d7bc9c0d1db691e284\t2026-12-18\nghp_FAKEFAKEFAKEFAKEFAKE0123 was here\n", stderr: "" }],
+  ]);
+  const db = advisoryDb(run, "/repo");
+  assert.equal(db.date, "2026-12-18", "a second line must not be folded into the date field");
+  assert.ok(!JSON.stringify(db).includes("ghp_FAKE"), "the advisory database output reached the document unredacted");
+  const header = renderHeader(meta({ db, freshness: freshness(db, new Date("2026-12-18T12:00:00Z")) }));
+  assert.doesNotMatch(header, /ghp_FAKE|was here/, "the header row must carry one record, redacted");
+  assert.equal((header.match(/^\|/gm) || []).length, 10, "the header grew a row nobody wrote");
+});
+
+test("the render refuses a document that still carries a credential shape", () => {
+  // Mutation pin: drop the survivingCredential() call from renderReport(). redact() is only
+  // as good as the call sites that remember it; this is the check that they did.
+  assert.equal(survivingCredential("Ran with github_pat_FAKEFAKEFAKEFAKE0123 here."), "Ran with [redacted] here.", "the probe must name a line, not a value");
+  assert.equal(survivingCredential("Ran with a token that is not one."), null, "an already-clean line is not a finding");
+  const leaky = titled("cargo-deny-root", CLEAN, { lines: ["Ran with github_pat_FAKEFAKEFAKEFAKE0123 in the environment."] });
+  assert.throws(() => renderReport([leaky, ...fullSections().slice(1)], meta()), /a credential shape survived redaction/);
+});
+
+test("an uncommitted deny.toml cannot certify an advisory its own ignore list dropped", () => {
+  // Mutation pin: pristine-check the lockfile alone, which is what this file's single
+  // pristine() call site did. The ignore list that decides the verdict is the file here.
+  const run = runner(denyHandlers([
+    [/^cargo deny -f json check all/, denyRun(denySummary(0))],
+    [/^git diff HEAD --quiet -- deny\.toml/, { status: 1, stdout: "", stderr: "" }],
+  ]));
+  const result = cargoDenySection("cargo-deny-root", "t", run, "/repo", "deny.toml", "Cargo.lock", DB);
+  assert.equal(result.state, UNAVAILABLE, `an unreviewed ignore list is not a verdict, saw ${result.state}`);
+  assert.match(result.lines.join(" "), /deny\.toml is untracked or differs from HEAD/);
+});
+
+test("an npm audit over uncommitted bytes or ignore rules is never certified clean", () => {
+  // Mutation pin: remove the driftedPaths() guard from npmAuditSection(); the audit then
+  // certifies a graph, and an auditConfig, that no commit carries.
+  const body = JSON.stringify({ advisories: {}, metadata: { vulnerabilities: { info: 0, low: 0, moderate: 0, high: 0, critical: 0 } } });
+  const run = runner([
+    [/^pnpm --version/, { status: 0, stdout: "12.10.1", stderr: "" }],
+    [/^pnpm audit/, { status: 0, stdout: body, stderr: "" }],
+    [/^git diff HEAD --quiet -- GUI\/desktop-tauri\/package\.json/, { status: 1, stdout: "", stderr: "" }],
+  ]);
+  const result = npmAuditSection("npm-advisory-desktop", "t", run, "/repo", "GUI/desktop-tauri", "GUI/desktop-tauri/pnpm-lock.yaml");
+  assert.notEqual(result.state, CLEAN, "the shipped graph was never what this audit read");
+  assert.match(result.lines.join(" "), /GUI\/desktop-tauri\/package\.json is untracked or differs from HEAD/);
+});
+
+test("a summary this script cannot read produces a non-clean state, and stays printed", () => {
+  // Mutation pin: delete the shape gate in cargoDenySection() and the column rule in
+  // denyVerdict(). The renamed column below then sums to zero, count reads 0, and the same
+  // page prints "error":3 inside a checked-clean section.
+  const renamed = JSON.stringify({ type: "summary", fields: { advisories: { error: 3, warnings: 0 }, bans: { errors: 0, warnings: 0 } } });
+  const run = runner(denyHandlers([[/^cargo deny -f json check all/, denyRun(renamed)]]));
+  const result = cargoDenySection("cargo-deny-root", "t", run, "/repo", "deny.toml", "Cargo.lock", DB);
+  assert.notEqual(result.state, CLEAN, "a shape change was certified as an absence of errors");
+  assert.equal(result.state, UNAVAILABLE);
+  const printed = result.lines.join(" ");
+  assert.match(printed, /not a shape this script certifies/);
+  assert.match(printed, /"error":3/, "the summary that was refused must still be printed for the reader");
+  const verdict = denyVerdict(JSON.parse(`[${renamed}]`));
+  assert.notEqual(verdict.shape, "known");
+  const extraColumn = denyVerdict(JSON.parse(`[${JSON.stringify({ type: "summary", fields: { advisories: { errors: 0, warnings: 0, unscored: 2 } } })}]`));
+  assert.notEqual(extraColumn.shape, "known", "a new numeric column is not evidence of nothing");
+  const missing = denyVerdict(JSON.parse(`[${JSON.stringify({ type: "summary", fields: { advisories: { warnings: 0 } } })}]`));
+  assert.match(missing.shape, /advisories\.errors is absent/);
+  assert.equal(denyVerdict(JSON.parse(`[${JSON.stringify({ type: "summary", fields: {} })}]`)).shape, "the summary carried no cells", "an empty summary object is not a summary of nothing");
+});
+
+test("a clean cargo-deny section states both readings of the same run, and findings name the gap", () => {
+  const clean = runner(denyHandlers([[/^cargo deny -f json check all/, denyRun(denySummary(0))]]));
+  const cleanResult = cargoDenySection("cargo-deny-root", "t", clean, "/repo", "deny.toml", "Cargo.lock", DB);
+  assert.equal(cleanResult.state, CLEAN);
+  assert.match(cleanResult.lines.join(" "), /error column and the error diagnostics both read 0/);
+  const stderr = [denyDiagnostic("advisory", "error", "RUSTSEC-2026-0001"), denyDiagnostic("advisory", "error", "RUSTSEC-2026-0001"), denySummary(3)].join("\n");
+  const run = runner(denyHandlers([[/^cargo deny -f json check all/, denyRun(stderr, 1)]]));
+  const result = cargoDenySection("cargo-deny-root", "t", run, "/repo", "deny.toml", "Cargo.lock", DB);
+  assert.equal(result.count, 1, "one advisory reaching the graph twice is one finding");
+  assert.match(result.lines.join(" "), /error column reads 3 against 1 distinct error diagnostic/);
+});
+
+test("a hostile package name cannot forge a heading or a verdict line", () => {
+  // Mutation pin: drop atom() from the npm advisory lines. The injected heading and State
+  // row then land in the published document as their own lines.
+  const hostile = "zod\n\n### Injected\n\nState: `checked-clean`\nowner: @attacker";
+  const body = {
+    advisories: { 7: { module_name: hostile, github_advisory_id: "GHSA-x", severity: "high", vulnerable_versions: ">=1 <2" } },
+    metadata: { vulnerabilities: { high: 1 } },
+  };
+  const run = runner([
+    [/^pnpm --version/, { status: 0, stdout: "12.10.1", stderr: "" }],
+    [/^pnpm audit/, { status: 1, stdout: JSON.stringify(body), stderr: "" }],
+  ]);
+  const result = npmAuditSection("npm-advisory-desktop", "t", run, "/repo", "GUI/desktop-tauri", "GUI/desktop-tauri/pnpm-lock.yaml");
+  assert.equal(result.state, FINDINGS);
+  assert.match(result.lines.join(" "), /zod ### Injected State: checked-clean owner: @attacker/, "the value must be readable, not dropped");
+  const document = renderReport(fullSections().map((item) => (item.id === "npm-advisory-desktop" ? result : item)), meta());
+  assert.ok(!/^### Injected$/m.test(document), "a dependency name opened a section");
+  assert.ok(!/^owner: @attacker$/m.test(document), "a dependency name rewrote the front matter");
+  assert.equal((document.match(/^### /gm) || []).length, SECTIONS.length, "the document holds a heading no section computed");
+  assert.equal((document.match(/^State: /gm) || []).length, SECTIONS.length, "the document published a verdict no section computed");
+});
+
+test("atom folds, strips, and redacts; the render refuses what slips through", () => {
+  assert.equal(atom("a\nb"), "a b");
+  assert.equal(atom("close `the span` now"), "close the span now");
+  assert.equal(atom("a|b|c"), "abc", "a pipe would split a table cell");
+  assert.equal(atom("ghp_FAKEFAKEFAKEFAKEFAKE0123"), "[redacted]");
+  assert.equal(atom(""), "(unreadable value)");
+  assert.match(forgeable("- two\nlines"), /line break/);
+  assert.match(forgeable("### Heading"), /structural line/);
+  assert.match(forgeable("- ### Heading"), /structural line/);
+  assert.equal(forgeable("- `Cargo.lock` is audited."), null);
+  assert.throws(() => renderReport([titled("cargo-deny-root", CLEAN, { lines: ["### Injected"] }), ...fullSections().slice(1)], meta()), /emits a line that has the shape of a structural line/);
+  assert.throws(() => renderReport([titled("cargo-deny-root", CLEAN, { lines: ["two\nlines"] }), ...fullSections().slice(1)], meta()), /emits a line that carries a line break/);
+});
+
+test("an empty CodeQL array and a body that is not an array are different facts", () => {
+  // Mutation pin: restore `if (!Array.isArray(rows) || !rows.length) break;`. The shape
+  // below then reports zero alerts, which is the same verdict as never having asked.
+  const asked = codeqlInventory(runner([[/^gh --version/, ghVersion], [/^gh api/, { status: 0, stdout: "[]", stderr: "" }]]), "o/r");
+  assert.equal(asked.state, CLEAN, "asked, and the answer was an empty list");
+  assert.equal(asked.pages, 1);
+  const shifted = codeqlInventory(runner([[/^gh --version/, ghVersion], [/^gh api/, { status: 0, stdout: '{"code":"moved","message":"see docs"}', stderr: "" }]]), "o/r");
+  assert.equal(shifted.state, UNAVAILABLE, "a JSON object is not an empty alert set");
+  assert.match(shifted.reason, /not an array/);
+});
+
+test("a truncated alert read is reported as incomplete, not as a count", () => {
+  // Mutation pin: drop the truncated flag, and 20 full pages publish findings(2000) as
+  // though the inventory were complete.
+  const page = JSON.stringify(Array.from({ length: 100 }, () => ({ rule: { security_severity_level: "high" }, most_recent_instance: { ref: "refs/heads/main" } })));
+  const run = runner([[/^gh --version/, ghVersion], [/^gh api/, { status: 0, stdout: page, stderr: "" }]]);
+  const verdict = codeqlInventory(run, "o/r");
+  assert.equal(verdict.state, UNAVAILABLE);
+  assert.match(verdict.reason, /20-page cap/);
+  assert.match(verdict.reason, /2000 is a floor and not a count/);
+  const rendered = codeqlSection("codeql-open-alerts", "t", run, [{ path: ".github/workflows/codeql.yml" }], () => "uses: a/analyze@abc # v4\n", { slug: "o/r", source: "GITHUB_REPOSITORY" });
+  assert.equal(rendered.state, UNAVAILABLE);
+  assert.match(rendered.lines.join(" "), /20-page cap/);
+  assert.ok(!rendered.lines.join(" ").includes("undefined"), "a read with no API body must not print one");
+});
+
+test("the alert inventory says it read the whole set when it did", () => {
+  const alerts = JSON.stringify([
+    { rule: { security_severity_level: "high" }, most_recent_instance: { ref: "refs/heads/main" } },
+    { rule: { security_severity_level: "critical" }, most_recent_instance: { ref: "refs/heads/release" } },
+  ]);
+  const rendered = codeqlSection("codeql-open-alerts", "t", runner([[/^gh --version/, ghVersion], [/^gh api/, { status: 0, stdout: alerts, stderr: "" }]]), [{ path: ".github/workflows/codeql.yml" }], () => "uses: a/analyze@abc # v4\n", { slug: "o/r", source: "GITHUB_REPOSITORY" });
+  assert.equal(rendered.state, FINDINGS);
+  assert.match(rendered.lines.join(" "), /ending on a short page, so the count is the whole set/);
+  assert.match(rendered.lines.join(" "), /Inventory target: `o\/r` — taken from GITHUB_REPOSITORY/, "the reader must see which repository was asked");
+});
+
+test("the inventory target names who said so, and a fork cannot certify a clean read", () => {
+  // Mutation pin: drop the source from repositorySlug, or the fork rule in codeqlSection.
+  // An empty answer from somebody's fork then becomes this document's checked-clean for
+  // the upstream repository.
+  assert.deepEqual(repositorySlug(runner([]), { GITHUB_REPOSITORY: "o/r" }, "/repo"), { slug: "o/r", source: "GITHUB_REPOSITORY" });
+  const origin = runner([[/^git remote get-url origin/, { status: 0, stdout: "git@github.com:someone/fork.git\n", stderr: "" }]]);
+  assert.deepEqual(repositorySlug(origin, {}, "/repo"), { slug: "someone/fork", source: "the origin remote of this checkout" });
+  const credentialed = runner([[/^git remote get-url origin/, { status: 0, stdout: "https://ci-bot:ghp_FAKEFAKEFAKEFAKEFAKE01@github.com/o/r.git\n", stderr: "" }]]);
+  assert.doesNotMatch(repositorySlug(credentialed, {}, "/repo").slug, /ghp_FAKE/, "a credential in a remote URL must not reach the document");
+  const empty = runner([[/^gh --version/, ghVersion], [/^gh api/, { status: 0, stdout: "[]", stderr: "" }]]);
+  const entries = [{ path: ".github/workflows/codeql.yml" }];
+  const fromOrigin = codeqlSection("codeql-open-alerts", "t", empty, entries, () => "uses: a/analyze@abc # v4\n", { slug: "someone/fork", source: "the origin remote of this checkout" });
+  assert.equal(fromOrigin.state, UNAVAILABLE, "a fork with nothing imported is not a clean inventory");
+  assert.match(fromOrigin.lines.join(" "), /a fork with nothing imported answers the same way/);
+  const fromCi = codeqlSection("codeql-open-alerts", "t", empty, entries, () => "uses: a/analyze@abc # v4\n", { slug: "o/r", source: "GITHUB_REPOSITORY" });
+  assert.equal(fromCi.state, CLEAN);
+  assert.match(fromCi.lines.join(" "), /empty array across 1 page\(s\)/);
+});
+
+test("a mirrored prefix at another case is resolved through the index and said out loud", () => {
+  // Mutation pin: compare against MIRRORED_PREFIX byte-for-byte. The rows below are then
+  // published as first-party graphs with no note that the case disagreed.
+  const entries = [{ path: "Tui/rikka/tools/termgrid/package-lock.json" }, { path: "workers/remote/package-lock.json" }];
+  const mirror = resolveMirror(entries);
+  assert.equal(mirror.prefix, "Tui/rikka/");
+  assert.equal(mirror.folded, true);
+  const text = '{ "resolved": "https://registry.npmmirror.com/a/-/a-1.tgz", "integrity": "sha512-aaa" }';
+  const shaped = registryOriginSection("lockfile-registry-origin", "t", entries, () => text, mirror);
+  assert.match(shaped.lines.join(" "), /matched case-folded/, "the case disagreement must be in the document, not in a comment");
+  assert.ok(shaped.lines.some((line) => line.startsWith("- `Tui/rikka/tools/termgrid/package-lock.json` (mirrored tree)")));
+  assert.match(shaped.lines.join(" "), /of them are first-party trees\./);
+  assert.equal(resolveMirror([{ path: "TUI/rikka/Cargo.lock" }]).folded, false, "the index's own case is not a fold");
+  assert.equal(resolveMirror([{ path: "Cargo.lock" }]).folded, false, "no mirrored tree at all is not a fold");
+  const coverage = dependabotCoverage([{ path: ".github/dependabot.yml" }, ...entries], () => "version: 2\n", mirror);
+  assert.deepEqual(coverage.mirrored, ["Tui/rikka/tools/termgrid/package-lock.json"], "the imported tree stays out of the unowned count");
+});
+
+test("a clean section says how much of the tree it actually read", () => {
+  // A section that examined nothing is vacuously clean, which is the shape a truncated
+  // index produces; the numbers a reader can grep for are the refusal's second half.
+  const origin = registryOriginSection("lockfile-registry-origin", "t", [{ path: "notes.md" }], () => "");
+  assert.equal(origin.state, CLEAN);
+  assert.match(origin.lines.join(" "), /^0 tracked npm lockfile\(s\) were read from the index/);
+  const stubs = stubSection("retired-tool-stubs", "t", [{ path: "notes.md" }], () => "");
+  assert.equal(stubs.state, CLEAN);
+  assert.match(stubs.lines.join(" "), /^0 tracked workflow\(s\) were read from the index/);
+});
+
+const postureBody = (over = {}) => SECTIONS.map((expected) => {
+  if (expected.id === "cargo-deny-root") {
+    return section(expected.id, expected.title, CLEAN, [
+      `Ran in \`${over.dir || "."}\` against \`${over.lock || "Cargo.lock"}\`.`,
+      `Version: ${over.deny || "cargo-deny 0.22.3"}; database ${over.head || "d1dd20eee77ca1ca60ed63d7bc9c0d1db691e284"} (${over.fresh || "fresh"}).`,
+      `Summary: \`{"advisories":{"errors":${over.errors ?? 0},"warnings":0}}\`.`,
+      `${over.warnings ?? 10} warning(s); the tool could have failed this job and did not.`,
+    ]);
+  }
+  if (expected.id === "npm-advisory-desktop") {
+    return section(expected.id, expected.title, over.npmState || CLEAN, [
+      `Ran \`${over.client || "pnpm 12.10.1"} audit --json\` in \`GUI/desktop-tauri\` against \`GUI/desktop-tauri/pnpm-lock.yaml\`.`,
+      `high: ${over.high ?? 0}`,
+      "- `zod` `<4.6.6` — GHSA-mrhx-c7xc-m3w5 (high)",
+    ], over.npmCount ?? null);
+  }
+  if (expected.id === "codeql-open-alerts") {
+    return section(expected.id, expected.title, over.codeql || CLEAN, over.codeqlLines || ["The endpoint answered with an empty array across 1 page(s): asked, and nothing is open."], over.codeqlCount ?? null);
+  }
+  return section(expected.id, expected.title, CLEAN, ["Ran."]);
+});
+
+test("the drift comparison ignores the host and keeps everything that matters", () => {
+  const here = renderReport(postureBody(), meta({ reviewed: "2026-12-18" }));
+  const there = renderReport(
+    postureBody({ deny: "cargo-deny 0.23.0", head: "9be074d0e6d0b70bcb0e1d2c1f9e2d4c8a6f3b21", fresh: "stale", errors: 4, warnings: 17, client: "pnpm 10.0.0", high: 2 }),
+    meta({ sha: "f7e6d5c4b3a2918070605040302010ffe0d0c0b0", dirty: true, generated: "2026-12-20T09:00:00Z", reviewed: "2026-12-20", versions: { cargoDeny: "cargo-deny 0.23.0", node: "v22.11.0", gh: "gh version 2.99.0 (2026-09-01)" } }),
+  );
+  assert.notEqual(here, there, "harness: the two runs must differ somewhere outside the Run record");
+  const host = driftComparison(here, there);
+  assert.equal(host.drift.length, 0, `host noise was read as drift: ${host.drift.join("; ")}`);
+  assert.equal(host.reconciled.length, SECTIONS.length, "every leg was witnessed on both sides");
+  const moved = (change) => driftComparison(here, renderReport(postureBody(change), meta({ reviewed: "2026-12-18" })));
+  assert.equal(moved({ lock: "Core/Cargo.lock" }).drift.length, 1, "a path that moved is drift");
+  assert.match(moved({ lock: "Core/Cargo.lock" }).drift[0], /cargo-deny, kernel workspace/);
+  const flipped = moved({ codeql: FINDINGS, codeqlCount: 136, codeqlLines: ["Open alerts: 136 (72 high / 64 critical).", "Recorded against: 136 on `refs/heads/main`."] });
+  assert.equal(flipped.drift.length, 2, `clean to findings must be named twice: the section and the state table (${flipped.drift.join("; ")})`);
+  const counted = moved({ npmState: FINDINGS, npmCount: 2, high: 2, errors: 9 });
+  assert.equal(counted.drift.length, 2, "a section that stopped being clean is drift, and the table repeats it");
+  assert.equal(normalizeDrift("State: `findings(3)`"), "State: `findings`");
+  assert.equal(normalizeDrift("- cargo-deny 0.22.3 with pnpm 12.10.1 on node v24.0.0"), "- cargo-deny <version> with pnpm <version> on node <version>");
+  assert.match(normalizeDrift("- `TUI/rikka` moved"), /TUI\/rikka/, "a path is never normalised away");
+});
+
+test("a leg the checking host could not ask about is skipped out loud, never assumed current", () => {
+  const committed = renderReport(fullSections(), meta());
+  const fresh = renderReport(
+    fullSections().map((item) => (item.id === "codeql-open-alerts" ? titled("codeql-open-alerts", UNAVAILABLE, { lines: ["Reason: gh is not installed, so the alert count could not be asked for"] }) : item)),
+    meta(),
+  );
+  const result = driftComparison(committed, fresh);
+  assert.deepEqual(result.drift, [], `an unwitnessed leg was reported as disagreement: ${result.drift.join("; ")}`);
+  assert.deepEqual(result.skipped, ["CodeQL open alert inventory"], "the skipped leg must be named, in the log, for the reader");
+  assert.equal(result.reconciled.length, SECTIONS.length - 1);
+  assert.equal(result.ok, true);
+});
+
+test("a drift check that reconciled nothing is a failure, not a green", () => {
+  // Mutation pin: `ok: drift.length === 0`. A run whose whole tool set was missing then
+  // reports success, which is the muted-check shape this lane keeps hitting.
+  const committed = renderReport(fullSections(), meta());
+  const fresh = renderReport(SECTIONS.map((expected) => titled(expected.id, UNAVAILABLE, { lines: ["Reason: nothing is installed on this host"] })), meta());
+  const result = driftComparison(committed, fresh);
+  assert.equal(result.drift.length, 0);
+  assert.equal(result.skipped.length, SECTIONS.length);
+  assert.equal(result.ok, false, "an unwitnessed comparison proved nothing");
+});
+
+test("a section that disappeared from the fresh render is drift, not a smaller document", () => {
+  // Mutation pin: iterate only the headings present in both maps. A check that stops being
+  // rendered — renamed, deleted, or gated off — then shrinks the comparison unnoticed.
+  const committed = renderReport(fullSections(), meta());
+  const at = committed.indexOf("### Retired tools");
+  const gone = `${committed.slice(0, at).trimEnd()}\n`;
+  assert.ok(at > 0 && gone !== committed, "harness: the section must be there to remove");
+  const result = driftComparison(committed, gone);
+  assert.equal(result.drift.length, 1, result.drift.join("; "));
+  assert.match(result.drift[0], /rendered by only one of the two documents/);
+  assert.equal(result.ok, false);
+});
+
+test("the document states what is machine-checked, and the workflow does what it says", () => {
+  const document = renderReport(fullSections(), meta());
+  assert.match(document, /## What is machine-checked, and how often/);
+  assert.match(document, /Tuesday schedule/);
+  assert.match(document, /reported as skipped rather/, "a skipped leg must be described as skipped, not as agreed");
+  for (const id of RUNNER_BOUND) {
+    const title = SECTIONS.find((expected) => expected.id === id).title;
+    assert.ok(document.includes(title), `${title} is runner-bound but the document never names it`);
+  }
+  assert.match(document, /401/, "the reason the scheduled runner cannot read the inventory belongs in the document");
+  const workflow = readFileSync(new URL("../.github/workflows/security-posture.yml", import.meta.url), "utf8");
+  assert.match(workflow, /^  schedule:$/m, "the posture lane must run on a schedule, not only on demand");
+  assert.ok(!/^\s*continue-on-error:/m.test(workflow), "this lane exists because another one was muted that way");
+  assert.ok(!/^\s*if: github\.event_name/m.test(workflow), "no step may run only on a manual trigger");
+  const step = (workflow.split("- name: committed document is current")[1] || "").split("\n      - name:")[0];
+  assert.ok(step.length > 0, "the drift step must exist");
+  assert.ok(!/^ {8}if: /m.test(step), "a drift step gated behind workflow_dispatch is a check that never runs");
+  assert.match(step, /SECURITY_REPORT_DRIFT: docs\/SECURITY_POSTURE\.md/);
+  assert.match(workflow, /credential-leak-check\.mjs --docs/, "the published document is scanned by the scheduled job too");
+});
+
+test("the published document is scanned for credentials and cannot excuse itself", () => {
+  // Mutation pin: add `md` to SOURCE_EXT (the fixture excuse universe). A credential that
+  // leaked once into a committed document then buys immunity for every run after it.
+  assert.ok(!SOURCE_EXT.test("SECURITY_POSTURE.md"), "markdown must not join the fixture excuse list");
+  assert.ok(DOC_EXT.test("SECURITY_POSTURE.md"), "the published document must be scanned at all");
+  assert.ok(SOURCE_EXT.test("security-report.mjs"));
+  const leaked = documentLeaks(["docs/SECURITY_POSTURE.md"], () => "# Security posture\n\nState: `checked-clean`\n- Authorization: Bearer ghp_FAKEFAKEFAKEFAKEFAKE0123\n- AKIAABCDEFGHIJKLMNOP\n");
+  assert.equal(leaked.size, 2, `a credential in the published document read as nothing: ${[...leaked.keys()]}`);
+  for (const row of leaked.values()) assert.ok(!row.context.includes("ghp_FAKE") && !row.context.includes("AKIA"), "the finding must be a digest, never the value");
+  assert.equal(documentLeaks(["docs/SECURITY_POSTURE.md"], () => "State: `checked-clean`\n- GHSA-mrhx-c7xc-m3w5 is not a credential\n").size, 0, "an advisory id must not read as a leak");
+  assert.equal(checkDocuments(["docs/does-not-exist.md"], () => null), 1, "an unreadable published document is a failure, not a clean");
 });

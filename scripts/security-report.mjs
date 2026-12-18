@@ -27,6 +27,15 @@ const NPM_OFFICIAL_HOSTS = new Set(["registry.npmjs.org", "registry.yarnpkg.com"
 const NPM_LEVELS = ["critical", "high", "moderate", "low", "info"];
 const OWNER = "@SivanCola";
 const BACKUP = "@esengine";
+// Reading `code-scanning/alerts` needs an authenticated caller even on a public
+// repository (an unauthenticated GET answers 401 "Requires authentication"), and the
+// scheduled job holds no token: `permissions: contents: read` only. These are the
+// sections the weekly run therefore cannot reconcile, and the document says so.
+export const RUNNER_BOUND = ["codeql-open-alerts"];
+// The alert inventory is read a page at a time; the cap exists so a runaway loop
+// cannot hang a scheduled job, and a full last page is the signal that it fired.
+export const CODEQL_PAGE_SIZE = 100;
+export const CODEQL_PAGE_CAP = 20;
 
 export const SECTIONS = [
   { id: "cargo-deny-root", title: "cargo-deny, kernel workspace" },
@@ -100,8 +109,14 @@ const withFindings = (id, title, count, lines) => section(id, title, FINDINGS, l
 // Paths come from the index, not from fs.existsSync: core.ignorecase makes a
 // lowercase lookup succeed on a tree that tracks `Core/`, so an existence probe
 // cannot validate case. The index holds exactly one spelling of every path.
-export function indexEntries(run) {
-  const out = run("git", ["ls-files", "-s"], {});
+//
+// `git ls-files` answers relative to the process's working directory, so the call
+// carries {cwd: root}: invoked from a subdirectory it returns that subtree alone, and
+// every section built from it resolves nothing. That is why each path-relative call
+// below — version probes included, since cargo picks its toolchain from the directory
+// it starts in — names the root explicitly.
+export function indexEntries(run, root) {
+  const out = run("git", ["ls-files", "-s"], { cwd: root });
   if (out.status !== 0) return null;
   const entries = [];
   for (const line of out.stdout.split(/\r?\n/)) {
@@ -110,6 +125,30 @@ export function indexEntries(run) {
     entries.push({ mode: meta[0], object: meta[1], stage: meta[2], path: line.slice(meta.slice(0, 3).join(" ").length + 1) });
   }
   return entries;
+}
+
+// The backstop for the failure {cwd: root} prevents: a verdict whose supporting
+// predicate came from a truncated index is not a verdict. The rule is stated so a
+// reader can tell an honest short index from a clipped one.
+//   - empty: nothing resolved, so no section established anything;
+//   - unreadable HEAD: the index has no tree to be measured against;
+//   - short: the index must name at least half the paths HEAD carries. Working-tree
+//     deletions can legitimately remove a few files, but a subdirectory of this tree
+//     lists a few hundred of 5203. The ratio is deliberately coarse: it catches
+//     truncation rather than judging intent, and a run that trips it names both
+//     numbers so a reader can see which shape it is.
+export const MIN_INDEX_SHARE = 2;
+
+export function indexRefusal(run, root, entries) {
+  if (!entries) return "git ls-files answered with no index at all";
+  if (!entries.length) return "the index lists no path, so every section resolves against nothing";
+  const head = run("git", ["ls-tree", "-r", "--name-only", "HEAD"], { cwd: root });
+  if (head.status !== 0) return "git ls-tree cannot read HEAD, so the index has no tree to be measured against";
+  const carried = head.stdout.split(/\r?\n/).filter(Boolean).length;
+  if (carried && entries.length * MIN_INDEX_SHARE < carried) {
+    return `the index lists ${entries.length} of the ${carried} paths HEAD carries, which is what a run from a subdirectory looks like`;
+  }
+  return null;
 }
 
 export function resolveTracked(entries, wanted) {
@@ -123,15 +162,24 @@ export function resolveTracked(entries, wanted) {
   return nested.path.split("/").slice(0, wanted.split("/").length).join("/");
 }
 
-// A tool's stderr tail is written verbatim into docs/SECURITY_POSTURE.md, which
-// is published; scripts/credential-leak-check.mjs scans a package dir, not docs/,
-// so this redaction pass is the only thing standing between a leaked token and it.
+// A tool's output is written verbatim into docs/SECURITY_POSTURE.md, which is
+// published, and scripts/credential-leak-check.mjs did not read docs/ at all. So
+// every string a tool produced is routed through redact at the place this script
+// first touches it — the stderr tail, a version line, an advisory-database record, a
+// summary body — and renderReport re-checks its own output against these patterns.
 const REDACT = [
   [/\/\/[^\s/]*:[^\s@]*@/g, "//[redacted]@"],
   [/\bx-access-token@/gi, "[redacted]@"],
   [/\bgithub_pat_[A-Za-z0-9_]+/g, "[redacted]"],
   [/\bgh[pousr]_[A-Za-z0-9]+/g, "[redacted]"],
-  [/\bAuthorization:[^\r\n]*/gi, "Authorization: [redacted]"],
+  [/\bnpm_[A-Za-z0-9]{36}\b/g, "[redacted]"],
+  // An access key id is the half of a credential a tool quotes back when it is
+  // refusing to authenticate, which is exactly the line that lands in a tail.
+  [/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, "[redacted]"],
+  // The lookahead keeps the pass idempotent: the header check re-runs these patterns
+  // over the finished document, and a greedy to-end-of-line match would rewrite an
+  // already-redacted line, which would read as a surviving credential.
+  [/\bAuthorization:(?! \[redacted\])[^\r\n]*/gi, "Authorization: [redacted]"],
 ];
 
 export const redact = (text) => {
@@ -140,15 +188,58 @@ export const redact = (text) => {
   return out;
 };
 
+// Anything these patterns would have rewritten must not survive into the published
+// file. Redaction at each call site is easy to forget when a section is added, so the
+// render refuses instead: a new call site that skips redact fails the build rather
+// than publishing the credential it was handed.
+export function survivingCredential(document) {
+  for (const line of String(document || "").split(/\r?\n/)) {
+    const cleaned = redact(line);
+    if (cleaned !== line) return cleaned.slice(0, 160);
+  }
+  return null;
+}
+
+// Tool-supplied values land on lines whose shape carries meaning: `### ` opens a
+// section and a line starting `State: ` is the verdict a reader, and the drift
+// comparison, parse. A dependency's `module_name`, a remote's JSON body, or a host
+// name inside a vendored lockfile can therefore forge structure unless it is folded
+// onto one line and stripped of the characters that would end the code span it sits
+// in. The same values are the ones nobody typed, so the call is also where redaction
+// happens: one function, so a new section cannot pick the escaping and forget the
+// credential filter. A value that renders as nothing is reported as such.
+export function atom(value) {
+  const flat = redact(value).replace(/[\r\n]+/g, " ").replace(/\s{2,}/g, " ").trim();
+  // A backtick would end the code span the value is quoted in; a pipe would split a
+  // table cell. Neither character is part of a package name, a ref, or a host name.
+  const safe = flat.replace(/[`|]/g, "");
+  return safe || "(unreadable value)";
+}
+
+// The shapes in a section body that belong to the generator alone. A line carrying
+// one of these arrived either through a value nobody escaped or through a string a
+// remote controlled, and either way the document would be asserting structure the run
+// did not establish: a second `### ` opens a section that no verdict was computed for,
+// and a second `State: ` row is a verdict a reader and the drift comparison both parse.
+const FORGEABLE = [/^#{1,6}\s/, /^State:\s/, /^---\s*$/, /^\|/, /^>\s/, /^owner:\s/, /^backup:\s/, /^status:\s/, /^reviewed:\s/];
+
+export function forgeable(line) {
+  if (/[\r\n]/.test(line)) return "carries a line break, so it would open lines this run never intended";
+  const body = line.replace(/^- /, "");
+  const hit = FORGEABLE.find((pattern) => pattern.test(body));
+  return hit ? `has the shape of a structural line (${atom(body).slice(0, 40)})` : null;
+}
+
 const tail = (text, limit = 300) => {
   const flat = redact(text).trim().split(/\r?\n/).filter(Boolean).slice(-4).join(" | ");
   return flat.length > limit ? `${flat.slice(0, limit)}…` : flat || "(no output)";
 };
 
-function toolVersion(run, command, args) {
-  const out = run(command, args, {});
+function toolVersion(run, command, args, root) {
+  const out = run(command, args, { cwd: root });
   if (out.status !== 0) return null;
-  return (out.stdout || out.stderr).trim().split(/\r?\n/)[0] || null;
+  const line = redact((out.stdout || out.stderr || "").trim().split(/\r?\n/)[0]);
+  return line || null;
 }
 
 function sha256(run, root, rel) {
@@ -168,19 +259,35 @@ function pristine(run, root, rel) {
   return run("git", ["diff", "HEAD", "--quiet", "--", rel], { cwd: root }).status === 0;
 }
 
-export function advisoryDb(run) {
+// The paths, of those given, that no commit certifies: untracked, or differing from
+// HEAD in the working tree or the index. A verdict is only a verdict on the shipped
+// tree when every file that decides it is pristine, which is why the callers hand over
+// the configuration along with the graph. `deny.toml` holds the `[advisories] ignore`
+// list that decides what cargo-deny may call clean, and a pnpm `auditConfig` in
+// package.json can drop advisories from the npm audit; an uncommitted entry in either
+// buys checked-clean for bytes nobody reviewed.
+export function driftedPaths(run, root, paths, isPristine = pristine) {
+  const seen = new Set();
+  const drifted = [];
+  for (const rel of paths) {
+    if (!rel || seen.has(rel)) continue;
+    seen.add(rel);
+    if (!isPristine(run, root, rel)) drifted.push(rel);
+  }
+  return drifted;
+}
+
+export function advisoryDb(run, root) {
   const home = process.env.CARGO_HOME || path.join(os.homedir(), ".cargo");
   const dir = path.join(home, "advisory-dbs");
-  const listed = run("git", ["-C", dir, "status", "--porcelain"], {});
-  const names = run("ls", [dir], {});
+  const names = run("ls", [dir], { cwd: root });
   const candidate = names.status === 0
-    ? names.stdout.split(/\r?\n/).find((name) => name.startsWith("advisory-db-"))
+    ? names.stdout.split(/\r?\n/).map((name) => name.trim()).find((name) => name.startsWith("advisory-db-"))
     : null;
-  void listed;
   if (!candidate) return { head: null, date: null, note: "no cached advisory database under $CARGO_HOME/advisory-dbs" };
-  const shown = run("git", ["-C", path.join(dir, candidate), "log", "-1", "--format=%H%x09%cd", "--date=short"], {});
-  if (shown.status !== 0) return { head: null, date: null, note: `${candidate} is not a readable git checkout` };
-  const [head, date] = shown.stdout.trim().split("\t");
+  const shown = run("git", ["-C", path.join(dir, candidate), "log", "-1", "--format=%H%x09%cd", "--date=short"], { cwd: root });
+  if (shown.status !== 0) return { head: null, date: null, note: `${atom(candidate)} is not a readable git checkout` };
+  const [head, date] = redact(shown.stdout).trim().split(/\r?\n/)[0].split("\t");
   return { head: head || null, date: date || null, note: null, name: candidate };
 }
 
@@ -210,6 +317,11 @@ const jsonLines = (text) => {
   return records;
 };
 
+// The columns cargo-deny 0.22 prints per summary cell. A numeric column outside this
+// set, or a cell with no `errors` field at all, is a shape this script has not read,
+// and its zeros are not evidence of anything.
+const DENY_COLUMNS = new Set(["errors", "warnings", "helps", "notes"]);
+
 export function denyVerdict(records) {
   const summary = records.filter((record) => record.type === "summary").pop();
   const keys = new Set();
@@ -221,23 +333,57 @@ export function denyVerdict(records) {
     if (spans.length) for (const span of spans) keys.add(`${fields.code || "error"}|${span}`);
     else keys.add(`${fields.code || "error"}|${fields.message || "unlabelled"}`);
   }
-  const cells = summary ? Object.values(summary.fields) : [];
-  const errors = cells.reduce((sum, cell) => sum + (cell.errors || 0), 0);
-  const warnings = cells.reduce((sum, cell) => sum + (cell.warnings || 0), 0);
-  // The distinct advisory id is the finding; the summary's error count also
-  // rises when one advisory reaches the graph through several crates.
-  return { summary: summary ? summary.fields : null, count: keys.size || errors, warnings };
+  const cells = summary && summary.fields ? Object.entries(summary.fields) : [];
+  const unreadable = [];
+  let errors = 0;
+  let warnings = 0;
+  for (const [cell, value] of cells) {
+    if (!value || typeof value !== "object") {
+      unreadable.push(`${cell} is not an object`);
+      continue;
+    }
+    if (Number.isFinite(value.errors)) errors += value.errors;
+    else unreadable.push(`${cell}.errors is ${value.errors === undefined ? "absent" : `not a number (${atom(String(value.errors))})`}`);
+    if (Number.isFinite(value.warnings)) warnings += value.warnings;
+    for (const [column, count] of Object.entries(value)) {
+      if (!DENY_COLUMNS.has(column) && typeof count === "number" && count !== 0) {
+        unreadable.push(`${cell}.${column} is a column this script does not read`);
+      }
+    }
+  }
+  const shape = !summary ? "cargo deny printed no summary record"
+    : !cells.length ? "the summary carried no cells"
+    : unreadable.length ? unreadable.join("; ")
+    : "known";
+  return {
+    summary: summary ? summary.fields : null,
+    // The distinct diagnostic is the finding; the summary's error column also rises
+    // when one advisory reaches the graph through several crates. What this used to get
+    // wrong is the fallthrough: `keys.size || errors` reads 0 when a rename emptied
+    // either side, and zero was the only thing standing between the run and
+    // checked-clean. The shape gate above is what closes that, and the clean branch
+    // below states both readings so a reader can see they were compared.
+    count: keys.size || errors,
+    declaredErrors: errors,
+    diagnostics: keys.size,
+    warnings,
+    shape,
+    // Both readings of the same run agree, which is what a clean claim asserts.
+    agrees: errors === keys.size,
+  };
 }
 
 export function cargoDenySection(id, title, run, root, rel, lockRel, db, hash = sha256) {
-  const version = toolVersion(run, "cargo", ["deny", "--version"]);
+  const version = toolVersion(run, "cargo", ["deny", "--version"], root);
   if (!version) return unavailable(id, title, "cargo-deny is not installed, so this graph was never examined");
   if (!rel) return notApplicable(id, title, "no deny.toml is tracked, so cargo-deny has no rules to apply");
   if (!lockRel) {
     return unavailable(id, title, "no Cargo.lock is tracked for this crate, so there is no audited graph");
   }
-  if (!pristine(run, root, lockRel)) {
-    return unavailable(id, title, `${lockRel} is untracked or differs from HEAD (even while staged): a run here would describe bytes that are not committed`);
+  const drifted = driftedPaths(run, root, [lockRel, rel]);
+  if (drifted.length) {
+    const verb = drifted.length > 1 ? "are untracked or differ" : "is untracked or differs";
+    return unavailable(id, title, `${drifted.join(" and ")} ${verb} from HEAD (even while staged): a run here would describe bytes that are not committed`);
   }
   const before = hash(run, root, lockRel);
   const result = run("cargo", ["deny", "-f", "json", "check", "all"], { cwd: path.join(root, path.posix.dirname(lockRel)) });
@@ -245,8 +391,8 @@ export function cargoDenySection(id, title, run, root, rel, lockRel, db, hash = 
   const records = jsonLines(result.stderr);
   const after = hash(run, root, lockRel);
   const lines = [
-    `Ran in \`${path.posix.dirname(lockRel) || "."}\` against \`${lockRel}\`.`,
-    `cargo-deny finds \`${rel}\` by walking up from the crate; no \`--manifest-path\` exists.`,
+    `Ran in \`${atom(path.posix.dirname(lockRel) || ".")}\` against \`${atom(lockRel)}\`.`,
+    `cargo-deny finds \`${atom(rel)}\` by walking up from the crate; no \`--manifest-path\` exists.`,
   ];
   if (after && before && after !== before) {
     return unavailable(id, title, "cargo deny rewrote the lockfile it audited, so this run is not a verdict on the committed graph", lines);
@@ -259,13 +405,26 @@ export function cargoDenySection(id, title, run, root, rel, lockRel, db, hash = 
     ]);
   }
   lines.push(`Version: ${version}; database ${db.head ? db.head.slice(0, 7) : "unknown"} (${db.label}).`);
-  lines.push(`Summary: \`${JSON.stringify(verdict.summary)}\`.`);
+  lines.push(`Summary: \`${redact(JSON.stringify(verdict.summary))}\`.`);
+  if (verdict.shape !== "known") {
+    // Printed above and nowhere else, so a reader sees the shape that was refused.
+    return unavailable(id, title, `cargo deny's summary is not a shape this script certifies (${verdict.shape}), so its zeros certify nothing`, [
+      ...lines,
+      "The summary is reproduced verbatim above; the field names this script reads are errors and warnings on each cell.",
+    ]);
+  }
   if (result.status !== 0 || verdict.count > 0) {
     lines.push(`Exit ${result.status}; ${verdict.count} error diagnostic(s), ${verdict.warnings} warning(s).`);
+    if (!verdict.agrees) {
+      lines.push(
+        `The summary's own error column reads ${verdict.declaredErrors} against ${verdict.diagnostics} distinct error diagnostic(s); the deduplicated count is what this section publishes, and neither reading certifies a clean run.`,
+      );
+    }
     return withFindings(id, title, verdict.count || 1, lines);
   }
   lines.push(`${verdict.warnings} warning(s); the tool could have failed this job and did not.`);
-  lines.push("The audited lockfile was tracked and byte-identical to HEAD before the run.");
+  lines.push("The audited lockfile and deny.toml were tracked and byte-identical to HEAD before the run.");
+  lines.push(`The summary's error column and the error diagnostics both read ${verdict.declaredErrors}, so the count published here is the count printed above.`);
   return section(id, title, CLEAN, lines);
 }
 
@@ -283,15 +442,23 @@ export function auditVerdict(parsed) {
 }
 
 export function npmAuditSection(id, title, run, root, desktop, desktopLock) {
-  if (!desktopLock) return unavailable(id, title, `no tracked lockfile under ${desktop}`);
-  const pnpmVersion = toolVersion(run, "pnpm", ["--version"]);
-  const npmVersion = pnpmVersion ? null : toolVersion(run, "npm", ["--version"]);
+  if (!desktopLock) return unavailable(id, title, `no tracked lockfile under ${atom(desktop)}`);
+  const pnpmVersion = toolVersion(run, "pnpm", ["--version"], root);
+  const npmVersion = pnpmVersion ? null : toolVersion(run, "npm", ["--version"], root);
   const manager = pnpmVersion ? "pnpm" : npmVersion ? "npm" : null;
   if (!manager) return unavailable(id, title, "neither pnpm nor npm could be run from this host, so the npm graph was never examined");
   // The audit's shape is version-specific: this host ran one pnpm, CI installs
   // another, so the section names the exact client and version behind the verdict
   // rather than letting a reader assume the shape was the one they know.
   const client = `${manager} ${pnpmVersion || npmVersion}`;
+  // The advisory service answers for the graph in the working tree, and a pnpm
+  // `auditConfig` in package.json decides which advisories it may drop, so neither
+  // file being certified by a commit makes this a verdict on anything shipped.
+  const drifted = driftedPaths(run, root, [desktopLock, path.posix.join(desktop, "package.json")]);
+  if (drifted.length) {
+    const verb = drifted.length > 1 ? "are untracked or differ" : "is untracked or differs";
+    return unavailable(id, title, `${drifted.join(" and ")} ${verb} from HEAD (even while staged): the audit would describe bytes, and ignore rules, that no commit carries`);
+  }
   const result = run(manager, ["audit", "--json"], { cwd: path.join(root, desktop) });
   let parsed = null;
   try {
@@ -309,7 +476,7 @@ export function npmAuditSection(id, title, run, root, desktop, desktopLock) {
     ]);
   }
   const verdict = auditVerdict(parsed);
-  const lines = [`Ran \`${client} audit --json\` in \`${desktop}\` against \`${desktopLock}\`.`];
+  const lines = [`Ran \`${atom(client)} audit --json\` in \`${atom(desktop)}\` against \`${atom(desktopLock)}\`.`];
   for (const level of NPM_LEVELS) {
     if (verdict.severities[level]) lines.push(`${level}: ${verdict.severities[level]}`);
   }
@@ -321,10 +488,12 @@ export function npmAuditSection(id, title, run, root, desktop, desktopLock) {
       ]);
     }
     lines.push("The advisory service reported nothing against this graph, and the tool exited 0.");
+    lines.push("The audited lockfile and package.json were tracked and byte-identical to HEAD before the run.");
     return section(id, title, CLEAN, lines);
   }
   for (const record of verdict.advisories) {
-    lines.push(`- \`${record.module_name}\` \`${record.vulnerable_versions}\` — ${record.github_advisory_id || "no GHSA"} (${record.severity})`);
+    const key = record.github_advisory_id || `${atom(record.module_name)}@${atom(record.vulnerable_versions)}`;
+    lines.push(`- \`${atom(record.module_name)}\` \`${atom(record.vulnerable_versions)}\` — ${atom(key)} (${atom(record.severity)})`);
   }
   // An npm 7+ body lists vulnerabilities per package with no advisory ids, so
   // naming the counting basis is the only honest line available there.
@@ -334,15 +503,29 @@ export function npmAuditSection(id, title, run, root, desktop, desktopLock) {
   return withFindings(id, title, verdict.count, lines);
 }
 
-// Tested with startsWith against index paths, so unlike resolveTracked's fold this one
-// is byte-for-byte: a prefix at the wrong case drops the carve-out silently, and the
-// mirrored rows are then published as first-party graphs.
+// The imported terminal tree is excluded from two verdicts below, and the exclusion
+// used to be a byte-for-byte startsWith against an index path while every other path in
+// this file resolves through the case-folding index. On a tree that tracks the directory
+// at another case the carve-out stops matching without saying so, and imported lockfiles
+// are republished as first-party graphs. resolveMirror reads the prefix the same way the
+// rest of the script reads a path, and reports it when the case had to be folded.
 export const MIRRORED_PREFIX = "TUI/rikka/";
+
+export function resolveMirror(entries, prefix = MIRRORED_PREFIX) {
+  const wanted = prefix.replace(/\/+$/, "");
+  const exact = (entries || []).some((entry) => entry.path.startsWith(`${wanted}/`));
+  const resolved = resolveTracked(entries, wanted);
+  if (!resolved) return { prefix, folded: false };
+  const spelling = `${resolved}/`;
+  return { prefix: spelling, folded: !exact, wanted: prefix };
+}
+
+const isLockfile = (rel) => /(package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$/.test(rel);
 
 export function foreignLockfiles(entries, read) {
   const rows = [];
   for (const entry of entries) {
-    if (!/(package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$/.test(entry.path)) continue;
+    if (!isLockfile(entry.path)) continue;
     const text = read(entry.path) || "";
     const lines = text.split(/\r?\n/);
     const hosts = new Map();
@@ -354,7 +537,7 @@ export function foreignLockfiles(entries, read) {
       if (/"resolved"|resolution:|tarball/.test(line) || /^\s{2,4}\/?registry\./.test(line)) {
         resolved += 1;
         for (const hit of [...line.matchAll(/https?:\/\/([^/"'\s]+)/g), ...line.matchAll(/(?:^|\s)\/?((?:[a-z0-9-]+\.)+(?:com|org|io|dev))\//gi)]) {
-          hosts.set(hit[1], (hosts.get(hit[1]) || 0) + 1);
+          hosts.set(atom(hit[1]), (hosts.get(atom(hit[1])) || 0) + 1);
         }
       }
       if (/"integrity"|sha512-/.test(line)) integrity += 1;
@@ -365,37 +548,54 @@ export function foreignLockfiles(entries, read) {
   return rows;
 }
 
-export function registryOriginSection(id, title, entries, read) {
+export function registryOriginSection(id, title, entries, read, mirror = { prefix: MIRRORED_PREFIX, folded: false }) {
   const rows = foreignLockfiles(entries, read);
-  if (!rows.length) return section(id, title, CLEAN, ["Every tracked npm lockfile resolves to a first-party registry."]);
-  const firstParty = rows.filter((row) => !row.path.startsWith(MIRRORED_PREFIX)).length;
-  const lines = [
-    `${rows.length} tracked npm lockfile(s) resolve away from registry.npmjs.org; ${firstParty} of them are first-party trees.`,
-  ];
+  const examined = (entries || []).filter((entry) => isLockfile(entry.path)).length;
+  const lines = [];
+  if (mirror.folded) {
+    lines.push(`The mirrored prefix matched case-folded: the index tracks \`${atom(mirror.prefix)}\`, not \`${MIRRORED_PREFIX}\`.`);
+  }
+  if (!rows.length) {
+    return section(id, title, CLEAN, [
+      ...lines,
+      `${examined} tracked npm lockfile(s) were read from the index; every one of them resolves to a first-party registry.`,
+    ]);
+  }
+  const firstParty = rows.filter((row) => !row.path.startsWith(mirror.prefix)).length;
+  lines.push(
+    `${rows.length} tracked npm lockfile(s) resolve away from registry.npmjs.org, of ${examined} read from the index; ${firstParty} of them are first-party trees.`,
+  );
   for (const row of rows) {
-    const hosts = row.foreign.map(([host, count]) => `${host} ×${count}`).join(", ");
-    const mirrored = row.path.startsWith(MIRRORED_PREFIX) ? " (mirrored tree)" : "";
-    lines.push(`- \`${row.path}\`${mirrored} — ${hosts}; sha512 integrity on ${row.integrity}/${row.resolved} entries.`);
+    const hosts = row.foreign.map(([host, count]) => `${atom(host)} ×${count}`).join(", ");
+    const mirrored = row.path.startsWith(mirror.prefix) ? " (mirrored tree)" : "";
+    lines.push(`- \`${atom(row.path)}\`${mirrored} — ${hosts}; sha512 integrity on ${row.integrity}/${row.resolved} entries.`);
   }
   lines.push("Integrity hashes are present on these entries, so this is provenance hygiene, not a byte-pinning hole.");
   return withFindings(id, title, rows.length, lines);
 }
 
-export function repositorySlug(run, env) {
-  if (env.GITHUB_REPOSITORY) return env.GITHUB_REPOSITORY;
-  const remote = run("git", ["remote", "get-url", "origin"], {});
-  if (remote.status !== 0) return null;
-  const match = remote.stdout.trim().match(/[:/]([^/:]+\/[^/]+?)(?:\.git)?\/?$/);
-  return match ? match[1] : null;
+// Which repository the inventories are read from, and who said so. A slug taken from
+// `git remote get-url origin` names this checkout's remote, which is the upstream only
+// when nobody cloned a fork: the same empty answer from a fork reads as a clean
+// inventory. The source is therefore part of the value, not an implementation detail.
+export function repositorySlug(run, env, root) {
+  if (env.GITHUB_REPOSITORY) return { slug: atom(env.GITHUB_REPOSITORY), source: "GITHUB_REPOSITORY" };
+  const remote = run("git", ["remote", "get-url", "origin"], { cwd: root });
+  if (remote.status !== 0) return { slug: null, source: null };
+  const match = redact(remote.stdout).trim().match(/[:/]([^/:]+\/[^/]+?)(?:\.git)?\/?$/);
+  if (!match) return { slug: null, source: null };
+  return { slug: atom(match[1]), source: "the origin remote of this checkout" };
 }
 
-export function codeqlInventory(run, repository) {
-  const gh = toolVersion(run, "gh", ["--version"]);
+export function codeqlInventory(run, repository, root) {
+  const gh = toolVersion(run, "gh", ["--version"], root);
   if (!gh) return { state: UNAVAILABLE, reason: "gh is not installed, so the alert count could not be asked for" };
   if (!repository) return { state: UNAVAILABLE, reason: "no repository slug: neither GITHUB_REPOSITORY nor origin names one" };
   const alerts = [];
-  for (let page = 1; page <= 20; page += 1) {
-    const result = run("gh", ["api", `repos/${repository}/code-scanning/alerts?state=open&per_page=100&page=${page}`], {});
+  let pages = 0;
+  let truncated = false;
+  for (let page = 1; page <= CODEQL_PAGE_CAP; page += 1) {
+    const result = run("gh", ["api", `repos/${repository}/code-scanning/alerts?state=open&per_page=${CODEQL_PAGE_SIZE}&page=${page}`], { cwd: root });
     if (result.status !== 0) {
       const body = `${result.stderr} ${result.stdout}`;
       const asked = /rate limit|timed out|could not resolve|unable to|auth|token|network/i.test(body);
@@ -410,44 +610,85 @@ export function codeqlInventory(run, repository) {
     } catch {
       return { state: UNAVAILABLE, reason: "the scan answered with a body that is not JSON", tail: tail(result.stdout, 160) };
     }
-    if (!Array.isArray(rows) || !rows.length) break;
+    // A body that is JSON but not a list is not an empty list. Treating it as one is
+    // how a shape change on the service side would print zero alerts, which is the
+    // opposite of the fact the section is published for.
+    if (!Array.isArray(rows)) {
+      return { state: UNAVAILABLE, reason: "the scan answered with a JSON body that is not an array, so the alert set was never read", tail: tail(result.stdout, 160) };
+    }
+    pages += 1;
+    if (!rows.length) break;
     alerts.push(...rows);
-    if (rows.length < 100) break;
+    if (rows.length < CODEQL_PAGE_SIZE) break;
+    if (page === CODEQL_PAGE_CAP) truncated = true;
+  }
+  // Reading the cap with every page full means there are more alerts than the
+  // document would publish. A floor presented as a total is the same laundering as a
+  // truncation presented as an empty set, so the inventory is reported incomplete.
+  if (truncated) {
+    return {
+      state: UNAVAILABLE,
+      reason: `the inventory stopped at the ${CODEQL_PAGE_CAP}-page cap with the last page full, so ${alerts.length} is a floor and not a count`,
+      pages,
+    };
   }
   const severities = new Map();
   const refs = new Map();
   for (const alert of alerts) {
     const rule = alert.rule || {};
-    const level = rule.security_severity_level || rule.severity || "unknown";
+    const level = atom(rule.security_severity_level || rule.severity || "unknown");
     severities.set(level, (severities.get(level) || 0) + 1);
-    const ref = (alert.most_recent_instance || {}).ref || "unknown";
+    const ref = atom((alert.most_recent_instance || {}).ref || "unknown");
     refs.set(ref, (refs.get(ref) || 0) + 1);
   }
-  return { state: FINDINGS, count: alerts.length, severities, refs };
+  // Asked, and the array came back empty: that is a different fact from never asking,
+  // and it is the only shape below that may be reported as clean.
+  return {
+    state: alerts.length ? FINDINGS : CLEAN,
+    count: alerts.length,
+    pages,
+    severities,
+    refs,
+  };
 }
 
-export function codeqlSection(id, title, run, entries, read, repository) {
+export function codeqlSection(id, title, run, entries, read, repository, root) {
   const workflow = resolveTracked(entries, ".github/workflows/codeql.yml");
+  const target = repository || { slug: null, source: null };
   if (!workflow) {
     return notApplicable(id, title, "no codeql.yml is tracked: CodeQL is not configured in this repository");
   }
   const text = read(workflow) || "";
   const pin = text.match(/codeql-action\/analyze@([0-9a-f]{7,40})\s*#\s*(v[0-9.]+)/);
   const lines = [
-    `Workflow: \`${workflow}\` (${(text.match(/^\s*(?:-\s*)?(?:name|uses):/gm) || []).length} steps).`,
-    pin ? `Analyze pinned at ${pin[2]} (${pin[1].slice(0, 12)}).` : "The analyze step is not pinned to a versioned ref.",
+    `Workflow: \`${atom(workflow)}\` (${(text.match(/^\s*(?:-\s*)?(?:name|uses):/gm) || []).length} steps).`,
+    pin ? `Analyze pinned at ${atom(pin[2])} (${atom(pin[1].slice(0, 12))}).` : "The analyze step is not pinned to a versioned ref.",
+    `Inventory target: \`${atom(target.slug || "unknown")}\` — taken from ${atom(target.source || "nothing")} — ${RUNNER_BOUND.includes(id) ? "which the scheduled run cannot re-read, since the endpoint needs a token this repository does not grant it" : "which the scheduled run can re-read"}.`,
   ];
-  const verdict = codeqlInventory(run, repository);
-  if (verdict.state === UNAVAILABLE) return unavailable(id, title, verdict.reason, [...lines, `API tail: ${verdict.tail}`]);
+  const verdict = codeqlInventory(run, target.slug, root);
+  // An inventory that stopped at the page cap has no API body to show; printing an
+  // undefined tail there would put the word in a section that never had one.
+  if (verdict.state === UNAVAILABLE) {
+    return unavailable(id, title, verdict.reason, verdict.tail ? [...lines, `API tail: ${verdict.tail}`] : lines);
+  }
   if (verdict.state === NOT_APPLICABLE) return notApplicable(id, title, verdict.reason, lines);
-  if (!verdict.count) {
-    lines.push("The API reports no open alert on the default branch.");
+  if (verdict.state === CLEAN) {
+    // Zero alerts on a fork is not zero alerts upstream. The slug is only an
+    // authority on the audited repository when CI itself named it.
+    if (target.source !== "GITHUB_REPOSITORY") {
+      return unavailable(id, title, `the inventory came back empty for \`${atom(target.slug || "unknown")}\`, which ${atom(target.source || "no source")} named: a fork with nothing imported answers the same way`, [
+        ...lines,
+        `The endpoint answered with an empty array across ${verdict.pages} page(s).`,
+      ]);
+    }
+    lines.push(`The endpoint answered with an empty array across ${verdict.pages} page(s): asked, and nothing is open.`);
     return section(id, title, CLEAN, lines);
   }
   const severities = [...verdict.severities.entries()].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${v} ${k}`).join(" / ");
-  const refs = [...verdict.refs.entries()].map(([k, v]) => `${v} on \`${k}\``).join(" / ");
+  const refs = [...verdict.refs.entries()].map(([k, v]) => `${v} on \`${atom(k)}\``).join(" / ");
   lines.push(`Open alerts: ${verdict.count} (${severities}).`);
   lines.push(`Recorded against: ${refs}.`);
+  lines.push(`Read across ${verdict.pages} page(s) of ${CODEQL_PAGE_SIZE}, ending on a short page, so the count is the whole set.`);
   if (/^\s+mode:/m.test(text)) lines.push("The analyze step sets `mode:`, so blocking behaviour is configured explicitly.");
   else {
     lines.push("The analyze step sets no `mode:` input, so a pull request analysis reports only NEW alerts.");
@@ -482,7 +723,7 @@ const LOCKFILE_ECOSYSTEM = [
   [/(package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$/, "npm"],
 ];
 
-export function dependabotCoverage(entries, read) {
+export function dependabotCoverage(entries, read, mirror = { prefix: MIRRORED_PREFIX, folded: false }) {
   const config = entries.find((entry) => entry.path.toLowerCase() === ".github/dependabot.yml");
   if (!config) return null;
   const floated = parseDependabot(read(config.path));
@@ -503,33 +744,38 @@ export function dependabotCoverage(entries, read) {
     // The imported terminal tree is declined by the repository's own policy in
     // two places (xtask lint FOREIGN_TREES, codeql paths-ignore), so it is out
     // of scope here rather than an unfloated first-party graph.
-    else if (entry.path.startsWith(MIRRORED_PREFIX)) mirrored.push(entry.path);
+    else if (entry.path.startsWith(mirror.prefix)) mirrored.push(entry.path);
     else unowned.push(entry.path);
   }
   return { floated, owned, unowned, mirrored };
 }
 
-export function dependabotSection(id, title, run, entries, read, repository) {
-  const coverage = dependabotCoverage(entries, read);
+export function dependabotSection(id, title, run, entries, read, repository, root, mirror = { prefix: MIRRORED_PREFIX, folded: false }) {
+  const coverage = dependabotCoverage(entries, read, mirror);
+  const target = repository || { slug: null, source: null };
   if (!coverage) return unavailable(id, title, "no .github/dependabot.yml is tracked, so no manifest is floated");
   const lines = [
-    `Floated: ${coverage.floated.map((row) => `\`${row.ecosystem}\` at \`${row.directory || "?"}\``).join(", ")}.`,
+    `Floated: ${coverage.floated.map((row) => `\`${atom(row.ecosystem)}\` at \`${atom(row.directory || "?")}\``).join(", ")}.`,
   ];
-  const alerts = repository ? run("gh", ["api", `repos/${repository}/vulnerability-alerts`], {}) : { status: null, stderr: "no repository slug" };
-  if (alerts.status === 0) lines.push("Dependabot security updates: enabled on the repository.");
+  if (mirror.folded) {
+    lines.push(`The mirrored prefix matched case-folded: the index tracks \`${atom(mirror.prefix)}\`, not \`${MIRRORED_PREFIX}\`.`);
+  }
+  const alerts = target.slug ? run("gh", ["api", `repos/${target.slug}/vulnerability-alerts`], { cwd: root }) : { status: null, stderr: "no repository slug", stdout: "" };
+  const whence = target.source === "GITHUB_REPOSITORY" ? "" : `, on \`${atom(target.slug || "unknown")}\` named by ${atom(target.source || "nothing")}`;
+  if (alerts.status === 0) lines.push(`Dependabot security updates: enabled on the repository${whence}.`);
   else if (/404|not found/i.test(`${alerts.stderr}${alerts.stdout}`)) {
-    lines.push("Dependabot security updates: unconfirmed. The endpoint answers 404 to a caller without admin, which reads the same as disabled.");
+    lines.push(`Dependabot security updates: unconfirmed${whence}. The endpoint answers 404 to a caller without admin, which reads the same as disabled.`);
   } else lines.push(`Dependabot security updates: could not be asked (${tail(alerts.stderr)}).`);
   lines.push(
     `Tracked Rust and npm lockfiles: ${coverage.owned.length} floated, ${coverage.unowned.length} unowned, ${coverage.mirrored.length} mirrored.`,
   );
   if (!coverage.unowned.length) {
-    lines.push("Every first-party lockfile falls under a floated directory.");
+    lines.push(`Every one of the ${coverage.owned.length + coverage.mirrored.length} tracked lockfile(s) the index named is either floated or declined.`);
     return section(id, title, CLEAN, lines);
   }
-  for (const rel of coverage.unowned) lines.push(`- unowned \`${rel}\``);
+  for (const rel of coverage.unowned) lines.push(`- unowned \`${atom(rel)}\``);
   lines.push(
-    `Not counted: ${coverage.mirrored.length} lockfile(s) under \`${MIRRORED_PREFIX}\`, the imported tree this repository declines elsewhere by policy.`,
+    `Not counted: ${coverage.mirrored.length} lockfile(s) under \`${atom(mirror.prefix)}\`, the imported tree this repository declines elsewhere by policy.`,
   );
   return withFindings(id, title, coverage.unowned.length, lines);
 }
@@ -581,10 +827,13 @@ export function alwaysGreenJobs(entries, read) {
 
 export function stubSection(id, title, entries, read) {
   const hits = alwaysGreenJobs(entries, read);
-  if (!hits.length) return section(id, title, CLEAN, ["No tracked workflow job runs a step that invokes no tool."]);
-  const lines = [`${hits.length} job(s) execute nothing but \`echo\`, so they are green whatever the state of the tree.`];
+  const workflows = (entries || []).filter((entry) => /^\.github\/workflows\/.*\.ya?ml$/i.test(entry.path)).length;
+  if (!hits.length) {
+    return section(id, title, CLEAN, [`${workflows} tracked workflow(s) were read from the index; no job in them runs a step that invokes no tool.`]);
+  }
+  const lines = [`${workflows} tracked workflow(s) were read from the index; ${hits.length} job(s) execute nothing but \`echo\`, so they are green whatever the state of the tree.`];
   for (const hit of hits) {
-    lines.push(`- \`${hit.path}:${hit.line}\` job \`${hit.job}\`${hit.always ? " (\`if: always()\`)" : ""}.`);
+    lines.push(`- \`${atom(hit.path)}:${hit.line}\` job \`${atom(hit.job)}\`${hit.always ? " (\`if: always()\`)" : ""}.`);
   }
   lines.push("A ruleset that lists one of these as required turns a retired tool into a standing false negative.");
   return withFindings(id, title, hits.length, lines);
@@ -598,11 +847,11 @@ export function renderHeader(meta) {
     "| --- | --- |",
     `| Commit | \`${meta.sha || "unknown"}\` (${meta.dirty ? "dirty" : "clean"} working tree) |`,
     `| Generated (UTC) | ${meta.generated} |`,
-    `| Repository | \`${meta.repository || "unknown"}\` |`,
+    `| Repository | \`${atom(meta.repository || "unknown")}\` — named by ${atom(meta.repositorySource || "nothing")} |`,
     `| cargo-deny | ${meta.versions.cargoDeny || "not installed"} |`,
     `| node | ${meta.versions.node} |`,
     `| gh | ${meta.versions.gh || "not installed"} |`,
-    `| Advisory database | ${meta.db.head ? `\`${meta.db.head.slice(0, 7)}\`` : "not found"} — **${meta.freshness.label}** |`,
+    `| Advisory database | ${meta.db.head ? `\`${atom(meta.db.head.slice(0, 7))}\`` : "not found"} — **${meta.freshness.label}** |`,
     `| Advisory database detail | ${meta.freshness.detail} |`,
   ].join("\n");
 }
@@ -617,6 +866,18 @@ export function renderReport(sections, meta) {
   if (vague.length) throw new Error(`refusing to render: ${vague[0].id} reports findings without a count`);
   const silent = sections.filter((item) => item.state === UNAVAILABLE && !item.lines.some((line) => /^Reason: /.test(line)));
   if (silent.length) throw new Error(`refusing to render: ${silent[0].id} is unavailable without a reason`);
+  // Every line a section body carries was assembled from a tool's output, and a tool
+  // can be handed anything: a dependency's own name, a remote's JSON, a host inside a
+  // vendored lockfile. The escaping lives in atom(), and this is the check that it was
+  // applied — a line that opens a heading, a verdict row, a quote, or a table is refused
+  // rather than published, because a forged `State: checked-clean` is indistinguishable
+  // from a real one to everything that reads this file afterwards.
+  for (const item of sections) {
+    for (const line of item.lines) {
+      const forged = forgeable(line);
+      if (forged) throw new Error(`refusing to render: ${item.id} emits a line that ${forged}`);
+    }
+  }
   const out = [
     "---",
     `owner: ${OWNER}`,
@@ -641,13 +902,34 @@ export function renderReport(sections, meta) {
     "",
     "A tool that could not run is never folded into `checked-clean`.",
     "",
+    "## What is machine-checked, and how often",
+    "",
+    "- `.github/workflows/security-posture.yml` regenerates this document from a fresh",
+    "  run on a Tuesday schedule and on `workflow_dispatch`, and fails the run when the",
+    "  committed copy no longer matches it. Nothing here gates a pull request.",
+    "- The comparison drops the Run record, the tool versions this host happens to",
+    "  carry, and the finding counts a different tool version or advisory snapshot",
+    "  produces. It keeps every section state, every path, which sections exist, and",
+    "  every truncation or unreadable-shape note.",
+    `- A section the checking host could not ask about is reported as skipped rather`,
+    "  than as current, and a run that could skip every section fails instead.",
+    `- ${RUNNER_BOUND.map((id) => `\`${SECTIONS.find((s) => s.id === id).title}\``).join(", ")} is`,
+    "  reconciled on a maintainer's run only: the code-scanning endpoint answers 401",
+    "  to an unauthenticated caller even on a public repository, and the scheduled job",
+    "  holds no token, so the number below is machine-checked on a reviewer's machine",
+    "  and merely copied forward on the runner.",
+    "- A section whose verdict rests on a working-tree file is certified only when that",
+    "  file — the lockfile and the configuration that gates it — is tracked and",
+    "  byte-identical to HEAD; otherwise the run describes bytes no commit carries.",
+    "",
     "## Run record",
     "",
     renderHeader(meta),
     "",
     "- The Commit row names the tree these bytes were generated from, not the commit carrying this file.",
     "- A report regenerates only from a clean tree, and committing it moves HEAD, so this row is the audited commit — its child carries the file.",
-    "- The drift step strips this whole Run record block and compares only the Section states and Sections.",
+    "- The drift step strips this whole Run record block, normalises the host-derived",
+    "  tallies named above, and compares the Section states table and every Section.",
     "- So a fresh run from any later commit reconciles against these verdicts without re-naming a commit.",
     "",
     "## Section states",
@@ -662,26 +944,42 @@ export function renderReport(sections, meta) {
   for (const expected of SECTIONS) {
     const item = byId.get(expected.id);
     out.push(`### ${expected.title}`, "", `State: \`${label(item)}\``, "");
-    for (const line of item.lines) out.push(line.startsWith("- ") || line.startsWith("|") ? line : `- ${line}`);
+    for (const line of item.lines) out.push(line.startsWith("- ") ? line : `- ${line}`);
     out.push("");
   }
-  return `${out.join("\n").trimEnd()}\n`;
+  const document = `${out.join("\n").trimEnd()}\n`;
+  // Two counts the document itself can be checked against: a heading or a verdict row
+  // beyond the seven this run computed came from somewhere other than a section, and a
+  // credential the redaction pass would have rewritten means a call site forgot it.
+  const headings = (document.match(/^### /gm) || []).length;
+  if (headings !== SECTIONS.length) {
+    throw new Error(`refusing to render: the document holds ${headings} section headings for ${SECTIONS.length} verdicts`);
+  }
+  const states = (document.match(/^State: /gm) || []).length;
+  if (states !== SECTIONS.length) {
+    throw new Error(`refusing to render: the document holds ${states} State lines for ${SECTIONS.length} verdicts`);
+  }
+  const leak = survivingCredential(document);
+  if (leak) throw new Error(`refusing to render: a credential shape survived redaction, on a line reading ${leak}`);
+  return document;
 }
 
 export function collectMeta(env, run, root, now) {
   const sha = run("git", ["rev-parse", "HEAD"], { cwd: root });
   const status = run("git", ["status", "--porcelain"], { cwd: root });
-  const db = advisoryDb(run);
+  const db = advisoryDb(run, root);
+  const target = repositorySlug(run, env, root);
   const meta = {
     sha: sha.status === 0 ? sha.stdout.trim() : null,
     dirty: status.status === 0 ? status.stdout.trim().length > 0 : true,
     generated: `${now.toISOString().slice(0, 19)}Z`,
     reviewed: now.toISOString().slice(0, 10),
-    repository: repositorySlug(run, env),
+    repository: target.slug,
+    repositorySource: target.source,
     versions: {
-      cargoDeny: toolVersion(run, "cargo", ["deny", "--version"]),
+      cargoDeny: toolVersion(run, "cargo", ["deny", "--version"], root),
       node: process.version,
-      gh: toolVersion(run, "gh", ["--version"]),
+      gh: toolVersion(run, "gh", ["--version"], root),
     },
     db,
     freshness: freshness(db, now),
@@ -704,6 +1002,8 @@ export function buildSections(env, run, root, meta) {
   const rootLock = resolveTracked(entries, "Cargo.lock");
   const tauriLock = tauri ? resolveTracked(entries, `${tauri}/Cargo.lock`) : null;
   const desktopLock = desktop ? resolveTracked(entries, `${desktop}/pnpm-lock.yaml`) : null;
+  const mirror = resolveMirror(entries);
+  const target = { slug: meta.repository, source: meta.repositorySource };
   const db = { ...meta.db, label: meta.freshness.label };
   return [
     cargoDenySection("cargo-deny-root", SECTIONS[0].title, run, root, deny, rootLock, db),
@@ -713,30 +1013,42 @@ export function buildSections(env, run, root, meta) {
     desktop
       ? npmAuditSection("npm-advisory-desktop", SECTIONS[2].title, run, root, desktop, desktopLock)
       : unavailable("npm-advisory-desktop", SECTIONS[2].title, `no tracked directory matches ${DESKTOP_DIR}`),
-    registryOriginSection("lockfile-registry-origin", SECTIONS[3].title, entries, read),
-    codeqlSection("codeql-open-alerts", SECTIONS[4].title, run, entries, read, meta.repository),
-    dependabotSection("dependabot-coverage", SECTIONS[5].title, run, entries, read, meta.repository),
+    registryOriginSection("lockfile-registry-origin", SECTIONS[3].title, entries, read, mirror),
+    codeqlSection("codeql-open-alerts", SECTIONS[4].title, run, entries, read, target, root),
+    dependabotSection("dependabot-coverage", SECTIONS[5].title, run, entries, read, target, root, mirror),
     stubSection("retired-tool-stubs", SECTIONS[6].title, entries, read),
   ];
 }
 
-export async function main(argv = process.argv.slice(2), env = process.env) {
-  const run = defaultRun;
+export async function main(argv = process.argv.slice(2), env = process.env, run = defaultRun) {
+  // This one call answers relative to the caller on purpose: it is how the script finds
+  // the root every other path-relative call is then pinned to.
   const rootResult = run("git", ["rev-parse", "--show-toplevel"], {});
   if (rootResult.status !== 0) throw new Error("not inside a git worktree: the index is this script's only case authority");
   const root = rootResult.stdout.trim();
-  run.__entries = indexEntries(run);
+  run.__entries = indexEntries(run, root);
   if (!run.__entries) throw new Error("git ls-files failed: without the index there is no case authority");
+  const refusal = indexRefusal(run, root, run.__entries);
+  if (refusal) throw new Error(`refusing to render: ${refusal}`);
   const now = new Date();
   const meta = collectMeta(env, run, root, now);
   const markdown = renderReport(buildSections(env, run, root, meta), meta);
   if (env.SECURITY_REPORT_DRIFT) {
     const committed = readFileSync(path.resolve(root, env.SECURITY_REPORT_DRIFT), "utf8").replace(/\r\n/g, "\n");
-    if (stripRunRecord(committed) !== stripRunRecord(markdown)) {
-      console.error("::error::the committed posture report no longer matches a fresh run; regenerate it");
+    const result = driftComparison(committed, markdown);
+    for (const heading of result.skipped) {
+      console.log(`::notice::posture drift: \`${heading}\` was not reconciled here — this host could not ask about it`);
+    }
+    if (result.drift.length) {
+      console.error(`::error::the committed posture report no longer matches a fresh run; regenerate it (${result.drift.length} difference(s))`);
+      for (const line of result.drift) console.error(`  ${line}`);
       return 1;
     }
-    console.log("security-report: the committed document matches a fresh run apart from the run record");
+    if (!result.reconciled.length) {
+      console.error("::error::the drift check reconciled no section at all, so it has proved nothing: run it from a host that can ask");
+      return 1;
+    }
+    console.log(`security-report: ${result.reconciled.length} section(s) reconciled against the committed document, ${result.skipped.length} not askable from this host`);
     return 0;
   }
   if (argv[0] === "--stdout") {
@@ -748,6 +1060,115 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   const counts = SECTIONS.map((expected) => expected.id).length;
   console.log(`Wrote ${path.relative(root, output) || output}: ${counts} sections rendered from a real run`);
   return 0;
+}
+
+// The parts of a rendered document a comparison can name: everything up to
+// `## Sections` (front matter, the state table, the enforcement prose) and then one
+// block per heading. A section that appears on only one side is drift by itself, which
+// is how a renamed directory or a deleted check still shows up after the counts go.
+export function driftParts(text) {
+  const index = text.indexOf("\n## Sections\n");
+  if (index === -1) return { preamble: text.trimEnd(), sections: new Map() };
+  const sections = new Map();
+  for (const block of text.slice(index).split(/\n(?=### )/).slice(1)) {
+    const heading = atom(block.split("\n", 1)[0].replace(/^###\s+/, ""));
+    sections.set(heading, block.trimEnd());
+  }
+  return { preamble: text.slice(0, index).trimEnd(), sections };
+}
+
+// Which parts of a rendered document describe the host that ran the generator rather
+// than the tree it describes. All of it is a count, a version, or a date: the weekly
+// runner installs another pnpm, fetches a newer advisory database, and holds no token,
+// and a check that went red for those reasons was muted inside a month — the fate this
+// repository already documented for govulncheck. What is deliberately not normalised:
+// section states, the names of the fields inside a printed summary, paths, advisory
+// identities, branch refs, and every truncation or unreadable-shape note. A line below
+// is named by the words around its numbers, so a shape that only this script prints is
+// still compared digit for digit.
+const DRIFT_TALLY_LINES = [
+  "Summary: `",
+  "Open alerts: ",
+  "Recorded against: ",
+  "Tracked Rust and npm lockfiles: ",
+  "tracked npm lockfile(s) resolve away",
+  "tracked npm lockfile(s) were read",
+  "tracked workflow(s) were read",
+  "tracked lockfile(s) the index named",
+  "error diagnostic(s)",
+  "warning(s); the tool could have failed",
+  "integrity on ",
+  "Not counted: ",
+  "page(s)",
+  "critical: ", "high: ", "moderate: ", "low: ", "info: ",
+];
+
+export function normalizeDrift(text) {
+  const lines = stripRunRecord(text).split(/\r?\n/).map((line) => {
+    const body = line.replace(/^- /, "");
+    // cargo-deny's version, the advisory database commit, and how old it happened to
+    // be on this host: three facts about the machine, none about the tree.
+    if (body.startsWith("Version: ")) return "- Version: <cargo-deny and advisory database on this host>";
+    return DRIFT_TALLY_LINES.some((needle) => body.startsWith(needle) || body.includes(needle))
+      ? line.replace(/\d+/g, "<n>")
+      : line;
+  });
+  return lines
+    .join("\n")
+    .replace(/`findings\(\d+\)`/g, "`findings`")
+    .replace(/\b(cargo-deny|pnpm|npm|node|gh) v?\d+(?:\.\d+)*\b/g, "$1 <version>")
+    .replace(/\bExit \d+\b/g, "Exit <n>")
+    .replace(/\(\d+ steps\)/g, "(<n> steps)");
+}
+
+// Reconcile a committed document against a fresh one. `unavailable` on the fresh side
+// means this host has no opinion, so the section is skipped and named; trusting the
+// committed verdict in that case is exactly the silence this whole file exists to
+// remove, which is why a run that reconciled nothing is a failure rather than a green.
+export function driftComparison(committed, fresh) {
+  const left = driftParts(normalizeDrift(committed));
+  const right = driftParts(normalizeDrift(fresh));
+  const drift = [];
+  const skipped = [];
+  const reconciled = [];
+  for (const heading of new Set([...left.sections.keys(), ...right.sections.keys()])) {
+    const before = left.sections.get(heading);
+    const after = right.sections.get(heading);
+    if (before === undefined || after === undefined) {
+      drift.push(`\`${heading}\` is rendered by only one of the two documents`);
+      continue;
+    }
+    // The fresh side has no opinion here, which is not the same as agreeing with the
+    // committed one. The leg is named in the output, and a run that skips everything
+    // fails below rather than reporting a green.
+    if (after.includes(`State: \`${UNAVAILABLE}\``)) {
+      skipped.push(heading);
+      continue;
+    }
+    if (before === after) {
+      reconciled.push(heading);
+      continue;
+    }
+    const first = before.split("\n");
+    const second = after.split("\n");
+    let where = "(no differing line found)";
+    for (let index = 0; index < Math.max(first.length, second.length); index += 1) {
+      if (first[index] !== second[index]) {
+        where = `committed ${atom(first[index] ?? "(absent)").slice(0, 80)} / fresh ${atom(second[index] ?? "(absent)").slice(0, 80)}`;
+        break;
+      }
+    }
+    drift.push(`\`${heading}\` differs: ${where}`);
+  }
+  // The state table repeats each verdict, so a leg the runner could not ask about would
+  // also move its own row. Those rows are compared with the section bodies, which are
+  // already accounted for above; the rest of the preamble — front matter, enforcement
+  // prose, which sections exist — is compared untouched.
+  const mute = (text) => text.split(/\r?\n/).filter((line) => !skipped.some((heading) => line.startsWith(`| ${heading} |`))).join("\n");
+  if (mute(left.preamble) !== mute(right.preamble)) {
+    drift.push("the document outside the Sections region (state table, enforcement prose) differs");
+  }
+  return { drift, skipped, reconciled, ok: drift.length === 0 && reconciled.length > 0 };
 }
 
 // The run record says when and where; the section states say what was verified.
