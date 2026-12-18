@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync, existsSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, existsSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 
 const workflow = (name) =>
@@ -437,7 +440,7 @@ test("the post-publish self-check holds no private copy of the channel read", ()
     "the step reaches the channel transport from more than one place");
   // …and the transport's loop is where the two guarantees the private copy held now live.
   const { loop } = transportProbe();
-  assert.match(loop, /deadline=\$\(\( \$\( date \+%s \) \+ verify_max_wait \)\)/,
+  assert.match(loop, /deadline=\$\(\(\ \$\(date \+%s\) \+ verify_max_wait \)\)/,
     "the channel read is bounded by a probe count instead of by the wall clock it allows itself");
   assert.match(loop, /\[ "\$left" -lt "\$verify_wait" \]; then break/, "nothing ends the read once the allowance is spent");
   assert.match(loop, /while :; do\s*\n\s*tried=\$\(\(tried \+ 1\)\)/, "the channel read asks the address once");
@@ -591,6 +594,166 @@ test("the self-check fails the release when one parallel channel read fails", ()
   }
 });
 
+// Everything above reads the step's text. That is how a step can pass them all and still lie: the
+// fan-out's verdict travels through files, and a writer that records success unconditionally keeps
+// every `status_of` pin intact while turning a failed probe green. So this runs the step. The
+// commands are lifted out of the workflow itself, dropped into a workspace holding a channel
+// transport whose exit codes are the scenario, and executed — which is the only way to ask what
+// the step decides when a probe fails, when a probe is killed before it records, and when a record
+// from an earlier execution of the same path is left standing in its place.
+const FAKE_TRANSPORT = `#!/bin/bash
+echo "$*" >> "$FAKE_CALLS"
+case "\${1:-}" in
+  url) printf 'https://channel.test/%s/%s/%s\\n' "$GITHUB_REPOSITORY" "$CHANNEL_BRANCH" "$2" ;;
+  fetch) mkdir -p "$2" && printf '{"versions":[]}\\n' > "$2/studio-versions.json" ;;
+  pull)
+    case "$2" in
+      *latest.json*) exit "\${FAKE_LATEST:-0}" ;;
+      *)
+        if [ -n "\${FAKE_DIE:-}" ]; then kill -9 "$PPID" 2>/dev/null; sleep 3; exit 1; fi
+        exit "\${FAKE_INDEX:-0}" ;;
+    esac ;;
+  absent) exit "\${FAKE_RETIRED:-0}" ;;
+  *) echo "unexpected verb: $*" >&2; exit 9 ;;
+esac
+`;
+
+/**
+ * The self-check step's own commands, executed. `overrides` are the fake transport's exit codes;
+ * `mutate` rewrites the extracted shell, which is how the run proves it can tell a liar.
+ */
+function runSelfCheck({ mutate = null, stale = false, ...overrides } = {}) {
+  const { step } = channelReads();
+  const root = mkdtempSync(path.join(tmpdir(), "channel-selfcheck-"));
+  const temp = path.join(root, "rt");
+  for (const where of ["scripts", "dist", "bin", "core/crates/serve/src/updater"]) {
+    mkdirSync(path.join(root, where), { recursive: true });
+  }
+  mkdirSync(temp, { recursive: true });
+  // A record left behind by an earlier execution of this same path: fan2's second case, which is
+  // the one a pre-launch clear exists for, and the one a fresh temporary directory cannot show.
+  if (stale) writeFileSync(path.join(temp, "probe-index.status"), "0\n");
+  const write = (name, text, executable = false) => {
+    const where = path.join(root, name);
+    writeFileSync(where, text);
+    if (executable) chmodSync(where, 0o755);
+  };
+  write("scripts/studio-update-channel.sh", FAKE_TRANSPORT, true);
+  // The step refuses to run unless the addresses it publishes to are the addresses the shipped
+  // client reads, so the workspace holds the two constants it lifts them out of.
+  write("core/crates/serve/src/updater/manifest.rs",
+    'pub const LATEST_URL: &str = "https://channel.test/1012905/DeepSeek-Reasonix-rs/studio-update/latest.json";\n');
+  write("core/crates/serve/src/updater/index.rs",
+    'pub const ROLLBACK_URL: &str = "https://channel.test/1012905/DeepSeek-Reasonix-rs/studio-update/studio-versions.json";\n');
+  write("dist/latest.json", '{"version":"2.40.0"}\n');
+  write("bin/node", '#!/bin/sh\necho "node $*" >> "$NODE_CALLS"\nexit 0\n', true);
+  // The step block carries its YAML scaffolding; only the shell after `set -euo pipefail` is
+  // what the runner executes, and only at its own indentation.
+  const raw = step.split(/\r?\n/);
+  const head = raw.findIndex((line) => /^ *set -euo pipefail *$/.test(line));
+  assert.ok(head > -1, "the self-check step no longer opens with `set -euo pipefail`, so its shell cannot be lifted out");
+  const indent = raw[head].match(/^ */)[0].length;
+  const extracted = raw.slice(head).map((line) => line.slice(indent)).join("\n");
+  // `mutate` is how the run proves it could tell: an unrecognised line is a mutation that silently
+  // did not happen, and every assertion built on it would then be vacuous.
+  const body = mutate === null ? extracted : mutate(extracted);
+  if (mutate !== null) assert.notEqual(body, extracted, "the mutation this run is built to prove was detected did not apply");
+  write("self-check.sh", body);
+  const calls = path.join(root, "calls");
+  const nodeCalls = path.join(root, "node-calls");
+  writeFileSync(calls, "");
+  writeFileSync(nodeCalls, "");
+  // Forward slashes, because the script this hands to bash runs under MSYS on Windows and a
+  // backslash there is a quote character rather than a separator.
+  const posix = (where) => where.split(path.sep).join("/");
+  const run = spawnSync("bash", [posix(path.join(root, "self-check.sh"))], {
+    encoding: "utf8",
+    cwd: root,
+    env: {
+      ...process.env,
+      PATH: `${path.join(root, "bin")}:${process.env.PATH}`,
+      RUNNER_TEMP: posix(temp),
+      GITHUB_REPOSITORY: "1012905/DeepSeek-Reasonix-rs",
+      CHANNEL_BRANCH: "studio-update",
+      TAG: "studio-v2.40.0",
+      VERSION: "v2.40.0",
+      FAKE_CALLS: calls,
+      NODE_CALLS: nodeCalls,
+      ...overrides,
+    },
+    timeout: 60000,
+  });
+  return {
+    status: run.status,
+    out: `${run.stdout ?? ""}${run.stderr ?? ""}`,
+    // The records the step's verdict is built from, and nothing else in its temp directory.
+    records: readdirSync(temp).filter((name) => name.startsWith("probe-")).sort()
+      .map((name) => `${name}=${readFileSync(path.join(temp, name), "utf8").trim()}`),
+    validated: readFileSync(nodeCalls, "utf8").split(/\r?\n/).filter((line) => line !== "").length,
+  };
+}
+
+test("the self-check's probe fan-out is executed, and a writer cannot report a green it did not earn", () => {
+  // The baseline: three probes that succeed leave three zero records, run both validators, and
+  // print the sentence the release log is read for.
+  const green = runSelfCheck();
+  assert.equal(green.status, 0, `a healthy channel did not pass the self-check: ${green.out}`);
+  assert.match(green.out, /self-check ok:/, "the passing run prints nothing an operator can read");
+  assert.equal(green.validated, 2, "the validators were not both reached on a healthy channel");
+  assert.deepEqual(
+    green.records,
+    ["probe-index.status=0", "probe-latest.status=0", "probe-retired.status=0"],
+    "the fan-out did not record one verdict per probe",
+  );
+
+  // The load-bearing case: a probe that exits non-zero stops the release, and stops it at the
+  // gate rather than in a validator handed a body that never arrived.
+  const failed = runSelfCheck({ FAKE_INDEX: "1" });
+  assert.notEqual(failed.status, 0, `a rollback index whose probe failed was reported green: ${failed.out}`);
+  assert.match(failed.out, /does not serve the committed bytes of the rollback index/,
+    "the failing read was not named as the rollback index");
+  assert.equal(failed.validated, 0, "a probe that failed still handed its body to the validators");
+
+  // A probe killed before it records leaves the marker standing, and a record left behind by an
+  // earlier execution of the same path is not this run's verdict either: both halves of fan2, run
+  // against the step's own shell.
+  const killed = runSelfCheck({ FAKE_DIE: "1" });
+  assert.notEqual(killed.status, 0, `an index probe that never recorded was reported green: ${killed.out}`);
+  assert.match(killed.out, /does not serve the committed bytes of the rollback index/,
+    "a probe that recorded nothing is not named as a failed one");
+  // The marker has to still be standing: a probe that died and one that recorded are different
+  // hazards, and only the first is answered by the pending-then-rename write.
+  assert.ok(killed.records.includes("probe-index.status=unread"),
+    `the killed probe's record was written after all, so this run never reproduced the hazard: ${killed.records.join(", ")}`);
+  const staleGreen = runSelfCheck({ FAKE_DIE: "1", stale: true });
+  assert.notEqual(staleGreen.status, 0,
+    `a green left by an earlier execution was read as this run's verdict: ${staleGreen.out}`);
+
+  // …and the two pins that make the above non-vacuous: a writer that records success whatever the
+  // probe said, and a step that never clears the previous run's records.
+  const liar = runSelfCheck({
+    FAKE_INDEX: "1",
+    mutate: (text) => text.replace(
+      /printf '%s\\n' "\$status" >"\$RUNNER_TEMP\/probe-\$name\.pending"/,
+      "printf '0\\n' >\"$RUNNER_TEMP/probe-$name.pending\"",
+    ),
+  });
+  assert.equal(liar.status, 0,
+    "this suite's own harness failed to make a writer that lies about its probe go green, so the assertion below proves nothing");
+  const leftover = runSelfCheck({
+    FAKE_DIE: "1",
+    stale: true,
+    // The step clears the previous run's records twice over: it removes them, and it writes an
+    // The step clears the previous run's records twice over: it removes them, and it writes an
+    // explicit unread marker into each slot. Take both and a stale green is a verdict again.
+    mutate: (text) => text
+      .replace(/[ ]*rm -f "\$RUNNER_TEMP"\/probe-\*\.status[^\n]*\n/, "")
+      .replace(/printf 'unread\\n' >"\$RUNNER_TEMP\/probe-\$name\.status"/, ": # unmarked"),
+  });
+  assert.equal(leftover.status, 0,
+    "the pre-launch clear is not what keeps a stale green record from being read as this run's verdict — without it the step goes green on somebody else's verdict");
+});
+
 test("the publish job's ceiling covers the propagation window the transport can make it wait", () => {
   const budget = transportBudget();
   const publish = job(workflow("release-studio-tauri"), "publish");
@@ -701,37 +864,43 @@ test("every job that reaches the channel read is covered by the transport's wors
     CHANNEL_WAITERS.map((entry) => `${entry.workflow}#${entry.job}`).sort(),
     "the jobs that can reach the channel read are not the jobs budgeted in CHANNEL_WAITERS",
   );
+  const problems = [];
   for (const entry of CHANNEL_WAITERS) {
     const found = reached.find((read) => read.name === entry.workflow && read.id === entry.job);
-    assert.ok(found, `${entry.workflow}#${entry.job} no longer reaches the channel read at all`);
-    assert.deepEqual(
-      found.sites,
-      { polls: entry.polls, fan: entry.fan, indexSites: entry.indexSites },
-      `${entry.workflow}#${entry.job} changed the channel reads it issues without its budget moving`,
-    );
+    if (!found) {
+      problems.push(`${entry.workflow}#${entry.job} no longer reaches the channel read at all`);
+      continue;
+    }
+    const wanted = JSON.stringify({ polls: entry.polls, fan: entry.fan, indexSites: entry.indexSites });
+    if (JSON.stringify(found.sites) !== wanted) {
+      problems.push(`${entry.workflow}#${entry.job} changed the channel reads it issues without its budget moving: ` +
+        `${JSON.stringify(found.sites)} against the pinned ${wanted}`);
+      continue;
+    }
     const text = workflow(entry.workflow);
     const ceiling = Number(scalarOf(job(text, entry.job), "timeout-minutes"));
-    assert.ok(
-      Number.isInteger(ceiling) && ceiling > 0,
-      `${entry.workflow}#${entry.job} declares no usable timeout-minutes`,
-    );
+    if (!Number.isInteger(ceiling) || ceiling <= 0) {
+      problems.push(`${entry.workflow}#${entry.job} declares no usable timeout-minutes`);
+      continue;
+    }
     const windows = entry.polls + entry.index * indexWindows + entry.fan;
     const waiting = windows * budget.seconds;
-    assert.ok(
-      ceiling * 60 >= waiting,
-      `${entry.workflow}#${entry.job}: timeout-minutes ${ceiling} is ${ceiling * 60}s, under the ${waiting}s the ` +
-      `${windows} channel windows can take at the shipped budget (a ${budget.ceiling}s allowance per read, ` +
-      `every probe bounded at ${budget.probeBound}s, and ${budget.tries} probes as the backstop)`,
-    );
-    const priced = waiting + entry.headroom;
-    assert.ok(
-      ceiling * 60 >= priced * 5 / 4,
-      `${entry.workflow}#${entry.job}: ${ceiling * 60}s covers the ${waiting}s of channel windows and the ` +
-      `${entry.headroom}s priced beside it in CHANNEL_WAITERS, but leaves under a quarter of that again for ` +
-      `what neither number models — it needs ${Math.ceil((priced * 5) / 4)}s, ${(priced * 5) / 4 - ceiling * 60}s more`,
-    );
-    assert.equal(ceiling, entry.ceiling, `${entry.workflow}#${entry.job} moved its ceiling without this pin moving`);
+    if (ceiling * 60 < waiting) {
+      problems.push(`${entry.workflow}#${entry.job}: timeout-minutes ${ceiling} is ${ceiling * 60}s, under the ${waiting}s ` +
+        `the ${windows} channel windows can take at the shipped budget (a ${budget.ceiling}s allowance per read, ` +
+        `every probe bounded at ${budget.probeBound}s, and ${budget.tries} probes as the backstop)`);
+    }
+    const priced = (waiting + entry.headroom) * 5;
+    if (ceiling * 60 * 4 < priced) {
+      problems.push(`${entry.workflow}#${entry.job}: ${ceiling * 60}s covers the ${waiting}s of channel windows and the ` +
+        `${entry.headroom}s priced beside it in CHANNEL_WAITERS, but leaves under a quarter of that again for what ` +
+        `neither number models — it needs ${Math.ceil(priced / 4)}s, ${Math.ceil(priced / 4) - ceiling * 60}s more`);
+    }
+    if (ceiling !== entry.ceiling) {
+      problems.push(`${entry.workflow}#${entry.job} moved its ceiling without this pin moving: ${ceiling} against ${entry.ceiling}`);
+    }
   }
+  assert.deepEqual(problems, [], `the channel propagation budgets did not hold, all ${problems.length} of them: ${problems.join(" | ")}`);
 });
 
 // The table counts the withdraw job's index cycles as one although the file holds two writers, and
