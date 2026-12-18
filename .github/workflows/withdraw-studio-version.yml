@@ -3,9 +3,9 @@ name: Withdraw a Studio version
 # Pulls a published Studio release out of the update catalog (or puts it back),
 # so installs stop being offered it without waiting for a new release. Only the
 # catalog changes: the release's files stay where they are, and a withdrawn
-# release can be restored with the same run. The catalog is the fixed channel
-# release's studio-versions.json asset, not an asset of whatever GitHub calls
-# latest: withdrawing a release must never move the index to another release.
+# release can be restored with the same run. The catalog is the studio-versions.json
+# document on the fixed channel branch, not whatever GitHub calls latest:
+# withdrawing a release must never move the index to another address.
 on:
   workflow_dispatch:
     inputs:
@@ -47,6 +47,9 @@ jobs:
           VERSION: ${{ inputs.version }}
           REASON: ${{ inputs.reason }}
           RESTORE: ${{ inputs.restore }}
+          # The branch the index document lives on. The script defaults to the same
+          # name; naming it here keeps the address this run writes to explicit.
+          CHANNEL_BRANCH: studio-update
         run: |
           set -euo pipefail
           if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then

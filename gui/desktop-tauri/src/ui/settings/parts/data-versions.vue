@@ -7,7 +7,7 @@ import { HttpError } from "../../../port/http_error";
 import type { UpdateProgress, VersionEntry, VersionHub, VersionNotes } from "../../../port/version";
 import { refreshUpdateWatch } from "../../../state/updatewatch";
 import { shellAppName } from "../../../port/host";
-import { catalogFailureCopy, deltaSkippedCopy, failureCopy, releasePage } from "../../versionFailure";
+import { catalogFailureCopy, deltaSkippedCopy, failureCopy, releasePage, releasesPage } from "../../versionFailure";
 import { NOTES_LANGUAGE_NAMES, splitNotes } from "../../notesLanguages";
 import LazyMarkdown from "../../LazyMarkdown.vue";
 
@@ -151,7 +151,12 @@ async function goTo(version: string): Promise<void> {
   try {
     await props.goToVersion(version);
   } catch (e) {
-    progress.value = { version, phase: "error", received: 0, total: 0, err: reason(e) };
+    // The refusal's code rides along, or the row loses the only thing that tells
+    // a release the publisher pulled from a socket that dropped: without it every
+    // answer lands on the default copy, which promises a retry for both. It is
+    // read off the typed reason, never out of the sentence.
+    const code = e instanceof HttpError ? e.reason?.code : undefined;
+    progress.value = { version, phase: "error", received: 0, total: 0, err: reason(e), code };
     starting.value = "";
   }
 }
@@ -238,6 +243,12 @@ const openInstaller = (version: string) => {
   if (!props.openExternal) return;
   void props.openExternal(releasePage(version)).catch(() => {});
 };
+
+// The catalog-failure row has no version to open, only the list of them.
+const openReleases = () => {
+  if (!props.openExternal) return;
+  void props.openExternal(releasesPage()).catch(() => {});
+};
 </script>
 
 <template>
@@ -267,7 +278,10 @@ const openInstaller = (version: string) => {
     </div>
     <div v-if="catalogFailure" class="find" data-lvl="warn">
       <span class="t">{{ catalogFailure.title }}</span>
-      <span class="why">{{ catalogFailure.why }}</span>
+      <span class="why">
+        {{ catalogFailure.why }}
+        <a v-if="catalogFailure.manual" class="lnk" :href="releasesPage()" target="_blank" rel="noreferrer noopener" data-action="versions.full-installer" @click.prevent="openReleases">{{ t("about.download_the_full_installer") }}</a>
+      </span>
     </div>
     <div v-if="failed" class="find" data-lvl="warn" role="alert">
       <span class="t">{{ t("common.that_did_not_go_through") }}</span>

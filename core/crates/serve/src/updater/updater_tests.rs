@@ -154,11 +154,14 @@ fn the_retired_numbering_is_not_read_as_a_downgrade() {
 #[test]
 fn host_allow_list_blocks_foreign_and_spoofed_hosts() {
     assert!(host_allowed("github.com"));
+    // The channel documents are served off the branch, so their host is dialable.
+    assert!(host_allowed("raw.githubusercontent.com"));
     assert!(host_allowed("objects.githubusercontent.com"));
     assert!(host_allowed("release-assets.githubusercontent.com"));
     assert!(!host_allowed("evil.com"));
     assert!(!host_allowed("github.com.evil.com"));
     assert!(!host_allowed("notgithub.com"));
+    assert!(!host_allowed("gist.githubusercontent.com"));
 }
 
 #[test]
@@ -1901,5 +1904,241 @@ fn a_refusal_names_the_reason_and_never_the_signed_target() {
     assert!(
         off_list.to_string().contains("evil.test"),
         "{off_list} must still name the host"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Redirect policy at the branch address. The channel documents moved off the
+// release asset onto `raw.githubusercontent.com`, and `release_redirect_guard()`
+// is built from `ALLOWED_HOSTS`, so the hop set has to hold for that origin too.
+// Every case below is a redirect *target* reached from the shipped catalog URL —
+// the arm the `github.com`-origin cases above never take, because they all start
+// from `release_uri()`.
+// ---------------------------------------------------------------------------
+
+/// The address this build reads the channel from, as the URI the transport dials.
+fn catalog_uri() -> hyper::Uri {
+    crate::updater::manifest::CATALOG_URL
+        .parse()
+        .expect("the shipped catalog URL parses as a URI")
+}
+
+#[test]
+fn a_hop_off_the_branch_catalog_holds_to_the_release_host_policy() {
+    let transport = Transport::new(false).expect("transport");
+    let origin = catalog_uri();
+
+    // The index committed beside the catalog: a server-path target takes the
+    // answered authority, so this is the raw host being judged as a redirect
+    // target rather than as a first request.
+    let sibling = transport
+        .next_target(
+            &origin,
+            Some("/1012905/DeepSeek-Reasonix-rs/studio-update/studio-versions.json"),
+            0,
+        )
+        .expect("a hop to the channel document beside the catalog is followed");
+    assert_eq!(
+        sibling.host(),
+        Some("raw.githubusercontent.com"),
+        "{sibling}"
+    );
+
+    // Where the channel can legitimately send a fetch: a release's own manifest,
+    // and either asset host. Plus a subdomain of the channel host, which is the
+    // `.sub` arm the guard registers for every entry in `ALLOWED_HOSTS`.
+    for (name, location) in [
+        (
+            "a release manifest the index row names",
+            "https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-v1.0.0/latest.json",
+        ),
+        (
+            "the blob host",
+            "https://objects.githubusercontent.com/github-production-release-asset/1",
+        ),
+        (
+            "the signed asset host",
+            "https://release-assets.githubusercontent.com/github-production-release-asset/2?token=x",
+        ),
+        (
+            "a subdomain of the channel host",
+            "https://legacy.raw.githubusercontent.com/x",
+        ),
+    ] {
+        let next = transport
+            .next_target(&origin, Some(location), 0)
+            .unwrap_or_else(|err| panic!("{name}: a hop from the channel must be followed: {err}"));
+        assert!(next.host().is_some(), "{name} resolved to no host");
+    }
+
+    for (name, location) in [
+        ("an unrelated host", "https://evil.test/latest.json"),
+        (
+            "the channel host wearing another suffix",
+            "https://raw.githubusercontent.com.evil.test/latest.json",
+        ),
+        (
+            "a sibling under githubusercontent.com, which is not a registered root",
+            "https://gist.githubusercontent.com/latest.json",
+        ),
+        (
+            "a port the channel never answers on",
+            "https://raw.githubusercontent.com:8443/latest.json",
+        ),
+        (
+            "credentials in the authority",
+            "https://user:pw@raw.githubusercontent.com/latest.json",
+        ),
+        (
+            "a plain-HTTP downgrade of the channel",
+            "http://raw.githubusercontent.com/latest.json",
+        ),
+        (
+            "a reference relative to the base directory",
+            "studio-versions.json",
+        ),
+    ] {
+        let err = transport
+            .next_target(&origin, Some(location), 0)
+            .expect_err(name);
+        assert_eq!(err.code(), "update.redirect_refused", "{name}: {err}");
+    }
+}
+
+/// The drill short-circuit in `next_target` is keyed on the *answered host* being
+/// loopback, not on the flag alone. Both halves matter: arming it must not let a
+/// loopback mirror hand the chain to a host the production channel would reach,
+/// and it must not stop a real channel host from being host-checked.
+#[tokio::test]
+async fn a_drill_mirror_cannot_bridge_a_hop_to_the_real_channel_host() {
+    let mut routes = HashMap::new();
+    routes.insert(
+        "/latest.json".to_owned(),
+        moved(crate::updater::manifest::CATALOG_URL),
+    );
+    let base = route_mirror(routes).await;
+    let transport = Transport::new(true).expect("transport");
+    let err = transport
+        .get_catalog(&catalog_at(&base), None)
+        .await
+        .expect_err("a drill mirror may only ever point back at itself");
+    assert_eq!(err.code(), "update.redirect_refused");
+    assert!(
+        err.to_string().contains("drill"),
+        "{err} must name the drill confinement, not the allow-list: a hop to a host on \
+         the allow-list is still a hop off the mirror"
+    );
+}
+
+#[test]
+fn arming_the_drill_flag_leaves_the_channel_host_under_the_host_check() {
+    let transport = Transport::new(true).expect("drill-armed transport");
+    let origin = catalog_uri();
+    let listed = transport
+        .next_target(
+            &origin,
+            Some("https://objects.githubusercontent.com/github-production-release-asset/1"),
+            0,
+        )
+        .expect("the real channel host is not a loopback mirror, so the guard still follows it");
+    assert_eq!(listed.host(), Some("objects.githubusercontent.com"));
+    let off_list = transport
+        .next_target(&origin, Some("https://evil.test/latest.json"), 0)
+        .expect_err("an off-list target from the channel is refused under the drill flag too");
+    assert!(
+        off_list.to_string().contains("allow-list"),
+        "{off_list} must come from the guard, not from the drill short-circuit"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// The integrity posture of the production configuration. `public_key` is the
+// field that would let a caller substitute a key, and `allow_http_loopback` is
+// the field that opens the redirect short-circuit above; neither is pinned by a
+// constant, so the posture is stated as what the built updater does.
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn the_production_configuration_installs_only_what_the_embedded_key_signed() {
+    let production = UpdaterConfig::production("0.10.0".to_owned());
+    assert!(
+        production.public_key.is_none(),
+        "a production config that names its own key is a caller-chosen key"
+    );
+    assert!(
+        !production.allow_http_loopback,
+        "production dials https only, which is what keeps the drill redirect \
+         short-circuit unreachable from a shipped build"
+    );
+
+    let asset = b"bundle bytes signed by a key this build does not carry";
+    let (pub_text, pub_key, kp) = keypair();
+    let signature = sign(&pub_key, &kp, asset);
+
+    // One channel, published exactly: the catalog's digest claim is true, so the
+    // only thing that can refuse this install is the key.
+    let mut mirror = Mirror::open("0.10.0", None, None).await;
+    mirror.json(
+        "/latest.json",
+        &host_platform_manifest(
+            &mirror.base,
+            "app.bin",
+            digest_hex(asset),
+            asset.len() as u64,
+        ),
+    );
+    mirror.bytes("/app.bin", asset.to_vec());
+    mirror.bytes("/app.bin.minisig", signature);
+    assert!(
+        mirror.config.public_key.is_none(),
+        "the drill overrides its addresses and its scheme, never the key"
+    );
+
+    let updater = mirror.updater();
+    updater
+        .start_install("0.10.1", false, releases(""))
+        .expect("start install");
+    let progress = settled(&updater).await;
+    assert_eq!(progress.phase, Phase::Error, "{progress:?}");
+    assert_eq!(
+        progress.code.as_deref(),
+        Some("update.signature_invalid"),
+        "{progress:?}"
+    );
+    let reason = progress.err.unwrap_or_default();
+    assert!(
+        reason.contains("signature"),
+        "{reason} must be the embedded key refusing, not the fetch failing"
+    );
+    assert!(
+        std::fs::read_dir(mirror.dir.path().join("current"))
+            .expect("read current")
+            .next()
+            .is_none(),
+        "an artifact the embedded key did not sign never takes the active slot"
+    );
+    assert!(
+        std::fs::read_dir(mirror.dir.path().join("staging"))
+            .expect("read staging")
+            .next()
+            .is_none(),
+        "the refused package leaves no half install behind"
+    );
+
+    // Control: the same channel, the same bytes, one field different. Without
+    // this the refusal above would also be satisfied by a broken download.
+    let control = tempfile::tempdir().expect("control dir");
+    let mut config = mirror.config.clone();
+    config.public_key = Some(pub_text);
+    let store = FsStore::new(control.path().to_path_buf(), "0.10.0".to_owned()).expect("store");
+    let updater = Updater::new(config, store).expect("updater");
+    updater
+        .start_install("0.10.1", false, releases(""))
+        .expect("start install");
+    let progress = settled(&updater).await;
+    assert_eq!(
+        progress.phase,
+        Phase::Ready,
+        "the override is the only difference, so the artifact must install: {progress:?}"
     );
 }

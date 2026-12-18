@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { boot, STORAGE } from "../i18n";
 import { MESSAGES } from "../i18n/msg";
 import type { UpdateProgress } from "../port/port";
-import { catalogFailureCopy, failureCopy } from "./versionFailure";
+import { catalogFailureCopy, failureCopy, releasePage, releasesPage } from "./versionFailure";
 
 const speak = (lang: "zh" | "en") => {
   localStorage.setItem(STORAGE, lang);
@@ -11,8 +11,12 @@ const speak = (lang: "zh" | "en") => {
 };
 const after = (code: string): UpdateProgress => ({ version: "9.9.9", phase: "error", received: 0, total: 0, code });
 // The pane draws these with the full-installer link instead of a retry prompt.
-const ACTS = ["update.catalog_tls_untrusted", "update.download_stalled", "update.no_package", "update.installer_failed", "update.not_applied", "update.install_rejected"];
-const WAITS = ["update.catalog_unreachable", "update.download_failed", "update.signature_invalid", "update.disk", "update.host_rejected", "update.redirect_refused", "update.too_large"];
+// A dead channel address is here too: the same read that fails forever for the
+// version page fails forever mid-move, so neither row may promise a retry.
+// update.withdrawn belongs to neither set — no retry works, and the build it
+// names is the one that must not be fetched — so it has its own case below.
+const ACTS = ["update.catalog_unreachable", "update.catalog_tls_untrusted", "update.download_stalled", "update.no_package", "update.installer_failed", "update.not_applied", "update.install_rejected"];
+const WAITS = ["update.download_failed", "update.signature_invalid", "update.disk", "update.host_rejected", "update.redirect_refused", "update.too_large"];
 
 describe("what a version move that failed says about it", () => {
   afterEach(() => speak("zh"));
@@ -58,6 +62,45 @@ describe("what a version move that failed says about it", () => {
     expect(unlisted).not.toEqual(failureCopy(after("update.catalog_tls_untrusted"), "1.0.0"));
   });
 
+  // A move resolves its target through the same index the version page reads, so
+  // the same dead address ends the move with the same code. Only the move knows
+  // which release it was working on, so this row names it and hands over the
+  // installer for it rather than the list of them.
+  it("gives the in-flight index failure the hand path the version page row gives", () => {
+    for (const lang of ["zh", "en"] as const) {
+      speak(lang);
+      const copy = failureCopy(after("update.catalog_unreachable"), "1.0.0");
+      expect(copy.title, lang).toBe(MESSAGES["about.could_not_read_the_release"][lang].replace("{v}", "9.9.9"));
+      expect(copy.why, lang).toBe(MESSAGES["about.the_version_index_cannot_be"][lang]);
+      expect(copy.manual, lang).toBe(true);
+      expect(copy.why, lang).not.toMatch(/try again|retry|again later|later\.$/i);
+      expect(copy.why, lang).not.toMatch(/重试|稍后/);
+      expect(copy.why, lang).toContain(lang === "en" ? "not touched" : "未被改动");
+      expect(copy.why, lang).toContain(lang === "en" ? "by hand" : "完整安装包");
+      expect(`${copy.title}${copy.why}`, lang).not.toMatch(/about\./);
+    }
+  });
+
+  // A release the publisher pulled is gone for good, and the pane reaches this
+  // refusal by clicking a row as well as by the pipeline recording it. Waiting is
+  // the wrong advice, and so is the installer of the build they took back.
+  it("sends a refused withdrawal to another release rather than to a retry", () => {
+    for (const lang of ["zh", "en"] as const) {
+      speak(lang);
+      const refused = failureCopy(after("update.withdrawn"), "1.0.0");
+      expect(refused, lang).toEqual({
+        title: MESSAGES["about.switching_to_v_failed"][lang].replace("{v}", "9.9.9"),
+        why: MESSAGES["about.pick_a_version_below"][lang],
+        manual: false,
+      });
+      expect(refused.why, lang).not.toMatch(/try again|retry/i);
+      expect(refused.why, lang).not.toMatch(/重试|稍后/);
+      // What the row said before the code survived: the codeless default.
+      expect(refused, lang).not.toEqual(failureCopy({ version: "9.9.9", phase: "error", received: 0, total: 0 }, "1.0.0"));
+      expect(refused.manual, lang).not.toBe(failureCopy(after("update.no_package"), "1.0.0").manual);
+    }
+  });
+
   // The version page reads the catalog failure off the hub, where there is no
   // in-flight version to name — so it has its own entry point, not the progress one.
   it("says the same thing about an untrusted chain whoever asks", () => {
@@ -75,9 +118,36 @@ describe("what a version move that failed says about it", () => {
         expect(copy, String(code)).toEqual({
           title: MESSAGES["about.cannot_reach_the_version_index"][lang],
           why: MESSAGES["about.err_nothing_local_is_affected"][lang].replace("{err}", "client error (Connect)"),
-          manual: false,
+          manual: true,
         });
       }
     }
+  });
+
+  // A build whose compiled-in channel address has been deleted, and a channel the
+  // pipeline failed to publish, both arrive here as an unreadable read. Neither is
+  // cleared by asking the person to wait, and both are cleared by the installer.
+  it("sends a read that answered nothing to the installer rather than to a retry", () => {
+    for (const lang of ["zh", "en"] as const) {
+      speak(lang);
+      for (const code of [undefined, "update.catalog_unreachable", "update.something_new"]) {
+        const copy = catalogFailureCopy(code, "update.catalog_unreachable: catalog answered HTTP 404 Not Found");
+        expect(copy.manual, String(code)).toBe(true);
+        expect(copy.why, String(code)).not.toMatch(/try again|retry|again later|later\.$/i);
+        expect(copy.why, String(code)).not.toMatch(/重试|稍后/);
+        expect(copy.why, String(code)).toContain(lang === "en" ? "nothing local is affected" : "本地功能不受影响");
+        expect(copy.why, String(code)).toContain(lang === "en" ? "by hand" : "手动安装");
+        expect(`${copy.title}${copy.why}`, String(code)).not.toMatch(/about\./);
+      }
+    }
+  });
+
+  // The read blanked the version list, so there is no version to name: the hand
+  // path is the list of them, on this repository, never an invented tag.
+  it("opens the release list for the hand path and keeps a named version on its tag", () => {
+    expect(releasesPage()).toBe("https://github.com/1012905/DeepSeek-Reasonix-rs/releases");
+    expect(releasesPage()).not.toContain("/tag/");
+    expect(releasesPage()).not.toContain("esengine");
+    expect(releasePage("1.0.0-alpha.7")).toBe("https://github.com/1012905/DeepSeek-Reasonix-rs/releases/tag/studio-v1.0.0-alpha.7");
   });
 });

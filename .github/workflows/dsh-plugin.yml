@@ -2,8 +2,8 @@ name: dsh-plugin
 
 # Offline checks for the DeepSeek Harness bundle in
 # `integrations/dsh-plugin`: manifest fields, patch rows, market-index pin,
-# and entry paths. No DSH host is required; the host-only delegation steps
-# stay manual and are listed in docs/DSH.md.
+# entry paths, and the install address the docs publish. No DSH host is required;
+# the host-only delegation steps stay manual and are listed in docs/DSH.md.
 on:
   pull_request:
     branches: [main]
@@ -11,6 +11,14 @@ on:
       - "integrations/dsh-plugin/**"
       - "tests/dsh-plugin/**"
       - ".github/workflows/dsh-plugin.yml"
+      # The install address users are told to paste is a raw view of this
+      # repository, so its branch segment is part of the shipped surface: a
+      # stale one is a user-facing 404, not a missing artifact. The last check
+      # in tests/dsh-plugin/dsh-plugin.test.mjs pins it, and only a docs edit
+      # can move it. These are the files carrying that address.
+      - "README.md"
+      - "README.zh-CN.md"
+      - "docs/DSH.md"
   workflow_dispatch:
 
 permissions:

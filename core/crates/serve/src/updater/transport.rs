@@ -34,11 +34,15 @@ use tower::Service;
 
 use crate::updater::manifest::ManifestError;
 
-/// Hosts release artifacts may come from. `github.com` serves the catalog and
-/// release redirects; the two `*.githubusercontent.com` hosts carry the asset
-/// bytes behind the redirect.
+/// Hosts release documents and artifacts may come from. `github.com` serves the
+/// per-version release assets and their redirects; `raw.githubusercontent.com`
+/// serves the two channel documents off the `studio-update` branch. The two asset
+/// hosts a release redirect lands on are listed entries in their own right:
+/// `release_redirect_guard()` registers every host here both bare and in its own
+/// `.sub` form, so one host's subdomains never stand in for another's.
 pub const ALLOWED_HOSTS: &[&str] = &[
     "github.com",
+    "raw.githubusercontent.com",
     "objects.githubusercontent.com",
     "release-assets.githubusercontent.com",
 ];

@@ -2,12 +2,12 @@
 owner: @SivanCola
 backup: @esengine
 status: active
-reviewed: 2026-12-15
+reviewed: 2026-12-18
 ---
 
 # Auto-update
 
-The desktop Studio client can check a fixed release catalog, verify a
+The desktop Studio client can check a fixed update channel, verify a
 downloaded artifact, stage it, and swap the active copy over a verified
 backup. This document covers the security boundaries, the HTTP surface, the
 release pipeline, and the split between the Rust client's catalog and the
@@ -43,11 +43,12 @@ retired Go client's index.
 
 ## Update source and trust boundary
 
-The Rust client reads two assets, both on one fixed channel release:
+The Rust client reads two documents, both committed to one fixed channel branch
+named `studio-update`:
 
 ```
-https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-update-catalog/latest.json
-https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-update-catalog/studio-versions.json
+https://raw.githubusercontent.com/1012905/DeepSeek-Reasonix-rs/studio-update/latest.json
+https://raw.githubusercontent.com/1012905/DeepSeek-Reasonix-rs/studio-update/studio-versions.json
 ```
 
 `latest.json` answers which version to move forward to; `studio-versions.json`
@@ -56,7 +57,11 @@ route a Rust install has back to an older release. The kernel reads both: the
 index is `core/crates/serve/src/updater/index.rs`, and the channel pointer is
 `core/crates/serve/src/updater/manifest.rs`.
 
-An index the client cannot read — no such asset yet, an unreachable host, a body
+Both addresses are compiled in as constants (`CATALOG_URL`, `INDEX_URL`): a build
+asks exactly the address it was built against, and nothing at runtime redirects
+it elsewhere.
+
+An index the client cannot read — no such document yet, an unreachable host, a body
 that will not parse — is no failure: the panel falls back to the rows the channel
 manifest alone can state, the running build and the build the channel points at.
 
@@ -66,14 +71,23 @@ Both documents are read under one JSON body bound of 256 KiB
 (`CATALOG_CAP`), so a truncated or oversized body is an unreadable index rather
 than a panel that renders half a history.
 
-That is a fixed channel release, not GitHub's `latest`: a prerelease never
-takes the `latest` slot, so a line that publishes only `1.0.0-alpha.N` would
-otherwise leave the client with no catalog it can reach. The channel release
-carries those two assets and nothing else, and is never marked latest.
+That is a fixed channel **branch**, not GitHub's `latest` release: a prerelease
+never takes the `latest` slot, so a line that publishes only `1.0.0-alpha.N`
+would otherwise leave the client with no catalog it can reach. The branch carries
+those two documents and nothing else; it is not a release, so it holds no slot in
+the release list and no reader mistakes it for a version.
+
+The channel moved onto the branch off a release named `studio-update-catalog` whose
+only assets were these two documents — a release with no download and no note is
+indistinguishable from a version, and the maintainer deleted it. The move changed the
+address every client asks, so `docs/blockers.md` B24 records what it costs: a build
+installed from `studio-v1.0.0-alpha.1` through `alpha.7` carries the old address
+compiled in and reaches neither document any more.
 
 Artifact URLs are dialed only when their host is on the allow-list:
 
 - `github.com`
+- `raw.githubusercontent.com`
 - `objects.githubusercontent.com`
 - `release-assets.githubusercontent.com`
 
@@ -83,9 +97,11 @@ enables.
 
 ### Redirect policy
 
-GitHub answers a release asset with a redirect to a signed host, so the update
-client follows a chain rather than failing on the first 302. Every hop is
-re-checked; it is never trusted because the request before it was allowed.
+GitHub answers a release asset with a redirect to a signed host — a per-version
+download lands on `release-assets.githubusercontent.com` after one hop — so the
+update client follows a chain rather than failing on the first 302. The two channel
+documents answer directly from `raw.githubusercontent.com` and take no hop. Every
+hop is re-checked; it is never trusted because the request before it was allowed.
 
 - At most 3 hops. A longer chain fails as `update.redirect_refused`, and a
   client that stops at the bound has read no body from the fourth URL.
@@ -141,6 +157,11 @@ than ship an unverifiable artifact.
   signature check a forward update does. Only the build the channel manifest
   published resolves without an index row; a release in neither document is
   refused as `update.not_published`.
+- That per-version `latest.json` is therefore reachable only through an index the
+  client can read — it is no fallback for a build whose channel address has
+  moved. The one grace a failed read gets is an in-process copy of a document
+  this process already read, held for the 600 s `CATALOG_TTL` and gone at the
+  next launch.
 - A release the index marks withdrawn is refused twice: at `/update/install`
   before any byte is downloaded, and again by the resolution step so the
   pipeline cannot be raced past it.
@@ -239,7 +260,7 @@ when a move cannot write the hold that has to travel with it.
 
 `.github/workflows/release-studio-tauri.yml` runs on a `studio-v*` tag. Three jobs
 follow, and the whole workflow holds the `studio-catalog` concurrency group with no
-cancellation, because the channel is one asset two workflows rewrite:
+cancellation, because the channel is one branch two workflows commit to:
 
 - `resolve` rejects a tag that is not `studio-vMAJOR.MINOR.PATCH[-PRERELEASE]`, requires
   `gui/desktop-tauri/src-tauri/tauri.conf.json` in the tagged commit to carry that same
@@ -289,32 +310,34 @@ release tag therefore carries the artifacts, their `.minisig` files, `notes.md`,
 The release tag takes the ranking `scripts/studio-release-flags.sh` decides from the
 repository's `studio-v*` tags: a candidate is a prerelease and never `latest`, and a stable
 tag is `latest` only while it is the highest stable tag of its own major line. The channel
-release answers the client instead: it receives `latest.json` first and the rollback index
-after it, and no artifact.
+branch answers the client instead: it takes `latest.json` first and the rollback index
+after it, one commit per changed document through the contents API, and it publishes no
+release and carries no artifact.
 
 A post-publish self-check re-reads every published document through the same public
-download path a client uses, so a write GitHub refused or rewrote stops the release:
+address a client fetches, so a write GitHub refused or rewrote stops the release:
 
 - The channel's `latest.json` parses and reports the release version.
 - The channel's `studio-versions.json` parses, lists the release just published,
   carries its `manifest` under that release's own tag, and stays newest-first.
-- The channel's `versions.json` returns `404`.
+- `versions.json` on the channel returns `404`.
 
 ## The rollback index the release job publishes
 
 The index is written after the channel carries `latest.json`, in the same job:
 
 - `scripts/studio-versions-index.sh merge` owns the whole read-modify-write. It
-  downloads the channel's `studio-versions.json` when that asset already exists,
-  merges this release through `scripts/update-versions-index.sh` using the
+  reads the branch's committed `studio-versions.json` when that document already
+  exists, merges this release through `scripts/update-versions-index.sh` using the
   release's GitHub `publishedAt` and its `notes.md` asset — a release with no
-  notes asset enters with no `notes` field — validates the merged body, uploads
+  notes asset enters with no `notes` field — validates the merged body, commits
   it in place, then re-reads what the channel now serves.
-- An absent asset is the first release of the line, never an error. A body that
+- An absent document is the first release of the line, never an error. A body that
   does not parse is an error: starting over silently is exactly how published
-  history is lost, so the job stops instead.
+  history is lost, so the job stops instead. A read that fails for any reason other
+  than 404 is an error too, so an API outage cannot be mistaken for a first run.
 - `scripts/validate-studio-versions-index.mjs` is the single shape check, run on
-  the body before upload and again on the copy fetched back from the channel.
+  the body before the commit and again on the copy fetched back from the channel.
 - `withdraw` and `restore` are the same script's other two modes over
   `scripts/withdraw-version.sh`: withdrawing demands a reason and records it,
   restoring clears the record and puts the row back. Both re-read the channel and
@@ -327,8 +350,8 @@ The index is written after the channel carries `latest.json`, in the same job:
 
 Two update clients exist in this project's history, and three files answer them:
 
-- **The Rust client** reads `latest.json` on the channel release for the version to
-  move forward to, and `studio-versions.json` for the releases it may go back to.
+- **The Rust client** reads `latest.json` on the `studio-update` branch for the version to
+  move forward to, and `studio-versions.json` beside it for the releases it may go back to.
 - **The retired Go client** reads one constant — `https://dl.reasonix.io/studio/versions.json`,
   set in the Go tree's `internal/platform/update/hub.go` — an index of published versions
   and the manifest of each. That index was the old line's upgrade and rollback directory;
@@ -373,16 +396,22 @@ Why `versions.json` stays unpublished, deliberately and permanently:
 - If this Rust release were listed there, an old client would be offered the upgrade.
 - The application identifier changed. That upgrade would install a second
   application instead of replacing the first.
-- The release line therefore publishes no `versions.json` asset at all.
-  `studio-versions.json` is a distinct asset and is unreachable to it.
+- The line therefore publishes no `versions.json` at all, on a release or on the
+  channel branch. `studio-versions.json` is a distinct document and is unreachable
+  to a Go client.
 - An old client that cannot read its index stops at a read error; it is
   never guided onto the new identifier.
-- The post-publish self-check holds that the channel's `versions.json` answers `404`, so a
-  reader or a runbook that claims the file exists is contradicted by a failing release, not
-  by a sentence here.
+- The post-publish self-check holds that `versions.json` on the channel branch answers
+  `404`, so a reader or a runbook that claims the file exists is contradicted by a failing
+  release, not by a sentence here. The guarantee moved off the release path onto the branch
+  path; it did not weaken.
 
-One run writes two releases: the new tag and `studio-update-catalog`. No other published
-release is edited, so the old line's releases keep the assets they shipped with.
+One run writes one release and one branch: the new `studio-vX.Y.Z` tag, carrying its
+artifacts, signatures, notes and its own `latest.json`, and the two channel documents
+committed to `studio-update`. No other published release is edited, so the old line's
+releases keep the assets they shipped with. Those two documents are unsigned, so branch
+protection on `studio-update` is a precondition of that write: `docs/STUDIO_RELEASE.md` §7
+states what it must block.
 
 ### Restoring old-client upgrades later
 

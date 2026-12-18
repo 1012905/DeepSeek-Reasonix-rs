@@ -5,10 +5,14 @@ run-name: Release Studio ${{ github.ref_name }}
 # host on each platform, minisign-signs every artifact with the key whose public
 # half is compiled into the client, and publishes the new Rust client's update
 # catalog as `latest.json` on the release and on the update channel, beside the
-# rollback index `studio-versions.json` the same client reads to go back. The retired
-# Go client's `versions.json` index is deliberately NOT published: an old client
-# that cannot read its index stops at a read error instead of auto-upgrading onto
-# a new application identifier. Check-only: nothing here installs automatically.
+# rollback index `studio-versions.json` the same client reads to go back. The
+# channel is the `studio-update` branch rather than a release: a document nobody
+# downloads and no note describes only dilutes the release list, which exists to
+# hold versions, and a branch keeps the fixed address the client was built to ask.
+# The retired Go client's `versions.json` index is deliberately NOT published: an
+# old client that cannot read its index stops at a read error instead of
+# auto-upgrading onto a new application identifier. Check-only: nothing here
+# installs automatically.
 on:
   push:
     tags: ['studio-v*']
@@ -16,8 +20,8 @@ on:
 permissions:
   contents: read
 
-# The catalog is one asset on one release; a publish and a withdraw must never
-# merge against each other's read.
+# The channel documents are one branch's working tree; a publish and a withdraw
+# must never merge against each other's read.
 concurrency:
   group: studio-catalog
   cancel-in-progress: false
@@ -245,8 +249,10 @@ jobs:
       CANDIDATE: ${{ needs.resolve.outputs.candidate }}
       # Where the client reads its catalog from. Not GitHub's `latest` release:
       # a prerelease never takes that slot, so an alpha-only line would publish
-      # a catalog nothing can reach.
-      CATALOG_TAG: studio-update-catalog
+      # a catalog nothing can reach. The scripts default to this name; naming it
+      # here keeps the address the workflow advertises and the address it writes
+      # to decided in one place.
+      CHANNEL_BRANCH: studio-update
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -344,26 +350,29 @@ jobs:
           fi
           echo "$TAG published"
 
-      # The channel release carries the catalog and nothing else, and is never
-      # marked latest: the stable badge stays with whatever release holds it.
-      - name: Publish the update catalog on the channel release
+      # The channel is a branch and not a release: the release list is for
+      # versions, and a document that holds no download and no note only dilutes
+      # it. A branch is the same fixed address without occupying a slot.
+      - name: Publish the update catalog on the channel branch
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if gh release view "$CATALOG_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$CATALOG_TAG" dist/latest.json --clobber --repo "$GITHUB_REPOSITORY"
-          else
-            gh release create "$CATALOG_TAG" dist/latest.json --repo "$GITHUB_REPOSITORY" \
-              --title "Reasonix Studio update catalog" \
-              --notes "The update catalog the Rust client reads, written by the Studio release pipeline. Not a download." \
-              --prerelease --latest=false
-          fi
-          echo "$CATALOG_TAG carries latest.json for $TAG"
+          bash scripts/studio-update-channel.sh publish dist latest.json
+          # A write is not done until the public address serves the bytes, so the
+          # read-back goes through the transport: it asks the address an installed
+          # client asks, past the cache key, and waits out the propagation lag. The
+          # bytes compared are the ones just published, still in dist/ from the
+          # catalog step. A channel that accepted the write but does not serve it
+          # stops the release here rather than shipping a broken update path.
+          bash scripts/studio-update-channel.sh verify latest.json dist/latest.json
+          echo "$CHANNEL_BRANCH carries latest.json for $TAG"
 
-      # The rollback index is the channel's second asset and the only route a Rust
+      # The rollback index is the channel's second document and the only route a Rust
       # install has back to an older release. Its read-modify-write lives in the
-      # script so the withdraw workflow drives one cycle, not a copy of it.
+      # script so the withdraw workflow drives one cycle, not a copy of it. It must
+      # follow the catalog step: the index script refuses to merge against a branch
+      # nobody has created yet.
       - name: Publish the rollback index (studio-versions.json)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -374,30 +383,111 @@ jobs:
       - name: Post-publish catalog self-check
         env:
           GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
           VERSION: ${{ needs.resolve.outputs.version }}
         run: |
           set -euo pipefail
-          latest="https://github.com/$REPO/releases/download/$CATALOG_TAG/latest.json"
-          legacy_index="https://github.com/$REPO/releases/download/$CATALOG_TAG/versions.json"
-          # latest.json must parse and report this release's version.
-          curl -fsSL "$latest" -o "$RUNNER_TEMP/latest.json"
+          # Every address comes from the channel script, so the check asks what an
+          # installed client asks rather than a URL this file remembers.
+          latest="$(bash scripts/studio-update-channel.sh url latest.json)"
+          index="$(bash scripts/studio-update-channel.sh url studio-versions.json)"
+          legacy_index="$(bash scripts/studio-update-channel.sh url versions.json)"
+          # A channel written somewhere no client looks at is a green release that updates
+          # nobody, and nothing else in this pipeline connects the two addresses: the
+          # transport composes its own from GITHUB_REPOSITORY, CHANNEL_BRANCH and RAW_HOST,
+          # all three of which a dispatch can move, while the binary an installed user runs
+          # asks the address compiled into it. So the write side is asked of the transport
+          # and the read side is lifted out of the sources that address was compiled from —
+          # named by shape, not by identifier, so this file holds no copy of it to drift.
+          client_url() { # <rust file holding one channel address>
+            awk '
+              /pub const [A-Z_]+_URL/ { found = found + 1 }
+              match($0, /"[^"]*"/) && !url && found { url = substr($0, RSTART + 1, RLENGTH - 2) }
+              END { if (found == 1 && url != "") print url; else exit 3 }
+            ' "$1"
+          }
+          client_latest="$(client_url core/crates/serve/src/updater/manifest.rs)" || :
+          client_index="$(client_url core/crates/serve/src/updater/index.rs)" || :
+          if [ -z "$client_latest" ] || [ -z "$client_index" ]; then
+            echo "::error::the updater sources no longer declare exactly one channel address each, so this job cannot prove the channel it writes is the channel clients read"
+            exit 1
+          fi
+          if [ "$client_latest" != "$latest" ] || [ "$client_index" != "$index" ]; then
+            echo "::error::this job publishes to a channel the shipped client does not read: latest.json $latest vs $client_latest, studio-versions.json $index vs $client_index"
+            exit 1
+          fi
+          # The three probes below have to be retried past the cache key, and they
+          # cannot just call the transport's verify: this step validates the body the
+          # public address serves, and verify compares a probe it then discards — with
+          # no local copy of the rollback index in this job to compare it against. So
+          # the reads take the same two knobs verify reads, and the same query string
+          # verify carries, from the transport's own url verb. Asking a raw path once
+          # turns the propagation lag after a contents-API write into a red release
+          # whose publish succeeded.
+          tries="${CHANNEL_VERIFY_TRIES:-6}"
+          lag="${CHANNEL_VERIFY_WAIT:-5}"
+          # pull <address> <dest> [<bytes it must equal>]: keep the bytes a client would
+          # actually get. A non-empty body is not this release's document — a CDN error
+          # page, or a body cached before the write, is non-empty too — so a caller that
+          # holds the published bytes passes them, and the probe is byte-compared the way
+          # the transport's own verify is. A mismatch keeps retrying: the fix for a stale
+          # answer is another busted request, and the failure at the end of the allowance
+          # is the same stop it always was.
+          pull() {
+            local tried=1 short=1
+            while [ "$tried" -le "$tries" ]; do
+              short=1
+              if curl -fsSL "$1?cb=$$-$RANDOM-$tried" -o "$2" && [ -s "$2" ]; then
+                if [ $# -lt 3 ] || cmp -s "$2" "$3"; then
+                  return 0
+                fi
+                short=2
+              fi
+              tried=$((tried + 1))
+              sleep "$lag"
+            done
+            return "$short"
+          }
+          # latest.json must parse and report this release's version, and be the file
+          # this job published: dist/latest.json is what the channel write took.
+          if ! pull "$latest" "$RUNNER_TEMP/latest.json" dist/latest.json; then
+            echo "::error::$CHANNEL_BRANCH does not serve the latest.json this job published for $TAG"
+            exit 1
+          fi
           node scripts/validate-studio-update-manifest.mjs "$RUNNER_TEMP/latest.json" "${VERSION#v}"
           # The rollback index is read through the same public path the client uses, so
           # a body this job cannot fetch stops the release instead of a warning.
-          index="https://github.com/$REPO/releases/download/$CATALOG_TAG/studio-versions.json"
-          if ! curl -fsSL "$index" -o "$RUNNER_TEMP/studio-versions.json"; then
-            echo "::error::$CATALOG_TAG serves no studio-versions.json; the rollback index was not published"
+          if ! pull "$index" "$RUNNER_TEMP/studio-versions.json"; then
+            echo "::error::$CHANNEL_BRANCH serves no studio-versions.json; the rollback index was not published"
             exit 1
           fi
           node scripts/validate-studio-versions-index.mjs "$RUNNER_TEMP/studio-versions.json" "${VERSION#v}" "$TAG"
           # The retired Go client's index must NOT ride the channel: a 404 keeps
           # old clients from auto-upgrading onto the new application identifier.
-          # Redirects are followed: a missing asset answers 302 to its own path
-          # first, and only the followed request lands on the 404.
-          code="$(curl -sL -o /dev/null -w '%{http_code}' "$legacy_index")"
+          # Redirects are followed: a raw path the branch has never carried answers
+          # its own status, while one that moved there lands on the 404 only after
+          # the hop. The probe then carries a query string the CDN cache key has
+          # never seen, the way the transport's own read-back does, and is retried:
+          # a body cached before the retirement answers 200 for a branch that never
+          # served the file, and that must not fail a release which correctly never
+          # uploaded it. The meaning is unchanged — anything but a 404 once the
+          # allowance runs out is still the failure it always was.
+          legacy_base="$legacy_index"
+          code=000
+          tried=1
+          while [ "$tried" -le "$tries" ]; do
+            legacy_index="$legacy_base?cb=$$-$RANDOM-$tried"
+            # A probe that cannot be made at all — no route, a timeout — is not a 404,
+            # and must not abort the step on its exit status: it is retried, and a
+            # channel that never answers is reported by the check below.
+            code="$(curl -sL -o /dev/null -w '%{http_code}' "$legacy_index")" || code=000
+            if [ "$code" = "404" ]; then
+              break
+            fi
+            tried=$((tried + 1))
+            sleep "$lag"
+          done
           if [ "$code" != "404" ]; then
             echo "::error::versions.json must 404, got HTTP $code"
             exit 1
           fi
-          echo "self-check ok: $CATALOG_TAG latest.json + studio-versions.json carry $VERSION, versions.json=404"
+          echo "self-check ok: $CHANNEL_BRANCH serves latest.json + studio-versions.json carrying $VERSION, versions.json=404"

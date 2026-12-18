@@ -10,7 +10,7 @@ reviewed: 2026-12-15
 每条都写明：试了什么、被什么挡住、解锁条件是什么。凡 `migration-plan.md` 里
 不是 `done` 的交付物，都在这里带着原因。
 
-最后更新：2026-12-18（复核 B1：真实 Tauri 窗口在本机已能起，边界见该条；新增 B18–B22）。2026-12-11 复核 B15 的账本快照；其余条目未重审。
+最后更新：2026-12-18（复核 B1：真实 Tauri 窗口在本机已能起，边界见该条；新增 B18–B22；新增 B23：PR 门禁自 run 319 起 583 次 `startup_failure`（此前 318 次均有作业），已改用 `pull_request`；新增 B24：更新通道从 release 迁到 `studio-update` 孤儿分支，已装 alpha.1–alpha.7 需手动重装一次）。2026-12-11 复核 B15 的账本快照；其余条目未重审。
 
 ## Open
 
@@ -433,6 +433,97 @@ reviewed: 2026-12-15
 - **建议**：下一次导入上游提交时把这条缺口的处置一并带上，或给该树单独挂一条只读扫描（本仓库
   不据此拦合并），同时在 `tui/rikka` 的发版说明里保留这条缺口。
 - **状态**：open，非阻塞（范围已在 ADR-0004 与 TUI 发版说明里写明）。
+
+### B23 —— PR 门禁从未运行过一次：公开仓库的 `pull_request_target` 被默认策略拦死
+
+- **证据（2026-12-18）**：
+  `GET /repos/1012905/DeepSeek-Reasonix-rs/actions/workflows/pr-gate-and-labels.yml/runs`
+  报 `total_count: 899`，最后 100 次全部 `startup_failure`，`jobs: []`，
+  `gh run view --log-failed` 回 `log not found`。
+- **annotation 原文**（只在运行页上）：「GitHub restricts `pull_request_target` on public
+  repositories by default. To allow the event trigger, configure an Actions policy.」出处是官方文档
+  docs.github.com/en/actions/reference/security/securely-using-pull_request_target 的
+  「Default policy for `pull_request_target`」一节——该默认策略只作用于公开仓库。
+- **边界纠正（2026-12-18，`docs/STUDIO_CI.md` §6 实测）**：标题里「从未运行过一次」按字面读过头。
+  当日 903 次运行里前 318 次（2026-11-14 至 12-02）有作业产出：305 成功、13 取消、零
+  `startup_failure`；最后一次是 46969210362（2026-12-02T20:58:34Z 完成，`gate`/`area-label`/
+  `version-label` 全绿）。从 run 319（46989825685，2026-12-02T22:55:55Z）起每一次
+  `pull_request_target` 都以 `startup_failure` 收场且零作业，583 次无一中断——`main` 上仍是
+  旧触发器：每开一个 PR 再加一次。自掐断至此十六天。
+- **纠正的意义**：门禁不是没生效过，而是被平台默认策略**中途**掐断，且掐断之后没有任何告警说出
+  这件事——这正是 `docs/STUDIO_CI.md` 要补的那个缺口。annotation 本身只在运行页上：无作业的 run
+  调 `/annotations` 回 404（annotation 挂在作业上），`gh run view` 只给一句
+  「likely failed because of a workflow file issue」的猜测。
+- **影响**：作者白名单门（`scripts/pr-author-gate.mjs` 读 `.github/pr-authors.txt`）没有关过任何一个 PR；
+  `actions/labeler` 的区域标签与 `github-script` 的 `v1`/`v3` 版本标签从未自动打过。
+  2026-12-18 合入的 #451、#453、#454、#455、#457、#458 全部在这条之下。
+- **裁决（2026-12-18，人工选定）**：改用 `pull_request` 事件，不放宽公开仓库的 Actions 策略——
+  官方给出的第一个问题就是「Can you use `pull_request` instead?」，而这条工作流本来就不执行 PR
+  提供的代码。
+- **换事件的代价**：`actions/checkout` 必须显式钉 `ref: github.base_ref`——裸 checkout 在
+  `pull_request` 下落 merge commit，下一步就会跑 PR 改过的 `pr-author-gate.mjs` 与 PR 改过的
+  `pr-authors.txt`，正是 pwn request 的形状。三个作业都加 `head.repo.full_name == github.repository`：
+  fork 的 PR 只有只读 token，打标与关单会失败，而首次贡献者的 fork PR 本来就由 GitHub 自己的
+  approve-and-run 拦在工作流之前。
+- **状态**：resolved（随修复 PR 一起落）。**残留缺口**：本仓库没有任何机制会发现「一条门禁 899 次全红」——
+  它不在必需检查名单里，也没有人回看它的历史；本轮新增的耗时统计只量时间，不量这种整条死掉的作业。
+
+### B24 —— Studio 更新通道从 release 迁到孤儿分支：已装客户端要重装一次
+
+- **现象**：Studio 的更新通道原本是仓库里名为 `studio-update-catalog` 的一个 release，
+  资产只有两份文档——目录 `latest.json`（客户端的 `CATALOG_URL`，
+  `core/crates/serve/src/updater/manifest.rs`）与回滚索引 `studio-versions.json`
+  （`INDEX_URL`，`core/crates/serve/src/updater/index.rs`）。它没有安装包、没有说明，
+  在 release 列表里与一个真实版本无法区分；维护者已把它删除，并要求不再产出这种 release。
+  通道改为仓库的孤儿分支 `studio-update`，同一地址形状由 raw 提供。
+- **证据（2026-12-18，本机实测）**：
+  - `gh release list --limit 30` 现在回 12 条，全是版本 release，头部是
+    `Reasonix Studio v1.0.0-alpha.7  Pre-release  studio-v1.0.0-alpha.7  2026-12-18T07:13:32Z`；
+    列表里没有 `studio-update-catalog`，`gh release view studio-update-catalog` 回
+    `release not found`。
+  - 旧通道地址两处都 404：
+    `curl -s -o /dev/null -w '%{http_code}' -L .../releases/download/studio-update-catalog/latest.json`
+    → 404，同前缀的 `studio-versions.json` → 404。
+  - 标签却还留着：`git ls-remote --tags origin` 回
+    `aacc9de84ec8c896f7e0a034099b478367e59b03  refs/tags/studio-update-catalog`。
+    该提交（`chore(deps): bump actions/setup-node (#349)`）本身仍可从 `origin/main` 走到
+    （`git merge-base --is-ancestor` 为真），所以「孤立」的是**没有 release 的标签**，
+    不是一条悬空提交——标签列表现存一个不发布任何东西的通道名。
+  - 新分支尚未创建：`git ls-remote --heads origin studio-update` 回 0 行，
+    `https://raw.githubusercontent.com/1012905/DeepSeek-Reasonix-rs/studio-update/latest.json`
+    今天也 404。首次跑通的发布（`scripts/studio-update-channel.sh publish`）会按空树把它切出来。
+- **决定**：通道改为仓库孤儿分支 `studio-update`，客户端读 `raw.githubusercontent.com`，
+  CI 通过 contents API 提交（每份文档一次提交，不建标签、不建 release）；
+  不再发布「只装文档的 release」。逐版本 release 照旧携带安装包、`.minisig`、`notes.md`
+  与该版本自己的 `latest.json`。
+- **保证不变**：退役 Go 客户端的 `versions.json` 必须继续 404，这条保证只是从 release 路径
+  挪到分支路径，没有放松。地址唯一入口是 `scripts/studio-update-channel.sh`，工作流与文档都
+  从它取 URL（`docs/UPDATE.md`、`docs/STUDIO_RELEASE.md` §4 V2–V5）。
+- **代价（这条不软化）**：`studio-v1.0.0-alpha.1` 到 `alpha.7` 装出去的每一个客户端，
+  编译进去的都是旧通道地址，改动之后它们既读不到目录也读不到回滚索引，
+  只能**手动重装一次**新版本才能接上新通道。
+  - 已核对回退路径**不存在**，不是靠猜：`gh release view studio-v1.0.0-alpha.7 --json assets`
+    显示 alpha.7 自己确实带着 `latest.json`（连同 7 个安装包、7 个 `.minisig`、`notes.md`，
+    共 16 个资产，`releases/download/studio-v1.0.0-alpha.7/latest.json` 实测 200）。
+  - 但读 `core/crates/serve/src/updater/` 的源码可知那份副本救不了旧客户端：
+    `CATALOG_URL` 与 `INDEX_URL` 是 `pub const`，`UpdaterConfig::production` 直接取它们，
+    没有任何运行期改址或备用主机逻辑；`manifest_for` 只在**索引行**点名某个 release 的
+    `latest.json` 时才会去读那份每版本副本，而索引本身已经 404，于是回滚与版本面板一起失效。
+  - `catalog()` 读失败时唯一的宽限是同一进程内 `CATALOG_TTL`（600 秒）缓存的旧副本，
+    `Inner` 只存内存、不落盘，下次启动即无。也就是说那份 `latest.json` 是发布记录，
+    不是旧客户端的退路。
+- **域名代价**：`raw.githubusercontent.com` 在本项目用户所在的部分网络里不可达，
+  而 `releases/download` 走的是另一条路——实测 `curl -I` 对每个 release 资产回
+  `302`，`Location` 落在 `release-assets.githubusercontent.com`。通道取哪个地址由
+  `ALLOWED_HOSTS` 与内嵌公钥一起钉住：签名密钥只签本仓库，**刻意不做镜像替换**，
+  宁可让一个网络读不到更新，也不让另一个来源的字节被当成签名可信的更新。
+  这是分支形状的信道换来的代价，写在 `docs/UPDATE.md` 的信任边界一节，不另开逃生口。
+- **未做**：不给已装的 alpha 保留旧地址的重定向（GitHub 的 release 资产 URL 无法在
+  release 删除后转发）；不自动重装，也不做「检测到 404 就提示去网页下载」的新交互——
+  旧构建的 `update.catalog_unreachable` 已经是面板能给出的原因。
+- **状态**：open，随迁址 PR 落地。解除条件：一次发布跑通 `studio-update` 分支并让
+  `docs/STUDIO_RELEASE.md` §4 的 V2–V5 全绿，此后新装的每一台都走新通道；
+  旧通道标签 `studio-update-catalog` 的删除与残留客户端的重装由维护者另行处置。
 
 ## Closed
 
