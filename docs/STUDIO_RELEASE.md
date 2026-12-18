@@ -201,24 +201,30 @@ across 24 probes, and the address flipped at 236 to 248 seconds.
 
 The cache key is the path, so a cache-bust query does not defeat that wait —
 `studio-update-channel.sh` reads the advertised freshness off the response and waits it out,
-which is what the release's read-back does too. The wait is a wall-clock allowance
-(`CHANNEL_VERIFY_MAX_WAIT`, 420 s) rather than a probe count, and every stale answer buys
-another wait: an entry re-created inside the window would otherwise sit outside it.
-`CHANNEL_VERIFY_TRIES` is only the backstop for a clock that stops moving.
+which is what the release's read-back does too:
 
-Redirects are refused, not followed. Measured 2026-12-18 against this repository's own channel
-path on the throwaway `studio-update-dryrun` branch, and against public repositories: a channel
-GET answers `HTTP/1.1 200`, carries no `Location`, reports `num_redirects=0` and
-`X-Cache: HIT`, and curl's `%{url_effective}` names the address that was asked; a wrong branch
-(`…/facebook/react/maIn/…`) answers `404` at the same address, and a wrong repository
-(`…/Facebook/react/main/README.md`) answers `200` at the same address — neither hops. The only
-`301` this host produces for these shapes is a plain `http://` one, which
-`--proto '=https' --max-redirs 0` refuses outright. So a probe attests only to bytes this
-branch's path served, and `ask_public` re-checks curl's effective address against the same rule
-the requested address was checked by. A path segment is one name of letters, digits, dot, dash
-or underscore: no `%`, because `…/studio-update/%2e%2e/main/README.md` was measured to answer
-`200` with `main`'s README while reporting its effective URL as `…/main/README.md` — the encoded
-dot segment was collapsed in transit, and a prefix guard cannot see it happen.
+- The wait is a wall-clock allowance (`CHANNEL_VERIFY_MAX_WAIT`, 420 s), not a probe count, and
+  every stale answer buys another wait: an entry re-created inside the window would otherwise sit
+  outside it, which is how the old once-per-run read lost a flip it had budgeted for.
+- `CHANNEL_VERIFY_TRIES` is the backstop for a clock that stops moving, derived from that ceiling
+  and the floor, and it is not the budget.
+
+Redirects are refused, not followed, so a hop can never hand a probe a body from a host the
+address guard did not check. Measured 2026-12-18, on the throwaway `studio-update-dryrun` branch
+of this repository and on public repositories:
+
+- A channel GET answers `HTTP/1.1 200`, reports `num_redirects=0` and `X-Cache: HIT`, carries no
+  `Location`, and curl's `%{url_effective}` names the address that was asked.
+- A wrong branch (`…/facebook/react/maIn/…`) answers `404` at that same address; a wrong
+  repository (`…/Facebook/react/main/README.md`) answers `200` at it. Neither hops.
+- The only `301` this host produces for these shapes is a plain `http://` one, which
+  `--proto '=https' --max-redirs 0` refuses outright rather than reporting a Location.
+- `ask_public` re-checks the effective address against the same rule the requested address was
+  checked by, so both halves are guarded.
+- A path segment is one name of letters, digits, dot, dash or underscore, with no `%`. The
+  encoded form `…/studio-update/%2e%2e/main/README.md` was measured to answer `200` with `main`'s
+  README while reporting `…/main/README.md` as effective: the edge collapsed the encoded dot
+  segment in transit, and no prefix guard can see that happen.
 
 What the post-publish self-check attests, and what it does not:
 
