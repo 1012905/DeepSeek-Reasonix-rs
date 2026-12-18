@@ -1,9 +1,22 @@
 // Finds the #N references in Markdown prose. A number counts only where a
 // reference is written: at the start of a line, or after whitespace, "(", "（"
-// or a list separator ("、", "，", ","). Fenced and indented code, code spans,
-// HTML comments, link targets ("](#N") and escaped "\#N" are never references.
+// or a list separator ("、", "，", ","). A dash between two written references
+// divides a range, so "#361–#367" names both endpoints. Fenced and indented code,
+// code spans, HTML comments, link targets ("](#N") and escaped "\#N" are never
+// references.
 
-const refPattern = /(?<=^|[\s（、，,]|(?<!\])\()#(\d+)(?![\w-])/g;
+// The positions above, named because the range branch repeats them: a dash only
+// divides when the number standing in front of it is written as a reference too,
+// so "颜色#333-#444" stays a pair of colours, not a pair of references.
+const start = String.raw`(?:^|[\s（、，,]|(?<!\])\()`;
+// The tail refuses a word character, and refuses a dash unless a "#" follows it,
+// which is what lets the plain hyphen of "#361-#367" divide while "#12-a" stays
+// the colour it reads as. A bare number after a dash never starts a reference,
+// because only "#N" does: "2026-12-18", "pages 10-20", "v1.0.0-alpha.7",
+// "transport.rs:38-46" and "#361–367" are what they read as. A chain past the
+// second endpoint ("#1–#3–#5") counts the first two, since only the first dash
+// has a written reference in front of it.
+const refPattern = new RegExp(`(?<=${start}|(?<=${start}#\\d+\\s*)[-−–—]\\s*)#(\\d+)(?![\\w-](?!\\s*#))`, "g");
 const codeSpanPattern = /(`+)[\s\S]*?\1/g;
 const listItemPattern = /^ {0,3}(?:[-*+]|\d+[.)])(?:\s|$)/;
 const masked = "\u0001";

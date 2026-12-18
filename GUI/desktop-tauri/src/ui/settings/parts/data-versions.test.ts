@@ -2,8 +2,10 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../../i18n";
+import { HttpError } from "../../../port/http_error";
 import { MockPort } from "../../../port/mock";
 import type { UpdateProgress, VersionHub } from "../../../port/version";
+import { releasePage, releasesPage } from "../../versionFailure";
 import Versions from "./data-versions.vue";
 
 const idle: UpdateProgress = { version: "", phase: "idle", received: 0, total: 0 };
@@ -34,13 +36,13 @@ function days(n: number): string {
 const opened: ReturnType<typeof mount>[] = [];
 afterEach(() => { while (opened.length > 0) opened.pop()?.unmount(); });
 
-function panel(over: Partial<VersionHub> = {}) {
+function panel(over: Partial<VersionHub> = {}, go?: (v: string) => Promise<void>) {
   const versions = vi.fn(async () => hub(over));
   const wrapper = mount(Versions, {
     props: {
       versions,
       pinVersion: vi.fn(async () => {}),
-      goToVersion: vi.fn(async () => {}),
+      goToVersion: go ?? vi.fn(async () => {}),
       cancelVersion: vi.fn(async () => {}),
       restartToVersion: vi.fn(async () => {}),
       onUpdateProgress: (cb: (p: UpdateProgress) => void) => { cb(idle); return () => {}; },
@@ -109,6 +111,58 @@ describe("the version panel over a published hub", () => {
     const running = wrapper.findAll(".vrow")[1];
     expect(running.get(".nm").text()).toBe("2.20.0");
     expect(running.find("[data-action='versions.pin']").exists()).toBe(false);
+  });
+});
+
+// A channel that answers nothing is not always a network: a build whose compiled-in
+// address has gone reads this way forever. The row is what the person can act on.
+describe("the version panel over a catalog read that failed", () => {
+  it("hands the person the full installer and promises them no retry", async () => {
+    const err = "update.catalog_unreachable: catalog answered HTTP 404 Not Found";
+    const { wrapper } = panel({ latest: "", newer: false, versions: [], err, errCode: "update.catalog_unreachable" });
+    await flushPromises();
+
+    const why = wrapper.get(".find[data-lvl='warn'] .why");
+    expect(why.text()).toContain(t("about.err_nothing_local_is_affected", { err }));
+    expect(why.text()).not.toMatch(/重试|稍后|try again|retry/i);
+
+    const link = why.get("[data-action='versions.full-installer']");
+    expect(link.text()).toBe(t("about.download_the_full_installer"));
+    expect(link.attributes("href")).toBe(releasesPage());
+  });
+});
+
+// A refusal that arrives at the click carries the same code the pipeline records
+// for the same move, so the row has to read it: a release the publisher pulled and
+// a build with no package for this machine ask for different next moves, and both
+// collapsed into the default wording until the code survived the catch.
+describe("the version panel over a move refused before it started", () => {
+  async function refusedRow(code: string) {
+    const { wrapper } = panel({}, async () => {
+      throw new HttpError(409, "the kernel's own detail", { code });
+    });
+    await flushPromises();
+    await wrapper.findAll(".vrow")[0].get("[data-action='versions.activate']").trigger("click");
+    await flushPromises();
+    return wrapper.get(".find[data-lvl='warn']");
+  }
+
+  it("tells the person to pick another release for a withdrawn one, installerless", async () => {
+    const row = await refusedRow("update.withdrawn");
+
+    expect(row.text()).toContain(t("about.switching_to_v_failed", { v: "2.21.0" }));
+    expect(row.text()).toContain(t("about.pick_a_version_below"));
+    expect(row.text()).not.toContain(t("about.the_running_version_was_not"));
+    expect(row.find("[data-action='versions.full-installer']").exists()).toBe(false);
+  });
+
+  it("keeps a refusal's own wording for the code it carried", async () => {
+    const row = await refusedRow("update.no_package");
+
+    expect(row.text()).toContain(t("about.v_has_no_package_for", { v: "2.21.0" }));
+    expect(row.text()).toContain(t("about.this_version_publishes_no_automatically"));
+    expect(row.text()).not.toContain(t("about.the_running_version_was_not"));
+    expect(row.get("[data-action='versions.full-installer']").attributes("href")).toBe(releasePage("2.21.0"));
   });
 });
 

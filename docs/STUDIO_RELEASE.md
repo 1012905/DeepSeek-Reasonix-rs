@@ -2,7 +2,7 @@
 owner: @esengine
 backup: @SivanCola
 status: active
-reviewed: 2026-12-15
+reviewed: 2026-12-18
 ---
 
 # Studio release runbook
@@ -11,11 +11,13 @@ Workflow: `.github/workflows/release-studio-tauri.yml` (`Release Studio (Tauri)`
 `studio-vX.Y.Z` tag. `main` is this repository's only release line; the retired Go desktop line is
 where the older `studio-v2.*` tags came from, and nothing here builds from that branch.
 
-One run publishes two releases: the new `studio-vX.Y.Z` tag, and the fixed channel release
-`studio-update-catalog`, which carries the documents the installed client reads. The whole workflow
-holds the `studio-catalog` concurrency group with `cancel-in-progress: false`, because the channel is
-one asset two workflows rewrite: a release queued behind another waits its turn instead of racing it,
-and a run never cancels a half-finished catalog write.
+One run publishes one release and writes one branch: the new `studio-vX.Y.Z` tag, and the two
+documents the installed client reads, committed to the orphan `studio-update` branch and served
+raw. The branch is not a release, so the release list holds versions and nothing else.
+
+The whole workflow holds the `studio-catalog` concurrency group with `cancel-in-progress: false`,
+because the channel is one branch two workflows rewrite: a release queued behind another waits its
+turn instead of racing it, and a run never cancels a half-finished catalog write.
 
 What those documents say, and what a client does with them, is `docs/UPDATE.md`. This page is the
 operator's procedure: how to cut a release, and which checks say it landed.
@@ -67,7 +69,7 @@ Jobs in the run:
 | --- | --- | --- |
 | `resolve` | Rejects a tag that is not `studio-vMAJOR.MINOR.PATCH[-PRERELEASE]`, requires the tagged commit's `GUI/desktop-tauri/src-tauri/tauri.conf.json` to carry that same version, and requires `release-notes/studio/<version>.md` in that commit. Emits `tag`, `version`, `sha`, `candidate`. | fails the run on any of the three |
 | `build` | Three legs, `fail-fast: false`: `darwin-arm64`, `windows-amd64`, `linux-amd64`. Each checks out the tagged commit, runs `pnpm -C GUI/desktop-tauri tauri build --bundles <bundles>` for its bundle set, and collects the output under the `ReasonixStudio-<os>-<arch>` names the updater resolves, refusing an empty one. The Windows leg also builds `reasonix-studio-bootstrap` and stops unless its `--build-info` names both the release version and the tagged commit. | none |
-| `publish` | Downloads the three build artifacts by their exact names, minisigns and verifies every `ReasonixStudio-*` file against the key compiled into the client, renders the notes, writes `latest.json` and validates it, creates or repairs the tag release, uploads `latest.json` to the channel release, merges the rollback index, then re-reads everything through the public download path. | environment `studio-release` |
+| `publish` | Downloads the three build artifacts by their exact names, minisigns and verifies every `ReasonixStudio-*` file against the key compiled into the client, renders the notes, writes `latest.json` and validates it, creates or repairs the tag release, commits `latest.json` to the channel branch, merges the rollback index onto that branch, then re-reads everything through the public raw address. | environment `studio-release` |
 
 `publish` is the only job with `contents: write`, the only job that reads a secret, and the only job
 behind an approval. The tag release therefore waits for a person; the build legs do not.
@@ -93,16 +95,17 @@ than two copies of it. `docs/UPDATE.md` states its schema and the client's use o
 | ID | Expected | Command |
 | --- | --- | --- |
 | V1 | The tag release carries 16 assets: the seven packages, their seven `.minisig` files, `notes.md`, `latest.json`. A candidate is a prerelease; a stable tag is GitHub `latest` only while it is the highest stable tag of its own major line. | `gh release view studio-vX.Y.Z --json isPrerelease,assets --jq '.isPrerelease, (.assets \| length)'` |
-| V2 | The channel release carries `latest.json` and `studio-versions.json` and no artifact. | `gh release view studio-update-catalog --json assets --jq '.assets[].name'` |
-| V3 | The channel manifest parses, names this version, and answers the three platform keys the client resolves: `windows-x86_64`, `darwin-arm64`, `linux-x86_64`. | `curl -fsSL https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-update-catalog/latest.json \| jq -r '.version, (.platforms \| keys[])'` |
-| V4 | The rollback index lists this release first, under its own tag, with a `manifest` that points at that tag's `latest.json`. | `curl -fsSL https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-update-catalog/studio-versions.json \| jq -r '.versions[0] \| .version, .tag, .manifest'` |
-| V5 | The retired Go client's index is still absent: `versions.json` answers 404, so an old client stops at a read error instead of adopting the new application identifier. The run asserts this and fails if it does not hold. | `curl -sL -o /dev/null -w '%{http_code}\n' https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-update-catalog/versions.json` |
+| V2 | The channel branch carries `latest.json` and `studio-versions.json` and nothing else. It is a branch, so the release list carries no entry for it. | `gh api "repos/1012905/DeepSeek-Reasonix-rs/contents?ref=studio-update" --jq '.[].name'` |
+| V3 | The channel manifest parses, names this version, and answers the three platform keys the client resolves: `windows-x86_64`, `darwin-arm64`, `linux-x86_64`. | `curl -fsSL https://raw.githubusercontent.com/1012905/DeepSeek-Reasonix-rs/studio-update/latest.json \| jq -r '.version, (.platforms \| keys[])'` |
+| V4 | The rollback index lists this release first, under its own tag, with a `manifest` that points at that tag's `latest.json`. | `curl -fsSL https://raw.githubusercontent.com/1012905/DeepSeek-Reasonix-rs/studio-update/studio-versions.json \| jq -r '.versions[0] \| .version, .tag, .manifest'` |
+| V5 | The retired Go client's index is still absent: `versions.json` answers 404 on the branch, so an old client stops at a read error instead of adopting the new application identifier. The run asserts this and fails if it does not hold. | `curl -sL -o /dev/null -w '%{http_code}\n' https://raw.githubusercontent.com/1012905/DeepSeek-Reasonix-rs/studio-update/versions.json` |
 | V6 | A downloaded package verifies against the key embedded in the client. | `minisign -Vm ReasonixStudio-windows-amd64-installer.exe -P RWR/pYzg75IeRJDyhHJGLGwvQIXX/EbSusBykGrtLdLYSBL7SSzwCxPG` |
 | V7 | The release body is the rendered notes for that version: R2's headings, one summary paragraph, and the items the note file held. Read it rather than trusting the exit code, because a number that names nothing in the released repository is a warning, not a failure (§6). | `gh release view studio-vX.Y.Z --json body --jq .body` |
 
-V3, V4 and V5 are also the run's own post-publish self-check, fetched through the same public path a
-client uses: a write GitHub refused or rewrote fails the release rather than surfacing at the next
-client. V1, V2, V6 and V7 are the operator's reading of the same published state.
+V3, V4 and V5 are also the run's own post-publish self-check, fetched through the same public
+address a client uses: a commit the contents API refused, or a CDN still serving the previous body,
+fails the release rather than surfacing at the next client. V1, V2, V6 and V7 are the operator's
+reading of the same published state.
 
 Preview a rendered note before tagging: `GITHUB_REPOSITORY=1012905/DeepSeek-Reasonix-rs
 node scripts/studio-release-notes.mjs release-notes/studio/X.Y.Z.md /tmp/notes.md`, with `GH_TOKEN` set
@@ -116,14 +119,15 @@ or `gh` authenticated. Omit the variable to see what the retired default answers
 | A run ends in `startup_failure` with no jobs. | Runner outage. | Wait for the queue to drain, then rerun: `gh run rerun <run>`. |
 | One build leg failed. | The legs are independent (`fail-fast: false`). | `gh run rerun <run> --failed`. The legs that succeeded keep their artifacts while they are retained; after retention expires, rerun the whole workflow. |
 | `publish` waits and nothing happens. | The `studio-release` approval was never given, or the environment's deployment rule does not admit the tag. | Approve the job in the Actions UI, or fix the deployment rule and rerun. |
-| `publish` failed after creating the tag release. | A later step in the same job. | `gh run rerun <run> --failed`. The publish steps are idempotent: the release is edited and its assets replaced with `--clobber`, and the index merge keeps the entry a rerun would collide with instead of rewriting it. |
-| The channel serves `latest.json` for this version but no index row. | `publish` failed between the catalog upload and the index merge, so a client can move forward but not back. | Rerun the failed `publish`; the merge step runs the same cycle again. |
+| `publish` failed after creating the tag release. | A later step in the same job. | `gh run rerun <run> --failed`. The publish steps are idempotent: the release is edited and its assets replaced with `--clobber`, a channel document whose committed bytes already match is skipped rather than recommitted, and the index merge keeps the entry a rerun would collide with instead of rewriting it. |
+| The channel serves `latest.json` for this version but no index row. | `publish` failed between the catalog commit and the index merge, so a client can move forward but not back. | Rerun the failed `publish`; the merge step runs the same cycle again. |
+| `raw.githubusercontent.com` answers 404 for both channel documents. | The `studio-update` branch does not exist yet: it is cut at the first publish, and nothing before that run served them either. | Publish one release through `release-studio-tauri.yml`; the catalog step creates the branch, and `bash scripts/studio-update-channel.sh exists` says when it is there. |
 | The tag release body is missing or wrong. | Notes are read from the tagged commit, not from `main`'s head. | Fix the notes on `main`, then `gh release edit studio-vX.Y.Z --notes-file <rendered>`; a later release from the corrected commit publishes it properly. |
 | The tag points at the wrong commit and `publish` has not run. | Tagging error. | `git push origin :refs/tags/studio-vX.Y.Z`, delete the local tag, restart at step 3. |
 | The tag points at the wrong commit and `publish` has run. | Tagging error after release. | Do not move the tag. Withdraw the version below, or release the next one. |
 | A published release must stop being offered. | Bad build. | `gh workflow run withdraw-studio-version.yml -f version=X.Y.Z -f reason="<why users see>"`. It demotes the release first, then removes its index row with the reason, so a withdrawn build cannot keep GitHub's `latest` badge while the catalog write is retried. A withdrawn release is refused at install; `docs/UPDATE.md` states where. |
 | A withdrawal was wrong. | Operator error. | `gh workflow run withdraw-studio-version.yml -f version=X.Y.Z -f restore=true`. The row returns newest-first without its reason. |
-| A withdrawal fails on a missing asset. | The channel has no index yet, or the version is not in it. | Nothing to undo: publish one release through the index step first. The last remaining row cannot be withdrawn. |
+| A withdrawal fails on a missing document. | The channel branch has no index yet, or the version is not in it. | Nothing to undo: publish one release through the index step first. The last remaining row cannot be withdrawn. |
 | Two release or withdrawal runs are queued. | Both hold `studio-catalog`. | Wait. Neither cancels the other, and neither merges against the other's read. |
 
 ## 6. Release note format
@@ -165,11 +169,11 @@ repository the tag was pushed to.
 Unset, `defaultRepository = esengine/DeepSeek-Reasonix` in `scripts/release-credits.mjs` answers: the
 retired Go line, and the right target for previewing an old note file.
 
-`studio-v1.0.0-alpha.6` published before that wiring, and its body and `notes.md` asset carry no
-`by @author` suffix and neither contributor heading: every number in those notes is a pull request of
-*this* repository, and `#373` answers 404 in the one the renderer queried then. A number that names
-nothing is a warning line, not a failure, so no exit code said so — which is why the release is read
-back rather than trusted. To preview this repository's credits, set `GITHUB_REPOSITORY` too.
+`studio-v1.0.0-alpha.6` and `studio-v1.0.0-alpha.7` both published with no `by @author` suffix and neither
+contributor heading. That is the expected render, not a gap: every number those two notes cite is a pull
+request of *this* repository, each one the owner's, so the rule above names nobody — as it names no bot.
+Alpha.6 predates that wiring besides, so `#373` answered 404 where it was queried; nothing failed, which is
+why the release is read back rather than trusted.
 
 ## 7. Reference
 
@@ -182,9 +186,19 @@ back rather than trusted. To preview this repository's credits, set `GITHUB_REPO
 | Published document | Written by | Content |
 | --- | --- | --- |
 | `studio-vX.Y.Z` release assets | `publish` | packages, their `.minisig` files, rendered `notes.md`, this release's own `latest.json` |
-| `studio-update-catalog` → `latest.json` | `publish` | the channel pointer: the version to move forward to, per platform |
-| `studio-update-catalog` → `studio-versions.json` | `publish`, then `withdraw-studio-version.yml` | the rollback index, newest first, with a `withdrawn` list |
-| `studio-update-catalog` → `versions.json` | nobody | deliberately absent; the run fails unless it answers 404 |
+| `studio-update` branch → `latest.json` | `publish`, through `scripts/studio-update-channel.sh` | the channel pointer: the version to move forward to, per platform |
+| `studio-update` branch → `studio-versions.json` | `publish`, then `withdraw-studio-version.yml` | the rollback index, newest first, with a `withdrawn` list |
+| `studio-update` branch → `versions.json` | nobody | deliberately absent; the run fails unless it answers 404 |
+
+The channel branch is an orphan cut at an empty tree, not a snapshot of `main`, and it is written
+through the contents API: one commit per changed document, no tag, no release entry. The release list
+therefore holds versions only — which is the whole reason the channel left the shape it had.
+
+Both channel documents are unsigned, and the `withdrawn` list lives on the branch it revokes
+releases from, so the minisign key compiled into the client is the only control between a rewritten
+channel and an install. Protect `studio-update` with a ruleset (`Settings → Rules → Rulesets`), or
+the branch protection only `main` carries today: force-push and deletion blocked, and no tag of
+that name — a tag answers the same raw segment, as `studio-update-catalog` still does.
 
 ### Platform keys
 

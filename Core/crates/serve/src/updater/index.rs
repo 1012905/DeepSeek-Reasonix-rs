@@ -14,10 +14,11 @@ use serde::Deserialize;
 
 use crate::updater::manifest::same_version;
 
-/// The rollback index this build reads: one asset on the Studio update channel,
-/// published beside [`crate::updater::manifest::CATALOG_URL`]. The retired
-/// `versions.json` name is the reference client's and stays unpublished.
-pub const INDEX_URL: &str = "https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-update-catalog/studio-versions.json";
+/// The rollback index this build reads: a document on the Studio update branch,
+/// committed beside [`crate::updater::manifest::CATALOG_URL`] and served raw. The
+/// retired `versions.json` name is the reference client's and stays unpublished,
+/// so it must answer 404 here as it did on the channel release.
+pub const INDEX_URL: &str = "https://raw.githubusercontent.com/1012905/DeepSeek-Reasonix-rs/studio-update/studio-versions.json";
 
 /// One published release. `manifest` is that release's own `latest.json`, and
 /// `notes` only says its notes asset exists — its bytes are never read here.
@@ -107,6 +108,38 @@ pub fn parse(body: &[u8]) -> Result<Index, IndexError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::updater::manifest::CATALOG_URL;
+    use crate::updater::transport::validate_url;
+
+    /// The index shares the catalog's branch and host: one channel document per
+    /// name, and the retired reference-client name is absent from both.
+    #[test]
+    fn the_index_shares_the_catalog_branch_and_stays_alone_there() {
+        assert_eq!(
+            INDEX_URL,
+            "https://raw.githubusercontent.com/1012905/DeepSeek-Reasonix-rs/studio-update/\
+             studio-versions.json"
+        );
+        let index_root = INDEX_URL
+            .strip_suffix("/studio-versions.json")
+            .expect("the index is named at its tail");
+        assert_eq!(
+            index_root,
+            CATALOG_URL
+                .strip_suffix("/latest.json")
+                .expect("the catalog is named at its tail")
+        );
+        assert!(
+            !index_root.contains("releases/download"),
+            "the channel is a branch now"
+        );
+        assert!(
+            !INDEX_URL.ends_with("/versions.json"),
+            "the Go client's name must not be reachable here"
+        );
+        validate_url(INDEX_URL, false).expect("the shipped index URL is dialable");
+    }
 
     const ONE: &str = r#"{"version":"0.9.0","tag":"studio-v0.9.0","channel":"stable",
         "publishedAt":"2026-12-01T00:00:00Z",

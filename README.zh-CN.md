@@ -61,9 +61,9 @@ Reasonix 是一个开源的 AI 编程助手。程序跑在你的电脑上；AI �
 
 ## 在 DeepSeek Harness 里使用
 
-DeepSeek Harness（`dsh`）可以通过 ACP 把任务交给 Reasonix 作为子智能体去做。本仓库为此发布了一个插件索引：
+DeepSeek Harness（`dsh`）可以通过 ACP 把任务交给 Reasonix 作为子智能体去做。插件索引就在本仓库里，由默认分支提供：
 
-1. 在运行 `dsh` 的机器上先运行 `reasonix-rs setup`。在 DSH 网页界面打开“自定义插件市场”（插件，更多），再到 Discover 页添加这个索引：`https://raw.githubusercontent.com/1012905/DeepSeek-Reasonix-rs/studio/integrations/dsh-plugin/market-index.json`
+1. 在运行 `dsh` 的机器上先运行 `reasonix-rs setup`。在 DSH 网页界面打开“自定义插件市场”（插件，更多），再到 Discover 页添加这个索引：`https://raw.githubusercontent.com/1012905/DeepSeek-Reasonix-rs/main/integrations/dsh-plugin/market-index.json`
 2. 从中安装“Reasonix subagent”。
 3. 打开这个插件的页面，把它的开关打开。关着的时候模型没有 `reasonix` 工具，可能改在自己的 shell 里直接运行 `reasonix -p`，看起来像委派，其实不是。
 

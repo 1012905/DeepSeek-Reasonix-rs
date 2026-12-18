@@ -280,9 +280,16 @@ jobs:
             cp "$archive.sha256" "$RUNNER_TEMP/check/"
             curl -fsSL "$base/$name" -o "$RUNNER_TEMP/check/$name"
             ( cd "$RUNNER_TEMP/check" && sha256sum -c "$name.sha256" )
+            # The listing goes to a file before it is searched: `grep -q` exits
+            # on its first hit, and the writer's SIGPIPE would then look — under
+            # `pipefail`, to a real exit code — like a broken download.
             case "$name" in
-              *.zip) unzip -l "$RUNNER_TEMP/check/$name" | grep -q 'agent-tui\.exe' ;;
-              *) tar -tzf "$RUNNER_TEMP/check/$name" | grep -q '^agent-tui$' ;;
+              *.zip) unzip -l "$RUNNER_TEMP/check/$name" > "$RUNNER_TEMP/listing" ;;
+              *) tar -tzf "$RUNNER_TEMP/check/$name" > "$RUNNER_TEMP/listing" ;;
+            esac
+            case "$name" in
+              *.zip) grep -q 'agent-tui\.exe' "$RUNNER_TEMP/listing" ;;
+              *) grep -q '^agent-tui$' "$RUNNER_TEMP/listing" ;;
             esac
           done
           echo "$TAG serves both archives and its note"

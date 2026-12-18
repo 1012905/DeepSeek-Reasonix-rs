@@ -284,13 +284,20 @@ vue-tsc 0；全量 **304 文件 / 2250 测试绿**；`tauri --version` → 2.12.
   i18n 孤儿键批删 237；端口与 wire-parity 同步摘除；serve 删 account/backup/cloud/market-publish/
   phones 路由（−2709 行），`notify.Phone` 随唯一调用者删除；DeviceShare LAN 门保留。
 - **P3**：
-  - 目录 → `releases/download/studio-update-catalog/latest.json`（原记
-    `releases/latest/download/versions.json`；该旧名始终不发布，回滚索引另名
-    `studio-versions.json`，见 docs/UPDATE.md）。
+  - 目录 → 频道 `latest.json`（波次 14 当时把它挂在名为 `studio-update-catalog` 的频道 release
+    上，原记 `releases/latest/download/versions.json`；该旧名始终不发布，回滚索引另名
+    `studio-versions.json`）。
+  - **通道已迁址（2026-12-18）**：那个只装文档、没有下载物也没有说明的频道 release 被维护者
+    删除，两份文档改挂仓库孤儿分支 `studio-update`，客户端读
+    `https://raw.githubusercontent.com/1012905/DeepSeek-Reasonix-rs/studio-update/latest.json`
+    与同分支的 `studio-versions.json`。
+  - `versions.json` 仍不发布，只是 404 的保证从 `releases/download/...` 挪到分支路径上（B24）。
+    已按旧通道装上的 alpha.1–alpha.7 编译的是旧地址，读不到目录也读不到回滚索引，需手动重装
+    一次——详见 docs/UPDATE.md 与 B24。
   - BundleID/polkit → `com.esengine.reasonix-studio`（instanceid 稳定）。
   - 新 `release-studio-tauri.yml`（三平台、`bundle.resources` 携 host+page、minisign 旧钥、
-    catalog 与回滚索引挂频道 release 资产）。
-  - `withdraw-studio-version.yml` 改操作频道 release 的 `studio-versions.json` 资产；
+    catalog 与回滚索引提交到 `studio-update` 分支）。
+  - `withdraw-studio-version.yml` 改操作 `studio-update` 分支上的 `studio-versions.json` 文档；
     backfill 脚本退役。
 
 **波次 14 验证（真实执行）**：
