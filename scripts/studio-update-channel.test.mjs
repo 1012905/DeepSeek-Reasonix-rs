@@ -418,15 +418,15 @@ test("url is the branch address a client is built with", () => {
 
 test("exists reports a readable channel and names an absent one", () => {
   const readable = harness();
-  assert.equal(readable.run(["exists"]).status, 0);
+  assert.equal(readable.run(["exists"]).status, 0, "a channel whose ref answers was reported absent");
   // The probe is the ref endpoint and nothing else: existence is a property of the
   // branch, never of one document's path. `-i` is what makes the answer a status code
   // rather than a sentence, and `--silent` keeps the ref object itself out of the pipe.
   assert.match(readable.calls(), /^gh api -i --silent repos\/\S+\/git\/ref\/heads\/studio-update$/m);
-  assert.equal(readable.calls().includes("contents"), false);
+  assert.equal(readable.calls().includes("contents"), false, "the name probe reached for the contents API, not just the ref");
   const missing = harness({ ref: false });
   const run = missing.run(["exists"]);
-  assert.notEqual(run.status, 0);
+  assert.notEqual(run.status, 0, `this run was expected to stop and did not: ${run.stderr}`);
   assert.match(run.stderr, /channel branch studio-update does not exist yet/);
 });
 
@@ -476,7 +476,7 @@ test("a publish whose ref probe went quiet creates nothing and writes nothing", 
   const setup = harness({ REF_FAIL_ON: "1", REF_FAIL_WITH: "500" });
   const name = stage(setup);
   const run = setup.run(["publish", setup.upload, name]);
-  assert.notEqual(run.status, 0);
+  assert.notEqual(run.status, 0, `this run was expected to stop and did not: ${run.stderr}`);
   assert.match(run.stderr, /::error::could not tell whether the studio-update branch exists/);
   assert.equal(hits(setup.calls(), PUT()).length, 0, "nothing is committed onto a channel this run cannot read");
   assert.equal(hits(setup.calls(), REF_POST).length, 0, "no branch is cut over a ref that did not answer");
@@ -489,7 +489,7 @@ test("a create whose confirming probe went quiet is not reported as a lost race"
   const setup = harness({ ref: false, LOSE_RACE: "1", REF_FAIL_ON: "2", REF_FAIL_WITH: "500" });
   const name = stage(setup);
   const run = setup.run(["publish", setup.upload, name]);
-  assert.notEqual(run.status, 0);
+  assert.notEqual(run.status, 0, `this run was expected to stop and did not: ${run.stderr}`);
   assert.match(run.stderr, /::error::could not tell whether the studio-update branch exists/);
   assert.doesNotMatch(run.stderr, /could not create the channel branch/);
 });
@@ -509,7 +509,7 @@ test("a path the branch has never carried is absent, and absent is not an error"
   const setup = harness({ seed: {} });
   const run = setup.run(["fetch", setup.dest, FILE]);
   assert.equal(run.status, 0, run.stderr);
-  assert.equal(existsSync(path.join(setup.dest, FILE)), false);
+  assert.equal(existsSync(path.join(setup.dest, FILE)), false, "a path the branch has never carried was written to the destination anyway");
   assert.match(setup.calls(), /contents\/latest\.json\?ref=studio-update/);
 });
 
@@ -572,7 +572,7 @@ test("a 404 whose body names the missing ref is still the ref, not the path", ()
   // cannot actually see.
   const setup = harness({ FAIL: "ref" });
   const run = setup.run(["fetch", setup.dest, FILE]);
-  assert.notEqual(run.status, 0);
+  assert.notEqual(run.status, 0, `this run was expected to stop and did not: ${run.stderr}`);
   assert.match(run.stderr, /the studio-update branch has no commit to read latest\.json from/);
   assert.doesNotMatch(run.stderr, /could not read latest\.json/, "the outage wording is not what a gone ref means");
 });
@@ -580,7 +580,7 @@ test("a 404 whose body names the missing ref is still the ref, not the path", ()
 test("a fetch whose body will not come down fails instead of skipping the file", () => {
   const setup = harness({ seed: { [FILE]: "{}\n" }, FAIL: "body" });
   const run = setup.run(["fetch", setup.dest, FILE]);
-  assert.notEqual(run.status, 0);
+  assert.notEqual(run.status, 0, `this run was expected to stop and did not: ${run.stderr}`);
   assert.match(run.stderr, /latest\.json is committed on studio-update but could not be downloaded/);
 });
 
@@ -595,7 +595,7 @@ test("the first publish cuts the channel at git's empty tree, with no trees requ
   assert.equal(run.status, 0, run.stderr);
   const calls = setup.calls();
   assert.doesNotMatch(calls, /git\/trees/, "the trees endpoint is not asked at all");
-  assert.equal(hits(calls, COMMITS_POST).length, 1);
+  assert.equal(hits(calls, COMMITS_POST).length, 1, `the publish did not make exactly one root commit: ${calls}`);
   assert.match(
     calls,
     new RegExp(`"tree":"${EMPTY_TREE}","message":"Studio update channel"`),
@@ -603,7 +603,7 @@ test("the first publish cuts the channel at git's empty tree, with no trees requ
   );
   assert.match(calls, REF_POST);
   assert.match(calls, new RegExp(`-f sha=${ROOT_COMMIT}`), "the ref is cut at the commit the API returned");
-  assert.ok(setup.refExists());
+  assert.ok(setup.refExists(), "the create verb left nothing readable behind");
   assert.equal(setup.committed(), readFileSync(path.join(setup.upload, name), "utf8"));
 });
 
@@ -611,11 +611,11 @@ test("a root commit the API refuses stops the publish before any ref is posted",
   const setup = harness({ ref: false, FAIL_COMMITS: "1" });
   const name = stage(setup);
   const run = setup.run(["publish", setup.upload, name]);
-  assert.notEqual(run.status, 0);
+  assert.notEqual(run.status, 0, `this run was expected to stop and did not: ${run.stderr}`);
   assert.match(run.stderr, /could not create the root commit for the studio-update branch/);
-  assert.equal(hits(setup.calls(), REF_POST).length, 0);
-  assert.equal(setup.refExists(), false);
-  assert.equal(hits(setup.calls(), PUT()).length, 0);
+  assert.equal(hits(setup.calls(), REF_POST).length, 0, `a ref the API refused still posted a branch: ${setup.calls()}`);
+  assert.equal(setup.refExists(), false, "a refused create left a ref this run created");
+  assert.equal(hits(setup.calls(), PUT()).length, 0, `a refused create wrote a document anyway: ${setup.calls()}`);
 });
 
 test("a refused ref POST that left a readable branch is the race it claims to be", () => {
@@ -631,7 +631,7 @@ test("a ref POST that leaves nothing readable is still a failure", () => {
   const setup = harness({ ref: false, FAIL_REFS: "1" });
   const name = stage(setup);
   const run = setup.run(["publish", setup.upload, name]);
-  assert.notEqual(run.status, 0);
+  assert.notEqual(run.status, 0, `this run was expected to stop and did not: ${run.stderr}`);
   assert.match(run.stderr, /could not create the channel branch studio-update/);
 });
 
@@ -639,9 +639,9 @@ test("publish refuses an empty document instead of blanking the channel", () => 
   const setup = harness();
   writeFileSync(path.join(setup.upload, FILE), "");
   const run = setup.run(["publish", setup.upload, FILE]);
-  assert.notEqual(run.status, 0);
+  assert.notEqual(run.status, 0, `this run was expected to stop and did not: ${run.stderr}`);
   assert.match(run.stderr, /refusing to publish an empty latest\.json/);
-  assert.equal(hits(setup.calls(), PUT()).length, 0);
+  assert.equal(hits(setup.calls(), PUT()).length, 0, `an empty document reached the channel: ${setup.calls()}`);
 });
 
 test("publish does not commit bytes the branch already carries", () => {
@@ -651,7 +651,7 @@ test("publish does not commit bytes the branch already carries", () => {
   const run = setup.run(["publish", setup.upload, FILE]);
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, /studio-update already carries these bytes for latest\.json/);
-  assert.equal(hits(setup.calls(), PUT()).length, 0);
+  assert.equal(hits(setup.calls(), PUT()).length, 0, `bytes the branch already carried were recommitted: ${setup.calls()}`);
 });
 
 // The transport writes two scratch files per document: the committed bytes it compares
@@ -682,7 +682,7 @@ test("a publish that succeeds leaves the directory it published from untouched t
   const name = stage(setup);
   const run = setup.run(["publish", setup.upload, name]);
   assert.equal(run.status, 0, run.stderr);
-  assert.deepEqual(setup.staged(), [FILE]);
+  assert.deepEqual(setup.staged(), [FILE], `publish left something other than the document staged: ${setup.staged()}`);
 });
 
 test("a stale write token is re-read and the write lands on the retry", () => {
@@ -695,9 +695,9 @@ test("a stale write token is re-read and the write lands on the retry", () => {
   const run = setup.run(["publish", setup.upload, FILE]);
   assert.equal(run.status, 0, run.stderr);
   const calls = setup.calls();
-  assert.equal(hits(calls, PUT()).length, 2);
-  assert.equal(hits(calls, /refusal: Update is not a fast forward/).length, 1);
-  assert.equal(setup.committed(), body);
+  assert.equal(hits(calls, PUT()).length, 2, `the stale write was not retried: ${calls}`);
+  assert.equal(hits(calls, /refusal: Update is not a fast forward/).length, 1, `the refusal was never seen by the retry loop: ${calls}`);
+  assert.equal(setup.committed(), body, "the branch does not hold the body the publish reported");
   assert.ok(
     hits(calls, TOKEN_READ()).length >= 2,
     "the retry reads the token again instead of reusing the stale one",
@@ -708,9 +708,9 @@ test("a write the channel never accepts is reported as a refusal after the retri
   const setup = harness({ FAIL_PUT: "1" });
   const name = stage(setup);
   const run = setup.run(["publish", setup.upload, name]);
-  assert.notEqual(run.status, 0);
+  assert.notEqual(run.status, 0, `this run was expected to stop and did not: ${run.stderr}`);
   assert.match(run.stderr, /upload of latest\.json to studio-update was refused/);
-  assert.equal(hits(setup.calls(), PUT()).length, 3);
+  assert.equal(hits(setup.calls(), PUT()).length, 3, `the write was not attempted the declared number of times: ${setup.calls()}`);
   assert.doesNotMatch(run.stderr, /could not read latest\.json/);
 });
 
@@ -731,15 +731,15 @@ test("verify asks the address a client asks, and reads the headers that decide t
   assert.doesNotMatch(setup.calls(), /curl [^\n]*(?:\s|^)-L/, "a channel probe asks curl to follow redirects");
   // One probe answered with the committed bytes, so no wait was needed at all: the fast path
   // of a cold address is a single request, exactly as it was before.
-  assert.equal(hits(setup.calls(), PROBE).length, 1);
-  assert.deepEqual(setup.waits(), []);
+  assert.equal(hits(setup.calls(), PROBE).length, 1, `the cold path was probed more than once: ${setup.calls()}`);
+  assert.deepEqual(setup.waits(), [], "a document that matched on the first probe still waited");
 });
 
 test("verify fails when the published bytes are not the bytes served", () => {
   const setup = harness({ seed: { [FILE]: '{"version":"1.0.0-alpha.6"}\n' } });
   const name = stage(setup);
   const run = setup.run(["verify", name, path.join(setup.upload, name)]);
-  assert.notEqual(run.status, 0);
+  assert.notEqual(run.status, 0, `this run was expected to stop and did not: ${run.stderr}`);
   assert.match(
     run.stderr,
     /latest\.json was published to studio-update but https:\/\/raw\.githubusercontent\.com\/\S+\/latest\.json does not serve it/,
@@ -748,19 +748,19 @@ test("verify fails when the published bytes are not the bytes served", () => {
   // be acted on from the log: HTTP 404 and HTTP 200-with-somebody-else are different work.
   assert.match(run.stderr, /after 2 probes the last answered HTTP 200/);
   // The retries are the lag allowance; the failure is reported once they run out.
-  assert.equal(hits(setup.calls(), /curl /).length, 2);
+  assert.equal(hits(setup.calls(), /curl /).length, 2, `a read that never answers did not use its whole allowance: ${setup.calls()}`);
 });
 
 test("verify fails when the address serves nothing at all", () => {
   const setup = harness({ seed: {}, serve: {} });
   const name = stage(setup);
   const run = setup.run(["verify", name, path.join(setup.upload, name)]);
-  assert.notEqual(run.status, 0);
+  assert.notEqual(run.status, 0, `this run was expected to stop and did not: ${run.stderr}`);
   assert.match(run.stderr, /does not serve it/);
   // A 404 answers with no freshness to wait out, so every gap is the floor and none of them
   // is a TTL: the budget is spent asking, not sleeping on a header that was never sent.
   assert.match(run.stderr, /HTTP 404/);
-  assert.deepEqual(setup.waits(), ["0"]);
+  assert.deepEqual(setup.waits(), ["0"], `the mismatch was not waited out on the advertised freshness: ${setup.waits()}`);
 });
 
 // A probe that cannot be completed at all is a third case, and it used to be indistinguishable
@@ -770,7 +770,7 @@ test("an address that never answers is reported apart from one that answers wron
   const setup = harness({ seed: { [FILE]: '{"a":1}\n' }, SERVE_DOWN: "1" });
   const name = stage(setup);
   const run = setup.run(["verify", name, path.join(setup.upload, name)]);
-  assert.notEqual(run.status, 0);
+  assert.notEqual(run.status, 0, `this run was expected to stop and did not: ${run.stderr}`);
   assert.match(run.stderr, /does not serve it: 2 probes, none of them answered/);
   assert.doesNotMatch(run.stderr, /HTTP /);
 });
@@ -845,12 +845,12 @@ test("verify runs the retry budget the transport ships with", () => {
   const stale = harness({ seed: {}, serve: {}, defaults: true });
   const missing = stage(stale);
   const never = stale.run(["verify", missing, path.join(stale.upload, missing)]);
-  assert.notEqual(never.status, 0);
+  assert.notEqual(never.status, 0, `this run was expected to stop and did not: ${never.stderr}`);
   assert.match(never.stderr, /does not serve it/);
   assert.equal(hits(stale.calls(), PROBE).length, tries, "verify did not spend the budget it declares");
   // Nothing was ever served, so there was no TTL to wait out and every gap is the floor —
   // and the last probe is not followed by a sleep, which the old loop spent for nothing.
-  assert.deepEqual(stale.waits(), Array.from({ length: tries - 1 }, () => String(wait)));
+  assert.deepEqual(stale.waits(), Array.from({ length: tries - 1 }, () => String(wait)), `the stale answers did not each buy a wait: ${stale.waits()}`);
   assert.equal(never.stderr.match(/after (\d+) probes the last answered HTTP 404/)[1], String(tries),
     "the failure does not say how many probes it spent");
 
@@ -859,8 +859,8 @@ test("verify runs the retry budget the transport ships with", () => {
   const once = harness({ seed: {}, serve: {}, defaults: true, CHANNEL_VERIFY_TRIES: "1" });
   const collapsed = stage(once);
   const single = once.run(["verify", collapsed, path.join(once.upload, collapsed)]);
-  assert.notEqual(single.status, 0);
-  assert.equal(hits(once.calls(), PROBE).length, 1);
+  assert.notEqual(single.status, 0, `this run was expected to stop and did not: ${single.stderr}`);
+  assert.equal(hits(once.calls(), PROBE).length, 1, `a single-probe budget made more than one request: ${once.calls()}`);
   assert.deepEqual(once.waits(), [], "a single probe was still followed by a sleep nobody would use");
   assert.match(
     single.stderr,
@@ -996,7 +996,7 @@ test("pull refuses a body that is not the published one, and names the status it
   const expected = path.join(setup.upload, FILE);
   writeFileSync(expected, '{"version":"1.0.0-alpha.8"}\n');
   const run = setup.run(["pull", address, dest, expected]);
-  assert.notEqual(run.status, 0);
+  assert.notEqual(run.status, 0, `a body that is not the published one was accepted: ${run.stderr}`);
   assert.match(run.stderr, /::error::https:\/\/raw\.githubusercontent\.com\/\S+ answers HTTP 200, which is not the document this run published/);
 });
 
@@ -1010,18 +1010,18 @@ test("pull has no mode that accepts whatever the address happens to serve", () =
   const kept = path.join(setup.dest, "fetched.json");
   const dest = shPath(kept);
   const three = setup.run(["pull", address, dest]);
-  assert.notEqual(three.status, 0);
+  assert.notEqual(three.status, 0, `pull accepted three operands, which is the accept-anything read: ${three.stderr}`);
   assert.match(three.stderr, /usage: \S+ pull <url> <dest> <expected-file>/);
   // Refused before the network, so a caller cannot get a green out of a probe that ran: nothing was
   // written to the destination either.
   assert.equal(setup.calls(), "");
-  assert.equal(existsSync(kept), false);
+  assert.equal(existsSync(kept), false, "a refused pull left the body it refused to attest to on disk");
 
   // And the same stale body is refused when the expected file is there but holds the published
   // bytes: the shape is valid, the body is not this release's.
   writeFileSync(path.join(setup.upload, FILE), '{"schemaVersion":1,"versions":[{"version":"1.0.0-alpha.8"}]}\n');
   const four = setup.run(["pull", address, dest, path.join(setup.upload, FILE)]);
-  assert.notEqual(four.status, 0);
+  assert.notEqual(four.status, 0, `pull accepted four operands, which is not its arity: ${four.stderr}`);
   assert.match(four.stderr, /answers HTTP 200, which is not the document this run published/);
 });
 
@@ -1048,7 +1048,7 @@ test("a redirect is refused rather than followed to another address", () => {
   const want = path.join(elsewhere.upload, FILE);
   writeFileSync(want, '{"version":"1.0.0-alpha.8"}\n');
   const answered = elsewhere.run(["pull", address, shPath(path.join(elsewhere.dest, "x.json")), want]);
-  assert.notEqual(answered.status, 0);
+  assert.notEqual(answered.status, 0, `an answer from off the branch was attested to: ${answered.stderr}`);
   assert.match(answered.stderr, /is not an address on the studio-update branch/);
 });
 
@@ -1061,13 +1061,13 @@ test("pull distinguishes an address that never answered from one that answered o
   const expected = path.join(down.upload, FILE);
   writeFileSync(expected, "{}\n");
   const unreachable = down.run(["pull", address, shPath(path.join(down.dest, "x")), expected]);
-  assert.notEqual(unreachable.status, 0);
+  assert.notEqual(unreachable.status, 0, `an address that never answered was reported as a byte mismatch: ${unreachable.stderr}`);
   assert.match(unreachable.stderr, /was asked 2 times and never answered at all/);
 
   // An empty body is not a document, whatever the status said.
   const blank = harness({ seed: { [FILE]: "" } });
   const empty = blank.run(["pull", address, shPath(path.join(blank.dest, "x")), expected]);
-  assert.notEqual(empty.status, 0);
+  assert.notEqual(empty.status, 0, `an empty body was accepted as a served document: ${empty.stderr}`);
   assert.match(empty.stderr, /answers HTTP /);
 });
 
@@ -1121,7 +1121,7 @@ test("pull refuses an expected file that holds no bytes", () => {
   const address = `${RAW_HOST}/${REPO}/${BRANCH}/${FILE}`;
   const missing = path.join(setup.upload, "not-staged.json");
   const run = setup.run(["pull", address, shPath(path.join(setup.dest, "x")), missing]);
-  assert.notEqual(run.status, 0);
+  assert.notEqual(run.status, 0, `a serve probe with no bytes to compare against ran anyway: ${run.stderr}`);
   assert.match(run.stderr, /the bytes \S+ is expected to serve, \S+not-staged\.json, are not there or are empty/);
   assert.equal(setup.calls(), "");
 });
@@ -1151,7 +1151,7 @@ test("pull refuses a destination it was not given as a path it controls", () => 
   const badExpected = path.join(also.upload, FILE);
   writeFileSync(badExpected, "{}\n");
   const traversal = also.run(["pull", address, shPath(path.join(also.dest, "x")), "/tmp/../etc/passwd"]);
-  assert.notEqual(traversal.status, 0);
+  assert.notEqual(traversal.status, 0, `a destination carrying a dot segment was written through: ${traversal.stderr}`);
   assert.match(traversal.stderr, /carries a dot segment/);
 });
 
@@ -1241,7 +1241,7 @@ test("a poll that may not probe refuses instead of returning an unset verdict", 
     'poll_public serve "https://raw.githubusercontent.com/o/r/studio-update/latest.json" "' + root + '/out" "' + root + '/in"',
   ].join("\n"));
   const run = spawnSync("bash", [script, "0"], { encoding: "utf8" });
-  assert.notEqual(run.status, 0);
+  assert.notEqual(run.status, 0, `a poll that may not probe returned a verdict: ${run.stderr}`);
   assert.match(run.stderr, /cannot make a single probe/, "an unrunnable poll reported a verdict instead of refusing");
   assert.doesNotMatch(`${run.stdout}${run.stderr}`, /unbound variable/, "the poll returned a variable that was never set");
   assert.equal(run.stdout, "", "a poll that could not probe printed a verdict");
@@ -1335,10 +1335,10 @@ test("a retry knob that is not a number is refused before any request", () => {
 test("a ceiling below the floor is refused rather than silently clamped", () => {
   const setup = harness({ CHANNEL_VERIFY_WAIT: "30", CHANNEL_VERIFY_MAX_WAIT: "10" });
   const run = setup.run(["exists"]);
-  assert.notEqual(run.status, 0);
+  assert.notEqual(run.status, 0, `a ceiling below the floor was accepted: ${run.stderr}`);
   assert.match(run.stderr, /::error::CHANNEL_VERIFY_MAX_WAIT \(10\) must be at least CHANNEL_VERIFY_WAIT \(30\)/);
   assert.equal(setup.calls(), "", "an inconsistent budget was used anyway");
   // Equal is consistent, and a drill with the ceiling switched off entirely is the shipped
   // shape of every other test in this file.
-  assert.equal(harness({ CHANNEL_VERIFY_WAIT: "30", CHANNEL_VERIFY_MAX_WAIT: "30" }).run(["url", FILE]).status, 0);
+  assert.equal(harness({ CHANNEL_VERIFY_WAIT: "30", CHANNEL_VERIFY_MAX_WAIT: "30" }).run(["url", FILE]).status, 0, "a ceiling equal to the floor was refused");
 });

@@ -937,6 +937,20 @@ test("a withdraw run reaches one index writer, and its ceiling covers that arm",
   // The arm the budget is sized for: withdrawing also demotes the release before the catalog moves.
   const demote = lines.findIndex((line) => /^if ! gh release edit "studio-v\$\{VERSION\}"/.test(line));
   assert.ok(demote > split, "the release demote is no longer inside the withdraw arm this budget counts");
+  // The failure this ceiling exists to avoid is a half-applied withdrawal: demoted, still listed as
+  // installable. Both arms therefore print the commands that finish the job, taken after the write
+  // they resume, and a run that stops reports it rather than exiting on the tool's own message.
+  const resumed = lines.filter((line) => /^echo "resume with: bash /.test(line));
+  assert.equal(resumed.length, 2, `the step prints ${resumed.length} resume commands, expected one per arm`);
+  assert.match(resumed[0], /\$index_tool restore \$VERSION/, "the restore arm's resume line is not the command that restores");
+  assert.match(resumed[1], /\$index_tool withdraw \$VERSION /, "the withdraw arm's resume line is not the command that withdraws");
+  assert.ok(
+    lines.filter((line) => /^echo "re-verify: bash /.test(line)).length === 1
+    && lines.filter((line) => /node scripts\/validate-studio-versions-index\.mjs /.test(line)).length === 1,
+    "the resume output never says how to re-read the channel it just wrote",
+  );
+  const failure = lines.filter((line) => /::error::.*(did not reach|still offered as installable)/.test(line));
+  assert.equal(failure.length, 2, "an arm can fail without naming the state the channel is left in");
 });
 
 // Nothing in the pipeline used to connect the address the transport writes to with the
