@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync, existsSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, existsSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 
 const workflow = (name) =>
@@ -295,109 +298,719 @@ test("the Studio release reads the channel catalog back through the transport", 
   assert.ok(runsAfter(indexAt, readBack), "the rollback index is written before the catalog is verified");
 });
 
-test("the post-publish self-check never asks a channel address once and unbusted", () => {
+// The transport carries the rules a channel read needs: the retry allowance, the per-attempt
+// cache-bust, and the wait that raw's advertised freshness actually requires. This step used to
+// hold its own copy of all three, and the copy was the weaker one — a duplicated `${…:-6}` that
+// a change to the transport would not reach, and a fixed five-second sleep measured against a
+// lag of 236 to 248 seconds. So the pin is now in two halves: the step asks the transport and
+// nothing else, and the transport is checked to actually do the retrying.
+//
+// How the step now asks. One read is `probe <name> <verb> <operands…>`, put in the background so
+// the three share a single propagation window, and the helper's one call into the transport is
+// the only place a channel address is read.
+const PROBE_LAUNCH = /^probe ([a-z][\w-]*) (pull|absent) (.+)$/;
+const TRANSPORT_CALL = /^bash scripts\/studio-update-channel\.sh "\$@"/;
+/**
+ * Split a shell line into the statements `;` and `&` separate, keeping the operator that ended
+ * each. "Was this read backgrounded?" is a question about a control operator, so it is answered
+ * from the operator and not from where the line happens to break; `&&` stays inside the
+ * statement, because a read guarded by it still runs in the foreground. Quoted text is walked
+ * through, since an address or a message may hold either separator.
+ */
+function statements(line) {
+  const parts = [];
+  let buf = "";
+  let quote = "";
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (quote) {
+      buf += ch;
+      if (ch === quote) quote = "";
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === "&" && line[i + 1] === "&") buf += ch;
+    else if (ch === "&" || ch === ";") {
+      parts.push({ text: buf.trim(), sep: ch });
+      buf = "";
+      continue;
+    }
+    buf += ch;
+  }
+  if (buf.trim() !== "") parts.push({ text: buf.trim(), sep: "" });
+  return parts;
+}
+const testStep = (name, at) => {
+  assert.ok(at > -1, `the publish job no longer runs ${name}`);
+  return at;
+};
+
+/** The retry machinery `poll_public` runs, read out of the transport this job depends on. */
+function transportProbe() {
+  const channel = readFileSync(new URL("../scripts/studio-update-channel.sh", import.meta.url), "utf8");
+  const body = channel.match(/poll_public\(\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(body, "studio-update-channel.sh no longer defines poll_public()");
+  return { text: channel, loop: body[1] };
+}
+
+/** The self-check step, and the channel reads its fan-out issued: name, verb, operands, and the
+ *  line each sits on, plus every join the step waits on. All of it read off the code, comments
+ *  stripped, so prose about a probe is never mistaken for one. */
+function channelReads() {
   const publish = job(workflow("release-studio-tauri"), "publish");
   const steps = stepsOf(publish);
-  const at = steps.findIndex((step) => /^ {6}- name: Post-publish catalog self-check/.test(step));
-  assert.ok(at > -1, "the publish job no longer runs a post-publish catalog self-check");
+  const at = testStep("a post-publish catalog self-check",
+    steps.findIndex((step) => /^ {6}- name: Post-publish catalog self-check/.test(step)));
   const step = code(steps[at]);
-  const probes = step.split(/\r?\n/).filter((line) => /\bcurl\b/.test(line));
-  assert.ok(probes.length >= 2, `the self-check makes ${probes.length} channel probes, expected the two documents and the retired name`);
-  /**
-   * The query an address carries into curl, read from either place the step may write it: in
-   * the request itself, or in the binding of the variable the request asks, because the
-   * retired probe hands curl the transport's own address rebound on every attempt. What must
-   * never appear is an address that reaches curl untouched.
-   */
-  const carried = (line) => {
-    const direct = line.match(/\?([^"]*)/);
-    if (direct) return direct[1];
-    for (const name of [...line.matchAll(/\$\{?(\w+)\}?/g)].map((m) => m[1])) {
-      for (const bound of step.matchAll(new RegExp(`^\\s*${name}="([^"]*)"`, "gm"))) {
-        const mark = bound[1].indexOf("?");
-        if (mark > -1) return bound[1].slice(mark + 1);
+  const lines = step.split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== "");
+  const launches = [];
+  const joins = [];
+  lines.forEach((line, index) => {
+    for (const part of statements(line)) {
+      const found = part.text.match(PROBE_LAUNCH);
+      if (found) {
+        launches.push({
+          name: found[1],
+          verb: found[2],
+          operands: found[3],
+          text: part.text,
+          background: part.sep === "&",
+          index,
+        });
       }
+      if (/(^|[\s;|&])wait[\s"']/.test(part.text)) joins.push({ index, text: part.text });
     }
-    return "";
+  });
+  return { publish, step, lines, launches, joins };
+}
+
+/** The propagation knobs the transport ships, and the worst case one read of it can spend. */
+function transportBudget() {
+  const channel = readFileSync(new URL("../scripts/studio-update-channel.sh", import.meta.url), "utf8");
+  const declared = (knob) => {
+    const found = channel.match(new RegExp(`${knob}:-(\\d+)\\}`));
+    assert.ok(found, `studio-update-channel.sh no longer defaults ${knob} in one assignment`);
+    return Number(found[1]);
   };
-  // What the key is called is the step's business; a bust that hands back the same string on
-  // every attempt is not one, because the retry then re-reads the entry that served the lag.
-  const perAttempt = (value) => /\$\{?(?:RANDOM|tried)/.test(value);
-  // One un-busted curl against a path written moments ago is the false red this pins
-  // out: raw.githubusercontent is eventually consistent after a contents-API write, so
-  // the release stops on a publish that succeeded.
-  for (const line of probes) {
-    assert.ok(perAttempt(carried(line)), `single-shot unbusted channel probe: ${line.trim()}`);
-    // Handing curl the live address itself is the same defect one line further out.
-    assert.doesNotMatch(line, /"\$(?:latest|index)"/, `curl is given the bare channel address: ${line.trim()}`);
+  const bound = channel.match(/--max-time (\d+)/);
+  assert.ok(bound, "studio-update-channel.sh bounds no single probe, so one hung socket is unbounded");
+  const tries = declared("CHANNEL_VERIFY_TRIES");
+  const floor = declared("CHANNEL_VERIFY_WAIT");
+  const ceiling = declared("CHANNEL_VERIFY_MAX_WAIT");
+  // The loop's own arithmetic, read from poll_public: the wall-clock allowance is the bound, and
+  // the only thing that can push a read past it is the request already in flight when the
+  // allowance runs out. The probe count is the backstop for a clock that does not move, so it
+  // prices no window here — and it must stay large enough not to bind first, which is what
+  // seconds < tries * (floor + probeBound) would say; the shipped 85 x 35 is far above 450.
+  const seconds = ceiling + Number(bound[1]);
+  assert.ok(
+    tries * (floor + Number(bound[1])) > seconds,
+    `studio-update-channel.sh stops a read after ${tries} probes, before its ${ceiling}s allowance is spent`,
+  );
+  return { tries, floor, ceiling, probeBound: Number(bound[1]), seconds };
+}
+
+test("the post-publish self-check holds no private copy of the channel read", () => {
+  const { step, launches } = channelReads();
+  // The defect class, named: a curl in this step is a second implementation of a rule the
+  // transport owns, and it drifts the moment the transport's defaults move. None may come back.
+  const own = step.split(/\r?\n/).filter((line) => /\bcurl\b/.test(line));
+  assert.deepEqual(own, [], `the self-check probes the channel itself: ${own.map((l) => l.trim()).join(" | ")}`);
+  assert.doesNotMatch(step, /CHANNEL_VERIFY_[A-Z_]*:-\d/, "the self-check defaults a propagation knob the transport also defaults");
+  assert.doesNotMatch(step, /\bsleep\b/, "the self-check keeps its own wait between probes");
+  // Three reads, and each of them is the transport's: the two documents and the retired name.
+  assert.equal(launches.length, 3, `the self-check makes ${launches.length} channel reads, expected the two documents and the retired name`);
+  assert.deepEqual(launches.map((read) => read.verb), ["pull", "pull", "absent"], "the three reads are not the catalog, the index and the retired name");
+  const reads = launches.map((read) => read.text);
+  assert.match(reads[0], /^probe latest pull "\$latest" "\$RUNNER_TEMP\/latest\.json" dist\/latest\.json$/);
+  assert.match(reads[1], /^probe index pull "\$index" "\$RUNNER_TEMP\/studio-versions\.json" "\$RUNNER_TEMP\/published\/studio-versions\.json"$/);
+  assert.match(reads[2], /^probe retired absent "\$legacy_index"$/);
+  // The index read compares against the committed bytes, which this job captures in the same step
+  // through the transport's own `fetch`: the merge script's copy of them lives in its private
+  // scratch directory and is gone before the self-check runs.
+  assert.match(step, /studio-update-channel\.sh fetch "\$RUNNER_TEMP\/published" studio-versions\.json/);
+  // Handing the read the live address is what the transport's own url verb is for; a bare
+  // address reaching a private curl was the same defect one line further out.
+  for (const line of reads) {
+    assert.match(line, /"\$(?:latest|index|legacy_index)"/, `a channel read resolves its own address: ${line}`);
   }
-  // The retired probe keeps its meaning however the bust is spelled: it rebinds the address
-  // the transport printed, inside the loop, and the status is decided after it.
-  const lines = step.split(/\r?\n/);
-  const from = lines.findIndex(
-    (line) => /^\s*legacy_index="\$\{?legacy_base\}?\?[^"]*"/.test(line) && perAttempt(line),
-  );
-  assert.ok(from > -1, "the retired-index probe no longer rebases the transport's address on a per-attempt bust");
-  const decided = lines.findIndex((line, i) => i > from && /if \[ "\$code" != "404" \]/.test(line));
-  assert.ok(decided > from, "the retired index is probed without a status decision");
-  const legacy = lines.slice(from, decided).join("\n");
-  // The allowance is the one the transport reads, not a knob invented here, and both
-  // loops wait on it: a change to the propagation window lands on every channel read.
-  assert.match(step, /tries="\$\{CHANNEL_VERIFY_TRIES:-\d+\}"/, "the self-check invents its own retry count");
-  assert.match(step, /lag="\$\{CHANNEL_VERIFY_WAIT:-\d+\}"/, "the self-check invents its own wait");
-  assert.equal(
-    (step.match(/while \[ "\$tried" -le "\$tries" \]/g) ?? []).length,
-    probes.length,
-    "a channel probe is asked once instead of being retried on the shared allowance",
-  );
-  assert.equal(
-    (step.match(/sleep "\$lag"/g) ?? []).length,
-    probes.length,
-    "a retry loop waits on something other than the shared allowance",
-  );
-  // The 404 check keeps its meaning: it retries until the address answers 404 — which
-  // is how a body cached before the retirement is argued with — and still stops the
-  // release on any other status once the allowance runs out.
-  assert.match(legacy, /\[ "\$code" = "404" \]/, "a stale cached 200 decides the retired-index check on one answer");
-  assert.match(legacy, /sleep "\$lag"/, "the retired-index probe has no propagation allowance");
+  // The fan-out has not become a second probe: exactly one line reaches the transport, inside the
+  // helper, and it is reached with the verb and operands passed through rather than retyped.
+  assert.equal(step.split(/\r?\n/).filter((line) => TRANSPORT_CALL.test(line.trim())).length, 1,
+    "the step reaches the channel transport from more than one place");
+  // …and the transport's loop is where the two guarantees the private copy held now live.
+  const { loop } = transportProbe();
+  assert.match(loop, /deadline=\$\(\(\ \$\(date \+%s\) \+ verify_max_wait \)\)/,
+    "the channel read is bounded by a probe count instead of by the wall clock it allows itself");
+  assert.match(loop, /\[ "\$left" -lt "\$verify_wait" \]; then break/, "nothing ends the read once the allowance is spent");
+  assert.match(loop, /while :; do\s*\n\s*tried=\$\(\(tried \+ 1\)\)/, "the channel read asks the address once");
+  assert.match(loop, /sleep "\$gap"/, "the channel read retries without waiting");
+  assert.match(loop, /\[ "\$gap" -gt "\$left" \] && gap="\$left"/,
+    "one wait can outlive the allowance the read is running on");
+  // The bust is per attempt, and the key is the retry counter or the random: the same string
+  // on every attempt would re-read the entry that served the lag. (It is not what defeats the
+  // staleness — measured, raw keys on the path — but it is what keeps a never-fetched path
+  // answering for itself, so it stays, and so does this pin.)
+  assert.match(loop, /busted_url "\$base" "\$tried"/, "the probe does not carry a per-attempt query into the request");
+  const busted = transportProbe().text.match(/busted_url\(\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(busted, "studio-update-channel.sh no longer defines busted_url()");
+  assert.match(busted[1], /\$\$.*\$RANDOM.*\$2|\\%s-\\%s-\\%s/, "the cache-bust is not a per-attempt value");
+  assert.match(busted[1], /\?cb=/, "the probe carries no query string at all");
 });
 
-// The self-check's `pull` downloaded a body and asked only that it be non-empty. That is
-// not the claim the step makes: a CDN error page is non-empty, and so is a document cached
-// before the write landed. The transport's own `verify` compares bytes with `cmp`, and the
-// release probe has to hold itself to the standard it publishes under.
-test("the post-publish self-check compares the bytes it downloads", () => {
+// The byte rule, which is the reason `pull` exists rather than the step calling `verify`: a
+// non-empty body is not this release's document. A CDN error page is non-empty, and so is the
+// copy cached before the write landed. The comparison moved into the transport with the probe,
+// and the step still passes the published file to compare against.
+test("the channel read compares the bytes it downloads, in the transport", () => {
   const publish = job(workflow("release-studio-tauri"), "publish");
   const steps = stepsOf(publish);
-  const at = steps.findIndex((step) => /^ {6}- name: Post-publish catalog self-check/.test(step));
-  assert.ok(at > -1, "the publish job no longer runs a post-publish catalog self-check");
+  const at = testStep("a post-publish catalog self-check",
+    steps.findIndex((step) => /^ {6}- name: Post-publish catalog self-check/.test(step)));
   const step = code(steps[at]);
-  assert.match(step, /^\s+pull\(\) \{$/m, "the step no longer routes its channel reads through one probe");
-  // The expected file is an operand, so the probe cannot be taught to trust any body again
-  // by a caller that simply leaves it out — and it stays optional, because this job holds
-  // the rollback index only inside the merge step's own scratch directory.
+  const { text, loop } = transportProbe();
+  // The expected file is an operand of the probe, so a caller cannot be taught to trust any
+  // body again by simply leaving it out — the transport refuses a `pull` given three operands,
+  // and refuses a serve probe whose comparison file holds no bytes. This job captures the
+  // committed index through `fetch` in the same step precisely so the rule can be mandatory.
+  assert.match(loop, /&&\s*cmp -s "\$dest" "\$expected"/,
+    "a download is accepted on being non-empty instead of on matching the published bytes");
+  assert.doesNotMatch(loop, /-z\s+"\$expected"/, "a probe drops its byte rule when the expected file is empty");
+  assert.match(loop, /\[ "\$kind" = "serve" \] && \[ ! -s "\$expected" \]/,
+    "a serve probe with nothing to compare against runs anyway");
+  assert.match(loop, /\[\s*-\s*s\s+"\$dest"\s*\]/, "an empty body counts as a served document");
+  // The two failures stay distinct: a probe that never answered is not a byte mismatch.
+  assert.match(loop, /result=2/, "a probe that never answered can be reported as a byte mismatch");
+  assert.match(loop, /if \[ "\$CHANNEL_LAST_STATUS" = "000" \]; then result=1; fi/);
+  assert.match(text, /\|\| answer=""/, "a probe that cannot be made has no status to classify");
   assert.match(
-    step,
-    /\[ \$# -lt 3 \] \|\| cmp -s "\$2" "\$3"/,
-    "a download is accepted on being non-empty instead of on matching the published bytes",
+    text,
+    /case "\$CHANNEL_LAST_STATUS" in\n\s*'' \| \*\[!0-9\]\*\) CHANNEL_LAST_STATUS=000 ;;/,
+    "a status that is not a number is used as if it were one",
   );
-  assert.match(step, /local tried=1 short=1/, "a probe that never answered can be reported as a byte mismatch");
-  assert.match(step, /return "\$short"/, "the probe collapses its two distinct failures into one");
-  const calls = commandLines([steps[at]])[0].filter((line) => /^if ! pull /.test(line));
-  assert.equal(calls.length, 2, `the step probes ${calls.length} channel documents, expected the catalog and the index`);
-  assert.match(
-    calls[0],
-    /^if ! pull "\$latest" "\$RUNNER_TEMP\/latest\.json" dist\/latest\.json; then$/,
-    "latest.json is not compared against the file this job published onto the channel",
+  // Nothing attests to an address that was not the one asked. Measured 2026-12-18: a channel
+  // path never redirects, so refusing the hop costs no probe, while following one hands the
+  // byte rule a body the guarded address never served.
+  assert.match(text, /--proto '=https'/, "a channel probe can be answered over plaintext");
+  assert.match(text, /--max-redirs 0/, "a channel probe can hop");
+  assert.doesNotMatch(text, /curl [^\n]*(?:\s|^)-L/, "a channel probe asks for the hop in its own flags");
+  assert.match(text, /curl [^\n]*%\{url_effective\}/, "the probe does not ask where the answer came from");
+  assert.match(text, /\[ -n "\$CHANNEL_LAST_URL" \] && ! on_channel "\$CHANNEL_LAST_URL"/,
+    "the address an answer arrived from is never guarded");
+  // Absence means 404 and nothing else, and an address that never answered is not absence.
+  assert.match(loop, /\[ "\$CHANNEL_LAST_STATUS" = "404" \]/, "a stale cached 200 decides the retired-index check on one answer");
+  assert.match(text, /never answered, so its absence cannot be confirmed/);
+  // The step still names what stopped it, and still hands the comparison file for the catalog.
+  assert.match(step, /::error::\$CHANNEL_BRANCH does not serve the latest\.json this job published for \$TAG: \$\(cause_of "\$\(status_of latest\)"\)/);
+  assert.match(step, /::error::\$CHANNEL_BRANCH does not serve the committed bytes of the rollback index: \$\(cause_of "\$\(status_of index\)"\)/);
+  assert.match(step, /::error::versions\.json must 404/);
+  const { launches } = channelReads();
+  assert.equal(launches.length, 3, "the self-check does not probe the two documents and the retired name");
+  assert.ok(launches[0].operands.includes("dist/latest.json"), "latest.json is not compared against the file this job published onto the channel");
+  // Three operands on both pulls: the address, the destination, and the bytes the address has to
+  // serve. The job's copy of the committed index is the `fetch` above, and the catalog's is the
+  // artifact this job built. Counting operands is what keeps a fourth being added quietly, and
+  // keeps a third from being dropped to get the old accept-anything read back.
+  const operandCount = (read) => read.operands.split(/\s+/).filter((word) => word !== "").length;
+  assert.equal(operandCount(launches[0]), 3, "the catalog read does not carry the address, the destination and the published file");
+  assert.equal(operandCount(launches[1]), 3, "the rollback index read is not compared against the captured bytes");
+});
+
+// Waiting out the advertised freshness is what makes the read-back reliable, and it is slow:
+// 302s measured against this repository's channel on 2026-12-18 with the shipped defaults. A
+// step that asked its three reads one after another would therefore spend about fifteen minutes
+// asleep inside a job that also signs and uploads, which is a release that times out on an
+// ordinary day — a worse failure than the stale read this replaced. The three reads are aimed at
+// three independent addresses, so they are issued together. These tests hold the two halves of
+// that decision: the fan-out is real, its outcomes are still all collected, and the job's ceiling
+// is derived from the transport rather than remembered.
+test("the self-check's three channel reads share one propagation window", () => {
+  const { launches, joins } = channelReads();
+  assert.equal(launches.length, 3, "the self-check no longer makes the catalog, index and retired reads");
+  // Structural: what makes a read concurrent is the `&` that ends it, not the line it sits on.
+  for (const read of launches) {
+    assert.ok(read.background, `channel read ${read.name} is issued in the foreground: ${read.text}`);
+  }
+  // …and one window, not three: nothing may be waited on before the last read is in flight, or
+  // the reads queue again behind whichever join comes first, which is the same cost spelled so
+  // that a diff still looks parallel.
+  assert.ok(joins.length > 0, "the self-check issues background reads and never waits for any of them");
+  const firstJoin = Math.min(...joins.map((join) => join.index));
+  const lastLaunch = Math.max(...launches.map((read) => read.index));
+  assert.ok(
+    firstJoin > lastLaunch,
+    `a channel read is queued behind a wait: the first join is on line ${firstJoin}, the last read issued on line ${lastLaunch}`,
   );
-  assert.match(calls[1], /^if ! pull "\$index" "\$RUNNER_TEMP\/studio-versions\.json"; then$/);
-  // A mismatch stops the release, and says what stopped it.
-  assert.match(step, /::error::\$CHANNEL_BRANCH does not serve the latest\.json this job published for \$TAG/);
-  // …and the retired probe keeps the semantics that were already right: pre-set status,
-  // `|| code=000` so a probe that cannot be made cannot abort the step, one decision after
-  // the loop.
-  assert.match(step, /code=000\n\s+tried=1/, "the retired-index probe lost its no-answer default");
-  assert.match(step, /-w '%\{http_code\}' "\$legacy_index"\)" \|\| code=000/);
+  // Still the transport's probe, so the parallelism has not smuggled a second implementation of
+  // the cache behaviour back into the workflow.
+  const { step } = channelReads();
+  banPrivateRead(step);
+});
+
+// A private read is the defect this whole lane exists to catch: a curl, a sleep, or a propagation
+// knob of the step's own is a copy of the transport's rules that goes stale when the transport
+// moves. Asserted in both places so a rewrite that keeps the word `probe` and drops the routing
+// cannot pass the concurrency test above.
+function banPrivateRead(step) {
+  assert.doesNotMatch(step, /\bcurl\b/, "the fan-out reads a channel address with a request of its own");
+  assert.doesNotMatch(step, /\bsleep\b/, "the fan-out waits on its own clock instead of the transport's");
+  assert.doesNotMatch(step, /CHANNEL_VERIFY_[A-Z_]*:-\d/, "the fan-out defaults a propagation knob the transport also defaults");
+  assert.equal(step.split(/\r?\n/).filter((line) => TRANSPORT_CALL.test(line.trim())).length, 1,
+    "the channel reads no longer all reach the transport through one call");
+}
+
+test("the self-check fails the release when one parallel channel read fails", () => {
+  const { step, lines, launches, joins } = channelReads();
+  const lastJoin = Math.max(...joins.map((join) => join.index));
+  // Every read's outcome is collected after the join. An uncollected one would be a read whose
+  // failure the step never sees, which turns a broken channel green.
+  for (const read of launches) {
+    const collected = lines.findIndex((line, i) => i > lastJoin && new RegExp(`status_of +${read.name}\\b`).test(line));
+    assert.ok(collected > -1, `the ${read.name} read's outcome is never collected after the join`);
+    const block = lines.slice(collected, collected + 4).join("\n");
+    assert.match(lines[collected], /!= ?0/, `the ${read.name} outcome is judged by truthiness, not against success`);
+    assert.match(block, /exit 1|failed=1/, `a failed ${read.name} read is named without stopping the step`);
+  }
+  // The verdict is on the recorded status, and a record that was never written must not read as
+  // success: the collector's own fallback is what stands between a killed subshell and a green
+  // release, so it is pinned three ways — the reader exists, it swallows nothing, and the value it
+  // hands back for a missing record is not the one the checks compare against.
+  const collector = step.match(/status_of\(\) \{([\s\S]*?)\n *\}/);
+  assert.ok(collector, "the step collects probe outcomes without a named reader");
+  assert.match(collector[1], /2>\/dev\/null/, "a missing status file makes the step's own read fail, not the check");
+  assert.match(collector[1], /unread/, "a probe that never ran reads as success");
+  // The names the step collects are the names it launched, so a fourth read cannot be added
+  // without an outcome, and a dropped one cannot be collected from thin air.
+  const collected = [...step.matchAll(/status_of +([a-z][\w-]*)/g)].map((m) => m[1]);
+  assert.deepEqual([...new Set(collected)].sort(), launches.map((read) => read.name).sort(),
+    "the outcomes collected are not the outcomes the fan-out recorded");
+  // Both validators are reached only past the gate, so an absent body cannot be reported as the
+  // shape problem it would otherwise be.
+  const gate = step.split(/\r?\n/).findIndex((line) => /\$failed" != 0/.test(line) && /exit 1/.test(line));
+  assert.ok(gate > -1, "the collected outcomes are never turned into one verdict");
+  for (const validator of ["validate-studio-update-manifest", "validate-studio-versions-index"]) {
+    const at = step.split(/\r?\n/).findIndex((line) => line.includes(validator));
+    assert.ok(at > gate, `${validator} can run against a body whose read did not succeed`);
+  }
+});
+
+// Everything above reads the step's text. That is how a step can pass them all and still lie: the
+// fan-out's verdict travels through files, and a writer that records success unconditionally keeps
+// every `status_of` pin intact while turning a failed probe green. So this runs the step. The
+// commands are lifted out of the workflow itself, dropped into a workspace holding a channel
+// transport whose exit codes are the scenario, and executed — which is the only way to ask what
+// the step decides when a probe fails, when a probe is killed before it records, and when a record
+// from an earlier execution of the same path is left standing in its place.
+const FAKE_TRANSPORT = `#!/bin/bash
+echo "$*" >> "$FAKE_CALLS"
+case "\${1:-}" in
+  url) printf 'https://channel.test/%s/%s/%s\\n' "$GITHUB_REPOSITORY" "$CHANNEL_BRANCH" "$2" ;;
+  fetch) mkdir -p "$2" && printf '{"versions":[]}\\n' > "$2/studio-versions.json" ;;
+  pull)
+    case "$2" in
+      *latest.json*) exit "\${FAKE_LATEST:-0}" ;;
+      *)
+        if [ -n "\${FAKE_DIE:-}" ]; then kill -9 "$PPID" 2>/dev/null; sleep 3; exit 1; fi
+        exit "\${FAKE_INDEX:-0}" ;;
+    esac ;;
+  absent) exit "\${FAKE_RETIRED:-0}" ;;
+  *) echo "unexpected verb: $*" >&2; exit 9 ;;
+esac
+`;
+
+/**
+ * The self-check step's own commands, executed. `overrides` are the fake transport's exit codes;
+ * `mutate` rewrites the extracted shell, which is how the run proves it can tell a liar.
+ */
+function runSelfCheck({ mutate = null, stale = false, ...overrides } = {}) {
+  const { step } = channelReads();
+  const root = mkdtempSync(path.join(tmpdir(), "channel-selfcheck-"));
+  const temp = path.join(root, "rt");
+  for (const where of ["scripts", "dist", "bin", "core/crates/serve/src/updater"]) {
+    mkdirSync(path.join(root, where), { recursive: true });
+  }
+  mkdirSync(temp, { recursive: true });
+  // A record left behind by an earlier execution of this same path: fan2's second case, which is
+  // the one a pre-launch clear exists for, and the one a fresh temporary directory cannot show.
+  if (stale) writeFileSync(path.join(temp, "probe-index.status"), "0\n");
+  const write = (name, text, executable = false) => {
+    const where = path.join(root, name);
+    writeFileSync(where, text);
+    if (executable) chmodSync(where, 0o755);
+  };
+  write("scripts/studio-update-channel.sh", FAKE_TRANSPORT, true);
+  // The step refuses to run unless the addresses it publishes to are the addresses the shipped
+  // client reads, so the workspace holds the two constants it lifts them out of.
+  write("core/crates/serve/src/updater/manifest.rs",
+    'pub const LATEST_URL: &str = "https://channel.test/1012905/DeepSeek-Reasonix-rs/studio-update/latest.json";\n');
+  write("core/crates/serve/src/updater/index.rs",
+    'pub const ROLLBACK_URL: &str = "https://channel.test/1012905/DeepSeek-Reasonix-rs/studio-update/studio-versions.json";\n');
+  write("dist/latest.json", '{"version":"2.40.0"}\n');
+  write("bin/node", '#!/bin/sh\necho "node $*" >> "$NODE_CALLS"\nexit 0\n', true);
+  // The step block carries its YAML scaffolding; only the shell after `set -euo pipefail` is
+  // what the runner executes, and only at its own indentation.
+  const raw = step.split(/\r?\n/);
+  const head = raw.findIndex((line) => /^ *set -euo pipefail *$/.test(line));
+  assert.ok(head > -1, "the self-check step no longer opens with `set -euo pipefail`, so its shell cannot be lifted out");
+  const indent = raw[head].match(/^ */)[0].length;
+  const extracted = raw.slice(head).map((line) => line.slice(indent)).join("\n");
+  // `mutate` is how the run proves it could tell: an unrecognised line is a mutation that silently
+  // did not happen, and every assertion built on it would then be vacuous.
+  const body = mutate === null ? extracted : mutate(extracted);
+  if (mutate !== null) assert.notEqual(body, extracted, "the mutation this run is built to prove was detected did not apply");
+  write("self-check.sh", body);
+  const calls = path.join(root, "calls");
+  const nodeCalls = path.join(root, "node-calls");
+  writeFileSync(calls, "");
+  writeFileSync(nodeCalls, "");
+  // Forward slashes, because the script this hands to bash runs under MSYS on Windows and a
+  // backslash there is a quote character rather than a separator.
+  const posix = (where) => where.split(path.sep).join("/");
+  const run = spawnSync("bash", [posix(path.join(root, "self-check.sh"))], {
+    encoding: "utf8",
+    cwd: root,
+    env: {
+      ...process.env,
+      PATH: `${path.join(root, "bin")}:${process.env.PATH}`,
+      RUNNER_TEMP: posix(temp),
+      GITHUB_REPOSITORY: "1012905/DeepSeek-Reasonix-rs",
+      CHANNEL_BRANCH: "studio-update",
+      TAG: "studio-v2.40.0",
+      VERSION: "v2.40.0",
+      FAKE_CALLS: calls,
+      NODE_CALLS: nodeCalls,
+      ...overrides,
+    },
+    timeout: 60000,
+  });
+  return {
+    status: run.status,
+    out: `${run.stdout ?? ""}${run.stderr ?? ""}`,
+    // The records the step's verdict is built from, and nothing else in its temp directory.
+    records: readdirSync(temp).filter((name) => name.startsWith("probe-")).sort()
+      .map((name) => `${name}=${readFileSync(path.join(temp, name), "utf8").trim()}`),
+    validated: readFileSync(nodeCalls, "utf8").split(/\r?\n/).filter((line) => line !== "").length,
+  };
+}
+
+test("the self-check's probe fan-out is executed, and a writer cannot report a green it did not earn", () => {
+  // The baseline: three probes that succeed leave three zero records, run both validators, and
+  // print the sentence the release log is read for.
+  const green = runSelfCheck();
+  assert.equal(green.status, 0, `a healthy channel did not pass the self-check: ${green.out}`);
+  assert.match(green.out, /self-check ok:/, "the passing run prints nothing an operator can read");
+  assert.equal(green.validated, 2, "the validators were not both reached on a healthy channel");
+  assert.deepEqual(
+    green.records,
+    ["probe-index.status=0", "probe-latest.status=0", "probe-retired.status=0"],
+    "the fan-out did not record one verdict per probe",
+  );
+
+  // The load-bearing case: a probe that exits non-zero stops the release, and stops it at the
+  // gate rather than in a validator handed a body that never arrived.
+  const failed = runSelfCheck({ FAKE_INDEX: "1" });
+  assert.notEqual(failed.status, 0, `a rollback index whose probe failed was reported green: ${failed.out}`);
+  assert.match(failed.out, /does not serve the committed bytes of the rollback index/,
+    "the failing read was not named as the rollback index");
+  assert.equal(failed.validated, 0, "a probe that failed still handed its body to the validators");
+
+  // A probe killed before it records leaves the marker standing, and a record left behind by an
+  // earlier execution of the same path is not this run's verdict either: both halves of fan2, run
+  // against the step's own shell.
+  const killed = runSelfCheck({ FAKE_DIE: "1" });
+  assert.notEqual(killed.status, 0, `an index probe that never recorded was reported green: ${killed.out}`);
+  assert.match(killed.out, /does not serve the committed bytes of the rollback index/,
+    "a probe that recorded nothing is not named as a failed one");
+  // The marker has to still be standing: a probe that died and one that recorded are different
+  // hazards, and only the first is answered by the pending-then-rename write.
+  assert.ok(killed.records.includes("probe-index.status=unread"),
+    `the killed probe's record was written after all, so this run never reproduced the hazard: ${killed.records.join(", ")}`);
+  const staleGreen = runSelfCheck({ FAKE_DIE: "1", stale: true });
+  assert.notEqual(staleGreen.status, 0,
+    `a green left by an earlier execution was read as this run's verdict: ${staleGreen.out}`);
+
+  // …and the two pins that make the above non-vacuous: a writer that records success whatever the
+  // probe said, and a step that never clears the previous run's records.
+  const liar = runSelfCheck({
+    FAKE_INDEX: "1",
+    mutate: (text) => text.replace(
+      /printf '%s\\n' "\$status" >"\$RUNNER_TEMP\/probe-\$name\.pending"/,
+      "printf '0\\n' >\"$RUNNER_TEMP/probe-$name.pending\"",
+    ),
+  });
+  assert.equal(liar.status, 0,
+    "this suite's own harness failed to make a writer that lies about its probe go green, so the assertion below proves nothing");
+  const leftover = runSelfCheck({
+    FAKE_DIE: "1",
+    stale: true,
+    // The step clears the previous run's records twice over: it removes them, and it writes an
+    // The step clears the previous run's records twice over: it removes them, and it writes an
+    // explicit unread marker into each slot. Take both and a stale green is a verdict again.
+    mutate: (text) => text
+      .replace(/[ ]*rm -f "\$RUNNER_TEMP"\/probe-\*\.status[^\n]*\n/, "")
+      .replace(/printf 'unread\\n' >"\$RUNNER_TEMP\/probe-\$name\.status"/, ": # unmarked"),
+  });
+  assert.equal(leftover.status, 0,
+    "the pre-launch clear is not what keeps a stale green record from being read as this run's verdict — without it the step goes green on somebody else's verdict");
+});
+
+// A status value is one observation, not two diagnoses. Each probe below runs through the step's
+// own shell, so what is asserted is the sentence the shell prints for the code the transport
+// recorded — the only way to catch a mapping that names the wrong cause while the YAML and the
+// wording around it stay in place.
+test("the self-check prints the cause its recorded code supports, then the operator's next command", () => {
+  // The case the shipped sentence got backwards: an edge that served the retired document at
+  // length was reported as a transport that refused to ask for it.
+  const served = runSelfCheck({ FAKE_RETIRED: "2" });
+  assert.equal(served.status, 1, `a retired name answered with a body ended the step ${served.status}, not 1: ${served.out}`);
+  assert.match(served.out, /versions\.json must 404 on studio-update: the address answered, and with other bytes/,
+    "a retired name served with a body is not reported as what it was served with");
+  assert.doesNotMatch(served.out, /refused the address|never answered/,
+    `the body-served case is still blamed on the transport: ${served.out}`);
+  // …and its opposite, which that one sentence used to cover for both.
+  const unreachable = runSelfCheck({ FAKE_RETIRED: "1" });
+  assert.match(unreachable.out, /versions\.json must 404 on studio-update: the address never answered the transport/,
+    "an address that never answered is not reported as one that answered");
+  assert.doesNotMatch(unreachable.out, /with other bytes/, "the unreachable case claims a body it never saw");
+  // The two pulls read the same code the same way, and a killed probe is a third cause.
+  assert.match(runSelfCheck({ FAKE_LATEST: "2" }).out,
+    /does not serve the latest\.json this job published for studio-v2\.40\.0: the address answered, and with other bytes/,
+    "the catalog read reports a failure without saying what the address did");
+  assert.match(runSelfCheck({ FAKE_INDEX: "1" }).out,
+    /does not serve the committed bytes of the rollback index: the address never answered the transport/,
+    "the rollback index read reports a failure without saying what the address did");
+  assert.match(runSelfCheck({ FAKE_DIE: "1" }).out,
+    /does not serve the committed bytes of the rollback index: the probe was killed before it recorded/,
+    "a probe that recorded nothing is reported as one that answered");
+  // Non-vacuity: collapse the two arms the way the shipped step used to and the sentence printed
+  // above stops being printable. If this run were green, the pins would be reading YAML, not shell.
+  const collapsed = runSelfCheck({
+    FAKE_RETIRED: "2",
+    mutate: (text) => text.replace(
+      /2\) echo "the address answered, and with other bytes[^"]*"/,
+      "2) echo \"the address never answered the transport's probes\"",
+    ),
+  });
+  assert.doesNotMatch(collapsed.out, /versions\.json must 404 on studio-update: the address answered/,
+    "this run's mutation did not re-create the conflation, so the pins above prove nothing");
+  assert.match(collapsed.out, /versions\.json must 404 on studio-update: the address never answered/,
+    "the mutated step did not print the wrong cause, so this harness is not executing the case arms");
+
+  // The step is the job's last one and the channel is already written, so a red has to carry the
+  // next command rather than only the verdict — and say what that command is not.
+  const failed = runSelfCheck({ FAKE_INDEX: "2" });
+  for (const [pattern, name] of [
+    [/studio-update-channel\.sh exists/, "the branch probe"],
+    [/studio-update-channel\.sh verify latest\.json dist\/latest\.json/, "the catalog re-verify"],
+    [/studio-update-channel\.sh verify studio-versions\.json \S*published\/studio-versions\.json/, "the index re-verify"],
+    [/studio-update-channel\.sh absent \S+versions\.json/, "the retired-name re-probe"],
+    [/gh workflow run withdraw-studio-version\.yml .*-f version=2\.40\.0/, "the withdraw for this version"],
+  ]) assert.match(failed.out, pattern, `a red self-check does not print ${name}`);
+  assert.match(failed.out, /GITHUB_REPOSITORY=1012905\/DeepSeek-Reasonix-rs CHANNEL_BRANCH=studio-update bash scripts\/studio-update-channel\.sh exists/,
+    "the printed re-verify does not carry this run's coordinates, so it cannot be pasted and run");
+  assert.match(failed.out, /republishes the same bytes|rolls nothing back/,
+    "the remediation leaves a rerun looking like a rollback");
+  assert.doesNotMatch(runSelfCheck().out, /withdraw-studio-version\.yml/,
+    "a green self-check prints a withdraw command no operator asked for");
+});
+
+test("the publish job's ceiling covers the propagation window the transport can make it wait", () => {
+  const budget = transportBudget();
+  const publish = job(workflow("release-studio-tauri"), "publish");
+  const ceiling = Number(scalarOf(publish, "timeout-minutes"));
+  assert.ok(Number.isInteger(ceiling) && ceiling > 0, "the publish job declares no usable timeout-minutes");
+  // The job waits out a window per sequential channel read: the catalog's read-back, the rollback
+  // index's own verify inside the merge script, and one shared window for the self-check's fan-out.
+  const indexScript = readFileSync(new URL("../scripts/studio-versions-index.sh", import.meta.url), "utf8");
+  const windows = (code(publish).match(/studio-update-channel\.sh verify /g) ?? []).length
+    + (code(indexScript).match(/channel_script" verify /g) ?? []).length
+    + 1;
+  const waiting = windows * budget.seconds;
+  assert.ok(
+    ceiling * 60 >= waiting,
+    `timeout-minutes ${ceiling} is ${ceiling * 60}s, under the ${waiting}s the ${windows} channel windows can take ` +
+    `at the shipped budget (a ${budget.ceiling}s allowance per read, every probe bounded at ` +
+    `${budget.probeBound}s, the ${budget.floor}s floor between them, and ${budget.tries} probes as the backstop)`,
+  );
+  // The wait is this job's cost and nobody else's: the other two never read a channel address, so
+  // raising their ceilings would only hide a real hang wherever it happened.
+  const text = workflow("release-studio-tauri");
+  const jobs = [...text.slice(text.search(/^jobs:$/m)).matchAll(/^ {2}([a-z][\w-]*):$/gm)].map((m) => m[1]);
+  const others = Object.fromEntries(
+    jobs.filter((id) => id !== "publish").map((id) => [id, Number(scalarOf(job(text, id), "timeout-minutes"))]),
+  );
+  assert.deepEqual(others, { resolve: 10, build: 60 }, "a job that reads no channel document moved its ceiling for this wait");
+});
+
+// Every job that can make the transport wait, and what one execution of it can spend. The release
+// job was budgeted first above; the operator-facing path that reaches the same read was left at the
+// ceiling it had when a probe slept five seconds. The same arithmetic binds both, and here it
+// matters more, not less: a withdrawal that dies inside its own ceiling leaves the bad release
+// listed as installable, which is the one outcome that workflow exists to prevent.
+//
+// Nothing here is remembered from the workflows. The windows are recomputed from the transport's
+// shipped knobs every run, the call sites the table states are re-read from the job's own code, and
+// the set of reaching jobs is discovered across `.github/workflows/`, so a new caller of the
+// channel read has to be budgeted before it can merge.
+//
+//   `polls`    the job's own literal `studio-update-channel.sh verify|pull|absent` call sites.
+//   `index`    the index cycles one run can reach. Each carries `publish_next`'s read-back, and
+//              how many that is comes out of studio-versions-index.sh below, not out of here.
+//   `fan`      one propagation window for a fan-out issued through the transport helper: the whole
+//              point of backgrounding those reads is that they share a window, and the test above
+//              is what proves they are still backgrounded and still joined after the last launch.
+//   `headroom` the job's non-waiting work. Release: the 45 the ceiling carries over the three
+//              windows, against the 64s of non-waiting steps the same job measured end to end in
+//              run 50243627193. Withdraw: 22s of equivalent steps there — setup and checkout 15s,
+//              the catalog write 2s, the index cycle 2s, the self-check 1s, the notes render 2s —
+//              taken at the same ~7.5x margin, which also covers the 18 `gh` round trips the worst
+//              run can make at 5s apiece (measured ~0.5s against this API) and the write retry's
+//              two 5s sleeps.
+//   `ceiling`  the shipped `timeout-minutes`, pinned whole so a quiet trim goes red. Neither is
+//              the bare sum: a job that dies inside its own ceiling mid-withdrawal leaves the bad
+//              release listed as installable, and a job that dies between the channel write and
+//              its read-back leaves a published document nobody attested to, so both carry at
+//              least a quarter of the priced work again on top. The withdraw's 25 minutes are
+//              615s of priced work carried at 2.4x, and the extra is deliberate: the resume path
+//              it prints on failure re-runs the whole read-back, and an operator runs it by hand.
+const CHANNEL_WAITERS = [
+  {
+    workflow: "release-studio-tauri", job: "publish",
+    polls: 1, indexSites: 1, index: 1, fan: 1,
+    headroom: 480, ceiling: 45,
+  },
+  {
+    workflow: "withdraw-studio-version", job: "withdraw",
+    polls: 0, indexSites: 2, index: 1, fan: 0,
+    headroom: 165, ceiling: 25,
+  },
+];
+
+const jobIds = (text) =>
+  [...text.slice(text.search(/^jobs:$/m)).matchAll(/^ {2}([a-z][\w-]*):$/gm)].map((m) => m[1]);
+const workflowNames = () =>
+  readdirSync(new URL("../.github/workflows/", import.meta.url))
+    .filter((entry) => entry.endsWith(".yml"))
+    .map((entry) => entry.replace(/\.yml$/, ""));
+// Which channel reads a job's code can make, counted on the lines the runner executes: a remark
+// that quotes `studio-update-channel.sh verify` buys no window for anybody.
+const channelCallSites = (body) => ({
+  polls: (body.match(/studio-update-channel\.sh (verify|pull|absent) /g) ?? []).length,
+  fan: (body.match(/studio-update-channel\.sh "\$@"/g) ?? []).length,
+  indexSites: (body.match(/studio-versions-index\.sh (merge|withdraw|restore) /g) ?? []).length,
+});
+const channelReachingJobs = () => {
+  const found = [];
+  for (const name of workflowNames()) {
+    const text = workflow(name);
+    for (const id of jobIds(text)) {
+      const sites = channelCallSites(code(job(text, id)));
+      if (sites.polls + sites.fan + sites.indexSites > 0) found.push({ name, id, sites });
+    }
+  }
+  return found;
+};
+
+test("every job that reaches the channel read is covered by the transport's worst case", () => {
+  const budget = transportBudget();
+  const indexScript = readFileSync(new URL("../scripts/studio-versions-index.sh", import.meta.url), "utf8");
+  // The index cycle the release and the withdrawal both drive: one public read-back per run.
+  const indexWindows = (code(indexScript).match(/channel_script" verify /g) ?? []).length;
+  assert.equal(indexWindows, 1, "an index cycle no longer reads the public address back exactly once");
+
+  const reached = channelReachingJobs();
+  assert.deepEqual(
+    reached.map((read) => `${read.name}#${read.id}`).sort(),
+    CHANNEL_WAITERS.map((entry) => `${entry.workflow}#${entry.job}`).sort(),
+    "the jobs that can reach the channel read are not the jobs budgeted in CHANNEL_WAITERS",
+  );
+  const problems = [];
+  for (const entry of CHANNEL_WAITERS) {
+    const found = reached.find((read) => read.name === entry.workflow && read.id === entry.job);
+    if (!found) {
+      problems.push(`${entry.workflow}#${entry.job} no longer reaches the channel read at all`);
+      continue;
+    }
+    const wanted = JSON.stringify({ polls: entry.polls, fan: entry.fan, indexSites: entry.indexSites });
+    if (JSON.stringify(found.sites) !== wanted) {
+      problems.push(`${entry.workflow}#${entry.job} changed the channel reads it issues without its budget moving: ` +
+        `${JSON.stringify(found.sites)} against the pinned ${wanted}`);
+      continue;
+    }
+    const text = workflow(entry.workflow);
+    const ceiling = Number(scalarOf(job(text, entry.job), "timeout-minutes"));
+    if (!Number.isInteger(ceiling) || ceiling <= 0) {
+      problems.push(`${entry.workflow}#${entry.job} declares no usable timeout-minutes`);
+      continue;
+    }
+    const windows = entry.polls + entry.index * indexWindows + entry.fan;
+    const waiting = windows * budget.seconds;
+    if (ceiling * 60 < waiting) {
+      problems.push(`${entry.workflow}#${entry.job}: timeout-minutes ${ceiling} is ${ceiling * 60}s, under the ${waiting}s ` +
+        `the ${windows} channel windows can take at the shipped budget (a ${budget.ceiling}s allowance per read, ` +
+        `every probe bounded at ${budget.probeBound}s, and ${budget.tries} probes as the backstop)`);
+    }
+    const priced = (waiting + entry.headroom) * 5;
+    if (ceiling * 60 * 4 < priced) {
+      problems.push(`${entry.workflow}#${entry.job}: ${ceiling * 60}s covers the ${waiting}s of channel windows and the ` +
+        `${entry.headroom}s priced beside it in CHANNEL_WAITERS, but leaves under a quarter of that again for what ` +
+        `neither number models — it needs ${Math.ceil(priced / 4)}s, ${Math.ceil(priced / 4) - ceiling * 60}s more`);
+    }
+    if (ceiling !== entry.ceiling) {
+      problems.push(`${entry.workflow}#${entry.job} moved its ceiling without this pin moving: ${ceiling} against ${entry.ceiling}`);
+    }
+  }
+  assert.deepEqual(problems, [], `the channel propagation budgets did not hold, all ${problems.length} of them: ${problems.join(" | ")}`);
+});
+
+// The table counts the withdraw job's index cycles as one although the file holds two writers, and
+// that is only honest because a run takes a single branch: the ceiling has to cover whichever arm
+// it chose, and it may not be sized for a run that does both, which cannot happen. Read off the
+// step's own structure — one `if` on the input, the two writers either side of its `else` — and the
+// heavier arm is named, because the round trips priced above belong to it.
+test("a withdraw run reaches one index writer, and its ceiling covers that arm", () => {
+  const steps = stepsOf(job(workflow("withdraw-studio-version"), "withdraw"));
+  const at = steps.findIndex((step) => /studio-versions-index\.sh (withdraw|restore) /.test(code(step)));
+  assert.ok(at > -1, "the withdraw job writes the rollback index nowhere");
+  const lines = commandLines([steps[at]])[0];
+  const writers = lines
+    .map((line, index) => ({ line, index }))
+    .filter(({ line }) => /studio-versions-index\.sh (withdraw|restore) /.test(line));
+  assert.equal(writers.length, 2, `the step holds ${writers.length} index writers, expected the withdraw and restore arms`);
+  const guard = lines.findIndex((line) => /^if \[ "\$RESTORE" = "true" \]; then$/.test(line));
+  const split = lines.findIndex((line, index) => index > guard && /^else$/.test(line));
+  assert.ok(
+    guard > -1 && split > guard,
+    "the two index writers are not the branches of one if on the restore input, so a run can reach both",
+  );
+  const taken = writers.filter(({ index }) => index > guard);
+  assert.equal(taken.length, 2, "an index writer sits outside the branch that chooses it");
+  const before = taken.filter(({ index }) => index < split);
+  const after = taken.filter(({ index }) => index > split);
+  assert.deepEqual(
+    [before.length, after.length],
+    [1, 1],
+    "the two index writers are not one to a side of the else, so a single run can reach both windows",
+  );
+  assert.match(before[0].line, /studio-versions-index\.sh restore /, "restore is no longer the arm the input selects");
+  assert.match(after[0].line, /studio-versions-index\.sh withdraw /, "withdraw is no longer the else arm");
+  // The arm the budget is sized for: withdrawing also demotes the release before the catalog moves.
+  const demote = lines.findIndex((line) => /^if ! gh release edit "studio-v\$\{VERSION\}"/.test(line));
+  assert.ok(demote > split, "the release demote is no longer inside the withdraw arm this budget counts");
+  // The failure this ceiling exists to avoid is a half-applied withdrawal: demoted, still listed as
+  // installable. Both arms therefore print the commands that finish the job, taken after the write
+  // they resume, and a run that stops reports it rather than exiting on the tool's own message.
+  const resumed = lines.filter((line) => /^echo "resume with: bash /.test(line));
+  assert.equal(resumed.length, 2, `the step prints ${resumed.length} resume commands, expected one per arm`);
+  assert.match(resumed[0], /\$index_tool restore \$VERSION/, "the restore arm's resume line is not the command that restores");
+  assert.match(resumed[1], /\$index_tool withdraw \$VERSION /, "the withdraw arm's resume line is not the command that withdraws");
+  assert.ok(
+    lines.filter((line) => /^echo "re-verify: bash /.test(line)).length === 1
+    && lines.filter((line) => /node scripts\/validate-studio-versions-index\.mjs /.test(line)).length === 1,
+    "the resume output never says how to re-read the channel it just wrote",
+  );
+  const failure = lines.filter((line) => /::error::.*(did not reach|still offered as installable)/.test(line));
+  assert.equal(failure.length, 2, "an arm can fail without naming the state the channel is left in");
 });
 
 // Nothing in the pipeline used to connect the address the transport writes to with the
@@ -445,7 +1058,7 @@ test("the release job asserts the channel it writes is the channel the client re
   // And it is a gate, not an annotation: the step exits on it, before it probes anything.
   const lines = commandLines([steps[at]])[0];
   const decided = lines.findIndex((line) => /^if \[ "\$client_latest" != "\$latest" \]/.test(line));
-  const firstProbe = lines.findIndex((line) => /^if ! pull /.test(line));
+  const firstProbe = lines.findIndex((line) => PROBE_LAUNCH.test(line.trim()));
   assert.ok(decided > -1 && firstProbe > decided, "the address assertion runs after the channel probes");
   assert.match(
     lines.slice(decided, decided + 3).join("\n"),
@@ -461,9 +1074,17 @@ test("the Studio release keeps the retired client's index unpublished", () => {
   // The retired name is probed at the channel's own public address, resolved by
   // the transport script rather than by a URL this file remembers.
   assert.match(publish, /legacy_index="\$\(bash scripts\/studio-update-channel\.sh url versions\.json\)"/);
-  assert.match(publish, /curl -sL -o \/dev\/null -w '%\{http_code\}' "\$legacy_index"/);
+  // The probe is the transport's own. What is pinned here is that the retired name is asked at
+  // the address the transport printed, through the verb that proves absence, and that no curl
+  // of the job's own survives to drift away from the transport's cache behaviour.
+  assert.match(publish, /probe retired absent "\$legacy_index"/);
+  assert.doesNotMatch(code(publish), /\bcurl\b/, "the release job probes the channel with a curl of its own again");
   assert.match(publish, /::error::versions\.json must 404/);
-  assert.match(publish, /if \[ "\$code" != "404" \]; then/);
+  // …and the rule it enforces lives where the read does: a 404 is absence, anything else is not.
+  const probe = readFileSync(new URL("../scripts/studio-update-channel.sh", import.meta.url), "utf8");
+  assert.match(probe, /\[ "\$CHANNEL_LAST_STATUS" = "404" \]/, "absence is no longer decided by the status alone");
+  assert.match(probe, /answers HTTP \$CHANNEL_LAST_STATUS where only a 404 is acceptable/);
+  assert.match(probe, /never answered, so its absence cannot be confirmed/);
   // Putting a document at the retired name is what lets an old client
   // auto-upgrade onto the new application identifier.
   assert.doesNotMatch(code(publish), /gh release[^\n]*(?<!studio-)versions\.json/);

@@ -194,6 +194,85 @@ The channel branch is an orphan cut at an empty tree, not a snapshot of `main`, 
 through the contents API: one commit per changed document, no tag, no release entry. The release list
 therefore holds versions only — which is the whole reason the channel left the shape it had.
 
+A write is not readable at the public address for as long as the edge caches the path:
+`Cache-Control: max-age=300`, with no `Age`, where a document rewritten through the contents API
+was still served in its previous form 186 seconds later across 24 probes, and the address flipped
+at 236 to 248 seconds.
+
+Those are one machine's observations on one day, not a property of the service: measured
+2026-12-18 from the maintainer machine against the throwaway `studio-update-dryrun` branch of this
+repository, which is where the transport was exercised end to end. Treat them as the size of the
+window to budget, not as a limit the edge promises.
+
+The same run recorded the other end of the window, on this repository's own channel and with the
+shipped defaults and no override: a `verify` that returned green after 302 seconds, because the
+entry it was waiting on was created near the start of the read.
+
+The cache key is the path, so a cache-bust query does not defeat that wait —
+`studio-update-channel.sh` reads the advertised freshness off the response and waits it out,
+which is what the release's read-back does too:
+
+- The wait is a wall-clock allowance (`CHANNEL_VERIFY_MAX_WAIT`, 420 s), not a probe count, and
+  every stale answer buys another wait: an entry re-created inside the window would otherwise sit
+  outside it, which is how the old once-per-run read lost a flip it had budgeted for.
+- `CHANNEL_VERIFY_TRIES` is the backstop for a clock that stops moving, derived from that ceiling
+  and the floor, and it is not the budget.
+- An advertisement longer than that ceiling is clamped to it, and the clamp is said out loud: a
+  `::warning::` names the freshness, the ceiling and `CHANNEL_VERIFY_MAX_WAIT` as the knob to
+  raise. It stays a warning, because the read-back usually lands anyway and a slow edge is not a
+  reason to fail a release — but a silent clamp is how an over-advertising mirror turns into a
+  false red on every warm path.
+
+The longer wait is an operational cost on top of a job ceiling. Both workflows hold the same
+`studio-catalog` group with `cancel-in-progress: false`, so a withdrawal queued behind a publish
+does not start until that job finishes.
+
+A publish that waits out its windows holds the group roughly 15 minutes longer than the probe-count
+budget it replaced: one 450 s window per channel read — the merge step's read-back, the index
+cycle's own `verify`, the self-check's fanned reads — against the ~60 s twelve probes used to spend.
+
+That queue is the feature, not the fault: nothing is cancelled and no run races another's read.
+When a bad version has to come down now, cancel the in-progress publish in the Actions UI — its
+channel writes land in the merge step, before any read-back runs — and the queued withdrawal
+starts on the next tick. Re-publish afterwards if the release was meant to stand; the withdrawal
+itself rolls nothing else back.
+
+Redirects are refused, not followed, so a hop can never hand a probe a body from a host the
+address guard did not check. Measured 2026-12-18, on the throwaway `studio-update-dryrun` branch
+of this repository and on public repositories:
+
+- A channel GET answers `HTTP/1.1 200`, reports `num_redirects=0` and `X-Cache: HIT`, carries no
+  `Location`, and curl's `%{url_effective}` names the address that was asked.
+- A wrong branch (`…/facebook/react/maIn/…`) answers `404` at that same address; a wrong
+  repository (`…/Facebook/react/main/README.md`) answers `200` at it. Neither hops.
+- The one `301` this host produces for these shapes is the plain `http://` one: measured again on
+  2026-12-18, `http://…/studio-update/latest.json` answers `301` with
+  `Location: https://…/studio-update/latest.json`, and with `--proto '=https'` curl answers
+  `Protocol "http" is disabled` and reports status `000`, which every read here treats as a probe
+  that never answered rather than as an absence.
+- `ask_public` re-checks the effective address against the same rule the requested address was
+  checked by, so both halves are guarded.
+- A path segment is one name of letters, digits, dot, dash or underscore, with no `%`. Measured
+  again on 2026-12-18, `…/studio-update/%2e%2e/main/README.md` answers `200` while curl reports its
+  effective URL as `…/DeepSeek-Reasonix-rs/main/README.md`, and `…/studio-update/%2e%2e/../main/…`
+  lands on `…/1012905/main/…` — a third repository path, in both cases off the branch with
+  `num_redirects=0`. No prefix guard can see that collapse coming; a name that bans `%` never
+  asks for it.
+
+What the post-publish self-check attests, and what it does not:
+
+- `latest.json` is compared byte for byte against the file this job published, and
+  `studio-versions.json` against the committed bytes the same step captured with
+  `studio-update-channel.sh fetch`. There is no mode that accepts whatever the address happens to
+  serve, and no read that follows a hop.
+- `versions.json` answers 404, so the retired Go client's installs cannot adopt this identifier.
+- The branch is the one the shipped binary asks: the addresses the transport prints are compared
+  against the constants lifted out of `core/crates/serve/src/updater/manifest.rs` and `index.rs`.
+- Not attested: that nobody wrote the branch between the capture and the probe. The merge step's
+  own read-back covers the payload it published; this one covers the channel as it stood when the
+  capture was taken. Neither attests to a signature, because the documents are unsigned — see the
+  minisign paragraph below, which is the whole remaining integrity story.
+
 Both channel documents are unsigned, and the `withdrawn` list lives on the branch it revokes
 releases from, so the minisign key compiled into the client is the only control between a rewritten
 channel and an install. Protect `studio-update` with a ruleset (`Settings → Rules → Rulesets`), or
