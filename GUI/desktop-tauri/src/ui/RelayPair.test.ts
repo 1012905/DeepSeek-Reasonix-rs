@@ -119,3 +119,63 @@ describe("the hosted pairing page", () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe("a relay that says ask later", () => {
+  // The relay answers a throttled page and a refused code with one identical
+  // body, so the wait is the page's own business: what a 429 asked for, or
+  // what this page has counted since it last got through.
+  const throttled = (retryAfterS?: number) =>
+    new RelayLinkError("offline", "Too many requests.", { code: "rate_limited", retryAfterS });
+
+  it("says the block rather than a network fault, and holds the button for the stated wait", async () => {
+    vi.useFakeTimers();
+    try {
+      redeem.mockRejectedValueOnce(throttled(30));
+      const wrapper = page();
+      await pair(wrapper);
+      expect(wrapper.text(), "a throttle is not a dead network").not.toContain(t("relay.err_offline"));
+      expect(wrapper.text()).toContain(t("kernel.too_many_pairing_attempts"));
+      expect(wrapper.get("button[type=submit]").attributes("disabled")).toBeDefined();
+      await vi.advanceTimersByTimeAsync(29_000);
+      expect(wrapper.get("button[type=submit]").attributes("disabled"), "29 of 30 seconds").toBeDefined();
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(wrapper.get("button[type=submit]").attributes("disabled")).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("holds on its own count when the throttle names no wait", async () => {
+    vi.useFakeTimers();
+    try {
+      redeem.mockRejectedValueOnce(throttled());
+      const wrapper = page();
+      await pair(wrapper);
+      expect(wrapper.text()).not.toContain(t("relay.err_offline"));
+      expect(wrapper.get("button[type=submit]").attributes("disabled")).toBeDefined();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(wrapper.get("button[type=submit]").attributes("disabled")).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("still asks for the network when the relay was never reached", async () => {
+    redeem.mockRejectedValueOnce(new RelayLinkError("offline", "Can't reach the remote service"));
+    const wrapper = page();
+    await pair(wrapper);
+    expect(wrapper.text()).toContain(t("relay.err_offline"));
+    expect(wrapper.get("button[type=submit]").attributes("disabled"), "nothing throttled this page").toBeUndefined();
+  });
+
+  // The socket opened and nobody spoke: the network carried it, so blaming the
+  // network is the one thing this answer cannot be.
+  it("names the handshake when the desktop accepts the socket and says nothing", async () => {
+    redeem.mockRejectedValueOnce(new RelayLinkError("offline", "Connecting to remote Studio timed out.", { code: "unknown" }));
+    const wrapper = page();
+    await pair(wrapper);
+    expect(wrapper.text(), "a silent desktop is not a dead network").not.toContain(t("relay.err_offline"));
+    expect(wrapper.text()).toContain(t("relay.err_protocol"));
+    expect(wrapper.get("button[type=submit]").attributes("disabled"), "asking again is the point").toBeUndefined();
+  });
+});

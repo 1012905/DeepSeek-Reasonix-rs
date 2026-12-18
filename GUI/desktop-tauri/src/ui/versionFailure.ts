@@ -59,6 +59,12 @@ export function failureCopy(p: UpdateProgress, current: string): FailureCopy {
         manual: false,
       };
   }
+  // A move that names no code cannot report what the write did to the install —
+  // it may have half-applied — so it neither promises the old version is still
+  // running nor hides the installer, which is the one path that works either way.
+  if (p.code === undefined) {
+    return { title: t("about.switching_to_v_failed", { v }), why: t("about.the_switch_stopped_without"), manual: true };
+  }
   return { title: t("about.switching_to_v_failed", { v }), why: t("about.the_running_version_was_not"), manual: false };
 }
 

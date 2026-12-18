@@ -7,7 +7,7 @@ import { createApp } from "vue";
 import App from "./ui/App.vue";
 import RelayPair from "./ui/RelayPair.vue";
 import { SseHub } from "./port/hub";
-import { HttpError } from "./port/http_error";
+import { HttpError, needsPairing } from "./port/http_error";
 import type { HubPort } from "./port/hub";
 import { host } from "./port/host";
 import { play } from "./boot/intro";
@@ -27,9 +27,10 @@ async function pick(): Promise<HubPort | typeof PAIRING> {
     // pane closed, which is when a reload has to find the kernel again.
     const res = await fetch("/runtimes", { credentials: "same-origin" });
     if (res.ok && (res.headers.get("content-type") ?? "").includes("json")) return new SseHub();
-    // A kernel that answered and refused: a phone that is not paired, or no
-    // longer is. Its code says which, and "cannot reach" would say neither.
-    if (res.status === 401) {
+    // A kernel that answered and refused: a phone that is not paired, a page it
+    // will not speak for, an address that is not the one it shares. Any of
+    // them is said by its code, and "cannot reach" would say none of them.
+    if (!res.ok) {
       const body = (await res.json().catch(() => null)) as { code?: string; error?: string } | null;
       if (body?.code) throw new HttpError(res.status, body.error ?? "", body);
     }
@@ -105,23 +106,34 @@ function arrive(shown: Promise<unknown>) {
 
 const escape = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c);
 
+// The screen a browser with no kernel of its own is left with: ask for a code
+// and reach the desktop through it. `why` is the refusal that landed here, so
+// the form says what it is answering.
+function showPairing(why = ""): void {
+  const root = document.getElementById("root");
+  if (!root) return;
+  createApp(RelayPair, { notice: why }).mount(root);
+  intro.progress(2);
+  void settled.then(() => intro.progress(3));
+  arrive(settled);
+}
+
 pick().then(
   (chosen) => {
     try { localStorage.removeItem("rx-flow-w"); } catch { /* storage is a convenience */ }
+    // A shipped build is served by the kernel it talks to. With none at this
+    // origin — the hosted page — pairing a browser is the only useful action.
+    if (chosen === PAIRING) return showPairing();
     const root = document.getElementById("root");
-    if (chosen === PAIRING) {
-      if (root) createApp(RelayPair).mount(root);
-      intro.progress(2);
-      void settled.then(() => intro.progress(3));
-      arrive(settled);
-      return;
-    }
     if (root) createApp(App, { hub: chosen }).mount(root);
     intro.progress(2);
     void settled.then(() => intro.progress(3));
     arrive(settled);
   },
   (e: unknown) => {
+    // A device that was unpaired can pair again from this page; the sentence
+    // that says so without a way to act on it ends the session at a red bar.
+    if (needsPairing(e)) return showPairing(reason(e));
     const root = document.getElementById("root");
     if (root) root.innerHTML = `<div class="app" data-run="idle"><div class="errbar" role="alert"><span>${escape(reason(e))}</span></div></div>`;
     // The failure is the one thing that must not stay behind the boot screen.

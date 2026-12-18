@@ -196,6 +196,20 @@ describe("redeeming a pairing code", () => {
     await expect(redeemAndConnect("https://relay.test", "123456")).rejects.toMatchObject({ kind: "offline" });
   });
 
+  // The pairing page holds its own submit on this detail, so a throttle's wait
+  // has to survive the throw rather than arrive as a dead network.
+  it("carries a 429's wait on the failure it throws", async () => {
+    globalThis.fetch = vi.fn(async () => new Response("{}", {
+      status: 429,
+      headers: { "retry-after": "30" },
+    })) as unknown as typeof fetch;
+
+    const error = await redeemAndConnect("https://relay.test", "123456").then(() => null, (e: unknown) => e);
+    expect(error).toBeInstanceOf(RelayLinkError);
+    expect(error).toMatchObject({ failure: { code: "rate_limited", retryAfterS: 30 } });
+    expect(FakeSocket.instances).toHaveLength(0);
+  });
+
   // The ticket was issued for the relay the pairing names; an address of any
   // other shape would offer it somewhere it was never issued for.
   it.each(["https://relay.test", "wss://relay.test/path", "wss://relay.test/?x=1", "wss://user:pw@relay.test", "not a url"])(

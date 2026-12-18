@@ -62,6 +62,21 @@ describe("what a version move that failed says about it", () => {
     expect(unlisted).not.toEqual(failureCopy(after("update.catalog_tls_untrusted"), "1.0.0"));
   });
 
+  // A move that failed without naming a code cannot say what happened to the
+  // install: the write may have half-applied. So it may not promise the running
+  // version was left alone, and it must show the hand path that works either way.
+  it("neither promises an untouched version nor hides the installer when the move reports no code", () => {
+    for (const lang of ["zh", "en"] as const) {
+      speak(lang);
+      const codeless = failureCopy({ version: "9.9.9", phase: "error", received: 0, total: 0, err: "aborted" }, "1.0.0");
+      expect(codeless.manual, lang).toBe(true);
+      expect(codeless.why, lang).not.toBe(MESSAGES["about.the_running_version_was_not"][lang]);
+      expect(codeless.why, lang).not.toMatch(lang === "en" ? /not touched|you can try again/ : /未被改动|可以重试/);
+      expect(codeless.title, lang).toBe(MESSAGES["about.switching_to_v_failed"][lang].replace("{v}", "9.9.9"));
+      expect(`${codeless.title}${codeless.why}`, lang).not.toMatch(/about\./);
+    }
+  });
+
   // A move resolves its target through the same index the version page reads, so
   // the same dead address ends the move with the same code. Only the move knows
   // which release it was working on, so this row names it and hands over the

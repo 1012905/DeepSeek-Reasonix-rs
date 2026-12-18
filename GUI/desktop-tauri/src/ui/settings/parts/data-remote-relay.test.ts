@@ -78,4 +78,53 @@ describe("the web access block", () => {
     expect(wrapper.findAll('[data-setting="phone"]').length).toBe(1);
     expect(wrapper.findAll('[data-setting="relay"]').length).toBe(1);
   });
+
+  // The kernel lapses a code on its own clock. A number that never moves reads
+  // as a promise the page has no right to make.
+  it("counts the shown code down and stops calling a lapsed one valid", async () => {
+    vi.useFakeTimers();
+    try {
+      const port = fakePort();
+      const wrapper = card(port);
+      await flushPromises();
+      await wrapper.get('[data-action="relay.enable"]').trigger("click");
+      await flushPromises();
+      await wrapper.get('[data-action="relay.pair"]').trigger("click");
+      await flushPromises();
+      expect(wrapper.get("[data-relay-code]").text()).toContain(t("relay.code_expires", { n: 5 }));
+
+      await vi.advanceTimersByTimeAsync(4 * 60_000 + 1_000);
+      expect(wrapper.get("[data-relay-code]").text()).toContain(t("relay.code_expires", { n: 1 }));
+
+      await vi.advanceTimersByTimeAsync(60_000);
+      const said = wrapper.get("[data-relay-code]").text();
+      expect(said, "a lapsed code is not offered as still valid").not.toContain(t("relay.code_expires", { n: 1 }));
+      expect(said).toContain(t("relay.err_invalid_code"));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("puts a fresh count on the clock when a new code is shown", async () => {
+    vi.useFakeTimers();
+    try {
+      const port = fakePort();
+      const wrapper = card(port);
+      await flushPromises();
+      await wrapper.get('[data-action="relay.enable"]').trigger("click");
+      await flushPromises();
+      await wrapper.get('[data-action="relay.pair"]').trigger("click");
+      await flushPromises();
+      await vi.advanceTimersByTimeAsync(6 * 60_000);
+      expect(wrapper.get("[data-relay-code]").text()).toContain(t("relay.err_invalid_code"));
+
+      await wrapper.get('[data-action="relay.pair"]').trigger("click");
+      await flushPromises();
+      const said = wrapper.get("[data-relay-code]").text();
+      expect(said).toContain(t("relay.code_expires", { n: 5 }));
+      expect(said, "the new code is not held to the old one's lapse").not.toContain(t("relay.err_invalid_code"));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

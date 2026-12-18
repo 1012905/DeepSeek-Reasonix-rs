@@ -218,8 +218,9 @@ fn run(app: &AppHandle) {
     let started_at = SystemTime::now();
     let running = match launch(app, &layout, &logs) {
         Ok(running) => running,
-        // The code is what a caller branches on, so it is what the dialog says.
-        Err(err) => return fail(app, Some(&logs), &format!("{} ({})", err, err.code())),
+        // The code is what a caller branches on, so it is what the dialog says;
+        // a Chinese reader first sees the same fact in their own words.
+        Err(err) => return fail(app, Some(&logs), &start_detail(&err, chinese())),
     };
     let host::Running {
         child,
@@ -562,6 +563,32 @@ fn chinese() -> bool {
     sys_locale::get_locale().is_some_and(|l| l.to_ascii_lowercase().starts_with("zh"))
 }
 
+/// The first line a Chinese reader sees when a launch produced no kernel. One
+/// per variant, keyed on the variant — never on the English text. An English
+/// reader gets nothing extra: the kernel's own sentence below already leads.
+fn start_line(err: &host::StartError) -> String {
+    match err {
+        host::StartError::Spawn(_) => "内核进程没能启动。".to_string(),
+        host::StartError::Exited(Some(code)) => format!("内核在发来握手前退出（代码 {code}）。"),
+        host::StartError::Exited(None) => "内核在发来握手前就结束了。".to_string(),
+        host::StartError::Timeout => "内核仍在运行，但迟迟没有发来握手。".to_string(),
+        host::StartError::Overflow => "内核发来的握手超出了长度上限。".to_string(),
+        host::StartError::Malformed(_) => "内核发来的握手无法识别。".to_string(),
+    }
+}
+
+/// Why the launch failed, in the order a reader needs it: a localised line
+/// first, then the kernel's own sentence and frozen code kept verbatim — the
+/// detail is what a bug report carries, not what a person acts on.
+fn start_detail(err: &host::StartError, is_chinese: bool) -> String {
+    let raw = format!("{} ({})", err, err.code());
+    if is_chinese {
+        format!("{}\n{}", start_line(err), raw)
+    } else {
+        raw
+    }
+}
+
 fn fail(app: &AppHandle, logs: Option<&Logs>, why: &str) {
     let words = logs.map(Logs::host_tail).unwrap_or_default();
     if let Some(logs) = logs {
@@ -611,6 +638,38 @@ mod tests {
         );
         assert_eq!(cap.webviews, vec![MAIN.to_string()]);
         assert!(!cap.local);
+    }
+
+    #[test]
+    fn a_launch_failure_leads_a_chinese_reader_in_chinese() {
+        for err in [
+            host::StartError::Spawn("os error 5".into()),
+            host::StartError::Exited(Some(1)),
+            host::StartError::Exited(None),
+            host::StartError::Timeout,
+            host::StartError::Overflow,
+            host::StartError::Malformed("not JSON".into()),
+        ] {
+            let zh = start_detail(&err, true);
+            let first = zh.lines().next().unwrap_or_default();
+            assert!(
+                first.chars().next().is_some_and(|c| !c.is_ascii()),
+                "{}: the reader's first line is the localised one, not the English sentence",
+                err.code()
+            );
+            // The kernel's own words and frozen code stay for the bug report.
+            assert!(
+                zh.contains(&err.to_string()) && zh.contains(err.code()),
+                "{}: the verbatim detail survives under the localised line",
+                err.code()
+            );
+            let en = start_detail(&err, false);
+            assert_eq!(
+                en,
+                format!("{} ({})", err, err.code()),
+                "an English reader sees the sentence once, not doubled"
+            );
+        }
     }
 
     #[test]
