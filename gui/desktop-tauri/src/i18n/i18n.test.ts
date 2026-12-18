@@ -9,7 +9,10 @@ import { MESSAGES } from "./msg";
 //
 // Vite reads the sources, not the filesystem — the frontend carries no Node
 // types, and a gate that needed them would only typecheck by accident.
-const SOURCES = import.meta.glob(["../**/*.{ts,tsx}", "!../i18n/**", "!../**/*.test.*"], {
+//
+// .vue belongs in this list: the shell is Vue now, and a glob that stopped at
+// .ts/.tsx left all 357 of its call sites unseen by the check below.
+const SOURCES = import.meta.glob(["../**/*.{ts,tsx,vue}", "!../i18n/**", "!../**/*.test.*"], {
   query: "?raw",
   import: "default",
   eager: true,
