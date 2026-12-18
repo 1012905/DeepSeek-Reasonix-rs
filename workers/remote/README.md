@@ -148,20 +148,25 @@ the other paths is bounded by the ledger-wide backstop alone.
   preimages per code instead of the 4294/4295 split `% 1_000_000` produced.
 
 **Guessing math.** A throttle cannot lower the number of guesses a `10^6` space
-needs — a 50% hit against one specific live code is `ln(0.5)/ln(1 − 10⁻⁶) ≈ 693,000
-guesses — it only sets the rate at which they can be spent:
+needs — a 50% hit against one specific live code is `ln(0.5)/ln(1 − 10⁻⁶) ≈ 693,147
+guesses — it only sets the rate at which they can be spent. A token bucket spends at its
+refill rate over any run longer than one window, so the sustained column is the refill:
+the opening burst buys one extra window at most and then disappears from the average.
 
-| Who | Guesses per 300 s code-life | Code-lives to 50% | Wall clock | Requests |
+| Who | Sustained guesses per 300 s window | Code-lives to 50% | Wall clock | Requests |
 | --- | --- | --- | --- | --- |
-| One address, no rotation | `30 + 0.1·300 = 60` | ≈ 11,552 | ≈ 40 days | ≈ 693,000 |
-| Any number of addresses | `120 + 4·300 = 1,320` | ≈ 525 | ≈ 44 hours | ≈ 693,000 |
+| One address, no rotation | `0.1 · 300 = 30` | ≈ 23,105 | ≈ 80 days | 693,147 |
+| Any number of addresses | `4 · 300 = 1,200` | ≈ 578 | ≈ 48 hours | 693,147 |
 
-The second row is the worst case and it is not free: spending 1,320 misses per window
-takes at least `1,320 / 60 = 22` distinct live addresses and a sustained 4 requests per
-second, and a guess only pays if it lands inside the 300 s window of a code that is
-still unused. Because one device holds one live code, the number of live codes equals
-the number of people pairing at that moment, so guessing "any" code rather than one
-victim's improves the attacker by at most that small factor.
+The second row is the worst case, and reaching it is not free: holding the backstop at
+1,200 misses a window means consuming the entire global refill, and each address may draw
+only its own 30, so it takes `1,200 / 30 = 40` distinct addresses spending their full
+budget — equivalently 40 addresses each arriving at 0.1/s — never the 22 that adding the
+burst to the refill suggested. A guess only pays if it lands inside the 300 s window of a
+code that is still unused. Because one device holds one live code, the number of live codes
+is the number of people pairing at that moment, and with `C` of them one guess hits *some*
+code with probability `C · 10⁻⁶`: the guesses are charged to the one shared budget, so
+concurrency shortens that ≈48 h by the factor `C` instead of costing the attacker anything.
 
 **What this knowingly does not defend.** Source addresses are rentable by the
 thousand, so per-address budgets slow a lazy attacker and not a botnet; a shared NAT
@@ -169,9 +174,15 @@ makes one household's misses everybody's delay, which is why the answer is a del
 not a refusal.
 
 Holding the backstop open costs an attacker ≥ 345,600 requests a day to buy every
-legitimate user a ≤ 1 s wait, which is the trade being made on purpose. What an
-attacker cannot do is make pairing indefinitely impossible, and cannot read a live
-code out of any answer.
+legitimate user a ≤ 1 s wait, which is the trade being made on purpose. That is also
+the honest limit of what the throttle buys. It does not protect pairing's availability:
+a sustained ~4 requests per second consumes the whole global refill, so every first
+attempt from every address, fresh or not, answers `429` for as long as the flood is kept
+up, and 4/s is cheap. What it buys is time on a guessing run — ≈48 h of sustained flood,
+≈80 days from a single address, against one specific code — and an answer that never
+discloses whether a code is live. What it does not buy is a smaller keyspace, nor a
+pairing flow that stays usable under someone who tries. That residual risk is tracked as
+B25 in `docs/blockers.md`, not settled here.
 
 **Worst legitimate impact.** A user who mistypes repeatedly, or who shares an address
 with an abuser, waits at most 10 s per attempt (one token per 10 s) and gets 30 attempts
