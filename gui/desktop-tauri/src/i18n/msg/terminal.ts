@@ -16,6 +16,8 @@ export const TERMINAL: Messages = {
   "terminal.more": { zh: "更多：复制全部、字体大小", en: "More: copy everything, text size" },
   "terminal.n": { zh: "终端 {n}", en: "Terminal {n}" },
   "terminal.name": { zh: "终端", en: "Terminal" },
+  "terminal.not_in_this_kernel": { zh: "这台内核没有终端功能", en: "This kernel has no terminals" },
+  "terminal.not_in_this_kernel_hint": { zh: "你打开的这台内核没有挂载终端接口，等下去也不会出现；换一台更新的内核就能开终端。", en: "The kernel this window talks to does not mount the terminal routes, so waiting brings nothing. A newer kernel has them." },
   "terminal.not_the_models": { zh: "这是你自己的终端：以你的身份运行，不经过模型的权限和沙盒。模型看不到这里，除非你把内容发给它。", en: "This is your own terminal: it runs as you, outside the model's permissions and sandbox. The model cannot see it unless you send it something." },
   "terminal.on_host": { zh: "在 {host} 上", en: "On {host}" },
   "terminal.open": { zh: "打开终端", en: "Open the terminal" },

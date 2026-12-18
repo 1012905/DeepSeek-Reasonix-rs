@@ -96,6 +96,8 @@ export const WORKBENCH: Messages = {
   "workbench.pushing": { zh: "正在推送…", en: "Pushing…" },
   "workbench.read": { zh: "阅读", en: "Read" },
   "workbench.read_only_from_a_folder": { zh: "只读 · 来自你授权的文件夹", en: "Read-only · from a folder you granted" },
+  "workbench.files_not_in_this_kernel": { zh: "这台内核不提供工作区文件清单", en: "This kernel does not list the workspace's files" },
+  "workbench.files_not_in_this_kernel_hint": { zh: "文件树要读的接口在这台内核上不存在，所以这里没有目录可列；重试也不会有别的回答。", en: "The endpoint the tree reads is not mounted on this kernel, so there is no listing to draw and retrying cannot change the answer." },
   "workbench.reading_folders": { zh: "正在读取文件夹…", en: "Reading folders…" },
   "workbench.reading_history_summaries": { zh: "正在读取历史摘要…", en: "Reading history summaries…" },
   "workbench.reading_the_staged_changes_and": { zh: "读取暂存区，起草提交说明…", en: "Reading the staged changes and drafting a message…" },

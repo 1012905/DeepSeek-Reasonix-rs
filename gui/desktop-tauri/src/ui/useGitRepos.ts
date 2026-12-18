@@ -1,6 +1,6 @@
 import { computed, onScopeDispose, ref, toValue, watch, type ComputedRef, type MaybeRefOrGetter } from "vue";
 import { reason } from "../i18n/kernel";
-import { HttpError } from "../port/http_error";
+import { noRoute } from "../port/http_error";
 import type { AgentPort } from "../port/port";
 import type { GitRepoRow } from "../port/workspace";
 
@@ -17,7 +17,6 @@ export interface GitRepoList {
 // refusal code. That is a version, not a fault, and it keeps every older answer
 // working as it did: the workspace is one repository.
 const OLD_KERNEL: GitRepoRow[] = [{ dir: "", name: "", branch: "", detached: false }];
-const noRoute = (e: unknown) => e instanceof HttpError && (e.status === 404 || e.status === 501) && !e.reason?.code;
 
 // The workspace's repositories as the kernel lists them: itself when it is one,
 // otherwise those found below it. Read when the pane opens and whenever `again`

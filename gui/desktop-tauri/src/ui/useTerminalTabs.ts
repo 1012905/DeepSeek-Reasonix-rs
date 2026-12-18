@@ -2,6 +2,7 @@ import { computed, ref, shallowRef, toValue, watch, type MaybeRefOrGetter } from
 import { t } from "../i18n";
 import { reason } from "../i18n/kernel";
 import { host } from "../port/host";
+import { noRoute } from "../port/http_error";
 import type { AgentPort } from "../port/port";
 import type { ShellChoice, TerminalInfo } from "../port/terminal";
 import { openPage } from "./browser_open";
@@ -32,12 +33,20 @@ export function useTerminalTabs({ port, shown, pick, setDismissed, onExternal, o
   const list = ref<TerminalInfo[]>([]);
   const shells = ref<ShellChoice[]>([]);
   const commands = ref<Record<string, string>>({});
+  // Set when the kernel answers the list with no route at all. It is a fact
+  // about this kernel, not a hiccup: it will not grow the endpoint while the
+  // window stays open, so the pane says so and the poll stops rather than
+  // asking every two seconds for an answer that cannot arrive.
+  const absent = ref(false);
   let changed = 0;
 
   watch([() => toValue(port), () => toValue(shown)], (_v, _was, onCleanup) => {
     if (!toValue(shown)) return;
     const agent = toValue(port);
     let live = true;
+    let timer = 0;
+    absent.value = false;
+    const stop = () => { if (timer) { window.clearInterval(timer); timer = 0; } };
     const read = () => {
       const since = changed;
       agent.terminals().then((next) => {
@@ -46,11 +55,19 @@ export function useTerminalTabs({ port, shown, pick, setDismissed, onExternal, o
         // component another render, and the poll runs for as long as the panel.
         if (JSON.stringify(list.value) === JSON.stringify(next)) return;
         list.value = next;
-      }, () => {});
+      }, (e) => {
+        // A route this kernel does not have: settle on the honest state and
+        // stop asking. Anything else keeps polling exactly as it did, because
+        // a kernel that has the route can answer the next time round.
+        if (!live || !noRoute(e)) return;
+        absent.value = true;
+        list.value = [];
+        stop();
+      });
     };
     read();
-    const timer = window.setInterval(read, POLL_MS);
-    onCleanup(() => { live = false; window.clearInterval(timer); });
+    timer = window.setInterval(read, POLL_MS);
+    onCleanup(() => { live = false; stop(); });
   }, { immediate: true });
 
   const loadShells = () => { toValue(port).terminalShells().then((next) => { shells.value = next; }, () => {}); };
@@ -64,6 +81,7 @@ export function useTerminalTabs({ port, shown, pick, setDismissed, onExternal, o
   };
 
   const open = async (kind = lastShell()) => {
+    if (absent.value) return onError(t("terminal.not_in_this_kernel"));
     try {
       const info = await toValue(port).openTerminal(kind, 0, 0);
       add(info);
@@ -119,5 +137,5 @@ export function useTerminalTabs({ port, shown, pick, setDismissed, onExternal, o
     name: info.busy && commands.value[info.id] ? commands.value[info.id] : list.value.length === 1 ? t("terminal.name") : t("terminal.n", { n: i + 1 }),
   })));
 
-  return { terminals: list, tabs, shells, loadShells, open, restart, openUrl, submitted, asking, cancelAsk, confirmAsk, guard };
+  return { terminals: list, absent, tabs, shells, loadShells, open, restart, openUrl, submitted, asking, cancelAsk, confirmAsk, guard };
 }

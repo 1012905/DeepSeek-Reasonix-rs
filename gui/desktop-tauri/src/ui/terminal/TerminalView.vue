@@ -124,7 +124,14 @@ const close = (tabIds: string[]) => {
     </header>
     <div class="terminal-body">
       <WorkbenchState
-        v-if="tabs.length === 0"
+        v-if="hook.absent.value"
+        icon="terminal"
+        :alert="true"
+        :title="t('terminal.not_in_this_kernel')"
+        :detail="t('terminal.not_in_this_kernel_hint')"
+      />
+      <WorkbenchState
+        v-else-if="tabs.length === 0"
         icon="terminal"
         :title="t('terminal.open')"
         :detail="t('terminal.launch_hint')"

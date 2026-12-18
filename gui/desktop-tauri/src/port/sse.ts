@@ -3,6 +3,7 @@ import { PLAN_ACTIONS, type PlanAction } from "./session";
 import type { AgentPort, ChipCall, CompactionSettings, Completion, UpdateProgress, StudioLogs, VersionHub, VersionNotes, ApprovalMode, ApprovalVerdict, Checkpoint, RewindPlan, RewindResult, RewindUndo, RewindScope, HistoryMessage, HostTodo, BrowserTab, ModelEntry, Preset, ProviderSetup, RoleAssignments, RoleOverride, SessionEntry, SessionStatus, WalletReading, MemoryCatalog, MemoryEdit, MemoryEntry, UsageQuery, UsageReport, UploadReport, Queue, Queued, NotifyPrefs, TrayPrefs, WorkspaceInfo } from "./port";
 import type { MemoryProactive, MemorySuggestion } from "./memory";
 import { HttpError, type CommitProposal, type CommitRequest, type CommitResult, type WorkspaceFile, type WorkspaceFiles } from "./port";
+import { noRoute } from "./http_error";
 import { SseTerminal } from "./sse_terminal";
 import type { StoragePlan, StorageQuery, StorageState } from "./storage";
 import type { ConfigImportPlan, ConfigImportResult, ConfigImportSources } from "./config_import";
@@ -354,10 +355,18 @@ export class SsePort extends SseTerminal implements AgentPort {
   }
 
   // 404 is "this kernel has no window", which is a fact about the host and not
-  // a failure: the panel draws nothing rather than an error.
+  // a failure: the panel draws nothing rather than an error. Only an answer with
+  // no refusal code counts that way — a route the kernel mounted and refused
+  // with `request.not_found` is a fault, and the caller has to see it.
   private async notifyCall(res: Response): Promise<NotifyPrefs | null> {
-    if (res.status === 404) return null;
-    if (!res.ok) await SsePort.fail("/notifications", res);
+    if (!res.ok) {
+      try {
+        await SsePort.fail("/notifications", res);
+      } catch (e) {
+        if (!noRoute(e)) throw e;
+        return null;
+      }
+    }
     return (await res.json()) as NotifyPrefs;
   }
 
