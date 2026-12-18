@@ -196,10 +196,12 @@ export function denyVerdict(records) {
   const cells = summary ? Object.values(summary.fields) : [];
   const errors = cells.reduce((sum, cell) => sum + (cell.errors || 0), 0);
   const warnings = cells.reduce((sum, cell) => sum + (cell.warnings || 0), 0);
-  return { summary: summary ? summary.fields : null, count: Math.max(keys.size, errors), warnings };
+  // The distinct advisory id is the finding; the summary's error count also
+  // rises when one advisory reaches the graph through several crates.
+  return { summary: summary ? summary.fields : null, count: keys.size || errors, warnings };
 }
 
-function cargoDenySection(id, title, run, root, rel, lockRel, db) {
+export function cargoDenySection(id, title, run, root, rel, lockRel, db, hash = sha256) {
   const version = toolVersion(run, "cargo", ["deny", "--version"]);
   if (!version) return unavailable(id, title, "cargo-deny is not installed, so this graph was never examined");
   if (!rel) return notApplicable(id, title, "no deny.toml is tracked, so cargo-deny has no rules to apply");
@@ -209,11 +211,11 @@ function cargoDenySection(id, title, run, root, rel, lockRel, db) {
   if (!pristine(run, root, lockRel)) {
     return unavailable(id, title, `${lockRel} is untracked or differs from the index: a run here would describe bytes that are not committed`);
   }
-  const before = sha256(run, root, lockRel);
+  const before = hash(run, root, lockRel);
   const result = run("cargo", ["deny", "-f", "json", "check", "all"], { cwd: path.join(root, path.posix.dirname(lockRel)) });
   if (result.status === null) return unavailable(id, title, `cargo deny could not start: ${tail(result.stderr)}`);
   const records = jsonLines(result.stderr);
-  const after = sha256(run, root, lockRel);
+  const after = hash(run, root, lockRel);
   const lines = [
     `Ran in \`${path.posix.dirname(lockRel) || "."}\` against \`${lockRel}\`.`,
     `cargo-deny finds \`${rel}\` by walking up from the crate; no \`--manifest-path\` exists.`,
@@ -250,7 +252,7 @@ export function auditVerdict(parsed) {
   return { severities, advisories: [...byId.values()], count: byId.size || total };
 }
 
-function npmAuditSection(id, title, run, root, desktop, desktopLock) {
+export function npmAuditSection(id, title, run, root, desktop, desktopLock) {
   if (!desktopLock) return unavailable(id, title, `no tracked lockfile under ${desktop}`);
   const manager = toolVersion(run, "pnpm", ["--version"])
     ? "pnpm"
@@ -314,7 +316,7 @@ export function foreignLockfiles(entries, read) {
   return rows;
 }
 
-function registryOriginSection(id, title, entries, read) {
+export function registryOriginSection(id, title, entries, read) {
   const rows = foreignLockfiles(entries, read);
   if (!rows.length) return section(id, title, CLEAN, ["Every tracked npm lockfile resolves to a first-party registry."]);
   const firstParty = rows.filter((row) => !row.path.startsWith(MIRRORED_PREFIX)).length;
@@ -375,7 +377,7 @@ export function codeqlInventory(run, repository) {
   return { state: FINDINGS, count: alerts.length, severities, refs };
 }
 
-function codeqlSection(id, title, run, entries, read, repository) {
+export function codeqlSection(id, title, run, entries, read, repository) {
   const workflow = resolveTracked(entries, ".github/workflows/codeql.yml");
   if (!workflow) {
     return notApplicable(id, title, "no codeql.yml is tracked: CodeQL is not configured in this repository");
@@ -458,7 +460,7 @@ export function dependabotCoverage(entries, read) {
   return { floated, owned, unowned, mirrored };
 }
 
-function dependabotSection(id, title, run, entries, read, repository) {
+export function dependabotSection(id, title, run, entries, read, repository) {
   const coverage = dependabotCoverage(entries, read);
   if (!coverage) return unavailable(id, title, "no .github/dependabot.yml is tracked, so no manifest is floated");
   const lines = [
@@ -528,7 +530,7 @@ export function alwaysGreenJobs(entries, read) {
   return hits;
 }
 
-function stubSection(id, title, entries, read) {
+export function stubSection(id, title, entries, read) {
   const hits = alwaysGreenJobs(entries, read);
   if (!hits.length) return section(id, title, CLEAN, ["No tracked workflow job runs a step that invokes no tool."]);
   const lines = [`${hits.length} job(s) execute nothing but \`echo\`, so they are green whatever the state of the tree.`];
@@ -674,20 +676,20 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   const now = new Date();
   const meta = collectMeta(env, run, root, now);
   const markdown = renderReport(buildSections(env, run, root, meta), meta);
+  if (env.SECURITY_REPORT_DRIFT) {
+    const committed = readFileSync(path.resolve(root, env.SECURITY_REPORT_DRIFT), "utf8").replace(/\r\n/g, "\n");
+    if (stripRunRecord(committed) !== stripRunRecord(markdown)) {
+      console.error("::error::the committed posture report no longer matches a fresh run; regenerate it");
+      return 1;
+    }
+    console.log("security-report: the committed document matches a fresh run apart from the run record");
+    return 0;
+  }
   if (argv[0] === "--stdout") {
     process.stdout.write(markdown);
     return 0;
   }
   const output = path.resolve(root, argv[0] || path.join("docs", "SECURITY_POSTURE.md"));
-  if (env.SECURITY_REPORT_DRIFT) {
-    const committed = readFileSync(env.SECURITY_REPORT_DRIFT, "utf8").replace(/\r\n/g, "\n");
-    if (stripRunRecord(committed) !== stripRunRecord(markdown)) {
-      console.error("::error::the committed posture report no longer matches a fresh run; regenerate it");
-      return 1;
-    }
-    console.log("security-report: committed document matches a fresh run apart from the run record");
-    return 0;
-  }
   writeFileSync(output, markdown);
   const counts = SECTIONS.map((expected) => expected.id).length;
   console.log(`Wrote ${path.relative(root, output) || output}: ${counts} sections rendered from a real run`);
