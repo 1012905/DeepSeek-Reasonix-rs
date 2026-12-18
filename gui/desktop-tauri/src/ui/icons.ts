@@ -26,9 +26,13 @@ const LABEL: Record<string, string> = {
   await_user: "Await", conclude_blocked: "Blocked", conclude_no_changes: "No Changes",
 };
 
+// Each value is a key runLabelFor hands to t(), so it has to be a key. These
+// were Chinese source text left over from the move to i18n/msg: the English
+// dictionary never saw them, so an English window drew the tool row in Chinese
+// for seven of the eight categories while a call ran.
 const RUNNING: Record<string, string> = {
-  plan: "正在写计划…", read: "common.loading", net: "正在联网…", deleg: "正在派活…",
-  bash: "正在执行…", write: "正在改写…", mem: "正在写入记忆…", mcp: "正在调 MCP…",
+  plan: "chat.planning", read: "common.loading", net: "chat.on_the_web", deleg: "chat.delegating",
+  bash: "chat.running", write: "chat.editing", mem: "chat.writing_to_memory", mcp: "chat.calling_mcp",
 };
 
 // The name slot is a word a person reads, never an identifier: the spec renders
