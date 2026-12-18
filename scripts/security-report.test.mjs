@@ -246,11 +246,9 @@ test("an unreachable code API distinguishes could-not-ask from no-protection", (
 });
 
 test("CodeQL severities sort by count while refs keep first-seen order", () => {
-  // Two orderings the report publishes for the same alert list: severities are
-  // sorted count-descending, refs stay in insertion order. They disagree here —
-  // high is seen last yet leads, release is seen first and stays first. So a
-  // mutation that randomises or re-sorts either column flips a line, and this
-  // single assertion catches both.
+  // Two orderings the report publishes: severities sort count-descending, refs
+  // stay in insertion order. They disagree (high is seen last yet leads), so a
+  // mutation that re-sorts or randomises either column flips an assertion here.
   const alerts = [
     { rule: { security_severity_level: "low" }, most_recent_instance: { ref: "refs/heads/release" } },
     { rule: { security_severity_level: "moderate" }, most_recent_instance: { ref: "refs/heads/release" } },
@@ -339,6 +337,26 @@ test("an audit body without a vulnerabilities map is unavailable, not zero findi
   assert.equal(result.state, UNAVAILABLE, `a shape change gave ${result.state}`);
   assert.match(result.lines.join(" "), /metadata\.vulnerabilities/);
   assert.ok(!result.lines.join(" ").includes("nothing against this graph"), "an unreadable body must not read as an empty one");
+});
+
+test("the npm section names the client and version that produced the verdict", () => {
+  // The doc used to claim only "pnpm", hiding that this host ran pnpm 12.10.1
+  // while CI installs pnpm 10 — different audit shapes. Name the exact client.
+  const clean = runner([
+    [/^pnpm --version/, { status: 0, stdout: "12.10.1", stderr: "" }],
+    [/^pnpm audit/, { status: 0, stdout: JSON.stringify({ advisories: {}, metadata: { vulnerabilities: { info: 0, low: 0, moderate: 0, high: 0, critical: 0 } } }), stderr: "" }],
+  ]);
+  const result = npmAuditSection("npm-advisory-desktop", "t", clean, "/repo", "gui/desktop-tauri", "gui/desktop-tauri/pnpm-lock.yaml");
+  assert.equal(result.state, CLEAN);
+  assert.match(result.lines[0], /Ran `pnpm 12\.10\.1 audit --json`/, "the verdict line must carry the client version");
+
+  const issuesOnly = runner([
+    [/^pnpm --version/, { status: 0, stdout: "10.0.0", stderr: "" }],
+    [/^pnpm audit/, { status: 0, stdout: JSON.stringify({ issues: { zod: { severity: "high" } }, metadata: { dependencies: {} } }), stderr: "" }],
+  ]);
+  const refused = npmAuditSection("npm-advisory-desktop", "t", issuesOnly, "/repo", "gui/desktop-tauri", "lock");
+  assert.equal(refused.state, UNAVAILABLE, `the pnpm issues-only shape must not certify clean, saw ${refused.state}`);
+  assert.match(refused.lines.join(" "), /pnpm 10\.0\.0 audit exited 0 without a metadata\.vulnerabilities map/);
 });
 
 test("the npm report shape counts severity levels once and says what it counted", () => {
@@ -487,10 +505,9 @@ jobs:
 });
 
 test("the always-green detector only fires on a job that has a run step", () => {
-  // A `needs`-only gate job carries no `run:` block, so its runs array is empty
-  // and `[].every(...)` is vacuously true. Without the `runs.length > 0` guard
-  // that gate is reported as a retired stub, inventing a finding that misleads
-  // a reader hunting for a real always-green required context.
+  // A `needs`-only gate job carries no `run:` block, so `[].every(...)` is
+  // vacuously true and it is reported as a retired stub. The `runs.length > 0`
+  // guard is what stops that invented finding; deleting it turns this test red.
   const workflow = `name: CI
 on: push
 jobs:

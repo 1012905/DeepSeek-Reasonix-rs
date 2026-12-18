@@ -155,10 +155,9 @@ function sha256(run, root, rel) {
   }
 }
 
-// Pristine means tracked and byte-equal to HEAD after git's own filters: the
-// worktree-vs-HEAD diff is non-zero for a staged change too, so an edit that is
-// in the index but not yet committed still fails the check. Comparing to the
-// index alone would let that pass, describing bytes no commit ever produced.
+// Pristine means tracked and byte-equal to HEAD after git's own filters. The
+// worktree-vs-HEAD diff is non-zero for a staged-but-uncommitted change too, so
+// bytes no commit ever produced can never be certified clean (an index diff can).
 function pristine(run, root, rel) {
   if (!rel) return false;
   if (run("git", ["ls-files", "--error-unmatch", rel], { cwd: root }).status !== 0) return false;
@@ -281,12 +280,14 @@ export function auditVerdict(parsed) {
 
 export function npmAuditSection(id, title, run, root, desktop, desktopLock) {
   if (!desktopLock) return unavailable(id, title, `no tracked lockfile under ${desktop}`);
-  const manager = toolVersion(run, "pnpm", ["--version"])
-    ? "pnpm"
-    : toolVersion(run, "npm", ["--version"])
-      ? "npm"
-      : null;
+  const pnpmVersion = toolVersion(run, "pnpm", ["--version"]);
+  const npmVersion = pnpmVersion ? null : toolVersion(run, "npm", ["--version"]);
+  const manager = pnpmVersion ? "pnpm" : npmVersion ? "npm" : null;
   if (!manager) return unavailable(id, title, "neither pnpm nor npm could be run from this host, so the npm graph was never examined");
+  // The audit's shape is version-specific: this host ran one pnpm, CI installs
+  // another, so the section names the exact client and version behind the verdict
+  // rather than letting a reader assume the shape was the one they know.
+  const client = `${manager} ${pnpmVersion || npmVersion}`;
   const result = run(manager, ["audit", "--json"], { cwd: path.join(root, desktop) });
   let parsed = null;
   try {
@@ -299,18 +300,18 @@ export function npmAuditSection(id, title, run, root, desktop, desktopLock) {
   // graph, which is not the same fact as an empty one.
   const reported = parsed && parsed.metadata && parsed.metadata.vulnerabilities;
   if (typeof reported !== "object" || reported === null) {
-    return unavailable(id, title, `${manager} audit exited ${result.status} without a metadata.vulnerabilities map, so nothing was verified`, [
+    return unavailable(id, title, `${client} audit exited ${result.status} without a metadata.vulnerabilities map, so nothing was verified`, [
       `stderr tail: ${tail(result.stderr)}`,
     ]);
   }
   const verdict = auditVerdict(parsed);
-  const lines = [`Ran \`${manager} audit --json\` in \`${desktop}\` against \`${desktopLock}\`.`];
+  const lines = [`Ran \`${client} audit --json\` in \`${desktop}\` against \`${desktopLock}\`.`];
   for (const level of NPM_LEVELS) {
     if (verdict.severities[level]) lines.push(`${level}: ${verdict.severities[level]}`);
   }
   if (!verdict.count) {
     if (result.status !== 0) {
-      return unavailable(id, title, `${manager} audit exited ${result.status} while reporting no advisory, so the run never certified this graph`, [
+      return unavailable(id, title, `${client} audit exited ${result.status} while reporting no advisory, so the run never certified this graph`, [
         ...lines,
         `stderr tail: ${tail(result.stderr)}`,
       ]);
