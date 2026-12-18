@@ -21,9 +21,9 @@ import { fileURLToPath } from "node:url";
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
 
-const manifestRs = read("../core/crates/serve/src/updater/manifest.rs");
-const indexRs = read("../core/crates/serve/src/updater/index.rs");
-const transportRs = read("../core/crates/serve/src/updater/transport.rs");
+const manifestRs = read("../Core/crates/serve/src/updater/manifest.rs");
+const indexRs = read("../Core/crates/serve/src/updater/index.rs");
+const transportRs = read("../Core/crates/serve/src/updater/transport.rs");
 const channelScriptPath = fileURLToPath(new URL("../scripts/studio-update-channel.sh", import.meta.url));
 const channelScript = read("../scripts/studio-update-channel.sh");
 const indexScript = read("../scripts/studio-versions-index.sh");
