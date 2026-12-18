@@ -143,12 +143,31 @@ An artifact is trusted only after all of these hold:
 1. **SHA-256** matches the digest recorded in the catalog. A mismatch
    refuses the install.
 2. **minisign signature** verifies against the release public key embedded
-   in the client. A missing signature, a wrong key id, a tampered artifact,
-   or a bad signature all refuse the install. The HashEdDSA prehash
-   algorithm is not supported and is refused rather than faked.
-3. **Size** is bounded: the catalog's size claim is enforced, and a hard
+   in the client. Each leg refuses the install on its own:
+   - The artifact leg is Ed25519 over the downloaded bytes.
+   - The global leg is Ed25519 over the artifact signature followed by the
+     trusted comment **without** its `trusted comment: ` label. Leaving the
+     label on was the bug that made every published release unverifiable.
+   - A wrong key id is refused before either leg runs, so a rotation that
+     updates one constant and not the other fails closed.
+   - Both legs are pinned against a signature a real `minisign` produced,
+     committed under `Core/crates/serve/testdata/minisig/`; the release job
+     runs that fixture, so our verifier cannot drift from minisign and stay
+     green.
+3. **The signature names this artifact.** The trusted comment carries
+   `file:<basename>`, and the install refuses a signature recorded for any
+   other name, so one release's signature cannot stand in for a different
+   asset. A comment with no `file:` field is refused too; the release signer
+   always writes one.
+4. The **HashEdDSA** prehash algorithm is refused rather than faked, and
+   that is where a published release stops today. `minisign -S` without
+   `-H` defaults to the BLAKE2b prehash path, so every committed release
+   signature carries algorithm `4445`, which this verifier does not
+   implement. Fail-closed: the artifact is never installed. The work is
+   marked by `published_release_signatures_are_refused_by_the_algorithm_gate`.
+5. **Size** is bounded: the catalog's size claim is enforced, and a hard
    cap stops oversized downloads regardless of what the catalog says.
-4. The download honors a stall timeout and a cancel flag; a cancelled move
+6. The download honors a stall timeout and a cancel flag; a cancelled move
    removes whatever it staged, leaving no half package behind.
 
 There is no bypass for a failed signature check. The minisign **private**
