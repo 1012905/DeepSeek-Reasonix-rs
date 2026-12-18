@@ -2,6 +2,26 @@
 
 use crate::support::*;
 
+/// 行命中各自的格子内容：整帧文本混着右侧信息栏的「Memory」「CPU」，
+/// 在里面找一个字母永远是真，标记画没画必须只看树那一列
+fn row_cells(frame: &Frame) -> Vec<String> {
+    let snapshot = frame.snapshot();
+    frame
+        .hits()
+        .iter()
+        .filter(|hit| hit.id.starts_with("files:1:row:"))
+        .filter_map(|hit| {
+            let line = snapshot.row(hit.rect.y)?;
+            Some(
+                line.chars()
+                    .skip(usize::from(hit.rect.x))
+                    .take(usize::from(hit.rect.width))
+                    .collect::<String>(),
+            )
+        })
+        .collect()
+}
+
 fn tree() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("temp dir");
     std::fs::create_dir(dir.path().join("src")).unwrap();
@@ -315,8 +335,16 @@ fn git_marks_are_painted_and_ctrl_z_shows_only_changes() {
     let frame = render(&mut ui, &shell, 200, 30, 200);
     let snapshot = frame.snapshot();
     let text = snapshot.text();
-    assert!(text.contains("M"), "已跟踪文件标 M:\n{text}");
-    assert!(text.contains("U"), "未跟踪文件标 U:\n{text}");
+    let cells = row_cells(&frame);
+    let cell_with = |needle: &str| cells.iter().find(|cell| cell.contains(needle));
+    assert!(
+        cell_with("a.txt").is_some_and(|cell| cell.contains('M')),
+        "已跟踪文件标 M:\n{cells:?}"
+    );
+    assert!(
+        cell_with("c.txt").is_some_and(|cell| cell.contains('U')),
+        "未跟踪文件标 U:\n{cells:?}"
+    );
     let root_name = dir
         .path()
         .file_name()
@@ -347,8 +375,16 @@ fn git_marks_are_painted_and_ctrl_z_shows_only_changes() {
     press(&mut ui, &shell, Effect::Action(Action::FilesToggleChanged));
     let frame = render(&mut ui, &shell, 200, 30, 300);
     let text = frame.snapshot().text();
-    assert!(text.contains("a.txt") && text.contains("c.txt"), "{text}");
-    assert!(!text.contains("b.txt"), "只看改动不画未改动文件:\n{text}");
+    let cells = row_cells(&frame);
+    assert!(
+        cells.iter().any(|cell| cell.contains("a.txt"))
+            && cells.iter().any(|cell| cell.contains("c.txt")),
+        "只看改动画两条改动:\n{cells:?}"
+    );
+    assert!(
+        !cells.iter().any(|cell| cell.contains("b.txt")),
+        "只看改动不画未改动文件:\n{cells:?}"
+    );
     assert!(text.contains("只看改动"));
 }
 
