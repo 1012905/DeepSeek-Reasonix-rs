@@ -198,20 +198,25 @@ cd DeepSeek-Reasonix-rs
 
 #### CLI
 
-CLI 构建需要 **Go 1.25+**。模块固定了 `toolchain`，保持 `GOTOOLCHAIN=auto`
-即可让 Go 自动下载对应工具链，也可以手动安装。
+CLI 是 `Core/apps/reasonix` 里的 Rust 二进制，构建需要 `rust-toolchain.toml`
+固定的 **Rust 1.99.1**（`rustup` 在首次构建时自动下载它）。
 
 ```sh
-make build      # -> bin/reasonix-rs(.exe)
-make cross      # -> dist/（darwin|linux|windows × amd64|arm64）
+cargo install --path Core/apps/reasonix   # -> reasonix-rs(.exe)
+cargo build -p reasonix-studio-host --release
 ```
+
+安装后 `reasonix-rs serve` 启动 loopback HTTP/SSE 后端；`reasonix-rs` 不带参数
+进入交互式会话，子命令见[下文](#快速开始)。
 
 #### Studio
 
-Studio 的前端还需要 **Node 24+ 与 pnpm 10**（`npm install -g pnpm@10`）。
+Studio 是 `GUI/desktop-tauri/` 里的 Tauri + Vue 桌面应用，有自己的 npm 根；
+需要 **Node 24+ 与 pnpm 10**（`npm install -g pnpm@10`）以及稳定版 Rust 工具链。
 
 ```sh
-make studio
+pnpm -C GUI/desktop-tauri tauri dev   # 构建并启动应用（等价于 make studio）
+pnpm -C GUI/desktop-tauri test        # 前端构建 + vitest wire 对齐见证
 ```
 
 各平台的 webview 依赖和 Linux 构建标签见 [Studio 构建指南](./README.md#studio)。
