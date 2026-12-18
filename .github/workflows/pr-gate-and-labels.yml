@@ -60,10 +60,11 @@ jobs:
         with:
           sync-labels: false
 
-  # Contributors (especially from forks) can't set labels themselves — that
-  # needs triage rights. A PR's version line is fully determined by its base
-  # branch, so this reads base.ref and applies v1/v2/v3 on their behalf, the
-  # same three lines the issue forms label.
+  # Which release line a pull request belongs to is decided by the branch it
+  # targets, not by whoever opened it, so this reads base.ref and applies that
+  # line's label from CI — an author without triage rights could not set it
+  # even knowing the answer. The guard above confines the job to same-repo
+  # pull requests; a fork's run would hold a read-only token regardless.
   version-label:
     if: github.event.action != 'synchronize' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
