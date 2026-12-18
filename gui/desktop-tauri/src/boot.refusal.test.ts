@@ -60,4 +60,16 @@ describe("the entry's refusal screen", () => {
     // The refusal stays on screen: the form alone does not say why it appeared.
     expect(root.textContent).toContain(say("kernel.this_device_is_not_paired"));
   });
+
+  it("names the address instead of the pairing form when the origin was refused", async () => {
+    const { root, say } = await shown(403, "device.origin_rejected");
+    expect(root.querySelector(CODE_FIELD), "pairing cannot succeed from a refused origin").toBeNull();
+    expect(root.textContent).toContain(say("kernel.the_request_came_from_another"));
+  });
+
+  it("says the host is wrong rather than offering a code for a host that is not it", async () => {
+    const { root, say } = await shown(403, "device.host_rejected");
+    expect(root.querySelector(CODE_FIELD)).toBeNull();
+    expect(root.textContent).toContain(say("kernel.this_address_is_not_the"));
+  });
 });

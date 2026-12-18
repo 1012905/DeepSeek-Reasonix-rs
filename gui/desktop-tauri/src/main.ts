@@ -27,9 +27,10 @@ async function pick(): Promise<HubPort | typeof PAIRING> {
     // pane closed, which is when a reload has to find the kernel again.
     const res = await fetch("/runtimes", { credentials: "same-origin" });
     if (res.ok && (res.headers.get("content-type") ?? "").includes("json")) return new SseHub();
-    // A kernel that answered and refused: a phone that is not paired, or no
-    // longer is. Its code says which, and "cannot reach" would say neither.
-    if (res.status === 401) {
+    // A kernel that answered and refused: a phone that is not paired, a page it
+    // will not speak for, an address that is not the one it shares. Any of
+    // them is said by its code, and "cannot reach" would say none of them.
+    if (!res.ok) {
       const body = (await res.json().catch(() => null)) as { code?: string; error?: string } | null;
       if (body?.code) throw new HttpError(res.status, body.error ?? "", body);
     }
