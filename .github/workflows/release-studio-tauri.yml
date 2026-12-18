@@ -315,6 +315,7 @@ jobs:
       - name: Render version notes
         env:
           GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: node scripts/studio-release-notes.mjs "release-notes/studio/${VERSION#v}.md" "$RUNNER_TEMP/version-notes.md"
 
       - name: Generate and validate the update catalog (latest.json)

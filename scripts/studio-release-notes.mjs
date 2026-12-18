@@ -33,6 +33,13 @@ export function renderStudioNotes(markdown, credits) {
   return `${first}\n\n${chinese}\n\n---\n\n${body.slice(at)}\n\n${english}\n`;
 }
 
+// Credits follow the repository being released: the GraphQL lookup and the owner
+// exclusion both derive from it, so a number that only exists here is credited
+// here. Unset, both keep the retired default, which is what a local preview wants.
+export function notesRefLookup(env = process.env, overrides = {}) {
+  return githubRefLookup({ repository: env.GITHUB_REPOSITORY, token: tokenFromEnvironment(env), ...overrides });
+}
+
 async function main() {
   const [input, output] = process.argv.slice(2);
   if (!input || !output) throw new Error("usage: studio-release-notes.mjs <notes.md> <output.md>");
@@ -41,7 +48,7 @@ async function main() {
   let credits = new Map();
   let failures = [];
   if (refs.length) {
-    const lookup = githubRefLookup({ token: tokenFromEnvironment() });
+    const lookup = notesRefLookup();
     let warnings;
     ({ credits, failures, warnings } = await resolveCredits(refs, lookup));
     reportWarnings(warnings);
