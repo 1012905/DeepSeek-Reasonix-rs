@@ -119,11 +119,41 @@ impl Harness {
             let _ = self.collect_until("LAB_DONE", Duration::from_secs(10));
         }
         let status = self.child.0.wait().expect("wait terminal-lab");
+        // 退出时的收尾块排在 LAB_DONE 之后，不等它到就返回，断言会随机漏判
+        self.drain_to_eof(Duration::from_secs(5));
         (self.output, status)
     }
 
     fn wait_exit(&mut self) -> portable_pty::ExitStatus {
         self.child.0.wait().expect("wait terminal-lab")
+    }
+
+    /// 退出后把管道读到关断为止，上限只是兜底
+    fn drain_to_eof(&mut self, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            match self.receiver.recv_timeout(Duration::from_millis(50)) {
+                Ok(chunk) => self.output.push_str(&String::from_utf8_lossy(&chunk)),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            }
+        }
+    }
+
+    /// marker 之后到关断为止继续收，命中任一 needle 即算到达：收尾块的各个
+    /// 片段常和最后一个 marker 分在两个 chunk 里，不等它们就断言会随机漏判，
+    /// 而宿主也可能吃掉其中一条（ConPTY 吞 `?9001l`），所以要等「任一条到」
+    fn collect_any_until(&mut self, needles: &[&str], timeout: Duration) -> bool {
+        let arrived = |output: &str| needles.iter().any(|needle| output.contains(needle));
+        let deadline = Instant::now() + timeout;
+        while !arrived(&self.output) && Instant::now() < deadline {
+            match self.receiver.recv_timeout(Duration::from_millis(50)) {
+                Ok(chunk) => self.output.push_str(&String::from_utf8_lossy(&chunk)),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            }
+        }
+        arrived(&self.output)
     }
 }
 
@@ -313,7 +343,7 @@ fn panic_restores_terminal() {
         "panic lab exited successfully: {status:?}"
     );
     assert!(
-        harness.output.contains("?9001l") || harness.output.contains("?25h"),
+        harness.collect_any_until(&["?9001l", "?25h"], Duration::from_secs(10)),
         "panic did not restore the terminal: {:?}",
         harness.output
     );
