@@ -7,15 +7,18 @@ name: PR gate and labels
 # actions/labeler reads the diff file list without checking anything out, and
 # the version label reads only the base ref.
 #
-# This used to trigger on `pull_request_target`, which is the event that makes
-# a write token available on fork pull requests. GitHub's default Actions
-# policy blocks that event on public repositories, so every one of this
-# workflow's 899 runs ended in `startup_failure` with no jobs and no log: the
-# gate never closed a PR, and no PR ever got a label. `pull_request` runs by
-# default and carries the same payload, and the two things it gives up are
-# already covered elsewhere — an unrecognized first-time contributor on a fork
-# is stopped by GitHub's own "approve and run" step before any workflow code
-# executes, and a fork's read-only token could not have closed the PR anyway.
+# This used to trigger on `pull_request_target`, the event that makes a write
+# token available on fork pull requests. It ran jobs for the first 318 runs of
+# this workflow, 2026-11-14 to 2026-12-02. GitHub's default Actions policy
+# blocks that event on public repositories, and from run 319 (2026-12-02) on
+# every `pull_request_target` run ended in `startup_failure` with no jobs, no
+# log and no check-run: after that date the gate judged no PR and labelled no
+# PR. Nothing announced the stop, and no commit touched this file near the day
+# it went quiet. `pull_request` runs by default and carries the same payload;
+# the two things it gives up are covered elsewhere: GitHub's own "approve and
+# run" step stops an unrecognized first-time contributor on a fork before any
+# workflow code executes, and a fork's read-only token could not have closed
+# the PR anyway.
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited]

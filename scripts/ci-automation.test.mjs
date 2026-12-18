@@ -26,7 +26,8 @@ const flattened = (text) => text.replace(/[\s"'`\\]/g, "");
 test("the PR automation gates every job to the event types each behavior owns", () => {
   const text = workflow("pr-gate-and-labels");
   // `pull_request_target` is blocked by GitHub's default policy on public
-  // repositories, which is why this workflow ran zero jobs for 899 runs.
+  // repositories, which is why every run of it from run 319 (2026-12-02) on
+  // produced zero jobs — the 318 runs before that date did run.
   assert.match(text, /^on:\n {2}pull_request:\n {4}types: \[opened, synchronize, reopened, edited\]/m);
   // The retired event may be named in prose — explaining the dead runs is the
   // point of the comment — but must never appear as a trigger key.
