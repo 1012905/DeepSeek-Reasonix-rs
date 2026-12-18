@@ -11,7 +11,7 @@ name: Deploy remote worker
 #     branches: [main]
 #     paths:
 #       - "workers/remote/**"
-#       - "gui/desktop-tauri/**"
+#       - "GUI/desktop-tauri/**"
 #       - ".github/workflows/deploy-remote.yml"
 on:
   # Run this outside pairing hours: codes already in flight live in the store the
@@ -39,9 +39,9 @@ jobs:
         with:
           node-version: "22"
           cache: pnpm
-          cache-dependency-path: gui/desktop-tauri/pnpm-lock.yaml
+          cache-dependency-path: GUI/desktop-tauri/pnpm-lock.yaml
       - name: Build the web shell
-        working-directory: gui/desktop-tauri
+        working-directory: GUI/desktop-tauri
         run: |
           pnpm install --frozen-lockfile
           pnpm build

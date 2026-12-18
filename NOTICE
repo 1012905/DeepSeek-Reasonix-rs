@@ -58,13 +58,13 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 Terminal frontend source (rikka-tui)
 
-The tree under tui/rikka/ is a snapshot import of the terminal frontend's own
+The tree under TUI/rikka/ is a snapshot import of the terminal frontend's own
 repository, redistributed here in source form under its own license.
 
   Project:  rikka-tui
   Upstream: https://gitee.com/rikkarikka/rikka-tui
   Commit:   6151e4ce07d16e712e8d072c326091e1dd4ea16a (2026-12-17)
-  License:  MIT (text retained at tui/rikka/LICENSE)
+  License:  MIT (text retained at TUI/rikka/LICENSE)
   Layout:   independent Cargo workspace, not a kernel workspace member;
             nothing in the kernel builds, tests or reads it (docs/adr/0004).
 

@@ -6,44 +6,44 @@
 agent:
   - changed-files:
       - any-glob-to-any-file:
-          - 'core/crates/agent/**'
-          - 'core/crates/session/**'
+          - 'Core/crates/agent/**'
+          - 'Core/crates/session/**'
 
 mcp:
   - changed-files:
       - any-glob-to-any-file:
-          - 'core/crates/ext/**'
+          - 'Core/crates/ext/**'
 
 config:
   - changed-files:
       - any-glob-to-any-file:
-          - 'core/crates/config/**'
-          - 'core/crates/assembly/**'
+          - 'Core/crates/config/**'
+          - 'Core/crates/assembly/**'
 
 provider:
   - changed-files:
       - any-glob-to-any-file:
-          - 'core/crates/provider/**'
+          - 'Core/crates/provider/**'
 
 skills:
   - changed-files:
       - any-glob-to-any-file:
-          - 'core/crates/ext/**'
-          - 'core/crates/tools/**'
+          - 'Core/crates/ext/**'
+          - 'Core/crates/tools/**'
 
 tui:
   - changed-files:
       - any-glob-to-any-file:
-          - 'core/crates/tui/**'
-          - 'core/crates/cli/**'
+          - 'Core/crates/tui/**'
+          - 'Core/crates/cli/**'
 
 desktop:
   - changed-files:
       - any-glob-to-any-file:
-          - 'gui/desktop-tauri/**'
+          - 'GUI/desktop-tauri/**'
 
 updater:
   - changed-files:
       - any-glob-to-any-file:
-          - 'core/crates/platform/**'
+          - 'Core/crates/platform/**'
           - '.github/workflows/release*.yml'

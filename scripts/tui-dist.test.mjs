@@ -12,11 +12,11 @@ const V = "1.0.0-alpha.1";
 const TARGETS = new Map([["x86_64-pc-windows-msvc", "zip"], ["x86_64-unknown-linux-gnu", "tar.gz"]]);
 // A built tree as the release job leaves it: binaries under each cargo target dir,
 // `profiles` only under the adapter's source, npm adapter output installed.
-const SOURCE = ["tui/rikka/LICENSE", "tui/rikka/THIRD_PARTY_LICENSES.md", "tui/rikka/startup.toml",
-  "tui/rikka/adapters/acp2rsjp/profiles/default.json", "tui/rikka/adapters/opencode-adapter/package.json",
-  "tui/rikka/adapters/opencode-adapter/dist/main.js", "tui/rikka/adapters/opencode-adapter/node_modules/p/index.js"];
-const built = (t, e) => [`tui/rikka/target/${t}/release/agent-tui${e}`, `tui/rikka/adapters/acp2rsjp/target/${t}/release/acp2rsjp${e}`,
-  `tui/rikka/adapters/reasonix-adapter/target/${t}/release/reasonix-adapter${e}`];
+const SOURCE = ["TUI/rikka/LICENSE", "TUI/rikka/THIRD_PARTY_LICENSES.md", "TUI/rikka/startup.toml",
+  "TUI/rikka/adapters/acp2rsjp/profiles/default.json", "TUI/rikka/adapters/opencode-adapter/package.json",
+  "TUI/rikka/adapters/opencode-adapter/dist/main.js", "TUI/rikka/adapters/opencode-adapter/node_modules/p/index.js"];
+const built = (t, e) => [`TUI/rikka/target/${t}/release/agent-tui${e}`, `TUI/rikka/adapters/acp2rsjp/target/${t}/release/acp2rsjp${e}`,
+  `TUI/rikka/adapters/reasonix-adapter/target/${t}/release/reasonix-adapter${e}`];
 
 test("tui-dist packages both release targets with the names and sidecar the workflow checks", () => {
   const root = mkdtempSync(path.join(tmpdir(), "tui-dist-")), out = path.join(root, "dist");

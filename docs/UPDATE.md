@@ -21,7 +21,7 @@ retired Go client's index.
   stays manual: the application identifier changed, so an automatic upgrade
   would install a second application rather than replace the first. The legacy
   installs that migration names are `0.3.0` and `0.9.0`, both of which still ran
-  the Go kernel (`gui/apps/reasonix-studio-bootstrap/src/main.rs`).
+  the Go kernel (`GUI/apps/reasonix-studio-bootstrap/src/main.rs`).
 - The refactor line publishes `1.0.0-alpha.N` and no `1.0.0` stable until it is
   ready. The releases formerly numbered `1.0.0` to `1.0.3` are now
   `1.0.0-alpha.1` to `1.0.0-alpha.4`; an install still reporting a retired
@@ -30,7 +30,7 @@ retired Go client's index.
   screen), then repeats on a 6-hour interval. Both are fixed by
   `UpdaterConfig::production`, which is the only config the host builds.
 - The launch passes `desktop.check_updates` to the updater it builds
-  (`build_host_updater` in `core/crates/assembly/src/host.rs`), so the switch is
+  (`build_host_updater` in `Core/crates/assembly/src/host.rs`), so the switch is
   the config's own value: off means the loop issues no request and no update
   prompt follows. A change made in the settings page reaches the running
   process at the next launch, because nothing in this tree calls
@@ -54,8 +54,8 @@ https://raw.githubusercontent.com/1012905/DeepSeek-Reasonix-rs/studio-update/stu
 `latest.json` answers which version to move forward to; `studio-versions.json`
 is the rollback index, the published history the version panel lists and the only
 route a Rust install has back to an older release. The kernel reads both: the
-index is `core/crates/serve/src/updater/index.rs`, and the channel pointer is
-`core/crates/serve/src/updater/manifest.rs`.
+index is `Core/crates/serve/src/updater/index.rs`, and the channel pointer is
+`Core/crates/serve/src/updater/manifest.rs`.
 
 The edge serving those paths caches each one for the freshness it advertises —
 `Cache-Control: max-age=300` today, measured 2026-12-18 — and the cache key is
@@ -186,7 +186,7 @@ than ship an unverifiable artifact.
 ### The held release
 
 - The hold is `desktop.pinned_version` in the user config, not updater state, so
-  it survives a reinstall and stays editable (`core/crates/serve/src/updater/pin.rs`).
+  it survives a reinstall and stays editable (`Core/crates/serve/src/updater/pin.rs`).
 - `POST /studio/pin` writes it and answers `204`; an empty `version` is the value
   that releases the hold and returns the machine to following the channel. No
   check that the named release exists runs there — a hold is a request about a
@@ -196,7 +196,7 @@ than ship an unverifiable artifact.
   given. A hold naming a build other than the one running is stale, and a stale
   hold resumes updates rather than suppressing them forever.
 - A stale hold is dropped at the next launch by the host (`release_stale_pin` in
-  `core/crates/assembly/src/host.rs`). A build that is not a published release —
+  `Core/crates/assembly/src/host.rs`). A build that is not a published release —
   a source build — proves nothing about its own hold and keeps it.
 - A version move carries the hold with it (`Updater::run_install`): a rollback
   writes the release it landed on, so nothing offers the build just fled; a
@@ -211,7 +211,7 @@ than ship an unverifiable artifact.
 - The mode is `desktop.update_mode` in the user config — `manual`, `notify`, or
   `download` — and it is user-scope alone: a project file cannot carry it, so the
   user config is the whole authority for the read and no catalog or network
-  answer belongs in it (`core/crates/serve/src/updater/mode.rs`).
+  answer belongs in it (`Core/crates/serve/src/updater/mode.rs`).
 - `GET /studio/update-mode` answers that file and nothing else. Nobody chose and
   a hand-edited value outside the three both read back `notify`; a config the
   kernel cannot parse reads `manual`, because an unreadable file must never turn
@@ -230,7 +230,7 @@ than ship an unverifiable artifact.
 ## HTTP surface
 
 The host injects the updater into the hub router; the frontend calls these
-routes from `gui/desktop-tauri/src/port/sse.ts`.
+routes from `GUI/desktop-tauri/src/port/sse.ts`.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -275,7 +275,7 @@ follow, and the whole workflow holds the `studio-catalog` concurrency group with
 cancellation, because the channel is one branch two workflows commit to:
 
 - `resolve` rejects a tag that is not `studio-vMAJOR.MINOR.PATCH[-PRERELEASE]`, requires
-  `gui/desktop-tauri/src-tauri/tauri.conf.json` in the tagged commit to carry that same
+  `GUI/desktop-tauri/src-tauri/tauri.conf.json` in the tagged commit to carry that same
   version, and requires `release-notes/studio/<version>.md` to exist there. A semver
   prerelease segment is what makes the release a candidate.
 - `build` compiles the Tauri shell on three legs — `darwin-arm64`, `windows-amd64`,

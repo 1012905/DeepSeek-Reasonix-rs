@@ -136,7 +136,7 @@ test("a src-tauri Cargo.lock that differs from HEAD refuses checked-clean", () =
     [/^cargo deny -f json check all/, denyRun(denySummary(0))],
     [/^git diff HEAD --quiet/, { status: 1, stdout: "", stderr: "" }],
   ]));
-  const result = cargoDenySection("cargo-deny-desktop", "t", run, "/repo", "deny.toml", "gui/desktop-tauri/src-tauri/Cargo.lock", DB);
+  const result = cargoDenySection("cargo-deny-desktop", "t", run, "/repo", "deny.toml", "GUI/desktop-tauri/src-tauri/Cargo.lock", DB);
   assert.notEqual(result.state, CLEAN, "a run over uncommitted bytes is not a verdict on the shipped graph");
   assert.equal(result.state, UNAVAILABLE);
   assert.match(result.lines.join(" "), /differs from HEAD/);
@@ -297,7 +297,7 @@ test("an npm audit that cannot produce a report is unavailable, not zero finding
     [/^pnpm --version/, { status: 0, stdout: "10.0.0", stderr: "" }],
     [/^pnpm audit/, { status: 1, stdout: "", stderr: "ERR_PNPM_AUDIT_FAILED 500 Internal Server Error" }],
   ]);
-  const result = npmAuditSection("npm-advisory-desktop", "t", network, "/repo", "gui/desktop-tauri", "gui/desktop-tauri/pnpm-lock.yaml");
+  const result = npmAuditSection("npm-advisory-desktop", "t", network, "/repo", "GUI/desktop-tauri", "GUI/desktop-tauri/pnpm-lock.yaml");
   assert.equal(result.state, UNAVAILABLE, "a failed audit must not be read as a clean dependency tree");
   assert.match(result.lines.join(" "), /stderr tail:.*ERR_PNPM_AUDIT_FAILED/);
 
@@ -305,7 +305,7 @@ test("an npm audit that cannot produce a report is unavailable, not zero finding
     [/^pnpm --version/, { status: 0, stdout: "10.0.0", stderr: "" }],
     [/^pnpm audit/, { status: 0, stdout: JSON.stringify({ advisories: {}, metadata: { vulnerabilities: { info: 0, low: 0, moderate: 0, high: 0, critical: 0 } } }), stderr: "" }],
   ]);
-  assert.equal(npmAuditSection("npm-advisory-desktop", "t", clean, "/repo", "gui/desktop-tauri", "lock").state, CLEAN);
+  assert.equal(npmAuditSection("npm-advisory-desktop", "t", clean, "/repo", "GUI/desktop-tauri", "lock").state, CLEAN);
 });
 
 test("an audit that fails while reporting nothing is never certified clean", () => {
@@ -315,7 +315,7 @@ test("an audit that fails while reporting nothing is never certified clean", () 
     [/^pnpm --version/, { status: 0, stdout: "12.10.1", stderr: "" }],
     [/^pnpm audit/, { status: 1, stdout: JSON.stringify({ advisories: {}, metadata: { vulnerabilities: {} } }), stderr: "ERR_PNPM_AUDIT 500" }],
   ]);
-  const result = npmAuditSection("npm-advisory-desktop", "t", failed, "/repo", "gui/desktop-tauri", "lock");
+  const result = npmAuditSection("npm-advisory-desktop", "t", failed, "/repo", "GUI/desktop-tauri", "lock");
   assert.notEqual(result.state, CLEAN, "a non-zero audit is not a clean dependency graph");
   assert.equal(result.state, UNAVAILABLE);
   assert.match(result.lines.join(" "), /exited 1 while reporting no advisory/);
@@ -324,7 +324,7 @@ test("an audit that fails while reporting nothing is never certified clean", () 
     [/^pnpm --version/, { status: 0, stdout: "12.10.1", stderr: "" }],
     [/^pnpm audit/, { status: 0, stdout: JSON.stringify({ advisories: {}, metadata: { vulnerabilities: {} } }), stderr: "" }],
   ]);
-  assert.equal(npmAuditSection("npm-advisory-desktop", "t", zero, "/repo", "gui/desktop-tauri", "lock").state, CLEAN);
+  assert.equal(npmAuditSection("npm-advisory-desktop", "t", zero, "/repo", "GUI/desktop-tauri", "lock").state, CLEAN);
 });
 
 test("an audit body without a vulnerabilities map is unavailable, not zero findings", () => {
@@ -334,7 +334,7 @@ test("an audit body without a vulnerabilities map is unavailable, not zero findi
     [/^pnpm --version/, { status: 0, stdout: "12.10.1", stderr: "" }],
     [/^pnpm audit/, { status: 0, stdout: JSON.stringify({ issues: { zod: {} }, metadata: { dependencies: {} } }), stderr: "" }],
   ]);
-  const result = npmAuditSection("npm-advisory-desktop", "t", shifted, "/repo", "gui/desktop-tauri", "lock");
+  const result = npmAuditSection("npm-advisory-desktop", "t", shifted, "/repo", "GUI/desktop-tauri", "lock");
   assert.equal(result.state, UNAVAILABLE, `a shape change gave ${result.state}`);
   assert.match(result.lines.join(" "), /metadata\.vulnerabilities/);
   assert.ok(!result.lines.join(" ").includes("nothing against this graph"), "an unreadable body must not read as an empty one");
@@ -347,7 +347,7 @@ test("the npm section names the client and version that produced the verdict", (
     [/^pnpm --version/, { status: 0, stdout: "12.10.1", stderr: "" }],
     [/^pnpm audit/, { status: 0, stdout: JSON.stringify({ advisories: {}, metadata: { vulnerabilities: { info: 0, low: 0, moderate: 0, high: 0, critical: 0 } } }), stderr: "" }],
   ]);
-  const result = npmAuditSection("npm-advisory-desktop", "t", clean, "/repo", "gui/desktop-tauri", "gui/desktop-tauri/pnpm-lock.yaml");
+  const result = npmAuditSection("npm-advisory-desktop", "t", clean, "/repo", "GUI/desktop-tauri", "GUI/desktop-tauri/pnpm-lock.yaml");
   assert.equal(result.state, CLEAN);
   assert.match(result.lines[0], /Ran `pnpm 12\.10\.1 audit --json`/, "the verdict line must carry the client version");
 
@@ -355,7 +355,7 @@ test("the npm section names the client and version that produced the verdict", (
     [/^pnpm --version/, { status: 0, stdout: "10.0.0", stderr: "" }],
     [/^pnpm audit/, { status: 0, stdout: JSON.stringify({ issues: { zod: { severity: "high" } }, metadata: { dependencies: {} } }), stderr: "" }],
   ]);
-  const refused = npmAuditSection("npm-advisory-desktop", "t", issuesOnly, "/repo", "gui/desktop-tauri", "lock");
+  const refused = npmAuditSection("npm-advisory-desktop", "t", issuesOnly, "/repo", "GUI/desktop-tauri", "lock");
   assert.equal(refused.state, UNAVAILABLE, `the pnpm issues-only shape must not certify clean, saw ${refused.state}`);
   assert.match(refused.lines.join(" "), /pnpm 10\.0\.0 audit exited 0 without a metadata\.vulnerabilities map/);
 });
@@ -373,7 +373,7 @@ test("the npm report shape counts severity levels once and says what it counted"
     [/^npm --version/, { status: 0, stdout: "11.6.2", stderr: "" }],
     [/^npm audit/, { status: 1, stdout: JSON.stringify(body), stderr: "" }],
   ]);
-  const result = npmAuditSection("npm-advisory-desktop", "t", run, "/repo", "gui/desktop-tauri", "lock");
+  const result = npmAuditSection("npm-advisory-desktop", "t", run, "/repo", "GUI/desktop-tauri", "lock");
   assert.equal(result.state, FINDINGS);
   assert.equal(result.count, 6, "metadata.total must not be summed with the levels it already totals");
   assert.match(result.lines.join(" "), /sum of the severity counts/, "the basis of the count must be named");
@@ -444,37 +444,54 @@ test("registry origin reports the mirror as hygiene and stays clean for npmjs", 
   const official = registryOriginSection("lockfile-registry-origin", "t", [{ path: "x/package-lock.json" }], () => '"resolved": "https://registry.npmjs.org/a/-/a.tgz"');
   assert.equal(official.state, CLEAN);
   assert.deepEqual(foreignLockfiles([{ path: "notes.md" }], () => "https://registry.npmmirror.com/x"), [], "only lockfiles are examined");
+  // The mirror carve-out is a byte-for-byte startsWith against an index path, so a
+  // prefix at the wrong case re-counts these rows as first-party graphs and drops
+  // the annotation that tells the reader they are imported.
+  const withMirror = [...mirror, { path: "TUI/rikka/tools/termgrid/package-lock.json" }];
+  const shaped = registryOriginSection("lockfile-registry-origin", "t", withMirror, () => mirrorText);
+  assert.equal(shaped.count, 2, "both lockfiles resolve away from npmjs regardless of which tree they sit in");
+  assert.match(shaped.lines[0], /; 1 of them are first-party trees\./, "the mirrored row must not be counted as first-party");
+  assert.ok(
+    shaped.lines.some((line) => line.startsWith("- `TUI/rikka/tools/termgrid/package-lock.json` (mirrored tree)")),
+    "the row must name the tree it was imported from",
+  );
 });
 
 test("dependabot coverage counts first-party gaps and excludes the mirrored tree", () => {
   const entries = [
     { path: ".github/dependabot.yml" },
     { path: "Cargo.lock" },
-    { path: "gui/desktop-tauri/pnpm-lock.yaml" },
-    { path: "gui/desktop-tauri/src-tauri/Cargo.lock" },
-    { path: "tui/rikka/Cargo.lock" },
+    { path: "GUI/desktop-tauri/pnpm-lock.yaml" },
+    { path: "GUI/desktop-tauri/src-tauri/Cargo.lock" },
+    { path: "TUI/rikka/Cargo.lock" },
     { path: "workers/remote/package-lock.json" },
   ];
   const config = `version: 2
 updates:
   - package-ecosystem: "npm"
-    directory: "/gui/desktop-tauri"
+    directory: "/GUI/desktop-tauri"
   - package-ecosystem: "cargo"
-    directory: "/gui/desktop-tauri/src-tauri"
+    directory: "/GUI/desktop-tauri/src-tauri"
   - package-ecosystem: "github-actions"
     directory: "/"
 `;
   const coverage = dependabotCoverage(entries, () => config);
   assert.equal(coverage.floated.length, 3);
-  assert.deepEqual(coverage.owned, ["gui/desktop-tauri/pnpm-lock.yaml", "gui/desktop-tauri/src-tauri/Cargo.lock"]);
+  assert.deepEqual(coverage.owned, ["GUI/desktop-tauri/pnpm-lock.yaml", "GUI/desktop-tauri/src-tauri/Cargo.lock"]);
   assert.deepEqual(coverage.unowned, ["Cargo.lock", "workers/remote/package-lock.json"], "the kernel lockfile is the gap that matters");
-  assert.deepEqual(coverage.mirrored, ["tui/rikka/Cargo.lock"], "an imported tree is out of scope, not an unowned graph");
+  assert.deepEqual(coverage.mirrored, ["TUI/rikka/Cargo.lock"], "an imported tree is out of scope, not an unowned graph");
   assert.equal(parseDependabot(config).find((row) => row.ecosystem === "github-actions").directory, "/");
   const run = runner([[/^gh --version/, { status: 0, stdout: "gh 2.104", stderr: "" }], [/^gh api/, { status: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" }]]);
   const rendered = dependabotSection("dependabot-coverage", "t", run, entries, (rel) => (rel === ".github/dependabot.yml" ? config : ""), "o/r");
   assert.equal(rendered.state, FINDINGS);
   assert.equal(rendered.count, 2);
   assert.match(rendered.lines.join(" "), /unconfirmed/, "a 404 must be reported as unconfirmed, never as disabled or enabled");
+  assert.match(rendered.lines.join(" "), /Not counted: 1 lockfile\(s\) under `TUI\/rikka\/`/, "the carve-out names the prefix a reader will grep for");
+  // The floated directory is matched byte-for-byte against index directories, so a
+  // config left at another case floats nothing and the gap reads as unowned.
+  const stale = dependabotCoverage(entries, () => config.replace(/GUI/g, "Gui"));
+  assert.deepEqual(stale.owned, [], "a directory at the wrong case is not coverage");
+  assert.equal(stale.unowned.length, 4, "the two desktop lockfiles fall back to unowned, not silently vanish");
 });
 
 test("the retired govulncheck stub is named where a reader would trust it", () => {
@@ -613,7 +630,7 @@ test("a fake token in an audit stderr tail never reaches the rendered document",
     [/^pnpm --version/, { status: 0, stdout: "10.0.0", stderr: "" }],
     [/^pnpm audit/, { status: 1, stdout: "not json", stderr: leaked }],
   ]);
-  const npm = npmAuditSection("npm-advisory-desktop", SECTIONS[2].title, run, "/repo", "gui/desktop-tauri", "gui/desktop-tauri/pnpm-lock.yaml");
+  const npm = npmAuditSection("npm-advisory-desktop", SECTIONS[2].title, run, "/repo", "GUI/desktop-tauri", "GUI/desktop-tauri/pnpm-lock.yaml");
   assert.equal(npm.state, UNAVAILABLE, `a shapeless audit must be unavailable, saw ${npm.state}`);
   const document = renderReport(fullSections().map((item) => (item.id === "npm-advisory-desktop" ? npm : item)), meta());
   for (const needle of ["ghp_FAKE1234567890ABCDEF", "notasecret", "Bearer", "x-access-token"]) {

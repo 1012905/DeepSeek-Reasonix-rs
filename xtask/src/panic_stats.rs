@@ -12,10 +12,10 @@ use std::path::Path;
 use std::process::ExitCode;
 
 const RUST_PREFIXES: [&str; 4] = [
-    "core/crates/",
-    "core/apps/",
-    "gui/apps/",
-    "gui/desktop-tauri/src-tauri/",
+    "Core/crates/",
+    "Core/apps/",
+    "GUI/apps/",
+    "GUI/desktop-tauri/src-tauri/",
 ];
 
 #[derive(Default, Clone, Copy)]

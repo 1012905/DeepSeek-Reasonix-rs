@@ -626,7 +626,7 @@ function runSelfCheck({ mutate = null, stale = false, ...overrides } = {}) {
   const { step } = channelReads();
   const root = mkdtempSync(path.join(tmpdir(), "channel-selfcheck-"));
   const temp = path.join(root, "rt");
-  for (const where of ["scripts", "dist", "bin", "core/crates/serve/src/updater"]) {
+  for (const where of ["scripts", "dist", "bin", "Core/crates/serve/src/updater"]) {
     mkdirSync(path.join(root, where), { recursive: true });
   }
   mkdirSync(temp, { recursive: true });
@@ -641,9 +641,9 @@ function runSelfCheck({ mutate = null, stale = false, ...overrides } = {}) {
   write("scripts/studio-update-channel.sh", FAKE_TRANSPORT, true);
   // The step refuses to run unless the addresses it publishes to are the addresses the shipped
   // client reads, so the workspace holds the two constants it lifts them out of.
-  write("core/crates/serve/src/updater/manifest.rs",
+  write("Core/crates/serve/src/updater/manifest.rs",
     'pub const LATEST_URL: &str = "https://channel.test/1012905/DeepSeek-Reasonix-rs/studio-update/latest.json";\n');
-  write("core/crates/serve/src/updater/index.rs",
+  write("Core/crates/serve/src/updater/index.rs",
     'pub const ROLLBACK_URL: &str = "https://channel.test/1012905/DeepSeek-Reasonix-rs/studio-update/studio-versions.json";\n');
   write("dist/latest.json", '{"version":"2.40.0"}\n');
   write("bin/node", '#!/bin/sh\necho "node $*" >> "$NODE_CALLS"\nexit 0\n', true);
@@ -1031,8 +1031,8 @@ test("the release job asserts the channel it writes is the channel the client re
     3,
     "the self-check resolves a channel address anywhere other than the three documents it probes",
   );
-  assert.match(step, /client_latest="\$\(client_url core\/crates\/serve\/src\/updater\/manifest\.rs\)" \|\| :/);
-  assert.match(step, /client_index="\$\(client_url core\/crates\/serve\/src\/updater\/index\.rs\)" \|\| :/);
+  assert.match(step, /client_latest="\$\(client_url Core\/crates\/serve\/src\/updater\/manifest\.rs\)" \|\| :/);
+  assert.match(step, /client_index="\$\(client_url Core\/crates\/serve\/src\/updater\/index\.rs\)" \|\| :/);
   // The read side is found by shape — one `pub const <NAME>_URL` in the file it is
   // compiled from — so this workflow holds no copy of either address or of the identifiers
   // that name them, and the comparison cannot be satisfied by a constant nobody reads.

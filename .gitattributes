@@ -27,5 +27,5 @@
 *.yml text eol=lf
 Makefile text eol=lf
 .githooks/** text eol=lf
-# tui/ is a vendored distribution (ADR 0003); its bytes are stored as shipped.
-tui/** -text
+# TUI/ is a vendored distribution (ADR 0003); its bytes are stored as shipped.
+TUI/** -text
