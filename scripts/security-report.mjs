@@ -119,8 +119,25 @@ export function resolveTracked(entries, wanted) {
   return nested.path.split("/").slice(0, wanted.split("/").length).join("/");
 }
 
+// A tool's stderr tail is written verbatim into docs/SECURITY_POSTURE.md, which
+// is published; scripts/credential-leak-check.mjs scans a package dir, not docs/,
+// so this redaction pass is the only thing standing between a leaked token and it.
+const REDACT = [
+  [/\/\/[^\s/]*:[^\s@]*@/g, "//[redacted]@"],
+  [/\bx-access-token@/gi, "[redacted]@"],
+  [/\bgithub_pat_[A-Za-z0-9_]+/g, "[redacted]"],
+  [/\bgh[pousr]_[A-Za-z0-9]+/g, "[redacted]"],
+  [/\bAuthorization:[^\r\n]*/gi, "Authorization: [redacted]"],
+];
+
+export const redact = (text) => {
+  let out = String(text || "");
+  for (const [pattern, replacement] of REDACT) out = out.replace(pattern, replacement);
+  return out;
+};
+
 const tail = (text, limit = 300) => {
-  const flat = String(text || "").trim().split(/\r?\n/).filter(Boolean).slice(-4).join(" | ");
+  const flat = redact(text).trim().split(/\r?\n/).filter(Boolean).slice(-4).join(" | ");
   return flat.length > limit ? `${flat.slice(0, limit)}…` : flat || "(no output)";
 };
 

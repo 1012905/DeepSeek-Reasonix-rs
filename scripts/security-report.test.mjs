@@ -25,6 +25,7 @@ import {
   indexEntries,
   npmAuditSection,
   parseDependabot,
+  redact,
   registryOriginSection,
   renderHeader,
   renderReport,
@@ -553,4 +554,29 @@ test("the rendered document keeps every state distinct", () => {
   assert.match(document, /owner: @SivanCola/, "the front-matter must satisfy the docs lint rules");
   assert.match(document, /reviewed: 2026-12-18/);
   assert.match(document, /findings\(136\)/);
+});
+
+test("redact strips every credential shape a tool could echo into its tail", () => {
+  // These are the minimum the review demanded: docs/ is not scanned by
+  // scripts/credential-leak-check.mjs, so the rendered tail is the only guard.
+  assert.ok(!redact("token=ghp_SECRETaaaaaaaaaaaaaaaaaaaaaaaaaaaa").includes("ghp_SECRET"));
+  assert.ok(!redact("github_pat_11ABCDEFG0helloworld_SecretSecretSecret").includes("github_pat_11"));
+  assert.ok(!redact("push https://x-access-token@github.com/o/r").includes("x-access-token@"));
+  assert.ok(!redact("use https://user:hunter2@registry.npmjs.org/a").includes("hunter2"));
+  assert.ok(!redact("Authorization: Bearer gho_SECRETbbbbbbbbbbbbbbbbbbbb").includes("Bearer gho_SECRET"));
+});
+
+test("a fake token in an audit stderr tail never reaches the rendered document", () => {
+  const leaked = "npm ERR! could not authenticate\nnpm ERR! Authorization: Bearer ghp_FAKE1234567890ABCDEF\nnpm ERR! retry https://ci-bot:notasecret@registry.npmjs.org";
+  const run = runner([
+    [/^pnpm --version/, { status: 0, stdout: "10.0.0", stderr: "" }],
+    [/^pnpm audit/, { status: 1, stdout: "not json", stderr: leaked }],
+  ]);
+  const npm = npmAuditSection("npm-advisory-desktop", SECTIONS[2].title, run, "/repo", "gui/desktop-tauri", "gui/desktop-tauri/pnpm-lock.yaml");
+  assert.equal(npm.state, UNAVAILABLE, `a shapeless audit must be unavailable, saw ${npm.state}`);
+  const document = renderReport(fullSections().map((item) => (item.id === "npm-advisory-desktop" ? npm : item)), meta());
+  for (const needle of ["ghp_FAKE1234567890ABCDEF", "notasecret", "Bearer", "x-access-token"]) {
+    assert.ok(!document.includes(needle), `the rendered document leaked a credential marker: ${needle}`);
+  }
+  assert.ok(document.includes("[redacted]"), "the tail must show the redaction marker, not the raw line");
 });
