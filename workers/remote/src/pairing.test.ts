@@ -104,12 +104,28 @@ class FakeLedgerNamespace {
     return this.row<{ tokens: number }>("budget")?.tokens ?? MISS_GLOBAL_BUDGET;
   }
 
+  /** Buckets are spread over 32 shard rows, so an assertion reads the table by
+   *  merging them rather than by naming one key. */
+  sourceRows(): Record<string, { tokens: number; updatedAt: number }> {
+    const state = this.states.get("ledger");
+    if (state === undefined) {
+      return {};
+    }
+    const merged: Record<string, { tokens: number; updatedAt: number }> = {};
+    for (const [key, row] of state.rows) {
+      if (key.startsWith("sources:")) {
+        Object.assign(merged, row as Record<string, { tokens: number; updatedAt: number }>);
+      }
+    }
+    return merged;
+  }
+
   sourceTokens(ip: string): number {
-    return this.row<Record<string, { tokens: number }>>("sources")?.[ip]?.tokens ?? SOURCE_MISS_BUDGET;
+    return this.sourceRows()[ip]?.tokens ?? SOURCE_MISS_BUDGET;
   }
 
   sourceCount(): number {
-    return Object.keys(this.row<Record<string, unknown>>("sources") ?? {}).length;
+    return Object.keys(this.sourceRows()).length;
   }
 
   keys(id = "ledger"): string[] {

@@ -18,8 +18,18 @@ export const SOURCE_MISS_REFILL_PER_SECOND = 0.1;
 export const MISS_GLOBAL_BUDGET = 120;
 export const MISS_GLOBAL_REFILL_PER_SECOND = 4;
 
-const SOURCE_TABLE_MAX = 512;
+/** Buckets are sharded into 32 rows of 16 (the 512 a single row used to hold) because
+ *  the synchronous DO KV API has no partial-row read: one row for every address made
+ *  each redemption fetch and re-write the whole ~25 KB table. Shard cost is flat. */
+const SOURCE_SHARDS = 32;
+const SOURCE_SHARD_MAX = 16;
 const SOURCE_IDLE_MILLISECONDS = 600_000;
+/** Rows a single mint may list per prefix; past it a cursor resumes on the next mint. */
+export const SWEEP_LIMIT = 256;
+
+/** The bucket every caller whose address the platform did not name shares, so an
+ *  unattributable request is throttled as one address rather than not at all. */
+export const UNKNOWN_SOURCE = "unknown";
 
 const CODE_PATTERN = /^\d{6}$/;
 const DEVICE_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
@@ -75,7 +85,6 @@ function ownerKey(deviceId: string): string {
 }
 
 const BUDGET_KEY = "budget";
-const SOURCES_KEY = "sources";
 
 function tokensAt(row: BudgetRow | undefined, capacity: number, perSecond: number, now: number): number {
   const base = row ?? { tokens: capacity, updatedAt: now };
@@ -87,14 +96,27 @@ function secondsUntil(tokens: number, perSecond: number): number {
   return tokens >= 1 ? 0 : Math.ceil((1 - tokens) / perSecond);
 }
 
-/** One row holding every source's bucket, rather than one key per source: the
- *  ledger's write and `list` cost stays flat however many addresses arrive, and an
- *  attacker cannot grow the keyspace by sprouting addresses. */
-function pruneSources(sources: SourceTable, now: number): SourceTable {
-  const kept = Object.entries(sources)
+/** One row per shard rather than one key per source: an attacker cannot grow the
+ *  ledger's keyspace by sprouting addresses, and the read stays a fixed ~16 entries. */
+function shardKey(source: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < source.length; index += 1) {
+    hash = Math.imul(hash ^ source.charCodeAt(index), 0x01000193) >>> 0;
+  }
+  return `sources:${hash % SOURCE_SHARDS}`;
+}
+
+/** Prunes only when the shard actually overflows, so admitting a charge is not a
+ *  re-sort and re-write of every address the ledger has ever seen. */
+function pruneShard(shard: SourceTable, now: number): SourceTable {
+  const entries = Object.entries(shard);
+  if (entries.length <= SOURCE_SHARD_MAX) {
+    return shard;
+  }
+  const kept = entries
     .filter(([, row]) => now - row.updatedAt < SOURCE_IDLE_MILLISECONDS)
     .sort(([, left], [, right]) => left.updatedAt - right.updatedAt)
-    .slice(-SOURCE_TABLE_MAX);
+    .slice(-SOURCE_SHARD_MAX);
   return Object.fromEntries(kept);
 }
 
@@ -168,27 +190,30 @@ export class PairLedger {
     return this.ctx.storage.transactionSync(() => {
       const kv = this.ctx.storage.kv;
       const now = Date.now();
-      const sources = this.sources(kv);
+      const bucket = source === "" ? UNKNOWN_SOURCE : source;
+      const key = shardKey(bucket);
 
-      // Decided before the row is read, and identical for every code, so a
-      // throttle describes the requester and can never name a live code.
-      const wait = Math.max(
-        secondsUntil(
-          tokensAt(kv.get<BudgetRow>(BUDGET_KEY), MISS_GLOBAL_BUDGET, MISS_GLOBAL_REFILL_PER_SECOND, now),
-          MISS_GLOBAL_REFILL_PER_SECOND,
-        ),
-        source === ""
-          ? 0
-          : secondsUntil(
-              tokensAt(sources[source], SOURCE_MISS_BUDGET, SOURCE_MISS_REFILL_PER_SECOND, now),
-              SOURCE_MISS_REFILL_PER_SECOND,
-            ),
+      // Decided before the row is read, and identical for every code, so a throttle
+      // describes the requester and can never name a live code. The backstop is read
+      // first and alone: once it is spent, a flood costs one tiny row and no write.
+      const globalWait = secondsUntil(
+        tokensAt(kv.get<BudgetRow>(BUDGET_KEY), MISS_GLOBAL_BUDGET, MISS_GLOBAL_REFILL_PER_SECOND, now),
+        MISS_GLOBAL_REFILL_PER_SECOND,
+      );
+      if (globalWait > 0) {
+        return { status: "limited", retryAfterSeconds: globalWait };
+      }
+
+      const shard = this.sourceTable(kv, key);
+      const wait = secondsUntil(
+        tokensAt(shard[bucket], SOURCE_MISS_BUDGET, SOURCE_MISS_REFILL_PER_SECOND, now),
+        SOURCE_MISS_REFILL_PER_SECOND,
       );
       if (wait > 0) {
         return { status: "limited", retryAfterSeconds: wait };
       }
 
-      this.charge(kv, sources, source, now);
+      this.charge(kv, key, shard, bucket, now);
       const row = kv.get<PairRow>(pairKey(code));
       if (row === undefined) {
         return { status: "rejected" };
@@ -208,21 +233,24 @@ export class PairLedger {
     });
   }
 
-  private sources(kv: SyncKvStorage): SourceTable {
-    const stored = kv.get<SourceTable>(SOURCES_KEY);
+  private sourceTable(kv: SyncKvStorage, key: string): SourceTable {
+    const stored = kv.get<SourceTable>(key);
     return stored !== undefined && typeof stored === "object" ? stored : {};
   }
 
   /** A guess is charged whether or not it named a row; a redemption that issues
    *  is not a guess, so a real user never spends the budget they are gated on. */
-  private charge(kv: SyncKvStorage, sources: SourceTable, source: string, now: number): void {
+  private charge(
+    kv: SyncKvStorage,
+    key: string,
+    shard: SourceTable,
+    bucket: string,
+    now: number,
+  ): void {
     const global = tokensAt(kv.get<BudgetRow>(BUDGET_KEY), MISS_GLOBAL_BUDGET, MISS_GLOBAL_REFILL_PER_SECOND, now);
     kv.put<BudgetRow>(BUDGET_KEY, { tokens: global - 1, updatedAt: now });
-    if (source === "") {
-      return;
-    }
-    const held = tokensAt(sources[source], SOURCE_MISS_BUDGET, SOURCE_MISS_REFILL_PER_SECOND, now) - 1;
-    kv.put<SourceTable>(SOURCES_KEY, pruneSources({ ...sources, [source]: { tokens: held, updatedAt: now } }, now));
+    const held = tokensAt(shard[bucket], SOURCE_MISS_BUDGET, SOURCE_MISS_REFILL_PER_SECOND, now) - 1;
+    kv.put<SourceTable>(key, pruneShard({ ...shard, [bucket]: { tokens: held, updatedAt: now } }, now));
   }
 
   private drop(kv: SyncKvStorage, deviceId: string, code: string): void {
