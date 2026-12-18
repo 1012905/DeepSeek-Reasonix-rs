@@ -23,7 +23,21 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..")
+# Not a fixed ../.. walk: the script sits four levels below the kernel workspace,
+# and a crate manifest sits two. Walk up to the manifest that declares
+# [workspace], so moving this file or renaming a tree cannot aim cargo elsewhere.
+$repoRoot = $PSScriptRoot
+while ($repoRoot) {
+    $manifest = Join-Path $repoRoot 'Cargo.toml'
+    if ((Test-Path -LiteralPath $manifest) -and (Select-String -LiteralPath $manifest -Pattern '^\[workspace\]' -Quiet)) {
+        break
+    }
+    $parent = Split-Path -Path $repoRoot -Parent
+    if ($parent -eq $repoRoot) {
+        throw "measure_jsonl_load.ps1: no [workspace] Cargo.toml found above $PSScriptRoot"
+    }
+    $repoRoot = $parent
+}
 if (-not $env:CARGO_TARGET_DIR) {
     $env:CARGO_TARGET_DIR = Join-Path $env:TEMP "rt-shared-c"
 }
