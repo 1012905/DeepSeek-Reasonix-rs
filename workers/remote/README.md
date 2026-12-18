@@ -78,20 +78,24 @@ Durable Object `PairLedger` (`PAIRS`, one instance named `ledger`), SQLite-backe
 | `pair:<code>` | `{deviceId, expiresAt, probes}` | `expiresAt` = mint + 300 s |
 | `owner:<deviceId>` | `{code, expiresAt}` — the device's one live code | the same `expiresAt` as its pair row |
 | `budget` | `{tokens, updatedAt}` — the ledger-wide miss budget | refills, never grows |
-| `sources` | `{<ip>: {tokens, updatedAt}, …}` — per-address miss budgets | entries older than 600 s are dropped, capped at 512 |
+| `sources:<0..31>` | `{<ip>: {tokens, updatedAt}, …}` — per-address miss budgets, sharded by address | ≤16 entries per row; idle entries dropped when a shard overflows |
 
-Every row carries an expiry and `sweep` honours it, so a device that registers,
-mints, and abandons leaves nothing behind once the code ages out; the sweep runs on
-mint, which is the only path that creates rows. `sources` is one row rather than one
-key per address for the same reason: the ledger's key count and `list` cost stay flat
-however many addresses show up.
+Every row carries an expiry and `sweep` honours it, so a device that registers, mints,
+and abandons leaves nothing behind once the code ages out. The sweep runs on mint, the only
+path that creates rows, and it is bounded: one page of `SWEEP_LIMIT` (256) rows per prefix,
+resuming from a cursor row where the previous mint stopped. A mint lists a fixed number of
+rows whether the ledger holds ten or ten thousand, and a backlog takes several mints to
+drain rather than making any one mint slower. `sources` is 32 rows of 16 rather than one key
+per address because the synchronous Durable Object KV API has no partial-row read: one row
+for the whole table made every redemption fetch and rewrite ~25 KB, and sharding keeps that
+cost constant while still denying an attacker a way to grow the ledger's key count.
 
 The limit being protected is Durable Object storage — 10 GB per SQLite-backed object
 on Workers Paid and 1 GB per object / 5 GB per account on the Free plan
 ([DO limits](https://developers.cloudflare.com/durable-objects/platform/limits/)).
 `v2` is a `new_sqlite_classes` migration, so those are the numbers that apply; the
-key-value backend's 128 KiB value cap would instead have bounded the `sources` row
-(~20 KiB at the 512-entry cap).
+key-value backend's 128 KiB value cap would instead have bounded each `sources:<n>`
+shard, which is why a shard holds 16 entries (~700 bytes) and not the whole table.
 
 Credentials and tickets are stored only as SHA-256 hashes, and a ticket is
 resolved by hashing what the socket presents, so the KV contents alone cannot
@@ -223,7 +227,9 @@ rather than a Cloudflare 500.
   six-digit code, so enumeration is not the threat there. Registration is the
   unauthenticated write that the ledger's row count ultimately tracks, and it is
   bounded only by the code's own lifetime: `register → pair → abandon` leaves rows
-  for at most 300 s, and the next mint sweeps them.
+  for at most 300 s. Successive mints reap them one bounded page at a time (256 rows
+  per prefix, from a cursor), so an attacker who registers and mints in bulk cannot make
+  a mint cost more, only make the ledger bigger until the sweep catches up.
 - **Per-address budgets under address rotation.** See "What this knowingly does not
   defend" above: the miss budget is charged to `CF-Connecting-IP`, which an attacker
   cannot forge but can multiply, and which a NAT shares. Both failure modes are a

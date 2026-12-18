@@ -9,6 +9,7 @@ import {
   PairLedger,
   SOURCE_MISS_BUDGET,
   SOURCE_MISS_REFILL_PER_SECOND,
+  SWEEP_LIMIT,
   pairCodeFromDraw,
   randomPairCode,
 } from "./pairing";
@@ -24,6 +25,8 @@ const tick = () => Promise.resolve();
  *  between awaits exactly like the eventual-consistent KV it replaces. */
 class FakeLedgerState {
   readonly rows = new Map<string, unknown>();
+  /** Rows materialised by `list`, so a page that ignores its limit is visible. */
+  listed = 0;
   private open = false;
 
   readonly storage = {
@@ -40,12 +43,27 @@ class FakeLedgerState {
         this.guard();
         return this.rows.delete(key);
       },
-      list: <T>(options?: { prefix?: string }): Iterable<[string, T]> => {
+      list: <T>(options?: {
+        prefix?: string;
+        limit?: number;
+        start?: string;
+        startAfter?: string;
+      }): Iterable<[string, T]> => {
         this.guard();
         const prefix = options?.prefix ?? "";
-        return [...this.rows.entries()]
+        let entries = [...this.rows.entries()]
           .filter(([key]) => key.startsWith(prefix))
-          .sort(([left], [right]) => (left < right ? -1 : 1)) as Iterable<[string, T]>;
+          .sort(([left], [right]) => (left < right ? -1 : 1));
+        if (typeof options?.start === "string") {
+          entries = entries.filter(([key]) => key >= options.start!);
+        }
+        if (typeof options?.startAfter === "string") {
+          entries = entries.filter(([key]) => key > options.startAfter!);
+        }
+        // No limit means the whole dataset, which is what the storage docs warn about.
+        const taken = typeof options?.limit === "number" ? entries.slice(0, options.limit) : entries;
+        this.listed += taken.length;
+        return taken as Iterable<[string, T]>;
       },
     },
     transactionSync: <T>(closure: () => T): T => {
@@ -104,6 +122,20 @@ class FakeLedgerNamespace {
     return this.row<{ tokens: number }>("budget")?.tokens ?? MISS_GLOBAL_BUDGET;
   }
 
+  /** Stands a long stored history in without paying a mint per row, so a test can
+   *  ask what one mint costs the ledger rather than what it returns. */
+  seed(rows: Record<string, unknown>): void {
+    const state = this.states.get("ledger") ?? new FakeLedgerState();
+    this.states.set("ledger", state);
+    for (const [key, value] of Object.entries(rows)) {
+      state.rows.set(key, value);
+    }
+  }
+
+  listed(): number {
+    return [...this.states.values()].reduce((sum, state) => sum + state.listed, 0);
+  }
+
   /** Buckets are spread over 32 shard rows, so an assertion reads the table by
    *  merging them rather than by naming one key. */
   sourceRows(): Record<string, { tokens: number; updatedAt: number }> {
@@ -144,7 +176,7 @@ class FakeLedgerNamespace {
    *  state rather than as key strings. */
   rows(): string[] {
     return this.keys()
-      .filter((key) => !key.startsWith("budget") && !key.startsWith("sources"))
+      .filter((key) => !key.startsWith("budget") && !key.startsWith("sources") && !key.startsWith("sweep"))
       .map((key) => key.slice(key.indexOf(":") + 1))
       .sort();
   }
@@ -430,6 +462,31 @@ describe("pairing code redemption throttle", () => {
     const third = await register(env);
     const now = await mint(env, third.deviceId, third.deviceCredential);
     expect(ledger.rows()).toEqual([held, holder.deviceId, now, third.deviceId].sort());
+  });
+
+  it("does not let a long stored history set the price of a mint", async () => {
+    const { env, ledger } = makeEnv();
+    const holder = await register(env);
+    const history: Record<string, unknown> = {};
+    for (let row = 0; row < 2000; row += 1) {
+      // Seven digits, so a minted code can never collide with it, and `pair:`
+      // prefixed, so the sweep still has to page over all 4,000 rows.
+      const stale = String(1_000_000 + row);
+      history[`pair:${stale}`] = { deviceId: `old${row}`, expiresAt: START - 1000 };
+      history[`owner:old${row}`] = { code: stale, expiresAt: START - 1000 };
+    }
+    ledger.seed(history);
+    const listed = ledger.listed();
+
+    await mint(env, holder.deviceId, holder.deviceCredential);
+    expect(ledger.listed() - listed).toBeLessThanOrEqual(2 * SWEEP_LIMIT);
+    expect(ledger.row<string>("sweep:pair")).toBeTypeOf("string");
+    const rowsAfterOne = ledger.rows().length;
+
+    // The cursor resumes the reaping rather than abandoning it, at the same bounded price.
+    await mint(env, holder.deviceId, holder.deviceCredential);
+    expect(ledger.listed() - listed).toBeLessThanOrEqual(4 * SWEEP_LIMIT);
+    expect(rowsAfterOne - ledger.rows().length).toBe(2 * SWEEP_LIMIT);
   });
 
   it("fails closed when the ledger binding is not there at all", async () => {

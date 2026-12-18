@@ -261,14 +261,30 @@ export class PairLedger {
     }
   }
 
-  /** Runs where rows are made, and only there: sweeping on a redemption would
-   *  delete the stale row before its own probe counter could see it. */
+  /** Bounded: one page of `SWEEP_LIMIT` rows per prefix, plus a cursor resuming where the
+   *  last mint stopped, so a stored row count cannot become the price of making one. Only
+   *  mints sweep: sweeping at redemption would reap a stale row before its probes count. */
   private sweep(kv: SyncKvStorage, now: number): void {
     for (const prefix of ["pair:", "owner:"]) {
-      for (const [key, row] of kv.list<{ expiresAt?: number }>({ prefix })) {
+      const cursor = `sweep:${prefix.slice(0, -1)}`;
+      const after = kv.get<string>(cursor);
+      const page =
+        typeof after === "string" && after !== ""
+          ? kv.list<{ expiresAt?: number }>({ prefix, limit: SWEEP_LIMIT, startAfter: after })
+          : kv.list<{ expiresAt?: number }>({ prefix, limit: SWEEP_LIMIT });
+      let last = "";
+      let rows = 0;
+      for (const [key, row] of page) {
+        rows += 1;
+        last = key;
         if (row === null || typeof row !== "object" || typeof row.expiresAt !== "number" || row.expiresAt <= now) {
           kv.delete(key);
         }
+      }
+      if (rows >= SWEEP_LIMIT) {
+        kv.put(cursor, last);
+      } else {
+        kv.delete(cursor);
       }
     }
   }
