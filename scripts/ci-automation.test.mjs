@@ -78,6 +78,18 @@ test("the Studio release keeps the retired client's index unpublished", () => {
   assert.doesNotMatch(publish, /upload[^\n]*(?<!studio-)versions\.json/);
 });
 
+test("the Studio release renders its notes against the repository being released", () => {
+  const publish = job(workflow("release-studio-tauri"), "publish");
+  const steps = publish.split(/\r?\n/);
+  const at = steps.findIndex((line) => line.trim() === "- name: Render version notes");
+  assert.ok(at > 0, "the publish job no longer renders version notes");
+  const next = steps.findIndex((line, index) => index > at && line.trim().startsWith("- name:"));
+  const step = steps.slice(at, next).join("\n");
+  // Credits follow the repository: a number that only exists here renders plain
+  // when the renderer asks about the retired Go line instead.
+  assert.match(step, /GITHUB_REPOSITORY: \$\{\{ github\.repository \}\}/);
+});
+
 test("both catalog writers hold the studio-catalog concurrency lock", () => {
   for (const name of ["release-studio-tauri", "withdraw-studio-version"]) {
     const text = workflow(name);

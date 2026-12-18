@@ -10,7 +10,7 @@ reviewed: 2026-12-15
 每条都写明：试了什么、被什么挡住、解锁条件是什么。凡 `migration-plan.md` 里
 不是 `done` 的交付物，都在这里带着原因。
 
-最后更新：2026-11-18（波次 8：采纳上游 Rust 内核，D14）。2026-12-11 复核 B15 的账本快照；其余条目未重审。
+最后更新：2026-11-18（波次 8：采纳上游 Rust 内核，D14）。2026-12-11 复核 B15 的账本快照；其余条目未重审。2026-12-18 关闭 B17（→ C8）。
 
 ## Open
 
@@ -322,27 +322,6 @@ reviewed: 2026-12-15
   共用 `~/.reasonix` 锁（chmod 警告，不致命）。
 - **状态**：resolved（2026-11-19）；D5（删 pinia）自此可单独执行。
 
-### B17 —— Release-note credits resolve against the retired Go repository
-
-- **Symptom (measured 2026-12-15)**: the published `studio-v1.0.0-alpha.6` body and its
-  `notes.md` asset carry no `by @author` suffix and neither `## 贡献者` nor `## Contributors`,
-  although `scripts/release-credits.mjs` has credited authors since `11920eb387` (2026-09-26).
-- **Cause**: `scripts/studio-release-notes.mjs` never reads `GITHUB_REPOSITORY`, and every
-  entry point in `scripts/release-credits.mjs` defaults `repository` to
-  `defaultRepository = "esengine/DeepSeek-Reasonix"` (line 9). The tag was pushed to
-  `1012905/DeepSeek-Reasonix-rs`, where `#373` is a merged pull request; in the repository the
-  renderer queries, that number answers 404.
-- **Why nothing fails**: a reference that names nothing is a warning
-  (`release_credits.ref_not_found`), not a failure — only a lookup GitHub could not answer
-  throws `release_credits.unresolved`. `publish` therefore succeeds with uncredited notes.
-- **Unlock**: hand the release repository to the renderer — set `GITHUB_REPOSITORY` on the
-  workflow's "Render version notes" step and read it in `studio-release-notes.mjs`, so the
-  GraphQL node and the owner exclusion follow the repository being released, with
-  `defaultRepository` kept as the local-preview fallback. A test must show that a citation
-  from the release repository renders `by @author`.
-- **Status**: open, recorded 2026-12-15. `docs/STUDIO_RELEASE.md` §6 states the behavior an
-  operator sees today.
-
 ## Closed
 
 ### C1（原 B0）—— 「环境无子 Agent」的结论已过时
@@ -455,6 +434,30 @@ reviewed: 2026-12-15
 - **实测**：`vitest run src/orphan.test.ts` → 3 passed；债务条数 129
   （`grep -c '^  \["src/'`）。
 - **纪律**：写成 `decisions.md` D11。
+
+### C8（原 B17）—— Release-note credits 解析到已退役的 Go 仓库
+
+- **原记录（2026-12-15）**：已发布的 `studio-v1.0.0-alpha.6` 正文与 `notes.md` 附件既没有
+  `by @author` 后缀，也没有 `## 贡献者` / `## Contributors`；原因是
+  `scripts/studio-release-notes.mjs` 从不读 `GITHUB_REPOSITORY`，而
+  `scripts/release-credits.mjs` 的每个入口都把 `repository` defaults 到
+  `defaultRepository = "esengine/DeepSeek-Reasonix"` —— 退役 Go 线的仓库。
+- **修法**：把发布仓库交给渲染器。workflow 的 `Render version notes` 步骤现在声明
+  `GITHUB_REPOSITORY: ${{ github.repository }}`（写法与相邻的 catalog 步骤一致；Actions 本就
+  默认注入该变量，缺的一直是脚本一侧的读取）；`studio-release-notes.mjs` 新增导出的
+  `notesRefLookup(env, overrides)`，把 `env.GITHUB_REPOSITORY` 与 token 一并转给
+  `githubRefLookup`，于是 GraphQL 节点查询与 owner 排除跟着同一个字符串走 ——
+  `creditExclusions(repository)` 本就从该字符串导出 owner，一处传递修好两半。
+- **回退不变**：未设 `GITHUB_REPOSITORY` 时仍查询 `defaultRepository`，本地预览旧笔记的
+  行为与修复前完全一致。
+- **守卫**：`scripts/studio-release-notes.test.mjs` 两条新测试用假的 `fetchImpl` 记录 GraphQL
+  变量，断言 `octo/space` 被查询、`#373` 渲染出 `by @grace`、该仓库的 owner `octo` 不被记名，
+  以及变量缺省时仍查询 `defaultRepository`；`scripts/ci-automation.test.mjs` 新增一条断言那个
+  步骤确实声明了该变量 —— 此前的缺口正是没有任何守卫盯着这条接线。
+- **如实记录**：credits 一直是**静默**缺失的，`publish` 从未失败：命名不到东西的引用只是
+  `release_credits.ref_not_found` 警告行。本修复只影响此后渲染的版本；已发布的 alpha.6 正文
+  不会被追溯改写，除非按 `docs/STUDIO_RELEASE.md` §6 重渲染后 `gh release edit`。
+- **状态**：resolved（2026-12-18）。
 
 ## P1 environmental test failures (pre-existing, not retirement-caused)
 

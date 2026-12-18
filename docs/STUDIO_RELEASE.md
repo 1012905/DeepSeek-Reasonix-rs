@@ -98,14 +98,15 @@ than two copies of it. `docs/UPDATE.md` states its schema and the client's use o
 | V4 | The rollback index lists this release first, under its own tag, with a `manifest` that points at that tag's `latest.json`. | `curl -fsSL https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-update-catalog/studio-versions.json \| jq -r '.versions[0] \| .version, .tag, .manifest'` |
 | V5 | The retired Go client's index is still absent: `versions.json` answers 404, so an old client stops at a read error instead of adopting the new application identifier. The run asserts this and fails if it does not hold. | `curl -sL -o /dev/null -w '%{http_code}\n' https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-update-catalog/versions.json` |
 | V6 | A downloaded package verifies against the key embedded in the client. | `minisign -Vm ReasonixStudio-windows-amd64-installer.exe -P RWR/pYzg75IeRJDyhHJGLGwvQIXX/EbSusBykGrtLdLYSBL7SSzwCxPG` |
-| V7 | The release body is the rendered notes for that version: R2's headings, one summary paragraph, and the items the note file held. Read it rather than trusting the exit code, because the credit pass is inert on this repository (§6). | `gh release view studio-vX.Y.Z --json body --jq .body` |
+| V7 | The release body is the rendered notes for that version: R2's headings, one summary paragraph, and the items the note file held. Read it rather than trusting the exit code, because a number that names nothing in the released repository is a warning, not a failure (§6). | `gh release view studio-vX.Y.Z --json body --jq .body` |
 
 V3, V4 and V5 are also the run's own post-publish self-check, fetched through the same public path a
 client uses: a write GitHub refused or rewrote fails the release rather than surfacing at the next
 client. V1, V2, V6 and V7 are the operator's reading of the same published state.
 
-Preview a rendered note before tagging: `node scripts/studio-release-notes.mjs
-release-notes/studio/X.Y.Z.md /tmp/notes.md`, with `GH_TOKEN` set or `gh` authenticated.
+Preview a rendered note before tagging: `GITHUB_REPOSITORY=1012905/DeepSeek-Reasonix-rs
+node scripts/studio-release-notes.mjs release-notes/studio/X.Y.Z.md /tmp/notes.md`, with `GH_TOKEN` set
+or `gh` authenticated. Omit the variable to see what the retired default answers instead (§6).
 
 ## 5. Recovery
 
@@ -156,18 +157,19 @@ never named in an item or in the list. A lookup GitHub refuses, or cannot answer
 `publish` with a `release_credits.*` code. A number that names nothing in the queried repository is
 only a warning line, and the item publishes exactly as written.
 
-The lookup takes no repository argument, and `scripts/studio-release-notes.mjs` never reads
-`GITHUB_REPOSITORY`, so the query and the owner exclusion both use `defaultRepository =
-esengine/DeepSeek-Reasonix` in `scripts/release-credits.mjs`: the retired Go line's repository, not the
-one the tag was pushed to, and not its owner either.
+The renderer asks about the repository the release runs on: the workflow's `Render version notes` step
+sets `GITHUB_REPOSITORY`, and `scripts/studio-release-notes.mjs` passes it to the lookup, so the node
+query and the owner exclusion are read from the same string — the owner excluded is the owner of the
+repository the tag was pushed to.
 
-Measured on the published `studio-v1.0.0-alpha.6` — its body and its `notes.md` asset carry no
-`by @author` suffix and neither contributor heading — because every number in those notes is a pull
-request of *this* repository, and `#373` answers 404 in the one the renderer queries.
+Unset, `defaultRepository = esengine/DeepSeek-Reasonix` in `scripts/release-credits.mjs` answers: the
+retired Go line, and the right target for previewing an old note file.
 
-Nothing gates that gap, since a missing reference is a warning and the run succeeds. Closing it means
-handing the release repository to the renderer. Until it is closed, preview with `GH_TOKEN` set and
-read the rendered body rather than the exit code.
+`studio-v1.0.0-alpha.6` published before that wiring, and its body and `notes.md` asset carry no
+`by @author` suffix and neither contributor heading: every number in those notes is a pull request of
+*this* repository, and `#373` answers 404 in the one the renderer queried then. A number that names
+nothing is a warning line, not a failure, so no exit code said so — which is why the release is read
+back rather than trusted. To preview this repository's credits, set `GITHUB_REPOSITORY` too.
 
 ## 7. Reference
 
