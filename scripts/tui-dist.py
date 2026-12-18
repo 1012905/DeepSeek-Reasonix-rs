@@ -54,7 +54,8 @@ def main() -> int:
         shutil.copy2(src, into)
 
     tree = [
-        (os.path.join(acp, "profiles"), os.path.join(stage, "adapters", "acp2rsjp", "profiles")),
+        # `profiles` is adapter source, never a cargo output, so not under `acp`.
+        (os.path.join(ROOT, "adapters", "acp2rsjp", "profiles"), os.path.join(stage, "adapters", "acp2rsjp", "profiles")),
         (os.path.join(oc, "dist"), os.path.join(stage, "adapters", "opencode")),
         (os.path.join(oc, "node_modules"), os.path.join(stage, "adapters", "opencode")),
     ]
