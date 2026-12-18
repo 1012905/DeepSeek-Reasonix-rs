@@ -2,7 +2,7 @@
 owner: @esengine
 backup: @SivanCola
 status: active
-reviewed: 2026-12-18
+reviewed: 2026-12-19
 ---
 
 # reasonix-studio-web
@@ -146,18 +146,39 @@ is bounded by the ledger-wide backstop alone.
   `GLOBAL_RETRY_AFTER_CAP_SECONDS = 30` for the backstop. It is emitted before the row is read,
   so it is the same answer for every code and cannot name a live one. Only an actual rejection
   answers 404.
-- The backstop is evaluated first and short-circuits, which is what keeps a flood off the
-  sharded table. Unlike the address bucket, a request the backstop refuses is still charged, so
-  sustained pressure banks negative tokens and the published wait grows to its 30 s cap instead
-  of sitting at one refill tick; stored debt is floored at `-MISS_GLOBAL_BUDGET` so the wait
-  ends when the flood does. The trade is one small row write per refused request, and it is
-  deliberate. A caller under a flooded backstop is told that backstop wait first, and learns its
-  own 10 s on the following attempt.
+- The backstop is evaluated first and short-circuits, which is what keeps a flood off the sharded
+  table. Unlike the address bucket, a request the backstop refuses is still charged: sustained
+  pressure banks negative tokens, so the published wait grows from one refill tick toward its 30 s
+  cap rather than sitting at one second forever. That is what makes holding the bucket open
+  something the attacker has to keep paying for instead of something that costs nothing.
+- **What an honest user feels while a flood is running** is one `429` whose `Retry-After` runs to
+  the 30 s cap, then — because the cap under-promises by up to one refill tick — one more short
+  `429`, and then a pairing that completes. The wait is not their own bucket's: a request the
+  backstop refuses returns before the shard is read, so nothing spent under a flood is charged
+  to them, and their own 10 s appears only once the backstop lets them through.
+- **How long that outlives the flood** is set by the debt floor, not by how long the flood ran.
+  Stored tokens cannot fall below `-MISS_GLOBAL_BUDGET`, and refilling from there to one spendable
+  token is `ceil(121 / 4)` = 31 s at `MISS_GLOBAL_REFILL_PER_SECOND` — measured from the last
+  request the flood made, since each refusal rewrites `updatedAt` and restarts that clock.
+- So a flood that stops costs a legitimate caller about half a minute more, and one that does not
+  keeps everyone, its own operator included, at the cap for as long as it is held.
+- **The one extra write per refused request is taken on purpose.** A refusal costs the ledger a
+  single small row — the budget record, tens of bytes — which is the cheapest write it can make,
+  and spending it is the only way a sustained flood becomes expensive rather than free.
+- It is not the write the read-only gate exists to prevent. That gate protects the sharded table,
+  where refusing from a row would mean reading and rewriting 16 entries per address, so per-source
+  refusals stay read-only and the two gates are asymmetric deliberately.
 - A stored bucket whose shape cannot be read — non-numeric or non-finite `tokens` or `updatedAt` —
   is treated as absent, so it costs one window of refill rather than the limit. Read straight
   through it yields `NaN`, and `NaN >= 1` and `NaN > 0` are both false: the gate is skipped, the
   same `NaN` is written back, and the cap is gone permanently with no signal. Nothing non-finite
   is ever persisted, and an unusable shard entry is dropped on the next write to its row.
+- A pairing row is read to that standard too: a `deviceId` in the form a mint can reserve, a finite
+  `expiresAt`, an integer `probes`. Read straight through, a row missing `expiresAt` had its probe
+  counter written back as `NaN`, a row missing `deviceId` was destroyed on the issuing path, which
+  charges nothing, and a `null` row threw inside the transaction and took the charge with it. An
+  untrusted row is read as absent, so it costs the guesser what any miss costs and the next mint's
+  sweep reaps it.
 - The ticket row is the one step of a successful redemption that lives outside that transaction,
   in KV. If that write fails the consume is undone — the code is re-reserved and the caller gets
   a retryable `503 pairing_unavailable` instead of a thrown request that spent their code.
@@ -221,13 +242,14 @@ makes one household's misses everybody's delay, which is why the answer is a del
 not a refusal.
 
 Holding the backstop open costs an attacker ≥ 345,600 requests a day, and the bucket they spend
-against now runs into debt: past the point where it drains, a sustained flood pushes the
-advertised wait from one second up to the 30 s cap, and every legitimate first attempt inherits
-that wait until the flood stops. Stored debt is floored at `-MISS_GLOBAL_BUDGET`, so recovery
-takes about 31 s rather than a time proportional to how long the flood ran. That is the trade
-being made on purpose. It is still only an availability trade and not a secrecy one: a sustained
-~4 requests per second consumes the whole global refill, so every first attempt from every
-address, fresh or not, answers `429` for as long as the flood is kept up.
+against now runs into debt, so the wait they publish grows to the 30 s cap instead of staying at
+one second. What that costs a legitimate attempt, and how long it lasts once the flood stops, is
+stated in the throttle bullets above; both are bounded by the debt floor rather than by how long
+the flood ran.
+
+It is still an availability trade and not a secrecy one: a sustained ~4 requests per second
+consumes the whole global refill, so every first attempt from every address, fresh or not, answers
+`429` for as long as the flood is kept up.
 
 What the throttle buys is time on a guessing run against one specific code — ≈48 h of
 sustained flood, ≈80 days from a single address — and an answer that never discloses whether
@@ -237,8 +259,8 @@ not settled here.
 
 **Worst legitimate impact.** A user who mistypes repeatedly, or who shares an address
 with an abuser, waits at most 10 s per attempt (one token per 10 s) and gets 30 attempts
-for free after any quiet period; under a flooded backstop the inherited wait is up to the
-30 s cap, and it is charged to the ledger rather than to anything that user did. The page's
+for free after any quiet period. Under a flooded backstop the wait is the cap described
+above, charged to the ledger rather than to anything that user did. The page's
 `429` path is the existing `rate_limited` view ("Too many requests. Wait Ns, then
 connect again."), so a throttle is never reported as bad typing.
 
