@@ -4,6 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, existsSyn
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 const workflow = (name) =>
   readFileSync(new URL(`../.github/workflows/${name}.yml`, import.meta.url), "utf8");
@@ -1296,4 +1297,386 @@ test("a release self-check does not let a searching grep kill the command it rea
     const piped = line.split("|").slice(1).some((segment) => /^\s*grep\b/.test(segment) && early.test(segment));
     assert.ok(!piped, `an archive listing is searched through a pipe, which can kill its writer: ${line}`);
   }
+});
+
+// The `changes` job decides what a pull request proves, and it decides it in shell: a
+// `grep -qvE` and a `case` loop that no YAML schema can read. Pinning those words would
+// prove the file still contains them and nothing about what they classify, so this runs
+// the step. The block is lifted verbatim out of the workflow, the three `${{ }}` event
+// expressions are replaced by the variables the runner would have substituted, and `git`
+// is answered by a stub that reports exactly the file list the scenario names. That is how
+// to answer "does a pull request touching only workers/remote/src/pairing.ts cause the
+// worker suite to run" without waiting for one.
+const ZERO_SHA = "0".repeat(40);
+const repoRoot = fileURLToPath(new URL("../", import.meta.url));
+const posixPath = (where) => where.split(path.sep).join("/");
+const probe = (args, cwd) => {
+  const run = spawnSync("git", args, { cwd, encoding: "utf8" });
+  assert.equal(run.status, 0, `git ${args.join(" ")} failed: ${run.stderr ?? ""}`);
+  return run.stdout;
+};
+/** A `run: |` block, dedented to what the runner actually executes. Blank lines go; the
+ *  block's own indentation is measured rather than assumed, so reflowing the YAML costs
+ *  nothing and a step that lost its literal block scalar fails loudly here. */
+function runBody(step, name) {
+  const raw = step.split(/\r?\n/);
+  const at = raw.findIndex((line) => /^ *run: \|[ \t]*$/.test(line));
+  assert.ok(at > -1, `${name} has no \`run: |\` block to lift`);
+  const lines = raw.slice(at + 1).filter((line) => line.trim() !== "");
+  assert.ok(lines.length > 0, `${name} runs nothing`);
+  const indent = Math.min(...lines.map((line) => line.match(/^ */)[0].length));
+  return `${lines.map((line) => line.slice(indent)).join("\n")}\n`;
+}
+const EVENT_MARKERS = [
+  ["${{ github.event_name }}", '"$CI_EVENT"'],
+  ["${{ github.event.pull_request.base.sha }}", '"$CI_BASE"'],
+  ["${{ github.event.before }}", '"$CI_BEFORE"'],
+];
+/** Runs the real classifier over `files` and returns its `GITHUB_OUTPUT` pairs. */
+function classify(files, { mutate = null, event = "pull_request" } = {}) {
+  const step = stepsOf(job(workflow("ci"), "changes")).find((body) => /code=true/.test(body));
+  assert.ok(step, "the changes job no longer holds a filter step that defaults `code`");
+  let shell = runBody(step, "the changes filter step");
+  for (const [from, to] of EVENT_MARKERS) {
+    assert.ok(shell.includes(from), `the filter step no longer reads ${from}, so this harness cannot run it`);
+    shell = shell.split(from).join(to);
+  }
+  if (mutate !== null) {
+    const next = mutate(shell);
+    assert.notEqual(next, shell, "the classifier mutation this scenario is built to prove was detected did not apply");
+    shell = next;
+  }
+  const root = mkdtempSync(path.join(tmpdir(), "ci-changes-"));
+  // `git` comes from a stub on PATH rather than from a real repository, the way the publish
+  // job's self-check gets a fake transport and a fake `node` below: the rule under test is
+  // what the classifier does with a file list, and how GitHub builds that list is not this
+  // workflow's business. One bash spawn per scenario also keeps the whole suite cheap.
+  writeFileSync(path.join(root, "filelist"), `${files.join("\n")}\n`);
+  const stub = `#!/bin/sh
+case "$1" in
+  cat-file) exit 0 ;;
+  diff)
+    if [ "$2" = "-z" ]; then tr '\\n' '\\0' < "$CI_FILELIST"; else cat "$CI_FILELIST"; fi
+    exit 0 ;;
+esac
+echo "unexpected git call: $*" >&2
+exit 9
+`;
+  const gitStub = path.join(root, "bin", "git");
+  mkdirSync(path.dirname(gitStub), { recursive: true });
+  writeFileSync(gitStub, stub);
+  chmodSync(gitStub, 0o755);
+  const output = path.join(root, "output");
+  writeFileSync(output, "");
+  const script = path.join(root, "filter.sh");
+  writeFileSync(script, shell);
+  const run = spawnSync("bash", [posixPath(script)], {
+    cwd: root,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      PATH: `${posixPath(path.join(root, "bin"))}:${process.env.PATH}`,
+      CI_FILELIST: posixPath(path.join(root, "filelist")),
+      CI_EVENT: event,
+      CI_BASE: "1111111111222222222233333333334444444444",
+      CI_BEFORE: ZERO_SHA,
+      GITHUB_OUTPUT: posixPath(output),
+    },
+    timeout: 60000,
+  });
+  assert.equal(run.status, 0, `the filter step exited ${run.status}: ${run.stdout}${run.stderr}`);
+  const pairs = readFileSync(output, "utf8").split(/\r?\n/).filter((line) => line.includes("="));
+  assert.ok(pairs.length > 0, "the filter step wrote no outputs, so every gated job would run on every pull request");
+  return Object.fromEntries(pairs.map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
+}
+/** The `changes` output a job's `if:` skips on, checked to still be the fail-toward-running
+ *  shape the workflow documents: wrapped in `always()`, gated on an explicit 'false'. */
+function gatedOn(jobId) {
+  const expr = scalarOf(job(workflow("ci"), jobId), "if");
+  assert.ok(expr, `ci.yml's ${jobId} job declares no if: of its own`);
+  assert.match(
+    expr,
+    /^always\(\) && \(github\.event_name != 'pull_request' \|\| needs\.changes\.outputs\./,
+    `${jobId} no longer runs on every push and fails toward running when the changes job does not answer`,
+  );
+  const key = expr.match(/needs\.changes\.outputs\.([a-z-]+) != 'false'\)$/);
+  assert.ok(key, `${jobId} skips on something other than an explicit 'false', so a missing output would skip it`);
+  // A name the changes job never exports reads as "not 'false'" and so always runs, which
+  // is the safe direction but a lie about coverage: the gate has to name a real output.
+  const declared = (job(workflow("ci"), "changes").match(/^ +([a-z-]+): \$\{\{ steps\.filter\.outputs/gm) ?? [])
+    .map((line) => line.match(/([a-z-]+):/)[1]);
+  assert.ok(declared.includes(key[1]), `${jobId} gates on needs.changes.outputs.${key[1]}, which the changes job never exports`);
+  return key[1];
+}
+const runsAsPull = (jobId, outputs) => outputs[gatedOn(jobId)] !== "false";
+const tracked = (dir) => probe(["ls-files", dir], repoRoot).split(/\r?\n/).filter((line) => line !== "");
+
+test("a pull request that only changes the remote worker runs that worker's suite", () => {
+  const outputs = classify(["workers/remote/src/pairing.ts"]);
+  // The whole truth table, not just the new column: the worker's TypeScript is compiled by
+  // no Rust leg, so the kernel matrix stays skipped while the job that does test it runs.
+  assert.deepEqual(
+    outputs,
+    { code: "false", scripts: "false", platform: "false", studio: "false", remote: "true" },
+    `a workers-only pull request is classified ${JSON.stringify(outputs)}`,
+  );
+  assert.equal(runsAsPull("remote-worker", outputs), true, "a workers-only pull request does not run the worker suite");
+  // Non-vacuity, both directions. A filter that never enables the job is the hole this
+  // lane replaced; a filter that never disables it is a job that lies about its coverage
+  // by running on documentation.
+  const never = classify(["workers/remote/src/pairing.ts"], { mutate: (shell) => shell.replace(/then remote=true; fi/, "then :; fi") });
+  assert.equal(never.remote, "false", "this suite's own mutation failed to stop the worker job, so the assertion above reads YAML");
+  const always = classify(["docs/adr/0006-new-lane.md"], { mutate: (shell) => shell.replace(/code=false; scripts=false; studio=false; remote=false/, "code=false; scripts=false; studio=false") });
+  assert.equal(always.remote, "true", "the worker job also runs on a documentation-only pull request, so its green says nothing");
+});
+
+test("no committed file under the remote worker escapes the job that tests it", () => {
+  const files = tracked("workers/remote");
+  assert.ok(files.length > 0, "workers/remote holds no tracked files, so this pin is vacuous");
+  // Every path the package ships — source, tests, lockfile, tsconfig, wrangler config — has
+  // to reach the suite. A filter that names only `src/` would let a re-resolved lockfile
+  // change the vitest under test while the job stayed skipped.
+  const missed = files.filter((file) => !runsAsPull("remote-worker", classify([file])));
+  assert.deepEqual(missed, [], `ci.yml's worker filter misses ${missed.join(", ")}`);
+  // The suite the job runs exists; wiring a job to an empty package would be green coverage
+  // of nothing, which is the failure mode this whole lane is about.
+  const specs = readdirSync(new URL("../workers/remote/src/", import.meta.url)).filter((name) => name.endsWith(".test.ts"));
+  assert.ok(specs.length > 0, "workers/remote/src holds no *.test.ts for the job to run");
+});
+
+test("an unrelated pull request spends nothing on the worker job", () => {
+  const cases = [
+    ["docs/adr/0006-new-lane.md", { remote: "false", code: "false", studio: "false" }],
+    ["GUI/desktop-tauri/src/boot.test.ts", { remote: "false", code: "false", studio: "true" }],
+    ["Core/crates/safety/src/lib.rs", { remote: "false", code: "true", studio: "false", platform: "true" }],
+    ["workers/forum/src/antispam.test.ts", { remote: "false" }],
+  ];
+  const problems = [];
+  for (const [file, want] of cases) {
+    const outputs = classify([file]);
+    for (const [key, value] of Object.entries(want)) {
+      if (outputs[key] !== value) {
+        problems.push(`${file}: ${key}=${outputs[key]}, expected ${value}`);
+      }
+    }
+  }
+  assert.deepEqual(problems, [], `the path classifier moved: ${problems.join(" | ")}`);
+  // The last row is the honest limit of this lane, stated rather than hidden: workers
+  // other than remote are still excluded from `code` and have no job that tests them.
+  assert.equal(runsAsPull("remote-worker", classify(["workers/forum/src/antispam.test.ts"])), false,
+    "the worker job now claims to cover a package it does not install");
+});
+
+test("the worker job installs the lockfile, runs the pinned suite, and cannot pass by skipping", () => {
+  const body = job(workflow("ci"), "remote-worker");
+  const lines = commandLines(stepsOf(body));
+  // A step may write its command as `run: npm test` on one line or as a literal block,
+  // and the order is the property here, so both spellings are read as the same command.
+  const installed = rank(lines, /^(?:run: )?npm ci\b/);
+  assert.ok(installed, "the worker job never runs npm ci, so the suite would run on whatever the image provides");
+  const bin = rank(lines, /^(?:run: )?test -x node_modules\/\.bin\/vitest$/);
+  assert.ok(bin, "nothing checks that a local vitest was installed before one is used");
+  const pinned = rank(lines, /\["vitest", "typescript"\]/);
+  assert.ok(pinned, "the job no longer compares the installed toolchain against the lockfile's versions");
+  const suite = rank(lines, /^(?:run: )?npm test\s*$/);
+  assert.ok(suite, "the worker job installs but never runs the suite");
+  const types = rank(lines, /^(?:run: )?npm run typecheck\s*$/);
+  assert.ok(types, "the worker job never type-checks the package");
+  assert.ok(runsAfter(bin, installed), "the local binaries are checked before the install that produces them");
+  assert.ok(runsAfter(pinned, bin) && runsAfter(suite, pinned) && runsAfter(types, suite),
+    "the job runs its suite before it pins the toolchain, or type-checks before it tests");
+  // `npm install` would let the tree drift from the lockfile the version step reads, and a
+  // tolerated failure is the silent skip in a different costume.
+  assert.doesNotMatch(code(body), /^npm install\b/m, "the worker job resolves a tree instead of installing the locked one");
+  assert.doesNotMatch(code(body), /continue-on-error|\|\| true|\|\| :\s*$/, "a worker job failure is absorbed, which is the silent skip this lane replaces");
+  assert.match(body, /^ +working-directory: workers\/remote$/m, "the worker steps do not run in the package's own directory");
+  assert.match(body, /^ +timeout-minutes: \d+$/m, "the worker job declares no ceiling, so a hung install holds a runner");
+});
+
+test("the remote worker's lockfile installs from the registry npm ci will use", () => {
+  const lock = JSON.parse(readFileSync(new URL("../workers/remote/package-lock.json", import.meta.url), "utf8"));
+  // npm 12 refuses a `resolved` URL that is not the configured registry — `EALLOWREMOTE`,
+  // "Fetching packages of type remote have been disabled" — and a lockfile generated through
+  // a mirror carries one for every package. Measured 2026-12-18: `npm ci` on the committed
+  // file failed with 207 such entries and installed cleanly once the hosts matched, so this
+  // job's suite would have been red on its first run.
+  const hosts = [...new Set(Object.values(lock.packages).filter((p) => p.resolved).map((p) => new URL(p.resolved).host))];
+  assert.deepEqual(hosts, ["registry.npmjs.org"], `npm ci cannot install this lockfile against the public registry: ${hosts.join(", ")}`);
+  const pkg = JSON.parse(readFileSync(new URL("../workers/remote/package.json", import.meta.url), "utf8"));
+  const problems = [];
+  for (const name of ["vitest", "typescript"]) {
+    const entry = lock.packages[`node_modules/${name}`];
+    if (!entry) {
+      problems.push(`${name} is not in the lockfile`);
+      continue;
+    }
+    // The same major the package declares, so the suite runs on the toolchain the maintainer
+    // pinned rather than one a mirror or a stale range quietly substituted.
+    const declared = pkg.devDependencies[name]?.replace(/^[\^~>=<]*/, "");
+    if (!declared || declared.split(".")[0] !== entry.version.split(".")[0]) {
+      problems.push(`${name} is locked at ${entry.version} against the declared ${pkg.devDependencies[name]}`);
+    }
+  }
+  assert.deepEqual(problems, [], `the worker toolchain pins disagree: ${problems.join(" | ")}`);
+});
+
+// The preview gate's assertions and the post-deploy probe both read like prose until a
+// release runs them, and both were wrong in ways that only a run shows: `grep -q 'KV
+// Namespace'` passes for any KV namespace at all, and the probe answered a throttled 429
+// with the sentence reserved for a missing binding. Both blocks are therefore executed —
+// the first against captured wrangler output, the second against a fetch whose statuses
+// are the scenario.
+const DRY_RUN_BINDINGS = [
+  "Total Upload: 26.30 KiB / gzip: 6.99 KiB",
+  "Your Worker has access to the following bindings:",
+  "Binding                                             Resource",
+  "env.RELAY (RelayRoom)                               Durable Object",
+  "env.PAIRS (PairLedger)                              Durable Object",
+  "env.PAIRING (e6dea7916018417e92c71ad7b6467bd1)      KV Namespace",
+  "",
+  "--dry-run: exiting now.",
+  "",
+].join("\n");
+
+/** The `Preview the release` step's shell, run with wrangler replaced by a captured log. */
+function runDryRunGate(log, { mutate = null } = {}) {
+  const step = stepsOf(job(workflow("deploy-remote"), "deploy")).find((body) => /wrangler deploy --dry-run/.test(body));
+  assert.ok(step, "deploy-remote.yml no longer previews the release through a dry run");
+  let shell = runBody(step, "the release preview step");
+  const pipeline = 'npx wrangler deploy --dry-run | tee "$RUNNER_TEMP/dry-run.log"';
+  assert.ok(shell.includes(pipeline), "the preview step no longer writes the dry run to $RUNNER_TEMP/dry-run.log");
+  shell = shell.split(pipeline).join('cp "$DRY_FIXTURE" "$RUNNER_TEMP/dry-run.log"');
+  if (mutate !== null) {
+    const next = mutate(shell);
+    assert.notEqual(next, shell, "the preview-gate mutation this scenario is built to prove was detected did not apply");
+    shell = next;
+  }
+  const root = mkdtempSync(path.join(tmpdir(), "dryrun-gate-"));
+  const temp = path.join(root, "rt");
+  mkdirSync(temp, { recursive: true });
+  // The step runs with workers/remote as its working directory, and the namespace it has to
+  // name is read out of the committed config rather than remembered here.
+  writeFileSync(path.join(root, "wrangler.jsonc"),
+    readFileSync(new URL("../workers/remote/wrangler.jsonc", import.meta.url), "utf8"));
+  const fixture = path.join(root, "fixture.log");
+  writeFileSync(fixture, log);
+  writeFileSync(path.join(root, "gate.sh"), shell);
+  const run = spawnSync("bash", [posixPath(path.join(root, "gate.sh"))], {
+    cwd: root,
+    encoding: "utf8",
+    env: { ...process.env, RUNNER_TEMP: posixPath(temp), DRY_FIXTURE: posixPath(fixture) },
+    timeout: 60000,
+  });
+  return { status: run.status, out: `${run.stdout ?? ""}${run.stderr ?? ""}` };
+}
+
+test("the deploy gate names the PAIRING binding instead of any KV namespace", () => {
+  const real = runDryRunGate(DRY_RUN_BINDINGS);
+  assert.equal(real.status, 0, `the gate rejects the output wrangler actually prints: ${real.out}`);
+  const repointed = DRY_RUN_BINDINGS.replace("env.PAIRING (e6dea7916018417e92c71ad7b6467bd1)",
+    "env.PAIRING (00000000000000000000000000000000)");
+  assert.notEqual(runDryRunGate(repointed).status, 0,
+    "the gate accepts a PAIRING binding that points at a namespace other than the config's");
+  assert.notEqual(runDryRunGate(DRY_RUN_BINDINGS.replace("env.PAIRING", "env.OTHERTHING")).status, 0,
+    "the gate accepts a release that binds no PAIRING namespace");
+  assert.notEqual(runDryRunGate(DRY_RUN_BINDINGS.replace("env.PAIRS (PairLedger)                              Durable Object\n", "")).status, 0,
+    "the gate accepts a release that lost the PAIRS ledger");
+  // Non-vacuity: the assertion this one replaced is satisfied by both broken releases, which
+  // is exactly the hole. Without this run the pin above could be passing on its own weight.
+  const generic = runDryRunGate(repointed, {
+    mutate: (shell) => {
+      const at = shell.indexOf("pairing_id=");
+      assert.ok(at > -1, "the precise pairing check is no longer the tail of the preview step");
+      return `${shell.slice(0, at)}grep -q 'KV Namespace' "$RUNNER_TEMP/dry-run.log"\n`;
+    },
+  });
+  assert.equal(generic.status, 0, "the KV Namespace line is no longer what the old gate passed on, so the comparison above proves nothing");
+});
+
+const FAKE_FETCH = `
+const plan = JSON.parse(process.env.PROBE_PLAN);
+const calls = [];
+globalThis.fetch = async (input) => {
+  const where = new URL(String(input));
+  calls.push(where.pathname);
+  process.env.PROBE_CALLS && writeFileSync(process.env.PROBE_CALLS, calls.join("\\n") + "\\n");
+  const queue = plan[where.pathname] ?? [200];
+  const status = queue.length > 1 ? queue.shift() : queue[0];
+  const body = where.pathname === "/v1/devices"
+    ? { deviceId: "dev-1", deviceCredential: "cred-1" }
+    : where.pathname.endsWith("/pair")
+      ? { code: "123456" }
+      : { deviceId: "dev-1", controlTicket: "ticket-1" };
+  return {
+    status,
+    headers: { get: (name) => (name.toLowerCase() === "retry-after" ? "1" : null) },
+    json: async () => body,
+    text: async () => JSON.stringify(body),
+  };
+};
+`;
+
+/** The acceptance probe, run against a fetch whose per-path status queue is the scenario. */
+function runAcceptance(plan, { mutate = null } = {}) {
+  const step = stepsOf(job(workflow("deploy-remote"), "deploy")).find((body) => /Accept the deployed origin/.test(body));
+  assert.ok(step, "deploy-remote.yml no longer accepts the deployed origin through the pairing path");
+  const shell = runBody(step, "the acceptance step");
+  const open = "node --input-type=module <<'NODE'";
+  assert.ok(shell.includes(open), "the acceptance probe is no longer an ESM heredoc this harness can lift");
+  let script = shell.slice(shell.indexOf(open) + open.length).replace(/\n[ \t]*NODE[ \t]*\r?\n?/, "\n");
+  assert.ok(script.includes("acceptance passed"), "the acceptance probe no longer ends in the success sentence");
+  if (mutate !== null) {
+    const next = mutate(script);
+    assert.notEqual(next, script, "the acceptance mutation this scenario is built to prove was detected did not apply");
+    script = next;
+  }
+  const root = mkdtempSync(path.join(tmpdir(), "accept-probe-"));
+  const calls = path.join(root, "calls");
+  writeFileSync(calls, "");
+  writeFileSync(path.join(root, "probe.mjs"), `import { writeFileSync } from "node:fs";\n${FAKE_FETCH}${script}`);
+  const run = spawnSync(process.execPath, [posixPath(path.join(root, "probe.mjs"))], {
+    cwd: root,
+    encoding: "utf8",
+    env: { ...process.env, WORKER_URL: "https://reasonix-studio-web.test.dev", PROBE_PLAN: JSON.stringify(plan), PROBE_CALLS: calls },
+    timeout: 120000,
+  });
+  return {
+    status: run.status,
+    out: `${run.stdout ?? ""}${run.stderr ?? ""}`,
+    attempts: readFileSync(calls, "utf8").split(/\r?\n/).filter((line) => line !== ""),
+  };
+}
+
+test("the acceptance probe waits out a transient status and reserves the migration sentence for a real one", () => {
+  const mint = "/v1/devices/dev-1/pair";
+  const healthy = runAcceptance({ "/v1/devices": [201], [mint]: [200], "/v1/pair/123456": [200] });
+  assert.equal(healthy.status, 0, `a clean pairing path was rejected by the probe: ${healthy.out}`);
+  assert.match(healthy.out, /acceptance passed against https:/, "the probe does not say what it proved");
+
+  // The reported defect: the runner's shared address can be spend by the throttle the worker
+  // ships, and that is not a broken release.
+  const throttled = runAcceptance({ "/v1/devices": [201], [mint]: [429, 200], "/v1/pair/123456": [200] });
+  assert.equal(throttled.status, 0, `a single 429 reddened a deploy that works: ${throttled.out}`);
+  assert.match(throttled.out, /429 is transient/, "the probe retried without saying it was waiting out a status");
+  assert.equal(throttled.attempts.filter((where) => where === mint).length, 2, "the probe did not retry the mint it was throttled on");
+
+  // A 429 that never clears is still a red — with the cause it actually has.
+  const stuck = runAcceptance({ "/v1/devices": [201], [mint]: [429], "/v1/pair/123456": [200] });
+  assert.notEqual(stuck.status, 0, "a mint that stayed throttled was accepted");
+  assert.match(stuck.out, /did not clear/, "a throttled deploy is reported without saying the throttle never cleared");
+  assert.doesNotMatch(stuck.out, /v2 migration/, `a transient status is still blamed on the migration: ${stuck.out}`);
+
+  // And a settled 404 still names the binding, which is the whole point of the step.
+  const missing = runAcceptance({ "/v1/devices": [201], [mint]: [404], "/v1/pair/123456": [200] });
+  assert.notEqual(missing.status, 0, "a mint that answers 404 was accepted");
+  assert.match(missing.out, /PAIRS binding or an unapplied v2 migration/, "a missing binding is no longer named as one");
+  assert.equal(missing.attempts.filter((where) => where === mint).length, 1, "a settled 404 was retried as if it were transient");
+
+  // Non-vacuity: take the transient set away and the throttle case reverts to the misdiagnosis
+  // this gate exists to avoid. If that run were green, the pins above would be reading YAML.
+  const unclassified = runAcceptance({ "/v1/devices": [201], [mint]: [429, 200], "/v1/pair/123456": [200] }, {
+    mutate: (script) => script.replace(/const transient = new Set\(\[[^\]]*\]\)/, "const transient = new Set([])"),
+  });
+  assert.notEqual(unclassified.status, 0, "removing the transient classification still leaves the throttled mint green, so the probe never depended on it");
+  assert.match(unclassified.out, /v2 migration/, "the mutated probe did not re-create the migration misdiagnosis, so this harness is not running the real script");
 });
