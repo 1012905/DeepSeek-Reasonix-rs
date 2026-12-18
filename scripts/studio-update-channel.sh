@@ -28,7 +28,7 @@
 #   studio-update-channel.sh fetch   <dest-dir> <file…>  # committed bytes (404 = absent)
 #   studio-update-channel.sh publish <src-dir>  <file…>  # one commit per changed file
 #   studio-update-channel.sh verify  <file> <local-file> # the public URL must serve these bytes
-#   studio-update-channel.sh pull    <url> <dest> [expected-file] # same probe, keeps the body
+#   studio-update-channel.sh pull    <url> <dest> <expected-file> # same probe, keeps the body
 #   studio-update-channel.sh absent  <url>               # the public URL must answer 404
 set -euo pipefail
 
@@ -36,12 +36,20 @@ mode="${1:-}"
 repo="${GITHUB_REPOSITORY:-1012905/DeepSeek-Reasonix-rs}"
 branch="${CHANNEL_BRANCH:-studio-update}"
 raw_host="${RAW_HOST:-https://raw.githubusercontent.com}"
-verify_tries="${CHANNEL_VERIFY_TRIES:-12}"
+# The backstop on the probe count, derived from the ceiling and the floor below rather than
+# sized to be the budget: the read is bounded by CHANNEL_VERIFY_MAX_WAIT elapsing, and this is
+# what stops the loop if the clock ever fails to move. One probe more than the ceiling divided
+# by the floor — 420/5 buys probes through 420s spent, and a cap of 84 would stop the read five
+# seconds short of the allowance it was given, which is the wall clock's decision to make.
+verify_tries="${CHANNEL_VERIFY_TRIES:-85}"
 verify_wait="${CHANNEL_VERIFY_WAIT:-5}"
-# The measured freshness a channel object carries (`Cache-Control: max-age=300`, see
-# remaining_freshness) plus margin. One adaptive wait is allowed to last this long, and a
-# stale answer that names no TTL is waited out for this long rather than for the floor.
-verify_max_wait="${CHANNEL_VERIFY_MAX_WAIT:-330}"
+# The whole allowance one public read gets, in wall-clock seconds: measured 2026-12-18, a
+# channel object carries `Cache-Control: max-age=300` (see remaining_freshness) and the address
+# flipped between 236 and 248 seconds after a write. It is the loop's bound, so a short
+# advertisement — or a stale entry re-created mid-window — spends the ceiling rather than
+# expiring the probe count. Each individual sleep is capped by it too, and a stale answer that
+# names no TTL is waited out for this long rather than for the floor.
+verify_max_wait="${CHANNEL_VERIFY_MAX_WAIT:-420}"
 # git's canonical empty tree — the one object every repository has, named by
 # `git hash-object -t tree /dev/null`. It is a literal here on purpose; see
 # create_branch() for why no API call can produce it.
@@ -56,10 +64,19 @@ die() {
 # address a client reads or in a ref this script writes. These scripts run on a
 # `studio-v*` push or an approved dispatch, never on a pull request, so what this stops is
 # the operator's own mistyped override: `RAW_HOST=https://attacker.example/x` makes the
-# self-check attest to bytes no shipped client will ever query, and a branch name carrying
-# a space, a `?` or a second path separator reaches `-f ref="refs/heads/$branch"` and
-# every URL built from it. Shape only, and the rejected value named: the address being the
+# self-check attest to bytes no shipped client will ever query, `GITHUB_REPOSITORY=x` reaches
+# every URL below and every `repos/$repo/…` API path with no shape check at all, and a branch
+# name carrying a space, a `?` or a second path separator reaches `-f ref="refs/heads/$branch"`
+# and every URL built from it. Shape only, and the rejected value named: the address being the
 # one clients read is a different question, and the release job answers it.
+if [[ ! "$repo" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+  die "GITHUB_REPOSITORY is not an owner/name pair: $repo"
+fi
+# The shape above admits dots, and `owner/..` is a pair that addresses no repository while
+# still composing into every path this script asks about.
+case "$repo" in
+  *..*) die "GITHUB_REPOSITORY is not an owner/name pair: $repo carries a dot-dot sequence" ;;
+esac
 if [[ ! "$branch" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$ ]]; then
   die "CHANNEL_BRANCH is not a usable branch name: $branch"
 fi
@@ -97,16 +114,91 @@ if [ "$verify_tries" -eq 1 ]; then echo "::warning::CHANNEL_VERIFY_TRIES=1 reads
 # the freshness the edge is known to hold. Loud, not fatal — an operator aiming this at a
 # mirror with no cache may well be right, and the network answers that question, not this
 # file. Measured 2026-12-18: a channel path re-fetched for 186 seconds after a write, 24
-# probes, every one a HIT on the pre-write copy.
-if [ "$verify_tries" -gt 1 ]; then
-  allowance=$(( verify_max_wait + verify_wait * (verify_tries - 2) ))
-  if [ "$allowance" -lt 300 ]; then
-    echo "::warning::the channel read-back allows ${allowance}s, under the 300s raw.githubusercontent.com advertises for these documents" >&2
-  fi
+# probes, every one a HIT on the pre-write copy. CHANNEL_VERIFY_MAX_WAIT is that whole
+# allowance now, so a short one is worth naming on its own and not only in total.
+if [ "$verify_tries" -gt 1 ] && [ "$verify_max_wait" -lt 300 ]; then
+  echo "::warning::the channel read-back allows ${verify_max_wait}s, under the 300s raw.githubusercontent.com advertises for these documents" >&2
 fi
 
-public_url() {
+public_url() { # <file>
+  if [ -n "$1" ] && ! channel_name "$1"; then
+    die "$1 is not a channel document name: one path segment of letters, digits, dot, dash or underscore, with no dot segment and no percent escape"
+  fi
   printf '%s/%s/%s/%s\n' "$raw_host" "$repo" "$branch" "$1"
+}
+
+# One channel document's name, as a question. The segment is what both the address a client
+# reads and the API path this script writes end in, so it carries no separator and no escape.
+# An empty name is the channel root itself, which is what `channel_address` compares against and
+# `public_url` prints for it, so the question is asked about a real name or not at all.
+#
+# Rejecting every `%` is the rule, rather than decoding and re-checking, because the two sides
+# of that decode do not agree: measured 2026-12-18, `…/studio-update/%2e%2e/main/README.md`
+# answers HTTP 200 with `main`'s README while curl reports its effective URL as
+# `…/DeepSeek-Reasonix-rs/main/README.md` — libcurl collapsed the encoded dot segment on the way
+# out and GitHub served what was left — where the same shape doubled through the dry-run branch
+# answers 404 at `…/1012905/main/README.md`, a third repository path. A guard cannot reproduce
+# that pair; a name that is not one segment cannot be walked out of the branch at all. No
+# document this channel has ever carried needed a percent sign.
+channel_doc() { # <segment> — 0 when a channel address may end in this, the bare root included
+  case "$1" in
+    '') return 0 ;;
+    [A-Za-z0-9]*) ;;
+    *) return 1 ;;
+  esac
+  case "$1" in
+    *[!A-Za-z0-9._-]*) return 1 ;;
+  esac
+  return 0
+}
+
+# The same question about a name that has to be a document, which is every operand a caller
+# hands in: the empty tail is only ever the root this script composes for itself.
+channel_name() { # <file>
+  if [ -z "$1" ]; then return 1; fi
+  channel_doc "$1"
+}
+
+# 0 when <url> is this channel's own address, at most one document deep, with the transport's
+# own cache-bust allowed through because the transport is what adds it.
+on_channel() { # <url>
+  local root rest
+  root="$(public_url "")"
+  rest="${1%%\?*}"
+  case "$rest" in
+    "$root"*) channel_doc "${rest#"$root"}" ;;
+    *) return 1 ;;
+  esac
+}
+
+channel_address() { # <url>
+  if on_channel "$1"; then return 0; fi
+  die "$1 is not an address on the $branch branch: ask studio-update-channel.sh url <file>"
+}
+
+# A path this script is told to write, or to read the published bytes back from. These verbs run
+# in a job holding a write token, and `curl -o "$dest"` turns a leading `-` into an option and a
+# bare name into a file in whatever directory the step happened to start in. Absolute, dot-free,
+# under a directory that already exists: enough to keep a mistyped operand from becoming an
+# arbitrary write, without pretending the operand list is a threat model.
+write_target() { # <path> <what it is>
+  case "$1" in
+    -?*) die "$2 '$1' is not a path, it is an option" ;;
+    *..*) die "$2 '$1' carries a dot segment" ;;
+    /*) ;;
+    *) die "$2 '$1' must be an absolute path, so it does not land in the caller's working directory" ;;
+  esac
+  [ -d "$(dirname "$1")" ] || die "$2 '$1' is not inside a directory that exists"
+}
+
+# The same two rules for an operand this script only reads. The release job names its read-back
+# files relative to the workspace, so the absolute-path rule above would only teach the caller to
+# route around it; being parsed as an option by `cmp`, or reading somebody else's file, is not.
+read_target() { # <path> <what it is>
+  case "$1" in
+    -?*) die "$2 '$1' is not a path, it is an option" ;;
+    *..*) die "$2 '$1' carries a dot segment" ;;
+  esac
 }
 
 # A cache-bust, kept for the two cases it does serve, and NOT for the one it was written
@@ -133,22 +225,28 @@ busted_url() {
 # is waited. A response that advertises no freshness prints nothing at all, which the caller
 # treats as the worst measured TTL rather than the best; a window that has already been used up
 # (`max-age=0`, or an `Age` past the freshness) prints 0, because there is nothing left to wait.
+#
+# The longest advertisement wins across the whole response, not the last line's: a chain of two
+# proxies answers with two `Cache-Control` headers, and waiting out the shorter of them is a
+# probe schedule built on the assumption that the friendliest cache in the path is the one
+# holding the entry.
 remaining_freshness() { # <header-file>
   local ttl age left
   ttl="$(tr -d '\r' < "$1" | awk '
+    BEGIN { best = -1 }
     tolower($1) == "cache-control:" {
-      best = -1
+      line = -1
       for (i = 2; i <= NF; i++) {
         eq = index($i, "=")
         if (eq > 1) {
           key = substr($i, 1, eq - 1)
           val = substr($i, eq + 1) + 0
-          if ((key == "max-age" || key == "s-maxage") && val > best) best = val
+          if ((key == "max-age" || key == "s-maxage") && val > line) line = val
         }
       }
-      if (best >= 0) last = best
+      if (line >= 0 && line > best) best = line
     }
-    END { if (last >= 0) print last }')"
+    END { if (best >= 0) print best }')"
   case "$ttl" in '' | *[!0-9]*) return 0 ;; esac
   age="$(tr -d '\r' < "$1" | awk 'tolower($1) == "age:" { if ($2 + 0 > last) last = $2 + 0 } END { if (last > 0) print last }')"
   case "$age" in '' | *[!0-9]*) age=0 ;; esac
@@ -162,11 +260,35 @@ remaining_freshness() { # <header-file>
 # 000 is what a request that never got an answer is, and it is never treated as absence.
 # The timeout bounds one probe; the loop bounds the wait, and a hung probe must not spend
 # the whole release allowance on a socket that is no longer going to answer.
+#
+# No hop is followed, and the address the answer came from is checked as strictly as the one
+# that was asked: the body a probe attests to has to be a body this channel's path served.
+# Measured 2026-12-18 against this repository's own channel path on `studio-update-dryrun`, and
+# against public repositories: `GET …/studio-update-dryrun/channel-dryrun.json` answers
+# `HTTP/1.1 200` with no `Location`, `X-Cache: HIT`, `Cache-Control: max-age=300` and
+# `num_redirects=0`, and neither a wrong-branch case (`…/facebook/react/maIn/…` -> 404) nor a
+# wrong-repo case (`…/Facebook/react/main/README.md` -> 200) redirects on the way. The one 301
+# this host does produce for these shapes is plain `http://`, where `curl -L --max-redirs 0`
+# exits 47 rather than reporting the answer — so `-L` is simply not passed, which leaves the 3xx
+# as the status it is and lets the caller's 200 rule refuse it. `--max-redirs 0` stays so a
+# future `-L` cannot hop either.
 ask_public() { # <url> <body-dest> <header-dest>
-  CHANNEL_LAST_STATUS="$(curl -sS -L --max-time 30 -D "$3" -o "$2" -w '%{http_code}' "$1" 2>/dev/null)" || CHANNEL_LAST_STATUS=000
+  local answer
+  CHANNEL_LAST_STATUS=000
+  CHANNEL_LAST_URL=""
+  answer="$(curl -sS --proto '=https' --max-redirs 0 --max-time 30 -D "$3" -o "$2" -w '%{http_code} %{url_effective}' "$1" 2>/dev/null)" || answer=""
+  case "$answer" in
+    [0-9][0-9][0-9]\ *)
+      CHANNEL_LAST_STATUS="${answer%% *}"
+      CHANNEL_LAST_URL="${answer#* }"
+      ;;
+  esac
   case "$CHANNEL_LAST_STATUS" in
     '' | *[!0-9]*) CHANNEL_LAST_STATUS=000 ;;
   esac
+  if [ -n "$CHANNEL_LAST_URL" ] && ! on_channel "$CHANNEL_LAST_URL"; then
+    die "$CHANNEL_LAST_URL is not an address on the $branch branch: the probe for $1 was answered from somewhere else"
+  fi
   [ -s "$3" ] || : > "$3"
 }
 
@@ -174,9 +296,10 @@ ask_public() { # <url> <body-dest> <header-dest>
 # `pull` and by `absent`, so no caller has to keep its own copy of the cache behaviour — a
 # private copy is how the release job ended up with a weaker rule than the script it calls.
 #
-#   serve  a 200 whose body is non-empty and, when <expected-file> is given, byte-equal to
-#          it. A non-empty body is NOT this document: a CDN error page is non-empty, and so
-#          is the copy cached before the write landed.
+#   serve  a 200 whose body is non-empty and byte-equal to <expected-file>, which is not
+#          optional. A non-empty body is NOT this document: a CDN error page is non-empty, and
+#          so is the copy cached before the write landed, so a read that is told to accept
+#          whatever arrives attests success on a stale-but-shape-valid document.
 #   absent a 404, and nothing else.
 #
 # Answers 0 when the address served what was asked, 1 when it never answered at all, and 2
@@ -185,16 +308,37 @@ ask_public() { # <url> <body-dest> <header-dest>
 # separate here instead of collapsing into one non-zero, which is the guarantee the release
 # step was written around.
 #
-# Waiting: the floor between probes is CHANNEL_VERIFY_WAIT. Once per run — and only once, or
-# a genuinely wrong body costs tries x the TTL — a stale body buys a wait of the freshness
-# this response advertises, because that is exactly how long the entry is going to keep
-# answering. A cold path (404, or a body that matches) never sleeps past the floor, so it
-# still returns on the first probe.
+# Waiting: CHANNEL_VERIFY_MAX_WAIT is a wall-clock allowance for the whole read, and it is the
+# bound. A probe count cannot be: an edge advertising `max-age=1` makes every adaptive wait
+# collapse to the floor, so a twelve-probe budget expired in about 60 seconds against a 300-second
+# entry, which is a false red on any release whose path was warm. So the loop runs to the ceiling,
+# and CHANNEL_VERIFY_TRIES is only the backstop for a clock that stops moving — derived from the
+# ceiling and the floor rather than sized to be the budget.
+#
+# Every stale answer buys another wait, not just the first: the entry can be re-created mid-window,
+# and one wait per run leaves the flip outside it. The sleep is the freshness this response
+# advertises, capped by the ceiling and by the time left in it, floored at CHANNEL_VERIFY_WAIT —
+# so no single sleep can exceed the ceiling, and the total cannot either. A cold path (404, or a
+# body that matches) never sleeps past the floor and still returns on the first probe.
 poll_public() { # <serve|absent> <address> <body-dest> <expected-file>
   local kind="$1" base="$2" dest="$3" expected="$4"
-  local tried=1 headers freshness want result waited=0
+  local deadline gap left headers freshness tried=0 result=1
+  # The loop returns `result`, so a run that never entered it must not hand back whatever the
+  # last caller left there. Guarded here, where the shape is used, and not only by the operator
+  # check at the top of the file: this function is what a probe is, and it refuses to answer for
+  # an address it was never allowed to ask.
+  if [ "$verify_tries" -lt 1 ]; then
+    die "CHANNEL_VERIFY_TRIES=$verify_tries cannot make a single probe, so $base cannot be attested to"
+  fi
+  if [ "$kind" = "serve" ] && [ ! -s "$expected" ]; then
+    die "$base cannot be checked: the published bytes to compare against, $expected, are missing or empty"
+  fi
   headers="$(mktemp)"
-  while [ "$tried" -le "$verify_tries" ]; do
+  POLL_PROBES=0
+  deadline=$(( $(date +%s) + verify_max_wait ))
+  while :; do
+    tried=$((tried + 1))
+    POLL_PROBES="$tried"
     ask_public "$(busted_url "$base" "$tried")" "$dest" "$headers"
     result=2
     if [ "$CHANNEL_LAST_STATUS" = "000" ]; then result=1; fi
@@ -203,25 +347,24 @@ poll_public() { # <serve|absent> <address> <body-dest> <expected-file>
         rm -f "$headers"
         return 0
       fi
-    elif [ "$CHANNEL_LAST_STATUS" = "200" ] && [ -s "$dest" ] &&
-      { [ -z "$expected" ] || cmp -s "$dest" "$expected"; }; then
+    elif [ "$CHANNEL_LAST_STATUS" = "200" ] && [ -s "$dest" ] && cmp -s "$dest" "$expected"; then
       rm -f "$headers"
       return 0
     fi
-    if [ "$tried" -lt "$verify_tries" ]; then
-      # A TTL to wait out exists only when the edge handed back a body that was not the one
-      # wanted. Nothing was cached, or nothing answered: the floor is the right retry gap.
-      want="$verify_wait"
-      if [ "$waited" = 0 ] && [ "$CHANNEL_LAST_STATUS" = "200" ] && [ -s "$dest" ]; then
-        waited=1
-        freshness="$(remaining_freshness "$headers")"
-        want="${freshness:-$verify_max_wait}"
-        [ "$want" -gt "$verify_max_wait" ] && want="$verify_max_wait"
-        [ "$want" -lt "$verify_wait" ] && want="$verify_wait"
-      fi
-      sleep "$want"
+    left=$(( $(date +%s) ))
+    left=$(( deadline - left ))
+    if [ "$tried" -ge "$verify_tries" ] || [ "$left" -lt "$verify_wait" ]; then break; fi
+    # A TTL to wait out exists only when the edge handed back a body that was not the one
+    # wanted. Nothing was cached, or nothing answered: the floor is the right retry gap.
+    gap="$verify_wait"
+    if [ "$kind" = "serve" ] && [ "$CHANNEL_LAST_STATUS" = "200" ] && [ -s "$dest" ]; then
+      freshness="$(remaining_freshness "$headers")"
+      gap="${freshness:-$verify_max_wait}"
+      [ "$gap" -gt "$verify_max_wait" ] && gap="$verify_max_wait"
+      [ "$gap" -lt "$verify_wait" ] && gap="$verify_wait"
     fi
-    tried=$((tried + 1))
+    [ "$gap" -gt "$left" ] && gap="$left"
+    sleep "$gap"
   done
   rm -f "$headers"
   return "$result"
@@ -243,7 +386,7 @@ case "$mode" in
     [ "$#" -eq 3 ] || die "usage: $0 verify <file> <local-file>"
     ;;
   pull)
-    [ "$#" -ge 3 ] && [ "$#" -le 4 ] || die "usage: $0 pull <url> <dest> [expected-file]"
+    [ "$#" -eq 4 ] || die "usage: $0 pull <url> <dest> <expected-file>"
     ;;
   absent)
     [ "$#" -eq 2 ] || die "usage: $0 absent <url>"
@@ -391,6 +534,8 @@ if [ "$mode" = "fetch" ]; then
     exit 0
   fi
   for file in "$@"; do
+    channel_name "$file" ||
+      die "$file is not a channel document name: one path segment, no dot segment, no percent escape"
     current_sha "$file" || exit 1
     [ -n "$SHA_OUT" ] || continue
     if ! current_body "$file" "$dest/$file"; then
@@ -413,6 +558,8 @@ if [ "$mode" = "publish" ]; then
   scratch="$(mktemp -d)"
   trap 'rm -rf "$scratch"' EXIT
   for file in "$@"; do
+    channel_name "$file" ||
+      die "$file is not a channel document name: one path segment, no dot segment, no percent escape"
     [ -s "$src/$file" ] || die "refusing to publish an empty $file"
     probe="$scratch/$file.committed"
     gherr="$scratch/$file.gherr"
@@ -451,34 +598,21 @@ fi
 
 # The two read verbs the release job calls, on the address `url` printed for it. They take an
 # address rather than a file name because the job needs the same string it compares against the
-# compiled client constant — but the address is still validated against the channel root here, so
-# a hand-built URL cannot be handed to these verbs and attested to. Passing an address that is
-# not on this branch is a mistake of exactly the kind `pull()` in the release step used to be able
-# to make on its own, and it stops the run.
-channel_address() { # <url>
-  case "$1" in
-    # curl collapses a dot segment out of the path before it sends the request, so a prefix
-    # match alone would let `studio-update/../main/x` be attested to as a channel address.
-    *..* | */./*)
-      die "$1 is not an address on the $branch branch: it carries a dot segment, which curl collapses before the request is made"
-      ;;
-    "$(public_url "")"*) return 0 ;;
-    *) die "$1 is not an address on the $branch branch: ask studio-update-channel.sh url <file>" ;;
-  esac
-}
-
+# compiled client constant — and every address they attest to is guarded twice: once here, on the
+# string the caller handed in, and once inside `ask_public`, on the address curl was actually
+# answered at. Passing an address that is not on this branch is a mistake of exactly the kind
+# `pull()` in the release step used to be able to make on its own, and it stops the run.
 if [ "$mode" = "pull" ]; then
   channel_address "$2"
-  expected=""
-  if [ "$#" -eq 4 ]; then
-    [ -s "$4" ] || die "the bytes $2 is expected to serve, $4, are not there or are empty"
-    expected="$4"
-  fi
+  write_target "$3" "the destination pull writes to"
+  read_target "$4" "the bytes the address is expected to serve"
+  [ -s "$4" ] || die "the bytes $2 is expected to serve, $4, are not there or are empty"
   result=0
-  poll_public serve "$2" "$3" "$expected" || result=$?
+  POLL_PROBES=0
+  poll_public serve "$2" "$3" "$4" || result=$?
   if [ "$result" = 0 ]; then exit 0; fi
   if [ "$result" = 1 ]; then
-    die "$2 was asked $verify_tries times and never answered at all"
+    die "$2 was asked $POLL_PROBES times and never answered at all"
   fi
   die "$2 answers HTTP $CHANNEL_LAST_STATUS, which is not the document this run published"
 fi
@@ -488,13 +622,14 @@ if [ "$mode" = "absent" ]; then
   sink="$(mktemp)"
   trap 'rm -f "$sink"' EXIT
   result=0
+  POLL_PROBES=0
   # Only a 404 is absence, and an address that never answered is not absence either: it is
   # a channel this run cannot see, which is the same broken pipeline every other read here
   # refuses to read as a first run.
   poll_public absent "$2" "$sink" "" || result=$?
   if [ "$result" = 0 ]; then exit 0; fi
   if [ "$result" = 1 ]; then
-    die "$2 was asked $verify_tries times and never answered, so its absence cannot be confirmed"
+    die "$2 was asked $POLL_PROBES times and never answered, so its absence cannot be confirmed"
   fi
   die "$2 answers HTTP $CHANNEL_LAST_STATUS where only a 404 is acceptable"
 fi
@@ -505,10 +640,19 @@ fi
 # and a release cannot run a weaker read-back than the transport describes.
 file="$2"
 local_file="$3"
+# The file name is both the tail of the public address and the API path this branch is read at,
+# so it is guarded before either is composed, and the address it produces is handed to the same
+# guard the caller-supplied ones get: a read-back that quietly asks `../main/x` attests to a
+# document this channel does not hold.
+channel_name "$file" ||
+  die "$file is not a channel document name: one path segment of letters, digits, dot, dash or underscore"
+read_target "$local_file" "the published bytes $file was written from"
 address="$(public_url "$file")"
+channel_address "$address"
 probe="$(mktemp)"
 trap 'rm -f "$probe"' EXIT
 result=0
+POLL_PROBES=0
 poll_public serve "$address" "$probe" "$local_file" || result=$?
 if [ "$result" = 0 ]; then
   echo "$branch serves $file as written"
@@ -516,8 +660,11 @@ if [ "$result" = 0 ]; then
 fi
 # The two failures are different work for whoever reads the log — an address that
 # answers nothing is not an address serving an old document — so the reason rides
-# along with the sentence every caller already matches on.
+# along with the sentence every caller already matches on. The probe count rides with
+# it, because the two read the same way otherwise: a mismatch after the whole budget is
+# a path that never flipped, a mismatch after two probes is a channel holding a
+# different document, and only the second one is answered by re-publishing.
 if [ "$result" = 1 ]; then
-  die "$file was published to $branch but $address does not serve it: $verify_tries probes, none of them answered"
+  die "$file was published to $branch but $address does not serve it: $POLL_PROBES probes, none of them answered"
 fi
-die "$file was published to $branch but $address does not serve it: the last probe answered HTTP $CHANNEL_LAST_STATUS with $(wc -c < "$probe" | tr -d ' ') bytes"
+die "$file was published to $branch but $address does not serve it: after $POLL_PROBES probes the last answered HTTP $CHANNEL_LAST_STATUS with $(wc -c < "$probe" | tr -d ' ') bytes"

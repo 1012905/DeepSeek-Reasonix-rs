@@ -394,9 +394,17 @@ function transportBudget() {
   const tries = declared("CHANNEL_VERIFY_TRIES");
   const floor = declared("CHANNEL_VERIFY_WAIT");
   const ceiling = declared("CHANNEL_VERIFY_MAX_WAIT");
-  // The loop's own arithmetic, read from poll_public: at most one adaptive wait, capped at the
-  // ceiling, with the floor between the probes that remain, and every probe bounded on its own.
-  return { tries, floor, ceiling, probeBound: Number(bound[1]), seconds: ceiling + floor * (tries - 2) + tries * Number(bound[1]) };
+  // The loop's own arithmetic, read from poll_public: the wall-clock allowance is the bound, and
+  // the only thing that can push a read past it is the request already in flight when the
+  // allowance runs out. The probe count is the backstop for a clock that does not move, so it
+  // prices no window here — and it must stay large enough not to bind first, which is what
+  // seconds < tries * (floor + probeBound) would say; the shipped 85 x 35 is far above 450.
+  const seconds = ceiling + Number(bound[1]);
+  assert.ok(
+    tries * (floor + Number(bound[1])) > seconds,
+    `studio-update-channel.sh stops a read after ${tries} probes, before its ${ceiling}s allowance is spent`,
+  );
+  return { tries, floor, ceiling, probeBound: Number(bound[1]), seconds };
 }
 
 test("the post-publish self-check holds no private copy of the channel read", () => {
@@ -412,8 +420,12 @@ test("the post-publish self-check holds no private copy of the channel read", ()
   assert.deepEqual(launches.map((read) => read.verb), ["pull", "pull", "absent"], "the three reads are not the catalog, the index and the retired name");
   const reads = launches.map((read) => read.text);
   assert.match(reads[0], /^probe latest pull "\$latest" "\$RUNNER_TEMP\/latest\.json" dist\/latest\.json$/);
-  assert.match(reads[1], /^probe index pull "\$index" "\$RUNNER_TEMP\/studio-versions\.json"$/);
+  assert.match(reads[1], /^probe index pull "\$index" "\$RUNNER_TEMP\/studio-versions\.json" "\$RUNNER_TEMP\/published\/studio-versions\.json"$/);
   assert.match(reads[2], /^probe retired absent "\$legacy_index"$/);
+  // The index read compares against the committed bytes, which this job captures in the same step
+  // through the transport's own `fetch`: the merge script's copy of them lives in its private
+  // scratch directory and is gone before the self-check runs.
+  assert.match(step, /studio-update-channel\.sh fetch "\$RUNNER_TEMP\/published" studio-versions\.json/);
   // Handing the read the live address is what the transport's own url verb is for; a bare
   // address reaching a private curl was the same defect one line further out.
   for (const line of reads) {
@@ -425,8 +437,13 @@ test("the post-publish self-check holds no private copy of the channel read", ()
     "the step reaches the channel transport from more than one place");
   // …and the transport's loop is where the two guarantees the private copy held now live.
   const { loop } = transportProbe();
-  assert.match(loop, /while \[ "\$tried" -le "\$verify_tries" \]/, "the channel read asks the address once");
-  assert.match(loop, /sleep "\$want"/, "the channel read retries without waiting");
+  assert.match(loop, /deadline=\$\(\( \$\( date \+%s \) \+ verify_max_wait \)\)/,
+    "the channel read is bounded by a probe count instead of by the wall clock it allows itself");
+  assert.match(loop, /\[ "\$left" -lt "\$verify_wait" \]; then break/, "nothing ends the read once the allowance is spent");
+  assert.match(loop, /while :; do\s*\n\s*tried=\$\(\(tried \+ 1\)\)/, "the channel read asks the address once");
+  assert.match(loop, /sleep "\$gap"/, "the channel read retries without waiting");
+  assert.match(loop, /\[ "\$gap" -gt "\$left" \] && gap="\$left"/,
+    "one wait can outlive the allowance the read is running on");
   // The bust is per attempt, and the key is the retry counter or the random: the same string
   // on every attempt would re-read the entry that served the lag. (It is not what defeats the
   // staleness — measured, raw keys on the path — but it is what keeps a never-fetched path
@@ -450,36 +467,50 @@ test("the channel read compares the bytes it downloads, in the transport", () =>
   const step = code(steps[at]);
   const { text, loop } = transportProbe();
   // The expected file is an operand of the probe, so a caller cannot be taught to trust any
-  // body again by simply leaving it out — and it stays optional, because this job holds the
-  // rollback index only inside the merge step's own scratch directory.
-  assert.match(loop, /\[\s*-\s*z\s+"\$expected"\s*\]\s*\|\|\s*cmp -s "\$dest" "\$expected"/,
+  // body again by simply leaving it out — the transport refuses a `pull` given three operands,
+  // and refuses a serve probe whose comparison file holds no bytes. This job captures the
+  // committed index through `fetch` in the same step precisely so the rule can be mandatory.
+  assert.match(loop, /&&\s*cmp -s "\$dest" "\$expected"/,
     "a download is accepted on being non-empty instead of on matching the published bytes");
+  assert.doesNotMatch(loop, /-z\s+"\$expected"/, "a probe drops its byte rule when the expected file is empty");
+  assert.match(loop, /\[ "\$kind" = "serve" \] && \[ ! -s "\$expected" \]/,
+    "a serve probe with nothing to compare against runs anyway");
   assert.match(loop, /\[\s*-\s*s\s+"\$dest"\s*\]/, "an empty body counts as a served document");
   // The two failures stay distinct: a probe that never answered is not a byte mismatch.
   assert.match(loop, /result=2/, "a probe that never answered can be reported as a byte mismatch");
   assert.match(loop, /if \[ "\$CHANNEL_LAST_STATUS" = "000" \]; then result=1; fi/);
-  assert.match(text, /\|\| CHANNEL_LAST_STATUS=000/, "a probe that cannot be made has no status to classify");
+  assert.match(text, /\|\| answer=""/, "a probe that cannot be made has no status to classify");
   assert.match(
     text,
     /case "\$CHANNEL_LAST_STATUS" in\n\s*'' \| \*\[!0-9\]\*\) CHANNEL_LAST_STATUS=000 ;;/,
     "a status that is not a number is used as if it were one",
   );
+  // Nothing attests to an address that was not the one asked. Measured 2026-12-18: a channel
+  // path never redirects, so refusing the hop costs no probe, while following one hands the
+  // byte rule a body the guarded address never served.
+  assert.match(text, /--proto '=https'/, "a channel probe can be answered over plaintext");
+  assert.match(text, /--max-redirs 0/, "a channel probe can hop");
+  assert.doesNotMatch(text, /curl [^\n]*(?:\s|^)-L/, "a channel probe asks for the hop in its own flags");
+  assert.match(text, /curl [^\n]*%\{url_effective\}/, "the probe does not ask where the answer came from");
+  assert.match(text, /\[ -n "\$CHANNEL_LAST_URL" \] && ! on_channel "\$CHANNEL_LAST_URL"/,
+    "the address an answer arrived from is never guarded");
   // Absence means 404 and nothing else, and an address that never answered is not absence.
   assert.match(loop, /\[ "\$CHANNEL_LAST_STATUS" = "404" \]/, "a stale cached 200 decides the retired-index check on one answer");
   assert.match(text, /never answered, so its absence cannot be confirmed/);
   // The step still names what stopped it, and still hands the comparison file for the catalog.
   assert.match(step, /::error::\$CHANNEL_BRANCH does not serve the latest\.json this job published for \$TAG/);
-  assert.match(step, /::error::\$CHANNEL_BRANCH serves no studio-versions\.json; the rollback index was not published/);
+  assert.match(step, /::error::\$CHANNEL_BRANCH does not serve the committed bytes of the rollback index; the merge did not reach the channel/);
   assert.match(step, /::error::versions\.json must 404/);
   const { launches } = channelReads();
   assert.equal(launches.length, 3, "the self-check does not probe the two documents and the retired name");
   assert.ok(launches[0].operands.includes("dist/latest.json"), "latest.json is not compared against the file this job published onto the channel");
-  // Exactly the three operands for the catalog read and two for the index read: this job holds no
-  // local copy of the rollback index, so a comparison file there would be a file nobody staged.
-  // Counting operands is what keeps a fourth being added quietly.
+  // Three operands on both pulls: the address, the destination, and the bytes the address has to
+  // serve. The job's copy of the committed index is the `fetch` above, and the catalog's is the
+  // artifact this job built. Counting operands is what keeps a fourth being added quietly, and
+  // keeps a third from being dropped to get the old accept-anything read back.
   const operandCount = (read) => read.operands.split(/\s+/).filter((word) => word !== "").length;
   assert.equal(operandCount(launches[0]), 3, "the catalog read does not carry the address, the destination and the published file");
-  assert.equal(operandCount(launches[1]), 2, "the rollback index read carries an operand the job cannot have");
+  assert.equal(operandCount(launches[1]), 3, "the rollback index read is not compared against the captured bytes");
 });
 
 // Waiting out the advertised freshness is what makes the read-back reliable, and it is slow:
@@ -575,8 +606,8 @@ test("the publish job's ceiling covers the propagation window the transport can 
   assert.ok(
     ceiling * 60 >= waiting,
     `timeout-minutes ${ceiling} is ${ceiling * 60}s, under the ${waiting}s the ${windows} channel windows can take ` +
-    `at the shipped budget (${budget.tries} probes of ${budget.probeBound}s, one wait capped at ${budget.ceiling}s, ` +
-    `the rest at ${budget.floor}s)`,
+    `at the shipped budget (a ${budget.ceiling}s allowance per read, every probe bounded at ` +
+    `${budget.probeBound}s, the ${budget.floor}s floor between them, and ${budget.tries} probes as the backstop)`,
   );
   // The wait is this job's cost and nobody else's: the other two never read a channel address, so
   // raising their ceilings would only hide a real hang wherever it happened.
@@ -612,7 +643,13 @@ test("the publish job's ceiling covers the propagation window the transport can 
 //              taken at the same ~7.5x margin, which also covers the 18 `gh` round trips the worst
 //              run can make at 5s apiece (measured ~0.5s against this API) and the write retry's
 //              two 5s sleeps.
-//   `ceiling`  the shipped `timeout-minutes`, pinned whole so a quiet trim goes red.
+//   `ceiling`  the shipped `timeout-minutes`, pinned whole so a quiet trim goes red. Neither is
+//              the bare sum: a job that dies inside its own ceiling mid-withdrawal leaves the bad
+//              release listed as installable, and a job that dies between the channel write and
+//              its read-back leaves a published document nobody attested to, so both carry at
+//              least a quarter of the priced work again on top. The withdraw's 25 minutes are
+//              615s of priced work carried at 2.4x, and the extra is deliberate: the resume path
+//              it prints on failure re-runs the whole read-back, and an operator runs it by hand.
 const CHANNEL_WAITERS = [
   {
     workflow: "release-studio-tauri", job: "publish",
@@ -622,7 +659,7 @@ const CHANNEL_WAITERS = [
   {
     workflow: "withdraw-studio-version", job: "withdraw",
     polls: 0, indexSites: 2, index: 1, fan: 0,
-    headroom: 165, ceiling: 16,
+    headroom: 165, ceiling: 25,
   },
 ];
 
@@ -683,13 +720,15 @@ test("every job that reaches the channel read is covered by the transport's wors
     assert.ok(
       ceiling * 60 >= waiting,
       `${entry.workflow}#${entry.job}: timeout-minutes ${ceiling} is ${ceiling * 60}s, under the ${waiting}s the ` +
-      `${windows} channel windows can take at the shipped budget (${budget.tries} probes of ${budget.probeBound}s, ` +
-      `one wait capped at ${budget.ceiling}s, the rest at ${budget.floor}s)`,
+      `${windows} channel windows can take at the shipped budget (a ${budget.ceiling}s allowance per read, ` +
+      `every probe bounded at ${budget.probeBound}s, and ${budget.tries} probes as the backstop)`,
     );
+    const priced = waiting + entry.headroom;
     assert.ok(
-      ceiling * 60 >= waiting + entry.headroom,
-      `${entry.workflow}#${entry.job}: ${ceiling * 60}s leaves ${ceiling * 60 - waiting}s for the work that is not a ` +
-      `wait, under the ${entry.headroom}s priced beside this job in CHANNEL_WAITERS`,
+      ceiling * 60 >= priced * 5 / 4,
+      `${entry.workflow}#${entry.job}: ${ceiling * 60}s covers the ${waiting}s of channel windows and the ` +
+      `${entry.headroom}s priced beside it in CHANNEL_WAITERS, but leaves under a quarter of that again for ` +
+      `what neither number models — it needs ${Math.ceil((priced * 5) / 4)}s, ${(priced * 5) / 4 - ceiling * 60}s more`,
     );
     assert.equal(ceiling, entry.ceiling, `${entry.workflow}#${entry.job} moved its ceiling without this pin moving`);
   }
