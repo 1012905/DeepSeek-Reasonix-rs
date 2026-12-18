@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const indexScript = path.join(dir, "studio-versions-index.sh");
 const indexText = readFileSync(indexScript, "utf8");
+const channelText = readFileSync(path.join(dir, "studio-update-channel.sh"), "utf8");
 const validator = path.join(dir, "validate-studio-versions-index.mjs");
 
 const REPO = "1012905/DeepSeek-Reasonix-rs";
@@ -634,6 +635,45 @@ test("a channel that catches up inside the allowance is a merge that succeeded",
   assert.match(run.stderr, /was published to studio-update but cannot be read back/);
   assert.doesNotMatch(run.stderr, /is not a versions index|not a publishable index/,
     "a slow address was diagnosed as a corrupt channel");
+});
+
+// Everything above the two runs above pins a *test* budget, and a pinned budget is unfalsifiable:
+// had the transport's shipped CHANNEL_VERIFY_TRIES collapsed to 1, every read-back here would have
+// stayed green while a real release started failing. This run asks the merge the question the
+// suite has never asked — does the read-back the script actually performs, with the knobs the
+// script actually ships, ride out a channel that catches up on its second answer?
+test("the merge's read-back succeeds at the budget the transport ships", () => {
+  const shipped = (knob) => {
+    const found = channelText.match(new RegExp(`${knob}:-(\\d+)\\}`));
+    assert.ok(found, `studio-update-channel.sh no longer defaults ${knob} in one assignment`);
+    return Number(found[1]);
+  };
+  const tries = shipped("CHANNEL_VERIFY_TRIES");
+  const ceiling = shipped("CHANNEL_VERIFY_MAX_WAIT");
+  assert.ok(tries > 1, `the transport ships CHANNEL_VERIFY_TRIES=${tries}, which is no allowance at all`);
+  assert.ok(
+    ceiling >= 300,
+    `the transport ships a ${ceiling}s allowance, under the 300s raw.githubusercontent.com holds these documents at`,
+  );
+  // No budget of its own anywhere in the script's commands (comments describe the transport's):
+  // a copy here is the drift that lets a caller be shorter than the network without noticing.
+  const commands = indexText.split(/\r?\n/).filter((line) => !/^\s*#/.test(line)).join("\n");
+  assert.doesNotMatch(commands, /CHANNEL_VERIFY_[A-Z_]+=/,
+    "studio-versions-index.sh carries a propagation budget of its own instead of the transport's");
+
+  // The floor is pinned so the run costs five seconds rather than the shipped ceiling; the
+  // address is a probe behind, which the shipped probe count covers and one probe would not.
+  const setup = harness(INDEX, {
+    SERVE_STALE: "1",
+    SERVE_LATE: "2",
+    SERVE_MAXAGE: "1",
+    CHANNEL_VERIFY_TRIES: null,
+    CHANNEL_VERIFY_MAX_WAIT: null,
+    CHANNEL_VERIFY_WAIT: "1",
+  });
+  const healed = merge(setup);
+  assert.equal(healed.status, 0, `the shipped budget did not ride out a one-probe lag: ${healed.stderr}`);
+  assert.equal(setup.served(), setup.committed(), "the merge finished with the address still behind the branch");
 });
 
 test("a branch that never kept the new version stops the release", () => {
