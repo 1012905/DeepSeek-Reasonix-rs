@@ -319,7 +319,7 @@ const showCode = () => relayRun(async () => {
       <div v-if="pairing" class="sharehow" data-relay-code>
         <span class="lb">{{ t("relay.code_label") }}</span>
         <code dir="ltr">{{ pairing.code }}</code>
-        <span class="ds" :role="codeDead ? 'alert' : null">{{ codeDead ? t("relay.err_invalid_code") : t("relay.code_expires", { n: relayMinutes }) }}</span>
+        <span class="ds" :role="codeDead ? 'alert' : undefined">{{ codeDead ? t("relay.err_invalid_code") : t("relay.code_expires", { n: relayMinutes }) }}</span>
         <span class="ds">{{ t("relay.web_access_hint") }}</span>
       </div>
     </div>
