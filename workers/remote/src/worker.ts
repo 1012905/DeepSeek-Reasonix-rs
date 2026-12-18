@@ -3,6 +3,7 @@ import {
   MINT_ATTEMPTS,
   PAIR_CODE_TTL_SECONDS,
   PairLedger,
+  UNKNOWN_SOURCE,
   randomPairCode,
 } from "./pairing";
 
@@ -211,10 +212,16 @@ async function ledgerFetch(
   }
 }
 
-/** The edge sets and replaces this on every proxied request, so a client cannot
- *  pick its own bucket; without it only the ledger-wide backstop applies. */
+/** `@cloudflare/workers-types@5.20260724.1` has no `connectingIp` on the `cf` object,
+ *  so the platform's own field is read through this narrow shape. The `cf-connecting-ip`
+ *  header is never read: a client-set value would let a guesser pick its own bucket. */
+interface SourcedRequest {
+  cf?: { connectingIp?: unknown };
+}
+
 function pairingSource(request: Request): string {
-  return request.headers.get("cf-connecting-ip") ?? "";
+  const ip = (request as unknown as SourcedRequest).cf?.connectingIp;
+  return typeof ip === "string" && ip !== "" ? ip : UNKNOWN_SOURCE;
 }
 
 function rejectPairCode(): Response {

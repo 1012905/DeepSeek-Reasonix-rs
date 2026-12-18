@@ -10,6 +10,7 @@ import {
   SOURCE_MISS_BUDGET,
   SOURCE_MISS_REFILL_PER_SECOND,
   SWEEP_LIMIT,
+  UNKNOWN_SOURCE,
   pairCodeFromDraw,
   randomPairCode,
 } from "./pairing";
@@ -222,8 +223,17 @@ const handler = worker.fetch as unknown as (
   ctx: { waitUntil(promise: Promise<unknown>): void },
 ) => Promise<Response>;
 
-function call(env: Env, path: string, init?: RequestInit): Promise<Response> {
-  return handler(new Request(`${ORIGIN}${path}`, init), env, { waitUntil: () => {} });
+/** Sets the field the platform owns. `cf-connecting-ip` is a header a client writes,
+ *  so the worker's source must come from `request.cf`, and `null` models its absence. */
+function withCf(request: Request, ip: string | null): Request {
+  if (ip !== null) {
+    (request as unknown as { cf: { connectingIp: string } }).cf = { connectingIp: ip };
+  }
+  return request;
+}
+
+function call(env: Env, path: string, init?: RequestInit, ip = HOME): Promise<Response> {
+  return handler(withCf(new Request(`${ORIGIN}${path}`, init), ip), env, { waitUntil: () => {} });
 }
 
 async function register(env: Env): Promise<{ deviceId: string; deviceCredential: string }> {
@@ -245,7 +255,13 @@ async function mint(env: Env, deviceId: string, credential: string): Promise<str
 }
 
 function redeem(env: Env, code: string, ip = HOME): Promise<Response> {
-  return call(env, `/v1/pair/${code}`, { headers: { "cf-connecting-ip": ip } });
+  return call(env, `/v1/pair/${code}`, undefined, ip);
+}
+
+/** A redemption whose transport is spelled out: `ip` null means the platform named no
+ *  address at all, and `init` lets a test forge the header the worker must ignore. */
+function redeemWith(env: Env, code: string, init: RequestInit, ip: string | null): Promise<Response> {
+  return handler(withCf(new Request(`${ORIGIN}/v1/pair/${code}`, init), ip), env, { waitUntil: () => {} });
 }
 
 /** Guesses that name no live code, from one address, without touching the clock. */
@@ -358,6 +374,60 @@ describe("pairing code redemption throttle", () => {
     // The delay is the whole penalty: honouring the stated Retry-After is enough.
     vi.advanceTimersByTime(retryAfter * 1000);
     expect((await redeem(env, code, "192.0.2.201")).status).toBe(200);
+  });
+
+  it("gives a caller whose address the platform did not name one shared bucket", async () => {
+    const { env, ledger } = makeEnv();
+    const { deviceId, deviceCredential } = await register(env);
+
+    let admitted = 0;
+    for (let index = 0; index < 130; index += 1) {
+      const answer = await redeemWith(env, String(200 + index).padStart(6, "0"), {}, null);
+      expect([404, 429]).toContain(answer.status);
+      if (answer.status === 404) {
+        admitted += 1;
+      }
+    }
+
+    // Unattributable is not unlimited: 30 misses, the per-address budget, spent by
+    // everyone who arrives that way together rather than by each of them separately.
+    expect(admitted).toBe(SOURCE_MISS_BUDGET);
+    expect(ledger.sourceTokens(UNKNOWN_SOURCE)).toBeCloseTo(0);
+
+    const held = await mint(env, deviceId, deviceCredential);
+    const throttled = await redeemWith(env, held, {}, null);
+    expect(throttled.status).toBe(429);
+    expect(throttled.headers.get("retry-after")).toBe("10");
+  });
+
+  it("charges the platform's address, not the one a client puts in a header", async () => {
+    const { env, ledger } = makeEnv();
+    const { deviceId, deviceCredential } = await register(env);
+    await exhaustSource(env, 100);
+
+    const held = await mint(env, deviceId, deviceCredential);
+    const forged = await redeemWith(env, held, { headers: { "cf-connecting-ip": "203.0.113.77" } }, HOME);
+    expect(forged.status).toBe(429);
+    expect(ledger.sourceTokens("203.0.113.77")).toBeCloseTo(SOURCE_MISS_BUDGET);
+    expect(ledger.sourceCount()).toBe(1);
+  });
+
+  it("lets a rotating source refill its bucket, which is what the backstop is for", async () => {
+    const { env, ledger } = makeEnv();
+    let admitted = 0;
+    for (let round = 0; round < MISS_GLOBAL_BUDGET + 60; round += 1) {
+      const answer = await redeem(env, String(round).padStart(6, "0"), `203.0.113.${round}`);
+      expect([404, 429]).toContain(answer.status);
+      if (answer.status === 404) {
+        admitted += 1;
+      }
+    }
+
+    // A fresh address starts with a full bucket, so rotation buys guesses — but only
+    // up to the ledger-wide refill, never one budget per address on top of it.
+    expect(admitted).toBe(MISS_GLOBAL_BUDGET);
+    expect(ledger.sourceCount()).toBe(MISS_GLOBAL_BUDGET);
+    expect(ledger.sourceTokens("203.0.113.179")).toBeCloseTo(SOURCE_MISS_BUDGET);
   });
 
   it("charges a probe that hits a stale code, not only one that misses it", async () => {

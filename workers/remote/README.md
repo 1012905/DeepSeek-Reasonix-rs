@@ -112,12 +112,23 @@ backstop, and both answer with a delay rather than a refusal.
 
 - **Per address** — `SOURCE_MISS_BUDGET = 30` misses, refilling at
   `SOURCE_MISS_REFILL_PER_SECOND = 0.1` (one token per 10 s). The address comes from
-  `CF-Connecting-IP`, which the Cloudflare edge sets and replaces on every proxied
-  request, so a client cannot pick its own bucket. A request that arrives without it
-  is gated only by the backstop.
+  `request.cf.connectingIp`, the field the platform writes; the `CF-Connecting-IP` header is
+  never read, because a handler that trusts a client-set header lets a guesser pick its own
+  bucket. A caller the platform cannot attribute at all shares one bucket named `unknown`:
+  unattributable traffic is throttled as a single address, never left unlimited.
 - **Ledger-wide** — `MISS_GLOBAL_BUDGET = 120`, refilling at
   `MISS_GLOBAL_REFILL_PER_SECOND = 4`. It bounds writes and CPU for the singleton,
   which is what a flood is actually aimed at; it is not part of the secrecy argument.
+
+**The address layer is fragile, and `cf.connectingIp` is not unspoofable in general.**
+Ordinary configuration removes it: the "Remove visitor IP headers" transform strips the
+visitor address, and a worker-to-worker binding reaches this handler with no external
+client, so every such caller lands in the one `unknown` bucket. Per Cloudflare's header
+documentation, a same-zone subrequest derives `cf.connectingIp` from the attacker-settable
+`X-Real-IP` — there a guesser can still name its bucket — while cross-zone traffic is
+pinned to a fixed IPv6 address, which collapses all callers on that path into one bucket
+too. What the per-address layer really protects is direct traffic to this origin; each of
+the other paths is bounded by the ledger-wide backstop alone.
 - A miss is charged before the code is answered; a redemption that issues is not a
   guess and is not charged. `PAIR_CODE_MAX_PROBES = 3` then destroys a row that keeps
   being probed past its own expiry.
@@ -125,7 +136,9 @@ backstop, and both answer with a delay rather than a refusal.
   (`ceil` of the seconds until the binding bucket holds one token: at most 10 s for an
   address, 1 s for the backstop). It is emitted before the row is read, so it is the
   same answer for every code and cannot name a live one. Only an actual rejection
-  answers 404.
+  answers 404. The backstop is evaluated first and short-circuits, which is what keeps a
+  flood off the sharded table; the cost is that a caller under a flooded backstop is first
+  told the ≤1 s backstop wait, and learns its own 10 s on the next attempt.
 - Every decision — consume, charge, destroy — happens in one
   `ctx.storage.transactionSync`, so a code is single-use even under concurrent
   redemption. KV cannot host this: its binding API has no compare-and-swap, its reads
@@ -231,9 +244,10 @@ rather than a Cloudflare 500.
   per prefix, from a cursor), so an attacker who registers and mints in bulk cannot make
   a mint cost more, only make the ledger bigger until the sweep catches up.
 - **Per-address budgets under address rotation.** See "What this knowingly does not
-  defend" above: the miss budget is charged to `CF-Connecting-IP`, which an attacker
-  cannot forge but can multiply, and which a NAT shares. Both failure modes are a
-  bounded delay, and no throttle event is ever reported as a wrong code.
+  defend" above: the miss budget is charged to the platform's `cf.connectingIp`, which a
+  client cannot set but can multiply, and which the configuration described under
+  "The address layer is fragile" can strip or collapse into a single shared bucket. Both
+  failure modes are a bounded delay, and no throttle event is ever reported as a wrong code.
 - **End-to-end tests.** `src/pairing.test.ts` drives the worker against a fake
   KV and a fake ledger whose storage API matches the Durable Object's; no
   browser or desktop socket round-trip is covered.
