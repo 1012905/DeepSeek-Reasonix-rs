@@ -11,8 +11,9 @@ const indexScript = path.join(dir, "studio-versions-index.sh");
 const validator = path.join(dir, "validate-studio-versions-index.mjs");
 
 const REPO = "1012905/DeepSeek-Reasonix-rs";
-const CHANNEL = "studio-update-catalog";
+const BRANCH = "studio-update";
 const ASSET = "studio-versions.json";
+const RAW_HOST = "https://raw.githubusercontent.com";
 const BASE = `https://github.com/${REPO}/releases/download`;
 const PUBLISHED_AT = "2026-12-13T09:08:07Z";
 
@@ -44,88 +45,214 @@ const INDEX = {
   ],
 };
 
+// The same channel as a release line that never had to withdraw anything.
+const PUBLISHED = { schemaVersion: 1, updatedAt: INDEX.updatedAt, versions: INDEX.versions };
+
+// The channel is a branch now, so the fakes answer the endpoints the transport
+// actually uses: the ref probe, the contents read and write, and — for the release
+// line itself, which is unchanged — `gh release view`. Any other subcommand is a
+// call the pipeline no longer makes and fails the run loudly.
 const GH_STUB = `#!/bin/sh
 echo "gh $*" >> "$CALLS"
-cmd="$2"
-rel="$3"
-is_catalog=0
-if [ "$rel" = "$CHANNEL" ]; then is_catalog=1; fi
-if [ "$is_catalog" = 1 ] && [ -n "$NO_CHANNEL" ]; then
-  echo "gh: not found" >&2
-  exit 1
-fi
-want=""
-prev=""
-for arg in "$@"; do
-  if [ "$prev" = "--json" ]; then want="$arg"; fi
-  if [ "$prev" = "--dir" ]; then target="$arg"; fi
-  prev="$arg"
-done
-case "$cmd" in
-  view)
+bin="$1"
+shift
+# A committed blob's sha is what the contents API returns as the write token, so the
+# byte count stands in for it: the transport only echoes back a token it read here,
+# and never interprets it.
+sha_of() { wc -c < "$COMMIT/$1"; }
+emit_sha() {
+  if [ "$jq" = ".sha" ]; then printf '%s\\n' "$1"; else printf '{"sha":"%s"}\\n' "$1"; fi
+}
+case "$bin" in
+  release)
+    want=""
+    prev=""
+    for arg in "$@"; do
+      if [ "$prev" = "--json" ]; then want="$arg"; fi
+      prev="$arg"
+    done
     if [ "$want" = "assets" ]; then
-      if [ -n "$FAIL_ASSETS" ]; then exit 1; fi
-      if [ "$is_catalog" = 1 ]; then
-        for name in $CATALOG_ASSETS; do printf '%s\\n' "$name"; done
-      else
-        for name in $TAG_ASSETS; do printf '%s\\n' "$name"; done
-      fi
+      if [ -n "$FAIL_ASSETS" ]; then echo "gh: could not read the release" >&2; exit 1; fi
+      for name in $TAG_ASSETS; do printf '%s\\n' "$name"; done
       exit 0
     fi
-    if [ "$want" = "publishedAt" ]; then
-      printf '%s\\n' "$PUBLISHED_AT"
-      exit 0
-    fi
+    if [ "$want" = "publishedAt" ]; then printf '%s\\n' "$PUBLISHED_AT"; exit 0; fi
     exit 0
     ;;
-  download)
-    # The script fetches the published body into base/ and re-reads its own upload
-    # into verify/, so the target names which read this is.
-    case "$target" in
-      *verify)
-        if [ -n "$FAIL_READBACK" ]; then exit 1; fi
-        ;;
-      *)
-        if [ -n "$FAIL_DOWNLOAD" ]; then exit 1; fi
+  api)
+    method=GET
+    endpoint=""
+    jq=""
+    accept=""
+    fields=""
+    body=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        -X) method="$2"; shift 2 ;;
+        --jq) jq="$2"; shift 2 ;;
+        -H) accept="$accept $2"; shift 2 ;;
+        -f) fields="$fields
+$2"; shift 2 ;;
+        --input) shift; if [ "$1" = "-" ]; then body="$(cat)"; shift; fi ;;
+        -*) shift ;;
+        *) endpoint="$1"; shift ;;
+      esac
+    done
+    file=""
+    ref=""
+    case "$endpoint" in
+      */contents/*)
+        tail="\${endpoint#*contents/}"
+        file="\${tail%%\\?*}"
+        if [ "$tail" != "$file" ]; then ref="\${tail#*ref=}"; fi
         ;;
     esac
-    cp "$SERVE/$ASSET" "$target/$ASSET"
-    exit 0
-    ;;
-  upload)
-    if [ -n "$FAIL_UPLOAD" ]; then exit 1; fi
-    cp "$4" "$SERVE/$ASSET"
-    exit 0
+    publish() {
+      if [ -n "$FAIL_PUT" ]; then
+        echo '{"message":"403: Resource not accessible by integration"}' >&2
+        return 1
+      fi
+      # The committed blob's sha is the optimistic-write token, so a write has to
+      # carry the one this branch just handed back and has to name the channel.
+      have=""
+      if [ -f "$COMMIT/$file" ]; then have="$(sha_of "$file")"; fi
+      if ! printf '%s' "$body" | jq -e --arg sha "$have" --arg branch "$BRANCH" \\
+        '((.sha // "") == $sha and .branch == $branch)' >/dev/null; then
+        echo '{"message":"Update is not a fast forward"}' >&2
+        return 1
+      fi
+      # tr because a jq built for Windows ends its output with CRLF, and a carriage
+      # return must not become part of what the branch commits.
+      if [ -n "$COMMIT_STALE" ]; then
+        # the address serves the new bytes while the branch never kept them
+        printf '%s' "$body" | jq -j .content | tr -d '\\r' | base64 -d > "$SERVE/$file"
+      else
+        printf '%s' "$body" | jq -j .content | tr -d '\\r' | base64 -d > "$COMMIT/$file"
+        # SERVE_STALE is the address still answering with yesterday's body.
+        if [ -z "$SERVE_STALE" ]; then cp "$COMMIT/$file" "$SERVE/$file"; fi
+      fi
+    }
+    case "$endpoint" in
+      */git/ref/heads/*)
+        if [ "$REF_STATE" = "absent" ]; then echo '{"message":"Not Found"}' >&2; exit 1; fi
+        if [ "$REF_STATE" = "error" ]; then echo '{"message":"500: server error"}' >&2; exit 1; fi
+        if [ ! -f "$REF" ]; then echo '{"message":"Not Found"}' >&2; exit 1; fi
+        exit 0
+        ;;
+      # Cutting the branch is the catalog step's job, so these three only answer a
+      # publish that found no ref — which the index script never gets to do.
+      */git/trees) emit_sha "4b825dc642cb6eb9a060e54bf8d69288fbee4904"; exit 0 ;;
+      */git/commits) emit_sha "0000000000000000000000000000000000000000"; exit 0 ;;
+      */git/refs)
+        case "$fields" in *"ref=refs/heads/$BRANCH"*) : > "$REF"; exit 0 ;; esac
+        echo "gh: the created ref is not the channel: $fields" >&2
+        exit 1
+        ;;
+      */contents/*)
+        # A read names the branch in the query; a write names it in the payload.
+        if [ "$method" != "PUT" ] && [ "$ref" != "$BRANCH" ]; then
+          echo "gh: read of ref $ref, not the channel" >&2
+          exit 1
+        fi
+        case "$accept" in
+          *vnd.github.raw*)
+            if [ ! -f "$COMMIT/$file" ]; then echo '{"message":"Not Found"}' >&2; exit 1; fi
+            if [ "$GET_FAIL" = "body" ]; then echo "gh: the blob could not be fetched" >&2; exit 1; fi
+            cat "$COMMIT/$file"
+            exit 0
+            ;;
+        esac
+        if [ "$method" = "PUT" ]; then publish; exit $?; fi
+        if [ "$GET_FAIL" = "sha" ]; then echo '{"message":"500: server error"}' >&2; exit 1; fi
+        if [ ! -f "$COMMIT/$file" ]; then echo '{"message":"Not Found"}' >&2; exit 1; fi
+        emit_sha "$(sha_of "$file")"
+        exit 0
+        ;;
+    esac
+    echo "unexpected gh api call: $method $endpoint" >&2
+    exit 99
     ;;
 esac
-echo "unexpected gh call: $*" >&2
+echo "unexpected gh call: $bin $*" >&2
 exit 99
 `;
 
-/** A channel release whose published asset lives in `$SERVE`, like GitHub's. */
-function harness(seedIndex = INDEX, overrides = {}) {
+// The read-back goes through the address an installed client asks, so the fake
+// serves files out of a directory of its own — that is where a stale CDN lives.
+const CURL_STUB = `#!/bin/sh
+echo "curl $*" >> "$CALLS"
+url=""
+out=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift 2 ;;
+    -*) shift ;;
+    *) url="$1"; shift ;;
+  esac
+done
+public="$RAW_HOST/$GITHUB_REPOSITORY/$BRANCH"
+case "$url" in
+  "$public"/*) ;;
+  *) echo "curl: $url is not the channel address" >&2; exit 22 ;;
+esac
+name="\${url#$public/}"
+name="\${name%%\\?*}"
+if [ -n "$SERVE_NOTHING" ] || [ ! -f "$SERVE/$name" ]; then
+  echo "curl: (22) The requested URL returned error: 404" >&2
+  exit 22
+fi
+cp "$SERVE/$name" "$out"
+`;
+
+/**
+ * A channel branch whose committed bytes live in `$COMMIT`, whose public address
+ * answers from `$SERVE`, and whose ref is readable while `$REF` exists.
+ */
+function harness(seed = INDEX, overrides = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "studio-index-"));
+  const commit = path.join(root, "commit");
   const serve = path.join(root, "serve");
-  mkdirSync(serve);
   const calls = path.join(root, "calls");
+  mkdirSync(commit);
+  mkdirSync(serve);
   writeFileSync(calls, "");
-  if (seedIndex !== null) {
-    writeFileSync(path.join(serve, ASSET), typeof seedIndex === "string" ? seedIndex : `${JSON.stringify(seedIndex)}\n`);
+  const ref = path.join(root, "branch-ref");
+  writeFileSync(ref, "");
+  if (seed === null) {
+    // The catalog step publishes the branch, so a first run finds a branch that
+    // exists and carries the manifest, but no rollback index yet.
+    for (const where of [commit, serve]) {
+      writeFileSync(path.join(where, "latest.json"), '{"version":"2.37.0"}\n');
+    }
+  } else {
+    const bytes = typeof seed === "string" ? seed : `${JSON.stringify(seed)}\n`;
+    writeFileSync(path.join(commit, ASSET), bytes);
+    writeFileSync(path.join(serve, ASSET), bytes);
   }
-  const gh = path.join(root, "gh");
-  writeFileSync(gh, GH_STUB);
-  chmodSync(gh, 0o755);
+  for (const [name, text] of [["gh", GH_STUB], ["curl", CURL_STUB]]) {
+    const stub = path.join(root, name);
+    writeFileSync(stub, text);
+    chmodSync(stub, 0o755);
+  }
   const env = {
     ...process.env,
     PATH: `${root}:${process.env.PATH}`,
     CALLS: calls,
+    COMMIT: commit,
     SERVE: serve,
+    REF: ref,
     ASSET,
-    CHANNEL,
+    BRANCH,
     GITHUB_REPOSITORY: REPO,
-    CATALOG_ASSETS: `latest.json ${ASSET}`,
+    CHANNEL_BRANCH: BRANCH,
+    CHANNEL_ASSET: ASSET,
+    RAW_HOST,
+    // The transport retries a read-back; a failure-path test must not wait for it.
+    CHANNEL_VERIFY_TRIES: "1",
+    CHANNEL_VERIFY_WAIT: "0",
     TAG_ASSETS: "notes.md",
     PUBLISHED_AT,
+    REF_STATE: "ok",
     ...overrides,
   };
   const run = (args, input = "") =>
@@ -133,10 +260,20 @@ function harness(seedIndex = INDEX, overrides = {}) {
   return {
     run,
     calls: () => readFileSync(calls, "utf8"),
-    body: () => JSON.parse(readFileSync(path.join(serve, ASSET), "utf8")),
-    raw: () => readFileSync(path.join(serve, ASSET), "utf8"),
+    // The document the branch has committed is what the next run reads; the served
+    // bytes are what a client gets. Only a finished merge leaves them equal.
+    committed: () => readFileSync(path.join(commit, ASSET), "utf8"),
+    served: () => readFileSync(path.join(serve, ASSET), "utf8"),
+    body: () => JSON.parse(readFileSync(path.join(commit, ASSET), "utf8")),
   };
 }
+
+// The call log is the only window into the transport, so the ordering claims are
+// made against it: which endpoint was asked, and in what order.
+const hits = (calls, pattern) => calls.split("\n").flatMap((line, i) => (pattern.test(line) ? [i] : []));
+const PUT = /gh api --silent -X PUT repos\/[^ ]*\/contents\/studio-versions\.json/;
+const RAW_GET = /contents\/studio-versions\.json\?ref=studio-update -H Accept: application\/vnd\.github\.raw/;
+const READ_BACK = /curl /;
 
 const merge = (setup, version = "2.40.0", candidate = "false") =>
   setup.run(["merge", `v${version}`, `studio-v${version}`, candidate], "studio-v2.37.0\nstudio-v2.40.0\n");
@@ -155,7 +292,15 @@ test("a merge lists the new release first and keeps the older row untouched", ()
   assert.equal(added.publishedAt, PUBLISHED_AT);
   assert.equal(added.manifest, `${BASE}/studio-v2.40.0/latest.json`);
   assert.equal(added.notes, `${BASE}/studio-v2.40.0/notes.md`);
-  assert.match(setup.calls(), new RegExp(`upload ${CHANNEL} \\S*${ASSET} --clobber --repo ${REPO.replace("/", "\\/")}`));
+  // One commit on the channel branch, then the address a client asks, then the
+  // re-read of what the branch now carries.
+  const calls = setup.calls();
+  const put = hits(calls, PUT);
+  assert.equal(put.length, 1);
+  assert.match(calls, /curl -fsSL \S+\/studio-versions\.json\?cb=\S+ -o /, "the read-back probes past the cache key");
+  assert.ok(put[0] < hits(calls, READ_BACK)[0], "the public address is asked only after the write");
+  assert.ok(hits(calls, READ_BACK)[0] < hits(calls, RAW_GET).at(-1), "the branch is re-read once the address agrees");
+  assert.equal(setup.served(), setup.committed(), "a finished merge leaves no gap between branch and address");
 });
 
 test("a withdrawn release stays out of the list and keeps its reason", () => {
@@ -180,12 +325,31 @@ test("the prerelease ranking of the release line is what the index records", () 
   assert.equal(setup.body().versions[0].channel, "candidate");
 });
 
-test("an empty channel release starts the index with the one release", () => {
-  const setup = harness(INDEX, { CATALOG_ASSETS: "latest.json" });
+test("the release's publish time and notes asset are still read from its own release", () => {
+  const setup = harness();
   assert.equal(merge(setup).status, 0);
+  const calls = setup.calls();
+  assert.match(calls, /gh release view studio-v2\.40\.0 --repo \S+ --json publishedAt --jq \.publishedAt/);
+  assert.match(calls, /gh release view studio-v2\.40\.0 --repo \S+ --json assets --jq \.assets\[\]\.name/);
+  // The channel stopped being a release: nothing may look it up as one, and the
+  // only asset probe left is the version's own notes.md.
+  assert.doesNotMatch(calls, /gh release view studio-update/);
+  assert.equal((calls.match(/gh release view \S+ --repo \S+ --json assets/g) || []).length, 1);
+});
+
+test("a branch with no rollback document starts the index with the one release", () => {
+  const setup = harness(null);
+  const run = merge(setup);
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /no studio-versions\.json on studio-update yet; the rollback index starts with studio-v2\.40\.0/);
   const body = setup.body();
   assert.deepEqual(body.versions.map((entry) => entry.version), ["v2.40.0"]);
   assert.equal("withdrawn" in body, false);
+  // Absence is decided on the one path the index owns, and the index never cuts
+  // the branch itself: that is the catalog step's job.
+  const calls = setup.calls();
+  assert.doesNotMatch(calls, /contents\/latest\.json/);
+  assert.doesNotMatch(calls, /git\/refs/);
 });
 
 test("KEEP drops the oldest rows and the withdrawn list still rides along", () => {
@@ -204,58 +368,134 @@ test("KEEP drops the oldest rows and the withdrawn list still rides along", () =
 });
 
 test("a corrupt published body fails instead of resetting the history", () => {
+  // A body that is not a versions index is the case the whole script exists for:
+  // merging onto it would publish a one-row index over the history the branch
+  // carried, so the run stops with that document untouched.
   const setup = harness("{\"versions\": \"not-an-array\"}");
   const run = merge(setup);
   assert.notEqual(run.status, 0);
-  assert.match(run.stderr, /is not a versions index/);
-  assert.doesNotMatch(setup.calls(), / upload /);
-  assert.equal(setup.raw(), '{"versions": "not-an-array"}');
+  assert.match(run.stderr, /studio-versions\.json on studio-update is not a versions index; refusing to overwrite published history/);
+  assert.equal(hits(setup.calls(), PUT).length, 0);
+  assert.equal(setup.committed(), '{"versions": "not-an-array"}');
 });
 
-test("an asset that is listed but cannot be downloaded is its own failure", () => {
-  const setup = harness(INDEX, { FAIL_DOWNLOAD: "1" });
+test("a committed body that cannot be downloaded is its own failure", () => {
+  // The transport reads the path twice — once for the commit token, once for the
+  // bytes — and a read that fails partway must never fall through to a first run.
+  const setup = harness(INDEX, { GET_FAIL: "body" });
   const run = merge(setup);
   assert.notEqual(run.status, 0);
-  assert.match(run.stderr, /is listed on studio-update-catalog but could not be downloaded/);
-  assert.doesNotMatch(setup.calls(), / upload /);
+  assert.match(run.stderr, /could not fetch studio-versions\.json from the studio-update branch/);
+  assert.doesNotMatch(run.stderr, /starts with studio-v/);
+  assert.equal(hits(setup.calls(), PUT).length, 0);
 });
 
-test("an unreadable channel release is never read as a first run", () => {
-  const setup = harness(INDEX, { NO_CHANNEL: "1" });
+// The transport reads the commit token before it reads anything else, and that read
+// runs in the foreground: a contents API that answers 500 has to stop the run on its
+// own `::error::` line, not return an empty token that the merge would read as the
+// first run of a fresh channel. The release-asset transport failed immediately here;
+// this is the guarantee that has to survive the move to a branch.
+test("a commit-token read that fails outright is never read as a first run", () => {
+  const setup = harness(INDEX, { GET_FAIL: "sha" });
   const run = merge(setup);
   assert.notEqual(run.status, 0);
-  assert.match(run.stderr, /channel release studio-update-catalog is unreadable/);
-  assert.doesNotMatch(setup.calls(), / upload /);
-});
-
-test("a refused upload is reported as a refusal", () => {
-  const setup = harness(INDEX, { FAIL_UPLOAD: "1" });
-  const run = merge(setup);
-  assert.notEqual(run.status, 0);
-  assert.match(run.stderr, /upload of studio-versions\.json to studio-update-catalog was refused/);
+  assert.match(run.stderr, /could not fetch studio-versions\.json from the studio-update branch/);
+  // The transport's own line, from the call that failed, and nothing after it.
+  assert.match(run.stderr, /could not read studio-versions\.json from the studio-update branch/);
+  assert.doesNotMatch(run.stderr, /starts with studio-v/);
+  assert.doesNotMatch(run.stderr, /was refused/);
+  const calls = setup.calls();
+  assert.equal(hits(calls, PUT).length, 0);
+  assert.doesNotMatch(calls, /--json publishedAt/, "the run stopped before the merge read the release");
+  assert.doesNotMatch(calls, RAW_GET, "no body is fetched for a token that never came back");
 });
 
 test("an empty published body is read as corruption, never as a first run", () => {
   const setup = harness("");
   const run = merge(setup);
   assert.notEqual(run.status, 0);
-  assert.match(run.stderr, /came back from studio-update-catalog empty/);
-  assert.doesNotMatch(setup.calls(), / upload /);
+  assert.match(run.stderr, /studio-versions\.json came back from studio-update empty/);
+  assert.match(run.stderr, /could not fetch studio-versions\.json from the studio-update branch/);
+  assert.doesNotMatch(run.stderr, /starts with studio-v/);
+  assert.equal(hits(setup.calls(), PUT).length, 0);
 });
 
-test("an asset list that cannot be read stops before anything is written", () => {
-  const setup = harness(INDEX, { FAIL_ASSETS: "1" });
+test("an unreadable channel branch is never read as a first run", () => {
+  for (const REF_STATE of ["absent", "error"]) {
+    const setup = harness(INDEX, { REF_STATE });
+    const run = merge(setup);
+    assert.notEqual(run.status, 0, REF_STATE);
+    assert.match(
+      run.stderr,
+      /channel branch studio-update is unreadable; the catalog step publishes it before the index/,
+      REF_STATE,
+    );
+    assert.doesNotMatch(run.stderr, /starts with studio-v/, REF_STATE);
+    assert.equal(hits(setup.calls(), PUT).length, 0, REF_STATE);
+  }
+});
+
+test("a refused upload is reported as a refusal and never read back", () => {
+  const setup = harness(INDEX, { FAIL_PUT: "1" });
   const run = merge(setup);
   assert.notEqual(run.status, 0);
-  assert.match(run.stderr, /could not list the assets of studio-update-catalog/);
-  assert.doesNotMatch(setup.calls(), / upload /);
+  assert.match(run.stderr, /upload of studio-versions\.json to the studio-update branch was refused/);
+  // The transport retries the write, but a channel that never accepted a commit is
+  // never asked what it serves.
+  assert.equal(hits(setup.calls(), PUT).length, 3);
+  assert.equal(hits(setup.calls(), READ_BACK).length, 0);
 });
 
 test("an upload the channel cannot serve back fails the release", () => {
-  const setup = harness(INDEX, { FAIL_READBACK: "1" });
+  const setup = harness(INDEX, { SERVE_NOTHING: "1" });
   const run = merge(setup);
   assert.notEqual(run.status, 0);
-  assert.match(run.stderr, /was uploaded to studio-update-catalog but cannot be read back/);
+  assert.match(run.stderr, /studio-versions\.json was published to studio-update but cannot be read back/);
+  assert.match(run.stderr, /does not serve it/);
+  const calls = setup.calls();
+  const put = hits(calls, PUT);
+  assert.equal(put.length, 1);
+  // The write was accepted, so it is the address that failed — and nothing is read
+  // off the branch after that, because there is nothing left to confirm.
+  assert.ok(hits(calls, RAW_GET).every((line) => line < put[0]));
+});
+
+test("a public address still serving the previous body fails the release", () => {
+  // The cache-busting probe defeats the CDN's key, but bytes that merely lag are
+  // still a mismatch, and a channel serving an old index is the failure a client
+  // would never report.
+  const setup = harness(INDEX, { SERVE_STALE: "1" });
+  const run = merge(setup);
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /studio-versions\.json was published to studio-update but cannot be read back/);
+  assert.equal(setup.served(), `${JSON.stringify(INDEX)}\n`);
+});
+
+test("a branch that never kept the new version stops the release", () => {
+  // The address serves what was uploaded, so the serve check passes; only the
+  // re-read of the branch shows that the commit never landed.
+  const setup = harness(PUBLISHED, { COMMIT_STALE: "1" });
+  const run = merge(setup);
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /the published studio-versions\.json does not list 2\.40\.0/);
+  assert.equal(setup.body().versions.some((entry) => entry.version === "v2.40.0"), false);
+});
+
+test("a merge that would rewrite identical bytes does not commit again", () => {
+  const setup = harness();
+  assert.equal(merge(setup).status, 0);
+  const first = setup.committed();
+  assert.equal(merge(setup).status, 0);
+  assert.equal(hits(setup.calls(), PUT).length, 1, "the second publish found the branch already carrying these bytes");
+  assert.equal(setup.committed(), first);
+});
+
+test("the asset list of the release being merged stops the run when unreadable", () => {
+  const setup = harness(INDEX, { FAIL_ASSETS: "1" });
+  const run = merge(setup);
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /could not list the assets of studio-v2\.40\.0/);
+  assert.equal(hits(setup.calls(), PUT).length, 0);
 });
 
 test("a keep bound that would empty the index is refused", () => {
@@ -271,7 +511,7 @@ test("a release that never got published cannot enter the index", () => {
   const run = merge(setup);
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /reports no publishedAt/);
-  assert.doesNotMatch(setup.calls(), / upload /);
+  assert.equal(hits(setup.calls(), PUT).length, 0);
 });
 
 test("republishing a withdrawn version stops rather than serving a stale index", () => {
@@ -279,7 +519,7 @@ test("republishing a withdrawn version stops rather than serving a stale index",
   const run = setup.run(["merge", "v2.36.0", "studio-v2.36.0", "false"], "");
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /is not in the merged index/);
-  assert.doesNotMatch(setup.calls(), / upload /);
+  assert.equal(hits(setup.calls(), PUT).length, 0);
 });
 
 test("a merged index that is not publishable never reaches the channel", () => {
@@ -293,13 +533,10 @@ test("a merged index that is not publishable never reaches the channel", () => {
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /not a publishable index/);
   assert.match(run.stderr, /versions\[1\]\.channel/);
-  assert.doesNotMatch(setup.calls(), / upload /);
+  assert.equal(hits(setup.calls(), PUT).length, 0);
 });
 
-// The same catalog as a release line that never had to withdraw anything.
-const PUBLISHED = { schemaVersion: 1, updatedAt: INDEX.updatedAt, versions: INDEX.versions };
-
-test("withdrawing moves the row out and the channel reads back with its reason", () => {
+test("withdrawing moves the row out and the branch reads back with its reason", () => {
   const setup = harness(PUBLISHED);
   const run = setup.run(["withdraw", "2.36.0", "installer will not launch"]);
   assert.equal(run.status, 0, run.stderr);
@@ -307,7 +544,8 @@ test("withdrawing moves the row out and the channel reads back with its reason",
   assert.deepEqual(body.versions.map((entry) => entry.version), ["v2.37.0"]);
   assert.equal(body.withdrawn[0].version, "v2.36.0");
   assert.equal(body.withdrawn[0].reason, "installer will not launch");
-  assert.match(setup.calls(), new RegExp(`upload ${CHANNEL} \\S*${ASSET} --clobber`));
+  assert.equal(hits(setup.calls(), PUT).length, 1);
+  assert.ok(hits(setup.calls(), READ_BACK).length >= 1, "the served body is checked before the run reports success");
 });
 
 test("restoring puts the row back and drops the withdrawal", () => {
@@ -325,14 +563,15 @@ test("withdrawing the last listed release is refused before anything is written"
   const setup = harness(seed);
   const run = setup.run(["withdraw", "2.37.0", "the only build"]);
   assert.notEqual(run.status, 0);
-  assert.doesNotMatch(setup.calls(), / upload /);
+  assert.equal(hits(setup.calls(), PUT).length, 0);
 });
 
-test("an index with no rollback asset leaves nothing to withdraw", () => {
-  const setup = harness(INDEX, { CATALOG_ASSETS: "latest.json" });
+test("an index with no rollback document leaves nothing to withdraw", () => {
+  const setup = harness(null);
   const run = setup.run(["withdraw", "2.36.0", "nothing published"]);
   assert.notEqual(run.status, 0);
-  assert.match(run.stderr, /carries no studio-versions\.json/);
+  assert.match(run.stderr, /studio-update carries no studio-versions\.json, so there is no rollback index to withdraw/);
+  assert.equal(hits(setup.calls(), PUT).length, 0);
 });
 
 test("the validator rejects an out-of-order or mis-tagged index", () => {

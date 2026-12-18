@@ -1,6 +1,6 @@
 //! The update catalog (`latest.json`) schema and its validation.
 //!
-//! The catalog is one asset on this repository's Studio update channel, never
+//! The catalog is a document on this repository's Studio update branch, never
 //! the upstream project: the address is fixed in `CATALOG_URL`. The wire shape
 //! is frozen by the release pipeline, so a missing field or a missing platform
 //! entry is a catalog failure the caller reports by code, not a default the
@@ -13,9 +13,11 @@ use serde::Deserialize;
 use serde_json::Value;
 
 /// The only catalog this build reads: the `latest.json` the Studio line
-/// republishes on its channel release, since GitHub's `latest` never points at
-/// a prerelease. Never substitute a mirror; the embedded key signs only this repo.
-pub const CATALOG_URL: &str = "https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-update-catalog/latest.json";
+/// republishes on its `studio-update` branch, served raw, so a prerelease stays
+/// addressable where GitHub's release listing would hide it. Never substitute a
+/// mirror; the embedded key signs only this repo.
+pub const CATALOG_URL: &str =
+    "https://raw.githubusercontent.com/1012905/DeepSeek-Reasonix-rs/studio-update/latest.json";
 
 /// One platform's downloadable artifact plus the metadata the verifier needs.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -213,6 +215,25 @@ fn numeric_part(part: &str) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::updater::transport::{host_allowed, validate_url};
+
+    /// The channel address is a constant, so moving it onto the branch is a
+    /// code change a build cannot override: not a release asset, not a mirror,
+    /// and dialable by the transport this build ships with.
+    #[test]
+    fn the_catalog_is_the_branch_document_at_one_fixed_address() {
+        assert_eq!(
+            CATALOG_URL,
+            "https://raw.githubusercontent.com/1012905/DeepSeek-Reasonix-rs/studio-update/latest.json"
+        );
+        assert!(
+            !CATALOG_URL.contains("releases/download"),
+            "the channel is no longer a release asset"
+        );
+        assert!(host_allowed("raw.githubusercontent.com"));
+        validate_url(CATALOG_URL, false).expect("the shipped catalog URL is dialable");
+    }
 
     #[test]
     fn newer_older_and_equal_compare() {

@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Read-modify-write of Studio's published rollback index.
 #
-# The index is the channel release's `studio-versions.json` asset: the newest-first
-# list of releases a Rust client may move back to. This script owns the whole
-# cycle so no caller can leave the asset half-written — fetch, merge through the
-# pure scripts, validate, upload, then re-read what the channel actually serves.
-# Missing asset on a merge is the normal first run; a corrupt body is a failure,
-# because losing the published history is what this file exists to prevent.
+# The index is the `studio-versions.json` document on the update channel branch:
+# the newest-first list of releases a Rust client may move back to. This script
+# owns the whole cycle so no caller can leave the document half-written — fetch,
+# merge through the pure scripts, validate, publish, then re-read what the
+# channel actually serves. Missing document on a merge is the normal first run; a
+# corrupt body is a failure, because losing the published history is what this
+# file exists to prevent.
 #
-# Usage (channel release, asset name and keep bound come from env, with defaults):
+# Usage (channel branch, document name and keep bound come from env, with defaults):
 #   studio-versions-index.sh merge    <version> <tag> <candidate>   # studio-v* tags on stdin
 #   studio-versions-index.sh withdraw <version> <reason>
 #   studio-versions-index.sh restore  <version>
@@ -18,9 +19,10 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 mode="${1:-}"
 repo="${GITHUB_REPOSITORY:-1012905/DeepSeek-Reasonix-rs}"
 export GITHUB_REPOSITORY="$repo"
-catalog="${CATALOG_TAG:-studio-update-catalog}"
-asset="${CATALOG_ASSET:-studio-versions.json}"
+channel_branch="${CHANNEL_BRANCH:-studio-update}"
+asset="${CHANNEL_ASSET:-studio-versions.json}"
 keep="${KEEP:-20}"
+channel_script="$script_dir/studio-update-channel.sh"
 
 usage() {
   echo "usage: $0 merge <version> <tag> <candidate> | withdraw <version> <reason> | restore <version>" >&2
@@ -58,27 +60,29 @@ asset_present() { # <release> <asset-name>
   esac
 }
 
-# A channel release that cannot be read is a broken pipeline, never a first run.
-require_catalog() {
-  if ! gh release view "$catalog" --repo "$repo" >/dev/null 2>&1; then
-    echo "::error::channel release $catalog is unreadable; the catalog step publishes it before the index" >&2
+# A channel branch that cannot be read is a broken pipeline, never a first run.
+require_channel() {
+  if ! bash "$channel_script" exists; then
+    echo "::error::channel branch $channel_branch is unreadable; the catalog step publishes it before the index" >&2
     exit 1
   fi
 }
 
+# Success means the channel served a body for $asset; absence exits non-zero so the
+# caller never confuses an empty read with a published index.
 fetch_current() {
-  if ! gh release download "$catalog" --repo "$repo" --pattern "$asset" --dir "$work/base"; then
-    echo "::error::$asset is listed on $catalog but could not be downloaded" >&2
+  if ! bash "$channel_script" fetch "$work/base" "$asset"; then
+    echo "::error::could not fetch $asset from the $channel_branch branch" >&2
     exit 1
   fi
   if [ ! -s "$current" ]; then
-    echo "::error::$asset came back from $catalog empty" >&2
-    exit 1
+    return 1
   fi
   if ! jq -e '.versions | type == "array"' "$current" >/dev/null 2>&1; then
-    echo "::error::$asset on $catalog is not a versions index; refusing to overwrite published history" >&2
+    echo "::error::$asset on $channel_branch is not a versions index; refusing to overwrite published history" >&2
     exit 1
   fi
+  return 0
 }
 
 # publish_next uploads the merged body and re-reads the channel's answer, so a
@@ -90,12 +94,23 @@ publish_next() { # <verify-function> <version-for-shape-check> <tag-for-shape-ch
     exit 1
   fi
   cp "$next" "$work/upload/$asset"
-  if ! gh release upload "$catalog" "$work/upload/$asset" --clobber --repo "$repo"; then
-    echo "::error::upload of $asset to $catalog was refused" >&2
+  if ! bash "$channel_script" publish "$work/upload" "$asset"; then
+    echo "::error::upload of $asset to the $channel_branch branch was refused" >&2
     exit 1
   fi
-  if ! gh release download "$catalog" --repo "$repo" --pattern "$asset" --dir "$work/verify"; then
-    echo "::error::$asset was uploaded to $catalog but cannot be read back" >&2
+  # The read-back goes through the address an installed client asks, not the API
+  # that just accepted the write: a channel that cannot serve what was written
+  # stops the release.
+  if ! bash "$channel_script" verify "$asset" "$work/upload/$asset"; then
+    echo "::error::$asset was published to $channel_branch but cannot be read back" >&2
+    exit 1
+  fi
+  if ! bash "$channel_script" fetch "$work/verify" "$asset"; then
+    echo "::error::$asset was published to $channel_branch but could not be read from it" >&2
+    exit 1
+  fi
+  if [ ! -s "$published" ]; then
+    echo "::error::$asset is not committed on $channel_branch after a publish that reported success" >&2
     exit 1
   fi
   node "$script_dir/validate-studio-versions-index.mjs" "$published"
@@ -141,13 +156,12 @@ case "$mode" in
     release_tag="$3"
     candidate="$4"
     bare_version="${release_version#v}"
-    require_catalog
+    require_channel
     source="-"
-    if asset_present "$catalog" "$asset"; then
-      fetch_current
+    if fetch_current; then
       source="$current"
     else
-      echo "no $asset on $catalog yet; the rollback index starts with $release_tag"
+      echo "no $asset on $channel_branch yet; the rollback index starts with $release_tag"
     fi
     if ! published_at="$(gh release view "$release_tag" --repo "$repo" --json publishedAt --jq .publishedAt)"; then
       echo "::error::could not read the published time of $release_tag" >&2
@@ -176,7 +190,7 @@ case "$mode" in
       "$channel" "$published_at" "$keep" "$notes" > "$next"
     merged_once "$next"
     publish_next verify_merged "$bare_version" "$release_tag"
-    echo "$asset on $catalog now carries $release_tag ($channel, published $published_at)"
+    echo "$asset on $channel_branch now carries $release_tag ($channel, published $published_at)"
     ;;
   withdraw | restore)
     version="${2:-}"
@@ -188,21 +202,20 @@ case "$mode" in
       [ "$#" -eq 2 ] || usage
     fi
     bare_version="${version#v}"
-    require_catalog
-    if ! asset_present "$catalog" "$asset"; then
-      echo "::error::$catalog carries no $asset, so there is no rollback index to $mode" >&2
+    require_channel
+    if ! fetch_current; then
+      echo "::error::$channel_branch carries no $asset, so there is no rollback index to $mode" >&2
       exit 1
     fi
-    fetch_current
     at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     if [ "$mode" = "withdraw" ]; then
       bash "$script_dir/withdraw-version.sh" "$current" "$version" "$reason" "$at" > "$next"
       publish_next verify_withdrawn
-      echo "$asset on $catalog withdrew $version"
+      echo "$asset on $channel_branch withdrew $version"
     else
       bash "$script_dir/withdraw-version.sh" "$current" --restore "$version" "$at" > "$next"
       publish_next verify_restored
-      echo "$asset on $catalog restored $version"
+      echo "$asset on $channel_branch restored $version"
     fi
     ;;
   *)

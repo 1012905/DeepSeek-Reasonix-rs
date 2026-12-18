@@ -116,13 +116,13 @@ manual check on a machine that runs `dsh`.
 
 ## Finding it in Discover
 
-DSH ships an optional "Custom plugin markets" feature with no default index; a user adds index URLs themselves. This repository publishes one:
+DSH ships an optional "Custom plugin markets" feature with no default index; a user adds index URLs themselves. This repository keeps the index in its own tree, so the default branch serves it:
 
 1. In the DSH Web UI open Plugins, select More beside Experimental plugins and switch on Custom plugin markets.
 2. In the Discover tab add this index URL:
 
 ```text
-https://raw.githubusercontent.com/1012905/DeepSeek-Reasonix-rs/studio/integrations/dsh-plugin/market-index.json
+https://raw.githubusercontent.com/1012905/DeepSeek-Reasonix-rs/main/integrations/dsh-plugin/market-index.json
 ```
 
 3. Select "Reasonix subagent" and install. The entry page shows the author, the website, the source repository and the exact pinned commit.

@@ -131,3 +131,37 @@ test("README.md: documents the install command and the reject policy", () => {
   assert.match(readme, /dsh plugin[^\n]*add/);
   assert.match(readme, /permission: reject/);
 });
+
+// The address the docs tell a user to paste into DSH's Discover tab. It is a raw
+// view of this repository, so the branch segment has to be the branch that
+// carries the file: `integrations/dsh-plugin/market-index.json` is committed on
+// the default branch and no other, so a stale segment there is a user-facing
+// 404, not a missing artifact. Pinned as a string rather than fetched, like
+// every other check in this file — nothing here is allowed to need a network.
+const DEFAULT_BRANCH = "main";
+const MARKET_URL =
+  `https://raw.githubusercontent.com/1012905/DeepSeek-Reasonix-rs/${DEFAULT_BRANCH}/` +
+  "integrations/dsh-plugin/market-index.json";
+const DOCS_CARRYING_MARKET_URL = ["README.md", "README.zh-CN.md", "docs/DSH.md"];
+
+test("docs: the market index address names the branch that carries the file", () => {
+  // Only our repository's raw addresses, and only the ones aimed at this
+  // package: the `studio-update` channel documents and the retired upstream
+  // `esengine/DeepSeek-Reasonix` index are different locations, checked by
+  // their own lanes.
+  const ours =
+    /raw\.githubusercontent\.com\/1012905\/DeepSeek-Reasonix-rs\/([^/]+)\/(integrations\/dsh-plugin\/[^\s`"')\]]+)/g;
+  for (const rel of DOCS_CARRYING_MARKET_URL) {
+    const text = readFileSync(join(root, rel), "utf8");
+    const hits = [...text.matchAll(ours)];
+    assert.ok(hits.length > 0, `${rel} documents the market index address`);
+    for (const [url, branch, path] of hits) {
+      assert.equal(branch, DEFAULT_BRANCH, `${rel}: ${url} names a branch with no index`);
+      assert.ok(existsSync(join(root, path)), `${rel}: ${path} is not in the tree`);
+    }
+    assert.ok(
+      text.includes(MARKET_URL),
+      `${rel} must carry the address users are told to add: ${MARKET_URL}`,
+    );
+  }
+});

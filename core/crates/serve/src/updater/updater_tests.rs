@@ -154,11 +154,14 @@ fn the_retired_numbering_is_not_read_as_a_downgrade() {
 #[test]
 fn host_allow_list_blocks_foreign_and_spoofed_hosts() {
     assert!(host_allowed("github.com"));
+    // The channel documents are served off the branch, so their host is dialable.
+    assert!(host_allowed("raw.githubusercontent.com"));
     assert!(host_allowed("objects.githubusercontent.com"));
     assert!(host_allowed("release-assets.githubusercontent.com"));
     assert!(!host_allowed("evil.com"));
     assert!(!host_allowed("github.com.evil.com"));
     assert!(!host_allowed("notgithub.com"));
+    assert!(!host_allowed("gist.githubusercontent.com"));
 }
 
 #[test]
