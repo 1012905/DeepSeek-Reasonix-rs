@@ -696,7 +696,11 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   return 0;
 }
 
-export const stripRunRecord = (text) => text.replace(/\| Generated \(UTC\) \| [^|]*\|/, "| Generated (UTC) | — |");
+// The run record says when and where the report was produced; the section
+// states say what was verified. Only the second is a claim worth pinning, and
+// the commit line can never match anyway: committing the document moves HEAD.
+export const stripRunRecord = (text) =>
+  text.replace(/## Run record[\s\S]*?\n## Section states/, "## Run record\n\n## Section states");
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main().then(

@@ -25,8 +25,8 @@ A tool that could not run is never folded into `checked-clean`.
 
 | Field | Value |
 | --- | --- |
-| Commit | `6c1f724b6412bdec8d8328985b4435d4eeaa6889` |
-| Generated (UTC) | 2026-12-18T15:21:46Z |
+| Commit | `7b5bcef00bd979abe75d064ecbd7e2e5bea17581` (dirty working tree) |
+| Generated (UTC) | 2026-12-18T15:23:43Z |
 | Repository | `1012905/DeepSeek-Reasonix-rs` |
 | cargo-deny | cargo-deny 0.22.3 |
 | node | v24.15.0 |

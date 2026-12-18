@@ -25,6 +25,7 @@ import {
   resolveTracked,
   section,
   stubSection,
+  stripRunRecord,
 } from "./security-report.mjs";
 
 const quiet = { status: 0, stdout: "", stderr: "" };
@@ -321,6 +322,17 @@ jobs:
   assert.match(result.lines.join(" "), /ci\.yml:9` job `govulncheck`/);
   assert.match(result.lines.join(" "), /standing false negative/);
   assert.equal(stubSection("x", "t", entries, () => "jobs:\n  real:\n    steps:\n      - uses: a/b@1\n").state, CLEAN);
+});
+
+test("the drift comparison ignores the run record but never a section state", () => {
+  const base = renderReport(fullSections(), meta());
+  const later = renderReport(fullSections(), meta({ sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", dirty: true, generated: "2027-01-01T00:00:00Z" }));
+  assert.equal(stripRunRecord(base), stripRunRecord(later), "a newer run record is not a change in verdict");
+  const moved = renderReport(
+    fullSections().map((item, index) => (index === 0 ? { ...item, state: FINDINGS, count: 3 } : item)),
+    meta(),
+  );
+  assert.notEqual(stripRunRecord(base), stripRunRecord(moved), "a section changing state must stay visible to the drift check");
 });
 
 test("the rendered document keeps every state distinct", () => {
