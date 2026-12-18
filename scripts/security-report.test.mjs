@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 import {
   CLEAN,
@@ -63,7 +67,7 @@ const denyHandlers = (extra = []) => [
   ...extra,
   [/^cargo deny --version/, denyVersion],
   [/^git ls-files --error-unmatch/, quiet],
-  [/^git diff --quiet/, quiet],
+  [/^git diff HEAD --quiet/, quiet],
   [/^git status --porcelain/, quiet],
 ];
 
@@ -125,15 +129,57 @@ test("warnings alone never become findings, and errors never vanish from the sum
   assert.equal(summaryOnly.count, 4, "an error count with no parseable labels still counts");
 });
 
-test("a src-tauri Cargo.lock that differs from the index refuses checked-clean", () => {
+test("a src-tauri Cargo.lock that differs from HEAD refuses checked-clean", () => {
   const run = runner(denyHandlers([
     [/^cargo deny -f json check all/, denyRun(denySummary(0))],
-    [/^git diff --quiet/, { status: 1, stdout: "", stderr: "" }],
+    [/^git diff HEAD --quiet/, { status: 1, stdout: "", stderr: "" }],
   ]));
   const result = cargoDenySection("cargo-deny-desktop", "t", run, "/repo", "deny.toml", "gui/desktop-tauri/src-tauri/Cargo.lock", DB);
   assert.notEqual(result.state, CLEAN, "a run over uncommitted bytes is not a verdict on the shipped graph");
   assert.equal(result.state, UNAVAILABLE);
-  assert.match(result.lines.join(" "), /differs from the index/);
+  assert.match(result.lines.join(" "), /differs from HEAD/);
+});
+
+test("a staged, uncommitted lockfile edit is invisible to the index diff but caught against HEAD", () => {
+  // The mutation pin for the pristine() rewrite: it compares to HEAD, not the
+  // index. A real git repo with a staged-only change is the only way to prove the
+  // difference — a hand-stubbed runner can be kept green by reordering handlers.
+  const root = mkdtempSync(path.join(os.tmpdir(), "secreport-"));
+  const git = (...args) => spawnSync("git", ["-c", "commit.gpgsign=false", ...args], { cwd: root, encoding: "utf8" });
+  try {
+    git("init", "-q");
+    git("config", "user.email", "seed@example.invalid");
+    git("config", "user.name", "seed");
+    writeFileSync(path.join(root, "Cargo.lock"), "version = 3\n[[package]]\n");
+    git("add", "Cargo.lock");
+    git("commit", "-q", "-m", "seed lockfile");
+    // Stage a new graph and leave it uncommitted: the worktree then equals the
+    // index, so a worktree-vs-index diff reports clean, yet HEAD differs.
+    writeFileSync(path.join(root, "Cargo.lock"), "version = 4\n[[package]]\n");
+    git("add", "Cargo.lock");
+    assert.equal(git("diff", "--quiet").status, 0, "harness: worktree matches the index");
+    assert.notEqual(git("diff", "HEAD", "--quiet").status, 0, "harness: HEAD does not match the worktree");
+
+    const cargo = (command, args) => {
+      if (command === "cargo" && args[0] === "deny" && args.includes("check")) return { status: 0, stdout: "", stderr: denySummary(0) };
+      if (command === "cargo" && args[0] === "deny") return { status: 0, stdout: "cargo-deny 0.22.3\n", stderr: "" };
+      return { status: 0, stdout: "", stderr: "" };
+    };
+    const run = (command, args, options) =>
+      command === "git"
+        ? (() => {
+            const s = spawnSync(command, args, { encoding: "utf8", windowsHide: true, ...options });
+            return { status: s.status, stdout: s.stdout || "", stderr: s.stderr || "" };
+          })()
+        : cargo(command, args);
+
+    const result = cargoDenySection("cargo-deny-root", "t", run, root, "deny.toml", "Cargo.lock", DB);
+    assert.notEqual(result.state, CLEAN, "a staged lockfile no commit produced must never be certified clean");
+    assert.equal(result.state, UNAVAILABLE);
+    assert.match(result.lines.join(" "), /differs from HEAD/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("cargo deny rewriting the lockfile it audited is unavailable, not clean", () => {

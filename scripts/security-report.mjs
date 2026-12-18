@@ -138,12 +138,14 @@ function sha256(run, root, rel) {
   }
 }
 
-// Pristine means tracked and byte-equal to the index after git's own filters,
-// which is the only claim worth making about a file the tool is about to read.
+// Pristine means tracked and byte-equal to HEAD after git's own filters: the
+// worktree-vs-HEAD diff is non-zero for a staged change too, so an edit that is
+// in the index but not yet committed still fails the check. Comparing to the
+// index alone would let that pass, describing bytes no commit ever produced.
 function pristine(run, root, rel) {
   if (!rel) return false;
   if (run("git", ["ls-files", "--error-unmatch", rel], { cwd: root }).status !== 0) return false;
-  return run("git", ["diff", "--quiet", "--", rel], { cwd: root }).status === 0;
+  return run("git", ["diff", "HEAD", "--quiet", "--", rel], { cwd: root }).status === 0;
 }
 
 export function advisoryDb(run) {
@@ -215,7 +217,7 @@ export function cargoDenySection(id, title, run, root, rel, lockRel, db, hash = 
     return unavailable(id, title, "no Cargo.lock is tracked for this crate, so there is no audited graph");
   }
   if (!pristine(run, root, lockRel)) {
-    return unavailable(id, title, `${lockRel} is untracked or differs from the index: a run here would describe bytes that are not committed`);
+    return unavailable(id, title, `${lockRel} is untracked or differs from HEAD (even while staged): a run here would describe bytes that are not committed`);
   }
   const before = hash(run, root, lockRel);
   const result = run("cargo", ["deny", "-f", "json", "check", "all"], { cwd: path.join(root, path.posix.dirname(lockRel)) });
@@ -243,7 +245,7 @@ export function cargoDenySection(id, title, run, root, rel, lockRel, db, hash = 
     return withFindings(id, title, verdict.count || 1, lines);
   }
   lines.push(`${verdict.warnings} warning(s); the tool could have failed this job and did not.`);
-  lines.push("The audited lockfile was tracked and byte-identical to the index before the run.");
+  lines.push("The audited lockfile was tracked and byte-identical to HEAD before the run.");
   return section(id, title, CLEAN, lines);
 }
 
