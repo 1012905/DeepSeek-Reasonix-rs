@@ -154,9 +154,12 @@ async function redeemPairCode(request: Request, env: Env, code: string): Promise
   }
 
   const controlTicket = mintControlTicket(verdict.deviceId);
-  await env.PAIRING.put(ticketKey(await sha256Hex(controlTicket)), verdict.deviceId, {
-    expirationTtl: TICKET_TTL_SECONDS,
-  });
+  if (!(await storeTicket(env, ticketKey(await sha256Hex(controlTicket)), verdict.deviceId))) {
+    // Nothing that makes the ticket usable ever left this worker, so the consume can be
+    // undone instead of silently spending the caller's code.
+    await restorePairCode(request, env, code, verdict.deviceId);
+    return error(503, "pairing_unavailable", "Could not issue a pairing ticket. Try again.");
+  }
   // Consuming a code is what proves the registration was for a device somebody meant to
   // pair, so the record stops being provisional here. `rotate` is the other such path.
   await env.PAIRING.put(deviceKey(verdict.deviceId), JSON.stringify(record));
@@ -166,6 +169,26 @@ async function redeemPairCode(request: Request, env: Env, code: string): Promise
     relay: relayOrigin(request),
     controlTicket,
   });
+}
+
+/** True only when the ticket is readable. A KV failure on this write must not surface as a
+ *  thrown redemption that has already destroyed the code. */
+async function storeTicket(env: Env, key: string, deviceId: string): Promise<boolean> {
+  try {
+    await env.PAIRING.put(key, deviceId, { expirationTtl: TICKET_TTL_SECONDS });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** `reserve` rebuilds exactly the row the consume destroyed, and refuses only if another device
+ *  took the code meanwhile, which leaves the caller on the ordinary retry path. Safe to undo
+ *  because no ticket was handed out, so at-most-once cannot become twice: the ticket this
+ *  redemption generated never reached a client, and its key is a 256-bit draw the row now
+ *  outlives by a KV expiry. */
+async function restorePairCode(request: Request, env: Env, code: string, deviceId: string): Promise<void> {
+  await reservePairCode(request, env, deviceId, code);
 }
 
 async function reservePairCode(

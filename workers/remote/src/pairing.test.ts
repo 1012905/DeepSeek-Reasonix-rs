@@ -188,6 +188,10 @@ class FakeLedgerNamespace {
 class FakeKvNamespace {
   private readonly rows = new Map<string, { value: string; expiresAt: number }>();
 
+  /** Models a KV outage on the ticket write alone, which is the step that follows the
+   *  consume and therefore the only one that can spend a code without delivering a ticket. */
+  failTicketWrites = false;
+
   async get(key: string): Promise<string | null> {
     await tick();
     const row = this.rows.get(key);
@@ -199,6 +203,9 @@ class FakeKvNamespace {
 
   async put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void> {
     await tick();
+    if (this.failTicketWrites && key.startsWith("ticket:")) {
+      throw new Error("pairing namespace write failed");
+    }
     const ttl = options?.expirationTtl ?? 0;
     this.rows.set(key, { value, expiresAt: ttl === 0 ? Number.MAX_SAFE_INTEGER : Date.now() + ttl * 1000 });
   }
@@ -208,18 +215,19 @@ class FakeKvNamespace {
     this.rows.delete(key);
   }
 
-  /** Keys KV still holds, expiry applied, so a test counts stored rows rather than writes. */
-  deviceKeys(): string[] {
+  /** Keys KV still holds under a prefix, expiry applied, so a test counts stored rows
+   *  rather than writes. */
+  liveKeys(prefix: string): string[] {
     const now = Date.now();
     return [...this.rows.entries()]
-      .filter(([key, row]) => key.startsWith("device:") && row.expiresAt > now)
+      .filter(([key, row]) => key.startsWith(prefix) && row.expiresAt > now)
       .map(([key]) => key);
   }
 }
 
-async function deviceKeys(env: Env): Promise<string[]> {
+async function storedKeys(env: Env, prefix: string): Promise<string[]> {
   await tick();
-  return (env.PAIRING as unknown as FakeKvNamespace).deviceKeys();
+  return (env.PAIRING as unknown as FakeKvNamespace).liveKeys(prefix);
 }
 
 function makeEnv(): { env: Env; ledger: FakeLedgerNamespace } {
@@ -712,6 +720,29 @@ describe("pairing code redemption throttle", () => {
   });
 });
 
+describe("redemption delivery", () => {
+  it("gives the code back rather than burning it when the ticket write fails", async () => {
+    const { env, ledger } = makeEnv();
+    const { deviceId, deviceCredential } = await register(env);
+    const code = await mint(env, deviceId, deviceCredential);
+    const kv = env.PAIRING as unknown as FakeKvNamespace;
+
+    kv.failTicketWrites = true;
+    const failed = await redeem(env, code);
+    expect(failed.status).toBe(503);
+
+    // Undone rather than half-consumed: the rows the consume destroyed are back, no ticket
+    // is readable, and the answer carries no ticket the caller cannot use.
+    expect(ledger.liveCodes()).toEqual([`pair:${code}`]);
+    expect(ledger.owners()).toEqual([`owner:${deviceId}`]);
+    expect((await storedKeys(env, "ticket:")).length).toBe(0);
+    expect(Object.keys(await failed.json())).not.toContain("controlTicket");
+
+    kv.failTicketWrites = false;
+    expect((await redeem(env, code)).status).toBe(200);
+  });
+});
+
 describe("device record lifetime", () => {
   it("reaps a registration that was never paired and keeps one that was", async () => {
     const { env } = makeEnv();
@@ -731,11 +762,11 @@ describe("device record lifetime", () => {
     for (let index = 0; index < 40; index += 1) {
       await register(env);
     }
-    const keys = await deviceKeys(env);
+    const keys = await storedKeys(env, "device:");
     expect(keys.length).toBe(40);
 
     vi.advanceTimersByTime(DEVICE_PROVISIONAL_TTL_SECONDS * 1000);
-    expect((await deviceKeys(env)).length).toBe(0);
+    expect((await storedKeys(env, "device:")).length).toBe(0);
   });
 
   it("keeps a rotated credential past the provisional window", async () => {

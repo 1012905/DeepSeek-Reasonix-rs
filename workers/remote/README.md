@@ -158,6 +158,11 @@ is bounded by the ledger-wide backstop alone.
   through it yields `NaN`, and `NaN >= 1` and `NaN > 0` are both false: the gate is skipped, the
   same `NaN` is written back, and the cap is gone permanently with no signal. Nothing non-finite
   is ever persisted, and an unusable shard entry is dropped on the next write to its row.
+- The ticket row is the one step of a successful redemption that lives outside that transaction,
+  in KV. If that write fails the consume is undone — the code is re-reserved and the caller gets
+  a retryable `503 pairing_unavailable` instead of a thrown request that spent their code.
+  Consumption stays at-most-once because the ticket never reached a client, so there is nothing
+  to issue twice.
 - Every decision — consume, charge, destroy — happens in one
   `ctx.storage.transactionSync`, so a code is single-use even under concurrent
   redemption. KV cannot host this: its binding API has no compare-and-swap, its reads
