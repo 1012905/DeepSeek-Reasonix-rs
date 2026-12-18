@@ -51,14 +51,22 @@ test("decide admits only maintainers, bots and listed logins", () => {
 test("the shipped allowlist parses and the workflow is safe", () => {
   assert.ok(parseAllowlist(readFileSync(new URL("../.github/pr-authors.txt", import.meta.url), "utf8")).size >= 1);
   const text = readFileSync(new URL("../.github/workflows/pr-gate-and-labels.yml", import.meta.url), "utf8");
-  assert.match(text, /pull_request_target:\n\s+types: \[opened, synchronize, reopened, edited\]/);
+  assert.match(text, /^on:\n {2}pull_request:\n {4}types: \[opened, synchronize, reopened, edited\]/m);
+  // Named in the header comment to explain the dead runs, never triggered on.
+  assert.doesNotMatch(text, /^\s*-?\s*pull_request_target\s*:/m);
   assert.doesNotMatch(text, /head\.(sha|ref)|refs\/pull/);
+  // The gate executes the script it just checked out, so the checkout must be
+  // the base ref: under `pull_request` a bare checkout lands on the merge commit.
+  assert.match(text, /ref: \$\{\{ github\.base_ref \}\}/);
   assert.match(text, /permissions:\n\s+contents: read\n\s+pull-requests: write/);
   assert.match(text, /node scripts\/pr-author-gate\.mjs/);
   // The gate closes pull requests, so it may run only when one opens — never
   // on synchronize, whose push a fork author controls.
   const gate = text.slice(text.indexOf("\n  gate:"), text.indexOf("\n  area-label:"));
   assert.match(gate, /if: github\.event\.action == 'opened'/);
+  // A fork's token is read-only, and a fork-authored close would be a surprise:
+  // the whole workflow is confined to pull requests from this repository.
+  assert.match(gate, /head\.repo\.full_name == github\.repository/);
   // The labeler and the version label never check anything out.
   const labelers = text.slice(text.indexOf("\n  area-label:"));
   assert.doesNotMatch(labelers, /actions\/checkout/);

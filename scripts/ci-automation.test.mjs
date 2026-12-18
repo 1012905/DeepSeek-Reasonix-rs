@@ -16,7 +16,17 @@ const job = (text, id) => {
 
 test("the PR automation gates every job to the event types each behavior owns", () => {
   const text = workflow("pr-gate-and-labels");
-  assert.match(text, /pull_request_target:\n\s+types: \[opened, synchronize, reopened, edited\]/);
+  // `pull_request_target` is blocked by GitHub's default policy on public
+  // repositories, which is why this workflow ran zero jobs for 899 runs.
+  assert.match(text, /^on:\n {2}pull_request:\n {4}types: \[opened, synchronize, reopened, edited\]/m);
+  // The retired event may be named in prose — explaining the dead runs is the
+  // point of the comment — but must never appear as a trigger key.
+  assert.doesNotMatch(text, /^\s*-?\s*pull_request_target\s*:/m);
+  // A fork's token is read-only, so every job here is confined to same-repo PRs.
+  const sameRepo = /head\.repo\.full_name == github\.repository/;
+  assert.match(job(text, "gate"), sameRepo);
+  assert.match(job(text, "area-label"), sameRepo);
+  assert.match(job(text, "version-label"), sameRepo);
   // The gate closes pull requests: opened only, never a fork-authored push.
   assert.match(job(text, "gate"), /if: github\.event\.action == 'opened'/);
   assert.match(job(text, "gate"), /cancel-in-progress: false/);
@@ -28,6 +38,9 @@ test("the PR automation gates every job to the event types each behavior owns", 
 test("the PR automation never executes pull-request code", () => {
   const text = workflow("pr-gate-and-labels");
   assert.doesNotMatch(text, /head\.(sha|ref)|refs\/pull/);
+  // Under `pull_request` a bare checkout lands on the merge commit, and the
+  // step after it runs the gate script from that tree.
+  assert.match(job(text, "gate"), /ref: \$\{\{ github\.base_ref \}\}/);
   const labelers = text.slice(text.indexOf("\n  area-label:"));
   assert.doesNotMatch(labelers, /actions\/checkout/);
   assert.match(text, /permissions:\n\s+contents: read\n\s+pull-requests: write/);

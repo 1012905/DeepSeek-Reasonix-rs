@@ -1,14 +1,23 @@
 name: PR gate and labels
 
-# One pull_request_target workflow for the three things a PR needs when it
-# opens or changes: the author gate, its area labels, and its version label.
-# All three run in the base repository's context and never execute
-# pull-request code — the gate checks out the base branch only (the allowlist
-# it reads is the base branch's), actions/labeler reads the diff file list
-# without checking anything out, and the version label reads only the base
-# ref.
+# One workflow for the three things a PR needs when it opens or changes: the
+# author gate, its area labels, and its version label. All three run the base
+# branch's code and never execute pull-request code — the gate checks the base
+# ref out explicitly (the allowlist it reads is the base branch's),
+# actions/labeler reads the diff file list without checking anything out, and
+# the version label reads only the base ref.
+#
+# This used to trigger on `pull_request_target`, which is the event that makes
+# a write token available on fork pull requests. GitHub's default Actions
+# policy blocks that event on public repositories, so every one of this
+# workflow's 899 runs ended in `startup_failure` with no jobs and no log: the
+# gate never closed a PR, and no PR ever got a label. `pull_request` runs by
+# default and carries the same payload, and the two things it gives up are
+# already covered elsewhere — an unrecognized first-time contributor on a fork
+# is stopped by GitHub's own "approve and run" step before any workflow code
+# executes, and a fork's read-only token could not have closed the PR anyway.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened, edited]
 
 permissions:
@@ -20,7 +29,7 @@ jobs:
   # .github/pr-authors.txt. A closing decision must not be cancelled mid-run,
   # so this job alone keeps cancel-in-progress off.
   gate:
-    if: github.event.action == 'opened'
+    if: github.event.action == 'opened' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     concurrency:
       group: pr-author-gate-${{ github.event.pull_request.number }}
@@ -28,6 +37,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          # Under `pull_request` a bare checkout lands on the merge commit, and
+          # the next step runs `scripts/pr-author-gate.mjs` from it. Pinning the
+          # base ref is what keeps a contributor's edit of that script, or of
+          # `.github/pr-authors.txt`, from deciding whether it gets closed.
+          ref: ${{ github.base_ref }}
           persist-credentials: false
       - run: node scripts/pr-author-gate.mjs
         env:
@@ -36,7 +50,7 @@ jobs:
   # Area labels from the changed paths (see .github/labeler.yml). Kept in sync
   # with the issue area labels, which the AI-based issue labeler applies.
   area-label:
-    if: github.event.action != 'edited'
+    if: github.event.action != 'edited' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     concurrency:
       group: pr-autolabel-${{ github.event.pull_request.number }}
@@ -51,7 +65,7 @@ jobs:
   # branch, so this reads base.ref and applies v1/v2/v3 on their behalf, the
   # same three lines the issue forms label.
   version-label:
-    if: github.event.action != 'synchronize'
+    if: github.event.action != 'synchronize' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     concurrency:
       group: pr-version-${{ github.event.pull_request.number }}
