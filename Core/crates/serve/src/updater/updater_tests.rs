@@ -15,7 +15,7 @@ use crate::updater::transport::{
     CatalogResponse, ConnectError, Transport, TransportError, connect_refusal, digest_hex,
     host_allowed, untrusted_chain, validate_url,
 };
-use crate::updater::verify::verify_with;
+use crate::updater::verify::{verify_trusted_comment, verify_with, verify_with_file};
 use crate::updater::{
     InstallStartError, Phase, Updater, UpdaterConfig, VersionHubBody, WithdrawnBody,
     downgrade_refused, version_entry,
@@ -40,21 +40,41 @@ fn keypair() -> (String, [u8; 32], Ed25519KeyPair) {
     (pub_text, pub_key, kp)
 }
 
-fn sign(pub_key: &[u8; 32], kp: &Ed25519KeyPair, msg: &[u8]) -> Vec<u8> {
+fn sign(pub_key: &[u8; 32], kp: &Ed25519KeyPair, msg: &[u8], file: &str) -> Vec<u8> {
+    sign_with_comment(
+        pub_key,
+        kp,
+        msg,
+        &format!("timestamp:1700000000\tfile:{file}\tsigned"),
+    )
+}
+
+/// Builds a `.minisig` body the way `minisign -S` does. `comment` is the text
+/// after the `trusted comment: ` label, and it is that unlabelled text — not the
+/// whole line — that the global signature covers. Getting this wrong used to
+/// mirror the same mistake in `verify.rs`, and the two then agreed with each
+/// other while refusing every published release; `verify_trusted_comment` is the
+/// seam that keeps them honest against the real fixtures in `testdata/minisig/`.
+fn sign_with_comment(
+    pub_key: &[u8; 32],
+    kp: &Ed25519KeyPair,
+    msg: &[u8],
+    comment: &str,
+) -> Vec<u8> {
     let mut sig_body = Vec::new();
     sig_body.extend_from_slice(&0x6445u16.to_le_bytes());
     sig_body.extend_from_slice(&u64::from_le_bytes(pub_key[..8].try_into().unwrap()).to_le_bytes());
     let sig = kp.sign(msg);
     sig_body.extend_from_slice(sig.as_ref());
-    let trusted = "trusted comment: timestamp:1700000000";
     let mut global = Vec::new();
     global.extend_from_slice(&sig_body[10..]);
-    global.extend_from_slice(trusted.as_bytes());
+    global.extend_from_slice(comment.as_bytes());
     let comment_sig = kp.sign(&global);
     let mut out = String::from("untrusted comment: test signature\n");
     out.push_str(&BASE64.encode(&sig_body));
     out.push('\n');
-    out.push_str(trusted);
+    out.push_str("trusted comment: ");
+    out.push_str(comment);
     out.push('\n');
     out.push_str(&BASE64.encode(comment_sig.as_ref()));
     out.into_bytes()
@@ -88,14 +108,110 @@ pub(crate) fn host_platform_manifest(
 fn a_valid_signature_roundtrips() {
     let (pub_text, pub_key, kp) = keypair();
     let msg = b"reasonix studio artifact bytes";
-    let sig = sign(&pub_key, &kp, msg);
+    let sig = sign(&pub_key, &kp, msg, "app.bin");
     verify_with(&pub_text, msg, &sig).expect("valid fixture must verify");
+}
+
+/// The tie that keeps this file's signer and `verify.rs` from agreeing with each
+/// other again: the synthetic signature is fed to the very seam that accepts the
+/// published release signatures under `testdata/minisig/`. If either side
+/// reintroduces the `trusted comment: ` label into the signed message, this fails
+/// even though `a_valid_signature_roundtrips` would still pass.
+#[test]
+fn the_synthetic_signer_passes_the_real_release_comment_leg() {
+    let (pub_text, pub_key, kp) = keypair();
+    let sig = sign(
+        &pub_key,
+        &kp,
+        b"artifact bytes",
+        "ReasonixStudio-linux-amd64.deb",
+    );
+    verify_trusted_comment(&pub_text, &sig)
+        .expect("the fixture signer must satisfy the leg a published signature satisfies");
+}
+
+#[test]
+fn a_signature_over_the_right_bytes_and_the_wrong_name_is_refused() {
+    let (pub_text, pub_key, kp) = keypair();
+    let msg = b"bundle bytes";
+    let sig = sign(&pub_key, &kp, msg, "app.bin");
+    verify_with_file(&pub_text, msg, &sig, "app.bin").expect("the bound name verifies");
+    let err = verify_with_file(&pub_text, msg, &sig, "other.bin").unwrap_err();
+    assert!(
+        err.to_string().contains("different file"),
+        "refused for the wrong reason: {err}"
+    );
+    // The unbound form still takes it, which is exactly why the install path
+    // must not use it.
+    verify_with(&pub_text, msg, &sig).expect("no name, no binding");
+}
+
+#[test]
+fn a_signature_that_attests_no_file_name_is_refused_when_bound() {
+    let (pub_text, pub_key, kp) = keypair();
+    let msg = b"bundle bytes";
+    let sig = sign_with_comment(&pub_key, &kp, msg, "timestamp:1700000000");
+    verify_with(&pub_text, msg, &sig).expect("both legs pass on an unattesting comment");
+    let err = verify_with_file(&pub_text, msg, &sig, "app.bin").unwrap_err();
+    assert!(
+        err.to_string().contains("no file name"),
+        "refused for the wrong reason: {err}"
+    );
+}
+
+/// A comment that is present but empty is a valid minisign comment, not a
+/// malformed one: the label is framing, and the signed body is the empty string.
+#[test]
+fn an_empty_trusted_comment_verifies_and_attests_nothing() {
+    let (pub_text, pub_key, kp) = keypair();
+    let msg = b"bundle bytes";
+    let sig = sign_with_comment(&pub_key, &kp, msg, "");
+    verify_trusted_comment(&pub_text, &sig).expect("an empty comment is still a signed comment");
+    let err = verify_with_file(&pub_text, msg, &sig, "app.bin").unwrap_err();
+    assert!(
+        err.to_string().contains("no file name"),
+        "refused for the wrong reason: {err}"
+    );
+}
+
+/// A comment line without its label is a format error, not an empty comment: the
+/// `starts_with` gate still refuses it, so nothing here silently accepts it.
+#[test]
+fn a_trusted_comment_without_its_label_is_refused() {
+    let (pub_text, pub_key, kp) = keypair();
+    let msg = b"bundle bytes";
+    let sig = String::from_utf8(sign_with_comment(&pub_key, &kp, msg, "timestamp:1")).unwrap();
+    let unlabelled = sig.replace("trusted comment: timestamp:1", "timestamp:1");
+    assert_ne!(sig, unlabelled, "the label was not where this expects it");
+    let err = verify_with(&pub_text, msg, unlabelled.as_bytes()).unwrap_err();
+    assert!(
+        err.to_string().contains("bad trusted comment"),
+        "refused for the wrong reason: {err}"
+    );
+}
+
+/// The key id comparison is what makes a half-applied rotation fail closed, so it
+/// gets its own assertion instead of riding along with `a_foreign_public_key`.
+#[test]
+fn a_signature_from_a_key_with_another_id_is_refused_by_id() {
+    let (pub_text, _, _) = keypair();
+    let (_, other_pub, other) = {
+        let kp = Ed25519KeyPair::from_seed_unchecked(&[42u8; 32]).expect("third keypair");
+        let bytes: [u8; 32] = kp.public_key().as_ref().try_into().expect("pub key");
+        ("unused", bytes, kp)
+    };
+    let sig = sign(&other_pub, &other, b"msg", "app.bin");
+    let err = verify_with(&pub_text, b"msg", &sig).unwrap_err();
+    assert!(
+        err.to_string().contains("key id mismatch"),
+        "refused for the wrong reason: {err}"
+    );
 }
 
 #[test]
 fn a_tampered_artifact_is_rejected_by_signature() {
     let (pub_text, pub_key, kp) = keypair();
-    let sig = sign(&pub_key, &kp, b"original bytes");
+    let sig = sign(&pub_key, &kp, b"original bytes", "app.bin");
     let tampered = b"tampered bytes";
     assert!(verify_with(&pub_text, tampered, &sig).is_err());
 }
@@ -104,7 +220,7 @@ fn a_tampered_artifact_is_rejected_by_signature() {
 fn a_tampered_signature_is_rejected() {
     let (pub_text, pub_key, kp) = keypair();
     let msg = b"artifact bytes";
-    let mut sig = sign(&pub_key, &kp, msg);
+    let mut sig = sign(&pub_key, &kp, msg, "app.bin");
     // Flip one byte inside the base64 signature line.
     let at = sig.len() - 3;
     sig[at] ^= 1;
@@ -116,7 +232,7 @@ fn a_foreign_public_key_cannot_verify() {
     let (pub_text, _, _) = keypair();
     let other = Ed25519KeyPair::from_seed_unchecked(&[9u8; 32]).expect("second keypair");
     let other_pub: [u8; 32] = other.public_key().as_ref().try_into().expect("pub key");
-    let sig = sign(&other_pub, &other, b"msg");
+    let sig = sign(&other_pub, &other, b"msg", "app.bin");
     assert!(verify_with(&pub_text, b"msg", &sig).is_err());
 }
 
@@ -359,7 +475,7 @@ async fn local_mirror_drill_downloads_verifies_swaps_and_reports_health() {
     let (pub_text, pub_key, kp) = keypair();
     let asset = b"Reasonix Studio (Rust) 0.10.1 portable bundle bytes";
     let sha = digest_hex(asset);
-    let signature = sign(&pub_key, &kp, asset);
+    let signature = sign(&pub_key, &kp, asset, "app.bin");
     let size = asset.len() as u64;
 
     let files: std::sync::Arc<std::sync::Mutex<HashMap<String, Vec<u8>>>> =
@@ -472,7 +588,7 @@ async fn a_sha256_mismatch_keeps_the_old_copy_and_cleans_staging() {
     let dir = tempfile::tempdir().expect("temp dir");
     let (pub_text, pub_key, kp) = keypair();
     let asset = b"0.10.1 bundle bytes that fail the catalog digest";
-    let signature = sign(&pub_key, &kp, asset);
+    let signature = sign(&pub_key, &kp, asset, "app.bin");
     let size = asset.len() as u64;
 
     let files: std::sync::Arc<std::sync::Mutex<HashMap<String, Vec<u8>>>> =
@@ -517,6 +633,86 @@ async fn a_sha256_mismatch_keeps_the_old_copy_and_cleans_staging() {
     assert_eq!(progress.phase, Phase::Error);
     assert_eq!(progress.code.as_deref(), Some("update.signature_invalid"));
     // The old slot is untouched and staging holds no half package.
+    assert!(
+        dir.path()
+            .join("current")
+            .read_dir()
+            .unwrap()
+            .next()
+            .is_none()
+    );
+    assert!(
+        dir.path()
+            .join("staging")
+            .read_dir()
+            .unwrap()
+            .next()
+            .is_none()
+    );
+}
+
+/// A signature that is valid, from the right key, over the right bytes, and for
+/// a *different* artifact is refused by the install pipeline rather than swapped
+/// in. This is the whole point of the `file:` leg: a release that carries one
+/// build under two asset names cannot have the second one installed as the first.
+#[tokio::test]
+async fn a_signature_made_for_another_artifact_name_refuses_the_install() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let (pub_text, pub_key, kp) = keypair();
+    let asset = b"0.10.1 bundle bytes with a signature for somebody else";
+    let sha = digest_hex(asset);
+    // Signed over these exact bytes, attesting to the name the release would have
+    // used before it was renamed.
+    let signature = sign(&pub_key, &kp, asset, "app-previous.bin");
+    let size = asset.len() as u64;
+
+    let files: std::sync::Arc<std::sync::Mutex<HashMap<String, Vec<u8>>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
+    files
+        .lock()
+        .expect("mirror lock")
+        .insert("/app.bin".to_owned(), asset.to_vec());
+    files
+        .lock()
+        .expect("mirror lock")
+        .insert("/app.bin.minisig".to_owned(), signature);
+    let base = static_mirror(files.clone()).await;
+    files.lock().expect("mirror lock").insert(
+        "/latest.json".to_owned(),
+        serde_json::to_vec(&host_platform_manifest(&base, "app.bin", sha, size)).unwrap(),
+    );
+
+    let mut config = UpdaterConfig::production("0.10.0".to_owned());
+    config.catalog_url = format!("{base}/latest.json");
+    config.index_url = format!("{base}/studio-versions.json");
+    config.allow_http_loopback = true;
+    config.public_key = Some(pub_text);
+    let store = FsStore::new(dir.path().to_path_buf(), "0.10.0".to_owned()).expect("store");
+    let updater = Updater::new(config, store).expect("updater");
+
+    updater
+        .start_install("0.10.1", false, releases(""))
+        .expect("start install");
+    for _ in 0..250 {
+        let progress = updater.progress();
+        if matches!(progress.phase, Phase::Error | Phase::Cancelled) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let progress = updater.progress();
+    assert_eq!(progress.phase, Phase::Error);
+    assert_eq!(progress.code.as_deref(), Some("update.signature_invalid"));
+    assert!(
+        progress
+            .err
+            .as_deref()
+            .unwrap_or_default()
+            .contains("different file"),
+        "refused for the wrong reason: {:?}",
+        progress.err
+    );
+    // Nothing landed, and staging holds no half package.
     assert!(
         dir.path()
             .join("current")
@@ -753,7 +949,10 @@ pub(crate) fn publish_bundle(mirror: &mut Mirror, version: &str, bundle: &[u8]) 
     let (pub_text, pub_key, kp) = keypair();
     let asset = format!("v{version}/app.bin");
     mirror.bytes(&format!("/{asset}"), bundle.to_vec());
-    mirror.bytes(&format!("/{asset}.minisig"), sign(&pub_key, &kp, bundle));
+    mirror.bytes(
+        &format!("/{asset}.minisig"),
+        sign(&pub_key, &kp, bundle, "app.bin"),
+    );
     let mut manifest = host_platform_manifest(
         &mirror.base,
         &asset,
@@ -1044,7 +1243,7 @@ async fn a_rollback_installs_the_release_it_named_not_the_channels() {
     // rather than quietly moving the machine onto the newest build.
     let older = b"Reasonix Studio (Rust) 0.9.0 rollback bundle bytes".to_vec();
     let older_sha = digest_hex(&older);
-    let older_sig = sign(&pub_key, &kp, &older);
+    let older_sig = sign(&pub_key, &kp, &older, "app.bin");
     mirror.bytes("/v0.9.0/app.bin", older.clone());
     mirror.bytes("/v0.9.0/app.bin.minisig", older_sig);
     let mut older_manifest = host_platform_manifest(&mirror.base, "v0.9.0/app.bin", older_sha, 1);
@@ -2073,7 +2272,7 @@ async fn the_production_configuration_installs_only_what_the_embedded_key_signed
 
     let asset = b"bundle bytes signed by a key this build does not carry";
     let (pub_text, pub_key, kp) = keypair();
-    let signature = sign(&pub_key, &kp, asset);
+    let signature = sign(&pub_key, &kp, asset, "app.bin");
 
     // One channel, published exactly: the catalog's digest claim is true, so the
     // only thing that can refuse this install is the key.

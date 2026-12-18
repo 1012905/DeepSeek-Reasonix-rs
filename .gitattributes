@@ -29,3 +29,7 @@ Makefile text eol=lf
 .githooks/** text eol=lf
 # TUI/ is a vendored distribution (ADR 0003); its bytes are stored as shipped.
 TUI/** -text
+# The committed release signatures under each crate's testdata/minisig/ are
+# judged byte-for-byte by the Ed25519 leg over their trusted comment, so a
+# checkout-side line-ending conversion would change what the signature covers.
+*.minisig -text
