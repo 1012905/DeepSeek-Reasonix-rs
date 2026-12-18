@@ -167,4 +167,15 @@ describe("a relay that says ask later", () => {
     expect(wrapper.text()).toContain(t("relay.err_offline"));
     expect(wrapper.get("button[type=submit]").attributes("disabled"), "nothing throttled this page").toBeUndefined();
   });
+
+  // The socket opened and nobody spoke: the network carried it, so blaming the
+  // network is the one thing this answer cannot be.
+  it("names the handshake when the desktop accepts the socket and says nothing", async () => {
+    redeem.mockRejectedValueOnce(new RelayLinkError("offline", "Connecting to remote Studio timed out.", { code: "unknown" }));
+    const wrapper = page();
+    await pair(wrapper);
+    expect(wrapper.text(), "a silent desktop is not a dead network").not.toContain(t("relay.err_offline"));
+    expect(wrapper.text()).toContain(t("relay.err_protocol"));
+    expect(wrapper.get("button[type=submit]").attributes("disabled"), "asking again is the point").toBeUndefined();
+  });
 });

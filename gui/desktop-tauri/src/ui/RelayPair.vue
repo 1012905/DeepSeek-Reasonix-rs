@@ -7,12 +7,13 @@ import { failureView } from "../port/cloud_failure";
 import { onRelayEnded, redeemAndConnect, relayBase, RelayLinkError } from "../port/relay_cloud";
 import App from "./App.vue";
 
-const SAID: Record<RelayLinkError["kind"] | "throttled", string> = {
+const SAID: Record<RelayLinkError["kind"] | "throttled" | "timeout", string> = {
   invalid_code: "relay.err_invalid_code",
   offline: "relay.err_offline",
   protocol: "relay.err_protocol",
   ended: "relay.err_ended",
   throttled: "kernel.too_many_pairing_attempts",
+  timeout: "relay.err_protocol",
 };
 
 // A relay that throttled this page and a relay that refused the code answer
@@ -28,7 +29,7 @@ const props = defineProps<{ notice?: string }>();
 const code = ref("");
 const busy = ref(false);
 const hub = ref<HubPort | null>(null);
-const failure = ref<RelayLinkError["kind"] | "throttled" | "">("");
+const failure = ref<RelayLinkError["kind"] | "throttled" | "timeout" | "">("");
 const other = ref(props.notice ?? "");
 const held = ref(0);
 let stop: (() => void) | null = null;
@@ -55,17 +56,18 @@ function hold(seconds: number): void {
 
 function say(error: unknown): void {
   if (error instanceof RelayLinkError) {
+    other.value = "";
     const detail = error.failure;
     if (detail?.code === "rate_limited") {
       refused += 1;
       failure.value = "throttled";
-      other.value = "";
       hold(failureView(detail).waitS || Math.min(refused * HOLD_STEP_S, HOLD_CAP_S));
       return;
     }
     refused = 0;
-    failure.value = error.kind;
-    other.value = "";
+    // The port hands "unknown" to one thing only: a socket the relay opened and
+    // nobody answered. That is the handshake failing, not the network.
+    failure.value = detail?.code === "unknown" ? "timeout" : error.kind;
     return;
   }
   failure.value = "";
