@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const indexScript = path.join(dir, "studio-versions-index.sh");
+const indexText = readFileSync(indexScript, "utf8");
 const validator = path.join(dir, "validate-studio-versions-index.mjs");
 
 const REPO = "1012905/DeepSeek-Reasonix-rs";
@@ -52,6 +53,12 @@ const PUBLISHED = { schemaVersion: 1, updatedAt: INDEX.updatedAt, versions: INDE
 // actually uses: the ref probe, the contents read and write, and — for the release
 // line itself, which is unchanged — `gh release view`. Any other subcommand is a
 // call the pipeline no longer makes and fails the run loudly.
+//
+// The responses are gh's own shapes, measured against api.github.com with gh 2.104: `-i`
+// puts the status line first, the body comes after the header block, `--silent` drops the
+// body, and a failed request writes `gh: <message> (HTTP <code>)` to stderr. The transport
+// decides absence from the status line, so prose-only fakes would let a prose-only
+// classification through.
 const GH_STUB = `#!/bin/sh
 echo "gh $*" >> "$CALLS"
 bin="$1"
@@ -86,6 +93,8 @@ case "$bin" in
     accept=""
     fields=""
     body=""
+    include=""
+    silent=""
     while [ $# -gt 0 ]; do
       case "$1" in
         -X) method="$2"; shift 2 ;;
@@ -94,10 +103,23 @@ case "$bin" in
         -f) fields="$fields
 $2"; shift 2 ;;
         --input) shift; if [ "$1" = "-" ]; then body="$(cat)"; shift; fi ;;
+        -i|--include) include=1; shift ;;
+        --silent) silent=1; shift ;;
         -*) shift ;;
         *) endpoint="$1"; shift ;;
       esac
     done
+    reply() {
+      if [ -n "$include" ]; then
+        printf 'HTTP/2.0 %s %s\\n' "$1" "$2"
+        printf 'access-control-allow-origin: *\\r\\ncontent-type: application/json; charset=utf-8\\r\\n\\r\\n'
+      fi
+      if [ -z "$silent" ]; then
+        if [ "$1" -ge 400 ]; then printf '{"message":"%s","status":"%s"}\\n' "$3" "$1"; else printf '{"sha":"0000000000000000000000000000000000000000"}\\n'; fi
+      fi
+      if [ "$1" -ge 400 ]; then echo "gh: $3 (HTTP $1)" >&2; return 1; fi
+      return 0
+    }
     file=""
     ref=""
     case "$endpoint" in
@@ -109,7 +131,7 @@ $2"; shift 2 ;;
     esac
     publish() {
       if [ -n "$FAIL_PUT" ]; then
-        echo '{"message":"403: Resource not accessible by integration"}' >&2
+        reply 403 "Forbidden" "403: Resource not accessible by integration"
         return 1
       fi
       # The committed blob's sha is the optimistic-write token, so a write has to
@@ -118,7 +140,7 @@ $2"; shift 2 ;;
       if [ -f "$COMMIT/$file" ]; then have="$(sha_of "$file")"; fi
       if ! printf '%s' "$body" | jq -e --arg sha "$have" --arg branch "$BRANCH" \\
         '((.sha // "") == $sha and .branch == $branch)' >/dev/null; then
-        echo '{"message":"Update is not a fast forward"}' >&2
+        reply 422 "Unprocessable Entity" "Update is not a fast forward"
         return 1
       fi
       # tr because a jq built for Windows ends its output with CRLF, and a carriage
@@ -127,6 +149,19 @@ $2"; shift 2 ;;
         # the address serves the new bytes while the branch never kept them
         printf '%s' "$body" | jq -j .content | tr -d '\\r' | base64 -d > "$SERVE/$file"
       else
+        # COMMIT_MANGLED is the branch keeping a document the address does not: the write is
+        # served back intact, and only a re-read of the branch finds what landed there.
+        if [ -n "$COMMIT_MANGLED" ]; then
+          printf '%s' "$body" | jq -j .content | tr -d '\\r' | base64 -d > "$SERVE/$file"
+          case "x$COMMIT_MANGLED" in
+            xorder)
+              printf '%s' "$body" | jq -j .content | tr -d '\\r' | base64 -d \\
+                | jq '.versions |= reverse' > "$COMMIT/$file"
+              ;;
+            *) printf 'a proxy page where the index should be\\n' > "$COMMIT/$file" ;;
+          esac
+          return
+        fi
         printf '%s' "$body" | jq -j .content | tr -d '\\r' | base64 -d > "$COMMIT/$file"
         # SERVE_STALE is the address still answering with yesterday's body.
         if [ -z "$SERVE_STALE" ]; then cp "$COMMIT/$file" "$SERVE/$file"; fi
@@ -134,10 +169,24 @@ $2"; shift 2 ;;
     }
     case "$endpoint" in
       */git/ref/heads/*)
-        if [ "$REF_STATE" = "absent" ]; then echo '{"message":"Not Found"}' >&2; exit 1; fi
-        if [ "$REF_STATE" = "error" ]; then echo '{"message":"500: server error"}' >&2; exit 1; fi
-        if [ ! -f "$REF" ]; then echo '{"message":"Not Found"}' >&2; exit 1; fi
-        exit 0
+        # REF_FAIL_ON is an outage that arrives between two probes of one run: the ordinal
+        # counts the ref probes already logged, so every earlier one answered normally.
+        # REF_FAIL_WITH is what it answers, and no non-404 answer is a missing branch.
+        probes="$(grep -c 'git/ref/heads/' "$CALLS" 2>/dev/null)"
+        probes="\${probes:-1}"
+        if [ -n "$REF_FAIL_ON" ] && [ "$probes" -ge "$REF_FAIL_ON" ]; then
+          case "x\${REF_FAIL_WITH:-500}" in
+            xdown) echo "error connecting to api.github.com" >&2; exit 1 ;;
+            x403nf) reply 403 "Forbidden" "Not Found" ;;
+            *) reply 500 "Internal Server Error" "500: server error" ;;
+          esac
+          exit 1
+        fi
+        if [ "$REF_STATE" = "absent" ]; then reply 404 "Not Found" "Not Found"; exit 1; fi
+        if [ "$REF_STATE" = "error" ]; then reply 500 "Internal Server Error" "500: server error"; exit 1; fi
+        if [ ! -f "$REF" ]; then reply 404 "Not Found" "Not Found"; exit 1; fi
+        reply 200 "OK" ""
+        exit $?
         ;;
       # Cutting the branch is the catalog step's job, so these three only answer a
       # publish that found no ref — which the index script never gets to do.
@@ -156,15 +205,22 @@ $2"; shift 2 ;;
         fi
         case "$accept" in
           *vnd.github.raw*)
-            if [ ! -f "$COMMIT/$file" ]; then echo '{"message":"Not Found"}' >&2; exit 1; fi
-            if [ "$GET_FAIL" = "body" ]; then echo "gh: the blob could not be fetched" >&2; exit 1; fi
+            if [ ! -f "$COMMIT/$file" ]; then reply 404 "Not Found" "Not Found"; exit 1; fi
+            if [ "$GET_FAIL" = "body" ]; then reply 500 "Internal Server Error" "500: server error"; exit 1; fi
+            if [ -n "$include" ]; then reply 200 "OK" ""; exit 0; fi
             cat "$COMMIT/$file"
             exit 0
             ;;
         esac
         if [ "$method" = "PUT" ]; then publish; exit $?; fi
-        if [ "$GET_FAIL" = "sha" ]; then echo '{"message":"500: server error"}' >&2; exit 1; fi
-        if [ ! -f "$COMMIT/$file" ]; then echo '{"message":"Not Found"}' >&2; exit 1; fi
+        # GET_FAIL names what the token read answers. Only the last case is the path
+        # having no committed bytes, and the transport has to ask the status to know it.
+        case "x\${GET_FAIL:-none}" in
+          xsha) reply 500 "Internal Server Error" "500: server error"; exit 1 ;;
+          x403nf) reply 403 "Forbidden" "Not Found"; exit 1 ;;
+          xdown) echo "error connecting to api.github.com" >&2; exit 1 ;;
+        esac
+        if [ ! -f "$COMMIT/$file" ]; then reply 404 "Not Found" "Not Found"; exit 1; fi
         emit_sha "$(sha_of "$file")"
         exit 0
         ;;
@@ -435,6 +491,40 @@ test("an unreadable channel branch is never read as a first run", () => {
   }
 });
 
+// The defect this whole path exists for: the branch probe ran twice per run, and an
+// outage on the second one — after `require_channel` had already been answered — came
+// back as "the file is not there", which the merge reads as a first run. The result was a
+// green release that committed a one-row index over the published one, so the rows and the
+// `withdrawn` revocation list a user depends on simply stopped being served. That claim is
+// printed on stdout, so both streams are checked. REF_FAIL_ON counts probe ordinals, so
+// this is the fetch-time probe only: the earlier `exists` answered 200 and nothing before
+// it failed.
+test("an outage on the second probe cannot rewrite a published history into one row", () => {
+  for (const REF_FAIL_WITH of ["500", "x403nf", "down"]) {
+    const label = `probe 2 / ${REF_FAIL_WITH}`;
+    const setup = harness(INDEX, { REF_FAIL_ON: "2", REF_FAIL_WITH });
+    const before = setup.committed();
+    const run = merge(setup);
+    const said = `${run.stdout}\n${run.stderr}`;
+    assert.notEqual(run.status, 0, label);
+    // Named as what it is: the API did not answer, not that nobody cut the branch.
+    assert.match(run.stderr, /could not tell whether the studio-update branch exists/, label);
+    assert.match(
+      run.stderr,
+      /could not fetch studio-versions\.json from the studio-update branch/,
+      label,
+    );
+    assert.doesNotMatch(said, /has no commit yet/, label);
+    assert.doesNotMatch(said, /no studio-versions\.json on studio-update yet/, label);
+    assert.doesNotMatch(said, /starts with studio-v/, label);
+    assert.equal(hits(setup.calls(), PUT).length, 0, `${label}: the run dies before any write`);
+    assert.equal(setup.committed(), before, `${label}: the published document is untouched`);
+    assert.equal(setup.served(), before, `${label}: the address clients read is untouched`);
+    assert.match(setup.committed(), /"withdrawn"/, label);
+    assert.equal(hits(setup.calls(), /git\/ref\/heads\//).length, 2, `${label}: it stopped at the probe`);
+  }
+});
+
 test("a refused upload is reported as a refusal and never read back", () => {
   const setup = harness(INDEX, { FAIL_PUT: "1" });
   const run = merge(setup);
@@ -479,6 +569,39 @@ test("a branch that never kept the new version stops the release", () => {
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /the published studio-versions\.json does not list 2\.40\.0/);
   assert.equal(setup.body().versions.some((entry) => entry.version === "v2.40.0"), false);
+});
+
+// The guarantee, not the spelling: a channel that serves the write while the branch keeps
+// something else is the one failure the address check cannot see, and the row-presence check
+// passes on a document the client cannot use. Both shapes below reach the script's second
+// validation of the read-back, and neither reaches anything else — deleting that call makes
+// the merge report success.
+test("a read-back the index cannot validate stops the release", () => {
+  for (const [shape, diagnosis, other] of [
+    ["order", /not newest-first/, "the reordered rows still list the release, so only the validator refuses them"],
+    ["corrupt", /is not parseable JSON/, "a body that is not the document at all"],
+  ]) {
+    const setup = harness(PUBLISHED, { COMMIT_MANGLED: shape });
+    const run = merge(setup);
+    assert.notEqual(run.status, 0, `${shape}: ${other}`);
+    assert.match(run.stderr, diagnosis, `${shape}: the run stopped somewhere other than the read-back validation`);
+    // The row check the script runs after validating is not what stopped it: naming the
+    // validator's own words is what keeps this test about the deleted call.
+    assert.doesNotMatch(run.stderr, /does not list 2\.40\.0/, `${shape}: ${other}`);
+    assert.equal(hits(setup.calls(), PUT).length, 1, `${shape}: nothing was written, so this is not a publish failure`);
+    // The scenario is only worth anything if the branch kept what the address did not.
+    assert.notEqual(setup.served(), setup.committed(), `${shape}: address and branch agree, so no re-read divergence was tested`);
+  }
+});
+
+// Scoped to publish_next's own body on purpose: the release workflow's self-check step calls
+// the same validator on a document it downloaded for itself, and an assertion over the whole
+// workflow is satisfied by that call site while the merge's read-back goes unchecked.
+test("the index script validates the merged body and the read-back separately", () => {
+  const body = indexText.match(/publish_next\(\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(body, "studio-versions-index.sh no longer defines publish_next()");
+  const validated = [...body[1].matchAll(/validate-studio-versions-index\.mjs"?\s+"?\$\{?(\w+)/g)].map((m) => m[1]);
+  assert.deepEqual(validated, ["next", "published"], "publish_next validates one side of the write only");
 });
 
 test("a merge that would rewrite identical bytes does not commit again", () => {

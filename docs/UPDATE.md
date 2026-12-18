@@ -409,7 +409,9 @@ Why `versions.json` stays unpublished, deliberately and permanently:
 One run writes one release and one branch: the new `studio-vX.Y.Z` tag, carrying its
 artifacts, signatures, notes and its own `latest.json`, and the two channel documents
 committed to `studio-update`. No other published release is edited, so the old line's
-releases keep the assets they shipped with.
+releases keep the assets they shipped with. Those two documents are unsigned, so branch
+protection on `studio-update` is a precondition of that write: `docs/STUDIO_RELEASE.md` §7
+states what it must block.
 
 ### Restoring old-client upgrades later
 

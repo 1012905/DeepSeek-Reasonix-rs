@@ -391,6 +391,30 @@ jobs:
           latest="$(bash scripts/studio-update-channel.sh url latest.json)"
           index="$(bash scripts/studio-update-channel.sh url studio-versions.json)"
           legacy_index="$(bash scripts/studio-update-channel.sh url versions.json)"
+          # A channel written somewhere no client looks at is a green release that updates
+          # nobody, and nothing else in this pipeline connects the two addresses: the
+          # transport composes its own from GITHUB_REPOSITORY, CHANNEL_BRANCH and RAW_HOST,
+          # all three of which a dispatch can move, while the binary an installed user runs
+          # asks the address compiled into it. So the write side is asked of the transport
+          # and the read side is lifted out of the sources that address was compiled from —
+          # named by shape, not by identifier, so this file holds no copy of it to drift.
+          client_url() { # <rust file holding one channel address>
+            awk '
+              /pub const [A-Z_]+_URL/ { found = found + 1 }
+              match($0, /"[^"]*"/) && !url && found { url = substr($0, RSTART + 1, RLENGTH - 2) }
+              END { if (found == 1 && url != "") print url; else exit 3 }
+            ' "$1"
+          }
+          client_latest="$(client_url core/crates/serve/src/updater/manifest.rs)" || :
+          client_index="$(client_url core/crates/serve/src/updater/index.rs)" || :
+          if [ -z "$client_latest" ] || [ -z "$client_index" ]; then
+            echo "::error::the updater sources no longer declare exactly one channel address each, so this job cannot prove the channel it writes is the channel clients read"
+            exit 1
+          fi
+          if [ "$client_latest" != "$latest" ] || [ "$client_index" != "$index" ]; then
+            echo "::error::this job publishes to a channel the shipped client does not read: latest.json $latest vs $client_latest, studio-versions.json $index vs $client_index"
+            exit 1
+          fi
           # The three probes below have to be retried past the cache key, and they
           # cannot just call the transport's verify: this step validates the body the
           # public address serves, and verify compares a probe it then discards — with
@@ -401,21 +425,32 @@ jobs:
           # whose publish succeeded.
           tries="${CHANNEL_VERIFY_TRIES:-6}"
           lag="${CHANNEL_VERIFY_WAIT:-5}"
-          # pull <address> <dest>: keep the bytes a client would actually get.
+          # pull <address> <dest> [<bytes it must equal>]: keep the bytes a client would
+          # actually get. A non-empty body is not this release's document — a CDN error
+          # page, or a body cached before the write, is non-empty too — so a caller that
+          # holds the published bytes passes them, and the probe is byte-compared the way
+          # the transport's own verify is. A mismatch keeps retrying: the fix for a stale
+          # answer is another busted request, and the failure at the end of the allowance
+          # is the same stop it always was.
           pull() {
-            local tried=1
+            local tried=1 short=1
             while [ "$tried" -le "$tries" ]; do
+              short=1
               if curl -fsSL "$1?cb=$$-$RANDOM-$tried" -o "$2" && [ -s "$2" ]; then
-                return 0
+                if [ $# -lt 3 ] || cmp -s "$2" "$3"; then
+                  return 0
+                fi
+                short=2
               fi
               tried=$((tried + 1))
               sleep "$lag"
             done
-            return 1
+            return "$short"
           }
-          # latest.json must parse and report this release's version.
-          if ! pull "$latest" "$RUNNER_TEMP/latest.json"; then
-            echo "::error::$CHANNEL_BRANCH does not serve latest.json for $TAG"
+          # latest.json must parse and report this release's version, and be the file
+          # this job published: dist/latest.json is what the channel write took.
+          if ! pull "$latest" "$RUNNER_TEMP/latest.json" dist/latest.json; then
+            echo "::error::$CHANNEL_BRANCH does not serve the latest.json this job published for $TAG"
             exit 1
           fi
           node scripts/validate-studio-update-manifest.mjs "$RUNNER_TEMP/latest.json" "${VERSION#v}"

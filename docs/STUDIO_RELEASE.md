@@ -194,6 +194,12 @@ The channel branch is an orphan cut at an empty tree, not a snapshot of `main`, 
 through the contents API: one commit per changed document, no tag, no release entry. The release list
 therefore holds versions only — which is the whole reason the channel left the shape it had.
 
+Both channel documents are unsigned, and the `withdrawn` list lives on the branch it revokes
+releases from, so the minisign key compiled into the client is the only control between a rewritten
+channel and an install. Protect `studio-update` with a ruleset (`Settings → Rules → Rulesets`), or
+the branch protection only `main` carries today: force-push and deletion blocked, and no tag of
+that name — a tag answers the same raw segment, as `studio-update-catalog` still does.
+
 ### Platform keys
 
 `latest.json` keys `platforms` as `windows-x86_64`, `darwin-arm64`, `linux-x86_64`, mapped from the
