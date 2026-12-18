@@ -192,6 +192,10 @@ class FakeKvNamespace {
    *  consume and therefore the only one that can spend a code without delivering a ticket. */
   failTicketWrites = false;
 
+  /** Models a KV outage on the device-row write alone, which is the step that follows the
+   *  ticket: nothing can be undone there without taking a working ticket back. */
+  failDeviceWrites = false;
+
   async get(key: string): Promise<string | null> {
     await tick();
     const row = this.rows.get(key);
@@ -204,6 +208,9 @@ class FakeKvNamespace {
   async put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void> {
     await tick();
     if (this.failTicketWrites && key.startsWith("ticket:")) {
+      throw new Error("pairing namespace write failed");
+    }
+    if (this.failDeviceWrites && key.startsWith("device:")) {
       throw new Error("pairing namespace write failed");
     }
     const ttl = options?.expirationTtl ?? 0;
@@ -755,6 +762,39 @@ describe("redemption delivery", () => {
 
     kv.failTicketWrites = false;
     expect((await redeem(env, code)).status).toBe(200);
+  });
+
+  it("hands over the ticket it minted when the durability write fails", async () => {
+    const { env, ledger } = makeEnv();
+    const { deviceId, deviceCredential } = await register(env);
+    const code = await mint(env, deviceId, deviceCredential);
+    const kv = env.PAIRING as unknown as FakeKvNamespace;
+
+    // 426 means this ticket resolved and stopped at the upgrade check it cannot pass here;
+    // 401 would mean the redemption had not made the ticket usable, so pin that first.
+    expect((await call(env, "/v1/sessions/connect?ticket=not-a-ticket")).status).toBe(401);
+
+    kv.failDeviceWrites = true;
+    const answer = await redeem(env, code);
+    expect(answer.status).toBe(200);
+    const body = (await answer.json()) as { deviceId: string; controlTicket: string };
+    expect(body.deviceId).toBe(deviceId);
+    expect(body.controlTicket).toMatch(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+    expect((await call(env, `/v1/sessions/connect?ticket=${encodeURIComponent(body.controlTicket)}`)).status).toBe(
+      426,
+    );
+
+    // Not undone: the caller holds a working ticket, so the code stays spent and cannot be
+    // handed to a second redemption.
+    expect(ledger.liveCodes()).toEqual([]);
+    expect(ledger.owners()).toEqual([]);
+
+    // What the failure costs is the proof alone. The row is still readable, and still on the
+    // expiry registration set, so it ages out instead of persisting on a pairing that never
+    // recorded — which is the trade the guarded write makes, stated where it can be checked.
+    expect(await env.PAIRING.get(`device:${deviceId}`)).not.toBeNull();
+    vi.advanceTimersByTime(DEVICE_PROVISIONAL_TTL_SECONDS * 1000);
+    expect(await env.PAIRING.get(`device:${deviceId}`)).toBeNull();
   });
 });
 

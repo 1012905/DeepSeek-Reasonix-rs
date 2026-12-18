@@ -163,6 +163,15 @@ is bounded by the ledger-wide backstop alone.
   a retryable `503 pairing_unavailable` instead of a thrown request that spent their code.
   Consumption stays at-most-once because the ticket never reached a client, so there is nothing
   to issue twice.
+- The write that makes the device record durable sits after the ticket, and is deliberately
+  best-effort. By then the code is spent and a usable ticket exists, so a KV failure there must
+  not reach the caller as an error: it would cost them a pairing they had already won, with
+  nothing to retry.
+- Losing that write costs the *proof* only. The record keeps the provisional expiry registration
+  gave it, 3600 s against a 600 s ticket, so the session stands and the next `rotate` or pairing
+  re-records it. Ordering the two writes the other way is worse: an undone ticket write would leave
+  a permanent record for a pairing that never completed, which is the growth the provisional TTL
+  exists to stop.
 - Every decision — consume, charge, destroy — happens in one
   `ctx.storage.transactionSync`, so a code is single-use even under concurrent
   redemption. KV cannot host this: its binding API has no compare-and-swap, its reads

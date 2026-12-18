@@ -170,7 +170,25 @@ async function redeemPairCode(request: Request, env: Env, code: string): Promise
   }
   // Consuming a code is what proves the registration was for a device somebody meant to
   // pair, so the record stops being provisional here. `rotate` is the other such path.
-  await env.PAIRING.put(deviceKey(verdict.deviceId), JSON.stringify(record));
+  //
+  // This one write is best-effort, and that is the whole of its design: by now the ticket is
+  // durable and the code is spent, so letting a KV failure escape here reaches the caller as a
+  // thrown redemption that has destroyed their code while holding a ticket that works — the
+  // answer is lost and there is nothing for them to retry with. Guarding the `put` instead
+  // costs the *proof*, never the pairing: what remains is the row registration wrote, which is
+  // readable for `DEVICE_PROVISIONAL_TTL_SECONDS` against a 600 s ticket, so the browser
+  // connects, the desktop authenticates, and the next `rotate` or pairing records the proof
+  // this write failed to leave. The cost of losing it is one provisional window.
+  //
+  // Doing the write before the ticket instead — so that no failure could follow a durable
+  // ticket — was the alternative, and it is worse: an undo on the ticket path would leave the
+  // record durable for a pairing that never completed, which is exactly the permanent row the
+  // provisional TTL exists to prevent.
+  try {
+    await env.PAIRING.put(deviceKey(verdict.deviceId), JSON.stringify(record));
+  } catch {
+    // The record keeps its provisional expiry; the ticket above still stands.
+  }
   return json({
     deviceId: verdict.deviceId,
     publicKey: record.publicKey,
