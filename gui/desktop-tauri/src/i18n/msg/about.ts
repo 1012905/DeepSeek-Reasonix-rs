@@ -75,6 +75,7 @@ export const ABOUT: Messages = {
   "about.the_install_folder_cannot_have": { zh: "安装目录无法就地替换文件，本次改为下载完整安装包。", en: "The install folder cannot have its files replaced in place, so this update downloads the full package." },
   "about.the_last_update_to_v": { zh: "上次更新到 {v} 没有生效", en: "The last update to {v} did not take effect" },
   "about.the_running_version_was_not": { zh: "当前版本未被改动，可以重试。", en: "The running version was not touched; you can try again." },
+  "about.the_switch_stopped_without": { zh: "这次切换没有给出原因，也无法确定当前版本是否已被改动。请改用完整安装包重试。", en: "The switch stopped without giving a reason, so it is not known whether the running version changed. Retry with the full installer." },
   "about.the_system_or_security_software": { zh: "安装程序被系统或安全软件拦下了。当前版本未被改动，可以重试，或下载完整安装包手动安装。", en: "The system or security software stopped the installer. The running version was not touched; try again, or install the full package by hand." },
   "about.the_update_could_not_be": { zh: "无法写入更新文件", en: "The update could not be saved" },
   "about.the_version_index_cannot_be": { zh: "版本目录连不上，可能是网络或代理问题。当前版本未被改动；如果一直连不上，请下载完整安装包手动安装。", en: "The version index cannot be reached, likely a network or proxy problem. The running version was not touched; if it stays unreachable, install the full package by hand." },
