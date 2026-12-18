@@ -702,7 +702,21 @@ impl Updater {
             let _ = self.install.clean_staging();
             return;
         }
-        if let Err(err) = verify::verify_with(&self.public_key, &artifact, &signature) {
+        let attested = match asset.artifact_name() {
+            Some(name) => name,
+            None => {
+                self.record_failed(
+                    target.to_owned(),
+                    "update.signature_invalid",
+                    "the catalog URL names no artifact to bind the signature to",
+                );
+                let _ = self.install.clean_staging();
+                return;
+            }
+        };
+        if let Err(err) =
+            verify::verify_with_file(&self.public_key, &artifact, &signature, &attested)
+        {
             self.record_failed(
                 target.to_owned(),
                 "update.signature_invalid",

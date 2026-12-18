@@ -40,6 +40,54 @@ pub struct Manifest {
     pub platforms: BTreeMap<String, PlatformAsset>,
 }
 
+impl PlatformAsset {
+    /// The file name this asset's URL points at, which is the name `minisign`
+    /// wrote into the signature's `file:` field and therefore the name
+    /// [`verify::verify_with_file`](super::verify::verify_with_file) binds to.
+    ///
+    /// The publisher escapes the name into the URL, so it is unescaped back; a
+    /// name that will not survive that round trip, or a URL with no last
+    /// segment, reports `None` and the caller refuses the install rather than
+    /// guessing.
+    pub fn artifact_name(&self) -> Option<String> {
+        let path = self.url.split(['?', '#']).next()?;
+        let last = path.rsplit('/').next()?;
+        let name = unescape(last);
+        if name.is_empty() || name == "." || name == ".." || name.contains('/') {
+            return None;
+        }
+        Some(name)
+    }
+}
+
+/// The one percent-escape form the release publisher emits
+/// (`encodeURIComponent`, so three-character groups of `%` and two hex digits).
+/// Anything else is literal. Bytes that no longer form UTF-8 decode to an empty
+/// name, which the caller reads as "no name" and refuses the install.
+fn unescape(value: &str) -> String {
+    let bytes = value.as_bytes();
+    if !bytes.contains(&b'%') {
+        return value.to_owned();
+    }
+    let digit = |b: u8| (b as char).to_digit(16).unwrap_or(0);
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let escaped = bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && bytes[i + 1].is_ascii_hexdigit()
+            && bytes[i + 2].is_ascii_hexdigit();
+        if escaped {
+            out.push((digit(bytes[i + 1]) << 4 | digit(bytes[i + 2])) as u8);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).unwrap_or_default()
+}
+
 /// A catalog that cannot be trusted: a field is missing, wrong-typed, or the
 /// platform entry omits a verification requirement.
 #[derive(Debug, thiserror::Error)]
@@ -300,5 +348,48 @@ mod tests {
         let m = parse(body.as_bytes()).expect("valid manifest");
         assert_eq!(m.version, "0.9.0");
         assert_eq!(m.platforms["windows-x86_64"].size, 12);
+    }
+
+    /// The name the signature is bound to comes from here, so a catalog URL whose
+    /// last segment is not the artifact basename would either refuse a good
+    /// release or, worse, let one name stand in for another.
+    #[test]
+    fn the_asset_name_is_the_url_basename_unescaped() {
+        let asset = |url: &str| PlatformAsset {
+            url: url.to_owned(),
+            sha256: "abc".to_owned(),
+            signature: format!("{url}.minisig"),
+            size: 1,
+        };
+        assert_eq!(
+            asset("https://github.com/o/r/releases/download/studio-v1.0.0/ReasonixStudio-linux-amd64.deb")
+                .artifact_name()
+                .as_deref(),
+            Some("ReasonixStudio-linux-amd64.deb")
+        );
+        // The signed path can carry directories; only the last segment is a name.
+        assert_eq!(
+            asset("https://host/v1.0.0/app.bin")
+                .artifact_name()
+                .as_deref(),
+            Some("app.bin")
+        );
+        // `encodeURIComponent` escapes what a `file:` field records literally.
+        assert_eq!(
+            asset("https://host/Reasonix%20Studio.dmg")
+                .artifact_name()
+                .as_deref(),
+            Some("Reasonix Studio.dmg")
+        );
+        // A query is not part of the name, and a signed URL fragment is not either.
+        assert_eq!(
+            asset("https://host/a.deb?token=7f")
+                .artifact_name()
+                .as_deref(),
+            Some("a.deb")
+        );
+        // No usable last segment: the caller refuses rather than binding to "".
+        assert_eq!(asset("https://host/").artifact_name(), None);
+        assert_eq!(asset("https://host/..").artifact_name(), None);
     }
 }

@@ -491,7 +491,7 @@ mod tests {
         let pubkey = key_pair.public_key().as_ref();
         let key_id = u64::from_le_bytes(pubkey[..8].try_into().unwrap());
         let msg_sig = key_pair.sign(data);
-        let trusted = "trusted comment: timestamp:0";
+        let trusted = "timestamp:0";
         let mut global = Vec::new();
         global.extend_from_slice(msg_sig.as_ref());
         global.extend_from_slice(trusted.as_bytes());
@@ -504,6 +504,7 @@ mod tests {
         out.push_str("untrusted comment: minisign signature\n");
         out.push_str(&BASE64.encode(&bin_sig));
         out.push('\n');
+        out.push_str("trusted comment: ");
         out.push_str(trusted);
         out.push('\n');
         out.push_str(&BASE64.encode(comment_sig.as_ref()));
@@ -513,6 +514,19 @@ mod tests {
     fn verifier_for(pub_text: &str) -> Verifier {
         let pub_text = pub_text.to_string();
         Arc::new(move |data: &[u8], sig: &[u8]| verify::verify_with(&pub_text, data, sig))
+    }
+
+    /// The tie that keeps this signer and `verify.rs` from agreeing with each
+    /// other again: the throwaway signature is judged by the same comment-leg seam
+    /// that accepts the published release fixture under `testdata/minisig/`. This
+    /// passes while `verify.rs` and this helper still build the message the way
+    /// minisign does, and fails the moment either reintroduces the label.
+    #[test]
+    fn the_throwaway_signer_passes_the_real_release_comment_leg() {
+        let kp = throwaway_keypair();
+        let sig = sign(&kp.key_pair, b"index bytes");
+        verify::verify_trusted_comment(&kp.pub_text, &sig)
+            .expect("the fixture signer must satisfy the leg a published signature satisfies");
     }
 
     fn sha256_hex(data: &[u8]) -> String {

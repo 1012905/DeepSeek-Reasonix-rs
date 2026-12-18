@@ -238,7 +238,10 @@ jobs:
     # The channel read-backs below wait out the freshness the edge advertises, and that wait
     # is work this job cannot skip: 30 minutes was budgeted when a probe slept five seconds.
     # The arithmetic, including the measured 302s, is in the self-check step.
-    timeout-minutes: 45
+    # Raised from 45 when the shipped-verifier step landed: a cold build of the two
+    # crates it tests measured 7 minutes on this tree, and a release that runs out of
+    # budget after signing is worse than one that waits.
+    timeout-minutes: 60
     # Owner approval for the whole line, given with the artifacts already
     # proven to build.
     environment: studio-release
@@ -320,6 +323,25 @@ jobs:
             printf '%s\n' "$MINISIGN_PASSWORD" | minisign -S -q -s "$keyfile" -m "$f" -x "$f.minisig"
             minisign -V -q -P "$pubkey" -m "$f" -x "$f.minisig"
           done
+
+      # `minisign -V` above is not the verifier that ships. The client runs the
+      # Ed25519 path compiled into Core/crates/serve/src/updater/verify.rs and its
+      # copy in Core/crates/ext/src/registry/verify.rs, and when those two agreed
+      # with each other but not with minisign — the trusted comment was signed with
+      # its `trusted comment: ` label left attached — every published release was
+      # unverifiable by our own client while CI stayed green. The fixtures are
+      # signatures a real minisign produced for a real release, committed under each
+      # crate's testdata/, so this step fails the release the moment our verifier and
+      # theirs disagree again. Committed bytes only: no artifact is fetched, and the
+      # leg that needs none is the one checked.
+      - name: Install Rust to run the shipped verifier
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+
+      - name: Check the shipped verifier against a published signature
+        run: |
+          set -euo pipefail
+          cargo test -p reasonix-serve --lib updater::verify
+          cargo test -p reasonix-ext --lib registry::verify
 
       - name: Render version notes
         env:
@@ -453,7 +475,8 @@ jobs:
           # independent, so they are asked together. What remains is three sequential windows, and
           # the ceiling is derived from the transport's own defaults: the read runs to
           # CHANNEL_VERIFY_MAX_WAIT (420s) of wall clock with every probe bounded at 30s, so a
-          # window is 450s, hence `timeout-minutes: 45`.
+          # window is 450s: three of them, plus the shipped verifier's cold build beside them, is
+          # what the `timeout-minutes: 60` ceiling carries.
           #
           # Recorded outcomes, not exit codes: the subshell's own status is the status of the
           # write into the status file, and a subshell killed before it wrote leaves no file. A
