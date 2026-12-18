@@ -2,7 +2,7 @@
 //! and `internal/assembly/boot/effect_ask_timeout_test.go` at the Gate/Asker
 //! seam: the verdict matrix, timeout-as-blocked, ask timeout, and decision
 //! receipt identity. The controller-level gated → asked → answered turn is
-//! in `core/crates/session/tests/approval.rs`.
+//! in `Core/crates/session/tests/approval.rs`.
 
 mod support;
 

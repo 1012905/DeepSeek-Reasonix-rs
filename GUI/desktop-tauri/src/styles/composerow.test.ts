@@ -35,7 +35,7 @@ function rules(css: string): Rule[] {
     const open = m.index + m[0].length - 1;
     containers.push({ from: open, to: blockEnd(css, open), maxWidth: Number(m[1]) });
   }
-  const escaped = SELECTOR.replace(/\./g, "\\.");
+  const escaped = SELECTOR.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   for (const m of css.matchAll(new RegExp(`(?:^|[}\\s])${escaped}\\s*\\{([^}]*)\\}`, "g"))) {
     const inside = containers.find((c) => m.index > c.from && m.index < c.to);
     out.push({ at: m.index, rule: { maxWidth: inside?.maxWidth ?? Infinity, decls: declarations(m[1]) } });

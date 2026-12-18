@@ -5,12 +5,12 @@
 # For each path it reports wall-clock time, retained message count, payload
 # bytes, and the child process peak WorkingSet64 (resident set on Windows).
 # The benchmarks are `#[ignore]` tests in
-# `core/crates/state/src/sessionstore/session/load.rs`; this script builds the lib
+# `Core/crates/state/src/sessionstore/session/load.rs`; this script builds the lib
 # test binary once, then runs each benchmark in its own process so the RSS
 # peak belongs to one path.
 #
 # Usage from the repository root:
-#   pwsh core/crates/state/scripts/measure_jsonl_load.ps1 -Lines 100000
+#   pwsh Core/crates/state/scripts/measure_jsonl_load.ps1 -Lines 100000
 #
 # Environment:
 #   RT_BENCH_LINES  transcript line count (defaults to the -Lines parameter)

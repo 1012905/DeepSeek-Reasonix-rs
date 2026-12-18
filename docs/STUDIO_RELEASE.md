@@ -32,8 +32,8 @@ operator's procedure: how to cut a release, and which checks say it landed.
 | ID | Check | Command |
 | --- | --- | --- |
 | P1 | The release commit is the fetched head of `origin/main`. | `git fetch origin main && git rev-parse origin/main` |
-| P2 | `CI` succeeded on that commit — it runs on every push to `main`. `studio-tauri` ran there too when the commit touched `gui/desktop-tauri/**` or the eventwire contract, since it is path-filtered; `dsh-plugin` answers on the pull request, not on the merged commit. A flaky job is rerun, not ignored. | `gh run list --branch main --commit <sha> --json name,conclusion` |
-| P3 | The four shipped identities agree and the notes for that version exist. `cargo xtask release` compares the workspace `[workspace.package]` version against `gui/desktop-tauri/src-tauri/Cargo.toml`, `tauri.conf.json` and `package.json`, requires `release-notes/studio/<version>.md`, and fails when a note is newer than the workspace version. | `cargo xtask release` |
+| P2 | `CI` succeeded on that commit — it runs on every push to `main`. `studio-tauri` ran there too when the commit touched `GUI/desktop-tauri/**` or the eventwire contract, since it is path-filtered; `dsh-plugin` answers on the pull request, not on the merged commit. A flaky job is rerun, not ignored. | `gh run list --branch main --commit <sha> --json name,conclusion` |
+| P3 | The four shipped identities agree and the notes for that version exist. `cargo xtask release` compares the workspace `[workspace.package]` version against `GUI/desktop-tauri/src-tauri/Cargo.toml`, `tauri.conf.json` and `package.json`, requires `release-notes/studio/<version>.md`, and fails when a note is newer than the workspace version. | `cargo xtask release` |
 | P4 | The version is valid semver with no leading `v`, and the tag will be `studio-v` plus it. A prerelease segment (`-alpha.N`) is read by the workflow as a candidate. | `git tag -l 'studio-v*' --sort=-v:refname \| head -1` |
 | P5 | The notes pass the standards gate: the `release-note` rule holds their headings and references, `doc-prose` their width. | `cargo xtask lint --only release-notes/studio/X.Y.Z.md` (whole tree: `make check`) |
 | P6 | The `studio-release` environment and the two minisign secrets exist. `publish` cannot start without the environment's approval, and signing fails without the pair. | `gh api repos/1012905/DeepSeek-Reasonix-rs/actions/environments --jq '.environments[].name'`; `gh secret list \| grep MINISIGN` |
@@ -65,8 +65,8 @@ Jobs in the run:
 
 | Job | Does | Gate |
 | --- | --- | --- |
-| `resolve` | Rejects a tag that is not `studio-vMAJOR.MINOR.PATCH[-PRERELEASE]`, requires the tagged commit's `gui/desktop-tauri/src-tauri/tauri.conf.json` to carry that same version, and requires `release-notes/studio/<version>.md` in that commit. Emits `tag`, `version`, `sha`, `candidate`. | fails the run on any of the three |
-| `build` | Three legs, `fail-fast: false`: `darwin-arm64`, `windows-amd64`, `linux-amd64`. Each checks out the tagged commit, runs `pnpm -C gui/desktop-tauri tauri build --bundles <bundles>` for its bundle set, and collects the output under the `ReasonixStudio-<os>-<arch>` names the updater resolves, refusing an empty one. The Windows leg also builds `reasonix-studio-bootstrap` and stops unless its `--build-info` names both the release version and the tagged commit. | none |
+| `resolve` | Rejects a tag that is not `studio-vMAJOR.MINOR.PATCH[-PRERELEASE]`, requires the tagged commit's `GUI/desktop-tauri/src-tauri/tauri.conf.json` to carry that same version, and requires `release-notes/studio/<version>.md` in that commit. Emits `tag`, `version`, `sha`, `candidate`. | fails the run on any of the three |
+| `build` | Three legs, `fail-fast: false`: `darwin-arm64`, `windows-amd64`, `linux-amd64`. Each checks out the tagged commit, runs `pnpm -C GUI/desktop-tauri tauri build --bundles <bundles>` for its bundle set, and collects the output under the `ReasonixStudio-<os>-<arch>` names the updater resolves, refusing an empty one. The Windows leg also builds `reasonix-studio-bootstrap` and stops unless its `--build-info` names both the release version and the tagged commit. | none |
 | `publish` | Downloads the three build artifacts by their exact names, minisigns and verifies every `ReasonixStudio-*` file against the key compiled into the client, renders the notes, writes `latest.json` and validates it, creates or repairs the tag release, uploads `latest.json` to the channel release, merges the rollback index, then re-reads everything through the public download path. | environment `studio-release` |
 
 `publish` is the only job with `contents: write`, the only job that reads a secret, and the only job
@@ -190,7 +190,7 @@ back rather than trusted. To preview this repository's credits, set `GITHUB_REPO
 
 `latest.json` keys `platforms` as `windows-x86_64`, `darwin-arm64`, `linux-x86_64`, mapped from the
 artifact names by `scripts/studio-update-manifest.mjs`; the running kernel resolves its own platform to
-the same keys (`core/crates/serve/src/updater/manifest.rs`). The key is the binary's own architecture,
+the same keys (`Core/crates/serve/src/updater/manifest.rs`). The key is the binary's own architecture,
 not the machine's.
 
 - Each key names exactly one artifact, and the script pairs key to file through a written table rather

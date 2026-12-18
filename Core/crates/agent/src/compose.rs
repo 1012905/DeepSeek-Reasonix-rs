@@ -76,7 +76,7 @@ impl RequestComposer for DefaultComposer {
                 },
             );
         }
-        // Registry order is stable name order (core/crates/tools registry), so
+        // Registry order is stable name order (Core/crates/tools registry), so
         // the tool contract is byte-stable across turns — the prefix cache
         // keys on it as much as on the prompt.
         let tools = registry

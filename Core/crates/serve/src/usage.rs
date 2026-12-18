@@ -2,7 +2,7 @@
 //! spent, read out of the daily stats files and the rollup projection over them.
 //! A window is either a trailing count of whole local days or an explicit
 //! calendar range, and the field names are the shell's contract
-//! (`gui/desktop-tauri/src/port/usage.ts`), never a rendering of ours.
+//! (`GUI/desktop-tauri/src/port/usage.ts`), never a rendering of ours.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;

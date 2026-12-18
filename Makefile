@@ -70,7 +70,7 @@ hooks:
 clean:
 	cargo clean
 ifeq ($(OS),Windows_NT)
-	@if exist "gui\desktop-tauri\dist" rmdir /s /q "gui\desktop-tauri\dist"
+	@if exist "GUI\desktop-tauri\dist" rmdir /s /q "GUI\desktop-tauri\dist"
 else
 	rm -rf GUI/desktop-tauri/dist
 endif

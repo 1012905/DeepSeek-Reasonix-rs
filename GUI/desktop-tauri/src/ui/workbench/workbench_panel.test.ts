@@ -84,7 +84,7 @@ const PANELS = [
 
 describe("the workbench and terminal panels compile", () => {
   for (const panel of PANELS) {
-    it(`${panel.replace("../", "")} is a well-formed single-file component`, () => {
+    it(`${panel.replace(/^\.\.\//, "")} is a well-formed single-file component`, () => {
       const source = read(panel);
       const filename = panel.split("/").at(-1)!;
       const { descriptor, errors } = parse(source, { filename });

@@ -35,7 +35,9 @@ describe("the external services block on the rail", () => {
   });
 
   it("draws nothing while every service is answering", async () => {
-    // Vue SSR marks an empty render with a comment placeholder.
-    expect((await rail([entry({ state: "ready", error: undefined })])).replace(/<!--[\s\S]*?-->/g, "")).toBe("");
+    // Vue SSR marks an empty render with a comment placeholder, and that
+    // placeholder is the whole output: assert it, rather than stripping
+    // arbitrary comment spans out of what is supposed to be nothing.
+    expect(await rail([entry({ state: "ready", error: undefined })])).toBe("<!---->");
   });
 });

@@ -214,7 +214,7 @@ Studio 的前端还需要 **Node 24+ 与 pnpm 10**（`npm install -g pnpm@10`）
 make studio
 ```
 
-各平台的 webview 依赖和 Linux 构建标签见 [Studio 构建指南](desktop/README.md#prerequisites)。
+各平台的 webview 依赖和 Linux 构建标签见 [Studio 构建指南](./README.md#studio)。
 
 #### Studio Tauri 外壳（GUI/desktop-tauri）
 

@@ -1,5 +1,5 @@
 //! TOOL-049: compiled-in documentation corpus behavior against the real
-//! `docs/*.md` tree staged by `core/crates/tools/build.rs` (Go
+//! `docs/*.md` tree staged by `Core/crates/tools/build.rs` (Go
 //! `internal/tools/productdocs/docs_test.go`).
 //!
 //! These pin the embedded-corpus contract: deterministic digest over the

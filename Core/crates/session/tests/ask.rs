@@ -3,7 +3,7 @@
 //! A model-issued ask reaches the broker through the call context, its
 //! selections come back as the tool result, and a client that reconnects
 //! while a question is open re-renders it from the pending snapshot. The
-//! tool-level oracles live in `core/crates/tools/src/builtin/ask.rs`.
+//! tool-level oracles live in `Core/crates/tools/src/builtin/ask.rs`.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

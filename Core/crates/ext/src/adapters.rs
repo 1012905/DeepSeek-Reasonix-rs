@@ -7,7 +7,7 @@
 //! The Go inputs are concrete records owned by packages that have no Rust
 //! counterpart yet, so the minimal input records live here as the seam. This
 //! row is contractually a pure mapping: no cross-crate dependency is invented
-//! and no record type is reshaped out of `core/crates/ext/src/mcp/`.
+//! and no record type is reshaped out of `Core/crates/ext/src/mcp/`.
 
 use crate::catalog::{
     Contribution, ContributionKind, KIND_COMMAND, KIND_HOOK, KIND_MCP_SERVER, KIND_PROVIDER,

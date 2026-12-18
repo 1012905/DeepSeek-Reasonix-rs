@@ -3,7 +3,7 @@
 //! Clean, Join, Dir, Base, Split, Rel, IsAbs).
 //!
 //! Comparisons are byte-wise like Go, with the volume handled so a Windows
-//! drive or UNC prefix survives cleaning. `core/crates/tools/src/builtin/pathgo.rs`
+//! drive or UNC prefix survives cleaning. `Core/crates/tools/src/builtin/pathgo.rs`
 //! carries the same algorithm for the tool confinement checks; this is the
 //! leaf-crate copy the credential boundary reads, so the two must stay one
 //! behaviour and are both tested against Go's table.

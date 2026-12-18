@@ -753,7 +753,7 @@ mod tests {
 
     #[test]
     fn an_unrecorded_session_names_no_sidecar() {
-        // The stem rule is the store's to own (core/crates/state/src/store/naming.rs);
+        // The stem rule is the store's to own (Core/crates/state/src/store/naming.rs);
         // what this writer depends on is that an empty session yields no path at
         // all, so a frame with nothing to record is dropped before any open.
         assert!(session_wire_log("").as_os_str().is_empty());

@@ -1,6 +1,6 @@
 //! The usage family against the production router (HOST-054): what this machine
 //! spent, answered in the field names the Studio shell parses
-//! (`gui/desktop-tauri/src/port/usage.ts`), with the reference kernel's window
+//! (`GUI/desktop-tauri/src/port/usage.ts`), with the reference kernel's window
 //! rules and refusal identities. Nothing here writes.
 
 use std::collections::BTreeMap;

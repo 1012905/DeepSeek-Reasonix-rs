@@ -1,6 +1,6 @@
 //! Signed registry row EXT-047: public-surface smoke for the exported
 //! `reasonix_ext::registry` module. The full Go-oracle cases live inline in
-//! `core/crates/ext/src/registry/`; this file proves the seam is reachable from
+//! `Core/crates/ext/src/registry/`; this file proves the seam is reachable from
 //! outside the crate and the pinned constants match the Go reference.
 
 use std::sync::Arc;

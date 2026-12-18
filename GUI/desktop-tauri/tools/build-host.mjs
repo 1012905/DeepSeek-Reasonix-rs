@@ -34,12 +34,12 @@ const repoRoot = resolve(desktopDir, "..", "..");
 const bins = [
   {
     // Studio loopback host; the shell spawns it for the kernel protocol.
-    manifest: join(repoRoot, "gui", "apps", "reasonix-studio-host", "Cargo.toml"),
+    manifest: join(repoRoot, "GUI", "apps", "reasonix-studio-host", "Cargo.toml"),
     binName: process.platform === "win32" ? "reasonix-studio-host.exe" : "reasonix-studio-host",
   },
   {
     // Standalone CLI; the bootstrap invokes `reasonix-rs import --from ...`.
-    manifest: join(repoRoot, "core", "apps", "reasonix", "Cargo.toml"),
+    manifest: join(repoRoot, "Core", "apps", "reasonix", "Cargo.toml"),
     binName: process.platform === "win32" ? "reasonix-rs.exe" : "reasonix-rs",
   },
 ];

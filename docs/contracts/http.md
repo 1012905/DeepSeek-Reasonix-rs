@@ -623,7 +623,7 @@ Event KIND taxonomy is the SSE contract, frozen separately; this section freezes
 
 ### 7.1 The MCP family in this build
 
-The eleven rows above are mounted on the runtime mux (`/rt/{id}/mcp...`), not the hub: they read the open workspace's declarations. Shapes follow `gui/desktop-tauri/src/port/mcp.ts`, because the same port drives both builds.
+The eleven rows above are mounted on the runtime mux (`/rt/{id}/mcp...`), not the hub: they read the open workspace's declarations. Shapes follow `GUI/desktop-tauri/src/port/mcp.ts`, because the same port drives both builds.
 
 - `GET /mcp?root=` -> `{servers[], scope: null, live}`.
 - Each server carries `name`, `source`, `transport`, `enabled` (from `auto_start`), `state`, `tools`, `remembered`, `held`, `heldDigest`, `alwaysLoad`, `inSchema`, `followsChanges`, `trust {approved, held, digest}` and `error`.

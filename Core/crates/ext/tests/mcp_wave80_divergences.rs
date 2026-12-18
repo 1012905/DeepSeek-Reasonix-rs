@@ -8,7 +8,7 @@
 use reasonix_ext::mcp::version::{ERA_CODES, OLDEST_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS};
 
 // 1. AGENTS.md §5.1 mapping correction: the Rust kernel maps the MCP client to
-//    `core/crates/ext/src/mcp`; this document records the Go `internal/ext/plugin`
+//    `Core/crates/ext/src/mcp`; this document records the Go `internal/ext/plugin`
 //    source-of-truth note in its header. No extension-protocol mis-map remains
 //    in the Rust layout.
 //

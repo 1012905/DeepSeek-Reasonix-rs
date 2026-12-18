@@ -20,9 +20,9 @@ docs/parity/LEDGER.md; architecture decisions live under docs/adr/.
 
 | Path                        | Purpose                                        |
 |-----------------------------|------------------------------------------------|
-| core/apps/reasonix               | reasonix binary (replaces cmd/reasonix)        |
-| gui/apps/reasonix-studio-host   | Studio loopback host (cmd/reasonix-studio-host)|
-| core/crates/…                    | kernel libraries, layered per AGENTS.md §4.2   |
+| Core/apps/reasonix               | reasonix binary (replaces cmd/reasonix)        |
+| GUI/apps/reasonix-studio-host   | Studio loopback host (cmd/reasonix-studio-host)|
+| Core/crates/…                    | kernel libraries, layered per AGENTS.md §4.2   |
 | xtask                       | repo automation: parity + dependency gates     |
 | docs/parity/LEDGER.md       | behavior parity ledger (xtask parity --check)  |
 | docs/parity/TRIAGE.md       | residual-row triage waves (living document)     |

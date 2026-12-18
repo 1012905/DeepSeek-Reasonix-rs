@@ -1,7 +1,7 @@
 //! The Asker seam a tool reaches through its call context (Go: the
 //! `agent.Asker` carried in `context.Context` by `CallContext`). The tool
 //! that asks owns the port; the host installs an implementation as one
-//! typed binding, so `core/crates/tools` never reaches up into the agent.
+//! typed binding, so `Core/crates/tools` never reaches up into the agent.
 
 use std::sync::Arc;
 

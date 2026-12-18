@@ -2,7 +2,7 @@
 //! `approval_e2e_test.go`, `headless_approval_test.go`,
 //! `effect_ask_timeout_test.go`): a tool call is gated → asked → answered →
 //! executed, and the unanswered path is refused with a typed identity.
-//! The seam-level oracles live in `core/crates/agent/tests/approval.rs`.
+//! The seam-level oracles live in `Core/crates/agent/tests/approval.rs`.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
