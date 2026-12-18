@@ -217,14 +217,19 @@ of this repository and on public repositories:
   `Location`, and curl's `%{url_effective}` names the address that was asked.
 - A wrong branch (`…/facebook/react/maIn/…`) answers `404` at that same address; a wrong
   repository (`…/Facebook/react/main/README.md`) answers `200` at it. Neither hops.
-- The only `301` this host produces for these shapes is a plain `http://` one, which
-  `--proto '=https' --max-redirs 0` refuses outright rather than reporting a Location.
+- The one `301` this host produces for these shapes is the plain `http://` one: measured again on
+  2026-12-18, `http://…/studio-update/latest.json` answers `301` with
+  `Location: https://…/studio-update/latest.json`, and with `--proto '=https'` curl answers
+  `Protocol "http" is disabled` and reports status `000`, which every read here treats as a probe
+  that never answered rather than as an absence.
 - `ask_public` re-checks the effective address against the same rule the requested address was
   checked by, so both halves are guarded.
-- A path segment is one name of letters, digits, dot, dash or underscore, with no `%`. The
-  encoded form `…/studio-update/%2e%2e/main/README.md` was measured to answer `200` with `main`'s
-  README while reporting `…/main/README.md` as effective: the edge collapsed the encoded dot
-  segment in transit, and no prefix guard can see that happen.
+- A path segment is one name of letters, digits, dot, dash or underscore, with no `%`. Measured
+  again on 2026-12-18, `…/studio-update/%2e%2e/main/README.md` answers `200` while curl reports its
+  effective URL as `…/DeepSeek-Reasonix-rs/main/README.md`, and `…/studio-update/%2e%2e/../main/…`
+  lands on `…/1012905/main/…` — a third repository path, in both cases off the branch with
+  `num_redirects=0`. No prefix guard can see that collapse coming; a name that bans `%` never
+  asks for it.
 
 What the post-publish self-check attests, and what it does not:
 
