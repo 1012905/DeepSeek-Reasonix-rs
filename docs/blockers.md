@@ -292,9 +292,11 @@ reviewed: 2026-12-15
   - CLI 科目未接：`run`、`tui|chat|code`、`serve|web`、`doctor *`、`plugin *`、`subagent *`、
     `config *`、`setup`、`review`、`trust`、`remote *`、`schedule *`、`sandbox *`、
     `task monitor|tmux` 仍 exit 2；`mcp list|add|remove|import` 已于 2026-12-11 接到配置变更路径。
-  - host-only 路由未挂载：`core/crates/serve/src/reach.rs:50-159` 声明 27 条
-    host-only 路由，`core/crates/serve/src/router.rs` 没有对应 handler；前端已调用
-    其中 23 条，逐组清单见 `docs/parity/TRIAGE.md` 的 Next wave 一节。
+  - host-only 路由未挂载：`core/crates/serve/src/reach.rs` 声明 28 条
+    host-only 路由，`core/crates/serve/src/router.rs` 没有对应 handler 的是
+    其中 16 条；前端已调用其中 24 条，逐组清单见 `docs/parity/TRIAGE.md` 的
+    Next wave 一节。多出的第 28 条 `POST /network` 是本仓库有意为之的分歧
+    （Go `host_routes.go:16-44` 只有 27 条），该路由已挂载，见 ROUTE-016/HOST-075。
 
 ### B16 —— pnpm 旧配置位置阻塞 `tauri dev`：已重同步（resolved）
 

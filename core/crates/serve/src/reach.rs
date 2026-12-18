@@ -46,7 +46,13 @@ pub struct RoutePattern {
 }
 
 /// Go `hostOnlyRoutes` (host_routes.go:16-44): routes that send data off this
-/// machine, destroy it, or act for the account the window is signed in as.
+/// machine, destroy it, or act for the account the window is signed in as. Go's
+/// table is 27 pairs and this one is 28, because `POST /network` is added here
+/// on purpose: the save sets the host, port and password every provider request
+/// dials through, so a device that points that traffic at a machine of its own
+/// choosing is one step from the account's keys. The read stays on the kernel
+/// mux — its projection masks the credential, so a device drawing the pane
+/// learns nothing the window does not already show.
 pub const HOST_ONLY_ROUTES: &[RoutePattern] = &[
     RoutePattern {
         method: "GET",
@@ -123,6 +129,10 @@ pub const HOST_ONLY_ROUTES: &[RoutePattern] = &[
     RoutePattern {
         method: "POST",
         path: "/workspace-trust",
+    },
+    RoutePattern {
+        method: "POST",
+        path: "/network",
     },
     RoutePattern {
         method: "GET",
@@ -520,8 +530,8 @@ mod tests {
     // The tables are the contract: an entry added, dropped or renamed on one
     // side has to show up here before it can be missed in production.
     #[test]
-    fn host_only_table_is_the_frozen_27_routes() {
-        assert_eq!(HOST_ONLY_ROUTES.len(), 27);
+    fn host_only_table_is_the_frozen_28_routes() {
+        assert_eq!(HOST_ONLY_ROUTES.len(), 28);
         let entries: Vec<(&str, &str)> = HOST_ONLY_ROUTES
             .iter()
             .map(|r| (r.method, r.path))
@@ -546,6 +556,7 @@ mod tests {
             ("POST", "/market/install"),
             ("POST", "/market/mine/install"),
             ("POST", "/workspace-trust"),
+            ("POST", "/network"),
             ("GET", "/terminals/shells"),
             ("GET", "/terminals"),
             ("POST", "/terminals"),
@@ -725,6 +736,33 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
     }
 
+    /// A table is a declaration until a seam reads it, and this seam is the one
+    /// every mounted handler inherits (`router.rs:375`): a paired device posting
+    /// the proxy pane is turned away before routing, while the window's own save
+    /// and a device's read of the masked projection still reach the handler.
+    #[tokio::test]
+    async fn the_forwarding_guard_refuses_a_device_saving_the_proxy_settings() {
+        let app = axum::Router::new()
+            .route(
+                "/network",
+                get(|| async { "pane" }).post(|| async { "saved" }),
+            )
+            .fallback(get(|| async { "other" }))
+            .layer(axum::middleware::from_fn(refuse_device_before_forwarding));
+        let (status, json) = served(
+            app.clone(),
+            request(Method::POST, "/network", Some(("d1", 3))),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(json["code"], DEVICE_HOST_ONLY);
+        assert_eq!(json["error"], "a paired device cannot use this");
+        let (status, _) = served(app.clone(), request(Method::POST, "/network", None)).await;
+        assert_eq!(status, StatusCode::OK, "the window still saves");
+        let (status, _) = served(app, request(Method::GET, "/network", Some(("d1", 3)))).await;
+        assert_eq!(status, StatusCode::OK, "the masked read stays open");
+    }
+
     /// Go registers the queue on the server's own mux (`routes.go:36`) and
     /// `host_routes.go` names no inbox verb, so a paired device reads and edits
     /// the queue with the same authority the window has.
@@ -807,18 +845,33 @@ mod tests {
         }
     }
 
-    /// Go registers the proxy pane on the same machine-settings mux
-    /// (`hub_settings.go:31-32`) and names neither verb host-only, so the pane
-    /// reads and saves with the authority the window already has. The diagnose
-    /// verb is not mounted here at all, so it is classified by nothing.
+    /// The deliberate divergence from Go, and its reason: `host_routes.go` names
+    /// `/network` nowhere and `hub_settings.go:31-32` registers the pane on the
+    /// machine-settings mux with no `hostReach` in either arm, so the reference
+    /// leaves a paired device free to write the proxy host, port and password
+    /// every provider request dials through. Redirecting that traffic to a machine
+    /// the device chose is how an account's keys are taken, so the write is
+    /// refused here; the read is `redact_proxy_url`'s masked projection and stays
+    /// on the mux. The diagnose verb is mounted nowhere, so it classifies nothing.
     #[test]
-    fn the_network_pane_stays_on_the_kernel_mux() {
-        for (method, path) in [(Method::GET, "/network"), (Method::POST, "/network")] {
+    fn the_network_save_is_host_only_and_the_masked_read_is_not() {
+        assert!(
+            host_only_route(&Method::POST, "/network"),
+            "the proxy save is the credential-theft precondition, not a setting"
+        );
+        assert!(
+            !window_route(&Method::POST, "/network"),
+            "Go registers the pane on the machine mux, never on hostMux"
+        );
+        for (method, path) in [(Method::GET, "/network"), (Method::HEAD, "/network")] {
             assert!(
                 !host_only_route(&method, path) && !window_route(&method, path),
-                "{method} {path} belongs to the kernel mux, not a declared table"
+                "{method} {path} is the masked read and belongs to the kernel mux"
             );
         }
+        // A remote pane's request is judged on the route it names inside that
+        // runtime, so the write is refused under the prefix too.
+        assert!(host_only_route(&Method::POST, "/rt/r1/network"));
     }
 
     #[test]

@@ -91,10 +91,13 @@ selection are settled in their Evidence cells.
 
 ## Next wave — the 16 host-only routes with no handler
 
-`core/crates/serve/src/reach.rs:50-159` declares `HOST_ONLY_ROUTES`: 27
-method/path pairs that send data off this machine, destroy it, or act for the
-account the window is signed in as. The list is frozen by
-`reach.rs::tests::host_only_table_is_the_frozen_27_routes` (reach.rs:511).
+`core/crates/serve/src/reach.rs` declares `HOST_ONLY_ROUTES`: 28 method/path
+pairs that send data off this machine, destroy it, or act for the account the
+window is signed in as. The list is frozen by
+`reach.rs::tests::host_only_table_is_the_frozen_28_routes`. Go's
+`host_routes.go:16-44` carries 27 of them: the 28th, `POST /network`, is this
+tree's deliberate divergence, recorded in ROUTE-016 and HOST-075, and it is
+mounted (`network.rs`), so it joins none of the 16 pairs below.
 
 Eleven pairs left this gap in the 2026-12-11 wave: `trust_routes.rs` mounts
 `POST /workspace-trust`, `hook_routes.rs` mounts `POST /hooks` on the runtime
