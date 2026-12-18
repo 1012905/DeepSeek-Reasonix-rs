@@ -8,7 +8,9 @@
 //!   at that release's own manifest. Artifact URLs are dialed on the HTTPS host
 //!   allow-list.
 //! - A release the index marks withdrawn is never `latest`, never offered, and
-//!   never installed.
+//!   never installed. The index is the only document that says a release was
+//!   pulled — `latest.json` keeps naming it on purpose — so a read that did not
+//!   answer is not a read that cleared it: an install is refused until it does.
 //! - Every artifact is checked against its catalog sha256 and its detached
 //!   minisign signature against the embedded release key. No signature means
 //!   no install; a mismatch means refusal.
@@ -29,6 +31,8 @@ pub mod verify;
 
 #[cfg(test)]
 mod updater_tests;
+#[cfg(test)]
+mod withdrawal_tests;
 
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -58,6 +62,14 @@ fn newer_than(version: &str, current: &str) -> bool {
 /// How long a cached catalog or index is trusted before a forced refresh. Both
 /// documents answer the same panel, so one bound governs both reads.
 const CATALOG_TTL: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// How long a held rollback index still counts as evidence about a withdrawal when
+/// a fresh read fails. 900 s is [`CATALOG_TTL`]'s 600 s plus the 300 s
+/// raw.githubusercontent edge cache a published write has to clear: a copy that age
+/// is the oldest one a *healthy* read already hands back, so admitting it costs no
+/// visibility the channel does not already give up, and past it a held copy is a
+/// guess about a document nobody has re-read — not a basis for installing a build.
+const INDEX_STALE_AFTER: std::time::Duration = std::time::Duration::from_secs(900);
 
 /// The updater's launch context.
 #[derive(Debug, Clone)]
@@ -186,6 +198,64 @@ pub enum InstallStartError {
 /// manifest reads. One identity for the route's refusal and the progress code.
 pub const CODE_WITHDRAWN: &str = "update.withdrawn";
 
+/// The index could not be consulted, so whether the release was pulled is open.
+/// A different claim from [`CODE_WITHDRAWN`] — that one is the publisher having
+/// withdrawn a release, this one is this machine failing to look — and the shell
+/// must be able to tell them apart, because only one of them is a reason to stop
+/// offering the build forever.
+pub const CODE_WITHDRAWAL_UNCONFIRMED: &str = "update.withdrawal_unconfirmed";
+
+/// What one index read establishes about the channel. Two answers used to be
+/// enough — a document, or nothing — and the nothing was read as "no release was
+/// pulled", which made an unreadable index the one way to install a build the
+/// publisher had taken back. Three answers, because the failure and the absence are
+/// different facts and only one of them licenses an install.
+pub(crate) enum IndexRead {
+    /// A document was read: fetched now, or held from before [`INDEX_STALE_AFTER`]
+    /// when the read failed. Its rows and its `withdrawn` list are the channel's
+    /// answer for every release named here, and a release it does not name may
+    /// still be the one the channel manifest published.
+    Listed(Index),
+    /// The channel publishes no index document at all — the origin answered 404.
+    /// A channel that has never withdrawn a release is in this state, and an
+    /// absent document is as much knowledge as an empty list.
+    NotListed,
+    /// The read failed, or the body was not an index, and no held copy within
+    /// [`INDEX_STALE_AFTER`] answered for it. Whether the release was pulled is
+    /// open; the account of the failed read rides along, because whoever loses the
+    /// knowledge still owes the reason for losing it.
+    Unknown(String),
+}
+
+impl IndexRead {
+    /// The document the read produced, when it produced one.
+    fn document(&self) -> Option<&Index> {
+        match self {
+            IndexRead::Listed(index) => Some(index),
+            IndexRead::NotListed | IndexRead::Unknown(_) => None,
+        }
+    }
+
+    /// Why the read failed, for the panel that has to say so.
+    fn cause(&self) -> Option<&str> {
+        match self {
+            IndexRead::Unknown(why) => Some(why.as_str()),
+            IndexRead::Listed(_) | IndexRead::NotListed => None,
+        }
+    }
+}
+
+/// Whether the index clears a named release to be installed.
+#[derive(Debug, Clone)]
+pub enum Withdrawal {
+    /// The index does not name it as pulled.
+    Clear,
+    /// The publisher pulled it, with the reason given.
+    Withdrawn(WithdrawnRow),
+    /// Whether it was pulled could not be established.
+    Unconfirmed(String),
+}
+
 /// Why a named release resolves to nothing installable, told apart because each
 /// asks for a different next move: report it to the publisher, pick another
 /// release, or read the index again once the network is back.
@@ -193,6 +263,8 @@ pub const CODE_WITHDRAWN: &str = "update.withdrawn";
 pub enum TargetError {
     #[error("{0} was withdrawn by the publisher")]
     Withdrawn(String),
+    #[error("{asked} could not be checked against the published index: {cause}")]
+    WithdrawalUnconfirmed { asked: String, cause: String },
     #[error("{0} is not in the published index")]
     Unpublished(String),
     #[error("{asked} resolves to the manifest of {found}")]
@@ -206,6 +278,7 @@ impl TargetError {
     pub fn code(&self) -> &'static str {
         match self {
             TargetError::Withdrawn(_) => CODE_WITHDRAWN,
+            TargetError::WithdrawalUnconfirmed { .. } => CODE_WITHDRAWAL_UNCONFIRMED,
             TargetError::Unpublished(_) => "update.not_published",
             TargetError::Mismatch { .. } => "update.manifest_mismatch",
             TargetError::Transport(err) => err.code(),
@@ -286,29 +359,41 @@ impl Updater {
                     )
                 })
             }
-            Err(err) => {
-                let cached = self
-                    .inner
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .cached_manifest
-                    .clone();
-                match cached {
-                    Some(manifest) => Ok(manifest),
-                    None => Err(err),
-                }
-            }
+            // A manifest the channel does not carry is a catalog that cannot be
+            // read, which is what the fetch error used to say. The held copy still
+            // answers the panel; nothing here learns that the release moved.
+            Ok(transport::CatalogResponse::Absent) => self.held_catalog().ok_or_else(|| {
+                transport::TransportError::CatalogUnreachable(
+                    "catalog answered HTTP 404 Not Found".to_owned(),
+                )
+            }),
+            Err(err) => match self.held_catalog() {
+                Some(manifest) => Ok(manifest),
+                None => Err(err),
+            },
         }
     }
 
-    /// The published rollback index, or nothing when it cannot be read. The
-    /// index is what a panel shows *beside* its answer, so every failure — no
-    /// such asset, an unreachable host, a body that will not parse — leaves the
-    /// hub on the channel manifest's two rows rather than reporting the panel
-    /// broken. A copy older than the TTL is not revived: a withdrawal the read no
-    /// longer confirms, or a history it no longer carries, must not keep offering
-    /// a release the publisher has since pulled.
-    async fn index(&self) -> Option<Index> {
+    /// The last good catalog this launch holds.
+    fn held_catalog(&self) -> Option<Manifest> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .cached_manifest
+            .clone()
+    }
+
+    /// The published rollback index, stated as what the read established rather
+    /// than as an `Option`. The index is the only document that records a
+    /// withdrawal — the channel manifest keeps naming a pulled build on purpose —
+    /// so the one answer that must not be confused with the others is "we did not
+    /// get it": a fetch that failed, a body that is not an index, and a channel
+    /// that publishes no index document at all are three facts with three
+    /// different consequences. A held copy within [`INDEX_STALE_AFTER`] answers for
+    /// a failed read, and a copy older than that is not revived: it cannot carry a
+    /// withdrawal the publisher committed after it was read, and holding on to it
+    /// is how a pulled release keeps being offered.
+    async fn index(&self) -> IndexRead {
         let (fresh, etag) = {
             let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let fresh = match (&inner.cached_index, inner.cached_index_at) {
@@ -317,8 +402,8 @@ impl Updater {
             };
             (fresh, inner.cached_index_etag.clone())
         };
-        if fresh.is_some() {
-            return fresh;
+        if let Some(index) = fresh {
+            return IndexRead::Listed(index);
         }
         match self
             .transport
@@ -326,20 +411,64 @@ impl Updater {
             .await
         {
             Ok(transport::CatalogResponse::Changed { etag, body }) => {
-                let read = index::parse(&body).ok()?;
-                let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-                inner.cached_index_etag = etag;
-                inner.cached_index = Some(read.clone());
-                inner.cached_index_at = Some(Instant::now());
-                Some(read)
+                match index::parse(&body) {
+                    Ok(read) => {
+                        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                        inner.cached_index_etag = etag;
+                        inner.cached_index = Some(read.clone());
+                        inner.cached_index_at = Some(Instant::now());
+                        IndexRead::Listed(read)
+                    }
+                    // A body that is not an index says nothing about any release. The
+                    // ETag of the last document that did parse is kept, so the next
+                    // read is still conditional on real bytes.
+                    Err(err) => self.held_index(&err.to_string()),
+                }
             }
-            Ok(transport::CatalogResponse::NotModified) => self
-                .inner
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .cached_index
-                .clone(),
-            Err(_) => None,
+            Ok(transport::CatalogResponse::NotModified) => {
+                // The origin confirmed the document has not moved, so the held copy
+                // is current however old the stamp on it is. Nothing was held to be
+                // confirmed, though, and that is not an all-clear.
+                self.held_index_unbounded(
+                    "the index answered not modified and this launch holds no copy of it",
+                )
+            }
+            Ok(transport::CatalogResponse::Absent) => IndexRead::NotListed,
+            Err(err) => self.held_index(&err.to_string()),
+        }
+    }
+
+    /// The held index, when it is inside [`INDEX_STALE_AFTER`]; otherwise the
+    /// account of the read that just failed, which is what makes the answer
+    /// `Unknown` rather than `NotListed`.
+    fn held_index(&self, cause: &str) -> IndexRead {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        match (&inner.cached_index, inner.cached_index_at) {
+            (Some(index), Some(at)) if at.elapsed() < INDEX_STALE_AFTER => {
+                IndexRead::Listed(index.clone())
+            }
+            _ => IndexRead::Unknown(cause.to_owned()),
+        }
+    }
+
+    /// The held index without an age bound: for a read the origin answered by
+    /// confirming the copy in hand is still the published one.
+    fn held_index_unbounded(&self, cause: &str) -> IndexRead {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        match inner.cached_index.clone() {
+            Some(index) => IndexRead::Listed(index),
+            None => IndexRead::Unknown(cause.to_owned()),
+        }
+    }
+
+    /// Test seam: moves the stamp on the held index back by `by`, so a case can
+    /// stand at a stated distance from the read that last confirmed it. The age is
+    /// what the withdrawal decision turns on, and no test may wait it out.
+    #[cfg(test)]
+    fn age_index_cache(&self, by: Duration) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(older) = inner.cached_index_at.and_then(|at| at.checked_sub(by)) {
+            inner.cached_index_at = Some(older);
         }
     }
 
@@ -347,7 +476,10 @@ impl Updater {
     /// latest release, and the history the rollback index publishes. A catalog
     /// failure still answers the running version with a structured reason, so the
     /// panel never degrades to an "uninstalled" state just because the network is
-    /// down.
+    /// down. An index that could not be read is reported the same way rather than
+    /// folded into the channel manifest's rows as if it had cleared them: the rows
+    /// stay, because what this machine holds is still true, and the panel says the
+    /// withdrawal list is unconfirmed.
     pub async fn versions_hub(&self, pinned: &str) -> VersionHubBody {
         let current = self.install.current_version();
         // Judged before the read: whether this machine holds a build it is not
@@ -355,19 +487,29 @@ impl Updater {
         // is unreachable still has to see the hold they set.
         let judged = pin::verdict(&current, pinned);
         let read = self.index().await;
-        // The running build being pulled is news about this machine, not about
-        // the catalog read, so it survives an unreachable channel.
+        // The running build being pulled is news about this machine, not about the
+        // catalog read, so it survives an unreachable channel.
         let withdrawn = read
-            .as_ref()
+            .document()
             .and_then(|index| index.is_withdrawn(&current))
             .map(WithdrawnBody::of);
+        let unconfirmed = read.cause().map(str::to_owned);
         match self.catalog(false).await {
             Ok(manifest) => {
-                let (latest, versions) = match read.as_ref() {
+                let (latest, versions) = match read.document() {
                     Some(index) => (newest_listed(index), version_rows(&current, index)),
                     None => (manifest.version.clone(), channel_rows(&current, &manifest)),
                 };
                 let newer = newer_than(&latest, &current);
+                let (err, err_code) = match unconfirmed {
+                    Some(cause) => (
+                        Some(format!(
+                            "the published withdrawal index could not be read: {cause}"
+                        )),
+                        Some(CODE_WITHDRAWAL_UNCONFIRMED),
+                    ),
+                    None => (None, None),
+                };
                 VersionHubBody {
                     current,
                     pinned: pinned.trim().to_owned(),
@@ -376,8 +518,8 @@ impl Updater {
                     newer,
                     versions,
                     withdrawn,
-                    err: None,
-                    err_code: None,
+                    err,
+                    err_code,
                 }
             }
             Err(err) => VersionHubBody {
@@ -405,7 +547,7 @@ impl Updater {
         _retry: bool,
     ) -> Result<VersionNotesBody, NotesError> {
         let read = self.index().await;
-        let url = match read.as_ref().and_then(|index| index.entry(version)) {
+        let url = match read.document().and_then(|index| index.entry(version)) {
             Some(row) => row.notes.clone(),
             None => {
                 let manifest = self
@@ -434,13 +576,20 @@ impl Updater {
         })
     }
 
-    /// Whether the publisher pulled `target`, with the reason it gave. Answered
-    /// at the request so a withdrawn release never starts a download, and again
-    /// by [`Updater::manifest_for`] so the pipeline cannot be raced past it.
-    pub async fn withdrawal_for(&self, target: &str) -> Option<WithdrawnRow> {
-        self.index()
-            .await
-            .and_then(|read| read.is_withdrawn(target).cloned())
+    /// Whether the publisher pulled `target`, with the reason it gave, or the
+    /// account of the read that could not say. Answered at the request so a
+    /// withdrawn release never starts a download, and again by
+    /// [`Updater::manifest_for`] so the pipeline cannot be raced past it. A caller
+    /// that treats `Unconfirmed` as `Clear` reopens the hole this closes.
+    pub async fn withdrawal_gate(&self, target: &str) -> Withdrawal {
+        match self.index().await {
+            IndexRead::Listed(index) => match index.is_withdrawn(target) {
+                Some(gone) => Withdrawal::Withdrawn(gone.clone()),
+                None => Withdrawal::Clear,
+            },
+            IndexRead::NotListed => Withdrawal::Clear,
+            IndexRead::Unknown(cause) => Withdrawal::Unconfirmed(cause),
+        }
     }
 
     /// Resolves a named release to its own immutable manifest (Go
@@ -448,23 +597,42 @@ impl Updater {
     /// `<tag>/latest.json`, which never moves, so a rollback resolves exactly as
     /// the newest release does and earns every digest and signature check the
     /// forward path does. Only the build the channel manifest published answers
-    /// without an index row.
+    /// without an index row, and only when the index was read: the channel keeps
+    /// naming a withdrawn release, so falling back to it on a failed read would
+    /// install the very build the index exists to refuse.
     pub async fn manifest_for(&self, target: &str) -> Result<Manifest, TargetError> {
         let read = self.index().await;
-        if let Some(gone) = read.as_ref().and_then(|index| index.is_withdrawn(target)) {
-            return Err(TargetError::Withdrawn(gone.entry.version.clone()));
-        }
-        if let Some(row) = read.as_ref().and_then(|index| index.entry(target)) {
-            let manifest = self.fetch_manifest(&row.manifest).await?;
-            // The index says this tag holds that release; the manifest under it
-            // has to agree, or a mis-published row installs a build nobody chose.
-            if !same_version(&manifest.version, target) {
-                return Err(TargetError::Mismatch {
-                    asked: target.to_owned(),
-                    found: manifest.version,
-                });
+        if let IndexRead::Unknown(cause) = &read {
+            // Which identity the refusal carries is decided by what else the
+            // channel answered, because the two failures are one condition when
+            // both happen: a manifest that also cannot be read means the channel
+            // is unreachable, and the advice for that is not "check again later".
+            // The install is refused either way — this read chooses the account,
+            // not the outcome.
+            if let Err(err) = self.catalog(false).await {
+                return Err(TargetError::Transport(err));
             }
-            return Ok(manifest);
+            return Err(TargetError::WithdrawalUnconfirmed {
+                asked: target.to_owned(),
+                cause: cause.clone(),
+            });
+        }
+        if let Some(index) = read.document() {
+            if let Some(gone) = index.is_withdrawn(target) {
+                return Err(TargetError::Withdrawn(gone.entry.version.clone()));
+            }
+            if let Some(row) = index.entry(target) {
+                let manifest = self.fetch_manifest(&row.manifest).await?;
+                // The index says this tag holds that release; the manifest under it
+                // has to agree, or a mis-published row installs a build nobody chose.
+                if !same_version(&manifest.version, target) {
+                    return Err(TargetError::Mismatch {
+                        asked: target.to_owned(),
+                        found: manifest.version,
+                    });
+                }
+                return Ok(manifest);
+            }
         }
         let channel = self.catalog(false).await.map_err(TargetError::Transport)?;
         if same_version(&channel.version, target) {
@@ -484,6 +652,11 @@ impl Updater {
                 transport::TransportError::CatalogUnreachable(
                     "a manifest read answered not modified though nothing was conditional"
                         .to_owned(),
+                ),
+            )),
+            Ok(transport::CatalogResponse::Absent) => Err(TargetError::Transport(
+                transport::TransportError::CatalogUnreachable(
+                    "catalog answered HTTP 404 Not Found".to_owned(),
                 ),
             )),
             Err(err) => Err(TargetError::Transport(err)),
