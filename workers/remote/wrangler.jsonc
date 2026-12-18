@@ -23,7 +23,13 @@
   // "routes": [{ "pattern": "studio.<your-domain>", "custom_domain": true }],
 
   "durable_objects": {
-    "bindings": [{ "name": "RELAY", "class_name": "RelayRoom" }]
+    "bindings": [
+      { "name": "RELAY", "class_name": "RelayRoom" },
+      { "name": "PAIRS", "class_name": "PairLedger" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RelayRoom"] }]
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["RelayRoom"] },
+    { "tag": "v2", "new_sqlite_classes": ["PairLedger"] }
+  ]
 }

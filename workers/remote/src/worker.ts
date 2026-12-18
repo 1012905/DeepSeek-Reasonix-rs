@@ -1,13 +1,20 @@
 import { RELAY_CONNECTION_HEADER, RELAY_ROLE_HEADER, RelayRoom, REMOTE_PROTOCOL, type SocketRole } from "./relay";
+import {
+  MINT_ATTEMPTS,
+  PAIR_CODE_TTL_SECONDS,
+  PairLedger,
+  randomPairCode,
+} from "./pairing";
 
-export { RelayRoom };
+export { PairLedger, RelayRoom };
 
 export interface Env {
   PAIRING: KVNamespace;
   RELAY: DurableObjectNamespace;
+  PAIRS: DurableObjectNamespace;
 }
 
-const PAIR_CODE_TTL_SECONDS = 300;
+const LEDGER = "ledger";
 const TICKET_TTL_SECONDS = 600;
 const MAX_PUBLIC_KEY_LENGTH = 4096;
 const MAX_CAPABILITIES = 64;
@@ -107,27 +114,28 @@ async function requestPairCode(request: Request, env: Env, deviceId: string): Pr
     return error(401, "unauthorized", "A valid device credential is required.");
   }
 
-  for (let attempt = 0; attempt < 5; attempt += 1) {
+  for (let attempt = 0; attempt < MINT_ATTEMPTS; attempt += 1) {
     const code = randomPairCode();
-    if ((await env.PAIRING.get(pairKey(code))) !== null) {
-      continue;
+    if (code === null) {
+      break;
     }
-    await env.PAIRING.put(pairKey(code), deviceId, { expirationTtl: PAIR_CODE_TTL_SECONDS });
-    return json({ code, expiresIn: PAIR_CODE_TTL_SECONDS });
+    if (await reservePairCode(request, env, deviceId, code)) {
+      return json({ code, expiresIn: PAIR_CODE_TTL_SECONDS });
+    }
   }
   return error(503, "pairing_unavailable", "Could not allocate a pairing code.");
 }
 
 async function redeemPairCode(request: Request, env: Env, code: string): Promise<Response> {
-  const deviceId = await env.PAIRING.get(pairKey(code));
+  const deviceId = await consumePairCode(request, env, code);
   if (deviceId === null) {
-    return error(404, "invalid_pair_code", "Pairing code is unknown or expired.");
+    return rejectPairCode();
   }
-  await env.PAIRING.delete(pairKey(code));
 
   const record = await loadDevice(env, deviceId);
   if (record === null) {
-    return error(404, "unknown_device", "The paired device no longer exists.");
+    // The code is already gone, so this cannot be told apart from a wrong one.
+    return rejectPairCode();
   }
 
   const controlTicket = mintControlTicket(deviceId);
@@ -140,6 +148,52 @@ async function redeemPairCode(request: Request, env: Env, code: string): Promise
     relay: relayOrigin(request),
     controlTicket,
   });
+}
+
+async function reservePairCode(
+  request: Request,
+  env: Env,
+  deviceId: string,
+  code: string,
+): Promise<boolean> {
+  const answer = await ledgerFetch(request, env, "/reserve", { deviceId, code });
+  return answer !== null && answer.status === 200 && answer.body["reserved"] === true;
+}
+
+/** Resolves to the paired device only when the ledger committed the consume;
+ *  a ledger that cannot answer fails the redemption closed. */
+async function consumePairCode(request: Request, env: Env, code: string): Promise<string | null> {
+  const answer = await ledgerFetch(request, env, "/redeem", { code });
+  if (answer === null || answer.status !== 200 || answer.body["status"] !== "issued") {
+    return null;
+  }
+  const deviceId = answer.body["deviceId"];
+  return typeof deviceId === "string" ? deviceId : null;
+}
+
+async function ledgerFetch(
+  request: Request,
+  env: Env,
+  path: string,
+  body: Record<string, string>,
+): Promise<{ status: number; body: Record<string, unknown> } | null> {
+  const stub = env.PAIRS.get(env.PAIRS.idFromName(LEDGER));
+  try {
+    const answer = await stub.fetch(
+      new Request(new URL(path, request.url), { method: "POST", body: JSON.stringify(body) }),
+    );
+    const parsed: unknown = await answer.json();
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      return null;
+    }
+    return { status: answer.status, body: parsed as Record<string, unknown> };
+  } catch {
+    return null;
+  }
+}
+
+function rejectPairCode(): Response {
+  return error(404, "invalid_pair_code", "Pairing code is unknown or expired.");
 }
 
 async function rotateDevice(request: Request, env: Env, deviceId: string): Promise<Response> {
@@ -229,7 +283,18 @@ async function authenticateDevice(
   if (record === null) {
     return null;
   }
-  return record.credentialHash === (await sha256Hex(credential)) ? record : null;
+  return digestEquals(record.credentialHash, await sha256Hex(credential)) ? record : null;
+}
+
+/** Fixed work over the longer of the two, so neither a length nor a prefix
+ *  match short-circuits the comparison of a presented secret. */
+function digestEquals(left: string, right: string): boolean {
+  const length = Math.max(left.length, right.length);
+  let difference = left.length - right.length;
+  for (let index = 0; index < length; index += 1) {
+    difference |= (left.charCodeAt(index) | 0) ^ (right.charCodeAt(index) | 0);
+  }
+  return difference === 0;
 }
 
 async function ticketDevice(env: Env, ticket: string): Promise<string | null> {
@@ -282,10 +347,6 @@ function deviceKey(deviceId: string): string {
   return `device:${deviceId}`;
 }
 
-function pairKey(code: string): string {
-  return `pair:${code}`;
-}
-
 function ticketKey(ticketHash: string): string {
   return `ticket:${ticketHash}`;
 }
@@ -293,11 +354,6 @@ function ticketKey(ticketHash: string): string {
 function relayOrigin(request: Request): string {
   const url = new URL(request.url);
   return `${url.protocol === "https:" ? "wss:" : "ws:"}//${url.host}`;
-}
-
-function randomPairCode(): string {
-  const value = crypto.getRandomValues(new Uint32Array(1))[0] ?? 0;
-  return String(value % 1_000_000).padStart(6, "0");
 }
 
 function randomToken(byteLength: number): string {
