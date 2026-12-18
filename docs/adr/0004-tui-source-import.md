@@ -186,7 +186,7 @@ not as decisions:
 - The upstream `.gitignore` at `TUI/rikka/.gitignore` becomes live for our
   `git add` under that subtree, while none of the 1475 imported paths was
   ignored by our own rules at import time.
-- The kernel's `.gitattributes` checkout rules and `Core.autocrlf=true` mean a
+- The kernel's `.gitattributes` checkout rules and `core.autocrlf=true` mean a
   re-checkout of the `eol=crlf` files yields CRLF bytes that differ from the
   stored upstream blob. Reading the tree with `--no-filters` is the only correct
   comparison.
