@@ -408,7 +408,7 @@ test("the retired versions.json probe asks the channel transport, so it cannot p
   const transport = channelScript.match(/poll_public\(\)\s*\{([\s\S]*?)\n\}/);
   assert.ok(transport, "studio-update-channel.sh no longer defines poll_public()");
   assert.match(transport[1], /\[ "\$CHANNEL_LAST_STATUS" = "404" \]/, "absence is decided on something other than the status");
-  assert.match(channelScript, /\|\| CHANNEL_LAST_STATUS=000/, "a probe that never answered has no status to classify");
+  assert.match(channelScript, /\|\| answer=""/, "a probe that cannot be made has no status to classify");
   ban(step, /studio-update-channel\.sh +publish +\S+ +"?versions\.json/, "the release uploads the retired index to the channel");
   // Nothing in the step reaches for the old shape, and nothing hands it a literal URL.
   ban(step, /releases\/download|raw\.githubusercontent|https?:\/\//, "the retired-index probe builds its own address");
@@ -431,14 +431,18 @@ test("the retired versions.json probe asks the channel transport, so it cannot p
 // repository shipped, and it is the state a release trips on the first overwrite of
 // latest.json. Every number below is parsed out of the transport rather than retyped here.
 test("the channel read-back outwaits the freshness the edge advertises", () => {
-  // The transport's own warning is where the measured window is written down; reading it from
-  // there means a copy of the number cannot drift away from the rule that uses it.
-  const advertised = channelScript.match(/under the (\d+)s raw\.githubusercontent\.com advertises/);
-  assert.ok(
-    advertised,
-    "studio-update-channel.sh no longer names the freshness raw advertises, so nothing here can tell an allowance is too short",
-  );
-  const maxAge = Number(advertised[1]);
+  // The measured window, pinned here rather than read back out of the transport's own prose. It
+  // used to be parsed out of the warning sentence the budget is argued with, which made the guard
+  // self-referential: rewriting that sentence to `60s` left this green, and a guard whose input is
+  // the text it is meant to check is not a guard. The measurement lives in docs/STUDIO_RELEASE.md
+  // (2026-12-18: `Cache-Control: max-age=300`, the address still serving the pre-write body for
+  // 236 to 248 seconds after a write), so the doc pins below keep these numbers stale-proof.
+  const maxAge = 300;
+  const observedLag = 248;
+  assert.ok(observedLag <= maxAge, `the measured flip at ${observedLag}s is past the ${maxAge}s freshness, so the two numbers disagree`);
+  const docs = read("../docs/STUDIO_RELEASE.md");
+  assert.match(docs, /max-age=300/, "docs/STUDIO_RELEASE.md no longer records the freshness this budget is priced against");
+  assert.match(docs, /236 to 248 seconds/, "docs/STUDIO_RELEASE.md no longer records the measured propagation lag this budget is priced against");
   const declared = (knob) => {
     const found = channelScript.match(new RegExp(`${knob}:-(\\d+)\\}`));
     assert.ok(found, `studio-update-channel.sh no longer defaults ${knob} in one assignment`);
@@ -457,10 +461,15 @@ test("the channel read-back outwaits the freshness the edge advertises", () => {
   // answer is argued with, and it is spent at most once, so the rest of the probes are cheap.
   const loop = channelScript.match(/poll_public\(\)\s*\{([\s\S]*?)\n\}/);
   assert.ok(loop, "studio-update-channel.sh no longer defines poll_public()");
-  assert.match(loop[1], /while \[ "\$tried" -le "\$verify_tries" \]/, "the probe loop is not bounded by the declared allowance");
-  assert.match(loop[1], /freshness="\$\(remaining_freshness "\$headers"\)"/, "the wait is not read out of the response");
-  assert.match(loop[1], /if \[ "\$waited" = 0 \] && \[ "\$CHANNEL_LAST_STATUS" = "200" \]/, "any answer buys the long wait, not a stale body");
-  assert.match(loop[1], /want="\$\{freshness:-\$verify_max_wait\}"/, "an answer naming no freshness falls through without waiting");
+  assert.match(loop[1], /while :; do/, "the probe loop is bounded by a retry count rather than by the wall clock it allows itself");
+  assert.match(loop[1], /deadline=\$\(\(\ \$\(date \+%s\) \+ verify_max_wait \)\)/, "the read carries no ceiling to run to");
+  assert.match(loop[1], /\[ "\$left" -lt "\$verify_wait" \]; then break/, "nothing ends the read once the ceiling is spent");
+  assert.match(loop[1], /\[ "\$gap" -gt "\$left" \] && gap="\$left"/, "one wait can outlive the ceiling the read is running on");
+  assert.match(loop[1], /freshness="\$\(remaining_freshness "\$headers"\)/, "the adaptive wait is not the freshness this response advertised");
+  // More than one stale answer buys a wait: an entry re-created inside the window would otherwise
+  // sit outside it, which is the shape the once-per-run guard shipped with.
+  assert.doesNotMatch(loop[1], /waited=1/, "the read allows itself one adaptive wait per run, so an entry re-created mid-window is never waited out");
+  assert.match(loop[1], /gap="\${freshness:-\$verify_max_wait}"/, "an answer naming no freshness falls through without waiting");
 
   // No reader may hold its own copy of the budget, because a copy is the thing that goes stale
   // when the transport moves. `studio-update-channel.sh verify` is the read-back; a workflow

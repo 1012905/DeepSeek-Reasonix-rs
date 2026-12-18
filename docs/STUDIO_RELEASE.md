@@ -197,11 +197,42 @@ therefore holds versions only — which is the whole reason the channel left the
 A write is not readable at the public address for as long as the edge caches the path:
 `Cache-Control: max-age=300`, measured 2026-12-18 on this repository, where a document
 rewritten through the contents API was still served in its previous form 186 seconds later
-across 24 probes, and the address flipped at 236–248 s.
+across 24 probes, and the address flipped at 236 to 248 seconds.
 
 The cache key is the path, so a cache-bust query does not defeat that wait —
 `studio-update-channel.sh` reads the advertised freshness off the response and waits it out,
-which is what the release's read-back does too.
+which is what the release's read-back does too. The wait is a wall-clock allowance
+(`CHANNEL_VERIFY_MAX_WAIT`, 420 s) rather than a probe count, and every stale answer buys
+another wait: an entry re-created inside the window would otherwise sit outside it.
+`CHANNEL_VERIFY_TRIES` is only the backstop for a clock that stops moving.
+
+Redirects are refused, not followed. Measured 2026-12-18 against this repository's own channel
+path on the throwaway `studio-update-dryrun` branch, and against public repositories: a channel
+GET answers `HTTP/1.1 200`, carries no `Location`, reports `num_redirects=0` and
+`X-Cache: HIT`, and curl's `%{url_effective}` names the address that was asked; a wrong branch
+(`…/facebook/react/maIn/…`) answers `404` at the same address, and a wrong repository
+(`…/Facebook/react/main/README.md`) answers `200` at the same address — neither hops. The only
+`301` this host produces for these shapes is a plain `http://` one, which
+`--proto '=https' --max-redirs 0` refuses outright. So a probe attests only to bytes this
+branch's path served, and `ask_public` re-checks curl's effective address against the same rule
+the requested address was checked by. A path segment is one name of letters, digits, dot, dash
+or underscore: no `%`, because `…/studio-update/%2e%2e/main/README.md` was measured to answer
+`200` with `main`'s README while reporting its effective URL as `…/main/README.md` — the encoded
+dot segment was collapsed in transit, and a prefix guard cannot see it happen.
+
+What the post-publish self-check attests, and what it does not:
+
+- `latest.json` is compared byte for byte against the file this job published, and
+  `studio-versions.json` against the committed bytes the same step captured with
+  `studio-update-channel.sh fetch`. There is no mode that accepts whatever the address happens to
+  serve, and no read that follows a hop.
+- `versions.json` answers 404, so the retired Go client's installs cannot adopt this identifier.
+- The branch is the one the shipped binary asks: the addresses the transport prints are compared
+  against the constants lifted out of `core/crates/serve/src/updater/manifest.rs` and `index.rs`.
+- Not attested: that nobody wrote the branch between the capture and the probe. The merge step's
+  own read-back covers the payload it published; this one covers the channel as it stood when the
+  capture was taken. Neither attests to a signature, because the documents are unsigned — see the
+  minisign paragraph below, which is the whole remaining integrity story.
 
 Both channel documents are unsigned, and the `withdrawn` list lives on the branch it revokes
 releases from, so the minisign key compiled into the client is the only control between a rewritten
