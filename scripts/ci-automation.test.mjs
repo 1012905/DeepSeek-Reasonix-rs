@@ -859,9 +859,10 @@ test("the publish job's ceiling covers the propagation window the transport can 
 //   `fan`      one propagation window for a fan-out issued through the transport helper: the whole
 //              point of backgrounding those reads is that they share a window, and the test above
 //              is what proves they are still backgrounded and still joined after the last launch.
-//   `headroom` the job's non-waiting work. Release: the 45 the ceiling carries over the three
+//   `headroom` the job's non-waiting work. Release: the 60 the ceiling carries over the three
 //              windows, against the 64s of non-waiting steps the same job measured end to end in
-//              run 50243627193. Withdraw: 22s of equivalent steps there — setup and checkout 15s,
+//              run 50243627193 and the shipped verifier's ~7 min cold build beside them. The
+//              Withdraw entry prices 22s of equivalent steps there — setup and checkout 15s,
 //              the catalog write 2s, the index cycle 2s, the self-check 1s, the notes render 2s —
 //              taken at the same ~7.5x margin, which also covers the 18 `gh` round trips the worst
 //              run can make at 5s apiece (measured ~0.5s against this API) and the write retry's
@@ -877,7 +878,7 @@ const CHANNEL_WAITERS = [
   {
     workflow: "release-studio-tauri", job: "publish",
     polls: 1, indexSites: 1, index: 1, fan: 1,
-    headroom: 480, ceiling: 45,
+    headroom: 480, ceiling: 60,
   },
   {
     workflow: "withdraw-studio-version", job: "withdraw",
