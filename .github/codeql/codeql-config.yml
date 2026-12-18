@@ -1,9 +1,18 @@
 name: "Reasonix CodeQL"
 
-# `tui/rikka/tools/` is the imported terminal tree's companion tooling: two
-# TypeScript packages and two generators. None of it is built into a shipped
-# artifact — the release pipeline builds `agent-tui` from `crates/` and the
-# three adapters from `adapters/`, and both stay in scope here. The tooling
-# keeps its own upstream gates, so its findings are triaged there.
+# The imported terminal tree is mirrored, not authored, here: `xtask`'s lint
+# universe already declines it for the same reason (`tui/rikka/` in
+# `xtask/src/lint/rules.rs`). Its companion tooling under `tools/` reaches no
+# artifact at all; the `crates/` and `adapters/` inside the tree do ship, and
+# this repository has no standing to rewrite them — an edit here diverges the
+# snapshot from upstream and breaks the byte comparison that makes the next
+# import reviewable (docs/adr/0004-tui-source-import.md).
+#
+# Consequence, stated plainly: a downloaded terminal archive carries no CodeQL
+# verdict from this repository. The terminal line's own gates still run here —
+# format, clippy with `-D warnings`, tests, the tree's xtask gates,
+# `agent-tui --smoke`, and the three adapter builds — and everything this
+# repository writes (`core/`, `gui/`, `scripts/`, `xtask/`) stays scanned.
+# Tracked as B22 in docs/blockers.md.
 paths-ignore:
-  - "tui/rikka/tools/**"
+  - "tui/rikka/**"

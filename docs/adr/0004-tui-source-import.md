@@ -129,6 +129,19 @@ those are not the conventions this snapshot follows. The exemption is a scope
 statement, not a claim that the imported tree is clean: it is judged by its own
 repository's gates, which `.github/workflows/tui.yml` runs.
 
+CodeQL takes the same scope for the same reason. The first import run raised three
+new alerts of `rust/cleartext-logging` — an adapter's diagnostic that names the ACP
+session it is abandoning, an adapter CLI printing the session id the operator asked
+it to create, and a token-count assertion in a test whose local variable is
+misnamed `uuid`. `.github/codeql/codeql-config.yml` therefore ignores `tui/rikka/**`.
+Two of the three are intended output rather than leakage, so the alternatives were
+to rewrite shipped vendored code to satisfy a scanner, or to exclude the query
+repo-wide and erase the verdict on this repository's own 550 baseline findings; the
+narrower scope was chosen and its cost stated: a terminal archive a user downloads
+carries no CodeQL result from this repository. It still carries the terminal lane's
+own gates — format, clippy under `-D warnings`, tests, the tree's xtask checks, the
+`agent-tui --smoke` run, and the adapter builds.
+
 The snapshot is not frozen at its import commit. Between `7f4bf8a052` and the
 `tui-v*` tag, this repository changed the tree in two ways:
 
