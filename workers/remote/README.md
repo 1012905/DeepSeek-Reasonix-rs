@@ -211,9 +211,9 @@ Prerequisites:
 - Build the page: `pnpm --dir gui/desktop-tauri build` from the repository root.
   `gui/desktop-tauri/dist` is gitignored, and the Worker uploads it as static
   assets, so a checkout without that build cannot deploy.
-- Create the namespace once: `npx wrangler kv namespace create PAIRING`, then
-  paste the printed id into `wrangler.jsonc` (the committed value is a
-  placeholder).
+- The KV namespace already exists and is bound: the id in `wrangler.jsonc` is real,
+  committed with `b68414aa05`. A different account creates its own once with
+  `npx wrangler kv namespace create PAIRING` and pastes that id in.
 - The `v1` and `v2` migrations in `wrangler.jsonc` create `RelayRoom` and
   `PairLedger` on first deploy; wrangler provisions both namespaces.
 
@@ -223,16 +223,29 @@ npm ci
 npm run typecheck       # tsc --noEmit
 npm test                # vitest run
 npx wrangler dev        # local Worker + Durable Objects
-npx wrangler deploy     # production
+npx wrangler deploy --dry-run   # what the release would carry; uploads nothing
+npx wrangler deploy
 ```
+
+Nothing in this directory is known to be serving anything. `Deploy remote worker`
+has never succeeded (16 failures and 1 cancel, all from the two unconfigured
+secrets), and `workers.dev` is unreachable from the development network, so no
+statement here is backed by a request against a deployed origin.
+
+The gate that does exist is a run, not a description of one: `--dry-run` must list
+`env.PAIRS (PairLedger)`, `env.RELAY (RelayRoom)` and the KV namespace, and the
+`Accept the deployed origin` step after `wrangler deploy` registers a device, mints
+a code and redeems it over HTTPS, failing the run if any of the three answers
+anything but `201`/`200`/`200`. That is what catches an unapplied `v2` migration or
+a missing binding instead of a silent 404 for every user.
 
 Secrets:
 
 - The Worker itself has none. `PAIRING`, `RELAY`, and `PAIRS` are bindings.
 - CI reads `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` from repository
-  secrets; `.github/workflows/deploy-remote.yml` passes them as environment
-  variables to `wrangler deploy`, and the `Validate` step ahead of it runs
-  `npm run typecheck` and `npm test` so a broken ledger never reaches `deploy`.
+  secrets; `.github/workflows/deploy-remote.yml` passes them to `wrangler`, and the
+  `Validate` step ahead of `Deploy` runs `npm run typecheck` and `npm test` so a
+  broken ledger never reaches a release. `Preview the release` sits between them.
 
 ### Cutting over from KV to the ledger
 

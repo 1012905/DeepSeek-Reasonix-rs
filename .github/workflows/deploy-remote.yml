@@ -15,6 +15,13 @@ name: Deploy remote worker
 #       - ".github/workflows/deploy-remote.yml"
 on:
   workflow_dispatch:
+    description: >-
+      Deploy workers/remote to Cloudflare. Run this outside pairing hours: codes already
+      in flight live in the store the previous release wrote, and the new ledger does not
+      know them, so anyone mid-pairing reads the same 404 a wrong code gives until they
+      start over. The preview step uploads nothing; the acceptance step registers, mints
+      and redeems one code against the deployed origin, so a missing PAIRS binding or an
+      unapplied v2 migration fails this run instead of silently 404-ing every user.
 
 permissions:
   contents: read
@@ -49,9 +56,64 @@ jobs:
         run: |
           npm run typecheck
           npm test
-      - name: Deploy
+      - name: Preview the release
         working-directory: workers/remote
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx wrangler deploy
+        run: |
+          set -o pipefail
+          npx wrangler deploy --dry-run | tee "$RUNNER_TEMP/dry-run.log"
+          # The dry run is the only place the release's bindings are stated; a deploy
+          # that loses PAIRS or the KV namespace loses them here first.
+          grep -q 'env.PAIRS (PairLedger)' "$RUNNER_TEMP/dry-run.log"
+          grep -q 'env.RELAY (RelayRoom)' "$RUNNER_TEMP/dry-run.log"
+          grep -q 'KV Namespace' "$RUNNER_TEMP/dry-run.log"
+      - name: Deploy
+        id: deploy
+        working-directory: workers/remote
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -o pipefail
+          npx wrangler deploy | tee "$RUNNER_TEMP/deploy.log"
+          url=$(grep -Eo 'https://[A-Za-z0-9._-]+workers\.dev' "$RUNNER_TEMP/deploy.log" | head -1)
+          test -n "$url"
+          echo "url=$url" >>"$GITHUB_OUTPUT"
+      # Acceptance, not procedure: a v2 migration that did not apply, or a binding that
+      # is missing, still serves a 404 to every real user. This walks the whole pairing
+      # path against the origin wrangler just published and fails if any step is wrong.
+      - name: Accept the deployed origin
+        env:
+          WORKER_URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          node --input-type=module <<'NODE'
+          const base = (process.env.WORKER_URL ?? "").replace(/\/+$/, "");
+          if (base === "") throw new Error("wrangler published no origin URL");
+          const registered = await fetch(`${base}/v1/devices`, {
+            method: "POST",
+            body: JSON.stringify({ publicKey: "acceptance-probe", capabilities: ["desktop"] }),
+          });
+          if (registered.status !== 201) {
+            throw new Error(`register: expected 201, got ${registered.status}`);
+          }
+          const { deviceId, deviceCredential } = await registered.json();
+          const minted = await fetch(`${base}/v1/devices/${deviceId}/pair`, {
+            method: "POST",
+            headers: { authorization: `Bearer ${deviceCredential}` },
+          });
+          if (minted.status !== 200) {
+            throw new Error(`mint: expected 200, got ${minted.status} (PAIRS binding or v2 migration)`);
+          }
+          const { code } = await minted.json();
+          const redeemed = await fetch(`${base}/v1/pair/${code}`);
+          if (redeemed.status !== 200) {
+            throw new Error(`redeem: expected 200 for the code just minted, got ${redeemed.status}`);
+          }
+          const paired = await redeemed.json();
+          if (paired.deviceId !== deviceId || typeof paired.controlTicket !== "string") {
+            throw new Error("redeem: answer is not the device that minted the code");
+          }
+          console.log(`acceptance passed against ${base}: registered, minted, redeemed`);
+          NODE
