@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import worker, { type Env } from "./worker";
+import worker, { DEVICE_PROVISIONAL_TTL_SECONDS, type Env } from "./worker";
 import {
   GLOBAL_RETRY_AFTER_CAP_SECONDS,
   MISS_GLOBAL_BUDGET,
@@ -207,6 +207,19 @@ class FakeKvNamespace {
     await tick();
     this.rows.delete(key);
   }
+
+  /** Keys KV still holds, expiry applied, so a test counts stored rows rather than writes. */
+  deviceKeys(): string[] {
+    const now = Date.now();
+    return [...this.rows.entries()]
+      .filter(([key, row]) => key.startsWith("device:") && row.expiresAt > now)
+      .map(([key]) => key);
+  }
+}
+
+async function deviceKeys(env: Env): Promise<string[]> {
+  await tick();
+  return (env.PAIRING as unknown as FakeKvNamespace).deviceKeys();
 }
 
 function makeEnv(): { env: Env; ledger: FakeLedgerNamespace } {
@@ -696,6 +709,51 @@ describe("pairing code redemption throttle", () => {
       vi.advanceTimersByTime(250);
     }
     expect(ledger.sourceCount()).toBeLessThanOrEqual(512);
+  });
+});
+
+describe("device record lifetime", () => {
+  it("reaps a registration that was never paired and keeps one that was", async () => {
+    const { env } = makeEnv();
+    const abandoned = await register(env);
+    const paired = await register(env);
+    const code = await mint(env, paired.deviceId, paired.deviceCredential);
+    expect((await redeem(env, code)).status).toBe(200);
+
+    expect(await env.PAIRING.get(`device:${abandoned.deviceId}`)).not.toBeNull();
+    vi.advanceTimersByTime(DEVICE_PROVISIONAL_TTL_SECONDS * 1000);
+    expect(await env.PAIRING.get(`device:${abandoned.deviceId}`)).toBeNull();
+    expect(await env.PAIRING.get(`device:${paired.deviceId}`)).not.toBeNull();
+  });
+
+  it("bounds the rows a bulk registration leaves behind", async () => {
+    const { env } = makeEnv();
+    for (let index = 0; index < 40; index += 1) {
+      await register(env);
+    }
+    const keys = await deviceKeys(env);
+    expect(keys.length).toBe(40);
+
+    vi.advanceTimersByTime(DEVICE_PROVISIONAL_TTL_SECONDS * 1000);
+    expect((await deviceKeys(env)).length).toBe(0);
+  });
+
+  it("keeps a rotated credential past the provisional window", async () => {
+    const { env } = makeEnv();
+    const { deviceId, deviceCredential } = await register(env);
+    const rotated = await call(env, `/v1/devices/${deviceId}/rotate`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${deviceCredential}` },
+    });
+    expect(rotated.status).toBe(200);
+    const { deviceCredential: next } = (await rotated.json()) as { deviceCredential: string };
+
+    vi.advanceTimersByTime(DEVICE_PROVISIONAL_TTL_SECONDS * 1000);
+    const mint = await call(env, `/v1/devices/${deviceId}/pair`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${next}` },
+    });
+    expect(mint.status).toBe(200);
   });
 });
 

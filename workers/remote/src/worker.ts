@@ -17,6 +17,10 @@ export interface Env {
 
 const LEDGER = "ledger";
 const TICKET_TTL_SECONDS = 600;
+/** A registration is unauthenticated and self-service, so until something proves the device
+ *  is real its record is provisional and ages out. Longest plausible pairing delay, well past
+ *  the 300 s the code itself lives; pairing and rotate are what make it durable. */
+export const DEVICE_PROVISIONAL_TTL_SECONDS = 3600;
 const MAX_PUBLIC_KEY_LENGTH = 4096;
 const MAX_CAPABILITIES = 64;
 const MAX_CAPABILITY_LENGTH = 64;
@@ -111,7 +115,9 @@ async function registerDevice(request: Request, env: Env): Promise<Response> {
     credentialHash: await sha256Hex(deviceCredential),
     createdAt: Date.now(),
   };
-  await env.PAIRING.put(deviceKey(deviceId), JSON.stringify(record));
+  await env.PAIRING.put(deviceKey(deviceId), JSON.stringify(record), {
+    expirationTtl: DEVICE_PROVISIONAL_TTL_SECONDS,
+  });
   return json({ deviceId, deviceCredential }, 201);
 }
 
@@ -151,6 +157,9 @@ async function redeemPairCode(request: Request, env: Env, code: string): Promise
   await env.PAIRING.put(ticketKey(await sha256Hex(controlTicket)), verdict.deviceId, {
     expirationTtl: TICKET_TTL_SECONDS,
   });
+  // Consuming a code is what proves the registration was for a device somebody meant to
+  // pair, so the record stops being provisional here. `rotate` is the other such path.
+  await env.PAIRING.put(deviceKey(verdict.deviceId), JSON.stringify(record));
   return json({
     deviceId: verdict.deviceId,
     publicKey: record.publicKey,

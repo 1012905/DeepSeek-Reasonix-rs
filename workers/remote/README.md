@@ -68,7 +68,7 @@ KV (`PAIRING`):
 
 | Key | Value | TTL |
 | --- | --- | --- |
-| `device:<deviceId>` | JSON `{publicKey, capabilities, credentialHash, createdAt}` | none |
+| `device:<deviceId>` | JSON `{publicKey, capabilities, credentialHash, createdAt}` | provisional: `DEVICE_PROVISIONAL_TTL_SECONDS` = 3600 s, durable once pairing or `rotate` proves ownership |
 | `ticket:<sha256(controlTicket)>` | `deviceId` | 600 s |
 
 Durable Object `PairLedger` (`PAIRS`, one instance named `ledger`), SQLite-backed:
@@ -81,7 +81,8 @@ Durable Object `PairLedger` (`PAIRS`, one instance named `ledger`), SQLite-backe
 | `sources:<0..31>` | `{<ip>: {tokens, updatedAt}, …}` — per-address miss budgets, sharded by address | ≤16 entries per row; idle entries dropped when a shard overflows |
 
 Every row carries an expiry and `sweep` honours it, so a device that registers, mints,
-and abandons leaves nothing behind once the code ages out. The sweep runs on mint, the only
+and abandons leaves nothing behind once the code ages out — in the ledger through the sweep,
+and in KV through the record's provisional expiry. The sweep runs on mint, the only
 path that creates rows, and it is bounded: one page of `SWEEP_LIMIT` (256) rows per prefix,
 resuming from a cursor row where the previous mint stopped.
 
@@ -290,10 +291,20 @@ rather than a Cloudflare 500.
 - **Rate limits outside pairing.** Registration, device-credential checks, and
   socket upgrades are unthrottled; they guard 256-bit secrets rather than a six-digit
   code, so enumeration is not the threat there.
-  - Registration is the unauthenticated write the ledger's row count tracks, bounded only by
-    the code's own lifetime: `register → pair → abandon` leaves rows for at most 300 s, and
-    successive mints reap them one bounded page at a time, so bulk registration cannot make a
-    mint cost more — only make the ledger bigger until the sweep catches up.
+  - Registration is unauthenticated and self-service, and it had two growth vectors.
+    - **KV device rows.** `POST /v1/devices` wrote `device:<id>` with no expiry and only an
+      authenticated `DELETE` reaped it, so every request added a permanent row. A record is now
+      provisional — `DEVICE_PROVISIONAL_TTL_SECONDS` — and becomes durable only where ownership
+      is proved: consuming a code, or `rotate`. Bulk registration stops at that window.
+    - **Ledger squatter rows.** `POST /v1/devices/{id}/pair` is authenticated with a credential
+      the caller minted for itself, so filling pairing codes needs no victim. `reserve` refuses a
+      code it already holds, and `requestPairCode` gives up after `MINT_ATTEMPTS = 5` collisions
+      with `503 pairing_unavailable`; an honest mint fails only if all five of its independent
+      draws land on held codes, so the failure rate is the fifth power of the occupied fraction
+      of the `10^6` space. What bounds occupancy is that a device holds one live code and the
+      sweep reaps it 300 s after expiry, so holding the space needs a re-mint per device every
+      300 s. That is the remaining risk: it is a bounded but unthrottled write, and no TTL
+      changes it. Closing it needs a registration or mint rate limit, which this does not have.
 - **Per-address budgets under address rotation.** See "What this knowingly does not
   defend" above: the miss budget is charged to the platform's `cf.connectingIp`, which a
   client cannot set but can multiply, and which the configuration described under
