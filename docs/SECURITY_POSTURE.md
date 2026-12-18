@@ -25,14 +25,19 @@ A tool that could not run is never folded into `checked-clean`.
 
 | Field | Value |
 | --- | --- |
-| Commit | `7b5bcef00bd979abe75d064ecbd7e2e5bea17581` (dirty working tree) |
-| Generated (UTC) | 2026-12-18T15:23:43Z |
+| Commit | `d688424ad258b88baa0a78f00e9835586ca1e4f5` (clean working tree) |
+| Generated (UTC) | 2026-12-18T16:31:56Z |
 | Repository | `1012905/DeepSeek-Reasonix-rs` |
 | cargo-deny | cargo-deny 0.22.3 |
 | node | v24.15.0 |
 | gh | gh version 2.104.0 (2026-11-12) |
 | Advisory database | `d1dd20e` — **fresh** |
 | Advisory database detail | 2026-12-18, 0 day(s) old |
+
+- The Commit row names the tree these bytes were generated from, not the commit carrying this file.
+- A report regenerates only from a clean tree, and committing it moves HEAD, so this row is the audited commit — its child carries the file.
+- The drift step strips this whole Run record block and compares only the Section states and Sections.
+- So a fresh run from any later commit reconciles against these verdicts without re-naming a commit.
 
 ## Section states
 
@@ -57,7 +62,7 @@ State: `checked-clean`
 - Version: cargo-deny 0.22.3; database d1dd20e (fresh).
 - Summary: `{"advisories":{"errors":0,"helps":0,"notes":2,"warnings":0},"bans":{"errors":0,"helps":0,"notes":0,"warnings":4},"licenses":{"errors":0,"helps":190,"notes":0,"warnings":6},"sources":{"errors":0,"helps":0,"notes":0,"warnings":0}}`.
 - 10 warning(s); the tool could have failed this job and did not.
-- The audited lockfile was tracked and byte-identical to the index before the run.
+- The audited lockfile was tracked and byte-identical to HEAD before the run.
 
 ### cargo-deny, shipped desktop crate
 
@@ -68,13 +73,13 @@ State: `checked-clean`
 - Version: cargo-deny 0.22.3; database d1dd20e (fresh).
 - Summary: `{"advisories":{"errors":0,"helps":0,"notes":0,"warnings":1},"bans":{"errors":0,"helps":0,"notes":0,"warnings":28},"licenses":{"errors":0,"helps":450,"notes":0,"warnings":3},"sources":{"errors":0,"helps":0,"notes":0,"warnings":0}}`.
 - 32 warning(s); the tool could have failed this job and did not.
-- The audited lockfile was tracked and byte-identical to the index before the run.
+- The audited lockfile was tracked and byte-identical to HEAD before the run.
 
 ### npm advisory audit, desktop app
 
 State: `findings(8)`
 
-- Ran `pnpm audit --json` in `gui/desktop-tauri` against `gui/desktop-tauri/pnpm-lock.yaml`.
+- Ran `pnpm 12.10.1 audit --json` in `gui/desktop-tauri` against `gui/desktop-tauri/pnpm-lock.yaml`.
 - high: 2
 - moderate: 5
 - low: 1
