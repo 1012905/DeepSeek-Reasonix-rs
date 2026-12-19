@@ -287,6 +287,7 @@ after the edit that enables it.
 - **Keep the PR diff minimal.** Only the files relevant to the PR's purpose — no stray changes from other branches.
 - **Amend, don't add commits, for review feedback** — keeps the commit history clean.
 - **A long lane commits a checkpoint after each step** — build, code, registries, ledger, gates. An agent that dies at its turn limit with uncommitted work loses the lane; one that commits per step leaves a takeover that is a diff rather than a reconstruction.
+- **A brief carries boundaries, the cadence above, and acceptance commands with their markers** — the checklist and the failures behind it are `docs/AGENT_BRIEF.md`.
 - **A dead lane is taken over in this order.** Read `git status --porcelain` before deciding what survived, keep the partial work, `git rebase --onto origin/main <old-base> <branch>` when the base moved, then land a checkpoint commit. Never open a takeover with `switch`, `checkout --`, or `clean`.
 - **Scratch goes under `Desktop/Projects/tmp/`, never `/tmp`.** `/tmp` is cleaned by the OS, and it has held the only copy of a snapshot a later step needed.
 - **Never restore a worktree file from a scratch snapshot.** A mutation harness's `cp /tmp/<file>.bak` silently discards edits made after the snapshot. Prove a tree clean by byte-comparing against the recorded state *and* by re-checking the invariant the mutation removed.
