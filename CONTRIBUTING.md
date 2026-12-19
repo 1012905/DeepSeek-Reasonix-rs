@@ -151,14 +151,15 @@ cargo xtask lint
   recorded in its own array of `xtask/port-parity-baseline.json`, and those
   arrays only shrink.
 - `release` checks that each frontend release line's version identities agree,
-  and every violation names its line. The `studio` line holds the kernel
-  `[workspace.package] version` against the versions the Tauri shell carries
-  (`tauri.conf.json`, its `Cargo.toml`, its `package.json`) and
-  `release-notes/studio/`; the `tui` line holds `TUI/rikka/Cargo.toml` against
-  `release-notes/tui/`. A line's manifest that is absent from the tree leaves no
-  line to check; once it lands, a missing note or mirror is ordinary drift. The
-  lines version independently and are never compared across. The command takes
-  no argument, and never tags a release or creates a GitHub release.
+  and every violation names its line. It takes no argument, and never tags a
+  release or creates a GitHub release.
+  - The `studio` line holds the kernel `[workspace.package] version` against the
+    versions the Tauri shell carries (`tauri.conf.json`, its `Cargo.toml`, its
+    `package.json`) and `release-notes/studio/`.
+  - The `tui` line holds `TUI/rikka/Cargo.toml` against `release-notes/tui/`.
+  - A line's manifest that is absent from the tree leaves no line to check; once
+    it lands, a missing note or mirror is ordinary drift. The lines version
+    independently and are never compared across.
 - `coverage --check` holds `reasonix-safety`, `reasonix-platform`, and
   `reasonix-ext` to the line-coverage floors in `xtask/coverage-baseline.json`.
   The instrumented report is produced by the scheduled `coverage` workflow
