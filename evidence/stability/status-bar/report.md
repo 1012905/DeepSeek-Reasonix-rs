@@ -94,6 +94,7 @@ raise any baseline).
 | Session cost — per-currency buckets, currencies not summed, unknown ≠ 0 | `src/ui/statusbar.test.ts` |
 | ≤ 1200 px collapse (speed/cache/turns hidden; context + cost kept) | `src/styles/statusbar.test.ts` |
 | Eye-toggle persistence (default on, localStorage, restored on reload) | `src/state/prefs.test.ts` |
+| Row containment: one line, inside the card border, figures unclipped in narrow cards and with long figures | `e2e/shots/statusbar-layout.shot.ts`, `src/styles/statusbar.test.ts` |
 
 ## Notes
 
@@ -101,8 +102,21 @@ raise any baseline).
   strings in the component. Reused existing keys: `composer.cache`,
   `common.context`, `common.this_session_2`,
   `composer.view_generation_speed_details`.
-- The collapse uses a viewport `@media (max-width: 1200px)` query, not the
-  `conversation` container query: the composer card itself also registers as
-  a `conversation` container and would always read narrow.
+- The collapse has two tiers. The viewport tier is a `@media (max-width:
+  1200px)` query: the card is capped at `--column` (760px), so a 1200px
+  container tier would collapse the figures on every desktop window and the
+  screen is the right key at that tier. The card tier is a
+  `@container conversation (max-width: 520px)` query on the composer card:
+  a dock-open pane leaves a wide screen with a narrow card, and below 520px
+  the full row measured two lines. Both tiers hide the same three figures
+  (speed, cache, turns) and keep context and the session cost.
+- The row is the card's last row and the card carries no bottom padding, so
+  it reserves its own clearance: `margin: 8px 13px 10px` keeps every glyph
+  inside the border and off the rounded corners (the flush layout measured
+  0px clearance and the border pixels cut the line box). It is one line:
+  `flex-wrap: nowrap` with label-first ellipsis, so long values degrade by
+  truncating labels, never figures. Guarded by
+  `e2e/shots/statusbar-layout.shot.ts` (measured boxes) and
+  `src/styles/statusbar.test.ts` (rule contract).
 - The eye button stays mounted even when the figures are hidden, so the line
   can always be restored from the composer.
