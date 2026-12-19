@@ -267,7 +267,7 @@ What the post-publish self-check attests, and what it does not:
   serve, and no read that follows a hop.
 - `versions.json` answers 404, so the retired Go client's installs cannot adopt this identifier.
 - The branch is the one the shipped binary asks: the addresses the transport prints are compared
-  against the constants lifted out of `core/crates/serve/src/updater/manifest.rs` and `index.rs`.
+  against the constants lifted out of `Core/crates/serve/src/updater/manifest.rs` and `index.rs`.
 - Not attested: that nobody wrote the branch between the capture and the probe. The merge step's
   own read-back covers the payload it published; this one covers the channel as it stood when the
   capture was taken. Neither attests to a signature, because the documents are unsigned — see the
