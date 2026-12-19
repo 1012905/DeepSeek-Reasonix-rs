@@ -58,7 +58,7 @@ temp/
 scripts/official-theme-art/out/
 scripts/official-theme-art/__pycache__/
 
-# Committed pointer at REASONIX.md; overrides a global CLAUDE.md ignore rule.
+# Committed pointer at AGENTS.md; overrides a global CLAUDE.md ignore rule.
 !/CLAUDE.md
 
 # Binary left behind when the linker cannot replace a running executable
