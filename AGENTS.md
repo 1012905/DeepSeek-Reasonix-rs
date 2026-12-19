@@ -21,45 +21,28 @@ cargo xtask deps --check
 cargo xtask lint
 ```
 
-- `cargo xtask parity --check` validates `docs/parity/LEDGER.md`: malformed rows, duplicate IDs, unknown statuses, and done/blocked/break rows without evidence. The ledger is the source of truth for rewrite progress.
+- `cargo xtask parity --check` validates `docs/parity/LEDGER.md`, and a closed row is never evidence-free: `done` owes a test name or a reproducing command, `blocked` a reason, `intentional-break` an ADR link. The ledger is the source of truth for rewrite progress.
 - `cargo xtask deps --check` enforces the crate direction graph frozen in the `## Decision` section of `docs/adr/0001-crate-layout.md`, including the forbidden reach `reasonix-studio-host -> reasonix-cli`.
-- `cargo xtask lint` is the standards ratchet over `xtask/lint-baseline.json`: recorded debt is tolerated, new debt fails. `--changed` or `--only <paths>` narrows the universe; `--update` records the current findings, and raising a recorded budget needs `--allow-widen` with a justification in the PR.
-- `cargo xtask ports` compares the controller routes mounted in `Core/crates/serve/src` against the ports the `GUI/desktop-tauri/src/port` shell drives, both directions: a host route no caller drives and a shell call site — a port verb or a raw `fetch` — that the kernel does not mount fail unless recorded in their own array of `xtask/port-parity-baseline.json`, which only shrinks.
-- `cargo xtask release` checks that each frontend release line's identities agree, and every violation names its line: the `studio` line holds the kernel `[workspace.package] version` against the versions the Tauri shell carries (`tauri.conf.json`, its `Cargo.toml`, its `package.json`) and `release-notes/studio/`; the `tui` line holds `TUI/rikka/Cargo.toml` against `release-notes/tui/`.
-  - A line's manifest that is absent from the tree leaves no line to check; once it lands, a missing note or mirror is ordinary drift. The lines version independently and are never compared across. The command takes no argument, and never tags a release or creates a GitHub release.
-- `cargo xtask coverage --check` holds `reasonix-safety`, `reasonix-platform`, and `reasonix-ext` to the line-coverage floors in `xtask/coverage-baseline.json`; the instrumented report is produced by the scheduled `coverage` workflow (`cargo llvm-cov --lcov`).
+- `cargo xtask lint` is the standards ratchet over `xtask/lint-baseline.json`: recorded debt is tolerated, new debt fails. Never hand-edit that baseline to go green; raising a recorded budget needs `--allow-widen` with a justification in the PR.
+- `cargo xtask ports` compares the controller routes mounted in `Core/crates/serve/src` against the ports the `GUI/desktop-tauri/src/port` shell drives, both directions; its `xtask/port-parity-baseline.json` array only shrinks.
+- `cargo xtask release` checks that each frontend release line's version identities agree — the `studio` line and the `tui` line, which version independently and are never compared across. It never tags a release or opens a GitHub release.
+- `cargo xtask coverage --check` holds `reasonix-safety`, `reasonix-platform`, and `reasonix-ext` to the line-coverage floors in `xtask/coverage-baseline.json`.
 - `cargo deny check` applies the dependency, license, advisory, and registry policy from `deny.toml`; the scan runs in the CI `lint` job.
 
-Rules the lint gate enforces:
-
-- `stray-file`: no leftover backup or patch file (`-e`, `.orig`, `.rej`).
-- `codeowners`: every rule names a primary and a different backup, and matches at least one file.
-- `doc-owner`: a document header's owner and backup match the matching CODEOWNERS rule; `status` is `active` or `deprecated`; `reviewed` is an ISO date.
-- `doc-prose`: a paragraph or list item stays within 500 display columns; a CJK character counts as two.
-- `doc-language`: English is the maintained language; only the three onboarding pages keep a Chinese copy.
-- `release-note`: group headings, a reference per change, one summary paragraph.
-- `css-size`, `css-important`: the recorded stylesheet budgets hold, and no `!important` declaration lands.
-- `wire-parity`: each declared kernel-to-desktop pair is compared both directions; a field one side sends and the other cannot read fails, and so does one it reads that nothing sends.
-- `instruction-budget`: the root instruction file stays under its recorded byte budget, and `## Gates` and `## Sensitive areas` start above the byte the harness truncates at — a silently dropped tail is a false control.
+How each ratchet narrows and what it reads — `--changed` / `--only` / `--update`, the port-baseline array, the manifests each release line holds, the workflow that produces the coverage report, and every lint rule name the gate enforces — is `CONTRIBUTING.md` §Quality gates and §Lint rules.
 
 A green gate and a merge verdict are different readings of the same run, and both are read wrong: `mergeable_state`, which endpoint reports which contexts, and how the required set is changed are recorded in `docs/CI_MERGEABILITY_RUNBOOK.md`.
 
 ### Build buckets and disk
 
-Every local build points `CARGO_TARGET_DIR` at a bucket under `%TEMP%`:
-`rt-shared` is the main bucket, and `rt-shared-b` / `rt-shared-c` exist only
-while two or more Rust-heavy lanes compile at the same time. Three buckets is
-the ceiling; a fourth means the lanes serialize instead. No `target/` directory
-ever lives inside a worktree, and the frontend toolchain (pnpm, vite, vitest)
-gets no bucket at all.
-
-A bucket stays at or under 25 GB. `[profile.dev]` and `[profile.test]` set
-`debug = 0` in the root manifest for this reason; when a panic stack needs line
-numbers for one run, pass `-Cdebuginfo=1` through `RUSTFLAGS` for that run
-rather than re-enabling debug info for everyone.
-
-The measurement procedure — sizing a run, the three numbers recorded per wave,
-and the free-space floor — is `CONTRIBUTING.md` §Build buckets and disk.
+Every local build points `CARGO_TARGET_DIR` at a bucket under `%TEMP%`, never at a
+`target/` directory inside a worktree; the frontend toolchain gets no bucket at
+all. `[profile.dev]` and `[profile.test]` set `debug = 0` in the root manifest to
+hold a bucket under 25 GB — when a panic stack needs line numbers, pass
+`-Cdebuginfo=1` through `RUSTFLAGS` for that run rather than re-enabling debug
+info for everyone. Naming, the three-bucket ceiling, `CARGO_INCREMENTAL=0`, the
+per-wave numbers, and the free-space floor are `CONTRIBUTING.md` §Build buckets
+and disk.
 
 ## Sensitive areas
 

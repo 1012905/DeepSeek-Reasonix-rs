@@ -134,11 +134,56 @@ cargo xtask lint
 ```
 
 - `parity --check` validates `docs/parity/LEDGER.md`; the ledger is the source
-  of truth for what the Rust kernel actually does.
+  of truth for what the Rust kernel actually does. It rejects malformed rows,
+  duplicate IDs, unknown statuses, and any `done`, `blocked`, or
+  `intentional-break` row that carries no evidence, reason, or ADR link.
 - `deps --check` enforces the crate direction graph above.
 - `lint` is a ratchet over `xtask/lint-baseline.json`: recorded debt is
-  tolerated, new debt fails. `--update` records the current findings; raising
-  a recorded budget needs `--allow-widen` with a justification in the PR.
+  tolerated, new debt fails. `--changed` or `--only <paths>` narrows the
+  universe of files it judges; `--update` records the current findings into the
+  baseline. Raising a recorded budget needs `--allow-widen` with a justification
+  in the PR — a baseline edit that goes unnoticed turns the ratchet into a
+  record of today's debt rather than a ceiling on tomorrow's.
+- `ports` compares the controller routes mounted in `Core/crates/serve/src`
+  against the ports the `GUI/desktop-tauri/src/port` shell drives, both
+  directions: a host route no caller drives fails, and so does a shell call site
+  — a port verb or a raw `fetch` — that the kernel does not mount. Each side is
+  recorded in its own array of `xtask/port-parity-baseline.json`, and those
+  arrays only shrink.
+- `release` checks that each frontend release line's version identities agree,
+  and every violation names its line. The `studio` line holds the kernel
+  `[workspace.package] version` against the versions the Tauri shell carries
+  (`tauri.conf.json`, its `Cargo.toml`, its `package.json`) and
+  `release-notes/studio/`; the `tui` line holds `TUI/rikka/Cargo.toml` against
+  `release-notes/tui/`. A line's manifest that is absent from the tree leaves no
+  line to check; once it lands, a missing note or mirror is ordinary drift. The
+  lines version independently and are never compared across. The command takes
+  no argument, and never tags a release or creates a GitHub release.
+- `coverage --check` holds `reasonix-safety`, `reasonix-platform`, and
+  `reasonix-ext` to the line-coverage floors in `xtask/coverage-baseline.json`.
+  The instrumented report is produced by the scheduled `coverage` workflow
+  (`cargo llvm-cov --lcov`), not by this command.
+- `cargo deny check` applies the dependency, license, advisory, and registry
+  policy from `deny.toml`; the scan runs in the CI `lint` job.
+
+### Lint rules
+
+These are the rules `cargo xtask lint` enforces. The recorded budgets live in
+`xtask/lint-baseline.json`; the rule implementations live in
+`xtask/src/lint/rules.rs`.
+
+| Rule | What it holds |
+| --- | --- |
+| `stray-file` | No leftover backup or patch file (`-e`, `.orig`, `.rej`). |
+| `codeowners` | Every rule names a primary and a different backup, and matches at least one file. |
+| `doc-owner` | A document header's owner and backup match the matching CODEOWNERS rule; `status` is `active` or `deprecated`; `reviewed` is an ISO date. |
+| `doc-prose` | A paragraph or list item stays within 500 display columns; a CJK character counts as two. |
+| `doc-language` | English is the maintained language; only the three onboarding pages keep a Chinese copy. |
+| `release-note` | Group headings, a reference per change, one summary paragraph. |
+| `css-size`, `css-important` | The recorded stylesheet budgets hold, and no `!important` declaration lands. |
+| `wire-parity` | Each declared kernel-to-desktop pair is compared both directions; a field one side sends and the other cannot read fails, and so does one it reads that nothing sends. |
+| `instruction-budget` | The root instruction file stays under its recorded byte budget, and `## Gates` and `## Sensitive areas` start above the byte the harness truncates at — a silently dropped tail is a false control. |
+| `file-size`, `function-size`, `complexity`, `commented-code` | The size and complexity budgets recorded in the baseline. |
 
 ### Isolated dev environment
 
