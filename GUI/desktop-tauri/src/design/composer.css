@@ -195,20 +195,30 @@
 
 /* Composer status bar: a thin secondary-grey line of runtime readings under the
  * input. It sits as its own row, so its presence never changes the textarea's
- * width; the textarea already fills the card's width and this row adds none. */
+ * width; the textarea already fills the card's width and this row adds none.
+ * It is the card's last row and the card carries no bottom padding of its own,
+ * so the row reserves its own clearance: 10px below and 13px at the sides keep
+ * every glyph inside the border, off the rounded corners, and the row stays on
+ * a single line — a wrapped second line had no space reserved for it and read
+ * as half out of the card. */
 .compose .statusbar {
-  display: flex; align-items: center; gap: 7px 9px; flex-wrap: wrap;
-  margin: 8px 1px 0; padding: 0 1px;
+  display: flex; align-items: center; gap: 7px 9px; flex-wrap: nowrap;
+  min-width: 0; overflow: hidden;
+  margin: 8px 13px 10px; padding: 0;
   color: var(--faint); font: var(--w-reg) var(--fs-meta) var(--ui);
   white-space: nowrap; -webkit-user-select: none; user-select: none;
 }
-.statusbar .sb-sep { color: var(--hair); }
-.statusbar > span { display: inline-flex; align-items: baseline; gap: 5px; }
+.statusbar .sb-sep { flex: none; color: var(--hair); }
+.statusbar > span { display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; }
+/* Long values degrade by squeezing the label to an ellipsis, never the figure:
+ * each number keeps its full width, so a reading is never cut in half. */
+.statusbar > span:not(.sb-sep) > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .statusbar b {
+  flex: none;
   color: var(--muted); font: var(--w-med) var(--fs-meta) var(--mono);
   font-variant-numeric: tabular-nums;
 }
-.statusbar .sb-speed .u { color: var(--faint); margin-left: 1px; }
+.statusbar .sb-speed .u { flex: none; color: var(--faint); margin-left: 1px; }
 .statusbar .sb-eye {
   flex: none; margin-left: auto; display: inline-flex; align-items: center;
   border: 0; padding: 2px; background: transparent; color: var(--faint);
@@ -220,8 +230,18 @@
 /* Below a 1200px viewport only the context fill and the session cost stay on
  * the line; the throughput, cache and turn figures hide here but keep their
  * tooltips and the overview panels as their details path. A viewport media
- * query measures the screen rather than the composer card, which also acts as
- * a `conversation` container and would always read narrow. */
+ * query measures the screen, which is the right key for this tier: the card
+ * never reaches 1200px (it is capped by --column), so a container query here
+ * would collapse the figures on every desktop window. */
 @media (max-width: 1200px) {
+  .statusbar .sb-speed, .statusbar .sb-cache, .statusbar .sb-turns { display: none; }
+}
+/* The viewport tier cannot see that a dock-open pane leaves a wide screen with
+ * a far narrower card. The same three figures hide keyed to the card itself,
+ * below the width where the widest figures the row can be handed (a five-digit
+ * rate, two currency buckets) still measured one line with the labels squeezed.
+ * 520px stays under the card's normal 760px, so a closed dock never reads
+ * narrow. */
+@container conversation (max-width: 520px) {
   .statusbar .sb-speed, .statusbar .sb-cache, .statusbar .sb-turns { display: none; }
 }

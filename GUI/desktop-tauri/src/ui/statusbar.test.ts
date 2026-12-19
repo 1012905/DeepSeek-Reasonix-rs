@@ -189,3 +189,78 @@ describe("the status bar component", () => {
     expect(wrapper.find("button.sb-eye").exists()).toBe(true);
   });
 });
+
+// The photographed row was read as "clipped" because it touched the card's
+// border. The layout guard for that lives in e2e/shots/statusbar-layout.shot.ts
+// (jsdom has no layout to measure); what this layer guards is that the widest
+// figures the row can be handed still render whole, and that "degrade by
+// truncation" never means dropping a currency bucket or turning an unknown
+// reading into a 0.
+describe("the status bar row with deliberately long figures", () => {
+  const longStatus = (over: Partial<SessionStatus> = {}) =>
+    status({
+      used: 24160,
+      window: 128000,
+      cacheHit: 90,
+      cacheMiss: 10,
+      ...over,
+    });
+
+  const mountWith = (props: {
+    status: SessionStatus;
+    running?: boolean;
+    traj?: TrajRow[];
+    samples?: Sample[];
+  }) => {
+    const wrapper = mount(StatusBar, {
+      props: {
+        status: props.status,
+        running: props.running ?? false,
+        traj: props.traj ?? [],
+        samples: props.samples ?? [],
+      },
+    });
+    mounted.push(wrapper);
+    return wrapper;
+  };
+
+  it("renders a five-digit live rate whole", () => {
+    const now = Date.now();
+    const spy = vi.spyOn(Date, "now").mockReturnValue(now);
+    // A 4000 ms window holding two samples a second apart: 12345.6 tok/s.
+    const samples = [
+      { t: now - 1000, n: 6172.8 },
+      { t: now - 500, n: 6172.8 },
+    ];
+    const wrapper = mountWith({ status: longStatus(), running: true, samples });
+    expect(wrapper.get(".sb-speed b").text()).toBe("12345.6");
+    spy.mockRestore();
+  });
+
+  it("keeps both currency buckets side by side and never prints their sum", () => {
+    const u = usage({
+      originalTotals: [
+        { amount: "1234.56", currency: "CNY" },
+        { amount: "9876.54", currency: "USD" },
+      ],
+    });
+    const wrapper = mountWith({ status: longStatus({ sessionUsage: u }) });
+    const cost = wrapper.get(".sb-cost b").text();
+    expect(cost).toContain("1,234.56");
+    expect(cost).toContain("9,876.54");
+    expect(cost).not.toContain("11,111.10");
+    expect(cost).not.toContain("11111.10");
+  });
+
+  it("renders the unknown cost as an em dash, never a zero", () => {
+    const wrapper = mountWith({ status: longStatus({ sessionUsage: usage({ requests: 3 }) }) });
+    expect(wrapper.get(".sb-cost b").text()).toBe("—");
+    expect(wrapper.text()).not.toMatch(/本会话\s*0/);
+  });
+
+  it("renders a five-digit turn count whole", () => {
+    const traj = Array.from({ length: 12345 }, () => row("turn_started"));
+    const wrapper = mountWith({ status: longStatus(), traj });
+    expect(wrapper.get(".sb-turns b").text()).toBe("12345");
+  });
+});
