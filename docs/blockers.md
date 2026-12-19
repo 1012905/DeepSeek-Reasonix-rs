@@ -579,7 +579,7 @@ reviewed: 2026-12-15
   `Agent type 'general-purpose' is disabled via disallowedTools configuration.`，
   `Explore` 与无类型调用同样被拒。据此认定本机不支持子 Agent，波次 2–5 串行。
 - **修法 / 现状**：该结论**已不成立**。当前主机实测支持最多 **8 路并行子 Agent**，
-  波次 2–5 的模块级任务确实是并行派发的。串行降级记录作废，`agents.md` 的
+  波次 2–5 的模块级任务确实是并行派发的。串行降级记录作废，`docs/LANE_OWNERSHIP.md` 的
   并行度表改为实际值。
 - **遗留**：并行可用性受 B7 的 DNS 不稳定影响 —— 能并行，但会因解析失败而重试。
 

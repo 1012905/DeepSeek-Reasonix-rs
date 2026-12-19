@@ -115,8 +115,8 @@ Each step is one PR, gates green before merge, no `--admin`, no empty commits.
    - No surviving file may point at a deleted path.
    - `git ls-files '*.go'` must read 0
    in the merge commit.
-6. **G6 — standing docs.** Rewrite `REASONIX.md` for the Rust layout and the
-   Rust gates, update `docs/agents.md` file ownership, and refresh
+6. **G6 — standing docs.** Rewrite root `AGENTS.md` for the Rust layout and the
+   Rust gates, update `docs/LANE_OWNERSHIP.md` file ownership, and refresh
    `docs/parity/TRIAGE.md` counts.
 
 ## Verification
