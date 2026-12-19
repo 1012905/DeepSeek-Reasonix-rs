@@ -130,3 +130,22 @@ mistake a mechanic for an answer:
   `TUI/rikka/AGENTS.md` says.
 - The GitHub Support ticket for §3.7, which is the only thing that ends `pull_request_target`
   being inert.
+
+## 7. Evidence claims that went wrong on this repository
+
+The standing instructions state four evidence rules. The measurements behind
+them live here, because an incident belongs with the runbook that reads it and
+not in a file loaded every turn.
+
+| Rule | What it guards | How it was measured wrong here |
+| --- | --- | --- |
+| A guard runs on the change class it guards | A changed-path filter must include the files its pin protects. | The RFC 7693 vectors were absent from the release job's test step (#486), and the `scripts` filter excluded `ci.yml`, `deploy-remote.yml` and `workers/` (#487). `scripts/ci-automation.test.mjs` holds the filters, so a new or moved pin names the path list that makes it run. |
+| A verdict needs a positive marker | Evidence is a `test result:` line, `${PIPESTATUS[0]}`, and `actions/runs/<id>` reporting `status == completed` with a conclusion. | A truncated log tail, an empty `gh pr checks` body, a job whose `steps` array is empty, and a completion notice that arrived while the process was still running were each read as a pass. A leg that consumes a download now pins the declared size and a digest before it verifies anything (#488). |
+| Evidence names its range | A review or a restatement must be shown to cover the commit it describes. | A merged docs PR was reported as adding a Rust `--bundle-tui` argument, and its commit touched no `.rs` file (#479). Show the range contains the commit with `git merge-base --is-ancestor <sha> HEAD`, and show the change itself with `git show --name-only <sha>`. |
+| A test does not earn an artifact | A committed fixture carries the minimum derived bytes, never a build product. | A lane proposed a `.gitignore` negation to commit a 502 KB published installer. The accepted fixture is the published `.minisign` sidecar plus the 64-byte digest (#483, closed by #484, #486 and #488). A live-asset leg downloads at run time inside CI and states what it proves without claiming the artifact is safe. |
+
+One note on the last rule's range check: this repository squash-merges, so
+`git merge-base --is-ancestor origin/<lane> origin/main` reports false for a
+lane that did land. That command proves a commit is in the current checkout's
+history, which is what §7's third row needs. It never proves a branch was
+merged, and a lane that read it that way nearly discarded a reusable worktree.

@@ -2,7 +2,7 @@
 owner: @SivanCola
 backup: @esengine
 status: active
-reviewed: 2026-12-04
+reviewed: 2026-12-20
 ---
 
 # Go tree removal plan
@@ -74,6 +74,24 @@ Two capabilities do stop being possible and are recorded rather than hidden:
 publishing the Go SDK, and redeploying the Go cloud workers. The workers
 themselves are TypeScript; the Go binaries they once shipped are gone with the
 tree, and a redeploy needs the tree restored from history.
+
+### What the retired rules leave behind
+
+The table above carries one row per rule. These are the facts that outlive it,
+recorded here so no reader has to re-derive them, and so the standing
+instructions can point at this page instead of restating the disposition.
+
+| Retired rule | What remains true, and where it is enforced |
+|---|---|
+| `file-size`, `function-size`, `complexity` | These three are **not** unguarded: all of them are live `cargo xtask lint` rules — `file-size` in `xtask/src/lint/rules.rs:220`, `function-size` and `complexity` in `xtask/src/lint/rust.rs:243,254` — over the budgets in `xtask/lint-baseline.json`. Any earlier note calling them retired with the Go tree described the Go linter, not the Rust ratchet. |
+| `struct-state` | No Rust field-count counterpart exists. The discipline survives by review: group a guarded type's fields by lifetime into a named sub-state rather than adding one more independent `bool`. |
+| `error-text` | The convention stands — classify by typed identity, never by message text — but no Rust lint scans for string matching on an error. Review-held, and stated as a standing rule in `AGENTS.md`. |
+| `refusal-path` | The identity still has to cross the wire; it is now carried by typed refusal identities in `reasonix-tools`, `reasonix-serve`, `reasonix-provider` and `reasonix-acp`, pinned by Rust-side typed-code tests. |
+| `orphan` | Partly covered by the compiler's unused warnings and clippy `dead_code`. No declaration-orphan gate exists. |
+| `window-state` | The window machine lives in `reasonix-agent::window`. No Rust gate fences reads of it outside its owner; review-held. |
+| import layering, layer-order | Replaced by `cargo xtask deps --check` over the crate graph in `docs/adr/0001-crate-layout.md`. |
+| import ordering | Unguarded. rustfmt enforces no import order within a block. |
+| Comment and header prose rules (`essay`, `banner`, `marker`, `narrative`) | `commented-code` is live in the Rust lint (`xtask/src/lint/rust.rs:114`). The rest are review-held under the comment conventions in `AGENTS.md` §Comments. |
 
 ## Execution order
 

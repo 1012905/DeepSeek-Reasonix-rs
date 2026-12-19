@@ -2,7 +2,7 @@
 owner: @SivanCola
 backup: @esengine
 status: active
-reviewed: 2026-12-06
+reviewed: 2026-12-20
 ---
 
 # Reasonix Engineering Spec
@@ -1045,6 +1045,85 @@ looking parallel-shaped is not evidence that splitting it is cheaper.
 Not yet measured, and deliberately not faked: rework-after-handoff needs
 mutation ordering across a whole run, which belongs to the harness driving the
 arms rather than the instrument recording one.
+
+### 3.18 Trust domain: what the host can observe and protect
+
+Three sets are kept apart because conflating them turns a performance number
+into a security claim.
+
+| Set | Definition |
+| --- | --- |
+| **VerificationRelevant** | State that can change whether a delivery claim holds. |
+| **Observable** | State the host can reconcile after an action, so it can say what that action did. |
+| **HostProtected** | State a capability or sandbox boundary makes unwritable. |
+
+The invariant is `Writable ∩ VerificationRelevant ⊆ Observable ∪ HostProtected`.
+Any state that can both be modified by an action and influence the delivery
+claim must either be observable by the host or protected from modification by
+host-enforced boundaries. An incomplete observation never establishes scope.
+
+Effects and state answer different questions and never stand in for each other.
+Observation proves what an action did; verification proves what the resulting
+state satisfies. A mutation is settled only by observation, never by a check
+that ran afterwards. Which rows of this model are ported on which platform is
+recorded in `docs/parity/LEDGER.md`; this document states no coverage claim the
+ledger does not back.
+
+#### 3.18.1 Observable today
+
+The bounds below describe what the host can actually observe today. This is not
+a restatement of the invariant, and moving a number here must not move the
+promise.
+
+| Boundary | What it costs |
+| --- | --- |
+| Workspace walk | Covers the workspace and every granted extra root recursively, skipping VCS store directories. Reports `complete` only below 50k files in total; over that, or past a walk error, it establishes nothing and the mutation stays unproven. |
+| Symlinks | Recorded by `lstat`, so a write through one lands outside what the walk compares. Confining the resolved target is the sandbox's job. |
+| Sandbox write confinement | Writes are confined to the workspace, the configured extras, the session temp, and the toolchain caches on macOS and Linux. |
+| Windows token | A user-enabled write-restricted token bounds the *creation* of files (create, append, overwrite, `mkdir`, HKCU writes, global git config, writes through links). Deleting or renaming an existing file is not bounded there; with the setting off, nothing the host enforces bounds `Writable`. |
+| Toolchain caches | Caches a command may write can be poisoned for the user's later unsandboxed builds, on every platform. |
+| Governed host authority | A named set: ssh-agent, docker, podman. DBus, Wayland, X11, gpg-agent, keyrings, and arbitrary sockets stay reachable, so the claim is "these endpoints are governed", never "host IPC is isolated". |
+
+`stateEpoch` tracks host-observed mutations, not an exact filesystem snapshot;
+unobserved external writers are a gap shared by the whole verification model.
+A captured criterion may be superseded only by authority outside
+execution-mutable state: the current workspace, its tests, and the agent itself
+cannot authorize supersession.
+
+Two gaps follow, and they are open rather than decided. Closing either means
+widening observation or narrowing writability — never widening what a check is
+taken to prove.
+
+- A build that reads `.git` makes VCS state VerificationRelevant while the walk
+  skips it.
+- On Windows, a symlink out of the workspace is neither observed nor protected.
+
+#### 3.18.2 Sandbox dimensions
+
+`HostProtected` refines into three independent protection dimensions. Their
+separation is empirical: measured bypasses showed that protection on one
+dimension cannot be assumed to imply protection on another.
+
+| Dimension | Question it answers | Expressed by |
+| --- | --- | --- |
+| **Integrity** | What host state may be mutated. | Write roots. |
+| **Confidentiality** | What host information may be observed. | Read roots. |
+| **Authority** | What host capabilities may be exercised without possessing their secrets. | The governed host-authority set. |
+
+`ReadOnly` is an Integrity property only; it makes no Confidentiality or
+Authority claim. Network transport and host authority are independent even when
+a backend primitive conflates them: filesystem visibility is not authority, and
+possession is not authority.
+
+A protection claim exists only where a backend has a demonstrated enforcement
+primitive for that dimension. Unsupported dimensions stay explicitly
+unsupported, because a claim that outruns its enforcement is worse than an
+absent one — it is believed.
+
+The sandbox seam (`reasonix-safety::sandbox::Spec`) carries write roots,
+network, egress route, session temp, and the OS backend. A spec asking for
+enforcement with no backend wired stays refused by the caller: fail-closed,
+never a silent unconfined run.
 
 ## 4. Data Types (`internal/contract/provider`)
 
