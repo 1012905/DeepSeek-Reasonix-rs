@@ -300,6 +300,7 @@ fn parse_signature(text: &[u8]) -> Result<ParsedSignature, VerifyError> {
 mod tests {
     use super::*;
     use ring::signature::{Ed25519KeyPair, KeyPair};
+    use std::path::{Path, PathBuf};
 
     /// Published Studio release signatures, byte-for-byte as GitHub serves them.
     /// Provenance, one line each; all three were accepted under the embedded
@@ -720,6 +721,72 @@ mod tests {
     fn published() -> (PublicKey, ParsedSignature) {
         prepare(EMBEDDED_PUBLIC_KEY, PUBLISHED_SIG)
             .expect("the published sidecar parses and carries the embedded key id")
+    }
+
+    /// The env the live CI leg fills in, each naming one downloaded file. An unset
+    /// name is a leg that fetched nothing, so it fails rather than skipping.
+    const LIVE_ARTIFACT: &str = "REASONIX_LIVE_ARTIFACT";
+    const LIVE_SIDECAR: &str = "REASONIX_LIVE_SIDECAR";
+    const LIVE_FIXTURE: &str = "REASONIX_LIVE_FIXTURE_ARTIFACT";
+
+    /// The shipped verifier against the bytes and the sidecar GitHub publishes today,
+    /// as one pair: the same public call the install path makes, with the artifact it
+    /// binds read from a live download instead of a committed digest.
+    ///
+    /// What this accepts is a published signature over published bytes. It is not a
+    /// claim that those bytes are safe to run, and nothing here inspects them.
+    #[test]
+    #[ignore = "consumes a live download; run as `cargo test -p reasonix-serve --lib -- --ignored live_published`"]
+    fn the_shipped_verifier_accepts_a_live_published_sidecar() {
+        let (artifact_path, artifact) = live_pair(LIVE_ARTIFACT);
+        let (_sidecar_path, sidecar) = live_pair(LIVE_SIDECAR);
+        let attested = attested_name(&artifact_path);
+        verify_with_file(EMBEDDED_PUBLIC_KEY, &artifact, &sidecar, attested).unwrap_or_else(|err| {
+            panic!("{attested}: the shipped verifier refused a signature GitHub published over bytes GitHub published: {err}")
+        });
+    }
+
+    /// The committed prehash's provenance, against the published file it claims to be
+    /// the digest of. No gate had run the `b2sum -l 512` the note beside that fixture
+    /// cites, and a typed digest and a released one reach every other test here alike.
+    #[test]
+    #[ignore = "consumes a live download; run in the same CI leg as the live published sidecar test"]
+    fn the_committed_prehash_fixture_matches_the_live_published_bytes() {
+        let (path, bytes) = live_pair(LIVE_FIXTURE);
+        assert_eq!(
+            attested_name(&path),
+            PUBLISHED_ARTIFACT,
+            "the live download is not the asset the committed digest names"
+        );
+        assert_eq!(
+            blake2b_512(&bytes),
+            published_sc(),
+            "{PUBLISHED_ARTIFACT}: the committed prehash is not this published file's digest"
+        );
+    }
+
+    /// A path the live leg was told about, and the bytes under it. An empty file is
+    /// refused here; a truncated one is refused by the caller that hashes it, because
+    /// a `4445` leg signs the whole download.
+    fn live_pair(var: &str) -> (PathBuf, Vec<u8>) {
+        let path = PathBuf::from(std::env::var_os(var).unwrap_or_else(|| {
+            panic!(
+                "{var} is unset: this leg proves nothing without the download CI was told to fetch"
+            )
+        }));
+        let bytes =
+            std::fs::read(&path).unwrap_or_else(|err| panic!("read {var} at {path:?}: {err}"));
+        assert!(!bytes.is_empty(), "{var} names an empty file: {path:?}");
+        (path, bytes)
+    }
+
+    /// The name the install path binds to: `artifact_name` takes it from the catalog
+    /// URL, and the leg saves each download under that same basename.
+    fn attested_name(path: &Path) -> &str {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| panic!("the live download has no usable basename: {path:?}"))
     }
 
     /// `sc` as bytes. A fixture that is not 64 bytes of hex fails here rather than
