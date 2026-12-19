@@ -32,6 +32,21 @@
 /docs/design/                             @esengine @SivanCola
 /release-notes/                           @esengine @SivanCola
 
+# Roots the product-tree restructure left in place (docs/adr/0002). Each rule
+# carries the pair the documents already inside that root name, so no root is
+# owned by the default rule alone.
+/.cargo/                                  @esengine @SivanCola
+/.githooks/                               @esengine @SivanCola
+/.github/                                 @esengine @SivanCola
+/.reasonix/                               @esengine @SivanCola
+/evidence/                                @esengine @SivanCola
+/integrations/                            @esengine @SivanCola
+/npm/                                     @esengine @SivanCola
+/scripts/                                 @esengine @SivanCola
+/tests/                                   @esengine @SivanCola
+/workers/                                 @esengine @SivanCola
+/xtask/                                   @esengine @SivanCola
+
 # Release signing: provider policy, its contract and the workflow that uses it.
 /.github/workflows/studio-certum-signing-smoke.yml @esengine @SivanCola
 /scripts/install-smoke.ps1                @esengine @SivanCola

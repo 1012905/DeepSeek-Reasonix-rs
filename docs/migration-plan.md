@@ -11,7 +11,7 @@ reviewed: 2026-11-17
 Go 内核继续作为后端；原 Electron/React 应用作为功能验收基准。
 
 塑造本计划的裁决在 `decisions.md`；实时状态在 `migration-state.md`；阻塞在
-`blockers.md`；子 Agent 分工在 `agents.md`。
+`blockers.md`；子 Agent 分工在 `LANE_OWNERSHIP.md`。
 
 ## 交付物与验收口径
 
