@@ -8,6 +8,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod blake2b;
 pub mod diff;
 pub mod diff_build;
 pub mod envvars;
