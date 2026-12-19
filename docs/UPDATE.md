@@ -2,7 +2,7 @@
 owner: @SivanCola
 backup: @esengine
 status: active
-reviewed: 2026-12-18
+reviewed: 2026-12-19
 ---
 
 # Auto-update
@@ -73,9 +73,20 @@ Both addresses are compiled in as constants (`CATALOG_URL`, `INDEX_URL`): a buil
 asks exactly the address it was built against, and nothing at runtime redirects
 it elsewhere.
 
-An index the client cannot read — no such document yet, an unreachable host, a body
-that will not parse — is no failure: the panel falls back to the rows the channel
-manifest alone can state, the running build and the build the channel points at.
+The index read answers three ways, because a failure and an absence are different facts
+and only one of them licenses an install. An index the channel does not carry — the
+origin answered `404` — is an absence, and an absence is as much knowledge as an empty
+withdrawal list: the panel states the rows the channel manifest alone can prove, the
+running build and the build the channel points at.
+
+An unreachable host or a body that will not parse is not an absence. Unless this process
+already read the document and holds it inside `INDEX_STALE_AFTER`, the read establishes
+only that it failed, and whether the release was pulled stays open.
+
+A move named against that release is therefore refused rather than installed on the
+assumption that it is still listed, and the hub reports the read as unconfirmed under
+`update.withdrawal_unconfirmed`. That identity claims nothing about the publisher's
+intent: it is this machine's read that failed, not the release that was taken back.
 
 A readable index overrides the channel pointer for `latest`, so a release the
 publisher has not recorded, or has pulled, is never offered as the newest build.
@@ -186,16 +197,27 @@ than ship an unverifiable artifact.
 - A named target resolves through the index to **that release's own**
   `latest.json`, which never moves, so a rollback earns every digest and
   signature check a forward update does. Only the build the channel manifest
-  published resolves without an index row; a release in neither document is
+  published resolves without an index row, and only once the index has answered as
+  a document or as absent; a release a read index names in neither of its lists is
   refused as `update.not_published`.
 - That per-version `latest.json` is therefore reachable only through an index the
   client can read — it is no fallback for a build whose channel address has
   moved. The one grace a failed read gets is an in-process copy of a document
-  this process already read, held for the 600 s `CATALOG_TTL` and gone at the
-  next launch.
+  this process already read, held for the 900 s `INDEX_STALE_AFTER` and gone at
+  the next launch; past that bound the read is answered as unconfirmed rather
+  than granted.
+- The 900 s figure is `CATALOG_TTL`'s 600 s plus the 300 s `raw.githubusercontent`
+  edge cache a published write has to clear. The oldest copy the bound admits is
+  therefore one a healthy read already hands back, so admitting it costs no
+  freshness the channel does not already give up; admitting an older copy would be
+  installing a build on a guess about a document nobody has re-read.
 - A release the index marks withdrawn is refused twice: at `/update/install`
   before any byte is downloaded, and again by the resolution step so the
   pipeline cannot be raced past it.
+- An index that answered nothing refuses the same move under its own identity, and
+  the two are kept apart because the claims differ: `409 update.withdrawn` is the
+  publisher's decision, which no retry undoes, while `503 update.withdrawal_unconfirmed`
+  is a condition of this machine's read, which a later attempt can clear.
 - Staging, the backup copy, and install slots live under an `updates/`
   directory beside the application the shell states; the updater never writes
   to the old `~/.reasonix` location.
@@ -253,7 +275,7 @@ routes from `GUI/desktop-tauri/src/port/sse.ts`.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/studio/versions` | Version hub: the running build, the hold and whether it is stale, `latest`, whether a newer build exists, the published history, and a withdrawal of the running build. The hub answers fresh on every call — the hold is read per request, never from a cached copy — while the two documents behind it are cached upstream with their own `ETag` (`If-None-Match`) for their TTL. |
+| GET | `/studio/versions` | Version hub: the running build, the hold and whether it is stale, `latest`, whether a newer build exists, the published history, and a withdrawal of the running build; when the index answered nothing, `err` and `errCode` carry `update.withdrawal_unconfirmed` rather than the withdrawal list staying silently empty. The hub answers fresh on every call — the hold is read per request, never from a cached copy — while the two documents behind it are cached upstream with their own `ETag` (`If-None-Match`) for their TTL. |
 | GET | `/studio/versions/{version}/notes` | Release notes for one published version: the index names each release's own notes asset, so a history row reads the notes it published. |
 | POST | `/studio/pin` | Hold this machine on a release, or release the hold with an empty `version`. Answers `204`. Body `{version}`. |
 | GET | `/studio/update-mode` | What this machine does about a newer release on its own: `{mode}` read from the user config alone, so a machine with no choice stored still answers. |
@@ -282,10 +304,20 @@ The update family is:
 - A config that needs repairing is refused as `config.unparsed` with its `path`,
   the same identity every other config write uses for that condition.
 
-The index read adds four: `update.withdrawn` when the publisher pulled the named release,
-`update.not_published` when no document names it, `update.manifest_mismatch`
-when its row's manifest describes another release, and `update.hold_refused`
-when a move cannot write the hold that has to travel with it.
+The index read adds five:
+
+- `update.withdrawn` when the publisher pulled the named release, and
+  `update.withdrawal_unconfirmed` when the index answered nothing for it — no document
+  read now and no copy held inside `INDEX_STALE_AFTER` — so the move is refused without
+  any claim that the release was pulled.
+- `update.not_published` when an index that did answer names the release in neither of
+  its lists and the channel does not point at it, and `update.manifest_mismatch` when
+  its row's manifest describes another release.
+- `update.hold_refused` when a move cannot write the hold that has to travel with it.
+
+Where the channel manifest cannot be read either, the failure stays the transport one
+it already was: an unreachable channel and a silent index are one condition, and the
+advice for a channel nobody can reach is not a withdrawal question.
 
 ## Release pipeline
 
