@@ -14,12 +14,17 @@ export const SOURCE_MISS_BUDGET = 30;
 export const SOURCE_MISS_REFILL_PER_SECOND = 0.1;
 export const MISS_GLOBAL_BUDGET = 120;
 export const MISS_GLOBAL_REFILL_PER_SECOND = 4;
+/** The backstop banks debt down to `-MISS_GLOBAL_BUDGET`, worth `ceil(121 / 4)` = 31 s at its
+ *  refill. The wait is published capped here so a page is never told to sleep longer than the
+ *  debt can actually cost, and the debt floor is what keeps recovery after a flood finite. */
+export const GLOBAL_RETRY_AFTER_CAP_SECONDS = 30;
 
 /** Buckets are sharded into 32 rows of 16 (the 512 a single row used to hold) because
  *  the synchronous DO KV API has no partial-row read: one row for every address made
- *  each redemption fetch and re-write the whole ~25 KB table. Shard cost is flat. */
-const SOURCE_SHARDS = 32;
-const SOURCE_SHARD_MAX = 16;
+ *  each redemption fetch and re-write the whole ~25 KB table. Shard cost is flat.
+ *  Exported so the bound the suite asserts is this layout's, not a number it repeats. */
+export const SOURCE_SHARDS = 32;
+export const SOURCE_SHARD_MAX = 16;
 const SOURCE_IDLE_MILLISECONDS = 600_000;
 /** Rows a single mint may list per prefix; past it a cursor resumes on the next mint. */
 export const SWEEP_LIMIT = 256;
@@ -83,19 +88,78 @@ function ownerKey(deviceId: string): string {
 
 const BUDGET_KEY = "budget";
 
-function tokensAt(row: BudgetRow | undefined, capacity: number, perSecond: number, now: number): number {
-  const base = row ?? { tokens: capacity, updatedAt: now };
-  const elapsed = Math.max(0, now - base.updatedAt) / 1000;
-  return Math.min(capacity, base.tokens + elapsed * perSecond);
+/** Shared by every reader that decides whether a stored number is usable: a row whose counter
+ *  is not finite either throws or writes that non-finite value back, which is how a throttle
+ *  limit quietly disappears. Exported so the device read and the pairing read cannot drift on
+ *  what "a number" means. */
+export function finiteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+/** Reads a stored bucket, or `null` when it cannot be trusted. An unusable row is read as
+ *  absent rather than as spent: read straight through, a non-numeric `tokens` hands `NaN` to
+ *  `tokensAt`, and `NaN >= 1` and `NaN > 0` are both false, so the gate is skipped, the same
+ *  `NaN` is written back, and the cap is gone permanently and without signal. Treating it as
+ *  full capacity costs one window of refill instead of the whole limit, and no non-finite
+ *  value can reach storage from here because nothing non-finite leaves it. */
+function readBudget(value: unknown): BudgetRow | null {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return null;
+  }
+  const row = value as Partial<BudgetRow>;
+  return finiteNumber(row.tokens) && finiteNumber(row.updatedAt)
+    ? { tokens: row.tokens, updatedAt: row.updatedAt }
+    : null;
+}
+
+/** Reads a stored pairing row, or `null` when it cannot be trusted — the same standard
+ *  `readBudget` holds a bucket to, and for the reasons the throttle is stated in terms of.
+ *  Read straight through, a row that is not one `reserve` could have written does three things
+ *  none of them is safe to rest on a write-path argument for: with no `expiresAt` it is treated
+ *  as spent and the probe counter becomes `NaN`, which the increment then *persists*; with a live
+ *  `expiresAt` and no `deviceId` it is destroyed under `drop(undefined)`, which spends a code
+ *  while charging neither bucket; and a `null` row throws inside `transactionSync`, so the
+ *  charge is rolled back and the guess is free. Each still answers a plain 404, so this is not a
+ *  disclosure: it is the charge-every-miss rule and the nothing-non-finite rule holding on the
+ *  strength of the row alone rather than on who wrote it. An untrusted row is read as absent, so
+ *  the guess is charged as the ordinary miss it is, the row is left as found, and the next mint's
+ *  sweep reaps it — `sweep` already deletes any row whose `expiresAt` is not a number. */
+function readPairRow(value: unknown): PairRow | null {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return null;
+  }
+  const row = value as Partial<PairRow>;
+  return typeof row.deviceId === "string" &&
+    DEVICE_PATTERN.test(row.deviceId) &&
+    finiteNumber(row.expiresAt) &&
+    typeof row.probes === "number" &&
+    Number.isInteger(row.probes)
+    ? { deviceId: row.deviceId, expiresAt: row.expiresAt, probes: row.probes }
+    : null;
+}
+
+function tokensAt(value: unknown, capacity: number, perSecond: number, now: number): number {
+  const row = readBudget(value);
+  if (row === null) {
+    return capacity;
+  }
+  const elapsed = Math.max(0, now - row.updatedAt) / 1000;
+  return Math.min(capacity, row.tokens + elapsed * perSecond);
 }
 
 function secondsUntil(tokens: number, perSecond: number): number {
   return tokens >= 1 ? 0 : Math.ceil((1 - tokens) / perSecond);
 }
 
+/** The wait a spent backstop advertises. Negative token counts are the point of the debt,
+ *  so this is the only bucket whose published delay is capped. */
+function globalRetryAfter(tokens: number): number {
+  return Math.min(GLOBAL_RETRY_AFTER_CAP_SECONDS, secondsUntil(tokens, MISS_GLOBAL_REFILL_PER_SECOND));
+}
+
 /** One row per shard rather than one key per source: an attacker cannot grow the
  *  ledger's keyspace by sprouting addresses, and the read stays a fixed ~16 entries. */
-function shardKey(source: string): string {
+export function shardKey(source: string): string {
   let hash = 0x811c9dc5;
   for (let index = 0; index < source.length; index += 1) {
     hash = Math.imul(hash ^ source.charCodeAt(index), 0x01000193) >>> 0;
@@ -104,11 +168,19 @@ function shardKey(source: string): string {
 }
 
 /** Prunes only when the shard actually overflows, so admitting a charge is not a
- *  re-sort and re-write of every address the ledger has ever seen. */
+ *  re-sort and re-write of every address the ledger has ever seen. Every entry is rebuilt
+ *  through `readBudget` on the way, so a poisoned sibling cannot be carried forward by the
+ *  spread in `charge` and a repaired bucket is the only thing that lands back in storage. */
 function pruneShard(shard: SourceTable, now: number): SourceTable {
-  const entries = Object.entries(shard);
+  const entries: Array<[string, BudgetRow]> = [];
+  for (const [source, stored] of Object.entries(shard)) {
+    const row = readBudget(stored);
+    if (row !== null) {
+      entries.push([source, row]);
+    }
+  }
   if (entries.length <= SOURCE_SHARD_MAX) {
-    return shard;
+    return Object.fromEntries(entries);
   }
   const kept = entries
     .filter(([, row]) => now - row.updatedAt < SOURCE_IDLE_MILLISECONDS)
@@ -165,6 +237,11 @@ export class PairLedger {
       const now = Date.now();
       this.sweep(kv, now);
       const previous = kv.get<OwnerRow>(ownerKey(deviceId));
+      // The owner row is the one read here that is not validated, deliberately. Its value drives
+      // a single key delete rather than a charge or an issue decision, so the worst a corrupt row
+      // can do is delete `pair:undefined` — a key no mint can create, since `code` arrives through
+      // `CODE_PATTERN` and a row is only ever written as `pair:<six digits>`. A stale index is
+      // repaired by the next sweep, which reaps owner rows by expiry like any other.
       if (previous !== undefined && typeof previous === "object") {
         kv.delete(pairKey(previous.code));
       }
@@ -187,63 +264,87 @@ export class PairLedger {
       const key = shardKey(bucket);
 
       // Decided before the row is read, and identical for every code, so a throttle
-      // describes the requester and can never name a live code. The backstop is read
-      // first and alone: once it is spent, a flood costs one tiny row and no write.
-      const globalWait = secondsUntil(
-        tokensAt(kv.get<BudgetRow>(BUDGET_KEY), MISS_GLOBAL_BUDGET, MISS_GLOBAL_REFILL_PER_SECOND, now),
+      // describes the requester and can never name a live code.
+      const global = tokensAt(
+        kv.get<BudgetRow>(BUDGET_KEY),
+        MISS_GLOBAL_BUDGET,
         MISS_GLOBAL_REFILL_PER_SECOND,
+        now,
       );
-      if (globalWait > 0) {
-        return { status: "limited", retryAfterSeconds: globalWait };
+      if (global < 1) {
+        // A refusal spends the backstop as well as the guess it turns away. Charged only
+        // against the floor above, a bucket emptied by a flood spread over fresh addresses
+        // refills a token per tick, so the wait never leaves one second and the flood is
+        // free to sustain; letting the count go negative is what makes it expensive to hold.
+        // The cost is one small row write per refused request, and that trade is the fix.
+        this.chargeGlobal(kv, global, now);
+        return { status: "limited", retryAfterSeconds: globalRetryAfter(global) };
       }
 
       const shard = this.sourceTable(kv, key);
-      const wait = secondsUntil(
-        tokensAt(shard[bucket], SOURCE_MISS_BUDGET, SOURCE_MISS_REFILL_PER_SECOND, now),
-        SOURCE_MISS_REFILL_PER_SECOND,
-      );
-      if (wait > 0) {
-        return { status: "limited", retryAfterSeconds: wait };
+      const held = tokensAt(shard[bucket], SOURCE_MISS_BUDGET, SOURCE_MISS_REFILL_PER_SECOND, now);
+      if (held < 1) {
+        // Deliberately read-only, unlike the backstop: an address already under its limit
+        // refills on the clock, so asking again cannot raise its cost, and leaving the
+        // per-attacker work bounded by a read is the point.
+        return { status: "limited", retryAfterSeconds: secondsUntil(held, SOURCE_MISS_REFILL_PER_SECOND) };
       }
 
-      this.charge(kv, key, shard, bucket, now);
-      const row = kv.get<PairRow>(pairKey(code));
-      if (row === undefined) {
+      const row = readPairRow(kv.get<unknown>(pairKey(code)));
+      if (row !== null && row.expiresAt > now) {
+        this.drop(kv, row.deviceId, code);
+        return { status: "issued", deviceId: row.deviceId };
+      }
+
+      this.charge(kv, key, shard, bucket, global, held, now);
+      if (row === null) {
+        // Absent, spent, or a row this class could not have written: all three answer alike, and
+        // all three are charged, so naming a malformed row buys nothing a miss does not already
+        // cost — and no value this read cannot describe reaches storage from here.
         return { status: "rejected" };
       }
 
-      if (row.expiresAt <= now) {
-        if (row.probes + 1 >= PAIR_CODE_MAX_PROBES) {
-          this.drop(kv, row.deviceId, code);
-        } else {
-          kv.put<PairRow>(pairKey(code), { ...row, probes: row.probes + 1 });
-        }
-        return { status: "rejected" };
+      if (row.probes + 1 >= PAIR_CODE_MAX_PROBES) {
+        this.drop(kv, row.deviceId, code);
+      } else {
+        kv.put<PairRow>(pairKey(code), { ...row, probes: row.probes + 1 });
       }
-
-      this.drop(kv, row.deviceId, code);
-      return { status: "issued", deviceId: row.deviceId };
+      return { status: "rejected" };
     });
   }
 
   private sourceTable(kv: SyncKvStorage, key: string): SourceTable {
     const stored = kv.get<SourceTable>(key);
-    return stored !== undefined && typeof stored === "object" ? stored : {};
+    return stored !== undefined && stored !== null && typeof stored === "object" && !Array.isArray(stored)
+      ? stored
+      : {};
   }
 
-  /** A guess is charged whether or not it named a row; a redemption that issues
-   *  is not a guess, so a real user never spends the budget they are gated on. */
+  /** Runs only on the paths that did not issue, so a guess is charged whether or not it
+   *  named a row, while an honest redemption spends neither bucket it is gated on. */
   private charge(
     kv: SyncKvStorage,
     key: string,
     shard: SourceTable,
     bucket: string,
+    global: number,
+    held: number,
     now: number,
   ): void {
-    const global = tokensAt(kv.get<BudgetRow>(BUDGET_KEY), MISS_GLOBAL_BUDGET, MISS_GLOBAL_REFILL_PER_SECOND, now);
-    kv.put<BudgetRow>(BUDGET_KEY, { tokens: global - 1, updatedAt: now });
-    const held = tokensAt(shard[bucket], SOURCE_MISS_BUDGET, SOURCE_MISS_REFILL_PER_SECOND, now) - 1;
-    kv.put<SourceTable>(key, pruneShard({ ...shard, [bucket]: { tokens: held, updatedAt: now } }, now));
+    this.chargeGlobal(kv, global, now);
+    kv.put<SourceTable>(
+      key,
+      pruneShard({ ...shard, [bucket]: { tokens: held - 1, updatedAt: now } }, now),
+    );
+  }
+
+  /** The only write a refused request makes, and the only place the backstop's floor is
+   *  applied: the debt a flood banks is real, so its wait grows, and bounded, so it ends. */
+  private chargeGlobal(kv: SyncKvStorage, tokens: number, now: number): void {
+    kv.put<BudgetRow>(BUDGET_KEY, {
+      tokens: Math.max(-MISS_GLOBAL_BUDGET, tokens - 1),
+      updatedAt: now,
+    });
   }
 
   private drop(kv: SyncKvStorage, deviceId: string, code: string): void {

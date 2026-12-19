@@ -4,6 +4,7 @@ import {
   PAIR_CODE_TTL_SECONDS,
   PairLedger,
   UNKNOWN_SOURCE,
+  finiteNumber,
   randomPairCode,
 } from "./pairing";
 
@@ -17,8 +18,14 @@ export interface Env {
 
 const LEDGER = "ledger";
 const TICKET_TTL_SECONDS = 600;
-const MAX_PUBLIC_KEY_LENGTH = 4096;
-const MAX_CAPABILITIES = 64;
+/** A registration is unauthenticated and self-service, so until something proves the device
+ *  is real its record is provisional and ages out. Longest plausible pairing delay, well past
+ *  the 300 s the code itself lives; pairing and rotate are what make it durable. */
+export const DEVICE_PROVISIONAL_TTL_SECONDS = 3600;
+/** Exported so the shape the device read holds a row to is the same bound the writer admits at,
+ *  rather than a number the suite repeats. */
+export const MAX_PUBLIC_KEY_LENGTH = 4096;
+export const MAX_CAPABILITIES = 64;
 const MAX_CAPABILITY_LENGTH = 64;
 const AUTH_PROTOCOL_PREFIX = "reasonix.auth.";
 
@@ -27,7 +34,11 @@ const DEVICE_PAIR_ROUTE = /^\/v1\/devices\/([A-Za-z0-9_-]+)\/pair$/;
 const DEVICE_ROTATE_ROUTE = /^\/v1\/devices\/([A-Za-z0-9_-]+)\/rotate$/;
 const DEVICE_CONNECT_ROUTE = /^\/v1\/devices\/([A-Za-z0-9_-]+)\/connect$/;
 const CONTROLLER_CONNECT_ROUTE = /^\/v1\/sessions\/connect$/;
+const PAIR_CODE_PREFIX = "/v1/pair/";
 const PAIR_CODE_ROUTE = /^\/v1\/pair\/(\d{6})$/;
+/** The only digest shape `sha256Hex` can emit, and therefore the only one a stored row may
+ *  carry: 32 bytes rendered as lowercase hex. */
+const DIGEST_PATTERN = /^[0-9a-f]{64}$/;
 
 interface DeviceRecord {
   publicKey: string;
@@ -67,6 +78,13 @@ export default {
     const code = PAIR_CODE_ROUTE.exec(pathname);
     if (request.method === "GET" && code !== null) {
       return redeemPairCode(request, env, code[1]!);
+    }
+
+    // Everything else under the pairing path is a mistyped code, and it has to be answered
+    // with the refusal a wrong code gets: a `not_found` here would tell a guesser that its
+    // syntax was merely malformed, which is a fact about the code it did not already have.
+    if (request.method === "GET" && pathname.startsWith(PAIR_CODE_PREFIX)) {
+      return rejectPairCode();
     }
 
     const connect = DEVICE_CONNECT_ROUTE.exec(pathname);
@@ -111,7 +129,9 @@ async function registerDevice(request: Request, env: Env): Promise<Response> {
     credentialHash: await sha256Hex(deviceCredential),
     createdAt: Date.now(),
   };
-  await env.PAIRING.put(deviceKey(deviceId), JSON.stringify(record));
+  await env.PAIRING.put(deviceKey(deviceId), JSON.stringify(record), {
+    expirationTtl: DEVICE_PROVISIONAL_TTL_SECONDS,
+  });
   return json({ deviceId, deviceCredential }, 201);
 }
 
@@ -148,15 +168,59 @@ async function redeemPairCode(request: Request, env: Env, code: string): Promise
   }
 
   const controlTicket = mintControlTicket(verdict.deviceId);
-  await env.PAIRING.put(ticketKey(await sha256Hex(controlTicket)), verdict.deviceId, {
-    expirationTtl: TICKET_TTL_SECONDS,
-  });
+  if (!(await storeTicket(env, ticketKey(await sha256Hex(controlTicket)), verdict.deviceId))) {
+    // Nothing that makes the ticket usable ever left this worker, so the consume can be
+    // undone instead of silently spending the caller's code.
+    await restorePairCode(request, env, code, verdict.deviceId);
+    return error(503, "pairing_unavailable", "Could not issue a pairing ticket. Try again.");
+  }
+  // Consuming a code is what proves the registration was for a device somebody meant to
+  // pair, so the record stops being provisional here. `rotate` is the other such path.
+  //
+  // This one write is best-effort, and that is the whole of its design: by now the ticket is
+  // durable and the code is spent, so letting a KV failure escape here reaches the caller as a
+  // thrown redemption that has destroyed their code while holding a ticket that works — the
+  // answer is lost and there is nothing for them to retry with. Guarding the `put` instead
+  // costs the *proof*, never the pairing: what remains is the row registration wrote, which is
+  // readable for `DEVICE_PROVISIONAL_TTL_SECONDS` against a 600 s ticket, so the browser
+  // connects, the desktop authenticates, and the next `rotate` or pairing records the proof
+  // this write failed to leave. The cost of losing it is one provisional window.
+  //
+  // Doing the write before the ticket instead — so that no failure could follow a durable
+  // ticket — was the alternative, and it is worse: an undo on the ticket path would leave the
+  // record durable for a pairing that never completed, which is exactly the permanent row the
+  // provisional TTL exists to prevent.
+  try {
+    await env.PAIRING.put(deviceKey(verdict.deviceId), JSON.stringify(record));
+  } catch {
+    // The record keeps its provisional expiry; the ticket above still stands.
+  }
   return json({
     deviceId: verdict.deviceId,
     publicKey: record.publicKey,
     relay: relayOrigin(request),
     controlTicket,
   });
+}
+
+/** True only when the ticket is readable. A KV failure on this write must not surface as a
+ *  thrown redemption that has already destroyed the code. */
+async function storeTicket(env: Env, key: string, deviceId: string): Promise<boolean> {
+  try {
+    await env.PAIRING.put(key, deviceId, { expirationTtl: TICKET_TTL_SECONDS });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** `reserve` rebuilds exactly the row the consume destroyed, and refuses only if another device
+ *  took the code meanwhile, which leaves the caller on the ordinary retry path. Safe to undo
+ *  because no ticket was handed out, so at-most-once cannot become twice: the ticket this
+ *  redemption generated never reached a client, and its key is a 256-bit draw the row now
+ *  outlives by a KV expiry. */
+async function restorePairCode(request: Request, env: Env, code: string, deviceId: string): Promise<void> {
+  await reservePairCode(request, env, deviceId, code);
 }
 
 async function reservePairCode(
@@ -340,16 +404,69 @@ async function ticketDevice(env: Env, ticket: string): Promise<string | null> {
   return env.PAIRING.get(ticketKey(await sha256Hex(ticket)));
 }
 
+/**
+ * Reads a stored device row, or `null` when it cannot be trusted — the standard `readPairRow`
+ * and `readBudget` hold their rows to, now applied at the last KV read boundary that was still
+ * casting. `JSON.parse(raw) as DeviceRecord` asserted a shape it had never checked, and both
+ * consumers of that assertion answer wrongly: `authenticateDevice` passes `record.credentialHash`
+ * straight to `digestEquals`, which reads `.length` off it, so a row with no hash *throws* on an
+ * authenticated path and reaches the caller as a Cloudflare 500 — the one answer in this protocol
+ * that tells a caller to ride out a condition no retry can change, since the client maps
+ * `status >= 500` to `unreachable` (`GUI/desktop-tauri/src/port/relay_cloud.ts`); and
+ * `redeemPairCode` never reads the hash at all, so a row missing `publicKey` completes the pairing
+ * and returns a 200 whose body the client then refuses as a protocol failure, with the user's code
+ * already spent. A row missing `capabilities` or `createdAt` authenticates today too, and `rotate`
+ * writes those holes forward along with any key registration could not have written.
+ *
+ * So the row is held to the shape the writers in this file can actually produce: `publicKey` and
+ * `capabilities` through the very bounds `registerDevice` admits them at, `credentialHash` to the
+ * 64 lowercase hex digits `sha256Hex` emits — which keeps an unusable digest out of
+ * `digestEquals` instead of merely comparing it — and `createdAt` finite. Fields outside that
+ * record are dropped rather than spread, so a row cannot smuggle a value past `rotate`.
+ *
+ * No path in this worker can persist such a row, which is why this is stated as defence in depth
+ * rather than as a live fault: the point is that admission no longer rests on a proof about who
+ * wrote the row. `null` is the answer this file already gives for a device it cannot serve, so
+ * nothing new is invented at the boundary — `authenticateDevice` turns it into the ordinary
+ * `401 unauthorized` and `redeemPairCode` into the ordinary `404 invalid_pair_code` it already
+ * documents for a revoked device. The row is left as found (this read writes nothing, and a
+ * device that fails to authenticate never reaches `rotate`'s write), and no pairing bucket is
+ * charged: a row this read cannot describe is not a guess about a six-digit code.
+ */
+function readDeviceRecord(value: unknown): DeviceRecord | null {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return null;
+  }
+  const row = value as Partial<DeviceRecord>;
+  return typeof row.publicKey === "string" &&
+    row.publicKey.length > 0 &&
+    row.publicKey.length <= MAX_PUBLIC_KEY_LENGTH &&
+    isCapabilityList(row.capabilities) &&
+    typeof row.credentialHash === "string" &&
+    DIGEST_PATTERN.test(row.credentialHash) &&
+    finiteNumber(row.createdAt)
+    ? {
+        publicKey: row.publicKey,
+        capabilities: row.capabilities,
+        credentialHash: row.credentialHash,
+        createdAt: row.createdAt,
+      }
+    : null;
+}
+
 async function loadDevice(env: Env, deviceId: string): Promise<DeviceRecord | null> {
   const raw = await env.PAIRING.get(deviceKey(deviceId));
   if (raw === null) {
     return null;
   }
+  let stored: unknown;
   try {
-    return JSON.parse(raw) as DeviceRecord;
+    stored = JSON.parse(raw);
   } catch {
+    // Unparseable is unreadable: the same refusal as a row that is not there.
     return null;
   }
+  return readDeviceRecord(stored);
 }
 
 function isCapabilityList(value: unknown): value is string[] {

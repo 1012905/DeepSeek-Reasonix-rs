@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import worker, { type Env } from "./worker";
+import worker, {
+  DEVICE_PROVISIONAL_TTL_SECONDS,
+  MAX_CAPABILITIES,
+  MAX_PUBLIC_KEY_LENGTH,
+  type Env,
+} from "./worker";
 import {
+  GLOBAL_RETRY_AFTER_CAP_SECONDS,
   MISS_GLOBAL_BUDGET,
   PAIR_CODE_DRAW_LIMIT,
   PAIR_CODE_MAX_PROBES,
@@ -9,10 +15,13 @@ import {
   PairLedger,
   SOURCE_MISS_BUDGET,
   SOURCE_MISS_REFILL_PER_SECOND,
+  SOURCE_SHARDS,
+  SOURCE_SHARD_MAX,
   SWEEP_LIMIT,
   UNKNOWN_SOURCE,
   pairCodeFromDraw,
   randomPairCode,
+  shardKey,
 } from "./pairing";
 
 const ORIGIN = "https://relay.example.test";
@@ -186,6 +195,14 @@ class FakeLedgerNamespace {
 class FakeKvNamespace {
   private readonly rows = new Map<string, { value: string; expiresAt: number }>();
 
+  /** Models a KV outage on the ticket write alone, which is the step that follows the
+   *  consume and therefore the only one that can spend a code without delivering a ticket. */
+  failTicketWrites = false;
+
+  /** Models a KV outage on the device-row write alone, which is the step that follows the
+   *  ticket: nothing can be undone there without taking a working ticket back. */
+  failDeviceWrites = false;
+
   async get(key: string): Promise<string | null> {
     await tick();
     const row = this.rows.get(key);
@@ -197,6 +214,12 @@ class FakeKvNamespace {
 
   async put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void> {
     await tick();
+    if (this.failTicketWrites && key.startsWith("ticket:")) {
+      throw new Error("pairing namespace write failed");
+    }
+    if (this.failDeviceWrites && key.startsWith("device:")) {
+      throw new Error("pairing namespace write failed");
+    }
     const ttl = options?.expirationTtl ?? 0;
     this.rows.set(key, { value, expiresAt: ttl === 0 ? Number.MAX_SAFE_INTEGER : Date.now() + ttl * 1000 });
   }
@@ -205,6 +228,20 @@ class FakeKvNamespace {
     await tick();
     this.rows.delete(key);
   }
+
+  /** Keys KV still holds under a prefix, expiry applied, so a test counts stored rows
+   *  rather than writes. */
+  liveKeys(prefix: string): string[] {
+    const now = Date.now();
+    return [...this.rows.entries()]
+      .filter(([key, row]) => key.startsWith(prefix) && row.expiresAt > now)
+      .map(([key]) => key);
+  }
+}
+
+async function storedKeys(env: Env, prefix: string): Promise<string[]> {
+  await tick();
+  return (env.PAIRING as unknown as FakeKvNamespace).liveKeys(prefix);
 }
 
 function makeEnv(): { env: Env; ledger: FakeLedgerNamespace } {
@@ -360,7 +397,7 @@ describe("pairing code redemption throttle", () => {
     expect(ledger.sourceTokens(HOME)).toBeCloseTo(0);
   });
 
-  it("bounds the whole ledger at a rate an attacker has to keep paying for", async () => {
+  it("clears a spent backstop within its own advertised wait once the flood stops", async () => {
     const { env, ledger } = makeEnv();
     const holder = await register(env);
     await exhaustGlobal(env, ledger);
@@ -371,9 +408,55 @@ describe("pairing code redemption throttle", () => {
     const retryAfter = Number(throttled.headers.get("retry-after"));
     expect(retryAfter).toBeGreaterThanOrEqual(1);
 
-    // The delay is the whole penalty: honouring the stated Retry-After is enough.
+    // What this leg shows is recovery from a flood that has already *stopped*: a bucket
+    // drained to its floor with nothing banking debt behind it costs one token's refill.
+    // That is not the attacker's cost, and calling it that is what the old name claimed —
+    // the continuing flood, whose wait grows, is the next test.
     vi.advanceTimersByTime(retryAfter * 1000);
     expect((await redeem(env, code, "192.0.2.201")).status).toBe(200);
+  });
+
+  it("makes a flood that keeps going bank a wait it has to outlast", async () => {
+    const { env, ledger } = makeEnv();
+    const holder = await register(env);
+
+    // Forty requests a second, every one from an address the ledger has never seen, so no
+    // per-source bucket is what refuses: the backstop alone, and only its debt. The rate is what
+    // makes the run short rather than the property weak — at 40/s against a 4/s refill the bucket
+    // loses 0.9 tokens per request, so it crosses from capacity to the floor in about 265 of them,
+    // and the surplus past that is what the debt floor is there to clamp.
+    const FLOOD_PER_SECOND = 40;
+    const FLOOD_SECONDS = 8;
+    let widest = 0;
+    for (let index = 0; index < FLOOD_PER_SECOND * FLOOD_SECONDS; index += 1) {
+      const answer = await redeem(
+        env,
+        String(500_000 + index).padStart(6, "0"),
+        `203.0.${Math.floor(index / 256)}.${index % 256}`,
+      );
+      expect([404, 429]).toContain(answer.status);
+      if (answer.status === 429) {
+        const wait = Number(answer.headers.get("retry-after"));
+        expect(wait).toBeLessThanOrEqual(GLOBAL_RETRY_AFTER_CAP_SECONDS);
+        widest = Math.max(widest, wait);
+      }
+      vi.advanceTimersByTime(1000 / FLOOD_PER_SECOND);
+    }
+
+    // (a) the wait leaves the one-second floor a floor-bound bucket can never pass, and
+    // (b) it is capped rather than growing with the length of the flood.
+    expect(widest).toBeGreaterThan(1);
+    expect(widest).toBe(GLOBAL_RETRY_AFTER_CAP_SECONDS);
+    expect(ledger.globalTokens()).toBeLessThan(1);
+    expect(ledger.globalTokens()).toBeGreaterThanOrEqual(-MISS_GLOBAL_BUDGET);
+
+    // (c) because the debt is floored, the honest wait after a flood that ran long enough to
+    // bury the floor is the cap plus the tick it under-promises by — not a function of how long
+    // the flood ran.
+    const code = await mint(env, holder.deviceId, holder.deviceCredential);
+    expect((await redeem(env, code, "198.51.100.4")).status).toBe(429);
+    vi.advanceTimersByTime((GLOBAL_RETRY_AFTER_CAP_SECONDS + 1) * 1000);
+    expect((await redeem(env, code, "198.51.100.5")).status).toBe(200);
   });
 
   it("gives a caller whose address the platform did not name one shared bucket", async () => {
@@ -381,7 +464,9 @@ describe("pairing code redemption throttle", () => {
     const { deviceId, deviceCredential } = await register(env);
 
     let admitted = 0;
-    for (let index = 0; index < 130; index += 1) {
+    // Thirty-one attempts is all the bound needs; the window runs to forty, which stays inside
+    // the backstop's own 120 so that what refuses here is provably the shared address bucket.
+    for (let index = 0; index < SOURCE_MISS_BUDGET + 10; index += 1) {
       const answer = await redeemWith(env, String(200 + index).padStart(6, "0"), {}, null);
       expect([404, 429]).toContain(answer.status);
       if (answer.status === 404) {
@@ -415,7 +500,9 @@ describe("pairing code redemption throttle", () => {
   it("lets a rotating source refill its bucket, which is what the backstop is for", async () => {
     const { env, ledger } = makeEnv();
     let admitted = 0;
-    for (let round = 0; round < MISS_GLOBAL_BUDGET + 60; round += 1) {
+    // One attempt past the capacity is what proves the cap, and thirty past it show it holding;
+    // the surplus over that is requests the ledger refuses without learning anything new.
+    for (let round = 0; round < MISS_GLOBAL_BUDGET + 30; round += 1) {
       const answer = await redeem(env, String(round).padStart(6, "0"), `203.0.113.${round}`);
       expect([404, 429]).toContain(answer.status);
       if (answer.status === 404) {
@@ -428,6 +515,117 @@ describe("pairing code redemption throttle", () => {
     expect(admitted).toBe(MISS_GLOBAL_BUDGET);
     expect(ledger.sourceCount()).toBe(MISS_GLOBAL_BUDGET);
     expect(ledger.sourceTokens("203.0.113.179")).toBeCloseTo(SOURCE_MISS_BUDGET);
+  });
+
+  it("leaves both buckets exactly where it found them when a redemption issues", async () => {
+    const { env, ledger } = makeEnv();
+    const { deviceId, deviceCredential } = await register(env);
+    const code = await mint(env, deviceId, deviceCredential);
+    expect((await redeem(env, "000001")).status).toBe(404);
+
+    const held = ledger.globalTokens();
+    const source = ledger.sourceTokens(HOME);
+    expect((await redeem(env, code)).status).toBe(200);
+    expect(ledger.globalTokens()).toBeCloseTo(held);
+    expect(ledger.sourceTokens(HOME)).toBeCloseTo(source);
+  });
+
+  it("charges the ledger-wide budget as well as the address for a guess that misses", async () => {
+    const { env, ledger } = makeEnv();
+    expect((await redeem(env, "000001")).status).toBe(404);
+    expect(ledger.globalTokens()).toBeCloseTo(MISS_GLOBAL_BUDGET - 1);
+    expect(ledger.sourceTokens(HOME)).toBeCloseTo(SOURCE_MISS_BUDGET - 1);
+  });
+
+  it.each([
+    ["a non-numeric token", { tokens: "12", updatedAt: START }],
+    ["a missing token", { updatedAt: START }],
+    ["a missing timestamp", { tokens: 0 }],
+    ["a non-finite token", { tokens: NaN, updatedAt: START }],
+    ["no row shape at all", "budget"],
+  ])("repairs the backstop from %s instead of losing the cap to it", async (_label, poison) => {
+    const { env, ledger } = makeEnv();
+    ledger.seed({ budget: poison });
+
+    // The first request lands on the unusable row. Read through, it yields NaN, which clears
+    // both the `>= 1` and the `> 0` test, so the gate is skipped and NaN is written back.
+    expect((await redeem(env, "000001", "203.0.20.0")).status).toBe(404);
+    const repaired = ledger.row<{ tokens: unknown }>("budget");
+    expect(typeof repaired?.tokens).toBe("number");
+    expect(Number.isFinite(repaired!.tokens as number)).toBe(true);
+
+    // And the cap is real again from that row onward, not permanently gone. The window runs
+    // thirty attempts past the capacity it is checking, which is enough to show the bound holding
+    // without the extra hundred and twenty that only re-measured it.
+    let admitted = 1;
+    for (let index = 1; index < MISS_GLOBAL_BUDGET + 30; index += 1) {
+      const answer = await redeem(
+        env,
+        String(index).padStart(6, "0"),
+        `203.0.${Math.floor(index / 256)}.${index % 256}`,
+      );
+      expect([404, 429]).toContain(answer.status);
+      if (answer.status === 404) {
+        admitted += 1;
+      }
+    }
+    expect(admitted).toBe(MISS_GLOBAL_BUDGET);
+  });
+
+  it("repairs an unusable per-address bucket rather than latching NaN into the shard", async () => {
+    const { env, ledger } = makeEnv();
+    ledger.seed({
+      [shardKey(HOME)]: {
+        [HOME]: { tokens: NaN, updatedAt: START },
+        neighbour: { tokens: NaN, updatedAt: START },
+      },
+    });
+
+    expect((await redeem(env, "000001")).status).toBe(404);
+    const held = ledger.sourceTokens(HOME);
+    expect(Number.isFinite(held)).toBe(true);
+    expect(held).toBeCloseTo(SOURCE_MISS_BUDGET - 1);
+
+    // A poisoned sibling is not carried forward by the spread in `charge` either.
+    expect(ledger.sourceRows().neighbour).toBeUndefined();
+  });
+
+  it.each([
+    ["is not an object at all", null],
+    ["has no fields", {}],
+    ["has no expiry", { deviceId: "holder" }],
+    ["has no device", { expiresAt: START + PAIR_CODE_TTL_SECONDS * 1000 }],
+    ["has a string expiry", { deviceId: "holder", expiresAt: "253402300799000" }],
+    ["has a non-finite probe count", { deviceId: "holder", expiresAt: START + PAIR_CODE_TTL_SECONDS * 1000, probes: NaN }],
+    ["has a string probe count", { deviceId: "holder", expiresAt: START + PAIR_CODE_TTL_SECONDS * 1000, probes: "2" }],
+    ["names a device no mint could reserve", { deviceId: "ho lder", expiresAt: START + PAIR_CODE_TTL_SECONDS * 1000, probes: 0 }],
+  ])("reads a pairing row whose shape %s as the unknown code it is", async (_label, poison) => {
+    const { env, ledger } = makeEnv();
+    const unknown = await shape(await redeem(env, "000001"));
+    const source = ledger.sourceTokens(HOME);
+    const global = ledger.globalTokens();
+    const code = "654321";
+    ledger.seed({ [`pair:${code}`]: poison });
+
+    // Byte for byte the unknown code's answer. A row this class could not have written must not
+    // describe itself, and a throw inside the transaction must not reach the caller either.
+    expect(await shape(await redeem(env, code)), _label).toBe(unknown);
+
+    // Charged exactly like the miss it was. Read straight through, the `null` row threw and the
+    // rollback took the charge with it, and a live row that named no device was destroyed on the
+    // issuing path, which never charges.
+    expect(ledger.sourceTokens(HOME), _label).toBeCloseTo(source - 1);
+    expect(ledger.globalTokens(), _label).toBeCloseTo(global - 1);
+
+    // Left as found: no non-finite probe count is persisted, and no `drop` spends the code on an
+    // identity the row does not carry. The next mint's sweep reaps it on expiry instead.
+    expect(ledger.row(`pair:${code}`), _label).toEqual(poison);
+    expect(ledger.liveCodes(), _label).toContain(`pair:${code}`);
+
+    // And meeting a corrupt row does not stop the ledger serving an honest pairing.
+    const holder = await register(env);
+    const held = await mint(env, holder.deviceId, holder.deviceCredential);
+    expect((await redeem(env, held)).status).toBe(200);
   });
 
   it("charges a probe that hits a stale code, not only one that misses it", async () => {
@@ -492,6 +690,21 @@ describe("pairing code redemption throttle", () => {
     expect(expired).toBe(unknown);
     expect(orphaned).toBe(unknown);
     expect(unknown).toContain("invalid_pair_code");
+  });
+
+  it("answers a malformed code with the exact bytes of a code that is simply unknown", async () => {
+    const { env } = makeEnv();
+    await register(env);
+    const unknown = await shape(await redeem(env, "000001"));
+
+    for (const raw of ["12345", "1234567", "abcdef", "12-45", "12.45", "000001 ", "123456/extra"]) {
+      const answer = await handler(
+        withCf(new Request(`${ORIGIN}/v1/pair/${encodeURIComponent(raw)}`), HOME),
+        env,
+        { waitUntil: () => {} },
+      );
+      expect(await shape(answer), raw).toBe(unknown);
+    }
   });
 
   it("does not tell a throttled code from another throttled code", async () => {
@@ -574,13 +787,333 @@ describe("pairing code redemption throttle", () => {
 
   it("bounds the ledger's source table however many addresses arrive", async () => {
     const { env, ledger } = makeEnv();
-    for (let round = 0; round < 4; round += 1) {
-      for (let address = 0; address < 300; address += 1) {
-        await redeem(env, String(100000 + address + round * 300).padStart(6, "0"), `203.0.${round}.${address}`);
+
+    // The ceiling is one row per shard entry, so a test that names it has to fill a row. Volume
+    // alone does not: the loop this replaces sprayed 1,200 addresses, the backstop drained after
+    // 120 of them and refused the rest before any of them reached the table, and the widest shard
+    // held 6 entries against a cap of 16 — `pruneShard` never ran, and 120 <= 512 passed without
+    // it. Which address arrives is the attacker's choice and `shardKey` is a public function of
+    // it, so concentrating arrivals in one shard is the worst case the layout has to hold, and
+    // twenty colliding requests bound it as well as twenty thousand would.
+    const shard = shardKey("203.0.100.0");
+    const crowd: string[] = [];
+    for (let index = 0; crowd.length < SOURCE_SHARD_MAX + 4 && index < 100_000; index += 1) {
+      const address = `203.1.${index >> 8}.${index & 0xff}`;
+      if (shardKey(address) === shard) {
+        crowd.push(address);
       }
-      vi.advanceTimersByTime(250);
     }
-    expect(ledger.sourceCount()).toBeLessThanOrEqual(512);
+    expect(crowd).toHaveLength(SOURCE_SHARD_MAX + 4);
+
+    // A second apart, so which entries are the idlest is a fact about the row rather than about
+    // the stability of a sort over equal timestamps.
+    for (const address of crowd) {
+      expect((await redeem(env, "000001", address)).status).toBe(404);
+      vi.advanceTimersByTime(1000);
+    }
+
+    const held = ledger.row<Record<string, unknown>>(shard);
+    expect(Object.keys(held ?? {})).toHaveLength(SOURCE_SHARD_MAX);
+    for (const address of crowd.slice(0, 4)) {
+      expect(held?.[address], `${address} was the idlest, so it should have been reaped`).toBeUndefined();
+    }
+    for (const address of crowd.slice(4)) {
+      expect(held?.[address], `${address} should have survived the prune`).toBeDefined();
+    }
+    expect(ledger.sourceCount()).toBeLessThanOrEqual(SOURCE_SHARDS * SOURCE_SHARD_MAX);
+  });
+});
+
+describe("redemption delivery", () => {
+  it("gives the code back rather than burning it when the ticket write fails", async () => {
+    const { env, ledger } = makeEnv();
+    const { deviceId, deviceCredential } = await register(env);
+    const code = await mint(env, deviceId, deviceCredential);
+    const kv = env.PAIRING as unknown as FakeKvNamespace;
+
+    kv.failTicketWrites = true;
+    const failed = await redeem(env, code);
+    expect(failed.status).toBe(503);
+
+    // Undone rather than half-consumed: the rows the consume destroyed are back, no ticket
+    // is readable, and the answer carries no ticket the caller cannot use.
+    expect(ledger.liveCodes()).toEqual([`pair:${code}`]);
+    expect(ledger.owners()).toEqual([`owner:${deviceId}`]);
+    expect((await storedKeys(env, "ticket:")).length).toBe(0);
+    expect(Object.keys(await failed.json())).not.toContain("controlTicket");
+
+    kv.failTicketWrites = false;
+    expect((await redeem(env, code)).status).toBe(200);
+  });
+
+  it("hands over the ticket it minted when the durability write fails", async () => {
+    const { env, ledger } = makeEnv();
+    const { deviceId, deviceCredential } = await register(env);
+    const code = await mint(env, deviceId, deviceCredential);
+    const kv = env.PAIRING as unknown as FakeKvNamespace;
+
+    // 426 means this ticket resolved and stopped at the upgrade check it cannot pass here;
+    // 401 would mean the redemption had not made the ticket usable, so pin that first.
+    expect((await call(env, "/v1/sessions/connect?ticket=not-a-ticket")).status).toBe(401);
+
+    kv.failDeviceWrites = true;
+    const answer = await redeem(env, code);
+    expect(answer.status).toBe(200);
+    const body = (await answer.json()) as { deviceId: string; controlTicket: string };
+    expect(body.deviceId).toBe(deviceId);
+    expect(body.controlTicket).toMatch(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+    expect((await call(env, `/v1/sessions/connect?ticket=${encodeURIComponent(body.controlTicket)}`)).status).toBe(
+      426,
+    );
+
+    // Not undone: the caller holds a working ticket, so the code stays spent and cannot be
+    // handed to a second redemption.
+    expect(ledger.liveCodes()).toEqual([]);
+    expect(ledger.owners()).toEqual([]);
+
+    // What the failure costs is the proof alone. The row is still readable, and still on the
+    // expiry registration set, so it ages out instead of persisting on a pairing that never
+    // recorded — which is the trade the guarded write makes, stated where it can be checked.
+    expect(await env.PAIRING.get(`device:${deviceId}`)).not.toBeNull();
+    vi.advanceTimersByTime(DEVICE_PROVISIONAL_TTL_SECONDS * 1000);
+    expect(await env.PAIRING.get(`device:${deviceId}`)).toBeNull();
+  });
+});
+
+describe("device record lifetime", () => {
+  it("reaps a registration that was never paired and keeps one that was", async () => {
+    const { env } = makeEnv();
+    const abandoned = await register(env);
+    const paired = await register(env);
+    const code = await mint(env, paired.deviceId, paired.deviceCredential);
+    expect((await redeem(env, code)).status).toBe(200);
+
+    expect(await env.PAIRING.get(`device:${abandoned.deviceId}`)).not.toBeNull();
+    vi.advanceTimersByTime(DEVICE_PROVISIONAL_TTL_SECONDS * 1000);
+    expect(await env.PAIRING.get(`device:${abandoned.deviceId}`)).toBeNull();
+    expect(await env.PAIRING.get(`device:${paired.deviceId}`)).not.toBeNull();
+  });
+
+  it("bounds the rows a bulk registration leaves behind", async () => {
+    const { env } = makeEnv();
+    for (let index = 0; index < 40; index += 1) {
+      await register(env);
+    }
+    const keys = await storedKeys(env, "device:");
+    expect(keys.length).toBe(40);
+
+    vi.advanceTimersByTime(DEVICE_PROVISIONAL_TTL_SECONDS * 1000);
+    expect((await storedKeys(env, "device:")).length).toBe(0);
+  });
+
+  it("keeps a rotated credential past the provisional window", async () => {
+    const { env } = makeEnv();
+    const { deviceId, deviceCredential } = await register(env);
+    const rotated = await call(env, `/v1/devices/${deviceId}/rotate`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${deviceCredential}` },
+    });
+    expect(rotated.status).toBe(200);
+    const { deviceCredential: next } = (await rotated.json()) as { deviceCredential: string };
+
+    vi.advanceTimersByTime(DEVICE_PROVISIONAL_TTL_SECONDS * 1000);
+    const mint = await call(env, `/v1/devices/${deviceId}/pair`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${next}` },
+    });
+    expect(mint.status).toBe(200);
+  });
+});
+
+/** Every shape below is one bend of a row this worker actually wrote, with the digest that real
+ *  credential produces left in place, so the only thing an answer can be reacting to is the shape.
+ *  A bare string or array stands for a row whose JSON parsed to something that is not a record. */
+const devicePoisons: Array<[string, (row: Record<string, unknown>) => unknown]> = [
+  ["has no credential hash", (row) => { delete row.credentialHash; return row; }],
+  ["has no public key", (row) => { delete row.publicKey; return row; }],
+  ["has no capabilities", (row) => { delete row.capabilities; return row; }],
+  ["has no created timestamp", (row) => { delete row.createdAt; return row; }],
+  ["has a created timestamp that is not a number", (row) => ({ ...row, createdAt: String(START) })],
+  ["has an empty public key", (row) => ({ ...row, publicKey: "" })],
+  ["has a public key past the bound registration admits", (row) => ({ ...row, publicKey: "k".repeat(MAX_PUBLIC_KEY_LENGTH + 1) })],
+  ["carries more capabilities than registration admits", (row) => ({ ...row, capabilities: new Array(MAX_CAPABILITIES + 1).fill("desktop") })],
+  ["is a bare string rather than a record", () => "device"],
+  ["is an array rather than a record", (row) => [row]],
+];
+
+/** Reads back the row `registerDevice` wrote, so a case bends a real one instead of inventing one. */
+async function honestDeviceRow(env: Env, deviceId: string): Promise<Record<string, unknown>> {
+  return JSON.parse((await env.PAIRING.get(`device:${deviceId}`)) ?? "{}") as Record<string, unknown>;
+}
+
+/** Writes `value` over a live device's row and returns the exact bytes planted, so the assertion
+ *  that the row was left alone is a byte comparison rather than a deep-equal of a new object. */
+async function poisonDevice(env: Env, deviceId: string, value: unknown): Promise<string> {
+  const raw = JSON.stringify(value);
+  await env.PAIRING.put(`device:${deviceId}`, raw);
+  return raw;
+}
+
+function credentialFor(secret: string, method = "POST"): RequestInit {
+  return { method, headers: { authorization: `Bearer ${secret}` } };
+}
+
+describe("device record shape", () => {
+  it.each(devicePoisons)(
+    "reads a device row whose shape %s as the device that is not paired",
+    async (_label, plant) => {
+      const { env, ledger } = makeEnv();
+      const { deviceId, deviceCredential } = await register(env);
+      const honest = await honestDeviceRow(env, deviceId);
+
+      // Byte for byte what the worker already answers for a device it cannot find. No new status
+      // code is invented here: an unusable row is refused as the absent device it must read as.
+      const unpaired = await shape(
+        await call(env, "/v1/devices/nobody/pair", credentialFor("not-a-credential")),
+      );
+      const planted = await poisonDevice(env, deviceId, plant(structuredClone(honest)));
+
+      expect(
+        await shape(await call(env, `/v1/devices/${deviceId}/pair`, credentialFor(deviceCredential))),
+        _label,
+      ).toBe(unpaired);
+
+      // Charged nothing. The pairing buckets meter guesses at a six-digit code, and a row this
+      // read cannot describe is not such a guess: the device never reaches the ledger at all.
+      expect(ledger.sourceTokens(HOME), _label).toBe(SOURCE_MISS_BUDGET);
+      expect(ledger.globalTokens(), _label).toBe(MISS_GLOBAL_BUDGET);
+
+      // Left as found. Read straight through, a row that authenticates on a hole has that hole
+      // written forward by `rotate`, and a row that throws leaves itself standing behind the 500.
+      expect(await env.PAIRING.get(`device:${deviceId}`), _label).toBe(planted);
+
+      // And the refusal is about the shape alone: put the honest row back and the same credential
+      // pairs, so the hardened read cannot lock a real device out of its own record.
+      await poisonDevice(env, deviceId, honest);
+      expect(
+        (await call(env, `/v1/devices/${deviceId}/pair`, credentialFor(deviceCredential))).status,
+        _label,
+      ).toBe(200);
+      expect(ledger.liveCodes(), _label).toHaveLength(1);
+    },
+  );
+
+  it("refuses the same row on every route that authenticates a device, not only on the mint", async () => {
+    const { env } = makeEnv();
+    const { deviceId, deviceCredential } = await register(env);
+    const honest = await honestDeviceRow(env, deviceId);
+    const row = structuredClone(honest);
+    delete row.publicKey;
+    const planted = await poisonDevice(env, deviceId, row);
+
+    // The hole is a missing field, so the row keeps the digest a real credential matches and
+    // authenticates under a read that does not look. Every route below takes the same cast, so
+    // each one has to answer a row it cannot describe the way it answers no row at all.
+    for (const [name, method, suffix] of [
+      ["pair", "POST", "/pair"],
+      ["rotate", "POST", "/rotate"],
+      ["revoke", "DELETE", ""],
+      ["connect", "GET", "/connect"],
+    ] as const) {
+      const path = (device: string) => `/v1/devices/${device}${suffix}`;
+      const unpaired = await shape(await call(env, path("nobody"), credentialFor("not-a-credential", method)));
+      const answer = await shape(await call(env, path(deviceId), credentialFor(deviceCredential, method)));
+      expect(answer, name).toBe(unpaired);
+    }
+
+    // Nothing was destroyed on the way there: `revoke` deletes the row only once the credential
+    // has been accepted, and the relay room is only opened behind that same gate.
+    expect(await env.PAIRING.get(`device:${deviceId}`)).toBe(planted);
+  });
+
+  it("keeps a field registration cannot write out of the record the read hands on", async () => {
+    const { env } = makeEnv();
+    const { deviceId, deviceCredential } = await register(env);
+    const honest = await honestDeviceRow(env, deviceId);
+    await poisonDevice(env, deviceId, { ...structuredClone(honest), provenance: "ledger" });
+
+    // An unrecognised key is not a reason to refuse a device: the four fields this worker reads
+    // are all present and correct, so the row authenticates. What the read has to do is decline to
+    // describe a field it cannot, because `rotate` writes the record it was handed.
+    expect((await call(env, `/v1/devices/${deviceId}/pair`, credentialFor(deviceCredential))).status).toBe(200);
+
+    const rotated = await call(env, `/v1/devices/${deviceId}/rotate`, credentialFor(deviceCredential));
+    expect(rotated.status).toBe(200);
+    expect(Object.keys(await honestDeviceRow(env, deviceId)).sort()).toEqual([
+      "capabilities",
+      "createdAt",
+      "credentialHash",
+      "publicKey",
+    ]);
+  });
+
+  it.each(devicePoisons.slice(0, 5))(
+    "answers a spent code whose device row has shape %s as the unknown code it became",
+    async (_label, plant) => {
+      const { env, ledger } = makeEnv();
+      const { deviceId, deviceCredential } = await register(env);
+      const honest = await honestDeviceRow(env, deviceId);
+      const code = await mint(env, deviceId, deviceCredential);
+
+      // The unknown code's answer, taken first so the counters below read from after the probe.
+      // Chosen against the minted code so the probe cannot be the live pairing itself.
+      const probe = code === "999999" ? "899999" : "999999";
+      const unknown = await shape(await redeem(env, probe));
+      const source = ledger.sourceTokens(HOME);
+      const global = ledger.globalTokens();
+      const planted = await poisonDevice(env, deviceId, plant(structuredClone(honest)));
+
+      expect(await shape(await redeem(env, code)), _label).toBe(unknown);
+
+      // The ledger committed the consume before this read ever ran, so the code stays spent —
+      // which is exactly why the answer has to be the ordinary one and not a 500.
+      expect(ledger.liveCodes(), _label).toEqual([]);
+      expect(ledger.owners(), _label).toEqual([]);
+
+      // No ticket is left readable for a device this worker cannot describe: the refusal happens
+      // before the ticket write, so there is nothing for a page to connect with.
+      expect(await storedKeys(env, "ticket:"), _label).toEqual([]);
+
+      // Neither bucket moved, because the pairing row was honest and the ledger issued. What
+      // failed is the read after it, which is not a guess about anyone's code.
+      expect(ledger.sourceTokens(HOME), _label).toBeCloseTo(source);
+      expect(ledger.globalTokens(), _label).toBeCloseTo(global);
+      expect(await env.PAIRING.get(`device:${deviceId}`), _label).toBe(planted);
+
+      // Repair the row and a fresh pairing still hands the page the key it needs, which is the
+      // hole the cast used to ship: a 200 that carried no `publicKey`.
+      await poisonDevice(env, deviceId, honest);
+      const answer = await redeem(env, await mint(env, deviceId, deviceCredential));
+      expect(answer.status, _label).toBe(200);
+      const body = (await answer.json()) as Record<string, unknown>;
+      expect(body.publicKey, _label).toBe(honest.publicKey);
+    },
+  );
+
+  it("keeps the row registration wrote readable, and rotated, past the shape check", async () => {
+    const { env } = makeEnv();
+    const { deviceId, deviceCredential } = await register(env);
+    const honest = await honestDeviceRow(env, deviceId);
+
+    // The control for the ten cases above: a real row is not refused by the check that refuses
+    // them, so the hardening costs an honest device nothing.
+    const rotated = await call(env, `/v1/devices/${deviceId}/rotate`, credentialFor(deviceCredential));
+    expect(rotated.status).toBe(200);
+    const { deviceCredential: next } = (await rotated.json()) as { deviceCredential: string };
+
+    // Rebuilding the record at the read is what lets `rotate` be trusted to write it: the row that
+    // comes back carries exactly the four fields, the timestamp registration chose survives, and
+    // the digest is still the shape the read demands.
+    const after = await honestDeviceRow(env, deviceId);
+    expect(Object.keys(after).sort()).toEqual(["capabilities", "createdAt", "credentialHash", "publicKey"]);
+    expect(after.publicKey).toBe(honest.publicKey);
+    expect(after.capabilities).toEqual(honest.capabilities);
+    expect(after.createdAt).toBe(honest.createdAt);
+    expect(after.credentialHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(after.credentialHash).not.toBe(honest.credentialHash);
+
+    expect((await call(env, `/v1/devices/${deviceId}/pair`, credentialFor(deviceCredential))).status).toBe(401);
+    expect((await call(env, `/v1/devices/${deviceId}/pair`, credentialFor(next))).status).toBe(200);
   });
 });
 
@@ -654,12 +1187,19 @@ describe("pairing code sampling", () => {
   it("keeps the six digit display, leading zeros included", () => {
     expect(pairCodeFromDraw(0)).toBe("000000");
     expect(pairCodeFromDraw(PAIR_CODE_DRAW_LIMIT - 1)).toBe("999999");
-    const seen = new Set<string>();
+
+    // Twenty thousand draws through the call the desktop makes, and one decision over them. The
+    // shape check itself is unchanged; what changed is that it used to be made by twenty thousand
+    // `expect` calls, which cost several times what the code under test costs and put this test
+    // within a factor of five of the runner's wall-clock budget on an idle machine. That budget
+    // is real time and ignores the virtual clock, so on a busy one the test's verdict was a fact
+    // about the machine rather than about the code — a timeout, never a failed shape.
+    const drawn: Array<string | null> = [];
     for (let index = 0; index < 20_000; index += 1) {
-      const code = randomPairCode();
-      expect(code).toMatch(/^\d{6}$/);
-      seen.add(code!);
+      drawn.push(randomPairCode());
     }
-    expect(seen.size).toBeGreaterThan(19_500);
+    const malformed = drawn.filter((code) => code === null || !/^\d{6}$/.test(code));
+    expect(malformed.slice(0, 3)).toEqual([]);
+    expect(new Set(drawn).size).toBeGreaterThan(19_500);
   });
 });
