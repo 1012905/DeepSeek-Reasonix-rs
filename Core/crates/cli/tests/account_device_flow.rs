@@ -44,6 +44,10 @@ struct MockService {
 
 impl MockService {
     fn start(canned: Vec<(&str, u16, String)>) -> Self {
+        // `bind` puts the socket in the listening state before `start` returns,
+        // so a client that connects immediately is queued by the kernel rather
+        // than refused: the bound address is itself the readiness signal, and no
+        // test has to wait for the accept loop to come up.
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind the mock service");
         listener.set_nonblocking(true).expect("non-blocking accept");
         let base = format!("http://{}", listener.local_addr().expect("local addr"));
@@ -66,20 +70,25 @@ impl MockService {
         let thread_state = Arc::clone(&state);
         let thread_stop = Arc::clone(&stop);
         let thread = thread::spawn(move || {
-            let mut served = 0usize;
-            while !thread_stop.load(Ordering::Relaxed) && served < total {
+            // The listener is held until `stop`, never released the moment the
+            // canned answers run out. Releasing it handed the port back to the
+            // ephemeral pool while the owning test was still running, where a
+            // sibling test's `bind(127.0.0.1:0)` could be given it.
+            while !thread_stop.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((stream, _)) => {
-                        if serve_one(stream, &thread_state) {
-                            served += 1;
-                        }
+                        serve_one(stream, &thread_state);
                     }
                     Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
                         thread::sleep(Duration::from_millis(1));
                     }
-                    Err(_) => break,
+                    // A spurious accept error must not surrender the port: the
+                    // whole point of the guard is that the listener stays bound
+                    // until the owning test is over.
+                    Err(_) => thread::sleep(Duration::from_millis(1)),
                 }
             }
+            drop(listener);
         });
         Self {
             base,
@@ -119,16 +128,16 @@ impl Drop for MockService {
     }
 }
 
-fn serve_one(mut stream: TcpStream, state: &Arc<Mutex<ServerState>>) -> bool {
+fn serve_one(mut stream: TcpStream, state: &Arc<Mutex<ServerState>>) {
     stream.set_nonblocking(false).ok();
     stream.set_read_timeout(Some(Duration::from_secs(5))).ok();
     let Ok(read_side) = stream.try_clone() else {
-        return false;
+        return;
     };
     let mut reader = BufReader::new(read_side);
     let mut request_line = String::new();
     if reader.read_line(&mut request_line).is_err() || request_line.trim().is_empty() {
-        return false;
+        return;
     }
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or("").to_owned();
@@ -147,26 +156,39 @@ fn serve_one(mut stream: TcpStream, state: &Arc<Mutex<ServerState>>) -> bool {
     }
     let mut body = vec![0u8; content_length];
     if content_length > 0 && reader.read_exact(&mut body).is_err() {
-        return false;
+        return;
     }
 
+    // Only a request that asks for the next queued endpoint consumes it. The
+    // old code popped on arrival order, so one foreign connection (a sibling
+    // test reaching this port) shifted every later answer by one and turned a
+    // port collision into a baffling "unknown poll status".
     let reply = {
         let mut state = state.lock().expect("mock state");
-        let next = state.queue.pop_front();
-        if let Some(canned) = &next
-            && canned.path != path
-        {
-            let mismatch = format!("{} {} (wanted {})", method, path, canned.path);
-            state.mismatches.push(mismatch);
-        }
         state.seen.push(format!("{method} {path}"));
-        next
+        match state.queue.front() {
+            Some(canned) if canned.path == path => state.queue.pop_front(),
+            Some(canned) => {
+                let wanted = canned.path.clone();
+                state
+                    .mismatches
+                    .push(format!("{method} {path} (wanted {wanted})"));
+                None
+            }
+            None => {
+                state
+                    .mismatches
+                    .push(format!("{method} {path} (no queued answer left)"));
+                None
+            }
+        }
     };
     let Some(reply) = reply else {
         let _ = stream.write_all(
             b"HTTP/1.1 503 No Queued Answer\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         );
-        return false;
+        let _ = stream.flush();
+        return;
     };
     let response = format!(
         "HTTP/1.1 {} MOCK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -176,7 +198,75 @@ fn serve_one(mut stream: TcpStream, state: &Arc<Mutex<ServerState>>) -> bool {
     );
     let _ = stream.write_all(response.as_bytes());
     let _ = stream.flush();
-    true
+}
+
+// ---------------------------------------------------------------------------
+// A loopback endpoint that owns its port and cannot answer.
+// ---------------------------------------------------------------------------
+
+/// The deterministic stand-in for "the identity service cannot be reached".
+///
+/// The port is bound for the whole life of the guard, so no other test — in
+/// this binary or any other process — can be handed it. The old probe bound
+/// `127.0.0.1:0`, read the port, `drop`ped the listener and then assumed the
+/// port would stay dead; the moment it was closed it went back into the
+/// ephemeral pool, and a sibling test's `MockService::start` could be given
+/// exactly that port. `whoami` then reached a live mock, answered `Ok` and the
+/// `assert_eq!(out.code, 1)` flipped to `left: 0`.
+struct DeadService {
+    base: String,
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl DeadService {
+    fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind the dead service");
+        listener
+            .set_nonblocking(true)
+            .expect("non-blocking dead accept");
+        let base = format!("http://{}", listener.local_addr().expect("local addr"));
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread_stop = Arc::clone(&stop);
+        let thread = thread::spawn(move || {
+            while !thread_stop.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        // Hang up without reading or writing a byte, so no HTTP
+                        // answer can ever be produced and the client necessarily
+                        // fails inside the transport layer. Whether the kernel
+                        // emits RST or FIN is irrelevant to the guard: both map
+                        // to `AccountError::Unreachable`. Only `stream` is
+                        // dropped here — `listener` stays open and keeps the
+                        // port reserved for this test.
+                        drop(stream);
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(1));
+                    }
+                    // A spurious accept error must not surrender the port: the
+                    // whole point of the guard is that the listener stays bound
+                    // until the owning test is over.
+                    Err(_) => thread::sleep(Duration::from_millis(1)),
+                }
+            }
+            drop(listener);
+        });
+        Self {
+            base,
+            stop,
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for DeadService {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -459,12 +549,10 @@ fn logout_revokes_before_removing_the_stored_token() {
 
 #[test]
 fn an_unreachable_service_is_not_a_signed_out_answer() {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-    let port_number = listener.local_addr().expect("addr").port();
-    drop(listener);
+    let dead = DeadService::start();
     let dir = tempfile::tempdir().expect("temp dir");
     let setup = AccountSetup {
-        service_url: format!("http://127.0.0.1:{port_number}"),
+        service_url: dead.base.clone(),
         token_path: dir.path().join(TOKEN_FILE_NAME),
         proxy: None,
         proxy_problem: None,
@@ -480,6 +568,16 @@ fn an_unreachable_service_is_not_a_signed_out_answer() {
             .starts_with("whoami: cannot reach the identity service: "),
         "{}",
         out.stderr
+    );
+    assert!(
+        !out.stderr.contains("Not signed in"),
+        "a transport failure must not be reported as signed out: {}",
+        out.stderr
+    );
+    assert_eq!(
+        port.current_token(),
+        "tok-live",
+        "an unreachable service does not discard a live session"
     );
 }
 

@@ -62,19 +62,76 @@ async fn serve_responses(responses: Vec<Vec<u8>>) -> String {
     serve_counted_responses(responses, Arc::new(AtomicUsize::new(0))).await
 }
 
+/// Read one whole HTTP/1.1 request off `sock`: the header block up to the
+/// terminating blank line, then exactly `Content-Length` body bytes.
+///
+/// The mock used to answer after a single `read`, which on a split write hands
+/// back only part of the request. Writing the response and shutting the socket
+/// down at that point closed it while the client's body was still in flight,
+/// and the kernel answered the client's pending send with a reset — the
+/// intermittent `connection_reset` that surfaced as the turn error at
+/// `approval.rs:547`. Draining the request first makes the exchange ordered
+/// rather than lucky.
+async fn read_request(sock: &mut tokio::net::TcpStream) {
+    let mut buf: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; 8192];
+    let mut want_total: Option<usize> = None;
+    loop {
+        if let Some(total) = want_total
+            && buf.len() >= total
+        {
+            return;
+        }
+        match sock.read(&mut chunk).await {
+            Ok(0) => return,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            Err(_) => return,
+        }
+        if want_total.is_none() {
+            match buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                Some(end) => {
+                    let head = String::from_utf8_lossy(&buf[..end + 4]).to_lowercase();
+                    let length = head
+                        .lines()
+                        .find_map(|line| line.strip_prefix("content-length:"))
+                        .and_then(|value| value.trim().parse::<usize>().ok())
+                        .unwrap_or(0);
+                    want_total = Some(end + 4 + length);
+                }
+                None if buf.len() > 1 << 20 => return,
+                None => {}
+            }
+        }
+    }
+}
+
 async fn serve_counted_responses(responses: Vec<Vec<u8>>, requests: Arc<AtomicUsize>) -> String {
+    // Bind once and hand the bound address out: `TcpListener::bind` has already
+    // put the socket in the listening state, so the caller's first connect is
+    // queued by the kernel instead of being refused, and the test does not have
+    // to guess when the accept loop is "ready".
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
-        for response in responses {
+        let mut pending = responses.into_iter();
+        loop {
             let Ok((mut sock, _)) = listener.accept().await else {
                 break;
             };
-            let mut buf = vec![0u8; 65536];
-            let _ = sock.read(&mut buf).await;
+            // Counted before anything is answered: this counter is the test's
+            // leak detector, so an over-dial must be recorded even when the
+            // script has run out.
             requests.fetch_add(1, Ordering::SeqCst);
-            sock.write_all(&response).await.ok();
+            read_request(&mut sock).await;
+            if let Some(response) = pending.next() {
+                sock.write_all(&response).await.ok();
+            }
+            // The request is fully consumed, so this is an orderly close with
+            // no unread data and cannot reset the client.
             sock.shutdown().await.ok();
+            // The listener is deliberately never dropped while the test runs:
+            // releasing it returned the port to the ephemeral pool where a
+            // sibling test's `bind(127.0.0.1:0)` could be handed it.
         }
     });
     format!("http://{addr}")
