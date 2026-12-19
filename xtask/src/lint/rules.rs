@@ -975,14 +975,16 @@ fn check_docs(root: &Path, files: &[String], owners: Option<&[OwnerRule]>) -> Ve
 /// `CLAUDE.md` imports it rather than carrying sections of its own, so a
 /// heading there would be a second copy of the same control.
 const INSTRUCTION_FILES: [&str; 1] = ["AGENTS.md"];
-/// A 29,336-byte copy of this file was cut at byte 24,420 on 2026-12-20: the
-/// loader truncates silently, so the tail rules were never read. The budget is
-/// that cut with the room for an ordinary rule edit taken back off it.
+/// A 29,336-byte copy of this file was cut at byte 24,420 on 2026-12-20 and the
+/// loader says nothing when it does. The cap sits just under that cut: a file
+/// the gate accepts keeps the tail a session was already reading.
 const INSTRUCTION_BUDGET_BYTES: usize = 24_000;
 /// A total under the budget is not enough: the sections a run must obey before
 /// it can do damage have to sit above the truncation point, not merely inside
 /// a file that is short enough to leave them a margin.
 const INSTRUCTION_SAFETY_WINDOW: usize = 12_000;
+/// `## Sensitive areas` fell below the observed cut; `## Gates` is the other
+/// half of what a run needs before it can do damage, so both are windowed.
 const INSTRUCTION_SAFETY_HEADINGS: [&str; 2] = ["## Gates", "## Sensitive areas"];
 
 fn check_instruction_files(root: &Path) -> Vec<Finding> {
