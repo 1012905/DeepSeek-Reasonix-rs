@@ -2,7 +2,7 @@
 owner: @SivanCola
 backup: @esengine
 status: active
-reviewed: 2026-12-18
+reviewed: 2026-12-20
 ---
 
 # Reasonix TUI distribution and source
@@ -65,7 +65,8 @@ now here as files, still without upstream history.
 | Gate | `cargo xtask release` holds this line's manifest and note beside the three `GUI/desktop-tauri` mirrors |
 | CI | `.github/workflows/tui.yml` on `TUI/rikka/**` changes: fmt, clippy, tests, the imported tree's own xtask gates, `agent-tui --smoke`, and the three adapters |
 | Build | `.github/workflows/release-tui.yml` on tag: `x86_64-pc-windows-msvc` (static CRT) and `x86_64-unknown-linux-gnu` |
-| Assets | `ReasonixTUI-<version>-<target>.zip` / `.tar.gz` with a `.sha256` sidecar, assembled by `scripts/tui-dist.py` |
+| Assets | `ReasonixTUI-<version>-<target>.zip` / `.tar.gz` with a `.sha256` sidecar, assembled by `scripts/tui-dist.py`; `docs/TUI_QUICKSTART.md` is the copy of the steps a user reads, and the release page links it |
+| No bare exe | The pipeline publishes no standalone `agent-tui.exe`: each shipped profile resolves its adapter payload through `${RIKKA_TUI_EXE_DIR}` — the executable's own directory — and the archive's `startup.toml` sits there too. Run the exe alone and the shipped groups are gone, so what starts is whatever `startup.toml` the launch directory or the data root happens to supply, or usage and an exit |
 | No catalog | The terminal frontend has no self-updating client, so the release page is the channel and the sidecar is the integrity check; `latest.json` stays a Studio asset |
 | No PGO | Upstream's release recipe trains a profile by driving an interactive terminal; this pipeline ships the uninstrumented release build instead |
 
