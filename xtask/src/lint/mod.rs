@@ -28,6 +28,7 @@ pub const RULES: &[&str] = &[
     "doc-prose",
     "file-size",
     "function-size",
+    "instruction-budget",
     "release-note",
     "stray-file",
     "wire-parity",
