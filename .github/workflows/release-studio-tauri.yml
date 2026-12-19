@@ -340,6 +340,10 @@ jobs:
       - name: Check the shipped verifier against a published signature
         run: |
           set -euo pipefail
+          # Nothing else in these two legs can see a drifted prehash: the published
+          # fixture carries minisign's digest instead of the artifact, and the synthetic
+          # legs hash both sides with the same function. Only the vectors pin the hash.
+          cargo test -p reasonix-core --lib blake2b
           cargo test -p reasonix-serve --lib updater::verify
           cargo test -p reasonix-ext --lib registry::verify
 
