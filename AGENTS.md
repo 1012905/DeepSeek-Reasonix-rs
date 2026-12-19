@@ -3,10 +3,8 @@
 This file loads into every session's system prompt, so it has to be read whole:
 reference prose lives in `docs/**` and returns here as one pointer line. A rule
 stated here must be checkable — it names the crate, gate, or test that holds it.
-
-The loader reads `REASONIX.md`, `AGENTS.md`, `CLAUDE.md` in that order and loads
-each that exists (`Core/crates/state/src/instruction/resolver.rs:11`), so a root
-`REASONIX.md` must not be reintroduced beside this file.
+It is byte-budgeted, and it is not the only file that loads (§Memory), so a root
+`REASONIX.md` must not be reintroduced beside it.
 
 ## Gates
 
@@ -21,45 +19,28 @@ cargo xtask deps --check
 cargo xtask lint
 ```
 
-- `cargo xtask parity --check` validates `docs/parity/LEDGER.md`: malformed rows, duplicate IDs, unknown statuses, and done/blocked/break rows without evidence. The ledger is the source of truth for rewrite progress.
-- `cargo xtask deps --check` enforces the crate direction graph frozen in the `## Decision` section of `docs/adr/0001-crate-layout.md`, including the forbidden reach `reasonix-studio-host -> reasonix-cli`.
-- `cargo xtask lint` is the standards ratchet over `xtask/lint-baseline.json`: recorded debt is tolerated, new debt fails. `--changed` or `--only <paths>` narrows the universe; `--update` records the current findings, and raising a recorded budget needs `--allow-widen` with a justification in the PR.
-- `cargo xtask ports` compares the controller routes mounted in `Core/crates/serve/src` against the ports the `GUI/desktop-tauri/src/port` shell drives, both directions: a host route no caller drives and a shell call site — a port verb or a raw `fetch` — that the kernel does not mount fail unless recorded in their own array of `xtask/port-parity-baseline.json`, which only shrinks.
-- `cargo xtask release` checks that each frontend release line's identities agree, and every violation names its line: the `studio` line holds the kernel `[workspace.package] version` against the versions the Tauri shell carries (`tauri.conf.json`, its `Cargo.toml`, its `package.json`) and `release-notes/studio/`; the `tui` line holds `TUI/rikka/Cargo.toml` against `release-notes/tui/`.
-  - A line's manifest that is absent from the tree leaves no line to check; once it lands, a missing note or mirror is ordinary drift. The lines version independently and are never compared across. The command takes no argument, and never tags a release or creates a GitHub release.
-- `cargo xtask coverage --check` holds `reasonix-safety`, `reasonix-platform`, and `reasonix-ext` to the line-coverage floors in `xtask/coverage-baseline.json`; the instrumented report is produced by the scheduled `coverage` workflow (`cargo llvm-cov --lcov`).
+- `cargo xtask parity --check` validates `docs/parity/LEDGER.md`, whose row rules are §Parity ledger below; the ledger is the source of truth for rewrite progress.
+- `cargo xtask deps --check` walks every member manifest against the crate direction graph frozen in the `## Decision` section of `docs/adr/0001-crate-layout.md`, failing closed on an unregistered package or a disallowed edge, including the forbidden reach `reasonix-studio-host -> reasonix-cli`.
+- `cargo xtask lint` is the standards ratchet over `xtask/lint-baseline.json`: recorded debt is tolerated, new debt fails. Never hand-edit that baseline to go green; raising a recorded budget needs `--allow-widen` with a justification in the PR.
+- `cargo xtask ports` compares the controller routes mounted in `Core/crates/serve/src` against the ports the `GUI/desktop-tauri/src/port` shell drives, both directions; its `xtask/port-parity-baseline.json` array only shrinks.
+- `cargo xtask release` checks that each frontend release line's version identities agree — the `studio` line and the `tui` line, which version independently and are never compared across.
+- `cargo xtask coverage --check` holds `reasonix-safety`, `reasonix-platform`, and `reasonix-ext` to the line-coverage floors in `xtask/coverage-baseline.json`.
 - `cargo deny check` applies the dependency, license, advisory, and registry policy from `deny.toml`; the scan runs in the CI `lint` job.
 
-Rules the lint gate enforces:
-
-- `stray-file`: no leftover backup or patch file (`-e`, `.orig`, `.rej`).
-- `codeowners`: every rule names a primary and a different backup, and matches at least one file.
-- `doc-owner`: a document header's owner and backup match the matching CODEOWNERS rule; `status` is `active` or `deprecated`; `reviewed` is an ISO date.
-- `doc-prose`: a paragraph or list item stays within 500 display columns; a CJK character counts as two.
-- `doc-language`: English is the maintained language; only the three onboarding pages keep a Chinese copy.
-- `release-note`: group headings, a reference per change, one summary paragraph.
-- `css-size`, `css-important`: the recorded stylesheet budgets hold, and no `!important` declaration lands.
-- `wire-parity`: each declared kernel-to-desktop pair is compared both directions; a field one side sends and the other cannot read fails, and so does one it reads that nothing sends.
-- `instruction-budget`: the root instruction file stays under its recorded byte budget, and `## Gates` and `## Sensitive areas` start above the byte the harness truncates at — a silently dropped tail is a false control.
+The mechanics sit in `CONTRIBUTING.md` §Quality gates and §Lint rules: the narrowing flags, the release-line manifests, the coverage workflow, and every rule name the gate enforces.
 
 A green gate and a merge verdict are different readings of the same run, and both are read wrong: `mergeable_state`, which endpoint reports which contexts, and how the required set is changed are recorded in `docs/CI_MERGEABILITY_RUNBOOK.md`.
 
 ### Build buckets and disk
 
-Every local build points `CARGO_TARGET_DIR` at a bucket under `%TEMP%`:
-`rt-shared` is the main bucket, and `rt-shared-b` / `rt-shared-c` exist only
-while two or more Rust-heavy lanes compile at the same time. Three buckets is
-the ceiling; a fourth means the lanes serialize instead. No `target/` directory
-ever lives inside a worktree, and the frontend toolchain (pnpm, vite, vitest)
-gets no bucket at all.
-
-A bucket stays at or under 25 GB. `[profile.dev]` and `[profile.test]` set
-`debug = 0` in the root manifest for this reason; when a panic stack needs line
-numbers for one run, pass `-Cdebuginfo=1` through `RUSTFLAGS` for that run
-rather than re-enabling debug info for everyone.
-
-The measurement procedure — sizing a run, the three numbers recorded per wave,
-and the free-space floor — is `CONTRIBUTING.md` §Build buckets and disk.
+Every local build points `CARGO_TARGET_DIR` at a bucket under `%TEMP%`, never at a
+`target/` directory inside a worktree; the frontend toolchain gets no bucket at
+all. `[profile.dev]` and `[profile.test]` set `debug = 0` in the root manifest to
+hold a bucket under 25 GB — when a panic stack needs line numbers, pass
+`-Cdebuginfo=1` through `RUSTFLAGS` for that run rather than re-enabling debug
+info for everyone. Naming, the three-bucket ceiling, `CARGO_INCREMENTAL=0`, the
+per-wave numbers, and the free-space floor are `CONTRIBUTING.md` §Build buckets
+and disk.
 
 ## Sensitive areas
 
@@ -77,44 +58,40 @@ of how a path is spelled.
 
 ## Workspace layout
 
-The kernel is a Cargo workspace under `Core/crates/`; the shippable binaries live
-in `apps/`, automation in `xtask/`, the Tauri shell and its Vue SPA in
-`GUI/desktop-tauri/` (their own npm and Cargo root, excluded from the kernel
-`Cargo.lock`), and helper scripts in `scripts/`. `CONTRIBUTING.md` carries the
-directory tour.
+The kernel is a Cargo workspace under `Core/crates/`, automation is `xtask/`, and
+the Tauri shell plus its Vue SPA are their own npm and Cargo root;
+`CONTRIBUTING.md` §Project structure carries the tour.
 
 Product roots are uppercase: `Core/`, `GUI/`, `TUI/` (`docs/adr/0005`). Dated
 records — `docs/adr/**`, `docs/parity/**`, `release-notes/**` — keep the casing
 they were written with; do not capitalize history. The enforcer is
 `scripts/tree-case-gate.test.mjs`, which checks opened paths and skips `.md`.
 
-The crate graph and the reason for every edge are frozen in the `## Decision`
-section of `docs/adr/0001-crate-layout.md`; do not restate it here. The roles
-below are what the table is for, and `cargo xtask deps --check` walks every
-member manifest against that graph, failing closed on an unregistered package or
-a disallowed edge.
+The roles below say where a change belongs; each crate's owned surface is
+`CONTRIBUTING.md` §Project structure, and `cargo xtask deps --check` judges these
+names against the graph §Gates names.
 
 | Crate | Owns |
 | --- | --- |
-| `reasonix-core` | Encoding, file lock/path/util, envvars, i18n, secrets, shell AST, VCS. No domain crate. |
-| `reasonix-contract` | Frozen wire and data contracts: event envelopes, provider and tool surfaces, error codes, pricing. The compatibility surface. |
-| `reasonix-platform` | OS primitives: process and signal, logs, crash report, handles, locks, path cleaning, probe, repair. |
-| `reasonix-config` | TOML schema, defaults, layering, the path roots every crate resolves through. |
-| `reasonix-safety` | Path validation, shell AST rules, redaction, egress and redirect guards, permission decisions, the sandbox seam. |
-| `reasonix-state` | Persistent session state: session store, SQLite, checkpoints, memory, inbox, history and usage catalogs. |
-| `reasonix-provider` | OpenAI-compatible client: request encoding, SSE decode, usage normalization, typed error classification. rustls only. |
-| `reasonix-tools` | Tool ABI: `Tool` and capability traits, per-run registry, typed refusal identities, built-in tools. |
-| `reasonix-ext` | MCP clients, plugins, skills, hooks, themes, Extension Protocol v2. |
-| `reasonix-agent` | Agent loop: turn spine, approvals, seams, composition, window projection and fold, cancellation, sink, stream. |
-| `reasonix-session` | Hub read side and controller write side: workspace list and tree, session listings, turn control and steering, adjudication, memory. |
+| `reasonix-core` | Primitives with no domain meaning; reaches no domain crate. |
+| `reasonix-contract` | The frozen compatibility surface — the one place a wire field may be declared. |
+| `reasonix-platform` | OS-facing primitives; the only crate that may know the OS. |
+| `reasonix-config` | Configuration, and the path roots every other crate resolves through. |
+| `reasonix-safety` | The permission and sandbox seam. |
+| `reasonix-state` | Persistent session state. |
+| `reasonix-provider` | The transport to an OpenAI-compatible endpoint; rustls only. |
+| `reasonix-tools` | The tool ABI and the built-in tools. |
+| `reasonix-ext` | Everything a user installs rather than codes. |
+| `reasonix-agent` | The turn loop. |
+| `reasonix-session` | The controller write side and hub read side. |
 | `reasonix-tui` | Terminal frontend. |
-| `reasonix-serve` | HTTP/SSE loopback frontend: gate, refusal envelope, broadcaster, SSE transport, hub routes. |
-| `reasonix-acp` | ACP surface: frame codecs, JSON-RPC, capabilities, wire DTOs, lifecycle, dispatch. |
-| `reasonix-cli` | Subcommand routing, flags, exit codes; dispatches to the sibling frontends. |
-| `reasonix-assembly` | Composition root: wires config, providers, tools, sessions, frontends into the binaries. |
+| `reasonix-serve` | HTTP/SSE loopback frontend. |
+| `reasonix-acp` | ACP protocol surface. |
+| `reasonix-cli` | CLI entry; dispatches to the sibling frontends. |
+| `reasonix-assembly` | The composition root every frontend is wired through. |
 | `reasonix-testkit` | Test-only helpers; dev- or build-dependency only, exempt from direction rules. |
 | `Core/apps/reasonix` | The `reasonix` binary. |
-| `GUI/apps/reasonix-studio-host` | Studio loopback host binary; must not reach the CLI crate over any path. |
+| `GUI/apps/reasonix-studio-host` | Studio loopback host binary; must not reach `reasonix-cli` over any path. |
 
 ## Architecture guarantees
 
@@ -142,19 +119,14 @@ Three sets stay apart, because conflating them turns a performance number into a
 security claim. The invariant is
 `Writable ∩ VerificationRelevant ⊆ Observable ∪ HostProtected`: state an action
 can both modify and use to back a delivery claim must be host-observable or
-host-protected, and an incomplete observation never establishes scope. The set
-definitions, today's per-platform observation bounds, and the three sandbox
-protection dimensions are `docs/SPEC.md` §3.18.
+host-protected, and an incomplete observation never establishes scope.
 
-The sandbox seam (`reasonix-safety::sandbox::Spec`) carries write roots, network,
-egress route, session temp, and the OS backend. A spec asking for enforcement
-with no backend wired stays refused by the caller — fail-closed, never a silent
-unconfined run.
-
-Two gaps are open, not decided: a build reading `.git` makes VCS state
-VerificationRelevant while the walk skips it; on Windows a symlink out of the
-workspace is neither observed nor protected. Closing either means widening
-observation or narrowing writability — never widening what a check proves.
+The set definitions, today's per-platform observation bounds, the three sandbox
+protection dimensions, the sandbox seam's fail-closed rule (`reasonix-safety::sandbox::Spec`
+with no OS backend wired is refused, never silently unconfined), and the two
+open gaps — `.git` reads during a build, and a Windows symlink out of the
+workspace — are `docs/SPEC.md` §3.18. Closing a gap means widening observation
+or narrowing writability, never widening what a check is taken to prove.
 
 ### Parity ledger
 
@@ -176,7 +148,7 @@ five properties and the settlement rule are
 
 ## Standing rules
 
-- Shared seam, not a frontend. Add behavior to the kernel the frontends inherit. The controller write side is `reasonix-session`; the composition root is `reasonix-assembly`; the Studio host reaches the kernel only through assembly.
+- Shared seam, not a frontend. Add behavior to the kernel the frontends inherit; the Studio host reaches the kernel only through `reasonix-assembly`.
 - Judgements read structure, never wording: shell ASTs (`reasonix-core::shellparse`), types, contracts, tool schemas. Phrase tables and message sniffing have been retired in batches because each misfires on real input, and a misfiring judgement inside a gate is worse than no gate. Security allow-lists are the exception and stay. Something that can only be built by matching words does not get built — say what is missing instead of guessing.
 - Error identity: what a caller must tell apart carries an identity — a typed code or an enum variant — never a sentence. Only the producer knows whether a deadline expired rather than a socket closed, and a message is where that knowledge goes to die. Classification by `to_string().contains(...)` is banned. Refusal and error identities live in `reasonix-tools::refusal`, `reasonix-serve::refuse`, `reasonix-provider::error`, and `reasonix-acp::errors`.
 - Whoever first knows why an operation failed owns its class. A transport status is not a domain identity, and a display string is not a classification; past that boundary a layer may project the class, never re-derive it. Domain, internal, and dependency are three answers with three different things to do next.
@@ -185,8 +157,8 @@ five properties and the settlement rule are
 - A metric is its definition, not its name. Before a number becomes a finding, state what it counts, from which anchor, over which population, and what it excludes. A number without those four lines is an observation, not a result.
 - A constructed state is not a reachable one. Before a destructive test or counterfactual is reported as a defect, say who in production produces that state, through which transitions, across which persistence boundary, under whose authority, and whether a real run has reached it. Severity is reachability times frequency times authority, not "can be bypassed".
 - Performance features land with an effect test at their final boundary: assert what actually reaches the provider request, frontend sink, or trajectory through the real assembly. Component correctness is not system effectiveness.
-- Delegation. The spawn card, argument contract, validation, result shape, and pagination live in `reasonix-tools::builtin::delegate`; the real child loop, transcript store, and parent-session lineage check sit behind seams the assembly binds. The profile/grant/context/scheduler separation is not yet pinned by a Rust boundary test.
-- A brief states what must hold and which bytes are the oracle, never a primitive's internals. A construction passed down as fact in a brief was wrong, and the lane only landed by following the published bytes: the prehash is BLAKE2b-512 of the artifact, and the global leg signs `S || sc` under `PK || sc` — not a hash of the key. Say what must be true and name the fixture that decides it; the byte-level definition lives in `docs/UPDATE.md`.
+- Delegation: the seam is `reasonix-tools::builtin::delegate`, and everything a worker may do is bound behind seams `reasonix-assembly` owns. The file-level inventory and the not-yet-pinned profile/grant/context/scheduler separation are `docs/AGENT_BRIEF.md` §1.
+- A brief states what must hold and which bytes are the oracle, never a primitive's internals. Say what must be true and name the fixture that decides it; `docs/AGENT_BRIEF.md` §2 is the author-side form and the byte-level definitions live where they are implemented, e.g. `docs/UPDATE.md`.
 
 ## Change discipline
 
@@ -249,14 +221,14 @@ history is not. The incident behind a rule belongs in the commit message.
 - `TODO(#nnn):` and `HACK(#nnn):` need the issue anchor. `FIXME` is banned.
 - **Stylesheets carry none.** A rule's selector and its declarations are the whole statement. What a CSS comment would have said goes to the component it constrains, or to the stylesheet's companion document.
 
-`file-size`, `function-size`, `complexity` and `commented-code` are live
-`cargo xtask lint` rules. The Go linter rules with no Rust counterpart, and the
-disciplines that stay review-held, are recorded in
+The size, complexity, and commented-code budgets are live `cargo xtask lint` rules
+(`CONTRIBUTING.md` §Lint rules). The Go linter rules with no Rust counterpart, and
+the disciplines that stay review-held, are recorded in
 `docs/parity/GO-REMOVAL.md` §What the retired rules leave behind.
 
 ## Memory
 
-- Standing instructions are hierarchical: committed/shared `REASONIX.md`, `AGENTS.md`, `CLAUDE.md`; personal `*.local.md` variants; matching files in ancestor directories; and user-global files under the memory state root (`REASONIX_STATE_HOME`, otherwise `REASONIX_HOME`, otherwise the platform default). All distinct supported files in a directory load; `AGENTS.md` is not merely a fallback.
+- Standing instructions are hierarchical and every distinct supported file loads, so `AGENTS.md` is not merely a fallback: committed/shared `REASONIX.md`, `AGENTS.md`, `CLAUDE.md` in that order (`Core/crates/state/src/instruction/resolver.rs:11`); personal `*.local.md` variants; matching files in ancestor directories; and user-global files under the memory state root (`REASONIX_STATE_HOME`, otherwise `REASONIX_HOME`, otherwise the platform default).
 - `@path` on its own line imports another file's contents, confined to the import roots; cycles and symlink escapes are rejected.
 - `#<note>` in chat quick-adds an always-on instruction. The `remember` tool instead saves a fallible background fact (frontmatter file + `MEMORY.md` index). Fact `type` classifies content; independent `scope` controls whether it is project-only (the default) or explicitly global.
 - The saved-fact index stays out of the stable prefix and is reached through the `memory` tool; pinned bodies and global user/feedback bodies load into it, the latter as lower-priority compatibility guidance. The current turn receives a tail note.

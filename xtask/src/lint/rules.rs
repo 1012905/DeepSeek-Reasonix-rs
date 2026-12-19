@@ -976,9 +976,9 @@ fn check_docs(root: &Path, files: &[String], owners: Option<&[OwnerRule]>) -> Ve
 /// heading there would be a second copy of the same control.
 const INSTRUCTION_FILES: [&str; 1] = ["AGENTS.md"];
 /// A 29,336-byte copy of this file was cut at byte 24,420 on 2026-12-20 and the
-/// loader says nothing when it does. The cap sits just under that cut: a file
-/// the gate accepts keeps the tail a session was already reading.
-const INSTRUCTION_BUDGET_BYTES: usize = 24_000;
+/// loader says nothing when it does. The cap sits under that cut with room to
+/// spare, so an ordinary rule line is not the edit that silently drops the tail.
+const INSTRUCTION_BUDGET_BYTES: usize = 22_000;
 /// A total under the budget is not enough: the sections a run must obey before
 /// it can do damage have to sit above the truncation point, not merely inside
 /// a file that is short enough to leave them a margin.
@@ -1126,7 +1126,7 @@ mod tests {
             (text.len() - INSTRUCTION_BUDGET_BYTES) as u32
         );
         assert!(findings[0].message.contains(&text.len().to_string()));
-        assert!(findings[0].message.contains("24000"));
+        assert!(findings[0].message.contains("22000"));
     }
 
     #[test]
