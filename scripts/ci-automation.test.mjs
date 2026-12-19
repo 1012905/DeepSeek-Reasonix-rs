@@ -1417,7 +1417,7 @@ test("a pull request that only changes the remote worker runs that worker's suit
   // no Rust leg, so the kernel matrix stays skipped while the job that does test it runs.
   assert.deepEqual(
     outputs,
-    { code: "false", scripts: "false", platform: "false", studio: "false", remote: "true" },
+    { code: "false", scripts: "true", platform: "false", studio: "false", remote: "true" },
     `a workers-only pull request is classified ${JSON.stringify(outputs)}`,
   );
   assert.equal(runsAsPull("remote-worker", outputs), true, "a workers-only pull request does not run the worker suite");
@@ -1442,6 +1442,50 @@ test("no committed file under the remote worker escapes the job that tests it", 
   // of nothing, which is the failure mode this whole lane is about.
   const specs = readdirSync(new URL("../workers/remote/src/", import.meta.url)).filter((name) => name.endsWith(".test.ts"));
   assert.ok(specs.length > 0, "workers/remote/src holds no *.test.ts for the job to run");
+});
+
+// The same hole on the other leg: `release-notes-scripts` is the only job that runs this
+// suite, and the suite executes ci.yml's and deploy-remote.yml's real gate bodies and reads
+// workers/remote's lockfile, package, and wrangler config. None of those paths was in the
+// `scripts` filter, so a pull request confined to them could merge while the pin that guards
+// them never ran — measured on the merged a5c17ba826 and e1344e14dd, each of which moved
+// workers/remote/package-lock.json with no `scripts/` file and skipped this suite entirely.
+test("no change this suite pins can merge without running it", () => {
+  const files = [
+    ".github/workflows/ci.yml",
+    ".github/workflows/deploy-remote.yml",
+    "workers/remote/package-lock.json",
+    ...tracked("workers"),
+  ];
+  const missed = files.filter((file) => !runsAsPull("release-notes-scripts", classify([file])));
+  assert.deepEqual(missed, [], `ci.yml's scripts filter misses ${missed.join(", ")}`);
+  // Non-vacuity, one clause at a time: dropping either addition has to send its own paths back
+  // to `false`, or the sweep above is reading the clauses that were always there.
+  const dropWorkers = classify(["workers/remote/package-lock.json"], {
+    mutate: (shell) => shell.split("|workers/|Core/crates").join("|Core/crates"),
+  });
+  assert.equal(dropWorkers.scripts, "false",
+    "the workers/ clause this lane added is not what covers the worker paths above");
+  const dropWorkflows = classify([".github/workflows/ci.yml"], {
+    mutate: (shell) => shell.split("(ci|deploy-remote|release-studio-tauri)\\.yml").join("release-studio-tauri\\.yml"),
+  });
+  assert.equal(dropWorkflows.scripts, "false",
+    "the workflow clause this lane added is not what covers ci.yml above");
+  // The exclusions hold: widening the leg to the surfaces it pins must not turn it into a leg
+  // that a documentation-only or Studio-only pull request spends a runner on. Lists, not just
+  // single paths, because the classifier greps the whole diff — one unrelated file in a
+  // documentation pull request must not pull the suite in.
+  const skips = [
+    [".github/workflows/studio-tauri.yml"],
+    ["Core/crates/safety/src/lib.rs"],
+    ["GUI/desktop-tauri/src/boot.test.ts"],
+    ["README.md"],
+    ["docs/adr/0006-new-lane.md"],
+    ["docs/adr/0006-new-lane.md", "docs/parity/LEDGER.md"],
+    ["README.md", "docs/parity/LEDGER.md", "release-notes/tui/2026-12-19.md"],
+  ];
+  const widened = skips.filter((list) => runsAsPull("release-notes-scripts", classify(list)));
+  assert.deepEqual(widened, [], `the scripts leg now runs on unrelated changes: ${widened.map((list) => list.join("+")).join(" | ")}`);
 });
 
 test("an unrelated pull request spends nothing on the worker job", () => {

@@ -67,8 +67,10 @@ jobs:
               # The release-note tests render every committed Studio note; npm/ holds the publish tests.
               # The two verify.rs files and the signing workflow are in scope too: the key-sync guard
               # below compares their literals, and a rotation that touches one and not the others is
-              # exactly the change that has to run it.
-              if echo "$files" | grep -qE '^(scripts/|npm/|release-notes/studio/|Core/crates/serve/src/updater/verify\.rs|Core/crates/ext/src/registry/verify\.rs|\.github/workflows/release-studio-tauri\.yml)'; then scripts=true; fi
+              # exactly the change that has to run it. ci-automation.test.mjs also executes this
+              # classifier and deploy-remote.yml's gates, so both files and the tree they read are
+              # named here — a gate edit must not merge while the pin that guards it skips.
+              if echo "$files" | grep -qE '^(scripts/|npm/|release-notes/studio/|workers/|Core/crates/serve/src/updater/verify\.rs|Core/crates/ext/src/registry/verify\.rs|\.github/workflows/(ci|deploy-remote|release-studio-tauri)\.yml)'; then scripts=true; fi
               # The Studio shell is its own Cargo workspace, so its legs run only
               # for the shell surface, the kernel wire it mirrors, and the two
               # files that decide how it compiles: the shared cargo config and
