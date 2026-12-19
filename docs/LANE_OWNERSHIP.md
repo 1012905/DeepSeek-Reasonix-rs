@@ -2,14 +2,21 @@
 owner: "@SivanCola"
 backup: "@esengine"
 status: active
-reviewed: 2026-12-14
+reviewed: 2026-12-20
 ---
 
-# Agent ownership and lanes
+# Lane ownership and collaboration
 
 The lane table for the Rust tree: which paths each lane owns, who the primary
 and backup are under `.github/CODEOWNERS`, and the collaboration rules that
 keep parallel work safe.
+
+This file was named `agents.md` until this change. The instruction loader reads
+every `AGENTS.md` in a directory chain, and Windows resolves that name onto this
+one case-insensitively, so a session rooted under `docs/` loaded a lane table as
+standing instructions. `docs/DOCS_STANDARD.md` §2 lists `AGENTS.md` as
+machine-read and exempt from a header; this document is neither, and its name
+now says so.
 
 The crate dependency direction and the reason for each edge are fixed in
 `docs/adr/0001-crate-layout.md` §4.2; this file owns paths and review
@@ -48,6 +55,13 @@ the same file.
 | Public readme and security | `README.md`, `README.zh-CN.md`, `SECURITY.md` | `@SivanCola` | `@esengine` |
 | Release artifacts | `release-notes/`, `.signpath/`, `release-studio-tauri.yml` | `@esengine` | `@SivanCola` |
 | Standing instructions | `REASONIX.md`, `AGENTS.md`, `CLAUDE.md` | `@esengine` | `@SivanCola` |
+
+Roots the restructure left in place — `workers/`, `npm/`, `tests/`,
+`integrations/`, `evidence/`, `xtask/`, `scripts/`, `.github/`, `.reasonix/`,
+`.cargo/`, `.githooks/` — carry one CODEOWNERS rule each. What lives in a root
+and which pair answers for it is stated once, in
+`docs/adr/0002-product-tree-layout.md`; the table here splits lanes *within* a
+root and restates none of it.
 
 ## Collaboration rules
 
