@@ -60,44 +60,44 @@ of how a path is spelled.
 
 ## Workspace layout
 
-The kernel is a Cargo workspace under `Core/crates/`; the shippable binaries live
-in `apps/`, automation in `xtask/`, the Tauri shell and its Vue SPA in
-`GUI/desktop-tauri/` (their own npm and Cargo root, excluded from the kernel
-`Cargo.lock`), and helper scripts in `scripts/`. `CONTRIBUTING.md` carries the
-directory tour.
+The kernel is a Cargo workspace under `Core/crates/`; each shippable binary has
+its own `apps/` root, automation lives in `xtask/`, and the Tauri shell plus its
+Vue SPA in `GUI/desktop-tauri/` are their own npm and Cargo root, excluded from
+the kernel `Cargo.lock`. `CONTRIBUTING.md` §Project structure carries the tour.
 
 Product roots are uppercase: `Core/`, `GUI/`, `TUI/` (`docs/adr/0005`). Dated
 records — `docs/adr/**`, `docs/parity/**`, `release-notes/**` — keep the casing
 they were written with; do not capitalize history. The enforcer is
 `scripts/tree-case-gate.test.mjs`, which checks opened paths and skips `.md`.
 
-The crate graph and the reason for every edge are frozen in the `## Decision`
-section of `docs/adr/0001-crate-layout.md`; do not restate it here. The roles
-below are what the table is for, and `cargo xtask deps --check` walks every
-member manifest against that graph, failing closed on an unregistered package or
-a disallowed edge.
+The roles below say where a change belongs; each crate's owned surface is the
+`CONTRIBUTING.md` §Project structure table, and repeating it here is only how the
+two drift. The graph and the reason for every edge are frozen in the `## Decision`
+section of `docs/adr/0001-crate-layout.md`, and `cargo xtask deps --check` walks
+every member manifest against it, failing closed on an unregistered package or a
+disallowed edge.
 
 | Crate | Owns |
 | --- | --- |
-| `reasonix-core` | Encoding, file lock/path/util, envvars, i18n, secrets, shell AST, VCS. No domain crate. |
-| `reasonix-contract` | Frozen wire and data contracts: event envelopes, provider and tool surfaces, error codes, pricing. The compatibility surface. |
-| `reasonix-platform` | OS primitives: process and signal, logs, crash report, handles, locks, path cleaning, probe, repair. |
-| `reasonix-config` | TOML schema, defaults, layering, the path roots every crate resolves through. |
-| `reasonix-safety` | Path validation, shell AST rules, redaction, egress and redirect guards, permission decisions, the sandbox seam. |
-| `reasonix-state` | Persistent session state: session store, SQLite, checkpoints, memory, inbox, history and usage catalogs. |
-| `reasonix-provider` | OpenAI-compatible client: request encoding, SSE decode, usage normalization, typed error classification. rustls only. |
-| `reasonix-tools` | Tool ABI: `Tool` and capability traits, per-run registry, typed refusal identities, built-in tools. |
-| `reasonix-ext` | MCP clients, plugins, skills, hooks, themes, Extension Protocol v2. |
-| `reasonix-agent` | Agent loop: turn spine, approvals, seams, composition, window projection and fold, cancellation, sink, stream. |
-| `reasonix-session` | Hub read side and controller write side: workspace list and tree, session listings, turn control and steering, adjudication, memory. |
+| `reasonix-core` | Primitives with no domain meaning; reaches no domain crate. |
+| `reasonix-contract` | The frozen compatibility surface — the one place a wire field may be declared. |
+| `reasonix-platform` | OS-facing primitives; the only crate that may know the OS. |
+| `reasonix-config` | Configuration, and the path roots every other crate resolves through. |
+| `reasonix-safety` | The permission and sandbox seam. |
+| `reasonix-state` | Persistent session state. |
+| `reasonix-provider` | The transport to an OpenAI-compatible endpoint; rustls only. |
+| `reasonix-tools` | The tool ABI and the built-in tools. |
+| `reasonix-ext` | Everything a user installs rather than codes. |
+| `reasonix-agent` | The turn loop. |
+| `reasonix-session` | The controller write side and hub read side. |
 | `reasonix-tui` | Terminal frontend. |
-| `reasonix-serve` | HTTP/SSE loopback frontend: gate, refusal envelope, broadcaster, SSE transport, hub routes. |
-| `reasonix-acp` | ACP surface: frame codecs, JSON-RPC, capabilities, wire DTOs, lifecycle, dispatch. |
-| `reasonix-cli` | Subcommand routing, flags, exit codes; dispatches to the sibling frontends. |
-| `reasonix-assembly` | Composition root: wires config, providers, tools, sessions, frontends into the binaries. |
+| `reasonix-serve` | HTTP/SSE loopback frontend. |
+| `reasonix-acp` | ACP protocol surface. |
+| `reasonix-cli` | CLI entry; dispatches to the sibling frontends. |
+| `reasonix-assembly` | The composition root every frontend is wired through. |
 | `reasonix-testkit` | Test-only helpers; dev- or build-dependency only, exempt from direction rules. |
 | `Core/apps/reasonix` | The `reasonix` binary. |
-| `GUI/apps/reasonix-studio-host` | Studio loopback host binary; must not reach the CLI crate over any path. |
+| `GUI/apps/reasonix-studio-host` | Studio loopback host binary; must not reach `reasonix-cli` over any path. |
 
 ## Architecture guarantees
 
