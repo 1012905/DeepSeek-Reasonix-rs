@@ -2,7 +2,7 @@
 owner: @SivanCola
 backup: @esengine
 status: active
-reviewed: 2026-10-19
+reviewed: 2026-12-20
 ---
 
 # Configuration Paths
@@ -197,6 +197,25 @@ search off. It never selects another account.
 
 Project `reasonix.toml` can override the global preference;
 the settings row shows that override while editing the global value.
+
+## Curated presets
+
+A preset that changes shape reaches installs that already carry the old one
+through the upgrade in `reasonix-config::preset_upgrade`: one declared shape
+per generation, and one upgrade that brings a matching entry forward.
+
+The guard is the whole shape — catalog, window, default, and kind. An entry
+holding what this project shipped is ours to move; anything else is what its
+user curated, and curation is the one thing an upgrade must never overwrite.
+
+Three distinctions are load-bearing:
+
+- A window the shape did not name is the user's, so only a shape identified by
+  its window moves one.
+- `vision_models` **narrows**, so an upgrade marks only the models it adds, and
+  only where the preset says they read images.
+- An explicitly empty list is a choice — nothing here reads images — which is
+  not the nil that means nobody has said.
 
 ## Global `.env`
 

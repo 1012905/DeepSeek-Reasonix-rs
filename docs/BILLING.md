@@ -2,7 +2,7 @@
 owner: @SivanCola
 backup: @esengine
 status: active
-reviewed: 2026-10-18
+reviewed: 2026-12-20
 ---
 
 # Billing, display currency, and cost quotes
@@ -55,6 +55,27 @@ original amount is shown with `fallback_original`. Mixed originals produce
 `originalTotals` and no scalar zero. `—` is reserved for missing usage or
 pricing (`unavailable`). Legacy scalar aliases (`cost`, `costUsd`,
 `total_cost`) are written only when `selected` exists.
+
+## The rate book
+
+Official list prices live in one place: the rate book in
+`reasonix-contract::pricing::rates`, oldest generation first, the last being
+what a model charges today.
+
+A price change is an **append, never an edit**. The superseded rate is what
+lets an installed config be recognized as holding one of ours and brought
+forward, instead of quoting a retired rate for the rest of its life.
+
+`reasonix-config` reads the book through `current_rate` and `superseded_rates`
+and restates no figure of its own; a table written twice is one that drifts.
+
+The vendor-page comparison that checked each rate against the publisher's own
+page (`pricecheck`) is not ported to the Rust tree yet. Until it lands as an
+xtask command, that check is manual and unguarded: run it before touching a
+rate, and when a vendor announces a change.
+
+A page it cannot read exits non-zero. Unread is its own verdict and never
+counts as agreement.
 
 ## Price sources
 

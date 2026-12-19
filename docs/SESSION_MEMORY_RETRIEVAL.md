@@ -2,7 +2,7 @@
 owner: @esengine
 backup: @SivanCola
 status: active
-reviewed: 2026-09-29
+reviewed: 2026-12-20
 ---
 
 # Context Engine v2: Instructions, Memory, and Retrieval
@@ -382,3 +382,23 @@ fact untouched. Correct the storage problem and restart to retry migration.
 
 This keeps the provider-visible prefix stable while making dynamic context
 observable and recoverable.
+
+## Context projection
+
+Canonical dynamic state — the skill registry, the memory store — lives in its
+own owner, and what the model sees is a projection of it onto each request.
+Five properties hold that projection.
+
+| Property | Rule |
+| --- | --- |
+| **Prefix ownership** | Only declared prefix configuration may move the cache-stable prefix; ordinary memory writes, skill writes, and runtime facts ride the turn. |
+| **Projection freshness** | When canonical state changes, the next eligible turn carries the new projection or can say why it is not owed. "Right after a fold, or in the next session" is not an answer. |
+| **Projection ownership** | Whoever owns a dynamic fact owns the invalidation that makes its projection owed again. A projection kept fresh because every writer remembered to announce itself is one forgotten call from stale. |
+| **Determinism** | The same canonical state and the same projection state produce byte-identical model-visible bytes. |
+| **Semantic detection** | Freshness may not rest on writer notification, on mtime, or on which call path made the change. A change no projection renders is not a change. |
+
+A block is settled only once the turn carrying it reaches the runner: a turn
+blocked by a hook or refused by an extension after composing put those bytes
+nowhere. A projection that has become empty is still owed once — otherwise the
+block the model already has goes on reading as current.
+
