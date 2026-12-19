@@ -6,15 +6,12 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { msysPath } from "./msys-path.mjs";
+
 const script = path.join(path.dirname(fileURLToPath(import.meta.url)), "tui-dist.py");
 const check = path.join(path.dirname(script), "check-tui-archive.py");
 const repoRoot = path.join(path.dirname(script), "..");
-// MSYS/Git-Bash tar reads a Windows path's drive letter as an archive host and
-// dies with "Cannot connect to C: resolve failed", so listings go through cygpath
-// when it is on PATH. The archives themselves are written by Python, not by these
-// tools; only the read-back needs the translation.
-const cygpath = spawnSync("cygpath", ["--version"], { encoding: "utf8" }).status === 0;
-const posix = (p) => (cygpath ? spawnSync("cygpath", ["-u", p], { encoding: "utf8" }).stdout.trim() : p);
+const posix = msysPath;
 const listing = (archive) =>
   archive.endsWith(".zip")
     ? execFileSync("unzip", ["-Z1", posix(archive)], { encoding: "utf8" })
