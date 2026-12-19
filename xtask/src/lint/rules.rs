@@ -47,6 +47,7 @@ pub fn collect(root: &Path) -> Result<Vec<Finding>, String> {
     out.extend(check_css(root));
     out.extend(check_codeowners(&files, owners.as_deref()));
     out.extend(check_docs(root, &files, owners.as_deref()));
+    out.extend(check_instruction_files(root));
     out.extend(super::rust::check(&files, root));
     out.extend(check_wire_parity(root));
     Ok(out)
@@ -968,6 +969,123 @@ fn check_docs(root: &Path, files: &[String], owners: Option<&[OwnerRule]>) -> Ve
     out
 }
 
+// ---- instruction budget ----------------------------------------------------
+
+/// The root file the harness loads into every session's cache-stable prefix.
+/// `CLAUDE.md` imports it rather than carrying sections of its own, so a
+/// heading there would be a second copy of the same control.
+const INSTRUCTION_FILES: [&str; 1] = ["AGENTS.md"];
+/// A 29,336-byte copy of this file was cut at byte 24,420 on 2026-12-20 and the
+/// loader says nothing when it does. The cap sits just under that cut: a file
+/// the gate accepts keeps the tail a session was already reading.
+const INSTRUCTION_BUDGET_BYTES: usize = 24_000;
+/// A total under the budget is not enough: the sections a run must obey before
+/// it can do damage have to sit above the truncation point, not merely inside
+/// a file that is short enough to leave them a margin.
+const INSTRUCTION_SAFETY_WINDOW: usize = 12_000;
+/// `## Sensitive areas` fell below the observed cut; `## Gates` is the other
+/// half of what a run needs before it can do damage, so both are windowed.
+const INSTRUCTION_SAFETY_HEADINGS: [&str; 2] = ["## Gates", "## Sensitive areas"];
+
+fn check_instruction_files(root: &Path) -> Vec<Finding> {
+    let mut out = Vec::new();
+    for rel in INSTRUCTION_FILES {
+        match fs::read(root.join(rel)) {
+            Ok(bytes) => out.extend(instruction_findings(rel, &bytes)),
+            Err(_) => out.push(finding(
+                rel,
+                1,
+                "instruction-budget",
+                "the governed instruction file is absent, so nothing bounds the loaded copy; \
+                 point INSTRUCTION_FILES at the file the loader reads"
+                    .to_string(),
+                1,
+            )),
+        }
+    }
+    out
+}
+
+/// The byte offsets a loader would count, so a level-2 heading is located by
+/// the raw bytes rather than by decoded characters.
+fn level2_headings(bytes: &[u8]) -> Vec<(String, usize, usize)> {
+    let mut out = Vec::new();
+    let mut offset = 0usize;
+    let mut in_fence = false;
+    for (index, raw) in bytes.split(|byte| *byte == b'\n').enumerate() {
+        let line = index + 1;
+        let body = strip_tail_cr(raw);
+        if body.starts_with(b"```") {
+            in_fence = !in_fence;
+        } else if !in_fence && body.starts_with(b"## ") {
+            let heading = String::from_utf8_lossy(body).into_owned();
+            out.push((heading, offset, line));
+        }
+        offset += raw.len() + 1;
+    }
+    out
+}
+
+fn strip_tail_cr(raw: &[u8]) -> &[u8] {
+    if raw.ends_with(b"\r") {
+        &raw[..raw.len() - 1]
+    } else {
+        raw
+    }
+}
+
+fn instruction_findings(rel: &str, bytes: &[u8]) -> Vec<Finding> {
+    let mut out = Vec::new();
+    let total = bytes.len();
+    if total > INSTRUCTION_BUDGET_BYTES {
+        out.push(finding(
+            rel,
+            1,
+            "instruction-budget",
+            format!(
+                "{total} bytes is {} over the {INSTRUCTION_BUDGET_BYTES}-byte budget; the loader \
+                 truncates silently, so move reference prose to docs/** and keep the rules",
+                total - INSTRUCTION_BUDGET_BYTES
+            ),
+            (total - INSTRUCTION_BUDGET_BYTES) as u32,
+        ));
+    }
+    let headings = level2_headings(bytes);
+    for wanted in INSTRUCTION_SAFETY_HEADINGS {
+        match headings
+            .iter()
+            .find(|(heading, ..)| heading.as_str() == wanted)
+        {
+            None => out.push(finding(
+                rel,
+                1,
+                "instruction-budget",
+                format!(
+                    "{wanted} is no longer a level-2 heading in the file; the safety window has \
+                     nothing to place, so restore it above byte {INSTRUCTION_SAFETY_WINDOW}"
+                ),
+                1,
+            )),
+            Some(&(_, offset, line)) => {
+                if offset > INSTRUCTION_SAFETY_WINDOW {
+                    out.push(finding(
+                        rel,
+                        line,
+                        "instruction-budget",
+                        format!(
+                            "{wanted} moved to byte {offset}, past the \
+                             {INSTRUCTION_SAFETY_WINDOW}-byte safety window; the truncation point \
+                             drops it, so move it earlier or shorten what precedes it",
+                        ),
+                        (offset - INSTRUCTION_SAFETY_WINDOW) as u32,
+                    ));
+                }
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -988,6 +1106,66 @@ mod tests {
         let dir = Matcher::compile("/scripts/");
         assert!(dir.is_match("scripts/x.sh"));
         assert!(!dir.is_match("scripts"));
+    }
+
+    #[test]
+    fn a_file_inside_both_budgets_is_clean() {
+        let text = "# Title\n\n## Gates\n\nrun them\n\n## Sensitive areas\n\nthe kernel\n";
+        assert!(instruction_findings("AGENTS.md", text.as_bytes()).is_empty());
+    }
+
+    #[test]
+    fn a_file_over_the_byte_budget_names_its_measured_size() {
+        let mut text = String::from("## Gates\n\n## Sensitive areas\n\n");
+        text.push_str(&"z".repeat(INSTRUCTION_BUDGET_BYTES + 7));
+        let findings = instruction_findings("AGENTS.md", text.as_bytes());
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].rule, "instruction-budget");
+        assert_eq!(
+            findings[0].weight,
+            (text.len() - INSTRUCTION_BUDGET_BYTES) as u32
+        );
+        assert!(findings[0].message.contains(&text.len().to_string()));
+        assert!(findings[0].message.contains("24000"));
+    }
+
+    #[test]
+    fn a_safety_heading_past_the_window_fails_even_inside_a_legal_total() {
+        // The whole file can stay under the budget while the sections a run
+        // needs before it can do damage sit below the cut, so the two are
+        // checked apart.
+        let mut text = String::from("## Gates\n\n");
+        text.push_str(&"y".repeat(INSTRUCTION_SAFETY_WINDOW + 500));
+        text.push_str("\n\n## Sensitive areas\n\nthe kernel\n");
+        let findings = instruction_findings("AGENTS.md", text.as_bytes());
+        assert_eq!(findings.len(), 1, "{:?}", findings[0].message);
+        assert!(findings[0].message.contains("## Sensitive areas"));
+        assert!(findings[0].message.contains("12000"));
+        assert_eq!(findings[0].line, 5);
+    }
+
+    #[test]
+    fn a_moved_or_renamed_safety_heading_is_reported_not_skipped() {
+        let text = "# Title\n\n## Gates\n\nrun them\n\n## Retired\n\nnote\n";
+        let findings = instruction_findings("AGENTS.md", text.as_bytes());
+        assert_eq!(findings.len(), 1);
+        assert!(findings[0].message.contains("## Sensitive areas"));
+    }
+
+    #[test]
+    fn a_heading_inside_a_fenced_block_is_not_a_section() {
+        let text = "## Gates\n\n```md\n## Sensitive areas\n```\n";
+        let findings = instruction_findings("AGENTS.md", text.as_bytes());
+        assert_eq!(findings.len(), 1);
+        assert!(findings[0].message.contains("## Sensitive areas"));
+    }
+
+    #[test]
+    fn an_absent_instruction_file_leaves_the_budget_unchecked() {
+        let findings = check_instruction_files(Path::new("temp/no-such-root"));
+        assert_eq!(findings.len(), INSTRUCTION_FILES.len());
+        assert_eq!(findings[0].file, "AGENTS.md");
+        assert!(findings[0].message.contains("INSTRUCTION_FILES"));
     }
 
     #[test]
