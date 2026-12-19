@@ -155,7 +155,8 @@ An artifact is trusted only after all of these hold:
    refuses the install.
 2. **minisign signature** verifies against the release public key embedded
    in the client. Each leg refuses the install on its own:
-   - The artifact leg is Ed25519 over the downloaded bytes.
+   - The artifact leg is Ed25519 over the downloaded bytes, or over their
+     BLAKE2b-512 digest in the prehashed format — see 4 for which is which.
    - The global leg is Ed25519 over the artifact signature followed by the
      trusted comment **without** its `trusted comment: ` label. Leaving the
      label on was the bug that made every published release unverifiable.
@@ -165,17 +166,28 @@ An artifact is trusted only after all of these hold:
      committed under `Core/crates/serve/testdata/minisig/`; the release job
      runs that fixture, so our verifier cannot drift from minisign and stay
      green.
+   - The prehashed leg is pinned to one published release by its sidecar and the
+     artifact's BLAKE2b-512 digest, both committed. The artifact is not: a build
+     product of 502,272 bytes is permanent clone weight, and a prehash minisign
+     did not write cannot verify, so nothing is given up.
 3. **The signature names this artifact.** The trusted comment carries
    `file:<basename>`, and the install refuses a signature recorded for any
    other name, so one release's signature cannot stand in for a different
    asset. A comment with no `file:` field is refused too; the release signer
    always writes one.
-4. The **HashEdDSA** prehash algorithm is refused rather than faked, and
-   that is where a published release stops today. `minisign -S` without
-   `-H` defaults to the BLAKE2b prehash path, so every committed release
-   signature carries algorithm `4445`, which this verifier does not
-   implement. Fail-closed: the artifact is never installed. The work is
-   marked by `published_release_signatures_are_refused_by_the_algorithm_gate`.
+4. **Both** Ed25519 formats minisign writes are accepted. They differ in one
+   place only — what the artifact leg signs:
+   - `minisign -S` writes the **HashEdDSA** format by default: algorithm
+     `4445`, signed over the artifact's 64-byte unkeyed BLAKE2b-512 digest.
+     Every published Studio release carries it, so this is the format an
+     update has to take.
+   - The classic **EdDSA** format — `6445` — signs the bytes themselves. It
+     stays accepted because the registry's signer lives in another repository
+     and the CI fixtures are written in that format.
+   - The prehash is BLAKE2b-512, not RFC 8032's SHA-512 `Ed25519ph` padding:
+     only that construction is what a published signature satisfies.
+   - The global leg is plain Ed25519 over the same bytes in both formats, and
+     any other algorithm code is refused before either leg runs.
 5. **Size** is bounded: the catalog's size claim is enforced, and a hard
    cap stops oversized downloads regardless of what the catalog says.
 6. The download honors a stall timeout and a cancel flag; a cancelled move

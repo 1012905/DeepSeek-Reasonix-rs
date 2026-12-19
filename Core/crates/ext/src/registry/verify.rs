@@ -5,11 +5,16 @@
 //! private half exists only in CI secrets. Callers MUST verify before
 //! touching any registry bytes that have not checked out.
 //!
+//! Both published artifact formats are verified: the classic `Ed25519` leg signs
+//! the bytes, and the `HashEdDSA` leg — what `minisign -S` writes by default —
+//! signs their 64-byte unkeyed BLAKE2b-512 digest. Nothing else is accepted.
+//!
 //! This is a deliberate copy of `serve/src/updater/verify.rs` rather than a
 //! shared module, because the two crates sit on opposite sides of the layering.
-//! The duplication is why both carry the same published-signature fixture under
-//! their `testdata/minisig/` and the same comment-leg assertion: a change here
-//! that diverges from minisign fails there as well as in the updater.
+//! The duplication is why both carry the same published release fixture under their
+//! `testdata/minisig/` — a sidecar plus the digest it signs, never the artifact —
+//! and the same full-path assertion: a change here that diverges from minisign fails
+//! there as well as in the updater.
 //!
 //! The global (trusted comment) signature is Ed25519 over
 //! `signature(64) || comment`, where `comment` is the third line of the
@@ -69,24 +74,7 @@ pub fn verify_embedded(data: &[u8], sig: &[u8]) -> Result<(), RegistryError> {
 /// key's (secret) counterpart (Go `verifyWith`).
 pub(crate) fn verify_with(pub_text: &str, data: &[u8], sig: &[u8]) -> Result<(), RegistryError> {
     let (key, parsed) = prepare(pub_text, sig)?;
-    match parsed.algo {
-        ALGO_EDDSA => {}
-        ALGO_HASHEDDSA => {
-            // The BLAKE2b-512 prehash path is not ported, so it is refused
-            // rather than faked. The updater's `published_release_signatures_are_`
-            // test records that this branch is the one our own release artifacts
-            // land on; the registry's signer lives in another repository and is
-            // not covered by that evidence.
-            return Err(RegistryError::BadSignature(
-                "prehashed (HashEdDSA) signature unsupported".into(),
-            ));
-        }
-        _ => {
-            return Err(RegistryError::BadSignature(
-                "unknown signature algorithm".into(),
-            ));
-        }
-    }
+    accept_algorithm(&parsed)?;
     verify_artifact(&key, &parsed, data)?;
     verify_comment(&key, &parsed)
 }
@@ -103,19 +91,47 @@ fn prepare(pub_text: &str, sig: &[u8]) -> Result<(PublicKey, ParsedSignature), R
     Ok((key, parsed))
 }
 
-/// The artifact leg: Ed25519 over the bytes being trusted.
+/// The algorithm gate: the two Ed25519 formats minisign writes. An unknown code
+/// is refused rather than guessed at, so a future format lands as a refusal.
+fn accept_algorithm(parsed: &ParsedSignature) -> Result<(), RegistryError> {
+    match parsed.algo {
+        ALGO_EDDSA | ALGO_HASHEDDSA => Ok(()),
+        other => Err(RegistryError::BadSignature(format!(
+            "unknown signature algorithm {other:#06x}"
+        ))),
+    }
+}
+
+/// The artifact leg: plain Ed25519 over the downloaded bytes for the classic
+/// format, and over their BLAKE2b-512 digest for HashEdDSA. The algorithm field
+/// alone picks the message, so the two never stand in for each other.
 fn verify_artifact(
     key: &PublicKey,
     parsed: &ParsedSignature,
     data: &[u8],
 ) -> Result<(), RegistryError> {
-    UnparsedPublicKey::new(&ED25519, &key.bytes)
-        .verify(data, &parsed.signature)
+    match parsed.algo {
+        ALGO_HASHEDDSA => verify_over(&key.bytes, parsed, &blake2b_512(data)),
+        _ => verify_over(&key.bytes, parsed, data),
+    }
+}
+
+/// The Ed25519 check the artifact leg ends in, over whichever message the algorithm
+/// field named. Split out because a `4445` signature is judged on the 64-byte prehash
+/// and nothing else, so the published fixture carries that digest rather than the
+/// several-hundred-KB artifact it was taken over.
+fn verify_over(
+    pub_bytes: &[u8; 32],
+    parsed: &ParsedSignature,
+    message: &[u8],
+) -> Result<(), RegistryError> {
+    UnparsedPublicKey::new(&ED25519, pub_bytes)
+        .verify(message, &parsed.signature)
         .map_err(|_| RegistryError::BadSignature("signature verification failed".into()))
 }
 
-/// The comment leg — minisign's global signature, Ed25519 over the 64-byte
-/// artifact signature followed by the unlabelled trusted comment.
+/// The comment leg — minisign's global signature: plain Ed25519 over the 64-byte
+/// artifact signature followed by the unlabelled trusted comment, in both formats.
 fn verify_comment(key: &PublicKey, parsed: &ParsedSignature) -> Result<(), RegistryError> {
     let mut global = Vec::with_capacity(64 + parsed.trusted_comment.len());
     global.extend_from_slice(&parsed.signature);
@@ -148,6 +164,101 @@ pub fn attested_file_name(sig: &[u8]) -> Result<Option<String>, RegistryError> {
         .filter(|name| !name.is_empty() && !name.contains('/'))
         .map(str::to_owned))
 }
+
+/// BLAKE2b-512, unkeyed — the digest minisign signs in the HashEdDSA format
+/// (RFC 7693). Written here because no crate in the graph offers BLAKE2b; the test
+/// named below pins it to the specification, up to the published artifact's length.
+fn blake2b_512(data: &[u8]) -> [u8; 64] {
+    let mut h = BLAKE2B_IV;
+    // Parameter block: 64 output bytes, key length 0, version 4.
+    h[0] ^= 0x0101_0040;
+    let mut counter: u64 = 0;
+    let mut rest = data;
+    while rest.len() > 128 {
+        let (block, tail) = rest.split_at(128);
+        counter = counter.wrapping_add(128);
+        blake2b_compress(&mut h, block, counter, 0);
+        rest = tail;
+    }
+    // The final block is zero-padded, and its counter carries only the bytes
+    // actually consumed, so a padded tail cannot impersonate a longer input.
+    let mut last = [0u8; 128];
+    last[..rest.len()].copy_from_slice(rest);
+    counter = counter.wrapping_add(rest.len() as u64);
+    blake2b_compress(&mut h, &last, counter, u64::MAX);
+    let mut out = [0u8; 64];
+    for (i, word) in h.iter().enumerate() {
+        out[i * 8..i * 8 + 8].copy_from_slice(&word.to_le_bytes());
+    }
+    out
+}
+
+/// One compression: the state, a 128-byte block, the byte counter, and the
+/// final-block flag XORed into word 14.
+fn blake2b_compress(h: &mut [u64; 8], block: &[u8], counter: u64, flag: u64) {
+    let mut m = [0u64; 16];
+    for (i, word) in block.as_chunks::<8>().0.iter().enumerate() {
+        m[i] = u64::from_le_bytes(*word);
+    }
+    let mut v = [0u64; 16];
+    v[..8].copy_from_slice(h);
+    v[8..].copy_from_slice(&BLAKE2B_IV);
+    v[12] ^= counter;
+    v[14] ^= flag;
+    for round in 0..12 {
+        let s = BLAKE2B_SIGMA[round % 10];
+        blake2b_g(&mut v, 0, 4, 8, 12, m[s[0]], m[s[1]]);
+        blake2b_g(&mut v, 1, 5, 9, 13, m[s[2]], m[s[3]]);
+        blake2b_g(&mut v, 2, 6, 10, 14, m[s[4]], m[s[5]]);
+        blake2b_g(&mut v, 3, 7, 11, 15, m[s[6]], m[s[7]]);
+        blake2b_g(&mut v, 0, 5, 10, 15, m[s[8]], m[s[9]]);
+        blake2b_g(&mut v, 1, 6, 11, 12, m[s[10]], m[s[11]]);
+        blake2b_g(&mut v, 2, 7, 8, 13, m[s[12]], m[s[13]]);
+        blake2b_g(&mut v, 3, 4, 9, 14, m[s[14]], m[s[15]]);
+    }
+    for i in 0..8 {
+        h[i] ^= v[i] ^ v[i + 8];
+    }
+}
+
+/// RFC 7693's mixing function over the four state lanes `a, b, c, d`, with the
+/// rotations 32, 24, 16 and 63 that make BLAKE2b distinct from BLAKE2s.
+fn blake2b_g(v: &mut [u64; 16], a: usize, b: usize, c: usize, d: usize, x: u64, y: u64) {
+    v[a] = v[a].wrapping_add(v[b]).wrapping_add(x);
+    v[d] = (v[d] ^ v[a]).rotate_right(32);
+    v[c] = v[c].wrapping_add(v[d]);
+    v[b] = (v[b] ^ v[c]).rotate_right(24);
+    v[a] = v[a].wrapping_add(v[b]).wrapping_add(y);
+    v[d] = (v[d] ^ v[a]).rotate_right(16);
+    v[c] = v[c].wrapping_add(v[d]);
+    v[b] = (v[b] ^ v[c]).rotate_right(63);
+}
+
+/// BLAKE2b's IV: SHA-512's, the fractional parts of the square roots of 2..31.
+const BLAKE2B_IV: [u64; 8] = [
+    0x6a09e667f3bcc908,
+    0xbb67ae8584caa73b,
+    0x3c6ef372fe94f82b,
+    0xa54ff53a5f1d36f1,
+    0x510e527fade682d1,
+    0x9b05688c2b3e6c1f,
+    0x1f83d9abfb41bd6b,
+    0x5be0cd19137e2179,
+];
+
+/// The twelve rounds read these ten message schedules, cycling as RFC 7693 says.
+const BLAKE2B_SIGMA: [[usize; 16]; 10] = [
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+    [14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3],
+    [11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4],
+    [7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8],
+    [9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13],
+    [2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9],
+    [12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11],
+    [13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10],
+    [6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5],
+    [10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0],
+];
 
 fn parse_public_key(text: &str) -> Result<PublicKey, RegistryError> {
     let mut lines = text.lines();
@@ -242,6 +353,7 @@ fn parse_signature(text: &[u8]) -> Result<ParsedSignature, RegistryError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ring::signature::{Ed25519KeyPair, KeyPair};
 
     /// Byte-for-byte as GitHub serves it. Provenance:
     /// - `ReasonixStudio-linux-amd64.deb.minisig` — from release
@@ -325,5 +437,378 @@ mod tests {
             attested_file_name(RELEASE_SIG).expect("parses").as_deref(),
             Some(RELEASE_NAME)
         );
+    }
+
+    /// One published release pair. GitHub serves `ReasonixStudio-windows-amd64-bootstrap.exe`
+    /// — 502,272 bytes — under release `studio-v1.0.0-alpha.7`, signed
+    /// 2026-12-18T07:13:19Z with algorithm `4445`; the sidecar is committed whole and
+    /// so is the BLAKE2b-512 digest the artifact leg signs, which is all a `4445`
+    /// signature ever sees of the download. The artifact itself stays out of history:
+    /// a build product of that size is permanent clone weight for one test leg. The
+    /// updater crate carries the same two files, so both copies of this verifier are
+    /// judged by one real release rather than by a signature this tree made.
+    const PUBLISHED_NAME: &str = "ReasonixStudio-windows-amd64-bootstrap.exe";
+    /// `sc`, the published artifact's prehash, as hex.
+    const PUBLISHED_SC_HEX: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/testdata/minisig/ReasonixStudio-windows-amd64-bootstrap.exe.blake2b-512.txt"
+    ));
+    const PUBLISHED_SIG: &[u8] = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/testdata/minisig/ReasonixStudio-windows-amd64-bootstrap.exe.minisig"
+    ));
+
+    /// The registry's own release-blocking case: pairing, gate, artifact leg, comment
+    /// leg, in that order, over a published HashEdDSA signature and its committed
+    /// prehash. A digest minisign did not produce cannot verify, so the construction is
+    /// pinned to release bytes rather than to our own reimplementation.
+    #[test]
+    fn a_published_hashed_signature_verifies_every_leg() {
+        let (key, parsed) = published();
+        assert_eq!(
+            parsed.algo, ALGO_HASHEDDSA,
+            "the fixture stopped being the format `minisign -S` writes"
+        );
+        accept_algorithm(&parsed).expect("the gate takes the format releases are in");
+        verify_over(&key.bytes, &parsed, &published_sc())
+            .expect("a published HashEdDSA signature must verify over its prehash");
+        verify_comment(&key, &parsed).expect("the comment leg of the same sidecar holds");
+        assert_eq!(
+            attested_file_name(PUBLISHED_SIG)
+                .expect("parses")
+                .as_deref(),
+            Some(PUBLISHED_NAME)
+        );
+    }
+
+    /// `sc` is the whole artifact leg for a `4445` signature, so a wrong digest is a
+    /// wrong signature. This is what the removed 502 KB fixture carried as a flipped
+    /// byte in the artifact.
+    #[test]
+    fn a_corrupted_prehash_is_refused() {
+        let (key, parsed) = published();
+        let mut one_bit = published_sc();
+        one_bit[0] ^= 0x01;
+        let err = verify_over(&key.bytes, &parsed, &one_bit)
+            .expect_err("one flipped digest bit must not verify");
+        assert!(
+            err.to_string().contains("signature verification failed"),
+            "refused for the wrong reason: {err}"
+        );
+        let someone_elses = blake2b_512(b"not the index");
+        let err = verify_over(&key.bytes, &parsed, &someone_elses)
+            .expect_err("another input's digest must not pass either");
+        assert!(
+            err.to_string().contains("signature verification failed"),
+            "refused for the wrong reason: {err}"
+        );
+    }
+
+    /// Where `sc` comes from in production: the artifact leg hashes the bytes it is
+    /// handed, so a sidecar over one file's digest is refused for a same-length
+    /// different file. The prehash itself is pinned to RFC 7693 by
+    /// [`blake2b_512_matches_the_specification`].
+    #[test]
+    fn the_artifact_leg_hashes_the_file_it_is_handed() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("index.json");
+        let (pub_text, kp) = throwaway_keypair();
+        let comment = "timestamp:1700000000\tfile:index.json";
+        std::fs::write(&path, b"abc").expect("write the artifact");
+        let data = std::fs::read(&path).expect("read it back");
+        verify_with(
+            &pub_text,
+            &data,
+            &sidecar(&kp, ALGO_HASHEDDSA, &blake2b_512(&data), comment),
+        )
+        .expect("a sidecar over BLAKE2b-512(file) verifies against that file");
+        std::fs::write(&path, b"abd").expect("rewrite the artifact");
+        let swapped = std::fs::read(&path).expect("read it back");
+        assert_eq!(swapped.len(), data.len(), "only the content may differ");
+        let err = verify_with(
+            &pub_text,
+            &swapped,
+            &sidecar(&kp, ALGO_HASHEDDSA, &blake2b_512(&data), comment),
+        )
+        .expect_err("the digest of other bytes must not pass for these");
+        assert!(
+            err.to_string().contains("signature verification failed"),
+            "refused for the wrong reason: {err}"
+        );
+    }
+
+    /// A bit flipped inside the artifact signature, in place and without changing the
+    /// sidecar's shape, so only the signed bytes differ from the published ones.
+    #[test]
+    fn a_tampered_byte_in_a_published_signature_is_refused() {
+        let (key, _parsed) = published();
+        let sig = tampered_signature_byte(PUBLISHED_SIG, 8);
+        let (_key, mutated) = prepare(EMBEDDED_PUBLIC_KEY, &sig)
+            .expect("only the signature bits changed, not the framing");
+        let err = verify_over(&key.bytes, &mutated, &published_sc())
+            .expect_err("a mutated signature must not verify");
+        assert!(
+            err.to_string().contains("signature verification failed"),
+            "refused for the wrong reason: {err}"
+        );
+    }
+
+    /// The comment leg runs on a real signature with its comment rewritten, and it
+    /// runs before any name could be read from that comment. Only line three changes,
+    /// so the artifact leg still holds and the refusal below is the comment's own.
+    #[test]
+    fn a_tampered_trusted_comment_is_refused() {
+        let (key, original) = published();
+        let mut lines: Vec<String> = std::str::from_utf8(PUBLISHED_SIG)
+            .expect("a published sidecar is UTF-8")
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        lines[2] = lines[2].replace("bootstrap", "installer");
+        let tampered = lines.join("\n").into_bytes();
+        let (_key, mutated) = prepare(EMBEDDED_PUBLIC_KEY, &tampered)
+            .expect("the rewritten sidecar still parses and pairs");
+        assert_eq!(
+            mutated.signature, original.signature,
+            "the comment rewrite changed the artifact signature too"
+        );
+        let err =
+            verify_comment(&key, &mutated).expect_err("an unsigned comment is not an attestation");
+        assert!(
+            err.to_string()
+                .contains("trusted comment verification failed"),
+            "refused for the wrong reason: {err}"
+        );
+    }
+
+    /// The key-id pairing runs ahead of the algorithm gate here as it does in the
+    /// updater, so a half-applied rotation fails closed instead of verifying — and
+    /// before the artifact is ever read, which is why a placeholder stands here.
+    #[test]
+    fn a_published_signature_under_a_foreign_key_id_is_refused() {
+        let key = parse_public_key(EMBEDDED_PUBLIC_KEY).expect("the embedded key parses");
+        let mut raw = Vec::new();
+        raw.extend_from_slice(&ALGO_EDDSA.to_le_bytes());
+        raw.extend_from_slice(&(key.key_id ^ 1).to_le_bytes());
+        raw.extend_from_slice(&key.bytes);
+        let pub_text = format!(
+            "untrusted comment: minisign public key: {:X}\n{}\n",
+            key.key_id ^ 1,
+            BASE64.encode(&raw)
+        );
+        let err = verify_with(&pub_text, b"never consulted", PUBLISHED_SIG)
+            .expect_err("a rotated key must not verify the old signatures");
+        assert!(
+            err.to_string().contains("key id mismatch"),
+            "refused for the wrong reason: {err}"
+        );
+    }
+
+    /// The gate still refuses a code it does not implement, and it refuses before
+    /// either leg: only the two algorithm bytes of a real sidecar were rewritten.
+    #[test]
+    fn an_unknown_algorithm_code_is_still_refused() {
+        let sig = with_algorithm(PUBLISHED_SIG, 0x5a5a);
+        let err = verify_with(EMBEDDED_PUBLIC_KEY, b"never consulted", &sig)
+            .expect_err("an algorithm this module does not implement must not pass");
+        assert!(
+            err.to_string()
+                .contains("unknown signature algorithm 0x5a5a"),
+            "refused for the wrong reason: {err}"
+        );
+    }
+
+    /// The two formats differ only in what the artifact leg signs, and the algorithm
+    /// field is what picks it. Crossing them fails both ways, so the hashed path is
+    /// not a free pass for anything that happens to be 64 bytes long.
+    #[test]
+    fn the_algorithm_field_selects_the_signed_message() {
+        let (pub_text, kp) = throwaway_keypair();
+        let data = b"reasonix registry index bytes";
+        let digest = blake2b_512(data);
+        let comment = "timestamp:1700000000\tfile:index.json";
+        verify_with(
+            &pub_text,
+            data,
+            &sidecar(&kp, ALGO_HASHEDDSA, &digest, comment),
+        )
+        .expect("a HashEdDSA signature over the digest verifies");
+        verify_with(&pub_text, data, &sidecar(&kp, ALGO_EDDSA, data, comment))
+            .expect("the classic format still verifies");
+        assert!(
+            verify_with(
+                &pub_text,
+                data,
+                &sidecar(&kp, ALGO_HASHEDDSA, data, comment)
+            )
+            .is_err(),
+            "a hashed-labelled signature over the raw bytes was accepted"
+        );
+        assert!(
+            verify_with(&pub_text, data, &sidecar(&kp, ALGO_EDDSA, &digest, comment)).is_err(),
+            "a classic-labelled signature over the digest was accepted"
+        );
+    }
+
+    /// The prehash this gate trusts, on RFC 7693's vectors plus long inputs at the
+    /// published artifact's own length — 502,272 is exactly 3,924 blocks, so the pair
+    /// pins the exact-multiple path and the one byte past it. The same assertions the
+    /// updater copy makes; re-derive any of them with `b2sum -l 512`.
+    #[test]
+    fn blake2b_512_matches_the_specification() {
+        let hex = |d: &[u8; 64]| d.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        for (input, expected) in [
+            (
+                &b""[..],
+                "786a02f742015903c6c6fd852552d272912f4740e15847618a86e217f71f5419\
+                 d25e1031afee585313896444934eb04b903a685b1448b755d56f701afe9be2ce",
+            ),
+            (
+                &b"abc"[..],
+                "ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d1\
+                 7d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923",
+            ),
+            (
+                vec![b'a'; 128].as_slice(),
+                "fc6c71f688f43ea7d60817478808f3cac753e61571865c95adbc2d9122c943a7\
+                 6b92c2cb1047ef3fe7bf6e436ec1d0a99a9e5b216780bf7fed9d7ca91d3a8f3b",
+            ),
+            (
+                vec![b'a'; 129].as_slice(),
+                "55e6e0eb418149a8af92fd9ddc99254781b2f522a131b4f4d984404b71a00e11\
+                 67b8124d5dcddd4c6977b299392335d6edd303da6d344d74bbef2d38101b232b",
+            ),
+            (
+                vec![b'x'; 140].as_slice(),
+                "89197ad2252ab9710a98d88a1ec592747bf71cbd366d75f54150bba57b0911fd\
+                 15abb1dfc320cdf4a0fc60a4484367c3c9fc5c214e6913e6de717145bf9f2bd2",
+            ),
+            (
+                vec![b'y'; 400].as_slice(),
+                "4013576edd8d1f4eb120b2dd8e0e10aaf9dbecc7c25f7bc02c7d41a4d848bf95\
+                 d8cb62a96130a65326164c935355fa090e446efd8c1f6a7f99fcd9aa464d3308",
+            ),
+            (
+                vec![0x41u8; 502_272].as_slice(),
+                "f08cfc405510540d5e697a3eb66901c02382b9f8fed6c82e826bfe524da98393\
+                 702e608cd3d294209062c5284c370455b020f5cc21c12d09cb892a2c7c4633bd",
+            ),
+            (
+                vec![0x5au8; 502_273].as_slice(),
+                "0e27bdb99631fe56b2591183be12ebcddebf8ab09432cb129acfa7f5aa0e121e\
+                 e94fd4f26fdff3f3451ec951d41392a09989f827c41d1f17c1778ef583e70f60",
+            ),
+            (
+                vec![0u8; 300_000].as_slice(),
+                "aac3a972ef93fba06b1120cf6d7e119ae9e2ace078fd0288f532af6c679faaf4\
+                 174b7d7be0681bb19f84d9a670992d68b4cc08c4d1a365d6191593b04b120b55",
+            ),
+        ] {
+            assert_eq!(
+                hex(&blake2b_512(input)),
+                expected,
+                "{}-byte input",
+                input.len()
+            );
+        }
+        // The committed fixture reaches the artifact leg unchanged: the bytes the
+        // acceptance test hands the shipped call are these 128 characters, parsed,
+        // with nothing dropped or reordered.
+        assert_eq!(hex(&published_sc()), PUBLISHED_SC_HEX.trim());
+    }
+
+    /// The published pair, paired and parsed the way the registry path does it, so each
+    /// test above names the single leg it judges.
+    fn published() -> (PublicKey, ParsedSignature) {
+        prepare(EMBEDDED_PUBLIC_KEY, PUBLISHED_SIG)
+            .expect("the published sidecar parses and carries the embedded key id")
+    }
+
+    /// `sc` as bytes. A fixture that is not 64 bytes of hex fails here rather than
+    /// masquerading as a refused signature.
+    fn published_sc() -> [u8; 64] {
+        let hex = PUBLISHED_SC_HEX.trim();
+        assert_eq!(hex.len(), 128, "the digest fixture is 64 bytes, in hex");
+        let mut out = [0u8; 64];
+        for (byte, pair) in out.iter_mut().zip(hex.as_bytes().chunks(2)) {
+            let pair = std::str::from_utf8(pair).expect("hex is ASCII");
+            *byte = u8::from_str_radix(pair, 16).expect("the digest fixture is hex");
+        }
+        out
+    }
+
+    /// A throwaway pair, so the formats can be crossed on purpose without the
+    /// release secret, which this crate never holds.
+    fn throwaway_keypair() -> (String, Ed25519KeyPair) {
+        let kp = Ed25519KeyPair::from_seed_unchecked(&[7u8; 32]).expect("test keypair");
+        let public = kp.public_key().as_ref().to_vec();
+        let key_id = u64::from_le_bytes(public[..8].try_into().unwrap());
+        let mut raw = Vec::new();
+        raw.extend_from_slice(&ALGO_EDDSA.to_le_bytes());
+        raw.extend_from_slice(&key_id.to_le_bytes());
+        raw.extend_from_slice(&public);
+        (
+            format!(
+                "untrusted comment: test public key\n{}\n",
+                BASE64.encode(&raw)
+            ),
+            kp,
+        )
+    }
+
+    /// Builds a sidecar in the format `algo` names, signing `message` however the
+    /// caller chose to build it — the bytes, or their digest.
+    fn sidecar(kp: &Ed25519KeyPair, algo: u16, message: &[u8], comment: &str) -> Vec<u8> {
+        let public = kp.public_key().as_ref().to_vec();
+        let key_id = u64::from_le_bytes(public[..8].try_into().unwrap());
+        let mut raw = Vec::new();
+        raw.extend_from_slice(&algo.to_le_bytes());
+        raw.extend_from_slice(&key_id.to_le_bytes());
+        raw.extend_from_slice(kp.sign(message).as_ref());
+        let mut global = raw[10..].to_vec();
+        global.extend_from_slice(comment.as_bytes());
+        format!(
+            "untrusted comment: test signature\n{}\ntrusted comment: {comment}\n{}",
+            BASE64.encode(&raw),
+            BASE64.encode(kp.sign(&global).as_ref())
+        )
+        .into_bytes()
+    }
+
+    /// Rewrites the algorithm code inside a real sidecar, leaving both signature
+    /// halves alone, so a refusal there can only have come from the gate.
+    fn with_algorithm(sig: &[u8], algo: u16) -> Vec<u8> {
+        let mut raw = published_sig_line(sig);
+        raw[..2].copy_from_slice(&algo.to_le_bytes());
+        rebuild(sig, &raw)
+    }
+
+    /// Flips one bit at `index` inside the 64-byte signature of a real sidecar.
+    fn tampered_signature_byte(sig: &[u8], index: usize) -> Vec<u8> {
+        let mut raw = published_sig_line(sig);
+        raw[10 + index] ^= 0x01;
+        rebuild(sig, &raw)
+    }
+
+    fn published_sig_line(sig: &[u8]) -> Vec<u8> {
+        let line = std::str::from_utf8(sig)
+            .expect("a published sidecar is UTF-8")
+            .lines()
+            .nth(1)
+            .expect("the signature line")
+            .to_owned();
+        BASE64.decode(line).expect("published base64").to_vec()
+    }
+
+    /// Puts the decoded signature line back and re-encodes it, so the mutated
+    /// sidecar differs from the published one in that line only.
+    fn rebuild(sig: &[u8], raw: &[u8]) -> Vec<u8> {
+        let mut lines: Vec<String> = std::str::from_utf8(sig)
+            .expect("a published sidecar is UTF-8")
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        lines[1] = BASE64.encode(raw);
+        lines.join("\n").into_bytes()
     }
 }
