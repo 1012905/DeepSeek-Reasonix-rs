@@ -1,0 +1,156 @@
+name: Studio live published sidecar
+
+# The leg issue #483 still owed: a signature GitHub publishes, over bytes GitHub
+# publishes, through the shipped public `verify_with_file`. Both files are fetched at
+# run time from the pinned Studio release, so no build product enters git and nothing
+# this step accepts was re-signed here. What green means is exactly one thing: the
+# client's verifier accepts the published signature over the published bytes. It is
+# not a claim that those bytes are safe to run — nothing here inspects them. A release
+# signed in a format the shipped client does not implement lands red at the algorithm
+# gate inside that same call, which is the other half of what #483 asked this leg for.
+#
+# Deliberately NOT a required context and not runnable by a pull request: only
+# `schedule` and `workflow_dispatch` trigger it, so no PR ever waits on a download it
+# cannot influence. Every step is written to fail rather than skip — a missing asset,
+# a short read, or a filter that names no test reddens the run, because a green earned
+# by fetching nothing is worse than no result.
+#
+# When the pinned release is withdrawn or superseded the download 404s and this goes
+# red out loud: move STUDIO_TAG. If the bootstrap asset itself changes shape, the
+# committed 64-byte prehash under `Core/crates/serve/testdata/minisig/` is what must
+# be re-derived, and the fixture-provenance step is the gate that says so.
+on:
+  schedule:
+    - cron: "41 6 * * 3"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Studio release whose published pair is fetched"
+        default: "studio-v1.0.0-alpha.7"
+      platform:
+        description: "Catalog platform key the pair is taken from"
+        default: "windows-x86_64"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: studio-live-published-sidecar-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  live-leg:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      REPO: ${{ github.repository }}
+      # `inputs` is empty on a scheduled event, so the schedule gets the pin the
+      # dispatch default states rather than an unset variable and a 404 URL.
+      STUDIO_TAG: ${{ inputs.tag || 'studio-v1.0.0-alpha.7' }}
+      CATALOG_PLATFORM: ${{ inputs.platform || 'windows-x86_64' }}
+      LIVE_DIR: ${{ runner.temp }}/live
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+
+      - name: Fetch the published update catalog for the pinned Studio release
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$LIVE_DIR"
+          curl -fsSL --proto '=https' --tlsv1.2 --retry 3 \
+            -o "$LIVE_DIR/latest.json" \
+            "https://github.com/$REPO/releases/download/$STUDIO_TAG/latest.json"
+          test -s "$LIVE_DIR/latest.json"
+          echo "fetched $(wc -c < "$LIVE_DIR/latest.json") bytes of latest.json from $STUDIO_TAG"
+
+      - name: Download the artifact and sidecar the published catalog names
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$LIVE_DIR"
+          # The catalog is the same document the client reads, so the pair, its size
+          # and its digest are taken from it rather than restated in this file.
+          node -e '
+            const { readFileSync } = require("fs");
+            const key = process.env.CATALOG_PLATFORM;
+            const entry = (JSON.parse(readFileSync("latest.json", "utf8")).platforms ?? {})[key];
+            if (!entry) { console.error(`the published catalog carries no ${key} entry`); process.exit(1); }
+            for (const field of ["url", "signature", "sha256", "size"]) {
+              if (!entry[field]) { console.error(`catalog ${key} declares no ${field}`); process.exit(1); }
+            }
+            process.stdout.write([entry.url, entry.signature, entry.sha256, entry.size].join("\n") + "\n");
+          ' > pair.txt
+          url=$(sed -n 1p pair.txt)
+          sig_url=$(sed -n 2p pair.txt)
+          want_sha=$(sed -n 3p pair.txt)
+          want_size=$(sed -n 4p pair.txt)
+          artifact=$(basename "$url")
+          echo "ARTIFACT=$artifact" >> "$GITHUB_ENV"
+          curl -fL --proto '=https' --tlsv1.2 --retry 3 -o "$artifact" "$url"
+          curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$artifact.minisig" "$sig_url"
+          # A short read is refused here, in the open, and not left to arrive as a
+          # signature failure that reads like the release key having moved.
+          got=$(wc -c < "$artifact")
+          if [ "$got" -ne "$want_size" ]; then
+            echo "downloaded $got bytes of $artifact, the catalog publishes $want_size" >&2
+            exit 1
+          fi
+          echo "$want_sha  $artifact" | sha256sum -c -
+          echo "downloaded $got bytes of $artifact plus its $(wc -c < "$artifact.minisig")-byte sidecar"
+
+      - name: Show which published signature format the leg is about to accept
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$LIVE_DIR"
+          # 0x4445 is HashEdDSA — what `minisign -S` writes and PR #482 taught the
+          # verifier to take. 0x6445 is the classic leg. The name, the algorithm and
+          # the key id are recorded because they are what a red run has to be read
+          # against; the test below does not assert them.
+          node -e '
+            const { readFileSync } = require("fs");
+            const raw = Buffer.from(readFileSync(process.argv[1], "utf8").split("\n")[1], "base64");
+            if (raw.length < 10) { console.error("the published sidecar is shorter than its header"); process.exit(1); }
+            console.log(`sidecar for ${process.argv[1]}: algorithm 0x${raw.readUInt16LE(0).toString(16).padStart(4, "0")}, key id 0x${raw.readBigUInt64LE(2).toString(16).toUpperCase()}`);
+          ' "$ARTIFACT.minisig"
+
+      - name: Download the published asset the committed prehash fixture claims
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$LIVE_DIR"
+          # `verify.rs` pins 128 hex characters as the BLAKE2b-512 digest of this
+          # release asset, and the note beside it says `b2sum` produced them. This is
+          # the file that claim is about; a truncated copy fails the digest assertion,
+          # so no size literal is repeated here.
+          curl -fL --proto '=https' --tlsv1.2 --retry 3 -o bootstrap.exe \
+            "https://github.com/$REPO/releases/download/$STUDIO_TAG/ReasonixStudio-windows-amd64-bootstrap.exe"
+          mkdir -p fixture
+          # The test reads the basename as the name the signature must attest to, so
+          # the download keeps the release's own asset name on disk.
+          mv bootstrap.exe fixture/ReasonixStudio-windows-amd64-bootstrap.exe
+          echo "downloaded $(wc -c < fixture/ReasonixStudio-windows-amd64-bootstrap.exe) bytes of the fixture asset"
+
+      - name: Prove the shipped verifier accepts the published signature over the published bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$LIVE_DIR/verify-leg.log"
+          # Both tests are `#[ignore]`d, so the ordinary `cargo test --workspace` path
+          # stays green with no network for every other lane. The paths are handed in
+          # from the shell because a `${{ }}` expression cannot read the asset name the
+          # catalog step recorded.
+          REASONIX_LIVE_ARTIFACT="$LIVE_DIR/$ARTIFACT" \
+          REASONIX_LIVE_SIDECAR="$LIVE_DIR/$ARTIFACT.minisig" \
+          REASONIX_LIVE_FIXTURE_ARTIFACT="$LIVE_DIR/fixture/ReasonixStudio-windows-amd64-bootstrap.exe" \
+            cargo test -p reasonix-serve --lib -- --ignored live_published 2>&1 | tee "$log"
+          # A filter that names no test prints `ok. 0 passed` and exits 0, which is a
+          # green this leg must not be able to earn. Read the file, not the pipe.
+          if ! grep -q "^test result: ok. 2 passed" "$log"; then
+            echo "the live leg did not run both published tests" >&2
+            exit 1
+          fi
