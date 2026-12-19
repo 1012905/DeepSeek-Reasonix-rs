@@ -208,6 +208,7 @@ pairing weakness.
 nothing here claims to be: an issuing redemption destroys the pair row and its device index and
 spends neither bucket, a charged miss writes both buckets, a code probed past its own expiry
 writes the row it is counting, and a refusal the backstop turns away writes the backstop alone.
+
 Those are different numbers of storage operations, so they are not the same duration, and no
 test pretends otherwise. What *is* identical — and what the suite compares byte for byte, status,
 `content-type` and body together — is the answer to an unknown, malformed, expired, or
@@ -344,12 +345,13 @@ rather than a Cloudflare 500.
     - **Ledger squatter rows.** `POST /v1/devices/{id}/pair` is authenticated with a credential
       the caller minted for itself, so filling pairing codes needs no victim. `reserve` refuses a
       code it already holds, and `requestPairCode` gives up after `MINT_ATTEMPTS = 5` collisions
-      with `503 pairing_unavailable`; an honest mint fails only if all five of its independent
-      draws land on held codes, so the failure rate is the fifth power of the occupied fraction
-      of the `10^6` space. What bounds occupancy is that a device holds one live code and the
-      sweep reaps it 300 s after expiry, so holding the space needs a re-mint per device every
-      300 s. That is the remaining risk: it is a bounded but unthrottled write, and no TTL
-      changes it. Closing it needs a registration or mint rate limit, which this does not have.
+      with `503 pairing_unavailable`.
+      - An honest mint fails only if all five of its independent draws land on held codes, so the
+        failure rate is the fifth power of the occupied fraction of the `10^6` space.
+      - What bounds occupancy is that a device holds one live code and the sweep reaps it 300 s
+        after expiry, so holding the space needs a re-mint per device every 300 s.
+      - That is the remaining risk: it is a bounded but unthrottled write, and no TTL changes it.
+        Closing it needs a registration or mint rate limit, which this does not have.
 - **Per-address budgets under address rotation.** See "What this knowingly does not
   defend" above: the miss budget is charged to the platform's `cf.connectingIp`, which a
   client cannot set but can multiply, and which the configuration described under
