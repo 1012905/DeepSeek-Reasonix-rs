@@ -105,17 +105,18 @@ raise any baseline).
 - The collapse has two tiers. The viewport tier is a `@media (max-width:
   1200px)` query: the card is capped at `--column` (760px), so a 1200px
   container tier would collapse the figures on every desktop window and the
-  screen is the right key at that tier. The card tier is a
-  `@container conversation (max-width: 520px)` query on the composer card:
-  a dock-open pane leaves a wide screen with a narrow card, and below 520px
-  the full row measured two lines. Both tiers hide the same three figures
-  (speed, cache, turns) and keep context and the session cost.
+  screen is the right key at that tier.
+- The card tier is a `@container conversation (max-width: 520px)` query on
+  the composer card: a dock-open pane leaves a wide screen with a narrow
+  card, and below 520px the full row measured two lines. Both tiers hide the
+  same three figures (speed, cache, turns) and keep context and the session
+  cost.
 - The row is the card's last row and the card carries no bottom padding, so
   it reserves its own clearance: `margin: 8px 13px 10px` keeps every glyph
   inside the border and off the rounded corners (the flush layout measured
-  0px clearance and the border pixels cut the line box). It is one line:
-  `flex-wrap: nowrap` with label-first ellipsis, so long values degrade by
-  truncating labels, never figures. Guarded by
+  0px clearance and the border pixels cut the line box).
+- It is one line: `flex-wrap: nowrap` with label-first ellipsis, so long
+  values degrade by truncating labels, never figures. Guarded by
   `e2e/shots/statusbar-layout.shot.ts` (measured boxes) and
   `src/styles/statusbar.test.ts` (rule contract).
 - The eye button stays mounted even when the figures are hidden, so the line
