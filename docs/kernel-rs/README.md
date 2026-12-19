@@ -13,7 +13,7 @@ React/Electron desktop frontend and the Cloudflare Workers are kept as-is;
 reference/DeepSeek-Reasonix-studio is the read-only behavioral oracle.
 
 Status: **M0 — workspace bootstrap complete.** Next milestone is M1, the
-contract inventory freeze (AGENTS.md §5.1). Track behavior parity in
+contract inventory freeze (docs/kernel-rs/AGENTS.md §5.1). Track behavior parity in
 docs/parity/LEDGER.md; architecture decisions live under docs/adr/.
 
 ## Layout
@@ -22,7 +22,7 @@ docs/parity/LEDGER.md; architecture decisions live under docs/adr/.
 |-----------------------------|------------------------------------------------|
 | Core/apps/reasonix               | reasonix binary (replaces cmd/reasonix)        |
 | GUI/apps/reasonix-studio-host   | Studio loopback host (cmd/reasonix-studio-host)|
-| Core/crates/…                    | kernel libraries, layered per AGENTS.md §4.2   |
+| Core/crates/…                    | kernel libraries, layered per docs/kernel-rs/AGENTS.md §4.2   |
 | xtask                       | repo automation: parity + dependency gates     |
 | docs/parity/LEDGER.md       | behavior parity ledger (xtask parity --check)  |
 | docs/parity/TRIAGE.md       | residual-row triage waves (living document)     |
@@ -33,7 +33,7 @@ docs/parity/LEDGER.md; architecture decisions live under docs/adr/.
 
     cargo build --workspace --release
 
-## Quality gates (AGENTS.md §8.6)
+## Quality gates (docs/kernel-rs/AGENTS.md §8.6)
 
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --all-features -- -D warnings

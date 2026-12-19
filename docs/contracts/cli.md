@@ -11,7 +11,7 @@ reviewed: 2026-12-06
 > Reference: `reference/DeepSeek-Reasonix-studio` (Go). All file citations below are relative to
 > `reference/DeepSeek-Reasonix-studio/` unless prefixed `docs/`.
 > Status: frozen from source on 2026-11-15. Rust crate target: `reasonix-cli` (frontend).
-> Behavior oracle priority (AGENTS.md §11.3): actual run > reference tests/golden > source+docs > this file.
+> Behavior oracle priority (docs/kernel-rs/AGENTS.md §11.3): actual run > reference tests/golden > source+docs > this file.
 
 ## 1. Process entry point
 

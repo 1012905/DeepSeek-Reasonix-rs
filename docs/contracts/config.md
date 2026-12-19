@@ -11,7 +11,7 @@ reviewed: 2026-12-06
 > Reference: `reference/DeepSeek-Reasonix-studio` (Go). All file citations below are relative to
 > `reference/DeepSeek-Reasonix-studio/internal/contract/config/` unless prefixed `docs/` or absolute.
 > Status: frozen from source on 2026-11-15. Rust crate target: `reasonix-config` (`reasonix-contract` layer per ADR-0001).
-> Behavior oracle priority (AGENTS.md §11.3): actual run > reference tests/golden > source+docs > this file.
+> Behavior oracle priority (docs/kernel-rs/AGENTS.md §11.3): actual run > reference tests/golden > source+docs > this file.
 > Scope note: render helper files carrying exact per-section template wording (render_ui.go, render_cli.go,
 > render_agent.go, render_desktop.go, render_delegation.go, render_devices.go, render_memory.go,
 > render_notifications.go, render_permission_flags.go, render_perseveration.go, render_plugin.go,

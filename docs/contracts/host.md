@@ -17,7 +17,7 @@ Reference sources: `cmd/reasonix-studio-host/**` (Go host: main.go 626L, owner.g
 Studio runs as two processes:
 
 - **The kernel host** — `cmd/reasonix-studio-host` in the reference, `GUI/apps/reasonix-studio-host` in Rust. One binary. It binds a loopback-only listener, mints a fresh credential, writes exactly one JSON handshake line to stdout, serves the Studio hub behind the loopback gate, reads a parent lease on stdin, and writes act lines back on the same stdout pipe.
-- **The Electron shell** — `desktop/electron`. Preserved unchanged (AGENTS.md §1.2). It spawns the host, parses the handshake, arms the credential as a cookie before any page load, loads the page from the origin, and reads act lines from the host's stdout.
+- **The Electron shell** — `desktop/electron`. Preserved unchanged (docs/kernel-rs/AGENTS.md §1.2). It spawns the host, parses the handshake, arms the credential as a cookie before any page load, loads the page from the origin, and reads act lines from the host's stdout.
 
 The handshake is the whole trust boundary. The host serves only on `127.0.0.1`; the only way in is the token printed on stdout. No configuration value contributes to the credential (§4.2), and a user-configured serve token does not open this gate.
 
@@ -315,7 +315,7 @@ No intentional breaks in this area. Notes for the Rust implementation:
 1. **Field order and framing** — emit the handshake as one compact JSON line with fields in the order version, origin, token, terminated by a newline (Go's `encoding/json` field order). The shell's parser is order-insensitive, but byte parity keeps golden diffs empty.
 2. **The gate is http.md's** — the loopback gate checks, page discovery, and the graceful listener are owned by docs/contracts/http.md §2.6/§3; the HOST rows reference them instead of re-freezing.
 3. **Update handoffs** — `MaybeRunMacHandoff` / `MaybeRunTreeHandoff` internals are a platform surface (M5); this contract fixes only their precedence slot: they run before flag parsing, may take over the process, and their child argv must never reach the host flag parser.
-4. **Electron shell out of scope** — every §7 behavior is implemented by the existing JS; the Rust side is accepted when the unchanged shell passes its desktop smoke (AGENTS.md §8.1 Desktop rows).
+4. **Electron shell out of scope** — every §7 behavior is implemented by the existing JS; the Rust side is accepted when the unchanged shell passes its desktop smoke (docs/kernel-rs/AGENTS.md §8.1 Desktop rows).
 5. **`schedulerun.Exec`** — the schedule child entry is part of the host binary's surface; its internals belong to the scheduler contract (frozen with the session/runtime area), not re-inventable ad hoc.
 6. **The shell is the Tauri crate** — §2.2-2.4 and §7.2-7.5 are the shell's own behavior, so in the Rust tree they live in `GUI/desktop-tauri/src-tauri` and the host binary only emits what they read. The HOST rows name the crate that owns the behavior.
 7. **The jar is read on a beat** — the webview offers no cookie-change event, so the shell reads the jar on a short beat to put a removed credential back, and a refusal from the origin re-reads it. The cookie itself is the Go shape: `reasonix_token`, `path: /`, `httpOnly`, `secure: false`, `sameSite: strict`, no expiry.

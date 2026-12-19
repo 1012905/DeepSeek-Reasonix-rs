@@ -2,7 +2,7 @@
 owner: @esengine
 backup: @SivanCola
 status: active
-reviewed: 2026-12-14
+reviewed: 2026-12-20
 ---
 
 # Documentation standard
@@ -69,6 +69,7 @@ reviewed: YYYY-MM-DD       # last time the owner confirmed it matches the code
 | W3 | Use MUST, SHOULD and MAY for requirements. Anything else is information. |
 | W4 | Describe the current behavior. History and rationale belong in commit messages. |
 | W5 | Put commands in fenced code blocks so they can be copied as-is. |
+| W6 | Cite a numbered section of an instruction file by its path (`docs/kernel-rs/AGENTS.md §4.2`), never by the bare name — a bare name resolves to whichever instruction file the reader's own tree carries. |
 
 ## 5. Types and required sections
 

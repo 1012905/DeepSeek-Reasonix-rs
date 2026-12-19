@@ -8,12 +8,13 @@ reviewed: 2026-11-30
 # MCP Contract — Frozen Inventory (M1)
 
 > **STATUS: FROZEN** — extracted from source on 2026-11-15.
+>
 > Oracle: reference/DeepSeek-Reasonix-studio/internal/ext/plugin/** (read-only, pinned with file:line).
 > Target crate: reasonix-ext (MCP client portion).
-> AGENTS.md §5.1 correction: that table maps the MCP contract to docs/EXTENSION_PROTOCOL.md, but that
+> docs/kernel-rs/AGENTS.md §5.1 correction: that table maps the MCP contract to docs/EXTENSION_PROTOCOL.md, but that
 > document is the extension sidecar protocol (reasonix.extension.v2) and belongs to the Extension v2
 > contract area (internal/ext/extension/**). The MCP client contract documented here is pinned to
-> internal/ext/plugin/**; AGENTS.md §5.1 will be corrected at finalize time.
+> internal/ext/plugin/**; docs/kernel-rs/AGENTS.md §5.1 will be corrected at finalize time.
 
 ## 0. Overview
 
@@ -635,7 +636,7 @@ Rust port: the guard runs at the pin, on every refresh (`ToolListWatch::run_cycl
 
 ## 33. Divergences and decisions to carry into implementation
 
-1. **AGENTS.md §5.1 mapping correction (documentation)**: the MCP row points at docs/EXTENSION_PROTOCOL.md, but that document specifies the extension SIDECAR protocol (reasonix.extension.v2, area internal/ext/extension/**). The MCP client contract is pinned to internal/ext/plugin/** — this document. AGENTS.md §5.1 gets that correction when this contract lands.
+1. **docs/kernel-rs/AGENTS.md §5.1 mapping correction (documentation)**: the MCP row points at docs/EXTENSION_PROTOCOL.md, but that document specifies the extension SIDECAR protocol (reasonix.extension.v2, area internal/ext/extension/**). The MCP client contract is pinned to internal/ext/plugin/** — this document. docs/kernel-rs/AGENTS.md §5.1 gets that correction when this contract lands.
 2. **Version matrix is load-bearing**: four supported protocol versions (2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05) plus the handshake-free "2026-07-28" modern era with era codes -32020/-32021/-32022 and pickEra negotiation; empty negotiated version falls back to the OLDEST supported version, unknown versions are refused. The Rust client must reproduce the whole matrix, including the MCP-Protocol-Version header rule (send on every streamable-HTTP request once versioned; a missing header means the server assumes 2025-03-26) and "legacy SSE transport always uses legacy initialize".
 3. **Error prose discipline**: rpcError.Error() prints "rpc error %d (message omitted; %d bytes)" — server messages NEVER become error strings; DiagnosticError preserves errors.Is/errors.As and unknown causes expose their Go type, never their message. Rust needs the same typed-code + bounded-facts error design (thiserror with codes, no message passthrough).
 4. **Identity asymmetry**: normalizeIdentityURL (userinfo->'__redacted__', sorted query keys, folded default ports) feeds identity digests and cache keys while the RAW URL is always used for the network. legacyNormalizeIdentityURL exists only so old cache keys still hit. Rust must keep both and must reproduce the digest inputs byte-for-byte where files are shared with the Go binary at cutover (schema cache key, tool-pin digests, launcher lock fingerprints, HeldDigest).
