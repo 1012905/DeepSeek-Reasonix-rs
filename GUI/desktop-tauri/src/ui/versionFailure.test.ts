@@ -1,9 +1,21 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
+// The two withdrawal codes are the kernel's to name, so they are read out of its
+// source rather than retyped: a rename on that side lands here as an arm that no
+// longer matches, which is exactly the break this file exists to catch.
+import kernelUpdater from "../../../../Core/crates/serve/src/updater/mod.rs?raw";
 import { boot, STORAGE } from "../i18n";
 import { MESSAGES } from "../i18n/msg";
 import type { UpdateProgress } from "../port/port";
 import { catalogFailureCopy, failureCopy, releasePage, releasesPage } from "./versionFailure";
+
+const kernelCode = (name: string): string => {
+  const found = kernelUpdater.match(new RegExp(`pub const ${name}: &str = "([^"]*)";`));
+  if (!found) throw new Error(`${name} is no longer a &str constant in the kernel's updater`);
+  return found[1];
+};
+const WITHDRAWN = kernelCode("CODE_WITHDRAWN");
+const UNCONFIRMED = kernelCode("CODE_WITHDRAWAL_UNCONFIRMED");
 
 const speak = (lang: "zh" | "en") => {
   localStorage.setItem(STORAGE, lang);
@@ -15,7 +27,9 @@ const after = (code: string): UpdateProgress => ({ version: "9.9.9", phase: "err
 // version page fails forever mid-move, so neither row may promise a retry.
 // update.withdrawn belongs to neither set — no retry works, and the build it
 // names is the one that must not be fetched — so it has its own case below.
-const ACTS = ["update.catalog_unreachable", "update.catalog_tls_untrusted", "update.download_stalled", "update.no_package", "update.installer_failed", "update.not_applied", "update.install_rejected"];
+// update.withdrawal_unconfirmed does belong to ACTS: the read failed rather than the
+// release being pulled, so the hand path stays open and has its own case too.
+const ACTS = ["update.catalog_unreachable", "update.catalog_tls_untrusted", "update.download_stalled", "update.no_package", "update.installer_failed", "update.not_applied", "update.install_rejected", UNCONFIRMED];
 const WAITS = ["update.download_failed", "update.signature_invalid", "update.disk", "update.host_rejected", "update.redirect_refused", "update.too_large"];
 
 describe("what a version move that failed says about it", () => {
@@ -113,6 +127,41 @@ describe("what a version move that failed says about it", () => {
       // What the row said before the code survived: the codeless default.
       expect(refused, lang).not.toEqual(failureCopy({ version: "9.9.9", phase: "error", received: 0, total: 0 }, "1.0.0"));
       expect(refused.manual, lang).not.toBe(failureCopy(after("update.no_package"), "1.0.0").manual);
+    }
+  });
+
+  // The kernel refuses an install it could not clear as a withdrawal under a code of
+  // its own, exactly because the shell must not render it as the publisher having
+  // pulled the release. So the panel may answer it with neither the forever words of
+  // the row above nor the codeless default the arm was missing into.
+  it("says the read failed rather than the release was pulled when the withdrawal is unconfirmed", () => {
+    // Vacuity guards first: if the two constants collapsed into one string, nothing
+    // asserted to be distinct from the other would still mean anything.
+    expect(UNCONFIRMED).toBeTruthy();
+    expect(UNCONFIRMED).not.toBe(WITHDRAWN);
+    for (const lang of ["zh", "en"] as const) {
+      speak(lang);
+      const open = failureCopy(after(UNCONFIRMED), "1.0.0");
+      expect(open, lang).toEqual({
+        title: MESSAGES["about.could_not_confirm_whether_v"][lang].replace("{v}", "9.9.9"),
+        why: MESSAGES["about.the_published_index_did_not"][lang],
+        manual: true,
+      });
+      expect(`${open.title}${open.why}`, lang).not.toMatch(/about\./);
+      // Kept apart from the confirmed withdrawal in both lines, not only in tone.
+      const refused = failureCopy(after(WITHDRAWN), "1.0.0");
+      expect(open.title, lang).not.toBe(refused.title);
+      expect(open.why, lang).not.toBe(refused.why);
+      // Kept apart from the switch's tail, which is where a missing arm lands.
+      expect(open.why, lang).not.toBe(MESSAGES["about.the_running_version_was_not"][lang]);
+      expect(open, lang).not.toEqual(failureCopy({ version: "9.9.9", phase: "error", received: 0, total: 0 }, "1.0.0"));
+      // No document reported a pull, so none may be claimed here either.
+      expect(open.why, lang).not.toMatch(/withdrawn by the publisher|publisher (?:has )?(?:pulled|took)/i);
+      expect(open.why, lang).toContain(lang === "en" ? "not known" : "无法确认");
+      // A failed read is a condition that ends, so unlike the row above it does name
+      // the retry, and the release stays open to the hand path.
+      expect(open.manual, lang).toBe(true);
+      expect(open.why, lang).toContain(lang === "en" ? "by hand" : "手动安装");
     }
   });
 

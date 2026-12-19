@@ -26,6 +26,13 @@ export function failureCopy(p: UpdateProgress, current: string): FailureCopy {
     // that was withdrawn. Only the next row down works.
     case "update.withdrawn":
       return { title: t("about.switching_to_v_failed", { v }), why: t("about.pick_a_version_below"), manual: false };
+    // The refusal above rests on the index having said so. Here the read is what
+    // failed, so nothing is known about the release and the failure is this
+    // machine's, not the publisher's: a retry is the fix once the index answers, and
+    // the hand path stays offered — hiding it would quietly settle the question the
+    // kernel refused to answer, and mark a live release as one being retired.
+    case "update.withdrawal_unconfirmed":
+      return { title: t("about.could_not_confirm_whether_v", { v }), why: t("about.the_published_index_did_not"), manual: true };
     case "update.download_failed":
       return { title: t("about.downloading_v_was_interrupted", { v }), why: t("about.the_connection_dropped_or_timed"), manual: false };
     case "update.download_stalled":
