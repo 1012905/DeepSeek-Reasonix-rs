@@ -2,7 +2,7 @@
 owner: @esengine
 backup: @SivanCola
 status: active
-reviewed: 2026-12-06
+reviewed: 2026-12-20
 ---
 
 # Contributing to Reasonix
@@ -59,8 +59,9 @@ The two shippable binaries are `reasonix` (`Core/apps/reasonix`) and
 
 ### Dependency direction
 
-The crate dependency graph and the reason for each edge are fixed in
-`docs/adr/0001-crate-layout.md` §4.2. `cargo xtask deps --check` enforces it:
+The crate dependency graph and the reason for each edge are fixed in the
+`## Decision` section of `docs/adr/0001-crate-layout.md`.
+`cargo xtask deps --check` enforces it:
 lower crates reach no kernel crate, `reasonix-testkit` is usable only as a
 dev- or build-dependency, and `reasonix-studio-host` must not reach
 `reasonix-cli`.
@@ -75,6 +76,31 @@ cargo build -p reasonix
 ```
 
 All build output lives under `target/`; no binary lands at the repo root.
+
+### Build buckets and disk
+
+Every local build points `CARGO_TARGET_DIR` at a bucket under `%TEMP%`.
+`rt-shared` is the main bucket; `rt-shared-b` and `rt-shared-c` exist only while
+two or more Rust-heavy lanes compile at the same time. Three buckets is the
+ceiling, and a fourth means the lanes are serializing rather than overlapping.
+
+No `target/` directory ever lives inside a worktree, and the frontend toolchain
+(pnpm, vite, vitest) gets no bucket at all.
+
+Local lanes set `CARGO_INCREMENTAL=0` inside a bucket, except the single lane
+actively editing code, which may keep incremental on in the main bucket.
+
+A cargo lock wait is normal: wait for it instead of opening a new bucket. Only
+two waits longer than ten minutes within one wave justify a second bucket, and
+that bucket is removed once the lane that needed it lands.
+
+Measure a bucket with `cargo build --workspace` followed by
+`cargo test --workspace --no-run` under `CARGO_INCREMENTAL=0`, then record the
+size. A bucket stays at or under 25 GB.
+
+At the end of every wave record three numbers: free space on the system drive,
+each bucket's size, and the longest lock wait. Free space stays at or above
+50 GB; below that, prune before starting anything new.
 
 ### Run tests
 
