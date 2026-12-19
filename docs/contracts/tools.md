@@ -1023,7 +1023,8 @@ Files: docs.go (739L), metadata.go, docs_test.go. Package purpose: "offline retr
    - `/plan-exec` (`session/control/turn_submit.go:535-536`): "Research/exploration across modules = use parallel_tasks", "Dispatch each batch via parallel_tasks — each sub-agent gets one module’s context"
    - `/prometheus` (`session/control/controller.go:697`): "For independent research directions, use parallel_tasks before planning."
    These instruct the model to use `parallel_tasks`, which is **not a registered tool** (§3.9).
-   The guidance text is observable behavior, so the default is text parity per AGENTS.md §3.1 — reproduce these strings byte-for-byte in Rust.
+
+   The guidance text is observable behavior, so the default is text parity per docs/kernel-rs/AGENTS.md §3.1 — reproduce these strings byte-for-byte in Rust.
    A provider that follows them fails through the same unknown-tool path as in the reference. Recorded in `docs/parity/BREAKS.md`.
 2. **Preview session-temp asymmetry (upstream inconsistency, match it).** `writeFile.Preview` expands session-temp spellings (`resolveSessionTemp`) but `editFile.Preview` and `multiEdit.Preview` resolve only against `workDir` (§7.6). Parity requires reproducing the asymmetry: an edit_file/multi_edit preview of a session-temp target behaves differently from its Execute.
 3. **`turn_exit_tools.go` comment drift.** The comment describes three ways a turn ends but only two tools are registered (`ask`, `await_user`). Comment-only drift, non-blocking; the registration set in §3.7 is authoritative.

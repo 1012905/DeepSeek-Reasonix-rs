@@ -19,6 +19,10 @@ enforcement have to be frozen before any business code lands. The Go tree
 under reference/DeepSeek-Reasonix-studio is the behavioral oracle, not a
 structural template.
 
+A bare `AGENTS.md §N.N` in this record means the Go tree's standing
+instructions, preserved at docs/kernel-rs/AGENTS.md; this repository's own
+standing instructions are the root AGENTS.md.
+
 ## Decision
 
 The workspace contains 20 packages plus the xtask automation crate:

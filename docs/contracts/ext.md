@@ -7,7 +7,7 @@ reviewed: 2026-12-05
 
 # Extension v2 Contract — Frozen Inventory (M1)
 
-> **STATUS: FROZEN** — inventory frozen from source on 2026-11-15. Behavior priority: reference source and actual output over this document; this inventory records what AGENTS.md §5.1 requires freezing before implementation.
+> **STATUS: FROZEN** — inventory frozen from source on 2026-11-15. Behavior priority: reference source and actual output over this document; this inventory records what docs/kernel-rs/AGENTS.md §5.1 requires freezing before implementation.
 > Oracle: reference/DeepSeek-Reasonix-studio/internal/ext/extension/** + docs/EXTENSION_RUNTIME_V2.md + docs/EXTENSION_PROTOCOL.md + docs/EXTENSION_PROTOCOL.generated.md (read-only, pinned with file:line).
 > Target crate: reasonix-ext (extension runtime portion).
 

@@ -9,7 +9,8 @@ reviewed: 2026-12-06
 
 Status: FROZEN 2026-11-15. Extracted from source; every product file in the
 reference ACP package has been read in full (provenance in §12). Oracle
-priority per AGENTS.md §11.3: reference source and recorded behavior first,
+priority per docs/kernel-rs/AGENTS.md §11.3: reference source and recorded
+behavior first,
 then docs/ACP.md, then this file.
 
 Sources: reference/DeepSeek-Reasonix-studio/docs/ACP.md (557 lines, read in

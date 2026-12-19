@@ -9,7 +9,7 @@ reviewed: 2026-11-30
 
 Status: **FROZEN** from source on 2026-11-15. Behavior oracle: `reference/DeepSeek-Reasonix-studio` (read-only). This inventory freezes the SQLite/data-layer contract of the kernel: the disposable projection engine (`internal/state/projectiondb`), the history FTS catalog (`internal/state/historycatalog`), the usage catalog (`internal/state/usagecatalog`), the cc-switch import reader (`internal/contract/config/ccswitch.go`), and a survey of the authoritative (non-SQLite) state formats. Rust target crate: `reasonix-state` (cc-switch import: `reasonix-config`).
 
-Oracle priority for conflicts: reference behavior > reference tests > reference source/docs > AGENTS.md > inference with ADR (AGENTS.md §11.3).
+Oracle priority for conflicts: reference behavior > reference tests > reference source/docs > AGENTS.md > inference with ADR (docs/kernel-rs/AGENTS.md §11.3).
 
 ## 0. Scope and philosophy
 
