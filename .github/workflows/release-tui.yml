@@ -306,11 +306,18 @@ jobs:
               *) grep -q '^agent-tui$' "$RUNNER_TEMP/listing" ;;
             esac
             # "There is no exe here" is answered by the download itself, not by a
-            # claim: the binary must sit at the archive root, beside the startup
-            # profile that points at it and the usage file that explains it.
+            # claim: the binary, the startup profile that points at it and the usage
+            # file that explains it must all sit at the archive root. One grep per
+            # name — an alternation would go green on any single hit.
             case "$name" in
-              *.zip) grep -Eq '^  *[0-9]+ +[0-9-]+ [0-9:]+ +(agent-tui\.exe|startup\.toml|TUI_QUICKSTART\.md)$' "$RUNNER_TEMP/listing" || exit 1 ;;
-              *) grep -Eq '^(agent-tui|startup\.toml|TUI_QUICKSTART\.md)$' "$RUNNER_TEMP/listing" || exit 1 ;;
+              *.zip) prefix='^  *[0-9]+ +[0-9-]+ [0-9:]+ +'; suffix='.exe' ;;
+              *) prefix='^'; suffix='' ;;
             esac
+            for entry in "agent-tui${suffix}" "startup.toml" "TUI_QUICKSTART.md"; do
+              if ! grep -Eq "${prefix}${entry}\$" "$RUNNER_TEMP/listing"; then
+                echo "::error::$name does not hold $entry at its root"
+                exit 1
+              fi
+            done
           done
           echo "$TAG serves both archives and its note"
