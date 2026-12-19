@@ -40,6 +40,7 @@ Rules the lint gate enforces:
 - `release-note`: group headings, a reference per change, one summary paragraph.
 - `css-size`, `css-important`: the recorded stylesheet budgets hold, and no `!important` declaration lands.
 - `wire-parity`: each declared kernel-to-desktop pair is compared both directions; a field one side sends and the other cannot read fails, and so does one it reads that nothing sends.
+- `instruction-budget`: the root instruction file stays under its recorded byte budget, and `## Gates` and `## Sensitive areas` start above the byte the harness truncates at — a silently dropped tail is a false control.
 
 A green gate and a merge verdict are different readings of the same run, and both are read wrong: `mergeable_state`, which endpoint reports which contexts, and how the required set is changed are recorded in `docs/CI_MERGEABILITY_RUNBOOK.md`.
 
