@@ -2,7 +2,7 @@
 owner: @esengine
 backup: @SivanCola
 status: active
-reviewed: 2026-11-19
+reviewed: 2026-12-20
 ---
 
 # Token law
@@ -398,6 +398,9 @@ of button only — a small one with the pill, a medium one with `--r-md`.
   body/muted palette. Unlike the previous contract, the body end now moves.
 - Unset, normal and strong remain unchanged. Pack-authored inks keep their
   baseline for soft, as described under Theme packs.
+- Text is one solid ink. A gradient fill or a per-character hue is a graphic, not
+  reading: the 4.5:1 floor is measured between one ink and one ground, and a
+  painted run offers no such pair to measure.
 - Every text ink, including 10–11px faint/ghost, must clear 4.5:1 on its actual
   grounds; these sizes do not qualify for the large-text exemption. Applicable
   non-text graphics still need 3:1. No semantic colours or graphics are softened.

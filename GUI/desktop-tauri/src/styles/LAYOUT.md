@@ -2,7 +2,7 @@
 owner: @esengine
 backup: @SivanCola
 status: active
-reviewed: 2026-11-19
+reviewed: 2026-12-20
 ---
 
 # Layout law
@@ -613,6 +613,20 @@ told apart by the colour of a symbol.
 - A read's headline and a write's headline weighed the same. The consequential
   categories stay at `--w-med` and the rest step down, so scanning a column shows
   where the turn actually changed something.
+
+## One focal point
+
+- A view has one thing the reader is meant to find first, and everything else in
+  it sits one step behind: smaller, lighter, or further back. Two elements at the
+  same weight read as one kind of thing — the failure "Four weights" was written
+  against — and one window holds one such first thing.
+- Emphasis is spent, not stocked. Ink, weight, a filled ground and a hue are four
+  separate claims of priority; an element that needs one takes the fewest that
+  still reads, and the rest of the view stays on `--muted` or `--ghost`.
+- A mark, chip, rule or wash states something the layout does not already state,
+  or it goes. Where content could be left out instead of quieted, leaving it out
+  comes first — before its weight steps down, before its gap widens, before its
+  colour is dimmed.
 
 ## Entrances
 
