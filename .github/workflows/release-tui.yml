@@ -185,6 +185,20 @@ jobs:
           set -euo pipefail
           "$PY" scripts/tui-dist.py --target "$TARGET" --version "${VERSION#v}" --out dist
 
+      # What the archive actually holds, read from inside it: the binary beside its
+      # startup profile, the usage file, and all three adapters at the paths
+      # `startup.toml` names. Kept in a script because an inline heredoc breaks this
+      # file's YAML indentation, and because the check is worth running by hand.
+      - name: Verify the archive contents
+        env:
+          FAMILY: ${{ matrix.runner == 'windows-latest' && 'windows' || 'linux' }}
+        run: |
+          set -euo pipefail
+          for archive in dist/ReasonixTUI-*; do
+            case "$archive" in *.sha256) continue ;; esac
+            "$PY" scripts/check-tui-archive.py "$archive" "$FAMILY"
+          done
+
       - name: Verify the sidecar
         run: |
           set -euo pipefail
@@ -290,6 +304,13 @@ jobs:
             case "$name" in
               *.zip) grep -q 'agent-tui\.exe' "$RUNNER_TEMP/listing" ;;
               *) grep -q '^agent-tui$' "$RUNNER_TEMP/listing" ;;
+            esac
+            # "There is no exe here" is answered by the download itself, not by a
+            # claim: the binary must sit at the archive root, beside the startup
+            # profile that points at it and the usage file that explains it.
+            case "$name" in
+              *.zip) grep -Eq '^  *[0-9]+ +[0-9-]+ [0-9:]+ +(agent-tui\.exe|startup\.toml|TUI_QUICKSTART\.md)$' "$RUNNER_TEMP/listing" || exit 1 ;;
+              *) grep -Eq '^(agent-tui|startup\.toml|TUI_QUICKSTART\.md)$' "$RUNNER_TEMP/listing" || exit 1 ;;
             esac
           done
           echo "$TAG serves both archives and its note"

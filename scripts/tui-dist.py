@@ -47,6 +47,11 @@ def main() -> int:
         (os.path.join(ROOT, "LICENSE"), stage),
         (os.path.join(ROOT, "THIRD_PARTY_LICENSES.md"), stage),
         (os.path.join(ROOT, "startup.toml"), stage),
+        # Written here, not under TUI/rikka: that tree is an upstream snapshot
+        # with a byte-identity policy, so release prose lives in this repo's docs.
+        # Relative like every other input, so the working directory stays the one
+        # root.
+        ("docs/TUI_QUICKSTART.md", stage),
         (os.path.join(oc, "package.json"), os.path.join(stage, "adapters", "opencode")),
     ]
     for src, into in single:
