@@ -95,11 +95,14 @@ expected_checksums="$(mktemp)"
 actual_checksums="$(mktemp)"
 trap 'rm -f "$expected_checksums" "$actual_checksums"' EXIT
 
+# A Windows-native jq writes text-mode CRLF; the digest list below is compared
+# byte-for-byte with a LF asset, so the terminator is stripped here rather than
+# being left to whichever jq build the runner happens to have installed.
 jq -r '
 	.assets[] |
 	select(.name != "SHA256SUMS") |
 	((.digest | sub("^sha256:"; "")) + "  " + .name)
-' "$release_json" | LC_ALL=C sort >"$expected_checksums"
+' "$release_json" | tr -d '\r' | LC_ALL=C sort >"$expected_checksums"
 
 if ! awk '
 	BEGIN { valid = 1 }
