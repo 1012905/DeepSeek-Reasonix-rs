@@ -2,7 +2,7 @@
 owner: @SivanCola
 backup: @esengine
 status: active
-reviewed: 2026-11-20
+reviewed: 2026-12-20
 ---
 
 # 迁移报告（波次 17：Rust 内核 host 启动切片）
@@ -243,7 +243,7 @@ config 全键面、cutover（B-017）。
 
 1. **Go 归档/删除未执行**：与任务规则 2 的偏差及完整论证（live 后端 + Go 反射权威门 +
    评测夹具不可归档）；替代安全网 = `rust-migration` 分支。
-2. `.migration-backup/` 未跟踪目录保持原样。
+2. `.migration-backup/` 保持原样；该目录自 `2459f2a84d` 起为已跟踪（1 个文件，2,280,297 B）。
 3. 本波次裁剪面清单（账本未收敛部分）。
 4. schedulerun / strip-package-grants 的保守失败语义。
 5. axum 0.8 选型（tech-choice.md）。

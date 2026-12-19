@@ -2,7 +2,7 @@
 owner: @esengine
 backup: @SivanCola
 status: active
-reviewed: 2026-11-20
+reviewed: 2026-12-20
 ---
 
 # OPEN_QUESTIONS（迁移窗口期记录）
@@ -32,10 +32,11 @@ reviewed: 2026-11-20
 `.migration-backup/wave6-src.tgz`（既往波次的备份惯例）同等级。
 当账本收敛、parity 签收（B15 解锁）后，由后续波次执行归档与删除。
 
-## 2. `.migration-backup/`（未跟踪目录）
+## 2. `.migration-backup/`（已跟踪目录）
 
-`git status` 显示 `?? .migration-backup/`（内含 wave6-src.tgz，2026-11-17 产物）。
-按既往波次惯例这是人工备份产物，不属于工作区改动；未纳入任何提交，保持原样。
+内含 wave6-src.tgz（2026-11-17 产物），随 `2459f2a84d` 提交：`git ls-files` 读到 1 个
+文件，2,280,297 B，`git check-ignore` 不命中。它是既往波次的人工备份，但已是仓库内容，
+不是工作区遗留。
 
 ## 3. 本波次范围裁剪（账本未收敛的部分）
 
