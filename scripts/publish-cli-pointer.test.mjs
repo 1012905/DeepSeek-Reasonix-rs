@@ -7,6 +7,8 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { msysPath } from "./msys-path.mjs";
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.join(here, "publish-cli-pointer.sh");
 const repo = "esengine/DeepSeek-Reasonix";
@@ -131,7 +133,7 @@ function run(w, version, extra = {}) {
       CLI_VERSION: version,
       STUDIO_TAG: `studio-${version}`,
       REPOSITORY: repo,
-      ARCHIVES_DIR: w.archives,
+      ARCHIVES_DIR: msysPath(w.archives),
       R2_BUCKET: bucket,
       R2_ENDPOINT: "https://r2.invalid",
       APPROVED_SHA: w.sha,
@@ -171,7 +173,7 @@ test("a stable version publishes the release, then the immutable record, then th
   const w = world();
   seed(w, "cli/stable/latest.json", legacyPointer("v1.39.5"));
   const result = run(w, "v2.24.0");
-  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
   assert.deepEqual(puts(w), ["cli/releases/v2.24.0/latest.json", "cli/stable/latest.json"]);
   const order = calls(w).map((c) => (c.startsWith("gh release create") ? "release" : c.startsWith("aws put") ? "put" : ""));
   assert.equal(order.indexOf("release") < order.indexOf("put"), true);
@@ -199,7 +201,7 @@ test("a preview version moves only the preview pointer", () => {
   seed(w, "cli/stable/latest.json", stable);
   const before = readFileSync(r2(w, "cli/stable/latest.json"), "utf8");
   const result = run(w, "v2.25.0-preview.1");
-  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
   assert.deepEqual(puts(w), ["cli/releases/v2.25.0-preview.1/latest.json", "cli/preview/latest.json"]);
   assert.equal(readFileSync(r2(w, "cli/stable/latest.json"), "utf8"), before);
   assert.match(created(w)[0], /--prerelease/);
@@ -210,7 +212,7 @@ test("any other prerelease publishes nothing", () => {
     const w = world();
     seed(w, "cli/stable/latest.json", legacyPointer("v1.39.5"));
     const result = run(w, version);
-    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
     assert.deepEqual(calls(w), [], version);
   }
 });
@@ -221,7 +223,7 @@ test("a rerun changes nothing and creates no second release", () => {
   const pointer = readFileSync(r2(w, "cli/stable/latest.json"), "utf8");
   const before = puts(w).length;
   const result = run(w, "v2.24.0");
-  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
   assert.equal(puts(w).length, before);
   assert.equal(created(w).length, 1);
   assert.equal(readFileSync(r2(w, "cli/stable/latest.json"), "utf8"), pointer);
@@ -307,7 +309,7 @@ test("an existing release is trusted on its own terms, not compared with a rebui
   }
   writeFileSync(path.join(w.archives, "SHA256SUMS"), sums.join("\n") + "\n");
   const result = run(w, "v2.24.0");
-  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
   assert.equal(created(w).length, 1);
   const pointer = JSON.parse(readFileSync(r2(w, "cli/stable/latest.json"), "utf8"));
   assert.equal(pointer.tag_name, "v2.24.0");
