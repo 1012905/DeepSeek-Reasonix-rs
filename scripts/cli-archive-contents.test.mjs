@@ -6,10 +6,11 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { msysPath } from "./msys-path.mjs";
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pack = path.join(here, "package-cli-archive.sh");
 const check = path.join(here, "check-cli-archives.py");
-
 const TARGETS = [
   ["darwin", "amd64"], ["darwin", "arm64"], ["linux", "amd64"], ["linux", "arm64"], ["windows", "amd64"], ["windows", "arm64"],
 ];
@@ -38,8 +39,8 @@ const run = (f) => spawnSync("python3", [check, f.out], { encoding: "utf8" });
 
 function listing(archive) {
   return archive.endsWith(".zip")
-    ? execFileSync("unzip", ["-Z1", archive], { encoding: "utf8" })
-    : execFileSync("tar", ["tzf", archive], { encoding: "utf8" });
+    ? execFileSync("unzip", ["-Z1", msysPath(archive)], { encoding: "utf8" })
+    : execFileSync("tar", ["tzf", msysPath(archive)], { encoding: "utf8" });
 }
 
 test("every archive holds the executable at the root and the page under frontend-next/dist, and nothing else", () => {
@@ -62,7 +63,7 @@ test("the executable keeps its mode and the page is not executable", () => {
   const f = fixture();
   try {
     build(f, [["linux", "amd64"]]);
-    const verbose = execFileSync("tar", ["tzvf", path.join(f.out, "reasonix-linux-amd64.tar.gz")], { encoding: "utf8" });
+    const verbose = execFileSync("tar", ["tzvf", msysPath(path.join(f.out, "reasonix-linux-amd64.tar.gz"))], { encoding: "utf8" });
     assert.match(verbose, /^-rwxr-xr-x .* reasonix$/m);
     assert.match(verbose, /^-rw-r--r-- .* frontend-next\/dist\/index\.html$/m);
   } finally {
@@ -90,12 +91,12 @@ function tamper(f, os, arch, extra) {
   rmSync(staging, { recursive: true, force: true });
   mkdirSync(staging);
   const archive = path.join(f.out, archiveName(os, arch));
-  if (os === "windows") execFileSync("unzip", ["-q", archive, "-d", staging]);
-  else execFileSync("tar", ["xzf", archive, "-C", staging]);
+  if (os === "windows") execFileSync("unzip", ["-q", msysPath(archive), "-d", msysPath(staging)]);
+  else execFileSync("tar", ["xzf", msysPath(archive), "-C", msysPath(staging)]);
   extra(staging);
   rmSync(archive);
-  if (os === "windows") execFileSync("zip", ["-qry", archive, "reasonix.exe", "frontend-next", ...(extraTop.length ? extraTop : [])], { cwd: staging });
-  else execFileSync("tar", ["czf", archive, "-C", staging, "reasonix", "frontend-next", ...extraTop], {});
+  if (os === "windows") execFileSync("zip", ["-qry", msysPath(archive), "reasonix.exe", "frontend-next", ...(extraTop.length ? extraTop : [])], { cwd: staging });
+  else execFileSync("tar", ["czf", msysPath(archive), "-C", msysPath(staging), "reasonix", "frontend-next", ...extraTop], {});
   extraTop.length = 0;
 }
 const extraTop = [];
