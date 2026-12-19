@@ -13,6 +13,9 @@ name: Deploy remote worker
 #       - "workers/remote/**"
 #       - "GUI/desktop-tauri/**"
 #       - ".github/workflows/deploy-remote.yml"
+# The pairing and relay suite no longer depends on this workflow to run at all: ci.yml's
+# `remote-worker` job installs the same lockfile on every pull request that touches
+# workers/remote/, with or without a Cloudflare token.
 on:
   # Run this outside pairing hours: codes already in flight live in the store the
   # previous release wrote and the new ledger does not know them, so a mid-pairing
@@ -59,13 +62,19 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          set -o pipefail
+          set -euo pipefail
           npx wrangler deploy --dry-run | tee "$RUNNER_TEMP/dry-run.log"
           # The dry run is the only place the release's bindings are stated; a deploy
           # that loses PAIRS or the KV namespace loses them here first.
           grep -q 'env.PAIRS (PairLedger)' "$RUNNER_TEMP/dry-run.log"
           grep -q 'env.RELAY (RelayRoom)' "$RUNNER_TEMP/dry-run.log"
-          grep -q 'KV Namespace' "$RUNNER_TEMP/dry-run.log"
+          # A KV Namespace line proves *a* namespace is bound, not that pairing codes have
+          # anywhere to live. Name the binding and the id the config asks for, so a
+          # PAIRING binding that is missing or repointed reddens here instead of at the
+          # first user who pairs.
+          pairing_id=$(node -e 'const{readFileSync}=require("fs");const cfg=JSON.parse(readFileSync("wrangler.jsonc","utf8").replace(/^[ \t]*\/\/.*$/gm,""));const kv=(cfg.kv_namespaces??[]).find((b)=>b.binding==="PAIRING");if(!kv||!kv.id){console.error("wrangler.jsonc declares no PAIRING KV namespace");process.exit(1)}process.stdout.write(kv.id)')
+          test -n "$pairing_id"
+          grep -q "env.PAIRING ($pairing_id)" "$RUNNER_TEMP/dry-run.log"
       - name: Deploy
         id: deploy
         working-directory: workers/remote
@@ -88,26 +97,46 @@ jobs:
           node --input-type=module <<'NODE'
           const base = (process.env.WORKER_URL ?? "").replace(/\/+$/, "");
           if (base === "") throw new Error("wrangler published no origin URL");
-          const registered = await fetch(`${base}/v1/devices`, {
+          // A 429 is this worker's own pairing throttle answering a runner address that
+          // something else already spent, and a 5xx is Cloudflare; neither is a statement
+          // about the release's bindings, so the probe waits out the stated Retry-After
+          // rather than reddening a deploy that works. Only a settled status is the
+          // failure this step exists to catch, and only a settled one cites the migration.
+          const transient = new Set([429, 500, 502, 503, 504]);
+          const attempts = 5;
+          const deadline = Date.now() + 180_000;
+          async function ask(verb, path, init, want, settled = "") {
+            for (let attempt = 1; ; attempt += 1) {
+              const answer = await fetch(`${base}${path}`, init);
+              if (answer.status === want) {
+                return answer;
+              }
+              const held = transient.has(answer.status);
+              if (held && attempt < attempts && Date.now() < deadline) {
+                const after = Number(answer.headers.get("retry-after"));
+                const wait = Math.min(after > 0 && Number.isFinite(after) ? after * 1000 : 5000, 20000);
+                console.log(`${verb}: HTTP ${answer.status} is transient, retry ${attempt} in ${wait}ms`);
+                await new Promise((sleep) => setTimeout(sleep, wait));
+                continue;
+              }
+              if (held) {
+                throw new Error(`${verb}: HTTP ${answer.status} did not clear in ${attempt} tries`);
+              }
+              throw new Error(` ${verb}: expected ${want}, got ${answer.status} ${settled}`.trimEnd());
+            }
+          }
+          const registered = await ask("register", "/v1/devices", {
             method: "POST",
             body: JSON.stringify({ publicKey: "acceptance-probe", capabilities: ["desktop"] }),
-          });
-          if (registered.status !== 201) {
-            throw new Error(`register: expected 201, got ${registered.status}`);
-          }
+          }, 201);
           const { deviceId, deviceCredential } = await registered.json();
-          const minted = await fetch(`${base}/v1/devices/${deviceId}/pair`, {
+          const minted = await ask("mint", `/v1/devices/${deviceId}/pair`, {
             method: "POST",
             headers: { authorization: `Bearer ${deviceCredential}` },
-          });
-          if (minted.status !== 200) {
-            throw new Error(`mint: expected 200, got ${minted.status} (PAIRS binding or v2 migration)`);
-          }
+          }, 200, "(a missing PAIRS binding or an unapplied v2 migration answers 404 here)");
           const { code } = await minted.json();
-          const redeemed = await fetch(`${base}/v1/pair/${code}`);
-          if (redeemed.status !== 200) {
-            throw new Error(`redeem: expected 200 for the code just minted, got ${redeemed.status}`);
-          }
+          const redeemed = await ask("redeem", `/v1/pair/${code}`, undefined, 200,
+            "(the code this probe minted seconds ago is not in the ledger)");
           const paired = await redeemed.json();
           if (paired.deviceId !== deviceId || typeof paired.controlTicket !== "string") {
             throw new Error("redeem: answer is not the device that minted the code");
