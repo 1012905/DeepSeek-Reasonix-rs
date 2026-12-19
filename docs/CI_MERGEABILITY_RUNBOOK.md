@@ -1,0 +1,132 @@
+---
+owner: @SivanCola
+backup: @esengine
+status: active
+reviewed: 2026-12-20
+---
+
+# CI mergeability runbook
+
+Reading GitHub's merge verdicts on `1012905/DeepSeek-Reasonix-rs` correctly, and the mechanics of
+changing them: which endpoint reports what, what satisfies a required check, and what a write to
+branch protection accepts. Every claim here was measured on this repository, and the PR number or
+date beside it is the record of that measurement. This is reference material for a run that is
+going wrong, not a gate.
+
+## 1. Owners
+
+| Role | Person | Responsibility |
+| --- | --- | --- |
+| Doc owner | @SivanCola | Keeps every measured claim true against the API as it behaves now. |
+| Backup | @esengine | Re-measures a claim when the owner cannot, and updates `reviewed`. |
+
+## 2. Preconditions
+
+- The branch is `main`, and `main` uses **classic branch protection, not a ruleset**. Measured
+  2026-12-20: `/rulesets` and `/rules/branches/main` both return `[]`.
+- The token needs no `workflow` scope to merge a PR that edits `.github/workflows/**`. Measured:
+  #467, #479, #486 and #487 all landed workflow-file changes with scopes `gist, read:org, repo, user`.
+- Before any write to protection, a dated snapshot of the current protection body exists, so the
+  change is one `PUT` to revert.
+
+## 3. Steps
+
+### 3.1 A PR is `blocked` with everything green
+
+`mergeable_state=blocked` while every required context reports success is a stale mergeability
+evaluation, not a policy statement. Do not chase contexts. Remedy order: a new head SHA (rebase and
+push) → close and reopen → support ticket.
+
+```bash
+git rebase --onto origin/main <base> <branch>
+git push --force-with-lease
+```
+
+Measured on #470: `blocked` → `mergeable: null` (the async recompute in flight) → `clean` within
+about 90 seconds of a rebased push, with no close-and-reopen needed.
+
+### 3.2 Enumerate what a commit actually reported
+
+Use `commits/<sha>/check-runs` for the reported contexts. `commits/<sha>/status` returns only
+legacy commit statuses, so against an Actions-based required list it reports every required context
+as missing and yields a confident wrong diagnosis — the contexts exist, that endpoint cannot see them.
+
+### 3.3 Know what satisfies and what locks
+
+- A required context in state `skipped` satisfies the rule. Measured: #479 merged with three skipped
+  contexts, #487 with two.
+- A required context with no check run at all blocks the PR permanently: nothing can report it.
+- `pull_request` runs read the workflow from the **head branch**, so requiring a context that exists
+  only in a newer `main` locks every PR branched before it — and with `enforce_admins=true` not even
+  an admin can merge one.
+- Measured on #486: after `remote-worker` became required, that PR's head carried no such row.
+  Rebasing onto a `main` containing the job made the row appear as `skipping`, and the PR went `clean`.
+
+### 3.4 Add a required context
+
+Land the job in `main`, rebase every in-flight branch, confirm a row exists on a live open PR, then
+apply it with the snapshot from §2 taken first. Build the `PUT` body from a live `GET` and mutate
+only `contexts`. Four write-only quirks, each measured 2026-12-20 as a 422 from the write path:
+
+- `required_status_checks.checks[].app_id` may not be `null` on write; omit `checks`, and the `GET`'s
+  rich form still shows the app pin afterward.
+- `restrictions` must be supplied as `null`.
+- `dismissal_restrictions` is organization-only; this is a personal repo.
+- The read key is `require_code_owner_reviews`, and `required_signatures` is a separate endpoint.
+
+### 3.5 Treat a transient API failure as a retry, not a verdict
+
+Observed here: `graphql` HTTP 504 on `gh issue view` while REST for the same object succeeded, and
+`gh pr checks` returning an empty body mid-run. Retry, and require a plausible row count before
+concluding anything from "no pending".
+
+### 3.6 Rerun or fix
+
+Rerun-onable infrastructure signatures, all seen here: `Failed to connect to github.com port 443`,
+`RPC failed; curl 92 HTTP/2 stream ... CANCEL`, `fatal: early EOF`, `bad pack header`,
+`GnuTLS recv error (-110)`, cargo-deny's `failed to fetch advisory database`, and the ubuntu 26.04
+`libwebkit2gtk-4.1-dev` apt failure. An assertion failure is never rerun to green. A job whose
+`steps` array is empty was never picked up by a runner: rerun that job rather than bisecting.
+
+### 3.7 Do not schedule automation on `pull_request_target`
+
+Every `pull_request_target` run here has been `startup_failure` since 2026-12-05, with 0 jobs and no
+error field; a workflow-file re-index push on 2026-12-09 did not help. New automation uses `schedule`
+and `workflow_dispatch`. Until the ticket closes, the author gate, area labels and version labels
+stay inert.
+
+## 4. Verification
+
+- A protection write took: read back `{contexts count, strict, enforce_admins,
+  required_approving_review_count, app_id pin}` from a fresh `GET` after every write.
+- The required set as of 2026-12-20 is these 14 contexts:
+
+| Group | Contexts |
+| --- | --- |
+| Kernel | `changes`, `govulncheck`, `lint`, `race` |
+| Build matrix | `sdk (ubuntu-latest)`, `sdk (windows-latest)` |
+| Test matrix | `test (macos-latest)`, `test (ubuntu-latest)`, `test (windows-latest)` |
+| Code scanning | `Analyze (rust)`, `Analyze (javascript-typescript)`, `Analyze (actions)` |
+| Studio and worker | `studio-shell-windows`, `remote-worker` |
+
+- A stale evaluation cleared: `mergeable_state` reached `clean`, or passed through `mergeable: null`
+  on the way there (§3.1).
+- A newly required context is safe to require: a check run row exists on a live open PR, even as
+  `skipping` (§3.3).
+
+## 5. Recovery
+
+- Revert a protection write by `PUT`-ing the snapshot taken before it, then re-run §4.
+- A PR locked by a context its head cannot produce is recovered by rebasing onto a `main` that
+  carries the job, never by dropping the context from the required set.
+- A lock that survives both §3.1 remedies is a support ticket, not another push.
+
+## 6. What this runbook does not close
+
+It records mechanics, not product decisions. Two open items are named here so a reader does not
+mistake a mechanic for an answer:
+
+- The product decision in issue #480 — `agent-tui` / `ReasonixTUI-*` naming against what
+  `TUI/rikka/AGENTS.md` says.
+- The GitHub Support ticket for §3.7, which is the only thing that ends `pull_request_target`
+  being inert.

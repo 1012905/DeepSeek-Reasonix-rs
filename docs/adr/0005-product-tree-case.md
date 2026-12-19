@@ -103,10 +103,10 @@ frozen history keeps its case without weakening the guarantee on live code.
   move of a product root needs the same two parts: the retarget commit, and a
   record naming what moved and what was held.
 - ADR 0002, 0003 and 0004 now read as the dated records they are. A reader who
-  wants today's paths gets them here and from `REASONIX.md`; a reader who wants
+  wants today's paths gets them here and from `AGENTS.md`; a reader who wants
   to know what a past decision said gets the truth.
 - `docs/` prose is outside the gate's universe on purpose, so the casing rule is
-  enforced by review. `REASONIX.md` carries the pointer so the rule and its
+  enforced by review. `AGENTS.md` carries the pointer so the rule and its
   enforcer are read together.
 - Nothing about an installed or published artifact changes. A user of the
   terminal or desktop line cannot observe this ADR.

@@ -125,7 +125,7 @@ default). Do not develop against a real user state root.
 Any change to the system prompt, tool schemas, or config composition checks
 the prefix is byte-stable across a retry, the same transcript produces the
 same request, and wall-clock metadata stays out of the transport. See
-`REASONIX.md` §Cache-first ordering.
+`AGENTS.md` §Cache-first ordering.
 
 The broader release-level cache-hit check has no Rust gate yet (tracked as a
 capability gap).
@@ -136,7 +136,7 @@ capability gap).
   process exit codes and user-facing output.
 - No `println!` or `eprintln!` in a library crate; output belongs to the CLI
   or app binary.
-- Comments follow `REASONIX.md` §Comments: default none, state the current
+- Comments follow `AGENTS.md` §Comments: default none, state the current
   constraint, English, short.
 - Identifiers and comments are English.
 - Unsafe code: the default is `#![forbid(unsafe_code)]`. `reasonix-platform`

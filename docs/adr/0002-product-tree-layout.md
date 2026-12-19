@@ -65,7 +65,7 @@ lowered to accommodate the move.
 | `xtask/coverage-baseline.json` `path` values | `core/crates/...` |
 | `.github/labeler.yml`, `.github/dependabot.yml`, `.github/workflows/*` | `core/...`, `gui/...` |
 | `.gitignore` build-artifact rules | `core/crates/*/target/`, `gui/desktop-tauri/...` |
-| `REASONIX.md` sensitive-area declarations | `core/crates/safety/**`, `core/crates/platform/**`, `core/crates/ext/src/mcp/**`, `core/crates/serve/src/**`, `core/crates/agent/src/approval/**` |
+| `AGENTS.md` sensitive-area declarations | `core/crates/safety/**`, `core/crates/platform/**`, `core/crates/ext/src/mcp/**`, `core/crates/serve/src/**`, `core/crates/agent/src/approval/**` |
 
 The `crates` key in `xtask/coverage-baseline.json` is a JSON key the gate
 splits on, not a path, and it was left alone; only the `path` values moved.
