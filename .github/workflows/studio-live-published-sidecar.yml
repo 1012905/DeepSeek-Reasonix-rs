@@ -26,7 +26,7 @@ on:
     inputs:
       tag:
         description: "Studio release whose published pair is fetched"
-        default: "studio-v1.0.0-alpha.7"
+        default: "studio-v1.0.0-alpha.8"
       platform:
         description: "Catalog platform key the pair is taken from"
         default: "windows-x86_64"
@@ -46,7 +46,7 @@ jobs:
       REPO: ${{ github.repository }}
       # `inputs` is empty on a scheduled event, so the schedule gets the pin the
       # dispatch default states rather than an unset variable and a 404 URL.
-      STUDIO_TAG: ${{ inputs.tag || 'studio-v1.0.0-alpha.7' }}
+      STUDIO_TAG: ${{ inputs.tag || 'studio-v1.0.0-alpha.8' }}
       CATALOG_PLATFORM: ${{ inputs.platform || 'windows-x86_64' }}
       LIVE_DIR: ${{ runner.temp }}/live
     steps:

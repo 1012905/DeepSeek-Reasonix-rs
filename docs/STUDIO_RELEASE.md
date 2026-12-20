@@ -35,7 +35,7 @@ operator's procedure: how to cut a release, and which checks say it landed.
 | --- | --- | --- |
 | P1 | The release commit is the fetched head of `origin/main`. | `git fetch origin main && git rev-parse origin/main` |
 | P2 | `CI` succeeded on that commit — it runs on every push to `main`. `studio-tauri` ran there too when the commit touched `GUI/desktop-tauri/**` or the eventwire contract, since it is path-filtered; `dsh-plugin` answers on the pull request, not on the merged commit. A flaky job is rerun, not ignored. | `gh run list --branch main --commit <sha> --json name,conclusion` |
-| P3 | The four shipped identities agree and the notes for that version exist. `cargo xtask release` compares the workspace `[workspace.package]` version against `GUI/desktop-tauri/src-tauri/Cargo.toml`, `tauri.conf.json` and `package.json`, requires `release-notes/studio/<version>.md`, and fails when a note is newer than the workspace version. | `cargo xtask release` |
+| P3 | The five shipped identities agree and the notes for that version exist. `cargo xtask release` compares the workspace `[workspace.package]` version against `GUI/desktop-tauri/src-tauri/Cargo.toml`, `tauri.conf.json`, `package.json` and the two `studio-v<version>` pins in `.github/workflows/studio-live-published-sidecar.yml`, requires `release-notes/studio/<version>.md`, and fails when a note is newer than the workspace version. | `cargo xtask release` |
 | P4 | The version is valid semver with no leading `v`, and the tag will be `studio-v` plus it. A prerelease segment (`-alpha.N`) is read by the workflow as a candidate. | `git tag -l 'studio-v*' --sort=-v:refname \| head -1` |
 | P5 | The notes pass the standards gate: the `release-note` rule holds their headings and references, `doc-prose` their width. | `cargo xtask lint --only release-notes/studio/X.Y.Z.md` (whole tree: `make check`) |
 | P6 | The `studio-release` environment and the two minisign secrets exist. `publish` cannot start without the environment's approval, and signing fails without the pair. | `gh api repos/1012905/DeepSeek-Reasonix-rs/actions/environments --jq '.environments[].name'`; `gh secret list \| grep MINISIGN` |
@@ -44,7 +44,8 @@ operator's procedure: how to cut a release, and which checks say it landed.
 ## 3. Steps
 
 1. Write `release-notes/studio/X.Y.Z.md` (format in section 6) and set the version to `X.Y.Z` in the
-   same commit, in all four places P3 names. Push it to `main`.
+   same commit, in all five places P3 names — the two live-sidecar pins spell it `studio-vX.Y.Z`.
+   Push it to `main`.
 2. Wait until P2 holds for that commit.
 3. Tag the verified commit and push the tag:
 
