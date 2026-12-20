@@ -430,6 +430,12 @@ jobs:
           command -v zip >/dev/null || choco install --no-progress -y zip
           py="$(cygpath -u "$(command -v python)")"
           test -e "$(dirname "$py")/python3.exe" || cp "$py" "$(dirname "$py")/python3.exe"
+          # The image's bash exports TMPDIR=/tmp, so node's mkdtemp writes to the working
+          # drive while an archive tool reads /tmp as its own mount, and the two disagree.
+          # One Windows-named root leaves nothing to translate.
+          mkdir -p "$RUNNER_TEMP/suitetmp"
+          tmpw="$(cygpath -w "$RUNNER_TEMP/suitetmp")"
+          printf 'TMP=%s\nTEMP=%s\nTMPDIR=%s\n' "$tmpw" "$tmpw" "$tmpw" >> "$GITHUB_ENV"
           if ! command -v unzip >/dev/null; then
             if [ -e /c/msys64/usr/bin/unzip.exe ] && [ -e /c/msys64/usr/bin/msys-2.0.dll ]; then
               cp /c/msys64/usr/bin/unzip.exe "$bin"

@@ -12,9 +12,11 @@ const script = path.join(path.dirname(fileURLToPath(import.meta.url)), "tui-dist
 const check = path.join(path.dirname(script), "check-tui-archive.py");
 const repoRoot = path.join(path.dirname(script), "..");
 const posix = msysPath;
+// A Windows `unzip` is a native Info-ZIP and reads only the Windows form; the MSYS
+// `tar` beside it reads only the POSIX form.
 const listing = (archive) =>
   archive.endsWith(".zip")
-    ? execFileSync("unzip", ["-Z1", posix(archive)], { encoding: "utf8" })
+    ? execFileSync("unzip", ["-Z1", archive], { encoding: "utf8" })
     : execFileSync("tar", ["tzf", posix(archive)], { encoding: "utf8" });
 const V = "1.0.0-alpha.1";
 const TARGETS = new Map([["x86_64-pc-windows-msvc", "zip"], ["x86_64-unknown-linux-gnu", "tar.gz"]]);
