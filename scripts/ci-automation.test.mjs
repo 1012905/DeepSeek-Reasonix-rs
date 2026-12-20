@@ -1486,11 +1486,6 @@ test("no committed file under the crash worker escapes the job that tests it", (
   assert.ok(specs.length > 0, "workers/crash-report/src holds no *.test.ts for the job to run");
 });
 
-// The shape this job deliberately does not have is pinned too: `npm run typecheck` fails on
-// main because the committed lockfile ships no @types/node while a test imports `node:fs`, so
-// adding the step here today would make the leg permanently red. A lane that fixes the types
-// has to land the step and this assertion together, rather than shipping a green leg that
-// quietly types nothing.
 test("the crash worker job installs the lockfile and runs the suite, and cannot pass by skipping", () => {
   const body = job(workflow("ci"), "crash-worker");
   const lines = commandLines(stepsOf(body));
@@ -1498,13 +1493,18 @@ test("the crash worker job installs the lockfile and runs the suite, and cannot 
   assert.ok(installed, "the crash job never runs npm ci, so the suite would run on whatever the image provides");
   const bin = rank(lines, /^(?:run: )?test -x node_modules\/\.bin\/vitest$/);
   assert.ok(bin, "nothing checks that a local vitest was installed before one is used");
+  const tscBin = rank(lines, /^(?:run: )?test -x node_modules\/\.bin\/tsc$/);
+  assert.ok(tscBin, "nothing checks that a local tsc was installed before the crash typecheck runs one");
   const pinned = rank(lines, /\["vitest", "typescript"\]/);
   assert.ok(pinned, "the crash job no longer compares the installed toolchain against the lockfile's versions");
   const suite = rank(lines, /^(?:run: )?npm test\s*$/);
   assert.ok(suite, "the crash job installs but never runs the suite");
-  assert.ok(runsAfter(bin, installed), "the local binaries are checked before the install that produces them");
+  const types = rank(lines, /^(?:run: )?npm run typecheck\s*$/);
+  assert.ok(types, "the crash job never type-checks the package");
+  assert.ok(runsAfter(bin, installed) && runsAfter(tscBin, installed), "the local binaries are checked before the install that produces them");
   assert.ok(runsAfter(pinned, bin) && runsAfter(suite, pinned), "the crash job runs its suite before it pins the toolchain");
-  assert.doesNotMatch(code(body), /^npm run typecheck\s*$/m, "the crash job type-checks a package whose typecheck is red on main");
+  assert.ok(runsAfter(types, tscBin) && runsAfter(types, suite),
+    "the crash job type-checks before the install produced its compiler, or before the suite it must not decide");
   assert.doesNotMatch(code(body), /continue-on-error|\|\| true|\|\| :\s*$/, "a crash job failure is absorbed, which is the silent skip this lane replaces");
   assert.match(body, /^ +working-directory: workers\/crash-report$/m, "the crash steps do not run in the package's own directory");
   assert.match(body, /^ +timeout-minutes: \d+$/m, "the crash job declares no ceiling, so a hung install holds a runner");
