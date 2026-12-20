@@ -6,9 +6,12 @@
 //! calls are extracted from path literals in `GUI/desktop-tauri/src/port`. The
 //! gate compares both directions: host routes no frontend module drives (host
 //! minus frontend), and shell call sites the kernel never mounts (frontend
-//! calls minus host). Each direction has its own array in the recorded baseline
-//! and each only shrinks: a newly undriven host route or a newly unmounted
-//! shell port fails the gate; a baseline entry the tree no longer reproduces is
+//! calls minus host). The reverse side splits in two: a port under a prefix the
+//! serve crate declares as non-kernel is answered by the host process and owes
+//! no kernel mount, so it is recorded apart from kernel debt, not as it. Each
+//! direction has its own array in the recorded baseline, and each only shrinks:
+//! a newly undriven host route, a newly unmounted shell port, or a newly
+//! unclassified one fails the gate; a baseline entry the tree no longer reproduces is
 //! a finished gap and fails it too, so the file cannot hide new debt inside rows
 //! that were already paid.
 //!
@@ -44,6 +47,11 @@ use crate::manifest::repo_root;
 const HOST_DIR: &str = "Core/crates/serve/src";
 const FRONTEND_DIR: &str = "GUI/desktop-tauri/src/port";
 const BASELINE: &str = "xtask/port-parity-baseline.json";
+/// The one declaration of which path prefixes the kernel's router never answers.
+/// Reading it here rather than repeating it keeps the gate's third baseline array
+/// and the serve crate's own stale-prefix guard from drifting apart.
+const PREFIX_AUTHORITY: &str = "Core/crates/serve/src/route_proxy.rs";
+const PREFIX_MARKER: &str = "NON_KERNEL_PREFIXES";
 /// The composition root: the module whose merge calls decide which family the
 /// assembled router answers.
 const ROOT_FILE: &str = "router.rs";
@@ -141,6 +149,9 @@ pub enum ScanError {
     /// `HOST_DIR` or its `router.rs` could not be read, so no merge can be
     /// judged and no route may be claimed.
     MissingRoot,
+    /// `PREFIX_AUTHORITY` carries no readable `NON_KERNEL_PREFIXES` list, so no
+    /// shell port may be excused a mount.
+    MissingPrefixAuthority,
 }
 
 impl ScanError {
@@ -148,8 +159,119 @@ impl ScanError {
     pub fn code(&self) -> &'static str {
         match self {
             ScanError::MissingRoot => "ports.scan.composition-root-missing",
+            ScanError::MissingPrefixAuthority => "ports.scan.non-kernel-authority-missing",
         }
     }
+}
+
+/// The prefixes the kernel's router declares it never answers.
+///
+/// The list is read from the declaration's own bracket group in the masked
+/// source, so a commented-out or quoted copy of the constant cannot answer for
+/// the real one. An unreadable or empty declaration is a scan failure: with no
+/// authority, every shell port is owed a mount, and a silent empty reading would
+/// let a port leave the debt arrays by deleting the constant.
+pub fn non_kernel_prefixes(root: &Path) -> Result<Vec<String>, ScanError> {
+    let Ok(body) = fs::read_to_string(root.join(PREFIX_AUTHORITY)) else {
+        return Err(ScanError::MissingPrefixAuthority);
+    };
+    let masked = mask(&body);
+    let Some(at) = find_word(&masked, PREFIX_MARKER) else {
+        return Err(ScanError::MissingPrefixAuthority);
+    };
+    let Some((open, close)) = declared_group(&masked, at) else {
+        return Err(ScanError::MissingPrefixAuthority);
+    };
+    let prefixes: Vec<String> = string_literals(&body[open..close])
+        .into_iter()
+        .filter(|lit| lit.starts_with('/'))
+        .collect();
+    if prefixes.is_empty() {
+        return Err(ScanError::MissingPrefixAuthority);
+    }
+    Ok(prefixes)
+}
+
+/// A standalone marker in masked bytes, by byte offset.
+fn find_word(masked: &[u8], want: &str) -> Option<usize> {
+    let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let needle = want.as_bytes();
+    let mut p = 0;
+    while p + needle.len() <= masked.len() {
+        if masked[p..p + needle.len()] == *needle
+            && !p.checked_sub(1).is_some_and(|q| word(masked[q]))
+            && !masked.get(p + needle.len()).is_some_and(|&c| word(c))
+        {
+            return Some(p);
+        }
+        p += 1;
+    }
+    None
+}
+
+/// The `&[ … ]` group declaring the constant named at `at`, as byte offsets.
+fn declared_group(masked: &[u8], at: usize) -> Option<(usize, usize)> {
+    let equals = masked[at..].iter().position(|&c| c == b'=')? + at;
+    let open = masked[equals..].iter().position(|&c| c == b'[')? + equals;
+    let mut depth = 0usize;
+    let mut p = open;
+    while p < masked.len() {
+        match masked[p] {
+            b'[' => depth += 1,
+            b']' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((open + 1, p));
+                }
+            }
+            _ => {}
+        }
+        p += 1;
+    }
+    None
+}
+
+/// Whether `route` sits under `prefix` at a segment boundary.
+///
+/// A plain prefix test would file `/remotes/wsl` under `/remote`: the two share
+/// their first seven characters, and one is a kernel family while the other is
+/// the host's relay surface. `route_proxy.rs` compares the same way for the same
+/// reason.
+fn under_prefix(route: &str, prefix: &str) -> bool {
+    route
+        .strip_prefix(prefix)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// Whether a shell port falls under any declared non-kernel prefix.
+fn outside_kernel(route: &str, prefixes: &[String]) -> bool {
+    prefixes.iter().any(|p| under_prefix(route, p))
+}
+
+/// The reverse direction's debt split by where the answer is supposed to live.
+struct AbsentSplit<'a> {
+    /// Shell ports the kernel's own router is expected to mount.
+    unmounted: Vec<&'a str>,
+    /// Shell ports a non-kernel component answers, so no mount is ever owed.
+    outside: Vec<&'a str>,
+}
+
+impl<'a> AbsentSplit<'a> {
+    fn new(absent: &BTreeSet<&'a str>, prefixes: &[String]) -> Self {
+        let (outside, unmounted): (Vec<&'a str>, Vec<&'a str>) = absent
+            .iter()
+            .copied()
+            .partition(|port| outside_kernel(port, prefixes));
+        AbsentSplit { unmounted, outside }
+    }
+}
+
+/// Live entries of one category that no baseline array carries: new debt.
+fn fresh_of<'a>(live: &[&'a str], recorded: &BTreeSet<String>) -> Vec<&'a str> {
+    live.iter()
+        .copied()
+        .filter(|port| !recorded.contains(*port))
+        .collect()
 }
 
 /// Inventory and reachability in one walk, so the two readings can never
@@ -1555,6 +1677,54 @@ pub fn unmounted<'a>(host: &BTreeSet<String>, frontend: &'a BTreeSet<String>) ->
         .collect()
 }
 
+/// The baseline array holding shell ports no kernel router is expected to answer.
+const NON_KERNEL_KEY: &str = "non_kernel";
+
+/// The reverse direction read against both arrays the baseline keeps for it.
+///
+/// Splitting on the declared authority rather than on a path spelling is what
+/// gives the category its teeth: an entry may sit in one array or the other, so
+/// moving a port between categories without moving its row reports as new debt
+/// and as a finished gap at once.
+struct ReverseGaps<'a> {
+    fresh_unmounted: Vec<&'a str>,
+    fresh_outside: Vec<&'a str>,
+    slack: Vec<String>,
+}
+
+impl<'a> ReverseGaps<'a> {
+    fn new(
+        split: &AbsentSplit<'a>,
+        unmounted: &BTreeSet<String>,
+        outside: &BTreeSet<String>,
+    ) -> Self {
+        ReverseGaps {
+            fresh_unmounted: fresh_of(&split.unmounted, unmounted),
+            fresh_outside: fresh_of(&split.outside, outside),
+            slack: paid_debt(unmounted, split.unmounted.iter().copied())
+                .into_iter()
+                .chain(paid_debt(outside, split.outside.iter().copied()))
+                .collect(),
+        }
+    }
+
+    fn fresh(&self) -> usize {
+        self.fresh_unmounted.len() + self.fresh_outside.len()
+    }
+}
+
+/// Fail the command when the non-kernel authority cannot be read. With no
+/// declared list nothing may be excused a mount, so the gate reports the code
+/// rather than filing every host relay port as fresh kernel debt.
+fn report_prefix_authority(err: ScanError) -> ExitCode {
+    eprintln!(
+        "xtask ports: {} under {PREFIX_AUTHORITY}: without the declared `{PREFIX_MARKER}` list, \
+         no shell port can be judged outside the kernel, so the gate cannot answer",
+        err.code()
+    );
+    ExitCode::from(2)
+}
+
 fn load_baseline(root: &Path, key: &str) -> BTreeSet<String> {
     let Ok(text) = fs::read_to_string(root.join(BASELINE)) else {
         return BTreeSet::new();
@@ -1718,25 +1888,28 @@ pub fn run(args: &[String]) -> ExitCode {
         return ExitCode::from(2);
     }
     let host = scan.routes;
+    let prefixes = match non_kernel_prefixes(&root) {
+        Ok(prefixes) => prefixes,
+        Err(err) => return report_prefix_authority(err),
+    };
     let ports = frontend_ports(&root);
     let driven = driven_routes(&root);
     let current = undriven(&host, &driven);
     let baseline = load_baseline(&root, "undriven");
     let absent = unmounted(&host, &ports);
+    let split = AbsentSplit::new(&absent, &prefixes);
     let absent_baseline = load_baseline(&root, "unmounted");
+    let outside_baseline = load_baseline(&root, NON_KERNEL_KEY);
 
     if args.iter().any(|a| a == "--update") {
         let widen = args.iter().any(|a| a == "--allow-widen");
+        let gaps = ReverseGaps::new(&split, &absent_baseline, &outside_baseline);
         let added: Vec<&str> = current
             .iter()
             .copied()
             .filter(|r| !baseline.contains(*r))
-            .chain(
-                absent
-                    .iter()
-                    .copied()
-                    .filter(|p| !absent_baseline.contains(*p)),
-            )
+            .chain(gaps.fresh_unmounted.iter().copied())
+            .chain(gaps.fresh_outside.iter().copied())
             .collect();
         if !added.is_empty() && !widen {
             eprintln!(
@@ -1753,10 +1926,20 @@ pub fn run(args: &[String]) -> ExitCode {
         };
         let mut fresh: Vec<&str> = current.iter().copied().collect();
         fresh.sort_unstable();
-        let mut absent_list: Vec<&str> = absent.iter().copied().collect();
+        let mut absent_list: Vec<&str> = split.unmounted.clone();
         absent_list.sort_unstable();
+        let mut outside_list: Vec<&str> = split.outside.clone();
+        outside_list.sort_unstable();
+        if !text.contains(&format!("\"{NON_KERNEL_KEY}\"")) {
+            eprintln!(
+                "xtask ports: refusing to write {BASELINE}: it has no \"{NON_KERNEL_KEY}\" array, \
+                 so the ports answered outside the kernel would be recorded as kernel debt"
+            );
+            return ExitCode::from(2);
+        }
         let text = replace_array(&text, "undriven", &fresh);
         let text = replace_array(&text, "unmounted", &absent_list);
+        let text = replace_array(&text, NON_KERNEL_KEY, &outside_list);
         if !baseline_shape_ok(&text) {
             eprintln!("xtask ports: refusing to write {BASELINE}: the document is not JSON");
             return ExitCode::from(2);
@@ -1766,9 +1949,10 @@ pub fn run(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
         println!(
-            "xtask ports: recorded {} undriven, {} unmounted",
+            "xtask ports: recorded {} undriven, {} unmounted, {} outside the kernel",
             fresh.len(),
-            absent_list.len()
+            absent_list.len(),
+            outside_list.len()
         );
         return ExitCode::SUCCESS;
     }
@@ -1789,49 +1973,53 @@ pub fn run(args: &[String]) -> ExitCode {
         .filter(|route| !baseline.contains(*route))
         .collect();
     let slack = paid_debt(&baseline, current.iter().copied());
-    let fresh_absent: Vec<&str> = absent
-        .iter()
-        .copied()
-        .filter(|port| !absent_baseline.contains(*port))
-        .collect();
-    let slack_absent = paid_debt(&absent_baseline, absent.iter().copied());
+    let gaps = ReverseGaps::new(&split, &absent_baseline, &outside_baseline);
 
     if !fresh.is_empty() {
         for route in &fresh {
             eprintln!("xtask ports: host route {route} is not driven by the frontend");
         }
     }
-    if !fresh_absent.is_empty() {
-        for port in &fresh_absent {
-            eprintln!("xtask ports: shell port {port} is not mounted by the kernel");
-        }
+    for port in &gaps.fresh_unmounted {
+        eprintln!("xtask ports: shell port {port} is not mounted by the kernel");
     }
-    if !fresh.is_empty() || !fresh_absent.is_empty() {
+    for port in &gaps.fresh_outside {
+        eprintln!(
+            "xtask ports: shell port {port} sits under a prefix {PREFIX_AUTHORITY} declares \
+             non-kernel, so record it in the \"{NON_KERNEL_KEY}\" array, not as kernel debt"
+        );
+    }
+    if !fresh.is_empty() || gaps.fresh() > 0 {
         eprintln!(
             "xtask ports: FAILED ({} of {} host routes newly undriven, {} of {} shell ports \
-             newly unmounted); wire a caller or mount the route, or record the gap in {BASELINE}",
+             newly unmounted, {} of them outside the kernel); wire a caller or mount the route, \
+             or record the gap in {BASELINE}",
             fresh.len(),
             host.len(),
-            fresh_absent.len(),
-            ports.len()
+            gaps.fresh(),
+            ports.len(),
+            gaps.fresh_outside.len(),
         );
         return ExitCode::FAILURE;
     }
 
     // A finished gap stays in the baseline: silently trimming it is how the
     // next unmounted port hides inside a file that reads as reviewed debt.
-    if !slack.is_empty() || !slack_absent.is_empty() {
+    if !slack.is_empty() || !gaps.slack.is_empty() {
         eprintln!(
-            "xtask ports: FAILED ({} undriven and {} unmounted baseline entries no longer \
-             describe the tree)",
+            "xtask ports: FAILED ({} undriven and {} unmounted or non-kernel baseline entries no \
+             longer describe the tree)",
             slack.len(),
-            slack_absent.len()
+            gaps.slack.len()
         );
         for route in &slack {
             eprintln!("xtask ports: {BASELINE} lists finished gap {route}");
         }
-        for port in &slack_absent {
-            eprintln!("xtask ports: {BASELINE} lists finished gap {port}");
+        for port in &gaps.slack {
+            eprintln!(
+                "xtask ports: {BASELINE} lists finished gap {port}; a port the kernel now mounts \
+                 leaves the \"{NON_KERNEL_KEY}\" array the same way it leaves \"unmounted\""
+            );
         }
         eprintln!(
             "xtask ports: a gap whose consumer is gone is closed debt, not headroom; trim it or \
@@ -1844,13 +2032,14 @@ pub fn run(args: &[String]) -> ExitCode {
     let mounted = ports.len() - absent.len();
     println!(
         "xtask ports: OK ({} host routes, {} driven, {} baselined undriven; {} shell ports, \
-         {} mounted, {} baselined unmounted)",
+         {} mounted, {} unmounted, {} outside the kernel)",
         host.len(),
         driven,
         baseline.len(),
         ports.len(),
         mounted,
-        absent_baseline.len()
+        split.unmounted.len(),
+        split.outside.len()
     );
     ExitCode::SUCCESS
 }
@@ -2251,10 +2440,9 @@ mod tests {
 
     #[test]
     fn the_variable_built_shell_calls_read_as_ports_on_the_real_tree() {
-        // HOST-072 named these two as the paths the scanner could not see: one
-        // assembled into a variable before `fetch`, one opened as an
-        // `EventSource`. Both are real shell calls the kernel does not answer,
-        // so they must now read as owed mounts rather than stay invisible.
+        // Neither real path is a literal at its call site: `fetch` takes a
+        // `const`, `EventSource` takes a template. The set must be complete
+        // through both, or an owed mount reads as no port at all.
         let root = repo_root();
         let host = host_routes(&root);
         let ports = frontend_ports(&root);
@@ -2303,6 +2491,111 @@ mod tests {
                 && !undriven(&host, &ports).contains("/studio/update-mode"),
             "the mode route is reported as a gap"
         );
+    }
+
+    #[test]
+    fn the_non_kernel_prefixes_are_read_from_the_declaration() {
+        // The gate's third array is excused only by what the serve crate itself
+        // declares, so the reading is pinned to that constant's own contents.
+        let prefixes = non_kernel_prefixes(&repo_root()).expect("the serve crate declares them");
+        assert_eq!(prefixes, vec!["/rt", "/pair", "/remote"]);
+    }
+
+    #[test]
+    fn a_commented_or_empty_declaration_is_a_typed_scan_failure() {
+        // Masked bytes decide, so a commented-out copy cannot answer for the
+        // constant, and an empty list excuses nothing.
+        let dir = temp_fixture("prefix-authority");
+        let write = |body: &str| {
+            let path = dir.join(PREFIX_AUTHORITY);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, body).unwrap();
+        };
+        write("// const NON_KERNEL_PREFIXES: &[&str] = &[\"/fake\"];\n");
+        assert_eq!(
+            non_kernel_prefixes(&dir).err(),
+            Some(ScanError::MissingPrefixAuthority)
+        );
+        write("const NON_KERNEL_PREFIXES: &[&str] = &[];\n");
+        assert_eq!(
+            non_kernel_prefixes(&dir).err(),
+            Some(ScanError::MissingPrefixAuthority)
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_prefix_boundary_separates_remote_from_remotes() {
+        // `/remotes` shares seven characters with `/remote`: one is a kernel
+        // family whose missing mount is real debt, the other is the host's relay
+        // surface, which no kernel router will ever answer.
+        assert!(under_prefix("/remote/relay", "/remote"));
+        assert!(under_prefix("/remote", "/remote"));
+        assert!(!under_prefix("/remotes/wsl", "/remote"));
+        assert!(!under_prefix("/remotes/:param/tree", "/remote"));
+        assert!(!under_prefix("/re", "/remote"));
+    }
+
+    #[test]
+    fn a_port_answered_outside_the_kernel_is_not_kernel_debt() {
+        let absent: BTreeSet<&str> = ["/remote/relay", "/remotes/wsl", "/terminals/:param/stream"]
+            .into_iter()
+            .collect();
+        let prefixes: Vec<String> = ["/rt", "/pair", "/remote"]
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect();
+        let split = AbsentSplit::new(&absent, &prefixes);
+        assert_eq!(split.outside, vec!["/remote/relay"]);
+        assert_eq!(
+            split.unmounted,
+            vec!["/remotes/wsl", "/terminals/:param/stream"]
+        );
+    }
+
+    #[test]
+    fn a_port_recorded_in_the_wrong_array_is_debt_and_a_finished_gap() {
+        // The category may not become where debt disappears: a relay port left in
+        // `unmounted` reports as new non-kernel debt and as a paid kernel row.
+        let absent: BTreeSet<&str> = ["/remote/relay"].into_iter().collect();
+        let prefixes: Vec<String> = ["/remote"].iter().map(|s| (*s).to_string()).collect();
+        let split = AbsentSplit::new(&absent, &prefixes);
+        let unmounted: BTreeSet<String> = ["/remote/relay"].into_iter().map(String::from).collect();
+        let outside: BTreeSet<String> = BTreeSet::new();
+        let gaps = ReverseGaps::new(&split, &unmounted, &outside);
+        assert_eq!(gaps.fresh_outside, vec!["/remote/relay"]);
+        assert!(gaps.fresh_unmounted.is_empty());
+        assert_eq!(gaps.slack, vec!["/remote/relay".to_string()]);
+        assert_eq!(gaps.fresh(), 1);
+    }
+
+    #[test]
+    fn the_relay_ports_are_declared_outside_the_kernel_on_the_real_tree() {
+        // The four host relay ports are driven live and can never be mounted, so
+        // they owe an explanation rather than a row of kernel debt. `/remotes/wsl`
+        // is the opposite case: unimplemented work that stays baselined as debt.
+        let root = repo_root();
+        let prefixes = non_kernel_prefixes(&root).expect("the serve crate declares them");
+        let outside = load_baseline(&root, NON_KERNEL_KEY);
+        let unmounted = load_baseline(&root, "unmounted");
+        for port in [
+            "/remote/relay",
+            "/remote/relay/enable",
+            "/remote/relay/disable",
+            "/remote/relay/pair",
+        ] {
+            assert!(outside.contains(port), "{port} is not a declared row");
+            assert!(!unmounted.contains(port), "{port} is still kernel debt");
+            assert!(
+                outside_kernel(port, &prefixes),
+                "{port} is not under a declared prefix"
+            );
+        }
+        assert!(
+            unmounted.contains("/remotes/wsl"),
+            "genuine unimplemented work left the debt array"
+        );
+        assert!(!outside.contains("/remotes/wsl"));
     }
 
     #[test]
