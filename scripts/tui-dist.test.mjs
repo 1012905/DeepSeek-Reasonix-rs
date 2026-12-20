@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -42,7 +42,9 @@ test("tui-dist packages both release targets with the names and sidecar the work
       const run = spawnSync("python3", [script, "--target", target, "--version", V, "--out", out], { cwd: root, encoding: "utf8" });
       assert.equal(run.status, 0, `${target}: ${run.stderr}`);
       const name = stem(target, ext);
-      assert.ok(readFileSync(path.join(out, name)).length > 0, name);
+      const written = path.join(out, name);
+      assert.ok(existsSync(written), `tui-dist wrote no ${name}; dist holds ${readdirSync(out).join(" ")}`);
+      assert.ok(readFileSync(written).length > 0, name);
       assert.match(readFileSync(path.join(out, `${name}.sha256`), "utf8"), new RegExp(`^[0-9a-f]{64} {2}${name}\\n$`));
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
