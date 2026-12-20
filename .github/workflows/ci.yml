@@ -30,10 +30,12 @@ jobs:
   # Two surfaces are excluded from `code`, each because no Rust leg compiles it, and
   # each is gated by a job that does: GUI/desktop-tauri/ runs studio-tauri.yml (build,
   # the shell's vitest suite, src-tauri check and test, the shot gate) plus the required
-  # studio-shell-windows leg; workers/remote/ runs only remote-worker below. A pull
-  # request confined to either reports the required kernel contexts green on skipped
-  # steps, so what it proves is the surface job, and neither studio-tauri.yml's jobs
-  # nor remote-worker is a required context.
+  # studio-shell-windows leg; workers/remote/ runs only remote-worker below and
+  # workers/crash-report/ only crash-worker. A pull request confined to one of them
+  # reports the required kernel contexts green on skipped steps, so what it proves is the
+  # surface job. studio-shell-windows and remote-worker are themselves required contexts;
+  # crash-worker is not, and making it one is a branch-protection decision this lane does
+  # not take.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -43,13 +45,14 @@ jobs:
       platform: ${{ steps.filter.outputs.platform }}
       studio: ${{ steps.filter.outputs.studio }}
       remote: ${{ steps.filter.outputs.remote }}
+      crash: ${{ steps.filter.outputs.crash }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
       - id: filter
         run: |
-          code=true; scripts=true; platform=true; studio=true; remote=true
+          code=true; scripts=true; platform=true; studio=true; remote=true; crash=true
           base=""
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             base="${{ github.event.pull_request.base.sha }}"
@@ -59,7 +62,7 @@ jobs:
           if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
             files=$(git diff --name-only --no-renames "$base" HEAD)
             if [ -n "$files" ]; then
-              code=false; scripts=false; studio=false; remote=false
+              code=false; scripts=false; studio=false; remote=false; crash=false
               # Root-module CI: only the clearly unrelated paths below can skip it.
               # GUI/desktop-tauri/ and workers/ are excluded because no Rust leg
               # compiles them; each is gated by a job in this file that does.
@@ -80,6 +83,10 @@ jobs:
               # compiles it, so the filter below is what makes a workers-only pull
               # request run that worker's own suite instead of passing on nothing.
               if echo "$files" | grep -qE '^(workers/remote/|\.github/workflows/(ci|deploy-remote)\.yml)'; then remote=true; fi
+              # The crash worker is the second suite a push can actually run: no Rust leg
+              # compiles TypeScript, and its deploy workflow is workflow_dispatch-only. Its
+              # typecheck is red on main, so the leg below runs the suite without it.
+              if echo "$files" | grep -qE '^(workers/crash-report/|\.github/workflows/(ci|deploy-crash-worker)\.yml)'; then crash=true; fi
               # Non-Linux legs matter for kernel/workspace code; paths under the
               # platform-neutral surfaces skip. Unknown paths count as relevant
               # (fail toward running). The classifier mirrors the deleted
@@ -100,7 +107,7 @@ jobs:
               done < <(git diff -z --name-only --no-renames "$base" HEAD)
             fi
           fi
-          { echo "code=$code"; echo "scripts=$scripts"; echo "platform=$platform"; echo "studio=$studio"; echo "remote=$remote"; } >> "$GITHUB_OUTPUT"
+          { echo "code=$code"; echo "scripts=$scripts"; echo "platform=$platform"; echo "studio=$studio"; echo "remote=$remote"; echo "crash=$crash"; } >> "$GITHUB_OUTPUT"
 
   # The remote worker's pairing and relay suite. Nothing else runs it: the Rust legs
   # never compile TypeScript, and deploy-remote.yml — the only other job that installs
@@ -156,6 +163,60 @@ jobs:
         run: npm test
       - name: Typecheck
         run: npm run typecheck
+
+  # The crash worker's registry and diagnostics suite. Nothing else runs it: the Rust
+  # legs never compile TypeScript, and deploy-crash-worker.yml — the only other job that
+  # installs this package — is workflow_dispatch-only because the repo holds no
+  # CLOUDFLARE_API_TOKEN, so its `npm test` step has never executed on a push. The
+  # package's own lockfile and its own node_modules/.bin drive it, asserted before use,
+  # so a failed install cannot fall back to a vitest the runner image provides. Its
+  # `typecheck` is deliberately not wired: on main the lockfile ships no @types/node
+  # while src/registry/lib/validation.test.ts imports `node:fs` and `import.meta.url`,
+  # so a typecheck step would be a permanently red leg rather than a guard.
+  crash-worker:
+    needs: changes
+    # Gated on an explicit 'false' so a failed or output-less `changes` job still
+    # runs the suite, as every other gate in this workflow does.
+    if: always() && (github.event_name != 'pull_request' || needs.changes.outputs.crash != 'false')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: workers/crash-report
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: workers/crash-report/package-lock.json
+      - name: Install the locked toolchain
+        run: |
+          npm ci --no-audit --no-fund
+          # npm run puts node_modules/.bin first on PATH, so a missing local binary
+          # is what would silently resolve a globally installed vitest instead.
+          test -x node_modules/.bin/vitest
+      - name: Assert the pinned versions the suite will run on
+        run: |
+          set -euo pipefail
+          node -e '
+          const { readFileSync } = require("fs");
+          const locked = JSON.parse(readFileSync("package-lock.json", "utf8")).packages;
+          for (const name of ["vitest", "typescript"]) {
+            const entry = locked["node_modules/" + name];
+            const got = JSON.parse(readFileSync("node_modules/" + name + "/package.json", "utf8")).version;
+            if (!entry || entry.version !== got) {
+              console.error("::error::" + name + " resolved " + got + ", not the locked version " + (entry && entry.version));
+              process.exit(1);
+            }
+            console.log(name + " " + got + " is the locked version");
+          }'
+      - name: Suite
+        run: npm test
 
   # The Studio shell is its own Cargo workspace, and nothing else here compiles
   # its cfg(windows) code: the OLE drop target, the WebView2 seam, the
