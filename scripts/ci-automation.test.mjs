@@ -1709,11 +1709,14 @@ test("the forum read-back reddens when the installed tree is not the committed o
 // workers/remote/package-lock.json with no `scripts/` file and skipped this suite entirely.
 test("no change this suite pins can merge without running it", () => {
   const files = [
-    ".github/workflows/ci.yml",
-    ".github/workflows/deploy-remote.yml",
+    // workflow-expressions.test.mjs parses every file in this directory, so a pull request
+    // confined to one workflow owes the leg that reads it; naming each file from the tree
+    // keeps the list from drifting when a workflow is added.
+    ...workflowNames().map((name) => `.github/workflows/${name}.yml`),
     "workers/remote/package-lock.json",
     ...tracked("workers"),
   ];
+  assert.ok(files.length > 30, `the pinned surface is ${files.length} files: the directory was read wrong`);
   const missed = files.filter((file) => !runsAsPull("release-notes-scripts", classify([file])));
   assert.deepEqual(missed, [], `ci.yml's scripts filter misses ${missed.join(", ")}`);
   // Non-vacuity, one clause at a time: dropping either addition has to send its own paths back
@@ -1724,7 +1727,7 @@ test("no change this suite pins can merge without running it", () => {
   assert.equal(dropWorkers.scripts, "false",
     "the workers/ clause this lane added is not what covers the worker paths above");
   const dropWorkflows = classify([".github/workflows/ci.yml"], {
-    mutate: (shell) => shell.split("(ci|deploy-remote|release-studio-tauri)\\.yml").join("release-studio-tauri\\.yml"),
+    mutate: (shell) => shell.split("|\\.github/workflows/").join(""),
   });
   assert.equal(dropWorkflows.scripts, "false",
     "the workflow clause this lane added is not what covers ci.yml above");
@@ -1733,7 +1736,9 @@ test("no change this suite pins can merge without running it", () => {
   // single paths, because the classifier greps the whole diff — one unrelated file in a
   // documentation pull request must not pull the suite in.
   const skips = [
-    [".github/workflows/studio-tauri.yml"],
+    // The clause is scoped to the workflows directory, not to `.github/` as a whole: a
+    // file beside it owes no workflow-parser run.
+    [".github/dependabot.yml"],
     ["Core/crates/safety/src/lib.rs"],
     ["GUI/desktop-tauri/src/boot.test.ts"],
     ["README.md"],
