@@ -95,7 +95,9 @@ function tamper(f, os, arch, extra) {
   else execFileSync("tar", ["xzf", msysPath(archive), "-C", msysPath(staging)]);
   extra(staging);
   rmSync(archive);
-  if (os === "windows") execFileSync("zip", ["-qry", msysPath(archive), "reasonix.exe", "frontend-next", ...(extraTop.length ? extraTop : [])], { cwd: staging });
+  // Deliberately not msysPath(): Git for Windows ships no zip, so whatever zip is
+  // on PATH is a native build that reads a Windows path and rejects the MSYS form.
+  if (os === "windows") execFileSync("zip", ["-qr", archive, "reasonix.exe", "frontend-next", ...(extraTop.length ? extraTop : [])], { cwd: staging });
   else execFileSync("tar", ["czf", msysPath(archive), "-C", msysPath(staging), "reasonix", "frontend-next", ...extraTop], {});
   extraTop.length = 0;
 }
