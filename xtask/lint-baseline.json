@@ -7,7 +7,7 @@
     "css-size": 8697,
     "doc-language": 0,
     "doc-owner": 0,
-    "doc-prose": 2901,
+    "doc-prose": 2896,
     "file-size": 486,
     "function-size": 863,
     "release-note": 0,
@@ -19,7 +19,7 @@
       "doc-prose": 3
     },
     "AGENTS.md": {
-      "doc-prose": 6
+      "doc-prose": 1
     },
     "Core/crates/cli/src/route/machine.rs": {
       "complexity": 16
