@@ -4,9 +4,10 @@
 //! line agree. Two lines are validated independently and never against each
 //! other: `studio` (the kernel `[workspace.package] version` in `Cargo.toml`,
 //! the versions the Tauri shell carries, the pins the live-sidecar workflow
-//! dispatches on, and the notes under `release-notes/studio/`) and `tui` (the
-//! terminal `[workspace.package] version` in `TUI/rikka/Cargo.toml` and the
-//! notes under `release-notes/tui/`). A line whose manifest is not in this tree
+//! dispatches on, the prehash manifest that leg resolves against, and the
+//! notes under `release-notes/studio/`) and `tui` (the terminal
+//! `[workspace.package] version` in `TUI/rikka/Cargo.toml` and the notes under
+//! `release-notes/tui/`). A line whose manifest is not in this tree
 //! carries no version and is not checked; every violation names its line. This
 //! gate never tags a release or creates a GitHub release.
 
@@ -120,6 +121,8 @@ pub struct Line<'a> {
     pub notes: &'a [String],
     /// The live-sidecar workflow's text, whose pins name this line's release tag.
     pub sidecar: Option<&'a str>,
+    /// The prehash manifest's text, whose entries must carry this line's tag.
+    pub prehash: Option<&'a str>,
 }
 
 /// Pure check: return one message per drifted identity, each naming its line.
@@ -145,6 +148,14 @@ fn check_line(line: &Line<'_>) -> Vec<String> {
     if let Some(workflow) = line.sidecar {
         violations.extend(
             check_pins(workflow, version)
+                .into_iter()
+                .map(|drift| format!("{name}: {drift}")),
+        );
+    }
+
+    if let Some(manifest) = line.prehash {
+        violations.extend(
+            check_prehash(manifest, version)
                 .into_iter()
                 .map(|drift| format!("{name}: {drift}")),
         );
@@ -289,6 +300,115 @@ pub fn check_pins(workflow: &str, version: &str) -> Vec<PinDrift> {
             }
         })
         .collect()
+}
+
+/// The live-sidecar leg's prehash manifest: each published digest keyed to the release
+/// tag it was measured from, so an entry is a release-line identity, not a constant.
+const PUBLISHED_SC: &str = "Core/crates/serve/testdata/minisig/published-sc.json";
+/// The asset the leg downloads for the prehash check. An entry measuring another file
+/// leaves the leg comparing a digest to bytes it never fetched.
+const BOOTSTRAP_ASSET: &str = "ReasonixStudio-windows-amd64-bootstrap.exe";
+
+/// How the published-prehash manifest falls behind the release the line pins.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ScDrift {
+    /// No entry names this release: the pin moved and the fixture stayed behind.
+    Absent { tag: String },
+    /// The entry measures a different asset than the leg binds.
+    Stale { tag: String, asset: String },
+    /// The entry is there, but a field it must carry is missing or malformed.
+    Malformed { tag: String, field: &'static str },
+}
+
+impl fmt::Display for ScDrift {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ScDrift::Absent { tag } => {
+                write!(f, "{PUBLISHED_SC} carries no prehash entry for \"{tag}\"")
+            }
+            ScDrift::Stale { tag, asset } => write!(
+                f,
+                "{PUBLISHED_SC} entry \"{tag}\" measures {asset}, not the bootstrap the leg binds"
+            ),
+            ScDrift::Malformed { tag, field } => {
+                write!(
+                    f,
+                    "{PUBLISHED_SC} entry \"{tag}\" carries no usable {field}"
+                )
+            }
+        }
+    }
+}
+
+/// The manifest findings for one line version: an entry keyed to `studio-v<version>`,
+/// recording the asset the leg downloads and 128 lowercase hex characters. Read with no
+/// network, so the drift a live download would catch is caught in every PR instead.
+pub fn check_prehash(manifest: &str, version: &str) -> Vec<ScDrift> {
+    let tag = format!("{STUDIO_TAG_PREFIX}{version}");
+    let Some(entry) = json_object(manifest, &tag) else {
+        return vec![ScDrift::Absent { tag }];
+    };
+    let mut drift = Vec::new();
+    match json_field(&entry, "asset") {
+        Some(asset) if asset == BOOTSTRAP_ASSET => {}
+        Some(asset) => drift.push(ScDrift::Stale {
+            tag: tag.clone(),
+            asset,
+        }),
+        None => drift.push(ScDrift::Malformed {
+            tag: tag.clone(),
+            field: "asset",
+        }),
+    }
+    if !json_field(&entry, "blake2b_512_hex").is_some_and(|hex| is_prehash_hex(&hex)) {
+        drift.push(ScDrift::Malformed {
+            tag,
+            field: "blake2b_512_hex",
+        });
+    }
+    drift
+}
+
+/// A BLAKE2b-512 prehash in the form the manifest and the leg both read: 128
+/// lowercase hex characters, so an uppercase or short value is drift, not a typo.
+fn is_prehash_hex(hex: &str) -> bool {
+    hex.len() == 128
+        && hex
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// The body lines of the `"key": { … }` object a JSON document holds. Brace depth is
+/// tracked so a nested object cannot close the block early, and a scalar under the key
+/// opens none, so a namesake string cannot answer for an entry. A block never closed is
+/// no block: the caller reports it as absent rather than reading a partial entry.
+fn json_object(text: &str, key: &str) -> Option<Vec<String>> {
+    let opener = format!("\"{key}\":");
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    let at = lines
+        .iter()
+        .position(|line| line.starts_with(&opener) && line.ends_with('{'))?;
+    let mut body = Vec::new();
+    let mut depth = 1usize;
+    for line in &lines[at + 1..] {
+        let opens = line.matches('{').count();
+        let closes = line.matches('}').count();
+        depth += opens;
+        depth = depth.saturating_sub(closes);
+        if depth == 0 {
+            return Some(body);
+        }
+        if opens > 0 || closes == 0 {
+            body.push(line.to_string());
+        }
+    }
+    None
+}
+
+/// The string one object block assigns to `key` on its own line.
+fn json_field(block: &[String], key: &str) -> Option<String> {
+    let key = format!("\"{key}\"");
+    block.iter().find_map(|line| quoted_value(line, &key))
 }
 
 /// One block-mapping leaf: the path it resolves under, its 1-based line, its raw value.
@@ -455,12 +575,14 @@ pub fn run(args: &[String]) -> ExitCode {
         Some(shell_toml),
         Some(shell_json),
         Some(sidecar),
+        Some(prehash),
     ) = (
         read_at(&root, STUDIO_CARGO_TOML),
         read_at(&root, TAURI_CONF),
         read_at(&root, SHELL_CARGO_TOML),
         read_at(&root, SHELL_PACKAGE_JSON),
         read_at(&root, SIDECAR_WORKFLOW),
+        read_at(&root, PUBLISHED_SC),
     )
     else {
         return ExitCode::FAILURE;
@@ -513,6 +635,7 @@ pub fn run(args: &[String]) -> ExitCode {
             mirrors: &mirrors,
             notes: &studio_notes,
             sidecar: Some(&sidecar),
+            prehash: Some(&prehash),
         },
         Line {
             name: TUI,
@@ -520,6 +643,7 @@ pub fn run(args: &[String]) -> ExitCode {
             mirrors: &[],
             notes: &tui_notes,
             sidecar: None,
+            prehash: None,
         },
     ];
 
@@ -576,6 +700,7 @@ mod tests {
             mirrors,
             notes,
             sidecar: None,
+            prehash: None,
         }
     }
 
@@ -599,6 +724,7 @@ mod tests {
             mirrors: &[],
             notes,
             sidecar: None,
+            prehash: None,
         }
     }
 
@@ -904,5 +1030,155 @@ mod tests {
                 leaf.line
             );
         }
+    }
+
+    /// A manifest in the shape the committed file writes, from `(tag, asset, digest)`.
+    fn prehash(entries: &[(&str, &str, &str)]) -> String {
+        let body = entries
+            .iter()
+            .map(|(tag, asset, digest)| {
+                format!("    \"{tag}\": {{\n      \"asset\": \"{asset}\",\n      \"blake2b_512_hex\": \"{digest}\"\n    }}")
+            })
+            .collect::<Vec<_>>()
+            .join(",\n");
+        format!(
+            "{{\n  \"schema\": \"reasonix-published-prehash-v1\",\n  \"entries\": {{\n{body}\n  }}\n}}\n"
+        )
+    }
+
+    /// A whole BLAKE2b-512 digest in the recorded form, so each test varies one
+    /// property of it rather than carrying a 128-character literal.
+    fn digest(byte: char) -> String {
+        byte.to_string().repeat(128)
+    }
+
+    #[test]
+    fn the_pinned_release_with_its_own_digest_passes() {
+        let manifest = prehash(&[("studio-v1.0.0-alpha.8", BOOTSTRAP_ASSET, &digest('a'))]);
+        assert!(check_prehash(&manifest, "1.0.0-alpha.8").is_empty());
+    }
+
+    #[test]
+    fn a_bump_that_left_the_manifest_behind_fails_as_absent() {
+        let manifest = prehash(&[("studio-v1.0.0-alpha.7", BOOTSTRAP_ASSET, &digest('a'))]);
+        let m = mirrors(&["1.0.0-alpha.8", "1.0.0-alpha.8", "1.0.0-alpha.8"]);
+        let notes = vec!["1.0.0-alpha.8".to_string()];
+        let line = Line {
+            prehash: Some(&manifest),
+            ..studio("1.0.0-alpha.8", &m, &notes)
+        };
+        let violations = check(&[line]);
+        assert_eq!(violations.len(), 1, "{violations:?}");
+        let report = &violations[0];
+        assert!(report.starts_with("studio: "), "{report}");
+        assert!(report.contains(PUBLISHED_SC), "{report}");
+        assert!(
+            report.contains("no prehash entry for \"studio-v1.0.0-alpha.8\""),
+            "{report}"
+        );
+    }
+
+    #[test]
+    fn an_entry_measuring_another_asset_is_stale() {
+        let manifest = prehash(&[(
+            "studio-v1.0.0-alpha.8",
+            "ReasonixStudio-windows-amd64-installer.exe",
+            &digest('a'),
+        )]);
+        let drift = check_prehash(&manifest, "1.0.0-alpha.8");
+        assert!(
+            matches!(&drift[..], [ScDrift::Stale { asset, .. }]
+                if asset.ends_with("installer.exe")),
+            "{drift:?}"
+        );
+    }
+
+    #[test]
+    fn a_value_that_is_not_a_prehash_is_malformed() {
+        // Uppercase, short and absent all fail: the leg reads 128 lowercase hex.
+        for bad in [digest('A'), "ab".repeat(63), String::new()] {
+            let manifest = prehash(&[("studio-v1.0.0-alpha.8", BOOTSTRAP_ASSET, &bad)]);
+            let drift = check_prehash(&manifest, "1.0.0-alpha.8");
+            assert!(
+                matches!(
+                    &drift[..],
+                    [ScDrift::Malformed {
+                        field: "blake2b_512_hex",
+                        ..
+                    }]
+                ),
+                "{bad:?} read as {drift:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_namesake_string_does_not_answer_for_an_entry() {
+        // The tag appearing as a value elsewhere must not satisfy the gate, or the
+        // lookup is a text search wearing a path.
+        let manifest = prehash(&[("studio-v1.0.0-alpha.7", BOOTSTRAP_ASSET, &digest('a'))])
+            .replace(
+                "  \"entries\": {",
+                "  \"withdrawn\": \"studio-v1.0.0-alpha.8\",",
+            );
+        let drift = check_prehash(&manifest, "1.0.0-alpha.8");
+        assert!(matches!(&drift[..], [ScDrift::Absent { .. }]), "{drift:?}");
+    }
+
+    #[test]
+    fn the_manifest_identity_belongs_to_the_studio_line_only() {
+        // `run` mounts the manifest on the studio line: the terminal line versions
+        // independently, and no `studio-v` entry judges its version.
+        let notes = vec!["1.0.0-alpha.1".to_string()];
+        assert!(check(&[tui(Some("1.0.0-alpha.1"), &notes)]).is_empty());
+        let m = mirrors(&["1.0.0-alpha.8", "1.0.0-alpha.8", "1.0.0-alpha.8"]);
+        let manifest = prehash(&[]);
+        let pinned = vec!["1.0.0-alpha.8".to_string()];
+        let scoped = Line {
+            prehash: Some(&manifest),
+            ..studio("1.0.0-alpha.8", &m, &pinned)
+        };
+        let violations = check(&[scoped, tui(Some("1.0.0-alpha.1"), &notes)]);
+        assert_eq!(violations.len(), 1, "{violations:?}");
+        assert!(violations[0].starts_with("studio: "), "{}", violations[0]);
+    }
+
+    /// Non-vacuity for the reader and the file: the gate resolves the committed
+    /// manifest at the tag the committed workflow pins, and each entry measures a
+    /// different release, so a repeated digest cannot pass as scoping.
+    #[test]
+    fn the_committed_manifest_scopes_the_pinned_release() {
+        let manifest = include_str!("../../Core/crates/serve/testdata/minisig/published-sc.json");
+        let workflow = include_str!("../../.github/workflows/studio-live-published-sidecar.yml");
+        let leaf = yaml_leaves(workflow)
+            .into_iter()
+            .find(|leaf| path_matches(&leaf.path, PinSite::ScheduledFallback.pattern()))
+            .expect("the leg pins STUDIO_TAG");
+        let tag = PinSite::ScheduledFallback
+            .pin(leaf.value)
+            .expect("the pin reads as a tag");
+        let version = tag.trim_start_matches(STUDIO_TAG_PREFIX);
+        assert!(
+            check_prehash(manifest, version).is_empty(),
+            "the release the leg pins has no usable entry"
+        );
+        let entries = json_object(manifest, "entries").expect("the manifest records entries");
+        let tags: Vec<&str> = entries
+            .iter()
+            .filter(|line| line.ends_with('{'))
+            .filter_map(|line| quoted(line.split_once(':')?.0.trim()))
+            .collect();
+        assert!(tags.len() > 1, "one tag is scoping by name only: {tags:?}");
+        assert!(tags.contains(&tag.as_str()), "{tags:?} omits {tag}");
+        let digests: Vec<String> = tags
+            .iter()
+            .filter_map(|tag| Some(json_field(&json_object(manifest, tag)?, "blake2b_512_hex")?))
+            .collect();
+        let distinct: std::collections::BTreeSet<&String> = digests.iter().collect();
+        assert_eq!(
+            distinct.len(),
+            digests.len(),
+            "two tags measure one digest: {digests:?}"
+        );
     }
 }
