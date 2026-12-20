@@ -675,55 +675,69 @@ In the desktop app, open **Settings -> Model -> Access -> Add model service ->
 Custom provider** for proxies, aggregators, or self-hosted services that speak
 the OpenAI-compatible chat API or Anthropic-compatible Messages API.
 
-For common providers, choose **Add model service -> Recommended preset** instead.
-New official DeepSeek entries use the Anthropic-compatible Messages endpoint by
-default and enable provider-side `web_search`; the same `DEEPSEEK_API_KEY` works
-for both protocols. On startup, Reasonix upgrades unmodified legacy
-`deepseek-flash` / `deepseek-pro` entries that still use the official endpoint
-and standard key/model settings. Customized official Chat Completions entries
-stay unchanged and show an **Upgrade protocol** action in Settings. Proxy
-endpoints, custom headers, model lists, and capability overrides are never
-migrated automatically. Existing
+For common providers, choose **Add model service -> Recommended preset**
+instead. New official DeepSeek entries use the Anthropic-compatible Messages
+endpoint by default and enable provider-side `web_search`; the same
+`DEEPSEEK_API_KEY` works for both protocols. On startup, Reasonix upgrades
+unmodified legacy `deepseek-flash` / `deepseek-pro` entries that still use the
+official endpoint and standard key/model settings.
+
+Customized official Chat Completions entries stay unchanged and show an
+**Upgrade protocol** action in Settings. Proxy endpoints, custom headers, model
+lists, and capability overrides are never migrated automatically. Existing
 separately named `deepseek-anthropic` entries remain compatible, but that
-redundant preset is no longer offered for new access. Reasonix can prefill editable custom-provider entries for Kimi CN,
-Kimi Global,
-Kimi Coding Plan, MiMo API, MiMo Anthropic, MiMo Token Plan CN/SGP/AMS and their
-Anthropic-compatible variants, MiniMax CN/Global API, MiniMax CN/Global
-Anthropic, GLM CN, Z.AI Global, GLM/Z.AI Coding Plan OpenAI-compatible and
-Anthropic-compatible endpoints, OpenCode Go, OpenCode Go Anthropic, OpenCode Go
-DeepSeek Anthropic, OpenCode Go DeepSeek Responses, OpenCode Zen
-Anthropic, Qwen/DashScope CN/Global, Qwen Coding Plan CN/Global
-OpenAI-compatible and Anthropic-compatible endpoints, StepFun OpenAI-compatible
-and Anthropic-compatible endpoints, NovitaAI, GMI Cloud, Vercel AI Gateway,
-HuggingFace Router, NVIDIA NIM, KiloCode, and Ollama Cloud. Plan names describe
-the access/payment route; they include CN/Global only when the provider exposes
-distinct regional endpoints. Kimi Coding Plan is therefore a dedicated plan
-endpoint, while Kimi direct API is split into CN and Global. The preset path
-usually needs only the provider API key: the key value is stored in Reasonix home
-`.env`, while `config.toml` stores the endpoint, model list, key
-environment-variable name, context window, vision model metadata, proxy bypass
-for China-only endpoints, MiniMax `reasoning_split`, GLM/MiniMax thinking
+redundant preset is no longer offered for new access.
+
+- Reasonix can prefill editable custom-provider entries for Kimi CN, Kimi
+  Global, Kimi Coding Plan
+- MiMo API, MiMo Anthropic, MiMo Token Plan CN/SGP/AMS and their
+  Anthropic-compatible variants
+- MiniMax CN/Global API, MiniMax CN/Global Anthropic
+- GLM CN, Z.AI Global, GLM/Z.AI Coding Plan OpenAI-compatible and
+  Anthropic-compatible endpoints
+- OpenCode Go, OpenCode Go Anthropic, OpenCode Go DeepSeek Anthropic, OpenCode
+  Go DeepSeek Responses, OpenCode Zen Anthropic
+- Qwen/DashScope CN/Global, Qwen Coding Plan CN/Global OpenAI-compatible and
+  Anthropic-compatible endpoints
+- StepFun OpenAI-compatible and Anthropic-compatible endpoints
+- NovitaAI, GMI Cloud, Vercel AI Gateway, HuggingFace Router, NVIDIA NIM,
+  KiloCode, and Ollama Cloud.
+
+Plan names describe the access/payment route; they include CN/Global only when
+the provider exposes distinct regional endpoints. Kimi Coding Plan is therefore
+a dedicated plan endpoint, while Kimi direct API is split into CN and Global.
+
+The preset path usually needs only the provider API key: the key value is stored
+in Reasonix home `.env`, while `config.toml` stores the endpoint, model list,
+key environment-variable name, context window, vision model metadata, proxy
+bypass for China-only endpoints, MiniMax `reasoning_split`, GLM/MiniMax thinking
 heuristics, Anthropic-compatible Bearer auth where needed, Ollama Cloud
-max-effort support, and OpenCode Go per-model reasoning overrides. The dedicated
-OpenCode Go DeepSeek Anthropic and DeepSeek Responses presets expose the verified
-Flash routes and enable provider-side `web_search` by default; the Responses
-variant uses stateless context replay. The existing mixed OpenCode Go Anthropic
-preset remains scoped to Qwen and MiniMax so server tools are not sent to
-unverified models. DeepSeek Pro remains on the Chat Completions preset because
-live Anthropic and Responses requests currently fail in the OpenCode Go upstream
-conversion. The OpenCode Go preset includes its native `kimi-k3` subscription
-route with image input,
-`high`/`max` reasoning effort, and a 1,048,576-token context window. Existing untouched
-OpenCode Go preset installs are upgraded automatically; edited model catalogs
-are preserved. The Kimi CN and Kimi Global direct-API presets also include
-`kimi-k3` with image input, a 1,048,576-token context window, and the official
-`low`/`high`/`max` effort scale (default `max`). For the official K3 endpoints,
-Reasonix preserves complete assistant messages across turns, sends output limits
-as `max_completion_tokens`, and omits K3's fixed sampling parameters. Untouched
-legacy Kimi direct-API catalogs are upgraded automatically without changing the
-default model; custom catalogs and endpoints are preserved. After adding a
-preset, open its provider card if you need to change models, headers, endpoint,
-or compatibility settings.
+max-effort support, and OpenCode Go per-model reasoning overrides.
+
+The dedicated OpenCode Go DeepSeek Anthropic and DeepSeek Responses presets
+expose the verified Flash routes and enable provider-side `web_search` by
+default; the Responses variant uses stateless context replay. The existing mixed
+OpenCode Go Anthropic preset remains scoped to Qwen and MiniMax so server tools
+are not sent to unverified models.
+
+DeepSeek Pro remains on the Chat Completions preset because live Anthropic and
+Responses requests currently fail in the OpenCode Go upstream conversion. The
+OpenCode Go preset includes its native `kimi-k3` subscription route with image
+input, `high`/`max` reasoning effort, and a 1,048,576-token context window.
+
+Existing untouched OpenCode Go preset installs are upgraded automatically;
+edited model catalogs are preserved.
+
+The Kimi CN and Kimi Global direct-API presets also include `kimi-k3` with image
+input, a 1,048,576-token context window, and the official `low`/`high`/`max`
+effort scale (default `max`). For the official K3 endpoints, Reasonix preserves
+complete assistant messages across turns, sends output limits as
+`max_completion_tokens`, and omits K3's fixed sampling parameters.
+
+Untouched legacy Kimi direct-API catalogs are upgraded automatically without
+changing the default model; custom catalogs and endpoints are preserved. After
+adding a preset, open its provider card if you need to change models, headers,
+endpoint, or compatibility settings.
 
 Fill **API address** with the provider endpoint that should receive the standard
 chat path. In this mode Reasonix previews and sends chat requests to:
@@ -1339,22 +1353,24 @@ whether to allow or prompt; the Sandbox is the enforced capability boundary.
 The sandbox remains a second boundary after authorization; confinement cannot
 make ambiguous command parsing safe to authorize automatically.
 
-Permissions are *policy* (which calls to allow / prompt). The **sandbox** is
-*enforcement*: the file-writers (`write_file` / `edit_file` / `multi_edit` / `move_file`)
-refuse any path outside `[sandbox] workspace_root` (default: the current dir, so
-edits stay in the project), resolving symlinks and `..` so a link can't tunnel
-out. `forbid_read` optionally hides sensitive files or directories from the agent's
-read/list/search tools; use absolute paths or `${HOME}` / `${VAR}` references,
-not `~`, because config expansion is environment-variable based. `bash` is
-itself jailed by default when an OS sandbox is available (`[sandbox] bash`,
-Seatbelt on macOS and bubblewrap on Linux):
-commands may write only those same roots plus platform-specific command
-temp/cache roots, cannot read configured `forbid_read` roots while the OS
-sandbox is active, and reach the network only when `[sandbox] network` is set.
-Reasonix always removes saved provider and bot credential variables from tool
-subprocess environments and automatically adds its global credential `.env` to
-the runtime read-deny boundary. Project `.env` files keep their existing
-workspace-scoped behavior.
+Permissions are *policy* (which calls to allow / prompt).
+
+- The **sandbox** is *enforcement*: the file-writers (`write_file` / `edit_file`
+  / `multi_edit` / `move_file`) refuse any path outside `[sandbox]
+  workspace_root` (default: the current dir, so edits stay in the project),
+  resolving symlinks and `..` so a link can't tunnel out.
+- `forbid_read` optionally hides sensitive files or directories from the agent's
+  read/list/search tools; use absolute paths or `${HOME}` / `${VAR}` references,
+  not `~`, because config expansion is environment-variable based.
+- `bash` is itself jailed by default when an OS sandbox is available (`[sandbox]
+  bash`, Seatbelt on macOS and bubblewrap on Linux): commands may write only
+  those same roots plus platform-specific command temp/cache roots, cannot read
+  configured `forbid_read` roots while the OS sandbox is active, and reach the
+  network only when `[sandbox] network` is set.
+- Reasonix always removes saved provider and bot credential variables from tool
+  subprocess environments and automatically adds its global credential `.env` to
+  the runtime read-deny boundary. Project `.env` files keep their existing
+  workspace-scoped behavior.
 
 **Device nodes (Linux).** The bubblewrap sandbox shows a private `/dev`, so host
 devices such as the GPU are not there. `[sandbox] allow_devices` binds some in:
@@ -1836,24 +1852,27 @@ See [System persona](./PERSONA.md) for configuration fields and limits.
 
 ## Slash commands
 
-In an interactive `reasonix` session, built-in commands (`/compact`, `/context`, `/new`, `/clear`, `/rewind`,
-`/tree`, `/branch`, `/switch`, `/todo`, `/model`, `/work-mode`, `/mcp`, `/skills`, `/hooks`,
-`/memory`, `/goal`, `/output-style`, `/sandbox`, `/language`,
-`/reasoning-language`, `/help`, `/version`) run
-locally — `/help` lists them all. Built-in **skills** such as `/init`,
-`/explore`, `/test`, and `/reasonix-guide` also appear in the slash menu and via
-`run_skill` (bodies load on demand; only the index line is cache-stable). Use
-`/reasonix-guide` when you need config or capability troubleshooting; it points
-at `reasonix doctor capabilities` (see
-[Capability diagnostics](./CAPABILITY_DIAGNOSTICS.md)). `/new` starts a new
-session while saving the previous transcript for history/resume; `/clear` asks
-for confirmation, then discards the current context without saving it. `/tree`
-shows saved conversation branches, `/branch [name]` branches from the current
-conversation tip, and `/switch <id|name>` loads another branch. **Custom commands** are
-Markdown files under `.reasonix/commands/` (project) or `~/.reasonix/commands/`
-(user) — `review.md` becomes `/review`, a subdirectory namespaces it
-(`git/commit.md` → `/git:commit`). The body is a prompt template; invoking the
-command sends it as a turn.
+In an interactive `reasonix` session, built-in commands (`/compact`, `/context`,
+`/new`, `/clear`, `/rewind`, `/tree`, `/branch`, `/switch`, `/todo`, `/model`,
+`/work-mode`, `/mcp`, `/skills`, `/hooks`, `/memory`, `/goal`, `/output-style`,
+`/sandbox`, `/language`, `/reasoning-language`, `/help`, `/version`) run locally
+— `/help` lists them all.
+
+- Built-in **skills** such as `/init`, `/explore`, `/test`, and
+  `/reasonix-guide` also appear in the slash menu and via `run_skill` (bodies
+  load on demand; only the index line is cache-stable).
+- Use `/reasonix-guide` when you need config or capability troubleshooting; it
+  points at `reasonix doctor capabilities` (see [Capability
+  diagnostics](./CAPABILITY_DIAGNOSTICS.md)).
+- `/new` starts a new session while saving the previous transcript for
+  history/resume; `/clear` asks for confirmation, then discards the current
+  context without saving it.
+- `/tree` shows saved conversation branches, `/branch [name]` branches from the
+  current conversation tip, and `/switch <id|name>` loads another branch.
+- **Custom commands** are Markdown files under `.reasonix/commands/` (project)
+  or `~/.reasonix/commands/` (user) — `review.md` becomes `/review`, a
+  subdirectory namespaces it (`git/commit.md` → `/git:commit`). The body is a
+  prompt template; invoking the command sends it as a turn.
 
 In Studio, a finished reply has a "Branch into a new conversation" button. It copies the conversation up to that reply into a new session titled "<title> · branch" and leaves the original as it was. It needs a live turn boundary, so a session restored after a restart does not offer it.
 

@@ -8,7 +8,7 @@
     "dead-line-ref": 0,
     "doc-language": 0,
     "doc-owner": 0,
-    "doc-prose": 370,
+    "doc-prose": 251,
     "file-size": 486,
     "function-size": 863,
     "instruction-budget": 0,
@@ -97,14 +97,8 @@
     "OPEN_QUESTIONS.md": {
       "doc-prose": 2
     },
-    "docs/GUIDE.md": {
-      "doc-prose": 59
-    },
     "docs/GUIDE.zh-CN.md": {
       "doc-prose": 44
-    },
-    "docs/PLUGIN_PACKAGES.md": {
-      "doc-prose": 60
     },
     "docs/blockers.md": {
       "doc-prose": 20
