@@ -448,10 +448,11 @@ jobs:
             # perl's `shasum` is absent here; coreutils names the same digest per
             # algorithm, and --text gives shasum's two-space output shape. The suites
             # that call it compute their own digests, so a wrong mapping is a red test.
+            # shellcheck disable=SC2016
             printf '%s\n' '#!/bin/sh' '[ "${1-}" = -a ] && { algo="${2#sha}"; shift 2; } || algo=1' 'exec "sha${algo}sum" --text "$@"' > "$bin/shasum"
             chmod +x "$bin/shasum"
           fi
-          echo "$(cygpath -w "$bin")" >> "$GITHUB_PATH"
+          cygpath -w "$bin" >> "$GITHUB_PATH"
           # PATH additions land in the next step, so what this step can prove is the
           # image plus the files it wrote: a name neither has is a tooling gap, and a
           # silent one would read as a platform defect inside the suite.
@@ -462,7 +463,13 @@ jobs:
             return 1
           }
           for tool in bash git tar zip unzip python3 shasum sha256sum; do
-            echo "$tool: $(command -v "$tool" 2>/dev/null || echo "-") $(ls "$bin/$tool" "$bin/$tool.exe" 2>/dev/null | tr '\n' ' ')"
+            staged=""
+            for name in "$bin/$tool" "$bin/$tool.exe"; do
+              if [ -e "$name" ]; then
+                staged="$staged $name"
+              fi
+            done
+            echo "$tool: $(command -v "$tool" || echo "-")$staged"
           done
           for tool in zip unzip python3 shasum; do
             command -v "$tool" >/dev/null 2>&1 || present "$bin/$tool" "$bin/$tool.exe" || {
