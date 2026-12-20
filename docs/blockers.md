@@ -372,7 +372,7 @@ reviewed: 2026-12-15
   在 `core/crates` 里没有已挂载的同名路由。（`/hooks/dry-run` 一度列在本条里，实测
   `Core/crates/serve/src/hook_routes.rs:105` 已挂载，剔除。）判定依据是挂载点：
   `route_census.rs` 按条目记录（origin/main 实测 149 条 `family:` 条目），不是按族冻结的名单。
-  - 外壳侧：`Gui/desktop-tauri/src/port/sse_terminal.ts:9`、`src/port/sse.ts:466`、
+  - 外壳侧：`GUI/desktop-tauri/src/port/sse_terminal.ts:9`、`src/port/sse.ts:466`、
     `src/port/sse.ts:342` 等。未挂载路径由 axum 兜底回普通 404（无 machine code），
     所以 `src/ui/useGitRepos.ts:20` 的 `noRoute` 能认出「没有这条路由」，但只有六处端口真的用了它。
 - **影响**：终端页 `src/ui/useTerminalTabs.ts:49` 与 `:56` 的失败分支是空的 `() => {}`，

@@ -81,11 +81,11 @@ ledger rows are `wip`.
 | 1 | Context loss on ESC / pause / Ctrl+C / terminate / switch / rewind / reopen | **PARTIAL**; STILL PRESENT for switch/reopen | `Core/crates/session/src/hub/open.rs:176-181` | Interrupts keep committed context. A reopened transcript is never replayed into the runtime. |
 | 2 | Recovery rolls back to a pre-compaction snapshot | **PARTIAL** | `Core/crates/state/src/sessionstore/session/save.rs:9-11` | WAL-first; no "pick the older snapshot" rule. Torn-tail corner and a missing crash+compaction test remain. |
 | 3 | Compaction too frequent; Compacting on model switch; wrong percentages | **PARTIAL** | `Core/crates/agent/src/window/trigger.rs:18` | 0.90 trigger plus economics gates; no time cooldown; display and trigger share one reading. |
-| 4 | Update failures (7 symptoms) | **NOT PORTED** | `Gui/desktop-tauri/src-tauri/Cargo.toml:22-27` | No updater plugin, routes or handoff machine. Failure modes absent, not fixed. |
+| 4 | Update failures (7 symptoms) | **NOT PORTED** | `GUI/desktop-tauri/src-tauri/Cargo.toml:22-27` | No updater plugin, routes or handoff machine. Failure modes absent, not fixed. |
 | 5 | "this session is already open" | **PARTIAL** | `Core/crates/acp/src/lifecycle.rs:95-102` | Lease and stable code ported; the production cross-process adapter is missing. |
 | 6 | bash empty / hangs / crashes on approval | **PARTIAL**; output loss STILL PRESENT | `Core/crates/agent/src/execute.rs:515-533` | Failure drops `BashError.output`; zero timeout is unbounded; approval crash not reproduced. |
 | 7 | codegraph orphans / whole-drive indexing | **PARTIAL** | `Core/crates/ext/src/mcp/overrides.rs:23` | Tree kill exists; the 4-instance cap is never acquired at spawn; no dir containment. |
-| 8 | UI stalls (switch, scroll, 100M tokens) | **PARTIAL** | `Gui/desktop-tauri/src/ui/Transcript.vue:346-350` | Directory scans removed; no virtual list, full transcript in memory, O(n) reducer copies. |
+| 8 | UI stalls (switch, scroll, 100M tokens) | **PARTIAL** | `GUI/desktop-tauri/src/ui/Transcript.vue:346-350` | Directory scans removed; no virtual list, full transcript in memory, O(n) reducer copies. |
 | 9 | Goal hard stop at 100 rounds + phantom key | **FIXED** ceiling; **PARTIAL** wording | `Core/crates/session/src/goal/state.rs:39` | Ceiling retired; nudge fixed on an open PR; pause `Display` still prints the key. |
 | 10 | Tests are theatre | **FIXED** in substance | `.github/workflows/studio-tauri.yml:57-79` | Key paths covered and frontend suites run in CI; the resume gap is not covered. |
 
@@ -159,11 +159,11 @@ Status: **PARTIAL**.
 - Repeat suppression: refold needs a new 10% increment (floor 32k, ceiling 96k), and an
   unchanged input fingerprint short-circuits (`fold.rs:670-695`).
 - No time cooldown: the check runs every model round (`Core/crates/agent/src/run.rs:287-291`).
-- Model switch does not compact: `Gui/desktop-tauri/src/port/sse.ts:637-639` posts `/model`, and the
+- Model switch does not compact: `GUI/desktop-tauri/src/port/sse.ts:637-639` posts `/model`, and the
   card comes only from a `context_maintenance` event.
 - Display and trigger share one reading: `Core/crates/agent/src/window/usage.rs:108-118`,
   `budget.rs:86-93`, and the panel divides by `compact_at`
-  (`Gui/desktop-tauri/src/ui/panels/Context.vue:48-52,172`).
+  (`GUI/desktop-tauri/src/ui/panels/Context.vue:48-52,172`).
 - "230 compactions in a day" has no counter or breaker in the code. It is unverifiable
   statically.
 
@@ -171,7 +171,7 @@ Status: **PARTIAL**.
 
 Status: **NOT PORTED**. Do not read this as "updates now work".
 
-`Gui/desktop-tauri/src-tauri/Cargo.toml:22-27` lists dialog, global-shortcut, opener and
+`GUI/desktop-tauri/src-tauri/Cargo.toml:22-27` lists dialog, global-shortcut, opener and
 window-state. There is no `tauri-plugin-updater`, and `tauri.conf.json:17-31` has no `updater`
 section.
 
@@ -197,7 +197,7 @@ PID/writerID sidecar (`Core/crates/state/src/sessionstore/session_lease.rs:610,6
 
 The stable code is `busy.session_in_use` (`Core/crates/acp/src/lifecycle.rs:95-102`), with a separate
 `session.lease_unprovable` (`-32023`). The frontend renders
-`That conversation is held elsewhere: {detail}` (`Gui/desktop-tauri/src/i18n/msg/kernel.ts:296`).
+`That conversation is held elsewhere: {detail}` (`GUI/desktop-tauri/src/i18n/msg/kernel.ts:296`).
 
 Gap: `LeaseManager` is called during `session/new` (`Core/crates/acp/src/session_new.rs:80-84,224-235`)
 but has no production adapter in `core/crates/assembly` or `gui/apps/reasonix-studio-host`. Only the
@@ -257,7 +257,7 @@ Status: **PARTIAL**; the numeric claims are unverified.
 
 Removed or reduced: listing reads metadata only (`Core/crates/state/src/sessionstore/listing.rs:5-8`),
 the tree is paged (50 per page, 300 cap), history uses anchored cursor paging, already-open
-panes are not re-read (`Gui/desktop-tauri/src/ui/App.vue:317-325`), drafts are debounced 250ms.
+panes are not re-read (`GUI/desktop-tauri/src/ui/App.vue:317-325`), drafts are debounced 250ms.
 
 Remaining structural cost:
 
@@ -265,11 +265,11 @@ Remaining structural cost:
   48-card memo in `blocks.ts` is not wired into production.
 - The kernel keeps the whole message list in memory and pages only the wire payload
   (`Core/crates/state/src/sessionstore/session/load.rs:151`, `history_page.rs:298`).
-- The reducer copies the items array per event (`Gui/desktop-tauri/src/state/session.ts:278`), so
+- The reducer copies the items array per event (`GUI/desktop-tauri/src/state/session.ts:278`), so
   per-event cost grows with history.
 
 No frontend jank watchdog exists. `progress_watch` is a kernel turn-progress signal
-(`Gui/desktop-tauri/src/state/stall.ts:20-28`), and feedback upload is asynchronous. The claim that
+(`GUI/desktop-tauri/src/state/stall.ts:20-28`), and feedback upload is asynchronous. The claim that
 the stall detector stalls itself has no implementation to fail.
 
 ## 9. Goal mode round ceiling and the phantom key
@@ -289,7 +289,7 @@ The phantom key is handled inconsistently:
   PR #272 (`fix/p2-copy`) replaces it with a wording that names no tunable.
 - `max_steps` is normalised to 0 and stripped from TOML (`Core/crates/config/src/load.rs:139-142`,
   `Core/crates/config/src/retired.rs:29-34`), and no settings screen exposes it
-  (`Gui/desktop-tauri/src/ui/settingScreens.test.ts:13`).
+  (`GUI/desktop-tauri/src/ui/settingScreens.test.ts:13`).
 - No production code writes a positive `AgentConfig.max_steps`; only tests do.
 - Residual: the user-visible pause still prints `({key}={steps})`
   (`Core/crates/agent/src/error.rs:86-91`). It is unreachable while `max_steps` is 0, but the string

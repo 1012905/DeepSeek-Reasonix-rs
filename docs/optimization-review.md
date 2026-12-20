@@ -149,7 +149,7 @@ broadcaster,eventstream,sessions_list,refuse_common,auth,session_order,hub,hub_t
 **m-4　OPT-008 的信号路径无测试（只测了租约 EOF）**
 
 - 位置：`gui/apps/reasonix-studio-host/tests/cli.rs`（仅 `a_launch_whose_lease_ends_drains_cleanly`）；
-  机制在 `Gui/apps/reasonix-studio-host/src/main.rs:116-138`（ctrl_c + SIGTERM 双任务
+  机制在 `GUI/apps/reasonix-studio-host/src/main.rs:116-138`（ctrl_c + SIGTERM 双任务
   只 `cancel()`，主循环 `cancelled_owned()` 收口——实现正确且幂等）。
 - 问题：optimization-plan OPT-008 证据要求「EOF 与 SIGTERM 两路都收敛 exit 0」。
   SIGTERM 一路没有集成测试（Windows 上确难注入；unix cfg 下可用子进程发信号）。
@@ -170,7 +170,7 @@ broadcaster,eventstream,sessions_list,refuse_common,auth,session_order,hub,hub_t
 
 **m-6　OPT-009 的「并发 64 act」测试缺失**
 
-- 位置：`Gui/apps/reasonix-studio-host/src/acts.rs:39-52`（`std::sync::Mutex` 短临界区、
+- 位置：`GUI/apps/reasonix-studio-host/src/acts.rs:39-52`（`std::sync::Mutex` 短临界区、
   单次 `write_all(line)`——实现完全符合计划与伪优化禁区要求）；测试
   `acts.rs:77-86` 为顺序两行。
 - 处置：补多线程 64 act 并发写的成行测试（`ShellOwner` 本就可并发调用）。
