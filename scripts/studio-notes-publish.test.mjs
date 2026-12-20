@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { withTempRoot } from "./temp-root.mjs";
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const indexScript = path.join(dir, "update-versions-index.sh");
@@ -36,18 +36,17 @@ test("a notes address outside the release notes assets is refused", () => {
   }
 });
 
-test("a rerun never rewrites an existing entry, notes included", () => {
+test("a rerun never rewrites an existing entry, notes included", () => withTempRoot("idx-", (dirPath) => {
   const first = index("-", "v2.32.0", "studio-v2.32.0", "studio", "2026-10-09T00:00:00Z");
-  const dirPath = mkdtempSync(path.join(tmpdir(), "idx-"));
   const file = path.join(dirPath, "c.json");
   writeFileSync(file, JSON.stringify(first.json));
   const again = index(file, "v2.32.0", "studio-v2.32.0", "studio", "2026-10-10T00:00:00Z", "20", NOTES);
   assert.equal(again.json.versions.length, 1);
   assert.equal("notes" in again.json.versions[0], false);
-});
+}));
 
-test("a prerelease entry sorts below its release and by numeric identifier", () => {
-  const file = path.join(mkdtempSync(path.join(tmpdir(), "idx-")), "c.json");
+test("a prerelease entry sorts below its release and by numeric identifier", () => withTempRoot("idx-", (dirPath) => {
+  const file = path.join(dirPath, "c.json");
   const rows = [
     ["v1.0.0-alpha.4", "2026-12-08T00:00:00Z"],
     ["v1.0.0-alpha.10", "2026-12-09T00:00:00Z"],
@@ -65,10 +64,9 @@ test("a prerelease entry sorts below its release and by numeric identifier", () 
     json.versions.map((v) => v.version),
     ["v1.0.0", "v1.0.0-alpha.10", "v1.0.0-alpha.9", "v1.0.0-alpha.4"],
   );
-});
+}));
 
-test("website publication waits for its own deployment and propagates dispatch, API and deployment failures", () => {
-  const root = mkdtempSync(path.join(tmpdir(), "website-publish-"));
+test("website publication waits for its own deployment and propagates dispatch, API and deployment failures", () => withTempRoot("website-publish-", (root) => {
   const calls = path.join(root, "calls");
   writeFileSync(path.join(root, "gh"), `#!/bin/sh
 echo "$*" >> "$CALLS"
@@ -97,7 +95,7 @@ esac
   for (const extra of [{ DISPATCH_STATUS: "1" }, { API_STATUS: "1" }, { WATCH_STATUS: "1" }, { RUN_ID: "" }, { VERSION: "v2.46.0-preview.1" }]) {
     assert.notEqual(run(extra).status, 0, JSON.stringify(extra));
   }
-});
+}));
 
 test("the notes backfill is retired: the release workflow publishes notes as release assets", () => {
   const run = spawnSync("bash", [backfill], { encoding: "utf8" });
