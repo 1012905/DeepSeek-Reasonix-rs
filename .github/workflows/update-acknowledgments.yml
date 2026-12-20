@@ -11,7 +11,9 @@ permissions:
 
 jobs:
   update:
-    if: github.repository == 'esengine/DeepSeek-Reasonix'
+    # Runs in both repositories: the contributor feed is upstream's regardless,
+    # and each repository rewrites the anchor block in its own README.
+    if: github.repository == '1012905/DeepSeek-Reasonix-rs' || github.repository == 'esengine/DeepSeek-Reasonix'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
