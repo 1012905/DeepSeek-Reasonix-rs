@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0-alpha.8",
+  "notes": "https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-v1.0.0-alpha.8/notes.md",
+  "pub_date": "2026-12-20T10:09:43Z",
+  "platforms": {
+    "windows-x86_64": {
+      "url": "https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-v1.0.0-alpha.8/ReasonixStudio-windows-amd64-installer.exe",
+      "sha256": "3dd519e492c7c6496c34d104b205677b89426135bffb9f13887a86a05829e236",
+      "signature": "https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-v1.0.0-alpha.8/ReasonixStudio-windows-amd64-installer.exe.minisig",
+      "size": 42609838
+    },
+    "darwin-arm64": {
+      "url": "https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-v1.0.0-alpha.8/ReasonixStudio-darwin-arm64.zip",
+      "sha256": "76c5674eeed0a94483b0d6a8a65271cac6a15890d5b0250b0503b6d9d31d67ea",
+      "signature": "https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-v1.0.0-alpha.8/ReasonixStudio-darwin-arm64.zip.minisig",
+      "size": 56366034
+    },
+    "linux-x86_64": {
+      "url": "https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-v1.0.0-alpha.8/ReasonixStudio-linux-amd64.rpm",
+      "sha256": "0c125bacf92439f8b4450723abb746ccc2478dcdfbb71b7240708312a51ee23e",
+      "signature": "https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-v1.0.0-alpha.8/ReasonixStudio-linux-amd64.rpm.minisig",
+      "size": 61368863
+    }
+  }
+}
