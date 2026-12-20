@@ -36,7 +36,7 @@ members = [
 exclude = ["GUI/desktop-tauri/src-tauri"]
 
 [workspace.package]
-version = "1.0.0-alpha.7"
+version = "1.0.0-alpha.8"
 edition = "2024"
 rust-version = "1.99.1"
 license = "GPL-3.0-only"
@@ -47,23 +47,23 @@ publish = false
 # `name.workspace = true` so every edge is declared in exactly one place.
 # Versions must track workspace.package.version: path-only entries read as
 # wildcard versions and fail the cargo-deny wildcard ban.
-reasonix-acp = { path = "Core/crates/acp", version = "1.0.0-alpha.7" }
-reasonix-agent = { path = "Core/crates/agent", version = "1.0.0-alpha.7" }
-reasonix-assembly = { path = "Core/crates/assembly", version = "1.0.0-alpha.7" }
-reasonix-cli = { path = "Core/crates/cli", version = "1.0.0-alpha.7" }
-reasonix-config = { path = "Core/crates/config", version = "1.0.0-alpha.7" }
-reasonix-contract = { path = "Core/crates/contract", version = "1.0.0-alpha.7" }
-reasonix-core = { path = "Core/crates/core", version = "1.0.0-alpha.7" }
-reasonix-ext = { path = "Core/crates/ext", version = "1.0.0-alpha.7" }
-reasonix-platform = { path = "Core/crates/platform", version = "1.0.0-alpha.7" }
-reasonix-provider = { path = "Core/crates/provider", version = "1.0.0-alpha.7" }
-reasonix-safety = { path = "Core/crates/safety", version = "1.0.0-alpha.7" }
-reasonix-serve = { path = "Core/crates/serve", version = "1.0.0-alpha.7" }
-reasonix-session = { path = "Core/crates/session", version = "1.0.0-alpha.7" }
-reasonix-state = { path = "Core/crates/state", version = "1.0.0-alpha.7" }
-reasonix-testkit = { path = "Core/crates/testkit", version = "1.0.0-alpha.7" }
-reasonix-tools = { path = "Core/crates/tools", version = "1.0.0-alpha.7" }
-reasonix-tui = { path = "Core/crates/tui", version = "1.0.0-alpha.7" }
+reasonix-acp = { path = "Core/crates/acp", version = "1.0.0-alpha.8" }
+reasonix-agent = { path = "Core/crates/agent", version = "1.0.0-alpha.8" }
+reasonix-assembly = { path = "Core/crates/assembly", version = "1.0.0-alpha.8" }
+reasonix-cli = { path = "Core/crates/cli", version = "1.0.0-alpha.8" }
+reasonix-config = { path = "Core/crates/config", version = "1.0.0-alpha.8" }
+reasonix-contract = { path = "Core/crates/contract", version = "1.0.0-alpha.8" }
+reasonix-core = { path = "Core/crates/core", version = "1.0.0-alpha.8" }
+reasonix-ext = { path = "Core/crates/ext", version = "1.0.0-alpha.8" }
+reasonix-platform = { path = "Core/crates/platform", version = "1.0.0-alpha.8" }
+reasonix-provider = { path = "Core/crates/provider", version = "1.0.0-alpha.8" }
+reasonix-safety = { path = "Core/crates/safety", version = "1.0.0-alpha.8" }
+reasonix-serve = { path = "Core/crates/serve", version = "1.0.0-alpha.8" }
+reasonix-session = { path = "Core/crates/session", version = "1.0.0-alpha.8" }
+reasonix-state = { path = "Core/crates/state", version = "1.0.0-alpha.8" }
+reasonix-testkit = { path = "Core/crates/testkit", version = "1.0.0-alpha.8" }
+reasonix-tools = { path = "Core/crates/tools", version = "1.0.0-alpha.8" }
+reasonix-tui = { path = "Core/crates/tui", version = "1.0.0-alpha.8" }
 
 # External dependencies (AGENTS.md 10.6). The contract inventory is frozen
 # (docs/contracts/*.md), so product dependencies now enter the workspace.
