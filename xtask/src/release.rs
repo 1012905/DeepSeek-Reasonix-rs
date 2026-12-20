@@ -3,14 +3,15 @@
 //! `cargo xtask release` checks that the release identities of each frontend
 //! line agree. Two lines are validated independently and never against each
 //! other: `studio` (the kernel `[workspace.package] version` in `Cargo.toml`,
-//! the versions the Tauri shell carries, and the notes under
-//! `release-notes/studio/`) and `tui` (the terminal `[workspace.package]
-//! version` in `TUI/rikka/Cargo.toml` and the notes under `release-notes/tui/`).
-//! A line whose manifest is not in this tree carries no version and is not
-//! checked; every violation names its line. This gate never tags a release or
-//! creates a GitHub release.
+//! the versions the Tauri shell carries, the pins the live-sidecar workflow
+//! dispatches on, and the notes under `release-notes/studio/`) and `tui` (the
+//! terminal `[workspace.package] version` in `TUI/rikka/Cargo.toml` and the
+//! notes under `release-notes/tui/`). A line whose manifest is not in this tree
+//! carries no version and is not checked; every violation names its line. This
+//! gate never tags a release or creates a GitHub release.
 
 use std::cmp::Ordering;
+use std::fmt;
 use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
@@ -26,6 +27,10 @@ const TAURI_CONF: &str = "GUI/desktop-tauri/src-tauri/tauri.conf.json";
 const SHELL_CARGO_TOML: &str = "GUI/desktop-tauri/src-tauri/Cargo.toml";
 const SHELL_PACKAGE_JSON: &str = "GUI/desktop-tauri/package.json";
 const NOTES_ROOT: &str = "release-notes";
+/// The live-sidecar workflow, whose two release pins belong to this line.
+const SIDECAR_WORKFLOW: &str = ".github/workflows/studio-live-published-sidecar.yml";
+/// How a Studio release tag spells the line's version.
+const STUDIO_TAG_PREFIX: &str = "studio-v";
 
 /// The renumbered releases: a note file under a retired `1.0.x` stem is that
 /// release's note, renumbered to `1.0.0-alpha.N`. Drop this table when a real
@@ -113,6 +118,8 @@ pub struct Line<'a> {
     pub mirrors: &'a [(&'a str, &'a str)],
     /// The `<semver>` stems of the note files in this line's own note directory.
     pub notes: &'a [String],
+    /// The live-sidecar workflow's text, whose pins name this line's release tag.
+    pub sidecar: Option<&'a str>,
 }
 
 /// Pure check: return one message per drifted identity, each naming its line.
@@ -135,6 +142,14 @@ fn check_line(line: &Line<'_>) -> Vec<String> {
         }
     }
 
+    if let Some(workflow) = line.sidecar {
+        violations.extend(
+            check_pins(workflow, version)
+                .into_iter()
+                .map(|drift| format!("{name}: {drift}")),
+        );
+    }
+
     if !line.notes.iter().any(|note| note == version) {
         violations.push(format!(
             "{name}: {NOTES_ROOT}/{name}/{version}.md is missing"
@@ -153,6 +168,212 @@ fn check_line(line: &Line<'_>) -> Vec<String> {
         }
     }
     violations
+}
+
+/// Where the live-sidecar workflow pins the Studio release whose published pair
+/// it verifies: two sites, because a scheduled run reads neither `inputs.tag`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PinSite {
+    /// The tag a hand-dispatched run gets when nobody types one.
+    DispatchDefault,
+    /// The tag the weekly scheduled run gets, since `inputs` is empty there.
+    ScheduledFallback,
+}
+
+/// Ordered, so a run that drifted on both names both rather than the first only.
+const PIN_SITES: [PinSite; 2] = [PinSite::DispatchDefault, PinSite::ScheduledFallback];
+
+/// How one sidecar pin differs from the release the line carries.
+#[derive(Debug, PartialEq, Eq)]
+pub enum PinDrift {
+    /// The site names another release, so a bump left it behind.
+    Stale {
+        site: PinSite,
+        line: usize,
+        pinned: String,
+        expected: String,
+    },
+    /// The site is gone: the workflow no longer pins a tag where it did.
+    Absent { site: PinSite },
+    /// The site is there but no longer carries a tag in the read shape.
+    Unreadable {
+        site: PinSite,
+        line: usize,
+        value: String,
+    },
+}
+
+impl PinSite {
+    /// The YAML path the pin resolves under. `*` is the job name, which this
+    /// gate has no reason to freeze.
+    fn pattern(self) -> &'static [&'static str] {
+        match self {
+            PinSite::DispatchDefault => &["on", "workflow_dispatch", "inputs", "tag", "default"],
+            PinSite::ScheduledFallback => &["jobs", "*", "env", "STUDIO_TAG"],
+        }
+    }
+
+    /// The site as a failure names it.
+    fn label(self) -> &'static str {
+        match self {
+            PinSite::DispatchDefault => "on.workflow_dispatch.inputs.tag.default",
+            PinSite::ScheduledFallback => "jobs.<job>.env.STUDIO_TAG fallback",
+        }
+    }
+
+    /// The tag the leaf pins, or `None` when it no longer carries one in the
+    /// shape this workflow is written in.
+    fn pin(self, value: &str) -> Option<String> {
+        match self {
+            PinSite::DispatchDefault => quoted(value).map(str::to_string),
+            PinSite::ScheduledFallback => expression_fallback(value, "inputs.tag"),
+        }
+    }
+}
+
+impl fmt::Display for PinDrift {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            PinDrift::Stale {
+                site,
+                line,
+                pinned,
+                expected,
+            } => write!(
+                f,
+                "{SIDECAR_WORKFLOW}:{line} {} pins \"{pinned}\", expected \"{expected}\"",
+                site.label()
+            ),
+            PinDrift::Absent { site } => write!(
+                f,
+                "{SIDECAR_WORKFLOW} carries no {} pin to read",
+                site.label()
+            ),
+            PinDrift::Unreadable { site, line, value } => write!(
+                f,
+                "{SIDECAR_WORKFLOW}:{line} {} holds {value:?}, not a pinned tag",
+                site.label()
+            ),
+        }
+    }
+}
+
+/// The sidecar pins that do not name this line's release tag, which is what
+/// lets a weekly run verify a superseded release while reporting green.
+pub fn check_pins(workflow: &str, version: &str) -> Vec<PinDrift> {
+    let expected = format!("{STUDIO_TAG_PREFIX}{version}");
+    let leaves = yaml_leaves(workflow);
+    PIN_SITES
+        .iter()
+        .filter_map(|site| {
+            let site = *site;
+            let Some(leaf) = leaves
+                .iter()
+                .find(|leaf| path_matches(&leaf.path, site.pattern()))
+            else {
+                return Some(PinDrift::Absent { site });
+            };
+            match site.pin(leaf.value) {
+                Some(pinned) if pinned == expected => None,
+                Some(pinned) => Some(PinDrift::Stale {
+                    site,
+                    line: leaf.line,
+                    pinned,
+                    expected: expected.clone(),
+                }),
+                None => Some(PinDrift::Unreadable {
+                    site,
+                    line: leaf.line,
+                    value: leaf.value.to_string(),
+                }),
+            }
+        })
+        .collect()
+}
+
+/// One block-mapping leaf: the path it resolves under, its 1-based line, its raw value.
+struct Leaf<'a> {
+    path: Vec<&'a str>,
+    line: usize,
+    value: &'a str,
+}
+
+/// The mapping leaves of a YAML document, each carrying its own path. Indentation
+/// builds the path, so a key answers only for its node, never for a namesake.
+fn yaml_leaves(yaml: &str) -> Vec<Leaf<'_>> {
+    let mut leaves = Vec::new();
+    let mut parents: Vec<(usize, &str)> = Vec::new();
+    for (index, raw) in yaml.lines().enumerate() {
+        let Some((indent, key, value)) = yaml_entry(raw) else {
+            continue;
+        };
+        while parents.last().is_some_and(|(at, _)| *at >= indent) {
+            parents.pop();
+        }
+        if value.is_empty() {
+            parents.push((indent, key));
+            continue;
+        }
+        let mut path = parents.iter().map(|(_, key)| *key).collect::<Vec<_>>();
+        path.push(key);
+        leaves.push(Leaf {
+            path,
+            line: index + 1,
+            value,
+        });
+    }
+    leaves
+}
+
+/// The `key: value` of one YAML line: its content column, and `None` for blank
+/// lines, comments, and any value that is not a separate scalar.
+fn yaml_entry(raw: &str) -> Option<(usize, &str, &str)> {
+    let trimmed = raw.trim_start();
+    if trimmed.is_empty() || trimmed.starts_with('#') {
+        return None;
+    }
+    let mut indent = raw.len() - trimmed.len();
+    let mut body = trimmed;
+    if let Some(item) = body.strip_prefix("- ") {
+        indent += 2;
+        body = item.trim_start();
+    }
+    let (key, value) = body.split_once(':')?;
+    let key = key.trim();
+    if key.is_empty() || (!value.is_empty() && !value.starts_with(' ')) {
+        return None;
+    }
+    Some((indent, key, value.trim()))
+}
+
+/// Whether one leaf path resolves under `pattern`, where `*` names any segment.
+fn path_matches(path: &[&str], pattern: &[&str]) -> bool {
+    path.len() == pattern.len()
+        && path
+            .iter()
+            .zip(pattern)
+            .all(|(have, want)| *want == "*" || have == want)
+}
+
+/// The text one pair of matching quotes wraps, when the value is a quoted scalar.
+fn quoted(value: &str) -> Option<&str> {
+    let open = *value.as_bytes().first()?;
+    if open != b'"' && open != b'\'' {
+        return None;
+    }
+    let close = value[1..].find(open as char)?;
+    Some(&value[1..1 + close])
+}
+
+/// The tag an `inputs.<name> || '<tag>'` expression falls back to. The left side
+/// is checked because a fallback over anything else is not this release's pin.
+fn expression_fallback(value: &str, input: &str) -> Option<String> {
+    let inner = value.trim().strip_prefix("${{")?.strip_suffix("}}")?.trim();
+    let (left, right) = inner.split_once("||")?;
+    if left.trim() != input {
+        return None;
+    }
+    quoted(right.trim()).map(str::to_string)
 }
 
 /// Pull the `key = "value"` / `"key": "value"` string out of one source line.
@@ -228,12 +449,20 @@ pub fn run(args: &[String]) -> ExitCode {
     }
     let root = repo_root();
 
-    let (Some(studio_manifest), Some(tauri_conf), Some(shell_toml), Some(shell_json)) = (
+    let (
+        Some(studio_manifest),
+        Some(tauri_conf),
+        Some(shell_toml),
+        Some(shell_json),
+        Some(sidecar),
+    ) = (
         read_at(&root, STUDIO_CARGO_TOML),
         read_at(&root, TAURI_CONF),
         read_at(&root, SHELL_CARGO_TOML),
         read_at(&root, SHELL_PACKAGE_JSON),
-    ) else {
+        read_at(&root, SIDECAR_WORKFLOW),
+    )
+    else {
         return ExitCode::FAILURE;
     };
 
@@ -283,12 +512,14 @@ pub fn run(args: &[String]) -> ExitCode {
             version: Some(studio_version.as_str()),
             mirrors: &mirrors,
             notes: &studio_notes,
+            sidecar: Some(&sidecar),
         },
         Line {
             name: TUI,
             version: tui_version.as_deref(),
             mirrors: &[],
             notes: &tui_notes,
+            sidecar: None,
         },
     ];
 
@@ -344,6 +575,20 @@ mod tests {
             version: Some(version),
             mirrors,
             notes,
+            sidecar: None,
+        }
+    }
+
+    /// The studio line as `run` builds it: with the sidecar workflow in front of it.
+    fn studio_pinned<'a>(
+        version: &'a str,
+        mirrors: &'a [(&'a str, &'a str)],
+        notes: &'a [String],
+        workflow: &'a str,
+    ) -> Line<'a> {
+        Line {
+            sidecar: Some(workflow),
+            ..studio(version, mirrors, notes)
         }
     }
 
@@ -353,7 +598,24 @@ mod tests {
             version,
             mirrors: &[],
             notes,
+            sidecar: None,
         }
+    }
+
+    /// The two pin sites at the indentation the live-sidecar workflow uses.
+    fn sidecar_raw(default_line: &str, tag_line: &str) -> String {
+        format!(
+            "on:\n  workflow_dispatch:\n    inputs:\n      tag:\n{default_line}\n\
+             jobs:\n  live-leg:\n    env:\n{tag_line}\n"
+        )
+    }
+
+    /// The two pin sites as the workflow writes them for one release.
+    fn sidecar(pinned: &str, fallback: &str) -> String {
+        sidecar_raw(
+            &format!("        default: \"{pinned}\""),
+            &format!("      STUDIO_TAG: ${{{{ inputs.tag || '{fallback}' }}}}"),
+        )
     }
 
     #[test]
@@ -510,5 +772,137 @@ mod tests {
             ExitCode::from(2)
         );
         assert_eq!(run(&["--check".to_string()]), ExitCode::from(2));
+    }
+
+    #[test]
+    fn a_pin_that_names_the_line_version_passes() {
+        let workflow = sidecar("studio-v1.0.0-alpha.8", "studio-v1.0.0-alpha.8");
+        assert!(check_pins(&workflow, "1.0.0-alpha.8").is_empty());
+        let m = mirrors(&["1.0.0-alpha.8", "1.0.0-alpha.8", "1.0.0-alpha.8"]);
+        let notes = vec!["1.0.0-alpha.8".to_string()];
+        assert!(check(&[studio_pinned("1.0.0-alpha.8", &m, &notes, &workflow)]).is_empty());
+    }
+
+    #[test]
+    fn a_pin_left_behind_a_bump_fails_at_both_sites() {
+        let workflow = sidecar("studio-v1.0.0-alpha.7", "studio-v1.0.0-alpha.7");
+        let m = mirrors(&["1.0.0-alpha.8", "1.0.0-alpha.8", "1.0.0-alpha.8"]);
+        let notes = vec!["1.0.0-alpha.8".to_string()];
+        let violations = check(&[studio_pinned("1.0.0-alpha.8", &m, &notes, &workflow)]);
+        assert_eq!(violations.len(), 2);
+        for violation in &violations {
+            assert!(violation.starts_with("studio: "), "{violation}");
+            assert!(violation.contains(SIDECAR_WORKFLOW), "{violation}");
+            assert!(
+                violation.contains("expected \"studio-v1.0.0-alpha.8\""),
+                "{violation}"
+            );
+        }
+        assert!(violations.iter().any(|v| v.contains("inputs.tag.default")));
+        assert!(violations.iter().any(|v| v.contains("STUDIO_TAG")));
+    }
+
+    #[test]
+    fn a_drift_at_one_site_names_that_site_alone() {
+        let workflow = sidecar("studio-v1.0.0-alpha.7", "studio-v1.0.0-alpha.8");
+        let drift = check_pins(&workflow, "1.0.0-alpha.8");
+        assert_eq!(drift.len(), 1);
+        let PinDrift::Stale { site, pinned, .. } = &drift[0] else {
+            panic!("expected a stale pin, got {drift:?}");
+        };
+        assert_eq!(*site, PinSite::DispatchDefault);
+        assert_eq!(pinned, "studio-v1.0.0-alpha.7");
+        let message = drift[0].to_string();
+        assert!(message.contains("inputs.tag.default") && !message.contains("STUDIO_TAG"));
+    }
+
+    #[test]
+    fn a_missing_site_fails_rather_than_passing_unread() {
+        let workflow = sidecar_raw("        description: \"studio-v1.0.0-alpha.8\"", "");
+        let drift = check_pins(&workflow, "1.0.0-alpha.8");
+        assert_eq!(drift.len(), 2);
+        assert!(drift.iter().all(|d| matches!(d, PinDrift::Absent { .. })));
+        assert!(drift.iter().all(
+            |d| d.to_string().contains("carries no ") && d.to_string().contains("pin to read")
+        ));
+    }
+
+    #[test]
+    fn a_namesake_key_under_another_node_does_not_answer() {
+        // A `default:` carrying the right tag under a different input must not
+        // satisfy the gate, or the lookup is a text search wearing a path.
+        let workflow = sidecar_raw(
+            "        default: \"studio-v1.0.0-alpha.8\"",
+            "      STUDIO_NOTAG: studio-v1.0.0-alpha.8",
+        )
+        .replace("      tag:", "      platform:");
+        let drift = check_pins(&workflow, "1.0.0-alpha.8");
+        assert_eq!(drift.len(), 2, "{drift:?}");
+        assert!(drift.iter().all(|d| matches!(d, PinDrift::Absent { .. })));
+    }
+
+    #[test]
+    fn a_fallback_over_another_input_is_not_the_pin() {
+        let workflow = sidecar_raw(
+            "        default: \"studio-v1.0.0-alpha.8\"",
+            "      STUDIO_TAG: ${{ inputs.platform || 'studio-v1.0.0-alpha.8' }}",
+        );
+        let drift = check_pins(&workflow, "1.0.0-alpha.8");
+        assert_eq!(drift.len(), 1, "{drift:?}");
+        let PinDrift::Unreadable { site, value, .. } = &drift[0] else {
+            panic!("expected an unreadable pin, got {drift:?}");
+        };
+        assert_eq!(*site, PinSite::ScheduledFallback);
+        assert!(drift[0].to_string().contains("not a pinned tag"), "{value}");
+    }
+
+    #[test]
+    fn an_unquoted_dispatch_default_is_not_the_pin() {
+        let workflow = sidecar_raw(
+            "        default: studio-v1.0.0-alpha.8",
+            "      STUDIO_TAG: ${{ inputs.tag || 'studio-v1.0.0-alpha.8' }}",
+        );
+        let drift = check_pins(&workflow, "1.0.0-alpha.8");
+        assert!(
+            matches!(
+                &drift[..],
+                [PinDrift::Unreadable {
+                    site: PinSite::DispatchDefault,
+                    ..
+                }]
+            ),
+            "{drift:?}"
+        );
+    }
+
+    #[test]
+    fn a_pin_from_another_release_line_does_not_answer() {
+        // The tag prefix is part of the identity: the terminal line's tag cannot
+        // satisfy this one, and `cargo xtask release` never compares across.
+        let workflow = sidecar("tui-v1.0.0-alpha.8", "tui-v1.0.0-alpha.8");
+        let drift = check_pins(&workflow, "1.0.0-alpha.8");
+        assert_eq!(drift.len(), 2, "{drift:?}");
+        assert!(drift.iter().all(|d| matches!(d, PinDrift::Stale { .. })));
+    }
+
+    #[test]
+    fn the_live_workflow_resolves_at_both_sites() {
+        let text = include_str!("../../.github/workflows/studio-live-published-sidecar.yml");
+        let lines: Vec<&str> = text.lines().collect();
+        let leaves = yaml_leaves(text);
+        for site in PIN_SITES {
+            let leaf = leaves
+                .iter()
+                .find(|leaf| path_matches(&leaf.path, site.pattern()))
+                .unwrap_or_else(|| panic!("{} is not a leaf path", site.label()));
+            // The failure names a line that actually carries the site, which is
+            // what makes a pinned-file report worth reading.
+            assert!(
+                lines[leaf.line - 1].contains(leaf.path.last().unwrap()),
+                "{} names line {}",
+                site.label(),
+                leaf.line
+            );
+        }
     }
 }
