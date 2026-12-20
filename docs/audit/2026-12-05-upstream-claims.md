@@ -216,7 +216,7 @@ let raw_err = format!("error: {err}");
 let (body, raw) = bound_plain_output(&raw_err);
 ```
 
-`blocked_message` matches only `BlockedError` (`Core/crates/tools/src/refusal.rs:132-136`). A non-zero
+`blocked_message` matches only `BlockedError` (`Core/crates/tools/src/refusal.rs:132-135`). A non-zero
 exit, spawn failure or timeout therefore reaches the model without the output the command
 produced. Only a test uses `bash_error` (`Core/crates/tools/tests/tool_bash_delete.rs:169`).
 

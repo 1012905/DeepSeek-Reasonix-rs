@@ -115,7 +115,7 @@ broadcaster,eventstream,sessions_list,refuse_common,auth,session_order,hub,hub_t
 - 位置：`Core/crates/assembly/src/host.rs:81-85`（用 `workspacelist::workspaces()` 取
   remembered 序列）。
 - 问题：host.md §6.1「the launch project wins, then the remembered order」；session
-  crate 已实现 `launch_workspaces()`（`Core/crates/session/src/workspacelist.rs:90-105`，
+  crate 已实现 `launch_workspaces()`（`Core/crates/state/src/workspacelist.rs:140-157`，
   profile-session 任务书第 1 条也点名）。
 - 偏差：assembly 却用了不提升 launch 的 `workspaces()`。HOST-025/026 尚未翻 done，
   故不算翻行偏差，但机器一旦接线即埋雷。
