@@ -5,19 +5,18 @@
     "complexity": 247,
     "css-important": 113,
     "css-size": 8696,
+    "dead-line-ref": 0,
     "doc-language": 0,
     "doc-owner": 0,
-    "doc-prose": 1289,
+    "doc-prose": 1007,
     "file-size": 486,
     "function-size": 863,
+    "instruction-budget": 0,
     "release-note": 0,
     "stray-file": 0,
     "wire-parity": 0
   },
   "files": {
-    "OPEN_QUESTIONS.md": {
-      "doc-prose": 3
-    },
     "AGENTS.md": {
       "doc-prose": 1
     },
@@ -81,6 +80,26 @@
     "Core/crates/tools/src/schema.rs": {
       "complexity": 1
     },
+    "GUI/desktop-tauri/src-tauri/src/browser/protocol.rs": {
+      "complexity": 2
+    },
+    "GUI/desktop-tauri/src/styles/LAYOUT.md": {
+      "doc-prose": 5
+    },
+    "GUI/desktop-tauri/src/styles/TOKENS.md": {
+      "doc-prose": 2
+    },
+    "GUI/desktop-tauri/src/styles/app.css": {
+      "css-important": 22,
+      "css-size": 5130
+    },
+    "GUI/desktop-tauri/src/styles/studio.css": {
+      "css-important": 91,
+      "css-size": 3566
+    },
+    "OPEN_QUESTIONS.md": {
+      "doc-prose": 3
+    },
     "docs/ACP.md": {
       "doc-prose": 1
     },
@@ -126,17 +145,11 @@
     "docs/contracts/config.md": {
       "doc-prose": 47
     },
-    "docs/contracts/ext.md": {
-      "doc-prose": 153
-    },
     "docs/contracts/host.md": {
       "doc-prose": 11
     },
     "docs/contracts/http.md": {
       "doc-prose": 31
-    },
-    "docs/contracts/mcp.md": {
-      "doc-prose": 129
     },
     "docs/contracts/paths.md": {
       "doc-prose": 18
@@ -173,23 +186,6 @@
     },
     "docs/parity/LEDGER.md": {
       "doc-prose": 7
-    },
-    "GUI/desktop-tauri/src-tauri/src/browser/protocol.rs": {
-      "complexity": 2
-    },
-    "GUI/desktop-tauri/src/styles/LAYOUT.md": {
-      "doc-prose": 5
-    },
-    "GUI/desktop-tauri/src/styles/TOKENS.md": {
-      "doc-prose": 2
-    },
-    "GUI/desktop-tauri/src/styles/app.css": {
-      "css-important": 22,
-      "css-size": 5130
-    },
-    "GUI/desktop-tauri/src/styles/studio.css": {
-      "css-important": 91,
-      "css-size": 3566
     },
     "workers/crash-report/src/index.ts": {
       "file-size": 486
