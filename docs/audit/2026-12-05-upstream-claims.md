@@ -48,7 +48,7 @@ baseline record; where they disagree with this table, the table wins.
 | Item | 0.9.0 | Current | Evidence |
 |---|---|---|---|
 | A reopen replays transcript | FAIL | **FIXED** | `Core/crates/session/src/hub/open.rs:211-217`; `Core/crates/session/tests/open.rs:1139` |
-| B1 failure output reaches the model | FAIL | **FIXED** (tool layer) | `bash.rs:132-157`; `execute.rs:523-534`; `tool_bash_failure.rs:41-143` |
+| B1 failure output reaches the model | FAIL | **FIXED** (tool layer) | `bash.rs:132-157`; `execute.rs:523-534`; `tool_bash_failure.rs:41-124` |
 | B2 120s default reaches bash | FAIL | **STILL FAIL** | resolver has no production caller; the bash tool is absent from the assembled registry (`tools/src/wiring.rs:113-131`) |
 | C1 codegraph cap at spawn | FAIL | **PARTIAL** | slot reserved before `spawn` (`stdio.rs:277-281`); crash-held slot untested |
 | C2 `spec.dir` containment | FAIL | **STILL FAIL** | lexical only (`stdio.rs:123-186`); a symlink inside the workspace escapes |

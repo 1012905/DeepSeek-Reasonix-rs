@@ -246,7 +246,7 @@ reviewed: 2026-12-15
   Vue 无此 `tabs` 来源，grep `kind:"browser"`/`pages` 于该文件为空）。浏览器视图在 Vue 走
   App/Pane 的停靠浏览器列（D6/D12），不进工作台标签条。因此即便接上 useTabNames，
   改名 UI 也永远没有 browser 标签可作用 —— 是死代码，不是缺口修复。
-  `.workbench-tab-in` 样式虽早已在 `studio.css:3583`，但无消费面。
+  `.workbench-tab-in` 样式虽早已在 `studio.css:3532`，但无消费面。
   同簇的 `BrowserTabMenu`/`tabMenu`（React :787）在 Vue 亦无。
 - **后果**：useTabNames.ts 保留孤儿（类型检查通过）。工作台标签不支持双击/F2 改名。
 - **裁决（D15，终态）**：浏览器在 Vue 走停靠浏览器列（D6/D12），**不进工作台标签条**，
