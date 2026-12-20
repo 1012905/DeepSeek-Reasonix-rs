@@ -55,6 +55,7 @@ of how a path is spelled.
 - `Core/crates/ext/src/mcp/**` — launcher locks, OAuth state, pinned artifacts.
 - `Core/crates/serve/src/**` — gate, device pairing, host routes, password mode.
 - `Core/crates/agent/src/approval/**` — approval orchestration.
+- `.github/workflows/**` — CI gates, required contexts, release legs.
 
 ## Workspace layout
 
