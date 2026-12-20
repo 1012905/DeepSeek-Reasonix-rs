@@ -184,6 +184,7 @@ These are the rules `cargo xtask lint` enforces. The recorded budgets live in
 | `css-size`, `css-important` | The recorded stylesheet budgets hold, and no `!important` declaration lands. |
 | `wire-parity` | Each declared kernel-to-desktop pair is compared both directions; a field one side sends and the other cannot read fails, and so does one it reads that nothing sends. |
 | `instruction-budget` | The root instruction file stays under its recorded byte budget, and `## Gates` and `## Sensitive areas` start above the byte the harness truncates at — a silently dropped tail is a false control. |
+| `dead-line-ref` | A Markdown `path:line` citation under a declared root names a tracked file and a line inside it — resolved through the file list, not the filesystem, since NTFS reads `core/` as `Core/`. Scope is the root prefix, never the wording; a live line proves the reference, not the claim made at it. |
 | `file-size`, `function-size`, `complexity`, `commented-code` | The size and complexity budgets recorded in the baseline. |
 
 ### Isolated dev environment

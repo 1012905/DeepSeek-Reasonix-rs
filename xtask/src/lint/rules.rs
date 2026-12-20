@@ -2,7 +2,7 @@
 //! kept rule-for-rule so a finding survives the move to this gate with the same
 //! file, line and weight.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -36,7 +36,9 @@ const TRANSLATED_DOCS: [&str; 3] = [
 ];
 
 pub fn collect(root: &Path) -> Result<Vec<Finding>, String> {
-    let files: Vec<String> = repo_files(root)?
+    let listed = repo_files(root)?;
+    let tracked: BTreeSet<String> = listed.iter().cloned().collect();
+    let files: Vec<String> = listed
         .into_iter()
         .filter(|rel| !is_foreign_tree(rel))
         .collect();
@@ -48,6 +50,7 @@ pub fn collect(root: &Path) -> Result<Vec<Finding>, String> {
     out.extend(check_codeowners(&files, owners.as_deref()));
     out.extend(check_docs(root, &files, owners.as_deref()));
     out.extend(check_instruction_files(root));
+    out.extend(check_dead_line_refs(root, &files, &tracked));
     out.extend(super::rust::check(&files, root));
     out.extend(check_wire_parity(root));
     Ok(out)
@@ -1086,9 +1089,365 @@ fn instruction_findings(rel: &str, bytes: &[u8]) -> Vec<Finding> {
     out
 }
 
+// ---- dead line refs ---------------------------------------------------------
+
+/// Citation namespaces owned by this repository. A root outside this set is
+/// out of scope by namespace, not by wording, so no phrase table can misfire;
+/// matching is ASCII-case blind because the drift hunted here is the
+/// wrong-case root itself.
+const DEAD_LINE_ROOTS: [&str; 9] = [
+    "Core/",
+    "GUI/",
+    "TUI/",
+    "apps/",
+    "scripts/",
+    "workers/",
+    "xtask/",
+    "docs/",
+    "release-notes/",
+];
+
+struct Citation {
+    path: String,
+    spec: String,
+    last: usize,
+    line: usize,
+}
+
+/// Characters that cannot sit inside a cited path. A backtick is not one of
+/// them: a citation wrapped in inline code is the normal spelling in prose.
+fn is_citation_stop(byte: u8) -> bool {
+    matches!(
+        byte,
+        b' ' | b'\t'
+            | b'\r'
+            | b'`'
+            | b'"'
+            | b'\''
+            | b'('
+            | b')'
+            | b'['
+            | b']'
+            | b'<'
+            | b'>'
+            | b','
+            | b';'
+            | b'|'
+            | b':'
+            | b'#'
+            | b'*'
+            | b'{'
+            | b'}'
+            | b'\\'
+    )
+}
+
+/// A root counts only at a token start: mid-path hits (a URL's `…/docs/…`, a
+/// nested `Core/apps/` under a longer path) are not citation spellings.
+fn starts_citation(bytes: &[u8], index: usize) -> bool {
+    match index.checked_sub(1).map(|prev| bytes[prev]) {
+        None => true,
+        Some(byte) => !(byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'/' | b'-')),
+    }
+}
+
+fn matches_root_ci(bytes: &[u8], index: usize, root: &str) -> bool {
+    let rest = &bytes[index..];
+    rest.len() >= root.len() && rest[..root.len()].eq_ignore_ascii_case(root.as_bytes())
+}
+
+/// The `path:line` / `path:line-line` citations on one prose line.
+fn line_citations(line: &str, number: usize) -> Vec<Citation> {
+    let bytes = line.as_bytes();
+    let mut out = Vec::new();
+    let mut index = 0;
+    while index < bytes.len() {
+        if !starts_citation(bytes, index) {
+            index += 1;
+            continue;
+        }
+        let Some(root) = DEAD_LINE_ROOTS
+            .iter()
+            .find(|r| matches_root_ci(bytes, index, r))
+        else {
+            index += 1;
+            continue;
+        };
+        let mut end = index + root.len();
+        while end < bytes.len() && !is_citation_stop(bytes[end]) {
+            end += 1;
+        }
+        if end >= bytes.len() || bytes[end] != b':' {
+            index = end.max(index + root.len());
+            continue;
+        }
+        let mut cursor = end + 1;
+        let (Some(first), after) = read_number(bytes, cursor) else {
+            index = cursor.max(index + root.len());
+            continue;
+        };
+        cursor = after;
+        let mut last = first;
+        if bytes.get(cursor) == Some(&b'-')
+            && let (Some(second), after) = read_number(bytes, cursor + 1)
+        {
+            if second < first {
+                cursor = after;
+                index = cursor;
+                continue;
+            }
+            last = second;
+            cursor = after;
+        }
+        // A path equal to its root (`Core/:12`) names nothing; malformed forms
+        // stay silent so the rule only ever reports citations it can read.
+        if end > index + root.len() {
+            out.push(Citation {
+                path: line[index..end].to_string(),
+                spec: line[end + 1..cursor].to_string(),
+                last,
+                line: number,
+            });
+        }
+        index = cursor;
+    }
+    out
+}
+
+fn read_number(bytes: &[u8], start: usize) -> (Option<usize>, usize) {
+    let mut cursor = start;
+    while cursor < bytes.len() && bytes[cursor].is_ascii_digit() {
+        cursor += 1;
+    }
+    if cursor == start {
+        return (None, start);
+    }
+    let text = std::str::from_utf8(&bytes[start..cursor]).unwrap_or("");
+    (text.parse::<usize>().ok(), cursor)
+}
+
+/// The whole check for one markdown file, resolved against the tracked list.
+/// Filesystem resolution is unusable here: `test -e core/crates/…` succeeds on
+/// NTFS, which would make the rule a permanent false green for the exact drift
+/// (#461) it exists to catch.
+fn dead_line_ref_findings(
+    rel: &str,
+    text: &str,
+    tracked: &BTreeSet<String>,
+    mut lines_of: impl FnMut(&str) -> Option<usize>,
+) -> Vec<Finding> {
+    let mut out = Vec::new();
+    let mut in_fence = false;
+    for (index, line) in text.lines().enumerate() {
+        // Fenced blocks carry command text and citation-format examples, not
+        // references to maintain; inline code is the normal prose spelling.
+        if line.trim_start().starts_with("```") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        for citation in line_citations(line, index + 1) {
+            let spelled = format!("{}:{}", citation.path, citation.spec);
+            if !tracked.contains(&citation.path) {
+                out.push(finding(
+                    rel,
+                    citation.line,
+                    "dead-line-ref",
+                    format!("citation {spelled} names a path absent from the tracked tree"),
+                    1,
+                ));
+                continue;
+            }
+            if let Some(total) = lines_of(&citation.path)
+                && citation.last > total
+            {
+                out.push(finding(
+                    rel,
+                    citation.line,
+                    "dead-line-ref",
+                    format!("citation {spelled} names a line past the end of a {total}-line file"),
+                    1,
+                ));
+            }
+        }
+    }
+    out
+}
+
+fn check_dead_line_refs(root: &Path, files: &[String], tracked: &BTreeSet<String>) -> Vec<Finding> {
+    let mut cache: BTreeMap<String, Option<usize>> = BTreeMap::new();
+    let mut out = Vec::new();
+    for rel in files {
+        if !rel.ends_with(".md")
+            || rel.starts_with("benchmarks/")
+            || has_skip_segment(rel)
+            || is_archived_note(rel)
+        {
+            continue;
+        }
+        let Ok(data) = fs::read_to_string(root.join(rel)) else {
+            continue;
+        };
+        let text = data.replace("\r\n", "\n");
+        let lines_of = |path: &str| -> Option<usize> {
+            if let Some(seen) = cache.get(path) {
+                return *seen;
+            }
+            let total = fs::read_to_string(root.join(path))
+                .ok()
+                .map(|d| count_lines(&d));
+            cache.insert(path.to_string(), total);
+            total
+        };
+        out.extend(dead_line_ref_findings(rel, &text, tracked, lines_of));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tracked(paths: &[&str]) -> BTreeSet<String> {
+        paths.iter().map(|p| p.to_string()).collect()
+    }
+
+    fn lines(map: &[(&str, usize)]) -> impl Fn(&str) -> Option<usize> {
+        let map: BTreeMap<String, usize> = map.iter().map(|(p, n)| (p.to_string(), *n)).collect();
+        move |path: &str| map.get(path).copied()
+    }
+
+    #[test]
+    fn a_citation_under_a_declared_root_that_resolves_is_clean() {
+        let set = tracked(&["Core/crates/serve/src/auth.rs"]);
+        let text = "the gate lives at `Core/crates/serve/src/auth.rs:40-60` today\n";
+        let findings = dead_line_ref_findings(
+            "docs/x.md",
+            text,
+            &set,
+            lines(&[("Core/crates/serve/src/auth.rs", 100)]),
+        );
+        assert!(findings.is_empty(), "{:?}", findings);
+    }
+
+    #[test]
+    fn a_dead_citation_is_named_with_its_location() {
+        let set = tracked(&["docs/README.md"]);
+        let text = "intro\nsee `Core/crates/gone/src/lib.rs:12` for the seam\n";
+        let findings = dead_line_ref_findings("docs/x.md", text, &set, lines(&[]));
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].rule, "dead-line-ref");
+        assert_eq!(findings[0].file, "docs/x.md");
+        assert_eq!(findings[0].line, 2);
+        assert!(
+            findings[0]
+                .message
+                .contains("Core/crates/gone/src/lib.rs:12")
+        );
+    }
+
+    #[test]
+    fn a_wrong_case_citation_fails_where_the_filesystem_would_pass_it() {
+        // The #461 regression: NTFS resolves `core/…` to `Core/…`, so only the
+        // case-sensitive tracked list can see the drift.
+        let set = tracked(&["Core/crates/serve/src/auth.rs"]);
+        let text = "`core/crates/serve/src/auth.rs:5` and `CORE/crates/serve/src/auth.rs:5`\n";
+        let findings = dead_line_ref_findings(
+            "docs/x.md",
+            text,
+            &set,
+            lines(&[("Core/crates/serve/src/auth.rs", 100)]),
+        );
+        assert_eq!(findings.len(), 2, "{:?}", findings);
+        assert!(
+            findings
+                .iter()
+                .all(|f| f.message.contains("absent from the tracked tree"))
+        );
+    }
+
+    #[test]
+    fn a_range_end_past_the_file_line_count_fails() {
+        let set = tracked(&["docs/GUIDE.md", "Core/x.rs"]);
+        let text =
+            "`Core/x.rs:8-14` is past EOF but `Core/x.rs:8-10` and `docs/GUIDE.md:90` are not\n";
+        let findings = dead_line_ref_findings(
+            "docs/x.md",
+            text,
+            &set,
+            lines(&[("Core/x.rs", 10), ("docs/GUIDE.md", 90)]),
+        );
+        assert_eq!(findings.len(), 1, "{:?}", findings);
+        assert!(findings[0].message.contains("past the end"));
+        assert!(findings[0].message.contains("10-line"));
+    }
+
+    #[test]
+    fn foreign_root_citations_are_not_evaluated() {
+        // The Go oracle and the retired Electron shell are named on purpose in
+        // the parity records; the declared root set, not the prose, excludes them.
+        let set = tracked(&["docs/x.md"]);
+        let text = "internal/foo.go:12, bar.go:3-9, App.tsx:409, chat_model.go:53-65, oauth_refresh.go:25-81\n";
+        let findings = dead_line_ref_findings("docs/x.md", text, &set, lines(&[]));
+        assert!(findings.is_empty(), "{:?}", findings);
+    }
+
+    #[test]
+    fn a_bare_basename_citation_is_never_resolved() {
+        // The rule never guesses a directory for an unrooted name.
+        let set = tracked(&["Core/crates/tools/src/router_tests.rs"]);
+        let text = "see `router_tests.rs:18` and `LEDGER.md:4`\n";
+        let findings = dead_line_ref_findings("docs/x.md", text, &set, lines(&[]));
+        assert!(findings.is_empty(), "{:?}", findings);
+    }
+
+    #[test]
+    fn a_citation_inside_a_fenced_block_is_not_a_citation() {
+        // Fenced blocks carry command text and format examples; the same dead
+        // path outside the fence must still fire.
+        let set = tracked(&[]);
+        let fenced = "```md\nexample: `Core/missing/x.rs:9`\n```\n";
+        assert!(dead_line_ref_findings("docs/x.md", fenced, &set, lines(&[])).is_empty());
+        let prose = "```md\ntext\n```\n`Core/missing/x.rs:9` outside\n";
+        assert_eq!(
+            dead_line_ref_findings("docs/x.md", prose, &set, lines(&[])).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn malformed_root_forms_do_not_fire() {
+        let set = tracked(&["docs/x.md"]);
+        let text = "the `Core/` root holds the kernel; `Core/:12` names nothing; \
+                    `docs/adr` is a directory; `docs/x.md:` has no line\n";
+        let findings = dead_line_ref_findings("docs/x.md", text, &set, lines(&[]));
+        assert!(findings.is_empty(), "{:?}", findings);
+    }
+
+    #[test]
+    fn a_root_inside_a_url_or_longer_path_is_not_a_citation() {
+        let set = tracked(&["docs/x.md"]);
+        let text = "https://github.com/1012905/DeepSeek-Reasonix-rs/blob/main/docs/dead/ref.rs:9 \
+                    and vendor/Core/dead.rs:3\n";
+        let findings = dead_line_ref_findings("docs/x.md", text, &set, lines(&[]));
+        assert!(findings.is_empty(), "{:?}", findings);
+    }
+
+    #[test]
+    fn an_inline_code_wrapped_citation_is_still_scanned() {
+        // Backticks are the normal prose spelling of a citation, not a fence.
+        let set = tracked(&[]);
+        let findings = dead_line_ref_findings(
+            "docs/x.md",
+            "the note (`GUI/desktop-tauri/src/dead.ts:409`) is dead\n",
+            &set,
+            lines(&[]),
+        );
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].line, 1);
+    }
 
     #[test]
     fn a_star_stays_within_a_segment_and_a_double_star_crosses() {
