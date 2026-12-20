@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-20T10:09:51Z",
+  "versions": [
+    {
+      "version": "v1.0.0-alpha.8",
+      "tag": "studio-v1.0.0-alpha.8",
+      "channel": "candidate",
+      "publishedAt": "2026-12-20T10:09:51Z",
+      "manifest": "https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-v1.0.0-alpha.8/latest.json",
+      "notes": "https://github.com/1012905/DeepSeek-Reasonix-rs/releases/download/studio-v1.0.0-alpha.8/notes.md"
+    }
+  ]
+}
