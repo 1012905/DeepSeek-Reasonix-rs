@@ -4,9 +4,9 @@
 
 use serde::Serialize;
 
+use crate::git::GIT_READ_TIMEOUT;
 use crate::git::repo::Repo;
 use crate::git::status::{parse_numstat_z, parse_porcelain_z};
-use crate::git::GIT_READ_TIMEOUT;
 use std::path::Path;
 use std::time::Instant;
 
@@ -98,7 +98,10 @@ fn branch_of(top: &Repo, deadline: Instant) -> (String, bool) {
     if let Some(name) = stdout(top, &["symbolic-ref", "--quiet", "HEAD"], deadline) {
         let name = name.trim().to_owned();
         if !name.is_empty() {
-            return (name.strip_prefix("refs/heads/").unwrap_or(&name).to_owned(), false);
+            return (
+                name.strip_prefix("refs/heads/").unwrap_or(&name).to_owned(),
+                false,
+            );
         }
     }
     if let Some(name) = stdout(top, &["rev-parse", "--short", "HEAD"], deadline) {

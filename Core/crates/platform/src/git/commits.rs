@@ -5,7 +5,9 @@
 use serde::Serialize;
 
 use crate::git::repo::{GitError, Repo};
-use crate::git::status::{MAX_DIFF_BYTES, Numstat, ReadError, parse_numstat_z, safe_rel, take_bytes};
+use crate::git::status::{
+    MAX_DIFF_BYTES, Numstat, ReadError, parse_numstat_z, safe_rel, take_bytes,
+};
 use crate::git::{DEV_NULL, GIT_READ_TIMEOUT};
 use std::time::Instant;
 
@@ -47,7 +49,9 @@ impl std::fmt::Display for CommitError {
         match self {
             CommitError::BadCommit => f.write_str("gitstatus: not a commit id"),
             CommitError::NoSuchCommit => f.write_str("gitstatus: no such commit"),
-            CommitError::PathOutsideTree => f.write_str("gitstatus: path is outside the working tree"),
+            CommitError::PathOutsideTree => {
+                f.write_str("gitstatus: path is outside the working tree")
+            }
             CommitError::Git(err) => write!(f, "gitstatus: resolve commit: {err}"),
         }
     }
@@ -85,10 +89,32 @@ pub fn commit_files(
     }
     let top = repo.top();
     let base = commit_base(repo, id, deadline)?;
-    let raw = read(&top, &["diff", "--no-color", "-M", "-z", "--name-status", &base, id, "--"], deadline)?;
+    let raw = read(
+        &top,
+        &[
+            "diff",
+            "--no-color",
+            "-M",
+            "-z",
+            "--name-status",
+            &base,
+            id,
+            "--",
+        ],
+        deadline,
+    )?;
     let counts = read(
         &top,
-        &["diff", "--no-color", "-M", "-z", "--numstat", &base, id, "--"],
+        &[
+            "diff",
+            "--no-color",
+            "-M",
+            "-z",
+            "--numstat",
+            &base,
+            id,
+            "--",
+        ],
         deadline,
     )
     .unwrap_or_default();
@@ -185,7 +211,10 @@ pub fn commit_base(repo: &Repo, id: &str, deadline: Instant) -> Result<String, C
     }
     let top = repo.top();
     let verify = format!("{id}^{{commit}}");
-    let out = top.run(&["rev-parse", "--verify", "--quiet", &verify], Some(deadline))?;
+    let out = top.run(
+        &["rev-parse", "--verify", "--quiet", &verify],
+        Some(deadline),
+    )?;
     if !out.ok() {
         // With --quiet git answers an id that names no commit with exit status 1
         // and nothing else; any other failure is git not working, which says

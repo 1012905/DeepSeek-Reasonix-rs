@@ -35,7 +35,9 @@ pub enum ReadError {
 impl std::fmt::Display for ReadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ReadError::PathOutsideTree => f.write_str("gitstatus: path is outside the working tree"),
+            ReadError::PathOutsideTree => {
+                f.write_str("gitstatus: path is outside the working tree")
+            }
             ReadError::Git(err) => write!(f, "gitstatus: {err}"),
         }
     }
@@ -289,7 +291,11 @@ fn root_spelled(text: &str) -> bool {
 fn clean_rel(text: &str) -> Option<String> {
     const UNIX_SEPS: &[char] = &['/'];
     const WINDOWS_SEPS: &[char] = &['/', '\\'];
-    let seps: &[char] = if cfg!(windows) { WINDOWS_SEPS } else { UNIX_SEPS };
+    let seps: &[char] = if cfg!(windows) {
+        WINDOWS_SEPS
+    } else {
+        UNIX_SEPS
+    };
     let mut parts: Vec<&str> = Vec::new();
     for part in text.split(seps) {
         match part {
@@ -330,7 +336,11 @@ pub fn safe_rel(rel: &str) -> Result<String, ReadError> {
 /// included with an unstaged one. Untracked files are diffed against the null
 /// device instead: they have nothing in HEAD, and that is the only way git
 /// prints them without first writing to the index.
-pub fn diff(repo: &Repo, path: &str, deadline: Option<Instant>) -> Result<(String, bool), ReadError> {
+pub fn diff(
+    repo: &Repo,
+    path: &str,
+    deadline: Option<Instant>,
+) -> Result<(String, bool), ReadError> {
     let deadline = deadline.unwrap_or_else(|| Instant::now() + GIT_READ_TIMEOUT);
     let rel = safe_rel(path)?;
     let mut text = String::new();

@@ -401,7 +401,9 @@ pub enum GitReadRefusal {
 impl fmt::Display for GitReadRefusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            GitReadRefusal::NotListed => f.write_str("that repository is not part of this workspace"),
+            GitReadRefusal::NotListed => {
+                f.write_str("that repository is not part of this workspace")
+            }
             GitReadRefusal::Unrooted => f.write_str("the workspace root names no folder"),
         }
     }

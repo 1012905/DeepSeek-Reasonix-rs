@@ -3,8 +3,8 @@
 
 use serde::Serialize;
 
-use crate::git::repo::{GitError, Repo};
 use crate::git::GIT_READ_TIMEOUT;
+use crate::git::repo::{GitError, Repo};
 use std::time::Instant;
 
 /// One local branch. `current` marks the branch HEAD names; a detached HEAD marks
