@@ -461,4 +461,73 @@ mod tests {
         let ids: Vec<String> = m.list().into_iter().map(|i| i.id).collect();
         assert_eq!(ids, vec![a.id().to_string(), b.id().to_string()]);
     }
+
+    fn echo_smoke_options() -> Options {
+        #[cfg(windows)]
+        let (shell, args) = (
+            "cmd.exe",
+            vec!["/C".into(), "echo reasonix-smoke-line".into()],
+        );
+        #[cfg(unix)]
+        let (shell, args) = (
+            "/bin/sh",
+            vec!["-c".into(), "echo reasonix-smoke-line".into()],
+        );
+        Options {
+            shell: shell.into(),
+            args,
+            name: "smoke".into(),
+            ..Default::default()
+        }
+    }
+
+    fn live_shell_options() -> Options {
+        #[cfg(windows)]
+        let (shell, args) = ("cmd.exe", vec!["/K".into(), "ver".into()]);
+        #[cfg(unix)]
+        let (shell, args) = ("/bin/sh", vec!["-c".into(), "sleep 30".into()]);
+        Options {
+            shell: shell.into(),
+            args,
+            name: "live".into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_real_shell_streams_through_the_ring_and_reports_its_code() {
+        let m = Manager::new();
+        let s = m.open(echo_smoke_options()).expect("real spawn");
+        assert!(
+            s.done_watch().wait_timeout(Duration::from_secs(30)),
+            "the real pump never finished: {:?}",
+            String::from_utf8_lossy(&s.subscribe().replay)
+        );
+        let sub = s.subscribe();
+        assert!(
+            String::from_utf8_lossy(&sub.replay).contains("reasonix-smoke-line"),
+            "the shell line never reached the ring: {:?}",
+            String::from_utf8_lossy(&sub.replay)
+        );
+        assert_eq!(s.info().exit_code, Some(0));
+        assert!(!s.info().running);
+    }
+
+    #[test]
+    fn closing_a_live_real_shell_ends_the_pump_promptly() {
+        let m = Manager::new();
+        let s = m.open(live_shell_options()).expect("real spawn");
+        let started = Instant::now();
+        m.close(s.id()).expect("close");
+        assert!(
+            s.done_watch().wait_timeout(Duration::from_secs(4)),
+            "the pump outlived the teardown budget"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(6),
+            "close blocked for {:?}",
+            started.elapsed()
+        );
+        assert!(!s.info().running);
+    }
 }
