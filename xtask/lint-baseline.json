@@ -3,8 +3,8 @@
     "codeowners": 0,
     "commented-code": 0,
     "complexity": 247,
-    "css-important": 116,
-    "css-size": 8697,
+    "css-important": 113,
+    "css-size": 8696,
     "doc-language": 0,
     "doc-owner": 0,
     "doc-prose": 1289,
@@ -188,8 +188,8 @@
       "css-size": 5130
     },
     "GUI/desktop-tauri/src/styles/studio.css": {
-      "css-important": 94,
-      "css-size": 3567
+      "css-important": 91,
+      "css-size": 3566
     },
     "workers/crash-report/src/index.ts": {
       "file-size": 486
