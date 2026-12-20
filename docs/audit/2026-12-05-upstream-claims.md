@@ -279,7 +279,7 @@ Status: **FIXED** for the ceiling; **PARTIAL** for the wording.
 `UNLIMITED_GOAL_TURNS = -1` (`Core/crates/session/src/goal/state.rs:39`), and `install_goal_locked`
 sets `turns_limit` to it (`Core/crates/session/src/goal/machine.rs:224`).
 
-`docs/contracts/session-format.md:2185` records that `budget_turns`, `budget_tokens`,
+`docs/contracts/session-format.md:2490` records that `budget_turns`, `budget_tokens`,
 `goal_run_budget`, `goal_stuck` and `no_progress` are "no longer enforced" and are cleared on
 restore. There is no 100-round stop to hit.
 
