@@ -2527,8 +2527,8 @@ mod tests {
     #[test]
     fn a_prefix_boundary_separates_remote_from_remotes() {
         // `/remotes` shares seven characters with `/remote`: one is a kernel
-        // family whose missing mount is real debt, the other is the host's relay
-        // surface, which no kernel router will ever answer.
+        // family whose missing mount is real debt, the other is the host relay
+        // surface the serve crate declares outside its own router.
         assert!(under_prefix("/remote/relay", "/remote"));
         assert!(under_prefix("/remote", "/remote"));
         assert!(!under_prefix("/remotes/wsl", "/remote"));
@@ -2571,9 +2571,9 @@ mod tests {
 
     #[test]
     fn the_relay_ports_are_declared_outside_the_kernel_on_the_real_tree() {
-        // The four host relay ports are driven live and can never be mounted, so
-        // they owe an explanation rather than a row of kernel debt. `/remotes/wsl`
-        // is the opposite case: unimplemented work that stays baselined as debt.
+        // Driven live and named outside the router by the serve crate itself, so
+        // they owe a declared category rather than a row of kernel debt.
+        // `/remotes/wsl` is the opposite case: Go answers it, this kernel does not.
         let root = repo_root();
         let prefixes = non_kernel_prefixes(&root).expect("the serve crate declares them");
         let outside = load_baseline(&root, NON_KERNEL_KEY);
