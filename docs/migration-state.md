@@ -493,13 +493,14 @@ $ grep -c '^  \["src/' src/orphan.test.ts                      # 81
   删 1 条（RuntimeReload.ts）。验证：vue-tsc 0；ext.reload 3/3；orphan 3/3；
   全套 **291 文件 / 2168 测试**；vite build 0。
 
-- **设置可发现性 parity 守卫已移植（不减债务，增验证）**。React
-  `settings-findability.test.ts` 用 `INTENTS`（自然语言查询 → 期望 anchor）断言 live
-  搜索 `searchSettings` 把目标设置放进前三结果、catalogue 含全部 anchor、无关词无命中、
-  多词收窄。忠实移植为 `ui/settings-findability.test.ts`（4 例），对 Vue live 搜索全绿——
-  证明 Vue 设置搜索与 React 可发现性契约行为一致。`settings-intents.ts` 是测试 oracle
-  （React 侧也仅被该测试导入），按 orphan 守卫口径测试导入不计可达，故与 `chart/fixtures.ts`
-  一样保留为测试_only 孤儿，不接线、不减债务。全套增至 **292 文件 / 2172 测试**。
+- **设置可发现性 parity 守卫已移植（不减债务，增验证）**。
+- React `settings-findability.test.ts` 用 `INTENTS`（自然语言查询 → 期望 anchor）断言 live 搜索
+  `searchSettings` 把目标设置放进前三结果、catalogue 含全部 anchor、无关词无命中、 多词收窄。
+- 忠实移植为 `ui/settings-findability.test.ts`（4 例），对 Vue live 搜索全绿—— 证明 Vue 设
+  置搜索与 React 可发现性契约行为一致。
+- `settings-intents.ts` 是测试 oracle （React 侧也仅被该测试导入），按 orphan 守卫口径测试
+  导入不计可达，故与 `chart/fixtures.ts` 一样保留为测试_only 孤儿，不接线、不减债务。
+- 全套增至 **292 文件 / 2172 测试**。
 
 - **远程感知 boot 根已接线（债务 100 → 98）**。React `main.tsx` 用 `RemoteAwareApp`
   包 `App`，叠加两类通知：托管页是旧 build 时的 stale-page 提示（info，刷新），以及

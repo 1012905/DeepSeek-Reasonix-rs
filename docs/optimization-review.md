@@ -90,14 +90,13 @@ broadcaster,eventstream,sessions_list,refuse_common,auth,session_order,hub,hub_t
 - 位置：`Core/crates/assembly/src/host.rs:195-215`（`clean_path` 按两种分隔符切开、
   一律以 `/` 重拼）、`Core/crates/assembly/src/host.rs:154-173`（`instance_id_for`
   对 `Sha256::digest(clean_path(&root))` 取前 8 字节）。
-- 问题：host.md §5.1 冻结身份为 `sha256(filepath.Clean(root))[:8]`。Go 的
-  `filepath.Clean` 在 Windows 产出反斜杠路径（如 `C:\Users\x`），而 Rust
-  `clean_path("C:\Users\x")` 产出 `C:/Users/x`——同一数据 home 的哈希输入不同，
-  产出的 `io.reasonix.studio.<16hex>` 与 Go host 对同一 home 的答案不一致。
-  该值是壳做 profile 目录与单实例锁 scoping 的键（host.md §7.4）：Go→Rust
-  切换时实例身份整体换值（窗口状态/锁作用域迁移一次），且当前工作树里 Go host
-  仍是 Tauri 壳的 sidecar（OPEN_QUESTIONS §1），两套二进制并存期间同一 home
-  会得到两个身份。
+- 问题：host.md §5.1 冻结身份为 `sha256(filepath.Clean(root))[:8]`。
+- Go 的 `filepath.Clean` 在 Windows 产出反斜杠路径（如 `C:\Users\x`），而 Rust
+  `clean_path("C:\Users\x")` 产出 `C:/Users/x`——同一数据 home 的哈希输入不同， 产出的
+  `io.reasonix.studio.<16hex>` 与 Go host 对同一 home 的答案不一致。
+- 该值是壳做 profile 目录与单实例锁 scoping 的键（host.md §7.4）：Go→Rust 切换时实例身份整
+  体换值（窗口状态/锁作用域迁移一次），且当前工作树里 Go host 仍是 Tauri 壳的 sidecar（
+  OPEN_QUESTIONS §1），两套二进制并存期间同一 home 会得到两个身份。
 - 证据：`clean_path` 的 `parts.join("/")`（host.rs:213）与
   `let absolute = path.starts_with('/')`（host.rs:196，对 `C:\…` 形状判为相对）；
   现有测试 `the_id_is_prefix_plus_eight_bytes_hex_and_stable_per_home` 用同一
@@ -232,13 +231,14 @@ gap 走 Event 序列化，字段集一致）。语义等价，仅提一句与契
 （main.rs 标 `#[allow(dead_code)]`）在本波次无运行时调用方——均为 contract.md §4
 冻结签名或后续波次锚位，保留合理；接线下一波次时注意别为「用上它」而制造调用。
 
-**伪优化专项核查（无发现，列出核查面）**：全部 10k 行 `#![forbid(unsafe_code)]`；
-无「为泛型而泛型」；无以 clone 掩盖所有权问题（`Bytes` 共享帧数据是真实共享而非
-掩盖）；锁均为 `std` Mutex 且临界区内无 await（broadcaster 双锁嵌套、`Notify`
-等待前先 `enable()` 防丢单，`Core/crates/serve/src/broadcaster.rs:505-528` 是教科书式
-写法）；所有队列有界（body 64KiB、回放 8MiB、每订阅者 4MiB、连接 mpsc 16、
-act 单 write）；emit 全程无 await、不阻塞（基准与测试双向钉住）；
-`constant_time_eq` 手写 XOR 折叠有长度无关测试钉住（gate.rs:260-269），无 unsafe。
+**伪优化专项核查（无发现，列出核查面）**：全部 10k 行 `#![forbid(unsafe_code)]`； 无「为泛
+型而泛型」； 无以 clone 掩盖所有权问题（`Bytes` 共享帧数据是真实共享而非 掩盖）； 锁均为
+`std` Mutex 且临界区内无 await（broadcaster 双锁嵌套、`Notify` 等待前先 `enable()` 防丢单
+，`Core/crates/serve/src/broadcaster.rs:505-528` 是教科书式 写法）； 所有队列有界（body
+64KiB、回放 8MiB、每订阅者 4MiB、连接 mpsc 16、 act 单 write）；
+
+emit 全程无 await、不阻塞（基准与测试双向钉住）； `constant_time_eq` 手写 XOR 折叠有长度无
+关测试钉住（gate.rs:260-269），无 unsafe。
 
 ## OPT 条目证据核对表
 

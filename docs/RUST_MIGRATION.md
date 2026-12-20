@@ -12,13 +12,14 @@ Vue + Tauri. It records the decisions the rewrite runs on and the layer mapping
 the port follows. It is not a schedule; the phases live in the task list, this
 file holds what must stay true while they execute.
 
-> **Implementation adopted (D14, 2026-11-18):** the concrete Rust kernel is
-> upstream B (Gitee `rikkarikka/reasonix-studio-rs`, M2), merged into `Core/crates/`
-> + `apps/` + `xtask/`. Its crate layout (`docs/adr/0001`) refines the mapping
-> below; its frozen wire contracts live in `docs/contracts` and its acceptance
-> ledger in `docs/parity/LEDGER.md`. The Go kernel stays the live backend until
-> parity sign-off (decision 5). The earlier A-lineage skeleton is superseded;
-> its `contract` eventwire/pricing golden slices are preserved in `Core/crates/contract`.
+> **Implementation adopted (D14, 2026-11-18):** the concrete Rust kernel is > upstream B
+(Gitee `rikkarikka/reasonix-studio-rs`, M2), merged into `Core/crates/` > + `apps/` +
+`xtask/`. Its crate layout (`docs/adr/0001`) refines the mapping > below.
+
+its frozen wire contracts live in `docs/contracts` and its acceptance > ledger in
+`docs/parity/LEDGER.md`. The Go kernel stays the live backend until > parity sign-off
+(decision 5). The earlier A-lineage skeleton is superseded. > its `contract`
+eventwire/pricing golden slices are preserved in `Core/crates/contract`.
 
 ## Decisions
 
@@ -179,11 +180,12 @@ Upstream B's crate layout (`docs/adr/0001`); `Core/crates/testkit` is test-only.
 | `desktop/electron` | `GUI/desktop-tauri` (Tauri 2, Rust) |
 | `desktop/frontend-next` | `GUI/desktop-tauri` (Vue 3) |
 
-Workspace-wide dependencies are pinned once in the root `Cargo.toml`: one
-edition (2024), one MSRV (1.99.1). The frozen contract inventory has entered
-product deps (`serde`, `serde_json`, `sha2`, `thiserror`, `chrono`,
-`encoding_rs`, `fs4`, `regex`, `getrandom`, `hostname`, `caseless`,
-`unicode-*`, `tracing`); the async/HTTP/SQLite stack (`tokio`, `axum`,
-`rusqlite`, `reqwest` with rustls) lands with the `serve` slice (M4), not yet.
-`core` imports no other crate; only frontends and hosts reach `session`; that
-is the Go layering carried over, held by `cargo xtask deps --check`.
+Workspace-wide dependencies are pinned once in the root `Cargo.toml`: one edition (2024),
+one MSRV (1.99.1). The frozen contract inventory has entered product deps (`serde`,
+`serde_json`, `sha2`, `thiserror`, `chrono`, `encoding_rs`, `fs4`, `regex`, `getrandom`,
+`hostname`, `caseless`, `unicode-*`, `tracing`).
+
+the async/HTTP/SQLite stack (`tokio`, `axum`, `rusqlite`, `reqwest` with rustls) lands
+with the `serve` slice (M4), not yet. `core` imports no other crate. only frontends and
+hosts reach `session`. that is the Go layering carried over, held by `cargo xtask deps
+--check`.

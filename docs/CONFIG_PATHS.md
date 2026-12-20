@@ -166,16 +166,16 @@ providers accidentally share `CUSTOM_API_KEY`, edit each provider's
 
 ### Custom provider endpoint URLs
 
-The desktop custom-provider form treats its **API address** as the exact request
-URL and stores it in `request_url`; Reasonix does not append or rewrite its path.
-Existing TOML entries are not reinterpreted: legacy `chat_url` keeps its former
-OpenAI-only behavior, while Anthropic and Responses continue deriving their path
-from `base_url` until the provider is explicitly saved in the current desktop UI.
-Saving an OpenAI-compatible provider mirrors the exact address into legacy
-`chat_url`, so previous releases continue using the same target. Previous
-releases cannot honor arbitrary Anthropic or Responses request paths.
-If model discovery needs a separate address, set `models_url`; otherwise Reasonix
-probes candidates derived from `base_url`.
+The desktop custom-provider form treats its **API address** as the exact request URL and
+stores it in `request_url`. Reasonix does not append or rewrite its path. Existing TOML
+entries are not reinterpreted: legacy `chat_url` keeps its former OpenAI-only behavior,
+while Anthropic and Responses continue deriving their path from `base_url` until the
+provider is explicitly saved in the current desktop UI.
+
+Saving an OpenAI-compatible provider mirrors the exact address into legacy `chat_url`, so
+previous releases continue using the same target. Previous releases cannot honor arbitrary
+Anthropic or Responses request paths. If model discovery needs a separate address, set
+`models_url`. otherwise Reasonix probes candidates derived from `base_url`.
 
 If a gateway requires vendor-specific top-level request body fields, set
 `extra_body`, for example `extra_body = { enable_thinking = true }`. These values
@@ -245,17 +245,18 @@ Rules:
 - Reasonix writes this file with restricted permissions where the OS supports
   them.
 
-For provider requests, Reasonix resolves only this global `.env`. Project `.env`
-files, home `.env` files, inherited shell environment variables, the old
-`credentials` file, and the OS keyring do not act as runtime provider-key
-fallbacks. Project `.env`, home `.env`, and inherited shell environment values
-are not imported into the global credentials file. The old `credentials` file
-and old keyring entries are read only as non-destructive migration sources when
-the new global `.env` is missing a key. Project `.env` files are still read as
-workspace-scoped, non-provider expansion sources for `${VAR}` references in
-MCP/plugin env, headers, URLs, commands, and args; those values are not written
-into the process environment, and Reasonix control variables such as
-`REASONIX_HOME`, `REASONIX_STATE_HOME`, and `XDG_CONFIG_HOME` are ignored there.
+- For provider requests, Reasonix resolves only this global `.env`.
+- Project `.env` files, home `.env` files, inherited shell environment variables, the old
+  `credentials` file, and the OS keyring do not act as runtime provider-key fallbacks.
+- Project `.env`, home `.env`, and inherited shell environment values are not imported
+  into the global credentials file.
+- The old `credentials` file and old keyring entries are read only as non-destructive
+  migration sources when the new global `.env` is missing a key.
+- Project `.env` files are still read as workspace-scoped, non-provider expansion sources
+  for `${VAR}` references in MCP/plugin env, headers, URLs, commands, and args.
+- those values are not written into the process environment, and Reasonix control
+  variables such as `REASONIX_HOME`, `REASONIX_STATE_HOME`, and `XDG_CONFIG_HOME` are
+  ignored there.
 
 Caches remain in the OS cache directory, for example
 `~/Library/Caches/reasonix` on macOS, `$XDG_CACHE_HOME/reasonix` or
@@ -316,13 +317,13 @@ copied into `<Reasonix home>/.env` only when that file does not already contain
 the same key. If the new global config already exists, it wins and legacy config
 files are only kept as compatibility fallbacks.
 
-Starting in **v1.9.1**, Reasonix also backfills MCP servers from known legacy
-paths, legacy `config.json`, desktop-registered projects, and restored tab
-projects into the global `<Reasonix home>/config.toml`. Existing global
-`[[plugins]]` entries win by name, so project or legacy entries never overwrite a
-server the user already configured globally. Source files are left untouched, and
-the backfill writes a one-time marker so a user-deleted global MCP server is not
-recreated repeatedly from an old project config.
+- Starting in **v1.9.1**, Reasonix also backfills MCP servers from known legacy paths,
+  legacy `config.json`, desktop-registered projects, and restored tab projects into the
+  global `<Reasonix home>/config.toml`.
+- Existing global `[[plugins]]` entries win by name, so project or legacy entries never
+  overwrite a server the user already configured globally.
+- Source files are left untouched, and the backfill writes a one-time marker so a
+  user-deleted global MCP server is not recreated repeatedly from an old project config.
 
 ## Manual Migration Rescue
 

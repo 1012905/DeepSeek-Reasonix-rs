@@ -514,34 +514,37 @@ Go SDK is retired, target the protocol directly):
   works as `default_model` (including on first boot) and in `/model`,
   Desktop, and ACP model switches.
 
-**Full trust.** A code extension runs outside the sandbox with the
-unfiltered inherited environment. It can read the full session and
-environment, bypass permissions, and operate the machine directly; a
-`permission.decision` "allow" from an extension overrides a host deny.
-Installing, updating, replacing, or `--link`ing a plugin with a `runtime`
-block *is* the authorization — there is no second confirmation prompt, and
-`--link` keeps trusting changed content automatically. The install preview,
-`reasonix plugin show`, capability diagnostics, and the Desktop installer
-therefore display a prominent `FULL TRUST` block with the runtime command,
-interceptors, replacement slots, and provider/UI capabilities. Review that
-block before installing, and only install runtimes you trust completely.
-Only plugins installed through the plugin flow can start a runtime; project
-configuration can never declare one.
+**Full trust.** A code extension runs outside the sandbox with the unfiltered inherited
+environment. It can read the full session and environment, bypass permissions, and operate
+the machine directly. a `permission.decision` "allow" from an extension overrides a host
+deny.
+
+Installing, updating, replacing, or `--link`ing a plugin with a `runtime` block *is* the
+authorization — there is no second confirmation prompt, and `--link` keeps trusting
+changed content automatically.
+
+The install preview, `reasonix plugin show`, capability diagnostics, and the Desktop
+installer therefore display a prominent `FULL TRUST` block with the runtime command,
+interceptors, replacement slots, and provider/UI capabilities. Review that block before
+installing, and only install runtimes you trust completely. Only plugins installed through
+the plugin flow can start a runtime. project configuration can never declare one.
 
 ## Codex & Claude Compatibility
 
-Reasonix also reads Codex plugin manifests at `.codex-plugin/plugin.json` and
-Claude plugin manifests at `.claude-plugin/plugin.json`. The install preview
-reports `full`, `partial`, or `none` compatibility, lists mapped capabilities,
-and identifies every skipped entry. A non-native package with no mapped
-capabilities is blocked instead of being recorded as an unusable installation.
-`full` means every declared capability in the manifest parsed and mapped to a
-Reasonix construct; it does not by itself guarantee every runtime decision an
-imported hook can make is honored. `PreToolUse`/`PermissionRequest` "deny" and
-`PermissionRequest` "allow" are implemented, but a hook's `updatedInput` or
-`PreToolUse`'s `ask`/`defer` decisions are chosen by the script's stdout at
-call time, not by anything in the manifest, so they can't be flagged during
-install; see the hook bullet below for what's implemented.
+Reasonix also reads Codex plugin manifests at `.codex-plugin/plugin.json` and Claude
+plugin manifests at `.claude-plugin/plugin.json`. The install preview reports `full`,
+`partial`, or `none` compatibility, lists mapped capabilities, and identifies every
+skipped entry.
+
+A non-native package with no mapped capabilities is blocked instead of being recorded as
+an unusable installation. `full` means every declared capability in the manifest parsed
+and mapped to a Reasonix construct.
+
+it does not by itself guarantee every runtime decision an imported hook can make is
+honored. `PreToolUse`/`PermissionRequest` "deny" and `PermissionRequest` "allow" are
+implemented, but a hook's `updatedInput` or `PreToolUse`'s `ask`/`defer` decisions are
+chosen by the script's stdout at call time, not by anything in the manifest, so they can't
+be flagged during install. see the hook bullet below for what's implemented.
 
 GitHub-hosted multi-plugin marketplaces with a
 `.claude-plugin/marketplace.json` can be installed from the repository root
@@ -579,26 +582,27 @@ Superpowers and Claude-style skill packs, Reasonix maps the following
 compatibility conventions. Native v2 manifests use only their explicit
 declarations and do not apply these fallbacks:
 
-- `skills` to Reasonix skill roots. A Claude manifest that declares no
-  `skills` field falls back to the conventional `skills/` (or `.claude/skills/`)
-  directory, matching Claude's own auto-discovery. Plugin skills are displayed
-  and invoked canonically as `/<plugin>:<skill>`. An unambiguous `/<skill>` is
-  still accepted as a hidden compatibility alias; project and user skills keep
-  their short names, while same-name skills from multiple plugins remain
-  independently addressable only by their qualified names. This user-facing
-  namespace does not change the bare skill identifiers in the model skill index
-  or the `run_skill` tool.
-- `commands/` (and `.claude/commands/`) to Reasonix custom slash commands: each
-  `<name>.md` prompt template is displayed and invoked canonically as
-  `/<plugin>:<name>`, with frontmatter `description` / `argument-hint` and
-  `$ARGUMENTS` / `$1..$N` substitution honored. An unambiguous `/<name>` remains
-  accepted as a hidden compatibility alias, but it is omitted from completion,
-  help, desktop menus, ACP command discovery, and the model-visible command
-  list. User- and project-authored commands own their short names, and no short
-  alias is created when multiple plugins export the same command name. An
-  explicit custom command can also occupy the qualified name; desktop plugin
-  details report that conflict. Native `reasonix-plugin.json` manifests can
-  declare the same thing explicitly with a `"commands"` path list.
+- `skills` to Reasonix skill roots. A Claude manifest that declares no `skills` field
+  falls back to the conventional `skills/` (or `.claude/skills/`) directory, matching
+  Claude's own auto-discovery. Plugin skills are displayed and invoked canonically as
+  `/<plugin>:<skill>`. An unambiguous `/<skill>` is still accepted as a hidden
+  compatibility alias.
+- project and user skills keep their short names, while same-name skills from multiple
+  plugins remain independently addressable only by their qualified names. This user-facing
+  namespace does not change the bare skill identifiers in the model skill index or the
+  `run_skill` tool.
+- `commands/` (and `.claude/commands/`) to Reasonix custom slash commands:
+  - each `<name>.md` prompt template is displayed and invoked canonically as
+    `/<plugin>:<name>`, with frontmatter `description` / `argument-hint` and `$ARGUMENTS`
+    / `$1..$N` substitution honored.
+  - An unambiguous `/<name>` remains accepted as a hidden compatibility alias, but it is
+    omitted from completion, help, desktop menus, ACP command discovery, and the
+    model-visible command list.
+  - User- and project-authored commands own their short names, and no short alias is
+    created when multiple plugins export the same command name.
+  - An explicit custom command can also occupy the qualified name.
+  - desktop plugin details report that conflict. Native `reasonix-plugin.json` manifests
+    can declare the same thing explicitly with a `"commands"` path list.
 - `agents/*.md` to manually invoked, plugin-owned subagent profiles. Claude
   model aliases inherit the active Reasonix model; inline `tools` lists map to
   Reasonix tool names, including wildcard MCP names such as `mcp__*__search`.

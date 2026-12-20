@@ -8,7 +8,7 @@
     "dead-line-ref": 0,
     "doc-language": 0,
     "doc-owner": 0,
-    "doc-prose": 637,
+    "doc-prose": 370,
     "file-size": 486,
     "function-size": 863,
     "instruction-budget": 0,
@@ -17,9 +17,6 @@
     "wire-parity": 0
   },
   "files": {
-    "AGENTS.md": {
-      "doc-prose": 1
-    },
     "Core/crates/cli/src/route/machine.rs": {
       "complexity": 16
     },
@@ -98,40 +95,16 @@
       "css-size": 3566
     },
     "OPEN_QUESTIONS.md": {
-      "doc-prose": 3
-    },
-    "docs/ACP.md": {
-      "doc-prose": 1
-    },
-    "docs/CLI.md": {
-      "doc-prose": 21
-    },
-    "docs/CLI.zh-CN.md": {
-      "doc-prose": 4
-    },
-    "docs/CONFIG_PATHS.md": {
-      "doc-prose": 10
-    },
-    "docs/EXTENSIONS.md": {
-      "doc-prose": 6
+      "doc-prose": 2
     },
     "docs/GUIDE.md": {
-      "doc-prose": 204
+      "doc-prose": 59
     },
     "docs/GUIDE.zh-CN.md": {
-      "doc-prose": 88
+      "doc-prose": 44
     },
     "docs/PLUGIN_PACKAGES.md": {
-      "doc-prose": 78
-    },
-    "docs/REASONING_PROVIDERS.md": {
-      "doc-prose": 8
-    },
-    "docs/RUST_MIGRATION.md": {
-      "doc-prose": 3
-    },
-    "docs/THEME_PACK.md": {
-      "doc-prose": 1
+      "doc-prose": 60
     },
     "docs/blockers.md": {
       "doc-prose": 20
@@ -146,13 +119,13 @@
       "doc-prose": 7
     },
     "docs/migration-report.md": {
-      "doc-prose": 2
+      "doc-prose": 1
     },
     "docs/migration-state.md": {
-      "doc-prose": 96
+      "doc-prose": 95
     },
     "docs/optimization-review.md": {
-      "doc-prose": 4
+      "doc-prose": 2
     },
     "docs/parity/LEDGER.md": {
       "doc-prose": 7
