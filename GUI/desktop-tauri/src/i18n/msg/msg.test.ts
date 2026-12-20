@@ -18,6 +18,48 @@ const TABLES = import.meta.glob(["./*.ts", "!./*.test.ts", "!./index.ts", "!./ty
 
 const HAN = /[一-鿿]/;
 const holes = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
+// ${NAME} is env-reference syntax the reader has to see, not a hole t() was
+// asked to fill.
+const fillable = (s: string) => [...s.matchAll(/(?<!\$)\{(\w+)\}/g)].map((m) => m[1]);
+
+/** The keys a t() call is handed with no values at all — one argument, so
+ *  nothing can fill a placeholder. A call whose values come from a spread or a
+ *  variable is not judged here; only an argument-free call prints the braces. */
+function bareIn(src: string): string[] {
+  const out: string[] = [];
+  const call = /\bt\(/g;
+  let m: RegExpExecArray | null;
+  while ((m = call.exec(src)) !== null) {
+    let i = m.index + m[0].length - 1;
+    let depth = 0;
+    let comma = false;
+    const top: string[] = [];
+    while (i < src.length) {
+      const c = src[i];
+      if (c === "(" || c === "[" || c === "{") depth++;
+      else if (c === ")" || c === "]" || c === "}") {
+        depth--;
+        if (depth === 0) break;
+      } else if (c === ",") {
+        if (depth === 1) comma = true;
+      } else if (c === '"' || c === "'") {
+        const quote = c;
+        let j = i + 1;
+        let text = "";
+        while (j < src.length && src[j] !== quote) {
+          if (src[j] === "\\") j++;
+          text += src[j];
+          j++;
+        }
+        if (depth === 1) top.push(text);
+        i = j;
+      }
+      i++;
+    }
+    if (!comma && top.length === 1) out.push(top[0]);
+  }
+  return out;
+}
 
 /** The string literals a t()/tx()/plural() call is keyed by: those at its own
  *  level, not ones nested in the values it fills in. */
@@ -54,6 +96,11 @@ function literalsIn(src: string): string[] {
 const asked = new Map<string, string>();
 for (const [file, body] of Object.entries(SOURCES)) for (const lit of literalsIn(body)) if (KEY.test(lit)) asked.set(lit, file);
 
+// Most wording is a fixed label handed to t() alone; the guard is only worth
+// anything if it is looking at those calls.
+const bare = new Map<string, string>();
+for (const [file, body] of Object.entries(SOURCES)) for (const lit of bareIn(body)) if (KEY.test(lit)) bare.set(lit, file);
+
 describe("the message tables", () => {
   it("name every message as area.meaning, in the table of its area", () => {
     const wrong = Object.entries(AREAS).flatMap(([area, table]) =>
@@ -73,6 +120,14 @@ describe("the message tables", () => {
   it("carry every key the interface asks for", () => {
     const missing = [...asked].filter(([key]) => !(key in MESSAGES)).map(([key, file]) => `${key} — ${file}`);
     expect(missing).toEqual([]);
+  });
+
+  // t() only substitutes values the call hands it, so a key with a placeholder
+  // asked for alone prints the braces on screen.
+  it("fill every placeholder a call names no value for", () => {
+    const standing = [...bare].flatMap(([key, file]) =>
+      fillable(MESSAGES[key]?.zh ?? "").map((hole) => `${key}: {${hole}} — ${file}`));
+    expect(standing).toEqual([]);
   });
 
   // A key may sit in a table the call site hands to t() later, so anywhere a
@@ -101,5 +156,6 @@ describe("the message tables", () => {
     expect(Object.keys(SOURCES).length).toBeGreaterThan(30);
     expect(Object.keys(TABLES).length).toBe(Object.keys(AREAS).length);
     expect(REFERENCE.length).toBeGreaterThan(0);
+    expect(bare.size).toBeGreaterThan(1000);
   });
 });
