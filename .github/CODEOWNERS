@@ -2,8 +2,9 @@
 #
 # Each rule lists exactly two owners: primary first, backup second.
 # GitHub requests review from both. The last matching rule wins.
-# repolint (codeowners, doc-owner) fails a rule for a missing path, a rule
-# without a backup, and a document header that names different owners.
+# `cargo xtask lint` (codeowners, doc-owner) fails a rule for a path that
+# matches no file, a rule without a backup, and a document header that names
+# different owners.
 
 # Default: kernel, Studio shell, tooling, standing instructions.
 *                                         @esengine @SivanCola
@@ -12,7 +13,7 @@
 /docs/                                    @SivanCola @esengine
 # Relocated sample plugin kits retain their original example ownership.
 /docs/examples/plugins/                   @esengine @SivanCola
-/docs/THEME_AUTHOR_GUIDE.md                @esengine @SivanCola
+/docs/THEME_AUTHOR_GUIDE.md               @esengine @SivanCola
 /README.md                                @SivanCola @esengine
 /README.zh-CN.md                          @SivanCola @esengine
 /SECURITY.md                              @SivanCola @esengine
@@ -32,9 +33,9 @@
 /docs/design/                             @esengine @SivanCola
 /release-notes/                           @esengine @SivanCola
 
-# Roots the product-tree restructure left in place (docs/adr/0002). Each rule
-# carries the pair the documents already inside that root name, so no root is
-# owned by the default rule alone.
+# Roots the restructure left in place (docs/adr/0002): each carries the pair the
+# documents inside it name, so no root is owned by the default rule alone.
+# `.migration-backup/` is a transient snapshot and keeps the default rule.
 /.cargo/                                  @esengine @SivanCola
 /.githooks/                               @esengine @SivanCola
 /.github/                                 @esengine @SivanCola
@@ -54,10 +55,55 @@
 /scripts/verify-windows-package.ps1       @esengine @SivanCola
 /scripts/windows-signing-lib.ps1          @esengine @SivanCola
 
-# Product trees (docs/adr/0002). They carry the default pair for now: the move
-# named the trees, it did not decide who answers for each one.
-# `/TUI/` carries a trailing slash since ADR 0003: the path is a directory
-# holding a vendored distribution, no longer a submodule gitlink.
+# Product trees (docs/adr/0002, ADR 0005 for the casing). Every dependency root
+# inside them is named below, so a renamed crate fails `codeowners`. `/TUI/`
+# keeps a trailing slash: the path holds a vendored distribution (ADR 0003).
 /Core/                                    @esengine @SivanCola
 /GUI/                                     @esengine @SivanCola
 /TUI/                                     @esengine @SivanCola
+
+# Kernel crates and the shipped binaries (AGENTS.md §Workspace layout). The two
+# crates the last section declares sensitive are not repeated here, so no rule
+# is shadowed by one that only restates a pair.
+/Core/apps/reasonix/                      @esengine @SivanCola
+/Core/crates/acp/                         @esengine @SivanCola
+/Core/crates/agent/                       @esengine @SivanCola
+/Core/crates/assembly/                    @esengine @SivanCola
+/Core/crates/cli/                         @esengine @SivanCola
+/Core/crates/config/                      @esengine @SivanCola
+/Core/crates/contract/                    @esengine @SivanCola
+/Core/crates/core/                        @esengine @SivanCola
+/Core/crates/ext/                         @esengine @SivanCola
+/Core/crates/provider/                    @esengine @SivanCola
+/Core/crates/session/                     @esengine @SivanCola
+/Core/crates/state/                       @esengine @SivanCola
+/Core/crates/testkit/                     @esengine @SivanCola
+/Core/crates/tools/                       @esengine @SivanCola
+/Core/crates/tui/                         @esengine @SivanCola
+
+# Studio shell and host: own npm and Cargo roots, plus the bootstrap that runs
+# before them. `GUI/desktop-tauri` is the SPA, `src-tauri` the shell binary.
+/GUI/apps/reasonix-studio-bootstrap/      @esengine @SivanCola
+/GUI/apps/reasonix-studio-host/           @esengine @SivanCola
+/GUI/desktop-tauri/                       @esengine @SivanCola
+/GUI/desktop-tauri/src-tauri/             @esengine @SivanCola
+
+# Packaged, hosted and conformance roots that answer beside the kernel.
+/npm/reasonix/                            @esengine @SivanCola
+/integrations/dsh-plugin/                 @esengine @SivanCola
+/tests/acp-conformance/                   @esengine @SivanCola
+/tests/dsh-plugin/                        @esengine @SivanCola
+/workers/accounts/                        @esengine @SivanCola
+/workers/crash-report/                    @esengine @SivanCola
+/workers/forum/                           @esengine @SivanCola
+/workers/remote/                          @esengine @SivanCola
+
+# Sensitive areas (AGENTS.md §Sensitive areas): a change here is a hole in a
+# boundary, so the account holding write access to this repository is primary
+# and the pair above is backup. These paths hold no header-bearing document.
+/.github/workflows/**                     @1012905 @esengine
+/Core/crates/agent/src/approval/**        @1012905 @esengine
+/Core/crates/ext/src/mcp/**               @1012905 @esengine
+/Core/crates/platform/**                  @1012905 @esengine
+/Core/crates/safety/**                    @1012905 @esengine
+/Core/crates/serve/src/**                 @1012905 @esengine
