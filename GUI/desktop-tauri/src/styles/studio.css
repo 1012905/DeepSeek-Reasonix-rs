@@ -356,12 +356,11 @@ body { background: var(--page); }
   --w-read: var(--w-reg);
 }
 
-body { background: var(--page) !important; }
 :root[data-bg] .app,
 :root[data-sky] .app { background: transparent !important; }
 
 .app {
-  --side-open: 308px !important;
+  --side-open: 308px;
   --chrome-h: 54px;
   background: var(--page) !important;
 }
@@ -1290,7 +1289,7 @@ body { background: var(--page) !important; }
   }
 
 /* The same component geometry in light mode; only the material changes. */
-.flow-edge { display: none !important; }
+.flow-edge { display: none; }
 :root[data-theme="light"] .rail { background: var(--page) !important; border-color: var(--border); }
 :root[data-theme="light"] .main,
 :root[data-theme="light"] .panes,
