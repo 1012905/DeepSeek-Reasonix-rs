@@ -7,7 +7,7 @@ reviewed: 2026-12-20
 
 # Reasonix TUI — how to run it / 怎么运行
 
-Extract this whole archive somewhere and run the `agent-tui` binary from inside
+Extract this whole archive somewhere and run the `rikka-tui` binary from inside
 that directory. The binary is not standalone: the launch profiles shipped in
 `startup.toml` name every adapter payload as `${RIKKA_TUI_EXE_DIR}/adapters/...`,
 and that variable is always the directory holding the running executable.
@@ -25,18 +25,23 @@ matching the build you hold.
 
 ## What you type
 
-Four names are in play and only one of them goes at the prompt: the release line
-is Reasonix TUI, the archive is `ReasonixTUI-*`, the upstream project this
-frontend came from is `rikka-tui`, and the binary you run is `agent-tui`
-(`agent-tui.exe` on Windows). Type `agent-tui`. Of the others, only the
-`RIKKA_TUI_*` environment variables below are yours to set. The gap between the
-brand and the name at the prompt is open work, tracked in #480.
+Three names are in play and only one of them goes at the prompt: the release line
+is Reasonix TUI, the archive is `RikkaTUI-*`, and the binary you run is
+`rikka-tui` (`rikka-tui.exe` on Windows), which is the upstream project's name.
+Type `rikka-tui`. Of the others, only the `RIKKA_TUI_*` environment variables
+below are yours to set.
+
+The rename covers the archive, not the program's self-naming: `--version` and
+`--help` still print `agent-tui`, and config and data still live under
+`%APPDATA%\agent-tui`. `TUI/rikka/` is a verbatim upstream import, so those
+strings move only upstream, and moving the data root is a migration of your own
+state rather than a packaging change (#480).
 
 ## Layout after extraction
 
 | Path | What it is |
 | --- | --- |
-| `agent-tui[.exe]` | the terminal frontend |
+| `rikka-tui[.exe]` | the terminal frontend |
 | `startup.toml` | the launch profiles `/kernel` picks from |
 | `adapters/acp2rsjp/acp2rsjp[.exe]` | ACP-to-profile bridge |
 | `adapters/acp2rsjp/profiles/*.toml` | one profile per ACP agent |
@@ -48,50 +53,51 @@ brand and the name at the prompt is open work, tracked in #480.
 
 ```powershell
 cd $env:USERPROFILE\Downloads
-$zip = "ReasonixTUI-<version>-x86_64-pc-windows-msvc.zip"
+$zip = "RikkaTUI-<version>-x86_64-pc-windows-msvc.zip"
 $h = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
 $want = (Get-Content "$zip.sha256").Split(" ")[0]
 if ($h -eq $want) { "sha256 ok" } else { throw "sha256 mismatch: $h != $want" }
-Expand-Archive $zip -DestinationPath "$env:LOCALAPPDATA\Programs\ReasonixTUI"
-& "$env:LOCALAPPDATA\Programs\ReasonixTUI\agent-tui.exe" --version
+Expand-Archive $zip -DestinationPath "$env:LOCALAPPDATA\Programs\RikkaTUI"
+& "$env:LOCALAPPDATA\Programs\RikkaTUI\rikka-tui.exe" --version
 ```
 
 Then start it from that directory:
 
 ```powershell
-cd "$env:LOCALAPPDATA\Programs\ReasonixTUI"
-.\agent-tui.exe
+cd "$env:LOCALAPPDATA\Programs\RikkaTUI"
+.\rikka-tui.exe
 ```
 
 ## Linux
 
 ```bash
 cd ~/Downloads
-a=ReasonixTUI-<version>-x86_64-unknown-linux-gnu.tar.gz
+a=RikkaTUI-<version>-x86_64-unknown-linux-gnu.tar.gz
 sha256sum -c "$a.sha256"        # must print "<archive>: OK"
-mkdir -p ~/.local/share/ReasonixTUI
-tar -xzf "$a" -C ~/.local/share/ReasonixTUI
-cd ~/.local/share/ReasonixTUI
-./agent-tui --version && ./agent-tui
+mkdir -p ~/.local/share/RikkaTUI
+tar -xzf "$a" -C ~/.local/share/RikkaTUI
+cd ~/.local/share/RikkaTUI
+./rikka-tui --version && ./rikka-tui
 ```
 
 ## First run, and what correct looks like
 
-- `agent-tui --version` prints two lines: `agent-tui <version>` and
-  `protocol <major>`. The version equals the release tag without `tui-v`.
-- `agent-tui --smoke` prints `smoke ok`. It is headless and needs no model, no
+- `rikka-tui --version` prints two lines: `agent-tui <version>` and
+  `protocol <major>`. The version equals the release tag without `tui-v`; the
+  first word is the name the imported tree gives itself, not the file you ran.
+- `rikka-tui --smoke` prints `smoke ok`. It is headless and needs no model, no
   API key and no adapter process.
-- Plain `agent-tui` opens the kernel picker, not a session. There is no built-in
+- Plain `rikka-tui` opens the kernel picker, not a session. There is no built-in
   adapter: `adapter.command` has no default, so when no `--adapter` flag or
   configured command is given the front end renders the startup-group list and
   restarts itself into the group you confirm. Start a group directly with
-  `agent-tui --kernel reasonix` or `agent-tui --kernel acp-opencode`. Only
+  `rikka-tui --kernel reasonix` or `rikka-tui --kernel acp-opencode`. Only
   `--adapter <program>` or a configured `adapter.command` skips the picker and
   launches that process.
 - `/kernel` inside the UI opens the same list, and it is only a command while a
   startup file has groups. `--kernel <id>` names a group from `startup.toml`; an
   unknown id is refused and lists the available ones. With no startup file and no
-  configured adapter, `agent-tui` prints its usage and exits.
+  configured adapter, `rikka-tui` prints its usage and exits.
 
 ## Config, data and logs
 
@@ -132,7 +138,7 @@ file. The host ships with the desktop line's installer, not with this archive, s
 the shipped group only starts when that name happens to resolve relative to the
 directory you launched from.
 
-To use it reliably, copy the host beside `agent-tui` and write your own group.
+To use it reliably, copy the host beside `rikka-tui` and write your own group.
 The value is opened as given, so name the file your platform calls it:
 `reasonix-studio-host.exe` on Windows, `reasonix-studio-host` on Linux.
 

@@ -40,7 +40,7 @@ def main() -> int:
     if family not in ADAPTERS:
         return fail(f"unknown target family: {family}")
     names = list_entries(archive)
-    binary = "agent-tui.exe" if family == "windows" else "agent-tui"
+    binary = "rikka-tui.exe" if family == "windows" else "rikka-tui"
     wanted = [binary, *ROOT_FILES, *ADAPTERS[family]]
     missing = [name for name in wanted if name not in names]
     if missing:

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -17,10 +17,14 @@ const listing = (archive) =>
     ? execFileSync("unzip", ["-Z1", posix(archive)], { encoding: "utf8" })
     : execFileSync("tar", ["tzf", posix(archive)], { encoding: "utf8" });
 const V = "1.0.0-alpha.1";
-// The exact archive stems release-tui.yml globs for, plus its sidecar.
 const TARGETS = new Map([["x86_64-pc-windows-msvc", "zip"], ["x86_64-unknown-linux-gnu", "tar.gz"]]);
+// The two names tui-dist.py emits, and which one a caller sees: the archive stem
+// is what release-tui.yml globs, the binary is what sits at the archive root.
+const stem = (target, ext) => `RikkaTUI-${V}-${target}.${ext}`;
+const binary = (target) => (target.includes("windows") ? "rikka-tui.exe" : "rikka-tui");
 // A built tree as the release job leaves it: binaries under each cargo target dir,
 // `profiles` only under the adapter's source, npm adapter output installed.
+// The cargo output keeps the crate's name `agent-tui`; the archive does not.
 const SOURCE = ["TUI/rikka/LICENSE", "TUI/rikka/THIRD_PARTY_LICENSES.md", "TUI/rikka/startup.toml",
   "docs/TUI_QUICKSTART.md",
   "TUI/rikka/adapters/acp2rsjp/profiles/default.json", "TUI/rikka/adapters/opencode-adapter/package.json",
@@ -37,8 +41,10 @@ test("tui-dist packages both release targets with the names and sidecar the work
     for (const [target, ext] of TARGETS) {
       const run = spawnSync("python3", [script, "--target", target, "--version", V, "--out", out], { cwd: root, encoding: "utf8" });
       assert.equal(run.status, 0, `${target}: ${run.stderr}`);
-      const name = `ReasonixTUI-${V}-${target}.${ext}`;
-      assert.ok(readFileSync(path.join(out, name)).length > 0, name);
+      const name = stem(target, ext);
+      const written = path.join(out, name);
+      assert.ok(existsSync(written), `tui-dist wrote no ${name}; dist holds ${readdirSync(out).join(" ")}`);
+      assert.ok(readFileSync(written).length > 0, name);
       assert.match(readFileSync(path.join(out, `${name}.sha256`), "utf8"), new RegExp(`^[0-9a-f]{64} {2}${name}\\n$`));
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
@@ -60,9 +66,12 @@ test("both archives carry the usage file at their root", () => {
     for (const [target, ext] of TARGETS) {
       const run = spawnSync("python3", [script, "--target", target, "--version", V, "--out", out], { cwd: root, encoding: "utf8" });
       assert.equal(run.status, 0, `${target}: ${run.stderr}`);
-      const archive = path.join(out, `ReasonixTUI-${V}-${target}.${ext}`);
+      const archive = path.join(out, stem(target, ext));
       const names = listing(archive).split("\n").filter(Boolean).map((n) => n.replace(/\/$/, ""));
       assert.ok(names.includes("TUI_QUICKSTART.md"), `${target}: root holds ${names.join(" ")}`);
+      assert.ok(names.includes(binary(target)), `${target}: root holds no ${binary(target)}: ${names.join(" ")}`);
+      assert.ok(!names.includes(target.includes("windows") ? "agent-tui.exe" : "agent-tui"),
+        `${target}: the crate's build name shipped instead of the product's`);
       assert.ok(!names.some((n) => n.startsWith("TUI/")), `${target}: no mirrored-tree path leaked in`);
     }
     // The repo's own copy is what CI stages, and it has to document launching.
@@ -82,11 +91,11 @@ test("the archive-content checker passes on what tui-dist actually writes", () =
     for (const [target, ext] of TARGETS) {
       const fam = target.includes("windows") ? "windows" : "linux";
       assert.equal(spawnSync("python3", [script, "--target", target, "--version", V, "--out", "dist"], { cwd: root, encoding: "utf8" }).status, 0, `${fam}: staging`);
-      const good = spawnSync("python3", [check, `dist/ReasonixTUI-${V}-${target}.${ext}`, fam], { cwd: root, encoding: "utf8" });
+      const good = spawnSync("python3", [check, `dist/${stem(target, ext)}`, fam], { cwd: root, encoding: "utf8" });
       assert.equal(good.status, 0, `${fam}: ${good.stderr}`);
       // The other family's names must not pass: an exe-only expectation would hide
       // a target mix-up in the matrix.
-      const wrong = spawnSync("python3", [check, `dist/ReasonixTUI-${V}-${target}.${ext}`, fam === "windows" ? "linux" : "windows"], { cwd: root, encoding: "utf8" });
+      const wrong = spawnSync("python3", [check, `dist/${stem(target, ext)}`, fam === "windows" ? "linux" : "windows"], { cwd: root, encoding: "utf8" });
       assert.notEqual(wrong.status, 0, `${fam}: accepted the other family's layout`);
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
