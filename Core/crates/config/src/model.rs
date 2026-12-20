@@ -27,7 +27,7 @@ use crate::peers::PeersSection;
 use crate::plugin::PluginEntry;
 use crate::progress_watch::ProgressWatchSection;
 use crate::provider::ProviderEntry;
-use crate::remote::RemoteSection;
+use crate::remote::RemoteBook;
 use crate::sandbox::{PermissionsSection, SandboxSection};
 use crate::secrets::SecretsSection;
 use crate::serve::ServeSection;
@@ -102,7 +102,7 @@ pub struct Config {
     pub browser: BrowserSection,
     pub attachments: AttachmentsSection,
     pub environment: EnvironmentSection,
-    pub remote: RemoteSection,
+    pub remote: RemoteBook,
     pub peers: PeersSection,
     pub observability: ObservabilitySection,
     pub mods: ModsSection,
@@ -195,7 +195,7 @@ impl Config {
             browser: BrowserSection::default(),
             attachments: AttachmentsSection::default(),
             environment: EnvironmentSection::default(),
-            remote: RemoteSection::default(),
+            remote: RemoteBook::default(),
             peers: PeersSection::default(),
             observability: ObservabilitySection::default(),
             mods: ModsSection::default(),
