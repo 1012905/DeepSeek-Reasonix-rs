@@ -350,9 +350,9 @@ reviewed: 2026-12-15
 
 ### B18 —— 待办队列没有生产派发接缝（入队的后续不会自己走）
 
-- **证据（2026-12-18，origin/main）**：`core/crates/session/src/turns.rs:962`
+- **证据（2026-12-18，origin/main）**：`Core/crates/session/src/turns.rs:962`
   `dispatch_next_inbox_item` 与 `:1008` `ack_active_inbox_items` 在 `core/crates` 里的调用者只有
-  `core/crates/session/tests/inbox_runner.rs`；`InboxTurnRunner`（`core/crates/session/src/seams.rs:63`）
+  `core/crates/session/tests/inbox_runner.rs`；`InboxTurnRunner`（`Core/crates/session/src/seams.rs:63`）
   没有任何生产实现。
   - 入队、清单、编辑、重排、放行、撤回这些动词都挂上了
     （`core/crates/serve/src/inbox.rs`，计入 `route_census.rs` 的 inbox 族），但一条已排队的后续
@@ -370,9 +370,9 @@ reviewed: 2026-12-15
 - **证据（2026-12-18，origin/main）**：`/terminals`、`/workspace/files`、`/notifications`、`/market/packages`、
   `/roles/overrides`、`/storage/move`、`/schedules/result`、`/update/apply`
   在 `core/crates` 里没有已挂载的同名路由。（`/hooks/dry-run` 一度列在本条里，实测
-  `core/crates/serve/src/hook_routes.rs:105` 已挂载，剔除。）判定依据是挂载点：
+  `Core/crates/serve/src/hook_routes.rs:105` 已挂载，剔除。）判定依据是挂载点：
   `route_census.rs` 按条目记录（origin/main 实测 149 条 `family:` 条目），不是按族冻结的名单。
-  - 外壳侧：`gui/desktop-tauri/src/port/sse_terminal.ts:9`、`src/port/sse.ts:466`、
+  - 外壳侧：`GUI/desktop-tauri/src/port/sse_terminal.ts:9`、`src/port/sse.ts:466`、
     `src/port/sse.ts:342` 等。未挂载路径由 axum 兜底回普通 404（无 machine code），
     所以 `src/ui/useGitRepos.ts:20` 的 `noRoute` 能认出「没有这条路由」，但只有六处端口真的用了它。
 - **影响**：终端页 `src/ui/useTerminalTabs.ts:49` 与 `:56` 的失败分支是空的 `() => {}`，
@@ -386,8 +386,8 @@ reviewed: 2026-12-15
 
 ### B20 —— 网络面板：URL 内嵌凭证回写会把掩码存成密码
 
-- **证据（2026-12-18）**：读侧投影统一掩码（`core/crates/config/src/network.rs:771`
-  `url: redact_proxy_url(&self.network.proxy_url)`），写侧 `core/crates/serve/src/network.rs:69`
+- **证据（2026-12-18）**：读侧投影统一掩码（`Core/crates/config/src/network.rs:771`
+  `url: redact_proxy_url(&self.network.proxy_url)`），写侧 `Core/crates/serve/src/network.rs:69`
   把 `NetworkSettings` flatten 收进来，`apply_network_input` 对独立的 `password` 臂有三态处理
   （空=保留、给值=替换、`clear_password`=清除），但 `proxy_url: input.url.clone()` 是原样落盘。
   把 GET 的投影直接 POST 回去时，`http://user:••••@host` 这种写法里的凭证会被字面量覆盖。
@@ -398,7 +398,7 @@ reviewed: 2026-12-15
 
 ### B21 —— 配对设备可写网络面板：授权表里根本没有 `/network`
 
-- **证据（2026-12-18，origin/main）**：`core/crates/serve/src/reach.rs:465` `device_refusal` 只拒
+- **证据（2026-12-18，origin/main）**：`Core/crates/serve/src/reach.rs:465` `device_refusal` 只拒
   `host_only_route` 表内的路由，而 `core/crates/serve/src/host_grants.rs` 的 16 条受管路由里没有
   `/network`；同文件 `:815` 的测试 `the_network_pane_stays_on_the_kernel_mux` 明确断言
   `GET /network` 与 `POST /network` 既不在 HOST_ONLY 也不在 WINDOW 表里。

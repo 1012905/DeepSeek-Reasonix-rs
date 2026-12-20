@@ -52,8 +52,8 @@ broadcaster,eventstream,sessions_list,refuse_common,auth,session_order,hub,hub_t
 
 **M-1　`GET /sessions` 注册在 hub 层，无 runtime 时答 200 `[]`，Go 答 503 `hub.no_runtime_open`**
 
-- 位置：`core/crates/serve/src/router.rs:109-112`（注册）、`core/crates/serve/src/router.rs:268-277`
-  （`get_sessions`）、`core/crates/serve/src/router.rs:686-700`（钉住该行为的测试）。
+- 位置：`Core/crates/serve/src/router.rs:109-112`（注册）、`Core/crates/serve/src/router.rs:268-277`
+  （`get_sessions`）、`Core/crates/serve/src/router.rs:686-700`（钉住该行为的测试）。
 - 问题：Go 的 hub mux（hub.go:540-553，http.md §1.2 desktop-host 面）**不注册** `/sessions`；
   该路径落 `routeDefault`——无 runtime 时答 503 `hub.no_runtime_open`，有 runtime 时
   转发到第一个 pane 自己的 `s.sessions`（current/unread 按该 pane 计算）。
@@ -70,9 +70,9 @@ broadcaster,eventstream,sessions_list,refuse_common,auth,session_order,hub,hub_t
 
 **M-2　host 启动把两个项目配置层都合并，Go 是「根 `reasonix.toml` 存在即只用它，不合并」**
 
-- 位置：`core/crates/serve/src/boot.rs:12-19`（`load_config` 把 `cwd/reasonix.toml` 与
+- 位置：`Core/crates/serve/src/boot.rs:12-19`（`load_config` 把 `cwd/reasonix.toml` 与
   `cwd/.reasonix/reasonix.toml` 两个路径都塞进分层列表），
-  `core/crates/config/src/load.rs:41-63`（每层都 `apply_layer`，后层按键覆盖）。
+  `Core/crates/config/src/load.rs:41-63`（每层都 `apply_layer`，后层按键覆盖）。
 - 问题：config.md §0 与 §12.6（CONFIG_PATHS）冻结：项目配置是
   `./reasonix.toml` **回退**到 `.reasonix/reasonix.toml`，「Root project file wins when
   both exist (NOT merged); only absence (not malformed…) permits fallback」（paths.md
@@ -87,8 +87,8 @@ broadcaster,eventstream,sessions_list,refuse_common,auth,session_order,hub,hub_t
 
 **M-3　`-instance-id` 在 Windows 上哈希入参被改写成 `/` 分隔，与 Go 的 `filepath.Clean` 值不同（HOST-021 已翻 done）**
 
-- 位置：`core/crates/assembly/src/host.rs:195-215`（`clean_path` 按两种分隔符切开、
-  一律以 `/` 重拼）、`core/crates/assembly/src/host.rs:154-173`（`instance_id_for`
+- 位置：`Core/crates/assembly/src/host.rs:195-215`（`clean_path` 按两种分隔符切开、
+  一律以 `/` 重拼）、`Core/crates/assembly/src/host.rs:154-173`（`instance_id_for`
   对 `Sha256::digest(clean_path(&root))` 取前 8 字节）。
 - 问题：host.md §5.1 冻结身份为 `sha256(filepath.Clean(root))[:8]`。Go 的
   `filepath.Clean` 在 Windows 产出反斜杠路径（如 `C:\Users\x`），而 Rust
@@ -112,10 +112,10 @@ broadcaster,eventstream,sessions_list,refuse_common,auth,session_order,hub,hub_t
 
 **m-1　`pick_launch_workspace` 丢掉 launch 项目优先（host.md §6.1/HOST-026）**
 
-- 位置：`core/crates/assembly/src/host.rs:81-85`（用 `workspacelist::workspaces()` 取
+- 位置：`Core/crates/assembly/src/host.rs:81-85`（用 `workspacelist::workspaces()` 取
   remembered 序列）。
 - 问题：host.md §6.1「the launch project wins, then the remembered order」；session
-  crate 已实现 `launch_workspaces()`（`core/crates/session/src/workspacelist.rs:90-105`，
+  crate 已实现 `launch_workspaces()`（`Core/crates/state/src/workspacelist.rs:140-157`，
   profile-session 任务书第 1 条也点名）。
 - 偏差：assembly 却用了不提升 launch 的 `workspaces()`。HOST-025/026 尚未翻 done，
   故不算翻行偏差，但机器一旦接线即埋雷。
@@ -123,7 +123,7 @@ broadcaster,eventstream,sessions_list,refuse_common,auth,session_order,hub,hub_t
 
 **m-2　serve 侧 token 生成在 CSPRNG 失败时 panic（Go 是 error→exit 1）**
 
-- 位置：`core/crates/serve/src/auth.rs:170-175`（`generate_token` 内
+- 位置：`Core/crates/serve/src/auth.rs:170-175`（`generate_token` 内
   `unwrap_or_else(|_| panic!(…))`）。
 - 问题：Go `auth.go generateToken` 出错由调用方回错误、进程以 exit 1 收场
   （host.md §1.3）。Rust 的 serve 生成路径把失败换成 panic——属「panic 路径在
@@ -135,8 +135,8 @@ broadcaster,eventstream,sessions_list,refuse_common,auth,session_order,hub,hub_t
 
 **m-3　排空期不区分空闲 keep-alive 连接，浏览器开着页面时退出恒吃满 10s**
 
-- 位置：`core/crates/serve/src/listen.rs:57-68`（drain 循环等 `live` 计数归零，20ms 轮询）、
-  `core/crates/serve/src/listen.rs:99-131`（连接级 120s idle 看门狗）。
+- 位置：`Core/crates/serve/src/listen.rs:57-68`（drain 循环等 `live` 计数归零，20ms 轮询）、
+  `Core/crates/serve/src/listen.rs:99-131`（连接级 120s idle 看门狗）。
 - 问题：Go `runGracefulListener`（listen.go:52-81）在 ctx 结束时调 `srv.Shutdown`，
   Shutdown **立即关闭空闲 keep-alive 连接**、只等有在途请求的连接直到 10s 预算；
   Rust 的 drain 以「连接数」为在途判据，空闲 keep-alive 连接也要等满 10s 预算
@@ -149,7 +149,7 @@ broadcaster,eventstream,sessions_list,refuse_common,auth,session_order,hub,hub_t
 **m-4　OPT-008 的信号路径无测试（只测了租约 EOF）**
 
 - 位置：`gui/apps/reasonix-studio-host/tests/cli.rs`（仅 `a_launch_whose_lease_ends_drains_cleanly`）；
-  机制在 `gui/apps/reasonix-studio-host/src/main.rs:116-138`（ctrl_c + SIGTERM 双任务
+  机制在 `GUI/apps/reasonix-studio-host/src/main.rs:116-138`（ctrl_c + SIGTERM 双任务
   只 `cancel()`，主循环 `cancelled_owned()` 收口——实现正确且幂等）。
 - 问题：optimization-plan OPT-008 证据要求「EOF 与 SIGTERM 两路都收敛 exit 0」。
   SIGTERM 一路没有集成测试（Windows 上确难注入；unix cfg 下可用子进程发信号）。
@@ -158,9 +158,9 @@ broadcaster,eventstream,sessions_list,refuse_common,auth,session_order,hub,hub_t
 
 **m-5　OPT-002 的证据方法未按计划落盘（缺「断开后任务数回落」断言）**
 
-- 位置：机制 `core/crates/serve/src/eventstream.rs:154-183`（每连接一个 task，
+- 位置：机制 `Core/crates/serve/src/eventstream.rs:154-183`（每连接一个 task，
   `select!` 于帧/keepalive/`tx.closed()`，断连即收口；`Subscription` drop →
-  `unsubscribe`，`core/crates/serve/src/broadcaster.rs:546-559`）。
+  `unsubscribe`，`Core/crates/serve/src/broadcaster.rs:546-559`）。
 - 问题：计划要求「client 断开后任务数回落」的直接断言；现有最接近的是
   `unsubscribe_drops_the_subscriber_and_emit_survives`（订阅移除）与
   `events_stream_opens_with_connected_then_numbers_frames`（oneshot 全程），
@@ -170,7 +170,7 @@ broadcaster,eventstream,sessions_list,refuse_common,auth,session_order,hub,hub_t
 
 **m-6　OPT-009 的「并发 64 act」测试缺失**
 
-- 位置：`gui/apps/reasonix-studio-host/src/acts.rs:39-52`（`std::sync::Mutex` 短临界区、
+- 位置：`GUI/apps/reasonix-studio-host/src/acts.rs:39-52`（`std::sync::Mutex` 短临界区、
   单次 `write_all(line)`——实现完全符合计划与伪优化禁区要求）；测试
   `acts.rs:77-86` 为顺序两行。
 - 处置：补多线程 64 act 并发写的成行测试（`ShellOwner` 本就可并发调用）。
@@ -187,7 +187,7 @@ broadcaster,eventstream,sessions_list,refuse_common,auth,session_order,hub,hub_t
 **m-8　config 测试与 config 基准依赖系统 Temp 可写，本机策略下 14 测试 + OPT-016 基准不可复现**
 
 - 位置：`core/crates/config/src/load.rs`（各测试直接 `TempDir::new()`，如 load.rs:227）、
-  `core/crates/config/benches/load.rs:54`。
+  `Core/crates/config/benches/load.rs:54`。
 - 问题：本波次其余 crate 均已改用 `target/test-tmp`（session/serve/assembly 的
   `test_support::tempdir`，lib.rs 注释明确说明原因），config 漏改。本机
   `%TEMP%` 被拒写时：`cargo test -p reasonix-config` 14 失败（全部
@@ -197,7 +197,7 @@ broadcaster,eventstream,sessions_list,refuse_common,auth,session_order,hub,hub_t
 
 ### NOTE
 
-**n-1　refuse.rs 遗留死代码**：`core/crates/serve/src/refuse.rs:136-141`（`json_params`）与
+**n-1　refuse.rs 遗留死代码**：`Core/crates/serve/src/refuse.rs:136-141`（`json_params`）与
 `327-330`（`_params_shape_check`，`#[allow(dead_code)]`）从未被调用。建议下波次清理。
 
 **n-2　路径语言暂存两份实现**：`${VAR}` 展开与 `filepath.Clean` 在
@@ -206,12 +206,12 @@ broadcaster,eventstream,sessions_list,refuse_common,auth,session_order,hub,hub_t
 语义目前一致但已是第三种路径语言的风险面。两份文件各自注明待 PATHS-001/003
 收编——与 OPT-007「不重写第三份」精神一致，维持现状可接受，收编时必须二合一。
 
-**n-3　routeDefault 页面分支缺条件请求/Range**：`core/crates/serve/src/router.rs:304-325`
+**n-3　routeDefault 页面分支缺条件请求/Range**：`Core/crates/serve/src/router.rs:304-325`
 直接 `fs::read(index.html)` 恒 200；Go 用 `http.ServeFileFS`（支持 If-Modified-Since/
 Range）。冻结面（routeDefault 的 503/200 分叉）不受影响，属 http.ServeFileFS
 能力子集；建议在 ROUTE-003 行注记。
 
-**n-4　withPage 文件服务缺条件请求**：`core/crates/serve/src/page.rs:139-153` 同 n-3
+**n-4　withPage 文件服务缺条件请求**：`Core/crates/serve/src/page.rs:139-153` 同 n-3
 （Go `http.FileServer` 支持 Range/If-Modified-Since）。账本 ROUTE-006 已注记
 「304/If-Modified-Since outstanding」，不重复计为漂移。
 
@@ -235,7 +235,7 @@ gap 走 Event 序列化，字段集一致）。语义等价，仅提一句与契
 **伪优化专项核查（无发现，列出核查面）**：全部 10k 行 `#![forbid(unsafe_code)]`；
 无「为泛型而泛型」；无以 clone 掩盖所有权问题（`Bytes` 共享帧数据是真实共享而非
 掩盖）；锁均为 `std` Mutex 且临界区内无 await（broadcaster 双锁嵌套、`Notify`
-等待前先 `enable()` 防丢单，`core/crates/serve/src/broadcaster.rs:505-528` 是教科书式
+等待前先 `enable()` 防丢单，`Core/crates/serve/src/broadcaster.rs:505-528` 是教科书式
 写法）；所有队列有界（body 64KiB、回放 8MiB、每订阅者 4MiB、连接 mpsc 16、
 act 单 write）；emit 全程无 await、不阻塞（基准与测试双向钉住）；
 `constant_time_eq` 手写 XOR 折叠有长度无关测试钉住（gate.rs:260-269），无 unsafe。
@@ -263,7 +263,7 @@ act 单 write）；emit 全程无 await、不阻塞（基准与测试双向钉�
 | OPT-017 | L2 | 落盘 | `serve::refuse` 单一模块：19 码常量表 + `RefuseError` 枚举 + `write_err` 按 fail.go 顺序；clippy 0；全部路由走统一信封 |
 | OPT-018 | L2 | 落盘 | `session::model` 单一 DTO 集；serve 直接序列化同型，无第二份声明 |
 | OPT-019 | L2 | 落盘 | `main` 只 `return ExitCode`（OPT-019 归一）；cli.rs 钉 2/1/0 三主路径；各启动失败子路径未逐一注入（可接受） |
-| OPT-020 | L2 | 落盘 | `host_serve_section()` 类型化清零 + 四字段恒默认测试（core/crates/config/src/serve.rs:96-103、163-181） |
+| OPT-020 | L2 | 落盘 | `host_serve_section()` 类型化清零 + 四字段恒默认测试（Core/crates/config/src/serve.rs:96-103、163-181） |
 
 ## 契约漂移清单
 
