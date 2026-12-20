@@ -62,7 +62,9 @@ Dependency direction (acyclic): `cli → {agent, plugin, config} → {tool, prov
 Built-in subpackages (`provider/openai`, `tool/builtin`) import their parent to
 self-register; parents never import children. The Remote-SSH module layers
 `cli → remote/bootstrap → remote → {remote/forward, remote/sftpfs, config,
-netclient}`; `remote` and its subpackages never import `cli`, `agent`, or
+netclient}`;
+
+`remote` and its subpackages never import `cli`, `agent`, or
 `serve`, and all interactivity flows through callbacks (host-key / secret
 prompts) so the desktop module consumes the same surface. See §Remote below.
 
@@ -102,12 +104,16 @@ type Config struct {
   one or more models. `request_url`, when set, is the exact request target for
   OpenAI-compatible, Anthropic-compatible, and Responses providers. Legacy
   `chat_url` retains its historical OpenAI-only behavior; other legacy entries
-  derive the protocol path from `base_url`. An entry declares either a single `model = "..."` or a
+  derive the protocol path from `base_url`.
+
+  An entry declares either a single `model = "..."` or a
   `models = ["...", "..."]` list (with an optional `default`); the list form lets
   one vendor expose several models without re-declaring the endpoint/key. A
   **model reference** (`default_model`, the `--model` flag, the desktop switcher)
   resolves via `Config.ResolveModel`, which accepts a provider name (→ its default
-  model), a bare model name, or an explicit `provider/model`. `context_window` is
+  model), a bare model name, or an explicit `provider/model`.
+
+  `context_window` is
   the provider-wide fallback; `model_overrides.<model>.context_window` can replace
   it for one model. Per-model `prices` use model IDs as keys.
 - Streaming tool-call deltas are accumulated by index inside the provider; only
@@ -150,10 +156,14 @@ interface (`call` / `notify` / `close`) abstracts that, so the MCP-level logic
     response) or `text/event-stream` (an SSE stream carrying the response plus
     any server notifications). The `Mcp-Session-Id` response header, once seen,
     is echoed on subsequent requests. Static `headers` (e.g. a bearer token) are
-    sent on every request. When no static `Authorization` header is configured,
+    sent on every request.
+
+    When no static `Authorization` header is configured,
     user-initiated OAuth uses Protected Resource Metadata and Authorization
     Server Metadata discovery, dynamic client registration, PKCE S256, a
-    loopback callback, resource indicators, and refresh-token rotation. Client
+    loopback callback, resource indicators, and refresh-token rotation.
+
+    Client
     credentials and tokens are stored with mode `0600` in the server's private
     Reasonix MCP state directory, outside the workspace; tokens are bound to the
     configured resource URL and are never reused after that URL changes. OAuth
@@ -189,7 +199,9 @@ interface (`call` / `notify` / `close`) abstracts that, so the MCP-level logic
   `reasonix.toml` and `.mcp.json` entries remain in their owning project file.
   Every configured source is trusted without a separate launch-confirmation
   step. Project entries override same-name global entries, and project
-  `reasonix.toml` overrides `.mcp.json`. Editing writes to the effective entry's
+  `reasonix.toml` overrides `.mcp.json`.
+
+  Editing writes to the effective entry's
   source; removing it reveals the next lower-priority declaration.
 - Each remote tool is adapted to the `Tool` interface and injected into the run
   registry, namespaced `mcp__<server>__<tool>` (spaces normalised to `_`) to
@@ -231,6 +243,7 @@ prefix cache-stable:
   planning, full planning, plan-for-approval, or explicit plan-only from
   pristine user text plus trusted turn metadata. It does not call a classifier
   model and does not infer host state from controller-authored prompt blocks.
+
   Explicit Plan Mode, synthetic turns, short contextual replies, atomic edits,
   and bounded read-only actions avoid a second planner; cross-surface,
   structured, ambiguous, and high-risk work uses the full contract. Active Goal
@@ -241,7 +254,9 @@ prefix cache-stable:
   objective, 1-4 ordered steps, likely touchpoints, and primary verification.
   Full plans use a larger bounded budget and distinguish verified from candidate
   touchpoints, with risks, acceptance criteria, command-level verification, and
-  rollback when relevant. The depth contract stays in one stable system prompt;
+  rollback when relevant.
+
+  The depth contract stays in one stable system prompt;
   only a small host-authored `<planner-turn>` block changes per user turn. If
   the planner still does not finalize after the bounded research and grace
   round, plan-and-execute falls back to the executor with the pristine task;
@@ -252,7 +267,9 @@ prefix cache-stable:
   confirmation; the host enforces that boundary even if the planner omits its
   marker, then hands the approved plan to the executor. A headless host persists
   the plan so a later turn can continue. Explicit plan-only requests persist the
-  plan and end the current turn without execution. A planner failure on either
+  plan and end the current turn without execution.
+
+  A planner failure on either
   execution boundary cannot fall back to the executor. These directives may
   appear after the task clause; quoted examples do not change the route.
 - The plan is handed off as structured text to the **executor** — a full
@@ -293,7 +310,9 @@ when the sole automatic threshold is crossed.
   Recommended: `0` (**automatic**, not unlimited; DeepSeek default high → ~64K).
   User presets: `32768` ordinary coding / cost control, `65536` heavy reasoning /
   long tool loops, `131072` only after repeated `finish_reason=length`.
-  Negative omits optional wire limits when the protocol allows. Clipped only at
+  Negative omits optional wire limits when the protocol allows.
+
+  Clipped only at
   send time against remaining window and **never** changes `triggerTokens` or
   maintenance timing. Billing follows actual completion tokens, not the ceiling.
 - Giant tool results are bounded **once**, on first entry to the model:
@@ -321,7 +340,9 @@ when the sole automatic threshold is crossed.
   saved session JSONL files. `scope="project"` searches the current controller's
   session directory; `scope="global"` also searches the user-global session
   directory and compacted-history archives. `operation="around"` can then read a
-  bounded transcript window around a returned hit. Search keeps the best hit and
+  bounded transcript window around a returned hit.
+
+  Search keeps the best hit and
   trims trailing common-word-only noise with a relative score floor; a 0-result
   response tells the agent how to retry with rarer terms or widen scope.
 - The read-only `memory` tool gives the agent on-demand search/list/read access
@@ -329,7 +350,9 @@ when the sole automatic threshold is crossed.
   what already exists, `remember` saves or updates a fact, and `forget` removes
   a stale one from the active index while archiving the file for traceability.
   Archived memory files are visible in local management surfaces (`/memory`,
-  TUI, desktop panel) but are excluded from active-memory retrieval. Memory
+  TUI, desktop panel) but are excluded from active-memory retrieval.
+
+  Memory
   search uses the same relative BM25 floor and guides the agent to fall back to
   history when exact original wording or tool output matters.
 - Before each real user turn, bounded BM25 recall selects relevant active facts
@@ -342,7 +365,9 @@ when the sole automatic threshold is crossed.
   run. Global facts, preferences, feedback,
   updates, duplicates, sensitive/oversized content, and every `forget` require a
   fresh human approval even under Auto or YOLO. Guardian/safety review cannot
-  answer these prompts on the user's behalf. Sub-agents and headless surfaces
+  answer these prompts on the user's behalf.
+
+  Sub-agents and headless surfaces
   without the owning scoped controller fail closed. The approval request includes a compact preview, while
   external notification hooks only receive the tool name.
 - Facts carry immutable IDs, monotonic revisions, timestamps, type, and scope.
@@ -355,7 +380,9 @@ when the sole automatic threshold is crossed.
 **What survives a fold.** Nothing of the conversation. A fold writes the whole
 folded span, verbatim, to `fold-<hash>.md` beside the transcript and leaves one
 pointer message that names the file; the model reads it back with `read_file` or
-`grep` when it needs something. The system prompt, and the request that began a
+`grep` when it needs something.
+
+The system prompt, and the request that began a
 running turn together with the tool calls it has not yet closed, are the only
 messages a fold cannot move, because a provider rejects a transcript whose calls
 never resolve. No summary is written, no user turn is pinned, and no recent tail
@@ -402,13 +429,16 @@ func (p Policy) Decide(toolName string, readOnly bool, args json.RawMessage) Dec
   Bash and file mutation approvals use Claude Code-style families such as
   `Bash(npm run build)`, `Bash(npm run test:*)`, and `Edit(docs/**)`. Built-in
   file mutations include writes, edits, notebook edits, symbol/range deletes,
-  and `move_file` renames/moves. Legacy lowercase tool IDs still load for
+  and `move_file` renames/moves.
+
+  Legacy lowercase tool IDs still load for
   compatibility. `Bash=<literal>` is the exact-command form: metacharacters in
   the literal are ordinary characters and only the identical complete command
   matches. The
   `:*` suffix marks a Bash command-prefix approval; generated prefix rules also
   reject later commands that introduce shell operators, so `Bash(go test:*)`
   does not cover `go test ./... && rm -rf tmp`.
+
   Legacy `Bash(go test *)` prefix rules still load, but new rules are saved as
   `Bash(go test:*)`. The subject is extracted generically from the call's JSON
   args by a small set of
@@ -419,12 +449,16 @@ func (p Policy) Decide(toolName string, readOnly bool, args json.RawMessage) Dec
   redirects, and shell globs cannot reuse bare Bash, prefix, or glob allows;
   remembered approvals are exact `Bash=<literal>` rules. They still follow the
   normal posture fallback, so Auto and an approved-plan window may execute them
-  without prompting. Nested or indirect execution is stricter: command and
+  without prompting.
+
+  Nested or indirect execution is stricter: command and
   process substitution, a dynamic command name, parse failures, `eval`,
   `source`, shell `-c`, PowerShell/cmd command strings, and runtime inline-code
   flags require a human in interactive Ask/Auto. Guardian, allowing hooks, and
   the approved-plan window cannot answer that decision; only an identical exact
-  grant or YOLO can bypass it by default. The advanced
+  grant or YOLO can bypass it by default.
+
+  The advanced
   `[permissions] allow_dynamic_bash = true` opt-in lets an Allow fallback,
   including Auto, cover this class; explicit `ask` and `deny` rules retain
   precedence.
@@ -437,17 +471,22 @@ func (p Policy) Decide(toolName string, readOnly bool, args json.RawMessage) Dec
   approval scope / deny — via an `Approver`. For Bash, the default scope is the
   concrete command subject, and the user may choose a conservative command-prefix
   scope when available (for example `Bash(go test:*)`) so similar invocations in
-  the same session or saved config do not prompt again. For file-mutation tools,
+  the same session or saved config do not prompt again.
+
+  For file-mutation tools,
   a session grant covers editing for the rest of the session while a persisted
   grant is path-scoped when a path is available, stored as `Edit(<path>)` so all
   built-in file-mutating tools share it. A
   non-interactive run
   (`reasonix run`, a sub-agent, anything with no TTY / no approver) cannot prompt.
+
   Its explicit posture therefore resolves without blocking: Ask/manual fails
   closed, Auto allows only ordinary writer fallback, and YOLO may bypass ordinary
   Ask decisions. Nested or indirect Bash remains stricter: headless
   Ask/Auto/DontAsk reject it unless an identical literal grant exists; YOLO or
-  `allow_dynamic_bash = true` with an Allow fallback may opt out. A `Deny` is a
+  `allow_dynamic_bash = true` with an Allow fallback may opt out.
+
+  A `Deny` is a
   hard block in *every* mode: the tool never executes and the model receives a
   "blocked" result it can adapt to (the same shape as a plan-mode refusal).
 - **MCP authorization.** Installing an MCP server authorizes all of its tools;
@@ -456,11 +495,15 @@ func (p Policy) Decide(toolName string, readOnly bool, args json.RawMessage) Dec
   confirmation. Explicit global deny rules still win. `readOnlyHint` and
   `destructiveHint` remain internal
   facts for scheduling, Plan/read-only restrictions, and cached-to-live safety
-  reclassification. Strict read-only sub-agent registries expose only
+  reclassification.
+
+  Strict read-only sub-agent registries expose only
   authorized tools with `readOnlyHint: true` and no `destructiveHint`. The
   two-model Planner uses the fixed `use_capability` proxy (never direct
   `mcp__*` schemas) for authorized, non-destructive MCP without requiring
-  `readOnlyHint`; destructive tools are left for the Executor. In Balanced
+  `readOnlyHint`; destructive tools are left for the Executor.
+
+  In Balanced
   two-model sessions the Executor owns an isolated frontend for the same proxy,
   so Planner-discovered capability IDs remain executable after handoff. Schema-only
   changes refresh the next-session cache without adding an execution approval
@@ -471,18 +514,24 @@ func (p Policy) Decide(toolName string, readOnly bool, args json.RawMessage) Dec
   workflow, not an all-tools read-only mode. Before Permissions/Sandbox, the
   host enforces explicit phase opt-outs (`complete_step` is read-only but
   belongs to the post-approval execution phase, so it self-reports plan-unsafe
-  and is refused). The dedicated two-model Planner may call authorized,
+  and is refused).
+
+  The dedicated two-model Planner may call authorized,
   non-destructive MCP even when `readOnlyHint` is absent; it hard-blocks
   destructive targets and readers from unauthorized servers for the entire
   planning phase. A single-model Plan without the dedicated Planner continues
   to block MCP writer/destructive targets while Plan is active.
   Ordinary built-in and Bash calls then use the same Ask/Auto/YOLO, explicit
-  `ask`/`deny`, and Sandbox path as Standard mode. A third-party MCP
+  `ask`/`deny`, and Sandbox path as Standard mode.
+
+  A third-party MCP
   `readOnlyHint` affects dispatch classification and strict-child eligibility,
   but not the dedicated Planner's non-destructive trust path. Once the server is
   installed or declared in project configuration, all non-destructive
   capabilities enter the dedicated Planner proxy; only hinted readers enter
-  strict read-only sub-agent execution. `plan_mode_read_only_commands` is
+  strict read-only sub-agent execution.
+
+  `plan_mode_read_only_commands` is
   retained for config/session round trips and does not grant or revoke calls in
   the main Plan workflow. `read_only_task` and `read_only_skill` remain strict
   read-only capabilities with their own tool registry and safe foreground Bash;
@@ -494,13 +543,16 @@ func (p Policy) Decide(toolName string, readOnly bool, args json.RawMessage) Dec
   `yolo` ("Yolo批准"). `auto` lets the permission policy auto-approve the writer
   fallback while preserving explicit ask/deny rules; `yolo` skips ordinary tool
   permission prompts for approval-gated tools such as writers and Bash. Explicit
-  deny rules and forced fresh reviews still apply. Nested or indirect Bash
+  deny rules and forced fresh reviews still apply.
+
+  Nested or indirect Bash
   commands require a human in interactive Ask/Auto even during the approved-plan
   window; ordinary expansions, assignments, redirects, and globs continue under
   Auto fallback but cannot inherit reusable Bash rules. YOLO is the sole mode
   bypass for the human-required class, while an identical exact literal remains
   an ordinary explicit authorization.
   Neither posture answers `ask` questions or approves `exit_plan_mode` plans.
+
   Plan Mode is entered only through an explicit user choice and remains
   independent of the active tool-approval posture. After a user approves a
   plan, the controller opens a short `approvedPlanAutoApproveTools` execution
@@ -512,39 +564,52 @@ func (p Policy) Decide(toolName string, readOnly bool, args json.RawMessage) Dec
 - **Collaboration mode is separate from tool approval.** The desktop composer
   presents collaboration as `normal` ("正常模式"), `plan` ("计划模式"), and
   `goal` ("目标模式"). `/goal <objective>` starts an autonomous, session-scoped
-  active goal: the controller prepends goal context to user turns outside the
+  active goal:
+
+  the controller prepends goal context to user turns outside the
   cache-stable system prompt and keeps issuing continuation turns until the
   model reports completion, repeats the same blocked state three times, the user
   stops it, or the safety continuation limit is reached. Blocked-state matching
   is normalized for casing, whitespace, and punctuation so minor wording drift
-  does not reset the audit; restarting a goal begins a fresh blocked audit. A
+  does not reset the audit; restarting a goal begins a fresh blocked audit.
+
+  A
   goal is treated as a task contract: if the objective includes Context,
   Request, Output format, Constraints, or Pause policy sections, those sections
   define the autonomous work boundary. When they are absent, the model infers a
-  lightweight contract from the conversation and workspace. The injected goal
+  lightweight contract from the conversation and workspace.
+
+  The injected goal
   block tells the model to pause only for irreversible or externally visible
   operations, scope changes, or information only the user can provide; ordinary
   uncertainty should be handled with sensible defaults and reported as an
   assumption. Completion requires the concrete request, output format,
   constraints, and relevant verification expectations to be satisfied or
   explicitly reported as unverified.
+
   Goal has no default model-round, cross-Run turn, wall-clock, or numeric
   no-progress boundary. Goal-scoped novelty accepts new read/search results and state changes
   but rejects exact tool/argument/result repeats. All classes use the same Goal
   FSM, host receipts, Delivery readiness, and bounded evaluator; there is no second research
-  protocol or writable sidecar runtime. Legacy `.reasonix/autoresearch/...`
+  protocol or writable sidecar runtime.
+
+  Legacy `.reasonix/autoresearch/...`
   archives remain read-only and explicit old paths recover as ordinary Goals.
   Outside goal mode, ordinary prompts never change collaboration mode; the user
   must choose Goal or use `/goal` explicitly.
   Repeated host failures, zero-evidence rounds, and Todo stalls trigger bounded
-  strategy redirects and intervention-epoch resets, never a Goal pause. Turns,
+  strategy redirects and intervention-epoch resets, never a Goal pause.
+
+  Turns,
   tokens, provider requests, and active work duration remain observational when
   the corresponding budget is not configured. Positive user-selected
   `[agent].goal_token_budget` and `max_steps` remain
   explicit resumable boundaries. The Goal token budget defaults to `0` (off);
   resuming a `budget_spend` pause grants a fresh slice without clearing
   cumulative Goal statistics.
-  `/goal clear` removes the active goal. Switching into plan/normal mode clears
+  `/goal clear` removes the active goal.
+
+  Switching into plan/normal mode clears
   the active goal in the desktop UI so the collaboration mode remains one of
   the three choices, while the underlying tool approval posture is preserved.
 
@@ -673,17 +738,22 @@ profile-aware tasks under a session scheduler
 default 3). Profile names are resolved at runtime from the Skill store and
 must never enter tool schemas or the parent system prompt. Custom and named
 built-in profile bodies are the full child system prompt (no implicit
-concise default). `parallel_tasks` remains the compatible read-only batch
+concise default).
+
+`parallel_tasks` remains the compatible read-only batch
 API on the same scheduler. In a persisted parent session, parallel/fleet
 children save independent transcripts; the aggregate carries bounded previews
 and stable refs, and `read_subagent_result` pages a referenced final answer by
 UTF-8 byte offset under the current conversation-lineage/workspace boundary.
+
 A ref is the only address a child answer has, so an aggregate that never
 arrived — a background task or fleet a restart repaired to `interrupted` —
 would strand every child it had already completed. `list_subagents` enumerates
 the children a conversation owns, newest first, under the same
 lineage/workspace boundary, so that work is recovered by reference instead of
-re-run. Both readers are parent-only: a child enumerating its siblings would be
+re-run.
+
+Both readers are parent-only: a child enumerating its siblings would be
 exactly the ambient channel §3.13 denies.
 Headless runs remain ephemeral and return fair bounded previews without refs.
 See [Subagent profiles](./SUBAGENT_PROFILES.md)
@@ -692,10 +762,13 @@ for the user-facing command and file-format contract.
 A profile describes a worker, not a run. Delegation is five separate concepts:
 the profile says how a worker thinks, `TaskSpec` what this call wants,
 `CapabilityGrant` what it may touch, `ContextCapsule` what it starts from, and
-`SchedulerPolicy` when it runs. A field belongs to whichever member decides its
+`SchedulerPolicy` when it runs.
+
+A field belongs to whichever member decides its
 value, so a profile may carry a capability *ceiling* (`allowed-tools`,
 `read-only`) but never a per-call value such as `max_turns`, `write_paths`, or a
 retry or verification policy — those are decided by the task or the scheduler.
+
 Skill frontmatter may keep growing; `agent.ProfileFromSkill` is the single
 narrowing point, and routing metadata (triggers, auto-use, cost, freshness)
 stops there because it decides *when* a worker is chosen, not how it thinks.
@@ -711,7 +784,9 @@ still accepted, but it is no longer the interface the parent reasons over.
 The submitted status is a claim, not a verdict. Before the parent sees it, the
 host checks every citation against its own receipts: a `verification` criterion
 must name a command the host recorded as run, `diff`/`files` must name paths the
-host observed written or read, and a `manual` note is never self-backing. Any
+host observed written or read, and a `manual` note is never self-backing.
+
+Any
 criterion the receipts cannot back is lowered to `unsatisfied`, a report holding
 one cannot stay `complete`, and the downgrade is printed with its reason. The
 host never raises a status.
@@ -791,7 +866,9 @@ Every run records a `ContextCapsule` in its transcript sidecar: the workspace,
 the system-prompt source and hash, the resolved tool scope and schema hash, the
 model and effort, the parent session and tool-call id, any resumed transcript,
 and an `inherited` block whose fields are all false except `upstream` on an item
-a `depends_on` edge fed. `capsuleHash` is its stable
+a `depends_on` edge fed.
+
+`capsuleHash` is its stable
 identity, so *why did this reviewer not see that constraint* is answered from
 the record, and two runs that behaved differently can be diffed instead of
 guessed at. The capsule holds references and digests only — never copied parent
@@ -821,7 +898,9 @@ with each completed dependency's final answer in an `<upstream-results>` block,
 in `depends_on` order, sharing one byte budget so a wide fan-in cannot flood the
 opening turn and no single dependency is starved out of it. An edge that ordered
 its endpoints and nothing else would leave a `research → implement` pair to pay
-for the same research twice. What the edge delivers is context rather than
+for the same research twice.
+
+What the edge delivers is context rather than
 instruction, so it travels as `ContextRequest.Upstream` — never inside the task
 text, which has to stay the pristine objective that delivery classification
 judges (§3.11), and never on a profile, which describes a worker and not a run.
@@ -841,7 +920,9 @@ A failure carries an identity, not only a message. A failed item reports
 `reason=` beside its status — `provider.transient` for a status a later attempt
 can clear, `provider.rejected` for one no retry fixes, `context.exhausted` for an
 input that outgrew its window — and the branch it killed inherits that reason,
-because a skipped item is worth re-issuing exactly when its cause was. The
+because a skipped item is worth re-issuing exactly when its cause was.
+
+The
 classification reads the identity the error already carries (a
 `*provider.APIError` status, `ErrCompactionRequired`, an interrupted stream) and
 never its message, so an error whose producer named nothing is reported
@@ -858,7 +939,9 @@ not an interruption, and saying otherwise cost the caller the difference.
 A node may stand down to a reference instead of running. `adopt_ref` names an
 already-completed child whose answer takes that node's place: nothing executes,
 so the item claims no `write_paths` and cannot collide with a live writer, and
-its dependents open with that answer over the ordinary dependency edge. It is
+its dependents open with that answer over the ordinary dependency edge.
+
+It is
 proven in preflight through the same gate as `read_subagent_result` — completed,
 inside this conversation's lineage and workspace — so a reference that cannot be
 adopted starts nothing, and `prompt` and every execution field are refused on it
@@ -868,7 +951,9 @@ What the host will not do is decide whether an adopted answer is still valid.
 Nothing in the structure says whether the workspace moved on under it, and a
 judgement this kernel cannot read from structure is one it does not make, so
 that one stays with the caller that listed the reference while the host proves
-only ownership and completion. It is also why a plan fingerprint does not quietly reuse matching
+only ownership and completion.
+
+It is also why a plan fingerprint does not quietly reuse matching
 children: reuse the caller cannot see is reuse it cannot correct. With
 `list_subagents` this is the recovery path for a fleet a restart interrupted —
 enumerate the children, re-issue the same graph with the finished nodes adopted,
@@ -878,7 +963,9 @@ No dynamic fan-out is a measured exclusion, not only a taste. A `for_each` that
 mapped one item's prompt over the subjects another item submitted was built and
 shipped behind the surface, then measured against the call it replaces — the
 same graph with one task handling every subject, which is what it had to be
-without it. Across three fixtures and twenty-eight graded runs against a real
+without it.
+
+Across three fixtures and twenty-eight graded runs against a real
 provider, every run of both arms solved, and mapping spent 70% to 98% more
 tokens for it (exact permutation p ≤ 0.03 on each). The third fixture was built
 to be the case mapping should win: ten modules of near-identical code, an answer
@@ -889,7 +976,9 @@ The reason is that a mapped child pays a full sub-agent's fixed cost — prefix,
 reasoning, closing contract — once per subject, while a single child with a tool
 belt does not have to hold the subjects at all. It reads them one at a time, and
 when the facts are extractable it greps instead. "One context cannot hold N
-subjects" assumes an ingestion the agent never has to perform. The code and its
+subjects" assumes an ingestion the agent never has to perform.
+
+The code and its
 suite were removed; the history holds them if a case that does need per-subject
 isolation ever turns up.
 
@@ -897,7 +986,9 @@ isolation ever turns up.
 
 The APIs that spawn a child are many — `task`, `read_only_task`, `fleet`,
 `parallel_tasks`, `run_skill`, `/<profile>`, `reasonix subagent run|try`,
-desktop preview. The execution primitive behind them must stay one. Each entry
+desktop preview. The execution primitive behind them must stay one.
+
+Each entry
 point compiles its request into a `ProfileExecSpec` and hands it to
 `TaskTool.RunProfileSpec`, which is the only place that resolves depth, tool
 scope, permissions, sandbox, write claims, scheduler slots, the MCP frontend,
@@ -940,7 +1031,9 @@ concurrency = "serial"   # parallel (default) | serial
 `serial` means the runtime never runs two calls to that server at once across
 the whole session, whichever child issues them. The gate lives on the shared
 runtime because the process being interleaved on is shared at exactly that
-scope, and a call waiting on it still honours its own cancellation. Servers
+scope, and a call waiting on it still honours its own cancellation.
+
+Servers
 whose names look known-stateful (browser, playwright, puppeteer, chrome,
 chromium, selenium) default to `serial`; explicit configuration always wins, and
 everything else stays parallel so the shared-Host tradeoff is unchanged.
@@ -985,7 +1078,9 @@ Read these against the measured noise floor. Running the same arm twice over
 the same tasks moved per-task token use by a median of 19% and up to 54%, while
 the whole between-arm difference in that experiment was 2.5%. A single run per
 cell therefore proves nothing about delegation: the effect has to clear the
-variance before it is an effect. Budget repetitions, or restrict the comparison
+variance before it is an effect.
+
+Budget repetitions, or restrict the comparison
 to tasks where `subagent_runs` shows delegation actually happened — in that
 experiment it happened on one task in six.
 
@@ -994,7 +1089,9 @@ each comparing a neutral prompt against a forced-delegation twin over identical
 work: three one-line fixes in separate modules cost 3.8x the tokens; a 24-file
 search 1.5x tokens and 2.2x wall; a 36-file three-package migration 2.6x tokens
 and 4.1x wall; three genuinely heterogeneous branches, the shape with the best
-theoretical case, 2.4x tokens and 3.7x wall over three repetitions. Success rate
+theoretical case, 2.4x tokens and 3.7x wall over three repetitions.
+
+Success rate
 was 100% everywhere, and the forced arm's spread was about twice the neutral
 arm's, so delegation also buys variance.
 
@@ -1018,7 +1115,9 @@ prompt never mentions delegation; every mention lives in the skills index, and
 each is a brake ("the heavy path... only when the task genuinely needs
 context-heavy work, not on weak relevance") next to an accelerator for inline
 skills ("even plausibly relevant... cheap"). The `task` tool description says
-what the tool does and never when to reach for it. And the model already has
+what the tool does and never when to reach for it.
+
+And the model already has
 cheaper parallelism — several tool calls in one round trip, with no context
 duplicated — which is what it reasons in terms of.
 
@@ -1289,12 +1388,16 @@ The executor tracks an adaptive progress lease while a todo is active. A new
 completion, unique successful read, command, or mutation renews the lease;
 exact repeats do not. After 8 no-progress tool-call rounds the host appends a
 one-shot reassessment nudge. In Goal mode, the later threshold forces a re-plan
-and continues; outside Goal it may end the current attempt. The serial contract is level-aware while preserving the
+and continues; outside Goal it may end the current attempt.
+
+The serial contract is level-aware while preserving the
 single-in_progress rule: in a two-level list the active level-1 sub-step is
 the only `in_progress` item and its level-0 phase stays `pending`; sub-steps
 complete in order, and the phase becomes `in_progress` — and signs off — only
 after all of its sub-steps have completed. A level-1 item with no phase above
-it is rejected. Retired `[agent].max_steps` and `planner_max_steps` keys remain
+it is rejected.
+
+Retired `[agent].max_steps` and `planner_max_steps` keys remain
 parseable for upgrade compatibility, but are ignored and removed by a one-time
 migration. The CLI `--max-steps` flag remains the explicit control for one-off
 execution.
@@ -1346,25 +1449,32 @@ Phase 0 confines the file-writing built-ins (`write_file`, `edit_file`,
 `multi_edit`, `move_file`) to `workspace_root` (default cwd), the Reasonix user
 config dir, plus `allow_write`: a write whose target — resolved to an absolute,
 symlink-free path so a symlinked dir or `..` cannot tunnel out — falls outside
-every root is refused, and the error is fed back to the model. Confinement is on
+every root is refused, and the error is fed back to the model.
+
+Confinement is on
 by default (root = cwd), so edits stay in the project while the agent can still
 update its own global config. `forbid_read` lists files or directories the agent should
 not read, list, or search; entries support `${VAR}` / `${VAR:-default}` expansion
 and should be absolute, or use `${HOME}` for home-relative secrets such as
-`${HOME}/.ssh`. `bash` is itself jailed by default when an OS sandbox is
+`${HOME}/.ssh`.
+
+`bash` is itself jailed by default when an OS sandbox is
 available (`[sandbox] bash = "enforce"`: Seatbelt on macOS and bubblewrap on
 Linux): each command is allowed to write only
 the same roots plus platform-specific command temp/cache roots, denied reads
 under `forbid_read`, and allowed to reach the network only when
 `network = true`.
 **Windows status:** Reasonix does not ship an OS-level Bash sandbox on Windows.
+
 The effective mode is fixed to `off`; an older config containing
 `bash = "enforce"` remains readable but resolves to `off`, `reasonix doctor`
 reports the ignored value, and the desktop control is read-only. Bash therefore
 runs unconfined on Windows. The in-process file tools continue to enforce
 `workspace_root`, `allow_write`, and `forbid_read`.
 When no OS sandbox is available, `bash = "enforce"` refuses bash execution
-instead of running unconfined. Install the platform sandbox backend
+instead of running unconfined.
+
+Install the platform sandbox backend
 (bubblewrap/`bwrap` on Linux, `sandbox-exec` on macOS) or set
 `[sandbox] bash = "off"` to explicitly restore the pre-1.16 unconfined shell
 behavior. The escape-prompt and broader OS support are Phase 1's remainder (§9).
@@ -1405,7 +1515,9 @@ readable.
 - Sandbox Phase 1: an OS-level jail for `bash` so commands — not just the
   file-writer built-ins (Phase 0) — are confined to the workspace. **Seatbelt on
   macOS and bubblewrap on Linux ship, on by default when available** (see §5).
-  Remaining: the escape-prompt — detect sandbox-unavailable or sandbox-denied failures and
+  Remaining:
+
+  the escape-prompt — detect sandbox-unavailable or sandbox-denied failures and
   offer an explicit, permission-gated unconfined rerun (in `reasonix run`, the
   command just fails and the model adapts), which completes the "allow inside the
   box, prompt at its edge" model. With this in place, "always allow" rule
