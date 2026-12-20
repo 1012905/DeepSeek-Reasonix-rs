@@ -20,10 +20,18 @@
 //! The reverse direction needs a narrower frontend rule than the forward one.
 //! A subtractend tolerates noise, a minuend turns noise into failures, so the
 //! reverse side counts only HTTP call sites — a path in the first argument of
-//! `SsePort`/`SseHub`'s own verbs, or of a raw `fetch` — not every literal in a
-//! port module. Raw `fetch` belongs there: the hub's bootstrap paths skip the
-//! verb helpers, and `/studio/update-mode` was driven that way when #400 mounted
-//! the route the shell had been calling since porting.
+//! `SsePort`/`SseHub`'s own verbs, or of a request-target global (`fetch`,
+//! `EventSource`) — not every literal in a port module. Raw `fetch` belongs
+//! there: the hub's bootstrap paths skip the verb helpers, and
+//! `/studio/update-mode` was driven that way when #400 mounted the route the
+//! shell had been calling since porting.
+//!
+//! Being an argument is not the same as holding the path, so the first argument
+//! is read through one structural step: an identifier resolves to the `const`
+//! or `let` declared in the call's own function body. A body is found from
+//! braces, never from indentation, and the step stops at that boundary — a
+//! parameter may shadow an outer constant of the same name, and a path handed in
+//! by the caller belongs to that caller, not to this module.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -890,14 +898,12 @@ fn is_base_spelling(route: &str) -> bool {
 
 fn scan_frontend_calls(dir: &Path, out: &mut BTreeSet<String>) {
     for_each_port_module(dir, &mut |_, body| {
-        for arg in verb_call_args(body)
+        let scopes = Scopes::new(body);
+        for site in verb_call_args(body)
             .into_iter()
-            .chain(fetch_call_args(body))
+            .chain(request_call_args(body))
         {
-            let expr: Vec<char> = arg.chars().collect();
-            let mut raws = Vec::new();
-            path_candidates(&expr, &mut raws);
-            for raw in raws {
+            for raw in scopes.candidates(&site) {
                 let route = canonical(&raw);
                 if route != "/" && route.starts_with('/') && !is_base_spelling(&route) {
                     out.insert(route);
@@ -907,8 +913,346 @@ fn scan_frontend_calls(dir: &Path, out: &mut BTreeSet<String>) {
     });
 }
 
-/// The first-argument text of every `this.<verb>(...)` call site in a body.
-fn verb_call_args(body: &str) -> Vec<String> {
+/// One request-target argument, kept with its position so an identifier
+/// argument can be traced to the binding that gave it its value.
+struct ArgSite {
+    /// Char offset of the argument's first byte in the module body.
+    at: usize,
+    text: String,
+}
+
+/// The lexical shape of one port module: which braces nest inside which, and
+/// what each `const`/`let` was assigned.
+struct Scopes {
+    chars: Vec<char>,
+    /// Brace regions with whether each opens a function body, plus the whole
+    /// file as the outermost region.
+    blocks: Vec<Block>,
+    bindings: Vec<Binding>,
+}
+
+/// One `{ … }` region and whether a parameter list precedes it, which is what
+/// makes it a scope a binding can hide behind.
+type Block = (usize, usize, bool);
+
+/// A `const`/`let` binding and the expression it was given.
+struct Binding {
+    name: String,
+    /// Char offset of the declarator keyword.
+    at: usize,
+    /// Char range of the right-hand side.
+    rhs: (usize, usize),
+}
+
+impl Scopes {
+    fn new(body: &str) -> Self {
+        let chars: Vec<char> = body.chars().collect();
+        let bindings = bindings(&chars);
+        let mut blocks = vec![(0usize, chars.len(), false)];
+        blocks.extend(brace_blocks(&chars));
+        Scopes {
+            chars,
+            blocks,
+            bindings,
+        }
+    }
+
+    /// The path spellings one argument can carry: its own text, and — when the
+    /// whole argument is one identifier — the text of the binding that binds it
+    /// in the function the call sits in.
+    fn candidates(&self, site: &ArgSite) -> Vec<String> {
+        let expr: Vec<char> = site.text.chars().collect();
+        let mut raws = Vec::new();
+        path_candidates(&expr, &mut raws);
+        let Some(binding) = self.binding_for(&expr, site.at) else {
+            return raws;
+        };
+        let rhs = &self.chars[binding.rhs.0..binding.rhs.1];
+        path_candidates(rhs, &mut raws);
+        raws
+    }
+
+    /// The nearest preceding binding of the argument's name inside the call's own
+    /// function body, or `None` unless the argument is exactly one identifier.
+    ///
+    /// The scope stops at a function boundary on purpose: a parameter may shadow
+    /// an outer constant of the same name, and an argument whose value arrives
+    /// from the caller names no path this module owns.
+    fn binding_for(&self, expr: &[char], at: usize) -> Option<&Binding> {
+        let name = identifier_text(expr)?;
+        let body = self
+            .blocks
+            .iter()
+            .filter(|b| b.2 && b.0 <= at && at < b.1)
+            .min_by_key(|b| b.1 - b.0);
+        let bound = match body {
+            Some((start, end, _)) => (*start, *end),
+            None => (0, self.chars.len()),
+        };
+        self.bindings
+            .iter()
+            .filter(|b| b.name == name && b.at < at && bound.0 <= b.at && b.at < bound.1)
+            .max_by_key(|b| b.at)
+    }
+}
+
+/// The whole argument as one identifier, rejecting a member or call expression:
+/// `path` resolves, `this.path` and `url()` name no binding.
+fn identifier_text(expr: &[char]) -> Option<String> {
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let text: String = expr.iter().filter(|c| !c.is_whitespace()).collect();
+    let mut chars = text.chars();
+    let first = chars.next()?;
+    if !text.chars().all(word) || first.is_ascii_digit() {
+        return None;
+    }
+    Some(text)
+}
+
+/// Every balanced `{ … }` region outside a literal or comment, marked with
+/// whether a parameter list or an arrow precedes it and makes it a function body.
+fn brace_blocks(chars: &[char]) -> Vec<Block> {
+    let mut stack: Vec<(usize, bool)> = Vec::new();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        match chars[i] {
+            '/' if chars.get(i + 1) == Some(&'/') => i = end_of_line(chars, i),
+            '/' if chars.get(i + 1) == Some(&'*') => i = end_of_block(chars, i),
+            '"' | '\'' | '`' => i = end_of_literal(chars, i) + 1,
+            '{' => {
+                stack.push((i, opens_body(chars, i)));
+                i += 1;
+            }
+            '}' => {
+                if let Some((open, is_fn)) = stack.pop() {
+                    out.push((open, i + 1, is_fn));
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    out
+}
+
+/// Whether the `{` at `open` starts a function body rather than a control-flow
+/// or data block. The header immediately before it must end in a parameter list
+/// or an arrow, with nothing but that header in between.
+fn opens_body(chars: &[char], open: usize) -> bool {
+    let mut p = open;
+    let mut paren = None;
+    while p > 0 {
+        p -= 1;
+        let c = chars[p];
+        if c.is_whitespace() {
+            continue;
+        }
+        if c == '>' && chars.get(p.wrapping_sub(1)) == Some(&'=') {
+            return true;
+        }
+        if c == ')' {
+            paren = Some(p);
+            break;
+        }
+        if matches!(c, '{' | '}' | ';') {
+            return false;
+        }
+    }
+    // A return-type annotation sits between the list and the brace, so the walk
+    // above crossing identifiers is expected; only a closer it reached counts.
+    let Some(head) = paren.and_then(|at| open_paren(chars, at)) else {
+        return false;
+    };
+    !is_control_head(chars, head)
+}
+
+/// The `(` matching the `)` at `close`.
+fn open_paren(chars: &[char], close: usize) -> Option<usize> {
+    let mut depth = 1isize;
+    let mut p = close;
+    while p > 0 {
+        p -= 1;
+        match chars[p] {
+            ')' => depth += 1,
+            '(' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(p);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// A `( … ) {` headed by one of these is a statement, not a callable, so its
+/// block is not a scope a caller's binding can hide behind.
+const CONTROL_HEADS: [&str; 5] = ["if", "for", "while", "switch", "catch"];
+
+/// Whether the `(` at `open` is preceded by a control-statement keyword.
+fn is_control_head(chars: &[char], open: usize) -> bool {
+    let mut p = open;
+    while p > 0 {
+        if !chars[p - 1].is_whitespace() {
+            break;
+        }
+        p -= 1;
+    }
+    let mut start = p;
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    while start > 0 && word(chars[start - 1]) {
+        start -= 1;
+    }
+    let head: String = chars[start..p].iter().collect();
+    CONTROL_HEADS.contains(&head.as_str())
+}
+
+/// Index of the newline ending the `//` comment at `open`.
+fn end_of_line(chars: &[char], open: usize) -> usize {
+    let mut p = open;
+    while p < chars.len() && chars[p] != '\n' {
+        p += 1;
+    }
+    p
+}
+
+/// Index after the `*/` closing the block comment at `open`, tracking nesting.
+fn end_of_block(chars: &[char], open: usize) -> usize {
+    let mut p = open + 2;
+    while p + 1 < chars.len() {
+        if chars[p] == '*' && chars[p + 1] == '/' {
+            return p + 2;
+        }
+        p += 1;
+    }
+    chars.len()
+}
+
+/// Steps one nesting level for a bracket character.
+fn depth_step(depth: &mut isize, c: char) {
+    match c {
+        '(' | '[' | '{' => *depth += 1,
+        ')' | ']' | '}' => *depth -= 1,
+        _ => {}
+    }
+}
+
+/// Every `const`/`let`/`var` binding in a body. Scanning resumes just after the
+/// declarator, so a binding nested inside an arrow body is still read.
+fn bindings(chars: &[char]) -> Vec<Binding> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let Some((_, after)) = keyword_at(chars, i) else {
+            i += 1;
+            continue;
+        };
+        if let Some((Some(name), rhs)) = initializer(chars, after) {
+            out.push(Binding { name, at: i, rhs });
+        }
+        i = after;
+    }
+    out
+}
+
+/// A standalone `const`/`let`/`var` at or after `from`, with the offset after it.
+fn keyword_at(chars: &[char], from: usize) -> Option<(&'static str, usize)> {
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    for want in ["const", "let", "var"] {
+        let w: Vec<char> = want.chars().collect();
+        if from + w.len() > chars.len() || chars[from..from + w.len()] != w[..] {
+            continue;
+        }
+        let head = from == 0 || !word(chars[from - 1]);
+        let tail = !chars.get(from + w.len()).is_some_and(|&c| word(c));
+        if head && tail {
+            return Some((want, from + w.len()));
+        }
+    }
+    None
+}
+
+/// The name and right-hand-side range of the declaration whose declarator ends
+/// at `from`, or `None` when no top-level `=` initialises it.
+fn initializer(chars: &[char], from: usize) -> Option<(Option<String>, (usize, usize))> {
+    let p = skip_ws(chars, from);
+    let (name, after_name) = ident_text(chars, p)?;
+    let mut depth = 0isize;
+    let mut q = after_name;
+    while q < chars.len() {
+        let c = chars[q];
+        if matches!(c, '"' | '\'' | '`') {
+            q = end_of_literal(chars, q) + 1;
+            continue;
+        }
+        depth_step(&mut depth, c);
+        if depth < 0 || matches!(c, ';' | '\n') {
+            return Some((None, (0, 0)));
+        }
+        if c == '=' && depth == 0 {
+            if chars.get(q + 1) == Some(&'=') || chars.get(q + 1) == Some(&'>') {
+                q += 2;
+                continue;
+            }
+            if chars
+                .get(q.wrapping_sub(1))
+                .is_some_and(|&c| "=<>!".contains(c))
+            {
+                q += 1;
+                continue;
+            }
+            return Some((Some(name), rhs_range(chars, q + 1)));
+        }
+        q += 1;
+    }
+    Some((None, (0, 0)))
+}
+
+/// The right-hand side opened at `from`: up to the first top-level terminator.
+fn rhs_range(chars: &[char], from: usize) -> (usize, usize) {
+    let mut start = from;
+    while matches!(chars.get(start), Some(&c) if c.is_whitespace()) {
+        start += 1;
+    }
+    let mut depth = 0isize;
+    let mut p = start;
+    while p < chars.len() {
+        let c = chars[p];
+        if matches!(c, '"' | '\'' | '`') {
+            p = end_of_literal(chars, p) + 1;
+            continue;
+        }
+        // A terminator at depth zero ends the statement; one inside a bracket
+        // — an object literal's `}` — is part of the value.
+        if depth == 0 && matches!(c, ';' | '\n' | '}') {
+            return (start, p);
+        }
+        depth_step(&mut depth, c);
+        if depth < 0 {
+            return (start, p);
+        }
+        p += 1;
+    }
+    (start, chars.len())
+}
+
+/// The identifier starting at `at`, with the offset after it.
+fn ident_text(chars: &[char], at: usize) -> Option<(String, usize)> {
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    if !chars.get(at).is_some_and(|&c| word(c)) {
+        return None;
+    }
+    let mut p = at;
+    while p < chars.len() && word(chars[p]) {
+        p += 1;
+    }
+    Some((chars[at..p].iter().collect(), p))
+}
+
+/// The first-argument text and offset of every `this.<verb>(...)` call site.
+fn verb_call_args(body: &str) -> Vec<ArgSite> {
     let chars: Vec<char> = body.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
@@ -945,38 +1289,56 @@ fn verb_call_args(body: &str) -> Vec<String> {
             i = j;
             continue;
         };
-        out.push(first_arg(&chars[k + 1..close]));
+        out.push(ArgSite {
+            at: k + 1,
+            text: first_arg(&chars[k + 1..close]),
+        });
         i = j;
     }
     out
 }
 
-/// The first-argument text of every global `fetch(...)` call site. The hub's own
-/// bootstrap paths (`hub.ts`, `sse_network.ts`, `sse.ts`) reach the loopback
-/// without an `SseHttp` verb, so a route driven only that way is invisible to
-/// `verb_call_args` — which is how `/studio/update-mode` stayed unmounted.
-/// A receiver-qualified `.fetch(` is another object's transport, not the global.
-fn fetch_call_args(body: &str) -> Vec<String> {
+/// Globals whose first argument is a request target. `fetch` is the plain call;
+/// `EventSource` opens a stream the same way and is spelled `new EventSource(…)`.
+const REQUEST_GLOBALS: [&str; 2] = ["fetch", "EventSource"];
+
+/// The first-argument text and offset of every global request-target call.
+/// The hub's bootstrap paths (`hub.ts`, `sse_network.ts`, `sse.ts`) and the
+/// terminal stream (`sse_terminal.ts`) reach the loopback without an `SseHttp`
+/// verb, so a route driven only that way is invisible to `verb_call_args` —
+/// which is how `/studio/update-mode` stayed unmounted. A receiver-qualified
+/// `.fetch(` is another object's transport, not the global.
+fn request_call_args(body: &str) -> Vec<ArgSite> {
     let chars: Vec<char> = body.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
-    while i + 5 < chars.len() {
-        let prev = if i == 0 { ' ' } else { chars[i - 1] };
-        let attached = prev.is_alphanumeric() || prev == '_' || prev == '.';
-        if attached || chars[i..i + 5] != ['f', 'e', 't', 'c', 'h'] {
+    while i < chars.len() {
+        let Some((name, after)) = ident_text(&chars, i) else {
             i += 1;
             continue;
+        };
+        if !REQUEST_GLOBALS.contains(&name.as_str()) {
+            i = after;
+            continue;
         }
-        let open = skip_ws(&chars, i + 5);
+        let prev = if i == 0 { ' ' } else { chars[i - 1] };
+        if prev.is_alphanumeric() || prev == '_' || prev == '$' || prev == '.' {
+            i = after;
+            continue;
+        }
+        let open = skip_ws(&chars, after);
         if chars.get(open) != Some(&'(') {
-            i += 5;
+            i = after;
             continue;
         }
         let Some(close) = match_paren(&chars, open) else {
             i = open;
             continue;
         };
-        out.push(first_arg(&chars[open + 1..close]));
+        out.push(ArgSite {
+            at: open + 1,
+            text: first_arg(&chars[open + 1..close]),
+        });
         i = close;
     }
     out
@@ -1707,6 +2069,202 @@ mod tests {
         assert!(!frontend_ports(&dir).contains("/nowhere"));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The shape `hub.ts:504` spells: the request target is built into a
+    /// variable, so no literal sits in `fetch`'s argument at all.
+    #[test]
+    fn a_path_held_in_a_variable_still_names_the_port() {
+        let dir = temp_fixture("bound-variable");
+        let host_dir = dir.join(HOST_DIR);
+        let fe_dir = dir.join(FRONTEND_DIR);
+        fs::create_dir_all(&host_dir).unwrap();
+        fs::create_dir_all(&fe_dir).unwrap();
+        fs::write(
+            host_dir.join("router.rs"),
+            "fn build() -> Router { Router::new() }\n",
+        )
+        .unwrap();
+        fs::write(
+            fe_dir.join("hub.ts"),
+            "  async remoteTree(host: string, window?: TreeWindow) {\n    \
+             const path = `/remotes/${encodeURIComponent(host)}/tree` + treeQuery(window);\n    \
+             const res = await fetch(path, { credentials: \"same-origin\" });\n    \
+             if (!res.ok) await SseHub.fail(path, res);\n  }\n",
+        )
+        .unwrap();
+
+        let ports = frontend_ports(&dir);
+        assert!(
+            ports.contains("/remotes/:param/tree"),
+            "a variable-bound fetch target was missed: {ports:?}"
+        );
+        assert!(
+            unmounted(&host_routes(&dir), &ports).contains("/remotes/:param/tree"),
+            "the shell's call is not owed a mount"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The shape `sse_terminal.ts:29` spells: an `EventSource` opens the stream
+    /// directly, so no verb or `fetch` ever names the path.
+    #[test]
+    fn an_event_source_target_names_the_port() {
+        let dir = temp_fixture("event-source");
+        let host_dir = dir.join(HOST_DIR);
+        let fe_dir = dir.join(FRONTEND_DIR);
+        fs::create_dir_all(&host_dir).unwrap();
+        fs::create_dir_all(&fe_dir).unwrap();
+        fs::write(
+            host_dir.join("router.rs"),
+            "fn build() -> Router { Router::new() }\n",
+        )
+        .unwrap();
+        fs::write(
+            fe_dir.join("sse_terminal.ts"),
+            "  streamTerminal(id: string): TerminalStream {\n    \
+             const source = new EventSource(`${this.base}/terminals/${encodeURIComponent(id)}/stream`, \
+             { withCredentials: true });\n    return { close: () => source.close() };\n  }\n",
+        )
+        .unwrap();
+
+        let ports = frontend_ports(&dir);
+        assert!(
+            ports.contains("/terminals/:param/stream"),
+            "an EventSource target was missed: {ports:?}"
+        );
+        // A stream factory hands the URL in; nothing in its body names a path.
+        assert!(
+            !ports.contains("/x"),
+            "a supplied url read as a port: {ports:?}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_supplied_url_is_not_read_as_a_port() {
+        // `livestream.ts` opens `new EventSource(url(), …)` with a caller's
+        // closure: the path belongs to every caller, not to this module.
+        let dir = temp_fixture("supplied-url");
+        fs::create_dir_all(dir.join(HOST_DIR)).unwrap();
+        fs::create_dir_all(dir.join(FRONTEND_DIR)).unwrap();
+        fs::write(
+            dir.join(FRONTEND_DIR).join("livestream.ts"),
+            "export function openLiveStream(url: () => string) {\n  \
+             const next = new EventSource(url(), { withCredentials: true });\n}\n",
+        )
+        .unwrap();
+
+        assert!(
+            frontend_ports(&dir).is_empty(),
+            "a call expression was read as a path: {:?}",
+            frontend_ports(&dir)
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_parameter_is_not_a_binding() {
+        // `SseHttp.get<T>(path: string)` forwards its argument to `fetch`; the
+        // verb's own callers name the paths. Resolving the parameter to an
+        // unrelated same-named constant would invent a port.
+        let dir = temp_fixture("parameter-not-binding");
+        fs::create_dir_all(dir.join(HOST_DIR)).unwrap();
+        let fe_dir = dir.join(FRONTEND_DIR);
+        fs::create_dir_all(&fe_dir).unwrap();
+        fs::write(
+            fe_dir.join("hub.ts"),
+            "const path = `/nowhere`;\nclass H {\n  \
+             private async get<T>(path: string): Promise<T> {\n    \
+             const res = await fetch(path, { credentials: \"same-origin\" });\n    \
+             return (await res.json()) as T;\n  }\n}\n",
+        )
+        .unwrap();
+
+        let ports = frontend_ports(&dir);
+        assert!(
+            !ports.contains("/nowhere"),
+            "a parameter bound to an out-of-scope constant: {ports:?}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_binding_does_not_cross_a_function_boundary() {
+        // The same name in two methods: each call answers its own body, and a
+        // call with no binding of that name inside it resolves to nothing.
+        let dir = temp_fixture("preceding-binding");
+        fs::create_dir_all(dir.join(HOST_DIR)).unwrap();
+        let fe_dir = dir.join(FRONTEND_DIR);
+        fs::create_dir_all(&fe_dir).unwrap();
+        fs::write(
+            fe_dir.join("hub.ts"),
+            "class H {\n  \
+             late() {\n    const target = `/late/call`;\n    return fetch(target, {});\n  }\n  \
+             other() { return fetch(target, {}); }\n}\n",
+        )
+        .unwrap();
+
+        let ports = frontend_ports(&dir);
+        assert!(
+            ports.contains("/late/call"),
+            "the owning body missed: {ports:?}"
+        );
+        assert_eq!(
+            ports.len(),
+            1,
+            "a sibling body borrowed the binding: {ports:?}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_nested_block_sees_its_own_functions_binding() {
+        // Resolution follows the braces: a call inside a conditional still
+        // belongs to the function that declared the path.
+        let dir = temp_fixture("nested-block");
+        fs::create_dir_all(dir.join(HOST_DIR)).unwrap();
+        let fe_dir = dir.join(FRONTEND_DIR);
+        fs::create_dir_all(&fe_dir).unwrap();
+        fs::write(
+            fe_dir.join("hub.ts"),
+            "async function f(ok: boolean) {\n  \
+             const p = `/branch/a`;\n  \
+             if (ok) { await fetch(p, {}); }\n}\n",
+        )
+        .unwrap();
+
+        let ports = frontend_ports(&dir);
+        assert!(
+            ports.contains("/branch/a"),
+            "a call nested in a block lost its function's binding: {ports:?}"
+        );
+        assert_eq!(ports.len(), 1, "an invented port: {ports:?}");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_variable_built_shell_calls_read_as_ports_on_the_real_tree() {
+        // HOST-072 named these two as the paths the scanner could not see: one
+        // assembled into a variable before `fetch`, one opened as an
+        // `EventSource`. Both are real shell calls the kernel does not answer,
+        // so they must now read as owed mounts rather than stay invisible.
+        let root = repo_root();
+        let host = host_routes(&root);
+        let ports = frontend_ports(&root);
+        for path in ["/remotes/:param/tree", "/terminals/:param/stream"] {
+            assert!(ports.contains(path), "the shell's call is not read: {path}");
+            assert!(
+                unmounted(&host, &ports).contains(path),
+                "{path} is reported as mounted"
+            );
+        }
     }
 
     #[test]
