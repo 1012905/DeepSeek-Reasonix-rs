@@ -7,7 +7,7 @@
     "css-size": 8697,
     "doc-language": 0,
     "doc-owner": 0,
-    "doc-prose": 2896,
+    "doc-prose": 1289,
     "file-size": 486,
     "function-size": 863,
     "release-note": 0,
@@ -111,9 +111,6 @@
     "docs/RUST_MIGRATION.md": {
       "doc-prose": 3
     },
-    "docs/SPEC.md": {
-      "doc-prose": 197
-    },
     "docs/THEME_PACK.md": {
       "doc-prose": 1
     },
@@ -127,7 +124,7 @@
       "doc-prose": 10
     },
     "docs/contracts/config.md": {
-      "doc-prose": 286
+      "doc-prose": 47
     },
     "docs/contracts/ext.md": {
       "doc-prose": 153
@@ -148,7 +145,7 @@
       "doc-prose": 21
     },
     "docs/contracts/session-format.md": {
-      "doc-prose": 536
+      "doc-prose": 113
     },
     "docs/contracts/sse.md": {
       "doc-prose": 42
@@ -157,7 +154,7 @@
       "doc-prose": 15
     },
     "docs/contracts/tools.md": {
-      "doc-prose": 816
+      "doc-prose": 68
     },
     "docs/decisions.md": {
       "doc-prose": 3

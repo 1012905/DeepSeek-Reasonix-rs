@@ -37,7 +37,7 @@ compressed on a regular basis, and a line anchor is wrong after the next trim.
 
 | Section | Subject | Held by |
 | --- | --- | --- |
-| §2 | What a brief carries | `AGENTS.md` §Standing rules, `docs/TASK_CONTRACT.md:16-18`, `docs/SPEC.md:692-698` |
+| §2 | What a brief carries | `AGENTS.md` §Standing rules, `docs/TASK_CONTRACT.md:16-18`, `docs/SPEC.md:762-770` |
 | §3 | Lane state: checkpoints, takeover, scratch | `AGENTS.md` §Gates and §PR hygiene, `git status --porcelain`, `gh pr view` |
 | §4 | Reading a report | `AGENTS.md` §Change discipline, `docs/CI_MERGEABILITY_RUNBOOK.md` §7, `git show --name-only` |
 | §5 | Unattended execution | `AGENTS.md` §Sensitive areas, `docs/TASK_CONTRACT.md:42-44`; stated here, no gate holds them |
@@ -53,7 +53,7 @@ A brief states the task, the budget, and the acceptance criteria. Nothing else i
   owns, the paths it must not touch, the shared registries a change has to update.
 - **Budget** — cost, thinking effort, and the turn cap the lane must checkpoint against (§3.1).
   `max_turns` is a per-call value carried by the task or the scheduler, never a profile field:
-  `docs/SPEC.md:692-698`.
+  `docs/SPEC.md:762-770`.
 - **Acceptance criteria** — the commands that decide the work, written so a different person can run
   them without the author's context. Exit codes, not narration.
 
