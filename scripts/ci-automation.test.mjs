@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, existsSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, mkdirSync, readFileSync, readdirSync, existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { withTempRoot } from "./temp-root.mjs";
 
 const workflow = (name) =>
   readFileSync(new URL(`../.github/workflows/${name}.yml`, import.meta.url), "utf8");
@@ -620,20 +620,6 @@ esac
 `;
 
 /**
- * One harness root, disposed of whether the run passed, failed, or had its child killed at the
- * spawn timeout. These helpers run the real step text, so a root left standing is disk the
- * suite keeps taking and never gives back.
- */
-function withTempRoot(prefix, body) {
-  const root = mkdtempSync(path.join(tmpdir(), prefix));
-  try {
-    return body(root);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-}
-
-/**
  * The self-check step's own commands, executed. `overrides` are the fake transport's exit codes;
  * `mutate` rewrites the extracted shell, which is how the run proves it can tell a liar.
  */
@@ -1205,6 +1191,42 @@ test("the catalog scripts that hold those guarantees run on CI", () => {
   for (const named of runCommand(ci).flatMap((line) => line.split(/\s+/).filter((arg) => arg.endsWith(".test.mjs")))) {
     assert.ok(existsSync(new URL(`../${named}`, import.meta.url)), `ci.yml runs ${named}, which is not in the tree`);
   }
+});
+
+// The leg names each suite by hand, so a file created after the list was written sits outside
+// every pull-request gate — which is how eight tracked suites came to sit outside it. Totality
+// plus named exceptions is the fix; a glob would pull in suites needing a compiler.
+const SCRIPT_LEG_EXEMPT = [];
+// Ratchet: an exemption is debt, and the array holds none. An entry must state a property of the
+// suite — tracked, present on disk, run by no leg — and fit a ceiling that only shrinks.
+const SCRIPT_LEG_EXEMPT_CEILING = 0;
+
+test("every tracked scripts suite is run by a CI leg or recorded as an exception", () => {
+  const ci = workflow("ci");
+  const suites = tracked("scripts").filter((file) => file.endsWith(".test.mjs")).sort();
+  // A universe that came back empty would make every assertion below true of nothing.
+  assert.ok(suites.length > 25, `git ls-files named ${suites.length} scripts suites: the universe was read wrong`);
+  const named = new Set(
+    runCommand(ci).flatMap((line) => line.split(/\s+/).filter((arg) => arg.endsWith(".test.mjs"))),
+  );
+  assert.ok(named.size > 20, `ci.yml names ${named.size} suites: the step list was not parsed`);
+  const exempt = new Set();
+  for (const { file, reason } of SCRIPT_LEG_EXEMPT) {
+    assert.ok(reason.length >= 80, `${file} is exempted without a reason naming a property of the suite`);
+    assert.ok(!exempt.has(file), `${file} appears twice in the exception array`);
+    exempt.add(file);
+    // A stale exemption reads as coverage the leg does not have, so it reddens: tracked, on
+    // disk, and still not run by any leg.
+    assert.ok(suites.includes(file), `${file} is exempted but no longer tracked`);
+    assert.ok(existsSync(new URL(`../${file}`, import.meta.url)), `${file} is exempted but not in the tree`);
+    assert.ok(!named.has(file), `${file} is exempted and also run by ci.yml: delete the exemption`);
+  }
+  assert.ok(
+    exempt.size <= SCRIPT_LEG_EXEMPT_CEILING,
+    `the exception array holds ${exempt.size} suites over a ceiling of ${SCRIPT_LEG_EXEMPT_CEILING}: wire it instead`,
+  );
+  const missing = suites.filter((file) => !named.has(file) && !exempt.has(file));
+  assert.deepEqual(missing, [], "tracked suites run by no CI leg and named by no exception");
 });
 
 // A path-filtered trigger is the one part of a workflow nothing validates: an
