@@ -417,17 +417,52 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "22"
-      # `zip` and `python3` are the names the suites spawn; Git for Windows ships no
-      # zip and the image puts its interpreter on PATH as `python`.
+      # The suites spawn `zip`, `unzip`, `python3`, and the release scripts call
+      # `shasum -a 256`; the hosted image has none of those four names, so this step
+      # supplies them and then reports where each resolved. A missing name is a
+      # tooling gap, and only a printed path tells a red run apart from a platform defect.
       - name: Give the suites the tool names they spawn
         shell: bash
         run: |
           set -euo pipefail
+          bin="$RUNNER_TEMP/suitebin"
+          mkdir -p "$bin"
           command -v zip >/dev/null || choco install --no-progress -y zip
           py="$(cygpath -u "$(command -v python)")"
           test -e "$(dirname "$py")/python3.exe" || cp "$py" "$(dirname "$py")/python3.exe"
-          for tool in bash git tar zip unzip python3; do
-            echo "$tool: $(command -v "$tool" || echo MISSING)"
+          if ! command -v unzip >/dev/null; then
+            if [ -e /c/msys64/usr/bin/unzip.exe ] && [ -e /c/msys64/usr/bin/msys-2.0.dll ]; then
+              cp /c/msys64/usr/bin/unzip.exe "$bin"
+              cp /c/msys64/usr/bin/msys-2.0.dll "$bin"
+            else
+              choco install --no-progress -y unzip
+            fi
+          fi
+          if ! command -v shasum >/dev/null; then
+            # perl's `shasum` is absent here; coreutils names the same digest per
+            # algorithm, and --text gives shasum's two-space output shape. The suites
+            # that call it compute their own digests, so a wrong mapping is a red test.
+            printf '%s\n' '#!/bin/sh' '[ "${1-}" = -a ] && { algo="${2#sha}"; shift 2; } || algo=1' 'exec "sha${algo}sum" --text "$@"' > "$bin/shasum"
+            chmod +x "$bin/shasum"
+          fi
+          echo "$(cygpath -w "$bin")" >> "$GITHUB_PATH"
+          # PATH additions land in the next step, so what this step can prove is the
+          # image plus the files it wrote: a name neither has is a tooling gap, and a
+          # silent one would read as a platform defect inside the suite.
+          present() {
+            for candidate in "$@"; do
+              [ -e "$candidate" ] && return 0
+            done
+            return 1
+          }
+          for tool in bash git tar zip unzip python3 shasum sha256sum; do
+            echo "$tool: $(command -v "$tool" 2>/dev/null || echo "-") $(ls "$bin/$tool" "$bin/$tool.exe" 2>/dev/null | tr '\n' ' ')"
+          done
+          for tool in zip unzip python3 shasum; do
+            command -v "$tool" >/dev/null 2>&1 || present "$bin/$tool" "$bin/$tool.exe" || {
+              echo "::error::$tool is neither on the image nor provisioned here"
+              exit 1
+            }
           done
       - name: Run the scripts suites
         shell: bash
