@@ -514,22 +514,29 @@ impl Harness {
 }
 
 fn mock_adapter() -> PathBuf {
-    let deps = std::env::current_exe()
+    let name = if cfg!(windows) {
+        "mock-adapter.exe"
+    } else {
+        "mock-adapter"
+    };
+    // 单元产物在 `target/<profile>/deps` 还是 `target/<profile>/build/<pkg>/<hash>/out`
+    // 取决于 cargo 版本，只有 profile 目录一定装着构建出来的可执行文件：向上找到它
+    let mut dir = std::env::current_exe()
         .expect("test exe")
         .parent()
         .expect("deps")
         .to_path_buf();
-    let debug = deps.parent().expect("debug dir").to_path_buf();
-    let path = debug.join(if cfg!(windows) {
-        "mock-adapter.exe"
-    } else {
-        "mock-adapter"
-    });
-    assert!(
-        path.exists(),
-        "mock-adapter 未构建：先 cargo build -p tui-mock-adapter，或用 cargo test --workspace"
-    );
-    path
+    for _ in 0..6 {
+        let candidate = dir.join(name);
+        if candidate.exists() {
+            return candidate;
+        }
+        let Some(parent) = dir.parent() else {
+            break;
+        };
+        dir = parent.to_path_buf();
+    }
+    panic!("mock-adapter 未构建：先 cargo build -p tui-mock-adapter，或用 cargo test --workspace");
 }
 
 #[test]
@@ -1044,12 +1051,23 @@ fn ctrl_g_round_trips_through_a_batch_editor() {
     let dir = std::env::temp_dir().join(format!("agent-tui-editor-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("editor dir");
     let script = dir.join("editor.cmd");
-    std::fs::write(&script, "@echo off\r\n> \"%~1\" echo edited draft\r\n").expect("editor script");
+    let trace = dir.join("trace.txt");
+    let trace_text = trace.to_string_lossy().into_owned();
+    std::fs::write(
+        &script,
+        format!(
+            "@echo off\r\necho ARG={}%~1>> \"{}\"\r\nif exist \"%~1\" (echo EXISTS>> \"{}\") else (echo MISSING>> \"{}\")\r\n> \"%~1\" echo edited draft\r\n",
+            "", trace_text, trace_text, trace_text
+        ),
+    )
+    .expect("editor script");
 
     let mock = mock.to_string_lossy().into_owned();
-    let mut harness = Harness::spawn_with_env(
+    let mut harness = Harness::spawn_sized(
         &["--adapter", &mock, "--", "--serve"],
         &[("VISUAL", script.to_str().expect("editor path"))],
+        40,
+        200,
     );
     assert!(
         harness.collect_until("Mock Adapter", READY),
@@ -1066,8 +1084,14 @@ fn ctrl_g_round_trips_through_a_batch_editor() {
         harness.output
     );
     harness.send(b"\x07");
+    let reached = harness.collect_until("edited draft", READY);
+    println!(
+        "PROBE_TRACE {:?}",
+        std::fs::read_to_string(&trace).unwrap_or_default()
+    );
+    println!("PROBE_SCREEN\n{}", harness.screen.text());
     assert!(
-        harness.collect_until("edited draft", READY),
+        reached,
         "external editor result did not reach the draft: {:?}",
         harness.output
     );

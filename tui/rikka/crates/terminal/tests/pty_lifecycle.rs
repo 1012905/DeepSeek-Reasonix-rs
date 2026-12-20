@@ -113,17 +113,34 @@ impl Harness {
             .expect("resize PTY");
     }
 
+    /// Drains the stream until the child's output pipe closes. A process that
+    /// exits right after its last marker can still have bytes in flight — the
+    /// teardown sequences are exactly that tail.
+    fn drain_to_eof(&mut self) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            match self.receiver.recv_timeout(Duration::from_millis(100)) {
+                Ok(chunk) => self.output.push_str(&String::from_utf8_lossy(&chunk)),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+    }
+
     fn finish(mut self) -> (String, portable_pty::ExitStatus) {
         if !self.output.contains("LAB_DONE") {
             self.send(b"q");
             let _ = self.collect_until("LAB_DONE", Duration::from_secs(10));
         }
         let status = self.child.0.wait().expect("wait terminal-lab");
+        self.drain_to_eof();
         (self.output, status)
     }
 
     fn wait_exit(&mut self) -> portable_pty::ExitStatus {
-        self.child.0.wait().expect("wait terminal-lab")
+        let status = self.child.0.wait().expect("wait terminal-lab");
+        self.drain_to_eof();
+        status
     }
 }
 

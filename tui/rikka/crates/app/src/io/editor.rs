@@ -23,9 +23,26 @@ pub fn resolve() -> Option<Vec<String>> {
 }
 
 pub fn edit(argv: &[String], draft: &str) -> Outcome {
+    #[cfg(windows)]
+    {
+        let line = format!(
+            "begin temp_dir={:?} argv={:?} tmp={:?} cwd={:?}\n",
+            env::temp_dir(),
+            argv,
+            env::var("TMP").ok(),
+            env::current_dir().ok()
+        );
+        let _ = fs::write(diag_path(), &line);
+    }
     let path = match temp_draft(draft) {
         Ok(path) => path,
-        Err(error) => return Outcome::Failed(error.to_string()),
+        Err(error) => {
+            #[cfg(windows)]
+            {
+                let _ = fs::write(diag_path(), &format!("temp_draft error: {error}\n"));
+            }
+            return Outcome::Failed(error.to_string());
+        }
     };
     let status = launch(argv, &path);
     // 编辑器可能以 rename 原子保存，读回必须走路径而不是创建时的句柄
@@ -298,5 +315,27 @@ mod tests {
             finish("draft", false, Ok(b"edited".to_vec())),
             Outcome::Unchanged
         );
+    }
+
+    #[test]
+    #[ignore]
+    fn probe_batch_editor_round_trip() {
+        use std::env;
+        let dir = env::temp_dir().join(format!("probe-editor-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("editor dir");
+        let script = dir.join("editor.cmd");
+        fs::write(&script, "@echo off\r\n> \"%~1\" echo edited draft\r\n").expect("write script");
+        println!("PROBE_TEMP {:?}", env::temp_dir());
+        println!("PROBE_VISUAL {:?}", env::var("VISUAL"));
+        let argv = vec![script.to_str().expect("path").to_owned()];
+        let path = temp_draft("draft").expect("temp draft");
+        println!("PROBE_DRAFT {:?}", path.display());
+        let status = launch(&argv, &path);
+        println!("PROBE_STATUS {status:?}");
+        println!("PROBE_META {:?}", fs::metadata(&path).err().map(|e| e.to_string()));
+        println!("PROBE_READ {:?}", fs::read_to_string(&path).err().map(|e| e.to_string()));
+        println!("PROBE_OUTCOME {:?}", edit(&argv, "draft"));
+        let _ = fs::remove_dir_all(&dir);
     }
 }
