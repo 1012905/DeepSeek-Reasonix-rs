@@ -84,6 +84,8 @@ function deletedPreset() {
   close();
 }
 
+const PRESET_IMPORT_MB = 4;
+
 const onImport = async (e: Event) => {
   const input = e.target as HTMLInputElement;
   const file = input.files?.[0];
@@ -92,7 +94,10 @@ const onImport = async (e: Event) => {
   actionError.value = "";
   note.value = "";
   try {
-    if (file.size > 4 * 1024 * 1024) throw new Error(t("ext.this_file_is_too_large"));
+    // ext.this_file_is_too_large is the viewer's message: it names a folder to
+    // go read the file in, which a preset chosen in this dialog does not have.
+    // The cap is the only thing here that tells the reader what to do next.
+    if (file.size > PRESET_IMPORT_MB * 1024 * 1024) throw new Error(t("persona.the_preset_file_is_too", { limit: PRESET_IMPORT_MB }));
     const imported = await port.value.importAgentPreset(JSON.parse(await file.text()));
     open({
       kind: "preset",

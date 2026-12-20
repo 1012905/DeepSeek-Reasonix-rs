@@ -126,6 +126,7 @@ export const PERSONA: Messages = {
   "persona.the_kernel_creates_the_model": { zh: "模型目录、上下文窗口和思考设置由内核按这个服务的预设一并创建。", en: "The kernel creates the model catalogue, context window and thinking settings for this service from its preset." },
   "persona.the_kernel_offers_no_service": { zh: "内核没有提供常用服务预设，可以在下面手动填写。", en: "The kernel offers no service presets; fill the form in below." },
   "persona.the_list_of_common_services": { zh: "常用服务列表没能读到：{detail}", en: "The list of common services could not be read: {detail}" },
+  "persona.the_preset_file_is_too": { zh: "预设文件过大，请控制在 {limit} MB 以内", en: "The preset file is too large; keep it within {limit} MB." },
   "persona.the_preset_text_has_been": { zh: "已修改预设内容，按下面的字段保存。", en: "The preset text has been edited; save the fields below." },
   "persona.the_presets_own_name": { zh: "预设自带的名称", en: "The preset's own name" },
   "persona.the_system_persona_shapes_the": { zh: "系统人设决定 agent 的身份：前缀写在系统提示词最前面，后缀写在内置指令之后。保存不会立即重建会话；新会话及现有会话下一次重建（例如切换模型）时生效。", en: "The system persona shapes the agent's identity: the prefix leads the system prompt and the suffix follows the built-in guidance. Saving does not rebuild a session immediately. Changes apply to new sessions and the next rebuild of an existing session, such as a model switch." },

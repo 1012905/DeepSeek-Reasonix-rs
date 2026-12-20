@@ -441,12 +441,12 @@ const version = computed(() => plan.value?.actions?.find((a) => a.kind === "plug
     </div>
 
     <!-- The plan landed but the rebuild could not: that is an outcome with a
-         location, so it says both instead of reading as a failed install. -->
+         location, so it says both instead of reading as a failed install. A
+         clean install is the third case, and it gets its own line. -->
     <div v-if="done" class="addpkg" data-stage="done">
       <div class="find" :data-lvl="done.ok ? 'ok' : 'warn'" role="status">
-        <span class="t">{{ done.ok ? t("ext.installed_but_the_runtime_did") : t("ext.not_all_items_were_installed") }}</span>
-        <span v-if="done.reloadError" class="why">{{ done.reloadError }}</span>
-        <span v-else-if="done.error" class="why">{{ done.error }}</span>
+        <span class="t">{{ !done.ok ? t("ext.not_all_items_were_installed") : done.reloadError ? t("ext.installed_but_the_runtime_did", { reason: done.reloadError }) : t("ext.installed_the_next_turn_can") }}</span>
+        <span v-if="done.error" class="why">{{ done.error }}</span>
       </div>
       <div class="acts">
         <button v-if="!done.ok" class="act" type="button" data-primary @click="close">{{ t("common.retry") }}</button>
