@@ -1417,7 +1417,7 @@ test("a pull request that only changes the remote worker runs that worker's suit
   // no Rust leg, so the kernel matrix stays skipped while the job that does test it runs.
   assert.deepEqual(
     outputs,
-    { code: "false", scripts: "true", platform: "false", studio: "false", remote: "true" },
+    { code: "false", scripts: "true", platform: "false", studio: "false", remote: "true", crash: "false" },
     `a workers-only pull request is classified ${JSON.stringify(outputs)}`,
   );
   assert.equal(runsAsPull("remote-worker", outputs), true, "a workers-only pull request does not run the worker suite");
@@ -1442,6 +1442,52 @@ test("no committed file under the remote worker escapes the job that tests it", 
   // of nothing, which is the failure mode this whole lane is about.
   const specs = readdirSync(new URL("../workers/remote/src/", import.meta.url)).filter((name) => name.endsWith(".test.ts"));
   assert.ok(specs.length > 0, "workers/remote/src holds no *.test.ts for the job to run");
+});
+
+test("a pull request that only changes the crash worker runs that worker's suite", () => {
+  const outputs = classify(["workers/crash-report/src/index.test.ts"]);
+  assert.deepEqual(
+    outputs,
+    { code: "false", scripts: "true", platform: "false", studio: "false", remote: "false", crash: "true" },
+    `a crash-worker-only pull request is classified ${JSON.stringify(outputs)}`,
+  );
+  assert.equal(runsAsPull("crash-worker", outputs), true, "a crash-report change does not run that worker's suite");
+  // Non-vacuity: a filter that never lets the job run is a leg that reads as coverage.
+  const never = classify(["workers/crash-report/src/index.test.ts"], { mutate: (shell) => shell.replace(/then crash=true; fi/, "then :; fi") });
+  assert.equal(never.crash, "false", "this suite's own mutation failed to stop the crash job, so the assertion above reads YAML");
+});
+
+test("no committed file under the crash worker escapes the job that tests it", () => {
+  const files = tracked("workers/crash-report");
+  assert.ok(files.length > 0, "workers/crash-report holds no tracked files, so this pin is vacuous");
+  const missed = files.filter((file) => !runsAsPull("crash-worker", classify([file])));
+  assert.deepEqual(missed, [], `ci.yml's crash filter misses ${missed.join(", ")}`);
+  const specs = readdirSync(new URL("../workers/crash-report/src/", import.meta.url)).filter((name) => name.endsWith(".test.ts"));
+  assert.ok(specs.length > 0, "workers/crash-report/src holds no *.test.ts for the job to run");
+});
+
+// The shape this job deliberately does not have is pinned too: `npm run typecheck` fails on
+// main because the committed lockfile ships no @types/node while a test imports `node:fs`, so
+// adding the step here today would make the leg permanently red. A lane that fixes the types
+// has to land the step and this assertion together, rather than shipping a green leg that
+// quietly types nothing.
+test("the crash worker job installs the lockfile and runs the suite, and cannot pass by skipping", () => {
+  const body = job(workflow("ci"), "crash-worker");
+  const lines = commandLines(stepsOf(body));
+  const installed = rank(lines, /^(?:run: )?npm ci\b/);
+  assert.ok(installed, "the crash job never runs npm ci, so the suite would run on whatever the image provides");
+  const bin = rank(lines, /^(?:run: )?test -x node_modules\/\.bin\/vitest$/);
+  assert.ok(bin, "nothing checks that a local vitest was installed before one is used");
+  const pinned = rank(lines, /\["vitest", "typescript"\]/);
+  assert.ok(pinned, "the crash job no longer compares the installed toolchain against the lockfile's versions");
+  const suite = rank(lines, /^(?:run: )?npm test\s*$/);
+  assert.ok(suite, "the crash job installs but never runs the suite");
+  assert.ok(runsAfter(bin, installed), "the local binaries are checked before the install that produces them");
+  assert.ok(runsAfter(pinned, bin) && runsAfter(suite, pinned), "the crash job runs its suite before it pins the toolchain");
+  assert.doesNotMatch(code(body), /^npm run typecheck\s*$/m, "the crash job type-checks a package whose typecheck is red on main");
+  assert.doesNotMatch(code(body), /continue-on-error|\|\| true|\|\| :\s*$/, "a crash job failure is absorbed, which is the silent skip this lane replaces");
+  assert.match(body, /^ +working-directory: workers\/crash-report$/m, "the crash steps do not run in the package's own directory");
+  assert.match(body, /^ +timeout-minutes: \d+$/m, "the crash job declares no ceiling, so a hung install holds a runner");
 });
 
 // The same hole on the other leg: `release-notes-scripts` is the only job that runs this
@@ -1493,7 +1539,8 @@ test("an unrelated pull request spends nothing on the worker job", () => {
     ["docs/adr/0006-new-lane.md", { remote: "false", code: "false", studio: "false" }],
     ["GUI/desktop-tauri/src/boot.test.ts", { remote: "false", code: "false", studio: "true" }],
     ["Core/crates/safety/src/lib.rs", { remote: "false", code: "true", studio: "false", platform: "true" }],
-    ["workers/forum/src/antispam.test.ts", { remote: "false" }],
+    ["workers/forum/src/antispam.test.ts", { remote: "false", crash: "false" }],
+    ["workers/accounts/src/routes/auth.test.ts", { remote: "false", crash: "false" }],
   ];
   const problems = [];
   for (const [file, want] of cases) {
@@ -1505,10 +1552,13 @@ test("an unrelated pull request spends nothing on the worker job", () => {
     }
   }
   assert.deepEqual(problems, [], `the path classifier moved: ${problems.join(" | ")}`);
-  // The last row is the honest limit of this lane, stated rather than hidden: workers
-  // other than remote are still excluded from `code` and have no job that tests them.
+  // The last two rows are the honest limit of this lane, stated rather than hidden: each
+  // worker job installs one package, and `workers/accounts` and `workers/forum` still have
+  // no job here at all — their frozen installs fail, so wiring them would buy a red leg.
   assert.equal(runsAsPull("remote-worker", classify(["workers/forum/src/antispam.test.ts"])), false,
     "the worker job now claims to cover a package it does not install");
+  assert.equal(runsAsPull("crash-worker", classify(["workers/forum/src/antispam.test.ts"])), false,
+    "the crash job now claims to cover a package it does not install");
 });
 
 test("the worker job installs the lockfile, runs the pinned suite, and cannot pass by skipping", () => {
