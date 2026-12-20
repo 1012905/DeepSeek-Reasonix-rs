@@ -1,0 +1,13 @@
+{
+  "schema": "reasonix-published-prehash-v1",
+  "entries": {
+    "studio-v1.0.0-alpha.7": {
+      "asset": "ReasonixStudio-windows-amd64-bootstrap.exe",
+      "blake2b_512_hex": "f08399f11ecc80186c5760f13cffacc4ef42f4c22a84e1b3d4242c630e024936488791d1404937fd723ff1b717491559dd16ca464634b14662f9ce2d487dee04"
+    },
+    "studio-v1.0.0-alpha.8": {
+      "asset": "ReasonixStudio-windows-amd64-bootstrap.exe",
+      "blake2b_512_hex": "9d84c03744c0de87605827231f3c09c3243a8326ff6c8a0cbce825a762def60803f0c104029215570fe9ff75b590ccdb8cf52cc64d60bbbe39359722801578a3"
+    }
+  }
+}

@@ -170,6 +170,11 @@ An artifact is trusted only after all of these hold:
      artifact's BLAKE2b-512 digest, both committed. The artifact is not: a build
      product of 502,272 bytes is permanent clone weight, and a prehash minisign
      did not write cannot verify, so nothing is given up.
+   - Each committed digest is recorded in `published-sc.json` under the release tag
+     it was measured from — `b2sum -l 512` over the published asset, append-only — and
+     `cargo xtask release` requires that the studio line's own tag carry an entry. The
+     live leg resolves its expected digest from the tag it was dispatched with, so a
+     bump has to bring its own measurement instead of inheriting the old one.
 3. **The signature names this artifact.** The trusted comment carries
    `file:<basename>`, and the install refuses a signature recorded for any
    other name, so one release's signature cannot stand in for a different

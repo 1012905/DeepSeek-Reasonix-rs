@@ -344,13 +344,18 @@ mod tests {
     /// that 64-byte prehash is all a `4445` signature ever sees of the download, and
     /// a build product of that size is permanent history weight for one test leg.
     /// Nothing here re-signed anything; re-derive the fixture from the public release
-    /// with `b2sum -l 512` over the downloaded asset.
+    /// with `b2sum -l 512` over the downloaded asset, and record it under that
+    /// release's tag in the manifest below.
     const PUBLISHED_ARTIFACT: &str = "ReasonixStudio-windows-amd64-bootstrap.exe";
-    /// `sc`, the prehash the published artifact leg signs, as hex.
-    const PUBLISHED_SC_HEX: &str = include_str!(concat!(
+    /// The prehash manifest: each committed `sc` is keyed to the release tag it was
+    /// measured from, so a moved pin has no digest to keep. Entries are append-only.
+    const PUBLISHED_SC_FILE: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/testdata/minisig/ReasonixStudio-windows-amd64-bootstrap.exe.blake2b-512.txt"
+        "/testdata/minisig/published-sc.json"
     ));
+    /// The release [`PUBLISHED_SIG`] was published under, which is the manifest key
+    /// its paired digest lives at.
+    const PUBLISHED_SIG_TAG: &str = "studio-v1.0.0-alpha.7";
     const PUBLISHED_SIG: &[u8] = include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/testdata/minisig/ReasonixStudio-windows-amd64-bootstrap.exe.minisig"
@@ -701,7 +706,9 @@ mod tests {
     /// `reasonix_core::blake2b`.
     #[test]
     fn the_committed_prehash_fixture_parses_as_the_digest_it_claims() {
-        let claimed = PUBLISHED_SC_HEX.trim();
+        let (asset, claimed) = published_fields(PUBLISHED_SIG_TAG)
+            .unwrap_or_else(|fault| panic!("the committed prehash entry is unusable: {fault}"));
+        assert_eq!(asset, PUBLISHED_ARTIFACT, "the entry names another asset");
         assert_eq!(claimed.len(), 128, "the digest fixture is 64 bytes, in hex");
         assert!(
             claimed
@@ -716,6 +723,25 @@ mod tests {
         assert_eq!(rendered, claimed, "parsing the fixture reordered its bytes");
     }
 
+    /// The scoping that keeps a moved release pin from keeping an old digest: each
+    /// published release is its own manifest key, the committed pair reads only its
+    /// own, and an unlisted tag is a refusal rather than a nearest match.
+    #[test]
+    fn each_published_prehash_is_keyed_to_its_release_tag() {
+        let older = published_fields(PUBLISHED_SIG_TAG).expect("alpha.7 entry");
+        let newer = published_fields("studio-v1.0.0-alpha.8").expect("alpha.8 entry");
+        assert_eq!(older.0, newer.0, "both entries describe the same asset");
+        assert_ne!(
+            older.1, newer.1,
+            "two releases share a bootstrap digest, so the scoping reads as decoration"
+        );
+        assert_eq!(
+            published_fields("studio-v1.0.0-alpha.99"),
+            Err(ScFault::Absent("studio-v1.0.0-alpha.99".into())),
+            "an unlisted tag fell back instead of refusing"
+        );
+    }
+
     /// The published pair, paired and parsed the way the install path does it, so each
     /// test below names the single leg it judges.
     fn published() -> (PublicKey, ParsedSignature) {
@@ -728,6 +754,10 @@ mod tests {
     const LIVE_ARTIFACT: &str = "REASONIX_LIVE_ARTIFACT";
     const LIVE_SIDECAR: &str = "REASONIX_LIVE_SIDECAR";
     const LIVE_FIXTURE: &str = "REASONIX_LIVE_FIXTURE_ARTIFACT";
+    /// The release the leg was dispatched against. It is the leg's own job environment
+    /// — the same value its download URLs interpolate — so the expected digest is
+    /// keyed to the tag the bytes arrived from, not to a second copy of the pin.
+    const STUDIO_TAG: &str = "STUDIO_TAG";
 
     /// The shipped verifier against the bytes and the sidecar GitHub publishes today,
     /// as one pair: the same public call the install path makes, with the artifact it
@@ -747,11 +777,17 @@ mod tests {
     }
 
     /// The committed prehash's provenance, against the published file it claims to be
-    /// the digest of. No gate had run the `b2sum -l 512` the note beside that fixture
-    /// cites, and a typed digest and a released one reach every other test here alike.
+    /// the digest of — read under the tag this leg was dispatched with, so a moved pin
+    /// resolves to its own entry or refuses rather than keeping the old digest. No gate
+    /// had run the `b2sum -l 512` the note beside that fixture cites.
     #[test]
     #[ignore = "consumes a live download; run in the same CI leg as the live published sidecar test"]
     fn the_committed_prehash_fixture_matches_the_live_published_bytes() {
+        let tag = match std::env::var(STUDIO_TAG) {
+            Ok(tag) if !tag.is_empty() => tag,
+            _ => panic!("{}", ScFault::Unpinned(STUDIO_TAG)),
+        };
+        let (asset, hex) = published_fields(&tag).unwrap_or_else(|fault| panic!("{tag}: {fault}"));
         let (path, bytes) = live_pair(LIVE_FIXTURE);
         assert_eq!(
             attested_name(&path),
@@ -759,9 +795,16 @@ mod tests {
             "the live download is not the asset the committed digest names"
         );
         assert_eq!(
+            asset,
+            PUBLISHED_ARTIFACT,
+            "{}",
+            ScFault::Malformed(tag.clone(), "asset")
+        );
+        assert_eq!(
             blake2b_512(&bytes),
-            published_sc(),
-            "{PUBLISHED_ARTIFACT}: the committed prehash is not this published file's digest"
+            digest_hex(&tag, &hex),
+            "{}",
+            ScFault::Stale(tag)
         );
     }
 
@@ -789,17 +832,67 @@ mod tests {
             .unwrap_or_else(|| panic!("the live download has no usable basename: {path:?}"))
     }
 
-    /// `sc` as bytes. A fixture that is not 64 bytes of hex fails here rather than
-    /// masquerading as a refused signature.
-    fn published_sc() -> [u8; 64] {
-        let hex = PUBLISHED_SC_HEX.trim();
-        assert_eq!(hex.len(), 128, "the digest fixture is 64 bytes, in hex");
+    /// `sc` as bytes: 128 lowercase hex characters, or a typed refusal naming the tag
+    /// and field, so a malformed entry never masquerades as a refused signature.
+    fn digest_hex(tag: &str, hex: &str) -> [u8; 64] {
+        let lowercase_hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+        assert!(
+            hex.len() == 128 && hex.bytes().all(lowercase_hex),
+            "{}",
+            ScFault::Malformed(tag.to_string(), "blake2b_512_hex")
+        );
         let mut out = [0u8; 64];
         for (byte, pair) in out.iter_mut().zip(hex.as_bytes().chunks(2)) {
-            let pair = std::str::from_utf8(pair).expect("hex is ASCII");
-            *byte = u8::from_str_radix(pair, 16).expect("the digest fixture is hex");
+            let pair = std::str::from_utf8(pair).expect("checked hex is ASCII");
+            *byte = u8::from_str_radix(pair, 16).expect("checked pairs are hex");
         }
         out
+    }
+
+    /// Why a release's recorded prehash could not be read, or did not hold: an
+    /// unlisted tag is a bump that left the fixture behind, a malformed field is a
+    /// manifest that stopped being one, and a stale digest is a release whose asset
+    /// changed under its own tag. Each is a different thing to fix.
+    #[derive(Debug, PartialEq, Eq, thiserror::Error)]
+    enum ScFault {
+        #[error("{0} is unset: no release tag pins which prehash to check")]
+        Unpinned(&'static str),
+        #[error("published-sc.json carries no prehash entry for {0}")]
+        Absent(String),
+        #[error("published-sc.json entry {0} has no usable {1}")]
+        Malformed(String, &'static str),
+        #[error("the prehash recorded for {0} is not this published file's digest")]
+        Stale(String),
+    }
+
+    /// The manifest entry recorded for `tag`: the asset name its digest was measured
+    /// over, and the hex itself.
+    fn published_fields(tag: &str) -> Result<(String, String), ScFault> {
+        let root = serde_json::from_str::<serde_json::Value>(PUBLISHED_SC_FILE)
+            .expect("the committed prehash manifest is JSON");
+        let Some(entries) = root.get("entries") else {
+            return Err(ScFault::Malformed(tag.to_string(), "entries"));
+        };
+        let Some(entry) = entries.get(tag) else {
+            return Err(ScFault::Absent(tag.to_string()));
+        };
+        let asset = entry
+            .get("asset")
+            .and_then(|value| value.as_str())
+            .ok_or_else(|| ScFault::Malformed(tag.to_string(), "asset"))?;
+        let hex = entry
+            .get("blake2b_512_hex")
+            .and_then(|value| value.as_str())
+            .ok_or_else(|| ScFault::Malformed(tag.to_string(), "blake2b_512_hex"))?;
+        Ok((asset.to_string(), hex.to_string()))
+    }
+
+    /// The committed pair's `sc`, read from the manifest under the tag its sidecar was
+    /// published under — the same lookup the live leg runs against its own tag.
+    fn published_sc() -> [u8; 64] {
+        let (_, hex) = published_fields(PUBLISHED_SIG_TAG)
+            .unwrap_or_else(|fault| panic!("the committed prehash entry is unusable: {fault}"));
+        digest_hex(PUBLISHED_SIG_TAG, &hex)
     }
 
     /// A throwaway pair, so the two formats can be crossed on purpose without the
