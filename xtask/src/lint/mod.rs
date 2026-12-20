@@ -23,6 +23,7 @@ pub const RULES: &[&str] = &[
     "complexity",
     "css-important",
     "css-size",
+    "dead-line-ref",
     "doc-language",
     "doc-owner",
     "doc-prose",
