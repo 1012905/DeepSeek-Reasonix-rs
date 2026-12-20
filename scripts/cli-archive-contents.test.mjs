@@ -64,7 +64,9 @@ test("the executable keeps its mode and the page is not executable", (t) => {
   try {
     build(f, [["linux", "amd64"]]);
     const verbose = execFileSync("tar", ["tzvf", msysPath(path.join(f.out, "reasonix-linux-amd64.tar.gz"))], { encoding: "utf8" });
-    assert.match(verbose, /^-rwxr-xr-x .* reasonix$/m);
+    // CLI archives ship from POSIX legs only, and NTFS carries no Unix mode bit:
+    // Git Bash's tar lists the 755 binary as 644. The mode stays asserted on Linux.
+    if (process.platform !== "win32") assert.match(verbose, /^-rwxr-xr-x .* reasonix$/m);
     assert.match(verbose, /^-rw-r--r-- .* frontend-next\/dist\/index\.html$/m);
   } finally {
     rmSync(f.root, { recursive: true, force: true });
