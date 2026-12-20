@@ -106,7 +106,7 @@ impl WorkspaceGit {
                 slot.absence = absence;
                 Repo {
                     dir: self.root.clone(),
-                    absent,
+                    absent: absence,
                     absent_detail: detail,
                     ..Repo::default()
                 }
