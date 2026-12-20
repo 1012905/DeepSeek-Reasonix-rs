@@ -68,6 +68,16 @@ const PROSE = [
     lines: [297, 298],
     why: "a synthetic index-entry list standing for a tree that never renamed, not a repo path; it proves the fold answers with the index's own casing",
   },
+  {
+    file: "xtask/src/lint/rules.rs",
+    lines: [1230],
+    why: "/// prose quoting a `test -e` probe to explain the NTFS case-fold that makes the filesystem an unusable oracle; a doc comment is never opened",
+  },
+  {
+    file: "xtask/src/lint/rules.rs",
+    lines: [1356],
+    why: "the wrong-case input of the #461 regression test; its whole job is to be flagged by dead_line_ref_findings, which parses it against a synthetic tracked set and never opens it",
+  },
 ];
 const exempt = (hit) => PROSE.some((p) => p.file === hit.rel && p.lines.includes(hit.at));
 
