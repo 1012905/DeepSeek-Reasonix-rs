@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, existsSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, existsSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -620,12 +620,29 @@ esac
 `;
 
 /**
+ * One harness root, disposed of whether the run passed, failed, or had its child killed at the
+ * spawn timeout. These helpers run the real step text, so a root left standing is disk the
+ * suite keeps taking and never gives back.
+ */
+function withTempRoot(prefix, body) {
+  const root = mkdtempSync(path.join(tmpdir(), prefix));
+  try {
+    return body(root);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+/**
  * The self-check step's own commands, executed. `overrides` are the fake transport's exit codes;
  * `mutate` rewrites the extracted shell, which is how the run proves it can tell a liar.
  */
 function runSelfCheck({ mutate = null, stale = false, ...overrides } = {}) {
+  return withTempRoot("channel-selfcheck-", (root) => runSelfCheckIn(root, { mutate, stale, ...overrides }));
+}
+
+function runSelfCheckIn(root, { mutate = null, stale = false, ...overrides } = {}) {
   const { step } = channelReads();
-  const root = mkdtempSync(path.join(tmpdir(), "channel-selfcheck-"));
   const temp = path.join(root, "rt");
   for (const where of ["scripts", "dist", "bin", "Core/crates/serve/src/updater"]) {
     mkdirSync(path.join(root, where), { recursive: true });
@@ -1346,7 +1363,10 @@ function classify(files, { mutate = null, event = "pull_request" } = {}) {
     assert.notEqual(next, shell, "the classifier mutation this scenario is built to prove was detected did not apply");
     shell = next;
   }
-  const root = mkdtempSync(path.join(tmpdir(), "ci-changes-"));
+  return withTempRoot("ci-changes-", (root) => classifyIn(root, shell, files, event));
+}
+
+function classifyIn(root, shell, files, event) {
   // `git` comes from a stub on PATH rather than from a real repository, the way the publish
   // job's self-check gets a fake transport and a fake `node` below: the rule under test is
   // what the classifier does with a file list, and how GitHub builds that list is not this
@@ -1645,7 +1665,10 @@ function runDryRunGate(log, { mutate = null } = {}) {
     assert.notEqual(next, shell, "the preview-gate mutation this scenario is built to prove was detected did not apply");
     shell = next;
   }
-  const root = mkdtempSync(path.join(tmpdir(), "dryrun-gate-"));
+  return withTempRoot("dryrun-gate-", (root) => runDryRunGateIn(root, shell, log));
+}
+
+function runDryRunGateIn(root, shell, log) {
   const temp = path.join(root, "rt");
   mkdirSync(temp, { recursive: true });
   // The step runs with workers/remote as its working directory, and the namespace it has to
@@ -1724,7 +1747,10 @@ function runAcceptance(plan, { mutate = null } = {}) {
     assert.notEqual(next, script, "the acceptance mutation this scenario is built to prove was detected did not apply");
     script = next;
   }
-  const root = mkdtempSync(path.join(tmpdir(), "accept-probe-"));
+  return withTempRoot("accept-probe-", (root) => runAcceptanceIn(root, script, plan));
+}
+
+function runAcceptanceIn(root, script, plan) {
   const calls = path.join(root, "calls");
   writeFileSync(calls, "");
   writeFileSync(path.join(root, "probe.mjs"), `import { writeFileSync } from "node:fs";\n${FAKE_FETCH}${script}`);
