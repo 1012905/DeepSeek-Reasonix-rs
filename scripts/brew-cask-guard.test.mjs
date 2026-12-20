@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { caskDecision } from "./brew-cask-guard.mjs";
+import { withTempRoot } from "./temp-root.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const cask = (v) => `cask "reasonix" do\n  version "${v}"\nend\n`;
@@ -26,9 +26,8 @@ test("a cask without a readable version fails closed", () => {
   assert.throws(() => caskDecision("cask \"reasonix\" do\nend\n", "2.28.0"), /no readable version/);
 });
 
-test("the command prints the decision and fails with an error annotation when unreadable", () => {
+test("the command prints the decision and fails with an error annotation when unreadable", () => withTempRoot("cask-", (dir) => {
   const script = path.join(here, "brew-cask-guard.mjs");
-  const dir = mkdtempSync(path.join(tmpdir(), "cask-"));
   const file = path.join(dir, "reasonix.rb");
   writeFileSync(file, cask("2.28.0"));
   const run = (f, v) => spawnSync("node", [script, f, v], { encoding: "utf8" });
@@ -36,10 +35,9 @@ test("the command prints the decision and fails with an error annotation when un
   const missing = run(path.join(dir, "absent.rb"), "2.27.0");
   assert.notEqual(missing.status, 0);
   assert.match(missing.stderr, /::error::/);
-});
+}));
 
-test("the rendered cask's postflight_steps use the install-steps DSL, not cask methods", () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "cask-render-"));
+test("the rendered cask's postflight_steps use the install-steps DSL, not cask methods", () => withTempRoot("cask-render-", (dir) => {
   const sums = path.join(dir, "SHA256SUMS");
   const names = ["darwin-arm64.tar.gz", "darwin-amd64.tar.gz", "linux-arm64.tar.gz", "linux-amd64.tar.gz"];
   writeFileSync(sums, names.map((n) => `${"a".repeat(64)}  reasonix-${n}`).join("\n") + "\n");
@@ -49,4 +47,4 @@ test("the rendered cask's postflight_steps use the install-steps DSL, not cask m
   assert.ok(block, "no postflight_steps block");
   assert.doesNotMatch(block, /system_command|#\{/);
   assert.match(block, /run "\/usr\/bin\/xattr".*\{\{staged_path\}\}\/reasonix/);
-});
+}));
