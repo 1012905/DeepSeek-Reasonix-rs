@@ -17,7 +17,7 @@ Rust 侧：`core/crates/config`（当前 8 行 skeleton）。
 - `docs/contracts/config.md`（权威键面/默认值/分层规则）
 - `docs/profile-config.md`（本文件）、`docs/contract.md`（切片 S1 + 冻结边界 5）
 - `docs/optimization-plan.md`（只看 OPT-010 / OPT-020 + config 的 L1）
-- `core/crates/core/src/lib.rs`（可复用的底层工具）、`core/crates/contract/src/lib.rs`
+- `Core/crates/core/src/lib.rs`（可复用的底层工具）、`Core/crates/contract/src/lib.rs`
 - Go 源：`internal/contract/config/`（重点 `config.go`/加载与分层入口、`serve.go` 或
   等价 serve 段文件、desktop 键文件、`storage_roots.go`、`auto workspace` 相关）、
   `reasonix.example.toml`（键面样例）

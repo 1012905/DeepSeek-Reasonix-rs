@@ -310,7 +310,7 @@ Status: **FIXED** in substance; one gap remains.
   39, compaction 38, lock 64 test files. Rust total: 275 test files, 6392 test attributes.
   Frontend: 310 test files, 1826 `it()/test()`.
 
-The exact gap: `core/crates/session/tests/open.rs` covers opening, memory and leases, but no test
+The exact gap: `Core/crates/session/tests/open.rs` covers opening, memory and leases, but no test
 asserts that a reopened transcript reaches the first provider request. The suite is green while
 the behaviour in §1 is broken — the article's point in miniature.
 
@@ -363,8 +363,8 @@ because a missing feature cannot be tested.
 
 When a migration commit lands, run these against the new tip and update the log:
 
-- `git log --oneline <last>..origin/studio -- core/crates/session/src/hub/open.rs` — did A change?
-- `git log --oneline <last>..origin/studio -- core/crates/agent/src/execute.rs core/crates/tools/src/builtin/bashrun.rs` — B1/B2.
-- `git log --oneline <last>..origin/studio -- core/crates/ext/src/mcp/stdio.rs core/crates/ext/src/mcp/overrides.rs` — C1/C2.
-- `git log --oneline <last>..origin/studio -- core/crates/agent/src/run.rs core/crates/agent/src/error.rs` — D.
+- `git log --oneline <last>..origin/studio -- Core/crates/session/src/hub/open.rs` — did A change?
+- `git log --oneline <last>..origin/studio -- Core/crates/agent/src/execute.rs Core/crates/tools/src/builtin/bashrun.rs` — B1/B2.
+- `git log --oneline <last>..origin/studio -- Core/crates/ext/src/mcp/stdio.rs Core/crates/ext/src/mcp/overrides.rs` — C1/C2.
+- `git log --oneline <last>..origin/studio -- Core/crates/agent/src/run.rs Core/crates/agent/src/error.rs` — D.
 - For each, confirm a test exists and fails on its parent commit before accepting the fix.

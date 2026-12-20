@@ -36,7 +36,7 @@ Rust 实现路线（Agent 裁决并写进汇报）：
   bash_approval_test/bash_readonly_test/bash_decompose_test）。
 - 落盘（分析器）：分析器主体进 `core/crates/core/src/shellparse/`（扩展现有模块，
   保持其已冻结的 static-command API 不破坏——既有测试必须继续绿）。
-- 落盘（表与接线）：shellsafe 表进 `core/crates/safety/src/shellsafe.rs`（或模块）；
+- 落盘（表与接线）：shellsafe 表进 `Core/crates/safety/src/shellsafe.rs`（或模块）；
   `permission::bash` 的 `set_bash_analysis` 装入真引擎，**SAFETY-008/009 的 8+2 锚位
   测试去 #[ignore] 必须全绿**——这是本波次的验收硬门。
 - 敏感路径纪律：shellsafe/permission 是 declared sensitive（REASONIX.md）——

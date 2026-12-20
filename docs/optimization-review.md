@@ -19,8 +19,8 @@ reviewed: 2026-11-20
 - `core/crates/serve/src/`：lib/gate/auth/refuse/listen/page/broadcaster/eventstream/router/boot（含单测）
 - `core/crates/assembly/src/`：host.rs（含 lib.rs/boot.rs 对照）
 - `gui/apps/reasonix-studio-host/src/`：main/args/credential/handshake/acts/phases/lastline/lease；`tests/cli.rs`
-- 基准：`core/crates/serve/benches/{gate,emit,frames}.rs`、`core/crates/session/benches/tree.rs`、`core/crates/config/benches/{load,direct,merge}.rs`
-- golden：`core/crates/serve/fixtures/golden/manifest.json` + `core/crates/serve/tests/golden_replay.rs`
+- 基准：`Core/crates/serve/benches/{gate,emit,frames}.rs`、`Core/crates/session/benches/tree.rs`、`Core/crates/config/benches/{load,direct,merge}.rs`
+- golden：`Core/crates/serve/fixtures/golden/manifest.json` + `Core/crates/serve/tests/golden_replay.rs`
 
 **对照材料（只读）**：`docs/contract.md`（切片 S1-S4、§3 裁剪、§4 冻结签名）、
 `docs/optimization-plan.md`（OPT-001..020）、四份冻结契约（http/sse/host/config.md）、
@@ -103,7 +103,7 @@ broadcaster,eventstream,sessions_list,refuse_common,auth,session_order,hub,hub_t
   现有测试 `the_id_is_prefix_plus_eight_bytes_hex_and_stable_per_home` 用同一
   Rust 函数自证，钉不住与 Go 的字节一致。host.md §5.1、§8 注 1（要求与 Go
   逐字节对拍的精神）。
-- 处置建议：哈希入参改用保持 OS 分隔符的 Clean（复用 `core/crates/session/src/paths.rs`
+- 处置建议：哈希入参改用保持 OS 分隔符的 Clean（复用 `Core/crates/session/src/paths.rs`
   已有的 `clean`（其 Windows 分支保 `C:\` 形状，且该实现本就锚定 PATHS-001/003
   收编进 config），或在 canonicalize 分支直接对 `canonical_existing` 的结果做
   尾随分隔符剥离后原样哈希。补一条与 Go `filepath.Clean` 期望字面量的对照测试。
@@ -129,7 +129,7 @@ broadcaster,eventstream,sessions_list,refuse_common,auth,session_order,hub,hub_t
   （host.md §1.3）。Rust 的 serve 生成路径把失败换成 panic——属「panic 路径在
   非测试代码」，且绕过 CatchPanicLayer 之外（构造期）直接打穿进程。概率极低
   （seccomp/沙箱场景），host 主路径用的是返回 `Result` 的
-  `gui/apps/reasonix-studio-host/src/credential.rs`（正确），仅 serve-CLI 形状可达。
+  `GUI/apps/reasonix-studio-host/src/credential.rs`（正确），仅 serve-CLI 形状可达。
 - 处置：`generate_token` 改为返回 `Result<String, getrandom::Error>`，或由调用方
   `AuthGate::none` 显式降级为 invalid-门 + 日志；不建议保留裸 panic。
 
@@ -148,7 +148,7 @@ broadcaster,eventstream,sessions_list,refuse_common,auth,session_order,hub,hub_t
 
 **m-4　OPT-008 的信号路径无测试（只测了租约 EOF）**
 
-- 位置：`gui/apps/reasonix-studio-host/tests/cli.rs`（仅 `a_launch_whose_lease_ends_drains_cleanly`）；
+- 位置：`GUI/apps/reasonix-studio-host/tests/cli.rs`（仅 `a_launch_whose_lease_ends_drains_cleanly`）；
   机制在 `GUI/apps/reasonix-studio-host/src/main.rs:116-138`（ctrl_c + SIGTERM 双任务
   只 `cancel()`，主循环 `cancelled_owned()` 收口——实现正确且幂等）。
 - 问题：optimization-plan OPT-008 证据要求「EOF 与 SIGTERM 两路都收敛 exit 0」。
@@ -177,7 +177,7 @@ broadcaster,eventstream,sessions_list,refuse_common,auth,session_order,hub,hub_t
 
 **m-7　OPT-015 的证据（复杂度分析 + 未量化标注）未见落盘**
 
-- 位置：`gui/apps/reasonix-studio-host/src/phases.rs`（Instant + 常量名相位表，实现
+- 位置：`GUI/apps/reasonix-studio-host/src/phases.rs`（Instant + 常量名相位表，实现
   显然 O(1)/相位、无格式化开销问题）。
 - 问题：计划要求「复杂度分析 + 未量化标注」作为该 L1 的证据形态；migration-state
   与 profile 文档均未记录这段分析。实现无可挑剔，属证据留痕缺失。
@@ -186,7 +186,7 @@ broadcaster,eventstream,sessions_list,refuse_common,auth,session_order,hub,hub_t
 
 **m-8　config 测试与 config 基准依赖系统 Temp 可写，本机策略下 14 测试 + OPT-016 基准不可复现**
 
-- 位置：`core/crates/config/src/load.rs`（各测试直接 `TempDir::new()`，如 load.rs:227）、
+- 位置：`Core/crates/config/src/load.rs`（各测试直接 `TempDir::new()`，如 load.rs:227）、
   `Core/crates/config/benches/load.rs:54`。
 - 问题：本波次其余 crate 均已改用 `target/test-tmp`（session/serve/assembly 的
   `test_support::tempdir`，lib.rs 注释明确说明原因），config 漏改。本机
@@ -201,8 +201,8 @@ broadcaster,eventstream,sessions_list,refuse_common,auth,session_order,hub,hub_t
 `327-330`（`_params_shape_check`，`#[allow(dead_code)]`）从未被调用。建议下波次清理。
 
 **n-2　路径语言暂存两份实现**：`${VAR}` 展开与 `filepath.Clean` 在
-`core/crates/config/src/paths.rs`（Component 版 `clean_path` + `expand_vars_lookup`）与
-`core/crates/session/src/paths.rs`（字符串版 `clean` + `expand_vars_with`）各有一份，
+`Core/crates/config/src/paths.rs`（Component 版 `clean_path` + `expand_vars_lookup`）与
+`Core/crates/session/src/paths.rs`（字符串版 `clean` + `expand_vars_with`）各有一份，
 语义目前一致但已是第三种路径语言的风险面。两份文件各自注明待 PATHS-001/003
 收编——与 OPT-007「不重写第三份」精神一致，维持现状可接受，收编时必须二合一。
 
@@ -217,7 +217,7 @@ Range）。冻结面（routeDefault 的 503/200 分叉）不受影响，属 http
 
 **n-5　broadcaster 的 Go 侧边状态未随 Emit 迁移**：display_currency 重绑、workMs
 累计、usage/cost ledger、coldStart（Go broadcaster.go:145-165）在
-`core/crates/serve/src/broadcaster.rs` 的 `emit` 中不存在。对应机器（CostQuoteSink/
+`Core/crates/serve/src/broadcaster.rs` 的 `emit` 中不存在。对应机器（CostQuoteSink/
 `/status` 的 sessionCostQuote）在 contract.md §3 裁剪清单与 ROUTE-030 todo 内，
 属裁剪而非漏迁；`reset_session` 也因此只清 replay/initial-notices（正确）。
 待 B-005/SSE-011 波次补齐时一次接上。
@@ -302,12 +302,12 @@ session/serve/assembly/host 全部测试与三项基准，全部通过/可复现
 
 **需回原实现方修正的清单（放行前置条件）**：
 
-1. **M-1**：`core/crates/serve/src/router.rs` 移除 hub 层 `/sessions` 注册（或无 runtime
+1. **M-1**：`Core/crates/serve/src/router.rs` 移除 hub 层 `/sessions` 注册（或无 runtime
    时答 503 `hub.no_runtime_open`），同步修正钉住 200 的测试
    （`tree_and_sessions_answer_arrays_never_null`）。
-2. **M-2**：`core/crates/serve/src/boot.rs::load_config` 按存在性探测二选一项目层
+2. **M-2**：`Core/crates/serve/src/boot.rs::load_config` 按存在性探测二选一项目层
    （根文件存在即不用 `.reasonix` 回退），补一个双文件共存的行为测试。
-3. **M-3**：`core/crates/assembly/src/host.rs` 的 instance-id 哈希入参改用保持 OS
+3. **M-3**：`Core/crates/assembly/src/host.rs` 的 instance-id 哈希入参改用保持 OS
    分隔符的 Clean（复用/收编 `session::paths::clean`），并补 Go `filepath.Clean`
    字面量对照测试（含 `C:\…` 与 `\\?\` 剥离后形状）。
 
