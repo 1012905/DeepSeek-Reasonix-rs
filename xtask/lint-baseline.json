@@ -1,6 +1,6 @@
 {
   "limits": {
-    "codeowners": 1,
+    "codeowners": 0,
     "commented-code": 0,
     "complexity": 247,
     "css-important": 116,
@@ -10,14 +10,11 @@
     "doc-prose": 2901,
     "file-size": 486,
     "function-size": 863,
-    "release-note": 5,
+    "release-note": 0,
     "stray-file": 0,
     "wire-parity": 0
   },
   "files": {
-    ".github/CODEOWNERS": {
-      "codeowners": 1
-    },
     "OPEN_QUESTIONS.md": {
       "doc-prose": 3
     },
@@ -196,9 +193,6 @@
     "GUI/desktop-tauri/src/styles/studio.css": {
       "css-important": 94,
       "css-size": 3567
-    },
-    "release-notes/studio/0.3.0.md": {
-      "release-note": 5
     },
     "workers/crash-report/src/index.ts": {
       "file-size": 486

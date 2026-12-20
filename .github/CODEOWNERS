@@ -47,8 +47,7 @@
 /workers/                                 @esengine @SivanCola
 /xtask/                                   @esengine @SivanCola
 
-# Release signing: provider policy, its contract and the workflow that uses it.
-/.github/workflows/studio-certum-signing-smoke.yml @esengine @SivanCola
+# Release signing: the smoke entry points and the Windows verifiers they call.
 /scripts/install-smoke.ps1                @esengine @SivanCola
 /scripts/sign-certum.ps1                  @esengine @SivanCola
 /scripts/verify-windows-authenticode.ps1  @esengine @SivanCola
