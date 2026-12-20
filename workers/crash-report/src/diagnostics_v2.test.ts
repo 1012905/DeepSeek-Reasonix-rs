@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-// @ts-expect-error Node 22+ provides node:sqlite; Worker production code does not import it.
 import { DatabaseSync } from "node:sqlite";
 import worker, {
   CLI_TELEMETRY_SCHEMA_SQL,
