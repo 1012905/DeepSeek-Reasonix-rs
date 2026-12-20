@@ -1194,19 +1194,12 @@ test("the catalog scripts that hold those guarantees run on CI", () => {
 });
 
 // The leg names each suite by hand, so a file created after the list was written sits outside
-// every pull-request gate — which is how eight tracked suites came to run on no PR at all.
-// Totality plus named exceptions is the fix; a glob would pull in suites needing a compiler.
-const SCRIPT_LEG_EXEMPT = [
-  {
-    file: "scripts/finalize-npm-official-release.test.mjs",
-    reason: 'its subject execs npm by name through execFileSync, which no Windows host resolves '
-      + "for an extensionless PATH shim (ENOENT) and refuses for a .cmd one (EINVAL since "
-      + "CVE-2024-27980), so the suite has no green reading to gate on off a Linux runner",
-  },
-];
-// Ratchet: an exemption is debt, so the array only shrinks and a new exclusion has to be paid
-// for by wiring the suite it would have covered.
-const SCRIPT_LEG_EXEMPT_CEILING = 1;
+// every pull-request gate — which is how eight tracked suites came to sit outside it. Totality
+// plus named exceptions is the fix; a glob would pull in suites needing a compiler.
+const SCRIPT_LEG_EXEMPT = [];
+// Ratchet: an exemption is debt, and the array holds none. An entry must state a property of the
+// suite — tracked, present on disk, run by no leg — and fit a ceiling that only shrinks.
+const SCRIPT_LEG_EXEMPT_CEILING = 0;
 
 test("every tracked scripts suite is run by a CI leg or recorded as an exception", () => {
   const ci = workflow("ci");
