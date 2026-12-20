@@ -18,6 +18,10 @@ import tarfile
 import zipfile
 
 ROOT = os.path.join("TUI", "rikka")
+# What the archive is named and what the launchable binary is called inside it.
+# The crate and its cargo output stay `agent-tui`, so staging is the rename point.
+PREFIX = "RikkaTUI"
+BINARY = "rikka-tui"
 
 
 def main() -> int:
@@ -41,7 +45,7 @@ def main() -> int:
     os.makedirs(os.path.join(stage, "adapters", "opencode"), exist_ok=True)
 
     single = [
-        (os.path.join(built, "agent-tui" + exe), stage),
+        (os.path.join(built, "agent-tui" + exe), os.path.join(stage, BINARY + exe)),
         (os.path.join(acp, "acp2rsjp" + exe), os.path.join(stage, "adapters", "acp2rsjp")),
         (os.path.join(rx, "reasonix-adapter" + exe), os.path.join(stage, "adapters", "reasonix")),
         (os.path.join(ROOT, "LICENSE"), stage),
@@ -75,10 +79,10 @@ def main() -> int:
 
     os.makedirs(args.out, exist_ok=True)
     if windows:
-        archive = os.path.join(args.out, f"ReasonixTUI-{args.version}-{args.target}.zip")
+        archive = os.path.join(args.out, f"{PREFIX}-{args.version}-{args.target}.zip")
         write_zip(archive, stage)
     else:
-        archive = os.path.join(args.out, f"ReasonixTUI-{args.version}-{args.target}.tar.gz")
+        archive = os.path.join(args.out, f"{PREFIX}-{args.version}-{args.target}.tar.gz")
         with tarfile.open(archive, "w:gz") as tar:
             for name in sorted(os.listdir(stage)):
                 tar.add(os.path.join(stage, name), arcname=name)

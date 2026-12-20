@@ -194,7 +194,7 @@ jobs:
           FAMILY: ${{ matrix.runner == 'windows-latest' && 'windows' || 'linux' }}
         run: |
           set -euo pipefail
-          for archive in dist/ReasonixTUI-*; do
+          for archive in dist/RikkaTUI-*; do
             case "$archive" in *.sha256) continue ;; esac
             "$PY" scripts/check-tui-archive.py "$archive" "$FAMILY"
           done
@@ -203,7 +203,7 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          for archive in ReasonixTUI-*; do
+          for archive in RikkaTUI-*; do
             case "$archive" in *.sha256) continue ;; esac
             sha256sum -c "$archive.sha256"
           done
@@ -247,11 +247,11 @@ jobs:
         run: |
           set -euo pipefail
           for wanted in x86_64-pc-windows-msvc x86_64-unknown-linux-gnu; do
-            if ! ls dist/ReasonixTUI-*-"$wanted".[tz]* >/dev/null 2>&1; then
+            if ! ls dist/RikkaTUI-*-"$wanted".[tz]* >/dev/null 2>&1; then
               echo "::error::no $wanted archive was built for $TAG"
               exit 1
             fi
-            if [ ! -s "dist/ReasonixTUI-${VERSION#v}-$wanted.zip.sha256" ] && [ ! -s "dist/ReasonixTUI-${VERSION#v}-$wanted.tar.gz.sha256" ]; then
+            if [ ! -s "dist/RikkaTUI-${VERSION#v}-$wanted.zip.sha256" ] && [ ! -s "dist/RikkaTUI-${VERSION#v}-$wanted.tar.gz.sha256" ]; then
               echo "::error::no sha256 sidecar for $wanted"
               exit 1
             fi
@@ -288,7 +288,7 @@ jobs:
           curl -fsSL "$base/notes.md" -o "$RUNNER_TEMP/notes.md"
           test -s "$RUNNER_TEMP/notes.md"
           mkdir -p "$RUNNER_TEMP/check"
-          for archive in dist/ReasonixTUI-*; do
+          for archive in dist/RikkaTUI-*; do
             case "$archive" in *.sha256) continue ;; esac
             name="$(basename "$archive")"
             cp "$archive.sha256" "$RUNNER_TEMP/check/"
@@ -302,8 +302,8 @@ jobs:
               *) tar -tzf "$RUNNER_TEMP/check/$name" > "$RUNNER_TEMP/listing" ;;
             esac
             case "$name" in
-              *.zip) grep -q 'agent-tui\.exe' "$RUNNER_TEMP/listing" ;;
-              *) grep -q '^agent-tui$' "$RUNNER_TEMP/listing" ;;
+              *.zip) grep -q 'rikka-tui\.exe' "$RUNNER_TEMP/listing" ;;
+              *) grep -q '^rikka-tui$' "$RUNNER_TEMP/listing" ;;
             esac
             # "There is no exe here" is answered by the download itself, not by a
             # claim: the binary, the startup profile that points at it and the usage
@@ -313,7 +313,7 @@ jobs:
               *.zip) prefix='^  *[0-9]+ +[0-9-]+ [0-9:]+ +'; suffix='.exe' ;;
               *) prefix='^'; suffix='' ;;
             esac
-            for entry in "agent-tui${suffix}" "startup.toml" "TUI_QUICKSTART.md"; do
+            for entry in "rikka-tui${suffix}" "startup.toml" "TUI_QUICKSTART.md"; do
               if ! grep -Eq "${prefix}${entry}\$" "$RUNNER_TEMP/listing"; then
                 echo "::error::$name does not hold $entry at its root"
                 exit 1
