@@ -8,7 +8,7 @@
     "dead-line-ref": 0,
     "doc-language": 0,
     "doc-owner": 0,
-    "doc-prose": 1007,
+    "doc-prose": 637,
     "file-size": 486,
     "function-size": 863,
     "instruction-budget": 0,
@@ -136,38 +136,8 @@
     "docs/blockers.md": {
       "doc-prose": 20
     },
-    "docs/contracts/acp.md": {
-      "doc-prose": 57
-    },
-    "docs/contracts/cli.md": {
-      "doc-prose": 10
-    },
-    "docs/contracts/config.md": {
-      "doc-prose": 47
-    },
-    "docs/contracts/host.md": {
-      "doc-prose": 11
-    },
-    "docs/contracts/http.md": {
-      "doc-prose": 31
-    },
-    "docs/contracts/paths.md": {
-      "doc-prose": 18
-    },
-    "docs/contracts/provider-message.md": {
-      "doc-prose": 21
-    },
-    "docs/contracts/session-format.md": {
-      "doc-prose": 113
-    },
-    "docs/contracts/sse.md": {
-      "doc-prose": 42
-    },
-    "docs/contracts/state.md": {
-      "doc-prose": 15
-    },
     "docs/contracts/tools.md": {
-      "doc-prose": 68
+      "doc-prose": 63
     },
     "docs/decisions.md": {
       "doc-prose": 3

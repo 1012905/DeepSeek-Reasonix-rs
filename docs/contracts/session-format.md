@@ -514,7 +514,16 @@ Synthetic/Steer classify user messages on UserMessageText (raw authored content)
 - Misses are read in parallel: `orderReaders = 8` bounded workers own whole slots (below `2*orderReaders` misses it stays sequential); every worker owns whole slots so the listing comes out exactly as a sequential read.
 - `SessionOrderInfo` (in-memory):
 
-  Path, CreatedAt, LastActivityAt, ModTime (compatibility alias), Scope, WorkspaceRoot, TopicID, TopicTitle, CustomTitle, Archived, Pinned, ManualRank, Unread, ViewedAt, Recovered, RecoveryReason, RecoveryDigest, ParentID, RecoveryRootID, Turns, Preview, SchemaVersion (>= BranchMetaCountsVersion means Turns/Preview were recorded from content and can be trusted, even Turns == 0), Revision, ContentDigest (sidecar-only compare-and-apply guards for listing backfills, not exposed through SessionInfo). `SessionInfo` adds MetadataState, Preview, Turns, CountsKnown for the --resume picker.
+  - Path, CreatedAt, LastActivityAt, ModTime (compatibility alias), Scope,
+    WorkspaceRoot, TopicID, TopicTitle, CustomTitle, Archived, Pinned, ManualRank,
+    Unread, ViewedAt.
+  - Recovered, RecoveryReason, RecoveryDigest, ParentID, RecoveryRootID, Turns, Preview.
+  - SchemaVersion (>= BranchMetaCountsVersion means Turns/Preview were recorded from
+    content and can be trusted, even Turns == 0).
+  - Revision, ContentDigest (sidecar-only compare-and-apply guards for listing
+    backfills, not exposed through SessionInfo).
+  - `SessionInfo` adds MetadataState, Preview, Turns, CountsKnown for the --resume
+    picker.
 - `sessionListingCountsNeedRefresh(schemaVersion, turns)`: true when schemaVersion < branchMetaCountsInitialVersion, or turns == 0 && schemaVersion < BranchMetaCountsVersion. `updateSessionListingCountsIfCurrent`: backfills Preview/Turns under the meta lock only when the sidecar still matches the listing row's SchemaVersion/Turns/Preview/Revision/ContentDigest (compare-and-apply against concurrent writers).
 - `sessionArtifactsHaveContent(path)`: transcript size > 0 OR event log size > 0.
 
@@ -529,8 +538,23 @@ Synthetic/Steer classify user messages on UserMessageText (raw authored content)
 
   `DeliveryRuntimeMarker`, `</execution-policy>` (last `<execution-policy` head), `</memory-recall>`.
 - `SyntheticUserPrefixes` (host-injected user-role openings; keep in sync with injection sites in internal/runtime/agent/agent.go, internal/runtime/agent/compact.go, internal/session/control):
-
-  `<reasoning-language>`, "Plan approved — plan mode is off", "Host final-answer readiness check failed", "Host: this turn ended with work still outstanding", "This turn ended with work still outstanding" (BOTH openings must stay listed), "You are already in the executor phase", "The previous assistant response was interrupted while a tool call", "The previous assistant response was interrupted during streaming", "The previous assistant response was interrupted before visible", "The previous assistant response finished without any visible answer", `<compaction-summary>`, "Summary of the later conversation (compacted from here on):", "Summary of earlier conversation (compacted up to here):", "Continue pursuing the active goal", "The agent signaled goal completion and all tasks are marked done.", "Goal signaled complete but issues remain:", "No tool calls in recent turns.".
+  - `<reasoning-language>`.
+  - "Plan approved — plan mode is off".
+  - "Host final-answer readiness check failed".
+  - "Host: this turn ended with work still outstanding".
+  - "This turn ended with work still outstanding" (BOTH openings must stay listed).
+  - "You are already in the executor phase".
+  - "The previous assistant response was interrupted while a tool call".
+  - "The previous assistant response was interrupted during streaming".
+  - "The previous assistant response was interrupted before visible".
+  - "The previous assistant response finished without any visible answer".
+  - `<compaction-summary>`.
+  - "Summary of the later conversation (compacted from here on):".
+  - "Summary of earlier conversation (compacted up to here):".
+  - "Continue pursuing the active goal".
+  - "The agent signaled goal completion and all tasks are marked done.".
+  - "Goal signaled complete but issues remain:".
+  - "No tool calls in recent turns.".
 - `UserMessageText(msg)`: RawContent when set (exact raw text), else Content, each through `UserSaidText`. `migrateLegacyProviderContent` canonicalizes both historical user-turn shapes: ProviderContent != "" -> user text to RawContent (if empty), provider bytes to Content, clear ProviderContent; RawContent == "" && hasLegacyProviderWrapper -> RawContent = UserPreviewText(Content).
 - `SessionPreviewFromMessages(msgs)`: preview = TruncatePreview(PreviewProse(UserMessageText)) of the FIRST user-authored turn, turns = count of user-role, not HostAuthored, IsUserAuthoredTurn messages. Byte-for-byte equivalent to decoding the file — the autosave path persists these counts into the sidecar without a disk read.
 - `PreviewProse`: drops leading ``file references so the preview shows what was asked; a prompt that is nothing but references keeps them. `TruncatePreview`: clamp to 80 runes, ellipsis (77 + "…").
@@ -546,19 +570,71 @@ Source: `compaction_state.go` (336L). Sidecar path via `store.SessionContext` = 
 
 `CompactionState` json fields:
 
-`schema_version` (readers accept 0 -> V1, 1, 2, 3; 4 only as 1.x without pinned context — see 11.4), `transcript_version` (in-process CAS counter, diagnostics only, never durable projection identity), `projection` (ContextProjection), `prompt_cache_key` omitempty, `last_cache_state` omitempty, `last_trigger`/`last_mode`/`last_source_tokens`/`last_result_tokens`/`last_compaction_cost` omitempty (mirrored pre-v3 writer fields, dropped on new writes when LastReceipt exists — old files still decode), `generation` omitempty, `recall` (RecallLedger), `last_receipt` (ContextMaintenanceReceipt), `blocked_input_hash`/`blocked_reason` omitempty, `native_context_editing_accepted` omitempty (latches the first successful native request), `context_editing_fallback_local` omitempty (persists the only allowed request-shape switch: an explicit unsupported response before the latch), `updated_at`.
+- `schema_version` (readers accept 0 -> V1, 1, 2, 3; 4 only as 1.x without pinned context
+  — see 11.4).
+- `transcript_version` (in-process CAS counter, diagnostics only, never durable projection
+  identity).
+- `projection` (ContextProjection).
+- `prompt_cache_key` omitempty.
+- `last_cache_state` omitempty.
+- `last_trigger`/`last_mode`/`last_source_tokens`/`last_result_tokens`/`last_compaction_cost`
+  omitempty (mirrored pre-v3 writer fields, dropped on new writes when LastReceipt exists
+  — old files still decode).
+- `generation` omitempty.
+- `recall` (RecallLedger).
+- `last_receipt` (ContextMaintenanceReceipt).
+- `blocked_input_hash`/`blocked_reason` omitempty.
+- `native_context_editing_accepted` omitempty (latches the first successful native
+  request).
+- `context_editing_fallback_local` omitempty (persists the only allowed request-shape
+  switch: an explicit unsupported response before the latch).
+- `updated_at`.
 
 ### 11.2 ContextProjection
 
 `ContextProjection` json:
 
-`messages` (model-visible view; the canonical transcript in Session.Messages is NEVER replaced by this), `transcript_version` (diagnostic in-process Session counter a reload restarts — CoveredPrefixHash is what proves coverage), `projection_version`, `CoveredCount` (len(canonical) when built; model-visible context = projection.Messages + canonical[CoveredCount:]), `covered_prefix_hash` omitempty (fingerprints provider-visible canonical[:CoveredCount] so append-only growth is distinguishable from prefix edits), `summary_hash` omitempty, `source_tokens`/`projection_tokens` omitempty, `view_input_hash`/`view_output_hash` omitempty (fingerprint the VISIBLE view, not canonical storage, so a projection can evolve without rewriting the transcript; make free maintenance idempotent across retries and resume), `created_at`.
+`messages` (model-visible view; the canonical transcript in Session.Messages is NEVER
+replaced by this). `transcript_version` (diagnostic in-process Session counter a reload
+restarts — CoveredPrefixHash is what proves coverage). `projection_version`.
+`CoveredCount` (len(canonical) when built; model-visible context = projection.Messages +
+canonical[CoveredCount:]).
+
+`covered_prefix_hash` omitempty (fingerprints provider-visible canonical[:CoveredCount] so
+append-only growth is distinguishable from prefix edits). `summary_hash` omitempty.
+`source_tokens`/`projection_tokens` omitempty.
+
+`view_input_hash`/`view_output_hash` omitempty (fingerprint the VISIBLE view, not
+canonical storage, so a projection can evolve without rewriting the transcript; make free
+maintenance idempotent across retries and resume). `created_at`.
 
 ### 11.3 Receipt, recall, usage
 
 - `ContextMaintenanceReceipt` (durable provider-neutral outcome of one context maintenance transaction; transcript content intentionally absent — hashes and counts suffice for dedupe/diagnostics):
-
-  `operation_id`, `status` (planned|applied|noop|blocked|failed), `action` (snip|prune|summary|native_tool_clear|noop), `trigger`, `source_projection`, `projection_version`, `covered_count`, `covered_prefix_hash`, `input_hash`, `output_hash`, `input_tokens` (context worked on, not what the work cost), `result_tokens`, `saved_tokens`, `affected_tool_results`, `summary_hash`, `cache_break`, `reason`, `code`, `boundary`, `trigger_tokens`, `blocked_input_hash`, `created_at` omitempty each, `summary_usage` omitzero (CompactionUsage). LastReceipt is AUTHORITATIVE over the mirrored top-level last_*/blocked_* fields.
+  - `operation_id`.
+  - `status` (planned|applied|noop|blocked|failed).
+  - `action` (snip|prune|summary|native_tool_clear|noop).
+  - `trigger`.
+  - `source_projection`.
+  - `projection_version`.
+  - `covered_count`.
+  - `covered_prefix_hash`.
+  - `input_hash`.
+  - `output_hash`.
+  - `input_tokens` (context worked on, not what the work cost).
+  - `result_tokens`.
+  - `saved_tokens`.
+  - `affected_tool_results`.
+  - `summary_hash`.
+  - `cache_break`.
+  - `reason`.
+  - `code`.
+  - `boundary`.
+  - `trigger_tokens`.
+  - `blocked_input_hash`.
+  - `created_at` omitempty each.
+  - `summary_usage` omitzero (CompactionUsage).
+  - LastReceipt is AUTHORITATIVE over the mirrored top-level last_*/blocked_* fields.
 - `RecallLedger`: `generation`, `spent_tokens` — what one projection generation has already pulled back out of the fold; carrying the generation is what resets the budget (a stale generation reads as an unspent one, no reset call to forget).
 - `CompactionUsage`: `calls` (billed summarizer calls; a call the provider never charged is not one, which makes this comparable to the usage ledger), `request_attempts` (a provider-internally-retried call is one call and several requests), `input_tokens`/`output_tokens`/`reasoning_tokens`/`cache_hit_tokens`/`cache_miss_tokens`/`cache_write_tokens`. NOT the size of the context worked on (receipt InputTokens is that; the two are routinely orders apart).
 
@@ -620,8 +696,15 @@ Sources: `migrate.go` (935L), `migrate_passes.go` (208L), `migrate_copy.go` (57L
 ### 13.1 One-time markers and pass structure
 
 - Markers in the destination dir:
-
-  `.legacy-imported` (flat v0.x), `.legacy-imported.v0-events-home`, `.legacy-imported.v0-events-config`, routed `.legacy-imported.v2-routed` + `.legacy-imported.v0-events-config.v2-routed` (independent of the flat markers — the routed pass must run once even for users whose flat import completed, re-homing sessions left in the global dir, #3937), jsonl pass `.legacy-imported.v3-jsonl` (independent so events-only upgraders still get their .jsonl-only sessions), explicit-dir `.legacy-imported.explicit.<sha256[:8] of abs(clean(srcDir))>`.
+  - `.legacy-imported` (flat v0.x).
+  - `.legacy-imported.v0-events-home`.
+  - `.legacy-imported.v0-events-config`.
+  - routed `.legacy-imported.v2-routed` + `.legacy-imported.v0-events-config.v2-routed`
+    (independent of the flat markers — the routed pass must run once even for users whose
+    flat import completed, re-homing sessions left in the global dir, #3937).
+  - jsonl pass `.legacy-imported.v3-jsonl` (independent so events-only upgraders still get
+    their .jsonl-only sessions).
+  - explicit-dir `.legacy-imported.explicit.<sha256[:8] of abs(clean(srcDir))>`.
 - Entry points: `MigrateLegacySessions` (home source, routed-home marker) and `MigrateLegacySessionsFromConfigDir` (config-dir source, routed-config marker — independent marker so a `~/.reasonix` marker cannot hide sessions from a redirected config root on Windows/macOS). Both -> `migrateLegacySessionsWithMarkers`.
 - Gate: run the full passes only when the routed marker AND the jsonl marker are both absent. When both exist, still run the bounded `rehomeStrandedSessions` pass (13.4). `ImportLegacySessionsFromExplicitDir` ignores earlier runs' markers entirely (the user asked for this folder; every pass runs, a present destination is the skip) and returns a `*LegacyReport`.
 - Incomplete imports never stamp markers: any session or artifact copy failure leaves the markers unwritten so the next boot retries. When all passes complete, `writeImportMarkers` stamps ALL of {marker, .legacy-imported, .legacy-imported.v0-events-home, .legacy-imported.v0-events-config, jsonlMarker} so a downgrade to an older build does not re-run the flat import over routed sessions.
@@ -678,8 +761,17 @@ one directory per conversation holding `manifest.json` + `events.frames` (zstd-c
 - `Manifest` (`manifest.json`, 1MiB cap): `{schemaVersion: 4, codec, storageRevision, contentRoot, sessionId, createdAt}`; `Equal` compares all six fields including `CreatedAt` instant-equal. `OpenIn` rejects `schemaVersion != 4`, wrong codec, `storageRevision` outside 0..3 (revisions 0..3 share one frame format and differ only in which events may appear), or a `sessionId` that does not match the directory name. `LogSize`/`LogModTime` are captured at open; `UpdatedAt()` = log mtime else creation.
 - Frames (`readFrame`): 12-byte header `RX4F` magic + big-endian u32 compressedLen + u32 rawLen, then one zstd frame; `maxFrameBytes = 8<<20`; a short header or short body is a write in progress -> scan ends WITHOUT error (torn tail invisible); bad magic/size-0/decode mismatch -> `ErrDamaged`. Decoder: single-threaded zstd with `WithDecoderMaxMemory(maxFrameBytes)`.
 - Batches (`scanCommitsContext`):
-
-  records `{schemaVersion, codec, recordType, commitId, firstSeq, eventCount, event, sha256}` in order `batch/begin` (firstSeq must equal `next` continuing from 1, eventCount > 0) -> `batch/event` (each `event{ID, seq, kind, optional, payload | payloadRef}`, sequence contiguous, payload resolved inline or from the content pool) -> `batch/end` (commitId must match begin; sha256 = hex digest over each record's raw frame bytes + `0x00` separator, in order; mismatch -> `ErrDamaged` checksum). Any other recordType -> `ErrUnsupported`. Errors: `ErrDamaged` = `'1.x session log is damaged'`, `ErrUnsupported` = `'1.x session store version is not supported'`, `ErrTooLarge` = `'1.x session data exceeds the size limit'`.
+  - Records `{schemaVersion, codec, recordType, commitId, firstSeq, eventCount, event,
+    sha256}` in order:
+      - `batch/begin` — firstSeq must equal `next` continuing from 1, eventCount > 0.
+      - `batch/event` — each `event{ID, seq, kind, optional, payload | payloadRef}`,
+        sequence contiguous, payload resolved inline or from the content pool.
+      - `batch/end` — commitId must match begin; sha256 = hex digest over each record's
+        raw frame bytes + `0x00` separator, in order; mismatch -> `ErrDamaged` checksum.
+  - Any other recordType -> `ErrUnsupported`.
+  - Errors: `ErrDamaged` = `'1.x session log is damaged'`, `ErrUnsupported` =
+    `'1.x session store version is not supported'`, `ErrTooLarge` =
+    `'1.x session data exceeds the size limit'`.
 - Content pool (`content.go`): `contentRef{digest, bytes, mediaType}`; pool dir is `.content-v1` at store root, or `<session>/.content-v1` when the manifest names `.content-v1` (only two accepted spellings, so a manifest cannot point a read outside the store); objects at `objects/<digest[:2]>/<digest[2:4]>/<digest>`; read caps `maxObjectBytes = 256<<20`, validates size then sha256; violations are `ErrDamaged`/`ErrTooLarge`.
 - Message fold (`Transcript`/`messageFold`): event kinds `message/complete`, `message/upsert` (id match replaces slot, else append), `message/retract` (by id; empty id retracts every id-less slot), `history/replace`/`legacy/import` (start over from `messages` array, dedup by id), `session/title` (sets `Transcript.Title`), `session/config` (non-empty `modelRef` wins).
 
@@ -933,31 +1025,42 @@ backupPath omitempty, published bool (durable may-have-published intent,
 persisted BEFORE the first rename so crash recovery conservatively inspects this
 target), action write|delete}.
 
-TransactionManifest {schemaVersion, id, sessionId omitempty, workspaceRoot,
-state, kind rewind|undo|file_revert, turn, scope, path omitempty, createdAt,
-updatedAt, sessionRevision, workspaceToken omitempty, coverage omitempty,
-coverageGaps omitempty, targets omitempty, conversationForward []byte omitempty
-(JSON-encoded message snapshot, OPAQUE to this package so it stays free of
-provider imports; the controller supplies and applies it), boundaryIndex
-omitempty, hasBoundary, truncateFrom omitempty, checkpointBackup []byte omitempty
-(serialized future checkpoints for undo), parentTransaction omitempty, error
-omitempty}. RewindUndo {transactionId, turn, files}. RewindResult {ok,
-transactionId omitempty, undoAvailable, written omitempty, deleted omitempty,
-files omitempty, conversationOk omitempty, error omitempty, conflicts omitempty,
-coverage omitempty, coverageGaps omitempty}.
+- TransactionManifest fields:
+  - schemaVersion, id, sessionId omitempty, workspaceRoot, state,
+    kind rewind|undo|file_revert, turn, scope, path omitempty, createdAt, updatedAt.
+  - sessionRevision, workspaceToken omitempty, coverage omitempty,
+    coverageGaps omitempty, targets omitempty, boundaryIndex omitempty, hasBoundary,
+    truncateFrom omitempty, parentTransaction omitempty, error omitempty.
+  - conversationForward []byte omitempty (JSON-encoded message snapshot, OPAQUE to this
+    package so it stays free of provider imports; the controller supplies and applies it).
+  - checkpointBackup []byte omitempty (serialized future checkpoints for undo).
+- RewindUndo {transactionId, turn, files}.
+- RewindResult {ok, transactionId omitempty, undoAvailable, written omitempty,
+  deleted omitempty, files omitempty, conversationOk omitempty, error omitempty,
+  conflicts omitempty, coverage omitempty, coverageGaps omitempty}.
 
 
 ### 16.3 Store lifecycle (checkpoint.go, 951L)
 
 Store state:
 
-dir (empty = in-memory), root (workspace root), done []*Checkpoint
-(finalized), cur *Checkpoint (active turn), seen map for per-turn path dedup
-(only the FIRST touch of a path per turn is kept — turn-start content), blobs
-*BlobStore, barrier *MutationBarrier, activeWriters, plans map[string]preparedPlan,
-undo undoState, sessionID, mutationSeq, retainN=DefaultRetainCheckpoints,
-blobQuota=DefaultBlobQuotaBytes, protectTurns map[int]bool (active transaction /
-last undo are never GC'd), unreadable map[int]bool.
+- dir (empty = in-memory).
+- root (workspace root).
+- done []*Checkpoint (finalized).
+- cur *Checkpoint (active turn).
+- seen map for per-turn path dedup (only the FIRST touch of a path per turn is kept —
+  turn-start content).
+- blobs *BlobStore.
+- barrier *MutationBarrier.
+- activeWriters.
+- plans map[string]preparedPlan.
+- undo undoState.
+- sessionID.
+- mutationSeq.
+- retainN=DefaultRetainCheckpoints.
+- blobQuota=DefaultBlobQuotaBytes.
+- protectTurns map[int]bool (active transaction / last undo are never GC'd).
+- unreadable map[int]bool.
 
 - load(): scans dir and dir/expired for `turn-%d.json`; expired copies load
   with ExpiredFilePayload=true and per-file PayloadExpired/BlobRef=''/Content=nil;
@@ -1510,74 +1613,87 @@ TestBarrierContextLiveWaitersAndLegacyEntry.
 
 checkpoint_test:
 
-TestRestoreToStartOfTurn, TestRestoreToTurnZero,
-TestRestorePreservesGB18030Encoding,
-TestRestorePreservesGB18030EncodingAfterPersistence,
-TestRestoreLegacySnapshotRequiresExplicitSafePath, TestSnapshotDedupsFirstTouchWins,
-TestPersistV2RemainsReadableByLegacyBinary,
-TestGCDoesNotDeleteSharedBlobStillReferencedByNewerCheckpoint,
-TestExpiredV2PayloadRemainsSafeForLegacyReader, TestBlobReadVerifiesContentAddress,
-TestRestoreRejectsPathEscape, TestPersistenceRoundTrip,
-TestListExposesCurrentTurnFiles, TestFileStateReturnsEarliestSnapshotAcrossPathForms,
-TestTruncateFromDropsFutureCheckpointsAndFiles,
-TestTruncateFromReportsPersistentDeleteFailure, TestLazyDirectoryCreation,
-TestWriteOutsideTheWorkspaceIsACoverageGapNotAFailure.
-conversation_fork_test: TestCopyConversationPrefixKeepsBoundariesWithoutFileOrUndoState.
-load_failure_audit_test: TestAuditUnreadableCheckpointIsSilentlyForgotten,
-TestAuditAbsentTurnStillNumbersNormally, TestAuditExpiredCheckpointStillLoads,
-TestAuditUnreadableTurnBytesSurviveLaterBegins.
-observer_context_test: TestCancelledObserverAdmissionKeepsDurableUndo,
-TestObserverCancellationAfterDurablePreparationDoesNotReviveUndo,
-TestObserverReleaseDoesNotReleaseAnotherWriter.
-owned_state_test: TestCodeRewindOwnedStatePersistsForEarlierTurnAndUndo,
-TestCodeRewindOwnedStateStillRejectsExternalChanges,
-TestCodeRewindOwnedStateTracksExistence,
-TestCodeRewindOwnedStateCompensationAndCrashRecovery,
-TestCodeRewindOwnedStateRepairsPartialMetadataSave,
-TestCodeRewindOwnedStateTracksPermissions.
-paths_test: TestValidateWorkspacePathRejectsSymlinkWithoutWorkspace.
-rewind_count_test: TestListRewindFilesMatchesCommit.
-transaction_cleanup_test: TestRewindCleansCommittedBackupsAndKeepsUndo,
-TestRewindKeepsBackupUntilFinalized.
-transaction_test: TestRestoreCodeAllOrNothingOnMidPublishFailure,
-TestRecoverCommittingTransaction,
-TestRecoverCrashAfterPublishBeforeProgressPersistence,
-TestRecoverCrashAfterConversationRestoresBothSidesBeforeFileCompensation,
-TestBackgroundWriterStartingAfterPreviewBlocksCommit,
-TestCaptureRejectsAncestorSymlink, TestPublishRejectsAncestorSwappedToSymlink,
-TestFileRevertRejectsStalePreviewEvenWithOldOverwriteApproval,
-TestUndoRestoresEmptyForwardFile, TestPrecheckDetectsManualEdit,
-TestTransactionCrashRecoveryPreparedIsAbandoned,
-TestCompensationRecoversCrashBetweenBackupAndPublishRenames,
-TestLegacyFileRevertIsRefusedWithoutOwnershipFingerprint,
-TestFileRevertRequiresLatestOwnershipFingerprint,
-TestUndoRejectsPermissionOnlyChange, TestRewindDeduplicatesEquivalentPathForms,
-TestUndoCheckpointRestoreFailureRestoresOriginalRewind,
-TestFailedFileCompensationRemainsRecoverable.
-undo_availability_test: TestAvailableUndoSurvivesReloadAndRestoresFile,
-TestUndoInvalidationSurvivesReload, TestAvailableUndoLeavesExternalEditValidationToExecution,
-TestRecoveryDoesNotFallBackToSupersededUndo,
-TestBeginStopsWhenUndoInvalidationCannotPersist,
-TestBeginWriteStopsWhenUndoInvalidationCannotPersist.
-undo_offer_test: TestUndoOfferChangeLifecycle, TestFailedRewindDoesNotSignalUndoChange.
-undo_replacement_test: TestFailedRewindKeepsPreviousUndo,
-TestPreparationFailureKeepsPreviousUndo, TestPendingRewindRecoveryBlocksUndoAndNewWrites,
-TestInterruptedReplacementRecoversPreviousUndo,
-TestSuccessfulReplacementDoesNotRevivePreviousUndo,
-TestCodeRewindFailureRestoresFilesAndPreviousUndo,
-TestInMemoryReplacementRecoveryKeepsPreviousUndo,
-TestUnrecordedCompensationKeepsUndoBlocked,
-TestUnreadableRecoveryRecordsBlockNewActivity,
-TestPendingReplacementSignalsOfferRemovalAndRecovery.
-writer_admission_test: TestWriterRegistrationDoesNotHoldRegistryDuringUndoCallback,
-TestWriterRegistrationWaitCanBeCancelledWithoutExclusiveRelease,
-TestUnregisterPendingWriterDoesNotBlockOrResurrect,
-TestWriterRegistrationFollowerCancellationDoesNotCancelLeader,
-TestWriterRegistrationOldCleanupCannotReleaseNewGeneration,
-TestWriterRegistrationRetiredPreparationCannotRemoveReplacement,
-TestWriterRegistrationCancelledAfterRetirementKeepsUndoRetired,
-TestWriterRegistrationPanicClosesFollowersAndPermit,
-TestWriterRegistrationRegistryAvailableDuringStorePublication.
+- TestRestoreToStartOfTurn.
+- TestRestoreToTurnZero.
+- TestRestorePreservesGB18030Encoding.
+- TestRestorePreservesGB18030EncodingAfterPersistence.
+- TestRestoreLegacySnapshotRequiresExplicitSafePath.
+- TestSnapshotDedupsFirstTouchWins.
+- TestPersistV2RemainsReadableByLegacyBinary.
+- TestGCDoesNotDeleteSharedBlobStillReferencedByNewerCheckpoint.
+- TestExpiredV2PayloadRemainsSafeForLegacyReader.
+- TestBlobReadVerifiesContentAddress.
+- TestRestoreRejectsPathEscape.
+- TestPersistenceRoundTrip.
+- TestListExposesCurrentTurnFiles.
+- TestFileStateReturnsEarliestSnapshotAcrossPathForms.
+- TestTruncateFromDropsFutureCheckpointsAndFiles.
+- TestTruncateFromReportsPersistentDeleteFailure.
+- TestLazyDirectoryCreation.
+- TestWriteOutsideTheWorkspaceIsACoverageGapNotAFailure. conversation_fork_test:
+  TestCopyConversationPrefixKeepsBoundariesWithoutFileOrUndoState.
+  load_failure_audit_test: TestAuditUnreadableCheckpointIsSilentlyForgotten.
+- TestAuditAbsentTurnStillNumbersNormally.
+- TestAuditExpiredCheckpointStillLoads.
+- TestAuditUnreadableTurnBytesSurviveLaterBegins. observer_context_test:
+  TestCancelledObserverAdmissionKeepsDurableUndo.
+- TestObserverCancellationAfterDurablePreparationDoesNotReviveUndo.
+- TestObserverReleaseDoesNotReleaseAnotherWriter. owned_state_test:
+  TestCodeRewindOwnedStatePersistsForEarlierTurnAndUndo.
+- TestCodeRewindOwnedStateStillRejectsExternalChanges.
+- TestCodeRewindOwnedStateTracksExistence.
+- TestCodeRewindOwnedStateCompensationAndCrashRecovery.
+- TestCodeRewindOwnedStateRepairsPartialMetadataSave.
+- TestCodeRewindOwnedStateTracksPermissions. paths_test:
+  TestValidateWorkspacePathRejectsSymlinkWithoutWorkspace. rewind_count_test:
+  TestListRewindFilesMatchesCommit. transaction_cleanup_test:
+  TestRewindCleansCommittedBackupsAndKeepsUndo.
+- TestRewindKeepsBackupUntilFinalized. transaction_test:
+  TestRestoreCodeAllOrNothingOnMidPublishFailure.
+- TestRecoverCommittingTransaction.
+- TestRecoverCrashAfterPublishBeforeProgressPersistence.
+- TestRecoverCrashAfterConversationRestoresBothSidesBeforeFileCompensation.
+- TestBackgroundWriterStartingAfterPreviewBlocksCommit.
+- TestCaptureRejectsAncestorSymlink.
+- TestPublishRejectsAncestorSwappedToSymlink.
+- TestFileRevertRejectsStalePreviewEvenWithOldOverwriteApproval.
+- TestUndoRestoresEmptyForwardFile.
+- TestPrecheckDetectsManualEdit.
+- TestTransactionCrashRecoveryPreparedIsAbandoned.
+- TestCompensationRecoversCrashBetweenBackupAndPublishRenames.
+- TestLegacyFileRevertIsRefusedWithoutOwnershipFingerprint.
+- TestFileRevertRequiresLatestOwnershipFingerprint.
+- TestUndoRejectsPermissionOnlyChange.
+- TestRewindDeduplicatesEquivalentPathForms.
+- TestUndoCheckpointRestoreFailureRestoresOriginalRewind.
+- TestFailedFileCompensationRemainsRecoverable. undo_availability_test:
+  TestAvailableUndoSurvivesReloadAndRestoresFile.
+- TestUndoInvalidationSurvivesReload.
+- TestAvailableUndoLeavesExternalEditValidationToExecution.
+- TestRecoveryDoesNotFallBackToSupersededUndo.
+- TestBeginStopsWhenUndoInvalidationCannotPersist.
+- TestBeginWriteStopsWhenUndoInvalidationCannotPersist. undo_offer_test:
+  TestUndoOfferChangeLifecycle.
+- TestFailedRewindDoesNotSignalUndoChange. undo_replacement_test:
+  TestFailedRewindKeepsPreviousUndo.
+- TestPreparationFailureKeepsPreviousUndo.
+- TestPendingRewindRecoveryBlocksUndoAndNewWrites.
+- TestInterruptedReplacementRecoversPreviousUndo.
+- TestSuccessfulReplacementDoesNotRevivePreviousUndo.
+- TestCodeRewindFailureRestoresFilesAndPreviousUndo.
+- TestInMemoryReplacementRecoveryKeepsPreviousUndo.
+- TestUnrecordedCompensationKeepsUndoBlocked.
+- TestUnreadableRecoveryRecordsBlockNewActivity.
+- TestPendingReplacementSignalsOfferRemovalAndRecovery. writer_admission_test:
+  TestWriterRegistrationDoesNotHoldRegistryDuringUndoCallback.
+- TestWriterRegistrationWaitCanBeCancelledWithoutExclusiveRelease.
+- TestUnregisterPendingWriterDoesNotBlockOrResurrect.
+- TestWriterRegistrationFollowerCancellationDoesNotCancelLeader.
+- TestWriterRegistrationOldCleanupCannotReleaseNewGeneration.
+- TestWriterRegistrationRetiredPreparationCannotRemoveReplacement.
+- TestWriterRegistrationCancelledAfterRetirementKeepsUndoRetired.
+- TestWriterRegistrationPanicClosesFollowersAndPermit.
+- TestWriterRegistrationRegistryAvailableDuringStorePublication.
 
 ## 17. Session inbox (`<session>.inbox/`, internal/state/sessioninbox/)
 
@@ -1658,17 +1774,28 @@ Structs (json field names):
 - `StructuredInvocation`: `name`, `kind`, `offset`,
   `args`, `display`.
 - `PromptEnvelope` (stored only in `blobs/<id>.json`):
-
-  `fingerprintVersion`, `requestFingerprint`, `displayText`,
-  `rawText`, `submitText`, `invocation` (v1-compat single),
-  `invocations` (new writers, preserve visual order), `format`,
-  `attachments`, `attachmentIdentities`, `refs []RefSnapshot`,
-  `frozenRefBlock` (exact typed reference context rendered at enqueue),
-  `frozenImages` (already-authorized data URLs), `imageInputs`
-  (json.RawMessage), `imageSourceRefs`, `referenceErrors`,
-  `explicitRefs`, `idempotencyKey`, `source`, `extra`,
-  `via *provider.Via` (paired device the item was queued from; kept with
-  the item because the turn runs long after the request is gone).
+  - `fingerprintVersion`.
+  - `requestFingerprint`.
+  - `displayText`.
+  - `rawText`.
+  - `submitText`.
+  - `invocation` (v1-compat single).
+  - `invocations` (new writers, preserve visual order).
+  - `format`.
+  - `attachments`.
+  - `attachmentIdentities`.
+  - `refs []RefSnapshot`.
+  - `frozenRefBlock` (exact typed reference context rendered at enqueue).
+  - `frozenImages` (already-authorized data URLs).
+  - `imageInputs` (json.RawMessage).
+  - `imageSourceRefs`.
+  - `referenceErrors`.
+  - `explicitRefs`.
+  - `idempotencyKey`.
+  - `source`.
+  - `extra`.
+  - `via *provider.Via` (paired device the item was queued from; kept with the item
+    because the turn runs long after the request is gone).
 - `Capacity`: `items`/`maxItems`/`bytes`/`maxBytes`/`maxItemBytes`.
 - Pause codes: `user` | `session_changed` |
   `reference_blocked` | `write_authority` | `turn_record` |
@@ -1966,7 +2093,32 @@ schema_v3_test (3): TestSchemaThreeQueueFromOneXOpensWritable, TestOneXImageFiel
 
 store_test (26):
 
-TestEnqueueSnapshotAndRead, TestIdempotentEnqueue, TestIdempotencyConflictRejectsDifferentInput, TestIdempotencyHashTreatsLegacyAndModernInvocationAsEquivalent, TestIdempotencyReceiptSurvivesAckAndReopen, TestCollectAliasReceiptSurvivesAck, TestV1ManifestMigratesIdempotencyFingerprint, TestManifestBlobPathEscapeIsQuarantinedWithoutTouchingTarget, TestValidateManifestRejectsSemanticCorruption, TestStoreInstancesReloadManifestBeforeMutation, TestCapacityLimits, TestDeleteThenBlobGone, TestCrashAfterBlobBeforeManifestLeavesNoValidItem, TestUpdateCrashPointsPreserveCompleteRevision, TestCrossProcessRecoveryPauses, TestPreviewDoesNotMaterializeHugeBody, TestUpdateUsesImmutableBlobRevision, TestCorruptManifestSalvagesBlobs, TestCorruptManifestSalvageRefusesSymlinkBlob, TestEnqueueRefusesSymlinkBlobsDirectory, TestFreezeRefsRejectsWorkspaceEscape, TestFreezeRefsRejectsSymlinkEscape, TestApplyFrozenRefsIsDeterministic, TestMoveAndPause, TestDiscardPendingItemsIsScopedAndAtomic, TestDiscardPendingItemsEnforcesSourceOwnership.
+- TestEnqueueSnapshotAndRead.
+- TestIdempotentEnqueue.
+- TestIdempotencyConflictRejectsDifferentInput.
+- TestIdempotencyHashTreatsLegacyAndModernInvocationAsEquivalent.
+- TestIdempotencyReceiptSurvivesAckAndReopen.
+- TestCollectAliasReceiptSurvivesAck.
+- TestV1ManifestMigratesIdempotencyFingerprint.
+- TestManifestBlobPathEscapeIsQuarantinedWithoutTouchingTarget.
+- TestValidateManifestRejectsSemanticCorruption.
+- TestStoreInstancesReloadManifestBeforeMutation.
+- TestCapacityLimits.
+- TestDeleteThenBlobGone.
+- TestCrashAfterBlobBeforeManifestLeavesNoValidItem.
+- TestUpdateCrashPointsPreserveCompleteRevision.
+- TestCrossProcessRecoveryPauses.
+- TestPreviewDoesNotMaterializeHugeBody.
+- TestUpdateUsesImmutableBlobRevision.
+- TestCorruptManifestSalvagesBlobs.
+- TestCorruptManifestSalvageRefusesSymlinkBlob.
+- TestEnqueueRefusesSymlinkBlobsDirectory.
+- TestFreezeRefsRejectsWorkspaceEscape.
+- TestFreezeRefsRejectsSymlinkEscape.
+- TestApplyFrozenRefsIsDeterministic.
+- TestMoveAndPause.
+- TestDiscardPendingItemsIsScopedAndAtomic.
+- TestDiscardPendingItemsEnforcesSourceOwnership.
 
 ## 18. Memory (internal/state/memory; 32 product files, 51 test files)
 
@@ -2170,8 +2322,17 @@ Registrations are catalogued in tools.md §3.7; this section freezes the user-vi
 Constants: `defaultRecallLimit = 8`, `maxRecallLimit = 20`, `maxRecallSnippet = 260`, `recallScoreFloor = 0.15` (KeepTopRelativeScore on tool search). Search corpus `memorySearchText` = Name/Title/Type/Scope/Description/Keywords/Body joined by newline; BM25; sort score desc then Name asc.
 
 - Search output: `Memory search results for <json-quoted query>:` then per hit `%d. score=%.3f id=%s revision=%d name=%s scope=%s type=%s state=%s title=%s\n   reference: %s\n   description: %s\n   snippet: %s` (state = RetentionState). No-match text:
-
-  `No saved memories matched <quoted>.` + blank + `0 results does not prove the fact was never recorded. Try:` + `1. Retry with 1-3 distinctive terms (function name, task id, rare phrase) instead of a long generic sentence.` + `2. For exact literals that punctuation splits (URLs, ports, file paths, command flags), search one distinctive token or inspect the memory directory directly.` + `3. For verbatim original wording or exact command output, use the history tool; saved memories may paraphrase.`, closing with `Use operation="read" with a stable memory id to inspect the full saved fact.`. Omitted note: `- omitted=%d additional fact(s) because of the result limit or the relevance floor`.
+  - `No saved memories matched <quoted>.` + blank + `0 results does not prove the fact was
+    never recorded.
+  - Try:` + `1.
+  - Retry with 1-3 distinctive terms (function name, task id, rare phrase) instead of a
+    long generic sentence.` + `2.
+  - For exact literals that punctuation splits (URLs, ports, file paths, command flags),
+    search one distinctive token or inspect the memory directory directly.` + `3.
+  - For verbatim original wording or exact command output, use the history tool.
+  - saved memories may paraphrase.`, closing with `Use operation="read" with a stable
+    memory id to inspect the full saved fact.`. Omitted note: `- omitted=%d additional
+    fact(s) because of the result limit or the relevance floor`.
 - Read output: `Memory %s\nid: %s\nrevision: %d\ntitle: %s\nscope: %s\ntype: %s\n` + optional `description: %s\n` + optional `galaxy: %s\n` + `importance: %d\nstate: %s\nreference: %s\n\n<body>`. Read applies `withUsage` + `RecordUse` (usage sidecar §18.10).
 - List output: `Saved memories:` + `- [<title>](<name>.md) reference=%s id=%s revision=%d scope=%s type=%s - <description>` + omitted note (reason `the list limit`); empty → `No saved memories found.`. Unreadable note shared by search/list: `Unreadable saved memories (%d present on disk, contents unknown):` + one `- <FactReadError>` per item. Shared omitted-note spelling (#11853): `- omitted=%d additional %s because of %s`.
 
@@ -2181,7 +2342,19 @@ Queue note: `Saved memory "<name>" (<scope>): <description>\n<body>`. Success: `
 
 `AssessRememberWrite` auto-write policy gates, in order:
 
-invalid request / ref-scope conflict / description+body / `store.Dir == ""` → `project memory store is unavailable` / type must be project|reference → `only explicitly classified project/reference facts are low-risk` / scope must be project → `global memory requires confirmation` / id or expected_revision → `memory updates require confirmation` / pinned → `pinning a memory loads it into every session and requires confirmation` / name derivable → `memory name cannot be derived` / body ≤ 6000 runes → `memory body exceeds the automatic-write budget` / sensitive → `memory may contain sensitive information` / overlap → `an existing memory may already cover this fact` / store unreadable → `memory store cannot be read; automatic writes are unavailable`; pass → AutoAllow, reason `new low-risk project fact`.
+- invalid request / ref-scope conflict / description+body.
+- `store.Dir == ""` → `project memory store is unavailable`.
+- type must be project|reference → `only explicitly classified project/reference facts
+  are low-risk`.
+- scope must be project → `global memory requires confirmation`.
+- id or expected_revision → `memory updates require confirmation`.
+- pinned → `pinning a memory loads it into every session and requires confirmation`.
+- name derivable → `memory name cannot be derived`.
+- body ≤ 6000 runes → `memory body exceeds the automatic-write budget`.
+- sensitive → `memory may contain sensitive information`.
+- overlap → `an existing memory may already cover this fact`.
+- store unreadable → `memory store cannot be read; automatic writes are unavailable`.
+- pass → AutoAllow, reason `new low-risk project fact`.
 
 `forget` tool: `name is required`; QueueMemory note `Forgot memory "<name>" — disregard its loaded guidance and background-index entry for the rest of this session.`; success variants distinguish archived-not-found from unknown. Quick-add (§18.2 AppendDoc): `## Notes` heading protocol, scaffold `# Project memory\n\n## Notes\n\n- <note>\n`.
 
@@ -2217,7 +2390,59 @@ They reflect what was true when written and may now be stale — treat them as b
 
 51 test files, 380 tests:
 
-store_test.go 33, store_extra_test.go 20, store_v2_test.go 20, recall_test.go 18, memory_test.go 16, remember_test.go 10, auto_recall_test.go 11, fact_unreadable_test.go 8, usage_test.go 8, activation_test.go 7, galaxy_test.go 7, recall_weights_test.go 7, store_v2_rename_fault_test.go 7, store_directory_error_test.go 6, store_archive_index_failure_test.go 6, store_v2_interrupted_rename_test.go 6, quickadd_test.go 6, store_v2_restore_staging_test.go 5, store_lock_test.go 5, store_index_rebuild_test.go 5, freshness_test.go 5, store_cross_process_test.go 4, store_cross_process_revision_test.go 4, store_cross_scope_identity_test.go 5, migrate_unreadable_test.go 4, migration_backup_test.go 4, remember_policy_test.go 4, pinned_expiry_test.go 4, prefix_cost_test.go 4, subject_test.go 4, forget_test.go 4, writedoc_test.go 4, convention_test.go 4, store_index_aside_test.go 4, store_save_index_failure_test.go 3, store_restore_archived_failure_test.go 3, keywords_recall_test.go 3, store_index_error_test.go 3, store_v2_recovery_gaps_test.go 2, recall_index_test.go 2, bounded_name_test.go 2, index_rebuild_audit_test.go 1, fact_stamp_test.go 1, store_v2_restore_sweep_branch_test.go 1, migrate_index_failure_test.go 1, store_v2_rollback_first_test.go 1, index_scope_test.go 1, shadow_recall_test.go 1, queue_context_test.go 1, store_index_aside_not_a_fact_test.go 1, store_checked_test.go 0 (helper assertions, no Test funcs).
+| Test file | Tests |
+| --- | --- |
+| store_test.go | 33 |
+| store_extra_test.go | 20 |
+| store_v2_test.go | 20 |
+| recall_test.go | 18 |
+| memory_test.go | 16 |
+| remember_test.go | 10 |
+| auto_recall_test.go | 11 |
+| fact_unreadable_test.go | 8 |
+| usage_test.go | 8 |
+| activation_test.go | 7 |
+| galaxy_test.go | 7 |
+| recall_weights_test.go | 7 |
+| store_v2_rename_fault_test.go | 7 |
+| store_directory_error_test.go | 6 |
+| store_archive_index_failure_test.go | 6 |
+| store_v2_interrupted_rename_test.go | 6 |
+| quickadd_test.go | 6 |
+| store_v2_restore_staging_test.go | 5 |
+| store_lock_test.go | 5 |
+| store_index_rebuild_test.go | 5 |
+| freshness_test.go | 5 |
+| store_cross_process_test.go | 4 |
+| store_cross_process_revision_test.go | 4 |
+| store_cross_scope_identity_test.go | 5 |
+| migrate_unreadable_test.go | 4 |
+| migration_backup_test.go | 4 |
+| remember_policy_test.go | 4 |
+| pinned_expiry_test.go | 4 |
+| prefix_cost_test.go | 4 |
+| subject_test.go | 4 |
+| forget_test.go | 4 |
+| writedoc_test.go | 4 |
+| convention_test.go | 4 |
+| store_index_aside_test.go | 4 |
+| store_save_index_failure_test.go | 3 |
+| store_restore_archived_failure_test.go | 3 |
+| keywords_recall_test.go | 3 |
+| store_index_error_test.go | 3 |
+| store_v2_recovery_gaps_test.go | 2 |
+| recall_index_test.go | 2 |
+| bounded_name_test.go | 2 |
+| index_rebuild_audit_test.go | 1 |
+| fact_stamp_test.go | 1 |
+| store_v2_restore_sweep_branch_test.go | 1 |
+| migrate_index_failure_test.go | 1 |
+| store_v2_rollback_first_test.go | 1 |
+| index_scope_test.go | 1 |
+| shadow_recall_test.go | 1 |
+| queue_context_test.go | 1 |
+| store_index_aside_not_a_fact_test.go | 1 |
+| store_checked_test.go | 0 helper assertions, no Test funcs |
 
 ### 18.17 Rust A1 coverage and boundaries
 
@@ -2231,7 +2456,20 @@ The runtime integration is Session-owned: one shared filesystem Store feeds the 
 - Create publication currently uses the hard-link-only stage of `AtomicCreateFile`, not Go's platform no-replace-rename-first sequence. Both reject an existing destination; the different publication primitive remains a documented algorithm divergence.
 - Unix owner-write repair, chmod, symlink, and link-metadata tests require Unix execution and have not been demonstrated on Windows.
 
-Windows evidence includes `Core/crates/state/src/memory/fact_stamp_tests.rs`, `Core/crates/state/src/memory/prompt_tests.rs`, `Core/crates/session/src/memory_prompt_tests.rs` (18 projection tests, including `a_recall_decision_is_retained_audited_once_and_contains_no_fact_content`), `Core/crates/session/tests/turns.rs` (`a_failed_provider_turn_keeps_its_projection_in_later_history`, `a_cancelled_provider_turn_keeps_its_projection_without_repeating_the_audit`), `Core/crates/serve/src/memory_tests.rs`, and `Core/crates/config/src/memory.rs`. Full arbitrary-YAML emitter equivalence and real cross-process concurrency are not claimed.
+Windows evidence includes:
+
+- `Core/crates/state/src/memory/fact_stamp_tests.rs`.
+- `Core/crates/state/src/memory/prompt_tests.rs`.
+- `Core/crates/session/src/memory_prompt_tests.rs` (18 projection tests, including
+  `a_recall_decision_is_retained_audited_once_and_contains_no_fact_content`).
+- `Core/crates/session/tests/turns.rs`
+  (`a_failed_provider_turn_keeps_its_projection_in_later_history`,
+  `a_cancelled_provider_turn_keeps_its_projection_without_repeating_the_audit`).
+- `Core/crates/serve/src/memory_tests.rs`.
+- `Core/crates/config/src/memory.rs`.
+
+Full arbitrary-YAML emitter equivalence and real cross-process concurrency are not
+claimed.
 
 ## 19. Workspace list, desktop derived state, storage roots (internal/state/workspacelist; serve workspace_list.go; cli catalogs.go; state/migration; platform/repair derived.go)
 
@@ -2375,8 +2613,24 @@ The files in this section are NOT written by the sessionstore save pipeline (§7
 - Accessors (stem-based unless noted): `SessionMeta` = sessionPath + `.meta` — historical: the ONLY sidecar accessor appending to the full transcript path.
 
   Stem-based:
-
-  `.recovery.json` (SessionRecoveryState), `.context.json` (SessionContext), `.goal-state.json` (SessionGoalState), `.execution.jsonl` (SessionExecution), `.adjudication.jsonl` (SessionAdjudication), `.events.jsonl` (SessionEventLog), `.wire.jsonl` (SessionWireLog), `.wire.meta.json` (SessionWireLogMeta), `.events.jsonl.damaged` (SessionEventLogDamaged — deliberately NOT ending in `.jsonl` so an older binary scanning for sessions cannot resurrect it as a phantom transcript), `.event-index.json`, `.display-index.json`, `.conflicts.jsonl` (SessionConflictLog), `.superseded.jsonl.bak` (deliberately not `.jsonl`). Lock/lease append to the full path: `.jsonl.lock` / `.jsonl.lease.lock` / `.jsonl.lease.json`. Dirs: `.ckpt`, `.outputs`, `.blobs`, `.jobs`, `.inbox`; plus `.cleanup-pending.json`.
+  - `.recovery.json` (SessionRecoveryState).
+  - `.context.json` (SessionContext).
+  - `.goal-state.json` (SessionGoalState).
+  - `.execution.jsonl` (SessionExecution).
+  - `.adjudication.jsonl` (SessionAdjudication).
+  - `.events.jsonl` (SessionEventLog).
+  - `.wire.jsonl` (SessionWireLog).
+  - `.wire.meta.json` (SessionWireLogMeta).
+  - `.events.jsonl.damaged` (SessionEventLogDamaged — deliberately NOT ending in `.jsonl`
+    so an older binary scanning for sessions cannot resurrect it as a phantom transcript).
+  - `.event-index.json`.
+  - `.display-index.json`.
+  - `.conflicts.jsonl` (SessionConflictLog).
+  - `.superseded.jsonl.bak` (deliberately not `.jsonl`).
+  - Lock/lease append to the full path: `.jsonl.lock` / `.jsonl.lease.lock` /
+    `.jsonl.lease.json`.
+  - Dirs: `.ckpt`, `.outputs`, `.blobs`, `.jobs`, `.inbox`.
+  - plus `.cleanup-pending.json`.
 - `IsSessionTranscriptName` excludes all JSONL sidecar suffixes; `IsSubagentTranscriptName` requires the `subagent-` prefix on Base.
 - Inverters: `SessionPathForEventLog` / `SessionBlobsDirForEventLog` / `SessionPathForOutputsDir` (CutSuffix; empty stem → '').
 - `RemoveSessionArtifacts(sessionPath, extra...)` (store/session.go:290-308), exact: paths = [sessionPath] + variadic extra (per-frontend companions such as ACP metadata, guardian cursors) + `SessionSidecarFiles`; each `os.Remove` skipping IsNotExist and ''; then dirs = outputs + blobs via `os.RemoveAll`; `errors.Join`.
@@ -2465,8 +2719,30 @@ anything still wanted has to be delegated again.\n</interrupted-execution>'
 - File: `store.SessionGoalState` (`<stem>.goal-state.json`). Written by `writeGoalStateData`: `MkdirAll` 0755 + `fileutil.AtomicWriteFile` 0644.
 - Statuses (input.go:51-55): running | complete | blocked | stopped. stopCauses: budget_turns (legacy), budget_spend, budget_tokens (legacy), no_progress (legacy), goal_run_budget (legacy), goal_stuck, evaluator_unavailable, manual. budgetClass: simple | write | research (compat metadata only — nothing reads the quota back). `budgetClassForLegacyMode`: researchMode On → research, else "".
 - `goalState` json (writer form):
-
-  goal omitempty, status omitempty, researchMode omitempty, autoResearchTaskID omitempty (read-only migration detection — never written), scopeID omitempty, turns omitempty (legacy), blocks omitempty (legacy), block omitempty, strict omitempty, todos omitempty []evidence.TodoItem, budgetClass omitempty, turnsUsed omitempty, turnsLimit omitempty, tokensUsed omitempty, requestsUsed omitempty, workDurationMs omitempty, tokensLimit omitempty, noProgressTurns omitempty, noProgressLimit omitempty, lastContinuationReason omitempty, lastEvaluatorReason omitempty, stopCause omitempty, budgetExtensions omitempty, progressEvidence omitempty.
+  - goal omitempty.
+  - status omitempty.
+  - researchMode omitempty.
+  - autoResearchTaskID omitempty (read-only migration detection — never written).
+  - scopeID omitempty.
+  - turns omitempty (legacy).
+  - blocks omitempty (legacy).
+  - block omitempty.
+  - strict omitempty.
+  - todos omitempty []evidence.TodoItem.
+  - budgetClass omitempty.
+  - turnsUsed omitempty.
+  - turnsLimit omitempty.
+  - tokensUsed omitempty.
+  - requestsUsed omitempty.
+  - workDurationMs omitempty.
+  - tokensLimit omitempty.
+  - noProgressTurns omitempty.
+  - noProgressLimit omitempty.
+  - lastContinuationReason omitempty.
+  - lastEvaluatorReason omitempty.
+  - stopCause omitempty.
+  - budgetExtensions omitempty.
+  - progressEvidence omitempty.
 - `buildStateLocked` does NOT set turns/blocks/autoResearchTaskID — legacy read-only fields, dropped on every rewrite. researchMode is always written as GoalResearchOff (2).
 - Unknown-field round-trip: `goalStateKnownFields` = 26 keys: goal, status, researchMode, autoResearchTaskID, scopeID, deliveryCheckpoint, turns, blocks, block, strict, todos, budgetClass, turnsUsed, turnsLimit, tokensUsed, requestsUsed, workDurationMs, tokensLimit, noProgressTurns, noProgressLimit, lastContinuationReason, lastEvaluatorReason, stopCause, budgetExtensions, progressEvidence.
 
@@ -2576,7 +2852,32 @@ these gates and will reject mutation or finalization when evidence is missing.
 - serve: wirelog_test.go 8; surface_history_test.go 6; wirelog_coverage_test.go 1; wirelog_elicit_url_test.go 1; subagents_test.go 4 (TestSubagentRunsAreListedWithTheirState, TestSubagentTranscriptKeepsIndicesDropsTheSystemPromptAndMasksCredentials, TestSubagentRefusalsKeepTheirIdentity, TestSubagentTranscriptPageIsBounded).
 - session/control: adjudication_test.go 11; execution_test.go 2; session_artifacts_test.go 1 (TestRemoveSessionArtifactsSweepsEventLogAndSidecars); turn_duration_test.go 4 (TestTurnDoneCarriesTheRunTime, TestTurnDoneKeepsTheRunTimeWhenTheSessionShrinksMidTurn, TestTurnDoneOmitsTheRunTimeOfATurnThatFailed, TestTurnWorkMsSumsRunsAndSkipsStoppedTurns);
 
-  goal family — goal_test.go 18, goal_runtime_test.go 15, goal_boundary_runtime_test.go 8, goal_retry_test.go 5, goal_contract_test.go 4, goal_projection_test.go 3, goal_resume_turn_test.go 3, goal_input_compat_test.go 2, goal_planner_resume_budget_test.go 2, goal_snapshot_contract_test.go 2, goal_spend_budget_test.go 2, subagent_goal_work_duration_test.go 2, goal_concurrency_test.go 1, goal_durable_test.go 1, goal_legacy_restore_test.go 1, goal_runtime_wire_test.go 1, goal_run_ceiling_test.go 1; approval_session_persist_test.go 5 (session grants); steer_fallback_test.go 3; peer_unread_test.go 2, session_unread_test.go 1, session_tail_test.go 1.
+  goal family:
+
+  | Test file | Tests |
+  | --- | --- |
+  | goal_test.go | 18 |
+  | goal_runtime_test.go | 15 |
+  | goal_boundary_runtime_test.go | 8 |
+  | goal_retry_test.go | 5 |
+  | goal_contract_test.go | 4 |
+  | goal_projection_test.go | 3 |
+  | goal_resume_turn_test.go | 3 |
+  | goal_input_compat_test.go | 2 |
+  | goal_planner_resume_budget_test.go | 2 |
+  | goal_snapshot_contract_test.go | 2 |
+  | goal_spend_budget_test.go | 2 |
+  | subagent_goal_work_duration_test.go | 2 |
+  | goal_concurrency_test.go | 1 |
+  | goal_durable_test.go | 1 |
+  | goal_legacy_restore_test.go | 1 |
+  | goal_runtime_wire_test.go | 1 |
+  | goal_run_ceiling_test.go | 1 |
+  | approval_session_persist_test.go | 5 session grants |
+  | steer_fallback_test.go | 3 |
+  | peer_unread_test.go | 2 |
+  | session_unread_test.go | 1 |
+  | session_tail_test.go | 1 |
 - execjournal: journal_test.go 10.
 - sessionstore: session_unread_test.go 11; auto_archive_test.go 8; session_tail_test.go 5; history_page_test.go 4; migrate_marker_test.go 4; load_context_test.go 2; final_answer_test.go 1.
 - store: session_test.go 6; remove_artifacts_test.go 4; subagent_name_test.go 1 (TestIsSubagentTranscriptName).

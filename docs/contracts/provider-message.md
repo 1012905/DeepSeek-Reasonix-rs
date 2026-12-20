@@ -7,14 +7,18 @@ reviewed: 2026-11-19
 
 # Provider Message Model Contract — Frozen Inventory (M2)
 
-> Scope: the persisted wire shape of `provider.Message` and the types it references, the
-> agent-composition binding model it carries, and the message-normalization behavior that guards
-> saved sessions. This is the model the session format stores (session-format.md §3.1 records,
-> §5 image side table, checkpoints) and the one every later surface (SSE, HTTP, export) projects.
-> Rust landing: `reasonix-contract` (Go: `internal/contract/provider` message-model subset +
-> `internal/contract/agentcomposition`). NOT in scope here: the provider client, streaming, retry,
-> usage accounting, vendor dialects, schema canonicalization, projection stripping — those form
-> the M3 provider-client contract.
+> Scope: the persisted wire shape of `provider.Message` and the types it references, the >
+agent-composition binding model it carries, and the message-normalization behavior that
+guards > saved sessions.
+
+This is the model the session format stores (session-format.md §3.1 records, > §5 image
+side table, checkpoints) and the one every later surface (SSE, HTTP, export) projects. >
+Rust landing: `reasonix-contract` (Go: `internal/contract/provider` message-model subset +
+> `internal/contract/agentcomposition`).
+
+NOT in scope here: the provider client, streaming, retry, > usage accounting, vendor
+dialects, schema canonicalization, projection stripping — those form > the M3
+provider-client contract.
 >
 > Authority: reference source as listed per section; the on-disk `docs/contracts/session-format.md`
 > for how these records land on disk.
@@ -110,13 +114,15 @@ the schema version of the enclosing record; the value is not validated against t
 | `capability_id` | `CapabilityID string` | yes | same class |
 | `resolved_read_only` | `ResolvedReadOnly *bool` | yes | same class |
 
-`ArgumentNormalization` (argument_normalization.go): `{"reason": string, "original": string, "effective": string}` —
-all three keys always present (no omitempty). `Reason == "redundant_arguments_envelope"`
-(constant `ArgumentEnvelopeUnwrapped`) marks a redundant arguments envelope removal;
+`ArgumentNormalization` (argument_normalization.go): `{"reason": string, "original":
+string, "effective": string}` — all three keys always present (no omitempty). `Reason ==
+"redundant_arguments_envelope"` (constant `ArgumentEnvelopeUnwrapped`) marks a redundant
+arguments envelope removal.
+
 `Arguments` keeps the original provider output including signed payloads.
-`ToolCall.ExecutionArguments()` returns `Effective` when
-`ArgumentNormalization.Reason == ArgumentEnvelopeUnwrapped && ArgumentNormalization.Original == Arguments`,
-else `Arguments`.
+`ToolCall.ExecutionArguments()` returns `Effective` when `ArgumentNormalization.Reason ==
+ArgumentEnvelopeUnwrapped && ArgumentNormalization.Original == Arguments`, else
+`Arguments`.
 
 `ToolSchema` (request-side, listed for completeness): `{"name", "description", "parameters" (raw JSON Schema)}` —
 never stored in transcripts.
@@ -174,15 +180,23 @@ carry `tool_execution`; every other tool has only this.
 ### 4.8 StreamFailureCause (stream_failure.go)
 
 A string type, safe to persist and project: `"responses.invalid_function_call"` /
-`"responses.unfinished_function_call"` (constants `StreamFailureInvalidFunctionCall` /
-`StreamFailureUnfinishedFunctionCall`; sentinel errors `ErrInvalidFunctionCall` "responses:
-stream contains an invalid function call", `ErrUnfinishedFunctionCall` "responses: stream ended
-with an unfinished function call"). `Description()` returns fixed prose per cause (never
-incorporates provider payloads, tool arguments, or error prose): for invalid — "The Responses stream
-contained a function call with an invalid wire shape. The host refused the whole response; none of
-its tool calls ran or entered model history."; for unfinished — "The Responses stream ended
-successfully while a function call was still unclosed. The host refused the whole response; none of
-its tool calls ran or entered model history."; empty cause → empty string.
+`"responses.unfinished_function_call"`.
+
+- Constants `StreamFailureInvalidFunctionCall` / `StreamFailureUnfinishedFunctionCall`.
+- Sentinel errors `ErrInvalidFunctionCall` "responses: stream contains an invalid
+  function call", `ErrUnfinishedFunctionCall` "responses: stream ended with an
+  unfinished function call".
+
+`Description()` returns fixed prose per cause (never incorporates provider payloads,
+tool arguments, or error prose):
+
+- for invalid — "The Responses stream contained a function call with an invalid wire
+  shape. The host refused the whole response; none of its tool calls ran or entered
+  model history."
+- for unfinished — "The Responses stream ended successfully while a function call was
+  still unclosed. The host refused the whole response; none of its tool calls ran or
+  entered model history."
+- empty cause → empty string.
 
 ## 5. Video references (video.go:12-22)
 
@@ -199,13 +213,17 @@ its tool calls ran or entered model history."; empty cause → empty string.
 | `duration_ms` | `DurationMs int64` | yes | |
 
 `VideoPart` `{Name, URL, MIME}` is the per-request resolution and is never stored
-(`json:"-"` on `Message.VideoParts`). Provider-side constants kept with the model:
-`VideoShownNote` "\n[video %s was shown to you when it was read and is not attached again; call
-read_video to look at it again]", `VideoNotSentNote` "\n[video %s was not sent: this model cannot
-take video natively]", `VideoFailedNote` "\n[video %s was not sent (%s)]", `SafeVideoName`
-(replaces `\n→" "`, `\r→" "`, `]→")"`). The five video protocols
-(`inline_data_url`, `moonshot_file`, `gemini_inline`, `gemini_files`,
-`zhipu_url`) and their vendor limits belong to the M3 provider-client contract.
+(`json:"-"` on `Message.VideoParts`).
+
+Provider-side constants kept with the model: `VideoShownNote` "\n[video %s was shown to
+you when it was read and is not attached again; call read_video to look at it again]",
+`VideoNotSentNote` "\n[video %s was not sent: this model cannot take video natively]",
+`VideoFailedNote` "\n[video %s was not sent (%s)]", `SafeVideoName` (replaces `\n→" "`,
+`\r→" "`, `]→")"`).
+
+The five video protocols (`inline_data_url`, `moonshot_file`, `gemini_inline`,
+`gemini_files`, `zhipu_url`) and their vendor limits belong to the M3 provider-client
+contract.
 
 ## 6. Agent composition binding (internal/contract/agentcomposition)
 
@@ -253,25 +271,29 @@ computes `Digest` with `started` forced false, then restores it — the digest n
 
 ### 6.4 Binding.Validate (composition.go)
 
-In order: nil → `ErrInvalid`; `validateResourceFormat` (§6.2); `Version.Definition.Validate`
-(§6.5); `Version.Revision == Revision(Version.Definition)` else `ErrInvalid`;
-`Resolved.Validate`; `Resolved.ID == Version.Definition.ID` else `ErrInvalid`;
-resources — each `id`/`kind` non-empty, `kind:id` unique, `json.Valid(data)`,
-running total (prompt length + all resource data) ≤ 128 MiB, ≤ 20000 entries, else
-`ErrInvalid: retained resource limit`; finally a cloned `Seal()` must reproduce
-`digest` else `ErrInvalid: binding digest`.
+- In order: nil → `ErrInvalid`.
+- `validateResourceFormat` (§6.2).
+- `Version.Definition.Validate` (§6.5).
+- `Version.Revision == Revision(Version.Definition)` else `ErrInvalid`.
+- `Resolved.Validate`.
+- `Resolved.ID == Version.Definition.ID` else `ErrInvalid`.
+- resources — each `id`/`kind` non-empty, `kind:id` unique, `json.Valid(data)`, running
+  total (prompt length + all resource data) ≤ 128 MiB, ≤ 20000 entries, else `ErrInvalid:
+  retained resource limit`.
+- finally a cloned `Seal()` must reproduce `digest` else `ErrInvalid: binding digest`.
 
 ### 6.5 Definition.Validate (composition.go)
 
-`schemaVersion == 1`; `id` matches the identifier regex; `name` trimmed non-empty
-and ≤ 1024 bytes; `description` ≤ 16384 bytes; persona `prefix`/`suffix` each
-≤ 32768 bytes. For each of the six selections (tools, skills, mcp, extensions, hooks, commands):
-≤ 10000 members; `mode` is `inherit` or `select`, and `inherit` requires zero
-members; `optional` is only allowed in the tools group (group index 0); members have non-empty
-unique ids ≤ 1024 bytes; non-empty `parameters` must be a JSON object. Then
-`validateModuleParameters` (§6.7). Failure messages wrap `ErrInvalid` with a short cause
-("schemaVersion, id or name", "persona", "selection mode", "optional is only supported for tools",
-"duplicate or empty module %q", "module parameters").
+`schemaVersion == 1`. `id` matches the identifier regex. `name` trimmed non-empty and ≤
+1024 bytes. `description` ≤ 16384 bytes. persona `prefix`/`suffix` each ≤ 32768 bytes. For
+each of the six selections (tools, skills, mcp, extensions, hooks, commands): ≤ 10000
+members. `mode` is `inherit` or `select`, and `inherit` requires zero members. `optional`
+is only allowed in the tools group (group index 0).
+
+members have non-empty unique ids ≤ 1024 bytes. non-empty `parameters` must be a JSON
+object. Then `validateModuleParameters` (§6.7). Failure messages wrap `ErrInvalid` with a
+short cause ("schemaVersion, id or name", "persona", "selection mode", "optional is only
+supported for tools", "duplicate or empty module %q", "module parameters").
 
 ### 6.6 Decode (composition.go)
 
@@ -282,13 +304,17 @@ declarations also obey source authority.
 
 ### 6.7 Parameters (parameters.go, validate_parameters.go)
 
-`Parameters`: `{"args"?: []string, "env"?: map[string]string, "headers"?: map[string]string, "url"?: string, "callTimeoutSeconds"?: int, "startupTimeoutSeconds"?: int, "timeoutMillis"?: int}`.
-`ParseParameters`: empty raw → zero value; `DisallowUnknownFields` decode; every
-`env`/`headers` value must match the environment-reference regex `^${[a-zA-Z_][a-zA-Z0-9_]*}$`
-(references only); timeouts must be ≥ 0; `args` entries must survive secret redaction (a
-redacted arg must itself be an `${NAME}` reference, or an `inline=`-shaped entry whose
-value is a reference) else `ErrInvalid: credentials require references`; `url` likewise
-(`ErrInvalid: endpoint credentials require references`).
+`Parameters`: `{"args"?: []string, "env"?: map[string]string, "headers"?:
+map[string]string, "url"?: string, "callTimeoutSeconds"?: int, "startupTimeoutSeconds"?:
+int, "timeoutMillis"?: int}`. `ParseParameters`: empty raw → zero value.
+`DisallowUnknownFields` decode. every `env`/`headers` value must match the
+environment-reference regex `^${[a-zA-Z_][a-zA-Z0-9_]*}$` (references only). timeouts must
+be ≥ 0.
+
+`args` entries must survive secret redaction (a redacted arg must itself be an `${NAME}`
+reference, or an `inline=`-shaped entry whose value is a reference) else `ErrInvalid:
+credentials require references`. `url` likewise (`ErrInvalid: endpoint credentials require
+references`).
 
 `validateModuleParameters`: MCP and extensions members pass `ParseParameters`;
 extensions forbid `url`/`headers`/`callTimeoutSeconds`/`startupTimeoutSeconds`

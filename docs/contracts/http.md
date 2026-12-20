@@ -532,15 +532,51 @@ Any non-GET/HEAD/OPTIONS request requires the launch token (cookie or Bearer) un
 
 ### 2.6 Loopback gate (desktop host control plane)
 
-`ListenLoopback()` binds `tcp4 127.0.0.1:0` only — no wildcard, no name (loopback.go:34-39). `NewLoopbackGate` (loopback.go:49-83) checks, outermost first so a caller under the wrong name learns nothing about the credential: Host == listener authority (else 403 `loopback.host_rejected`); Origin == listener origin for state changes — an empty Origin is allowed for GET/HEAD only (else 403 `loopback.origin_rejected`); cookie `reasonix_token` constant-time, cookie only — no query token here (else 403 `loopback.unauthorized`). A gate built without both halves refuses everything with 500 `loopback.misconfigured`. Passing requests are marked `withHostGated` (launch_token.go:18-20) — the mark `provenOperator` reads.
+`ListenLoopback()` binds `tcp4 127.0.0.1:0` only — no wildcard, no name
+(loopback.go:34-39). `NewLoopbackGate` (loopback.go:49-83) checks, outermost first so a
+caller under the wrong name learns nothing about the credential: Host == listener
+authority (else 403 `loopback.host_rejected`). Origin == listener origin for state changes
+— an empty Origin is allowed for GET/HEAD only (else 403 `loopback.origin_rejected`).
+
+cookie `reasonix_token` constant-time, cookie only — no query token here (else 403
+`loopback.unauthorized`). A gate built without both halves refuses everything with 500
+`loopback.misconfigured`. Passing requests are marked `withHostGated`
+(launch_token.go:18-20) — the mark `provenOperator` reads.
 
 ### 2.7 Device gate (paired devices)
 
-`NewDeviceGate` (device_gate.go:60-95): Host must equal the configured origin authority (else 403 `device.host_rejected`); Origin must be allowed (else 403 `device.origin_rejected`); `/pair` is answered inside the gate, not on any mux (device_gate.go:77) — POST, JSON `{code}`, <=8KiB, registry redeem -> `reasonix_device` cookie (HttpOnly, Strict SameSite, Secure=origin-is-https, 30d); invalid code -> 403 `device.pairing_invalid` (device_gate.go:156-197). A device with a valid cookie gets its own `GET /device` -> `{id, ordinal, machine}` and `POST /device/leave` -> revoke + clear cookie + 204 (device_gate.go:100-113). An unpaired device may load only page files and shell entry points (`devicePublicPath`, device_gate.go:138-154); anything else -> 401 `device.unauthorized`. Device requests are marked `withDeviceReach` (reach.go:27-29): `hostReach(r)` is false for them, so window grants and hostMux stay shut; an SSE stream from a device runs under a context unpairing cancels.
+`NewDeviceGate` (device_gate.go:60-95): Host must equal the configured origin authority
+(else 403 `device.host_rejected`). Origin must be allowed (else 403
+`device.origin_rejected`). `/pair` is answered inside the gate, not on any mux
+(device_gate.go:77) — POST, JSON `{code}`, <=8KiB, registry redeem -> `reasonix_device`
+cookie (HttpOnly, Strict SameSite, Secure=origin-is-https, 30d).
+
+invalid code -> 403 `device.pairing_invalid` (device_gate.go:156-197). A device with a
+valid cookie gets its own `GET /device` -> `{id, ordinal, machine}` and `POST
+/device/leave` -> revoke + clear cookie + 204 (device_gate.go:100-113). An unpaired device
+may load only page files and shell entry points (`devicePublicPath`,
+device_gate.go:138-154).
+
+anything else -> 401 `device.unauthorized`. Device requests are marked `withDeviceReach`
+(reach.go:27-29): `hostReach(r)` is false for them, so window grants and hostMux stay
+shut. an SSE stream from a device runs under a context unpairing cancels.
 
 ### 2.8 hostOnlyRoutes — what a paired device may never call
 
-27 routes (host_routes.go:16-44): git push (GET+POST), changes/discard, feedback board (me/join/leave), plugins install/enabled/delete, mcp install/trust/enabled/load/follow/upgrade, hooks, market install (+mine), workspace-trust, and the terminals family (shells, list, create, delete, restart, resize, input, stream). A device hitting one -> 404 `device.host_only`. Matching: segment by segment, `{name}` matches one non-empty segment, HEAD counts as GET, `/rt/{id}/` prefixes are stripped first (host_routes.go:48-78). `GET /history/tool/{id}` is deliberately NOT on the list — it is a window onto what GET /history carries (host_routes.go:46-47). This list is enforced at THREE points: inside the device gate before routing, by `refuseDeviceBeforeForwarding` in front of remote-pane proxies, and by `refuseDevice` in handlers — the Rust port must keep all three.
+27 routes (host_routes.go:16-44): git push (GET+POST), changes/discard, feedback board
+(me/join/leave), plugins install/enabled/delete, mcp
+install/trust/enabled/load/follow/upgrade, hooks, market install (+mine), workspace-trust,
+and the terminals family (shells, list, create, delete, restart, resize, input, stream). A
+device hitting one -> 404 `device.host_only`.
+
+Matching: segment by segment, `{name}` matches one non-empty segment, HEAD counts as GET,
+`/rt/{id}/` prefixes are stripped first (host_routes.go:48-78). `GET /history/tool/{id}`
+is deliberately NOT on the list — it is a window onto what GET /history carries
+(host_routes.go:46-47).
+
+This list is enforced at THREE points: inside the device gate before routing, by
+`refuseDeviceBeforeForwarding` in front of remote-pane proxies, and by `refuseDevice` in
+handlers — the Rust port must keep all three.
 
 ### 2.9 csrfGuard and CORS
 
@@ -583,7 +619,17 @@ Every refusal is a `Reason` (fail.go:18-22):
 
 `request.bad_body`, `request.missing_field`, `request.not_found`, `project.unknown`, `busy.session_in_use`, `request.bad_value`, `model.decision_only`, `model.not_decision_source`, `busy.session_running`, `session.bad_name`, `session.bad_path`, `session.path_unreadable`, `session.unknown`, `session.replay_limit`, `session.outside_dir`, `busy.session_active`, `busy.switch_model`, `session.open_failed`, `session.title_save_failed`.
 
-Helpers: `badBody` 400 (the parse error itself is never shown — it names Go types and offsets, refuse_common.go:37-42); `missingField` 400 `{field}`; `notFound` 404 `{kind, name}` — only for things that could exist; an invalid name is a 400 (refuse_common.go:50-57); `unknownProject` 400 `{root}`; `sessionInUse` 409 `{detail}`; `badValue` 400 `{field, allowed}`; `sessionBusy` 409; `decodeBody` (refuse_common.go:94-103) caps bodies at 64KiB (`http.MaxBytesReader`) and REJECTS unknown JSON fields (`DisallowUnknownFields`).
+- Helpers: `badBody` 400 (the parse error itself is never shown — it names Go types and
+  offsets, refuse_common.go:37-42).
+- `missingField` 400 `{field}`.
+- `notFound` 404 `{kind, name}` — only for things that could exist.
+- an invalid name is a 400 (refuse_common.go:50-57).
+- `unknownProject` 400 `{root}`.
+- `sessionInUse` 409 `{detail}`.
+- `badValue` 400 `{field, allowed}`.
+- `sessionBusy` 409.
+- `decodeBody` (refuse_common.go:94-103) caps bodies at 64KiB (`http.MaxBytesReader`) and
+  REJECTS unknown JSON fields (`DisallowUnknownFields`).
 
 ### 4.4 Request logging
 
@@ -591,13 +637,39 @@ Helpers: `badBody` 400 (the parse error itself is never shown — it names Go ty
 
 ### 4.5 Wire log and trajectory
 
-The wire log mirrors qualifying broadcast frames to the session's wire log file (wirelog.go:139-204): 8MiB cap (`wireLogMaxBytes`), kind whitelist (wirelog.go:25-52: turn_started, turn_done, message, tool_dispatch, tool_result, usage, stream_attempt, guardian_assessment, approval_request, ask_request, compaction_started, compaction_done, retrying, steer, context_maintenance, completion_summary, notice, graph_delta, todo_progress, progress_watch, workspace_lease, extension_surface, extension_status) and a deliberate skip list (wirelog.go:58-77: reasoning, text, phase, tool_progress, compaction_progress, mcp_surface_ready, workspace_changed, turn_phase, inbox_changed, adjudications_changed, rewind_changed, browser_tabs_changed, ask_engaged). Past the cap frames are DROPPED, never truncated mid-file, and a witness meta `{truncated, surfacesDropped}` is written on the refusal (wirelog.go:206-230). `GET /trajectory` answers `{availability: "complete"|"truncated"|"not_recorded", events: [...]}` — availability is read from the witness, never inferred from file size; an unreadable log or witness is 500 `trajectory.unreadable`, never an empty array (wirelog.go:255-290).
+The wire log mirrors qualifying broadcast frames to the session's wire log file
+(wirelog.go:139-204), under an 8MiB cap (`wireLogMaxBytes`).
+
+- Kind whitelist (wirelog.go:25-52): turn_started, turn_done, message, tool_dispatch,
+  tool_result, usage, stream_attempt, guardian_assessment, approval_request,
+  ask_request, compaction_started, compaction_done, retrying, steer,
+  context_maintenance, completion_summary, notice, graph_delta, todo_progress,
+  progress_watch, workspace_lease, extension_surface, extension_status.
+- Deliberate skip list (wirelog.go:58-77): reasoning, text, phase, tool_progress,
+  compaction_progress, mcp_surface_ready, workspace_changed, turn_phase, inbox_changed,
+  adjudications_changed, rewind_changed, browser_tabs_changed, ask_engaged.
+- Past the cap frames are DROPPED, never truncated mid-file, and a witness meta
+  `{truncated, surfacesDropped}` is written on the refusal (wirelog.go:206-230).
+
+`GET /trajectory` answers `{availability: "complete"|"truncated"|"not_recorded",
+events: [...]}` — availability is read from the witness, never inferred from file size;
+an unreadable log or witness is 500 `trajectory.unreadable`, never an empty array
+(wirelog.go:255-290).
 
 ## 5. SSE transport framing (events endpoints)
 
 Event KIND taxonomy is the SSE contract, frozen separately; this section freezes the transport.
 
-- `GET /events` (eventstream.go:293-298, 327-367): SSE — `Content-Type: text/event-stream`, `Cache-Control: no-cache`, `Connection: keep-alive`; opens with `: connected`; each frame is `id: <seq>` ONLY when numbered (unnumbered frames get no id so a reconnect never asks for a delta replay) + `data: <json>\n\n`, flushed per frame. Keepalive every 15s (`sseKeepaliveInterval`, eventstream.go:288): comment `: ping` PLUS a real frame `data: {"kind":"stream_watermark","seq":N}` — a comment never reaches onmessage, and the watermark is how a client learns of a lost last frame within one interval.
+- `GET /events` (eventstream.go:293-298, 327-367):
+  - SSE — `Content-Type: text/event-stream`, `Cache-Control: no-cache`, `Connection:
+    keep-alive`.
+  - opens with `: connected`.
+  - each frame is `id: <seq>` ONLY when numbered (unnumbered frames get no id so a
+    reconnect never asks for a delta replay) + `data: <json>\n\n`, flushed per frame.
+    Keepalive every 15s (`sseKeepaliveInterval`, eventstream.go:288): comment `: ping`
+    PLUS a real frame `data: {"kind":"stream_watermark","seq":N}` — a comment never
+    reaches onmessage, and the watermark is how a client learns of a lost last frame
+    within one interval.
 - Resume: `Last-Event-ID` header or `lastEventId` query parameter (eventstream.go:88-98); `attaching` = neither present (eventstream.go:65-67). Subscription modes (eventstream.go:304-325): first+attached -> SubscribeAttached; first -> SubscribeInitialNotices; attached -> SubscribeResume(after); else SubscribeFrom(after). Subscribe and replay are one handoff serialized with prompt producers. Replay budget 8MiB (`replayBudget`), live queue budget 4MiB (`queueBudget`), eventstream.go:100-108.
 - `GET /events/replay` (eventstream.go:27-42, 69-83): JSON `{frames: [...], complete: bool, watermark: N}` — frames default to `[]`, never null.
 - Event mux (`GET /events/mux` family, hub_mux.go:266-271): one SSE connection carries several panes. Opens with a `mux_open {conn}` frame; `PUT /events/mux/{conn}/panes/{id}` attach, `DELETE` detach; `GET /events/mux/{conn}/metrics` -> `{conn, panes: [{pane, sent, lastSeq, watermark, behind}]}`; unknown conn -> 404 `events.mux.unknown_conn` (hub_mux.go:257-264).
@@ -613,8 +685,26 @@ Event KIND taxonomy is the SSE contract, frozen separately; this section freezes
 
 ## 7. Core endpoint shapes
 
-- `GET /status` (settings.go:193-274): JSON object with keys `agentCompositionLocked`, `label`, `running` (turn in flight), `busy` (refuses a new turn), `plan`, `autoApproveTools`, `bypass`, `toolApprovalMode`, `approvalDefault`, `preset`, `goal`, `goalStatus`, `cwd`, `workspaceRoot`, `sessionPath`, `used`, `window`, `cacheHit`, `cacheMiss`; conditional keys (present only when they have a value): `agentComposition`, `goalRuntime`, `decisions`, `planPhase` (absent = outside the plan workflow), `lastUsage`, `effort`, `modelRef`, `providerDisplayName`, `vision`, `visionDeclared`, `modes`, `sessionCostQuote`, `sessionUsage`, `jobs`, `endedJobs`, `tariff`.
-- `POST /submit` (serve.go:417-500): body `{input, invocations[], format, refuseUnknownSlash, localShell}` (chipLine embedded); `format` must be `""` or `"json_object"` else 400 `request.bad_value`; empty input and no invocations -> 400 `request.missing_field`; a turn in flight -> 409 `busy.session_running`; `!`-prefixed shell input over a socket -> 403 `shell.unavailable_over_http`; success -> 202 Accepted. Turn admission is serialized against controller rebuilds by `bindMu`; the session path is pinned on first submit (EnsureSessionPath) and the lease follows it — a freshly opened pane must not 409 its own first turn.
+- `GET /status` (settings.go:193-274):
+  - JSON object with keys `agentCompositionLocked`, `label`, `running` (turn in flight),
+    `busy` (refuses a new turn), `plan`, `autoApproveTools`, `bypass`, `toolApprovalMode`,
+    `approvalDefault`, `preset`, `goal`, `goalStatus`, `cwd`, `workspaceRoot`,
+    `sessionPath`, `used`, `window`, `cacheHit`, `cacheMiss`.
+  - conditional keys (present only when they have a value): `agentComposition`,
+    `goalRuntime`, `decisions`, `planPhase` (absent = outside the plan workflow),
+    `lastUsage`, `effort`, `modelRef`, `providerDisplayName`, `vision`, `visionDeclared`,
+    `modes`, `sessionCostQuote`, `sessionUsage`, `jobs`, `endedJobs`, `tariff`.
+- `POST /submit` (serve.go:417-500):
+  - body `{input, invocations[], format, refuseUnknownSlash, localShell}` (chipLine
+    embedded).
+  - `format` must be `""` or `"json_object"` else 400 `request.bad_value`.
+  - empty input and no invocations -> 400 `request.missing_field`.
+  - a turn in flight -> 409 `busy.session_running`.
+  - `!`-prefixed shell input over a socket -> 403 `shell.unavailable_over_http`.
+  - success -> 202 Accepted. Turn admission is serialized against controller rebuilds by
+    `bindMu`.
+  - the session path is pinned on first submit (EnsureSessionPath) and the lease follows
+    it — a freshly opened pane must not 409 its own first turn.
 - `POST /cancel` -> 204 (serve.go:502-505). `POST /approve` `{id, allow, session, persist}` -> 204 (serve.go:507-520). `POST /new` -> 204 (serve.go:522-538; bindMu-serialized; lease rebound to the fresh path; held elsewhere -> 409 `busy.session_in_use`).
 - `GET /sessions` (sessions_list.go:15-65): array of `{name, path, title?, turns?, current?, unread?, modified}`; subagent transcripts and hidden recovery copies excluded; an empty or unreadable directory answers `[]`, never an error. Titles come from sidecars, never transcript decoding.
 - `GET /todos` (todos.go:11-25): array of `{content, status, activeForm?, level?}` — the canonical task list, NOT derivable from the transcript (advances write no todo_write).

@@ -7,17 +7,28 @@ reviewed: 2026-12-06
 
 # Config Contract — Frozen Inventory (M1)
 
-> Area: TOML configuration schema, defaults, resolution order, scopes, paths, credentials.
-> Reference: `reference/DeepSeek-Reasonix-studio` (Go). All file citations below are relative to
-> `reference/DeepSeek-Reasonix-studio/internal/contract/config/` unless prefixed `docs/` or absolute.
-> Status: frozen from source on 2026-11-15. Rust crate target: `reasonix-config` (`reasonix-contract` layer per ADR-0001).
-> Behavior oracle priority (docs/kernel-rs/AGENTS.md §11.3): actual run > reference tests/golden > source+docs > this file.
-> Scope note: render helper files carrying exact per-section template wording (render_ui.go, render_cli.go,
-> render_agent.go, render_desktop.go, render_delegation.go, render_devices.go, render_memory.go,
-> render_notifications.go, render_permission_flags.go, render_perseveration.go, render_plugin.go,
-> render_providers.go, render_remote.go, render_setting.go, render_shell.go, render_skills_project.go,
-> render_tools_switches.go, network_dns_render.go) are deliberately deferred to the renderer
-> implementation slice; §14 records the scope matrix, which is the frozen contract here.
+> Area: TOML configuration schema, defaults, resolution order, scopes, paths,
+> credentials.
+>
+> Reference: `reference/DeepSeek-Reasonix-studio` (Go). All file citations below are
+> relative to `reference/DeepSeek-Reasonix-studio/internal/contract/config/` unless
+> prefixed `docs/` or absolute.
+>
+> Status: frozen from source on 2026-11-15. Rust crate target: `reasonix-config`
+> (`reasonix-contract` layer per ADR-0001).
+>
+> Behavior oracle priority (docs/kernel-rs/AGENTS.md §11.3): actual run >
+> reference tests/golden > source+docs > this file.
+>
+> Scope note: render helper files carrying exact per-section template wording are
+> deliberately deferred to the renderer implementation slice; §14 records the scope
+> matrix, which is the frozen contract here. The deferred files:
+>
+> render_ui.go, render_cli.go, render_agent.go, render_desktop.go, render_delegation.go,
+> render_devices.go, render_memory.go, render_notifications.go,
+> render_permission_flags.go, render_perseveration.go, render_plugin.go,
+> render_providers.go, render_remote.go, render_setting.go, render_shell.go,
+> render_skills_project.go, render_tools_switches.go, network_dns_render.go.
 
 ## 0. Resolution order (config.go:1-4 package doc + reasonix.example.toml:2)
 
@@ -110,15 +121,89 @@ Internal (unserialized): roots, loadWarnings (corrupt files recovered in memory 
 - directProxyHosts (749-769): providers with no_proxy=true add their base_url host to direct hosts, but ONLY for auto/env proxy mode; custom mode routes everything (issue #3635).
 - SkillsConfig (785-792): paths, excluded_paths, disabled_skills, disable_implicit_invocation, suppress_warnings bool, max_depth int. SkillMaxDepth (820-835): 0→default 3, <1→1, >5→5. DisabledSkillNames (839-856): trim, IsValidSkillName filter, NFC normalize, dedupe by SkillNameKey, preserve first spelling.
 - SandboxConfig (879-912):
-
-  workspace_root (empty = cwd), allow_write [], forbid_read [] (dollar-brace VAR and VAR-default expansion; "~" NOT expanded), bash ("enforce"|"off"; empty = platform default), windows_integrity bool (user file only), network bool (default true), host_authorities [] (default [ssh_agent]; user-global), allow_devices [] (user-global), allowed_domains [] (repo may set only where user has not), denied_domains [] (repo's added to user's), egress_unlisted ("allow" stops unlisted-host question; user file only).
+  - workspace_root (empty = cwd).
+  - allow_write [].
+  - forbid_read [] (dollar-brace VAR and VAR-default expansion; "~" NOT expanded).
+  - bash ("enforce"|"off"; empty = platform default).
+  - windows_integrity bool (user file only).
+  - network bool (default true).
+  - host_authorities [] (default [ssh_agent]; user-global).
+  - allow_devices [] (user-global).
+  - allowed_domains [] (repo may set only where user has not).
+  - denied_domains [] (repo's added to user's).
+  - egress_unlisted ("allow" stops unlisted-host question; user file only).
 - BashModeForGOOS (1001-1018): windows → enforce iff windows_integrity else off; other GOOS: enforce|off|""→enforce, default→enforce. BashModeUnderOverride (1024-1029): override enforce on Windows honored only with windows_integrity.
 - AgentConfig (1036-1145):
-
-  system_prompt, system_prompt_file, max_steps (deprecated, normalized to 0), planner_max_steps (deprecated), temperature float64, planner_model, title_model, role_efforts map, guardian_model, guardian_temperature, recovery_model, recovery_temperature (accepted, ignored), subagent_model, subagent_models map, vision_model, web_search_model, triage_model, screen_external_content bool, advisor_model, best_of_n bool, worktree_isolation bool, code_mode bool, decision_model, subagent_effort, subagent_efforts map, max_subagent_depth (default 8; 0 removes stop; user file only), max_side_sessions (0 default; user only), max_queued_inputs (0; user only), max_provider_retries (default 10; 0 = until cancelled; user only), goal_token_budget (off unless set), max_subagent_concurrency (0 = no limit; user only), max_parallel_writers (0 = no limit; user only), subagent_claims ("optimistic"|"strict"; user only), write_lease ("optimistic"|"strict"; user only), plan_approval ("ask"|"auto"; user only), default_mode ("normal"|"plan"; user only), goal_auto_retry (0 default; user only), write_lease_max_wait_minutes (0 = wait for turn; user only), output_style, persona PersonaConfig, auto_plan (deprecated→"off"; rendering omits), reasoning_language, turn_narration (brief|detailed; user-level only), auto_plan_classifier (deprecated, cleared), compact_ratio float64, keep/recent_keep/user_turn_keep_tokens/first_turn_pin_tokens (retired: read and ignored), checkpoint_ceiling_ratio (0 selects 0.50), embedded_diff_detection *bool, ask_timeout_seconds AskTimeoutSetting (user file only; 0 waits), plan_mode_read_only_commands [] (legacy retained).
+  - system_prompt.
+  - system_prompt_file.
+  - max_steps (deprecated, normalized to 0).
+  - planner_max_steps (deprecated).
+  - temperature float64.
+  - planner_model.
+  - title_model.
+  - role_efforts map.
+  - guardian_model.
+  - guardian_temperature.
+  - recovery_model.
+  - recovery_temperature (accepted, ignored).
+  - subagent_model.
+  - subagent_models map.
+  - vision_model.
+  - web_search_model.
+  - triage_model.
+  - screen_external_content bool.
+  - advisor_model.
+  - best_of_n bool.
+  - worktree_isolation bool.
+  - code_mode bool.
+  - decision_model.
+  - subagent_effort.
+  - subagent_efforts map.
+  - max_subagent_depth (default 8; 0 removes stop; user file only).
+  - max_side_sessions (0 default; user only).
+  - max_queued_inputs (0; user only).
+  - max_provider_retries (default 10; 0 = until cancelled; user only).
+  - goal_token_budget (off unless set).
+  - max_subagent_concurrency (0 = no limit; user only).
+  - max_parallel_writers (0 = no limit; user only).
+  - subagent_claims ("optimistic"|"strict"; user only).
+  - write_lease ("optimistic"|"strict"; user only).
+  - plan_approval ("ask"|"auto"; user only).
+  - default_mode ("normal"|"plan"; user only).
+  - goal_auto_retry (0 default; user only).
+  - write_lease_max_wait_minutes (0 = wait for turn; user only).
+  - output_style.
+  - persona PersonaConfig.
+  - auto_plan (deprecated→"off"; rendering omits).
+  - reasoning_language.
+  - turn_narration (brief|detailed; user-level only).
+  - auto_plan_classifier (deprecated, cleared).
+  - compact_ratio float64.
+  - keep/recent_keep/user_turn_keep_tokens/first_turn_pin_tokens (retired: read and
+    ignored).
+  - checkpoint_ceiling_ratio (0 selects 0.50).
+  - embedded_diff_detection *bool.
+  - ask_timeout_seconds AskTimeoutSetting (user file only; 0 waits).
+  - plan_mode_read_only_commands [] (legacy retained).
 - ToolsConfig (1148-1174):
-
-  enabled [] (empty = all built-in), disabled [] (project can only add), bash_timeout_seconds *int (default 120; 0 disables cap; negative → default), mcp_startup_timeout_seconds *int (default 30; <=0 → default), mcp_call_timeout_seconds *int (default 300; <=0 → default), background_jobs BackgroundJobsConfig, search SearchConfig, shell ShellConfig, system_one SystemOneConfig, protect_changed_files *bool, browser_tools *bool, setting_tool *bool, mcp_resources bool (user file only; default off), present_files bool (user file only; default on), WebAccessSettings embedded, video_native_max_bytes int64 (user only), video_url_passthrough bool (user only; default off), mcp_load map[string]string ("always"|"deferred" per server).
+  - enabled [] (empty = all built-in).
+  - disabled [] (project can only add).
+  - bash_timeout_seconds *int (default 120; 0 disables cap; negative → default).
+  - mcp_startup_timeout_seconds *int (default 30; <=0 → default).
+  - mcp_call_timeout_seconds *int (default 300; <=0 → default).
+  - background_jobs BackgroundJobsConfig.
+  - search SearchConfig.
+  - shell ShellConfig.
+  - system_one SystemOneConfig.
+  - protect_changed_files *bool.
+  - browser_tools *bool.
+  - setting_tool *bool.
+  - mcp_resources bool (user file only; default off).
+  - present_files bool (user file only; default on).
+  - WebAccessSettings embedded.
+  - video_native_max_bytes int64 (user only).
+  - video_url_passthrough bool (user only; default off).
+  - mcp_load map[string]string ("always"|"deferred" per server).
 - Defaults consts (1176-1182): defaultBashTimeoutSeconds=120, defaultMCPStartupTimeoutSeconds=30, defaultMCPCallTimeoutSeconds=300, defaultBackgroundJobStalledWarningSec=900, maxBackgroundJobStalledWarningSec=86400.
 - SearchConfig (1220-1223): engine ("auto" default — ripgrep if on PATH else native scanner | "native" | "rg" require+warn+fallback), rg_path.
 - PermissionsConfig (1230-1239): mode ("ask"|"allow"|"deny"; default ask; read-only tools always fall back to allow), allow [], ask [], deny [] ("ToolName" or "ToolName(glob)"; precedence deny > ask > allow > fallback), allow_dynamic_bash bool (default false), ask_on_external_origin bool (user file only).
@@ -357,7 +442,41 @@ A project reasonix.toml arrives with a checkout, so it is UNTRUSTED INPUT: it ma
 
 Held:
 
-attachments, sandbox, permissions, approvalMode (Desktop.DefaultToolApprovalMode), updateMode (chosenUpdateMode), autoSubmit, writeLease (Agent.WriteLease), planApproval, defaultMode, toolsDisabled, limits (agentLimits), goalAutoRetry, subagentClaims, shell (cloned Env/Args), rgPath, lsp servers map, browser, network, endpoints (heldEndpoints), layaPython, layaLocal, rememberDevices (Serve.RememberPairedDevices — a cloned repo must not make a paired phone stay trusted longer than the user chose), turnNarration (adds output tokens to every turn), persona, peers, observability, mods, mcpResources (Tools.MCPResources — widens what a third party can put in front of the model), presentFiles, webSearchBackends/searxngURL/webSearchPaid/webFetch/webFetchPaid (where the user's queries go + agreement to be charged), videoNativeMax (lowers what is sent to a vendor), videoURLPass (has a vendor visit an address).
+- attachments.
+- sandbox.
+- permissions.
+- approvalMode (Desktop.DefaultToolApprovalMode).
+- updateMode (chosenUpdateMode).
+- autoSubmit.
+- writeLease (Agent.WriteLease).
+- planApproval.
+- defaultMode.
+- toolsDisabled.
+- limits (agentLimits).
+- goalAutoRetry.
+- subagentClaims.
+- shell (cloned Env/Args).
+- rgPath.
+- lsp servers map.
+- browser.
+- network.
+- endpoints (heldEndpoints).
+- layaPython.
+- layaLocal.
+- rememberDevices (Serve.RememberPairedDevices — a cloned repo must not make a paired
+  phone stay trusted longer than the user chose).
+- turnNarration (adds output tokens to every turn).
+- persona.
+- peers.
+- observability.
+- mods.
+- mcpResources (Tools.MCPResources — widens what a third party can put in front of the
+  model).
+- presentFiles.
+- webSearchBackends/searxngURL/webSearchPaid/webFetch/webFetchPaid (where the user's
+  queries go + agreement to be charged).
+- videoNativeMax (lowers what is sent to a vendor).
+- videoURLPass (has a vendor visit an address).
 
 ### 10.2 IgnoredProjectReason (project_scope.go:121-157)
 Seven reasons, each with user-facing text (ignoredProjectReasonText, project_scope.go:142-150): widens_user_setting → "a project file may only narrow this setting; set it in your user config to change it"; outside_workspace → "the path resolves outside this workspace"; user_only → "only your user config sets this"; awaiting_approval → "it runs only after you approve it; run \`reasonix trust\` in this workspace";
@@ -681,10 +800,40 @@ Purpose: a save rewrites only the keys it changed and leaves every other byte al
 - Section order: config_version ("# schema marker for diagnostics; old versions may ignore it"), default_model, language (or commented), then scope!=project: auto_submit (only when true), credentials_store + emptyProvidersLine. Then [ui] (project scope: only when != defaults), scope!=project: CLI + [desktop] (project scope: [desktop] renders provider_access ONLY — the one mergeable desktop field), scope!=project:
 
   [telemetry] cli_metrics (only when configured), progress_watch, auto_archive, serve+peers, observability, notifications; [network] (project: only if != defaults; proxy_mode/proxy_url/no_proxy/resolvers/type default socks5/server/port/username/password with ${VAR} note); [environment] (project: only if != defaults);
+  [agent] ALWAYS renders these keys:
+  - system_prompt (multiline basic string), system_prompt_file, temperature,
+    recovery_model, reasoning_language, turn_narration.
+  - compact_ratio ("# fold at this share of the model window (default 0.90)"),
+    checkpoint_ceiling_ratio.
+  - plan_mode_read_only_commands ("legacy compatibility only; Plan bash uses
+    Permissions").
+  - embedded_diff, unattended, delegation, subagent_effort(s), concurrency,
+    subagent_claims, write_lease, write_lease_max_wait_minutes, plan_approval,
+    default_mode, output_style.
+  - persona only scope!=project ("the user's own identity, so it never goes into a
+    project file").
 
-  [agent] ALWAYS:
+  [[providers]] annotated (project: only when projectProvidersDifferFromDefaults —
+  compares against normalizeConfigForEdit(Default()) so pricing backfills don't create
+  phantom overrides).
 
-  system_prompt (multiline basic string) / system_prompt_file / temperature / recovery_model / reasoning_language / turn_narration / compact_ratio ("# fold at this share of the model window (default 0.90)") / checkpoint_ceiling_ratio / plan_mode_read_only_commands ("legacy compatibility only; Plan bash uses Permissions") / embedded_diff / unattended / delegation / subagent_effort(s) / concurrency / subagent_claims / write_lease / write_lease_max_wait_minutes / plan_approval / default_mode / output_style; persona only scope!=project ("the user's own identity, so it never goes into a project file"); [[providers]] annotated (project: only when projectProvidersDifferFromDefaults — compares against normalizeConfigForEdit(Default()) so pricing backfills don't create phantom overrides); [tools] ALWAYS: lists + bash_timeout_seconds ("set 0 for no tool-local cap") + mcp_startup_timeout_seconds + mcp_call_timeout_seconds + protect_changed_files + browser_tools + mcp_resources + mcp_load; [tools.background_jobs] stalled_warning_seconds; [tools.shell]; [lsp]; [browser]; [skills]; [memory]; [permissions] ALWAYS: mode (default ask) + flags + deny/allow/ask rule lists (empty list → commented example line via renderRuleList); [sandbox] ALWAYS: workspace_root / allow_write / forbid_read / bash+network (renderBashAndNetwork) / host_authorities / allow_devices / allowed_domains / domain lists; scope!=project: [statusline] ("user/global only, ./reasonix.toml cannot set it"), [bot] passthrough table, [storage], [attachments], [secrets], [remote]; then plugins header comment + [[plugins]].
+  [tools] ALWAYS: lists + bash_timeout_seconds ("set 0 for no tool-local cap") +
+  mcp_startup_timeout_seconds + mcp_call_timeout_seconds + protect_changed_files +
+  browser_tools + mcp_resources + mcp_load.
+
+  [tools.background_jobs] stalled_warning_seconds; [tools.shell]; [lsp]; [browser];
+  [skills]; [memory].
+
+  [permissions] ALWAYS: mode (default ask) + flags + deny/allow/ask rule lists (empty
+  list → commented example line via renderRuleList).
+
+  [sandbox] ALWAYS: workspace_root / allow_write / forbid_read / bash+network
+  (renderBashAndNetwork) / host_authorities / allow_devices / allowed_domains /
+  domain lists.
+
+  scope!=project: [statusline] ("user/global only, ./reasonix.toml cannot set it"),
+  [bot] passthrough table, [storage], [attachments], [secrets], [remote]; then plugins
+  header comment + [[plugins]].
 - tomlPluginsForScope: merged runtime entries stay in their owning source — MCPSourceUserConfig entries render in user scope only, MCPSourceProjectConfig in project scope only, MCPSourceUnknown retained for directly-constructed configs.
 - RenderTOMLProjectDelta(c): clean uncommented TOML of only sections/fields differing from Default(), for surgical merge via replaceTOMLSection. [tools.shell] delta carries prefer/path only (env is user-global; whole-struct compare would write an empty header on every save). [sandbox] delta writes bash only when effective value differs from the platform default (on Windows even explicit "enforce" resolves "off"). [[plugins]] delta: always include when set; replaces all existing entries.
 - Primitives: renderStringArray; renderStringMap (sorted keys); renderIntMap (positive values only); renderAnyMap/renderAnyValue (recursive; nil values dropped); renderTOMLKeyPart (bare [_-a-zA-Z0-9]+ else strconv.Quote); formatFloat (always with decimal point so TOML types it float); renderPricingInline "{ cache_hit = %v, input = %v, output = %v, currency = %q, source_url, checked }";

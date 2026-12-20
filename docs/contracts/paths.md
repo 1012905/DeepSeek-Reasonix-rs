@@ -130,14 +130,14 @@ osUserConfigDir()/reasonix unless it is the same path as the current Home.
 
 ### 2.2 Project config
 
-projectConfigFile = `reasonix.toml`. ProjectConfigPaths = 
-[root/reasonix.toml, root/.reasonix/reasonix.toml]. ProjectConfigPath probes
-with os.OpenRoot-confined Lstat; ONLY IsNotExist permits fallback (broken
-link or access error stays on the higher-priority path); the root-level path
-is the creation target. SourcePathForRoot: project TOML if it exists, else
-userConfigLoadPath if it exists, else ''. Full resolution semantics
-(symlink confinement, plainConfigEntry fallback for cloud drives) are frozen
-in config.md §10.15.
+projectConfigFile = `reasonix.toml`. ProjectConfigPaths = [root/reasonix.toml,
+root/.reasonix/reasonix.toml]. ProjectConfigPath probes with os.OpenRoot-confined Lstat.
+ONLY IsNotExist permits fallback (broken link or access error stays on the higher-priority
+path).
+
+the root-level path is the creation target. SourcePathForRoot: project TOML if it exists,
+else userConfigLoadPath if it exists, else ''. Full resolution semantics (symlink
+confinement, plainConfigEntry fallback for cloud drives) are frozen in config.md §10.15.
 
 ### 2.3 Legacy config paths
 
@@ -223,14 +223,15 @@ credentialsKeyringService = `reasonix`.
 
 ### 5.1 v1.8.1 one-time migration (MigrateLegacyIfNeededForRoot)
 
-Skipped when pinnedHomeDir() != `` (no migration under REASONIX_HOME).
-Credentials migration runs FIRST (its error is carried). LockConfigFileEdits(dest).
-dest exists → nil (one-time). migrateLegacyTOMLIfNeeded first:
-legacyTOMLPaths = legacyUserConfigPath, legacyXDG paths + sibling
-reasonix.toml, Dir(dest)/reasonix.toml, home/.reasonix/reasonix.toml (deduped,
-dest excluded); first existing wins: mergeFile into Default(); ConfigVersion
-reset to default; CloseBehavior fold (Desktop.CloseBehavior empty +
-UI.CloseBehavior set → fold); write dest; migrateSupportData(legacyDir, newDir).
+Skipped when pinnedHomeDir() != `` (no migration under REASONIX_HOME). Credentials
+migration runs FIRST (its error is carried). LockConfigFileEdits(dest). dest exists → nil
+(one-time). migrateLegacyTOMLIfNeeded first: legacyTOMLPaths = legacyUserConfigPath,
+legacyXDG paths + sibling reasonix.toml, Dir(dest)/reasonix.toml,
+home/.reasonix/reasonix.toml (deduped, dest excluded). first existing wins: mergeFile into
+Default().
+
+ConfigVersion reset to default. CloseBehavior fold (Desktop.CloseBehavior empty +
+UI.CloseBehavior set → fold). write dest. migrateSupportData(legacyDir, newDir).
 
 Else ~/.reasonix/config.json (UTF-8 BOM EF BB BF tolerated):
 - lang → Language + SetDesktopLanguage; model → ResolveModel fold or raw.
@@ -290,16 +291,16 @@ mode 0644 (env names are identifiers, not secrets).
 ### 5.6 State relocation adoption (relocated_state.go)
 
 AdoptRelocatedStateEntries(sink) — skipped when config.IsolatedHomeDir() or
-config.IsolatedStateDir() is set (a redirected run did not ask to move the
-production install). For each StateRootEntriesEarlyMovesLeft entry:
-src = <home>/<name>, dst = <state>/<name>; Lstat src, skip symlinks and
-ModeIrregular (`a link or junction points at data this run does not own`);
-serve-workspaces.json → workspacelist.MergeOnce; else copyMissingTree;
-n==0 && !isEmptyDir(src) → leave in place; else fileutil.RenameAside(src,
-`.adopted` suffix = workspacelist.AdoptedSuffix) so a user-deleted file
-is not resurrected. Nothing in the new root is overwritten. Warnings
-`could not bring %s across from the previous storage location: %v`;
-info `brought %v across from the previous storage location`.
+config.IsolatedStateDir() is set (a redirected run did not ask to move the production
+install). For each StateRootEntriesEarlyMovesLeft entry: src = <home>/<name>, dst =
+<state>/<name>. Lstat src, skip symlinks and ModeIrregular (`a link or junction points at
+data this run does not own`). serve-workspaces.json → workspacelist.MergeOnce.
+
+else copyMissingTree. n==0 && !isEmptyDir(src) → leave in place. else
+fileutil.RenameAside(src, `.adopted` suffix = workspacelist.AdoptedSuffix) so a
+user-deleted file is not resurrected. Nothing in the new root is overwritten. Warnings
+`could not bring %s across from the previous storage location: %v`. info `brought %v
+across from the previous storage location`.
 
 ### 5.7 /migrate rescue (user-facing; docs/CONFIG_PATHS.md)
 
@@ -435,15 +436,19 @@ bearer, jwt, apikey, access, private} → true.
 
 ### 9.3 endpoint.go — projection
 
-EndpointRedacted = `<redacted>`; projectionDepth = 32.
-RedactEndpoint (projectEndpoint, depth 0): empty or already redacted →
-as-is; url.Parse failure / no Host / no Scheme / Opaque → <redacted>; strip
-u.User; a path segment where CredentialKey(segment) && not the last segment
-→ truncate the path at that segment + `/<redacted>`; RawQuery
-containing ';' → scheme://host/<redacted>; projectQuery (ParseQuery; per
-key: CredentialKey(key) → every value <redacted>, empty stays empty; else
-projectValue(value); keys themselves projected); fragment: contains '=' →
-projectQuery, '://' → projectEndpoint, else <redacted>; unchanged → raw.
+- EndpointRedacted = `<redacted>`.
+- projectionDepth = 32. RedactEndpoint (projectEndpoint, depth 0): empty or already
+  redacted → as-is.
+- url.Parse failure / no Host / no Scheme / Opaque → <redacted>.
+- strip u.User.
+- a path segment where CredentialKey(segment) && not the last segment → truncate the path
+  at that segment + `/<redacted>`.
+- RawQuery containing '.
+- ' → scheme://host/<redacted>.
+- projectQuery (ParseQuery; per key: CredentialKey(key) → every value <redacted>, empty
+  stays empty; else projectValue(value); keys themselves projected).
+- fragment: contains '=' → projectQuery, '://' → projectEndpoint, else <redacted>.
+- unchanged → raw.
 
 CredentialValue(v) = RedactConfigValue('', v) != v. RedactConfigValue(key,
 value): CredentialKey(key) → <redacted>; projectValue: '//'-containing
@@ -493,15 +498,15 @@ text when output exists.
 
 ### 10.4 Resolution (runOne)
 
-shellparse.ParseStaticCommand (AllowEnvAssignments,
-AllowStderrToStdout). Override → must be absolute (else `not trusted`)
-and fileExecutable (else `not found`); else exec.LookPath (else
-`not found`); blockedExecutable → `not trusted`.
-cmd.Env = secrets.ProcessEnv() + probe.Env — ALWAYS explicit (nil would
-bypass [secrets] filter_subprocess_env). prepareProbeCommand: proc.HideWindow,
-SetProcessGroupKill, Cancel=proc.KillTree, WaitDelay=1s; stdout and stderr
-combined; success → Found=true, Output=firstLine. sortResults: Found first,
-then Binary ascending.
+shellparse.ParseStaticCommand (AllowEnvAssignments, AllowStderrToStdout). Override → must
+be absolute (else `not trusted`) and fileExecutable (else `not found`). else exec.LookPath
+(else `not found`).
+
+blockedExecutable → `not trusted`. cmd.Env = secrets.ProcessEnv() + probe.Env — ALWAYS
+explicit (nil would bypass [secrets] filter_subprocess_env). prepareProbeCommand:
+proc.HideWindow, SetProcessGroupKill, Cancel=proc.KillTree, WaitDelay=1s. stdout and
+stderr combined. success → Found=true, Output=firstLine. sortResults: Found first, then
+Binary ascending.
 
 ### 10.5 Caching layers
 
@@ -532,43 +537,43 @@ adopted as-is.
 
 ### 10.7 FormatSection — exact output
 
-`## Environment` header; `- OS: <osName>` (default
-GOOS+'/'+GOARCH); `- Shell used by the bash tool: <redactHome(shellPath)>`;
-`Configured tools:` sorted, capped at 24,
-`- ... %d more configured tools omitted`; `Detected tools:`
-found entries with Output or `available`, capped + omitted line;
-`Not found or unavailable:` Error text or `not found`, capped +
-omitted; closing `Use detected tools when appropriate. Do not try
-unavailable tools unless the user installs or configures them.`;
-TrimRight newlines; empty → ''. redactHome: ~ substitution + ToSlash.
+- `## Environment` header.
+- `- OS: <osName>` (default GOOS+'/'+GOARCH).
+- `- Shell used by the bash tool: <redactHome(shellPath)>`.
+- `Configured tools:` sorted, capped at 24, `- ... %d more configured tools omitted`.
+- `Detected tools:` found entries with Output or `available`, capped + omitted line.
+- `Not found or unavailable:` Error text or `not found`, capped + omitted.
+- closing `Use detected tools when appropriate. Do not try unavailable tools unless the
+  user installs or configures them.`.
+- TrimRight newlines.
+- empty → ''. redactHome: ~ substitution + ToSlash.
 
 ### 10.8 Workspace VCS (workspace_vcs.go + fileutil/vcs.go)
 
-WorkspaceVCS(root): walk up from Clean(root) (''/'.' → Getwd); the first
-existing fileutil.VCSStores() marker wins (a worktree .git is a file);
-MarkerOf → Marker{Path, Dir bool}; store.Name reported. vcsStores probe
-order: .jj (jj) → .git (git) → .hg (hg) → .svn (svn). jj before git
-because a jj repo colocated with git keeps both, and the one the user
-drives is the one a plain git checkout does not have. A store is not the
-work product — `git status` alone rewrites the index — so nothing
-downstream may read a change under one as evidence the tree was touched.
-The per-project VCS fact rides the turn block, not this section
-(cache-stability).
+WorkspaceVCS(root): walk up from Clean(root) (''/'.' → Getwd). the first existing
+fileutil.VCSStores() marker wins (a worktree .git is a file). MarkerOf → Marker{Path, Dir
+bool}. store.Name reported. vcsStores probe order: .jj (jj) → .git (git) → .hg (hg) → .svn
+(svn). jj before git because a jj repo colocated with git keeps both, and the one the user
+drives is the one a plain git checkout does not have.
+
+A store is not the work product — `git status` alone rewrites the index — so nothing
+downstream may read a change under one as evidence the tree was touched. The per-project
+VCS fact rides the turn block, not this section (cache-stability).
 
 ### 10.9 Assembly integration (assembly/boot/prompt.go)
 
-buildPromptAssembly folds the environment section INSIDE the cache-stable
-prompt prefix. When cfg.EnvironmentEnabled(): shellLabel = shell.Kind.String();
-cfg.Tools.Shell.Path non-empty → shell.Path; shell.Description() non-empty →
-it. The section is environment.FormatSection(
-RunProbesWithOptions(ctx, DefaultProbes(), ProbeOptions{Overrides:
-cfg.Environment.Tools, DenyRoots: []string{root}, SnapshotDir:
-opts.roots().CacheDir()}), GOOS+'/'+GOARCH, shellLabel,
-cfg.Environment.Tools) — appended only when the persona sets
-IncludeRuntimeContext (the probe still runs — the snapshot keeps boots
-stable). Prompt prefix order: base prompt → persona prefix → output style
-→ core policies → persona suffix → environment section → offline note →
-memory → skills.
+buildPromptAssembly folds the environment section INSIDE the cache-stable prompt prefix.
+When cfg.EnvironmentEnabled(): shellLabel = shell.Kind.String(). cfg.Tools.Shell.Path
+non-empty → shell.Path. shell.Description() non-empty → it.
+
+The section is environment.FormatSection( RunProbesWithOptions(ctx, DefaultProbes(),
+ProbeOptions{Overrides: cfg.Environment.Tools, DenyRoots: []string{root}, SnapshotDir:
+opts.roots().CacheDir()}), GOOS+'/'+GOARCH, shellLabel, cfg.Environment.Tools) — appended
+only when the persona sets IncludeRuntimeContext (the probe still runs — the snapshot
+keeps boots stable).
+
+Prompt prefix order: base prompt → persona prefix → output style → core policies → persona
+suffix → environment section → offline note → memory → skills.
 
 ## 11. Language detection (internal/base/i18n/detect.go)
 
@@ -655,14 +660,14 @@ Kernel caches: macOS ~/Library/Caches/reasonix; Linux
 REASONIX_HOME is set, the cache lives under <home>/cache unless
 REASONIX_CACHE_HOME is also set (it wins).
 
-Studio logs are NOT in the Reasonix home: macOS ~/Library/Application
-Support/Reasonix Studio/io.reasonix.studio.<instance>/logs; Windows
-%APPDATA%\Reasonix Studio\io.reasonix.studio.<instance>\logs; Linux
-~/.config/Reasonix Studio/io.reasonix.studio.<instance>\logs. Files:
-shell.log, host.log, crash/host-<time>-<version>-<pid>.log (newest 5 kept,
-each cut to the last 256 KiB, none on clean exit); rotation 1 MiB / 3 files
-except crash files. After an unexpected kernel exit the next launch says so
-once. The <instance> suffix is the instanceid (host.md §5.1).
+- Studio logs are NOT in the Reasonix home: macOS ~/Library/Application Support/Reasonix
+  Studio/io.reasonix.studio.<instance>/logs.
+- Windows %APPDATA%\Reasonix Studio\io.reasonix.studio.<instance>\logs.
+- Linux ~/.config/Reasonix Studio/io.reasonix.studio.<instance>\logs. Files: shell.log,
+  host.log, crash/host-<time>-<version>-<pid>.log (newest 5 kept, each cut to the last 256
+  KiB, none on clean exit).
+- rotation 1 MiB / 3 files except crash files. After an unexpected kernel exit the next
+  launch says so once. The <instance> suffix is the instanceid (host.md §5.1).
 
 ## 15. Divergences and notes
 
