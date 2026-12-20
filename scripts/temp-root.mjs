@@ -23,6 +23,17 @@ export function withTempRoot(prefix, body) {
 }
 
 /**
+ * A root owned by the surrounding test rather than by a block, for a harness whose result outlives
+ * the call that builds it. The runner's own after hook disposes of it whether the test passed,
+ * failed, or threw.
+ */
+export function tempRootFor(t, prefix) {
+  const root = mkdtempSync(path.join(tmpdir(), prefix));
+  t.after(() => disposeRoot(root));
+  return root;
+}
+
+/**
  * Removes `root`, retrying while the OS still holds it, and returns whether it went. A root that
  * survives every retry is named on stderr: a give-up read as a cleanup would be worse than the
  * leak, and throwing over a directory the OS will not release would fail a test that passed.

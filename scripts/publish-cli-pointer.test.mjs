@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { msysPath } from "./msys-path.mjs";
+import { tempRootFor } from "./temp-root.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.join(here, "publish-cli-pointer.sh");
@@ -87,8 +87,8 @@ if (src.startsWith("s3://")) {
 }
 `;
 
-function world() {
-  const dir = mkdtempSync(path.join(tmpdir(), "cli-pointer-"));
+function world(t) {
+  const dir = tempRootFor(t, "cli-pointer-");
   const bin = path.join(dir, "bin");
   mkdirSync(bin);
   for (const [name, body] of [["gh", ghStub], ["aws", awsStub]]) {
@@ -169,8 +169,8 @@ function seed(w, key, value) {
   writeFileSync(r2(w, key), JSON.stringify(value, null, 2) + "\n");
 }
 
-test("a stable version publishes the release, then the immutable record, then the pointer", () => {
-  const w = world();
+test("a stable version publishes the release, then the immutable record, then the pointer", (t) => {
+  const w = world(t);
   seed(w, "cli/stable/latest.json", legacyPointer("v1.39.5"));
   const result = run(w, "v2.24.0");
   assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
@@ -182,8 +182,8 @@ test("a stable version publishes the release, then the immutable record, then th
   assert.equal(readFileSync(r2(w, "cli/stable/latest.json"), "utf8"), readFileSync(r2(w, "cli/releases/v2.24.0/latest.json"), "utf8"));
 });
 
-test("the pointer is what the 1.x updater reads: strict tag, GitHub URLs under that same tag", () => {
-  const w = world();
+test("the pointer is what the 1.x updater reads: strict tag, GitHub URLs under that same tag", (t) => {
+  const w = world(t);
   assert.equal(run(w, "v2.24.0").status, 0);
   const pointer = JSON.parse(readFileSync(r2(w, "cli/stable/latest.json"), "utf8"));
   const golden = JSON.parse(readFileSync(path.join(here, "testdata", "cli-pointer-v2.24.0.json"), "utf8"));
@@ -195,8 +195,8 @@ test("the pointer is what the 1.x updater reads: strict tag, GitHub URLs under t
   }
 });
 
-test("a preview version moves only the preview pointer", () => {
-  const w = world();
+test("a preview version moves only the preview pointer", (t) => {
+  const w = world(t);
   const stable = legacyPointer("v1.39.5");
   seed(w, "cli/stable/latest.json", stable);
   const before = readFileSync(r2(w, "cli/stable/latest.json"), "utf8");
@@ -207,9 +207,9 @@ test("a preview version moves only the preview pointer", () => {
   assert.match(created(w)[0], /--prerelease/);
 });
 
-test("any other prerelease publishes nothing", () => {
+test("any other prerelease publishes nothing", (t) => {
   for (const version of ["v2.25.0-rc.1", "v2.25.0-beta", "v2.25.0-preview", "v2.25.0-preview.01"]) {
-    const w = world();
+    const w = world(t);
     seed(w, "cli/stable/latest.json", legacyPointer("v1.39.5"));
     const result = run(w, version);
     assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
@@ -217,8 +217,8 @@ test("any other prerelease publishes nothing", () => {
   }
 });
 
-test("a rerun changes nothing and creates no second release", () => {
-  const w = world();
+test("a rerun changes nothing and creates no second release", (t) => {
+  const w = world(t);
   assert.equal(run(w, "v2.24.0").status, 0);
   const pointer = readFileSync(r2(w, "cli/stable/latest.json"), "utf8");
   const before = puts(w).length;
@@ -229,8 +229,8 @@ test("a rerun changes nothing and creates no second release", () => {
   assert.equal(readFileSync(r2(w, "cli/stable/latest.json"), "utf8"), pointer);
 });
 
-test("an older version never moves the pointer back", () => {
-  const w = world();
+test("an older version never moves the pointer back", (t) => {
+  const w = world(t);
   assert.equal(run(w, "v2.30.0").status, 0);
   const pointer = readFileSync(r2(w, "cli/stable/latest.json"), "utf8");
   assert.equal(run(w, "v2.24.0").status, 0);
@@ -238,8 +238,8 @@ test("an older version never moves the pointer back", () => {
   assert.equal(existsSync(r2(w, "cli/releases/v2.24.0/latest.json")), true);
 });
 
-test("an immutable record with different content stops the run before the pointer", () => {
-  const w = world();
+test("an immutable record with different content stops the run before the pointer", (t) => {
+  const w = world(t);
   seed(w, "cli/stable/latest.json", legacyPointer("v1.39.5"));
   const other = legacyPointer("v2.24.0");
   other.assets[0].size = 1;
@@ -250,15 +250,15 @@ test("an immutable record with different content stops the run before the pointe
   assert.equal(readFileSync(r2(w, "cli/stable/latest.json"), "utf8"), before);
 });
 
-test("a failed GitHub release writes nothing to R2", () => {
-  const w = world();
+test("a failed GitHub release writes nothing to R2", (t) => {
+  const w = world(t);
   const result = run(w, "v2.24.0", { STUB_GH_FAIL: "1" });
   assert.notEqual(result.status, 0);
   assert.deepEqual(puts(w), []);
 });
 
-test("a failed immutable write leaves the pointer alone", () => {
-  const w = world();
+test("a failed immutable write leaves the pointer alone", (t) => {
+  const w = world(t);
   seed(w, "cli/stable/latest.json", legacyPointer("v1.39.5"));
   const before = readFileSync(r2(w, "cli/stable/latest.json"), "utf8");
   const result = run(w, "v2.24.0", { STUB_R2_FAIL_PUT: "1" });
@@ -266,38 +266,38 @@ test("a failed immutable write leaves the pointer alone", () => {
   assert.equal(readFileSync(r2(w, "cli/stable/latest.json"), "utf8"), before);
 });
 
-test("archives that disagree with SHA256SUMS are refused before anything is written", () => {
-  const w = world();
+test("archives that disagree with SHA256SUMS are refused before anything is written", (t) => {
+  const w = world(t);
   writeFileSync(path.join(w.archives, names[0]), "tampered");
   const result = run(w, "v2.24.0");
   assert.notEqual(result.status, 0);
   assert.deepEqual(calls(w), []);
 });
 
-test("a missing archive is refused before anything is written", () => {
-  const w = world();
+test("a missing archive is refused before anything is written", (t) => {
+  const w = world(t);
   writeFileSync(path.join(w.archives, "SHA256SUMS"), "");
   const result = run(w, "v2.24.0");
   assert.notEqual(result.status, 0);
   assert.deepEqual(calls(w), []);
 });
 
-test("a version whose v tag is missing publishes nothing", () => {
-  const w = world();
+test("a version whose v tag is missing publishes nothing", (t) => {
+  const w = world(t);
   const result = run(w, "v2.24.0", { tagged: false });
   assert.notEqual(result.status, 0);
   assert.deepEqual(calls(w), []);
 });
 
-test("a v tag on another commit publishes nothing", () => {
-  const w = world();
+test("a v tag on another commit publishes nothing", (t) => {
+  const w = world(t);
   const result = run(w, "v2.24.0", { APPROVED_SHA: "0".repeat(40) });
   assert.notEqual(result.status, 0);
   assert.deepEqual(calls(w), []);
 });
 
-test("an existing release is trusted on its own terms, not compared with a rebuild", () => {
-  const w = world();
+test("an existing release is trusted on its own terms, not compared with a rebuild", (t) => {
+  const w = world(t);
   assert.equal(run(w, "v2.24.0").status, 0);
   rmSync(r2(w, "cli/releases/v2.24.0/latest.json"));
   rmSync(r2(w, "cli/stable/latest.json"));
@@ -315,8 +315,8 @@ test("an existing release is trusted on its own terms, not compared with a rebui
   assert.equal(pointer.tag_name, "v2.24.0");
 });
 
-test("an existing release whose checksums disagree with its own assets is refused", () => {
-  const w = world();
+test("an existing release whose checksums disagree with its own assets is refused", (t) => {
+  const w = world(t);
   assert.equal(run(w, "v2.24.0").status, 0);
   const db = path.join(w.dir, "gh.json");
   const releases = JSON.parse(readFileSync(db, "utf8"));
@@ -327,8 +327,8 @@ test("an existing release whose checksums disagree with its own assets is refuse
   assert.equal(existsSync(r2(w, "cli/stable/latest.json")), false);
 });
 
-test("the pointer is not written while the 1.x line is not frozen", () => {
-  const w = world();
+test("the pointer is not written while the 1.x line is not frozen", (t) => {
+  const w = world(t);
   const result = run(w, "v2.24.0", { CLI_PUBLISH_FROZEN: "" });
   assert.notEqual(result.status, 0);
   assert.deepEqual(calls(w), []);

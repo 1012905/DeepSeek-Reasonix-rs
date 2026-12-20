@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { disposeRoot, withTempRoot } from "./temp-root.mjs";
+import { disposeRoot, tempRootFor, withTempRoot } from "./temp-root.mjs";
 
 test("a passing body leaves its root gone", () => {
   let root = null;
@@ -42,6 +42,14 @@ test("a failed assertion inside the body leaks nothing either", () => {
     }),
   );
   assert.equal(existsSync(root), false);
+});
+
+test("a test-scoped root is reclaimed by the runner's own after hook", (t) => {
+  const root = tempRootFor(t, "tr-after-");
+  mkdirSync(path.join(root, "nested"), { recursive: true });
+  writeFileSync(path.join(root, "nested/f.txt"), "x");
+  // Registered second, so it runs after the seam's hook: the root is gone by the time this reads.
+  t.after(() => assert.equal(existsSync(root), false, "a harness root outliving its test is the leak this seam exists for"));
 });
 
 test("an already-absent root counts as disposed", () => {
