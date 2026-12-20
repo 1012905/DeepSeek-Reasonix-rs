@@ -1437,7 +1437,7 @@ test("a pull request that only changes the remote worker runs that worker's suit
   // no Rust leg, so the kernel matrix stays skipped while the job that does test it runs.
   assert.deepEqual(
     outputs,
-    { code: "false", scripts: "true", platform: "false", studio: "false", remote: "true", crash: "false", accounts: "false" },
+    { code: "false", scripts: "true", platform: "false", studio: "false", remote: "true", crash: "false", accounts: "false", forum: "false" },
     `a workers-only pull request is classified ${JSON.stringify(outputs)}`,
   );
   assert.equal(runsAsPull("remote-worker", outputs), true, "a workers-only pull request does not run the worker suite");
@@ -1468,7 +1468,7 @@ test("a pull request that only changes the crash worker runs that worker's suite
   const outputs = classify(["workers/crash-report/src/index.test.ts"]);
   assert.deepEqual(
     outputs,
-    { code: "false", scripts: "true", platform: "false", studio: "false", remote: "false", crash: "true", accounts: "false" },
+    { code: "false", scripts: "true", platform: "false", studio: "false", remote: "false", crash: "true", accounts: "false", forum: "false" },
     `a crash-worker-only pull request is classified ${JSON.stringify(outputs)}`,
   );
   assert.equal(runsAsPull("crash-worker", outputs), true, "a crash-report change does not run that worker's suite");
@@ -1544,7 +1544,7 @@ test("a pull request that only changes the accounts worker runs that worker's su
   const outputs = classify(["workers/accounts/src/routes/auth.test.ts"]);
   assert.deepEqual(
     outputs,
-    { code: "false", scripts: "true", platform: "false", studio: "false", remote: "false", crash: "false", accounts: "true" },
+    { code: "false", scripts: "true", platform: "false", studio: "false", remote: "false", crash: "false", accounts: "true", forum: "false" },
     `an accounts-only pull request is classified ${JSON.stringify(outputs)}`,
   );
   assert.equal(runsAsPull("accounts-worker", outputs), true, "an accounts change does not run that worker's suite");
@@ -1611,6 +1611,74 @@ test("the accounts read-back reddens when the installed tree is not the committe
   assert.notEqual(absent.status, 0, "the accounts read-back passes with vitest missing from the installed tree");
 });
 
+test("a pull request that only changes the forum worker runs that worker's suite", () => {
+  const outputs = classify(["workers/forum/src/antispam.test.ts"]);
+  assert.deepEqual(
+    outputs,
+    { code: "false", scripts: "true", platform: "false", studio: "false", remote: "false", crash: "false", accounts: "false", forum: "true" },
+    `a forum-only pull request is classified ${JSON.stringify(outputs)}`,
+  );
+  assert.equal(runsAsPull("forum-worker", outputs), true, "a forum change does not run that worker's suite");
+  // Non-vacuity: a filter that never lets the job run is a leg that reads as coverage.
+  const never = classify(["workers/forum/src/antispam.test.ts"], { mutate: (shell) => shell.replace(/then forum=true; fi/, "then :; fi") });
+  assert.equal(never.forum, "false", "this suite's own mutation failed to stop the forum job, so the assertion above reads YAML");
+});
+
+test("no committed file under the forum worker escapes the job that tests it", () => {
+  const files = tracked("workers/forum");
+  assert.ok(files.length > 0, "workers/forum holds no tracked files, so this pin is vacuous");
+  const missed = files.filter((file) => !runsAsPull("forum-worker", classify([file])));
+  assert.deepEqual(missed, [], `ci.yml's forum filter misses ${missed.join(", ")}`);
+  const specs = files.filter((file) => file.endsWith(".test.ts"));
+  assert.ok(specs.length > 0, "workers/forum holds no committed *.test.ts for the job to run");
+});
+
+test("the forum worker job installs the locked tree, runs the suite, and cannot pass by skipping", () => {
+  const body = job(workflow("ci"), "forum-worker");
+  const lines = commandLines(stepsOf(body));
+  const installed = rank(lines, /^(?:run: )?pnpm install --frozen-lockfile$/);
+  assert.ok(installed, "the forum job never runs the frozen install, so a tree that drifted from the lockfile could ship");
+  const drifted = rank(lines, /^(?:run: )?pnpm install(?!.*--frozen-lockfile)/);
+  assert.equal(drifted, null, "the forum job installs an unpinned tree somewhere");
+  const bin = rank(lines, /^(?:run: )?test -x node_modules\/\.bin\/vitest$/);
+  assert.ok(bin, "nothing checks that a local forum vitest was installed before one is used");
+  const pinned = rank(lines, /\["vitest", "typescript"\]/);
+  assert.ok(pinned, "the forum job no longer compares the installed toolchain against the lockfile's versions");
+  const suite = rank(lines, /^(?:run: )?pnpm test\s*$/);
+  assert.ok(suite, "the forum job installs but never runs the suite");
+  const types = rank(lines, /^(?:run: )?pnpm typecheck\s*$/);
+  assert.ok(types, "the forum job never type-checks the package");
+  assert.ok(runsAfter(bin, installed), "the local binaries are checked before the install that produces them");
+  assert.ok(runsAfter(pinned, bin) && runsAfter(suite, pinned) && runsAfter(types, suite),
+    "the forum job runs its suite before it pins the toolchain, or type-checks before it tests");
+  assert.doesNotMatch(code(body), /--no-frozen-lockfile/, "the forum job tolerates a lockfile the manifests no longer match");
+  assert.doesNotMatch(code(body), /continue-on-error|\|\| true|\|\| :\s*$/, "a forum job failure is absorbed, which is the silent skip this lane replaces");
+  assert.match(body, /^ +needs: changes$/m, "the forum job does not wait for the classifier");
+  assert.match(body, /^ +working-directory: workers\/forum$/m, "the forum steps do not run in the package's own directory");
+  assert.match(body, /^ +timeout-minutes: \d+$/m, "the forum job declares no ceiling, so a hung install holds a runner");
+  assert.match(body, /^ +node-version: "24"$/m, "the forum leg tests a node version its deploy workflow does not ship");
+  assert.match(body, /^ +version: 10$/m, "the forum leg moved pnpm off major 10, which stops reading the lockfile's pnpm.overrides");
+  assert.match(body, /persist-credentials: false/, "the forum checkout keeps write credentials");
+  for (const action of [
+    "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+    "pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115",
+  ]) {
+    assert.ok(body.includes(action), `the forum job no longer pins ${action.split("@")[0]} to the SHA its neighbours use`);
+  }
+});
+
+test("the forum read-back reddens when the installed tree is not the committed one", () => {
+  const locked = pnpmLockedVersions("workers/forum");
+  const agree = runLegReadback("forum-worker", "workers/forum", locked);
+  assert.equal(agree.status, 0, `the forum read-back rejects the versions its own lockfile names: ${agree.out}`);
+  const drift = runLegReadback("forum-worker", "workers/forum", { ...locked, vitest: "9.9.9" });
+  assert.notEqual(drift.status, 0, "the forum read-back accepts a vitest no lockfile resolved, so the pin above is decoration");
+  assert.match(drift.out, /vitest resolved 9\.9\.9/, "a drifted forum install is not reported with its cause");
+  const absent = runLegReadback("forum-worker", "workers/forum", { typescript: locked.typescript });
+  assert.notEqual(absent.status, 0, "the forum read-back passes with vitest missing from the installed tree");
+});
+
 // The same hole on the other leg: `release-notes-scripts` is the only job that runs this
 // suite, and the suite executes ci.yml's and deploy-remote.yml's real gate bodies and reads
 // workers/remote's lockfile, package, and wrangler config. None of those paths was in the
@@ -1657,11 +1725,11 @@ test("no change this suite pins can merge without running it", () => {
 
 test("an unrelated pull request spends nothing on the worker job", () => {
   const cases = [
-    ["docs/adr/0006-new-lane.md", { remote: "false", code: "false", studio: "false", accounts: "false" }],
-    ["GUI/desktop-tauri/src/boot.test.ts", { remote: "false", code: "false", studio: "true", accounts: "false" }],
-    ["Core/crates/safety/src/lib.rs", { remote: "false", code: "true", studio: "false", platform: "true", accounts: "false" }],
+    ["docs/adr/0006-new-lane.md", { remote: "false", code: "false", studio: "false", accounts: "false", forum: "false" }],
+    ["GUI/desktop-tauri/src/boot.test.ts", { remote: "false", code: "false", studio: "true", accounts: "false", forum: "false" }],
+    ["Core/crates/safety/src/lib.rs", { remote: "false", code: "true", studio: "false", platform: "true", accounts: "false", forum: "false" }],
     ["workers/forum/src/antispam.test.ts", { remote: "false", crash: "false", accounts: "false" }],
-    ["workers/accounts/src/routes/auth.test.ts", { remote: "false", crash: "false" }],
+    ["workers/accounts/src/routes/auth.test.ts", { remote: "false", crash: "false", forum: "false" }],
   ];
   const problems = [];
   for (const [file, want] of cases) {
@@ -1673,18 +1741,21 @@ test("an unrelated pull request spends nothing on the worker job", () => {
     }
   }
   assert.deepEqual(problems, [], `the path classifier moved: ${problems.join(" | ")}`);
-  // Each worker job installs exactly one package, so none may claim another's paths: the
-  // accounts leg this lane adds must stay out of a forum or documentation change, the way
-  // the remote and crash legs stay out of accounts'. workers/forum is the last package
-  // still without its own leg here.
+  // Each worker job installs exactly one package, so none may claim another's paths:
+  // the accounts and forum legs this lane adds stay out of documentation and of each
+  // other's tree, the way the remote and crash legs stay out of all three.
   assert.equal(runsAsPull("remote-worker", classify(["workers/accounts/src/routes/auth.test.ts"])), false,
     "the worker job now claims to cover a package it does not install");
   assert.equal(runsAsPull("crash-worker", classify(["workers/accounts/src/routes/auth.test.ts"])), false,
     "the crash job now claims to cover a package it does not install");
   assert.equal(runsAsPull("accounts-worker", classify(["workers/forum/src/antispam.test.ts"])), false,
     "the accounts job now claims to cover a package it does not install");
+  assert.equal(runsAsPull("forum-worker", classify(["workers/accounts/src/routes/auth.test.ts"])), false,
+    "the forum job now claims to cover a package it does not install");
   assert.equal(runsAsPull("accounts-worker", classify(["docs/adr/0006-new-lane.md"])), false,
     "the accounts job runs on documentation, so its green says nothing");
+  assert.equal(runsAsPull("forum-worker", classify(["docs/adr/0006-new-lane.md"])), false,
+    "the forum job runs on documentation, so its green says nothing");
 });
 
 test("the worker job installs the lockfile, runs the pinned suite, and cannot pass by skipping", () => {
