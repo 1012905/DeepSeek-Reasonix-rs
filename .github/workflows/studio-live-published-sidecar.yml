@@ -48,11 +48,21 @@ jobs:
       # dispatch default states rather than an unset variable and a 404 URL.
       STUDIO_TAG: ${{ inputs.tag || 'studio-v1.0.0-alpha.8' }}
       CATALOG_PLATFORM: ${{ inputs.platform || 'windows-x86_64' }}
-      LIVE_DIR: ${{ runner.temp }}/live
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+
+      # `runner` is a step context, so the directory is derived on a step and handed to
+      # every step below through the job environment. GitHub's parser rejects `runner`
+      # in job-level `env:`.
+      - name: Bind the scratch directory the fetched pair lands in
+        shell: bash
+        env:
+          LIVE_DIR: ${{ runner.temp }}/live
+        run: |
+          set -euo pipefail
+          echo "LIVE_DIR=${LIVE_DIR:?runner.temp did not resolve}" >> "$GITHUB_ENV"
 
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
 
@@ -142,8 +152,8 @@ jobs:
           log="$LIVE_DIR/verify-leg.log"
           # Both tests are `#[ignore]`d, so the ordinary `cargo test --workspace` path
           # stays green with no network for every other lane. The paths are handed in
-          # from the shell because a `${{ }}` expression cannot read the asset name the
-          # catalog step recorded.
+          # from the shell because a workflow expression is rendered before the step
+          # runs, so it cannot see a name the catalog step recorded at run time.
           REASONIX_LIVE_ARTIFACT="$LIVE_DIR/$ARTIFACT" \
           REASONIX_LIVE_SIDECAR="$LIVE_DIR/$ARTIFACT.minisig" \
           REASONIX_LIVE_FIXTURE_ARTIFACT="$LIVE_DIR/fixture/ReasonixStudio-windows-amd64-bootstrap.exe" \
