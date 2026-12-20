@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+
+import { tempRootFor } from "./temp-root.mjs";
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const indexScript = path.join(dir, "studio-versions-index.sh");
@@ -295,8 +296,8 @@ report 200 "\${SERVE_EFFECTIVE:-$url}"
  * A channel branch whose committed bytes live in `$COMMIT`, whose public address
  * answers from `$SERVE`, and whose ref is readable while `$REF` exists.
  */
-function harness(seed = INDEX, overrides = {}) {
-  const root = mkdtempSync(path.join(tmpdir(), "studio-index-"));
+function harness(t, seed = INDEX, overrides = {}) {
+  const root = tempRootFor(t, "studio-index-");
   const commit = path.join(root, "commit");
   const serve = path.join(root, "serve");
   const calls = path.join(root, "calls");
@@ -373,8 +374,8 @@ const READ_BACK = /curl /;
 const merge = (setup, version = "2.40.0", candidate = "false") =>
   setup.run(["merge", `v${version}`, `studio-v${version}`, candidate], "studio-v2.37.0\nstudio-v2.40.0\n");
 
-test("a merge lists the new release first and keeps the older row untouched", () => {
-  const setup = harness();
+test("a merge lists the new release first and keeps the older row untouched", (t) => {
+  const setup = harness(t);
   const run = merge(setup);
   assert.equal(run.status, 0, run.stderr);
   const body = setup.body();
@@ -406,8 +407,8 @@ test("a merge lists the new release first and keeps the older row untouched", ()
   assert.equal(setup.served(), setup.committed(), "a finished merge leaves no gap between branch and address");
 });
 
-test("a withdrawn release stays out of the list and keeps its reason", () => {
-  const setup = harness();
+test("a withdrawn release stays out of the list and keeps its reason", (t) => {
+  const setup = harness(t);
   assert.equal(merge(setup).status, 0);
   const body = setup.body();
   assert.equal(body.versions.some((entry) => entry.version === "v2.36.0"), false);
@@ -415,21 +416,21 @@ test("a withdrawn release stays out of the list and keeps its reason", () => {
   assert.equal(body.withdrawn[0].reason, "installer fails its own signature check");
 });
 
-test("a release with no notes asset is listed without a notes field", () => {
-  const setup = harness(INDEX, { TAG_ASSETS: "latest.json" });
+test("a release with no notes asset is listed without a notes field", (t) => {
+  const setup = harness(t, INDEX, { TAG_ASSETS: "latest.json" });
   const run = merge(setup);
   assert.equal(run.status, 0, run.stderr);
   assert.equal("notes" in setup.body().versions[0], false);
 });
 
-test("the prerelease ranking of the release line is what the index records", () => {
-  const setup = harness();
+test("the prerelease ranking of the release line is what the index records", (t) => {
+  const setup = harness(t);
   assert.equal(merge(setup, "2.41.0-alpha.1", "true").status, 0);
   assert.equal(setup.body().versions[0].channel, "candidate");
 });
 
-test("the release's publish time and notes asset are still read from its own release", () => {
-  const setup = harness();
+test("the release's publish time and notes asset are still read from its own release", (t) => {
+  const setup = harness(t);
   assert.equal(merge(setup).status, 0);
   const calls = setup.calls();
   assert.match(calls, /gh release view studio-v2\.40\.0 --repo \S+ --json publishedAt --jq \.publishedAt/);
@@ -440,8 +441,8 @@ test("the release's publish time and notes asset are still read from its own rel
   assert.equal((calls.match(/gh release view \S+ --repo \S+ --json assets/g) || []).length, 1);
 });
 
-test("a branch with no rollback document starts the index with the one release", () => {
-  const setup = harness(null);
+test("a branch with no rollback document starts the index with the one release", (t) => {
+  const setup = harness(t, null);
   const run = merge(setup);
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, /no studio-versions\.json on studio-update yet; the rollback index starts with studio-v2\.40\.0/);
@@ -455,14 +456,14 @@ test("a branch with no rollback document starts the index with the one release",
   assert.doesNotMatch(calls, /git\/refs/);
 });
 
-test("KEEP drops the oldest rows and the withdrawn list still rides along", () => {
+test("KEEP drops the oldest rows and the withdrawn list still rides along", (t) => {
   const seed = {
     schemaVersion: 1,
     updatedAt: "2026-12-01T00:00:00Z",
     versions: [row("2.39.0"), row("2.38.0"), row("2.37.0")],
     withdrawn: [{ ...row("2.36.0"), reason: "bad build", withdrawnAt: "2026-11-02T00:00:00Z" }],
   };
-  const setup = harness(seed, { KEEP: "2" });
+  const setup = harness(t, seed, { KEEP: "2" });
   const run = merge(setup);
   assert.equal(run.status, 0, run.stderr);
   const body = setup.body();
@@ -470,11 +471,11 @@ test("KEEP drops the oldest rows and the withdrawn list still rides along", () =
   assert.equal(body.withdrawn[0].version, "v2.36.0");
 });
 
-test("a corrupt published body fails instead of resetting the history", () => {
+test("a corrupt published body fails instead of resetting the history", (t) => {
   // A body that is not a versions index is the case the whole script exists for:
   // merging onto it would publish a one-row index over the history the branch
   // carried, so the run stops with that document untouched.
-  const setup = harness("{\"versions\": \"not-an-array\"}");
+  const setup = harness(t, "{\"versions\": \"not-an-array\"}");
   const run = merge(setup);
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /studio-versions\.json on studio-update is not a versions index; refusing to overwrite published history/);
@@ -482,10 +483,10 @@ test("a corrupt published body fails instead of resetting the history", () => {
   assert.equal(setup.committed(), '{"versions": "not-an-array"}');
 });
 
-test("a committed body that cannot be downloaded is its own failure", () => {
+test("a committed body that cannot be downloaded is its own failure", (t) => {
   // The transport reads the path twice — once for the commit token, once for the
   // bytes — and a read that fails partway must never fall through to a first run.
-  const setup = harness(INDEX, { GET_FAIL: "body" });
+  const setup = harness(t, INDEX, { GET_FAIL: "body" });
   const run = merge(setup);
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /could not fetch studio-versions\.json from the studio-update branch/);
@@ -498,8 +499,8 @@ test("a committed body that cannot be downloaded is its own failure", () => {
 // own `::error::` line, not return an empty token that the merge would read as the
 // first run of a fresh channel. The release-asset transport failed immediately here;
 // this is the guarantee that has to survive the move to a branch.
-test("a commit-token read that fails outright is never read as a first run", () => {
-  const setup = harness(INDEX, { GET_FAIL: "sha" });
+test("a commit-token read that fails outright is never read as a first run", (t) => {
+  const setup = harness(t, INDEX, { GET_FAIL: "sha" });
   const run = merge(setup);
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /could not fetch studio-versions\.json from the studio-update branch/);
@@ -513,8 +514,8 @@ test("a commit-token read that fails outright is never read as a first run", () 
   assert.doesNotMatch(calls, RAW_GET, "no body is fetched for a token that never came back");
 });
 
-test("an empty published body is read as corruption, never as a first run", () => {
-  const setup = harness("");
+test("an empty published body is read as corruption, never as a first run", (t) => {
+  const setup = harness(t, "");
   const run = merge(setup);
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /studio-versions\.json came back from studio-update empty/);
@@ -523,9 +524,9 @@ test("an empty published body is read as corruption, never as a first run", () =
   assert.equal(hits(setup.calls(), PUT).length, 0);
 });
 
-test("an unreadable channel branch is never read as a first run", () => {
+test("an unreadable channel branch is never read as a first run", (t) => {
   for (const REF_STATE of ["absent", "error"]) {
-    const setup = harness(INDEX, { REF_STATE });
+    const setup = harness(t, INDEX, { REF_STATE });
     const run = merge(setup);
     assert.notEqual(run.status, 0, REF_STATE);
     assert.match(
@@ -546,10 +547,10 @@ test("an unreadable channel branch is never read as a first run", () => {
 // printed on stdout, so both streams are checked. REF_FAIL_ON counts probe ordinals, so
 // this is the fetch-time probe only: the earlier `exists` answered 200 and nothing before
 // it failed.
-test("an outage on the second probe cannot rewrite a published history into one row", () => {
+test("an outage on the second probe cannot rewrite a published history into one row", (t) => {
   for (const REF_FAIL_WITH of ["500", "x403nf", "down"]) {
     const label = `probe 2 / ${REF_FAIL_WITH}`;
-    const setup = harness(INDEX, { REF_FAIL_ON: "2", REF_FAIL_WITH });
+    const setup = harness(t, INDEX, { REF_FAIL_ON: "2", REF_FAIL_WITH });
     const before = setup.committed();
     const run = merge(setup);
     const said = `${run.stdout}\n${run.stderr}`;
@@ -572,8 +573,8 @@ test("an outage on the second probe cannot rewrite a published history into one 
   }
 });
 
-test("a refused upload is reported as a refusal and never read back", () => {
-  const setup = harness(INDEX, { FAIL_PUT: "1" });
+test("a refused upload is reported as a refusal and never read back", (t) => {
+  const setup = harness(t, INDEX, { FAIL_PUT: "1" });
   const run = merge(setup);
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /upload of studio-versions\.json to the studio-update branch was refused/);
@@ -583,8 +584,8 @@ test("a refused upload is reported as a refusal and never read back", () => {
   assert.equal(hits(setup.calls(), READ_BACK).length, 0);
 });
 
-test("an upload the channel cannot serve back fails the release", () => {
-  const setup = harness(INDEX, { SERVE_NOTHING: "1" });
+test("an upload the channel cannot serve back fails the release", (t) => {
+  const setup = harness(t, INDEX, { SERVE_NOTHING: "1" });
   const run = merge(setup);
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /studio-versions\.json was published to studio-update but cannot be read back/);
@@ -597,12 +598,12 @@ test("an upload the channel cannot serve back fails the release", () => {
   assert.ok(hits(calls, RAW_GET).every((line) => line < put[0]));
 });
 
-test("a public address still serving the previous body fails the release", () => {
+test("a public address still serving the previous body fails the release", (t) => {
   // The address is still serving the previous body while the branch has the new one. Busting
   // the query does not argue with that — raw's cache key is the path, measured 2026-12-18 — so
   // what the transport does with it is wait, and when waiting runs out this is still a failure:
   // a channel serving an old index is exactly the one a client would never report.
-  const setup = harness(INDEX, { SERVE_STALE: "1" });
+  const setup = harness(t, INDEX, { SERVE_STALE: "1" });
   const run = merge(setup);
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /studio-versions\.json was published to studio-update but cannot be read back/);
@@ -614,9 +615,9 @@ test("a public address still serving the previous body fails the release", () =>
 // run its read-back with one probe, so the ordinary propagation lag after a contents-API write
 // read as "published but cannot be read back" and stopped a release whose publish had
 // succeeded. These two runs differ only in the allowance, which is what the claim is about.
-test("a channel that catches up inside the allowance is a merge that succeeded", () => {
+test("a channel that catches up inside the allowance is a merge that succeeded", (t) => {
   const lagged = { SERVE_STALE: "1", SERVE_LATE: "3" };
-  const patient = harness(INDEX, {
+  const patient = harness(t, INDEX, {
     ...lagged, SERVE_MAXAGE: "1", CHANNEL_VERIFY_TRIES: "3", CHANNEL_VERIFY_WAIT: "0", CHANNEL_VERIFY_MAX_WAIT: "60",
   });
   const healed = merge(patient);
@@ -627,7 +628,7 @@ test("a channel that catches up inside the allowance is a merge that succeeded",
   // The identical lag, with no allowance to ride it out, is still a failure — and still
   // reported as the read-back, not as a corrupt document. Waiting longer is the fix; reading
   // a slow channel as a broken one, or a broken one as slow, are both still stops.
-  const impatient = harness(INDEX, {
+  const impatient = harness(t, INDEX, {
     ...lagged, SERVE_MAXAGE: "1", CHANNEL_VERIFY_TRIES: "2", CHANNEL_VERIFY_WAIT: "0", CHANNEL_VERIFY_MAX_WAIT: "60",
   });
   const run = impatient.run(["merge", "v2.40.0", "studio-v2.40.0", "false"], "studio-v2.37.0\nstudio-v2.40.0\n");
@@ -642,7 +643,7 @@ test("a channel that catches up inside the allowance is a merge that succeeded",
 // stayed green while a real release started failing. This run asks the merge the question the
 // suite has never asked — does the read-back the script actually performs, with the knobs the
 // script actually ships, ride out a channel that catches up on its second answer?
-test("the merge's read-back succeeds at the budget the transport ships", () => {
+test("the merge's read-back succeeds at the budget the transport ships", (t) => {
   const shipped = (knob) => {
     const found = channelText.match(new RegExp(`${knob}:-(\\d+)\\}`));
     assert.ok(found, `studio-update-channel.sh no longer defaults ${knob} in one assignment`);
@@ -663,7 +664,7 @@ test("the merge's read-back succeeds at the budget the transport ships", () => {
 
   // The floor is pinned so the run costs five seconds rather than the shipped ceiling; the
   // address is a probe behind, which the shipped probe count covers and one probe would not.
-  const setup = harness(INDEX, {
+  const setup = harness(t, INDEX, {
     SERVE_STALE: "1",
     SERVE_LATE: "2",
     SERVE_MAXAGE: "1",
@@ -676,11 +677,11 @@ test("the merge's read-back succeeds at the budget the transport ships", () => {
   assert.equal(setup.served(), setup.committed(), "the merge finished with the address still behind the branch");
 });
 
-test("a branch that never kept the new version stops the release", () => {
+test("a branch that never kept the new version stops the release", (t) => {
 
   // The address serves what was uploaded, so the serve check passes; only the
   // re-read of the branch shows that the commit never landed.
-  const setup = harness(PUBLISHED, { COMMIT_STALE: "1" });
+  const setup = harness(t, PUBLISHED, { COMMIT_STALE: "1" });
   const run = merge(setup);
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /the published studio-versions\.json does not list 2\.40\.0/);
@@ -692,12 +693,12 @@ test("a branch that never kept the new version stops the release", () => {
 // passes on a document the client cannot use. Both shapes below reach the script's second
 // validation of the read-back, and neither reaches anything else — deleting that call makes
 // the merge report success.
-test("a read-back the index cannot validate stops the release", () => {
+test("a read-back the index cannot validate stops the release", (t) => {
   for (const [shape, diagnosis, other] of [
     ["order", /not newest-first/, "the reordered rows still list the release, so only the validator refuses them"],
     ["corrupt", /is not parseable JSON/, "a body that is not the document at all"],
   ]) {
-    const setup = harness(PUBLISHED, { COMMIT_MANGLED: shape });
+    const setup = harness(t, PUBLISHED, { COMMIT_MANGLED: shape });
     const run = merge(setup);
     assert.notEqual(run.status, 0, `${shape}: ${other}`);
     assert.match(run.stderr, diagnosis, `${shape}: the run stopped somewhere other than the read-back validation`);
@@ -720,8 +721,8 @@ test("the index script validates the merged body and the read-back separately", 
   assert.deepEqual(validated, ["next", "published"], "publish_next validates one side of the write only");
 });
 
-test("a merge that would rewrite identical bytes does not commit again", () => {
-  const setup = harness();
+test("a merge that would rewrite identical bytes does not commit again", (t) => {
+  const setup = harness(t);
   assert.equal(merge(setup).status, 0);
   const first = setup.committed();
   assert.equal(merge(setup).status, 0);
@@ -729,45 +730,45 @@ test("a merge that would rewrite identical bytes does not commit again", () => {
   assert.equal(setup.committed(), first);
 });
 
-test("the asset list of the release being merged stops the run when unreadable", () => {
-  const setup = harness(INDEX, { FAIL_ASSETS: "1" });
+test("the asset list of the release being merged stops the run when unreadable", (t) => {
+  const setup = harness(t, INDEX, { FAIL_ASSETS: "1" });
   const run = merge(setup);
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /could not list the assets of studio-v2\.40\.0/);
   assert.equal(hits(setup.calls(), PUT).length, 0);
 });
 
-test("a keep bound that would empty the index is refused", () => {
-  const setup = harness(INDEX, { KEEP: "0" });
+test("a keep bound that would empty the index is refused", (t) => {
+  const setup = harness(t, INDEX, { KEEP: "0" });
   const run = merge(setup);
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /KEEP must be at least 1/);
   assert.equal(setup.calls(), "");
 });
 
-test("a release that never got published cannot enter the index", () => {
-  const setup = harness(INDEX, { PUBLISHED_AT: "null" });
+test("a release that never got published cannot enter the index", (t) => {
+  const setup = harness(t, INDEX, { PUBLISHED_AT: "null" });
   const run = merge(setup);
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /reports no publishedAt/);
   assert.equal(hits(setup.calls(), PUT).length, 0);
 });
 
-test("republishing a withdrawn version stops rather than serving a stale index", () => {
-  const setup = harness();
+test("republishing a withdrawn version stops rather than serving a stale index", (t) => {
+  const setup = harness(t);
   const run = setup.run(["merge", "v2.36.0", "studio-v2.36.0", "false"], "");
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /is not in the merged index/);
   assert.equal(hits(setup.calls(), PUT).length, 0);
 });
 
-test("a merged index that is not publishable never reaches the channel", () => {
+test("a merged index that is not publishable never reaches the channel", (t) => {
   const broken = {
     schemaVersion: 1,
     updatedAt: "2026-12-01T00:00:00Z",
     versions: [{ ...row("2.37.0"), channel: "" }],
   };
-  const setup = harness(broken);
+  const setup = harness(t, broken);
   const run = merge(setup);
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /not a publishable index/);
@@ -775,8 +776,8 @@ test("a merged index that is not publishable never reaches the channel", () => {
   assert.equal(hits(setup.calls(), PUT).length, 0);
 });
 
-test("withdrawing moves the row out and the branch reads back with its reason", () => {
-  const setup = harness(PUBLISHED);
+test("withdrawing moves the row out and the branch reads back with its reason", (t) => {
+  const setup = harness(t, PUBLISHED);
   const run = setup.run(["withdraw", "2.36.0", "installer will not launch"]);
   assert.equal(run.status, 0, run.stderr);
   const body = setup.body();
@@ -787,8 +788,8 @@ test("withdrawing moves the row out and the branch reads back with its reason", 
   assert.ok(hits(setup.calls(), READ_BACK).length >= 1, "the served body is checked before the run reports success");
 });
 
-test("restoring puts the row back and drops the withdrawal", () => {
-  const setup = harness(PUBLISHED);
+test("restoring puts the row back and drops the withdrawal", (t) => {
+  const setup = harness(t, PUBLISHED);
   assert.equal(setup.run(["withdraw", "2.36.0", "installer will not launch"]).status, 0);
   const run = setup.run(["restore", "2.36.0"]);
   assert.equal(run.status, 0, run.stderr);
@@ -797,25 +798,25 @@ test("restoring puts the row back and drops the withdrawal", () => {
   assert.equal("withdrawn" in body, false);
 });
 
-test("withdrawing the last listed release is refused before anything is written", () => {
+test("withdrawing the last listed release is refused before anything is written", (t) => {
   const seed = { schemaVersion: 1, updatedAt: "2026-12-01T00:00:00Z", versions: [row("2.37.0")] };
-  const setup = harness(seed);
+  const setup = harness(t, seed);
   const run = setup.run(["withdraw", "2.37.0", "the only build"]);
   assert.notEqual(run.status, 0);
   assert.equal(hits(setup.calls(), PUT).length, 0);
 });
 
-test("an index with no rollback document leaves nothing to withdraw", () => {
-  const setup = harness(null);
+test("an index with no rollback document leaves nothing to withdraw", (t) => {
+  const setup = harness(t, null);
   const run = setup.run(["withdraw", "2.36.0", "nothing published"]);
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /studio-update carries no studio-versions\.json, so there is no rollback index to withdraw/);
   assert.equal(hits(setup.calls(), PUT).length, 0);
 });
 
-test("the validator rejects an out-of-order or mis-tagged index", () => {
+test("the validator rejects an out-of-order or mis-tagged index", (t) => {
   const check = (index) =>
-    spawnSync("node", [validator, writeFixture(index)], { encoding: "utf8", env: { ...process.env, GITHUB_REPOSITORY: REPO } });
+    spawnSync("node", [validator, writeFixture(t, index)], { encoding: "utf8", env: { ...process.env, GITHUB_REPOSITORY: REPO } });
   const good = { schemaVersion: 1, updatedAt: "2026-12-01T00:00:00Z", versions: [row("2.37.0"), row("2.36.0")] };
   assert.equal(check(good).status, 0);
   assert.match(check(good).stdout, /2 release\(s\)/);
@@ -835,15 +836,15 @@ test("the validator rejects an out-of-order or mis-tagged index", () => {
   assert.notEqual(check(both).status, 0);
 });
 
-function writeFixture(index) {
-  const file = path.join(mkdtempSync(path.join(tmpdir(), "studio-valid-")), ASSET);
+function writeFixture(t, index) {
+  const file = path.join(tempRootFor(t, "studio-valid-"), ASSET);
   writeFileSync(file, JSON.stringify(index));
   return file;
 }
 
-test("the validator names the release the pipeline has to have published", () => {
+test("the validator names the release the pipeline has to have published", (t) => {
   const index = { schemaVersion: 1, updatedAt: "2026-12-01T00:00:00Z", versions: [row("2.37.0")] };
-  const file = writeFixture(index);
+  const file = writeFixture(t, index);
   const node = (args) =>
     spawnSync("node", [validator, file, ...args], { encoding: "utf8", env: { ...process.env, GITHUB_REPOSITORY: REPO } });
   assert.equal(node(["2.37.0", "studio-v2.37.0"]).status, 0);
