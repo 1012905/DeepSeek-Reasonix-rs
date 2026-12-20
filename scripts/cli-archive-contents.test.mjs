@@ -41,9 +41,11 @@ function listing(archive) {
   // `tar` is the MSYS build, which reads a Windows drive letter as an rsh host, so
   // it needs the POSIX form; `unzip` on a Windows box is a native Info-ZIP, which
   // reads only the Windows form. The path is already platform-native otherwise.
-  return archive.endsWith(".zip")
+  const out = archive.endsWith(".zip")
     ? execFileSync("unzip", ["-Z1", archive], { encoding: "utf8" })
     : execFileSync("tar", ["tzf", msysPath(archive)], { encoding: "utf8" });
+  // A native Info-ZIP ends each zipinfo line with CRLF, so the name carries a `\r`.
+  return out.replace(/\r\n/g, "\n");
 }
 
 test("every archive holds the executable at the root and the page under frontend-next/dist, and nothing else", (t) => {
