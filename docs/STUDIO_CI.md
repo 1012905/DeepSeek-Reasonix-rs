@@ -236,8 +236,15 @@ minutes go", and it stays silent about "there were no minutes because nothing ra
 that — a scheduled read of each workflow's recent runs asserting a non-zero job count — is not
 implemented here, and nothing in the tree claims otherwise.
 
+The static half of that gap is closed, and it is a different check: `scripts/workflow-expressions.test.mjs`
+reddens a pull request over the two constructs that make GitHub refuse to parse a file at all, read
+from each value's node path. It runs at review time, so it never sees a run, and a workflow killed by
+policy rather than by syntax stays invisible to it. The two families are told apart by the registered
+name: a file GitHub parsed adopts its `name:`, and one it never parsed keeps its path.
+
 | Name | Kind | Used by |
 | --- | --- | --- |
 | `scripts/ci-timings.mjs` | script | this file's command; reads `GH_TOKEN` / `GITHUB_TOKEN` |
 | `scripts/ci-timings.test.mjs` | unit test | `release-notes-scripts` job's `node --test` list in `.github/workflows/ci.yml` |
+| `scripts/workflow-expressions.test.mjs` | unit test | the same `node --test` list; reads every `.github/workflows/*.yml` |
 | `GH_TOKEN` | environment variable | optional; raises the API rate limit on a private or throttled read |

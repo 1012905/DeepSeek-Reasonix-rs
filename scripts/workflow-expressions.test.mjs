@@ -24,11 +24,9 @@ const EXPR = /\$\{\{([\s\S]*?)\}\}/g;
 const unquote = (raw) =>
   raw.length > 1 && /^["'].*["']$/.test(raw) ? raw.slice(1, -1) : raw;
 
-// The structural read: every string value comes back with the mapping path it sits on,
-// because identical text is legal on a step and illegal on a job. Remarks outside a scalar
-// are skipped — the YAML parser strips them before any expression is evaluated. Remarks
-// inside a block scalar stay in its value, which is exactly where the defect this guards
-// lived: a `#` line in a `run:` body is shell text to the runner and prose to nobody.
+// Every string value comes back with the mapping path it sits on: identical text is legal on
+// a step and illegal on a job. A block scalar's `#` lines are part of its value, because the
+// runner executes them; only remarks outside a scalar are stripped before evaluation.
 const scalarBody = (lines, start, ownerIndent) => {
   const body = [];
   let i = start;
