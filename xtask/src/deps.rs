@@ -30,6 +30,7 @@ pub const REGISTERED: &[&str] = &[
     "reasonix-provider",
     "reasonix-tools",
     "reasonix-ext",
+    "reasonix-remote",
     "reasonix-agent",
     "reasonix-session",
     "reasonix-cli",
@@ -99,6 +100,16 @@ pub fn policy(name: &str) -> Policy {
             "reasonix-platform",
             "reasonix-state",
             "reasonix-provider",
+        ]),
+        // ADR 0006: the SSH transport reads the [remote] host book, so it is the
+        // one layer-4 crate allowed on reasonix-config. It asks the egress seam
+        // before it dials, and it carries no OS branch.
+        "reasonix-remote" => Policy::Allowed(&[
+            "reasonix-config",
+            "reasonix-contract",
+            "reasonix-core",
+            "reasonix-platform",
+            "reasonix-safety",
         ]),
         // Layer 5: the agent loop.
         "reasonix-agent" => Policy::Allowed(&[

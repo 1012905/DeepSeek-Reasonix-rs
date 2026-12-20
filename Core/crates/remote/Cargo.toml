@@ -1,0 +1,8 @@
+[package]
+name = "reasonix-remote"
+description = "SSH transport for remote hosts: dial, authentication, jump chain, host-key trust"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true

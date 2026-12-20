@@ -1357,6 +1357,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "reasonix-remote"
+version = "1.0.0-alpha.8"
+
+[[package]]
 name = "reasonix-rs"
 version = "1.0.0-alpha.8"
 dependencies = [

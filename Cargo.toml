@@ -20,6 +20,7 @@ members = [
     "Core/crates/ext",
     "Core/crates/platform",
     "Core/crates/provider",
+    "Core/crates/remote",
     "Core/crates/safety",
     "Core/crates/serve",
     "Core/crates/session",
@@ -57,6 +58,7 @@ reasonix-core = { path = "Core/crates/core", version = "1.0.0-alpha.8" }
 reasonix-ext = { path = "Core/crates/ext", version = "1.0.0-alpha.8" }
 reasonix-platform = { path = "Core/crates/platform", version = "1.0.0-alpha.8" }
 reasonix-provider = { path = "Core/crates/provider", version = "1.0.0-alpha.8" }
+reasonix-remote = { path = "Core/crates/remote", version = "1.0.0-alpha.8" }
 reasonix-safety = { path = "Core/crates/safety", version = "1.0.0-alpha.8" }
 reasonix-serve = { path = "Core/crates/serve", version = "1.0.0-alpha.8" }
 reasonix-session = { path = "Core/crates/session", version = "1.0.0-alpha.8" }
