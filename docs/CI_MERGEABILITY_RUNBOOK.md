@@ -149,3 +149,63 @@ One note on the last rule's range check: this repository squash-merges, so
 lane that did land. That command proves a commit is in the current checkout's
 history, which is what §7's third row needs. It never proves a branch was
 merged, and a lane that read it that way nearly discarded a reusable worktree.
+
+### 7.1 Two gates that hold a letter and not a substance
+
+Both are §7's first rule read forward instead of back: a guard that runs, and
+not on the change class it stands for. Measured on `8c8188cf7e` (2026-12-20);
+neither reading comes out of the tree, which is why each one gets a line here.
+
+**Wire parity: the rows are checked, the pair set is not.**
+
+- Holds: every `ReadyPair` is compared in both directions and must read a
+  non-empty field set, and every row names a reason and two files.
+- Does not hold: `xtask/src/lint/wireparity_table.rs` is the only record of a
+  declared pair, so deleting a row deletes a subject instead of failing. The
+  counts are printed and never pinned — a clean run says
+  `clean (390 baselined findings, 185 pending wire pairs)` — so a lane that
+  drops a `PendingRow` without adding a `ReadyPair` improves the figure for
+  owed work and reddens nothing.
+- Measured at `8c8188cf7e`: 131 READY rows, 185 PENDING rows, 1 RETIRED row,
+  and all 185 PENDING names resolve to live `export interface` declarations, so
+  no row is already obsolete. PR #517 (merged `c39cd21ad4`) moved 30 rows from
+  PENDING to READY, a number readable only by counting literals in its diff:
+  30 `ReadyPair {` added, 30 `PendingRow {` removed, none the other way.
+- No conservation guard exists, deliberately, because there is no universe to
+  check a deletion against:
+  - all 317 `go_file` literals the table names sit under `internal/` or `cmd/`,
+    and none of them is in the tree, so no file on disk anchors any row;
+  - the 42 TS files the table names export 385 interfaces, 71 of them in no
+    row, and TS cannot be the superset: 22 of those 71 have a same-named Rust
+    type (`wire.ts:Approval`) and 49 have none (`remote.ts:RemoteAsk`), and the
+    two are structurally alike in the TS text;
+  - one name legitimately holds two rows — `ExtensionViewNode`, from two Go
+    origins collapsing into one mirror — so "one row per name" is false;
+  - `Core/crates/contract/src/eventwire_manifest.json` (67 types) shares no
+    name with PENDING, so the event-wire authority is a disjoint population.
+- Closing it needs a pair universe declared outside the table: a Go-ancestry
+  marker, or a ported pair inventory. A pinned count is not the fix — it
+  breaks on the next legitimate promotion and then gets edited, which is the
+  same hole one more time.
+
+**Parity ledger: evidence is required, and never resolved.**
+
+- Holds: `cargo xtask parity --check` fails a `done` row whose Evidence cell is
+  empty, or `pending`, `-`, `—`. The violation names the row and never the
+  reference it cites: clearing EXT-051's cell reports
+  `done row EXT-051 needs evidence (test name or command)` inside
+  `FAILED (1 violation(s) over 694 rows)`.
+- Does not hold: nothing resolves the cell. `xtask/src/ledger.rs` reads exactly
+  one file, the ledger, and its evidence test is emptiness plus placeholder
+  strings, so a `done` row citing a test no file contains passes — measured by
+  adding such a row on #520 (merged `633ccecca9`): exit 0, the row count rising
+  from 694 to 695.
+- `AGENTS.md` §Parity ledger says a `done` row needs evidence, "a test name or
+  a reproducing command". The gate holds the first half of that sentence and
+  not the second, and 657 `done` rows at this base rest on the second half
+  being true on its own.
+- Resolving it means matching each cited name against `git ls-files` plus a
+  test-name index that survives renames — and the cells are prose, not tokens:
+  EXT-051 names seven tests inside one paragraph, all seven present in
+  `Core/crates/ext/src/skill/removal.rs`. That index is why the check was not
+  built in passing.
