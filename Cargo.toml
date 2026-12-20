@@ -115,9 +115,9 @@ axum = { version = "0.8", default-features = false, features = ["http1", "json",
 bytes = "1"
 tokio-stream = { version = "0.1", features = ["sync"] }
 toml = "0.8"
-# The person's terminal seam (platform::terminal): ConPTY on Windows, a real
-# pty on unix. portable-pty is MIT and part of wezterm; it owns the FFI so
-# platform's crate-level `unsafe_code` denial stays intact.
+# The person's terminal seam (platform::terminal): the unix pty. Windows is
+# hand-written ConPTY — portable-pty sets INHERIT_CURSOR, which withholds all
+# output until a terminal answers its cursor query. portable-pty is MIT (wezterm).
 portable-pty = "0.9.0"
 
 # Outbound HTTPS (provider slice, B-007): hyper client + rustls TLS with the
