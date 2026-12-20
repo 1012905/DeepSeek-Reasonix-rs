@@ -1172,7 +1172,7 @@ mod tests {
         assert!(tags.contains(&tag.as_str()), "{tags:?} omits {tag}");
         let digests: Vec<String> = tags
             .iter()
-            .filter_map(|tag| Some(json_field(&json_object(manifest, tag)?, "blake2b_512_hex")?))
+            .filter_map(|tag| json_field(&json_object(manifest, tag)?, "blake2b_512_hex"))
             .collect();
         let distinct: std::collections::BTreeSet<&String> = digests.iter().collect();
         assert_eq!(
