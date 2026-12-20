@@ -398,6 +398,41 @@ jobs:
           node-version: "22"
       - run: node --test scripts/ci-automation.test.mjs scripts/workflow-expressions.test.mjs scripts/cli-archive-contents.test.mjs scripts/release-credits.test.mjs scripts/update-contributors.test.mjs scripts/update-acknowledgments.test.mjs scripts/markdown-refs.test.mjs scripts/studio-release-notes.test.mjs scripts/studio-release-flags.test.mjs scripts/publish-cli-pointer.test.mjs scripts/studio-notes-publish.test.mjs scripts/withdraw-version.test.mjs scripts/studio-versions-index.test.mjs scripts/studio-update-channel.test.mjs scripts/studio-channel-canary.test.mjs scripts/brew-cask-guard.test.mjs scripts/feedback-sync.test.mjs scripts/studio-update-manifest.test.mjs scripts/tui-dist.test.mjs scripts/ci-timings.test.mjs scripts/pr-author-gate.test.mjs scripts/tree-case-gate.test.mjs scripts/minisign-key-sync.test.mjs scripts/temp-root.test.mjs scripts/refusal-code-parity.test.mjs scripts/record-golden.test.mjs scripts/release-verify-issues.test.mjs scripts/stale-report-sweep.test.mjs scripts/update-star-history.test.mjs scripts/security-report.test.mjs scripts/finalize-npm-official-release.test.mjs npm/publish.test.mjs
 
+  # The same suite on the second platform a maintainer can reproduce it on, with
+  # the two tool names a Windows runner lacks. Informative and never required:
+  # `main` pins fourteen classic status contexts with enforce_admins, and a required
+  # context an older pull request's workflow version never emitted locks that request
+  # out of merging (measured on #486), so this job stays out of branch protection.
+  release-notes-scripts-windows:
+    needs: changes
+    if: always() && (github.event_name != 'pull_request' || needs.changes.outputs.scripts != 'false')
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "22"
+      # `zip` and `python3` are the names the suites spawn; Git for Windows ships no
+      # zip and the image puts its interpreter on PATH as `python`.
+      - name: Give the suites the tool names they spawn
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v zip >/dev/null || choco install --no-progress -y zip
+          py="$(cygpath -u "$(command -v python)")"
+          test -e "$(dirname "$py")/python3.exe" || cp "$py" "$(dirname "$py")/python3.exe"
+          for tool in bash git tar zip unzip python3; do
+            echo "$tool: $(command -v "$tool" || echo MISSING)"
+          done
+      - name: Run the scripts suites
+        shell: bash
+        run: node --test scripts/ci-automation.test.mjs scripts/workflow-expressions.test.mjs scripts/cli-archive-contents.test.mjs scripts/release-credits.test.mjs scripts/update-contributors.test.mjs scripts/update-acknowledgments.test.mjs scripts/markdown-refs.test.mjs scripts/studio-release-notes.test.mjs scripts/studio-release-flags.test.mjs scripts/publish-cli-pointer.test.mjs scripts/studio-notes-publish.test.mjs scripts/withdraw-version.test.mjs scripts/studio-versions-index.test.mjs scripts/studio-update-channel.test.mjs scripts/studio-channel-canary.test.mjs scripts/brew-cask-guard.test.mjs scripts/feedback-sync.test.mjs scripts/studio-update-manifest.test.mjs scripts/tui-dist.test.mjs scripts/ci-timings.test.mjs scripts/pr-author-gate.test.mjs scripts/tree-case-gate.test.mjs scripts/minisign-key-sync.test.mjs scripts/temp-root.test.mjs scripts/refusal-code-parity.test.mjs scripts/record-golden.test.mjs scripts/release-verify-issues.test.mjs scripts/stale-report-sweep.test.mjs scripts/update-star-history.test.mjs scripts/security-report.test.mjs scripts/finalize-npm-official-release.test.mjs npm/publish.test.mjs
+
   # The ruleset requires the per-OS check names (test (ubuntu-latest) etc.).
   # A matrix job skipped at job level reports no per-leg checks at all, so
   # those required checks would stay "Expected" and block merging. The job

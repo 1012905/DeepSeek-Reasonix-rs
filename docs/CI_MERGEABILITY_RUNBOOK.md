@@ -109,6 +109,11 @@ stay inert.
 | Code scanning | `Analyze (rust)`, `Analyze (javascript-typescript)`, `Analyze (actions)` |
 | Studio and worker | `studio-shell-windows`, `remote-worker` |
 
+`release-notes-scripts-windows` sits outside that set on purpose. It runs the same suites as
+`release-notes-scripts` on a second OS and reports only: requiring a context that a pull
+request's own workflow version never emitted leaves that request unmergeable even for an admin
+(§3.3, measured on #486), and a lane branched before this job existed cannot emit its context.
+
 - A stale evaluation cleared: `mergeable_state` reached `clean`, or passed through `mergeable: null`
   on the way there (§3.1).
 - A newly required context is safe to require: a check run row exists on a live open PR, even as
