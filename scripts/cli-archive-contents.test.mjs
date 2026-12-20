@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { msysPath } from "./msys-path.mjs";
+import { tempRootFor } from "./temp-root.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pack = path.join(here, "package-cli-archive.sh");
@@ -16,8 +16,8 @@ const TARGETS = [
 ];
 const archiveName = (os, arch) => `reasonix-${os}-${arch}.${os === "windows" ? "zip" : "tar.gz"}`;
 
-function fixture() {
-  const root = mkdtempSync(path.join(tmpdir(), "cli-contents-"));
+function fixture(t) {
+  const root = tempRootFor(t, "cli-contents-");
   const page = path.join(root, "dist");
   mkdirSync(path.join(page, "assets"), { recursive: true });
   writeFileSync(path.join(page, "index.html"), "<title>studio</title>");
@@ -43,8 +43,8 @@ function listing(archive) {
     : execFileSync("tar", ["tzf", msysPath(archive)], { encoding: "utf8" });
 }
 
-test("every archive holds the executable at the root and the page under frontend-next/dist, and nothing else", () => {
-  const f = fixture();
+test("every archive holds the executable at the root and the page under frontend-next/dist, and nothing else", (t) => {
+  const f = fixture(t);
   try {
     build(f);
     for (const [os, arch] of TARGETS) {
@@ -59,8 +59,8 @@ test("every archive holds the executable at the root and the page under frontend
   }
 });
 
-test("the executable keeps its mode and the page is not executable", () => {
-  const f = fixture();
+test("the executable keeps its mode and the page is not executable", (t) => {
+  const f = fixture(t);
   try {
     build(f, [["linux", "amd64"]]);
     const verbose = execFileSync("tar", ["tzvf", msysPath(path.join(f.out, "reasonix-linux-amd64.tar.gz"))], { encoding: "utf8" });
@@ -71,8 +71,8 @@ test("the executable keeps its mode and the page is not executable", () => {
   }
 });
 
-test("the packer refuses a page that is not built, a missing binary and a page holding a link", () => {
-  const f = fixture();
+test("the packer refuses a page that is not built, a missing binary and a page holding a link", (t) => {
+  const f = fixture(t);
   try {
     rmSync(path.join(f.page, "index.html"));
     assert.notEqual(spawnSync("bash", [pack, "linux", "amd64", f.bin, f.page, f.out]).status, 0);
@@ -101,8 +101,8 @@ function tamper(f, os, arch, extra) {
 }
 const extraTop = [];
 
-test("the checker refuses a second file named like the executable, even inside the page", () => {
-  const f = fixture();
+test("the checker refuses a second file named like the executable, even inside the page", (t) => {
+  const f = fixture(t);
   try {
     build(f);
     tamper(f, "linux", "amd64", (dir) => writeFileSync(path.join(dir, "frontend-next", "dist", "reasonix"), "x"));
@@ -114,13 +114,13 @@ test("the checker refuses a second file named like the executable, even inside t
   }
 });
 
-test("the checker refuses a top-level extra file, a link, and a page without index.html", () => {
+test("the checker refuses a top-level extra file, a link, and a page without index.html", (t) => {
   for (const [label, extra, want] of [
     ["extra top-level file", (dir) => { writeFileSync(path.join(dir, "notes.txt"), "x"); extraTop.push("notes.txt"); }, /unexpected entry/],
     ["link in the page", (dir) => symlinkSync("/etc/passwd", path.join(dir, "frontend-next", "dist", "link")), /not a plain file/],
     ["no index", (dir) => rmSync(path.join(dir, "frontend-next", "dist", "index.html")), /no frontend-next\/dist\/index\.html/],
   ]) {
-    const f = fixture();
+    const f = fixture(t);
     try {
       build(f);
       tamper(f, "linux", "arm64", extra);
@@ -133,8 +133,8 @@ test("the checker refuses a top-level extra file, a link, and a page without ind
   }
 });
 
-test("the checker refuses a zip that carries a second exe, and a set with a file missing", () => {
-  const f = fixture();
+test("the checker refuses a zip that carries a second exe, and a set with a file missing", (t) => {
+  const f = fixture(t);
   try {
     build(f);
     tamper(f, "windows", "amd64", (dir) => writeFileSync(path.join(dir, "frontend-next", "dist", "reasonix.exe"), "x"));
@@ -142,7 +142,7 @@ test("the checker refuses a zip that carries a second exe, and a set with a file
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }
-  const g = fixture();
+  const g = fixture(t);
   try {
     build(g);
     rmSync(path.join(g.out, "SHA256SUMS"));
