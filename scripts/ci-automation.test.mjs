@@ -1701,12 +1701,14 @@ test("the forum read-back reddens when the installed tree is not the committed o
   assert.notEqual(absent.status, 0, "the forum read-back passes with vitest missing from the installed tree");
 });
 
-// The same hole on the other leg: `release-notes-scripts` is the only job that runs this
-// suite, and the suite executes ci.yml's and deploy-remote.yml's real gate bodies and reads
-// workers/remote's lockfile, package, and wrangler config. None of those paths was in the
-// `scripts` filter, so a pull request confined to them could merge while the pin that guards
-// them never ran — measured on the merged a5c17ba826 and e1344e14dd, each of which moved
+// The same hole on the other leg: `release-notes-scripts` and its Windows twin are the only
+// jobs that run this suite, and the suite executes ci.yml's and deploy-remote.yml's real gate
+// bodies and reads workers/remote's lockfile, package, and wrangler config. None of those paths
+// was in the `scripts` filter, so a pull request confined to them could merge while the pin that
+// guards them never ran — measured on the merged a5c17ba826 and e1344e14dd, each of which moved
 // workers/remote/package-lock.json with no `scripts/` file and skipped this suite entirely.
+const SCRIPT_LEGS = ["release-notes-scripts", "release-notes-scripts-windows"];
+
 test("no change this suite pins can merge without running it", () => {
   const files = [
     // workflow-expressions.test.mjs parses every file in this directory, so a pull request
@@ -1717,8 +1719,13 @@ test("no change this suite pins can merge without running it", () => {
     ...tracked("workers"),
   ];
   assert.ok(files.length > 30, `the pinned surface is ${files.length} files: the directory was read wrong`);
-  const missed = files.filter((file) => !runsAsPull("release-notes-scripts", classify([file])));
-  assert.deepEqual(missed, [], `ci.yml's scripts filter misses ${missed.join(", ")}`);
+  // Both legs run the identical suite, so both owe the identical filter: a twin gated
+  // on another output would let a change prove itself on one platform only.
+  const classified = files.map((file) => [file, classify([file])]);
+  for (const leg of SCRIPT_LEGS) {
+    const missed = classified.filter(([, outputs]) => !runsAsPull(leg, outputs)).map(([file]) => file);
+    assert.deepEqual(missed, [], `ci.yml's scripts filter misses ${leg}: ${missed.join(", ")}`);
+  }
   // Non-vacuity, one clause at a time: dropping either addition has to send its own paths back
   // to `false`, or the sweep above is reading the clauses that were always there.
   const dropWorkers = classify(["workers/remote/package-lock.json"], {
@@ -1746,8 +1753,11 @@ test("no change this suite pins can merge without running it", () => {
     ["docs/adr/0006-new-lane.md", "docs/parity/LEDGER.md"],
     ["README.md", "docs/parity/LEDGER.md", "release-notes/tui/2026-12-19.md"],
   ];
-  const widened = skips.filter((list) => runsAsPull("release-notes-scripts", classify(list)));
-  assert.deepEqual(widened, [], `the scripts leg now runs on unrelated changes: ${widened.map((list) => list.join("+")).join(" | ")}`);
+  const skipLists = skips.map((list) => [list, classify(list)]);
+  const widened = skipLists
+    .filter(([, outputs]) => SCRIPT_LEGS.some((leg) => runsAsPull(leg, outputs)))
+    .map(([list]) => list.join("+"));
+  assert.deepEqual(widened, [], `the scripts legs now run on unrelated changes: ${widened.join(" | ")}`);
 });
 
 test("an unrelated pull request spends nothing on the worker job", () => {

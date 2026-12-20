@@ -398,6 +398,89 @@ jobs:
           node-version: "22"
       - run: node --test scripts/ci-automation.test.mjs scripts/workflow-expressions.test.mjs scripts/cli-archive-contents.test.mjs scripts/release-credits.test.mjs scripts/update-contributors.test.mjs scripts/update-acknowledgments.test.mjs scripts/markdown-refs.test.mjs scripts/studio-release-notes.test.mjs scripts/studio-release-flags.test.mjs scripts/publish-cli-pointer.test.mjs scripts/studio-notes-publish.test.mjs scripts/withdraw-version.test.mjs scripts/studio-versions-index.test.mjs scripts/studio-update-channel.test.mjs scripts/studio-channel-canary.test.mjs scripts/brew-cask-guard.test.mjs scripts/feedback-sync.test.mjs scripts/studio-update-manifest.test.mjs scripts/tui-dist.test.mjs scripts/ci-timings.test.mjs scripts/pr-author-gate.test.mjs scripts/tree-case-gate.test.mjs scripts/minisign-key-sync.test.mjs scripts/temp-root.test.mjs scripts/refusal-code-parity.test.mjs scripts/record-golden.test.mjs scripts/release-verify-issues.test.mjs scripts/stale-report-sweep.test.mjs scripts/update-star-history.test.mjs scripts/security-report.test.mjs scripts/finalize-npm-official-release.test.mjs npm/publish.test.mjs
 
+  # The same suite on the second platform a maintainer can reproduce it on, with
+  # the two tool names a Windows runner lacks. Informative and never required:
+  # `main` pins fourteen classic status contexts with enforce_admins, and a required
+  # context an older pull request's workflow version never emitted locks that request
+  # out of merging (measured on #486), so this job stays out of branch protection.
+  release-notes-scripts-windows:
+    needs: changes
+    if: always() && (github.event_name != 'pull_request' || needs.changes.outputs.scripts != 'false')
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "22"
+      # The suites spawn `zip`, `unzip`, `python3`, and the release scripts call
+      # `shasum -a 256`; the hosted image has none of those four names, so this step
+      # supplies them and then reports where each resolved. A missing name is a
+      # tooling gap, and only a printed path tells a red run apart from a platform defect.
+      - name: Give the suites the tool names they spawn
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/suitebin"
+          mkdir -p "$bin"
+          command -v zip >/dev/null || choco install --no-progress -y zip
+          py="$(cygpath -u "$(command -v python)")"
+          test -e "$(dirname "$py")/python3.exe" || cp "$py" "$(dirname "$py")/python3.exe"
+          # The image's bash exports TMPDIR=/tmp, so node's mkdtemp writes to the working
+          # drive while an archive tool reads /tmp as its own mount, and the two disagree.
+          # One Windows-named root leaves nothing to translate.
+          mkdir -p "$RUNNER_TEMP/suitetmp"
+          tmpw="$(cygpath -w "$RUNNER_TEMP/suitetmp")"
+          printf 'TMP=%s\nTEMP=%s\nTMPDIR=%s\n' "$tmpw" "$tmpw" "$tmpw" >> "$GITHUB_ENV"
+          if ! command -v unzip >/dev/null; then
+            if [ -e /c/msys64/usr/bin/unzip.exe ] && [ -e /c/msys64/usr/bin/msys-2.0.dll ]; then
+              cp /c/msys64/usr/bin/unzip.exe "$bin"
+              cp /c/msys64/usr/bin/msys-2.0.dll "$bin"
+            else
+              choco install --no-progress -y unzip
+            fi
+          fi
+          if ! command -v shasum >/dev/null; then
+            # perl's `shasum` is absent here; coreutils names the same digest per
+            # algorithm, and --text gives shasum's two-space output shape. The suites
+            # that call it compute their own digests, so a wrong mapping is a red test.
+            # shellcheck disable=SC2016
+            printf '%s\n' '#!/bin/sh' '[ "${1-}" = -a ] && { algo="${2#sha}"; shift 2; } || algo=1' 'exec "sha${algo}sum" --text "$@"' > "$bin/shasum"
+            chmod +x "$bin/shasum"
+          fi
+          cygpath -w "$bin" >> "$GITHUB_PATH"
+          # PATH additions land in the next step, so what this step can prove is the
+          # image plus the files it wrote: a name neither has is a tooling gap, and a
+          # silent one would read as a platform defect inside the suite.
+          present() {
+            for candidate in "$@"; do
+              [ -e "$candidate" ] && return 0
+            done
+            return 1
+          }
+          for tool in bash git tar zip unzip python3 shasum sha256sum; do
+            staged=""
+            for name in "$bin/$tool" "$bin/$tool.exe"; do
+              if [ -e "$name" ]; then
+                staged="$staged $name"
+              fi
+            done
+            echo "$tool: $(command -v "$tool" || echo "-")$staged"
+          done
+          for tool in zip unzip python3 shasum; do
+            command -v "$tool" >/dev/null 2>&1 || present "$bin/$tool" "$bin/$tool.exe" || {
+              echo "::error::$tool is neither on the image nor provisioned here"
+              exit 1
+            }
+          done
+      - name: Run the scripts suites
+        shell: bash
+        run: node --test scripts/ci-automation.test.mjs scripts/workflow-expressions.test.mjs scripts/cli-archive-contents.test.mjs scripts/release-credits.test.mjs scripts/update-contributors.test.mjs scripts/update-acknowledgments.test.mjs scripts/markdown-refs.test.mjs scripts/studio-release-notes.test.mjs scripts/studio-release-flags.test.mjs scripts/publish-cli-pointer.test.mjs scripts/studio-notes-publish.test.mjs scripts/withdraw-version.test.mjs scripts/studio-versions-index.test.mjs scripts/studio-update-channel.test.mjs scripts/studio-channel-canary.test.mjs scripts/brew-cask-guard.test.mjs scripts/feedback-sync.test.mjs scripts/studio-update-manifest.test.mjs scripts/tui-dist.test.mjs scripts/ci-timings.test.mjs scripts/pr-author-gate.test.mjs scripts/tree-case-gate.test.mjs scripts/minisign-key-sync.test.mjs scripts/temp-root.test.mjs scripts/refusal-code-parity.test.mjs scripts/record-golden.test.mjs scripts/release-verify-issues.test.mjs scripts/stale-report-sweep.test.mjs scripts/update-star-history.test.mjs scripts/security-report.test.mjs scripts/finalize-npm-official-release.test.mjs npm/publish.test.mjs
+
   # The ruleset requires the per-OS check names (test (ubuntu-latest) etc.).
   # A matrix job skipped at job level reports no per-leg checks at all, so
   # those required checks would stay "Expected" and block merging. The job

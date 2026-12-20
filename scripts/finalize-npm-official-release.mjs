@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 const version = process.argv[2];
@@ -20,6 +22,25 @@ if (!Number.isSafeInteger(verifyAttempts) || verifyAttempts < 1) {
   throw new Error("NPM_TAG_VERIFY_ATTEMPTS must be a positive integer");
 }
 
+// Windows leaves no spawnable npm: bare `npm` needs the shell's PATHEXT and a
+// `.cmd` shim cannot be exec'd without one. Reach npm's JS entry with node the
+// way npm.cmd does, so the arguments stay a vector no shell re-parses.
+function npmInvocation(env) {
+  if (process.platform !== "win32") return { command: "npm", prefix: [] };
+  for (const dir of String(env.PATH || env.Path || "").split(path.delimiter)) {
+    if (!dir || ![".cmd", ".bat"].some((ext) => existsSync(path.join(dir, `npm${ext}`)))) continue;
+    const cli = path.join(dir, "node_modules", "npm", "bin", "npm-cli.js");
+    if (existsSync(cli)) return { command: process.execPath, prefix: [cli] };
+  }
+  throw new Error("no npm on PATH has node_modules/npm/bin/npm-cli.js beside its shim");
+}
+
+const NPM = npmInvocation(process.env);
+
+function runNpm(args, options) {
+  return execFileSync(NPM.command, [...NPM.prefix, ...args], options);
+}
+
 const packages = [
   "reasonix",
   "@reasonix/cli-darwin-arm64", "@reasonix/cli-darwin-x64",
@@ -36,8 +57,7 @@ const OFFICIAL_ALIASES = ["latest", "canary", "next"];
 const stagingTag = "latest-staging";
 
 function metadata(name) {
-  const output = execFileSync(
-    "npm",
+  const output = runNpm(
     ["view", `${name}@${version}`, "name", "version", "gitHead", "reasonixCandidateSha", "--json"],
     { encoding: "utf8" },
   );
@@ -45,12 +65,12 @@ function metadata(name) {
 }
 
 function distTags(name) {
-  return JSON.parse(execFileSync("npm", ["view", name, "dist-tags", "--json"], { encoding: "utf8" }));
+  return JSON.parse(runNpm(["view", name, "dist-tags", "--json"], { encoding: "utf8" }));
 }
 
 function removeStagingTag(name) {
   try {
-    execFileSync("npm", ["dist-tag", "rm", name, stagingTag], { encoding: "utf8" });
+    runNpm(["dist-tag", "rm", name, stagingTag], { encoding: "utf8" });
   } catch (error) {
     const detail = [error?.message, error?.stdout, error?.stderr]
       .filter(Boolean)
@@ -98,7 +118,7 @@ for (const name of packages) {
   const before = distTags(name);
   for (const tag of OFFICIAL_ALIASES) {
     if (before[tag] === version) continue;
-    execFileSync("npm", ["dist-tag", "add", `${name}@${version}`, tag], { stdio: "inherit" });
+    runNpm(["dist-tag", "add", `${name}@${version}`, tag], { stdio: "inherit" });
   }
   const tags = await waitForOfficialAliases(name);
   if (tags[stagingTag] === version) {

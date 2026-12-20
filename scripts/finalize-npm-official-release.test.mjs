@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { withTempRoot } from "./temp-root.mjs";
@@ -26,11 +26,9 @@ function runIn(
   staleReads = 0,
   { staging = false, forbidRemoval = false } = {},
 ) {
-  const npm = join(directory, "npm");
   const state = join(directory, "state");
   const writes = join(directory, "writes");
-  writeFileSync(npm, `#!/usr/bin/env node
-const fs = require("node:fs");
+  const fakeNpm = `const fs = require("node:fs");
 const args = process.argv.slice(2);
 if (args[0] === "view" && args[1].includes("@1.19.2") && args.at(-1) === "--json") {
   const name = args[1].slice(0, -"@1.19.2".length);
@@ -57,8 +55,18 @@ if (args[0] === "view" && args[1].includes("@1.19.2") && args.at(-1) === "--json
   console.error("unexpected npm arguments", JSON.stringify(args));
   process.exit(2);
 }
-`);
-  chmodSync(npm, 0o755);
+`;
+  // A POSIX npm is a shebang script; a Windows one is npm.cmd beside
+  // node_modules/npm/bin/npm-cli.js, and only that second form is reachable.
+  if (process.platform === "win32") {
+    mkdirSync(join(directory, "node_modules", "npm", "bin"), { recursive: true });
+    writeFileSync(join(directory, "node_modules", "npm", "bin", "npm-cli.js"), fakeNpm);
+    writeFileSync(join(directory, "npm.cmd"), `@echo off\r\n"${process.execPath}" "%~dp0node_modules\\npm\\bin\\npm-cli.js" %*\r\n`);
+  } else {
+    const npm = join(directory, "npm");
+    writeFileSync(npm, `#!/usr/bin/env node\n${fakeNpm}`);
+    chmodSync(npm, 0o755);
+  }
   const result = spawnSync(process.execPath, ["scripts/finalize-npm-official-release.mjs", "1.19.2"], {
     cwd: new URL("..", import.meta.url),
     encoding: "utf8",
@@ -71,7 +79,7 @@ if (args[0] === "view" && args[1].includes("@1.19.2") && args.at(-1) === "--json
       NPM_FAKE_FORBID_REMOVAL: forbidRemoval ? "1" : "0",
       NPM_FAKE_WRITES: writes,
       NPM_TAG_VERIFY_DELAY_MS: "1",
-      PATH: `${directory}:${process.env.PATH}`,
+      PATH: `${directory}${delimiter}${process.env.PATH}`,
     },
   });
   result.writes = existsSync(writes)

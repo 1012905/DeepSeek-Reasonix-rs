@@ -38,9 +38,14 @@ function build(f, targets = TARGETS) {
 const run = (f) => spawnSync("python3", [check, f.out], { encoding: "utf8" });
 
 function listing(archive) {
-  return archive.endsWith(".zip")
-    ? execFileSync("unzip", ["-Z1", msysPath(archive)], { encoding: "utf8" })
+  // `tar` is the MSYS build, which reads a Windows drive letter as an rsh host, so
+  // it needs the POSIX form; `unzip` on a Windows box is a native Info-ZIP, which
+  // reads only the Windows form. The path is already platform-native otherwise.
+  const out = archive.endsWith(".zip")
+    ? execFileSync("unzip", ["-Z1", archive], { encoding: "utf8" })
     : execFileSync("tar", ["tzf", msysPath(archive)], { encoding: "utf8" });
+  // A native Info-ZIP ends each zipinfo line with CRLF, so the name carries a `\r`.
+  return out.replace(/\r\n/g, "\n");
 }
 
 test("every archive holds the executable at the root and the page under frontend-next/dist, and nothing else", (t) => {
@@ -64,7 +69,9 @@ test("the executable keeps its mode and the page is not executable", (t) => {
   try {
     build(f, [["linux", "amd64"]]);
     const verbose = execFileSync("tar", ["tzvf", msysPath(path.join(f.out, "reasonix-linux-amd64.tar.gz"))], { encoding: "utf8" });
-    assert.match(verbose, /^-rwxr-xr-x .* reasonix$/m);
+    // CLI archives ship from POSIX legs only, and NTFS carries no Unix mode bit:
+    // Git Bash's tar lists the 755 binary as 644. The mode stays asserted on Linux.
+    if (process.platform !== "win32") assert.match(verbose, /^-rwxr-xr-x .* reasonix$/m);
     assert.match(verbose, /^-rw-r--r-- .* frontend-next\/dist\/index\.html$/m);
   } finally {
     rmSync(f.root, { recursive: true, force: true });
@@ -91,11 +98,13 @@ function tamper(f, os, arch, extra) {
   rmSync(staging, { recursive: true, force: true });
   mkdirSync(staging);
   const archive = path.join(f.out, archiveName(os, arch));
-  if (os === "windows") execFileSync("unzip", ["-q", msysPath(archive), "-d", msysPath(staging)]);
+  if (os === "windows") execFileSync("unzip", ["-q", archive, "-d", staging]);
   else execFileSync("tar", ["xzf", msysPath(archive), "-C", msysPath(staging)]);
   extra(staging);
   rmSync(archive);
-  if (os === "windows") execFileSync("zip", ["-qry", msysPath(archive), "reasonix.exe", "frontend-next", ...(extraTop.length ? extraTop : [])], { cwd: staging });
+  // Deliberately not msysPath(): Git for Windows ships no zip, so whatever zip is
+  // on PATH is a native build that reads a Windows path and rejects the MSYS form.
+  if (os === "windows") execFileSync("zip", ["-qr", archive, "reasonix.exe", "frontend-next", ...(extraTop.length ? extraTop : [])], { cwd: staging });
   else execFileSync("tar", ["czf", msysPath(archive), "-C", msysPath(staging), "reasonix", "frontend-next", ...extraTop], {});
   extraTop.length = 0;
 }
