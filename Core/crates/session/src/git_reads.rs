@@ -66,9 +66,7 @@ impl WorkspaceGit {
             return Ok(self.workspace_repo());
         }
         let found = self.repos()?;
-        let repo = found
-            .find(dir)
-            .map_err(|_| GitReadRefusal::NotListed)?;
+        let repo = found.find(dir).map_err(|_| GitReadRefusal::NotListed)?;
         // A repository that was there when the answer was kept can have been
         // replaced in place; its identity is checked against the files before
         // it is used.
@@ -119,5 +117,109 @@ impl WorkspaceGit {
     /// longer matches the files (Go `control.RepoFor`'s re-discovery).
     fn rediscover(&self) -> Result<Listing, GitReadRefusal> {
         discover(Path::new(&self.root), None).map_err(|Unrooted| GitReadRefusal::Unrooted)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reasonix_platform::git::git_available;
+
+    /// The system temp root, so no enclosing repository decides the answer.
+    fn scratch() -> tempfile::TempDir {
+        let base = std::env::temp_dir();
+        std::fs::create_dir_all(&base).expect("create temp base");
+        tempfile::Builder::new()
+            .prefix(".tmpgitreads")
+            .tempdir_in(&base)
+            .expect("create git test temp dir")
+    }
+
+    fn git_in(dir: &Path, args: &[&str]) {
+        let status = std::process::Command::new("git")
+            .args([
+                "-c",
+                "user.name=Reasonix Test",
+                "-c",
+                "user.email=test@example.com",
+                "-c",
+                "commit.gpgSign=false",
+            ])
+            .args(args)
+            .current_dir(dir)
+            .status()
+            .expect("git runs");
+        assert!(status.success(), "git {args:?}");
+    }
+
+    /// An empty root names no folder a search could start from: every read is
+    /// refused with the root's own identity, and nothing is opened.
+    #[test]
+    fn an_unrooted_workspace_refuses_every_read() {
+        let git = WorkspaceGit::new(String::new());
+        assert_eq!(git.repos().unwrap_err(), GitReadRefusal::Unrooted);
+        assert_eq!(git.repo_for("child").unwrap_err(), GitReadRefusal::Unrooted);
+    }
+
+    /// A folder that is not a repository settles as a refusal the first time it
+    /// is asked and never asks git again; the empty name is that settled absence,
+    /// not a repository.
+    #[test]
+    fn a_plain_folder_settles_as_a_refused_absence() {
+        if !git_available() {
+            eprintln!("skipping: git is not installed");
+            return;
+        }
+        let dir = scratch();
+        let git = WorkspaceGit::new(dir.path().to_string_lossy().into_owned());
+        let repo = git.workspace_repo();
+        assert!(!repo.valid());
+        assert_eq!(repo.absent, Some(Absence::Refused), "{repo:?}");
+        assert_eq!(
+            git.workspace_repo(),
+            repo,
+            "the answer is settled, not re-asked"
+        );
+        assert_eq!(git.repo_for("").expect("empty is the workspace"), repo);
+    }
+
+    /// A name may only name what the discovery listed: the child repository
+    /// resolves through the listing, and a traversal, a folder inside a listed
+    /// repository, or a plain unlisted word is refused before anything opens.
+    #[test]
+    fn only_listed_names_resolve() {
+        if !git_available() {
+            eprintln!("skipping: git is not installed");
+            return;
+        }
+        let root = scratch();
+        let child = root.path().join("child");
+        std::fs::create_dir_all(&child).expect("create child");
+        git_in(&child, &["init", "--quiet"]);
+        git_in(&child, &["commit", "--quiet", "--allow-empty", "-m", "one"]);
+        let git = WorkspaceGit::new(root.path().to_string_lossy().into_owned());
+        let listing = git.repos().expect("the search answered");
+        assert!(
+            listing.repos.iter().any(|f| f.dir == "child"),
+            "{:?}",
+            listing.repos
+        );
+        assert!(git.repo_for("child").expect("listed resolves").valid());
+        assert_eq!(
+            git.repo_for("."),
+            Err(GitReadRefusal::NotListed),
+            "dot is not the empty spelling the list keeps"
+        );
+        assert_eq!(git.repo_for("../outside"), Err(GitReadRefusal::NotListed));
+        assert_eq!(
+            git.repo_for("child/deeper"),
+            Err(GitReadRefusal::NotListed),
+            "a listed repository is not entered looking deeper"
+        );
+        assert_eq!(
+            git.repo_for("nope"),
+            Err(GitReadRefusal::NotListed),
+            "nothing is opened for a name the search did not find"
+        );
     }
 }

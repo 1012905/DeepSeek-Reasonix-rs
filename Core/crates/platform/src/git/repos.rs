@@ -13,9 +13,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Instant, SystemTime};
 
+use crate::git::GIT_READ_TIMEOUT;
 use crate::git::branches::same_tree;
 use crate::git::repo::{Repo, real_path};
-use crate::git::GIT_READ_TIMEOUT;
 
 /// How far below the workspace a repository may sit: 1 is a direct child, 2 a
 /// grandchild (Go `MaxDepth`).
@@ -149,7 +149,7 @@ pub fn discover(root: &Path, deadline: Option<Instant>) -> Result<Listing, Unroo
                     continue;
                 }
                 out.repos.push(Found {
-                    dir: to_slash(&child.strip_prefix(abs.as_path()).unwrap_or(Path::new(""))),
+                    dir: to_slash(child.strip_prefix(abs.as_path()).unwrap_or(Path::new(""))),
                     repo,
                 });
                 continue;
@@ -169,7 +169,7 @@ fn top_of_its_own_tree(dir: &Path, deadline: Instant) -> Option<Repo> {
     std::fs::symlink_metadata(git_marker(dir)).ok()?;
     let repo = Repo::open(dir, Some(deadline)).ok()?;
     let real = real_path(&dir.to_string_lossy())?;
-        same_tree(&real.to_string_lossy(), &repo.work_tree).then_some(repo)
+    same_tree(&real.to_string_lossy(), &repo.work_tree).then_some(repo)
 }
 
 fn git_marker(dir: &Path) -> PathBuf {
@@ -258,10 +258,7 @@ impl Finder {
 
     /// How many searches the folder has actually run (Go `Finder.runs`).
     pub fn runs(&self) -> usize {
-        self.state
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .runs
+        self.state.lock().unwrap_or_else(|p| p.into_inner()).runs
     }
 }
 
@@ -271,8 +268,5 @@ fn unchanged(state: &State) -> bool {
         .present
         .iter()
         .all(|(path, was)| stamp(path).exists == *was)
-        && state
-            .watched
-            .iter()
-            .all(|(path, was)| stamp(path) == *was)
+        && state.watched.iter().all(|(path, was)| stamp(path) == *was)
 }

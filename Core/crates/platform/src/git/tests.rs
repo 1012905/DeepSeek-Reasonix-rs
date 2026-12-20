@@ -809,6 +809,9 @@ impl Fixture {
         run_git_in(&root, &["init", "--quiet"]);
         run_git_in(&root, &["config", "user.name", "Reasonix Test"]);
         run_git_in(&root, &["config", "user.email", "test@example.com"]);
+        // A machine whose global config signs commits would make the empty
+        // gpg.program pin fail the fixture's own commit; the Go fixture pins it too.
+        run_git_in(&root, &["config", "commit.gpgsign", "false"]);
         std::fs::write(
             std::path::Path::new(&root).join("file.txt"),
             "content
@@ -1010,7 +1013,10 @@ fn porcelain_z_keeps_only_complete_records() {
     assert!(parse_porcelain_z(b"??x").is_empty());
     let out = parse_porcelain_z(b"!! ignored/dir/\0");
     assert_eq!(out.len(), 1);
-    assert_eq!((out[0].status.as_str(), out[0].path.as_str()), ("!!", "ignored/dir/"));
+    assert_eq!(
+        (out[0].status.as_str(), out[0].path.as_str()),
+        ("!!", "ignored/dir/")
+    );
 }
 
 /// A plain numstat record is the counts and the path; `-` is git declining to
@@ -1034,7 +1040,10 @@ fn numstat_z_counts_and_rename_records_are_decoded() {
         (out["new.go"].added, out["new.go"].removed),
         (Some(7), Some(0))
     );
-    assert!(!out.contains_key("old.go"), "the source of a rename is no row");
+    assert!(
+        !out.contains_key("old.go"),
+        "the source of a rename is no row"
+    );
 }
 
 /// A truncated rename record is dropped rather than read as a short line, because
@@ -1065,11 +1074,7 @@ fn rel_path_keeps_a_status_path_inside_its_base() {
     assert_eq!(rel_path(base, "a/b.txt"), "a/b.txt");
     // A backslash is a separator only where the OS reads it as one, so a Unix
     // file literally named `a\b.txt` keeps the name git printed.
-    let backslash = if cfg!(windows) {
-        "a/b.txt"
-    } else {
-        "a\\b.txt"
-    };
+    let backslash = if cfg!(windows) { "a/b.txt" } else { "a\\b.txt" };
     assert_eq!(rel_path(base, "a\\b.txt"), backslash);
     assert_eq!(rel_path(base, "./a/../b.txt"), "b.txt");
     assert_eq!(rel_path(base, "../out.txt"), "");
@@ -1149,7 +1154,15 @@ fn commit_ids_are_checked_structurally() {
     assert!(valid_commit_id("0123456"));
     assert!(valid_commit_id(&"a".repeat(40)));
     assert!(valid_commit_id(&"F".repeat(64)));
-    for bad in ["", "012345", &"a".repeat(65), "--output=x", "HEAD", "deadbeef\0tail", "012345g"] {
+    for bad in [
+        "",
+        "012345",
+        &"a".repeat(65),
+        "--output=x",
+        "HEAD",
+        "deadbeef\0tail",
+        "012345g",
+    ] {
         assert!(!valid_commit_id(bad), "{bad:?} is no id");
     }
 }
@@ -1177,7 +1190,13 @@ fn a_live_git_answers_a_bad_commit_and_an_absent_one_differently() {
         "git answered and found nothing"
     );
     assert_eq!(
-        commit_diff(&fx.repo, "000000000000000000000000000000000000000", "file.txt", None).unwrap_err(),
+        commit_diff(
+            &fx.repo,
+            "000000000000000000000000000000000000000",
+            "file.txt",
+            None
+        )
+        .unwrap_err(),
         CommitError::NoSuchCommit
     );
 }
@@ -1246,7 +1265,10 @@ fn a_live_git_lists_what_a_root_commit_added() {
     let (files, truncated, ok) = commit_files(&fx.repo, &id, None).expect("readable");
     assert!(ok && !truncated);
     assert_eq!(files.len(), 1, "{files:?}");
-    assert_eq!((files[0].path.as_str(), files[0].status.as_str()), ("file.txt", "A"));
+    assert_eq!(
+        (files[0].path.as_str(), files[0].status.as_str()),
+        ("file.txt", "A")
+    );
     assert_eq!(files[0].insertions, Some(1));
 }
 
@@ -1307,7 +1329,10 @@ fn a_live_git_reads_a_rename_as_one_change_with_its_source() {
     assert_eq!(row.path, "renamed.txt");
     assert_eq!(row.old_path, "file.txt");
     assert_eq!(
-        status(&fx.repo.top(), None).expect("the work tree answered").0.len(),
+        status(&fx.repo.top(), None)
+            .expect("the work tree answered")
+            .0
+            .len(),
         changes.len(),
         "asking from the root is the same answer"
     );
@@ -1370,18 +1395,31 @@ fn name_status_z_records_are_decoded_with_their_counts() {
     let mut stat = std::collections::HashMap::new();
     stat.insert(
         "src/new.go".to_owned(),
-        super::status::Numstat { added: Some(4), removed: Some(1) },
+        super::status::Numstat {
+            added: Some(4),
+            removed: Some(1),
+        },
     );
     stat.insert(
         "img.png".to_owned(),
-        super::status::Numstat { added: None, removed: None },
+        super::status::Numstat {
+            added: None,
+            removed: None,
+        },
     );
     let raw = b"M\0README.md\0D\0img.png\0R100\0src/old.go\0src/new.go\0";
     let (files, truncated) = parse_name_status_z(raw, &stat);
     assert!(!truncated);
     let rows: Vec<(&str, &str, &str, Option<i64>)> = files
         .iter()
-        .map(|f| (f.status.as_str(), f.path.as_str(), f.old_path.as_str(), f.insertions))
+        .map(|f| {
+            (
+                f.status.as_str(),
+                f.path.as_str(),
+                f.old_path.as_str(),
+                f.insertions,
+            )
+        })
         .collect();
     assert_eq!(
         rows,
@@ -1460,7 +1498,11 @@ fn a_live_git_branch_list_marks_the_current_one() {
     assert!(ok);
     let rows: Vec<(&str, bool)> = list.iter().map(|b| (b.name.as_str(), b.current)).collect();
     assert_eq!(rows.len(), 2, "{rows:?}");
-    assert_eq!(rows.iter().filter(|(_, current)| *current).count(), 1, "{rows:?}");
+    assert_eq!(
+        rows.iter().filter(|(_, current)| *current).count(),
+        1,
+        "{rows:?}"
+    );
     assert!(rows.iter().any(|(name, _)| *name == "second"));
     assert!(
         list.iter().all(|b| b.worktree.is_empty()),
@@ -1483,7 +1525,10 @@ fn a_live_git_names_a_repository_by_its_work_tree_and_branch() {
         .expect("a named folder");
     assert_eq!(info.name, name, "{info:?}");
     assert!(!info.branch.is_empty() && !info.detached, "{info:?}");
-    assert!(!identity(&Repo::default(), None).1, "no repository, no heading");
+    assert!(
+        !identity(&Repo::default(), None).1,
+        "no repository, no heading"
+    );
 }
 
 /// The workspace itself is the only repository when it is one: nothing inside it is
@@ -1528,7 +1573,10 @@ fn a_live_git_finds_the_repositories_below_a_workspace() {
         !names.iter().any(|n| n.contains(".git")),
         "an administrative directory is no repository: {names:?}"
     );
-    assert!(!listing.truncated, "a handful of folders is under every bound");
+    assert!(
+        !listing.truncated,
+        "a handful of folders is under every bound"
+    );
     assert_eq!(names, {
         let mut sorted = names.clone();
         sorted.sort_unstable();
@@ -1569,7 +1617,9 @@ fn a_live_git_cached_search_answers_one_workspace_and_rechecks_structure() {
     let added = dir.path().join("gamma");
     std::fs::create_dir_all(&added).expect("create gamma");
     run_git_in(&added.to_string_lossy(), &["init", "--quiet"]);
-    let after = finder.find(dir.path(), None).expect("the search after a change");
+    let after = finder
+        .find(dir.path(), None)
+        .expect("the search after a change");
     assert!(
         after.repos.iter().any(|f| f.dir == "gamma"),
         "{:?}",
@@ -1580,13 +1630,31 @@ fn a_live_git_cached_search_answers_one_workspace_and_rechecks_structure() {
     let notes = dir.path().join("gamma/notes.txt");
     std::fs::write(&notes, "committed\n").expect("write");
     run_git_in(&added.to_string_lossy(), &["add", "-A"]);
-    run_git_in(&added.to_string_lossy(), &["commit", "--quiet", "-m", "note"]);
-    let settled = finder.find(dir.path(), None).expect("the answer after a commit");
+    run_git_in(
+        &added.to_string_lossy(),
+        &[
+            "-c",
+            "user.name=Reasonix Test",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "commit.gpgSign=false",
+            "commit",
+            "--quiet",
+            "-m",
+            "note",
+        ],
+    );
+    let settled = finder
+        .find(dir.path(), None)
+        .expect("the answer after a commit");
     assert_eq!(finder.runs(), 2, "a commit is not a structure change");
     assert_eq!(settled.repos.len(), after.repos.len());
     // Another workspace is not answered from this one's cache.
     let other = scratch();
-    finder.find(other.path(), None).expect("the second workspace");
+    finder
+        .find(other.path(), None)
+        .expect("the second workspace");
     assert_eq!(finder.runs(), 3, "a cache answers one workspace only");
     drop(dir);
 }
@@ -1641,14 +1709,22 @@ fn a_live_git_redoes_a_search_when_the_workspace_folder_appears() {
     let root = scratch();
     let later = root.path().join("later");
     let finder = Finder::new();
-    let first = finder.find(&later, None).expect("a missing folder still answers");
+    let first = finder
+        .find(&later, None)
+        .expect("a missing folder still answers");
     assert!(first.repos.is_empty(), "{:?}", first.repos);
     finder.find(&later, None).expect("the cached answer");
     assert_eq!(finder.runs(), 1, "the same nothing is one answer");
     std::fs::create_dir_all(&later).expect("create the workspace folder");
     run_git_in(&later.to_string_lossy(), &["init", "--quiet"]);
-    let after = finder.find(&later, None).expect("the walk after the folder appears");
-    assert_eq!(finder.runs(), 2, "the folder appeared, so the answer is redone");
+    let after = finder
+        .find(&later, None)
+        .expect("the walk after the folder appears");
+    assert_eq!(
+        finder.runs(),
+        2,
+        "the folder appeared, so the answer is redone"
+    );
     assert_eq!(after.repos.len(), 1, "{:?}", after.repos);
     assert_eq!(after.repos[0].dir, "");
 }
@@ -1686,9 +1762,14 @@ fn a_live_git_counts_what_the_tree_has_drifted_by() {
 /// Reads HEAD of the fixture, so no test depends on which branch name this
 /// machine's `git init` chose.
 fn head_id(fx: &Fixture) -> String {
-    let out = fx.repo.run(&["rev-parse", "HEAD"], None).expect("rev-parse");
+    let out = fx
+        .repo
+        .run(&["rev-parse", "HEAD"], None)
+        .expect("rev-parse");
     assert!(out.ok(), "{}", first_line(&out.stderr));
-    String::from_utf8_lossy(&out.stdout).trim().to_ascii_lowercase()
+    String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .to_ascii_lowercase()
 }
 
 /// A workspace that is not itself a repository, with folders below it: two
@@ -1719,4 +1800,154 @@ fn single_repo() -> Option<tempfile::TempDir> {
     let dir = scratch();
     run_git_in(&dir.path().to_string_lossy(), &["init", "--quiet"]);
     Some(dir)
+}
+
+/// The transport is injectable, so the deadline's kill path is reachable with
+/// no repository and nothing installed: a live child past its deadline comes
+/// back stopped, and being stopped is not an answer the work gave.
+#[test]
+fn the_deadline_stops_a_live_child() {
+    let program: &str = if cfg!(windows) { "ping" } else { "sleep" };
+    let args: Vec<String> = if cfg!(windows) {
+        ["-n", "30", "127.0.0.1"]
+            .iter()
+            .map(|a| (*a).to_owned())
+            .collect()
+    } else {
+        vec!["30".to_owned()]
+    };
+    let started = Instant::now();
+    let out = super::run::spawn(
+        program,
+        "",
+        &args,
+        &[],
+        Some(started + Duration::from_millis(300)),
+    )
+    .expect("the OS utility starts");
+    assert!(out.stopped, "the deadline stopped it: {out:?}");
+    assert!(!out.ok());
+    assert!(
+        started.elapsed() < Duration::from_secs(15),
+        "killed, not waited out: {:?}",
+        started.elapsed()
+    );
+}
+
+/// "git is not installed" and "git refused" are different identities: a program
+/// that never started has no output to classify, so only the spawn failure's own
+/// class travels, and it is the unavailable one.
+#[test]
+fn a_program_that_never_started_is_unavailable() {
+    let err = super::run::spawn("reasonix-no-such-program-xyz", "", &[], &[], None)
+        .expect_err("nothing bears that name");
+    let git_err = GitError::from(err);
+    assert!(matches!(git_err, GitError::Unavailable(_)), "{git_err:?}");
+    assert_eq!(absence_of(&git_err).0, Some(Absence::Unavailable));
+}
+
+/// A linked worktree is its own checkout over one object store: it opens with
+/// its own git dir and the shared common dir, and the parent's branch list
+/// marks the held branch with the work tree that blocks a checkout of it.
+#[test]
+fn a_live_git_opens_a_linked_worktree_over_the_shared_store() {
+    let Some(fx) = Fixture::new(&[]) else {
+        eprintln!("skipping: git is not installed");
+        return;
+    };
+    run_git_in(
+        &fx.root,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            "side",
+            "linked-wt",
+            "HEAD",
+        ],
+    );
+    let link = std::path::Path::new(&fx.root).join("linked-wt");
+    let repo = Repo::open(&link, None).expect("the linked work tree opens");
+    assert!(repo.valid());
+    assert_eq!(
+        repo.common_dir, fx.repo.common_dir,
+        "one object store, two checkouts"
+    );
+    assert_ne!(repo.git_dir, fx.repo.git_dir);
+    let (info, ok) = identity(&repo, None);
+    assert!(ok && !info.detached && info.branch == "side", "{info:?}");
+    let (list, _) = branches(&fx.repo, None).expect("the parent lists its refs");
+    let side = list
+        .iter()
+        .find(|b| b.name == "side")
+        .expect("side is local");
+    assert!(
+        !side.worktree.is_empty(),
+        "a held branch names its tree: {side:?}"
+    );
+}
+
+/// A detached HEAD names itself by the short SHA, marks no branch current, and
+/// still answers the drift counts for the commit it checked out.
+#[test]
+fn a_live_git_names_a_detached_head_by_short_sha() {
+    let Some(fx) = Fixture::new(&[]) else {
+        eprintln!("skipping: git is not installed");
+        return;
+    };
+    run_git_in(&fx.root, &["checkout", "--detach", "--quiet"]);
+    let head = head_id(&fx);
+    let (info, ok) = identity(&fx.repo, None);
+    assert!(ok, "a detached tree is still a repository");
+    assert!(info.detached, "{info:?}");
+    assert!(
+        !info.branch.is_empty() && head.starts_with(&info.branch),
+        "{info:?} vs {head}"
+    );
+    let (list, _) = branches(&fx.repo, None).expect("refs read");
+    assert!(
+        list.iter().all(|b| !b.current),
+        "detached marks no branch: {list:?}"
+    );
+    let (sum, sum_ok) = summary(&fx.repo, None);
+    assert!(
+        sum_ok && sum.added == 0 && sum.removed == 0 && sum.untracked == 0,
+        "{sum:?}"
+    );
+    assert_eq!(sum.branch, info.branch);
+}
+
+/// A repository with no commits has no HEAD to measure against: its files are
+/// untracked with their own line counts, the branch still names the unborn ref,
+/// and every well-formed commit id is "no such commit", never "bad request".
+#[test]
+fn a_live_git_reads_a_repository_with_no_commits() {
+    let Some(()) = with_repo(&[], &[("fresh.txt", "a\nb\n")], |root| {
+        let repo = Repo::open(std::path::Path::new(root), None).expect("git answered");
+        let (changes, ok) = status(&repo, None).expect("the tree answered");
+        assert!(ok);
+        assert!(
+            changes
+                .iter()
+                // Go's convention, kept: the newline count plus one, so a
+                // newline-terminated file counts its closing line too.
+                .any(|c| c.path == "fresh.txt" && c.status == "??" && c.insertions == Some(3)),
+            "{changes:?}"
+        );
+        let (info, id_ok) = identity(&repo, None);
+        assert!(
+            id_ok && !info.detached && !info.branch.is_empty(),
+            "{info:?}"
+        );
+        assert_eq!(
+            commit_files(&repo, "0123456789a", None).unwrap_err(),
+            CommitError::NoSuchCommit
+        );
+        let (text, _) = diff(&repo, "fresh.txt", None).expect("no HEAD needed for the diff");
+        assert!(text.contains("+a"), "{text}");
+    }) else {
+        eprintln!("skipping: git is not installed");
+        return;
+    };
 }
