@@ -235,7 +235,7 @@ Sources: `internal/state/usagecatalog/{catalog,costview,roots,rebuild,inspect,un
 
 - `SchemaVersion = 8` ("Version 8 adds the reason a row was unpriced; opening it reindexes the daily files, so an older projection's rows regain their reason from the source"). A version bump **retires** the old file rather than migrating it: every column is replayable from the JSONL.
 - `DefaultPath() = <CacheDir>/usage-catalog/v8.sqlite` (v%d of SchemaVersion); empty CacheDir → memory.
-- `retireOlderProjections` (on every disk Open): deletes every `v*.sqlite` in the directory except the current name and its `-wal`/`-shm` siblings (`strings.HasPrefix(name, keep+"-")`). Docs/BILLING.md: "A build older than this one uses its own v5.sqlite and, on start, removes the files of versions it does not open.
+- `retireOlderProjections` (on every disk Open): deletes every `v*.sqlite` in the directory except the current name and its `-wal`/`-shm` siblings (`strings.HasPrefix(name, keep+"-")`). docs/BILLING.md: "A build older than this one uses its own v5.sqlite and, on start, removes the files of versions it does not open.
 - Alternating between builds therefore rebuilds the cache each time."
 - Open options: `{MemoryName: "usage-catalog", MaxOpenConns: 4}`; queue capacity 1024.
 
