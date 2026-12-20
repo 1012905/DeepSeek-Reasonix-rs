@@ -87,8 +87,8 @@ jobs:
               # request run that worker's own suite instead of passing on nothing.
               if echo "$files" | grep -qE '^(workers/remote/|\.github/workflows/(ci|deploy-remote)\.yml)'; then remote=true; fi
               # The crash worker is the second suite a push can actually run: no Rust leg
-              # compiles TypeScript, and its deploy workflow is workflow_dispatch-only. Its
-              # typecheck is red on main, so the leg below runs the suite without it.
+              # compiles TypeScript, and its deploy workflow is workflow_dispatch-only, so
+              # the leg below is the only runner its typecheck and suite have on a push.
               if echo "$files" | grep -qE '^(workers/crash-report/|\.github/workflows/(ci|deploy-crash-worker)\.yml)'; then crash=true; fi
               # The accounts worker installs from its committed lockfile since #502, and
               # nothing runs its suite today: this leg is what a pull request confined to
@@ -181,16 +181,16 @@ jobs:
   # CLOUDFLARE_API_TOKEN, so its `npm test` step has never executed on a push. The
   # package's own lockfile and its own node_modules/.bin drive it, asserted before use,
   # so a failed install cannot fall back to a vitest the runner image provides. Its
-  # `typecheck` is deliberately not wired: on main the lockfile ships no @types/node
-  # while src/registry/lib/validation.test.ts imports `node:fs` and `import.meta.url`,
-  # so a typecheck step would be a permanently red leg rather than a guard.
+  # `typecheck` is the command that deploy workflow's Validate step runs, wired here so
+  # the compiler gates a pull request rather than only a manual deploy; it sits after
+  # the suite, so a type error never hides which test failed.
   crash-worker:
     needs: changes
     # Gated on an explicit 'false' so a failed or output-less `changes` job still
     # runs the suite, as every other gate in this workflow does.
     if: always() && (github.event_name != 'pull_request' || needs.changes.outputs.crash != 'false')
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 5
     permissions:
       contents: read
     defaults:
@@ -211,6 +211,7 @@ jobs:
           # npm run puts node_modules/.bin first on PATH, so a missing local binary
           # is what would silently resolve a globally installed vitest instead.
           test -x node_modules/.bin/vitest
+          test -x node_modules/.bin/tsc
       - name: Assert the pinned versions the suite will run on
         run: |
           set -euo pipefail
@@ -228,6 +229,8 @@ jobs:
           }'
       - name: Suite
         run: npm test
+      - name: Typecheck
+        run: npm run typecheck
 
   # The accounts worker's D1 users and auth suite. Nothing else runs it: the Rust legs
   # never compile TypeScript, and deploy-accounts-worker.yml — the only other job that
