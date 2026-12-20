@@ -138,7 +138,7 @@ Go/Rust 内核本波次零改动（用户指令：无需更改的 Go 不动，�
   新增 `ui/e2e/filesBar.interaction.test.ts`（2 测试，真实挂载 App 证明两条）。Vue 无
   React 的 `roomGaveUp("scene")` 第三副作用（该子系统 Vue 不存在），只实现基准有的两条。
 - **B4（kind 门 done，type-witness 对等记录待办）**：纠正旧记录——HEAD 的
-  `wire.parity.test.ts` 测的是 `./wire` ↔ `core/crates/contract/src/eventwire_manifest.json`
+  `wire.parity.test.ts` 测的是 `./wire` ↔ `Core/crates/contract/src/eventwire_manifest.json`
   （Go 反射权威，67 类型，与 Rust `eventwire_parity.rs` 同源），**非** kernel.ts/HubPort。
   worktree `wire.ts` 已重构（vs HEAD 500+/598−：重命名 ShellExecution→Execution 等、拆兄弟
   文件、删 receipt/recovery/video/workspace/rate/valuation 类型），manifest 仍声明旧名，故
@@ -328,7 +328,7 @@ wire-parity / route-parity）随路径迁移做了必要改动（D17）。
 - **迁移**：`cmd/studio-manifest`（含 `arch.json` 与 gate 测试）；`internal/frontend/serve/testdata/
   trace_readings.json`。
 - **门禁**：wire-parity 镜像常量 → `gui/desktop-tauri/src/port`（表测试绿）；tag parity → Vue
-  `state/session.ts`；route-parity → `gui/desktop-tauri/vite.config.ts`；repolint `stylesDir`/size
+  `state/session.ts`；route-parity → `GUI/desktop-tauri/vite.config.ts`；repolint `stylesDir`/size
   豁免/layer host 更新；baseline 受控 `-update -allow-widen`（+141/−78）。
 - **配置**：`ci.yml` 去 desktop 面；dependabot/labeler/CODEOWNERS/.gitattributes/.gitignore 清理；
   `make studio`→Tauri；`bundle.active=true`（本机 MSI 4.44 MiB + NSIS 2.95 MiB）。
@@ -691,7 +691,7 @@ $ # 目录条目展开为文件后计数
 | A 独有文件 | 处置 |
 |---|---|
 | `desktop/frontend-next/src/ui/SidebarNav.tsx` | 只作 Vue Sidebar 的参考，不复制 |
-| `gui/desktop-tauri/src/port/wire.parity.test.ts` | 测已删的 `port/kernel.ts`，见 B4 |
+| `GUI/desktop-tauri/src/port/wire.parity.test.ts` | 测已删的 `port/kernel.ts`，见 B4 |
 | `gui/desktop-tauri/src/App.vue` | 已被 `ui/App.vue` 取代 |
 | `gui/desktop-tauri/src/stores/kernel.ts` | 已被 `state/*` 取代 |
 | `.github/workflows/v1-maintenance-schedule.yml` | v1 线已退役，无对应物 |

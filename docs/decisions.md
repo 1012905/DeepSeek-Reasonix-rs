@@ -45,7 +45,7 @@ B 只有一条提交 `87bfa14`（M0 骨架），ledger 从 `CLI-004` 起是 `tod
 | A 独有文件 | 处置 |
 |---|---|
 | `desktop/frontend-next/src/ui/SidebarNav.tsx` | 只作 Vue `Sidebar` 的参考，不复制 |
-| `gui/desktop-tauri/src/port/wire.parity.test.ts` | 只看其线缆对等思路，对着新面重写属后续任务（B4） |
+| `GUI/desktop-tauri/src/port/wire.parity.test.ts` | 只看其线缆对等思路，对着新面重写属后续任务（B4） |
 | `gui/desktop-tauri/src/App.vue` | 已被 `ui/App.vue` 取代 |
 | `gui/desktop-tauri/src/stores/kernel.ts` | 已被 `state/*` 取代 |
 | `.github/workflows/v1-maintenance-schedule.yml` | v1 线已退役，不吸收 |
@@ -107,7 +107,7 @@ archive. Do not add `archive/` directories」，与本条要建的归档目录�
 引入 router 会给「当前画哪一屏」造出第二个真相源。Pinia 会与现有 `state/` 模块重复，
 而原项目用的是模块 hook，不是 store 库。
 
-**一处诚实脚注（实测）**：`pinia ^3.0.0` 仍列在 `gui/desktop-tauri/package.json` 的
+**一处诚实脚注（实测）**：`pinia ^3.0.0` 仍列在 `GUI/desktop-tauri/package.json` 的
 dependencies 里，但 `grep -rn pinia src/` 返回空 —— 没有 import、没有 `defineStore`、
 没有调用点。它是死重量，不是第二层状态。删它本是一行清理，但实测被 lock 脱钩挡住
 （`pnpm-lock.yaml` 仍停在 4 依赖时代，重对齐会剪 naive-ui、bump 补丁版，远超删 pinia），
@@ -521,7 +521,7 @@ Rust 和 Go 共存）」。窗口由用户在本机终端验证可打开（B1 �
   - `trace_readings.json` → `internal/frontend/serve/testdata/`（Go 测试从 git 历史恢复）。
 - **门禁跟随（Go 工具必要改动，非内核行为）**：
   - wire-parity 的 TS 镜像常量改指 `gui/desktop-tauri/src/port`；tag parity → `state/session.ts`。
-  - route-parity 读 `gui/desktop-tauri/vite.config.ts`；repolint `stylesDir`/size 豁免/layer host 随迁。
+  - route-parity 读 `GUI/desktop-tauri/vite.config.ts`；repolint `stylesDir`/size 豁免/layer host 随迁。
   - `baseline.json` 一次受控 `-update -allow-widen`（+141/−78：回收 desktop 条目、记录既有 docs
     债务与 Vue 样式表计数）。
   - Go 侧对等测试与 `serve/page.go` 开发回退路径重指 `gui/desktop-tauri`（15 个文件，含注释镜像路径）。

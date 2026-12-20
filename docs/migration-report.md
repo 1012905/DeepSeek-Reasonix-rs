@@ -202,17 +202,17 @@ config 全键面、cutover（B-017）。
 | internal/base/fileutil + paths 的用户配置链 | core/crates/config/src/paths.rs（user_config_path/reasonix_home_dir） | PATHS-005 主体 |
 | internal/state/workspacelist/list.go | core/crates/session/src/workspacelist.rs | done（读侧） |
 | internal/frontend/serve/hub_tree.go（读侧）+ hub.go（findSession/publish 键） | core/crates/session/src/{tree,listing,hub}.rs | done（读侧） |
-| internal/frontend/serve/sessions_list.go + session_content.go（modified） | core/crates/session/src/listing.rs | done（读侧） |
+| internal/frontend/serve/sessions_list.go + session_content.go（modified） | Core/crates/session/src/listing.rs | done（读侧） |
 | internal/frontend/serve/{loopback,host_guard,launch_token,auth}.go | core/crates/serve/src/{gate,auth}.rs | done（裁剪：password/device） |
-| internal/frontend/serve/fail.go + refuse_common.go | core/crates/serve/src/refuse.rs | done |
-| internal/frontend/serve/listen.go | core/crates/serve/src/listen.rs | done |
-| internal/frontend/serve/page.go | core/crates/serve/src/page.rs | done（条件请求未迁） |
+| internal/frontend/serve/fail.go + refuse_common.go | Core/crates/serve/src/refuse.rs | done |
+| internal/frontend/serve/listen.go | Core/crates/serve/src/listen.rs | done |
+| internal/frontend/serve/page.go | Core/crates/serve/src/page.rs | done（条件请求未迁） |
 | internal/frontend/serve/broadcaster.go + eventstream.go | core/crates/serve/src/{broadcaster,eventstream}.rs | done（裁剪：mux/定价边状态） |
-| internal/frontend/serve/serve.go + hub.go（路由面/middleware） | core/crates/serve/src/router.rs | 子集（hub 级 5 路由 + per-runtime 集） |
-| internal/frontend/serve/sessions_list.go（Server 位） | core/crates/serve/src/router.rs::session_routes | done（per-runtime 位） |
-| cmd/reasonix-studio-host/main.go + startup.go + owner.go + launchroot.go | gui/apps/reasonix-studio-host/src/* + core/crates/assembly/src/host.rs | 启动面 done（平台机器未迁） |
+| internal/frontend/serve/serve.go + hub.go（路由面/middleware） | Core/crates/serve/src/router.rs | 子集（hub 级 5 路由 + per-runtime 集） |
+| internal/frontend/serve/sessions_list.go（Server 位） | Core/crates/serve/src/router.rs::session_routes | done（per-runtime 位） |
+| cmd/reasonix-studio-host/main.go + startup.go + owner.go + launchroot.go | GUI/apps/reasonix-studio-host/src/* + Core/crates/assembly/src/host.rs | 启动面 done（平台机器未迁） |
 | internal/platform/instanceid | core/crates/assembly/src/host.rs（instance_id_*） | done（canonicalize 窄化，OPEN_QUESTIONS §8） |
-| internal/contract/config.Load（host 视角） | core/crates/serve/src/boot.rs::load_config | done（审查 M-2 修正后语义对齐） |
+| internal/contract/config.Load（host 视角） | Core/crates/serve/src/boot.rs::load_config | done（审查 M-2 修正后语义对齐） |
 | （未迁移）internal/{model,runtime,tools,safety,ext,platform,frontend/{cli,tui,acp}}、assembly/boot 全量 | core/crates/{provider,agent,tools,safety,ext,platform,tui,acp,assembly}（骨架） | 后续波次（backlog B-007..B-015） |
 
 ## 9. 偏离 idiomatic Rust 或偏离原行为的地方及理由
@@ -353,7 +353,7 @@ MCP bind、target access、peer/settings/elicit 等 trait 锚位随签名留注�
 |---|---|
 | internal/contract/tool/{tool,registry*,replace_prefix,withdrawn,disabled_*,held_mcp}.go | core/crates/tools/src/{abi,registry,withdrawn}.rs + tests/registry_policy.rs |
 | internal/contract/tool/{arguments,shell_execution,refusal,blocked,invoke,provenance,roots,reach,contract}.go | core/crates/tools/src/{arguments,shell,refusal,invoke,provenance,roots}.rs + schema.rs |
-| internal/contract/permrule/permrule.go | core/crates/safety/src/permission/permrule.rs |
+| internal/contract/permrule/permrule.go | Core/crates/safety/src/permission/permrule.rs |
 | internal/safety/permission/{permission,verdict,gate,write_fence,rule_*,subject,session_grant_valid,origin_ctx,policy_options}.go | core/crates/safety/src/permission/{policy,gate,write_fence,decision,session_grant_valid}.rs |
 | internal/safety/permission/{inline_code(→shellsafe),bash_approval 纯 argv 半}.go | core/crates/safety/src/permission/{inline_code,bash}.rs |
 | internal/safety/permission/bash_{approval,decompose,readonly,redirect}.go AST 半 | 锚位：BashAnalysis seam + bash_anchors（8 #[ignore]） |

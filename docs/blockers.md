@@ -58,7 +58,7 @@ reviewed: 2026-12-15
   「窗口能起」≠「波次 1–12 的界面结论已在真实 WebView2 里逐项跑通」；后者仍需一次
   对 HEAD 的 `pnpm host && tauri dev` 实跑才能签收。
 - **另有一条不依赖 Tauri host 的界面验证通道**（同日补齐）：
-  `gui/desktop-tauri/playwright.config.ts` 用 vite dev + MockPort 在真实 Chromium
+  `GUI/desktop-tauri/playwright.config.ts` 用 vite dev + MockPort 在真实 Chromium
   （1440×900）里跑 `e2e/shots/*.shot.ts`，17 个用例全绿（基线按平台分目录）。它证明的是
   「壳在真实浏览器引擎里的绘制与交互」，与 WebView2 仍是两个引擎。
 - **状态**：resolved（2026-12-18，装上包实测），HEAD 构建的 WebView2 逐项复验另计。
@@ -318,8 +318,8 @@ reviewed: 2026-12-15
   - CLI 科目未接：`run`、`tui|chat|code`、`serve|web`、`doctor *`、`plugin *`、`subagent *`、
     `config *`、`setup`、`review`、`trust`、`remote *`、`schedule *`、`sandbox *`、
     `task monitor|tmux` 仍 exit 2；`mcp list|add|remove|import` 已于 2026-12-11 接到配置变更路径。
-  - host-only 路由未挂载：`core/crates/serve/src/reach.rs` 声明 28 条
-    host-only 路由，`core/crates/serve/src/router.rs` 没有对应 handler 的是
+  - host-only 路由未挂载：`Core/crates/serve/src/reach.rs` 声明 28 条
+    host-only 路由，`Core/crates/serve/src/router.rs` 没有对应 handler 的是
     其中 16 条；前端已调用其中 24 条，逐组清单见 `docs/parity/TRIAGE.md` 的
     Next wave 一节。多出的第 28 条 `POST /network` 是本仓库有意为之的分歧
     （Go `host_routes.go:16-44` 只有 27 条），该路由已挂载，见 ROUTE-016/HOST-075。
@@ -352,10 +352,10 @@ reviewed: 2026-12-15
 
 - **证据（2026-12-18，origin/main）**：`Core/crates/session/src/turns.rs:962`
   `dispatch_next_inbox_item` 与 `:1008` `ack_active_inbox_items` 在 `core/crates` 里的调用者只有
-  `core/crates/session/tests/inbox_runner.rs`；`InboxTurnRunner`（`Core/crates/session/src/seams.rs:63`）
+  `Core/crates/session/tests/inbox_runner.rs`；`InboxTurnRunner`（`Core/crates/session/src/seams.rs:63`）
   没有任何生产实现。
   - 入队、清单、编辑、重排、放行、撤回这些动词都挂上了
-    （`core/crates/serve/src/inbox.rs`，计入 `route_census.rs` 的 inbox 族），但一条已排队的后续
+    （`Core/crates/serve/src/inbox.rs`，计入 `route_census.rs` 的 inbox 族），但一条已排队的后续
     永远不会被跑起来：Go 的 `TryEnqueueFollowup` 在没有回合时直接派发。
 - **已有账本**：`docs/parity/LEDGER.md` 的 HOST-053 residual 段已记录同一件事，并且指出
   Go 的 `freezeInboxReferences`（inbox_refs.go:10）也没有 Rust 移植——本构建拒绝编辑一条
@@ -399,7 +399,7 @@ reviewed: 2026-12-15
 ### B21 —— 配对设备可写网络面板：授权表里根本没有 `/network`
 
 - **证据（2026-12-18，origin/main）**：`Core/crates/serve/src/reach.rs:465` `device_refusal` 只拒
-  `host_only_route` 表内的路由，而 `core/crates/serve/src/host_grants.rs` 的 16 条受管路由里没有
+  `host_only_route` 表内的路由，而 `Core/crates/serve/src/host_grants.rs` 的 16 条受管路由里没有
   `/network`；同文件 `:815` 的测试 `the_network_pane_stays_on_the_kernel_mux` 明确断言
   `GET /network` 与 `POST /network` 既不在 HOST_ONLY 也不在 WINDOW 表里。
 - **影响**：持有配对设备令牌的人可以改代理主机、端口与密码，把 provider 流量导向任意主机——
@@ -473,8 +473,8 @@ reviewed: 2026-12-15
 
 - **现象**：Studio 的更新通道原本是仓库里名为 `studio-update-catalog` 的一个 release，
   资产只有两份文档——目录 `latest.json`（客户端的 `CATALOG_URL`，
-  `core/crates/serve/src/updater/manifest.rs`）与回滚索引 `studio-versions.json`
-  （`INDEX_URL`，`core/crates/serve/src/updater/index.rs`）。它没有安装包、没有说明，
+  `Core/crates/serve/src/updater/manifest.rs`）与回滚索引 `studio-versions.json`
+  （`INDEX_URL`，`Core/crates/serve/src/updater/index.rs`）。它没有安装包、没有说明，
   在 release 列表里与一个真实版本无法区分；维护者已把它删除，并要求不再产出这种 release。
   通道改为仓库的孤儿分支 `studio-update`，同一地址形状由 raw 提供。
 - **证据（2026-12-18，本机实测）**：
@@ -564,7 +564,7 @@ reviewed: 2026-12-15
      允许吗？」，猜中就从「拿到即接管」降为「拿到只是一次请求」，静默接管这个原语随之消失。
      这是唯一同时打掉 ≈48 小时与并发放大的一条。
   2. **(b) 把码加宽到 8–9 位**。改动面：`workers/remote/src/pairing.ts` 的 `CODE_PATTERN` 与
-     `PAIR_CODE_SPACE`、客户端镜像 `gui/desktop-tauri/src/port/relay_cloud.ts` 的
+     `PAIR_CODE_SPACE`、客户端镜像 `GUI/desktop-tauri/src/port/relay_cloud.ts` 的
      `PAIR_CODE`（现为六位正则）、i18n 的 `relay.code_placeholder`（现为「六位数字 / Six digits」），
      以及输入与展示位。8 位把兜底下的 50% 推到 ≈200 天。
   3. (a) 与 (b) 可叠加；只做 (b) 而不做 (a)，剩下的仍是静默接管原语，只是更慢。

@@ -19,7 +19,7 @@ sessions_list.go）。Rust 侧：`core/crates/session`（当前 8 行 skeleton�
 - `docs/contracts/session-format.md`（§7 列表/§10 读模型——只读，消费不新写）
 - `docs/profile-session.md`（本文件）、`docs/contract.md`（切片 S2 + 冻结边界 1）
 - `docs/optimization-plan.md`（OPT-006/007/014/018）
-- `core/crates/state/src/lib.rs` 与 `core/crates/state/src/sessionstore/`（**公开读模型 API——
+- `Core/crates/state/src/lib.rs` 与 `Core/crates/state/src/sessionstore/`（**公开读模型 API——
   listing/order/canonical path 是已完成面，复用，不重写**）
 - `core/crates/contract/src/eventwire.rs`（若树事件需要 wire 类型）
 - Go 源：`internal/state/workspacelist/list.go`、`internal/contract/config/storage_roots.go`、

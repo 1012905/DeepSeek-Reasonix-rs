@@ -20,7 +20,7 @@ Go 侧：`internal/frontend/serve` 的门/信封/SSE/监听/页面发现 + 读�
 - `docs/profile-serve.md`（本文件）、`docs/contract.md`（切片 S3 + 冻结边界 2/3/4）
 - `docs/optimization-plan.md`（OPT-001..005/011/012/013/017）
 - `core/crates/contract/src/eventwire.rs`（wire 信封类型——**复用，禁止重新声明**）
-- `core/crates/session/src/lib.rs`（Hub 读侧——由 Agent-Session 同期落盘，签名以
+- `Core/crates/session/src/lib.rs`（Hub 读侧——由 Agent-Session 同期落盘，签名以
   docs/contract.md §4 第 1 条为准）
 - Go 源：`internal/frontend/serve/{loopback,host_guard,launch_token,fail,
   listen,page,broadcaster,eventstream,sessions_list}.go` + `serve.go`（路由注册与
