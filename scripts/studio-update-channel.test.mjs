@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+
+import { tempRootFor } from "./temp-root.mjs";
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const channelScript = path.join(dir, "studio-update-channel.sh");
@@ -315,9 +316,9 @@ esac
  * A channel branch whose committed bytes live in `$COMMIT`, whose public address
  * answers from `$SERVE`, and whose ref exists while `ref` is left true.
  */
-function harness(options = {}) {
+function harness(t, options = {}) {
   const { ref = true, seed = {}, serve = null, env = {}, defaults = false, mutate = null, ...rest } = options;
-  const root = mkdtempSync(path.join(tmpdir(), "studio-channel-"));
+  const root = tempRootFor(t, "studio-channel-");
   const commit = path.join(root, "commit");
   const served = path.join(root, "serve");
   const upload = path.join(root, "upload");
@@ -418,8 +419,8 @@ function stage(setup, bytes = '{"version":"1.0.0-alpha.8"}\n', name = FILE) {
 const shPath = (where) =>
   where.replace(/\\/g, "/").replace(/^([A-Za-z]):/, (match, drive) => `/${drive.toLowerCase()}`);
 
-test("url is the branch address a client is built with", () => {
-  const setup = harness();
+test("url is the branch address a client is built with", (t) => {
+  const setup = harness(t);
   const run = setup.run(["url", FILE]);
   assert.equal(run.status, 0, run.stderr);
   assert.equal(run.stdout.trim(), `${RAW_HOST}/${REPO}/${BRANCH}/${FILE}`);
@@ -427,22 +428,22 @@ test("url is the branch address a client is built with", () => {
   assert.equal(setup.calls(), "");
 });
 
-test("exists reports a readable channel and names an absent one", () => {
-  const readable = harness();
+test("exists reports a readable channel and names an absent one", (t) => {
+  const readable = harness(t);
   assert.equal(readable.run(["exists"]).status, 0, "a channel whose ref answers was reported absent");
   // The probe is the ref endpoint and nothing else: existence is a property of the
   // branch, never of one document's path. `-i` is what makes the answer a status code
   // rather than a sentence, and `--silent` keeps the ref object itself out of the pipe.
   assert.match(readable.calls(), /^gh api -i --silent repos\/\S+\/git\/ref\/heads\/studio-update$/m);
   assert.equal(readable.calls().includes("contents"), false, "the name probe reached for the contents API, not just the ref");
-  const missing = harness({ ref: false });
+  const missing = harness(t, { ref: false });
   const run = missing.run(["exists"]);
   assert.notEqual(run.status, 0, `this run was expected to stop and did not: ${run.stderr}`);
   assert.match(run.stderr, /channel branch studio-update does not exist yet/);
 });
 
-test("a fetch stops on a channel whose ref cannot be read", () => {
-  const setup = harness({ ref: false });
+test("a fetch stops on a channel whose ref cannot be read", (t) => {
+  const setup = harness(t, { ref: false });
   const run = setup.run(["fetch", setup.dest, FILE]);
   assert.equal(run.status, 0, "an absent branch is a channel with nothing on it yet");
   assert.equal(setup.calls().includes("contents"), false, "nothing is read path by path after a ref that is not there");
@@ -459,14 +460,14 @@ test("a fetch stops on a channel whose ref cannot be read", () => {
 // index yet and published a one-row index over the history, dropping its `withdrawn`
 // list, on a run that went green. A ref that answered once and then refused to answer is
 // the ordinary shape of a GitHub outage, so the probes here are ordered, not single.
-test("a ref probe that stops answering is never read as a channel nobody created", () => {
+test("a ref probe that stops answering is never read as a channel nobody created", (t) => {
   for (const [REF_FAIL_WITH, why] of [
     ["500", "the API is down"],
     ["403nf", "the token lost its access, and the body still says Not Found"],
     ["401", "the credentials were revoked"],
     ["down", "the request never reached the API, so there is no status to read"],
   ]) {
-    const setup = harness({ REF_FAIL_ON: "2", REF_FAIL_WITH });
+    const setup = harness(t, { REF_FAIL_ON: "2", REF_FAIL_WITH });
     assert.equal(setup.run(["exists"]).status, 0, `${why}: the first probe answered normally`);
     const run = setup.run(["fetch", setup.dest, FILE]);
     assert.notEqual(run.status, 0, `${why}: a probe that did not answer cannot exit 0`);
@@ -480,11 +481,11 @@ test("a ref probe that stops answering is never read as a channel nobody created
   }
 });
 
-test("a publish whose ref probe went quiet creates nothing and writes nothing", () => {
+test("a publish whose ref probe went quiet creates nothing and writes nothing", (t) => {
   // The same fold on the write side: `branch_exists || create_branch` would cut a branch
   // at an empty tree over a channel that exists but was not answering, and then commit a
   // single document to it.
-  const setup = harness({ REF_FAIL_ON: "1", REF_FAIL_WITH: "500" });
+  const setup = harness(t, { REF_FAIL_ON: "1", REF_FAIL_WITH: "500" });
   const name = stage(setup);
   const run = setup.run(["publish", setup.upload, name]);
   assert.notEqual(run.status, 0, `this run was expected to stop and did not: ${run.stderr}`);
@@ -493,11 +494,11 @@ test("a publish whose ref probe went quiet creates nothing and writes nothing", 
   assert.equal(hits(setup.calls(), REF_POST).length, 0, "no branch is cut over a ref that did not answer");
 });
 
-test("a create whose confirming probe went quiet is not reported as a lost race", () => {
+test("a create whose confirming probe went quiet is not reported as a lost race", (t) => {
   // The POST is refused, and the check that asks whether someone else won it gets no
   // answer. Saying "could not create the channel branch" over an outage would send the
   // operator to the wrong conclusion, so the probe's own error is what the run reports.
-  const setup = harness({ ref: false, LOSE_RACE: "1", REF_FAIL_ON: "2", REF_FAIL_WITH: "500" });
+  const setup = harness(t, { ref: false, LOSE_RACE: "1", REF_FAIL_ON: "2", REF_FAIL_WITH: "500" });
   const name = stage(setup);
   const run = setup.run(["publish", setup.upload, name]);
   assert.notEqual(run.status, 0, `this run was expected to stop and did not: ${run.stderr}`);
@@ -505,28 +506,28 @@ test("a create whose confirming probe went quiet is not reported as a lost race"
   assert.doesNotMatch(run.stderr, /could not create the channel branch/);
 });
 
-test("fetch brings down the committed bytes of a path that exists", () => {
+test("fetch brings down the committed bytes of a path that exists", (t) => {
   const body = '{"version":"1.0.0-alpha.7"}\n';
-  const setup = harness({ seed: { [FILE]: body } });
+  const setup = harness(t, { seed: { [FILE]: body } });
   const run = setup.run(["fetch", setup.dest, FILE]);
   assert.equal(run.status, 0, run.stderr);
   assert.equal(readFileSync(path.join(setup.dest, FILE), "utf8"), body);
 });
 
-test("a path the branch has never carried is absent, and absent is not an error", () => {
+test("a path the branch has never carried is absent, and absent is not an error", (t) => {
   // Measured on the real API: a 404 whose body says `Not Found` is this exact case — a
   // path with no committed bytes on a ref that reads fine. The first run of a channel
   // depends on reading it that way.
-  const setup = harness({ seed: {} });
+  const setup = harness(t, { seed: {} });
   const run = setup.run(["fetch", setup.dest, FILE]);
   assert.equal(run.status, 0, run.stderr);
   assert.equal(existsSync(path.join(setup.dest, FILE)), false, "a path the branch has never carried was written to the destination anyway");
   assert.match(setup.calls(), /contents\/latest\.json\?ref=studio-update/);
 });
 
-test("a contents read that fails outright is a broken pipeline, never an absent file", () => {
+test("a contents read that fails outright is a broken pipeline, never an absent file", (t) => {
   for (const FAIL of ["sha", "ref"]) {
-    const setup = harness({ FAIL });
+    const setup = harness(t, { FAIL });
     const run = setup.run(["fetch", setup.dest, FILE]);
     assert.notEqual(run.status, 0, FAIL);
     assert.match(run.stderr, /::error::/, FAIL);
@@ -545,13 +546,13 @@ test("a contents read that fails outright is a broken pipeline, never an absent 
 // a 403 for a token that lost its access to the repository, an error page from a proxy on
 // the way to a 5xx, a request that never got a response. Absence is read off the status
 // line the API sent, and a status that is not 404 has no meaning here.
-test("the words Not Found under a status that is not 404 do not mean an absent path", () => {
+test("the words Not Found under a status that is not 404 do not mean an absent path", (t) => {
   for (const [FAIL, why] of [
     ["403nf", "a 403 whose message is Not Found, which is what a token that lost access looks like"],
     ["500nf", "a 500 whose body is not GitHub's at all"],
     ["down", "a request that never reached the API, so it carries no status"],
   ]) {
-    const setup = harness({ seed: { [FILE]: '{"version":"1.0.0-alpha.7"}\n' }, FAIL });
+    const setup = harness(t, { seed: { [FILE]: '{"version":"1.0.0-alpha.7"}\n' }, FAIL });
     const run = setup.run(["fetch", setup.dest, FILE]);
     assert.notEqual(run.status, 0, `${why}: an unreadable token cannot fall through`);
     assert.match(run.stderr, /::error::could not read latest\.json from the studio-update branch/, why);
@@ -564,43 +565,43 @@ test("the words Not Found under a status that is not 404 do not mean an absent p
   }
 });
 
-test("the classification of a failed read is asked of the API, not read out of prose", () => {
+test("the classification of a failed read is asked of the API, not read out of prose", (t) => {
   // Only a 404 for this exact path is an absent document, and proving that needs the
   // second request to be visible in the log: a run that decided absence from the first
   // response's wording never asked what the status was.
-  const setup = harness({ seed: { [FILE]: '{"version":"1.0.0-alpha.7"}\n' }, FAIL: "403nf" });
+  const setup = harness(t, { seed: { [FILE]: '{"version":"1.0.0-alpha.7"}\n' }, FAIL: "403nf" });
   const run = setup.run(["fetch", setup.dest, FILE]);
   assert.notEqual(run.status, 0, run.stderr);
   const asked = hits(setup.calls(), /gh api -i repos\/[^ ]*\/contents\/latest\.json\?ref=studio-update/);
   assert.equal(asked.length, 1, "the failed token read was never classified by its status line");
 });
 
-test("a 404 whose body names the missing ref is still the ref, not the path", () => {
+test("a 404 whose body names the missing ref is still the ref, not the path", (t) => {
   // The distinction predates the status-line read and is load-bearing: GitHub answers a
   // contents read of a ref that does not exist with `No commit found for the ref`, under
   // the same 404 an absent path uses. Both are 404, so the message is the only thing that
   // separates them, and reading the second as the first republishes over a branch the run
   // cannot actually see.
-  const setup = harness({ FAIL: "ref" });
+  const setup = harness(t, { FAIL: "ref" });
   const run = setup.run(["fetch", setup.dest, FILE]);
   assert.notEqual(run.status, 0, `this run was expected to stop and did not: ${run.stderr}`);
   assert.match(run.stderr, /the studio-update branch has no commit to read latest\.json from/);
   assert.doesNotMatch(run.stderr, /could not read latest\.json/, "the outage wording is not what a gone ref means");
 });
 
-test("a fetch whose body will not come down fails instead of skipping the file", () => {
-  const setup = harness({ seed: { [FILE]: "{}\n" }, FAIL: "body" });
+test("a fetch whose body will not come down fails instead of skipping the file", (t) => {
+  const setup = harness(t, { seed: { [FILE]: "{}\n" }, FAIL: "body" });
   const run = setup.run(["fetch", setup.dest, FILE]);
   assert.notEqual(run.status, 0, `this run was expected to stop and did not: ${run.stderr}`);
   assert.match(run.stderr, /latest\.json is committed on studio-update but could not be downloaded/);
 });
 
-test("the first publish cuts the channel at git's empty tree, with no trees request", () => {
+test("the first publish cuts the channel at git's empty tree, with no trees request", (t) => {
   // The defect this file exists for: `POST git/trees` with `{"tree":[]}` is refused
   // (422 "Invalid tree info", measured), so a branch cut that way never happens and
   // the first publish of a repository dies on its own wording. The root commit is
   // built from the empty tree object directly.
-  const setup = harness({ ref: false });
+  const setup = harness(t, { ref: false });
   const name = stage(setup);
   const run = setup.run(["publish", setup.upload, name]);
   assert.equal(run.status, 0, run.stderr);
@@ -618,8 +619,8 @@ test("the first publish cuts the channel at git's empty tree, with no trees requ
   assert.equal(setup.committed(), readFileSync(path.join(setup.upload, name), "utf8"));
 });
 
-test("a root commit the API refuses stops the publish before any ref is posted", () => {
-  const setup = harness({ ref: false, FAIL_COMMITS: "1" });
+test("a root commit the API refuses stops the publish before any ref is posted", (t) => {
+  const setup = harness(t, { ref: false, FAIL_COMMITS: "1" });
   const name = stage(setup);
   const run = setup.run(["publish", setup.upload, name]);
   assert.notEqual(run.status, 0, `this run was expected to stop and did not: ${run.stderr}`);
@@ -629,8 +630,8 @@ test("a root commit the API refuses stops the publish before any ref is posted",
   assert.equal(hits(setup.calls(), PUT()).length, 0, `a refused create wrote a document anyway: ${setup.calls()}`);
 });
 
-test("a refused ref POST that left a readable branch is the race it claims to be", () => {
-  const setup = harness({ ref: false, LOSE_RACE: "1" });
+test("a refused ref POST that left a readable branch is the race it claims to be", (t) => {
+  const setup = harness(t, { ref: false, LOSE_RACE: "1" });
   const name = stage(setup);
   const run = setup.run(["publish", setup.upload, name]);
   assert.equal(run.status, 0, run.stderr);
@@ -638,16 +639,16 @@ test("a refused ref POST that left a readable branch is the race it claims to be
   assert.equal(setup.committed(), readFileSync(path.join(setup.upload, name), "utf8"));
 });
 
-test("a ref POST that leaves nothing readable is still a failure", () => {
-  const setup = harness({ ref: false, FAIL_REFS: "1" });
+test("a ref POST that leaves nothing readable is still a failure", (t) => {
+  const setup = harness(t, { ref: false, FAIL_REFS: "1" });
   const name = stage(setup);
   const run = setup.run(["publish", setup.upload, name]);
   assert.notEqual(run.status, 0, `this run was expected to stop and did not: ${run.stderr}`);
   assert.match(run.stderr, /could not create the channel branch studio-update/);
 });
 
-test("publish refuses an empty document instead of blanking the channel", () => {
-  const setup = harness();
+test("publish refuses an empty document instead of blanking the channel", (t) => {
+  const setup = harness(t);
   writeFileSync(path.join(setup.upload, FILE), "");
   const run = setup.run(["publish", setup.upload, FILE]);
   assert.notEqual(run.status, 0, `this run was expected to stop and did not: ${run.stderr}`);
@@ -655,9 +656,9 @@ test("publish refuses an empty document instead of blanking the channel", () => 
   assert.equal(hits(setup.calls(), PUT()).length, 0, `an empty document reached the channel: ${setup.calls()}`);
 });
 
-test("publish does not commit bytes the branch already carries", () => {
+test("publish does not commit bytes the branch already carries", (t) => {
   const body = '{"version":"1.0.0-alpha.7"}\n';
-  const setup = harness({ seed: { [FILE]: body } });
+  const setup = harness(t, { seed: { [FILE]: body } });
   writeFileSync(path.join(setup.upload, FILE), body);
   const run = setup.run(["publish", setup.upload, FILE]);
   assert.equal(run.status, 0, run.stderr);
@@ -672,13 +673,13 @@ test("publish does not commit bytes the branch already carries", () => {
 // a GitHub error body ships in place of a package. The steps happen to be ordered so the
 // upload runs first today; that ordering is not a guarantee anyone would think to check,
 // and the files belong in a temporary directory whatever the order.
-test("a publish that fails leaves the directory it published from untouched", () => {
+test("a publish that fails leaves the directory it published from untouched", (t) => {
   for (const [name, options] of [
     ["a PUT the channel refuses", { FAIL_PUT: "1" }],
     ["a token read the API will not answer", { FAIL: "sha" }],
     ["a branch that vanished under a read", { FAIL: "ref" }],
   ]) {
-    const setup = harness(options);
+    const setup = harness(t, options);
     const staged = stage(setup);
     const run = setup.run(["publish", setup.upload, staged]);
     assert.notEqual(run.status, 0, name);
@@ -688,19 +689,19 @@ test("a publish that fails leaves the directory it published from untouched", ()
   }
 });
 
-test("a publish that succeeds leaves the directory it published from untouched too", () => {
-  const setup = harness();
+test("a publish that succeeds leaves the directory it published from untouched too", (t) => {
+  const setup = harness(t);
   const name = stage(setup);
   const run = setup.run(["publish", setup.upload, name]);
   assert.equal(run.status, 0, run.stderr);
   assert.deepEqual(setup.staged(), [FILE], `publish left something other than the document staged: ${setup.staged()}`);
 });
 
-test("a stale write token is re-read and the write lands on the retry", () => {
+test("a stale write token is re-read and the write lands on the retry", (t) => {
   // Another writer commits between our read and our PUT, so the first write is
   // refused; the retry has to start from the token the API returns now — the read the
   // command-substitution shape made impossible to trust.
-  const setup = harness({ seed: { [FILE]: '{"a":1}\n' }, CONCURRENT: "1" });
+  const setup = harness(t, { seed: { [FILE]: '{"a":1}\n' }, CONCURRENT: "1" });
   const body = '{"version":"1.0.0-alpha.8"}\n';
   writeFileSync(path.join(setup.upload, FILE), body);
   const run = setup.run(["publish", setup.upload, FILE]);
@@ -715,8 +716,8 @@ test("a stale write token is re-read and the write lands on the retry", () => {
   );
 });
 
-test("a write the channel never accepts is reported as a refusal after the retries", () => {
-  const setup = harness({ FAIL_PUT: "1" });
+test("a write the channel never accepts is reported as a refusal after the retries", (t) => {
+  const setup = harness(t, { FAIL_PUT: "1" });
   const name = stage(setup);
   const run = setup.run(["publish", setup.upload, name]);
   assert.notEqual(run.status, 0, `this run was expected to stop and did not: ${run.stderr}`);
@@ -725,9 +726,9 @@ test("a write the channel never accepts is reported as a refusal after the retri
   assert.doesNotMatch(run.stderr, /could not read latest\.json/);
 });
 
-test("verify asks the address a client asks, and reads the headers that decide the wait", () => {
+test("verify asks the address a client asks, and reads the headers that decide the wait", (t) => {
   const body = '{"version":"1.0.0-alpha.7"}\n';
-  const setup = harness({ seed: { [FILE]: body } });
+  const setup = harness(t, { seed: { [FILE]: body } });
   writeFileSync(path.join(setup.upload, FILE), body);
   const run = setup.run(["verify", FILE, path.join(setup.upload, FILE)]);
   assert.equal(run.status, 0, run.stderr);
@@ -746,8 +747,8 @@ test("verify asks the address a client asks, and reads the headers that decide t
   assert.deepEqual(setup.waits(), [], "a document that matched on the first probe still waited");
 });
 
-test("verify fails when the published bytes are not the bytes served", () => {
-  const setup = harness({ seed: { [FILE]: '{"version":"1.0.0-alpha.6"}\n' } });
+test("verify fails when the published bytes are not the bytes served", (t) => {
+  const setup = harness(t, { seed: { [FILE]: '{"version":"1.0.0-alpha.6"}\n' } });
   const name = stage(setup);
   const run = setup.run(["verify", name, path.join(setup.upload, name)]);
   assert.notEqual(run.status, 0, `this run was expected to stop and did not: ${run.stderr}`);
@@ -762,8 +763,8 @@ test("verify fails when the published bytes are not the bytes served", () => {
   assert.equal(hits(setup.calls(), /curl /).length, 2, `a read that never answers did not use its whole allowance: ${setup.calls()}`);
 });
 
-test("verify fails when the address serves nothing at all", () => {
-  const setup = harness({ seed: {}, serve: {} });
+test("verify fails when the address serves nothing at all", (t) => {
+  const setup = harness(t, { seed: {}, serve: {} });
   const name = stage(setup);
   const run = setup.run(["verify", name, path.join(setup.upload, name)]);
   assert.notEqual(run.status, 0, `this run was expected to stop and did not: ${run.stderr}`);
@@ -777,8 +778,8 @@ test("verify fails when the address serves nothing at all", () => {
 // A probe that cannot be completed at all is a third case, and it used to be indistinguishable
 // from a mismatch. It is not: an address that never answers is a transport failure, and saying
 // so is what stops an operator reading a network fault as a channel that holds the wrong file.
-test("an address that never answers is reported apart from one that answers wrongly", () => {
-  const setup = harness({ seed: { [FILE]: '{"a":1}\n' }, SERVE_DOWN: "1" });
+test("an address that never answers is reported apart from one that answers wrongly", (t) => {
+  const setup = harness(t, { seed: { [FILE]: '{"a":1}\n' }, SERVE_DOWN: "1" });
   const name = stage(setup);
   const run = setup.run(["verify", name, path.join(setup.upload, name)]);
   assert.notEqual(run.status, 0, `this run was expected to stop and did not: ${run.stderr}`);
@@ -800,7 +801,7 @@ test("an address that never answers is reported apart from one that answers wron
 const RAW_MAX_AGE = 300;
 const OBSERVED_LAG = 248;
 
-test("verify runs the retry budget the transport ships with", () => {
+test("verify runs the retry budget the transport ships with", (t) => {
   const declared = (knob) => {
     const found = readFileSync(channelScript, "utf8").match(new RegExp(`${knob}:-(\\d+)\\}`));
     assert.ok(found, `${knob} is no longer defaulted by a numeric fallback in one assignment`);
@@ -833,7 +834,7 @@ test("verify runs the retry budget the transport ships with", () => {
 
   // The address lags and then catches up with the committed bytes, which is the ordinary
   // shape of a read taken moments after a contents-API write.
-  const late = harness({
+  const late = harness(t, {
     seed: { [FILE]: '{"version":"1.0.0-alpha.8"}\n' },
     serve: { [FILE]: '{"version":"1.0.0-alpha.6"}\n' },
     SERVE_LATE: "3",
@@ -853,7 +854,7 @@ test("verify runs the retry budget the transport ships with", () => {
   // The exhaustion is the declared ceiling spent at the floor, and the retry cap is what stops it
   // here: a loop that kept the same exit code but stopped asking twice, or asked twice back to
   // back, fails here rather than on the next release's timing.
-  const stale = harness({ seed: {}, serve: {}, defaults: true });
+  const stale = harness(t, { seed: {}, serve: {}, defaults: true });
   const missing = stage(stale);
   const never = stale.run(["verify", missing, path.join(stale.upload, missing)]);
   assert.notEqual(never.status, 0, `this run was expected to stop and did not: ${never.stderr}`);
@@ -867,7 +868,7 @@ test("verify runs the retry budget the transport ships with", () => {
 
   // An allowance of one is a legitimate drill against a mirror, so it is not refused — but a
   // release that runs it silently has no propagation allowance left, and says so.
-  const once = harness({ seed: {}, serve: {}, defaults: true, CHANNEL_VERIFY_TRIES: "1" });
+  const once = harness(t, { seed: {}, serve: {}, defaults: true, CHANNEL_VERIFY_TRIES: "1" });
   const collapsed = stage(once);
   const single = once.run(["verify", collapsed, path.join(once.upload, collapsed)]);
   assert.notEqual(single.status, 0, `this run was expected to stop and did not: ${single.stderr}`);
@@ -878,15 +879,15 @@ test("verify runs the retry budget the transport ships with", () => {
     /::warning::CHANNEL_VERIFY_TRIES=1/,
     "a single-probe allowance reaches a release without being named",
   );
-  const full = harness({ seed: {}, serve: {}, defaults: true });
+  const full = harness(t, { seed: {}, serve: {}, defaults: true });
   assert.doesNotMatch(full.run(["verify", stage(full), path.join(full.upload, FILE)]).stderr, /::warning::CHANNEL_VERIFY_TRIES/);
 });
 
 // A budget that is a number rather than an allowance is the release-blocking shape of this bug.
 // The ceiling is what a stale entry is argued with, so a shipped default under the advertised
 // max-age is named out loud, on every read, rather than discovered when a release goes red.
-test("a read-back allowance shorter than the advertised freshness is named", () => {
-  const short = harness({ seed: {}, serve: {}, CHANNEL_VERIFY_TRIES: "3", CHANNEL_VERIFY_WAIT: "1", CHANNEL_VERIFY_MAX_WAIT: "2" });
+test("a read-back allowance shorter than the advertised freshness is named", (t) => {
+  const short = harness(t, { seed: {}, serve: {}, CHANNEL_VERIFY_TRIES: "3", CHANNEL_VERIFY_WAIT: "1", CHANNEL_VERIFY_MAX_WAIT: "2" });
   const name = stage(short);
   const run = short.run(["verify", name, path.join(short.upload, name)]);
   assert.notEqual(run.status, 0, "the channel is still not read back");
@@ -895,7 +896,7 @@ test("a read-back allowance shorter than the advertised freshness is named", () 
     /::warning::the channel read-back allows \d+s, under the 300s raw\.githubusercontent\.com advertises/,
   );
   // The shipped defaults do not warn, because they cover it.
-  const shipped = harness({ seed: {}, serve: {}, defaults: true });
+  const shipped = harness(t, { seed: {}, serve: {}, defaults: true });
   assert.doesNotMatch(shipped.run(["verify", stage(shipped), path.join(shipped.upload, FILE)]).stderr, /under the 300s/);
 });
 
@@ -903,9 +904,9 @@ test("a read-back allowance shorter than the advertised freshness is named", () 
 // advertised, not a constant this repository hopes for. A different TTL must produce a
 // different sleep, and `Age` must shorten it, or the loop is not adaptive and the comment in the
 // transport is the one that lies.
-test("the wait is the freshness the response advertises, not a fixed sleep", () => {
+test("the wait is the freshness the response advertises, not a fixed sleep", (t) => {
   const staleWaits = (extra) => {
-    const setup = harness({
+    const setup = harness(t, {
       seed: { [FILE]: '{"version":"1.0.0-alpha.8"}\n' },
       serve: { [FILE]: '{"version":"1.0.0-alpha.6"}\n' },
       CHANNEL_VERIFY_TRIES: "6",
@@ -940,9 +941,9 @@ test("the wait is the freshness the response advertises, not a fixed sleep", () 
 // the ceiling goes, so the flip lands outside the window and every release on that path reads red
 // against a channel that is fine. Kept a warning rather than a refusal, because the read-back
 // still usually succeeds and a false green is worse than a slow one.
-test("a clamp that bites on an over-long advertisement is said out loud", () => {
+test("a clamp that bites on an over-long advertisement is said out loud", (t) => {
   const stale = (maxAge, ceiling, extra = {}) => {
-    const setup = harness({
+    const setup = harness(t, {
       seed: { [FILE]: '{"version":"1.0.0-alpha.8"}\n' },
       serve: { [FILE]: '{"version":"1.0.0-alpha.6"}\n' },
       CHANNEL_VERIFY_TRIES: "6",
@@ -978,8 +979,8 @@ test("a clamp that bites on an over-long advertisement is said out loud", () => 
 // floor, so a budget expressed as a probe count expires long before the 300s entry it is waiting
 // on: 12 probes at a 5s floor is 55 seconds, and the release goes red while the edge still holds
 // the pre-write body. The wall clock is what has to outlast the entry.
-test("a short advertised freshness does not expire the read budget early", () => {
-  const setup = harness({
+test("a short advertised freshness does not expire the read budget early", (t) => {
+  const setup = harness(t, {
     seed: { [FILE]: '{"version":"1.0.0-alpha.8"}\n' },
     serve: { [FILE]: '{"version":"1.0.0-alpha.6"}\n' },
     SERVE_MAXAGE: "1",
@@ -997,9 +998,9 @@ test("a short advertised freshness does not expire the read budget early", () =>
 // Two proxies in one chain answer with two `Cache-Control` lines, and the longer advertisement is
 // the one that decides how long the body can stay: reading the last line let the friendliest cache
 // in the path set the schedule.
-test("the longest advertisement across the response's Cache-Control lines is the one waited", () => {
+test("the longest advertisement across the response's Cache-Control lines is the one waited", (t) => {
   const waited = (extra) => {
-    const setup = harness({
+    const setup = harness(t, {
       seed: { [FILE]: '{"version":"1.0.0-alpha.8"}\n' },
       serve: { [FILE]: '{"version":"1.0.0-alpha.6"}\n' },
       CHANNEL_VERIFY_TRIES: "2",
@@ -1022,9 +1023,9 @@ test("the longest advertisement across the response's Cache-Control lines is the
 // channel instead of keeping its own copy of the cache behaviour. They are the same probe
 // `verify` runs, and they share its failure rule: a read that cannot be completed stops the
 // caller, and it is never downgraded to a note.
-test("pull keeps the body the address serves, and only accepts the bytes it was given", () => {
+test("pull keeps the body the address serves, and only accepts the bytes it was given", (t) => {
   const body = '{"version":"1.0.0-alpha.8"}\n';
-  const setup = harness({ seed: { [FILE]: body } });
+  const setup = harness(t, { seed: { [FILE]: body } });
   const address = `${RAW_HOST}/${REPO}/${BRANCH}/${FILE}`;
   const kept = path.join(setup.dest, "fetched.json");
   const dest = shPath(kept);
@@ -1038,8 +1039,8 @@ test("pull keeps the body the address serves, and only accepts the bytes it was 
   assert.match(setup.calls(), /curl -sS --proto =https --max-redirs 0 --max-time \d+ -D \S+ -o \S+ -w %\{http_code\} %\{url_effective\} \S+\?cb=\S+(?=\r?\n)/);
 });
 
-test("pull refuses a body that is not the published one, and names the status it saw", () => {
-  const setup = harness({ seed: { [FILE]: '{"version":"1.0.0-alpha-6-old"}\n' } });
+test("pull refuses a body that is not the published one, and names the status it saw", (t) => {
+  const setup = harness(t, { seed: { [FILE]: '{"version":"1.0.0-alpha-6-old"}\n' } });
   const address = `${RAW_HOST}/${REPO}/${BRANCH}/${FILE}`;
   const dest = shPath(path.join(setup.dest, "fetched.json"));
   const expected = path.join(setup.upload, FILE);
@@ -1053,8 +1054,8 @@ test("pull refuses a body that is not the published one, and names the status it
 // accepts any non-empty 200, which is precisely a stale-but-shape-valid rollback index — a re-run,
 // a concurrent publish, or a `withdrawn` field that moved. A caller cannot be taught the stronger
 // rule by leaving an argument out, so there is no argument to leave out.
-test("pull has no mode that accepts whatever the address happens to serve", () => {
-  const setup = harness({ seed: { [FILE]: '{"schemaVersion":1,"versions":[]}\n' } });
+test("pull has no mode that accepts whatever the address happens to serve", (t) => {
+  const setup = harness(t, { seed: { [FILE]: '{"schemaVersion":1,"versions":[]}\n' } });
   const address = `${RAW_HOST}/${REPO}/${BRANCH}/${FILE}`;
   const kept = path.join(setup.dest, "fetched.json");
   const dest = shPath(kept);
@@ -1076,9 +1077,9 @@ test("pull has no mode that accepts whatever the address happens to serve", () =
 
 // The reason the transport holds the byte rule at all: a body that arrives from somewhere the
 // address guard never looked at is not an answer about this channel.
-test("a redirect is refused rather than followed to another address", () => {
+test("a redirect is refused rather than followed to another address", (t) => {
   const address = `${RAW_HOST}/${REPO}/${BRANCH}/${FILE}`;
-  const hop = harness({
+  const hop = harness(t, {
     seed: { [FILE]: '{"version":"1.0.0-alpha.8"}\n' },
     SERVE_REDIRECT: "301",
     SERVE_LOCATION: "https://other.example/studio-update/latest.json",
@@ -1090,7 +1091,7 @@ test("a redirect is refused rather than followed to another address", () => {
   assert.match(moved.stderr, /answers HTTP 301, which is not the document this run published/);
 
   // The other half: a probe that reports a body while curl says it arrived at some other address.
-  const elsewhere = harness({
+  const elsewhere = harness(t, {
     seed: { [FILE]: '{"version":"1.0.0-alpha.8"}\n' },
     SERVE_EFFECTIVE: `https://mirror.example/${REPO}/${BRANCH}/${FILE}`,
   });
@@ -1104,9 +1105,9 @@ test("a redirect is refused rather than followed to another address", () => {
 // The reason the step kept two failure codes rather than one: an address that answers nothing
 // and an address that answers the wrong thing are different work, and a self-check that blurs
 // them sends the operator to the CDN when the branch is what moved.
-test("pull distinguishes an address that never answered from one that answered otherwise", () => {
+test("pull distinguishes an address that never answered from one that answered otherwise", (t) => {
   const address = `${RAW_HOST}/${REPO}/${BRANCH}/${FILE}`;
-  const down = harness({ seed: { [FILE]: "{}\n" }, SERVE_DOWN: "1" });
+  const down = harness(t, { seed: { [FILE]: "{}\n" }, SERVE_DOWN: "1" });
   const expected = path.join(down.upload, FILE);
   writeFileSync(expected, "{}\n");
   const unreachable = down.run(["pull", address, shPath(path.join(down.dest, "x")), expected]);
@@ -1114,15 +1115,15 @@ test("pull distinguishes an address that never answered from one that answered o
   assert.match(unreachable.stderr, /was asked 2 times and never answered at all/);
 
   // An empty body is not a document, whatever the status said.
-  const blank = harness({ seed: { [FILE]: "" } });
+  const blank = harness(t, { seed: { [FILE]: "" } });
   const empty = blank.run(["pull", address, shPath(path.join(blank.dest, "x")), expected]);
   assert.notEqual(empty.status, 0, `an empty body was accepted as a served document: ${empty.stderr}`);
   assert.match(empty.stderr, /answers HTTP /);
 });
 
-test("absent passes only on a 404 and stops on anything else", () => {
+test("absent passes only on a 404 and stops on anything else", (t) => {
   const legacy = `${RAW_HOST}/${REPO}/${BRANCH}/versions.json`;
-  const gone = harness({ seed: { [FILE]: "{}\n" } });
+  const gone = harness(t, { seed: { [FILE]: "{}\n" } });
   assert.equal(gone.run(["absent", legacy]).status, 0, gone.stderr);
   assert.match(gone.calls(), /curl -sS --proto =https --max-redirs 0 [^\n]*\/versions\.json\?cb=/, "the 404 probe is not cache-busted");
 
@@ -1130,7 +1131,7 @@ test("absent passes only on a 404 and stops on anything else", () => {
     ["a body served under the retired name", { seed: { "versions.json": "{}\n" } }],
     ["an address that never answers", { seed: {}, SERVE_DOWN: "1" }],
   ]) {
-    const setup = harness(options);
+    const setup = harness(t, options);
     const run = setup.run(["absent", `${RAW_HOST}/${REPO}/${BRANCH}/versions.json`]);
     assert.notEqual(run.status, 0, name);
     assert.match(run.stderr, /::error::/, name);
@@ -1146,7 +1147,7 @@ test("absent passes only on a 404 and stops on anything else", () => {
 // string it compares against the address compiled into the client. That is only safe if the
 // address is still this channel's: otherwise the release attests to bytes on some other path,
 // which is the exact failure the host guard at the top of the script refuses for RAW_HOST.
-test("pull and absent refuse an address that is not on the channel branch", () => {
+test("pull and absent refuse an address that is not on the channel branch", (t) => {
   for (const argv of [
     ["pull", `${RAW_HOST}/${REPO}/main/latest.json`, "/tmp/out/x", "expected"],
     ["pull", "https://mirror.example/1012905/DeepSeek-Reasonix-rs/studio-update/latest.json", "/tmp/out/x", "expected"],
@@ -1154,7 +1155,7 @@ test("pull and absent refuse an address that is not on the channel branch", () =
     ["absent", `${RAW_HOST}/${REPO}/main/versions.json`],
     ["absent", `${RAW_HOST}/studio-update/versions.json`],
   ]) {
-    const setup = harness();
+    const setup = harness(t);
     const run = setup.run(argv);
     assert.notEqual(run.status, 0, argv.join(" "));
     assert.match(run.stderr, /is not an address on the studio-update branch/, argv.join(" "));
@@ -1165,8 +1166,8 @@ test("pull and absent refuse an address that is not on the channel branch", () =
 
 // An expected file that is missing or empty cannot be honoured: byte-comparing against nothing
 // would accept any body, which is the weaker rule the release step used to run.
-test("pull refuses an expected file that holds no bytes", () => {
-  const setup = harness({ seed: { [FILE]: "{}\n" } });
+test("pull refuses an expected file that holds no bytes", (t) => {
+  const setup = harness(t, { seed: { [FILE]: "{}\n" } });
   const address = `${RAW_HOST}/${REPO}/${BRANCH}/${FILE}`;
   const missing = path.join(setup.upload, "not-staged.json");
   const run = setup.run(["pull", address, shPath(path.join(setup.dest, "x")), missing]);
@@ -1179,9 +1180,9 @@ test("pull refuses an expected file that holds no bytes", () => {
 // operands are not a threat model — the callers are our own workflows — but a mistyped `-o` must
 // not reach curl as an option, and a bare name must not become a file in whatever directory the
 // step happened to start in.
-test("pull refuses a destination it was not given as a path it controls", () => {
+test("pull refuses a destination it was not given as a path it controls", (t) => {
   const address = `${RAW_HOST}/${REPO}/${BRANCH}/${FILE}`;
-  const setup = harness({ seed: { [FILE]: "{}\n" } });
+  const setup = harness(t, { seed: { [FILE]: "{}\n" } });
   const expected = path.join(setup.upload, FILE);
   writeFileSync(expected, "{}\n");
   for (const [dest, why] of [
@@ -1196,7 +1197,7 @@ test("pull refuses a destination it was not given as a path it controls", () => 
     assert.match(run.stderr, new RegExp(why), dest);
   }
   assert.equal(setup.calls(), "", "a refused destination still reached the network");
-  const also = harness({ seed: { [FILE]: "{}\n" } });
+  const also = harness(t, { seed: { [FILE]: "{}\n" } });
   const badExpected = path.join(also.upload, FILE);
   writeFileSync(badExpected, "{}\n");
   const traversal = also.run(["pull", address, shPath(path.join(also.dest, "x")), "/tmp/../etc/passwd"]);
@@ -1210,7 +1211,7 @@ test("pull refuses a destination it was not given as a path it controls", () => 
 // the way out, so a guard written against a literal `..` lets an off-channel document be attested
 // to as a channel one. The fix is not to decode and re-guess: no channel document has ever needed
 // a percent sign, a second segment, or a leading dot.
-test("an encoded or multi-segment path is never a channel address", () => {
+test("an encoded or multi-segment path is never a channel address", (t) => {
   const root = `${RAW_HOST}/${REPO}/${BRANCH}`;
   for (const argv of [
     ["pull", `${root}/%2e%2e/%2e%2e/main/x.sh`, "/tmp/out/x", "expected"],
@@ -1222,7 +1223,7 @@ test("an encoded or multi-segment path is never a channel address", () => {
     ["absent", `${root}/%2e%2e/main/versions.json`],
     ["absent", `${root}/studio-versions.json/versions.json`],
   ]) {
-    const setup = harness();
+    const setup = harness(t);
     const run = setup.run(argv);
     assert.notEqual(run.status, 0, argv.join(" "));
     assert.match(run.stderr, /is not an address on the studio-update branch/, argv.join(" "));
@@ -1233,8 +1234,8 @@ test("an encoded or multi-segment path is never a channel address", () => {
 // The address is not the only way in: `verify` composes its own from a file name, and an
 // unguarded one turns the read-back into a probe of `../main/x` — attesting to a document the
 // channel does not hold, on the same reasoning the caller-supplied addresses are stopped for.
-test("verify refuses a document name that is not one channel segment", () => {
-  const setup = harness({ seed: { [FILE]: "{}\n" } });
+test("verify refuses a document name that is not one channel segment", (t) => {
+  const setup = harness(t, { seed: { [FILE]: "{}\n" } });
   const local = path.join(setup.upload, FILE);
   writeFileSync(local, "{}\n");
   for (const file of ["../main/x", "../../etc/passwd", "a/b.json", "latest%2e%2ejson", "-x.json", "%2e%2e.json", ""]) {
@@ -1247,9 +1248,9 @@ test("verify refuses a document name that is not one channel segment", () => {
 
 // The same name reaches the contents API path and the destination of a downloaded body, so the
 // writers are held to it too.
-test("publish and fetch refuse a document name that could leave the branch", () => {
+test("publish and fetch refuse a document name that could leave the branch", (t) => {
   for (const mode of ["publish", "fetch"]) {
-    const setup = harness();
+    const setup = harness(t);
     const run = setup.run([mode, setup.upload, "../main/x.json"]);
     assert.notEqual(run.status, 0, mode);
     assert.match(run.stderr, /is not a channel document name/, mode);
@@ -1258,11 +1259,11 @@ test("publish and fetch refuse a document name that could leave the branch", () 
 
 // Every URL and every `repos/$repo/…` API path is composed from this one variable, and the
 // comment at the top of the script claims the coordinates are checked.
-test("a repository that is not an owner/name pair is refused before any request", () => {
+test("a repository that is not an owner/name pair is refused before any request", (t) => {
   for (const GITHUB_REPOSITORY of [
     "onlyname", "a/b/c", "../other/repo", "owner/..", "-x/y", "ow ner/repo", "owner/repo%2f..", "a/", "/b",
   ]) {
-    const setup = harness({ GITHUB_REPOSITORY });
+    const setup = harness(t, { GITHUB_REPOSITORY });
     const run = setup.run(["url", FILE]);
     assert.notEqual(run.status, 0, JSON.stringify(GITHUB_REPOSITORY));
     assert.match(run.stderr, /GITHUB_REPOSITORY is not an owner\/name pair/, JSON.stringify(GITHUB_REPOSITORY));
@@ -1274,11 +1275,11 @@ test("a repository that is not an owner/name pair is refused before any request"
 // to refuse rather than report whatever `result` the shell happened to hold. `CHANNEL_VERIFY_TRIES`
 // is guarded at the top of the script too; this is the same shape asked of the function that uses
 // it, with the operator-facing guard bypassed.
-test("a poll that may not probe refuses instead of returning an unset verdict", () => {
+test("a poll that may not probe refuses instead of returning an unset verdict", (t) => {
   const source = readFileSync(channelScript, "utf8");
   const poll = source.match(/poll_public\(\)\s*\{[\s\S]*?\n\}/);
   assert.ok(poll, "studio-update-channel.sh no longer defines poll_public()");
-  const root = mkdtempSync(path.join(tmpdir(), "studio-poll-"));
+  const root = tempRootFor(t, "studio-poll-");
   const script = path.join(root, "poll.sh");
   writeFileSync(script, [
     "set -euo pipefail",
@@ -1301,12 +1302,12 @@ test("a poll that may not probe refuses instead of returning an unset verdict", 
 // it; a host that is not the one compiled into the client is the other, because then the
 // read-back attests to bytes no installed client will ever ask for. Rejected values are
 // named, and the only thing a rejected value achieves is no request at all.
-test("a branch name that cannot be a git ref is rejected before any request", () => {
+test("a branch name that cannot be a git ref is rejected before any request", (t) => {
   for (const CHANNEL_BRANCH of [
     "studio update", "studio?ref=main", "studio#frag", "studio%20update", "/studio-update", "studio-update/",
     "studio//update", "studio..update", "-x", "refs/heads/studio", "..", "$(id)",
   ]) {
-    const setup = harness({ CHANNEL_BRANCH });
+    const setup = harness(t, { CHANNEL_BRANCH });
     const run = setup.run(["url", FILE]);
     assert.notEqual(run.status, 0, JSON.stringify(CHANNEL_BRANCH));
     assert.match(run.stderr, /::error::CHANNEL_BRANCH is not a usable branch name/, JSON.stringify(CHANNEL_BRANCH));
@@ -1317,18 +1318,18 @@ test("a branch name that cannot be a git ref is rejected before any request", ()
   // dotted name is legal in git, so it is legal here: the rule is the ref's shape, not the
   // document names this script happens to write.
   for (const CHANNEL_BRANCH of [BRANCH, "studio-update-beta", "chore/studio-update", "studio-update.sh"]) {
-    const setup = harness({ CHANNEL_BRANCH });
+    const setup = harness(t, { CHANNEL_BRANCH });
     assert.equal(setup.run(["url", FILE]).status, 0, CHANNEL_BRANCH);
   }
 });
 
-test("a raw host that is not an https host is rejected, naming what was rejected", () => {
+test("a raw host that is not an https host is rejected, naming what was rejected", (t) => {
   for (const RAW_HOST of [
     "http://raw.githubusercontent.com", "https://", "https://raw.githubusercontent.com/", "https://evil.test/path",
     "https://user:pw@evil.test", "https://evil.test:8443", "raw.githubusercontent.com", "https://raw.githubusercontent.com?q=1",
     "https://raw.githubusercontent.com\\..", "",
   ]) {
-    const setup = harness({ RAW_HOST });
+    const setup = harness(t, { RAW_HOST });
     const run = setup.run(["url", FILE]);
     // An empty override is not an override: `${RAW_HOST:-default}` answers with the default.
     if (RAW_HOST === "") {
@@ -1346,18 +1347,18 @@ test("a raw host that is not an https host is rejected, naming what was rejected
 // nothing in this script can tell a mirror from a mistake: `CATALOG_URL` is a `pub const`
 // in the client, so the address being the right one is asserted by the release job, which
 // can compare the two. Here the job is that the run says so out loud.
-test("an override of the channel host is announced rather than swallowed", () => {
-  const setup = harness({ RAW_HOST: "https://mirror.example" });
+test("an override of the channel host is announced rather than swallowed", (t) => {
+  const setup = harness(t, { RAW_HOST: "https://mirror.example" });
   const run = setup.run(["url", FILE]);
   assert.equal(run.status, 0, run.stderr);
   assert.equal(run.stdout.trim(), "https://mirror.example/1012905/DeepSeek-Reasonix-rs/studio-update/latest.json");
   assert.match(run.stderr, /::warning::RAW_HOST overrides the channel host clients are built with: https:\/\/mirror\.example/);
   // No warning when nobody overrode it, because the default is what clients read.
-  const plain = harness({ RAW_HOST: "" });
+  const plain = harness(t, { RAW_HOST: "" });
   assert.doesNotMatch(plain.run(["url", FILE]).stderr, /RAW_HOST overrides/);
 });
 
-test("a retry knob that is not a number is refused before any request", () => {
+test("a retry knob that is not a number is refused before any request", (t) => {
   for (const [env, why] of [
     [{ CHANNEL_VERIFY_TRIES: "yes" }, "a word where a count belongs"],
     [{ CHANNEL_VERIFY_TRIES: "6;rm" }, "a command where a count belongs"],
@@ -1370,7 +1371,7 @@ test("a retry knob that is not a number is refused before any request", () => {
     [{ CHANNEL_VERIFY_WAIT: "-3" }, "a negative wait"],
     [{ CHANNEL_VERIFY_MAX_WAIT: "-3" }, "a negative ceiling"],
   ]) {
-    const setup = harness(env);
+    const setup = harness(t, env);
     const run = setup.run(["exists"]);
     assert.notEqual(run.status, 0, why);
     assert.match(run.stderr, /::error::/, why);
@@ -1381,13 +1382,13 @@ test("a retry knob that is not a number is refused before any request", () => {
 // The ceiling is the number the adaptive wait is clamped to, so a ceiling under the floor makes
 // the clamp a lie: the loop would advertise "wait the TTL, never less than the floor" and then
 // sleep something else entirely. Refused, and both numbers named.
-test("a ceiling below the floor is refused rather than silently clamped", () => {
-  const setup = harness({ CHANNEL_VERIFY_WAIT: "30", CHANNEL_VERIFY_MAX_WAIT: "10" });
+test("a ceiling below the floor is refused rather than silently clamped", (t) => {
+  const setup = harness(t, { CHANNEL_VERIFY_WAIT: "30", CHANNEL_VERIFY_MAX_WAIT: "10" });
   const run = setup.run(["exists"]);
   assert.notEqual(run.status, 0, `a ceiling below the floor was accepted: ${run.stderr}`);
   assert.match(run.stderr, /::error::CHANNEL_VERIFY_MAX_WAIT \(10\) must be at least CHANNEL_VERIFY_WAIT \(30\)/);
   assert.equal(setup.calls(), "", "an inconsistent budget was used anyway");
   // Equal is consistent, and a drill with the ceiling switched off entirely is the shipped
   // shape of every other test in this file.
-  assert.equal(harness({ CHANNEL_VERIFY_WAIT: "30", CHANNEL_VERIFY_MAX_WAIT: "30" }).run(["url", FILE]).status, 0, "a ceiling equal to the floor was refused");
+  assert.equal(harness(t, { CHANNEL_VERIFY_WAIT: "30", CHANNEL_VERIFY_MAX_WAIT: "30" }).run(["url", FILE]).status, 0, "a ceiling equal to the floor was refused");
 });

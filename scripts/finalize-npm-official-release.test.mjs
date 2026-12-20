@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
+import { withTempRoot } from "./temp-root.mjs";
 
 const candidate = "c46e3af1c2732fe2b3dedb0bd47eb39a629357d2";
 
@@ -14,9 +14,18 @@ function run(
   expectedSha = candidate,
   publishedSha = candidate,
   staleReads = 0,
+  options = {},
+) {
+  return withTempRoot("reasonix-npm-alias-test-", (directory) => runIn(directory, expectedSha, publishedSha, staleReads, options));
+}
+
+function runIn(
+  directory,
+  expectedSha = candidate,
+  publishedSha = candidate,
+  staleReads = 0,
   { staging = false, forbidRemoval = false } = {},
 ) {
-  const directory = mkdtempSync(join(tmpdir(), "reasonix-npm-alias-test-"));
   const npm = join(directory, "npm");
   const state = join(directory, "state");
   const writes = join(directory, "writes");
