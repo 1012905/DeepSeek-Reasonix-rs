@@ -499,8 +499,13 @@ fn env_disables_prompts_and_keeps_ssh_usable() {
     assert!(env.iter().any(|e| e == "GIT_TERMINAL_PROMPT=0"));
     assert!(env.iter().any(|e| e == "GIT_OPTIONAL_LOCKS=0"));
     assert!(env.iter().any(|e| e == "GIT_NO_LAZY_FETCH=1"));
+    // Windows stores the path variable's name as `Path`; a name is
+    // case-insensitive there, and the child must carry it either way.
     assert!(
-        env.iter().any(|e| e.starts_with("PATH=")),
+        env.iter().any(|e| {
+            e.split_once('=')
+                .is_some_and(|(name, _)| name.eq_ignore_ascii_case("PATH"))
+        }),
         "git has to be found at all"
     );
 }
@@ -658,7 +663,8 @@ fn repository_programs_names_what_the_repository_runs() {
 }
 
 /// A resolved identity names the git dir, the common dir and the work tree of the
-/// folder asked about, and it survives being checked again.
+/// folder asked about, compared link-resolved so an aliased spelling of the opened
+/// folder stays one identity, and it survives being checked again.
 #[test]
 fn open_resolves_the_repository_identity() {
     let Some(fx) = Fixture::new(&[]) else {
@@ -667,12 +673,8 @@ fn open_resolves_the_repository_identity() {
     };
     let repo = &fx.repo;
     assert!(repo.valid(), "{repo:?}");
-    let same = |a: &str, b: &str| {
-        a.replace('/', "\\")
-            .eq_ignore_ascii_case(&b.replace('/', "\\"))
-    };
     assert!(
-        same(&repo.work_tree, &fx.root) && same(&repo.dir, &fx.root),
+        same_tree(&repo.work_tree, &fx.root) && same_tree(&repo.dir, &fx.root),
         "the work tree is the folder opened: {} vs {}",
         repo.work_tree,
         fx.root
@@ -682,16 +684,16 @@ fn open_resolves_the_repository_identity() {
         "a Win32 device prefix must not reach git or the wire: {}",
         repo.git_dir
     );
-    assert!(same(&repo.git_dir, &format!("{}/.git", fx.root)));
-    assert!(same(&repo.common_dir, &repo.git_dir));
+    assert!(same_tree(&repo.git_dir, &format!("{}/.git", fx.root)));
+    assert!(same_tree(&repo.common_dir, &repo.git_dir));
     repo.clone().verify().expect("a fresh identity verifies");
     // A subdirectory of the work tree is the same repository, and its own
     // directory for relative operands.
     let nested = std::path::Path::new(&fx.root).join("sub");
     std::fs::create_dir(&nested).expect("create sub");
     let from_sub = Repo::open(&nested, None).expect("a subdirectory is in the work tree");
-    assert!(same(&from_sub.work_tree, &fx.root));
-    assert!(same(&from_sub.dir, &nested.to_string_lossy()));
+    assert!(same_tree(&from_sub.work_tree, &fx.root));
+    assert!(same_tree(&from_sub.dir, &nested.to_string_lossy()));
 }
 
 /// A folder outside any work tree has no identity, which is a `false` answer
@@ -744,14 +746,47 @@ fn an_opened_repo_ignores_a_nested_repository_created_later() {
         .run(&["rev-parse", "--show-toplevel"], None)
         .expect("the read runs");
     assert!(out.ok(), "{}", first_line(&out.stderr));
-    let top = String::from_utf8_lossy(&out.stdout)
-        .trim()
-        .replace('/', "\\");
+    let top = String::from_utf8_lossy(&out.stdout).trim().to_owned();
     assert!(
-        top.eq_ignore_ascii_case(&fx.root.replace('/', "\\")),
+        same_tree(&top, &fx.root),
         "the read left the opened repository for a nested one: {top} vs {}",
         fx.root
     );
+}
+
+/// The alias classes the identity comparison met on CI — macOS spells the temp
+/// root `/var` and `/private/var`, Windows as a long and an 8.3 name — as one
+/// fixture-expressible spelling: opening through an alias, then reading through it.
+#[test]
+fn an_aliased_spelling_of_the_root_opens_and_reads_as_one_repository() {
+    let Some(fx) = Fixture::new(&[]) else {
+        eprintln!("skipping: git is not installed");
+        return;
+    };
+    let Some((holder, alias)) = aliased(&fx.root) else {
+        eprintln!("skipping: this filesystem makes no alias for a directory");
+        return;
+    };
+    let repo = Repo::open(std::path::Path::new(&alias), None).expect("the alias opens");
+    assert!(repo.valid(), "{repo:?}");
+    assert!(
+        same_tree(&repo.work_tree, &alias) && same_tree(&repo.dir, &alias),
+        "the work tree is the folder opened through the alias: {} vs {}",
+        repo.work_tree,
+        alias
+    );
+    std::fs::create_dir_all(std::path::Path::new(&fx.root).join("inner").join(".git"))
+        .expect("create nested repository");
+    let out = repo
+        .run(&["rev-parse", "--show-toplevel"], None)
+        .expect("the read runs");
+    assert!(out.ok(), "{}", first_line(&out.stderr));
+    let top = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    assert!(
+        same_tree(&top, &alias),
+        "the read left the opened repository for a nested one: {top} vs {alias}"
+    );
+    drop(holder);
 }
 
 /// The invariant this module exists for: a repository whose configuration names a
@@ -885,6 +920,38 @@ fn scratch() -> tempfile::TempDir {
         .expect("create git test temp dir")
 }
 
+/// One aliased spelling of `target`, hosted in its own temp dir so dropping the
+/// dir drops the alias: a symlink on unix, a junction on Windows (no privilege,
+/// where a dir symlink needs one). `None` when the filesystem cannot make one.
+#[cfg(unix)]
+fn aliased(target: &str) -> Option<(tempfile::TempDir, String)> {
+    let holder = scratch();
+    let link = holder.path().join("alias");
+    std::os::unix::fs::symlink(target, &link).ok()?;
+    Some((holder, link.to_string_lossy().into_owned()))
+}
+
+#[cfg(windows)]
+fn aliased(target: &str) -> Option<(tempfile::TempDir, String)> {
+    let holder = scratch();
+    let link = holder.path().join("alias");
+    let out = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(&link)
+        .arg(target)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some((holder, link.to_string_lossy().into_owned()))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn aliased(_target: &str) -> Option<(tempfile::TempDir, String)> {
+    None
+}
+
 /// Runs one git command in `root` and requires it to succeed.
 fn run_git_in(root: &str, args: &[&str]) {
     let argv = super::args::args(root, &[], &v(args));
@@ -929,7 +996,7 @@ fn programs_probe() -> Option<Result<Vec<String>, super::RepositoryDrivers>> {
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use super::branches::{branches, parse_refs};
+use super::branches::{branches, parse_refs, same_tree};
 use super::commits::{
     CommitError, MAX_COMMIT_FILES, commit_diff, commit_files, parse_name_status_z, valid_commit_id,
 };
