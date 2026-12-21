@@ -121,6 +121,15 @@ impl std::fmt::Display for WorktreeError {
                 f.write_str(detail)?;
                 f.write_str(stderr)
             }
+            other => other.fmt_refusal_tail(f),
+        }
+    }
+}
+
+impl WorktreeError {
+    /// The rollback and apply sentences (Go's rollback/apply refusals).
+    fn fmt_refusal_tail(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
             WorktreeError::OutsideManagedRoot(root) => write!(
                 f,
                 "unpublished worktree is outside its managed root: {root}"
@@ -155,6 +164,7 @@ impl std::fmt::Display for WorktreeError {
             WorktreeError::WithRollback { cause, rollback } => {
                 write!(f, "{cause}\n{rollback}")
             }
+            _ => Ok(()),
         }
     }
 }
