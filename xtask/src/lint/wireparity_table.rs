@@ -1539,29 +1539,6 @@ pub(crate) const READY: &[ReadyPair] = &[
         reason: "the whole edit the connection panel sends",
         fields: None,
     },
-    // `session.ts` mirrors the ask frame by the names the decision card draws,
-    // so the comparison is declared over those six: `wire.ts:AskQuestion` is
-    // the whole-body mirror and already has its own pair above.
-    ReadyPair {
-        go_file: "internal/session/control/decisions.go",
-        go_type: "DecisionQuestion",
-        ts_file: SESSION,
-        ts_type: "DecisionQuestion",
-        rust_file: "Core/crates/contract/src/eventwire/ask.rs",
-        rust_type: "AskQuestion",
-        reason: "ask question; subset the decision card draws",
-        fields: Some(&["id", "header", "prompt", "reason", "options", "multi"]),
-    },
-    ReadyPair {
-        go_file: "internal/session/control/decisions.go",
-        go_type: "DecisionOption",
-        ts_file: SESSION,
-        ts_type: "DecisionOption",
-        rust_file: "Core/crates/contract/src/eventwire/ask.rs",
-        rust_type: "AskOption",
-        reason: "one choice on a decision card",
-        fields: None,
-    },
 ];
 
 pub(crate) fn ready_count() -> usize {
@@ -2111,6 +2088,18 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "Decision",
         ts_file: SESSION,
         ts_type: "Decision",
+    },
+    PendingRow {
+        go_file: "internal/session/control/decisions.go",
+        go_type: "DecisionQuestion",
+        ts_file: SESSION,
+        ts_type: "DecisionQuestion",
+    },
+    PendingRow {
+        go_file: "internal/session/control/decisions.go",
+        go_type: "DecisionOption",
+        ts_file: SESSION,
+        ts_type: "DecisionOption",
     },
     PendingRow {
         go_file: "internal/frontend/serve/providers.go",
