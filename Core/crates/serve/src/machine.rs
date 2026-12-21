@@ -18,7 +18,7 @@ use axum::http::{StatusCode, Uri};
 use axum::response::Response;
 use axum::routing::any;
 
-use reasonix_session::model::RuntimeSummary;
+use reasonix_session::model::{RuntimeId, RuntimeSummary};
 
 use crate::refuse::{self, LOCAL_RUNTIME_REQUIRED, Reason, refuse_response};
 use crate::router::RouterState;
@@ -87,6 +87,18 @@ async fn dispatch(State(state): State<RouterState>, request: Request) -> Respons
     let mut uri = parts.uri.into_parts();
     uri.path_and_query = Some(path_and_query.parse().expect("a stripped path re-parses"));
     parts.uri = Uri::from_parts(uri).expect("a stripped path re-parses");
+    // The session-state panes write the runtime's turn group, and the machine
+    // mux carries the local runtime's own — the pinned one a remote pane can
+    // never own (hub_settings.go machineSettings).
+    let write_side = match runtime
+        .as_ref()
+        .map(|rt| state.hub.turn_controller(RuntimeId(rt.id.clone())))
+    {
+        Some(Some(ctrl)) => crate::settings_panes::SessionWriteSide::Kernel(ctrl),
+        Some(None) => crate::settings_panes::SessionWriteSide::Adopted,
+        None => crate::settings_panes::SessionWriteSide::NoRuntime,
+    };
+    parts.extensions.insert(write_side);
     crate::router::serve_mounted(
         machine_mux(&state, runtime.as_ref()),
         Request::from_parts(parts, body),

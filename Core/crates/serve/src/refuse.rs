@@ -51,6 +51,8 @@ pub const SESSION_REPLAY_LIMIT: &str = "session.replay_limit";
 pub const SESSION_OUTSIDE: &str = "session.outside_dir";
 pub const SESSION_ACTIVE: &str = "busy.session_active";
 pub const SWITCH_MODEL: &str = "busy.switch_model";
+/// An effort change while active work holds the runtime (`effort_switch.go`).
+pub const CHANGE_EFFORT: &str = "busy.change_effort";
 pub const SESSION_OPEN_FAILED: &str = "session.open_failed";
 pub const SESSION_TITLE_SAVE_FAILED: &str = "session.title_save_failed";
 /// The remembered project list reached `desktop.max_workspaces`.
@@ -104,6 +106,17 @@ pub const CONFIG_UNAVAILABLE: &str = "settings.config_unavailable";
 /// The machine-settings families' own write failure (`settings.save_failed`);
 /// the per-feature families spell their own code instead.
 pub const SETTINGS_SAVE_FAILED: &str = "settings.save_failed";
+/// A preset name that is not one of the canonical Agent role settings
+/// (settings.go `preset`).
+pub const SETTINGS_UNKNOWN_PRESET: &str = "settings.unknown_preset";
+/// The current provider cannot be resolved from the session's model ref
+/// (`effort_switch.go switchEffort`).
+pub const EFFORT_NO_PROVIDER: &str = "effort.no_provider";
+/// The provider declares no reasoning-effort levels (`effort_switch.go`).
+pub const EFFORT_NOT_CONFIGURABLE: &str = "effort.not_configurable";
+/// The level is not one the provider's ladder carries (`effort_switch.go`);
+/// params {provider, level, levels}.
+pub const EFFORT_UNSUPPORTED_LEVEL: &str = "effort.unsupported_level";
 /// The network pane's own rejection (`serve/network.go:29-31`): a proxy that
 /// will not compose. The shell already phrases it (`i18n/kernel.ts:642`).
 pub const NETWORK_REJECTED: &str = "network.rejected";
