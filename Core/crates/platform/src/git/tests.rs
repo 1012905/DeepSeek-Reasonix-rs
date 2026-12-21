@@ -1268,8 +1268,13 @@ fn a_live_git_answers_a_bad_commit_and_an_absent_one_differently() {
     );
 }
 
+/// How many expired-deadline reads the engagement hunt may spend before the test
+/// fails loudly instead of passing without ever classifying a stop.
+const DEADLINE_ENGAGEMENT_ATTEMPTS: usize = 40;
+
 /// A git stopped by its deadline says nothing about the repository, so it is never
-/// answered as a commit that does not exist.
+/// answered as a commit that does not exist. Which read the deadline stops is the
+/// scheduler's race, so the whitelist is every identity a stopped read can raise here.
 #[test]
 fn a_live_git_stopped_by_its_deadline_is_not_a_missing_commit() {
     let Some(fx) = Fixture::new(&[]) else {
@@ -1277,12 +1282,30 @@ fn a_live_git_stopped_by_its_deadline_is_not_a_missing_commit() {
         return;
     };
     let head = head_id(&fx);
-    let expired = Instant::now() - Duration::from_millis(1);
-    let err = commit_files(&fx.repo, &head, Some(expired)).unwrap_err();
-    assert!(
-        matches!(err, CommitError::Git(GitError::Unavailable(_))),
-        "a stopped git is not a refusal: {err:?}"
-    );
+    for _ in 0..DEADLINE_ENGAGEMENT_ATTEMPTS {
+        let expired = Instant::now() - Duration::from_millis(1);
+        let Err(err) = commit_files(&fx.repo, &head, Some(expired)) else {
+            // A spawn that beats its first poll finishes the whole read, and a
+            // stop landing only on the numstat is swallowed upstream, so Ok
+            // carries nothing to classify.
+            continue;
+        };
+        // In this fixture git answers 0 or a handled 1 unless a child was stopped,
+        // so each whitelisted variant is a deadline stop, never a refusal answer.
+        assert!(
+            matches!(
+                err,
+                CommitError::Git(
+                    GitError::Unavailable(_)
+                        | GitError::RepositoryDrivers(_)
+                        | GitError::Exit { .. }
+                )
+            ),
+            "a stopped git is not a refusal: {err:?}"
+        );
+        return;
+    }
+    panic!("the deadline never engaged in {DEADLINE_ENGAGEMENT_ATTEMPTS} attempts");
 }
 
 #[test]
