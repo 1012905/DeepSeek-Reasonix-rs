@@ -18,14 +18,17 @@ use reasonix_config::Config;
 use reasonix_config::RootEnv;
 use reasonix_config::paths::DirEnv;
 use reasonix_serve::gate::TOKEN_COOKIE;
+use reasonix_serve::host_grants::HostGrants;
 use reasonix_serve::refuse::{
-    ASK_TIMEOUT_OUT_OF_RANGE, BAD_BODY, METHOD_NOT_ALLOWED, PERSONA_TOO_LARGE,
-    PROGRESS_WATCH_OUT_OF_RANGE, SESSION_REF_OUT_OF_RANGE,
+    ASK_TIMEOUT_OUT_OF_RANGE, BAD_BODY, CONFIG_EDITING_DISABLED, CONFIG_NOT_REPAIRABLE,
+    METHOD_NOT_ALLOWED, PERSONA_TOO_LARGE, PROGRESS_WATCH_OUT_OF_RANGE, SESSION_REF_OUT_OF_RANGE,
+    TOOLS_EDITING_DISABLED, TOOLS_HOST_REQUIRED, TOOLS_NO_CHOICE,
 };
-use reasonix_serve::router::{RouterConfig, build_router};
+use reasonix_serve::router::{RouterConfig, build_router, build_router_with_token_mode};
 use reasonix_session::controller::Controller;
 use reasonix_session::hub::{Hub, HubPaths};
 use reasonix_session::model::RuntimeId;
+use reasonix_tools::{FEATURE_GOAL_MODE, FEATURE_PLAN_STEPS, FEATURE_TURN_EXIT};
 use tempfile::TempDir;
 use tower::ServiceExt as _;
 
@@ -83,6 +86,39 @@ struct Surface {
     hub: Arc<Hub>,
     config: PathBuf,
     _scratch: TempDir,
+}
+
+/// `surface` behind the token gate the serve CLI boots (`router.rs:174-195`):
+/// plain `build_router` mints the none-mode gate, so a refusal a pane test
+/// sees must be the grant guard's, not the missing auth's.
+fn surface_authed(name: &str, seed: &str, grants: HostGrants) -> Surface {
+    let scratch = scratch(name);
+    let home = scratch.path().join("home");
+    std::fs::create_dir_all(&home).expect("create home");
+    let binding = binding(&home);
+    let config = binding.user_config_load_path();
+    std::fs::create_dir_all(config.parent().unwrap()).expect("create config dir");
+    std::fs::write(&config, seed).expect("seed the config");
+    let hub = Arc::new(Hub::new(HubPaths {
+        state_root: scratch.path().join("state"),
+    }));
+    let app = build_router_with_token_mode(
+        hub.clone(),
+        RouterConfig {
+            token: TOKEN.to_owned(),
+            config_binding: Some(binding),
+            config_path: Some(config.clone()),
+            grants,
+            ..RouterConfig::default()
+        },
+        true,
+    );
+    Surface {
+        app,
+        hub,
+        config,
+        _scratch: scratch,
+    }
 }
 
 /// `seed` is the file's bytes before the route touches it; an empty seed leaves
@@ -533,6 +569,10 @@ async fn the_panes_reject_wrong_methods_with_the_envelope() {
         (Method::DELETE, "/progress-watch"),
         (Method::PUT, "/feedback-level-notices"),
         (Method::POST, "/settings-changed"),
+        (Method::PUT, "/tools"),
+        (Method::DELETE, "/tools/disabled"),
+        (Method::DELETE, "/config/repair"),
+        (Method::PUT, "/tool-approval-mode"),
     ] {
         let (status, json) = call(&host.app, method, path, "").await;
         assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{path}: {json}");
@@ -541,10 +581,16 @@ async fn the_panes_reject_wrong_methods_with_the_envelope() {
 }
 
 /// The desktop's settings port drives the same panes through `/host/settings`,
-/// whose registration is the second mux the family is merged into.
+/// whose registration is the second mux the family is merged into. The three
+/// grant-gated tool-boundary panes answer here only because the token-mode
+/// window holds the provider-edit grant a paired device never carries.
 #[tokio::test]
 async fn the_panes_answer_under_the_settings_prefix() {
-    let host = surface("settings-prefixed", "");
+    let host = surface_authed(
+        "settings-prefixed",
+        "",
+        HostGrants::NONE.allow_provider_edit(),
+    );
     let (status, json) = call(&host.app, Method::GET, "/host/settings/persona", "").await;
     assert_eq!(status, StatusCode::OK, "{json}");
     assert_eq!(json["include_runtime_context"], true);
@@ -558,6 +604,36 @@ async fn the_panes_answer_under_the_settings_prefix() {
     .await;
     assert_eq!(status, StatusCode::OK, "{json}");
     assert_eq!(json["keys"].as_array().map(Vec::len), Some(0), "{json}");
+
+    let (status, json) = call(&host.app, Method::GET, "/host/settings/tools", "").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["tools"].as_array().map(Vec::len), Some(0), "{json}");
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/host/settings/tools/disabled",
+        r#"{"name":"read_file","disabled":true}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+
+    let (status, json) = call(&host.app, Method::GET, "/host/settings/config/problem", "").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert!(json.is_null(), "a clean file is no problem: {json}");
+
+    let (status, json) = call(&host.app, Method::POST, "/host/settings/config/repair", "").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{json}");
+    assert_eq!(json["code"], CONFIG_NOT_REPAIRABLE, "{json}");
+
+    let (status, _json) = call(
+        &host.app,
+        Method::POST,
+        "/host/settings/tool-approval-mode",
+        r#"{"mode":"auto"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{_json}");
 }
 
 /// Go registers the panes on the runtime mux too (`routes.go:56-60`), so a
@@ -577,6 +653,31 @@ async fn a_pinned_runtime_reaches_the_panes_under_its_prefix() {
     let (status, json) = call(&host.app, Method::GET, "/rt/r1/ask-timeout", "").await;
     assert_eq!(status, StatusCode::OK, "{json}");
     assert_eq!(json["seconds"], 0);
+
+    let (status, json) = call(&host.app, Method::GET, "/rt/r1/tools", "").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    let (status, _json) = call(
+        &host.app,
+        Method::POST,
+        "/rt/r1/tool-approval-mode",
+        r#"{"mode":"ask"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{_json}");
+    // The gated twins answer the grant code under the runtime prefix too: the
+    // stripped path is what the guard judges, never the spelling it rode in on.
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/rt/r1/tools/disabled",
+        r#"{"name":"read_file","disabled":true}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{json}");
+    assert_eq!(json["code"], TOOLS_EDITING_DISABLED, "{json}");
+    let (status, json) = call(&host.app, Method::GET, "/rt/r1/config/problem", "").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{json}");
+    assert_eq!(json["code"], CONFIG_EDITING_DISABLED, "{json}");
 }
 
 /// A config the loader could not parse is the shared `config.unparsed` conflict
@@ -584,7 +685,14 @@ async fn a_pinned_runtime_reaches_the_panes_under_its_prefix() {
 /// who sent a well-formed body.
 #[tokio::test]
 async fn an_unparsable_user_config_refuses_the_write_as_the_file_it_is() {
-    let host = surface("settings-unparsed", "[ui\nfold_turn_work = true\n");
+    // The token-mode window holds the provider-edit grant, so the two gated
+    // saves reach the loader instead of the grant guard; the refusal under
+    // test is the file's, and the guard's own arm is pinned separately.
+    let host = surface_authed(
+        "settings-unparsed",
+        "[ui\nfold_turn_work = true\n",
+        HostGrants::NONE.allow_provider_edit(),
+    );
     let before = written(&host.config);
     for (path, body) in [
         ("/persona", r#"{"prefix":"","suffix":""}"#),
@@ -595,6 +703,8 @@ async fn an_unparsable_user_config_refuses_the_write_as_the_file_it_is() {
             r#"{"pause":true,"rounds":0,"tokenMultiple":0}"#,
         ),
         ("/feedback-level-notices", r#"{"enabled":true}"#),
+        ("/tools/disabled", r#"{"name":"read_file","disabled":true}"#),
+        ("/tool-approval-mode", r#"{"mode":"auto"}"#),
     ] {
         let (status, json) = call(&host.app, Method::POST, path, body).await;
         assert_eq!(status, StatusCode::CONFLICT, "{path}: {json}");
@@ -605,9 +715,410 @@ async fn an_unparsable_user_config_refuses_the_write_as_the_file_it_is() {
             "{path} must name the file to fix"
         );
     }
+    // The repair is the one write that answers the file itself: no rewrite
+    // guesses at this break, so the family's own 422 names it
+    // (unparsed.go RepairUnparsedConfig → config_file.go:36).
+    let (status, json) = call(&host.app, Method::POST, "/config/repair", "").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{json}");
+    assert_eq!(json["code"], CONFIG_NOT_REPAIRABLE, "{json}");
     assert_eq!(
         written(&host.config),
         before,
         "a refused write leaves the broken file for the user to fix"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// /tools and /tools/disabled (Go tool_settings.go) — the tool-boundary panes
+// ---------------------------------------------------------------------------
+
+/// Go `toolSettings`/`saveToolDisabled` (tool_settings.go:12-45): the read
+/// answers the user file's removals as Go's JSON spells them, and the save
+/// lands in the file the next session's load reads.
+#[tokio::test]
+async fn the_tools_pane_round_trips_a_removal_through_the_user_file() {
+    let host = surface_authed(
+        "tools-roundtrip",
+        "",
+        HostGrants::NONE.allow_provider_edit(),
+    );
+    let (status, json) = call(&host.app, Method::GET, "/tools", "").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["tools"].as_array().map(Vec::len), Some(0), "{json}");
+    assert_eq!(json["path"], host.config.to_string_lossy().as_ref());
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/tools/disabled",
+        r#"{"name":"read_file","disabled":true}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    let tools = json["tools"].as_array().expect("tools array");
+    assert_eq!(tools.len(), 1, "{json}");
+    assert_eq!(tools[0]["name"], "read_file");
+    assert_eq!(tools[0]["disabled"], true);
+    assert_eq!(tools[0]["description"], "");
+    let file = written(&host.config);
+    assert!(
+        file.contains("[tools]") && file.contains("read_file"),
+        "the removal did not reach the file: {file}"
+    );
+    let reloaded = Config::load_for_edit(&host.config);
+    assert_eq!(reloaded.tools.disabled, vec!["read_file".to_owned()]);
+
+    // Restoring is the same save with the flag down: the name leaves the list
+    // instead of being pinned as a disabled=false choice (mutator.rs:453-465).
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/tools/disabled",
+        r#"{"name":"read_file","disabled":false}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["tools"].as_array().map(Vec::len), Some(0), "{json}");
+    let reloaded = Config::load_for_edit(&host.config);
+    assert!(
+        reloaded.tools.disabled.is_empty(),
+        "a restored tool stays in the list: {:?}",
+        reloaded.tools.disabled
+    );
+}
+
+/// The read is the user file alone (Go `ToolSettings` reads
+/// `config.LoadForEdit(UserConfigPath())`): removals come back sorted, a
+/// removal carries no description, and the project-file leg Go names
+/// `byProject` is never claimed by a build that reads one file.
+#[tokio::test]
+async fn the_tools_pane_answers_from_the_user_file_alone() {
+    let host = surface_authed(
+        "tools-user-file",
+        "[tools]\ndisabled = [\"grep\", \"glob\"]\n",
+        HostGrants::NONE.allow_provider_edit(),
+    );
+    let (status, json) = call(&host.app, Method::GET, "/tools", "").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    let tools = json["tools"].as_array().expect("tools array");
+    let names: Vec<&str> = tools
+        .iter()
+        .map(|entry| entry["name"].as_str().expect("name"))
+        .collect();
+    assert_eq!(names, vec!["glob", "grep"], "{json}");
+    for entry in tools {
+        assert_eq!(entry["disabled"], true, "{entry}");
+        assert!(entry.get("byProject").is_none(), "{entry}");
+        assert!(entry.get("requiredBy").is_none(), "{entry}");
+    }
+}
+
+/// Go refuses to remove a tool the host needs with 409 `tools.host_required`
+/// carrying `{tool, by}` (tool_settings.go:37-40); the `by` is the feature id
+/// the tool's own capability names, so the test compares against
+/// `reasonix-tools`' constants, not a copied string.
+#[tokio::test]
+async fn the_tools_pane_refuses_a_host_required_tool_with_its_feature() {
+    let host = surface_authed(
+        "tools-host-required",
+        "",
+        HostGrants::NONE.allow_provider_edit(),
+    );
+    let before = written(&host.config);
+    for (name, by) in [
+        ("todo_write", FEATURE_PLAN_STEPS),
+        ("await_user", FEATURE_TURN_EXIT),
+        ("update_goal", FEATURE_GOAL_MODE),
+    ] {
+        let body = format!(r#"{{"name":"{name}","disabled":true}}"#);
+        let (status, json) = call(&host.app, Method::POST, "/tools/disabled", &body).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{name}: {json}");
+        assert_eq!(json["code"], TOOLS_HOST_REQUIRED, "{name}: {json}");
+        assert_eq!(json["params"]["tool"], name, "{json}");
+        assert_eq!(json["params"]["by"], by, "{json}");
+    }
+    assert_eq!(
+        written(&host.config),
+        before,
+        "a refused removal wrote the list it was naming"
+    );
+}
+
+/// Go answers a body without the choice with 400 `tools.no_choice`
+/// (tool_settings.go:31-34), never reading a missing flag as off.
+#[tokio::test]
+async fn a_tools_body_without_the_choice_refuses() {
+    let host = surface_authed(
+        "tools-no-choice",
+        "",
+        HostGrants::NONE.allow_provider_edit(),
+    );
+    let before = written(&host.config);
+    for body in [
+        "{}",
+        r#"{"name":"read_file"}"#,
+        r#"{"name":"  ","disabled":true}"#,
+    ] {
+        let (status, json) = call(&host.app, Method::POST, "/tools/disabled", body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {json}");
+        assert_eq!(json["code"], TOOLS_NO_CHOICE, "{body}: {json}");
+    }
+    assert_eq!(
+        written(&host.config),
+        before,
+        "a refused body wrote nothing"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// /config/problem and /config/repair (Go config_file.go, config_problem.go)
+// ---------------------------------------------------------------------------
+
+/// Go `configProblem` (config_file.go:17-23) over `ConfigProblemOf`
+/// (config_problem.go:49-62): the file the loader refused is mirrored field
+/// for field, with `detail` the file's own sentence.
+#[tokio::test]
+async fn the_config_problem_pane_mirrors_the_unparsed_file() {
+    let host = surface_authed(
+        "config-problem",
+        "[ui\nfold_turn_work = true\n",
+        HostGrants::NONE.allow_provider_edit(),
+    );
+    let (status, json) = call(&host.app, Method::GET, "/config/problem", "").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["path"], host.config.to_string_lossy().as_ref());
+    assert_eq!(json["line"], 1, "{json}");
+    assert_eq!(json["excerpt"], "[ui", "{json}");
+    assert!(
+        json["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("does not parse"),
+        "{json}"
+    );
+    assert!(
+        !json["recovered"].as_str().unwrap_or_default().is_empty(),
+        "the loader says what is on screen instead: {json}"
+    );
+}
+
+/// A file that reads is no problem (Go answers literal `null`), and repairing
+/// it is refused with 422 `config.not_repairable` — no rewrite can guess at a
+/// file that already parses (unparsed.rs:389-391).
+#[tokio::test]
+async fn a_clean_config_answers_a_null_problem_and_refuses_repair() {
+    let host = surface_authed("config-clean", "", HostGrants::NONE.allow_provider_edit());
+    let before = written(&host.config);
+    let (status, json) = call(&host.app, Method::GET, "/config/problem", "").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert!(json.is_null(), "a clean file is no problem: {json}");
+    let (status, json) = call(&host.app, Method::POST, "/config/repair", "").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{json}");
+    assert_eq!(json["code"], CONFIG_NOT_REPAIRABLE, "{json}");
+    assert!(
+        !json["params"]["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .is_empty(),
+        "{json}"
+    );
+    assert_eq!(
+        written(&host.config),
+        before,
+        "a refused repair wrote nothing"
+    );
+}
+
+/// Go `repairConfigFile` (config_file.go:29-43): the original is copied
+/// beside the file, the repaired body replaces it, and the response names the
+/// backup with the problem that is left (none). **The recorded divergence:**
+/// Go then runs `s.rebuildInPlace(r.Context())` (config_file.go:39) so the
+/// running session stops living on what it booted with; this build has no
+/// in-place rebuild machine, and the repaired values take effect at the
+/// file's next load — sessions opened after — which this test pins by reading
+/// the file fresh.
+#[tokio::test]
+async fn the_repaired_config_takes_effect_at_its_next_load() {
+    let seed = "[desktop]\ndefault_tool_approval_mode = \"ask\\hoisted\"\n";
+    let host = surface_authed(
+        "config-repair",
+        seed,
+        HostGrants::NONE.allow_provider_edit(),
+    );
+    assert!(
+        Config::load_for_edit(&host.config).unparsed().is_some(),
+        "the seed must be the file the loader refused"
+    );
+    let (status, json) = call(&host.app, Method::POST, "/config/repair", "").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    let backup = json["backup"].as_str().expect("backup path");
+    assert!(
+        std::path::Path::new(backup).exists(),
+        "the original was kept beside the file: {backup}"
+    );
+    assert!(
+        backup.contains(".broken-"),
+        "the backup carries the stamp: {backup}"
+    );
+    assert!(json["problem"].is_null(), "the file now reads: {json}");
+    let after = written(&host.config);
+    assert!(
+        after.contains("default_tool_approval_mode = \"ask\\\\hoisted\""),
+        "the escape was said the other way on disk: {after}"
+    );
+    // The pin the divergence hangs on: no live rebuild ran, and the repaired
+    // file is what a session opened after reads.
+    let reloaded = Config::load_for_edit(&host.config);
+    assert!(
+        reloaded.unparsed().is_none(),
+        "the repaired file loads whole again"
+    );
+    assert_eq!(
+        reloaded.desktop.default_tool_approval_mode, "ask\\hoisted",
+        "the repaired value is what the next session reads"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// /tool-approval-mode (Go settings.go:121-176)
+// ---------------------------------------------------------------------------
+
+/// Go `toolApprovalMode` (settings.go:121-136) canonicalises the posture
+/// through `ParseToolApprovalMode` and persists the desktop default
+/// (`persistDesktopApprovalMode`, settings.go:161-176) for the three postures
+/// the desktop file can hold (contract edit.go:95-107).
+#[tokio::test]
+async fn the_approval_mode_pane_persists_the_storable_postures() {
+    let host = surface_authed(
+        "approval-storable",
+        "",
+        HostGrants::NONE.allow_provider_edit(),
+    );
+    for (mode, stored) in [
+        ("ask", "ask"),
+        ("auto", "auto"),
+        ("yolo", "yolo"),
+        ("full", "yolo"),
+    ] {
+        let body = format!(r#"{{"mode":"{mode}"}}"#);
+        let (status, json) = call(&host.app, Method::POST, "/tool-approval-mode", &body).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{mode}: {json}");
+        let file = written(&host.config);
+        assert!(
+            file.contains(&format!("default_tool_approval_mode = \"{stored}\"")),
+            "{mode} did not reach the file: {file}"
+        );
+        let reloaded = Config::load_for_edit(&host.config);
+        assert_eq!(
+            reloaded.desktop.default_tool_approval_mode, stored,
+            "{mode} must survive a fresh load"
+        );
+    }
+}
+
+/// The two postures the desktop default cannot hold are refused at the persist
+/// arm and logged (settings.go:161-176 over edit.go:103-104): the request still
+/// answers 204 and the file holds what it held. The live-posture half Go
+/// applies alongside is not ported (see the ledger row).
+#[tokio::test]
+async fn the_approval_mode_pane_leaves_the_file_for_the_non_storable_postures() {
+    let host = surface_authed(
+        "approval-non-storable",
+        "",
+        HostGrants::NONE.allow_provider_edit(),
+    );
+    let before = written(&host.config);
+    for mode in ["readOnly", "dontAsk"] {
+        let body = format!(r#"{{"mode":"{mode}"}}"#);
+        let (status, json) = call(&host.app, Method::POST, "/tool-approval-mode", &body).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{mode}: {json}");
+    }
+    assert_eq!(
+        written(&host.config),
+        before,
+        "a posture the desktop default cannot hold persists nothing"
+    );
+}
+
+/// An unknown posture is the user's value: 400 naming the legal set
+/// (settings.go:130-133 badValue), the five canonical names.
+#[tokio::test]
+async fn an_unknown_approval_mode_names_the_legal_set() {
+    let host = surface_authed(
+        "approval-unknown",
+        "",
+        HostGrants::NONE.allow_provider_edit(),
+    );
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/tool-approval-mode",
+        r#"{"mode":"surprise"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
+    assert_eq!(json["code"], "request.bad_value", "{json}");
+    assert_eq!(json["params"]["field"], "mode", "{json}");
+    let allowed = json["params"]["allowed"].as_array().expect("allowed list");
+    let names: Vec<&str> = allowed
+        .iter()
+        .map(|name| name.as_str().expect("a name"))
+        .collect();
+    assert_eq!(
+        names,
+        vec!["readOnly", "ask", "auto", "dontAsk", "yolo"],
+        "the legal set is the kernel's five postures: {json}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// the grant guard over the new families (tool_settings.go:19, config_file.go:19
+// and :30 each open with the providerEdit check)
+// ---------------------------------------------------------------------------
+
+/// Go gates the two tool/config writes and the config-problem read with
+/// `providerEdit`; a host that granted nothing refuses its own window at every
+/// prefix the panes answer.
+#[tokio::test]
+async fn an_ungranted_host_refuses_the_tool_and_config_panes() {
+    let host = surface_authed("panes-ungranted", "", HostGrants::default());
+    let before = written(&host.config);
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/tools/disabled",
+        r#"{"name":"read_file","disabled":true}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{json}");
+    assert_eq!(json["code"], TOOLS_EDITING_DISABLED, "{json}");
+    let (status, json) = call(&host.app, Method::GET, "/config/problem", "").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{json}");
+    assert_eq!(json["code"], CONFIG_EDITING_DISABLED, "{json}");
+    let (status, json) = call(&host.app, Method::POST, "/config/repair", "").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{json}");
+    assert_eq!(json["code"], CONFIG_EDITING_DISABLED, "{json}");
+    assert_eq!(
+        written(&host.config),
+        before,
+        "a refused pane wrote nothing"
+    );
+}
+
+/// The granted window is the caller the routes exist for: the save lands.
+#[tokio::test]
+async fn the_granted_window_still_disables_a_tool() {
+    let host = surface_authed("panes-granted", "", HostGrants::NONE.allow_provider_edit());
+    let (status, _json) = call(
+        &host.app,
+        Method::POST,
+        "/tools/disabled",
+        r#"{"name":"read_file","disabled":true}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{_json}");
+    assert!(
+        written(&host.config).contains("read_file"),
+        "the granted save wrote nothing"
     );
 }

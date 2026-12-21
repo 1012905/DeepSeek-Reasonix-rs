@@ -9,22 +9,24 @@
 //! kernel holds none of it whatever the window was granted.
 //!
 //! This slice ports the grant behind Go's eight provider-edit, one
-//! context-window, three MCP handler checks, and the boundary panes' four
-//! `providerEdit` checks, and no more: Go gates further families (`roles.go`,
-//! `tool_settings.go`) whose routes land with their own slices. The table is
+//! context-window, three MCP handler checks, the boundary panes' four
+//! `providerEdit` checks, and the tool-boundary panes' three
+//! (`tool_settings.go:19`, `config_file.go:17-19`, :30). Go gates further
+//! families (`roles.go`) whose routes land with their own slices. The table is
 //! declared and verified the way `route_census.rs` declares the mounted
 //! registrations.
 
 use axum::extract::{Request, State};
-use axum::http::StatusCode;
+use axum::http::{Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::Response;
 
 use crate::reach::host_reach;
 use crate::refuse::{
-    DEFAULT_MODE_EDITING_DISABLED, MCP_EDITING_DISABLED, PLAN_APPROVAL_EDITING_DISABLED,
-    PROVIDER_EDITING_DISABLED, Reason, SUBAGENT_CLAIMS_EDITING_DISABLED,
-    WRITE_LEASE_EDITING_DISABLED, refuse_response,
+    CONFIG_EDITING_DISABLED, DEFAULT_MODE_EDITING_DISABLED, MCP_EDITING_DISABLED,
+    PLAN_APPROVAL_EDITING_DISABLED, PROVIDER_EDITING_DISABLED, Reason,
+    SUBAGENT_CLAIMS_EDITING_DISABLED, TOOLS_EDITING_DISABLED, WRITE_LEASE_EDITING_DISABLED,
+    refuse_response,
 };
 
 /// One surface the host may open. Named for the Go field it mirrors.
@@ -136,6 +138,8 @@ const PLAN_APPROVAL_DISABLED: &str = "plan-approval editing is not enabled on th
 const DEFAULT_MODE_DISABLED: &str = "default-mode editing is not enabled on this server";
 const SUBAGENT_CLAIMS_DISABLED: &str = "sub-agent claim editing is not enabled on this server";
 const WRITE_LEASE_DISABLED: &str = "write-lease editing is not enabled on this server";
+const TOOLS_DISABLED_MSG: &str = "tool editing is not enabled on this server";
+const CONFIG_EDITING_MSG: &str = "config editing is not enabled on this server";
 
 const fn gated(
     path: &'static str,
@@ -145,6 +149,24 @@ const fn gated(
 ) -> GrantRoute {
     GrantRoute {
         method: "POST",
+        path,
+        grant,
+        code,
+        message,
+    }
+}
+
+/// The read twin: Go gates GET `configProblem` with the same check it opens
+/// the repair with (config_file.go:17-19), so a GET row is declared, never
+/// inferred from a POST row's path.
+const fn gated_get(
+    path: &'static str,
+    grant: GrantField,
+    code: &'static str,
+    message: &'static str,
+) -> GrantRoute {
+    GrantRoute {
+        method: "GET",
         path,
         grant,
         code,
@@ -270,6 +292,28 @@ pub static GRANT_ROUTES: &[GrantRoute] = &[
         WRITE_LEASE_EDITING_DISABLED,
         WRITE_LEASE_DISABLED,
     ),
+    // tool_settings.go:19 gates the save on providerEdit: removing a tool
+    // changes what every later turn may do.
+    gated(
+        "/tools/disabled",
+        GrantField::ProviderEdit,
+        TOOLS_EDITING_DISABLED,
+        TOOLS_DISABLED_MSG,
+    ),
+    // config_file.go:17-19 and :30 gate both verbs on providerEdit: the file
+    // is every provider's keys and every pane's render.
+    gated_get(
+        "/config/problem",
+        GrantField::ProviderEdit,
+        CONFIG_EDITING_DISABLED,
+        CONFIG_EDITING_MSG,
+    ),
+    gated(
+        "/config/repair",
+        GrantField::ProviderEdit,
+        CONFIG_EDITING_DISABLED,
+        CONFIG_EDITING_MSG,
+    ),
 ];
 
 /// Go `refuse(w, 403, code, msg, nil)`: a grant site sends no params, because
@@ -283,16 +327,22 @@ fn grant_refusal(row: &GrantRoute) -> Response {
 ///
 /// Mounted innermost on purpose: Go's check lives inside the handler, so a
 /// device the reach tables already turn away keeps answering its reach code.
-/// The runtime prefix is cut first because Go's pane mux dispatches into the
-/// same handler, which carries the same check.
+/// The runtime and machine-settings prefixes are cut first because Go's pane
+/// muxes dispatch into the same handler, which carries the same check; a HEAD
+/// is judged as the GET it stands for.
 pub(crate) async fn grant_gate_middleware(
     State(state): State<crate::router::RouterState>,
     request: Request,
     next: Next,
 ) -> Response {
-    let path =
-        crate::reach::without_runtime_prefix(&crate::reach::clean_path(request.uri().path()));
-    let method = request.method().as_str();
+    let path = crate::machine::without_settings_prefix(&crate::reach::without_runtime_prefix(
+        &crate::reach::clean_path(request.uri().path()),
+    ));
+    let method = if request.method() == Method::HEAD {
+        "GET"
+    } else {
+        request.method().as_str()
+    };
     if let Some(row) = GRANT_ROUTES
         .iter()
         .find(|row| row.method == method && row.path == path)

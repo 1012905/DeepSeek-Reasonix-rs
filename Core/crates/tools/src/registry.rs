@@ -777,6 +777,24 @@ pub trait HostRequired: crate::abi::Capability {
     fn host_required_by(&self) -> String;
 }
 
+/// The feature a host-required built-in names, read from the tool's own
+/// capability declaration the way [`Registry::disable_tools`] reads a live
+/// registry. Serve holds no live registry to ask, so the host-required
+/// built-ins are constructed here; a new one joins this catalogue or its
+/// refusal names nothing.
+pub fn builtin_host_required_by(name: &str) -> Option<String> {
+    let candidates: [Arc<dyn Tool>; 3] = [
+        Arc::new(crate::builtin::plan::TodoWriteTool),
+        Arc::new(crate::builtin::agentstate::AwaitUserTool::new(None)),
+        Arc::new(crate::builtin::goalreport::UpdateGoalTool),
+    ];
+    candidates
+        .into_iter()
+        .find(|tool| tool.name() == name)
+        .and_then(|tool| tool.capabilities().get::<dyn HostRequired>())
+        .map(|required| required.host_required_by())
+}
+
 /// A tool that answers to capability ids besides tool:<name>. Declaring them
 /// on the tool is what keeps the catalog that lists an id and the proxy that
 /// resolves one reading the same table.
@@ -879,4 +897,34 @@ fn rebuild_disabled_mcp(st: &mut RegistryState) {
         .flatten()
         .cloned()
         .collect();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The serve catalogue answers from each tool's own capability
+    /// declaration, so the two cannot drift apart silently.
+    #[test]
+    fn the_host_required_catalogue_agrees_with_the_tools_own_declarations() {
+        for tool in [
+            Arc::new(crate::builtin::plan::TodoWriteTool) as Arc<dyn Tool>,
+            Arc::new(crate::builtin::agentstate::AwaitUserTool::new(None)) as Arc<dyn Tool>,
+            Arc::new(crate::builtin::goalreport::UpdateGoalTool) as Arc<dyn Tool>,
+        ] {
+            let wanted = tool
+                .capabilities()
+                .get::<dyn HostRequired>()
+                .map(|required| required.host_required_by());
+            assert!(wanted.is_some(), "{} must stay host-required", tool.name());
+            assert_eq!(
+                builtin_host_required_by(tool.name()),
+                wanted,
+                "{}'s capability and the serve catalogue disagree",
+                tool.name()
+            );
+        }
+        assert_eq!(builtin_host_required_by("read_file"), None);
+        assert_eq!(builtin_host_required_by(""), None);
+    }
 }

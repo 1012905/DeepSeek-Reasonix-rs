@@ -12,7 +12,10 @@ use axum::http::Method;
 use axum::http::header::{CONTENT_TYPE, COOKIE};
 use reasonix_serve::gate::TOKEN_COOKIE;
 use reasonix_serve::host_grants::{GRANT_ROUTES, HostGrants};
-use reasonix_serve::refuse::{MCP_EDITING_DISABLED, PROVIDER_EDITING_DISABLED};
+use reasonix_serve::refuse::{
+    CONFIG_EDITING_DISABLED, MCP_EDITING_DISABLED, PROVIDER_EDITING_DISABLED,
+    TOOLS_EDITING_DISABLED,
+};
 use reasonix_serve::router::{RouterConfig, build_router};
 use reasonix_session::hub::{Hub, HubPaths};
 use tempfile::TempDir;
@@ -60,6 +63,31 @@ fn surface(name: &str, grants: HostGrants) -> Surface {
 async fn post(app: &Router, path: &str, body: &str, device: bool) -> (u16, serde_json::Value) {
     let mut request = axum::extract::Request::builder()
         .method(Method::POST)
+        .uri(path)
+        .header(COOKIE, format!("{TOKEN_COOKIE}=tkn"))
+        .header(CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_owned()))
+        .expect("static request");
+    if device {
+        reasonix_serve::reach::mark_device_reach(&mut request, "d1", 1);
+    }
+    let response = app.clone().oneshot(request).await.expect("router call");
+    let status = response.status().as_u16();
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .expect("body reads");
+    (status, serde_json::from_slice(&bytes).unwrap_or_default())
+}
+
+async fn send(
+    app: &Router,
+    method: Method,
+    path: &str,
+    body: &str,
+    device: bool,
+) -> (u16, serde_json::Value) {
+    let mut request = axum::extract::Request::builder()
+        .method(method)
         .uri(path)
         .header(COOKIE, format!("{TOKEN_COOKIE}=tkn"))
         .header(CONTENT_TYPE, "application/json")
@@ -155,7 +183,7 @@ async fn each_family_code_refuses_the_window_it_was_not_opened_for() {
 /// method/path this build actually mounts, or the guard protects nothing.
 #[test]
 fn every_grant_row_names_a_mounted_route() {
-    assert_eq!(GRANT_ROUTES.len(), 16);
+    assert_eq!(GRANT_ROUTES.len(), 19);
     for row in GRANT_ROUTES {
         assert!(
             reasonix_serve::census_mounts(row.method, row.path),
@@ -194,4 +222,70 @@ async fn the_guard_never_widens_past_the_table() {
     // A wrong verb on a table path is still the router's own 405, not a 403.
     let (status, json) = post(&host.app, "/providers/protocols", "{}", false).await;
     assert_eq!(status, 405, "{json}");
+}
+
+/// The tool-boundary rows: the two writes and the config-problem read answer
+/// their own codes on an ungranted window, the read is judged as the GET a
+/// HEAD stands for, and the machine-settings prefix is stripped before the
+/// table is judged — Go dispatches `/host/settings/*` into the same handlers
+/// (machine.go `machineMux`), so the guard cannot answer the spelled path.
+#[tokio::test]
+async fn the_tool_and_config_rows_refuse_the_window_and_the_settings_prefix() {
+    let host = surface("grants-panes", HostGrants::default());
+    let before = config_bytes(&host.config);
+
+    let (status, json) = send(
+        &host.app,
+        Method::POST,
+        "/tools/disabled",
+        r#"{"name":"read_file","disabled":true}"#,
+        false,
+    )
+    .await;
+    assert_eq!(status, 403, "{json}");
+    assert_eq!(json["code"], TOOLS_EDITING_DISABLED);
+
+    let (status, json) = send(&host.app, Method::GET, "/config/problem", "", false).await;
+    assert_eq!(status, 403, "{json}");
+    assert_eq!(json["code"], CONFIG_EDITING_DISABLED);
+
+    // HEAD stands for the GET it would have been (reach.rs table_matches); its
+    // answer carries no body, so the status is the only evidence.
+    let (status, _json) = send(&host.app, Method::HEAD, "/config/problem", "", false).await;
+    assert_eq!(status, 403, "a HEAD is judged as the GET it stands for");
+
+    let (status, json) = send(&host.app, Method::POST, "/config/repair", "", false).await;
+    assert_eq!(status, 403, "{json}");
+    assert_eq!(json["code"], CONFIG_EDITING_DISABLED);
+
+    let (status, json) = send(
+        &host.app,
+        Method::POST,
+        "/host/settings/tools/disabled",
+        r#"{"name":"read_file","disabled":true}"#,
+        false,
+    )
+    .await;
+    assert_eq!(status, 403, "{json}");
+    assert_eq!(
+        json["code"], TOOLS_EDITING_DISABLED,
+        "the machine prefix rides"
+    );
+
+    let (status, json) = send(
+        &host.app,
+        Method::GET,
+        "/host/settings/config/problem",
+        "",
+        false,
+    )
+    .await;
+    assert_eq!(status, 403, "{json}");
+    assert_eq!(json["code"], CONFIG_EDITING_DISABLED);
+
+    assert_eq!(
+        config_bytes(&host.config),
+        before,
+        "a refused pane wrote the file it was naming"
+    );
 }

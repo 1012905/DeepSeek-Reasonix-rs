@@ -133,6 +133,17 @@ pub const PROGRESS_WATCH_SAVE_FAILED: &str = "progress_watch.save_failed";
 /// The feedback-notices toggle has no range to be out of; only the disk can
 /// fail (`feedback_level_notice.go:26`).
 pub const FEEDBACK_LEVEL_NOTICES_SAVE_FAILED: &str = "feedback_level_notices.save_failed";
+/// The tool-boundary panes' arms (tool_settings.go:19, :31, :37, :41): the
+/// grant site, a body without the choice, a tool a host feature needs, and a
+/// write the file refused.
+pub const TOOLS_EDITING_DISABLED: &str = "tools.editing_disabled";
+pub const TOOLS_NO_CHOICE: &str = "tools.no_choice";
+pub const TOOLS_HOST_REQUIRED: &str = "tools.host_required";
+pub const TOOLS_SAVE_FAILED: &str = "tools.save_failed";
+/// The config-file pane's arms (config_file.go:19, :30, :36): the grant site
+/// on both verbs, and a repair no rewrite can offer.
+pub const CONFIG_EDITING_DISABLED: &str = "config.editing_disabled";
+pub const CONFIG_NOT_REPAIRABLE: &str = "config.not_repairable";
 /// The activation store could not be reached at all (Go `writeCatalogError`'s
 /// `config.ErrActivationUnavailable` arm, catalog.go:181).
 pub const ACTIVATION_UNAVAILABLE: &str = "activation.unavailable";

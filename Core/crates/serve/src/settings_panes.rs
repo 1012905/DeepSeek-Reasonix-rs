@@ -1,28 +1,33 @@
-//! The six machine-config settings panes (Go `serve/persona_settings.go`,
+//! The eleven machine-config settings panes (Go `serve/persona_settings.go`,
 //! `ask_timeout_settings.go`, `session_ref_settings.go`,
 //! `progress_watch_settings.go`, `feedback_level_notice.go`,
-//! `changed_settings.go`): each reads one family of the user config, validates a
-//! small body, and writes it back through the same load-edit-save seam the
-//! boundary panes use. None rebuilds a runtime: every one of these is read
-//! again at its next use, so the write stands on its own.
+//! `changed_settings.go`, `tool_settings.go`, `config_file.go`,
+//! `config_problem.go`, `settings.go:121-176`): each reads one family of the
+//! user config, validates a small body, and writes it back through the same
+//! load-edit-save seam the boundary panes use. None rebuilds a runtime: every
+//! one of these is read again at its next use, so the write stands on its own —
+//! including the repair, which Go follows with a live `rebuildInPlace`
+//! (config_file.go:39) this build does not port.
 //!
 //! The renders these writes persist live in `reasonix-config`'s
 //! `render_toml_for_scope`; a family whose render is missing answers a save
 //! with a file the next read contradicts, which is why the render deltas landed
 //! in the same change.
 //!
-//! The 403 an ungranted caller gets is not here: the Go families behind these
-//! routes decide nothing about device reach, so there is no grant row.
+//! The 403 an ungranted caller gets is not here: the guard lives once over
+//! `host_grants.rs`'s declared table, and the Go check site each row ports is
+//! cited on the row.
 
 use std::path::Path;
 
 use axum::Router;
 use axum::extract::{Request, State};
 use axum::http::StatusCode;
-use axum::response::Response;
-use axum::routing::get;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
 use serde::{Deserialize, Serialize};
 
+use reasonix_agent::approval;
 use reasonix_config::Config;
 use reasonix_config::mutator::MutatorError;
 
@@ -40,6 +45,9 @@ const PANE_BODY_LIMIT: usize = 1 << 10;
 /// Go's cap on the progress-watch body (`progress_watch_settings.go:30`): a
 /// three-field object, with room the reference leaves for named switches.
 const WATCH_BODY_LIMIT: usize = 4 << 10;
+
+/// Go's cap on the tools body (`tool_settings.go:23`): a name and a flag.
+const TOOLS_BODY_LIMIT: usize = 4 << 10;
 
 /// The panes and their verbs, in the order the Go handlers mount them.
 pub(crate) fn settings_pane_routes() -> Router<RouterState> {
@@ -75,6 +83,20 @@ pub(crate) fn settings_pane_routes() -> Router<RouterState> {
         .route(
             "/settings-changed",
             get(read_changed_settings).fallback(wrong_method),
+        )
+        .route("/tools", get(read_tools).fallback(wrong_method))
+        .route(
+            "/tools/disabled",
+            post(save_tool_disabled).fallback(wrong_method),
+        )
+        .route(
+            "/config/problem",
+            get(read_config_problem).fallback(wrong_method),
+        )
+        .route("/config/repair", post(repair_config).fallback(wrong_method))
+        .route(
+            "/tool-approval-mode",
+            post(save_tool_approval_mode).fallback(wrong_method),
         )
 }
 
@@ -525,6 +547,212 @@ fn collect_changed_keys(
             Some(_) => keys.push(key),
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// /tools and /tools/disabled (Go tool_settings.go)
+// ---------------------------------------------------------------------------
+
+/// Go `control.ToolSetting`: one removal row. `requiredBy`/`byProject` stay
+/// unset — this build reads the user file alone, so it cannot claim a live
+/// registry's requirement or a project file's removal.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ToolSettingView {
+    name: String,
+    description: String,
+    disabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    required_by: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    by_project: Option<bool>,
+}
+
+/// Go `control.ToolSettings` (`control/tool_settings.go:17-39`): the removals
+/// the user file carries, sorted, with the file they live in.
+#[derive(Serialize)]
+struct ToolSettingsView {
+    tools: Vec<ToolSettingView>,
+    path: String,
+}
+
+fn tools_view(config: &Config, path: &Path) -> ToolSettingsView {
+    let mut tools: Vec<ToolSettingView> = config
+        .tools
+        .disabled
+        .iter()
+        .map(|name| ToolSettingView {
+            name: name.clone(),
+            description: String::new(),
+            disabled: true,
+            required_by: None,
+            by_project: None,
+        })
+        .collect();
+    tools.sort_by(|a, b| a.name.cmp(&b.name));
+    ToolSettingsView {
+        tools,
+        path: path.to_string_lossy().into_owned(),
+    }
+}
+
+async fn read_tools(State(state): State<RouterState>) -> Response {
+    let (path, _) = state.appearance.config_target();
+    write_json(&tools_view(&Config::load_for_edit(path), path))
+}
+
+/// Go `badValue`'s no-choice arm (tool_settings.go:31-34): the field is in the
+/// message, so the code carries the family.
+fn tools_no_choice() -> Response {
+    refuse_response(
+        StatusCode::BAD_REQUEST,
+        &Reason::new(refuse::TOOLS_NO_CHOICE, "name and disabled are required"),
+    )
+}
+
+/// Go decodes strings plainly (`Name` defaults to ""), so a body without the
+/// choice reaches the `no_choice` arm instead of a parse failure.
+#[derive(Deserialize)]
+struct ToolDisableBody {
+    #[serde(default)]
+    name: String,
+    disabled: Option<bool>,
+}
+
+async fn save_tool_disabled(State(state): State<RouterState>, request: Request) -> Response {
+    let body: ToolDisableBody = match read_lenient_bounded(request, TOOLS_BODY_LIMIT).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let Some(disabled) = body.disabled else {
+        return tools_no_choice();
+    };
+    let name = body.name.trim();
+    if name.is_empty() {
+        return tools_no_choice();
+    }
+    // A tool a host feature needs stays: 409 with the feature's own id
+    // (tool_settings.go:37-40), read from the tool's declaration, not a list.
+    if disabled {
+        if let Some(by) = reasonix_tools::builtin_host_required_by(name) {
+            return refuse_response(
+                StatusCode::CONFLICT,
+                &Reason::new(
+                    refuse::TOOLS_HOST_REQUIRED,
+                    "this tool is needed by another feature",
+                )
+                .with_param("tool", name)
+                .with_param("by", by.as_str()),
+            );
+        }
+    }
+    let (path, binding) = state.appearance.config_target();
+    let _guard = state.appearance.write_lock();
+    let mut config = Config::load_for_edit(path);
+    config.set_tool_disabled(name, disabled);
+    match config.save_to_in(binding, path) {
+        Ok(()) => write_json(&tools_view(&config, path)),
+        Err(error) => save_refusal(refuse::TOOLS_SAVE_FAILED, &error),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// /config/problem and /config/repair (Go config_file.go, config_problem.go)
+// ---------------------------------------------------------------------------
+
+/// Go `control.ConfigProblem` (config_problem.go): the file the loader refused,
+/// mirrored field for field. `detail` is the file's own sentence.
+#[derive(Serialize)]
+struct ConfigProblemView {
+    path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    line: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    excerpt: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    repair: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recovered: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    detail: Option<String>,
+}
+
+fn config_problem_view(config: &Config) -> Option<ConfigProblemView> {
+    let file = config.unparsed()?;
+    let present = |text: &str| (!text.is_empty()).then(|| text.to_owned());
+    Some(ConfigProblemView {
+        path: file.path.clone(),
+        line: (file.line > 0).then_some(file.line),
+        key: present(&file.key),
+        excerpt: present(&file.excerpt),
+        repair: present(&file.repair),
+        recovered: present(&file.recovered),
+        detail: Some(file.to_string()),
+    })
+}
+
+async fn read_config_problem(State(state): State<RouterState>) -> Response {
+    let (path, _) = state.appearance.config_target();
+    write_json(&config_problem_view(&Config::load_for_edit(path)))
+}
+
+/// Go `repairConfigFile`'s response (config_file.go:29-43), which sends a map
+/// literal the shell reads as `{backup, problem}`.
+#[derive(Serialize)]
+struct ConfigRepairView {
+    backup: String,
+    problem: Option<ConfigProblemView>,
+}
+
+async fn repair_config(State(state): State<RouterState>) -> Response {
+    let (path, binding) = state.appearance.config_target();
+    let _guard = state.appearance.write_lock();
+    match reasonix_config::repair_unparsed_config(binding, path, true) {
+        Ok(backup) => write_json(&ConfigRepairView {
+            backup: backup.to_string_lossy().into_owned(),
+            problem: config_problem_view(&Config::load_for_edit(path)),
+        }),
+        Err(error) => refuse_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &Reason::new(refuse::CONFIG_NOT_REPAIRABLE, error.to_string())
+                .with_param("detail", error.to_string()),
+        ),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// /tool-approval-mode (Go settings.go:121-176)
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct ApprovalModeBody {
+    mode: String,
+}
+
+async fn save_tool_approval_mode(State(state): State<RouterState>, request: Request) -> Response {
+    let body: ApprovalModeBody = match read_lenient_bounded(request, PANE_BODY_LIMIT).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let Some(canonical) = approval::parse_mode(&body.mode) else {
+        return refuse::bad_value("mode", &["readOnly", "ask", "auto", "dontAsk", "yolo"]);
+    };
+    // Go applies the live posture and persists the desktop default; the live
+    // half has no setter in this build, and only the three postures the
+    // desktop file can hold persist (settings.go:161-176 over edit.go:95-107).
+    let storable = canonical != approval::mode::READ_ONLY && canonical != approval::mode::DONT_ASK;
+    if storable {
+        let (path, binding) = state.appearance.config_target();
+        let _guard = state.appearance.write_lock();
+        let mut config = Config::load_for_edit(path);
+        config.desktop.default_tool_approval_mode = canonical.to_owned();
+        if let Err(error) = config.save_to_in(binding, path) {
+            return save_refusal(refuse::SETTINGS_SAVE_FAILED, &error);
+        }
+    }
+    StatusCode::NO_CONTENT.into_response()
 }
 
 // ---------------------------------------------------------------------------
