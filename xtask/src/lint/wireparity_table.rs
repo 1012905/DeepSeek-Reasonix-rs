@@ -1486,6 +1486,19 @@ pub(crate) const READY: &[ReadyPair] = &[
         reason: "what the install did with a drafted server",
         fields: None,
     },
+    // The same price body is mirrored twice: `provider.ts:ModelRate` reads the
+    // provenance pair too, while `model.ts:ModelPrice` carries only the four
+    // names the model row quotes from.
+    ReadyPair {
+        go_file: "internal/frontend/serve/modelcaps.go",
+        go_type: "modelPrice",
+        ts_file: MODEL,
+        ts_type: "ModelPrice",
+        rust_file: "Core/crates/serve/src/providers/listing.rs",
+        rust_type: "ModelPriceView",
+        reason: "model price; subset the model row quotes from",
+        fields: Some(&["input", "output", "cacheHit", "currency"]),
+    },
     ReadyPair {
         go_file: "internal/frontend/serve/provider_presets.go",
         go_type: "providerPresetView",
@@ -1525,6 +1538,19 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "EditBody",
         reason: "the whole edit the connection panel sends",
         fields: None,
+    },
+    // `session.ts` mirrors the ask frame by the names the decision card draws,
+    // so the comparison is declared over those six: `wire.ts:AskQuestion` is
+    // the whole-body mirror and already has its own pair above.
+    ReadyPair {
+        go_file: "internal/session/control/decisions.go",
+        go_type: "DecisionQuestion",
+        ts_file: SESSION,
+        ts_type: "DecisionQuestion",
+        rust_file: "Core/crates/contract/src/eventwire/ask.rs",
+        rust_type: "AskQuestion",
+        reason: "ask question; subset the decision card draws",
+        fields: Some(&["id", "header", "prompt", "reason", "options", "multi"]),
     },
     ReadyPair {
         go_file: "internal/session/control/decisions.go",
@@ -2087,12 +2113,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_type: "Decision",
     },
     PendingRow {
-        go_file: "internal/session/control/decisions.go",
-        go_type: "DecisionQuestion",
-        ts_file: SESSION,
-        ts_type: "DecisionQuestion",
-    },
-    PendingRow {
         go_file: "internal/frontend/serve/providers.go",
         go_type: "providerView",
         ts_file: PROVIDER,
@@ -2503,12 +2523,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_file: MODEL,
         ts_type: "Completion",
     },
-    PendingRow {
-        go_file: "internal/frontend/serve/modelcaps.go",
-        go_type: "modelPrice",
-        ts_file: MODEL,
-        ts_type: "ModelPrice",
-    },
     // tail: network — `NetworkSettings` moved to READY with the GET|POST /network
     // mount; the probe pair stays pending because POST /network/diagnose is not
     // mounted, so nothing on this side sends those bytes.
@@ -2673,3 +2687,73 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_type: "WorkspaceFiles",
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::{PENDING, READY, RETIRED};
+
+    type Keys = (&'static str, &'static str, &'static str, &'static str);
+
+    /// A promoted row left in `PENDING` keeps being reported as an unenforced
+    /// exclusion, and an unported row sharing a declared key reads as covered
+    /// without the gate ever opening it.
+    #[test]
+    fn no_pair_is_declared_in_more_than_one_array() {
+        let mut declared: Vec<(Keys, &'static str)> = Vec::new();
+        for pair in READY {
+            declared.push((
+                (pair.go_file, pair.go_type, pair.ts_file, pair.ts_type),
+                "READY",
+            ));
+        }
+        for row in PENDING {
+            declared.push((
+                (row.go_file, row.go_type, row.ts_file, row.ts_type),
+                "PENDING",
+            ));
+        }
+        let mut clashes: Vec<String> = Vec::new();
+        for index in 1..declared.len() {
+            for earlier in 0..index {
+                if declared[index].0 == declared[earlier].0 {
+                    let (go_file, go_type, ts_file, ts_type) = declared[index].0;
+                    clashes.push(format!(
+                        "{ts_file}:{ts_type} ↔ {go_file}:{go_type} in both {} and {}",
+                        declared[earlier].1, declared[index].1
+                    ));
+                }
+            }
+        }
+        assert!(
+            clashes.is_empty(),
+            "duplicated wire rows:\n{}",
+            clashes.join("\n")
+        );
+    }
+
+    /// A retired row is the claim that no mirror of either half exists to compare,
+    /// so the same identity cannot also sit in an enforced or excluded array.
+    #[test]
+    fn retired_rows_are_not_also_declared_as_pairs() {
+        let declared = READY
+            .iter()
+            .map(|p| ((p.go_file, p.go_type, p.ts_file, p.ts_type), "READY"))
+            .chain(
+                PENDING
+                    .iter()
+                    .map(|r| ((r.go_file, r.go_type, r.ts_file, r.ts_type), "PENDING")),
+            );
+        for row in RETIRED {
+            for (key, array) in declared.clone() {
+                let (go_file, go_type, ts_file, ts_type) = key;
+                assert!(
+                    (row.go_file, row.go_type) != (go_file, go_type)
+                        && (row.other_file, row.other_type) != (ts_file, ts_type),
+                    "{}:{} is retired yet declared in {array} as {ts_file}:{ts_type}",
+                    row.go_file,
+                    row.go_type
+                );
+            }
+        }
+    }
+}
