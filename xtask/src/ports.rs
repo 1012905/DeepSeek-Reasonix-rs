@@ -35,6 +35,13 @@
 //! braces, never from indentation, and the step stops at that boundary — a
 //! parameter may shadow an outer constant of the same name, and a path handed in
 //! by the caller belongs to that caller, not to this module.
+//!
+//! A piece of a concatenated argument resolves the same way: an identifier
+//! piece reads its own binding, and a pure call piece reads the body of the
+//! same-named function or method this module defines. A resolution joins the
+//! caller's spelling only when it is rooted — an absolute path or a
+//! base-composed template — or a query helper's `?root=` would glue onto the
+//! route it decorates.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -64,17 +71,20 @@ fn strip_query(cleaned: &str) -> &str {
 }
 
 /// Remove `${...}` interpolation from a path segment, leaving the literal
-/// parts that surrounded it.
+/// parts that surrounded it. The group is skipped as a unit, so a nested
+/// template's own `${...}` cannot end it early.
 fn clean_segment(seg: &str) -> String {
+    let chars: Vec<char> = seg.chars().collect();
     let mut out = String::new();
-    let mut rest = seg;
-    while let Some(open) = rest.find("${") {
-        out.push_str(&rest[..open]);
-        let after = &rest[open + 2..];
-        let Some(close) = after.find('}') else { break };
-        rest = &after[close + 1..];
+    let mut p = 0;
+    while p < chars.len() {
+        if chars[p] == '$' && chars.get(p + 1) == Some(&'{') {
+            p = skip_interpolation(&chars, p + 2);
+            continue;
+        }
+        out.push(chars[p]);
+        p += 1;
     }
-    out.push_str(rest);
     out
 }
 
@@ -86,10 +96,12 @@ pub fn canonical(raw: &str) -> String {
     let mut out = String::new();
     for (idx, seg) in segments.iter().enumerate() {
         let cleaned = strip_query(&clean_segment(seg)).to_string();
+        // Param-ness reads the skeleton, not the raw segment: the interpolation
+        // a query tail carries must not turn a literal head into a param.
         let is_param = seg.starts_with('{')
             || seg.starts_with("${")
             || seg.starts_with('$')
-            || seg.contains('.')
+            || cleaned.contains('.')
             || cleaned.is_empty();
         // A leading `${base}` segment is the base-URL prefix, not a route port.
         if idx == 0 && cleaned.is_empty() {
@@ -1043,14 +1055,15 @@ struct ArgSite {
     text: String,
 }
 
-/// The lexical shape of one port module: which braces nest inside which, and
-/// what each `const`/`let` was assigned.
+/// The lexical shape of one port module: which braces nest inside which, what
+/// each `const`/`let` was assigned, and which bodies a same-module call names.
 struct Scopes {
     chars: Vec<char>,
     /// Brace regions with whether each opens a function body, plus the whole
     /// file as the outermost region.
     blocks: Vec<Block>,
     bindings: Vec<Binding>,
+    callables: Vec<Callable>,
 }
 
 /// One `{ … }` region and whether a parameter list precedes it, which is what
@@ -1066,36 +1079,166 @@ struct Binding {
     rhs: (usize, usize),
 }
 
+/// A function a same-module call piece can resolve to, with its body range.
+struct Callable {
+    name: String,
+    /// Char range between the body's braces.
+    body: (usize, usize),
+}
+
 impl Scopes {
     fn new(body: &str) -> Self {
         let chars: Vec<char> = body.chars().collect();
         let bindings = bindings(&chars);
         let mut blocks = vec![(0usize, chars.len(), false)];
         blocks.extend(brace_blocks(&chars));
+        let callables = callables(&chars, &blocks);
         Scopes {
             chars,
             blocks,
             bindings,
+            callables,
         }
     }
 
-    /// The path spellings one argument can carry: its own text, and — when the
-    /// whole argument is one identifier — the text of the binding that binds it
-    /// in the function the call sits in.
+    /// The path spellings one argument can carry: its own pieces, and — for a
+    /// piece that names something — the rooted spelling that namesake holds.
     fn candidates(&self, site: &ArgSite) -> Vec<String> {
         let expr: Vec<char> = site.text.chars().collect();
         let mut raws = Vec::new();
-        path_candidates(&expr, &mut raws);
-        let Some(binding) = self.binding_for(&expr, site.at) else {
-            return raws;
-        };
-        let rhs = &self.chars[binding.rhs.0..binding.rhs.1];
-        path_candidates(rhs, &mut raws);
+        self.path_candidates(&expr, site.at, 0, &mut raws);
         raws
     }
 
-    /// The nearest preceding binding of the argument's name inside the call's own
-    /// function body, or `None` unless the argument is exactly one identifier.
+    /// Raw path spellings an argument expression can produce at run time.
+    fn path_candidates(&self, expr: &[char], at: usize, depth: usize, out: &mut Vec<String>) {
+        let ternary = split_top(expr, '?');
+        if ternary.len() > 1 {
+            for branch in &ternary[1..] {
+                for part in split_top(branch, ':') {
+                    self.path_candidates(&part, at, depth, out);
+                }
+            }
+            return;
+        }
+        let mut raw = String::new();
+        let mut saw_literal = false;
+        let mut prev_dynamic = false;
+        for piece in split_top(expr, '+') {
+            let t: Vec<char> = piece
+                .iter()
+                .copied()
+                .filter(|c| !c.is_whitespace())
+                .collect();
+            if t.is_empty() {
+                continue;
+            }
+            if let Some(text) = literal_text(&t) {
+                // A literal tail glued onto a dynamic piece continues that
+                // piece's content, not the path; stop before inventing a
+                // segment no request carries (`"/tree" + q + "x=1"`).
+                let continues =
+                    text.starts_with('/') || text.starts_with('?') || text.starts_with('&');
+                if prev_dynamic && !continues {
+                    break;
+                }
+                raw.push_str(&text);
+                saw_literal = true;
+                prev_dynamic = false;
+                continue;
+            }
+            let resolved = self.resolved_piece(&t, at, depth);
+            if resolved.is_empty() {
+                // A dynamic piece still addresses the route by its literal
+                // parts, so `/items/` + id names `/items/:param`, not `/items`
+                // alone.
+                raw.push_str("${x}");
+                prev_dynamic = true;
+                continue;
+            }
+            for text in resolved {
+                raw.push_str(&text);
+            }
+            saw_literal = true;
+            prev_dynamic = false;
+        }
+        if saw_literal {
+            out.push(raw);
+        }
+    }
+
+    /// The rooted raw spellings one non-literal piece resolves to: a pure call
+    /// piece reads the same-named function or method body this module defines,
+    /// an identifier piece reads the binding that gave it its value. Empty
+    /// means the piece stays dynamic — a query helper must not glue onto the
+    /// route it decorates.
+    fn resolved_piece(&self, piece: &[char], at: usize, depth: usize) -> Vec<String> {
+        if depth >= 4 {
+            return Vec::new();
+        }
+        let mut raws = Vec::new();
+        if let Some(name) = call_callee(piece) {
+            for body in self.callable_bodies(&name) {
+                for ret in self.returned(body) {
+                    self.path_candidates(&ret, at, depth + 1, &mut raws);
+                }
+            }
+        }
+        if raws.is_empty()
+            && let Some(binding) = self.binding_for(piece, at)
+        {
+            let rhs = &self.chars[binding.rhs.0..binding.rhs.1];
+            self.path_candidates(rhs, at, depth + 1, &mut raws);
+        }
+        rooted(raws)
+    }
+
+    fn callable_bodies(&self, name: &str) -> Vec<(usize, usize)> {
+        self.callables
+            .iter()
+            .filter(|c| c.name == name)
+            .map(|c| c.body)
+            .collect()
+    }
+
+    /// The expressions a callable body hands back at its own brace depth. A
+    /// nested closure's return answers the closure, not the caller, so it is
+    /// not read.
+    fn returned(&self, body: (usize, usize)) -> Vec<Vec<char>> {
+        let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+        let mut out = Vec::new();
+        let mut depth = 0isize;
+        let mut p = body.0;
+        while p < body.1 {
+            if matches!(self.chars[p], '"' | '\'' | '`') {
+                p = end_of_literal(&self.chars, p) + 1;
+                continue;
+            }
+            match self.chars[p] {
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' => depth -= 1,
+                _ => {}
+            }
+            if depth == 0
+                && self.chars[p..].starts_with(&['r', 'e', 't', 'u', 'r', 'n'])
+                && (p == body.0 || !word(self.chars[p - 1]))
+                && self.chars.get(p + 6).is_none_or(|c| !word(*c))
+            {
+                let from = skip_ws(&self.chars, p + 6);
+                let (start, end) = rhs_range(&self.chars, from);
+                if end > start {
+                    out.push(self.chars[start..end].to_vec());
+                }
+                p = end;
+                continue;
+            }
+            p += 1;
+        }
+        out
+    }
+
+    /// The nearest preceding binding of a name inside the call's own function
+    /// body, or `None` unless the text is exactly one identifier.
     ///
     /// The scope stops at a function boundary on purpose: a parameter may shadow
     /// an outer constant of the same name, and an argument whose value arrives
@@ -1531,6 +1674,8 @@ fn match_paren(chars: &[char], open: usize) -> Option<usize> {
 }
 
 /// Index of the quote closing the literal opened at `open`, or the length.
+/// A template's interpolation group is skipped as a unit, so a nested
+/// template's backticks close their own literal and the outer one survives.
 fn end_of_literal(chars: &[char], open: usize) -> usize {
     let quote = chars[open];
     let mut p = open + 1;
@@ -1539,10 +1684,39 @@ fn end_of_literal(chars: &[char], open: usize) -> usize {
             p += 2;
             continue;
         }
+        if quote == '`' && chars[p] == '$' && chars.get(p + 1) == Some(&'{') {
+            p = skip_interpolation(chars, p + 2);
+            continue;
+        }
         if chars[p] == quote {
             return p;
         }
         p += 1;
+    }
+    chars.len()
+}
+
+/// Index after the `}` closing the interpolation group opened at `open`; a
+/// quoted stretch inside it closes there, not here.
+fn skip_interpolation(chars: &[char], open: usize) -> usize {
+    let mut depth = 1isize;
+    let mut p = open;
+    while p < chars.len() {
+        match chars[p] {
+            '"' | '\'' | '`' => p = end_of_literal(chars, p) + 1,
+            '{' => {
+                depth += 1;
+                p += 1;
+            }
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return p + 1;
+                }
+                p += 1;
+            }
+            _ => p += 1,
+        }
     }
     chars.len()
 }
@@ -1591,54 +1765,125 @@ fn split_top(chars: &[char], sep: char) -> Vec<Vec<char>> {
     parts
 }
 
-/// Raw path spellings an argument expression can produce at run time.
-fn path_candidates(expr: &[char], out: &mut Vec<String>) {
-    let ternary = split_top(expr, '?');
-    if ternary.len() > 1 {
-        for branch in &ternary[1..] {
-            for part in split_top(branch, ':') {
-                path_candidates(&part, out);
-            }
-        }
-        return;
+/// The callee a whole piece names when it is a plain call: `name(...)` or
+/// `this.name(...)`, with no arguments read. Anything else — member chains,
+/// arrow invocations — is not a shape this reader resolves.
+fn call_callee(piece: &[char]) -> Option<String> {
+    if *piece.last()? != ')' {
+        return None;
     }
-    let mut raw = String::new();
-    let mut saw_literal = false;
-    let mut prev_dynamic = false;
-    for piece in split_top(expr, '+') {
-        let t: Vec<char> = piece
-            .iter()
-            .copied()
-            .filter(|c| !c.is_whitespace())
-            .collect();
-        if t.is_empty() {
+    let mut name = String::new();
+    let mut p = 0;
+    if piece.starts_with(&['t', 'h', 'i', 's', '.']) {
+        p = 5;
+    }
+    while p < piece.len() {
+        let c = piece[p];
+        if c == '(' {
+            return if name.is_empty() { None } else { Some(name) };
+        }
+        if !(c.is_alphanumeric() || c == '_' || c == '$') {
+            return None;
+        }
+        name.push(c);
+        p += 1;
+    }
+    None
+}
+
+/// Keep only spellings that could name a path on their own: an absolute route
+/// or a base-composed template. Everything else — a query helper's `?root=`,
+/// a relative fragment — would glue onto the route it decorates.
+fn rooted(raws: Vec<String>) -> Vec<String> {
+    raws.into_iter()
+        .filter(|r| r.starts_with('/') || r.starts_with("${"))
+        .collect()
+}
+
+/// Names that introduce a head whose parens are not a call.
+const CALLABLE_STOPWORDS: [&str; 12] = [
+    "if", "for", "while", "switch", "catch", "function", "return", "new", "typeof", "do", "else",
+    "try",
+];
+
+/// Every named function this body declares, with its body range — both the
+/// `function name(...)` form and the bare `name(...)` declaration form. A call
+/// piece resolves only against these; a name with no body here stays dynamic.
+fn callables(chars: &[char], blocks: &[Block]) -> Vec<Callable> {
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let mut out = Vec::new();
+    let mut p = 0;
+    while p < chars.len() {
+        if matches!(chars[p], '"' | '\'' | '`') {
+            p = end_of_literal(chars, p) + 1;
             continue;
         }
-        match literal_text(&t) {
-            Some(text) => {
-                // A literal tail glued onto a dynamic piece continues that
-                // piece's content, not the path; stop before inventing a
-                // segment no request carries (`"/tree" + q + "x=1"`).
-                let continues =
-                    text.starts_with('/') || text.starts_with('?') || text.starts_with('&');
-                if prev_dynamic && !continues {
-                    break;
-                }
-                raw.push_str(&text);
-                saw_literal = true;
-                prev_dynamic = false;
-            }
-            // A dynamic piece still addresses the route by its literal parts,
-            // so `/items/` + id names `/items/:param`, not `/items` alone.
-            None => {
-                raw.push_str("${x}");
-                prev_dynamic = true;
+        let mut head = p;
+        if chars[p..].starts_with(&['f', 'u', 'n', 'c', 't', 'i', 'o', 'n'])
+            && (p == 0 || !word(chars[p - 1]))
+            && chars.get(p + 8).is_none_or(|c| !word(*c))
+        {
+            head = skip_ws(chars, p + 8);
+        } else if p > 0 {
+            let before = chars[p - 1];
+            if word(before) || matches!(before, '.' | '\'' | '"') {
+                p += 1;
+                continue;
             }
         }
+        let mut name = String::new();
+        let mut q = head;
+        while q < chars.len() && (chars[q].is_alphanumeric() || chars[q] == '_' || chars[q] == '$')
+        {
+            name.push(chars[q]);
+            q += 1;
+        }
+        let after = skip_ws(chars, q);
+        if name.is_empty()
+            || CALLABLE_STOPWORDS.contains(&name.as_str())
+            || chars.get(after) != Some(&'(')
+        {
+            p = q.max(p + 1);
+            continue;
+        }
+        let Some(close) = match_paren(chars, after) else {
+            p = q.max(p + 1);
+            continue;
+        };
+        let mut brace = skip_ws(chars, close + 1);
+        if chars.get(brace) == Some(&'<') {
+            let Some(end) = skip_generics(chars, brace) else {
+                p = q.max(p + 1);
+                continue;
+            };
+            brace = skip_ws(chars, end);
+        }
+        // The body brace sits on the header's line; a return-type annotation
+        // may lie between it and the parameter list. A `)` or `(` before the
+        // brace means the paren list just closed a call, not a declaration.
+        while brace < chars.len()
+            && chars[brace] != '{'
+            && chars[brace] != '\n'
+            && chars[brace] != ';'
+            && chars[brace] != '('
+            && chars[brace] != ')'
+            && chars[brace] != '}'
+        {
+            brace += 1;
+        }
+        if brace >= chars.len() || chars[brace] != '{' {
+            p = q.max(p + 1);
+            continue;
+        }
+        if let Some(block) = blocks.iter().find(|b| b.0 == brace) {
+            out.push(Callable {
+                name,
+                body: (brace + 1, block.1.saturating_sub(1)),
+            });
+        }
+        p = brace + 1;
     }
-    if saw_literal {
-        out.push(raw);
-    }
+    out
 }
 
 /// The text inside a string literal that occupies a whole piece.
@@ -2837,6 +3082,265 @@ mod tests {
         assert!(unmounted(&host_routes(&dir), &ports).is_empty());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The `sse_ext.ts:74` shape: `marketPath(slug)` builds the target and the
+    /// verb takes the call. The builder body's return names the route.
+    #[test]
+    fn a_function_builder_call_names_the_param_route() {
+        let dir = temp_fixture("fn-builder");
+        let host_dir = dir.join(HOST_DIR);
+        let fe_dir = dir.join(FRONTEND_DIR);
+        fs::create_dir_all(&host_dir).unwrap();
+        fs::create_dir_all(&fe_dir).unwrap();
+        fs::write(
+            host_dir.join("router.rs"),
+            "fn build() -> Router { Router::new() }\n",
+        )
+        .unwrap();
+        fs::write(
+            fe_dir.join("sse_ext.ts"),
+            "function marketPath(slug: string) {\n  \
+             const [handle = \"\", name = \"\"] = slug.split(\"/\", 2);\n  \
+             return \"/market/packages/\" + encodeURIComponent(handle) + \"/\" + encodeURIComponent(name);\n}\n\
+             class E {\n  \
+             marketDetail(slug: string, opts?: { refresh?: boolean }) {\n    \
+             return this.get<MarketDetail>(marketPath(slug) + (opts?.refresh ? \"?refresh=1\" : \"\"));\n  \
+             }\n}\n",
+        )
+        .unwrap();
+
+        let ports = frontend_ports(&dir);
+        assert!(
+            ports.contains("/market/packages/:param/:param"),
+            "a function-built target was missed: {ports:?}"
+        );
+        assert!(
+            !ports.contains("/market/packages"),
+            "the builder's head literal leaked as its own port: {ports:?}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A builder whose return is not a rooted path stays dynamic: gluing a
+    /// label's or a query helper's return onto the caller invents a port.
+    #[test]
+    fn a_builder_returning_no_path_stays_dynamic() {
+        let dir = temp_fixture("fn-builder-nonpath");
+        let host_dir = dir.join(HOST_DIR);
+        let fe_dir = dir.join(FRONTEND_DIR);
+        fs::create_dir_all(&host_dir).unwrap();
+        fs::create_dir_all(&fe_dir).unwrap();
+        fs::write(host_dir.join("router.rs"), ".route(\"/a\", get(a))\n").unwrap();
+        fs::write(
+            fe_dir.join("sse_ext.ts"),
+            "function label(id: string) { return \"read/write\"; }\n\
+             function tail(root?: string) { return root ? \"?root=\" + root : \"\"; }\n\
+             class E {\n  \
+             detail(id: string, root?: string) {\n    \
+             return this.get<Detail>(label(id) + tail(root));\n  \
+             }\n}\n",
+        )
+        .unwrap();
+
+        let ports = frontend_ports(&dir);
+        assert!(
+            ports.is_empty(),
+            "an unrooted builder return named a port: {ports:?}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The `sse_ext.ts` `askSide` spelling: the tail of `this.base + path` is a
+    /// const the same body declared, so the binding the whole-argument rule
+    /// already reads is owed to the piece too.
+    #[test]
+    fn a_member_concat_resolves_a_binding_tail() {
+        let dir = temp_fixture("member-concat-binding");
+        let host_dir = dir.join(HOST_DIR);
+        let fe_dir = dir.join(FRONTEND_DIR);
+        fs::create_dir_all(&host_dir).unwrap();
+        fs::create_dir_all(&fe_dir).unwrap();
+        fs::write(
+            host_dir.join("router.rs"),
+            "fn build() -> Router { Router::new() }\n",
+        )
+        .unwrap();
+        fs::write(
+            fe_dir.join("sse_ext.ts"),
+            "class E {\n  async askSide(id: string) {\n    \
+             const path = \"/side/\" + encodeURIComponent(id) + \"/ask\";\n    \
+             const res = await fetch(this.base + path, { method: \"POST\" });\n  }\n}\n",
+        )
+        .unwrap();
+
+        let ports = frontend_ports(&dir);
+        assert!(
+            ports.contains("/side/:param/ask"),
+            "a binding tail behind a member head was missed: {ports:?}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The `sse_http.ts` transport: `path` is the verb's own parameter, and the
+    /// callers name the routes. Resolving it would invent one port per verb.
+    #[test]
+    fn a_member_concat_over_a_parameter_is_not_a_port() {
+        let dir = temp_fixture("member-concat-param");
+        let host_dir = dir.join(HOST_DIR);
+        let fe_dir = dir.join(FRONTEND_DIR);
+        fs::create_dir_all(&host_dir).unwrap();
+        fs::create_dir_all(&fe_dir).unwrap();
+        fs::write(host_dir.join("router.rs"), ".route(\"/a\", get(a))\n").unwrap();
+        fs::write(
+            fe_dir.join("sse_http.ts"),
+            "class H {\n  private async post(path: string): Promise<void> {\n    \
+             const res = await fetch(this.base + path, { method: \"POST\" });\n    \
+             if (!res.ok) await H.fail(path, res);\n  }\n}\n",
+        )
+        .unwrap();
+
+        let ports = frontend_ports(&dir);
+        assert!(
+            ports.is_empty(),
+            "a parameter tail resolved to a port: {ports:?}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The `muxclient.ts` shape: `fetch(this.path(conn, id))` names the route
+    /// only through the method body the call resolves to.
+    #[test]
+    fn a_method_builder_call_names_the_param_route() {
+        let dir = temp_fixture("method-builder");
+        let host_dir = dir.join(HOST_DIR);
+        let fe_dir = dir.join(FRONTEND_DIR);
+        fs::create_dir_all(&host_dir).unwrap();
+        fs::create_dir_all(&fe_dir).unwrap();
+        fs::write(
+            host_dir.join("router.rs"),
+            "fn build() -> Router { Router::new() }\n",
+        )
+        .unwrap();
+        fs::write(
+            fe_dir.join("muxclient.ts"),
+            "class MuxClient {\n  private path(conn: string, id: string) {\n    \
+             return `/events/mux/${conn}/panes/${encodeURIComponent(id)}`;\n  }\n  \
+             private async subscribe(id: string, body: unknown) {\n    \
+             const res = await fetch(this.path(\"c1\", id), { method: \"PUT\", body: JSON.stringify(body) });\n    \
+             return res;\n  }\n  \
+             private async unsubscribe(id: string) {\n    \
+             await fetch(this.path(\"c1\", id), { method: \"DELETE\" });\n  }\n}\n",
+        )
+        .unwrap();
+
+        let ports = frontend_ports(&dir);
+        assert!(
+            ports.contains("/events/mux/:param/panes/:param"),
+            "a method-built target was missed: {ports:?}"
+        );
+        assert_eq!(
+            ports.len(),
+            1,
+            "the builder's head literal or a second spelling leaked: {ports:?}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A receiver call with no same-module body names nothing: the target
+    /// belongs to whatever the callee's own module holds.
+    #[test]
+    fn a_method_without_a_body_here_is_not_a_port() {
+        let dir = temp_fixture("method-builder-missing");
+        let host_dir = dir.join(HOST_DIR);
+        let fe_dir = dir.join(FRONTEND_DIR);
+        fs::create_dir_all(&host_dir).unwrap();
+        fs::create_dir_all(&fe_dir).unwrap();
+        fs::write(host_dir.join("router.rs"), ".route(\"/a\", get(a))\n").unwrap();
+        fs::write(
+            fe_dir.join("muxclient.ts"),
+            "class C {\n  go(conn: string) { return fetch(this.missing(conn), {}); }\n}\n",
+        )
+        .unwrap();
+
+        let ports = frontend_ports(&dir);
+        assert!(
+            ports.is_empty(),
+            "a bodyless method call named a port: {ports:?}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The `sse.ts` workspace spellings: the query rides a nested template
+    /// inside the outer one, and the outer literal is the whole route head.
+    #[test]
+    fn a_nested_template_names_the_head_route() {
+        let dir = temp_fixture("nested-template");
+        let host_dir = dir.join(HOST_DIR);
+        let fe_dir = dir.join(FRONTEND_DIR);
+        fs::create_dir_all(&host_dir).unwrap();
+        fs::create_dir_all(&fe_dir).unwrap();
+        fs::write(host_dir.join("router.rs"), ".route(\"/a\", get(a))\n").unwrap();
+        fs::write(
+            fe_dir.join("sse.ts"),
+            "class P {\n  \
+             files(params: URLSearchParams) {\n    \
+             return this.get<WorkspaceFiles>(`/workspace/files${params.size ? `?${params}` : \"\"}`);\n  }\n  \
+             file(path: string, root?: string) {\n    \
+             return this.get<WorkspaceFile>(`/workspace/file?path=${encodeURIComponent(path)}${root ? `&root=${encodeURIComponent(root)}` : \"\"}`);\n  }\n}\n",
+        )
+        .unwrap();
+
+        let ports = frontend_ports(&dir);
+        assert!(
+            ports.contains("/workspace/files"),
+            "head route lost: {ports:?}"
+        );
+        assert!(
+            ports.contains("/workspace/file"),
+            "query head lost: {ports:?}"
+        );
+        assert!(
+            !ports.contains("/workspace/:param"),
+            "an interpolated tail named a param segment: {ports:?}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The four shapes the scan newly reads, each on the tree that ships it:
+    /// the call sites are live and the kernel mounts none of the four routes.
+    #[test]
+    fn the_builder_shapes_read_as_unmounted_on_the_real_tree() {
+        let root = repo_root();
+        let host = host_routes(&root);
+        let ports = frontend_ports(&root);
+        for path in [
+            "/market/packages/:param/:param",
+            "/side/:param/ask",
+            "/events/mux/:param/panes/:param",
+            "/workspace/files",
+        ] {
+            assert!(ports.contains(path), "the shell's call is not read: {path}");
+            assert!(
+                unmounted(&host, &ports).contains(path),
+                "{path} is reported as mounted"
+            );
+        }
+        assert!(
+            !ports.contains("/workspace/:param"),
+            "a nested template read as a param segment: {:?}",
+            ports
+                .iter()
+                .filter(|p| p.starts_with("/workspace"))
+                .collect::<Vec<_>>()
+        );
     }
 
     fn temp_fixture(tag: &str) -> std::path::PathBuf {
