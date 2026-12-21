@@ -87,6 +87,10 @@ pub struct RouterConfig {
     /// `Default` grants nothing: only a host that asks gets an editor, and a
     /// paired device holds none of it either way.
     pub grants: crate::host_grants::HostGrants,
+    /// The launcher behind the pane's shells. `None` builds the real seam; a
+    /// test stands a fake in so no console opens — the terminal suite proves
+    /// the HTTP face, never a live ConPTY.
+    pub terminals_launcher: Option<Arc<dyn reasonix_platform::terminal::PtyLauncher>>,
 }
 
 impl std::fmt::Debug for RouterConfig {
@@ -136,6 +140,9 @@ pub(crate) struct RouterState {
     /// The surfaces this launch opened for its own window; a paired device
     /// reads none of them through `HostGrants::at`.
     pub(crate) grants: crate::host_grants::HostGrants,
+    /// The pane terminals: one manager per local runtime, torn down with the
+    /// pane (Go `Server.terminals`).
+    pub(crate) terminals: Arc<crate::terminals::PaneTerminals>,
 }
 
 /// One wire log per open runtime (Go `Server.wire`): the writer remembers what
@@ -258,6 +265,9 @@ pub(crate) fn build_router_with_auth(
         studio_crash_dir: cfg.studio_crash_dir.clone(),
         usage,
         grants: cfg.grants,
+        terminals: Arc::new(crate::terminals::PaneTerminals::new(
+            cfg.terminals_launcher.clone(),
+        )),
     };
 
     let mut routes = Router::new()
@@ -649,10 +659,22 @@ async fn open_runtime(State(state): State<RouterState>, request: Request) -> Res
 /// Go `closeRuntime`: the hub retires the runtime — the conversation is
 /// persisted, the in-flight turn cancelled, the session released for another
 /// window — and an id it does not hold is a 404 `request.not_found` naming the
-/// kind.
+/// kind. A local pane's shells die with it (Go `hub_close.go:29`); a remote
+/// pane's live on the host that forwarded it (HOST-073).
 async fn close_runtime(State(state): State<RouterState>, Path(id): Path<String>) -> Response {
+    let local = state
+        .hub
+        .runtimes()
+        .into_iter()
+        .find(|rt| rt.id == id)
+        .map(|rt| rt.host.trim().is_empty());
     match state.hub.close_runtime(&id) {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Ok(()) => {
+            if local.unwrap_or(false) {
+                state.terminals.close_pane(&id);
+            }
+            StatusCode::NO_CONTENT.into_response()
+        }
         Err(HubRefusal::RuntimeNotFound { .. }) => not_found("runtime", &id),
         Err(refusal) => write_err(StatusCode::INTERNAL_SERVER_ERROR, &open_refusal(refusal)),
     }
@@ -704,6 +726,7 @@ async fn route_runtime(State(state): State<RouterState>, request: Request) -> Re
         state.mcp.clone(),
         state.config_binding.clone(),
         state.config_path.clone(),
+        state.terminals.clone(),
     )
     // Go mounts the whole `Server.routes()` under `/rt/{id}`, so a pane's own
     // port reaches the model sources too; the window drives them through
@@ -739,6 +762,9 @@ async fn route_runtime(State(state): State<RouterState>, request: Request) -> Re
 /// decision, the pending queue, and the turn-command verbs. Built per dispatch
 /// from the hub's runtime table — the table is the state publish froze; the
 /// router is its view.
+// The arguments are the live seams the pane serves; a struct would carry the
+// same count one call site deeper.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn runtime_routes(
     hub: Arc<Hub>,
     runtime: &reasonix_session::model::RuntimeSummary,
@@ -747,6 +773,7 @@ pub(crate) fn runtime_routes(
     mcp: Option<Arc<dyn crate::mcp_routes::McpRuntime>>,
     binding: reasonix_config::RootEnv,
     config_path: PathBuf,
+    terminals: Arc<crate::terminals::PaneTerminals>,
 ) -> Router {
     let runtime_id = reasonix_session::model::RuntimeId(runtime.id.clone());
     let ctrl = hub.turn_controller(runtime_id.clone());
@@ -805,6 +832,11 @@ pub(crate) fn runtime_routes(
                 state_dir: reasonix_config::reasonix_state_dir(),
             },
         ))
+        // The terminals family rides the pane mux (Go `routes.go:26
+        // registerWorkbenchRoutes`), not the hub mux.
+        .merge(crate::terminals::terminals_routes(
+            crate::terminals::TerminalPane::new(terminals, runtime.id.clone()),
+        ))
 }
 
 /// Go `s.sessions` (sessions_list.go): the runtime's own workspace names
@@ -849,6 +881,7 @@ async fn route_default(State(state): State<RouterState>, request: Request) -> Re
             state.mcp.clone(),
             state.config_binding.clone(),
             state.config_path.clone(),
+            state.terminals.clone(),
         );
         return serve_mounted(router, request).await;
     }

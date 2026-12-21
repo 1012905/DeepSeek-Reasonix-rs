@@ -339,6 +339,19 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["POST"],
         path: "/skills/{name}/update/apply",
     },
+    // terminals.go: the person's own shells over the platform PTY seam, the
+    // pane-mux family Go registers through `registerWorkbenchRoutes`
+    // (routes.go:26). The write verbs and the stream land with their slices.
+    CensusEntry {
+        family: "terminals",
+        methods: &["GET"],
+        path: "/terminals",
+    },
+    CensusEntry {
+        family: "terminals",
+        methods: &["GET"],
+        path: "/terminals/shells",
+    },
     CensusEntry {
         family: "providers",
         methods: &["GET"],
@@ -931,7 +944,7 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: twenty-four families, one hundred forty-eight
+        // The matrix this wave freezes: twenty-five families, one hundred fifty
         // mounted registrations, each number the sum of the vec below. New families land
         // here as their runtime slices do.
         assert_eq!(
@@ -956,6 +969,7 @@ mod tests {
                 ("sessions", 1),
                 ("skills", 5),
                 ("status", 1),
+                ("terminals", 2),
                 ("tree", 12),
                 ("trust", 1),
                 ("update", 8),
@@ -993,6 +1007,10 @@ mod tests {
         let wire = Arc::new(crate::wirelog::WireLog::new());
         let config_path = reasonix_config::user_config_path();
         let memory: Option<Arc<FilesystemMemoryStore>> = None;
+        let terminals = crate::terminals::terminals_routes(crate::terminals::TerminalPane::new(
+            Arc::new(crate::terminals::PaneTerminals::new(None)),
+            "r1".to_owned(),
+        ));
 
         let cases: Vec<(&str, Router, Method, &str)> = vec![
             (
@@ -1109,6 +1127,8 @@ mod tests {
                 Method::POST,
                 "/extensions/surfaces",
             ),
+            ("terminals", terminals.clone(), Method::DELETE, "/terminals"),
+            ("terminals", terminals, Method::POST, "/terminals/shells"),
         ];
 
         for (family, router, method, path) in cases {
