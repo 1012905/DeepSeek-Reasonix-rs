@@ -7,13 +7,14 @@ reviewed: 2026-12-20
 
 # 迁移报告（波次 17：Rust 内核 host 启动切片）
 
-> 分支 `rust-migration`（自 `feat/tauri-live-events` HEAD `0ade9fc5e`）。
-> 任务口径：「Go 后端原地迁移为等价 Rust 内核 + 契约不变前提下的优化；验证通过后删除 Go」。
-> 本仓库的实际状态是该迁移**已按 `docs/RUST_MIGRATION.md` 进行到 M2**（账本
-> `docs/parity/LEDGER.md` 563 行、Go 内核约 42 万非测试行为 live 后端）。本波次按
-> 任务编排把账本 M4（serve/host 切片）推进了一个完整可验证的增量；**Go 源未删除
-> 未归档**（删除条件 = 账本收敛 + parity 签收 + 真实端到端任务过新栈，见 B15 与
-> `OPEN_QUESTIONS.md` §1 的完整论证）。本报告覆盖本波次实际迁移面。
+> 分支 `rust-migration`（自 `feat/tauri-live-events` HEAD `0ade9fc5e`）。 > 任务口径：「Go
+后端原地迁移为等价 Rust 内核 + 契约不变前提下的优化； 验证通过后删除 Go」。 > 本仓库的实际
+状态是该迁移**已按 `docs/RUST_MIGRATION.md` 进行到 M2**（账本 > `docs/parity/LEDGER.md`
+563 行、Go 内核约 42 万非测试行为 live 后端）。 本波次按 > 任务编排把账本 M4（serve/host
+切片）推进了一个完整可验证的增量；
+
+**Go 源未删除 > 未归档**（删除条件 = 账本收敛 + parity 签收 + 真实端到端任务过新栈，见 B15
+与 > `OPEN_QUESTIONS.md` §1 的完整论证）。 本报告覆盖本波次实际迁移面。
 
 ## 0. 交付摘要
 

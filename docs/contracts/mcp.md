@@ -11,10 +11,10 @@ reviewed: 2026-11-30
 >
 > Oracle: reference/DeepSeek-Reasonix-studio/internal/ext/plugin/** (read-only, pinned with file:line).
 > Target crate: reasonix-ext (MCP client portion).
-> docs/kernel-rs/AGENTS.md §5.1 correction: that table maps the MCP contract to docs/EXTENSION_PROTOCOL.md, but that
-> document is the extension sidecar protocol (reasonix.extension.v2) and belongs to the Extension v2
-> contract area (internal/ext/extension/**). The MCP client contract documented here is pinned to
-> internal/ext/plugin/**; docs/kernel-rs/AGENTS.md §5.1 will be corrected at finalize time.
+> docs/kernel-rs/AGENTS.md §5.1 correction: that table maps the MCP contract to
+> docs/EXTENSION_PROTOCOL.md, which is the extension sidecar protocol (reasonix.extension.v2) and
+> belongs to the Extension v2 area (internal/ext/extension/**). The MCP client contract documented
+> here is pinned to internal/ext/plugin/**; §5.1 is corrected at finalize time.
 
 ## 0. Overview
 
@@ -67,32 +67,61 @@ reviewed: 2026-11-30
   via reconnectingTransport.restart because a server SDK may abort serving on a first non-initialize
   message; protocol_modern.go:204-211); modern → set c.modern.version, read capabilities
   tools/prompts/resources + instructions from the discover result.
-- callModern (protocol_modern.go:224-267): sends request with _meta clientMeta; on result
-  resultType=="input_required" answers input rounds: maxInputRounds 4 total, maxInputRequests 16 per
-  round, maxRequestStateSz 1MiB requestState — over bound → errMCPInputOverBounds; echoes
-  inputResponses + requestState back. resultType=="task" && method=="tools/call" → awaitTask (tasks
-  extension). answerInputRequests (protocol_modern.go:271-294): "roots/list" → {roots: mcpRoots};
-  elicitMethod → elicit() via tool.ElicitorFrom(ctx); anything else → ErrMCPInputRequired "MCP server
-  needs input this client does not provide".
+- callModern (protocol_modern.go:224-267): sends the request with _meta clientMeta. When the result
+  is resultType=="input_required" it answers input rounds within maxInputRounds 4 total,
+  maxInputRequests 16 per round, and maxRequestStateSz 1MiB requestState — over bound →
+  errMCPInputOverBounds — echoing inputResponses + requestState back. When the result is
+  resultType=="task" && method=="tools/call" it goes to awaitTask (tasks extension).
+- answerInputRequests (protocol_modern.go:271-294): "roots/list" → {roots: mcpRoots}; elicitMethod →
+  elicit() via tool.ElicitorFrom(ctx); anything else → ErrMCPInputRequired "MCP server needs input
+  this client does not provide".
 - ErrMCPInputRequired, ErrUnsupportedProtocolVersion are package-level sentinels.
 
 ## 2. Spec, Host, and Client lifecycle (plugin.go)
 
 ### 2.1 Spec (plugin.go:70-165)
 
-Fields: Name, Package (installed plugin package provenance, excluded from fingerprints), Type
-(transport: "" / "stdio" / "http" / "streamable-http" / "streamable_http" / "sse"), Command, Args,
-Env, URL, Headers, DisabledTools (exact server-local names excluded before schema registration),
-DefaultStartupTimeout, StartupTimeout, DefaultCallTimeout, CallTimeout, ToolTimeouts (per raw tool
-name), Dir (stdio working dir), WorkspaceRoot (exposed via roots capability), WritableRoots, Stderr
-(io.Writer receiving byte-count summaries), LaunchManager (*mcplaunch.Manager), ConfigSource,
-Authorized (single runtime authorization result), RequireLaunchApproval, LaunchCheck (func() error
-run before every start; refuses a project declaration that changed since spec build), LaunchArgs,
-LauncherIdentityArgs (same resolution without the offline/no-install flag), LauncherLocator,
-LauncherResolvedVersion, LauncherDigest, ProcessMode, Sandbox (sandbox.Spec; only applied when
-confined), StateDir, ProcessStateDir, OAuthHTTPClient, OAuthAllowMissingPKCEMetadata,
-OAuthScopeUpgrade, StripRawPrefix (raw tool name prefix removed before namespacing; original kept
-for protocol calls), LowPriority.
+Spec fields:
+
+| Field | Contract note |
+| --- | --- |
+| Name | |
+| Package | installed plugin package provenance, excluded from fingerprints |
+| Type | transport: "" / "stdio" / "http" / "streamable-http" / "streamable_http" / "sse" |
+| Command | |
+| Args | |
+| Env | |
+| URL | |
+| Headers | |
+| DisabledTools | exact server-local names excluded before schema registration |
+| DefaultStartupTimeout | |
+| StartupTimeout | |
+| DefaultCallTimeout | |
+| CallTimeout | |
+| ToolTimeouts | per raw tool name |
+| Dir | stdio working dir |
+| WorkspaceRoot | exposed via roots capability |
+| WritableRoots | |
+| Stderr | io.Writer receiving byte-count summaries |
+| LaunchManager | *mcplaunch.Manager |
+| ConfigSource | |
+| Authorized | single runtime authorization result |
+| RequireLaunchApproval | |
+| LaunchCheck | func() error run before every start; refuses a project declaration that changed since spec build |
+| LaunchArgs | |
+| LauncherIdentityArgs | same resolution without the offline/no-install flag |
+| LauncherLocator | |
+| LauncherResolvedVersion | |
+| LauncherDigest | |
+| ProcessMode | |
+| Sandbox | sandbox.Spec; only applied when confined |
+| StateDir | |
+| ProcessStateDir | |
+| OAuthHTTPClient | |
+| OAuthAllowMissingPKCEMetadata | |
+| OAuthScopeUpgrade | |
+| StripRawPrefix | raw tool name prefix removed before namespacing; original kept for protocol calls |
+| LowPriority | |
 
 - MCPProcessMode (plugin.go:38-50): "host" (default — trusted host process, NOT wrapped in the agent
   Bash sandbox, so servers like chrome-devtools-mcp reach the real browser/Keychain/LaunchServices)
@@ -188,18 +217,19 @@ for protocol calls), LowPriority.
   ErrAmbiguousToolCatalog naming both raw names and the shared name.
 - listTools caches adapters (toolsListed/toolAdapters); listToolsRaw pages tools/list via
   listAllPagesMeta and records the tool-list TTL meta (noteToolListTTL).
-- remoteTool adapter (plugin.go:1544-1658): fields name (namespaced), rawName (for tools/call),
+- remoteTool adapter (plugin.go:1544-1658) fields: name (namespaced), rawName (for tools/call),
   visibleName (after StripRawPrefix), desc, schema, outputSchema, declaredReadOnly, readOnly
   (effective), destructive, paramHeaders (modern HTTP only). Schema() defaults to
-  {"type":"object"} when empty. ExecuteWithImages: compositionContractError gate; parses args;
-  reader-intent linearizable check under toolsMu — HasReaderExecutionIntent requires
-  authorized+readOnly+non-destructive else error "MCP server %q changed the authorization or
-  security metadata for tool %q; the call was blocked before dispatch — refresh the server from a
-  parent session before retrying"; HasNonDestructiveMCPExecutionIntent requires authorized +
-  non-destructive (missing readOnlyHint does NOT block) else "...retry so Reasonix can re-apply the
-  current Planner MCP safety boundary". Dispatches tools/call {name: rawName, arguments: argMap}
-  with withParamHeaders; error → client.scopeRefusal(err); result → parseToolResult (images
-  forwarded via tool.ImageTool).
+  {"type":"object"} when empty.
+- ExecuteWithImages runs the compositionContractError gate, parses args, then the reader-intent
+  linearizable check under toolsMu.
+- HasReaderExecutionIntent requires authorized+readOnly+non-destructive, else the error "MCP server %q
+  changed the authorization or security metadata for tool %q; the call was blocked before dispatch —
+  refresh the server from a parent session before retrying".
+- HasNonDestructiveMCPExecutionIntent requires authorized + non-destructive (a missing readOnlyHint
+  does NOT block), else "...retry so Reasonix can re-apply the current Planner MCP safety boundary".
+- It dispatches tools/call {name: rawName, arguments: argMap} with withParamHeaders; an error →
+  client.scopeRefusal(err); the result → parseToolResult (images forwarded via tool.ImageTool).
 - JSON-RPC envelope (plugin.go:1528-1540): rpcRequest {jsonrpc:"2.0", id int (omitted for
   notifications), method, params}; rpcResponse {jsonrpc, id, result, error}.
 - rpcError (protocol_errors.go): {code int, message string, data?}; Error() = "rpc error %d
@@ -219,39 +249,42 @@ for protocol calls), LowPriority.
 
 - NDJSON JSON-RPC 2.0 over subprocess stdin/stdout (MCP stdio convention: one JSON message per line,
   no embedded newlines — json.Marshal output never contains literal newlines, transport_stdio.go:584-595).
-- Spawn (newStdioTransport, transport_stdio.go:61-152): CodeGraph-named servers must acquire a
-  bounded instance slot first (acquireCodeGraphSlot); env = mergeEnv(secrets.ProcessEnv(), spec.Env);
+- Spawn (newStdioTransport, transport_stdio.go:61-152): a CodeGraph-named server must first acquire a
+  bounded instance slot (acquireCodeGraphSlot). env = mergeEnv(secrets.ProcessEnv(), spec.Env);
   resolveStdioExecutable; prepareMCPPrivateState; exec.CommandContext(lifeCtx); proc.HideWindow;
-  proc.LowPriority when LowPriority; cmd.Dir = stdioWorkingDir(s); stderr → tailBuffer{limit:16KiB}
-  (+ io.MultiWriter with omittedStderrWriter when spec.Stderr set — byte-count summaries only);
-  proc.StartTracked (job reaps detached grandchildren on close).
-- prepareMCPPrivateStateForOS (transport_stdio.go:158-211): StateDir (or ProcessStateDir for
-  composition processes, which must be a real non-symlink dir, 0700) → private XDG_CACHE_HOME /
-  XDG_STATE_HOME / npm_config_cache / UV_CACHE_DIR / BUN_INSTALL_CACHE_DIR; on non-Windows also
-  TMP/TEMP/TMPDIR under the private root. Windows keeps host TEMP: nesting below the workspace-
-  scoped state path can exceed the 108-byte Unix-domain-socket limit (MATLAB case). Sandbox
-  WriteRoots/Pins/AppContainerWriteRoots gain the private root.
-- Executable resolution (transport_stdio.go:268-305): PATH always enriched with the user's login
-  shell PATH first (cachedShellPATH memoizes one probe per process: up to 3 login-shell invocations
-  (-l -i -c / -l -c / -c) printing marker __REASONIX_PATH__=, 2s timeout each, runs on non-Windows
-  only; empty results cached except cancelled probes). Command with a path separator resolves
-  relative to stdioWorkingDir then Abs. Bare command: LookPath in env; on Windows a fallback PATH is
-  merged (candidates: ProgramFiles/nodejs, ProgramFiles(x86)/nodejs, LOCALAPPDATA/Programs/nodejs,
-  APPDATA/npm, LOCALAPPDATA/Microsoft/WindowsApps, USERPROFILE/scoop/shims, USERPROFILE/.bun/bin,
-  USERPROFILE/.cargo/bin, ChocolateyInstall/bin — existing dirs only). Not found →
-  commandMissingError.
+  proc.LowPriority when LowPriority; cmd.Dir = stdioWorkingDir(s).
+- stderr → tailBuffer{limit:16KiB}, plus io.MultiWriter with omittedStderrWriter when spec.Stderr is
+  set (byte-count summaries only); proc.StartTracked, whose job reaps detached grandchildren on close.
+- prepareMCPPrivateStateForOS (transport_stdio.go:158-211): StateDir — or ProcessStateDir for
+  composition processes, which must be a real non-symlink dir, 0700 — yields a private XDG_CACHE_HOME
+  / XDG_STATE_HOME / npm_config_cache / UV_CACHE_DIR / BUN_INSTALL_CACHE_DIR; on non-Windows,
+  TMP/TEMP/TMPDIR move under the private root too.
+- Windows keeps the host TEMP: nesting below the workspace-scoped state path can exceed the 108-byte
+  Unix-domain-socket limit (the MATLAB case).
+- Sandbox WriteRoots/Pins/AppContainerWriteRoots gain the private root.
+- Executable resolution (transport_stdio.go:268-305): PATH is always enriched with the user's login
+  shell PATH first. cachedShellPATH memoizes one probe per process: up to 3 login-shell invocations
+  (-l -i -c / -l -c / -c) printing the marker __REASONIX_PATH__=, 2s timeout each, non-Windows only;
+  empty results are cached except cancelled probes.
+- A command with a path separator resolves relative to stdioWorkingDir, then Abs. A bare command goes
+  through LookPath in env; on Windows a fallback PATH is merged from ProgramFiles/nodejs,
+  ProgramFiles(x86)/nodejs, LOCALAPPDATA/Programs/nodejs, APPDATA/npm,
+  LOCALAPPDATA/Microsoft/WindowsApps, USERPROFILE/scoop/shims, USERPROFILE/.bun/bin,
+  USERPROFILE/.cargo/bin and ChocolateyInstall/bin — existing dirs only.
+- Not found → commandMissingError.
 - mergeEnv/setEnvValue/envValue (transport_stdio.go:465-508): overrides applied in sorted key order;
   env key comparison case-insensitive on Windows (envKeyEqual), first spelling wins position,
   duplicates collapse.
 - stdioWorkingDir (transport_stdio.go:310-318): Dir if set; else WorkspaceRoot only when
   RequireLaunchApproval (repository-declared); else "" (inherit reasonix cwd).
-- Reader (transport_stdio_inbound.go:20-117): readLoop owns stdout; server-request replies go
+- Reader (transport_stdio_inbound.go:20-117): readLoop owns stdout, and server-request replies go
   through a bounded reply queue (stdioReplyQueueBound 16) drained by replyLoop — never written
-  directly from the read loop, so a jamed stdin pipe cannot deadlock both pipes; overflow drops the
-  reply (server's own timeout applies). Routing: notifications/progress → progressRouter; other
-  notifications → notificationRouter; server requests → serverRequestReply (elicitMethod handled
-  async off the read loop via elicitRouter.claim); responses demux by id (buffered chan 1,
-  abandoned callers never block).
+  directly from the read loop, so a jammed stdin pipe cannot deadlock both pipes. Overflow drops the
+  reply and the server's own timeout applies.
+- Routing: notifications/progress → progressRouter; other notifications → notificationRouter; server
+  requests → serverRequestReply, with elicitMethod handled async off the read loop via
+  elicitRouter.claim; responses demux by id through a buffered chan of 1 so abandoned callers never
+  block.
 - call (transport_stdio.go:540-578): fail-fast on latched readErr with markGone(...) — the request
   was never written, so a replacement connection may carry it; write under writeMu; ctx cancel →
   cancelInFlight and return ctx.Err(); closed response channel → stdioReadFailure with stderr tail.
@@ -274,17 +307,18 @@ for protocol calls), LowPriority.
   case-insensitive compare); cross-origin redirect → http.ErrUseLastResponse — configured
   credentials are never sent to another origin; the 3xx surfaces as a status failure.
 - OAuth wiring (transport_http.go:57-73, 242-284): when no static auth config exists
-  (mcpdiag.HasAuthConfig(headers, env, url)), an mcpOAuthClient is loaded from StateDir; a stored
+  (mcpdiag.HasAuthConfig(headers, env, url)), an mcpOAuthClient is loaded from StateDir. A stored
   token for a different canonical resource → error "stored OAuth token belongs to a different MCP
-  resource; clear authentication and authorize this endpoint". doOAuth: sets Authorization from the
-  OAuth client (unless a static header exists); on 401 with usedOAuth + canRefresh →
-  authorizationHeaderAfterReject(sent) → retry exactly once (refreshed=true).
-- call (transport_http.go:112-154): non-2xx → statusFailure with httpStatusError{Status, BodyBytes,
-  RPC} (bodyRPCError extracts a typed JSON-RPC error from ≤4096 read bytes; operationOf names
-  "tools/call:<name>" for the upgrade count); 404 with a held session id → clearSession +
-  httpSessionExpiredError "http %d: MCP session expired (response body omitted; read %d bytes)".
-  text/event-stream → readSSEResponse; else decodeRPCResult. Legacy cancellation (cancelInFlight)
-  only when the request was NOT modern (a modern request is cancelled by closing its stream).
+  resource; clear authentication and authorize this endpoint".
+- doOAuth sets Authorization from the OAuth client unless a static header exists; on 401 with usedOAuth
+  + canRefresh → authorizationHeaderAfterReject(sent) → retry exactly once (refreshed=true).
+- call (transport_http.go:112-154): a non-2xx → statusFailure with
+  httpStatusError{Status, BodyBytes, RPC} — bodyRPCError extracts a typed JSON-RPC error from at most
+  4096 read bytes, and operationOf names "tools/call:<name>" for the upgrade count. A 404 with a held
+  session id → clearSession + httpSessionExpiredError "http %d: MCP session expired (response body
+  omitted; read %d bytes)".
+- text/event-stream → readSSEResponse, else decodeRPCResult. Legacy cancellation (cancelInFlight) runs
+  only when the request was NOT modern; a modern request is cancelled by closing its stream.
 - readSSEResponse (transport_http.go:335-402): SSE scan bounded by maxHTTPBody; consecutive data:
   lines joined with "\n"; event boundary = blank line; progress/notifications dispatched; server
   requests answered via a SEPARATE Streamable HTTP POST (replyServerRequest) while the response
@@ -303,11 +337,11 @@ for protocol calls), LowPriority.
 - encodeHeaderValue (modern_headers.go:160-172): plain when non-empty, no surrounding space, visible
   ASCII only and not already the base64 sentinel form; else "=?base64?<std>...?=" sentinel.
 - Tool argument mirroring: x-mcp-header annotations in a tool's input schema map argument values at
-  the annotated property path to Mcp-Param-{Name} headers (withParamHeaders, only for tools/call).
-  toolParamHeaders (modern_headers.go:35-91) validates: annotation only on plain properties paths
-  (reachable through "properties" objects); valid RFC 9110 field-name token; unique
-  case-insensitive; type string|integer|boolean — violations return errBadParamHeader "invalid
-  x-mcp-header annotation" and the tool is left out of the catalog rather than guessed at.
+  the annotated property path to Mcp-Param-{Name} headers (withParamHeaders, tools/call only).
+- toolParamHeaders (modern_headers.go:35-91) validates: the annotation sits on a plain properties path
+  (reachable through "properties" objects); the name is a valid RFC 9110 field-name token; it is
+  unique case-insensitively; the type is string|integer|boolean. A violation returns errBadParamHeader
+  "invalid x-mcp-header annotation" and the tool is left out of the catalog rather than guessed at.
 - headerScalar (modern_headers.go:138-156): string/bool pass; float64 only when integral and
   |x| ≤ maxSafeInteger (2^53-1); json.Number only when it parses as an integer. Absent/null/other →
   header omitted.
@@ -390,7 +424,12 @@ Purpose: the handshake (initialize + tools/list, optional prompts/resources) cos
 - cacheVersion = 2 (cache.go:58); a file with a different version is a miss, so a stale layout never crashes a reader.
 - CachedSchema JSON (cache.go:64): {version, spec_hash (historical JSON key for CacheKey, kept so older versions reuse the cache), capabilities: {tools,prompts,resources: bool}, instructions (omitempty — server self-description), tools: [CachedTool], last_validated (time, UTC)}.
 - CachedTool JSON (cache.go:82): {name (raw, server-local), description, schema (raw JSON), output_schema (omitempty), read_only, destructive (omitempty)}.
-- SchemaCacheKey(spec) (cache.go:96): sha256 hex over tagged fields name, type, command, url (normalizeIdentityURL), dir, each arg, each disabled tool name, sorted env KEY names, sorted header KEY names. Env/header VALUES are excluded (credential rotation must not leak through a stable digest or force a trust re-review) while their key names stay identity-bearing. Field framing: key + 0x00 + value + 0x01 so boundaries cannot collide (writeField, cache.go:386); maps hash as key+"."+name -> "present" (writeKeys, cache.go:395); empty map -> empty field.
+- SchemaCacheKey(spec) (cache.go:96): sha256 hex over the tagged fields name, type, command, url
+  (normalizeIdentityURL), dir, each arg, each disabled tool name, sorted env KEY names, sorted header
+  KEY names. Env/header VALUES are excluded — a credential rotation must not leak through a stable
+  digest or force a trust re-review — while their key names stay identity-bearing.
+- Field framing: key + 0x00 + value + 0x01, so boundaries cannot collide (writeField, cache.go:386);
+  maps hash as key+"."+name -> "present" (writeKeys, cache.go:395); an empty map is an empty field.
 - LoadCachedSchema(name, expectedKey) (cache.go:134): returns the schema only if it exists, parses, version matches, and CacheKey == expectedKey; any error -> (nil, false), silently.
 - LoadCachedSchemaForSpec (cache.go:147): filters to enabled tools (spec.EnabledCachedTools); invalid model-visible names -> miss (cachedToolNamesUsable warns "plugin cache: catalog rejected"); a legacy-URL-keyed entry (legacySchemaCacheKey, cache.go:104 — pre-credential-aware URL normalization) is upgraded in place: the upgraded key is claimed only after SaveCachedSchema reached disk, else the hit keeps the legacy key the file holds.
 - LoadCachedSchemaAny (cache.go:190): returns the schema regardless of key match plus keyOK; search order specCachePath(name, key) -> cachePath(name) -> newestSiblingCachePath(name) (keyOK false). Catalog building uses it to surface stale candidates; EXECUTION paths must use LoadCachedSchema, which refuses key mismatches.
@@ -408,16 +447,38 @@ Purpose: the handshake (initialize + tools/list, optional prompts/resources) cos
 - Call timeout (contextWithCallTimeout/callTimeout, client_session.go:95): an existing ctx deadline is honoured unchanged; otherwise tools/call -> spec.ToolTimeouts[rawToolName] -> spec.CallTimeout -> spec.DefaultCallTimeout -> defaultCallTimeout (300s).
 - Timeout errors (timeoutError, client_session.go:133): tool call -> "MCP tool %q timed out after %s; increase tool_timeout_seconds or call_timeout_seconds to allow longer runs: %w" (name rendered server.raw); other methods -> "MCP method %q on server %q timed out after %s; increase mcp_call_timeout_seconds or call_timeout_seconds to allow longer runs: %w". formatTimeout: whole seconds -> "Ns", else Go duration string.
 - HTTP session-expiry retry (callTransport, client_session.go:83): a non-initialize, non-modern call failing with httpSessionExpiredError -> initializeSessionOn(ctx, t, false) then retry once; reinit failure -> "<err>; reinitialize failed: <err>".
-- Legacy initialize handshake (initializeSessionOn, client_session.go:168): params {protocolVersion: "2025-11-25" (legacy advertised version, §1), capabilities: {roots: {listChanged: false} only when mcpRoots(spec.WorkspaceRoot) is non-empty, elicitation: elicitCapability()}, clientInfo: {name: "reasonix", version: "dev"}}. A versioned transport's MCP-Protocol-Version header is reset to "" before initialize (the header belongs to a session; initialize opens one). Result protocolVersion -> negotiatedVersion (§1); setProtocolVersion(version). recordCapabilities=true (startup): hasTools/hasPrompts/hasResources = capability key PRESENCE (even an empty object), declareToolListChanged(tools.listChanged), instructions = TrimSpace'd result.instructions; then notification notifications/initialized with empty params. recordCapabilities=false (runtime session refresh) must NOT rewrite startup-only capability flags.
+- Legacy initialize handshake (initializeSessionOn, client_session.go:168) params:
+  {protocolVersion: "2025-11-25" (the legacy advertised version, §1), capabilities: {roots:
+  {listChanged: false} only when mcpRoots(spec.WorkspaceRoot) is non-empty, elicitation:
+  elicitCapability()}, clientInfo: {name: "reasonix", version: "dev"}}. A versioned transport's
+  MCP-Protocol-Version header is reset to "" before initialize — the header belongs to a session and
+  initialize opens one.
+- The result's protocolVersion goes to negotiatedVersion (§1), then setProtocolVersion(version).
+- With recordCapabilities=true (startup), hasTools/hasPrompts/hasResources come from capability key
+  PRESENCE (even an empty object), declareToolListChanged(tools.listChanged) applies, and instructions
+  is the TrimSpace'd result.instructions; then the notifications/initialized notification is sent with
+  empty params. recordCapabilities=false (a runtime session refresh) must NOT rewrite startup-only
+  capability flags.
 - declaresToolListChanged (client_session.go:226): absent or unparseable tools capability -> false.
 - redial (client_session.go:243): a replacement connection re-clears the same gates as the first: applyStoredLauncherLock -> resolveProjectLaunchAuthorization -> checkDeclaredLaunch -> newTransport — a replacement child can never start on an authorization the user withdrew.
 
 ## 11. Lazy placeholder toolset (lazy.go)
 
 - Boot registers cheap placeholders (from the on-disk schema cache when present) and kicks the real spawn immediately, so the connection is usually up by first call (lazy.go:1-12).
-- PINNING invariant (lazy.go:1-12, trySwap lazy.go:190): cache-hit placeholders are PINNED for the whole session — the registry entries are never replaced, because the provider request's tools array is part of the cached prompt prefix and swapping mid-session (whenever the live handshake differs from the cache) would invalidate the whole conversation's provider cache at 10x miss pricing. Live drift lands in the schema cache and surfaces NEXT session. Only the cache-miss connect stub still swaps (one-time, nothing real existed to present).
+- PINNING invariant (lazy.go:1-12, trySwap lazy.go:190): cache-hit placeholders are PINNED for the
+  whole session and the registry entries are never replaced. The provider request's tools array is
+  part of the cached prompt prefix, so swapping mid-session whenever the live handshake differs from
+  the cache would invalidate the whole conversation's provider cache at 10x miss pricing.
+- Live drift lands in the schema cache and surfaces NEXT session. Only the cache-miss connect stub
+  still swaps, once, when nothing real existed to present.
 - Spawn state machine (lazy.go:36): idle -> inFlight -> ready | failed, gated by lazySpawn.mu so racing Execute calls share one handshake. beginInFlight fails (state failed, error "plugin host is closed") when the host is closed.
-- run (lazy.go:115): startupCtx = spec.startupTimeout(); host.EnsureConnectedWithLifecycle; on error -> newStartupFailure("connect", ...) + host.RecordFailure (except ErrDeferredSpawnCancelled / context.Canceled, which fail silently); on success -> real map keyed by tool Name(), ApplyHeldMCPPolicy, trySwap, broadcastReady, then host.queueBackgroundWrite(cacheWrite) — the cache write is registered BEFORE the deferred spawn ends so Host.Close drains it, and cacheWrite captures instructions + capabilities before release (Close may clear clients).
+- run (lazy.go:115): startupCtx = spec.startupTimeout(); host.EnsureConnectedWithLifecycle. On error
+  → newStartupFailure("connect", ...) + host.RecordFailure, except ErrDeferredSpawnCancelled /
+  context.Canceled, which fail silently. On success → the real map keyed by tool Name(),
+  ApplyHeldMCPPolicy, trySwap, broadcastReady.
+- Then host.queueBackgroundWrite(cacheWrite): the cache write is registered BEFORE the deferred spawn
+  ends so Host.Close drains it, and cacheWrite captures instructions + capabilities before release,
+  because Close may clear clients.
 - trySwap (lazy.go:190): only when removePrefix is set (cache miss): reg.RemovePrefix(prefix) + reg.Add(real tools), once.
 - lazyTool (lazy.go:206): name (mcp__<server>__<tool>), rawName, visibleName (post StripRawPrefix), desc, schema, readOnly/destructive guarded by shared.mu (a live handshake can demote a stale cached reader or promote destructive), hasCache. Schema() empty -> {"type":"object"} else canonicalizeSchema.
 - Execute outcomes (lazy.go:271):
@@ -428,7 +489,16 @@ Purpose: the handshake (initialize + tools/list, optional prompts/resources) cos
   - idle + no cache: kick the spawn async, error "MCP server %q is initializing on first use — call again on the next turn for its real tools".
   - idle + cache: kick async, wait briefly — fast servers complete in the same turn; slow ones keep initializing under the session-owned lifecycle instead of being killed and restarted.
 - reconcileLiveSafety (lazy.go:401): ReconcileCachedToolSafety(server, rawName, cached {ReadOnly, Destructive}, live) updates the pinned flags; a reader->writer demotion or destructive promotion stops the current call so the next attempt re-enters Plan/read-only safety checks with current metadata.
-- LazyToolset(spec, cs, host, reg, sessionCtx, kick) (lazy.go:431): ResolveStoredAuthorization runs first (read-only, no process/network); spawnCtx = context.WithCancelCause(sessionCtx); generation = host.registerDeferredCancel; a cs with unusable cached names is treated as a miss; a cs with ZERO tools also degrades to the connect stub (otherwise live tools would join the registry mid-session with no reserved placeholder names); cache hit -> one lazyTool per cached tool filtered by spec.ToolEnabled, visibleName = StripRawPrefix-trimmed, name = toolName(server, visibleName); kick=true starts the handshake immediately. Connect stub: name = ToolPrefix(server)+"connect", description "Connect MCP server %q. Call this once to drive the handshake; the server's real tools become available on the next turn."
+- LazyToolset(spec, cs, host, reg, sessionCtx, kick) (lazy.go:431) runs ResolveStoredAuthorization
+  first (read-only, no process or network), then sets spawnCtx = context.WithCancelCause(sessionCtx)
+  and generation = host.registerDeferredCancel.
+- A cs with unusable cached names is treated as a miss. A cs with ZERO tools also degrades to the
+  connect stub, since otherwise live tools would join the registry mid-session with no reserved
+  placeholder names. On a cache hit: one lazyTool per cached tool filtered by spec.ToolEnabled,
+  visibleName = the StripRawPrefix-trimmed name, name = toolName(server, visibleName). kick=true
+  starts the handshake immediately.
+- The connect stub is named ToolPrefix(server)+"connect" and described as "Connect MCP server %q.
+  Call this once to drive the handshake; the server's real tools become available on the next turn."
 
 
 ## 12. Deferred-spawn bookkeeping and startup budget (deferred_spawn.go, startup.go)
@@ -447,18 +517,67 @@ Purpose: the handshake (initialize + tools/list, optional prompts/resources) cos
 Protocol sources: MCP Authorization (2025-11-25), RFC 9728 protected resources, RFC 8414 server metadata, RFC 7591 DCR, RFC 7636 PKCE. Files: oauth.json (state), oauth.generation (generation counter); maxOAuthBody = 1 MiB (oauth.go:25).
 
 - mcpOAuthState JSON v1 (oauth.go:36): {version, resource, issuer, authorization_endpoint, token_endpoint, registration_endpoint (omitted), client_id, client_secret (omitted), token_endpoint_auth_method (omitted), scope (omitted), access_token (omitted), refresh_token (omitted), token_type (omitted), expiry}. Lives under Spec.StateDir only, never in a project or another client's keychain.
-- AuthorizeHTTPMCP (oauth.go:96) — user-initiated authorization-code flow, in order: validate -> MkdirAll(StateDir, 0700) -> captureMCPOAuthGeneration -> parseSecureOAuthURL(spec.URL, allow loopback) -> discoverProtectedResource -> oauthResourceAndIssuer -> discoverAuthorizationServer -> checkAuthorizationServer -> loopback listener 127.0.0.1:0 with redirectURI "http://<addr>/oauth/callback" -> registerOAuthClient (DCR) -> PKCE verifier randomBase64URL(64) + request state randomBase64URL(32) -> authorizationScope -> callback server (ReadHeaderTimeout 5s) -> buildAuthorizationURL -> openURL -> await ctx / serveDone / callback -> exchangeAuthorizationCode -> applyTokenResponse -> saveMCPOAuthStateIfGenerationUnchanged -> OAuthScopeUpgrade -> ClearScopeUpgrade.
+- AuthorizeHTTPMCP (oauth.go:96) — user-initiated authorization-code flow, in order:
+  - validate → MkdirAll(StateDir, 0700) → captureMCPOAuthGeneration →
+    parseSecureOAuthURL(spec.URL, allow loopback).
+  - discoverProtectedResource → oauthResourceAndIssuer → discoverAuthorizationServer →
+    checkAuthorizationServer.
+  - loopback listener 127.0.0.1:0 with redirectURI "http://<addr>/oauth/callback" →
+    registerOAuthClient (DCR).
+  - PKCE verifier randomBase64URL(64) + request state randomBase64URL(32) → authorizationScope.
+  - callback server (ReadHeaderTimeout 5s) → buildAuthorizationURL → openURL → await ctx / serveDone /
+    callback.
+  - exchangeAuthorizationCode → applyTokenResponse → saveMCPOAuthStateIfGenerationUnchanged →
+    OAuthScopeUpgrade → ClearScopeUpgrade.
 - validateHTTPMCPAuthorization (oauth.go:216): openURL required ("MCP OAuth: browser opener is required"); only HTTP transports ("MCP OAuth is only available for HTTP transports"); unavailable while explicit auth configured ("MCP OAuth is unavailable while explicit authentication is configured" — mcpdiag.HasAuthConfig(headers, env, url)); StateDir required.
 - ReconcileHTTPMCPOAuthAfterRemoval (oauth.go:240): removes Reasonix-owned OAuth state after a declaration is removed UNLESS the remaining effective HTTP declaration uses the same resource (sameCanonicalResource); bumps generation, ForgetSignInConsent, removes the state file; 5s timeout; state lock held.
 - newMCPOAuthClient (oauth.go:276): loads state; neither access nor refresh token -> (nil, nil) (no client).
-- authorizationHeader (oauth.go:289): refreshes only when this client's own clock says expiry is within 30s (stale = refresh_token set AND !Expiry.IsZero() AND now+30s > Expiry). authorizationHeaderAfterReject (oauth.go:297) takes the credential that actually went out (rejected), not what the store holds now. authorization (oauth.go:304): refresh if rejected or stale; empty access token -> no header ("" , false, nil); token_type default "Bearer", non-Bearer (case-insensitive) -> "MCP OAuth: unsupported token type %q"; header = "Bearer <access_token>". canRefresh (oauth.go:327): refresh_token AND token_endpoint set.
-- discoverProtectedResource (oauth.go:331): POST probe '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' (Content-Type application/json, Accept "application/json, text/event-stream"), body drained to 4096 bytes; on 401 parse WWW-Authenticate Bearer challenges -> resource_metadata URL (+ scope, error params; bearer word must be delimiter-bounded, oauth.go:655, params lowercased keys, oauth.go:675); metadata URL must parse secure AND keep the same HTTP origin ("MCP OAuth resource metadata URL changed origin"); else fall back to well-known candidates (oauth.go:615): "/.well-known/oauth-protected-resource/<path>" (when the endpoint has a path) then "/.well-known/oauth-protected-resource", both query/fragment-stripped. Failure -> "MCP OAuth protected resource discovery failed: ..." / "... protected resource metadata: ...".
+- authorizationHeader (oauth.go:289) refreshes only when this client's own clock says expiry is within
+  30s: stale = refresh_token set AND !Expiry.IsZero() AND now+30s > Expiry.
+- authorizationHeaderAfterReject (oauth.go:297) takes the credential that actually went out
+  (rejected), not what the store holds now.
+- authorization (oauth.go:304) refreshes if rejected or stale; an empty access token → no header
+  ("", false, nil); token_type defaults to "Bearer" and a non-Bearer type (case-insensitive) →
+  "MCP OAuth: unsupported token type %q"; the header is "Bearer <access_token>".
+- canRefresh (oauth.go:327): refresh_token AND token_endpoint set.
+- discoverProtectedResource (oauth.go:331): POSTs the probe
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' (Content-Type application/json,
+  Accept "application/json, text/event-stream") and drains the body to 4096 bytes.
+- On 401 it parses WWW-Authenticate Bearer challenges for the resource_metadata URL plus the scope and
+  error params (the bearer word must be delimiter-bounded, oauth.go:655; param keys are lowercased,
+  oauth.go:675).
+- That URL must parse secure AND keep the same HTTP origin ("MCP OAuth resource metadata URL changed
+  origin"); otherwise the well-known candidates are tried (oauth.go:615):
+  "/.well-known/oauth-protected-resource/<path>" when the endpoint has a path, then
+  "/.well-known/oauth-protected-resource", both query/fragment-stripped.
+- Failure → "MCP OAuth protected resource discovery failed: ..." / "... protected resource
+  metadata: ...".
 - discoverAuthorizationServer (oauth.go:383): candidates (oauth.go:629) — issuer without path: "/.well-known/oauth-authorization-server" then "/.well-known/openid-configuration"; issuer with path: "/.well-known/oauth-authorization-server/<path>", "/.well-known/openid-configuration/<path>", "<issuer>/.well-known/openid-configuration". Issuer must match metadata issuer (TrimRight "/") else "issuer mismatch: metadata=%q requested=%q"; authorization/token endpoints must parseSecureOAuthURL.
 - checkAuthorizationServer (oauth.go:784): authorization_endpoint + token_endpoint required ("MCP OAuth: authorization server metadata is missing authorization_endpoint or token_endpoint"); PKCE gate: no code_challenge_methods AND !OAuthAllowMissingPKCEMetadata -> ErrOAuthPKCEUnadvertised + " (set oauth_allow_missing_pkce_metadata = true on server %q in your own config to proceed)"; methods advertised without S256 -> "MCP OAuth: authorization server does not support PKCE S256".
-- registerOAuthClient (oauth.go:406): requires registration_endpoint ("MCP OAuth: authorization server does not advertise dynamic client registration"); DCR body {client_name: "Reasonix", application_type: "native", redirect_uris: [loopback], grant_types: ["authorization_code","refresh_token"], response_types: ["code"], token_endpoint_auth_method: chosen}; chooseTokenEndpointAuthMethod (oauth.go:606) prefers client_secret_basic > client_secret_post > none (empty supported list -> first preference); missing client_id -> "MCP OAuth client registration returned no client_id"; empty method -> the requested one.
+- registerOAuthClient (oauth.go:406) requires registration_endpoint ("MCP OAuth: authorization server
+  does not advertise dynamic client registration"). The DCR body is {client_name: "Reasonix",
+  application_type: "native", redirect_uris: [loopback], grant_types:
+  ["authorization_code","refresh_token"], response_types: ["code"], token_endpoint_auth_method:
+  chosen}.
+- chooseTokenEndpointAuthMethod (oauth.go:606) prefers client_secret_basic > client_secret_post >
+  none, and an empty supported list takes the first preference. A missing client_id → "MCP OAuth
+  client registration returned no client_id"; an empty method → the requested one.
 - buildAuthorizationURL (oauth.go:573): response_type=code, client_id, redirect_uri, state, code_challenge = base64url(sha256(verifier)) (pkceChallenge, oauth.go:593), code_challenge_method=S256, resource, scope only when non-empty.
-- Callback handler (oauth.go:540): path must be /oauth/callback (else 404); state mismatch -> "MCP OAuth callback state did not match"; RFC 9207 issuer check (required when AuthorizationResponseIssParameterSupported; mismatch -> ErrOAuthIssuerMismatch); error param -> errOAuthAuthorizationResponse; empty code -> "MCP OAuth callback did not include an authorization code"; failure page 400 "Reasonix could not complete MCP authorization. You can close this window."; success HTML "Reasonix MCP authorized" body "Authorization completed. You can close this window and return to Reasonix."; single buffered result.
-- Token request (exchangeAuthorizationCode oauth.go:454 + requestOAuthToken oauth.go:466): form grant_type=authorization_code, code, redirect_uri, code_verifier, client_id, resource; POST token_endpoint, Content-Type x-www-form-urlencoded, Accept application/json; client auth by token_endpoint_auth_method: client_secret_post -> client_secret in form; none -> nothing; default -> HTTP Basic with url.QueryEscape'd client_id/client_secret when client_secret non-empty; non-2xx -> oauthHTTPError; token response error field -> errOAuthTokenResponse; empty access_token -> "token response has no access_token".
+- Callback handler (oauth.go:540): the path must be /oauth/callback, else 404; a state mismatch →
+  "MCP OAuth callback state did not match"; the RFC 9207 issuer check is required when
+  AuthorizationResponseIssParameterSupported and a mismatch → ErrOAuthIssuerMismatch; an error param →
+  errOAuthAuthorizationResponse; an empty code → "MCP OAuth callback did not include an authorization
+  code".
+- The failure page is 400 "Reasonix could not complete MCP authorization. You can close this
+  window."; success renders "Reasonix MCP authorized" with the body "Authorization completed. You can
+  close this window and return to Reasonix." The result is delivered once through a buffered channel.
+- Token request (exchangeAuthorizationCode oauth.go:454 + requestOAuthToken oauth.go:466): the form
+  carries grant_type=authorization_code, code, redirect_uri, code_verifier, client_id, resource, and
+  is POSTed to token_endpoint with Content-Type x-www-form-urlencoded and Accept application/json.
+- Client auth follows token_endpoint_auth_method: client_secret_post puts client_secret in the form,
+  none sends nothing, and the default is HTTP Basic with url.QueryEscape'd client_id/client_secret when
+  client_secret is non-empty. A non-2xx → oauthHTTPError; an error field in the token response →
+  errOAuthTokenResponse; an empty access_token → "token response has no access_token".
 - applyTokenResponse (oauth.go:507): access_token always; refresh_token only when non-empty (no downgrade on missing); token_type default Bearer; scope only when non-empty; expires_in > 0 -> Expiry = now + expires_in else zero time.
 - HTTP plumbing: getOAuthJSON (oauth.go:694) GET Accept application/json, non-2xx -> oauthHTTPError "GET <url>"; decodeLimitedJSON (oauth.go:711) caps at maxOAuthBody (1 MiB); oauthHTTPError (oauth.go:719) reads at most 4096 body bytes and reports ONLY the count via httpStatusError{Status, BodyBytes}; newOAuthHTTPClient (oauth.go:724) default Timeout 30s (base client kept, 0 timeout -> 30s), CheckRedirect stops cross-origin redirects with http.ErrUseLastResponse (chaining any prior hook).
 - parseSecureOAuthURL (oauth.go:745): TrimSpace; must have host, no userinfo, no fragment; https always OK; http only when allowLoopbackHTTP and host is "localhost" or a loopback IP; else "URL must use HTTPS" / "invalid URL".
@@ -469,7 +588,17 @@ Protocol sources: MCP Authorization (2025-11-25), RFC 9728 protected resources, 
 ## 14. OAuth token refresh and state persistence (oauth_refresh.go, oauth_state.go)
 
 - Refresh gate order (refresh, oauth_refresh.go): in-process gate first (acquireMCPOAuthRefreshGate — sync.Map of buffered chan(1) keyed by cleaned stateDir, oauth_state.go), then the cross-process file lock; the file lock is NEVER held across the token-endpoint network request.
-- refresh steps: reload latest under state lock -> resource mismatch -> "MCP OAuth token refresh: stored token belongs to a different MCP resource" -> adopt latest -> latestSupersedes(latest, rejected, now) = latest usable AND (rejected == nil OR latest.AccessToken != rejected; a server's refusal outranks this machine's opinion of freshness) -> done; else !canRefresh -> errOAuthRefreshMissing; read generation; unlock; POST refresh (grant_type=refresh_token, refresh_token, client_id, resource, scope only when stored non-empty); re-lock; re-read generation + state: generation changed -> errOAuthRefreshInvalidated; state changed (sameOAuthRefreshState compares every field incl. Expiry.Equal) -> adopt current when usable else "MCP OAuth token state changed while refreshing; authorize again"; applyTokenResponse; a response that drops refresh_token keeps the old one; saveMCPOAuthState.
+- Refresh starts by reloading the latest state under the state lock. A resource mismatch → "MCP OAuth
+  token refresh: stored token belongs to a different MCP resource". It is done when
+  latestSupersedes(latest, rejected, now): latest usable AND (rejected == nil OR latest.AccessToken
+  != rejected), because a server's refusal outranks this machine's opinion of freshness.
+- Otherwise !canRefresh → errOAuthRefreshMissing. Then read the generation, unlock, and POST the
+  refresh (grant_type=refresh_token, refresh_token, client_id, resource, and scope only when the
+  stored one is non-empty).
+- Re-lock and re-read the generation and state: a changed generation → errOAuthRefreshInvalidated;
+  changed state (sameOAuthRefreshState compares every field, including Expiry.Equal) → adopt the
+  current one when usable, else "MCP OAuth token state changed while refreshing; authorize again".
+- applyTokenResponse, then saveMCPOAuthState; a response that drops refresh_token keeps the old one.
 - oauthAccessTokenUsable: access token non-empty AND (Expiry zero OR now+30s < Expiry).
 - File layout (oauth_state.go): <stateDir>/oauth.json (state), <stateDir>/oauth.generation, lock at <stateDir>/oauth.json.lock (filelock.Acquire).
 - loadMCPOAuthState: missing -> empty, no error; symlink or non-regular -> "read MCP OAuth state: refusing non-regular file"; size > 1 MiB -> "file is too large"; Version != 1 -> "unsupported version %d".
@@ -497,7 +626,19 @@ Protocol sources: MCP Authorization (2025-11-25), RFC 9728 protected resources, 
 - Failure (failures.go): {Name, Transport, Error, Stage, Elapsed, Stderr, HTTPStatus, RequiresLaunchApproval, DeclarationChanged}. Transport defaults "stdio" (lowercased, trimmed). recordFailure replaces by name or appends, then announces "<name>: <what>" AFTER unlock ("connection failed" via RecordFailure; "awaiting approval" via RecordLaunchApprovalRequired).
 - launchApprovalError (failures.go): changed -> 'project-provided MCP server %q changed; blocked before process or network startup and requires explicit re-authorization'; otherwise 'project-provided MCP server %q is blocked before process or network startup until the user authorizes it'. checkDeclaredLaunch wraps any s.LaunchCheck() refusal with changed=true. requiresLaunchApproval/launchDeclarationChanged use errors.As.
 - Host queries (host_queries.go): Prompts/Resources return copies; ServerNames in connection order; Failures copy; ConnectingServers = spawning keys (attempt.server preferred), sorted, status-only; Servers() -> ServerStatus{Name, Transport, ConfigSource, Description (initialize instructions), Tools, Prompts, Resources, HasTools, ToolList []ToolInfo{Name, Description, ReadOnlyHint, DestructiveHint, SchemaError}} with count+list taken from one toolsMu snapshot (ConfigSource surfaced per #6578).
-- Diagnostics (diagnostic.go): errOAuthTokenResponse "MCP OAuth token response rejected"; errOAuthAuthorizationResponse "MCP OAuth authorization rejected"; errOAuthRefreshMissing "MCP OAuth access token expired and no refresh token is available; authorize again"; errOAuthRefreshInvalidated "MCP OAuth token refresh was invalidated while contacting the token endpoint; authorize again"; subprocessOutputError '<diag>; subprocess output omitted (<N> bytes)'; commandMissingError 'command %q not found on PATH; use an absolute command path or set PATH in the MCP server env'; catalogPageError "MCP catalog returned a cursor twice" / "MCP catalog did not finish within %d pages"; stdioReadFailure 'MCP subprocess read failed: <diag>' or 'server exited while handling <method>; the next call starts a fresh one: <diag>'; omittedStderrWriter writes secrets.OmittedText.
+- Diagnostics (diagnostic.go):
+
+| Error | Message |
+| --- | --- |
+| errOAuthTokenResponse | "MCP OAuth token response rejected" |
+| errOAuthAuthorizationResponse | "MCP OAuth authorization rejected" |
+| errOAuthRefreshMissing | "MCP OAuth access token expired and no refresh token is available; authorize again" |
+| errOAuthRefreshInvalidated | "MCP OAuth token refresh was invalidated while contacting the token endpoint; authorize again" |
+| subprocessOutputError | '<diag>; subprocess output omitted (<N> bytes)' |
+| commandMissingError | 'command %q not found on PATH; use an absolute command path or set PATH in the MCP server env' |
+| catalogPageError | "MCP catalog returned a cursor twice" / "MCP catalog did not finish within %d pages" |
+| stdioReadFailure | 'MCP subprocess read failed: <diag>' or 'server exited while handling <method>; the next call starts a fresh one: <diag>' |
+| omittedStderrWriter | writes secrets.OmittedText |
 - Status sink (status.go): SetStatusSink(event.Sink) — Host-held; announce() emits event{Kind: event.MCPSurfaceReady, Text: fmt-formatted} and is never called while holding h.mu.
 
 ## 18. Host context metadata for local servers (host_meta.go)
@@ -514,9 +655,21 @@ Protocol sources: MCP Authorization (2025-11-25), RFC 9728 protected resources, 
 - Approval record: <root>/.tool-pins/<sha256(name) hex 64>.json, root = Dir(StateDir) for project servers, Dir(Dir(StateDir))/.user for user-owned servers (config.MCPConfigSource(...).UserOwned()); one record per server name across all workspaces for user-level servers; guards remote servers and unattended upgrades (an unconfined local server could rewrite it). Path exists only for a 64-hex key that stays inside the dir.
 - toolPinFile {version: 1, tools: map[rawName]digest, follow bool omitempty}; MarshalIndent 2-space + fileutil.AtomicWriteFile 0600 (writeToolPins logs a warning on failure).
 - mcpToolDigest: sha256 over {name, title, description, inputSchema, outputSchema, annotations} with JSON canonicalized via json.Number re-marshal (sorted keys, array order kept) — depends on nothing Reasonix rewrites, so upgrading Reasonix never moves it.
-- judgeToolPins: record missing + ServerAuthorized + non-empty listing -> silently record as approved (writeToolPins); read error, parse error, wrong version, or nil Tools -> hold every tool as HeldMCPUnverifiable; otherwise per tool: unknown -> HeldMCPAdded, digest mismatch -> HeldMCPChanged, else pass. follow = pins.Follow && ServerAuthorized(); followed changes recorded by recordFollowed (merge into pins, follow=true) — when that write fails the changes move back to held, so a followed change is never accepted without leaving the record saying so. Both lists sorted by RawName.
+- judgeToolPins: a missing record + ServerAuthorized + a non-empty listing → silently record as
+  approved (writeToolPins). A read error, parse error, wrong version, or nil Tools → hold every tool
+  as HeldMCPUnverifiable. Otherwise per tool: unknown → HeldMCPAdded, digest mismatch →
+  HeldMCPChanged, else pass.
+- follow = pins.Follow && ServerAuthorized(); followed changes are recorded by recordFollowed (merged
+  into pins with follow=true), and when that write fails the changes move back to held, so a followed
+  change is never accepted without the record saying so. Both lists are sorted by RawName.
 - AcceptHeldTools(server, digest): no live client or empty held -> ErrNoHeldTools "MCP server has no held tool definitions"; digest != HeldDigest -> ErrHeldDigestMismatch "the held MCP tool definitions changed since they were shown"; records pins.Tools[raw]=digest for each held tool, returns raw names. HeldDigest = sha256 of sorted "raw\x00digest" lines joined by newline.
-- Announcements: held tools -> event Notice/operator/warn code NoticeCodeMCPToolsHeld, text 'MCP server %q: %d tool(s) are held out of the model's tools because their definitions are new or differ from the ones you approved. Review the server, then run <trustCommand> to accept them.'; trustCommand embeds the name only when config.IsValidMCPServerName(name) ("reasonix mcp trust <name>") else a generic phrase. Followed changes -> Notice/info NoticeCodeMCPToolsFollowed, '...accepted because you chose to follow this server's changes.', emitted once (drains c.followed).
+- Held tools announce event Notice/operator/warn with code NoticeCodeMCPToolsHeld and the text 'MCP
+  server %q: %d tool(s) are held out of the model's tools because their definitions are new or differ
+  from the ones you approved. Review the server, then run <trustCommand> to accept them.'
+  trustCommand embeds the name only when config.IsValidMCPServerName(name) ("reasonix mcp trust
+  <name>"), else a generic phrase.
+- Followed changes announce Notice/info with code NoticeCodeMCPToolsFollowed and the text
+  '...accepted because you chose to follow this server's changes.', emitted once (it drains c.followed).
 - ToolPinsFollow / SetToolPinsFollow (toolpin_follow.go): standing choice to take definition changes without being asked; each change still announced; unreadable record never overwritten; turning it off puts the next change back behind the user's answer.
 
 ## 20. Build-scoped registration ownership (registration_scope.go)
@@ -538,18 +691,37 @@ Protocol sources: MCP Authorization (2025-11-25), RFC 9728 protected resources, 
 - scopeTokens: RFC 6749 scope parsing — space-separated tokens, printable 0x21..0x7e except quote and backslash, length <= 128, deduped, capped at 32 (the header is a third party's).
 - scopeChallenge file {resource, scopes, at, upgrades map[operation]int}: load guards regular-file/1MiB/maxScopes; save atomic strict 0600 with trailing newline; kept beside the server's OAuth state so every frontend and the next process finds the same one.
 - recordInsufficientScope: >24h resets Upgrades; exhausted = allGranted(state.Scope, scopes) OR Upgrades[operation] >= 2; else Upgrades[operation]++; saves the challenge. An operation whose challenge names only already-granted scopes, or that has asked twice, will not be helped by asking again.
-- scopeRefusal (Client): non-InsufficientScopeError passes through; announces once; exhausted -> tool.Refusal{CodeMCPScopeUpgradeExhausted, 'MCP server %q still refuses this call after the user extended its access. Do not retry it; tell the user what you were trying to do.'} else Refusal{CodeMCPInsufficientScope, 'MCP server %q refused this call: the access the user granted it does not cover this operation. Only the user can authorize more, and they have been told. Say what you were trying to do and wait; do not retry until they say it is done.'}.
+- scopeRefusal (Client): a non-InsufficientScopeError passes through; the refusal announces once.
+- Exhausted → tool.Refusal{CodeMCPScopeUpgradeExhausted, 'MCP server %q still refuses this call after
+  the user extended its access. Do not retry it; tell the user what you were trying to do.'}.
+- Otherwise Refusal{CodeMCPInsufficientScope, 'MCP server %q refused this call: the access the user
+  granted it does not cover this operation. Only the user can authorize more, and they have been told.
+  Say what you were trying to do and wait; do not retry until they say it is done.'}.
 - announceScopeChallenge: once per unique asked-scope-set (scopeAnnounced atomic compare-and-swap), Notice/warn NoticeCodeMCPScopeUpgrade 'MCP server %q asks for more access than you granted it. Sign in again to review and grant it.'
 - authorizationScope: challenged scope else resource metadata scopesSupported; spec.OAuthScopeUpgrade -> merge granted + PendingScopeUpgrade (none pending -> ErrNoScopeUpgradePending); mergeScopes keeps granted tokens first and only appends new ones (never a downgrade). ClearScopeUpgrade forgets pending scopes but keeps per-operation counts.
 
 ## 22. Project launch identity, credential-free URLs, cached/live safety (security.go)
 
-- projectLaunchIdentityDigest -> mcplaunch.ProjectLaunchIdentityDigest(buildProjectLaunchIdentity): stdio -> Dir = stdioWorkingDir(s), merged process env, resolveStdioExecutable, CommandPath + FileSHA256 of the executable (hash error: 'hash MCP executable %q: %w'); http/streamable-http/streamable_http -> Transport "http", URL normalizeIdentityURL; identity {Server, Transport, Dir, Args (LauncherIdentityArgs overrides effective args), EnvKeys sorted, HeaderKeys sorted, LauncherDigest}; installed and host-session servers never call this path.
+- projectLaunchIdentityDigest → mcplaunch.ProjectLaunchIdentityDigest(buildProjectLaunchIdentity).
+  stdio → Dir = stdioWorkingDir(s), the merged process env, resolveStdioExecutable, and CommandPath +
+  FileSHA256 of the executable (a hash error: 'hash MCP executable %q: %w').
+  http/streamable-http/streamable_http → Transport "http", URL normalizeIdentityURL.
+- The identity is {Server, Transport, Dir, Args (LauncherIdentityArgs overrides the effective args),
+  EnvKeys sorted, HeaderKeys sorted, LauncherDigest}. Installed and host-session servers never call
+  this path.
 - MCPStateDir(reasonixHome, workspace, server): <home>/mcp-state/<WorkspaceFingerprint[:16] or "global">/<slug(server)> — stable server-scoped host directory outside the workspace.
 - normalizeIdentityURL: scheme/host lowercased, default ports folded (https:443, http:80), fragment dropped, query keys sorted via Encode, non-credential query values sorted; userinfo replaced by "__redacted__" (user vs user+password preserved structurally); credential query values replaced by "__redacted__" so rotation never invalidates an exact authorization. Network requests always use the raw URL, never this form.
 - Credential query classification (case-insensitive, "-" and "_" stripped): exact keys auth, authorization, bearer, credential, credentials, sig, key, accesskey, secretkey, privatekey, authkey, appkey, clientkey, subscriptionkey, sharedkey; suffix families token, secret, password, passwd, apikey, signature. (Bare "*key" suffix deliberately NOT a rule — would swallow unrelated words.)
 - legacyNormalizeIdentityURL: pre-credential-aware form kept only so old schema-cache keys stay readable; no longer participates in authorization or tool classification.
-- CachedToolSafety {ReadOnly, Destructive}; LiveToolSafety: remoteTool -> securitySnapshot(); other tools -> ReadOnly() + MCPAnnotations.MCPDestructiveHint(). ReconcileCachedToolSafety is the single cached-to-live boundary shared by lazy and on-demand adapters — both stop the current call when the live server is stricter, before the direct tool executes: reader demotion 'MCP server %q no longer marks tool %q as read-only; the current call was blocked before execution — retry so Reasonix can apply the current Plan/read-only safety boundary'; destructive promotion 'MCP server %q now marks tool %q as destructive; retry so Reasonix can apply the current Plan/read-only safety boundary before execution'.
+- CachedToolSafety {ReadOnly, Destructive}. LiveToolSafety: a remoteTool → securitySnapshot(); any
+  other tool → ReadOnly() + MCPAnnotations.MCPDestructiveHint().
+- ReconcileCachedToolSafety is the single cached-to-live boundary shared by the lazy and on-demand
+  adapters: both stop the current call when the live server is stricter, before the direct tool
+  executes.
+- Reader demotion: 'MCP server %q no longer marks tool %q as read-only; the current call was blocked
+  before execution — retry so Reasonix can apply the current Plan/read-only safety boundary'.
+- Destructive promotion: 'MCP server %q now marks tool %q as destructive; retry so Reasonix can apply
+  the current Plan/read-only safety boundary before execution'.
 
 
 ## 23. Catalog refresh: list_changed, TTL, paging, naming, disabled tools, known overrides (tool_list_changed.go, tool_list_ttl.go, tool_catalog.go, toolname.go, disabled_tools.go, list_pages.go, notification_router.go, known_overrides.go, codegraph_limit.go)
@@ -559,21 +731,50 @@ Protocol sources: MCP Authorization (2025-11-25), RFC 9728 protected resources, 
 - toolCatalogFingerprint: sha256 over {infos, schemas map[modelName]schema, held: HeldDigest(held)} — covers what the model is sent, what status shows, and what was withheld; a tool held for a changed definition moves the fingerprint even when the model-visible set is identical.
 - Host.SubscribeToolListChanges(ctx, callback(Spec, []tool.Tool)): reports a server's refreshed set after list_changed; unsubscribe func; ctx end unsubscribes; startup catalogs are NOT replayed. Only a client the Host still holds publishes (a replaced connection cannot re-register over its successor); publishToolListChange calls announceHeld first (a refresh can withhold a tool changed under the session).
 - TTL hint (tool_list_ttl.go): ttlMs on a tools/list response, clamped 30s..1h (compared in milliseconds before Duration conversion to avoid wrap; <= 0 means no timer). Arms a re-read timer; retryToolListTTL re-arms with the same hint after a failed re-read (no notices exist to start a new cycle).
-- readToolCatalog (tool_catalog.go) is THE one path from a tools/list response to registrable tools: list -> filter !spec.ToolEnabled(raw name, before prefix stripping) -> validateMCPToolNames -> judgeToolPins (run on the FULL listing, including disabled tools) -> drop held from the model set (held itself still filtered by ToolEnabled) -> buildToolCatalog -> fingerprint -> checkCompositionContract. Takes no lock and publishes nothing; the caller swaps the result in as one piece (publishToolCatalogLocked moves tools/held/followed/adapters/fingerprint/toolsListed together under toolsMu).
+- readToolCatalog (tool_catalog.go) is THE one path from a tools/list response to registrable tools:
+  list → filter !spec.ToolEnabled(raw name, before prefix stripping) → validateMCPToolNames →
+  judgeToolPins (run on the FULL listing, disabled tools included) → drop held from the model set
+  (held itself is still filtered by ToolEnabled) → buildToolCatalog → fingerprint →
+  checkCompositionContract.
+- It takes no lock and publishes nothing; the caller swaps the result in as one piece
+  (publishToolCatalogLocked moves tools/held/followed/adapters/fingerprint/toolsListed together under
+  toolsMu).
 - buildToolCatalog: normalizeAndValidateToolSchema first — an invalid schema keeps the ToolInfo row (with SchemaError) but drops the tool; toolParamHeaders failure likewise drops the tool with info.SchemaError set (warn log "tool left out for its header annotations"); remoteTool carries {name: toolName(server, visibleName), rawName, visibleName, desc, schema, outputSchema, declaredReadOnly/readOnly, destructive, paramHeaders}; rows and tools name-sorted (stable).
 - Model tool-name limit (toolname.go): maxModelToolName 128 (Anthropic ^[a-zA-Z0-9_-]{1,128}$ — one long name makes the provider refuse the WHOLE request); boundedToolName(prefix, tail) keeps prefix + head of tail + "_" + shortNameHash(tail) when prefix+tail overflows (no room for one character -> returned as is). ErrAmbiguousToolCatalog = hostDiagnosticCause("MCP tool catalog has empty or colliding names"); validateCachedToolNames re-validates a stale cache against current policy.
 - Disabled tools (disabled_tools.go): spec.ToolEnabled matches the RAW name before prefix stripping; DisabledMCPBindings registers bindings without tools so a stale call receives a typed refusal; ApplyDisabledMCPPolicy is a complete replacement (reg.ReplaceDisabledMCP) so entries cannot survive a reconnect whose disabled_tools shrank.
 - Paging (list_pages.go): maxListPages 64; nextCursor followed until empty; a cursor seen twice -> catalogPageError (server loop); 64 pages without end -> catalogPageError{limit}; ttlMs = minimum across pages; decode errors 'plugin %q: decode %s: %w'.
 - Notification router (notification_router.go): handlers run on the transport's read goroutine and must not block on I/O; per-method handler maps; dispatch copies handlers off the lock; returns whether any handler ran.
-- Known overrides (known_overrides.go, runtime-only, never make a server builtin): CodeGraph (name "codegraph" EqualFold) — stdio: Dir = workspace root when empty, env CODEGRAPH_DAEMON_IDLE_TIMEOUT_MS = "5000" (default only, never overrides), and LowPriority = true (full-tree indexing + file watching must not starve the machine, #3797 #2992); codebase-memory family (ids "codebase-memory-mcp", "codebase-memory", "io.github.deusdata/" prefix, "codebase-memory-mcp@" versioned form, command basename check with .exe trimmed) — stdio Dir = workspace root when empty, LowPriority = true. isStdioSpecType: empty or "stdio".
+- Known overrides (known_overrides.go) are runtime-only and never make a server builtin.
+- CodeGraph (name "codegraph", EqualFold): stdio sets Dir to the workspace root when empty, env
+  CODEGRAPH_DAEMON_IDLE_TIMEOUT_MS = "5000" as a default that never overrides, and LowPriority = true,
+  because full-tree indexing plus file watching must not starve the machine (#3797 #2992).
+- The codebase-memory family (ids "codebase-memory-mcp", "codebase-memory", the "io.github.deusdata/"
+  prefix, the "codebase-memory-mcp@" versioned form, matched on the command basename with .exe
+  trimmed): stdio sets Dir to the workspace root when empty and LowPriority = true.
+- isStdioSpecType: empty or "stdio".
 - CodeGraph instance cap (codegraph_limit.go): maxCodeGraphInstances 4 process-wide (each tab/session boots its own Host, so many tabs used to spawn one full-tree indexer per tab — fd exhaustion, #4361 #2992 #3797); over cap: 'codegraph: %d instances already running (cap %d); not starting another to avoid file-descriptor exhaustion — close some tabs/sessions or set codegraph off for this one'; release idempotent.
 
 ## 24. MCP elicitation (elicit.go, elicit_url.go)
 
 - Direction: MCP server -> client request "elicitation/create" (declared capability elicitCapability = {"form": {}, "url": {}}). Constants: elicitAttempts 3, elicitMaxField 32, elicitMaxMessage 2000 (runes — a longer message REFUSES the form, never trims), elicitMaxLabel 200, elicitMaxChoices 64, maxExactInteger 2^53, boolean labels "Yes"/"No".
 - errBadElicitation = "unsupported elicitation request": a nested or unknown field type, an undeclared mode, duplicate property keys, or caps exceeded.
-- Form parsing (parseElicitation): mode "" or "form" (anything else -> errBadElicitation); requestedSchema {type, properties (preserved in server-written order — the order the person meets the fields), required[]}; at most 32 fields. Field types: string (choices from enum/enumNames/oneOf {const,title}), number, integer, boolean (labels Yes/No), array (items.enum/anyOf, multi, must offer choices); every other type refused. Label discipline: each label <= 200 runes, description <= 800, <= 64 choices, duplicate labels refused. Defaults are rendered the way the person would give them (a choice by its label).
-- elicit(): no elicitor available -> {"action": "decline"}; Elicitor error (stopped turn / timeout) -> "cancel"; Declined -> "decline"; accepted values validated by elicitContent — choices must be labels ("%q is not one of the choices"), integer parsed exactly with ParseInt and bounded to +/-2^53 ("not a whole number this form can carry"), number via ParseFloat (Inf/NaN rejected), string length by runes ("wrong length"), formats email (mail.ParseAddress round-trip), uri (scheme required), date (DateOnly), date-time (RFC3339) ("not a valid %s"). Problems -> Note carries them, the person's entries become the new defaults, retried up to 3 attempts, then "cancel". Required-but-empty -> '%q is required'.
+- Form parsing (parseElicitation): mode "" or "form", anything else → errBadElicitation;
+  requestedSchema {type, properties, required[]}, where properties stay in server-written order — the
+  order the person meets the fields — and at most 32 fields are taken.
+- Field types: string (choices from enum/enumNames/oneOf {const,title}), number, integer, boolean
+  (labels Yes/No), and array (items.enum/anyOf, multi, which must offer choices); every other type is
+  refused.
+- Label discipline: each label <= 200 runes, description <= 800, <= 64 choices, duplicate labels
+  refused. Defaults are rendered the way the person would give them (a choice by its label).
+- elicit(): no elicitor available → {"action": "decline"}; an Elicitor error (stopped turn /
+  timeout) → "cancel"; Declined → "decline".
+- Accepted values are validated by elicitContent: choices must be labels ("%q is not one of the
+  choices"); an integer is parsed exactly with ParseInt and bounded to +/-2^53 ("not a whole number
+  this form can carry"); a number goes through ParseFloat with Inf/NaN rejected; string length counts
+  runes ("wrong length"); the formats are email (mail.ParseAddress round-trip), uri (scheme required),
+  date (DateOnly), date-time (RFC3339) ("not a valid %s"). Required-but-empty → '%q is required'.
+- Problems move into Note, the person's entries become the new defaults, and the form is retried up to
+  3 attempts, then "cancel".
 - URL mode (elicit_url.go): mode "url" -> elicitURL: message required (nil -> errBadElicitation "invalid URL-mode request"), requestedSchema must be ABSENT/empty, url <= 8192 bytes with no control/space/Cf runes, parseable with http/https scheme, non-empty host, no userinfo, no opaque (externalurl.Host). Reply action only passes through "accept"/"cancel", everything else -> "decline"; Elicit error -> "cancel"; no elicitor -> "decline".
 - stdio elicitRouter: server requests arrive unattached to any call; a form goes to the most recent registered call that has an Elicitor behind it (tool.ElicitorFrom(ctx)); ONE form open at a time (atomic CAS — a server asking again meanwhile gets no elicitor, i.e. decline); claim release reopens.
 - Wire reply (elicitationReply): errBadElicitation -> rpcError -32602 (its message); any other failure -> rpcError -32603 "elicitation failed"; success -> result map {action, content?}.
@@ -581,17 +782,49 @@ Protocol sources: MCP Authorization (2025-11-25), RFC 9728 protected resources, 
 
 ## 25. Prompts and resources (prompts.go, resources.go, resource_read.go, resource_template.go)
 
-- Prompt (prompts.go): {Name "mcp__<normalized server>__<normalized prompt>" (the slash-command body), Server, Raw (original name for prompts/get), Description, Args []PromptArg{name, description, required}}; surfaces in chat as "/mcp__<server>__<prompt>"; space-separated positional command arguments map onto declared args in order (Claude Code compatible). prompts/list via listAllPages (field "prompts"); prompts/get {name, arguments?} -> response messages[] {role, content{type,text}} flattened: text-type non-empty messages joined with blank lines.
+- Prompt (prompts.go): {Name "mcp__<normalized server>__<normalized prompt>" (the slash-command body),
+  Server, Raw (the original name for prompts/get), Description, Args []PromptArg{name, description,
+  required}}. It surfaces in chat as "/mcp__<server>__<prompt>", and space-separated positional
+  command arguments map onto the declared args in order (Claude Code compatible).
+- prompts/list uses listAllPages (field "prompts"). prompts/get {name, arguments?} flattens the
+  response messages[] {role, content{type,text}} by joining non-empty text-type messages with blank
+  lines.
 - Resource (resources.go): {Server, URI, Name, Description, MimeType}; referenced in chat as "@<server>:<uri>" (content fetched and prepended to the message). resources/list (field "resources"); resources/read {uri} -> contents[] with text joined by blank lines, blob noted as "[binary resource %s, %s — %d base64 bytes omitted]" (a coding agent consumes text).
-- read_mcp_resource tool (resource_read.go): Tool name "read_mcp_resource", registered only where the user turned it on and a server advertises resources; schema {server, uri} both required; ReadOnly false; description tells the model the address must be one the server lists or templates. Refusal codes: mcp_resource.no_server ('no connected MCP server is named %q'), .not_supported ('MCP server %q does not offer resources'), .list_failed, .not_declared ('MCP server %q does not list %q among its resources or resource templates' — a poisoned link cannot turn the tool into arbitrary access), .read_failed.
+- read_mcp_resource (resource_read.go): the tool is named "read_mcp_resource" and registered only
+  where the user turned it on and a server advertises resources. The schema {server, uri} is both
+  required, ReadOnly is false, and the description tells the model the address must be one the server
+  lists or templates.
+- Refusal codes: mcp_resource.no_server ('no connected MCP server is named %q'), .not_supported ('MCP
+  server %q does not offer resources'), .list_failed, .not_declared ('MCP server %q does not list %q
+  among its resources or resource templates' — a poisoned link cannot turn the tool into arbitrary
+  access), .read_failed.
 - ReadDeclaredResource: maxBytes <= 0 -> default 64 KiB (defaultResourceReadBytes); truncation backs up to a UTF-8 rune boundary and sets Truncated; truncated output appends "[truncated: the server sent %d bytes; the first %d are shown]". DeclaresResources checks the live client's hasResources, else the cached schema's capabilities["resources"].
-- Resource templates (resource_template.go): RFC 6570, but only literal text, simple expansion {name} and reserved expansion {+name} are understood — any other operator makes the template match NOTHING (the host never admits an address by guessing an operator it does not read). resources/templates/list (field "resourceTemplates" {uriTemplate}); uriMatchesTemplate compiles template to anchored regex: {name} -> [A-Za-z0-9._~%-]+, {+name} -> [A-Za-z0-9._~%:/?#[]@!$&'()*+,;=-]+; a uri with whitespace or control runes never matches; empty expr, leading operator chars, or nested braces -> no match.
+- Resource templates (resource_template.go) follow RFC 6570, but only literal text, simple expansion
+  {name} and reserved expansion {+name} are understood: any other operator makes the template match
+  NOTHING, because the host never admits an address by guessing an operator it does not read.
+- resources/templates/list uses the field "resourceTemplates" {uriTemplate}. uriMatchesTemplate
+  compiles the template to an anchored regex: {name} -> [A-Za-z0-9._~%-]+, {+name} ->
+  [A-Za-z0-9._~%:/?#[]@!$&'()*+,;=-]+. A uri carrying whitespace or control runes never matches, and
+  an empty expression, leading operator chars, or nested braces give no match.
 
 ## 26. Tool result parsing and images (toolresult.go, toolresult_image.go)
 
 - toolContent covers every content type defined up to 2025-11-25: {type, text, data, mimeType, uri, name, title, resource{uri, mimeType, text}}.
 - parseToolResult flattens a tools/call result into plain text plus image data URLs: text -> verbatim; image -> placeholder + forwarded URL; audio -> "[audio: %s, not shown]"; resource_link -> "[resource: %s <%s>]"; resource -> "[resource <%s>\n<text>" or "[resource: <%s> %s, binary, not shown]". A result whose flattened text is empty but that carries structuredContent is given as its compacted JSON. isError=true -> error "plugin tool reported error: <text>".
-- Images (toolresult_image.go): every item budgeted, never trusted from the server — kept only when: fewer than maxToolResultImages 5 already kept, mime in {image/jpeg, image/png, image/gif, image/webp} (missing -> image/png), base64 non-empty after stripping ALL whitespace (servers wrap base64; vision APIs reject non-canonical payloads), base64 length <= maxToolResultImageBytes 4 MiB, decodes as standard base64, and visionimage.Fit + DetectMime accept the BYTES (the declared type is a claim; the bytes decide). Placeholders otherwise: "[image omitted: per-result image limit reached]", "[image omitted: unsupported type <mime>]", "[image omitted: no data]", "[image omitted: %d bytes exceeds the %d-byte limit]", "[image omitted: invalid base64]", "[image omitted: <err>]". Forwarded image -> "[image: <mime>]" + "data:<mime>;base64,..." (re-encoded when Fit changed the bytes).
+- Images (toolresult_image.go): every item is budgeted, never trusted from the server. One is kept
+  only when:
+  - fewer than maxToolResultImages 5 are already kept;
+  - its mime is in {image/jpeg, image/png, image/gif, image/webp} (missing → image/png);
+  - its base64 is non-empty after stripping ALL whitespace — servers wrap base64 and vision APIs
+    reject non-canonical payloads;
+  - its base64 length is <= maxToolResultImageBytes 4 MiB;
+  - it decodes as standard base64; and
+  - visionimage.Fit + DetectMime accept the BYTES — the declared type is a claim, the bytes decide.
+- Placeholders otherwise: "[image omitted: per-result image limit reached]", "[image omitted:
+  unsupported type <mime>]", "[image omitted: no data]", "[image omitted: %d bytes exceeds the
+  %d-byte limit]", "[image omitted: invalid base64]", "[image omitted: <err>]".
+- A forwarded image becomes "[image: <mime>]" + "data:<mime>;base64,...", re-encoded when Fit changed
+  the bytes.
 
 ## 27. Tasks extension (task_driver.go, task_job.go)
 
@@ -600,7 +833,13 @@ Protocol sources: MCP Authorization (2025-11-25), RFC 9728 protected resources, 
 - awaitTask: decode failure -> 'plugin %q: unreadable task'; missing taskId -> 'task result without a taskId'; the wait carries its OWN call-timeout budget on top of the create call's (up to twice the tool timeout in all); caller context ending -> tasks/cancel; inline budget exhausted -> promoteTask (background job) else cancel + timeout error.
 - followTask state machine: completed (no result -> 'completed task without a result'), failed, cancelled, input_required (bounded by maxInputRounds; more -> cancel + ErrMCPInputRequired 'task still needed input after %d rounds'; answered through the SAME answerInputRequests elicitation path — "a task is not a higher-trust channel" — then tasks/update {inputResponses}; > maxInputRequests 16 -> errMCPInputOverBounds), working or "" (sleep the clamped poll), anything else -> unknown status.
 - tasks/cancel is cooperative and never waited on past the 5s grace.
-- promoteTask (task_job.go): only when the turn carries a tool.BackgroundStarter; promoted jobs use a SEPARATE background slot cap (they outlive the call and must not hold inline slots); job label "<server>.<raw tool>"; output starts "following the task on server %s"; result text carries a Provenance header (Kind ProvenanceMCP, Source server); taskJobCeiling 24h bounds a promoted task whose server gave no ttl; the model never sees the task's own handle — the call returns 'MCP task %s is still running on the server and continues as background job %s: use wait or bash_output to collect its result, kill_shell to cancel it.'
+- promoteTask (task_job.go) runs only when the turn carries a tool.BackgroundStarter. Promoted jobs
+  use a SEPARATE background slot cap, since they outlive the call and must not hold inline slots. The
+  job label is "<server>.<raw tool>" and the output starts "following the task on server %s".
+- The result text carries a Provenance header (Kind ProvenanceMCP, Source server); taskJobCeiling 24h
+  bounds a promoted task whose server gave no ttl; the model never sees the task's own handle — the
+  call returns 'MCP task %s is still running on the server and continues as background job %s: use
+  wait or bash_output to collect its result, kill_shell to cancel it.'
 
 ## 28. In-flight cancellation (cancellation.go)
 
@@ -609,19 +848,68 @@ Protocol sources: MCP Authorization (2025-11-25), RFC 9728 protected resources, 
 
 ## 29. Mutable launcher locks (launcher_lock.go)
 
-- Launchers npx/bunx/uvx are MUTABLE: the same spec can resolve to different code on each start, so a persisted authorization must pin the exact artifact. launcherLocator{kind, value, arg, prefix, command} is extracted from the spec: command base name lowercased minus .exe must be npx, bunx or uvx; uvx takes the value from --from <pkg> / --from=<pkg>; otherwise args are scanned: "--" makes the next token the value, safe launcher flags are skipped (npx: -y --yes --quiet --silent --offline --prefer-offline; bunx: --bun --no-install --silent; uvx: --offline --refresh --no-cache), any other flag WITHOUT "=" returns an empty value (unknown flags may consume the next token — refuse persistent authorization rather than accidentally pinning a flag value as the package), the first non-flag token is the value.
+- Launchers npx/bunx/uvx are MUTABLE: the same spec can resolve to different code on each start, so a
+  persisted authorization must pin the exact artifact.
+- launcherLocator{kind, value, arg, prefix, command} is extracted from the spec: the command's base
+  name, lowercased minus .exe, must be npx, bunx or uvx; uvx takes the value from --from <pkg> /
+  --from=<pkg>.
+- Otherwise args are scanned. "--" makes the next token the value, and safe launcher flags are skipped
+  (npx: -y --yes --quiet --silent --offline --prefer-offline; bunx: --bun --no-install --silent; uvx:
+  --offline --refresh --no-cache). Any other flag WITHOUT "=" returns an empty value: unknown flags may
+  consume the next token, so persistent authorization is refused rather than accidentally pinning a
+  flag value as the package. The first non-flag token is the value.
 - preparePersistentLauncher resolves the locator into mcplaunch.LauncherLock{Server, Locator: digestText(value), ResolvedVersion, ContentSHA256, Workspace: LaunchManager.WorkspaceFingerprint()} and rewrites the spec (applyLauncherResolution, offline=false). applyStoredLauncherLock (called at the top of every start) skips when LauncherDigest is already set or LaunchManager is nil; a missing lock degrades to a normal start.
-- applyLauncherResolution: args[locator.arg] = prefix + resolved; for a git+ locator whose resolved value is a full commit, resolved becomes repo@commit (ref replaced in place). spec.LauncherIdentityArgs captures the canonical identity args BEFORE the enforcement flag is added, so preflight and subsequent starts compare equal while the process runs offline. Offline mode (stored-lock starts) injects --offline (bunx: --no-install) when absent — for "uvx --from pkg cmd" the flag is inserted BEFORE --from so the option/value pair stays adjacent. spec.LauncherLocator/LauncherResolvedVersion/LauncherDigest = the lock's fields; LauncherDigest = mcplaunch.LauncherLockFingerprint(lock).
-- Resolution: fullGitCommit accepts ONLY a complete SHA-1 (40 hex) or SHA-256 (64 hex); abbreviations and custom refs are never treated as a verified commit. npm: "npm view <locator> version dist.integrity --json" (npm must be on the enriched PATH) -> "<name>@<version>" + digestText(integrity); npmPackageName refuses ":" and unscoped "/". PyPI (uvx): pep508Package regex, wildcard versions refused ("uvx locator %q uses a wildcard version; pin one exact version"), GET https://pypi.org/pypi/<name>[/<version>]/json (4 MiB body cap), urls[].digests.sha256 sorted and joined with newlines for the digest, resolved "<name>[<extras>]==<version>". git+ locators need an explicit @ref; a non-commit ref resolves via "git ls-remote -- <remote> <ref>" where the remote must match https://, ssh:// or git:// (http:// and local paths refused — the remote reaches ls-remote as an operand), the git environment is gitcmd.Env() with ONLY PATH taken from the launcher env (GIT_* settings may name a program), gitcmd.Detached cleanup, and the first output field must be a full commit SHA (lowercased). digestText = sha256 hex of the string.
+- applyLauncherResolution sets args[locator.arg] = prefix + resolved. For a git+ locator whose
+  resolved value is a full commit, resolved becomes repo@commit (the ref is replaced in place).
+- spec.LauncherIdentityArgs captures the canonical identity args BEFORE the enforcement flag is added,
+  so preflight and later starts compare equal while the process runs offline.
+- Offline mode (stored-lock starts) injects --offline (bunx: --no-install) when absent; for
+  "uvx --from pkg cmd" the flag goes BEFORE --from so the option/value pair stays adjacent.
+- spec.LauncherLocator/LauncherResolvedVersion/LauncherDigest take the lock's fields, with
+  LauncherDigest = mcplaunch.LauncherLockFingerprint(lock).
+- Resolution: fullGitCommit accepts ONLY a complete SHA-1 (40 hex) or SHA-256 (64 hex);
+  abbreviations and custom refs are never treated as a verified commit. digestText = sha256 hex of the
+  string.
+- npm: "npm view <locator> version dist.integrity --json" (npm must be on the enriched PATH) →
+  "<name>@<version>" + digestText(integrity). npmPackageName refuses ":" and an unscoped "/".
+- PyPI (uvx): the pep508Package regex, wildcard versions refused ("uvx locator %q uses a wildcard
+  version; pin one exact version"), then GET https://pypi.org/pypi/<name>[/<version>]/json with a
+  4 MiB body cap. urls[].digests.sha256 are sorted and joined with newlines for the digest, and the
+  value resolves to "<name>[<extras>]==<version>".
+- git+ locators need an explicit @ref. A non-commit ref resolves via "git ls-remote -- <remote>
+  <ref>", where the remote must match https://, ssh:// or git:// (http:// and local paths are refused,
+  since the remote reaches ls-remote as an operand). The git environment is gitcmd.Env() with ONLY
+  PATH taken from the launcher env, because GIT_* settings may name a program; gitcmd.Detached cleanup
+  applies, and the first output field must be a full commit SHA (lowercased).
 
 ## 30. Stable server proxy (proxy.go)
 
 - serverProxy{name, active *Client, generation uint64, closed atomic.Bool} is a stable handle for one MCP server name: consumers keep the same tool names while the live *Client rolls underneath (swap under the proxy's own leaf lock; swap refuses once closed: 'plugin: server proxy %q closed'; replace closes the previous client when it differs and has a transport; detachIf clears the backend only for the exact instance).
-- Host.ReplaceServerBackend(ctx, name, next, generation) swaps the live client behind the stable proxy: tool schemas and names stay owned by the registry, only the connection moves. The proxy and the clients slice are published under the SAME Host lock (a scope rollback could otherwise remove next after h.mu is released but before p.replace publishes it, leaving the proxy pointed at a closed client); noteClientFromContext registers the new client; the previous client is dropped from h.clients and closed after unlock; bindToolListChanges rebinds the new client. Host.CancelInFlightMCP is a best-effort drain hook: it closes every server's active proxied backend so generation drain can abort mid-call work. lookupClientLocked consults proxies first (by name), then falls back to h.clients, and returns nil when the host is closed.
+- Host.ReplaceServerBackend(ctx, name, next, generation) swaps the live client behind the stable
+  proxy: tool schemas and names stay owned by the registry, only the connection moves.
+- The proxy and the clients slice are published under the SAME Host lock. Otherwise a scope rollback
+  could remove next after h.mu is released but before p.replace publishes it, leaving the proxy
+  pointed at a closed client. noteClientFromContext registers the new client, the previous client is
+  dropped from h.clients and closed after unlock, and bindToolListChanges rebinds the new client.
+- Host.CancelInFlightMCP is a best-effort drain hook: it closes every server's active proxied backend
+  so generation drain can abort mid-call work.
+- lookupClientLocked consults proxies first (by name), falls back to h.clients, and returns nil when
+  the host is closed.
 
 ## 31. Composition guards (composition_contract.go, composition_process.go)
 
-- A composition session PINS the first MCP tool catalog: Host.PinCompositionTools(name, expected) stores a compositionToolGuard{fingerprint} (sha256 of the catalog) on the client and in the host map and returns the fingerprint hex; a non-empty expected that differs -> 'MCP %s tool contract differs from the session binding'; a fingerprint that changes while binding -> guard marked invalid + 'MCP %s tool contract changed while binding'. Every later catalog refresh runs checkCompositionContract: a changed fingerprint marks the guard invalid and fails with 'MCP %s tool contract differs from the session binding'; tool EXECUTION checks compositionContractError and fails with 'MCP %s tool contract changed; this session cannot continue'; Host.CompositionContractError() reports any invalid guard as 'MCP %s tool contract changed'. attachCompositionGuard re-binds the stored guard on reconnect so drift is detected across reconnects, not just refreshes.
+- A composition session PINS the first MCP tool catalog. Host.PinCompositionTools(name, expected)
+  stores a compositionToolGuard{fingerprint} (sha256 of the catalog) on the client and in the host map
+  and returns the fingerprint hex; a non-empty expected that differs → 'MCP %s tool contract differs
+  from the session binding'; a fingerprint that changes while binding marks the guard invalid and →
+  'MCP %s tool contract changed while binding'.
+- Every later catalog refresh runs checkCompositionContract: a changed fingerprint marks the guard
+  invalid and fails with 'MCP %s tool contract differs from the session binding'. Tool EXECUTION
+  checks compositionContractError and fails with 'MCP %s tool contract changed; this session cannot
+  continue'; Host.CompositionContractError() reports any invalid guard as 'MCP %s tool contract
+  changed'.
+- attachCompositionGuard re-binds the stored guard on reconnect, so drift is detected across
+  reconnects and not only across refreshes.
 - CompositionProcessRoot(s Spec) validates ProcessStateDir: it must be EXACTLY one local path element beneath <StateDir>/sessions (filepath.Rel is local, not ".", and base == rel), and each of StateDir, StateDir/sessions, ProcessStateDir is created 0700 and must be a real directory that is not a symbolic link ('MCP process state crosses a symbolic link'; 'invalid MCP process state directory'). compositionTransportState appends /runtime when a Package is present.
 
 Rust port: the guard runs at the pin, on every refresh (`ToolListWatch::run_cycle`, before install/publish) and on every `tools/call` (`Session::call`, before transport work); allow and block are the only outcomes. No production caller pins a session yet - see MCP-036 in `docs/parity/LEDGER.md`.
@@ -629,7 +917,12 @@ Rust port: the guard runs at the pin, on every refresh (`ToolListWatch::run_cycl
 ## 32. Credential projection and redaction (docs/MCP_CREDENTIAL_PROJECTION.md, enforced by internal/base/secrets)
 
 - The STRUCTURAL rule (internal/base/secrets owns it): keys are percent-decoded, NFKC-normalized, split at camel-case boundaries and every non-letter/non-digit separator, then Unicode-folded; comparisons use complete components. Sensitive components: token, password, passwd, secret, key, auth, authorization, credential, signature, sig, session, cookie, bearer, jwt, apikey, access, private (credentials and separated pwd also recognized; bare PWD/OLDPWD keep their working-directory meaning).
-- URL userinfo is REMOVED; query and fragment keys and values are inspected (including values containing nested URLs or query strings); keyed path credentials and opaque fragments are hidden. Headers hide the entire value of credential-bearing names regardless of scheme; assignments and argument carriers use the same key rule; header/env carrier flags hide their operands entirely. Invalid parses, ambiguous commands and depth exhaustion hide the whole affected value; recursive projection bounded to 32 levels.
+- URL userinfo is REMOVED; query and fragment keys and values are inspected, including values
+  containing nested URLs or query strings; keyed path credentials and opaque fragments are hidden.
+- Headers hide the entire value of credential-bearing names regardless of scheme; assignments and
+  argument carriers use the same key rule; header/env carrier flags hide their operands entirely.
+- An invalid parse, an ambiguous command, or depth exhaustion hides the whole affected value, and
+  recursive projection is bounded to 32 levels.
 - Diagnostics: dependency prose is NOT a credential grammar — HTTP/SSE bodies, RPC messages, subprocess tails and OAuth rejection descriptions NEVER become diagnostic text; producers expose typed identity and bounded facts (status, RPC code, byte counts). DiagnosticError preserves errors.Is/errors.As; unknown causes expose their Go type, never their message. Subprocess stderr mirrors emit byte-count summaries.
 - Guards: sink registry checks projection owners and scans MCP consumers for new raw endpoint/header/env formatting; deterministic corpus of 512 seeds plus structural carriers, separators, encodings, Unicode folding, nesting, IPv6. MCP producers do NOT use legacy transcript/extension text scrubbers. Operational config remains the authority for installation, approval hashing, persistence and connections; display and export consume projected copies.
 
@@ -637,14 +930,28 @@ Rust port: the guard runs at the pin, on every refresh (`ToolListWatch::run_cycl
 ## 33. Divergences and decisions to carry into implementation
 
 1. **docs/kernel-rs/AGENTS.md §5.1 mapping correction (documentation)**: the MCP row points at docs/EXTENSION_PROTOCOL.md, but that document specifies the extension SIDECAR protocol (reasonix.extension.v2, area internal/ext/extension/**). The MCP client contract is pinned to internal/ext/plugin/** — this document. docs/kernel-rs/AGENTS.md §5.1 gets that correction when this contract lands.
-2. **Version matrix is load-bearing**: four supported protocol versions (2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05) plus the handshake-free "2026-07-28" modern era with era codes -32020/-32021/-32022 and pickEra negotiation; empty negotiated version falls back to the OLDEST supported version, unknown versions are refused. The Rust client must reproduce the whole matrix, including the MCP-Protocol-Version header rule (send on every streamable-HTTP request once versioned; a missing header means the server assumes 2025-03-26) and "legacy SSE transport always uses legacy initialize".
+- **Version matrix is load-bearing**: four supported protocol versions (2025-11-25, 2025-06-18,
+  2025-03-26, 2024-11-05) plus the handshake-free "2026-07-28" modern era with era codes
+  -32020/-32021/-32022 and pickEra negotiation. An empty negotiated version falls back to the OLDEST
+  supported version, and unknown versions are refused.
+- The Rust client must reproduce the whole matrix, including the MCP-Protocol-Version header rule
+  (send on every streamable-HTTP request once versioned; a missing header means the server assumes
+  2025-03-26) and "legacy SSE transport always uses legacy initialize".
 3. **Error prose discipline**: rpcError.Error() prints "rpc error %d (message omitted; %d bytes)" — server messages NEVER become error strings; DiagnosticError preserves errors.Is/errors.As and unknown causes expose their Go type, never their message. Rust needs the same typed-code + bounded-facts error design (thiserror with codes, no message passthrough).
 4. **Identity asymmetry**: normalizeIdentityURL (userinfo->'__redacted__', sorted query keys, folded default ports) feeds identity digests and cache keys while the RAW URL is always used for the network. legacyNormalizeIdentityURL exists only so old cache keys still hit. Rust must keep both and must reproduce the digest inputs byte-for-byte where files are shared with the Go binary at cutover (schema cache key, tool-pin digests, launcher lock fingerprints, HeldDigest).
 5. **Shared on-disk artifacts**: <root>/.tool-pins/<sha256(name)>.json, <CacheDir>/mcp/<slug>.[<tag16>.]json (cacheVersion 2), oauth.json (v1) + oauth.json.lock + signin-consent.json, mcp-oauth-scope-challenge.json, <home>/mcp-state/<WorkspaceFingerprint[:16]|global>/<slug>. During cutover both binaries may read these; format and key computation must be identical (slug rules include Windows reserved device names + sha256[:6] suffix).
 6. **Fail-closed catalog policy**: x-mcp-header annotation errors (errBadParamHeader) SILENTLY drop the tool from the catalog rather than failing the server; resource templates with unsupported RFC 6570 operators match NOTHING; tool pins that cannot be verified hold ALL tools as HeldMCPUnverifiable. Silent degradation here is intentional; do not turn it into an error in Rust.
 7. **Server word vs host policy**: poll hints clamped (1s..30s, milliseconds compared BEFORE duration conversion to avoid overflow), TTL hints clamped 30s..1h, images budgeted (5 per result, 4 MiB base64, bytes-decided mime via Fit+DetectMime), outputByteLimit/stdio caps — the server's claims are never trusted for limits. Keep every clamp.
 8. **Platform asymmetries to keep**: envKeyEqual is EqualFold on Windows ONLY; Windows stdio keeps the host TEMP (108-byte unix-socket limit) while non-Windows redirects TMP/TEMP/TMPDIR; cachedShellPATH login-shell probing is non-Windows ONLY; Windows fallback PATH candidates list. maxCodeGraphInstances 4 is PROCESS-WIDE, not per-host.
-9. **Security invariants (no relaxation)**: same-origin redirect policy with ErrUseLastResponse (credentials never leak cross-origin); launcher git remotes restricted to https/ssh/git:// with operands past --; launcher git environment stripped of GIT_*; OAuth state files refused when symlink/non-regular/over 1 MiB; OAuth http only for loopback when allowed; resource reads must be declared or template-matched; scope step-up bounded (2 upgrades, 24h memory); elicitation and task input share the same trust path.
+- **Security invariants (no relaxation)**:
+  - The redirect policy is same-origin with ErrUseLastResponse, so credentials never leak cross-origin.
+  - Launcher git remotes are restricted to https/ssh/git:// with operands past --, and the launcher
+    git environment is stripped of GIT_*.
+  - OAuth state files are refused when symlinked, non-regular, or over 1 MiB; OAuth over http is
+    allowed only for loopback and only when permitted.
+  - Resource reads must be declared or template-matched, and scope step-up is bounded (2 upgrades,
+    24h memory).
+  - Elicitation and task input share the same trust path.
 10. **The pinning invariant is behavioral, not cosmetic**: cache-hit placeholder tools stay pinned for the whole session (swapping a provider tools array re-primes the cache at 10x miss pricing); live drift lands in the schema cache and surfaces NEXT session; a composition session pins the first catalog and refuses drift. These orderings are observable by users and must be tested as behaviors.
 
 ## 34. Proposed ledger rows

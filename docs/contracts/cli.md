@@ -173,14 +173,75 @@ Error: `unknown execution setting %q (want %s; legacy: economy, full)`. `--profi
 
 ### 7.1 `reasonix run` (one-shot)
 
-- Flag set (`internal/frontend/cli/run_flags.go:23-53`, pflag, interspersed): `--model`, `--profile` (deprecated), `--preset` (default `balanced`), `--agent-composition`, `--max-steps` (0 = automatic), `--show-thinking`, `--debug` (NoOptDefVal `true`), `--metrics PATH`, `--trajectory PATH`, `--ablate`/`--fold-index` (arms: evidence, planner, subagent, retrieval, compaction, upstream, recall-search, none, all), `--dir`, `--continue`/`-c`, `--resume`, `--takeover` (1.x compat, lease still refused), `--copy`, `--effort`, `--permission-mode`, `--auto`/`-y`, `--yolo`, `--dangerously-skip-permissions`, `--print`/`-p`, `--events-jsonl`, `--output-format` (default `text`), `--add-dir` (repeatable), `--allowed-tools`, `--allowedTools` (alias).
-- Exit-code map (cli.go:337-581): flag parse → 2; §4.3 conflicts → 2; allowed-tools parse → 2; `--events-jsonl` + `--output-format` → `--events-jsonl cannot be combined with --output-format` → 2; profile → 2; ablation arm → 2; permission-mode → 2; `--permission-mode plan` → `--permission-mode plan requires an interactive session` → 2; `--dir` chdir failure → 2; empty prompt and empty stdin → `UsageRunHint` → 2; machine identity unavailable (events-jsonl) → 1; session query errors → 1; lease held → 1; profile setup failure → 1; final exit from completion classifier (0/1/4).
+- Flag set (`internal/frontend/cli/run_flags.go:23-53`, pflag, interspersed): `--model`.
+- `--profile` (deprecated).
+- `--preset` (default `balanced`).
+- `--agent-composition`.
+- `--max-steps` (0 = automatic).
+- `--show-thinking`.
+- `--debug` (NoOptDefVal `true`).
+- `--metrics PATH`.
+- `--trajectory PATH`.
+- `--ablate`/`--fold-index` (arms: evidence, planner, subagent, retrieval, compaction,
+  upstream, recall-search, none, all).
+- `--dir`.
+- `--continue`/`-c`.
+- `--resume`.
+- `--takeover` (1.x compat, lease still refused).
+- `--copy`.
+- `--effort`.
+- `--permission-mode`.
+- `--auto`/`-y`.
+- `--yolo`.
+- `--dangerously-skip-permissions`.
+- `--print`/`-p`.
+- `--events-jsonl`.
+- `--output-format` (default `text`).
+- `--add-dir` (repeatable).
+- `--allowed-tools`.
+- `--allowedTools` (alias).
+- Exit-code map (cli.go:337-581):
+  - flag parse → 2.
+  - §4.3 conflicts → 2.
+  - allowed-tools parse → 2.
+  - `--events-jsonl` + `--output-format` → `--events-jsonl cannot be combined with
+    --output-format` → 2.
+  - profile → 2.
+  - ablation arm → 2.
+  - permission-mode → 2.
+  - `--permission-mode plan` → `--permission-mode plan requires an interactive session` →
+    2.
+  - `--dir` chdir failure → 2.
+  - empty prompt and empty stdin → `UsageRunHint` → 2.
+  - machine identity unavailable (events-jsonl) → 1.
+  - session query errors → 1.
+  - lease held → 1.
+  - profile setup failure → 1.
+  - final exit from completion classifier (0/1/4).
 - Output formats (`--output-format`): `text`, `json`, `stream-json`; `--events-jsonl` is a separate redacted JSONL stream (schema_version, sequence, kind; final kind `run_done`) and cannot combine with `--output-format`.
 - Prompt: positional words; stdin read when no positional and stdin is piped.
 
 ### 7.2 `reasonix tui` (aliases `chat`, `code`; also bare)
 
-- Flag set (`internal/frontend/cli/tui_flags.go:30-52`): `--model`, `--preset` (default `balanced`), `--agent-composition`, `--profile` (deprecated), `--dir`, `--inline` (scrollback view instead of full screen; **only** `tui` registers it — bare `--inline` is an unknown command, exit 2), `--continue`/`-c`, `--resume`/`-r` (optional value → picker), `--copy`, `--effort`, `--permission-mode` (`plan` allowed here), `--yolo`, `--dangerously-skip-permissions`, `--max-steps`, `--add-dir`, `--allowed-tools`, `--allowedTools`.
+- Flag set (`internal/frontend/cli/tui_flags.go:30-52`):
+  - `--model`.
+  - `--preset` (default `balanced`).
+  - `--agent-composition`.
+  - `--profile` (deprecated).
+  - `--dir`.
+  - `--inline` (scrollback view instead of full screen; **only** `tui` registers it — bare
+    `--inline` is an unknown command, exit 2).
+  - `--continue`/`-c`.
+  - `--resume`/`-r` (optional value → picker).
+  - `--copy`.
+  - `--effort`.
+  - `--permission-mode` (`plan` allowed here).
+  - `--yolo`.
+  - `--dangerously-skip-permissions`.
+  - `--max-steps`.
+  - `--add-dir`.
+  - `--allowed-tools`.
+  - `--allowedTools`.
 - No `--auto` in TUI. `--yolo` + `--permission-mode` → error (§4.3).
 
 ### 7.3 `reasonix upgrade` (alias `update`)
@@ -199,12 +260,48 @@ Error: `unknown execution setting %q (want %s; legacy: economy, full)`. `--profi
 
 ### 7.5 `reasonix-rs acp` (also `--acp`)
 
-- `internal/frontend/cli/acp.go:38-107`. Flags: `--model`, `--profile` (default `balanced`; no `--preset` here), `--planner` (`auto`|`off`, default `auto`; other → `planner must be auto or off`, exit 2), `--sandbox-network` (`auto`|`on`|`off`, default `auto`; other → `sandbox-network must be auto, on, or off`, exit 2), `--sandbox-bash` (`auto`|`enforce`, default `auto`), `--permission-mode` (read-only, dontAsk, manual, ask, auto, acceptEdits, bypassPermissions; `plan` → `--permission-mode plan requires an interactive session`, exit 2), `--workspace-only`.
+- `internal/frontend/cli/acp.go:38-107`.
+- Flags: `--model`.
+- `--profile` (default `balanced`; no `--preset` here).
+- `--planner` (`auto`|`off`, default `auto`; other → `planner must be auto or off`, exit
+  2).
+- `--sandbox-network` (`auto`|`on`|`off`, default `auto`; other → `sandbox-network must be
+  auto, on, or off`, exit 2).
+- `--sandbox-bash` (`auto`|`enforce`, default `auto`).
+- `--permission-mode` (read-only, dontAsk, manual, ask, auto, acceptEdits,
+  bypassPermissions; `plan` → `--permission-mode plan requires an interactive session`,
+  exit 2).
+- `--workspace-only`.
 - AgentInfo name `reasonix`; PostureCeiling from `--permission-mode` (clients cannot raise); `--planner=off` maps to ablation planner fold. Serve error → exit 1.
 
 ### 7.6 `reasonix serve` / `reasonix web`
 
-- Shared `runServeWithOptions` (`internal/frontend/cli/serve_frontend.go:242-426`). Flags: `--model`, `--profile` (deprecated), `--preset` (default `balanced`), `--agent-composition`, `--max-steps`, `--addr` (default `127.0.0.1:8787`), `--resume`, `--session-id` (web only; validated), `--auth` (`none`|`token`|`password`), `--token`, `--token-file`, `--password`, `--password-file`, `--hash-password` (print bcrypt hash and exit), `--allow-open-network`, `--behind-proxy`, `--public-url`, `--port-file`, `--pid-file`, `--page` (built Studio page dir served under `/_studio/`), `--dir`, broker flags (`--provider-broker`, `--provider-broker-file`, `--provider-broker-token-file`; serve_broker.go:25-34), `--open`, `--no-open`.
+- Shared `runServeWithOptions` (`internal/frontend/cli/serve_frontend.go:242-426`).
+- Flags: `--model`.
+- `--profile` (deprecated).
+- `--preset` (default `balanced`).
+- `--agent-composition`.
+- `--max-steps`.
+- `--addr` (default `127.0.0.1:8787`).
+- `--resume`.
+- `--session-id` (web only; validated).
+- `--auth` (`none`|`token`|`password`).
+- `--token`.
+- `--token-file`.
+- `--password`.
+- `--password-file`.
+- `--hash-password` (print bcrypt hash and exit).
+- `--allow-open-network`.
+- `--behind-proxy`.
+- `--public-url`.
+- `--port-file`.
+- `--pid-file`.
+- `--page` (built Studio page dir served under `/_studio/`).
+- `--dir`.
+- broker flags (`--provider-broker`, `--provider-broker-file`,
+  `--provider-broker-token-file`; serve_broker.go:25-34).
+- `--open`.
+- `--no-open`.
 - `--resume` + `--session-id` → `--resume and --session-id cannot be used together` (2). Open-bind refusal → 2. Resume lease held → `SessionInUseMessage` + `SessionLeaseCloseHint` (1). Boot failure → 1. Profile errors → 2.
 - `web` auth help differs: `auth mode: none, token, or password (default: generated token)`.
 - Broker resolver errors (serve_broker.go:39-51): `--provider-broker and --provider-broker-file name the broker twice; give one`; `--provider-broker needs --provider-broker-token-file` (exit 2).

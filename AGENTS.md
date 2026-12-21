@@ -34,13 +34,13 @@ A green gate and a merge verdict are different readings of the same run, and bot
 ### Build buckets and disk
 
 Every local build points `CARGO_TARGET_DIR` at a bucket under `%TEMP%`, never at a
-`target/` directory inside a worktree; the frontend toolchain gets no bucket at
-all. `[profile.dev]` and `[profile.test]` set `debug = 0` in the root manifest to
-hold a bucket under 25 GB — when a panic stack needs line numbers, pass
-`-Cdebuginfo=1` through `RUSTFLAGS` for that run rather than re-enabling debug
-info for everyone. Naming, the three-bucket ceiling, `CARGO_INCREMENTAL=0`, the
-per-wave numbers, and the free-space floor are `CONTRIBUTING.md` §Build buckets
-and disk.
+`target/` directory inside a worktree. The frontend toolchain gets no bucket at all.
+`[profile.dev]` and `[profile.test]` set `debug = 0` in the root manifest to hold a bucket
+under 25 GB — when a panic stack needs line numbers, pass `-Cdebuginfo=1` through
+`RUSTFLAGS` for that run rather than re-enabling debug info for everyone.
+
+Naming, the three-bucket ceiling, `CARGO_INCREMENTAL=0`, the per-wave numbers, and the
+free-space floor are `CONTRIBUTING.md` §Build buckets and disk.
 
 ## Sensitive areas
 

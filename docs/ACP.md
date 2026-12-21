@@ -607,14 +607,14 @@ The second is a notification with the same shape:
 Reasonix advertises two more extension points in
 `agentCapabilities._meta["reasonix.io"]`:
 
-- `sessionReloadExtensions` — the vendor method
-  `_reasonix.io/session/reloadExtensions`. Calling it reloads the session's
-  agent runtime (extensions, tools, skills, commands, hooks, providers) with
-  the same fail-atomic semantics as the CLI `/reload` command: while a turn
-  or rebuild is active exactly one reload is queued (`{"queued": true}`) and
-  runs when the session goes idle; otherwise the runtime is rebuilt and
-  swapped atomically, and a failed rebuild keeps the previous runtime. After
-  a successful reload Reasonix pushes a fresh `available_commands_update`.
+- `sessionReloadExtensions` — the vendor method `_reasonix.io/session/reloadExtensions`.
+  Calling it reloads the session's agent runtime (extensions, tools, skills, commands,
+  hooks, providers) with the same fail-atomic semantics as the CLI `/reload` command:
+  while a turn or rebuild is active exactly one reload is queued (`{"queued": true}`) and
+  runs when the session goes idle.
+- otherwise the runtime is rebuilt and swapped atomically, and a failed rebuild keeps the
+  previous runtime. After a successful reload Reasonix pushes a fresh
+  `available_commands_update`.
 - `extensionSurface` — structured extension UI support. Clients that also
   advertise `reasonix.io.extensionSurface` in their initialize `_meta`
   receive structured extension surface payloads; clients without it receive

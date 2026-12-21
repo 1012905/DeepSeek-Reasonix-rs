@@ -74,13 +74,13 @@ The gallery has four groups:
   then be edited or exported.
 - v1 states that stored a base id as `activeThemeId` are migrated to `desktop.theme_style`
   and cleared on load.
-- Plugin theme ids are external names of the form `plugin:<plugin>:<theme>`; the
-  pack's own `id` keeps following the usual id rules. Invalid contributed files
-  are skipped with a warning in the theme views, never fatal. When the plugin
-  behind the active id is missing, disabled or uninstalled, rendering falls back
-  to the configured base style but the id is **preserved** in
-  `desktop-theme-state.json` — reinstalling the same plugin restores the theme.
-  Save/delete/duplicate/export reject plugin theme ids as read-only.
+- Plugin theme ids are external names of the form `plugin:<plugin>:<theme>`.
+- the pack's own `id` keeps following the usual id rules. Invalid contributed files are
+  skipped with a warning in the theme views, never fatal. When the plugin behind the
+  active id is missing, disabled or uninstalled, rendering falls back to the configured
+  base style but the id is **preserved** in `desktop-theme-state.json` — reinstalling the
+  same plugin restores the theme. Save/delete/duplicate/export reject plugin theme ids as
+  read-only.
 
 ### The eight official themes
 

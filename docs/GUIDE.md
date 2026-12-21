@@ -43,21 +43,21 @@ reviewed: 2026-12-06
 
 ## Configuration
 
-Resolution order: **flag > `./reasonix.toml` > the user config file >
-built-in defaults**. Starting with **Reasonix v1.8.1**, the user config lives at
-`~/.reasonix/config.toml` on macOS/Linux and
-`%AppData%\reasonix\config.toml` on Windows; see
-[Configuration paths](./CONFIG_PATHS.md) for migration and related data paths.
-Fields marked user/global only are not overridden by `./reasonix.toml`.
+Resolution order: **flag > `./reasonix.toml` > the user config file > built-in defaults**.
+Starting with **Reasonix v1.8.1**, the user config lives at `~/.reasonix/config.toml` on
+macOS/Linux and `%AppData%\reasonix\config.toml` on Windows. see [Configuration
+paths](./CONFIG_PATHS.md) for migration and related data paths. Fields marked user/global
+only are not overridden by `./reasonix.toml`.
+
 Provider entries name secrets with `api_key_env`, while the secret values live in
-Reasonix's global `<Reasonix home>/.env`, shared by CLI and desktop. Project
-`.env`, home `.env`, inherited shell environment variables, legacy credentials,
-and the OS keyring are not provider-key runtime fallbacks; legacy credentials are
-only migration sources. Project `.env` still feeds workspace-scoped,
-non-provider `${VAR}` expansion for MCP/plugin settings without importing
-provider keys or Reasonix control variables. See
-[Configuration paths](./CONFIG_PATHS.md) for the full `config.toml` and `.env`
-structure.
+Reasonix's global `<Reasonix home>/.env`, shared by CLI and desktop. Project `.env`, home
+`.env`, inherited shell environment variables, legacy credentials, and the OS keyring are
+not provider-key runtime fallbacks.
+
+legacy credentials are only migration sources. Project `.env` still feeds
+workspace-scoped, non-provider `${VAR}` expansion for MCP/plugin settings without
+importing provider keys or Reasonix control variables. See [Configuration
+paths](./CONFIG_PATHS.md) for the full `config.toml` and `.env` structure.
 
 For the desktop and CLI usage of visible reasoning language, see
 [Reasoning language](./REASONING_LANGUAGE.md).
@@ -369,14 +369,15 @@ and print its URL without opening a browser tab. The lower-level
 default. It remains the right entry point for remote development boxes,
 supervisors, tunnels, reverse proxies, and shareable authenticated sessions.
 
-`reasonix web` starts at `127.0.0.1:8787`, automatically tries 8788, 8789, and
-so on when a port is busy (up to 100 retries), and defaults to a newly generated
-token even when `[serve].auth_mode` is `none`. Each live process registers a
-single-writer heartbeat file under `<Reasonix home>/server/instances/`; clean
-shutdown removes its own file, while later instances lazily remove records whose
-owner process is confirmed dead. Multiple Web instances can therefore share one
-Reasonix home without overwriting registry state. The process stays attached to
-the terminal; stop it with Ctrl-C.
+`reasonix web` starts at `127.0.0.1:8787`, automatically tries 8788, 8789, and so on when
+a port is busy (up to 100 retries), and defaults to a newly generated token even when
+`[serve].auth_mode` is `none`. Each live process registers a single-writer heartbeat file
+under `<Reasonix home>/server/instances/`.
+
+clean shutdown removes its own file, while later instances lazily remove records whose
+owner process is confirmed dead. Multiple Web instances can therefore share one Reasonix
+home without overwriting registry state. The process stays attached to the terminal. stop
+it with Ctrl-C.
 
 `reasonix serve` also defaults to a freshly generated per-launch token unless
 `[serve].auth_mode` or `--auth` says otherwise.
@@ -429,23 +430,24 @@ password_hash = "$2a$12$..."
 behind_proxy = true    # only behind a trusted reverse proxy
 ```
 
-The web UI exposes chat, tool approvals, session history, rewind/fork/summarize,
-model and reasoning-effort controls, Goal, a live todo panel fed by the
-`todo_write` tool, extension status/card/form/notification surfaces, and
-provider balance when configured. Extension-hosted providers appear in the
-model picker. Run `/reload` while idle to fail-atomically reload extension
-sidecars and the runtime generation without restarting Serve. Use `--model`,
-`--max-steps`, or `--resume` for one-off launches; otherwise `serve` uses the
-user-global `default_model`.
+The web UI exposes chat, tool approvals, session history, rewind/fork/summarize, model and
+reasoning-effort controls, Goal, a live todo panel fed by the `todo_write` tool, extension
+status/card/form/notification surfaces, and provider balance when configured.
+Extension-hosted providers appear in the model picker.
 
-If the selected Provider has no saved API key, a loopback-bound Serve still
-starts and shows a Provider setup page instead of failing before the browser can
-connect. After authentication, enter the key there; Reasonix writes it to this
-host's global credential file with restricted permissions, rebuilds the active
-controller in the same process, and opens the normal UI. The credential-writing
-endpoint is disabled for non-loopback listeners. For a remote SSH window,
-"this host" means the remote host reached through the SSH tunnel; the key is
-not copied from the desktop machine.
+Run `/reload` while idle to fail-atomically reload extension sidecars and the runtime
+generation without restarting Serve. Use `--model`, `--max-steps`, or `--resume` for
+one-off launches. otherwise `serve` uses the user-global `default_model`.
+
+If the selected Provider has no saved API key, a loopback-bound Serve still starts and
+shows a Provider setup page instead of failing before the browser can connect. After
+authentication, enter the key there.
+
+Reasonix writes it to this host's global credential file with restricted permissions,
+rebuilds the active controller in the same process, and opens the normal UI. The
+credential-writing endpoint is disabled for non-loopback listeners. For a remote SSH
+window, "this host" means the remote host reached through the SSH tunnel. the key is not
+copied from the desktop machine.
 
 ## Editor integrations over ACP
 
@@ -624,22 +626,25 @@ fatter pipe. And the models available to a remote pane are the ones configured
 here, so a provider only that host had configured no longer appears unless you
 switch it to `provider = "remote"`.
 
-In the desktop app, manage hosts under **Settings -> Remote SSH**, then use the
-status-bar chip or the host row's **Remote explorer** button to browse and edit
-files over SFTP, manage port forwards, and start/open the remote workspace.
-Opening a workspace creates a separate native Reasonix window, similar to a
-VS Code Remote SSH window. The primary window owns the SSH tunnel; the remote
-window is an isolated, lightweight shell and does not restore or acquire local
-conversation sessions. The remote window uses **this** machine's providers
-through the broker described above, so opening a workspace on a host that has
-never held an API key just works. On a host set to `provider = "remote"` the
-old path applies: the window shows the authenticated setup page first, saves
-the key only in the remote Reasonix credential file, and activates the Provider
-without restarting the remote Serve process. A transient SSH outage keeps the
-remote window open;
-the desktop reconnects in the background, re-attaches its loopback forward, and
-reloads the window against the recovered Serve. An authentication or host-key
-failure is terminal and closes the unusable remote window instead.
+In the desktop app, manage hosts under **Settings -> Remote SSH**, then use the status-bar
+chip or the host row's **Remote explorer** button to browse and edit files over SFTP,
+manage port forwards, and start/open the remote workspace. Opening a workspace creates a
+separate native Reasonix window, similar to a VS Code Remote SSH window. The primary
+window owns the SSH tunnel.
+
+the remote window is an isolated, lightweight shell and does not restore or acquire local
+conversation sessions. The remote window uses **this** machine's providers through the
+broker described above, so opening a workspace on a host that has never held an API key
+just works.
+
+On a host set to `provider = "remote"` the old path applies: the window shows the
+authenticated setup page first, saves the key only in the remote Reasonix credential file,
+and activates the Provider without restarting the remote Serve process. A transient SSH
+outage keeps the remote window open.
+
+the desktop reconnects in the background, re-attaches its loopback forward, and reloads
+the window against the recovered Serve. An authentication or host-key failure is terminal
+and closes the unusable remote window instead.
 
 ### Lifetime of the remote serve
 
@@ -670,55 +675,69 @@ In the desktop app, open **Settings -> Model -> Access -> Add model service ->
 Custom provider** for proxies, aggregators, or self-hosted services that speak
 the OpenAI-compatible chat API or Anthropic-compatible Messages API.
 
-For common providers, choose **Add model service -> Recommended preset** instead.
-New official DeepSeek entries use the Anthropic-compatible Messages endpoint by
-default and enable provider-side `web_search`; the same `DEEPSEEK_API_KEY` works
-for both protocols. On startup, Reasonix upgrades unmodified legacy
-`deepseek-flash` / `deepseek-pro` entries that still use the official endpoint
-and standard key/model settings. Customized official Chat Completions entries
-stay unchanged and show an **Upgrade protocol** action in Settings. Proxy
-endpoints, custom headers, model lists, and capability overrides are never
-migrated automatically. Existing
+For common providers, choose **Add model service -> Recommended preset**
+instead. New official DeepSeek entries use the Anthropic-compatible Messages
+endpoint by default and enable provider-side `web_search`; the same
+`DEEPSEEK_API_KEY` works for both protocols. On startup, Reasonix upgrades
+unmodified legacy `deepseek-flash` / `deepseek-pro` entries that still use the
+official endpoint and standard key/model settings.
+
+Customized official Chat Completions entries stay unchanged and show an
+**Upgrade protocol** action in Settings. Proxy endpoints, custom headers, model
+lists, and capability overrides are never migrated automatically. Existing
 separately named `deepseek-anthropic` entries remain compatible, but that
-redundant preset is no longer offered for new access. Reasonix can prefill editable custom-provider entries for Kimi CN,
-Kimi Global,
-Kimi Coding Plan, MiMo API, MiMo Anthropic, MiMo Token Plan CN/SGP/AMS and their
-Anthropic-compatible variants, MiniMax CN/Global API, MiniMax CN/Global
-Anthropic, GLM CN, Z.AI Global, GLM/Z.AI Coding Plan OpenAI-compatible and
-Anthropic-compatible endpoints, OpenCode Go, OpenCode Go Anthropic, OpenCode Go
-DeepSeek Anthropic, OpenCode Go DeepSeek Responses, OpenCode Zen
-Anthropic, Qwen/DashScope CN/Global, Qwen Coding Plan CN/Global
-OpenAI-compatible and Anthropic-compatible endpoints, StepFun OpenAI-compatible
-and Anthropic-compatible endpoints, NovitaAI, GMI Cloud, Vercel AI Gateway,
-HuggingFace Router, NVIDIA NIM, KiloCode, and Ollama Cloud. Plan names describe
-the access/payment route; they include CN/Global only when the provider exposes
-distinct regional endpoints. Kimi Coding Plan is therefore a dedicated plan
-endpoint, while Kimi direct API is split into CN and Global. The preset path
-usually needs only the provider API key: the key value is stored in Reasonix home
-`.env`, while `config.toml` stores the endpoint, model list, key
-environment-variable name, context window, vision model metadata, proxy bypass
-for China-only endpoints, MiniMax `reasoning_split`, GLM/MiniMax thinking
+redundant preset is no longer offered for new access.
+
+- Reasonix can prefill editable custom-provider entries for Kimi CN, Kimi
+  Global, Kimi Coding Plan
+- MiMo API, MiMo Anthropic, MiMo Token Plan CN/SGP/AMS and their
+  Anthropic-compatible variants
+- MiniMax CN/Global API, MiniMax CN/Global Anthropic
+- GLM CN, Z.AI Global, GLM/Z.AI Coding Plan OpenAI-compatible and
+  Anthropic-compatible endpoints
+- OpenCode Go, OpenCode Go Anthropic, OpenCode Go DeepSeek Anthropic, OpenCode
+  Go DeepSeek Responses, OpenCode Zen Anthropic
+- Qwen/DashScope CN/Global, Qwen Coding Plan CN/Global OpenAI-compatible and
+  Anthropic-compatible endpoints
+- StepFun OpenAI-compatible and Anthropic-compatible endpoints
+- NovitaAI, GMI Cloud, Vercel AI Gateway, HuggingFace Router, NVIDIA NIM,
+  KiloCode, and Ollama Cloud.
+
+Plan names describe the access/payment route; they include CN/Global only when
+the provider exposes distinct regional endpoints. Kimi Coding Plan is therefore
+a dedicated plan endpoint, while Kimi direct API is split into CN and Global.
+
+The preset path usually needs only the provider API key: the key value is stored
+in Reasonix home `.env`, while `config.toml` stores the endpoint, model list,
+key environment-variable name, context window, vision model metadata, proxy
+bypass for China-only endpoints, MiniMax `reasoning_split`, GLM/MiniMax thinking
 heuristics, Anthropic-compatible Bearer auth where needed, Ollama Cloud
-max-effort support, and OpenCode Go per-model reasoning overrides. The dedicated
-OpenCode Go DeepSeek Anthropic and DeepSeek Responses presets expose the verified
-Flash routes and enable provider-side `web_search` by default; the Responses
-variant uses stateless context replay. The existing mixed OpenCode Go Anthropic
-preset remains scoped to Qwen and MiniMax so server tools are not sent to
-unverified models. DeepSeek Pro remains on the Chat Completions preset because
-live Anthropic and Responses requests currently fail in the OpenCode Go upstream
-conversion. The OpenCode Go preset includes its native `kimi-k3` subscription
-route with image input,
-`high`/`max` reasoning effort, and a 1,048,576-token context window. Existing untouched
-OpenCode Go preset installs are upgraded automatically; edited model catalogs
-are preserved. The Kimi CN and Kimi Global direct-API presets also include
-`kimi-k3` with image input, a 1,048,576-token context window, and the official
-`low`/`high`/`max` effort scale (default `max`). For the official K3 endpoints,
-Reasonix preserves complete assistant messages across turns, sends output limits
-as `max_completion_tokens`, and omits K3's fixed sampling parameters. Untouched
-legacy Kimi direct-API catalogs are upgraded automatically without changing the
-default model; custom catalogs and endpoints are preserved. After adding a
-preset, open its provider card if you need to change models, headers, endpoint,
-or compatibility settings.
+max-effort support, and OpenCode Go per-model reasoning overrides.
+
+The dedicated OpenCode Go DeepSeek Anthropic and DeepSeek Responses presets
+expose the verified Flash routes and enable provider-side `web_search` by
+default; the Responses variant uses stateless context replay. The existing mixed
+OpenCode Go Anthropic preset remains scoped to Qwen and MiniMax so server tools
+are not sent to unverified models.
+
+DeepSeek Pro remains on the Chat Completions preset because live Anthropic and
+Responses requests currently fail in the OpenCode Go upstream conversion. The
+OpenCode Go preset includes its native `kimi-k3` subscription route with image
+input, `high`/`max` reasoning effort, and a 1,048,576-token context window.
+
+Existing untouched OpenCode Go preset installs are upgraded automatically;
+edited model catalogs are preserved.
+
+The Kimi CN and Kimi Global direct-API presets also include `kimi-k3` with image
+input, a 1,048,576-token context window, and the official `low`/`high`/`max`
+effort scale (default `max`). For the official K3 endpoints, Reasonix preserves
+complete assistant messages across turns, sends output limits as
+`max_completion_tokens`, and omits K3's fixed sampling parameters.
+
+Untouched legacy Kimi direct-API catalogs are upgraded automatically without
+changing the default model; custom catalogs and endpoints are preserved. After
+adding a preset, open its provider card if you need to change models, headers,
+endpoint, or compatibility settings.
 
 Fill **API address** with the provider endpoint that should receive the standard
 chat path. In this mode Reasonix previews and sends chat requests to:
@@ -763,14 +782,17 @@ For Anthropic-compatible services, such as some coding-plan endpoints, choose
 | Balance format | How that endpoint answers: `deepseek`, `moonshot` or `openrouter` (`balance_format`). | A vendor's own domain (`api.deepseek.com`, `api.moonshot.cn`/`.ai`, `openrouter.ai`) is read in that vendor's format with nothing set. Any other address, a relay for example, must name the format, or it is shown as not configured and the endpoint is not asked. Existing entries on such addresses are written as `deepseek` once, which is how they were always read. Reasonix 1.x rewrites the shared config file without keys it does not know, so a format it dropped is put back at the next start from `provider-keys.json` beside the config, unless you removed it in the connection editor. |
 | Context window | The provider-wide token budget Reasonix uses for automatic context cleanup. `0` disables automatic compaction. | Set it to the provider's model context limit; use a per-model override below when selected models differ. |
 
-Each selected model also has an optional **Context window** input. Leave it blank
-to inherit the provider-wide value, or enter a positive token count to override
-that value for this model. This avoids premature compaction for long-context
-models and provider errors for shorter-context models sharing the same endpoint.
-Use the context-window limit from the model documentation, not the maximum output
-tokens. For example, 128K commonly means `128000`; if the provider documents
-`131072`, use that exact value. Values below 16384 show a non-blocking warning
-because they can trigger frequent compaction and reduce cache hit rates.
+- Each selected model also has an optional **Context window** input.
+- Leave it blank to inherit the provider-wide value, or enter a positive token count to
+  override that value for this model.
+- This avoids premature compaction for long-context models and provider errors for
+  shorter-context models sharing the same endpoint.
+- Use the context-window limit from the model documentation, not the maximum output
+  tokens.
+- For example, 128K commonly means `128000`.
+- if the provider documents `131072`, use that exact value. Values below 16384 show a
+  non-blocking warning because they can trigger frequent compaction and reduce cache hit
+  rates.
 
 Model capability mode options:
 
@@ -930,13 +952,13 @@ needs code (inspect arguments, consult a file, log, or react to a prompt).
 ## Desktop hooks
 
 Desktop hooks run local commands at lifecycle events such as `SessionStart`,
-`UserPromptSubmit`, `PreToolUse`, and `PreCompact`. A successful `SessionStart`
-hook may write plain text to stdout, or return JSON with
-`hookSpecificOutput.additionalContext`; Reasonix injects that text once into the
-next real user turn as `<hook-context event="SessionStart">...</hook-context>`.
-This is intended for plugin or workflow bootstrap context, including
-Superpowers-style startup instructions, without baking that workflow into
-Reasonix's system prompt.
+`UserPromptSubmit`, `PreToolUse`, and `PreCompact`. A successful `SessionStart` hook may
+write plain text to stdout, or return JSON with `hookSpecificOutput.additionalContext`.
+
+Reasonix injects that text once into the next real user turn as `<hook-context
+event="SessionStart">...</hook-context>`. This is intended for plugin or workflow
+bootstrap context, including Superpowers-style startup instructions, without baking that
+workflow into Reasonix's system prompt.
 
 Plugin packages can provide this startup context through
 `hooks/session-start-codex` or a plugin-root `CLAUDE.md`. Claude-style
@@ -1001,13 +1023,14 @@ the shell. CLI/TUI theme settings are unchanged.
 
 ## Keyboard shortcuts
 
-Shortcuts are documented by client because users usually look for the keys that
-work in the surface they are using. Desktop keeps its Plan toggle, while the CLI
-cycles Ask, Auto, and Plan with `Shift+Tab`. Desktop uses `Cmd+Y` on macOS or
-`Ctrl+Y` elsewhere for YOLO by default. If YOLO is rebound on Windows/Linux,
-`Ctrl+Y` becomes the standard composer redo fallback. Desktop paste stays on the
-platform paste key; in the CLI, terminal-native text paste and
-application-owned image paste use separate shortcuts.
+Shortcuts are documented by client because users usually look for the keys that work in
+the surface they are using. Desktop keeps its Plan toggle, while the CLI cycles Ask, Auto,
+and Plan with `Shift+Tab`. Desktop uses `Cmd+Y` on macOS or `Ctrl+Y` elsewhere for YOLO by
+default. If YOLO is rebound on Windows/Linux, `Ctrl+Y` becomes the standard composer redo
+fallback. Desktop paste stays on the platform paste key.
+
+in the CLI, terminal-native text paste and application-owned image paste use separate
+shortcuts.
 
 `[ui].shortcut_layout` is still accepted for old configs, but the shortcut
 behavior below is unified across layouts.
@@ -1020,13 +1043,14 @@ setting does not change desktop or web text fields.
 
 ### Desktop GUI
 
-Desktop shortcuts are managed from **Settings → Shortcuts**. Pick a configurable
-row, press a new key combination, and Reasonix saves it for the desktop app.
-Standard editing shortcuts such as Undo and Redo are shown as locked rows because
-the WebView's native text history uses those platform chords. Conflicting
-bindings are rejected so one shortcut never triggers two actions. Press `?` or
-use the help button in the topic bar to open the shortcuts sheet; it is generated
-from the same shortcut registry, so it reflects any custom bindings.
+- Desktop shortcuts are managed from **Settings → Shortcuts**.
+- Pick a configurable row, press a new key combination, and Reasonix saves it for the
+  desktop app.
+- Standard editing shortcuts such as Undo and Redo are shown as locked rows because the
+  WebView's native text history uses those platform chords.
+- Conflicting bindings are rejected so one shortcut never triggers two actions.
+- Press `?` or use the help button in the topic bar to open the shortcuts sheet.
+- it is generated from the same shortcut registry, so it reflects any custom bindings.
 
 Global shortcuts:
 
@@ -1196,13 +1220,16 @@ Use `/theme auto|light|dark` to select the background mode, or `/theme <style>`
 to select one of the named accent palettes shown by bare `/theme`.
 
 The responsive footer keeps the active Ask/Auto/Plan or YOLO posture and current
-interaction state on the left. On wider terminals, model, effort, and work mode
-stay together on the right; a second row shows available Git identity, cache hit
-rate, context use, compaction headroom, jobs, and balance. `ready` is the idle
-composer state, not a model-health check. Pickers, approvals, image paste, shell
-mode, and other active interactions replace it. Narrow terminals move, wrap, or
-compact whole groups; labels and displayed work-mode values follow `/language`,
-while `/work-mode` command arguments remain the stable English identifiers.
+interaction state on the left. On wider terminals, model, effort, and work mode stay
+together on the right.
+
+a second row shows available Git identity, cache hit rate, context use, compaction
+headroom, jobs, and balance. `ready` is the idle composer state, not a model-health check.
+Pickers, approvals, image paste, shell mode, and other active interactions replace it.
+Narrow terminals move, wrap, or compact whole groups.
+
+labels and displayed work-mode values follow `/language`, while `/work-mode` command
+arguments remain the stable English identifiers.
 
 Chat and transcript shortcuts:
 
@@ -1278,27 +1305,31 @@ Mode meanings:
 
 ## Permissions & sandbox
 
-Permissions gate each tool call: `deny` > `ask` > `allow` > fallback. Bash and
-file mutation tools require approval by default; read-only tools generally do
-not. Approvals are stored and matched as permission rules, not button labels:
-for example `Bash(npm run build)`, `Bash(npm run test:*)`, and `Edit(docs/**)`.
-`reasonix` can grant Bash as an exact command or as a conservative command
-prefix (for example `Bash(go test:*)`), while file-editing tools share session
-edit grants and persist path-scoped rules such as `Edit(src/app.go)`.
-Parameter/arithmetic expansions, assignments, heredocs, file redirects, and globs cannot reuse a bare
-Bash, prefix, or glob allow; a user-approved reusable choice saves the whole
-command as `Bash=<literal>`. They still follow normal fallback, so Auto executes
-them without an extra prompt. Command/process substitution, a dynamic command
-name, `eval`, `source`, shell `-c`, inline runtime code, and unparseable forms
-require a human in interactive Ask/Auto. Headless Ask/Auto/DontAsk reject that
-nested/indirect class unless an exact literal exists; YOLO may bypass it.
-Advanced users can set `[permissions] allow_dynamic_bash = true` to let an
-Allow fallback, including Auto, cover that class; explicit `ask` and `deny`
-rules still take precedence.
-Because a headless run has no approval UI, the default Ask posture also fails
-closed on ordinary writer fallback and explicit ask rules. Use
-`reasonix run --auto ...`, `-y`, or `--permission-mode auto` when unattended
-automation should allow ordinary writer fallback; configured `ask` and `deny`
+Permissions gate each tool call: `deny` > `ask` > `allow` > fallback. Bash and file
+mutation tools require approval by default. read-only tools generally do not.
+
+Approvals are stored and matched as permission rules, not button labels: for example
+`Bash(npm run build)`, `Bash(npm run test:*)`, and `Edit(docs/**)`. `reasonix` can grant
+Bash as an exact command or as a conservative command prefix (for example `Bash(go
+test:*)`), while file-editing tools share session edit grants and persist path-scoped
+rules such as `Edit(src/app.go)`.
+
+Parameter/arithmetic expansions, assignments, heredocs, file redirects, and globs cannot
+reuse a bare Bash, prefix, or glob allow.
+
+a user-approved reusable choice saves the whole command as `Bash=<literal>`. They still
+follow normal fallback, so Auto executes them without an extra prompt. Command/process
+substitution, a dynamic command name, `eval`, `source`, shell `-c`, inline runtime code,
+and unparseable forms require a human in interactive Ask/Auto. Headless Ask/Auto/DontAsk
+reject that nested/indirect class unless an exact literal exists.
+
+YOLO may bypass it. Advanced users can set `[permissions] allow_dynamic_bash = true` to
+let an Allow fallback, including Auto, cover that class.
+
+explicit `ask` and `deny` rules still take precedence. Because a headless run has no
+approval UI, the default Ask posture also fails closed on ordinary writer fallback and
+explicit ask rules. Use `reasonix run --auto ...`, `-y`, or `--permission-mode auto` when
+unattended automation should allow ordinary writer fallback. configured `ask` and `deny`
 rules always remain authoritative.
 
 Text from outside is a separate question. `[permissions] ask_on_external_origin
@@ -1322,22 +1353,24 @@ whether to allow or prompt; the Sandbox is the enforced capability boundary.
 The sandbox remains a second boundary after authorization; confinement cannot
 make ambiguous command parsing safe to authorize automatically.
 
-Permissions are *policy* (which calls to allow / prompt). The **sandbox** is
-*enforcement*: the file-writers (`write_file` / `edit_file` / `multi_edit` / `move_file`)
-refuse any path outside `[sandbox] workspace_root` (default: the current dir, so
-edits stay in the project), resolving symlinks and `..` so a link can't tunnel
-out. `forbid_read` optionally hides sensitive files or directories from the agent's
-read/list/search tools; use absolute paths or `${HOME}` / `${VAR}` references,
-not `~`, because config expansion is environment-variable based. `bash` is
-itself jailed by default when an OS sandbox is available (`[sandbox] bash`,
-Seatbelt on macOS and bubblewrap on Linux):
-commands may write only those same roots plus platform-specific command
-temp/cache roots, cannot read configured `forbid_read` roots while the OS
-sandbox is active, and reach the network only when `[sandbox] network` is set.
-Reasonix always removes saved provider and bot credential variables from tool
-subprocess environments and automatically adds its global credential `.env` to
-the runtime read-deny boundary. Project `.env` files keep their existing
-workspace-scoped behavior.
+Permissions are *policy* (which calls to allow / prompt).
+
+- The **sandbox** is *enforcement*: the file-writers (`write_file` / `edit_file`
+  / `multi_edit` / `move_file`) refuse any path outside `[sandbox]
+  workspace_root` (default: the current dir, so edits stay in the project),
+  resolving symlinks and `..` so a link can't tunnel out.
+- `forbid_read` optionally hides sensitive files or directories from the agent's
+  read/list/search tools; use absolute paths or `${HOME}` / `${VAR}` references,
+  not `~`, because config expansion is environment-variable based.
+- `bash` is itself jailed by default when an OS sandbox is available (`[sandbox]
+  bash`, Seatbelt on macOS and bubblewrap on Linux): commands may write only
+  those same roots plus platform-specific command temp/cache roots, cannot read
+  configured `forbid_read` roots while the OS sandbox is active, and reach the
+  network only when `[sandbox] network` is set.
+- Reasonix always removes saved provider and bot credential variables from tool
+  subprocess environments and automatically adds its global credential `.env` to
+  the runtime read-deny boundary. Project `.env` files keep their existing
+  workspace-scoped behavior.
 
 **Device nodes (Linux).** The bubblewrap sandbox shows a private `/dev`, so host
 devices such as the GPU are not there. `[sandbox] allow_devices` binds some in:
@@ -1420,17 +1453,17 @@ Limits:
   names, are ordinary workspace files.
 - Windows has no Bash sandbox, so none of this is enforced there.
 
-**Session-private temporary directory.** Within one logical chat session, Bash
-commands share a private temporary directory so consecutive calls can exchange
-files through `$TMPDIR` (and, on Linux under bubblewrap, through literal
-`/tmp`). No user setup is required: Reasonix automatically exports `TMPDIR`,
-`TMP`, and `TEMP` for Bash and client-owned ACP terminals. The directory is
-created lazily, is never the host public temporary root, and is rotated on
-`/new`, `/clear`, resume of another session, and branch switches.
-Model/settings hot rebuilds keep the same directory. Temporary files are not
-durable storage: resume across process restarts does not restore them, and
-scripts that need long-lived data should write into the workspace or a
-user-specified path.
+**Session-private temporary directory.** Within one logical chat session, Bash commands
+share a private temporary directory so consecutive calls can exchange files through
+`$TMPDIR` (and, on Linux under bubblewrap, through literal `/tmp`). No user setup is
+required: Reasonix automatically exports `TMPDIR`, `TMP`, and `TEMP` for Bash and
+client-owned ACP terminals.
+
+The directory is created lazily, is never the host public temporary root, and is rotated
+on `/new`, `/clear`, resume of another session, and branch switches. Model/settings hot
+rebuilds keep the same directory. Temporary files are not durable storage: resume across
+process restarts does not restore them, and scripts that need long-lived data should write
+into the workspace or a user-specified path.
 
 Reasonix-generated and project scripts should use the standard temporary
 environment variables rather than hard-coding `/tmp`; users should not set
@@ -1455,15 +1488,16 @@ inherit the chat session's temporary directory. An approved sandbox-escape
 command still receives the private temp environment variables, but on Linux its
 literal `/tmp` is no longer mapped by bubblewrap.
 
-**Windows note:** the OS-level Bash sandbox on Windows is off unless the user
-turns on `[sandbox] windows_integrity = true` (see "On Windows" below). While it
-is off the effective mode is `off`; even an older config containing
-`bash = "enforce"` resolves to `off`, `reasonix doctor` flags the ignored value,
-and the desktop selector is read-only. Bash commands then run unconfined,
-while the dedicated file tools still enforce `workspace_root`, `allow_write`,
-and `forbid_read` in process. Saved credential variables are still removed from
-the child environment, but an approved unconfined shell runs as the user and is
-not a security boundary for other user-readable files.
+- **Windows note:** the OS-level Bash sandbox on Windows is off unless the user turns on
+  `[sandbox] windows_integrity = true` (see "On Windows" below). While it is off the
+  effective mode is `off`.
+- even an older config containing `bash = "enforce"` resolves to `off`, `reasonix doctor`
+  flags the ignored value, and the desktop selector is read-only.
+- Bash commands then run unconfined, while the dedicated file tools still enforce
+  `workspace_root`, `allow_write`, and `forbid_read` in process.
+- Saved credential variables are still removed from the child environment, but an approved
+  unconfined shell runs as the user and is not a security boundary for other user-readable
+  files.
 
 When no OS sandbox backend is available, `bash = "enforce"` refuses bash
 execution instead of running unconfined. Install the platform sandbox backend
@@ -1546,16 +1580,16 @@ a closed network), which a default container blocks. Measured on Docker Desktop
 - Only the Linux sandbox was measured. A Dev Containers or Codespaces session,
   rootless Docker and SELinux hosts were not run.
 
-For coding-quality reports, run `reasonix doctor quality <branch-id-or-path>`
-(add `--json` for structured output). This reads the selected session but emits
-only content-free counts and profile categories: model family, runtime profile,
-collaboration / approval modes, message and tool-call counts, verification and persisted
+For coding-quality reports, run `reasonix doctor quality <branch-id-or-path>` (add
+`--json` for structured output). This reads the selected session but emits only
+content-free counts and profile categories: model family, runtime profile, collaboration /
+approval modes, message and tool-call counts, verification and persisted
 compaction-summary counts, plus desktop token/cache telemetry when available.
+
 It omits transcript text, paths, session identifiers, tool arguments and output,
-endpoints, and custom model names, so the result is suitable for a public issue
-or Discussion. This differs from `reasonix doctor session`, whose support zip
-contains the complete unredacted transcript and must remain in a trusted support
-channel.
+endpoints, and custom model names, so the result is suitable for a public issue or
+Discussion. This differs from `reasonix doctor session`, whose support zip contains the
+complete unredacted transcript and must remain in a trusted support channel.
 
 ## Capability diagnostics
 
@@ -1627,15 +1661,15 @@ When a signed-in server refuses a call (HTTP 403, `insufficient_scope`) because 
 
 Tools whose definitions change after you approved them are held back until you accept them (`reasonix mcp trust <name>`). To take one server's changes without being asked, run it with `--follow` (`--unfollow` undoes it); each change is still announced.
 
-OAuth client and token state is kept outside the workspace in the server's
-private Reasonix state directory, written with mode `0600`, and bound to the
-full configured resource URL. An explicit static `Authorization` header always
-takes precedence. **Clear authentication** removes only Reasonix's local OAuth
-state; it does not sign out the third-party browser session. Reasonix opens the
-browser only after an explicit sign-in action, never automatically from a
-background tool-call failure. Removing the MCP server also removes its local
-OAuth state unless a lower-priority declaration for the same resource becomes
-effective.
+OAuth client and token state is kept outside the workspace in the server's private
+Reasonix state directory, written with mode `0600`, and bound to the full configured
+resource URL. An explicit static `Authorization` header always takes precedence. **Clear
+authentication** removes only Reasonix's local OAuth state.
+
+it does not sign out the third-party browser session. Reasonix opens the browser only
+after an explicit sign-in action, never automatically from a background tool-call failure.
+Removing the MCP server also removes its local OAuth state unless a lower-priority
+declaration for the same resource becomes effective.
 
 If a server's configuration file or source directory was deleted outside
 Reasonix, **Remove** in the running session also clears its retained connection,
@@ -1654,18 +1688,17 @@ runs during startup. Entries that need secrets or required arguments are shown
 as manual setup instead of being installed with an incomplete configuration;
 query-specific cached results remain available during a registry outage.
 
-The normal setup path is intentionally one step. Use Desktop's **Add and
-connect**, `n` in the terminal `/mcp` panel, or ask Reasonix to install a
-package or URL. These explicit installs are saved to the user-global
-`config.toml` (`p` in the panel: `reasonix.toml`) and are also
-authorization: the server connects in the current session, and no second trust
-step appears now or on the next startup. Servers declared by the current
-project's `reasonix.toml` or `.mcp.json` remain in that project and are trusted
-without a separate launch confirmation. Explicit deny rules still win. The
-server's calls run
-directly, including tools that declare `destructiveHint`. The dedicated Planner
-still refuses destructive tools, and strict read-only sub-agents still expose
-only hinted non-destructive readers.
+The normal setup path is intentionally one step. Use Desktop's **Add and connect**, `n` in
+the terminal `/mcp` panel, or ask Reasonix to install a package or URL. These explicit
+installs are saved to the user-global `config.toml` (`p` in the panel: `reasonix.toml`)
+and are also authorization: the server connects in the current session, and no second
+trust step appears now or on the next startup.
+
+Servers declared by the current project's `reasonix.toml` or `.mcp.json` remain in that
+project and are trusted without a separate launch confirmation. Explicit deny rules still
+win. The server's calls run directly, including tools that declare `destructiveHint`. The
+dedicated Planner still refuses destructive tools, and strict read-only sub-agents still
+expose only hinted non-destructive readers.
 
 MCP names are resolved once per workspace. Project declarations override
 same-name global installs; inside a project, `reasonix.toml` overrides
@@ -1680,27 +1713,29 @@ process sandbox for every call; `readOnlyHint` and read-only sub-agent filtering
 are dispatch policy, not a second per-call process sandbox.
 
 Tools surface to the model as `mcp__<server>__<tool>`. A tool declaring MCP's
-`readOnlyHint: true` joins parallel dispatch and the strict read-only tool
-surfaces. Installing a server or declaring it in project configuration
-authorizes the dedicated Planner to use all of its non-destructive
-tools without another per-tool setting; strict read-only research sub-agents
-receive only hinted non-destructive readers. Tools without the hint remain
-write-capable for scheduling and mutation accounting. While planning, built-in
-writers keep the ordinary permission posture. The dedicated Planner permits
-authorized non-destructive MCP (including opaque writers) but hard-blocks
-destructive or unauthorized targets; a single-model Plan without that dedicated
-Planner keeps the older writer/destructive block until Plan exits.
+`readOnlyHint: true` joins parallel dispatch and the strict read-only tool surfaces.
+Installing a server or declaring it in project configuration authorizes the dedicated
+Planner to use all of its non-destructive tools without another per-tool setting.
 
-Installing an MCP server is the authorization decision. After installation, all
-of its tools run directly without a second server-level, per-tool, writer, or
-destructive approval setting. Explicit global deny rules still win. The host
-keeps `readOnlyHint` and `destructiveHint` internally for parallel scheduling,
-Plan restrictions, strict read-only sub-agents, and cached-to-live safety
-reclassification; these hints do not add user configuration.
-Reasonix deliberately trusts an installed server to describe those hints
-honestly. Planner/read-only filtering is therefore a workflow boundary for
-trusted servers, not containment against a malicious MCP server; explicit deny
-rules and the process sandbox remain host-controlled boundaries.
+strict read-only research sub-agents receive only hinted non-destructive readers. Tools
+without the hint remain write-capable for scheduling and mutation accounting. While
+planning, built-in writers keep the ordinary permission posture. The dedicated Planner
+permits authorized non-destructive MCP (including opaque writers) but hard-blocks
+destructive or unauthorized targets.
+
+a single-model Plan without that dedicated Planner keeps the older writer/destructive
+block until Plan exits.
+
+Installing an MCP server is the authorization decision. After installation, all of its
+tools run directly without a second server-level, per-tool, writer, or destructive
+approval setting. Explicit global deny rules still win. The host keeps `readOnlyHint` and
+`destructiveHint` internally for parallel scheduling, Plan restrictions, strict read-only
+sub-agents, and cached-to-live safety reclassification.
+
+these hints do not add user configuration. Reasonix deliberately trusts an installed
+server to describe those hints honestly. Planner/read-only filtering is therefore a
+workflow boundary for trusted servers, not containment against a malicious MCP server.
+explicit deny rules and the process sandbox remain host-controlled boundaries.
 
 The retired `trusted_read_only_tools`, `default_tools_approval_mode`,
 `tools.<raw>.approval_mode`, and `approvals_reviewer` fields are ignored when
@@ -1728,12 +1763,13 @@ url     = "https://mcp.stripe.com"
 headers = { Authorization = "Bearer ${STRIPE_KEY}" }
 ```
 
-Enabled MCP servers start connecting automatically in the background after a
-session begins, so chat stays usable while tools come online. Use `/mcp` or the
-desktop MCP panel to refresh status, reconnect a server, inspect failures, or
-disable a server for the current session. For a read-only config/runtime health
-report across skills, hooks, packages, and MCP (without changing settings), see
-[Capability diagnostics](./CAPABILITY_DIAGNOSTICS.md)
+Enabled MCP servers start connecting automatically in the background after a session
+begins, so chat stays usable while tools come online. Use `/mcp` or the desktop MCP panel
+to refresh status, reconnect a server, inspect failures, or disable a server for the
+current session.
+
+For a read-only config/runtime health report across skills, hooks, packages, and MCP
+(without changing settings), see [Capability diagnostics](./CAPABILITY_DIAGNOSTICS.md)
 (`reasonix doctor capabilities` or **Settings → Diagnostics**).
 
 An interactive caller waits only briefly for a cold server. If that wait ends,
@@ -1816,24 +1852,27 @@ See [System persona](./PERSONA.md) for configuration fields and limits.
 
 ## Slash commands
 
-In an interactive `reasonix` session, built-in commands (`/compact`, `/context`, `/new`, `/clear`, `/rewind`,
-`/tree`, `/branch`, `/switch`, `/todo`, `/model`, `/work-mode`, `/mcp`, `/skills`, `/hooks`,
-`/memory`, `/goal`, `/output-style`, `/sandbox`, `/language`,
-`/reasoning-language`, `/help`, `/version`) run
-locally — `/help` lists them all. Built-in **skills** such as `/init`,
-`/explore`, `/test`, and `/reasonix-guide` also appear in the slash menu and via
-`run_skill` (bodies load on demand; only the index line is cache-stable). Use
-`/reasonix-guide` when you need config or capability troubleshooting; it points
-at `reasonix doctor capabilities` (see
-[Capability diagnostics](./CAPABILITY_DIAGNOSTICS.md)). `/new` starts a new
-session while saving the previous transcript for history/resume; `/clear` asks
-for confirmation, then discards the current context without saving it. `/tree`
-shows saved conversation branches, `/branch [name]` branches from the current
-conversation tip, and `/switch <id|name>` loads another branch. **Custom commands** are
-Markdown files under `.reasonix/commands/` (project) or `~/.reasonix/commands/`
-(user) — `review.md` becomes `/review`, a subdirectory namespaces it
-(`git/commit.md` → `/git:commit`). The body is a prompt template; invoking the
-command sends it as a turn.
+In an interactive `reasonix` session, built-in commands (`/compact`, `/context`,
+`/new`, `/clear`, `/rewind`, `/tree`, `/branch`, `/switch`, `/todo`, `/model`,
+`/work-mode`, `/mcp`, `/skills`, `/hooks`, `/memory`, `/goal`, `/output-style`,
+`/sandbox`, `/language`, `/reasoning-language`, `/help`, `/version`) run locally
+— `/help` lists them all.
+
+- Built-in **skills** such as `/init`, `/explore`, `/test`, and
+  `/reasonix-guide` also appear in the slash menu and via `run_skill` (bodies
+  load on demand; only the index line is cache-stable).
+- Use `/reasonix-guide` when you need config or capability troubleshooting; it
+  points at `reasonix doctor capabilities` (see [Capability
+  diagnostics](./CAPABILITY_DIAGNOSTICS.md)).
+- `/new` starts a new session while saving the previous transcript for
+  history/resume; `/clear` asks for confirmation, then discards the current
+  context without saving it.
+- `/tree` shows saved conversation branches, `/branch [name]` branches from the
+  current conversation tip, and `/switch <id|name>` loads another branch.
+- **Custom commands** are Markdown files under `.reasonix/commands/` (project)
+  or `~/.reasonix/commands/` (user) — `review.md` becomes `/review`, a
+  subdirectory namespaces it (`git/commit.md` → `/git:commit`). The body is a
+  prompt template; invoking the command sends it as a turn.
 
 In Studio, a finished reply has a "Branch into a new conversation" button. It copies the conversation up to that reply into a new session titled "<title> · branch" and leaves the original as it was. It needs a live turn boundary, so a session restored after a restart does not offer it.
 
@@ -1858,15 +1897,15 @@ reasonix subagent run reviewer "review and fix the current diff"
 reasonix subagent delete reviewer --yes
 ```
 
-`create` defaults to project scope when a workspace is available and to global
-scope otherwise; pass `--scope project|global` to choose explicitly. `edit`
-changes only explicitly supplied fields, and an empty value such
-as `--model=` or `--tools=` clears that field. The profile editors deliberately
-refuse custom-path or richer hand-authored Skills so they cannot discard
-frontmatter, references, or scripts; manage those files through the Skills
-workflow instead. Built-in profiles have no editable file, so `edit` accepts
-only `--model` and `--effort` for them and stores the same per-name overrides as
-the desktop settings page.
+`create` defaults to project scope when a workspace is available and to global scope
+otherwise. pass `--scope project|global` to choose explicitly. `edit` changes only
+explicitly supplied fields, and an empty value such as `--model=` or `--tools=` clears
+that field. The profile editors deliberately refuse custom-path or richer hand-authored
+Skills so they cannot discard frontmatter, references, or scripts.
+
+manage those files through the Skills workflow instead. Built-in profiles have no editable
+file, so `edit` accepts only `--model` and `--effort` for them and stores the same
+per-name overrides as the desktop settings page.
 
 See [Subagent profiles](./SUBAGENT_PROFILES.md) for the complete CLI reference,
 Skill file format, model precedence, safety behavior, and troubleshooting.
@@ -1893,15 +1932,17 @@ Context Engine v2 separates two intentionally different layers:
   `global`), plus freshness metadata. Facts may be stale, so they never outrank
   the current request or standing instructions.
 
-Before a turn that changed files may finish, Reasonix asks whether a check ran
-after the last write. It recognises the common runners on its own — `go test`,
-`pytest`, `npm test`, `make check`, `cargo test`, `tsc --noEmit` and the like —
-but it deliberately cannot tell `python deploy.py` from `python run_tests.py`.
-A project that runs its checks through its own scripts needs no setup for this:
-the agent names which command was the check when it signs the step off
-(`complete_step` evidence with `kind: verification` and the command as run), and
-the host proves from its own receipts that the command ran after the write and
-passed. The agent decides only which of the commands it ran was the check;
+Before a turn that changed files may finish, Reasonix asks whether a check ran after the
+last write. It recognises the common runners on its own — `go test`, `pytest`, `npm test`,
+`make check`, `cargo test`, `tsc --noEmit` and the like — but it deliberately cannot tell
+`python deploy.py` from `python run_tests.py`.
+
+A project that runs its checks through its own scripts needs no setup for this: the agent
+names which command was the check when it signs the step off (`complete_step` evidence
+with `kind: verification` and the command as run), and the host proves from its own
+receipts that the command ran after the write and passed. The agent decides only which of
+the commands it ran was the check.
+
 whether it ran, exited zero, and did so after the write are never its to claim.
 
 When a command ran that the host could not read as a check, and the host saw it
@@ -1944,21 +1985,23 @@ the host cannot name a path for, or ten or more paths at once). Sensitivity is
 declared rather than inferred, because a path's spelling cannot tell
 `internal/auth` from `session_write_authority.go`.
 
-Reasonix automatically recalls a small set of relevant facts before each real
-user turn. It searches the raw user message, suppresses generic requests such as
-"continue", prefers project facts over equivalent global fallbacks, down-ranks
-stale facts, and appends at most four facts / 2,400 characters to the user turn.
-This dynamic suffix does not rewrite the cache-stable system prompt or tool
-schemas. Use `/memory recall` to see the selected IDs, scores, reasons,
-freshness, budget, and suppression decision.
+Reasonix automatically recalls a small set of relevant facts before each real user turn.
+It searches the raw user message, suppresses generic requests such as "continue", prefers
+project facts over equivalent global fallbacks, down-ranks stale facts, and appends at
+most four facts / 2,400 characters to the user turn. This dynamic suffix does not rewrite
+the cache-stable system prompt or tool schemas.
 
-New, bounded, non-sensitive project/reference facts can be created
-automatically with no setup or approval click. Global facts, user preferences,
-feedback, updates, duplicates, sensitive/oversized content, and every `forget`
-still require explicit confirmation. The storage layer makes the automatic
-grant create-only, so it cannot overwrite a fact that appears concurrently.
-A top-level headless controller may use the same one-shot low-risk create path;
-sub-agents and headless surfaces without the owning scoped controller fail closed.
+Use `/memory recall` to see the selected IDs, scores, reasons, freshness, budget, and
+suppression decision.
+
+- New, bounded, non-sensitive project/reference facts can be created automatically with no
+  setup or approval click.
+- Global facts, user preferences, feedback, updates, duplicates, sensitive/oversized
+  content, and every `forget` still require explicit confirmation.
+- The storage layer makes the automatic grant create-only, so it cannot overwrite a fact
+  that appears concurrently.
+- A top-level headless controller may use the same one-shot low-risk create path.
+- sub-agents and headless surfaces without the owning scoped controller fail closed.
 
 `forget` archives rather than permanently deletes. Every update snapshots the
 previous revision; restore and archive recovery always create a higher revision
@@ -2006,26 +2049,29 @@ The agent should use the tool before web search or assumptions when a question
 concerns Reasonix configuration, CLI/Desktop behavior, permissions, MCP, memory,
 recovery, providers, or maintainer workflows.
 
-No setup, network connection, vector database, or embedding service is needed.
-Search results prefer the query language while retaining explicit `en`,
-`zh-CN`, audience, and catalog filters. Balanced and Delivery profiles expose the
-tool directly; Economy connects the `docs` source on demand. Every result reports
-the product version, immutable source revision, and corpus SHA-256 digest. The
-embedded manifest is bound to the candidate's `docs/*.md` and build identity, so
-an online page cannot silently replace version-matched local guidance.
+No setup, network connection, vector database, or embedding service is needed. Search
+results prefer the query language while retaining explicit `en`, `zh-CN`, audience, and
+catalog filters. Balanced and Delivery profiles expose the tool directly.
 
-Use `/docs` to inspect the bundled corpus identity and usage examples without
-calling a model. Use `/docs <question>` (for example,
-`/docs how to configure an MCP server`) to make Reasonix search the corpus
-locally first and then pass the matched sections to the currently configured AI
-for a sourced answer. This command path does not depend on the model deciding to call
-the `docs` tool, while ordinary natural-language questions may still use the
-tool automatically. Existing custom commands and compatible plugin or skill
-aliases keep ownership of `/docs`; when that happens, CLI and Desktop normally
-expose the built-in corpus as `/reasonix:docs` instead. If that qualified name is
-also already owned, Reasonix selects the next free `reasonix:`-qualified fallback
-without displacing it. A remote Desktop uses the host's resolved command catalog,
-so the displayed entry always matches what that host will execute.
+Economy connects the `docs` source on demand. Every result reports the product version,
+immutable source revision, and corpus SHA-256 digest. The embedded manifest is bound to
+the candidate's `docs/*.md` and build identity, so an online page cannot silently replace
+version-matched local guidance.
+
+Use `/docs` to inspect the bundled corpus identity and usage examples without calling a
+model. Use `/docs <question>` (for example, `/docs how to configure an MCP server`) to
+make Reasonix search the corpus locally first and then pass the matched sections to the
+currently configured AI for a sourced answer.
+
+This command path does not depend on the model deciding to call the `docs` tool, while
+ordinary natural-language questions may still use the tool automatically. Existing custom
+commands and compatible plugin or skill aliases keep ownership of `/docs`.
+
+when that happens, CLI and Desktop normally expose the built-in corpus as `/reasonix:docs`
+instead. If that qualified name is also already owned, Reasonix selects the next free
+`reasonix:`-qualified fallback without displacing it. A remote Desktop uses the host's
+resolved command catalog, so the displayed entry always matches what that host will
+execute.
 
 Pull requests that change user-visible CLI, Desktop, configuration, provider,
 permission, or tool behavior must declare whether embedded documentation was
@@ -2051,25 +2097,26 @@ user-selected budget. To place an optional ceiling on an unattended loop, set:
 goal_token_budget = 20000000
 ```
 
-The default is `0` (off). Reaching a positive token budget produces one summary
-and a resumable `budget_spend` pause. `/goal resume` grants a fresh configured
-slice while cumulative Goal statistics remain intact. Explicit positive
-`max_steps`, task time, and task cost budgets remain available as well.
-Progress is goal-scoped and novelty based:
-new read/search results, mutations, verification, todo/signoff changes, and
-reviews advance the goal; an exact tool/argument/result repeat does not.
-Cumulative turns, tokens, real provider requests, and active work time are
-tracked and shown as statistics; a token limit appears only when explicitly
-configured. A paused goal keeps its todos, Delivery
-checkpoint, and runtime history — use `/goal resume` to continue, or `/goal
-pause` to pause a running goal manually. `/goal status` shows turns, requests,
-tokens, and work time. Repeated host failures, zero-evidence rounds, and Todo
-stall thresholds inject a strategy redirect and reset their intervention epoch;
-they do not pause the Goal. At the end of every goal turn
-the model reports its disposition through the structured `update_goal` tool
-(continue/complete/blocked); when no report arrives, an independent bounded
-evaluator judges the turn once, and any evaluator failure pauses the goal
-instead of continuing silently.
+The default is `0` (off). Reaching a positive token budget produces one summary and a
+resumable `budget_spend` pause. `/goal resume` grants a fresh configured slice while
+cumulative Goal statistics remain intact. Explicit positive `max_steps`, task time, and
+task cost budgets remain available as well.
+
+Progress is goal-scoped and novelty based: new read/search results, mutations,
+verification, todo/signoff changes, and reviews advance the goal. an exact
+tool/argument/result repeat does not. Cumulative turns, tokens, real provider requests,
+and active work time are tracked and shown as statistics.
+
+a token limit appears only when explicitly configured. A paused goal keeps its todos,
+Delivery checkpoint, and runtime history — use `/goal resume` to continue, or `/goal
+pause` to pause a running goal manually. `/goal status` shows turns, requests, tokens, and
+work time. Repeated host failures, zero-evidence rounds, and Todo stall thresholds inject
+a strategy redirect and reset their intervention epoch.
+
+they do not pause the Goal. At the end of every goal turn the model reports its
+disposition through the structured `update_goal` tool (continue/complete/blocked). when no
+report arrives, an independent bounded evaluator judges the turn once, and any evaluator
+failure pauses the goal instead of continuing silently.
 
 For complex work, write the objective as a
 [task contract](./TASK_CONTRACT.md): Context, Request, Output format,
@@ -2078,15 +2125,18 @@ for autonomous work. It keeps going with sensible defaults unless the next step
 requires an irreversible or externally visible operation, a scope change, or
 information only the user can provide.
 
-Legacy simple/write/research classes are still inferred for sidecar and CLI
-compatibility, but they no longer select an execution quota. There is no
-separate research runtime to configure. Goal state stays in the normal session sidecar, progress
-comes only from novel host receipts, canonical todos, `complete_step`, review
-and the Delivery checkpoint, and completion is decided by Delivery readiness
-plus the bounded Goal evaluator. Legacy `.reasonix/autoresearch/<task-id>/` archives are
-read-only: an explicit old path can be recovered as an ordinary Goal, but new
-runs never create or update those directories. Deprecated budget flags are
-accepted for compatibility but are hidden from help and completion.
+Legacy simple/write/research classes are still inferred for sidecar and CLI compatibility,
+but they no longer select an execution quota. There is no separate research runtime to
+configure.
+
+Goal state stays in the normal session sidecar, progress comes only from novel host
+receipts, canonical todos, `complete_step`, review and the Delivery checkpoint, and
+completion is decided by Delivery readiness plus the bounded Goal evaluator. Legacy
+`.reasonix/autoresearch/<task-id>/` archives are read-only: an explicit old path can be
+recovered as an ordinary Goal, but new runs never create or update those directories.
+
+Deprecated budget flags are accepted for compatibility but are hidden from help and
+completion.
 
 ## Scheduled runs
 
@@ -2131,13 +2181,13 @@ reasonix schedule tick            # claim and run what is due now, then exit
 
 ## @ references
 
-Embed `@` references in a message and Reasonix resolves them before sending, as
-tagged context blocks: `@path/to/file` (or `@dir`) injects a local file's
-contents (or a directory listing), and `@<server>:<uri>` injects an MCP
-resource. A local path is only treated as a reference when it actually exists,
-so ordinary `@mentions` stay literal. Typing `/` or `@` opens an autocomplete
-menu — slash commands, or hierarchical file navigation (one directory level at a
-time, descend into folders) plus MCP resources.
+Embed `@` references in a message and Reasonix resolves them before sending, as tagged
+context blocks: `@path/to/file` (or `@dir`) injects a local file's contents (or a
+directory listing), and `@<server>:<uri>` injects an MCP resource. A local path is only
+treated as a reference when it actually exists, so ordinary `@mentions` stay literal.
+
+Typing `/` or `@` opens an autocomplete menu — slash commands, or hierarchical file
+navigation (one directory level at a time, descend into folders) plus MCP resources.
 
 - **Line snapshots:** `@path/to/file:10-20` attaches source lines 10 through 20,
   inclusive and starting at 1. The file is read when the message is sent, with
@@ -2184,47 +2234,51 @@ The planner sees loaded `REASONIX.md` / `AGENTS.md` memory and a small read-only
 research tool set, so it can inspect relevant files before handing a plan to the
 executor. Writer and workflow tools remain executor-only.
 
-Reasonix routes each turn deterministically without another classifier model:
-questions, short follow-ups, clear atomic edits, and bounded read-only actions
-go straight to the executor; bounded implementation work may receive a short
-light plan. Ambiguous, cross-surface, structured, high-risk, active-Goal, or
-Delivery work receives a full plan unless the request is clearly atomic or
-read-only. Explicit Plan Mode
-remains a separate host workflow and is never planned twice. An explicit
-`plan first` / `先规划` request forces planning, while `just do it` / `直接改`
-goes directly to the executor. Execution boundaries are recognized across the
-request, not only at its beginning, while quoted examples are ignored. Bare
-plan-first requests continue from the planner to the executor automatically.
-Requests that explicitly say to wait for confirmation pause at the host
-approval boundary and continue to the executor after approval. Only an
-explicit `plan only` / `不要执行` request ends the
-current turn with the plan persisted and no execution; a later user instruction
-can continue in the same session. The phase detail records a privacy-safe route,
-depth, and reason code for diagnosis without logging the user prompt.
+- Reasonix routes each turn deterministically without another classifier model: questions,
+  short follow-ups, clear atomic edits, and bounded read-only actions go straight to the
+  executor.
+- bounded implementation work may receive a short light plan.
+- Ambiguous, cross-surface, structured, high-risk, active-Goal, or Delivery work receives
+  a full plan unless the request is clearly atomic or read-only.
+- Explicit Plan Mode remains a separate host workflow and is never planned twice.
+- An explicit `plan first` / `先规划` request forces planning, while `just do it` / `直接改`
+  goes directly to the executor.
+- Execution boundaries are recognized across the request, not only at its beginning, while
+  quoted examples are ignored.
+- Bare plan-first requests continue from the planner to the executor automatically.
+- Requests that explicitly say to wait for confirmation pause at the host approval
+  boundary and continue to the executor after approval.
+- Only an explicit `plan only` / `不要执行` request ends the current turn with the plan
+  persisted and no execution
+- a later user instruction can continue in the same session. The phase detail records a
+  privacy-safe route, depth, and reason code for diagnosis without logging the user
+  prompt.
 
-Light plans contain a compact objective, at most four ordered steps, likely
-touchpoints, and the main verification. Full plans distinguish verified from
-candidate touchpoints and add relevant non-goals, risks, acceptance criteria,
-command-level verification, and rollback guidance when the operation is hard to
-reverse. These contracts are part of one stable planner system prompt; only the
-small per-turn depth instruction is appended to the user turn, preserving the
-planner's prefix cache after the one-time prompt upgrade. The host also gives
-light and full research different per-turn round budgets. If a planner still
-does not finalize after its bounded research and finalization round, ordinary
-plan-and-execute work continues with the executor using the original task.
-Plan-only and approval-gated requests remain fail-closed, and the incomplete
-planner turn is rolled back instead of leaving an unusable continuation tail.
+Light plans contain a compact objective, at most four ordered steps, likely touchpoints,
+and the main verification. Full plans distinguish verified from candidate touchpoints and
+add relevant non-goals, risks, acceptance criteria, command-level verification, and
+rollback guidance when the operation is hard to reverse. These contracts are part of one
+stable planner system prompt.
 
-Reasonix manages normal execution automatically: if an active todo produces no
-new completion, unique read, command, or mutation for 8 tool-call rounds, the
-host asks the executor to reassess. In Goal mode, the later threshold forces a
-smaller step, different tool/approach, focused delegation, or a real blocker
-report, then execution continues. Exact repeats do not count as progress; new
-host-observed work renews the lease. Two-level task lists keep
-the same single-current contract: the active level-1 sub-step is the one
-`in_progress` item while its level-0 phase stays `pending`; sub-steps are worked
-and signed off in order, and once every sub-step has completed the phase itself
-becomes `in_progress` for its own final sign-off.
+only the small per-turn depth instruction is appended to the user turn, preserving the
+planner's prefix cache after the one-time prompt upgrade. The host also gives light and
+full research different per-turn round budgets. If a planner still does not finalize after
+its bounded research and finalization round, ordinary plan-and-execute work continues with
+the executor using the original task.
+
+Plan-only and approval-gated requests remain fail-closed, and the incomplete planner turn
+is rolled back instead of leaving an unusable continuation tail.
+
+Reasonix manages normal execution automatically: if an active todo produces no new
+completion, unique read, command, or mutation for 8 tool-call rounds, the host asks the
+executor to reassess. In Goal mode, the later threshold forces a smaller step, different
+tool/approach, focused delegation, or a real blocker report, then execution continues.
+Exact repeats do not count as progress.
+
+new host-observed work renews the lease. Two-level task lists keep the same single-current
+contract: the active level-1 sub-step is the one `in_progress` item while its level-0
+phase stays `pending`. sub-steps are worked and signed off in order, and once every
+sub-step has completed the phase itself becomes `in_progress` for its own final sign-off.
 
 Existing `[agent].max_steps` and `planner_max_steps` keys remain syntactically
 accepted during upgrades, but their values are ignored and removed with a
@@ -2298,16 +2352,18 @@ write claims, not a count, keep writers apart. A project's `reasonix.toml`
 cannot set any of the three. A 429 under heavy parallelism is retried with
 backoff and `Retry-After`.
 
-Use `read_only_task` when planning needs isolated, deeper research without
-granting write-capable delegation. Use `read_only_skill` when the same need is
-best expressed through an existing skill. Both run ephemeral read-only
-subagents with only read-only research tools plus safe foreground bash, return
-only the final answer, and do not create resumable subagent transcripts.
-Read-only nested delegation may be available until `max_subagent_depth` is
-reached, but writer-capable `task` / `run_skill` remain unavailable inside these
-read-only child registries. Execution settings share one tool surface: call
-`use_capability` for `read_only_skill` and other optional tools. Subsequent
-writer calls still pass through Permissions/Sandbox.
+- Use `read_only_task` when planning needs isolated, deeper research without granting
+  write-capable delegation.
+- Use `read_only_skill` when the same need is best expressed through an existing skill.
+- Both run ephemeral read-only subagents with only read-only research tools plus safe
+  foreground bash, return only the final answer, and do not create resumable subagent
+  transcripts.
+- Read-only nested delegation may be available until `max_subagent_depth` is reached, but
+  writer-capable `task` / `run_skill` remain unavailable inside these read-only child
+  registries.
+- Execution settings share one tool surface: call `use_capability` for `read_only_skill`
+  and other optional tools.
+- Subsequent writer calls still pass through Permissions/Sandbox.
 
 Every strict read-only child is built through one shared construction
 pairing — `RunReadOnlySubAgentWithSession` / `NewReadOnlyAgent` — which marks
@@ -2346,13 +2402,14 @@ only your own configuration:
 
 The model and provider still resolve from the merged config, as in a session.
 
-In persisted sessions, `parallel_tasks` and `fleet` return a bounded preview
-plus one `Subagent reference` per completed child instead of concatenating every
-full answer into a truncation-prone tool result. The parent can call
-`read_subagent_result` with that reference and page by `offset_bytes`; results
-are scoped to the current conversation lineage and workspace. Headless runs
-without a persisted parent session remain ephemeral and receive fair bounded
-previews, but cannot mint durable references.
+In persisted sessions, `parallel_tasks` and `fleet` return a bounded preview plus one
+`Subagent reference` per completed child instead of concatenating every full answer into a
+truncation-prone tool result. The parent can call `read_subagent_result` with that
+reference and page by `offset_bytes`.
+
+results are scoped to the current conversation lineage and workspace. Headless runs
+without a persisted parent session remain ephemeral and receive fair bounded previews, but
+cannot mint durable references.
 
 A sub-agent that is still running can be sent guidance:
 
@@ -2367,56 +2424,62 @@ A sub-agent that is still running can be sent guidance:
   sub-agents; `0` lifts a limit).
 - Guidance cannot be sent from a paired device.
 
-The interactive two-model Planner uses a dedicated construction path
-(`NewPlannerAgent`): it still blocks bash, file writers, and ordinary writers,
-but may call authorized, non-destructive MCP through the fixed
-`use_capability` proxy without requiring `readOnlyHint`. Direct `mcp__*`
-schemas never enter the Planner tool list, so MCP install/connect churn does
-not change the Planner cache prefix after the one-time schema upgrade. Missing
-`readOnlyHint` no longer blocks the Planner; tools with `destructiveHint` are
-zero-exec and should be written into the plan for the Executor.
-In Balanced two-model sessions the Executor has its own frontend for the same
-stable proxy, so an `auto_start=false` or destructive capability discovered by
-the Planner remains callable by capability ID after handoff. Planner and
-Executor ledgers/audits stay isolated and only the Host connection is shared.
+The interactive two-model Planner uses a dedicated construction path (`NewPlannerAgent`):
+it still blocks bash, file writers, and ordinary writers, but may call authorized,
+non-destructive MCP through the fixed `use_capability` proxy without requiring
+`readOnlyHint`.
 
-Ordinary `task` / `fleet` sub-agents also get the same fixed proxy (session-
-shared Host and connections, per-agent frontend/ledger) and may call installed
-or project-configured MCP without `readOnlyHint`. Those calls use the trusted
-MCP permission path (live authorization plus explicit deny only); writer and
-destructive calls are still serialized, recorded as mutations, and subject to
-Delivery evidence/lease guards rather than Planner handoff. Strict
-`read_only_task` / `read_only_skill` / review sub-agents share the stable proxy
-schema and connection reuse but keep the strict execution gate
-(`authorized && readOnlyHint && !destructiveHint`). Profile `allowed-tools`
-MCP names convert to capability-id allowlists on the proxy; children never
-inherit dynamic `mcp__*` schemas.
+Direct `mcp__*` schemas never enter the Planner tool list, so MCP install/connect churn
+does not change the Planner cache prefix after the one-time schema upgrade. Missing
+`readOnlyHint` no longer blocks the Planner.
+
+tools with `destructiveHint` are zero-exec and should be written into the plan for the
+Executor. In Balanced two-model sessions the Executor has its own frontend for the same
+stable proxy, so an `auto_start=false` or destructive capability discovered by the Planner
+remains callable by capability ID after handoff. Planner and Executor ledgers/audits stay
+isolated and only the Host connection is shared.
+
+Ordinary `task` / `fleet` sub-agents also get the same fixed proxy (session- shared Host
+and connections, per-agent frontend/ledger) and may call installed or project-configured
+MCP without `readOnlyHint`. Those calls use the trusted MCP permission path (live
+authorization plus explicit deny only).
+
+writer and destructive calls are still serialized, recorded as mutations, and subject to
+Delivery evidence/lease guards rather than Planner handoff. Strict `read_only_task` /
+`read_only_skill` / review sub-agents share the stable proxy schema and connection reuse
+but keep the strict execution gate (`authorized && readOnlyHint && !destructiveHint`).
+
+Profile `allowed-tools` MCP names convert to capability-id allowlists on the proxy.
+children never inherit dynamic `mcp__*` schemas.
 
 Inside a strict child, `use_capability` re-checks the resolved target before
-commit/permission/hooks/execution. An unconnected eligible MCP reader may start
-on demand from the current schema cache. Before `tools/call`, cached
-`readOnlyHint`/`destructiveHint` facts are checked against the live
-initialize/tools-list result; a reader-to-writer change or destructive promotion
-means zero executions and a normal retry through the current boundary. A
-schema-only change refreshes the cache for the next session without interrupting
-the authorized call. Runtime enablement, authorization, and the complete
-connection identity are checked again immediately before dispatch, so a
-same-name client from another project/tab cannot be reused accidentally. An
-unauthorized server cannot raise privileges there. This strict-child boundary
-is narrower than the dedicated Planner: the Planner accepts authorized opaque
-non-destructive MCP, while a strict child requires an explicit reader hint and
-never exposes writers at all.
+commit/permission/hooks/execution. An unconnected eligible MCP reader may start on demand
+from the current schema cache. Before `tools/call`, cached
+`readOnlyHint`/`destructiveHint` facts are checked against the live initialize/tools-list
+result.
 
-Choose the startup execution setting with
-`--preset balanced|delivery` (for example, `reasonix run --preset
-delivery "fix and verify this bug"`). Legacy `--profile economy|balanced|delivery`
-still works (`economy` maps to `balanced`). Both execution settings share the same
-provider-visible core tool surface: direct read/bash/edit/write, background-shell
-lifecycle tools, `ask`/`compress`/`recall` when registered, and the stable
-`use_capability` proxy for optional tools (search, MCP, skills, subagents, docs,
-web_fetch, and so on). Calling `use_capability` never expands the top-level
-provider schema, so the prompt-cache tool prefix stays stable across execution
-settings.
+a reader-to-writer change or destructive promotion means zero executions and a normal
+retry through the current boundary. A schema-only change refreshes the cache for the next
+session without interrupting the authorized call. Runtime enablement, authorization, and
+the complete connection identity are checked again immediately before dispatch, so a
+same-name client from another project/tab cannot be reused accidentally.
+
+An unauthorized server cannot raise privileges there. This strict-child boundary is
+narrower than the dedicated Planner: the Planner accepts authorized opaque non-destructive
+MCP, while a strict child requires an explicit reader hint and never exposes writers at
+all.
+
+Choose the startup execution setting with `--preset balanced|delivery` (for example,
+`reasonix run --preset delivery "fix and verify this bug"`). Legacy `--profile
+economy|balanced|delivery` still works (`economy` maps to `balanced`).
+
+Both execution settings share the same provider-visible core tool surface: direct
+read/bash/edit/write, background-shell lifecycle tools, `ask`/`compress`/`recall` when
+registered, and the stable `use_capability` proxy for optional tools (search, MCP, skills,
+subagents, docs, web_fetch, and so on).
+
+Calling `use_capability` never expands the top-level provider schema, so the prompt-cache
+tool prefix stays stable across execution settings.
 
 What differs by execution setting is host policy (planning route, verification
 intensity, independent review floor), not the tool list:
@@ -2433,32 +2496,34 @@ Meta tools such as `task`, `run_skill`, and `review` are not counted as mutation
 by themselves — only real child writes are. Read-only analysis remains available
 without forcing a write.
 
-Inside an interactive TUI session, use `/preset` to inspect the current choice or
-`/preset balanced|delivery` to switch it. `/work-mode` and `/profile` are
-compatibility aliases. The switch updates the execution setting in place without
-rebuilding the controller, preserves history, the session path, leases, and the
-Ask/Auto/YOLO posture, and is rejected while a turn, approval/question, background
-job, or another runtime switch is active. This command changes only the current
-session and does not persist a new global default. Because the provider-visible
-tool surface is unified, switching execution settings does not create a new tool-schema
-cache prefix.
+Inside an interactive TUI session, use `/preset` to inspect the current choice or `/preset
+balanced|delivery` to switch it. `/work-mode` and `/profile` are compatibility aliases.
+
+The switch updates the execution setting in place without rebuilding the controller,
+preserves history, the session path, leases, and the Ask/Auto/YOLO posture, and is
+rejected while a turn, approval/question, background job, or another runtime switch is
+active. This command changes only the current session and does not persist a new global
+default.
+
+Because the provider-visible tool surface is unified, switching execution settings does
+not create a new tool-schema cache prefix.
 
 Desktop tabs expose the same three choices (shown as Light / Balanced / Delivery)
 and dual-write `agentPreset` with legacy `tokenMode` (`economy`/`full`/`delivery`)
 for one compatibility version.
 
-For interactive frontends, Plan Mode is always an explicit user choice. Select
-Plan in the desktop collaboration-mode control or cycle to Plan with
-`Shift+Tab` in the CLI. Reasonix first drafts a plan, then waits for approval
-before the workflow switches to implementation. Tool calls made while drafting
-still use the current Permissions and Sandbox. Legacy `agent.auto_plan` and
-`agent.auto_plan_classifier` values are ignored and removed from the user config
-during upgrade. The visible reasoning language can be changed with
-`/reasoning-language auto|zh|en` in the
-session, or `reasonix config reasoning-language auto|zh|en` in a shell/script.
-Pass `--local`
-to the reasoning-language shell command only when you intentionally want a
-project-local override.
+- For interactive frontends, Plan Mode is always an explicit user choice.
+- Select Plan in the desktop collaboration-mode control or cycle to Plan with `Shift+Tab`
+  in the CLI.
+- Reasonix first drafts a plan, then waits for approval before the workflow switches to
+  implementation.
+- Tool calls made while drafting still use the current Permissions and Sandbox.
+- Legacy `agent.auto_plan` and `agent.auto_plan_classifier` values are ignored and removed
+  from the user config during upgrade.
+- The visible reasoning language can be changed with `/reasoning-language auto|zh|en` in
+  the session, or `reasonix config reasoning-language auto|zh|en` in a shell/script.
+- Pass `--local` to the reasoning-language shell command only when you intentionally want
+  a project-local override.
 
 The why behind separate sessions (keeping each model's prefix cache-stable) is in
 [`SPEC.md` §3.5](./SPEC.md#35-two-model-collaboration-coordinator).

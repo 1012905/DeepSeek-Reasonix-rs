@@ -227,14 +227,15 @@ and `--auto` / `-y` (an alias for `--permission-mode auto`).
 
 ### Benchmark arms
 
-`--ablate` switches whole subsystems off so a benchmark can attribute a change
-in success rate to one of them. It accepts a comma-separated list of `evidence`,
-`planner`, `subagent`, `retrieval`, `compaction`, `upstream` and `recall-search`,
-plus `none` (the default, everything on) and `all`. Sub-agents inherit the
-parent's arm, and the arm name is written to the `--metrics` file so a recorded
-run is self-describing. `upstream` off leaves a fleet's `depends_on` edges
-ordering their endpoints while delivering nothing, which is how the value of
-what an edge carries is separated from the value of the order it imposes.
+`--ablate` switches whole subsystems off so a benchmark can attribute a change in success
+rate to one of them. It accepts a comma-separated list of `evidence`, `planner`,
+`subagent`, `retrieval`, `compaction`, `upstream` and `recall-search`, plus `none` (the
+default, everything on) and `all`.
+
+Sub-agents inherit the parent's arm, and the arm name is written to the `--metrics` file
+so a recorded run is self-describing. `upstream` off leaves a fleet's `depends_on` edges
+ordering their endpoints while delivering nothing, which is how the value of what an edge
+carries is separated from the value of the order it imposes.
 
 ```sh
 reasonix run --ablate evidence,planner --metrics run.json "fix the failing test"
@@ -245,15 +246,15 @@ Reasonix worse at the work it was added for.
 
 ### Trajectory recording
 
-`--trajectory PATH` appends the run's full event stream — tool dispatches and
-results with absolute start/end times, reasoning, retries, readiness and
-recovery decisions — as one timestamped, sequenced JSONL record per event, so
-a run can be replayed and its time attributed offline (tool execution vs. the
-model thinking between calls). Records reuse the shared `eventwire` JSON
-contract under an `event` key, wrapped in `schema_version`, `seq`, and `ts`
-(unix ms). Every completed line survives a killed run. Unlike `--events-jsonl`,
-the file contains prompts, tool arguments, and reasoning: treat it with the
-same care as a session transcript.
+`--trajectory PATH` appends the run's full event stream — tool dispatches and results with
+absolute start/end times, reasoning, retries, readiness and recovery decisions — as one
+timestamped, sequenced JSONL record per event, so a run can be replayed and its time
+attributed offline (tool execution vs. the model thinking between calls).
+
+Records reuse the shared `eventwire` JSON contract under an `event` key, wrapped in
+`schema_version`, `seq`, and `ts` (unix ms). Every completed line survives a killed run.
+Unlike `--events-jsonl`, the file contains prompts, tool arguments, and reasoning: treat
+it with the same care as a session transcript.
 
 ```sh
 reasonix run --metrics run.json --trajectory run.trajectory.jsonl "fix the failing test"
@@ -408,24 +409,25 @@ reasonix hook list --json [--project-root PATH] [--home-dir PATH]
 reasonix hook status --json [--project-root PATH] [--home-dir PATH]
 ```
 
-For `session` and `task`, `--dir` explicitly selects the session storage
-directory, while `--project-root` resolves the selected project's session
-store. The two options cannot be combined. Without either option, Reasonix
-selects the current project's session store.
-For `hook`, `--dir` is an alias for `--project-root`.
-`hook list` reports `active` or `invalid`; `invalid` means the
-configured event cannot execute because its event, command/context source, or
-tool-event matcher is unusable. Matchers on non-tool events are ignored.
+For `session` and `task`, `--dir` explicitly selects the session storage directory, while
+`--project-root` resolves the selected project's session store. The two options cannot be
+combined. Without either option, Reasonix selects the current project's session store. For
+`hook`, `--dir` is an alias for `--project-root`. `hook list` reports `active` or
+`invalid`.
 
-Machine session IDs are keyed opaque hashes, not transcript file names. They
-remain stable for the same session and Reasonix user-state directory, while a
-different installation key produces unrelated IDs and prevents offline guesses
-from timestamps or model labels. Preserve the private identity key when moving
-the Reasonix state directory if automation depends on existing machine IDs.
-Task `finished_at` is empty while a task is running, and
-`artifact_complete=true` is emitted only for a terminal task whose persisted
-artifact exists. A `running` record without a live session lease is reported as
-`interrupted`; opening that session also repairs the persisted lifecycle state.
+`invalid` means the configured event cannot execute because its event, command/context
+source, or tool-event matcher is unusable. Matchers on non-tool events are ignored.
+
+- Machine session IDs are keyed opaque hashes, not transcript file names.
+- They remain stable for the same session and Reasonix user-state directory, while a
+  different installation key produces unrelated IDs and prevents offline guesses from
+  timestamps or model labels.
+- Preserve the private identity key when moving the Reasonix state directory if automation
+  depends on existing machine IDs.
+- Task `finished_at` is empty while a task is running, and `artifact_complete=true` is
+  emitted only for a terminal task whose persisted artifact exists.
+- A `running` record without a live session lease is reported as `interrupted`.
+- opening that session also repairs the persisted lifecycle state.
 
 When the lease probe cannot decide whether a runtime holds a session (an
 unreadable lease lock or sidecar), `task list` reports a `running` record as
@@ -533,19 +535,20 @@ command names, shell `-c`, and other nested/indirect Bash forms. The default is
 filter. Rules may be comma- or space-separated, and the flag is repeatable.
 Configured deny rules always win over command-line allow rules.
 
-In non-interactive runs (`reasonix run` / `-p`) there is no prompt to answer, so
-approval modes resolve without blocking. The `ask` / `manual` posture fails
-closed for explicit Ask decisions and ordinary writer fallback; readers
-still run. `acceptEdits` allows its named file-edit tools, while other Ask
-decisions fail closed. `auto` allows ordinary writer fallback but still denies
-an explicit ask rule; select it with `--permission-mode auto`, `--auto`, or
-`-y`. `dontAsk` denies unapproved writers.
-`bypassPermissions` runs ordinary calls despite ask rules and writer fallback,
-but configured deny rules, the sandbox, and tools that require fresh human
-approval (memory, plan, sandbox escape, managed config write) still apply. In
-every mode, the owning top-level controller may still create a bounded,
-non-sensitive, create-only project or reference memory; all other memory
-mutations remain denied without a human.
+In non-interactive runs (`reasonix run` / `-p`) there is no prompt to answer, so approval
+modes resolve without blocking. The `ask` / `manual` posture fails closed for explicit Ask
+decisions and ordinary writer fallback. readers still run. `acceptEdits` allows its named
+file-edit tools, while other Ask decisions fail closed. `auto` allows ordinary writer
+fallback but still denies an explicit ask rule.
+
+select it with `--permission-mode auto`, `--auto`, or `-y`. `dontAsk` denies unapproved
+writers. `bypassPermissions` runs ordinary calls despite ask rules and writer fallback,
+but configured deny rules, the sandbox, and tools that require fresh human approval
+(memory, plan, sandbox escape, managed config write) still apply.
+
+In every mode, the owning top-level controller may still create a bounded, non-sensitive,
+create-only project or reference memory. all other memory mutations remain denied without
+a human.
 
 ## Additional directories
 
@@ -578,14 +581,14 @@ single-key shortcuts.
 | `Shift+Tab` | Cycle `Ask → Auto → Plan → Ask`. |
 | `Ctrl+Y` | Toggle YOLO independently of the composer-mode cycle. |
 
-The responsive footer keeps interaction state on the left and, when space
-allows, places model, effort, and execution setting on the right. Its second row shows
-available repository and session telemetry such as cache hit rate, context use,
-compaction headroom, background jobs, and balance. `ready` means the composer is
-idle; that slot changes when a picker, approval, image paste, shell mode, or
-other interaction needs attention. Narrow terminals move or compact complete
-groups instead of cutting labels in half. Visible labels and execution-setting values
-follow `/language`.
+The responsive footer keeps interaction state on the left and, when space allows, places
+model, effort, and execution setting on the right. Its second row shows available
+repository and session telemetry such as cache hit rate, context use, compaction headroom,
+background jobs, and balance. `ready` means the composer is idle.
+
+that slot changes when a picker, approval, image paste, shell mode, or other interaction
+needs attention. Narrow terminals move or compact complete groups instead of cutting
+labels in half. Visible labels and execution-setting values follow `/language`.
 
 Use `/theme auto|light|dark` to select the terminal background mode, or choose a
 named accent from `/theme`.
@@ -598,18 +601,20 @@ selection, scrollbar, and footer use the active CLI theme. See
 [Keyboard shortcuts](./GUIDE.md#keyboard-shortcuts) for transcript navigation,
 multiline input, rewind, and clipboard controls.
 
-Clipboard actions are deliberately split by content type. Local transcript
-and composer selections use the native system clipboard and report success only
-after that write completes; SSH falls back to an explicitly labelled OSC 52
-request. Text paste remains the terminal's bracketed-paste action (`Cmd+V` on
-macOS and the terminal's configured shortcut elsewhere). While Reasonix owns the
-mouse in a local session, right-click with no selection reads clipboard text
-through the same paste path; right-click with a selection copies it. Over SSH,
-use the terminal paste shortcut because the remote process cannot read the local
-clipboard; `/mouse` restores the terminal's native right-click menu. Image paste
-is application-owned: use `Ctrl+V` on macOS/Linux, `Alt+V` on Windows, or
-`/paste-image`; the footer shows `Pasting image…` until the attachment token is
-ready.
+Clipboard actions are deliberately split by content type. Local transcript and composer
+selections use the native system clipboard and report success only after that write
+completes.
+
+SSH falls back to an explicitly labelled OSC 52 request. Text paste remains the terminal's
+bracketed-paste action (`Cmd+V` on macOS and the terminal's configured shortcut
+elsewhere). While Reasonix owns the mouse in a local session, right-click with no
+selection reads clipboard text through the same paste path.
+
+right-click with a selection copies it. Over SSH, use the terminal paste shortcut because
+the remote process cannot read the local clipboard. `/mouse` restores the terminal's
+native right-click menu. Image paste is application-owned: use `Ctrl+V` on macOS/Linux,
+`Alt+V` on Windows, or `/paste-image`. the footer shows `Pasting image…` until the
+attachment token is ready.
 
 ## In-session commands
 

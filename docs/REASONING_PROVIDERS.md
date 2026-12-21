@@ -77,14 +77,15 @@ GLM-5.3, so the models added to the catalog reuse it.
 | Token Rhythm DeepSeek V4 | `tokenrhythm.studio/v1` | DeepSeek `thinking.type` + `reasoning_effort` | Model-specific DeepSeek scale | Selected through the preset's model override, independent of the gateway host. |
 | Token Rhythm GLM 5/5.1/5.2 | `tokenrhythm.studio/v1` | GLM `thinking.type` (`enabled`\|`disabled`) | `auto`, `enabled`, `disabled` | Selected through the preset's model override; `reasoning_effort` is omitted. |
 
-On the Token Rhythm endpoint, exact GLM model IDs (`glm-5`, `glm-5.1`, and
-`glm-5.2`) automatically select the official GLM request shape even when an
-existing configuration has no `reasoning_protocol` field. The endpoint check
-keeps unrelated mixed-model gateways backward-compatible. A `model_overrides`
-entry with explicit `reasoning_protocol = "glm"` remains available for aliases
-and custom model IDs. While GLM thinking is enabled, Reasonix retains and
-returns the original `reasoning_content` unchanged in later history, as required
-by GLM interleaved and preserved thinking.
+- On the Token Rhythm endpoint, exact GLM model IDs (`glm-5`, `glm-5.1`, and `glm-5.2`)
+  automatically select the official GLM request shape even when an existing configuration
+  has no `reasoning_protocol` field.
+- The endpoint check keeps unrelated mixed-model gateways backward-compatible.
+- A `model_overrides` entry with explicit `reasoning_protocol = "glm"` remains available
+  for aliases and custom model IDs.
+- While GLM thinking is enabled, Reasonix retains and returns the original
+  `reasoning_content` unchanged in later history, as required by GLM interleaved and
+  preserved thinking.
 
 For a custom gateway that serves Kimi K3, select **Kimi K3 reasoning** in the
 provider editor's advanced reasoning protocol field, or configure it directly:
@@ -99,33 +100,34 @@ api_key_env        = "MY_KIMI_API_KEY"
 reasoning_protocol = "kimi-k3"
 ```
 
-This explicit protocol is needed when the gateway host cannot be safely
-auto-detected. It preserves `reasoning_content` in later assistant history,
-uses `max_completion_tokens`, and omits K3's fixed sampling fields. Do not add
-it to the curated OpenCode Go preset: that relay intentionally keeps its
-standard OpenAI-compatible request shape and its own `high`/`max` scale.
-While this protocol is selected, Reasonix always exposes K3's fixed
-`auto`/`low`/`high`/`max` effort menu with `max` as the protocol default;
-persisted `supported_efforts` metadata is retained but does not override it.
+- This explicit protocol is needed when the gateway host cannot be safely auto-detected.
+- It preserves `reasoning_content` in later assistant history, uses
+  `max_completion_tokens`, and omits K3's fixed sampling fields.
+- Do not add it to the curated OpenCode Go preset: that relay intentionally keeps its
+  standard OpenAI-compatible request shape and its own `high`/`max` scale.
+- While this protocol is selected, Reasonix always exposes K3's fixed
+  `auto`/`low`/`high`/`max` effort menu with `max` as the protocol default.
+- persisted `supported_efforts` metadata is retained but does not override it.
 
 ## DeepSeek Anthropic-compatible endpoint
 
-The default official DeepSeek provider targets `https://api.deepseek.com/anthropic`.
-New official entries use this native Messages API path and enable provider-side
-`web_search`; existing explicit providers, including legacy
-`deepseek-anthropic` entries, keep their configured protocol. Reasonix emits
-`thinking.type=enabled|disabled` with `output_config.effort`, replays unsigned
-DeepSeek thinking blocks from historical tool-call turns, omits unsupported
-images, and relies on DeepSeek's automatic prefix cache instead of ignored
-`cache_control` markers.
+The default official DeepSeek provider targets `https://api.deepseek.com/anthropic`. New
+official entries use this native Messages API path and enable provider-side `web_search`.
 
-The preset exposes the current model-specific effort scales: Flash supports
-`auto`, `disabled`, `low`, `high`, and `max`, while Pro exposes `auto`,
-`disabled`, `high`, and `max` because its current `low` input maps to `high`.
-The Anthropic-compatible endpoint accepts `low|high|max` on the wire. Legacy
-`medium` normalizes to `high`; legacy `xhigh` normalizes to `high` for Flash and
-`max` for Pro. Claude Opus aliases use the Pro mapping, while Sonnet/Haiku and
-unsupported model names follow DeepSeek's documented Flash fallback.
+existing explicit providers, including legacy `deepseek-anthropic` entries, keep their
+configured protocol. Reasonix emits `thinking.type=enabled|disabled` with
+`output_config.effort`, replays unsigned DeepSeek thinking blocks from historical
+tool-call turns, omits unsupported images, and relies on DeepSeek's automatic prefix cache
+instead of ignored `cache_control` markers.
+
+The preset exposes the current model-specific effort scales: Flash supports `auto`,
+`disabled`, `low`, `high`, and `max`, while Pro exposes `auto`, `disabled`, `high`, and
+`max` because its current `low` input maps to `high`. The Anthropic-compatible endpoint
+accepts `low|high|max` on the wire. Legacy `medium` normalizes to `high`.
+
+legacy `xhigh` normalizes to `high` for Flash and `max` for Pro. Claude Opus aliases use
+the Pro mapping, while Sonnet/Haiku and unsupported model names follow DeepSeek's
+documented Flash fallback.
 
 ## Anthropic-compatible endpoints (`kind = "anthropic"`)
 
@@ -137,14 +139,15 @@ or an entry with no `base_url` — implement all of it, so they expose the full
 extended thinking by itself. Nothing writes a `thinking` mode into the config to
 make the knob work.
 
-A compatible gateway is not assumed to implement any of it. Undeclared, it
-exposes the binary menu (`auto`/`enabled`/`disabled`) and receives
-`thinking.type` alone — no `display`, no `output_config`, no budget raise —
-because those are the fields a relay answers with a 4xx or 5xx for. A depth
-level persisted for such an endpoint goes dormant rather than reaching the wire,
-and a configured `thinking = "adaptive"` — a value only Anthropic's contract
-defines — falls back to the provider default. `/effort enabled` still turns
-thinking on through the toggle every compatible gateway implements.
+A compatible gateway is not assumed to implement any of it. Undeclared, it exposes the
+binary menu (`auto`/`enabled`/`disabled`) and receives `thinking.type` alone — no
+`display`, no `output_config`, no budget raise — because those are the fields a relay
+answers with a 4xx or 5xx for.
+
+A depth level persisted for such an endpoint goes dormant rather than reaching the wire,
+and a configured `thinking = "adaptive"` — a value only Anthropic's contract defines —
+falls back to the provider default. `/effort enabled` still turns thinking on through the
+toggle every compatible gateway implements.
 
 Declare the contract to opt an endpoint in, either by naming the protocol or by
 advertising a depth vocabulary:

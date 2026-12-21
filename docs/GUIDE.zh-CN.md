@@ -501,14 +501,15 @@ provider 就是刻意和你本机不同的场景。`reasonix remote serve start`
 除非把它切到 `provider = "remote"`。
 
 在桌面端,于 **设置 -> 远程 SSH** 管理主机,再通过状态栏徽标或主机行的 **远程浏览器** 按钮经
-SFTP 浏览与编辑文件、管理端口转发、启动/打开远程工作区。打开工作区时会创建一个类似 VS Code
-Remote SSH 的独立 Reasonix 原生窗口。主窗口持有 SSH 隧道；远程窗口是隔离的轻量外壳，不会恢复
-或抢占本地对话会话。远程窗口通过上面说的 broker 使用**本机**的 Provider，所以在一台从没配过
-API Key 的主机上打开工作区可以直接用。设了 `provider = "remote"` 的主机走旧路径：窗口会先显示
-经过认证的配置页，只把 Key 保存到远端 Reasonix 凭据文件，并在不重启远端 Serve 的情况下激活
-Provider。
-短暂的 SSH 中断不会关闭远程窗口；桌面端会在后台重连、重新挂载回环转发，并让窗口重新加载已恢复的
-Serve。认证失败或主机密钥错误属于终止性故障，此时会关闭已经不可用的远程窗口。
+SFTP 浏览与编辑文件、管理端口转发、启动/打开远程工作区。 打开工作区时会创建一个类似 VS
+Code Remote SSH 的独立 Reasonix 原生窗口。 主窗口持有 SSH 隧道； 远程窗口是隔离的轻量外壳
+，不会恢复 或抢占本地对话会话。 远程窗口通过上面说的 broker 使用**本机**的 Provider，所以
+在一台从没配过 API Key 的主机上打开工作区可以直接用。
+
+设了 `provider = "remote"` 的主机走旧路径：窗口会先显示 经过认证的配置页，只把 Key 保存到
+远端 Reasonix 凭据文件，并在不重启远端 Serve 的情况下激活 Provider。 短暂的 SSH 中断不会关
+闭远程窗口； 桌面端会在后台重连、重新挂载回环转发，并让窗口重新加载已恢复的 Serve。 认证失
+败或主机密钥错误属于终止性故障，此时会关闭已经不可用的远程窗口。
 
 ### 远端 serve 的生命周期
 
@@ -987,12 +988,25 @@ Reasonix 管理的普通 worktree 会话统一列在原项目下，不再为隔�
 
 ## 权限与沙盒
 
-权限逐次调用把关：`deny` > `ask` > `allow` > 兜底。Bash 和文件修改都要审核；
-只读工具一般不需要。审核规则不是按“按钮文案”存，而是按权限规则匹配，比如
-`Bash(npm run build)`、`Bash(npm run test:*)`、`Edit(docs/**)` 这种形式。
-`reasonix` 会在 writer 调用前征求同意（普通工具为 `1` 本次 · `2` 本会话允许此范围 · `3` 总是允许此范围（保存） · `4` 拒绝；Bash 可额外选择命令前缀授权）；
-其中 Bash 默认按具体命令记，也可按安全推导出的命令前缀记（如 `Bash(go test:*)`）；文件编辑类工具的本会话授权按编辑能力记，持久授权则写入 `Edit(<path>)` 文件路径规则；
-参数/算术展开、赋值、不含嵌套执行的 heredoc、文件重定向和 glob 不能复用裸 `Bash`、前缀或 glob Allow；用户保存时写入整条 `Bash=<literal>`，但它们仍按普通 fallback 执行，因此 Auto 不会额外询问。命令/进程替换、动态命令名、`eval`、`source`、Shell `-c`、运行时内联代码和无法解析的结构默认强制人工；无头 Ask/Auto/DontAsk 会拒绝这类未精确授权的命令，YOLO 可以绕过。高级用户可设置 `[permissions] allow_dynamic_bash = true`，让 Allow fallback（包括 Auto）覆盖这类动态命令；显式 `ask` 与 `deny` 规则仍然优先。由于无头运行没有审批界面，默认 Ask 对普通 writer fallback 和显式 ask 规则也会 fail closed；无人值守自动化需要放行普通 writer 时，使用 `reasonix run --auto ...`、`-y` 或 `--permission-mode auto`。配置的 `ask` 与 `deny` 始终优先。
+权限逐次调用把关：`deny` > `ask` > `allow` > 兜底。 Bash 和文件修改都要审核； 只读工具一般
+不需要。 审核规则不是按“按钮文案”存，而是按权限规则匹配，比如 `Bash(npm run build)`、
+`Bash(npm run test:*)`、`Edit(docs/**)` 这种形式。 `reasonix` 会在 writer 调用前征求同意（
+普通工具为 `1` 本次 · `2` 本会话允许此范围 · `3` 总是允许此范围（保存） · `4` 拒绝； Bash
+可额外选择命令前缀授权）；
+
+其中 Bash 默认按具体命令记，也可按安全推导出的命令前缀记（如 `Bash(go test:*)`）； 文件编
+辑类工具的本会话授权按编辑能力记，持久授权则写入 `Edit(<path>)` 文件路径规则； 参数/算术展
+开、赋值、不含嵌套执行的 heredoc、文件重定向和 glob 不能复用裸 `Bash`、前缀或 glob Allow；
+用户保存时写入整条 `Bash=<literal>`，但它们仍按普通 fallback 执行，因此 Auto 不会额外询问
+。 命令/进程替换、动态命令名、`eval`、`source`、Shell `-c`、运行时内联代码和无法解析的结构
+默认强制人工；
+
+无头 Ask/Auto/DontAsk 会拒绝这类未精确授权的命令，YOLO 可以绕过。 高级用户可设置
+`[permissions] allow_dynamic_bash = true`，让 Allow fallback（包括 Auto）覆盖这类动态命令
+； 显式 `ask` 与 `deny` 规则仍然优先。 由于无头运行没有审批界面，默认 Ask 对普通 writer
+fallback 和显式 ask 规则也会 fail closed； 无人值守自动化需要放行普通 writer 时，使用
+`reasonix run --auto ...`、`-y` 或 `--permission-mode auto`。 配置的 `ask` 与 `deny` 始终
+优先。
 
 外部文本是另一个问题。`[permissions] ask_on_external_origin = true`（只认用户文件，默认关）让 Auto 和 YOLO 在同时满足下面三点时先问你：
 
@@ -1007,16 +1021,17 @@ Reasonix 管理的普通 worktree 会话统一列在原项目下，不再为隔�
 Ask 不是只读模式：writer 获得批准后仍会执行。Permissions 决定放行或询问，Sandbox 才是强制能力边界。
 Sandbox 是授权之后的第二层边界，不能替代命令解析，也不能把无法证明静态安全的命令变成可自动授权命令。
 
-权限是**策略**（哪些调用放行/询问），**沙盒**是**强制**：文件写工具
-（`write_file` / `edit_file` / `multi_edit` / `move_file`）拒绝 `[sandbox] workspace_root`
-之外的任何路径（默认当前目录，编辑不出项目），并解析符号链接与 `..`，使链接无法
-打洞越界。`forbid_read` 可选地隐藏敏感文件或目录，使 agent 的读文件、列目录和搜索工具不能读取或列出它们；
-建议使用绝对路径或 `${HOME}` / `${VAR}`，不要写 `~`，因为配置只做环境变量展开。
-`bash` 本身默认进 OS 沙盒（`[sandbox] bash`：macOS 使用 Seatbelt，Linux 使用 bubblewrap）：
-命令只能写这些 root（外加平台按命令提供的临时/缓存 root），
-OS 沙盒生效时也不能读取配置的 `forbid_read` roots，`[sandbox] network` 为真时才能联网。
-Reasonix 始终会从工具子进程环境中移除已保存的 provider 与 bot 凭据变量，并自动把
-全局凭据 `.env` 加入运行时禁读边界；项目 `.env` 仍保持现有的 workspace 范围行为。
+权限是**策略**（哪些调用放行/询问），**沙盒**是**强制**：文件写工具 （`write_file` /
+`edit_file` / `multi_edit` / `move_file`）拒绝 `[sandbox] workspace_root` 之外的任何路径（
+默认当前目录，编辑不出项目），并解析符号链接与 `..`，使链接无法 打洞越界。 `forbid_read`
+可选地隐藏敏感文件或目录，使 agent 的读文件、列目录和搜索工具不能读取或列出它们； 建议使用
+绝对路径或 `${HOME}` / `${VAR}`，不要写 `~`，因为配置只做环境变量展开。
+
+`bash` 本身默认进 OS 沙盒（`[sandbox] bash`：macOS 使用 Seatbelt，Linux 使用 bubblewrap）
+： 命令只能写这些 root（外加平台按命令提供的临时/缓存 root）， OS 沙盒生效时也不能读取配置
+的 `forbid_read` roots，`[sandbox] network` 为真时才能联网。 Reasonix 始终会从工具子进程环
+境中移除已保存的 provider 与 bot 凭据变量，并自动把 全局凭据 `.env` 加入运行时禁读边界；
+项目 `.env` 仍保持现有的 workspace 范围行为。
 
 **设备节点（Linux）。**bubblewrap 沙盒里的 `/dev` 是私有的，宿主的显卡等设备默认不在里面。
 `[sandbox] allow_devices` 可以把一部分绑进去：
@@ -1108,13 +1123,14 @@ $tmpFile = Join-Path $env:TEMP "result.json"
 MCP 等独立沙盒继续使用自己的隔离规范，不继承父会话临时目录。获得批准后绕过沙盒的
 命令仍继承私有临时变量，但在 Linux 上其字面 `/tmp` 不再由 bwrap 映射。
 
-**Windows 说明：**Windows 上的 OS 级 Bash 沙箱默认关闭，用户设置
-`[sandbox] windows_integrity = true` 才启用（见下面“在 Windows 上”）。关闭时生效模式为
-`off`。旧配置即使写了 `bash = "enforce"` 也会解析为 `off`，`reasonix doctor`
-会提示该设置被忽略，桌面设置中的选择器也为只读。Bash 命令会在不受 OS 沙箱限制的
-环境中运行；专用文件工具仍会在进程内执行 `workspace_root`、`allow_write` 和
-`forbid_read` 边界。已保存的凭据变量仍不会进入子进程环境，但获得批准的无沙箱 shell
-以当前用户身份运行，不能作为保护其他用户可读文件的安全边界。
+**Windows 说明：**Windows 上的 OS 级 Bash 沙箱默认关闭，用户设置 `[sandbox]
+windows_integrity = true` 才启用（见下面“在 Windows 上”）。 关闭时生效模式为 `off`。 旧配
+置即使写了 `bash = "enforce"` 也会解析为 `off`，`reasonix doctor` 会提示该设置被忽略，桌面
+设置中的选择器也为只读。 Bash 命令会在不受 OS 沙箱限制的 环境中运行； 专用文件工具仍会在进
+程内执行 `workspace_root`、`allow_write` 和 `forbid_read` 边界。
+
+已保存的凭据变量仍不会进入子进程环境，但获得批准的无沙箱 shell 以当前用户身份运行，不能作
+为保护其他用户可读文件的安全边界。
 
 没有可用 OS 沙盒时，`bash = "enforce"` 会拒绝 bash 执行，不会无沙盒运行。
 Windows 上默认关闭，需要设置 `[sandbox] windows_integrity = true`（设置 > 沙箱；只认用户文件）才会启用。
@@ -1169,13 +1185,14 @@ Docker Desktop（Linux 虚拟机、Debian 12、bubblewrap 0.8.0）上，用每�
 - 给这些权限会放宽容器本身。另一条路是 `[sandbox] bash = "off"`；那时容器就是唯一的边界，你挂载成可写的东西（包括绑定挂载的工作区里的凭据文件）每条命令都能写。
 - 只测了 Linux 沙盒；没有跑真正的 Dev Containers / Codespaces、rootless Docker 和 SELinux 主机。
 
-反馈编码质量问题时，可运行 `reasonix doctor quality <branch-id-or-path>`（加
-`--json` 输出结构化结果）。命令会读取指定 session，但只输出不含内容的计数与
-Profile 分类：模型家族、运行模式、协作/审批模式、消息和工具调用数、验证与已持久化的
-compaction 摘要数，以及可用时的桌面端 token/cache telemetry。结果不会包含对话正文、
-路径、session 标识、工具参数与输出、服务端点或自定义模型名，适合粘贴到公开 Issue
-或 Discussion。它不同于 `reasonix doctor session`：后者生成的支持 zip 含完整未脱敏
-会话，只能在可信支持渠道分享。
+反馈编码质量问题时，可运行 `reasonix doctor quality <branch-id-or-path>`（加 `--json` 输出
+结构化结果）。 命令会读取指定 session，但只输出不含内容的计数与 Profile 分类：模型家族、运
+行模式、协作/审批模式、消息和工具调用数、验证与已持久化的 compaction 摘要数，以及可用时的
+桌面端 token/cache telemetry。 结果不会包含对话正文、 路径、session 标识、工具参数与输出、
+服务端点或自定义模型名，适合粘贴到公开 Issue 或 Discussion。
+
+它不同于 `reasonix doctor session`：后者生成的支持 zip 含完整未脱敏 会话，只能在可信支持渠
+道分享。
 
 ## 能力诊断
 
@@ -1246,13 +1263,13 @@ OAuth client 与 token 状态保存在工作区之外、该 server 私有的 Rea
 不会写入不完整配置；Registry 故障时可回退到同一查询的缓存结果。
 
 普通配置流程现在只有一步：使用桌面端的“添加并连接”、终端 `/mcp` 面板的 `n`，或直接让
-Reasonix 安装一个 package 或 URL。此类主动安装写入用户全局 `config.toml`（按 `p` 写入
-`reasonix.toml`），安装本身就是授权：
-server 会在当前会话连接，现在和下次启动都不会再弹出第二套信任步骤。当前项目
-`reasonix.toml` 或 `.mcp.json` 中声明的 server 保留在项目配置中，同样默认可信，不需要额外
-启动确认。显式 deny 仍然优先；包括声明
-`destructiveHint` 的工具在内都可由普通 Executor 直接执行。独立 Planner 仍拒绝 destructive，
-严格只读 subagent 仍只暴露带只读 hint 的非破坏工具。
+Reasonix 安装一个 package 或 URL。 此类主动安装写入用户全局 `config.toml`（按 `p` 写入
+`reasonix.toml`），安装本身就是授权： server 会在当前会话连接，现在和下次启动都不会再弹出
+第二套信任步骤。 当前项目 `reasonix.toml` 或 `.mcp.json` 中声明的 server 保留在项目配置中
+，同样默认可信，不需要额外 启动确认。 显式 deny 仍然优先；
+
+包括声明 `destructiveHint` 的工具在内都可由普通 Executor 直接执行。 独立 Planner 仍拒绝
+destructive， 严格只读 subagent 仍只暴露带只读 hint 的非破坏工具。
 
 MCP 名称按 workspace 解析：项目声明覆盖同名全局安装；项目内部以 `reasonix.toml` 高于
 `.mcp.json`。编辑会写回当前生效声明的原文件；删除高优先级声明后，会显示并启用下一层同名
@@ -1263,21 +1280,24 @@ stdio server 从初始化到读写都复用同一个进程，因此浏览器等�
 进程沙箱；`readOnlyHint` 与只读 subagent 过滤属于调用分发策略，不再对应第二个按调用隔离
 的进程沙箱。
 
-工具以 `mcp__<server>__<tool>` 暴露给模型，与 Claude Code 一致；声明 MCP `readOnlyHint: true`
-的工具会参与并行调度并命中普通权限层的只读默认放行。用户安装或项目配置声明 server 后，
-独立 Planner 即可使用该 server 的全部非 destructive 工具，不再需要逐工具设置；
-严格只读研究 subagent 只获得带 `readOnlyHint` 的非破坏 reader。没有 `readOnlyHint` 的工具在调度和
-mutation 记账上仍按 writer 处理。计划期间，内置 writer 仍走 Permissions/Sandbox；独立 Planner
-允许已授权、非 destructive 的 MCP（包括缺少只读 hint 的 opaque writer），但在任何审批前硬阻断
-destructive 或未授权目标；没有独立 Planner 的单模型 Plan 仍维持原有 writer/destructive 阻断。
+工具以 `mcp__<server>__<tool>` 暴露给模型，与 Claude Code 一致； 声明 MCP `readOnlyHint:
+true` 的工具会参与并行调度并命中普通权限层的只读默认放行。 用户安装或项目配置声明 server
+后， 独立 Planner 即可使用该 server 的全部非 destructive 工具，不再需要逐工具设置； 严格只
+读研究 subagent 只获得带 `readOnlyHint` 的非破坏 reader。 没有 `readOnlyHint` 的工具在调度
+和 mutation 记账上仍按 writer 处理。
 
-安装 MCP server 本身就是授权决定。安装完成后，该 server 的所有工具都直接执行，不再存在
-server、raw tool、writer 或 destructive 的第二套审批设置；显式全局 deny 规则仍然优先。
+计划期间，内置 writer 仍走 Permissions/Sandbox； 独立 Planner 允许已授权、非 destructive
+的 MCP（包括缺少只读 hint 的 opaque writer），但在任何审批前硬阻断 destructive 或未授权目
+标； 没有独立 Planner 的单模型 Plan 仍维持原有 writer/destructive 阻断。
+
+安装 MCP server 本身就是授权决定。 安装完成后，该 server 的所有工具都直接执行，不再存在
+server、raw tool、writer 或 destructive 的第二套审批设置； 显式全局 deny 规则仍然优先。
 `readOnlyHint` 与 `destructiveHint` 只作为内部事实，用于并行调度、Plan 限制、严格只读
-subagent 和缓存到实时安全分类复核，不增加用户配置。
-Reasonix 明确信任已安装 server 会如实描述这些 hint。因此，planner/只读 subagent 的过滤是
-面向可信 server 的工作流边界，不是针对恶意 MCP server 的隔离边界；显式 deny 与进程沙箱
-仍由 host 控制。
+subagent 和缓存到实时安全分类复核，不增加用户配置。 Reasonix 明确信任已安装 server 会如实
+描述这些 hint。
+
+因此，planner/只读 subagent 的过滤是 面向可信 server 的工作流边界，不是针对恶意 MCP server
+的隔离边界； 显式 deny 与进程沙箱 仍由 host 控制。
 
 旧的 `trusted_read_only_tools`、`default_tools_approval_mode`、
 `tools.<raw>.approval_mode` 与 `approvals_reviewer` 字段在加载旧文件时会被忽略，并在 Reasonix
@@ -1401,13 +1421,15 @@ Context Engine v2 把上下文分成两个用途不同的层：
   `scope`（`project`、`global`），以及 freshness。事实可能过时，因此永远不能覆盖
   当前请求和常驻指令。
 
-改过文件的回合在收尾前，Reasonix 会检查最后一次写入之后是否跑过检查。常见 runner 它自己认得
-（`go test`、`pytest`、`npm test`、`make check`、`cargo test`、`tsc --noEmit` 等），
-但它**有意**分不出 `python deploy.py` 和 `python run_tests.py`。靠自有脚本驱动的项目
-无需为此做任何配置：agent 在签收这一步时说明哪条命令是检查（`complete_step` 的 evidence 用
+改过文件的回合在收尾前，Reasonix 会检查最后一次写入之后是否跑过检查。 常见 runner 它自己认
+得 （`go test`、`pytest`、`npm test`、`make check`、`cargo test`、`tsc --noEmit` 等）， 但
+它**有意**分不出 `python deploy.py` 和 `python run_tests.py`。 靠自有脚本驱动的项目 无需为
+此做任何配置：agent 在签收这一步时说明哪条命令是检查（`complete_step` 的 evidence 用
 `kind: verification`，command 写成实际跑的那条），宿主再用自己的 receipts 证明那条命令确实
-在写入之后跑过且通过。agent 能决定的只有"我跑过的哪条是检查"，至于它跑没跑、退出码是否为零、
-是否在写入之后，全部由 receipts 说了算，不由它声称。
+在写入之后跑过且通过。
+
+agent 能决定的只有"我跑过的哪条是检查"，至于它跑没跑、退出码是否为零、 是否在写入之后，全
+部由 receipts 说了算，不由它声称。
 
 如果跑过的命令宿主读不懂，而宿主看到它没有动过工作区，这一轮会带着警告收尾——读不懂是
 宿主自己的盲区，不等于这轮没验证。
@@ -1516,14 +1538,15 @@ Reasonix 会把 `docs/` 中的 Markdown 文档随 CLI 和桌面端一起编译�
 编译后的清单与候选提交的 `docs/*.md` 和构建身份一一对应，因此在线页面不会静默覆盖与本地
 版本匹配的说明。
 
-直接输入 `/docs` 会在本地显示内置语料的版本、revision、digest 和使用示例，不调用模型。
-输入 `/docs <问题>`（例如 `/docs 如何配置 MCP 服务器`）时，Reasonix 会先在本地完成检索，再把
-命中的文档片段交给当前配置的 AI 生成带来源的回答。这个命令路径不依赖模型是否主动
-选择 `docs` 工具；普通自然语言问题仍可由模型自动调用该工具。已有自定义命令以及兼容插件或
-Skill 别名会继续拥有 `/docs`；发生冲突时，CLI 与桌面端通常会改为通过 `/reasonix:docs` 暴露
-内置语料。如果这个限定名也已被占用，Reasonix 会选择下一个空闲的 `reasonix:` 限定后备名，
-不会覆盖原命令。远程桌面端使用主机解析后的命令目录，因此菜单显示的入口与主机实际执行目标
-保持一致。
+直接输入 `/docs` 会在本地显示内置语料的版本、revision、digest 和使用示例，不调用模型。 输
+入 `/docs <问题>`（例如 `/docs 如何配置 MCP 服务器`）时，Reasonix 会先在本地完成检索，再把
+命中的文档片段交给当前配置的 AI 生成带来源的回答。 这个命令路径不依赖模型是否主动 选择
+`docs` 工具； 普通自然语言问题仍可由模型自动调用该工具。 已有自定义命令以及兼容插件或
+Skill 别名会继续拥有 `/docs`；
+
+发生冲突时，CLI 与桌面端通常会改为通过 `/reasonix:docs` 暴露 内置语料。 如果这个限定名也已
+被占用，Reasonix 会选择下一个空闲的 `reasonix:` 限定后备名， 不会覆盖原命令。 远程桌面端使
+用主机解析后的命令目录，因此菜单显示的入口与主机实际执行目标 保持一致。
 
 如果 Pull Request 修改了用户可见的 CLI、桌面端、配置、Provider、权限或工具行为，必须声明
 是否已同步更新内置文档；如果无需更新，则必须说明现有的版本匹配说明为何仍然正确。
@@ -1542,17 +1565,19 @@ Goal 默认不设模型轮数、跨 Run turn 数、墙钟时长或数字式无�
 goal_token_budget = 20000000
 ```
 
-默认值 `0` 表示关闭。达到正数阈值后，Goal 会先生成一次总结再进入可恢复的 `budget_spend` 暂停；
-`/goal resume` 会授予新的完整预算切片，但累计 turn、token、请求数和实际工作时间不会清零。
-进展按 Goal 范围的新颖性计算：新的读取/搜索
-结果、mutation、verification、todo/签收变化和 review 会推进目标；完全相同的工具、参数与
-结果重复不会推进。相同宿主失败、零新增证据和 Todo 停滞的数字阈值只会注入纠偏提示、重置干预周期
-并要求缩小步骤、切换策略或说明真实 blocker，不会暂停 Goal。未配置对应预算时，累计 turn、token、
-真实 provider 请求数与实际工作时间只做统计展示。暂停会保留 Goal、todo、Delivery checkpoint 与运行历史——用
-`/goal resume` 继续，`/goal pause` 可手动暂停运行中的目标；`/goal status` 只显示轮次、请求数、
-token、可选的显式 token 阈值和工作时间。每个目标 turn 结束时，模型通过结构化的 `update_goal` 工具报告
-continue/complete/blocked；没有报告时由独立的有界 evaluator 判定一次，任何 evaluator
-故障都会安全暂停目标而不是静默继续。
+默认值 `0` 表示关闭。 达到正数阈值后，Goal 会先生成一次总结再进入可恢复的 `budget_spend`
+暂停； `/goal resume` 会授予新的完整预算切片，但累计 turn、token、请求数和实际工作时间不会
+清零。 进展按 Goal 范围的新颖性计算：新的读取/搜索 结果、mutation、verification、todo/签收
+变化和 review 会推进目标； 完全相同的工具、参数与 结果重复不会推进。 相同宿主失败、零新增
+证据和 Todo 停滞的数字阈值只会注入纠偏提示、重置干预周期 并要求缩小步骤、切换策略或说明真
+实 blocker，不会暂停 Goal。
+
+未配置对应预算时，累计 turn、token、 真实 provider 请求数与实际工作时间只做统计展示。 暂停
+会保留 Goal、todo、Delivery checkpoint 与运行历史——用 `/goal resume` 继续，`/goal pause`
+可手动暂停运行中的目标； `/goal status` 只显示轮次、请求数、 token、可选的显式 token 阈值
+和工作时间。 每个目标 turn 结束时，模型通过结构化的 `update_goal` 工具报告
+continue/complete/blocked； 没有报告时由独立的有界 evaluator 判定一次，任何 evaluator 故障
+都会安全暂停目标而不是静默继续。
 
 复杂任务建议把目标写成[任务合约](./TASK_CONTRACT.md)：Context、Request、
 Output format、Constraints 和 Pause policy。Goal 模式会把这些部分当作自主执行的边界；
@@ -1601,25 +1626,27 @@ planner_model = "deepseek-pro"   # 作为低频规划器
 Planner 会看到已加载的 `REASONIX.md` / `AGENTS.md` 记忆，并拿到一小组只读研究工具，
 因此可以先检查相关文件再把计划交给执行器。写入类和流程类工具仍只给执行器使用。
 
-Reasonix 会用确定性规则路由每一轮，不再调用额外的 classifier 模型：问答、短回复、
-明确的单点小改和边界清楚的纯只读动作直达 Executor；边界清楚的实现任务可生成简短的
-Light 计划；模糊、跨面、结构化、高风险、活跃 Goal 或 Delivery 的任务生成 Full 计划，
-明确的原子小改或纯只读动作除外。
-显式 Plan Mode 仍是独立的宿主流程，不会发生双重规划。
-明确的 `先规划` / `plan first` 会强制规划，`直接改` / `just do it` 则直达 Executor；
-执行边界可出现在请求中的任意子句，不要求位于句首，同时会忽略引号内的示例；
-普通的“先规划”会在规划完成后自动交接 Executor；明确要求“等我确认”的请求停在宿主
-审批边界，批准后继续交接 Executor。只有明确的 `只规划` / `不要执行` 才以计划结束当前
-回合而不执行，计划会写入同一会话，用户之后仍可继续要求 Executor 落地。阶段详情会记录
-不含用户原文的 route、depth 与 reason code，便于诊断。
+Reasonix 会用确定性规则路由每一轮，不再调用额外的 classifier 模型：问答、短回复、 明确的单
+点小改和边界清楚的纯只读动作直达 Executor； 边界清楚的实现任务可生成简短的 Light 计划； 模
+糊、跨面、结构化、高风险、活跃 Goal 或 Delivery 的任务生成 Full 计划， 明确的原子小改或纯
+只读动作除外。 显式 Plan Mode 仍是独立的宿主流程，不会发生双重规划。 明确的 `先规划` /
+`plan first` 会强制规划，`直接改` / `just do it` 则直达 Executor；
 
-Light 计划包含紧凑目标、最多四个有序步骤、可能触点和主要验证；Full 计划会区分已验证
-与候选触点，并按需补充非目标、风险、验收标准、命令级验证，以及难回滚操作的回滚方案。
-这些合约位于同一个稳定的 Planner system prompt，单轮只在 user turn 追加很小的深度指令，
-因此除本次 prompt 升级的一次缓存未命中外，不会持续破坏 Planner prefix cache。宿主也会
-为 Light 与 Full 调研设置不同的单轮轮次预算。若 Planner 在有界调研和最终总结轮后仍未
-给出最终计划，普通 plan-and-execute 会用原始任务直接交给 Executor 继续；plan-only 与
-等待批准请求仍保持 fail-closed，并回滚不完整的 Planner 回合，避免留下无法继续的会话尾部。
+执行边界可出现在请求中的任意子句，不要求位于句首，同时会忽略引号内的示例； 普通的“先规划”
+会在规划完成后自动交接 Executor； 明确要求“等我确认”的请求停在宿主 审批边界，批准后继续交
+接 Executor。 只有明确的 `只规划` / `不要执行` 才以计划结束当前 回合而不执行，计划会写入同
+一会话，用户之后仍可继续要求 Executor 落地。 阶段详情会记录 不含用户原文的 route、depth 与
+reason code，便于诊断。
+
+Light 计划包含紧凑目标、最多四个有序步骤、可能触点和主要验证； Full 计划会区分已验证 与候
+选触点，并按需补充非目标、风险、验收标准、命令级验证，以及难回滚操作的回滚方案。 这些合约
+位于同一个稳定的 Planner system prompt，单轮只在 user turn 追加很小的深度指令， 因此除本次
+prompt 升级的一次缓存未命中外，不会持续破坏 Planner prefix cache。 宿主也会 为 Light 与
+Full 调研设置不同的单轮轮次预算。
+
+若 Planner 在有界调研和最终总结轮后仍未 给出最终计划，普通 plan-and-execute 会用原始任务直
+接交给 Executor 继续； plan-only 与 等待批准请求仍保持 fail-closed，并回滚不完整的 Planner
+回合，避免留下无法继续的会话尾部。
 
 Reasonix 会自动管理正常执行：活跃 Todo 连续 8 个工具调用轮次没有新的完成项、唯一读取、
 命令或修改时，宿主会要求执行器重新评估；Goal 到达后续阈值时会强制重新规划并继续，而不会因
@@ -1748,14 +1775,16 @@ Delivery 证据/租约门禁约束，而不是 Planner 的 Executor handoff。�
 `authorized && readOnlyHint && !destructiveHint`。Profile `allowed-tools` 中的 MCP 名称
 会转换为代理上的 capability ID 白名单；子 Agent 从不继承动态 `mcp__*` schema。
 
-在严格只读子会话内：`use_capability` 在 Commit/permission/hook/执行前会对解析出的
-真实目标再次校验；未连接且符合条件的 MCP reader 可从当前 schema cache 按需启动，
+在严格只读子会话内：`use_capability` 在 Commit/permission/hook/执行前会对解析出的 真实目标
+再次校验； 未连接且符合条件的 MCP reader 可从当前 schema cache 按需启动，
 initialize/tools-list 后会在 `tools/call` 前核对缓存与 live 的 `readOnlyHint`/
-`destructiveHint`；reader 变 writer 或升级为 destructive 时零执行，普通重试会重新经过当前
-边界。仅 schema 变化会静默刷新下一会话的缓存，不再中断已授权调用。分发前还会再次检查运行时
-enable、授权与完整连接身份，因此共享 Host 中另一个项目/tab 的同名 client 不能被误复用。未授权
-server 无法在这里提升权限。严格只读边界比独立 Planner 更窄：Planner 接受已授权的 opaque
-非 destructive MCP，而严格只读子会话必须有明确 reader hint，且根本不暴露 writer。
+`destructiveHint`； reader 变 writer 或升级为 destructive 时零执行，普通重试会重新经过当前
+边界。 仅 schema 变化会静默刷新下一会话的缓存，不再中断已授权调用。
+
+分发前还会再次检查运行时 enable、授权与完整连接身份，因此共享 Host 中另一个项目/tab 的同名
+client 不能被误复用。 未授权 server 无法在这里提升权限。 严格只读边界比独立 Planner 更窄：
+Planner 接受已授权的 opaque 非 destructive MCP，而严格只读子会话必须有明确 reader hint，且
+根本不暴露 writer。
 
 启动会话时可以用 `--preset balanced|delivery` 选择执行设定，例如
 `reasonix run --preset delivery "修复并验证这个 bug"`。兼容的 `--profile
@@ -1781,12 +1810,13 @@ provider 可见核心工具面（直接读/bash/编辑/写入、后台 shell 生
 `tokenMode`（`economy`/`full`/`delivery`）一版。
 
 交互式前端中的计划模式始终由用户显式选择：桌面端在“协作方式”中选择计划模式，CLI 用
-`Shift+Tab` 切换到 Plan。Reasonix 先生成计划，待用户批准后工作流才切换到实施；规划期间的
-工具调用仍遵守当前 Permissions 与 Sandbox。旧的 `agent.auto_plan` 与
-`agent.auto_plan_classifier` 会被忽略，并在升级时从用户配置中移除。可见思考语言可通过以下方式修改：
-会话里用 `/reasoning-language auto|zh|en`，shell/脚本里用
-`reasonix config reasoning-language auto|zh|en`。只有明确想为
-reasoning-language 写项目级覆盖时，才给 shell 命令加 `--local`。
+`Shift+Tab` 切换到 Plan。 Reasonix 先生成计划，待用户批准后工作流才切换到实施； 规划期间的
+工具调用仍遵守当前 Permissions 与 Sandbox。 旧的 `agent.auto_plan` 与
+`agent.auto_plan_classifier` 会被忽略，并在升级时从用户配置中移除。 可见思考语言可通过以下
+方式修改： 会话里用 `/reasoning-language auto|zh|en`，shell/脚本里用 `reasonix config
+reasoning-language auto|zh|en`。
+
+只有明确想为 reasoning-language 写项目级覆盖时，才给 shell 命令加 `--local`。
 
 桌面端“工具权限”里的询问、自动和 Yolo 模式的区别与使用场景，
 见 [`TOOL_APPROVAL_MODES.md`](./TOOL_APPROVAL_MODES.md)。

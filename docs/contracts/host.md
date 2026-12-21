@@ -178,7 +178,21 @@ After the handshake, the same stdout pipe carries act lines — one JSON object 
 3. `origin = serve.LoopbackOrigin(ln)`.
 4. `handler = serve.NewLoopbackGate(next, LoopbackGateConfig{Token, Origin})`.
 
-The gate's request checks (host authority → origin for state changes → constant-time cookie comparison, with the `loopback.host_rejected` / `loopback.origin_rejected` / `loopback.unauthorized` / `loopback.misconfigured` codes) are frozen in docs/contracts/http.md §2.6 and are not repeated here. Host-side tests that pin the wiring: `TestHostRequiresItsCredentialUnderAuthModeNone` (a serve auth `none` config does not open this gate; no cookie → `403 loopback.unauthorized`), `TestHostDoesNotAdoptTheConfiguredServeToken` (a configured serve token is rejected; the launch credential works), `TestHostPassesRealTrafficToTheKernel` (`GET /status` without an Origin header → 200), `TestHostStreamsEventsThroughTheGate` (the SSE opening comment flushes through the gate), `TestTrayEndpointsSitBehindTheSameBoundary` (tray endpoints sit behind the same gate; a PUT without an Origin header → `403 loopback.origin_rejected`), `TestHostReleasesTheSocketOnShutdown`.
+The gate's request checks (host authority → origin for state changes → constant-time
+cookie comparison, with the `loopback.host_rejected` / `loopback.origin_rejected` /
+`loopback.unauthorized` / `loopback.misconfigured` codes) are frozen in
+docs/contracts/http.md §2.6 and are not repeated here.
+
+Host-side tests that pin the wiring: `TestHostRequiresItsCredentialUnderAuthModeNone` (a
+serve auth `none` config does not open this gate; no cookie → `403
+loopback.unauthorized`). `TestHostDoesNotAdoptTheConfiguredServeToken` (a configured serve
+token is rejected; the launch credential works). `TestHostPassesRealTrafficToTheKernel`
+(`GET /status` without an Origin header → 200).
+
+`TestHostStreamsEventsThroughTheGate` (the SSE opening comment flushes through the gate).
+`TestTrayEndpointsSitBehindTheSameBoundary` (tray endpoints sit behind the same gate; a
+PUT without an Origin header → `403 loopback.origin_rejected`).
+`TestHostReleasesTheSocketOnShutdown`.
 
 ### 4.2 No configuration contributes
 
@@ -286,11 +300,28 @@ These describe the unchanged shell (desktop/electron). The Rust host must satisf
 
 ### 7.1 Spawn and arguments
 
-The shell spawns the host with `stdio: ['pipe','pipe','pipe']`, `windowsHide: true`, and `REASONIX_SYSTEM_LANG` set to the preferred system language. Arguments: `-page <pageDir> -crash-dir <crashDir>`; on darwin with an embedded CUA: `-computer-socket` / `-computer-abort-socket` and `-cua-driver`; packaged launches add `-studio-version <version> -studio-app <execPath> -studio-app-pid <pid>`. Binary, page, and driver paths resolve from `REASONIX_STUDIO_HOST` / `REASONIX_STUDIO_PAGE` / `REASONIX_CUA_DRIVER` env or the packaged layout (`bin/reasonix-studio-host[.exe]`, `frontend-next/dist`, `bin/cua-driver[.exe]`).
+The shell spawns the host with `stdio: ['pipe','pipe','pipe']`, `windowsHide: true`, and
+`REASONIX_SYSTEM_LANG` set to the preferred system language. Arguments: `-page <pageDir>
+-crash-dir <crashDir>`. on darwin with an embedded CUA: `-computer-socket` /
+`-computer-abort-socket` and `-cua-driver`.
+
+packaged launches add `-studio-version <version> -studio-app <execPath> -studio-app-pid
+<pid>`. Binary, page, and driver paths resolve from `REASONIX_STUDIO_HOST` /
+`REASONIX_STUDIO_PAGE` / `REASONIX_CUA_DRIVER` env or the packaged layout
+(`bin/reasonix-studio-host[.exe]`, `frontend-next/dist`, `bin/cua-driver[.exe]`).
 
 ### 7.2 Credential cookie
 
-After the handshake the shell adds the token to its redaction list and arms the credential as a cookie **before any load**: name `reasonix_token` (must match `serve.TokenCookie`), value = the handshake token, `path: /`, `httpOnly: true`, `secure: false`, `sameSite: 'strict'`, on the default session, at the origin. `keepCredential` watches for the cookie's removal and restores it; `restoreIfStale` re-reads the jar when a request from the origin was refused. The renderer never sees the token: host HTTP goes through the main process only (`StudioHost(origin, token)` with a 5000 ms timeout; `json()` returns null on refusal or unreachable, so every caller survives a dying kernel).
+After the handshake the shell adds the token to its redaction list and arms the credential
+as a cookie **before any load**: name `reasonix_token` (must match `serve.TokenCookie`),
+value = the handshake token, `path: /`, `httpOnly: true`, `secure: false`, `sameSite:
+'strict'`, on the default session, at the origin. `keepCredential` watches for the
+cookie's removal and restores it.
+
+`restoreIfStale` re-reads the jar when a request from the origin was refused. The renderer
+never sees the token: host HTTP goes through the main process only (`StudioHost(origin,
+token)` with a 5000 ms timeout; `json()` returns null on refusal or unreachable, so every
+caller survives a dying kernel).
 
 ### 7.3 Host exit marker
 

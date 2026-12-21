@@ -7,11 +7,22 @@ reviewed: 2026-11-19
 
 # SSE Event Contract — Frozen Inventory (M1)
 
-> **STATUS: FROZEN** from source on 2026-11-15. Area: the typed event stream the kernel emits — event kinds, wire JSON, numbering/replay semantics, notice codes, sink pipeline.
-> Reference: `reference/DeepSeek-Reasonix-studio` (Go). Primary sources: `internal/contract/event/**` (27 product files), `internal/contract/eventwire/**`, `internal/frontend/serve/broadcaster.go`.
+> **STATUS: FROZEN** from source on 2026-11-15. Area: the typed event stream the kernel
+> emits — event kinds, wire JSON, numbering/replay semantics, notice codes, sink
+> pipeline.
+>
+> Reference: `reference/DeepSeek-Reasonix-studio` (Go). Primary sources:
+> `internal/contract/event/**` (27 product files), `internal/contract/eventwire/**`,
+> `internal/frontend/serve/broadcaster.go`.
+>
 > Rust crate target: `reasonix-core` (vocabulary) / `reasonix-serve` (broadcaster).
-> Transport framing (SSE wire format, keepalive, Last-Event-ID resume, /events/replay, events mux) is frozen in docs/contracts/http.md §5 — this document owns the event VOCABULARY and NUMBERING, and does not repeat the transport.
-> Oracle priority: actual runtime behavior > tests > source > this file. Divergences are recorded in §9 and go to `docs/parity/BREAKS.md` when they affect users.
+>
+> Transport framing (SSE wire format, keepalive, Last-Event-ID resume, /events/replay,
+> events mux) is frozen in docs/contracts/http.md §5 — this document owns the event
+> VOCABULARY and NUMBERING, and does not repeat the transport.
+>
+> Oracle priority: actual runtime behavior > tests > source > this file. Divergences are
+> recorded in §9 and go to `docs/parity/BREAKS.md` when they affect users.
 
 ## 0. Scope and sources
 
@@ -120,13 +131,47 @@ Key semantics:
 ## 5. Sink pipeline and capabilities
 
 - Sink interface (event.go:695-697): Emit(Event). Serial by contract — the agent run loop emits one at a time; implementations need not be concurrent-safe.
-- Coalesce(inner, window) (coalesce.go:28-36): merges bursts of PURE streaming deltas — Text, Reasoning, CompactionProgress (Text payload) and ToolProgress (ID+Output) that are otherwise zero-valued events (streamDelta probe, coalesce.go:68-91: with source/payload cleared the event must DeepEqual a zero Event of the same kind). First delta of a burst forwards immediately (TTFT unchanged — gated by lastForward + window, coalesce.go:116-121); later deltas buffer at most window (default 16ms, DefaultStreamDeltaWindow coalesce.go:21), flushing earlier on any non-delta event (total order preserved), a key switch, or the 16KiB merged-delta cap (coalesceMaxBytes coalesce.go:15). deltaKey (coalesce.go:59-63) = {kind, source, toolID} — two sources never merge; text, reasoning and one tool's progress never merge into another's.
+- Coalesce(inner, window) (coalesce.go:28-36):
+  - merges bursts of PURE streaming deltas — Text, Reasoning, CompactionProgress (Text
+    payload) and ToolProgress (ID+Output) that are otherwise zero-valued events
+    (streamDelta probe, coalesce.go:68-91: with source/payload cleared the event must
+    DeepEqual a zero Event of the same kind). First delta of a burst forwards immediately
+    (TTFT unchanged — gated by lastForward + window, coalesce.go:116-121).
+  - later deltas buffer at most window (default 16ms, DefaultStreamDeltaWindow
+    coalesce.go:21), flushing earlier on any non-delta event (total order preserved), a
+    key switch, or the 16KiB merged-delta cap (coalesceMaxBytes coalesce.go:15). deltaKey
+    (coalesce.go:59-63) = {kind, source, toolID} — two sources never merge.
+  - text, reasoning and one tool's progress never merge into another's.
 - Sync(inner) (sync.go:17-22): serializes concurrent Emit — background jobs (internal/tools/jobs) emit from their own goroutines and can overlap a running turn.
 - NoticeLedger (notice_ledger.go:8-93): remembers which notices a lineage's previous build showed (identity = level+code+text+detail); a rebuild re-deriving the same notice says nothing. Begin(sink) opens a NoticeWindow; Close(true) replaces the set (a notice that disappears and returns is shown again); Close(false) merges (old runtime keeps serving). After Close the window forwards unchanged.
-- CostQuoteSink (costquote_sink.go:110-141): fills CostQuote on Usage and GuardianAssessment before forwarding; frontends must consume e.CostQuote and must not call Pricing.Cost for aggregation. Notice display_currency updates QuoteContext.SetDisplay. EnsureCostQuote (costquote_sink.go:158-190): no Pricing → estimated/incomplete no_price quote {Estimated, CostComplete:false, DisplayStatus:unavailable, IncompleteReason:"no_price"}; with Pricing → pricing.BuildQuote with billing mode (config-resolved BillingModeForModel, else token-plan heuristic on ModelRef/Source), catalog provider (CatalogProviderForModel by endpoint host), display request from QuoteContext (explicit currency, else auto), occurred-at clock. Guardian usage is spelled as a Usage event (guardianUsageEvent, costquote_sink.go:146-155) so reviews and turns price by one code path.
+- CostQuoteSink (costquote_sink.go:110-141):
+  - fills CostQuote on Usage and GuardianAssessment before forwarding.
+  - frontends must consume e.CostQuote and must not call Pricing.Cost for aggregation.
+    Notice display_currency updates QuoteContext.SetDisplay. EnsureCostQuote
+    (costquote_sink.go:158-190): no Pricing → estimated/incomplete no_price quote
+    {Estimated, CostComplete:false, DisplayStatus:unavailable,
+    IncompleteReason:"no_price"}.
+  - with Pricing → pricing.BuildQuote with billing mode (config-resolved
+    BillingModeForModel, else token-plan heuristic on ModelRef/Source), catalog provider
+    (CatalogProviderForModel by endpoint host), display request from QuoteContext
+    (explicit currency, else auto), occurred-at clock. Guardian usage is spelled as a
+    Usage event (guardianUsageEvent, costquote_sink.go:146-155) so reviews and turns price
+    by one code path.
 - MarkEmbeddedDiffs(sink, enabled) (markdiff.go:10-26): tags a finished shell ToolResult whose whole output is a unified diff with OutputDiff — only when Execution != nil, Err empty, Bound not lossy, not already tagged. Computed once at the shared sink so the tool loop, synthetic calls, and sub-agents are tagged alike.
 - Optional sink capabilities — delivery by TYPE ASSERTION; a wrapper missing one silently drops that channel. Registry capabilityContracts (sink_capabilities.go:10-18): DelegationAudit, MemoryRecall, RunBudget, TurnCompletion, UsageQuote, WorkspaceMutation, UsageScope. AuditForwarder (audit_forwarder.go:10-32) forwards all of them for wrappers; hand-written forwarding lost capabilities at multiple wrappers even while tests stayed green.
-- Host-only audit channels, never provider-visible: RunBudgetSample {turn, task, currency?} (run_budget.go:8-25; RunBudgetTotals = rounds, requests, promptTokens, outputTokens, cost, priced, elapsedMs; shadow not enforced; Task spans every Run continuing the same work), WorkspaceMutation {ToolID, ToolName, Paths, AllPaths, Content, Tree, WorkingTree, GitMeta} (workspace_mutation.go:8-17 — invalidation hint incl. through hooks; neither proof of write nor delivery receipt; independent of ToolResult ordering; failed writers still qualify), MemoryRecallAudit (record.go:24-45 — identifiers/scores/budget only, never query or fact text: hits [{ID, Revision, Scope, Type, Freshness, Score}], charBudget, usedChars, omitted, omittedByLimit, omittedByBudget, suppressed "<code>: <sentence>", suppressionCode, shadow ranking).
+- Host-only audit channels, never provider-visible:
+  - RunBudgetSample {turn, task, currency?} (run_budget.go:8-25; RunBudgetTotals =
+    rounds, requests, promptTokens, outputTokens, cost, priced, elapsedMs; shadow not
+    enforced; Task spans every Run continuing the same work).
+  - WorkspaceMutation {ToolID, ToolName, Paths, AllPaths, Content, Tree, WorkingTree,
+    GitMeta} (workspace_mutation.go:8-17 — invalidation hint incl. through hooks;
+    neither proof of write nor delivery receipt; independent of ToolResult ordering;
+    failed writers still qualify).
+  - MemoryRecallAudit (record.go:24-45 — identifiers/scores/budget only, never query
+    or fact text).
+  - MemoryRecallAudit fields: hits [{ID, Revision, Scope, Type, Freshness, Score}],
+    charBudget, usedChars, omitted, omittedByLimit, omittedByBudget, suppressed
+    "<code>: <sentence>", suppressionCode, shadow ranking.
 - Discard drops everything; FuncSink adapts a function (event.go:699-711). TurnCompletionSink.RecordTurnCompletion (event.go:686-688) serves synchronous controller entry points that publish no TurnDone UI event.
 - TaskLabel (task_label.go:10-24): names a sub-agent from its own task — first non-empty line of description else prompt, trimmed, rune-capped at MaxTaskLabel 120 (119 runes + "…").
 
@@ -163,7 +208,17 @@ web_fetch_backend_fallback, web_fetch_backend_unusable, composition_tools_change
 fold_not_reused_history, fold_not_reused_lineage
 ```
 
-Notable semantics (notice_codes.go comments): peer_message_arrived is operator-only (a window re-reads the session list, nothing drawn for the person); mcp_tools_held / mcp_tools_followed Detail lists the tools; mcp_scope_upgrade Detail is the server name; egress_auto_allowed Detail is the host; display_currency Detail is the stored value (empty = auto); compacted / compact_declined / compact_failed / compact_held are /compact's own codes (Detail = the decline/failure/held code); project_programs_awaiting_approval / project_mcp_awaiting_approval hold programs until approved (Detail = launch line for the latter); job_* notices carry JobNotice payloads (§7).
+- Notable semantics (notice_codes.go comments): peer_message_arrived is operator-only (a
+  window re-reads the session list, nothing drawn for the person).
+- mcp_tools_held / mcp_tools_followed Detail lists the tools.
+- mcp_scope_upgrade Detail is the server name.
+- egress_auto_allowed Detail is the host.
+- display_currency Detail is the stored value (empty = auto).
+- compacted / compact_declined / compact_failed / compact_held are /compact's own codes
+  (Detail = the decline/failure/held code).
+- project_programs_awaiting_approval / project_mcp_awaiting_approval hold programs until
+  approved (Detail = launch line for the latter).
+- job_* notices carry JobNotice payloads (§7).
 
 ## 7. Notice Detail payloads (notice_payload.go)
 
@@ -185,9 +240,35 @@ Decode rule for every payload: ok=false for a Detail that is not the payload —
 
 ## 8. Sub-struct schemas (wire JSON)
 
-- Tool (wire.go:448-500): {deliveries, id, name, args, argumentNormalization, resolvedName, capabilityId, output, images, videos, err, refusalCode, workspaceLease, outputDiff, readOnly, truncated, bound, durationMs, rate, contextTokens, startedAt, endedAt, partial, argChars, refreshed, parentId, issuer, attemptId, diff, added, removed, profile, execution}. name and readOnly are the only non-omitempty fields. truncated is the pre-Bound compatibility projection; bound is current. rate = RateTokensPerSec (sub-agent stream estimate, never billed). ContextTokens() (tool_cost.go:10-17) = estimate of args+output+err left in the prompt; 0 on partial dispatches (args still streaming). Profile {name?, count?, model?, effort?, label?} — non-nil Profile marks a delegation; Label set only for a single sub-agent. Videos [{name, size, durationMs?, model}] — never bytes. Issuer values per §1 (model|host|user|provider); must be identical on a call's dispatch and result.
+- Tool (wire.go:448-500):
+  - {deliveries, id, name, args, argumentNormalization, resolvedName, capabilityId,
+    output, images, videos, err, refusalCode, workspaceLease, outputDiff, readOnly,
+    truncated, bound, durationMs, rate, contextTokens, startedAt, endedAt, partial,
+    argChars, refreshed, parentId, issuer, attemptId, diff, added, removed, profile,
+    execution}. name and readOnly are the only non-omitempty fields. truncated is the
+    pre-Bound compatibility projection.
+  - bound is current. rate = RateTokensPerSec (sub-agent stream estimate, never billed).
+    ContextTokens() (tool_cost.go:10-17) = estimate of args+output+err left in the prompt.
+  - 0 on partial dispatches (args still streaming). Profile {name?, count?, model?,
+    effort?, label?} — non-nil Profile marks a delegation.
+  - Label set only for a single sub-agent. Videos [{name, size, durationMs?, model}] —
+    never bytes. Issuer values per §1 (model|host|user|provider).
+  - must be identical on a call's dispatch and result.
 - Bound (bound.go:8-27, wire.go:414-426): kind spilled (moved to file; Path kept; Output is the pointer the model got) | windowed (leading window of a paged read; rest one call away) | truncated (middle discarded; KeptBytes only; Lossy()=true). Wire: {kind, lines?, bytes?, keptBytes?, path?}. One named sub-state, not independent flags.
-- Usage (wire.go:539-575): {promptTokens, completionTokens, totalTokens, cacheHitTokens, cacheMissTokens, reasoningTokens?, estimated?, source?, attemptId?, cacheDiagnostics?, sessionCacheHitTokens, sessionCacheMissTokens, contextPromptTokens?, contextCompletionTokens?, contextReasoningTokens?, contextCacheHitTokens?, contextCacheMissTokens?, cost?, currency?, currencyCode?, costUsd?, costQuote?, costComplete?, displayComplete?, displayStatus?, aggregateMode?, originalTotals?}. costUsd is a compatibility alias mirroring cost (selected display valuation, NOT USD). Usage sources (event.go:544-564): executor, planner, subagent, compaction, classifier, title, capability-router, recovery-reviewer, goal-evaluator, prompt-refine, commit-message, injection-screen, advisor, best-of, best-of-judge, deepseek-search, deepseek-fetch, side. Empty = executor (compatibility).
+- Usage (wire.go:539-575):
+  - {promptTokens, completionTokens, totalTokens, cacheHitTokens, cacheMissTokens,
+    reasoningTokens?, estimated?, source?, attemptId?, cacheDiagnostics?,
+    sessionCacheHitTokens, sessionCacheMissTokens}.
+  - contextPromptTokens?, contextCompletionTokens?, contextReasoningTokens?,
+    contextCacheHitTokens?, contextCacheMissTokens?.
+  - cost?, currency?, currencyCode?, costUsd?, costQuote?, costComplete?,
+    displayComplete?, displayStatus?, aggregateMode?, originalTotals?.
+  - costUsd is a compatibility alias mirroring cost (selected display valuation, NOT
+    USD).
+- Usage sources (event.go:544-564): executor, planner, subagent, compaction, classifier,
+  title, capability-router, recovery-reviewer, goal-evaluator, prompt-refine,
+  commit-message, injection-screen, advisor, best-of, best-of-judge, deepseek-search,
+  deepseek-fetch, side. Empty = executor (compatibility).
 - CacheDiagnostics (cache_diagnostics.go:7-20, wire.go:578-591): prefix/system/tools/body hashes, logRewriteVersion, toolSchemaTokens, cache hit/miss tokens, carriedMessages; prefixChangeReasons from: system, tools, log_rewrite, body_unreported.
 - Compaction (event.go:464-481, wire.go:345-364): trigger auto|manual; boundary capacity|economic; triggerTokens; messages, summary, sourceTokens, projectionTokens, coverageRequired/coverageMissing/coverageBackstopped, code, remains (ContextComposition).
 - ContextMaintenance (event.go:485-503): {status?, action?, trigger?, operationId?, inputTokens?, resultTokens?, savedTokens?, affectedToolResults?, projectionVersion?, cacheBreak?, reason?, code?, boundary?, triggerTokens?} — wire-safe receipt for snip/prune/noop/blocked; transcript bytes are hashes and counts.
@@ -195,11 +276,42 @@ Decode rule for every payload: ok=false for a Detail that is not the payload —
 - ProgressWatch (progress_watch.go:7-16): stalled, cause (rounds|tokens|perseveration), idleRounds, roundLimit, promptTokens, tokenLimit, tokenMultiple, pausing. Advisory — the model never sees it; pauses nothing unless pausing says so.
 - WorkspaceLease (workspace_lease.go:6-17): {contended, reported?, waitedMs?, heldMs, idleMs, holder?, holderSessionId?, paths?, requestedPaths?, repository?} — Paths = blocking extent; RequestedPaths = granted/requested extent (workspace root for whole-workspace claims).
 - Guardian (wire.go:594-604): {id, tool, subject, outcome, risk_level?, user_authorization?, rationale?, duration_ms?, usage?} — snake_case here, see §9. Outcome allow|deny; risk_level low|medium|high|critical.
-- Approval (event.go:360-406): ID/Tool/Subject/Reason/ReasonCode/RawInput (exact structured tool input for ACP permission clients)/Scope/Fresh (current decision required; no remembered grants)/AllowsSession/AllowsPersist/Kind ("tool"|"plan"|"recovery"; empty = tool for backward compat)/Recovery (RecoveryApproval: sourceAgent, failedTool, failedSummary, diagnosis, nextTool, nextAction, changeKind same_strategy|strategy|scope|risk|uncertain, changeRationale, reviewRationale, planBefore, planAfter, canGrantTask, taskGrantScope) + FileDiff preview (Diff/Added/Removed).
+- Approval (event.go:360-406):
+  - ID/Tool/Subject/Reason/ReasonCode. RawInput is the exact structured tool input for
+    ACP permission clients.
+  - Scope/Fresh (current decision required; no remembered grants)/AllowsSession/
+    AllowsPersist.
+  - Kind ("tool"|"plan"|"recovery"; empty = tool for backward compat).
+  - Recovery (RecoveryApproval: sourceAgent, failedTool, failedSummary, diagnosis,
+    nextTool, nextAction, changeKind same_strategy|strategy|scope|risk|uncertain,
+    changeRationale, reviewRationale, planBefore, planAfter, canGrantTask,
+    taskGrantScope) + FileDiff preview (Diff/Added/Removed).
 - Ask (event.go:409-456, wire.go:377-400): {id, questions: [{id, header, prompt, reason, options: [{label, description?}], multi, default?, surface?, callId}], origin?, skipInMs?}. Reasons (only two legal values): user_decision | missing_value. Origin kinds: mcp (AskOrigin: kind, source, message?, note?, url?; wire adds urlHost/urlLocal). skipInMs = wait left before the host skips.
-- ExtensionSurfacePayload (extension.go:27-124): {code, pluginId, surfaceId, sessionId, generation, kind, status?|card?|form?|notification?|panel?|view?} — exactly one sub-struct set. Kinds: status, card, form, notification, panel, view ("request" reserved — blocking prompts route through AskRequest). Mirrors Extension Protocol v2 UI DTOs field-for-field; structured-only, no HTML/CSS/JS/URLs; credential-redacted before emit. StatusView {label, detail, severity info|warn|error, progress?}; CardView {title, markdown, text, fields [{key, value}], progress?, actions [{actionId, label}]}; FormView {title, message, fields [{key, label, kind confirm|input|select|multiselect, options, default, required}]}; NotificationView {title, body, severity}; PanelView {title, text, fields, progress?, actions}; ViewSurface {slot, anchor ("tool:<callId>" only), body: ExtensionViewNode[]} (node type = surfacespec.Node; Tone says what a node means, not its color).
+- ExtensionSurfacePayload (extension.go:27-124):
+  - {code, pluginId, surfaceId, sessionId, generation, kind,
+    status?|card?|form?|notification?|panel?|view?} — exactly one sub-struct set. Kinds:
+    status, card, form, notification, panel, view ("request" reserved — blocking prompts
+    route through AskRequest). Mirrors Extension Protocol v2 UI DTOs field-for-field.
+  - structured-only, no HTML/CSS/JS/URLs.
+  - credential-redacted before emit. StatusView {label, detail, severity info|warn|error,
+    progress?}.
+  - CardView {title, markdown, text, fields [{key, value}], progress?, actions [{actionId,
+    label}]}.
+  - FormView {title, message, fields [{key, label, kind confirm|input|select|multiselect,
+    options, default, required}]}.
+  - NotificationView {title, body, severity}.
+  - PanelView {title, text, fields, progress?, actions}.
+  - ViewSurface {slot, anchor ("tool:<callId>" only), body: ExtensionViewNode[]} (node
+    type = surfacespec.Node; Tone says what a node means, not its color).
 - CompletionSummary (completion.go:8-47, wire.go:92-103): {preset, verdict, mutations, checks_passed, checks_failed, checks_suppressed, review, gap_kinds?, criteria_rewritten?}. Verdicts complete|partial|blocked|continue; review none|passed|warned|failed|unavailable; presets light|balanced|delivery. NeedsAttention(): partial/blocked verdict, warned/failed/unavailable review, checksFailed>0, checksSuppressed>0, gaps, or rewritten criteria. Blocked() = verdict blocked. Content-free by construction.
-- CompletionReceipt (receipt.go:7-88): {verdict, changes: [{path, reviewed}], verifications: [{command, passed, stale, inconclusive}], gaps: [{kind, detail}], risks, unverified}. Gap kinds: stale_verification, inconclusive_verification, unreviewed_change, declared_unverified, mod_effects_unobserved, outside_observed_root (these = notice severity; unknown kinds = warn — an unfamiliar finding must not drop to a whisper). SaysSomething(): gaps/risks/unverified non-empty or verdict "done". Severities: "" | notice | warn.
+- CompletionReceipt (receipt.go:7-88):
+  - {verdict, changes: [{path, reviewed}], verifications: [{command, passed, stale,
+    inconclusive}], gaps: [{kind, detail}], risks, unverified}.
+  - Gap kinds: stale_verification, inconclusive_verification, unreviewed_change,
+    declared_unverified, mod_effects_unobserved, outside_observed_root (these = notice
+    severity; unknown kinds = warn — an unfamiliar finding must not drop to a whisper).
+  - SaysSomething(): gaps/risks/unverified non-empty or verdict "done".
+  - Severities: "" | notice | warn.
 - DecisionReceipt (wire.go:285-299): {id, kind, tool?, subject?, outcome, via?} — provider-excluded user decision.
 - WorkspaceChanged (wire.go:105-125): {revisions: {content, tree, workingTree, gitMeta, session}, changes: [{path, oldPath?, op}], allPaths, source, watchState}. watchState: active|degraded|unavailable.
 - MemoryCitation (wire.go:316-323): {id?, source, lineStart?, lineEnd?, note?, kind?} — entries with empty source+id+note are dropped by ToWire.

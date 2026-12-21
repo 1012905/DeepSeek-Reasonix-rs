@@ -7,7 +7,16 @@ reviewed: 2026-11-30
 
 # State / SQLite Contract — Frozen Inventory (M1)
 
-Status: **FROZEN** from source on 2026-11-15. Behavior oracle: `reference/DeepSeek-Reasonix-studio` (read-only). This inventory freezes the SQLite/data-layer contract of the kernel: the disposable projection engine (`internal/state/projectiondb`), the history FTS catalog (`internal/state/historycatalog`), the usage catalog (`internal/state/usagecatalog`), the cc-switch import reader (`internal/contract/config/ccswitch.go`), and a survey of the authoritative (non-SQLite) state formats. Rust target crate: `reasonix-state` (cc-switch import: `reasonix-config`).
+Status: **FROZEN** from source on 2026-11-15. Behavior oracle:
+`reference/DeepSeek-Reasonix-studio` (read-only).
+
+This inventory freezes the SQLite/data-layer contract of the kernel: the disposable
+projection engine (`internal/state/projectiondb`), the history FTS catalog
+(`internal/state/historycatalog`), the usage catalog (`internal/state/usagecatalog`), the
+cc-switch import reader (`internal/contract/config/ccswitch.go`), and a survey of the
+authoritative (non-SQLite) state formats.
+
+Rust target crate: `reasonix-state` (cc-switch import: `reasonix-config`).
 
 Oracle priority for conflicts: reference behavior > reference tests > reference source/docs > AGENTS.md > inference with ADR (docs/kernel-rs/AGENTS.md §11.3).
 
@@ -62,7 +71,17 @@ Source: `internal/state/projectiondb/projectiondb.go` (read in full, 17,012 byte
 
 ### 1.4 Migrations
 
-`CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)`; current = `COALESCE(MAX(version),0)`. A schema newer than supported → `FutureSchemaError` (degraded read mode). Migrations must be **consecutive**: each must be exactly `current+1`, else `"projection migration gap after version %d"`. Each migration runs in a transaction: Begin → Apply → INSERT `schema_migrations(version, applied_at=now().UnixMilli())` → Commit; errors wrap `"apply projection migration %d: %w"`. `SupportedVersion(migrations)` = max version.
+`CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY, applied_at
+INTEGER NOT NULL)`.
+
+current = `COALESCE(MAX(version),0)`. A schema newer than supported → `FutureSchemaError`
+(degraded read mode). Migrations must be **consecutive**: each must be exactly
+`current+1`, else `"projection migration gap after version %d"`. Each migration runs in a
+transaction: Begin → Apply → INSERT `schema_migrations(version,
+applied_at=now().UnixMilli())` → Commit.
+
+errors wrap `"apply projection migration %d: %w"`. `SupportedVersion(migrations)` = max
+version.
 
 ### 1.5 Corruption detection
 
@@ -189,7 +208,14 @@ ON history_documents(source_path,message_index,part_index,id);
 
 ### 2.5 Documents and tokenization (documents.go)
 
-Per message: user → `UserSaidText` kind `user_text`; assistant → `assistant_text` plus one `tool_input` per tool call (tool name; terms = name + " " + arguments); tool role → always `tool_output` (terms = name + " " + content) plus `tool_error` when the lowercased content starts with `"error:"`/`"blocked:"` or contains `"permission denied"`. Terms = `retrieval.Tokens(trim(text))` (FTS vocabulary: English lowercase/code-symbol, CJK overlapping bigrams — docs/HISTORY_SEARCH_CATALOG.md); empty term lists are skipped. `documentDigest` = sha256 over each document's terms joined with NUL.
+Per message: user → `UserSaidText` kind `user_text`. assistant → `assistant_text` plus one
+`tool_input` per tool call (tool name; terms = name + " " + arguments).
+
+tool role → always `tool_output` (terms = name + " " + content) plus `tool_error` when the
+lowercased content starts with `"error:"`/`"blocked:"` or contains `"permission denied"`.
+Terms = `retrieval.Tokens(trim(text))` (FTS vocabulary: English lowercase/code-symbol, CJK
+overlapping bigrams — docs/HISTORY_SEARCH_CATALOG.md). empty term lists are skipped.
+`documentDigest` = sha256 over each document's terms joined with NUL.
 
 ### 2.6 Root scan (root_scan.go, catalog_adopt.go)
 
@@ -353,7 +379,26 @@ Source: `internal/contract/config/ccswitch.go` (read in full). Rust target: `rea
   - `historycatalog` — FTS5 search projection (§2, read in full).
   - `usagecatalog` — usage rollup projection (§3, read in full).
   - `sessionstore` — session JSONL store: save pipeline (save.go 76K), migrations (migrate.go), event vocabulary (session_events.go 27K), branching (branch.go), leases (session_lease.go), recovery GC (recovery_gc.go), display index, DAG read, v4 import (inferred from names).
-  - `checkpoint` — checkpoint transactions + file revert (inferred). `sessioninbox` — durable inbox store + manifests + idempotency (inferred). `workspacelease` — workspace claim/lock/yield (inferred). `memory` — memory store v1/v2 + auto-recall (inferred). `stats` — daily JSONL recorder + usage catalog wiring. `history` — in-memory exact history reader (the non-SQLite fallback). `trajectory`, `execjournal`, `sessiontemp`, `instruction`, `trustedstate`, `peermail`, `mutation`, `sessionv4`, `schedule`, `workgroup`, `agentpreset`, `execgraph`, `usagereport`, `workspacelist`, `storage` (volume move/preflight), `migration` (desktop registry, relocated state) — roles inferred from names.
+  - `checkpoint` — checkpoint transactions + file revert (inferred). `sessioninbox` —
+      durable inbox store + manifests + idempotency (inferred). `workspacelease` —
+      workspace claim/lock/yield (inferred). `memory` — memory store v1/v2 + auto-recall
+      (inferred). `stats` — daily JSONL recorder + usage catalog wiring. `history` —
+      in-memory exact history reader (the non-SQLite fallback). `trajectory`.
+  - `execjournal`.
+  - `sessiontemp`.
+  - `instruction`.
+  - `trustedstate`.
+  - `peermail`.
+  - `mutation`.
+  - `sessionv4`.
+  - `schedule`.
+  - `workgroup`.
+  - `agentpreset`.
+  - `execgraph`.
+  - `usagereport`.
+  - `workspacelist`.
+  - `storage` (volume move/preflight).
+  - `migration` (desktop registry, relocated state) — roles inferred from names.
 - **Follow-up gate (M2 entry):** before implementing `reasonix-state` read/write paths, freeze `docs/contracts/session-format.md`: the session JSONL event vocabulary (sessionstore/session_events.go), save pipeline ordering, branch/meta sidecars, display index, leases, checkpoint format, memory v2, inbox manifest formats.
 - This document freezes the SQLite layer; the session-format contract is a separate, later freeze.
 
@@ -361,14 +406,38 @@ Source: `internal/contract/config/ccswitch.go` (read in full). Rust target: `rea
 
 1. **Catalog inventory mismatch.** docs/CONFIG_PATHS.md:43–46 documents four disposable catalogs; the Go source has exactly two (history-search/v1.sqlite, usage-catalog/v8.sqlite). `session-catalog/v3.sqlite` and `task-catalog/v1.sqlite` have **zero** references anywhere in the repository (repo-wide grep) — stale documentation. Rust rewrite: do NOT create them; behavior parity is the two real catalogs.
 2. **usage-catalog version drift.** docs/USAGE_CATALOG.md and docs/CONFIG_PATHS.md say `v1.sqlite`; docs/BILLING.md says `v6.sqlite`; the source says **v8** (SchemaVersion=8). The path is derived from the constant, so the source wins; Rust must derive the filename from its schema version constant identically (`v%d.sqlite`).
-3. **Rust engine choice (open ADR, not a behavior break).** Reference uses pure-Go modernc.org/sqlite (CGO_ENABLED=0). The Rust side needs a static-linkable SQLite with FTS5 (`contentless_delete`, `unicode61 remove_diacritics 2`), WAL, and the same on-disk format; rusqlite with bundled SQLite is the likely choice — decision + security review in an ADR before M2 state work. Corruption-classification (SQLITE_CORRUPT/SQLITE_NOTADB) must map to equivalent rusqlite/sqlite3 error codes so quarantine-vs-degrade triage keeps working.
-   The choice is taken: `rusqlite` with the bundled SQLite feature is the one engine in the tree, behind `reasonix-state`'s `projectiondb` module; the corruption classes map to `ErrorCode::DatabaseCorrupt` and `ErrorCode::NotADatabase`, and the same module answers the `file:///` URI, the pragmas and the quarantine rename the reference spells. FTS5 with `contentless_delete` and `unicode61 remove_diacritics 2` is what the history catalog declares, so the two databases stay readable by the reference.
+3. **Rust engine choice (open ADR, not a behavior break).**
+   - Reference uses pure-Go modernc.org/sqlite (CGO_ENABLED=0).
+   - The Rust side needs a static-linkable SQLite with FTS5 (`contentless_delete`,
+     `unicode61 remove_diacritics 2`), WAL, and the same on-disk format; rusqlite with
+     bundled SQLite is the likely choice — decision + security review in an ADR before
+     M2 state work.
+   - Corruption-classification (SQLITE_CORRUPT/SQLITE_NOTADB) must map to equivalent
+     rusqlite/sqlite3 error codes so quarantine-vs-degrade triage keeps working.
+   - The choice is taken: `rusqlite` with the bundled SQLite feature is the one engine
+     in the tree, behind `reasonix-state`'s `projectiondb` module; the corruption classes
+     map to `ErrorCode::DatabaseCorrupt` and `ErrorCode::NotADatabase`, and the same
+     module answers the `file:///` URI, the pragmas and the quarantine rename the
+     reference spells.
+   - FTS5 with `contentless_delete` and `unicode61 remove_diacritics 2` is what the
+     history catalog declares, so the two databases stay readable by the reference.
 4. **modernc-specific DSN pragmas.** The reference encodes per-connection pragmas in the DSN (`_pragma=busy_timeout(150)` etc.). In Rust these become explicit `PRAGMA` statements per connection — behavior must be identical (busy_timeout 150 ms, foreign_keys ON, journal_size_limit 4 MiB).
 5. **Disposable means disposable.** Any Rust implementation detail that makes a projection non-rebuildable from authoritative files is a contract break. The parity tests must include: delete both catalogs → all functionality still correct (slower paths).
 
 ## 7. Extraction provenance
 
-Read in full: projectiondb/projectiondb.go; historycatalog/{schema,types,catalog,incremental,root_scan,documents,work,rebuild,inspect,catalog_adopt}.go; usagecatalog/{catalog,costview,roots,rebuild,inspect,unpriced}.go; contract/config/ccswitch.go; docs/{CONFIG_PATHS,USAGE_CATALOG,HISTORY_SEARCH_CATALOG,BILLING}.md. Survey: directory walk of internal/state (270 product .go + 299 test files, sizes recorded), repo-wide greps for `.sqlite`, `modernc.org/sqlite`, `session-catalog`/`task-catalog` (`reference/DeepSeek-Reasonix-studio`, read-only).
+Read in full:
+
+- projectiondb/projectiondb.go.
+- historycatalog/{schema,types,catalog,incremental,root_scan,documents,work,rebuild,
+  inspect,catalog_adopt}.go.
+- usagecatalog/{catalog,costview,roots,rebuild,inspect,unpriced}.go.
+- contract/config/ccswitch.go.
+- docs/{CONFIG_PATHS,USAGE_CATALOG,HISTORY_SEARCH_CATALOG,BILLING}.md.
+
+Survey: directory walk of internal/state (270 product .go + 299 test files, sizes
+recorded), repo-wide greps for `.sqlite`, `modernc.org/sqlite`,
+`session-catalog`/`task-catalog` (`reference/DeepSeek-Reasonix-studio`, read-only).
 
 ## 8. Proposed ledger rows
 

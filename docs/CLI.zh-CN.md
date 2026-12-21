@@ -365,13 +365,14 @@ reasonix hook status --json [--project-root PATH] [--home-dir PATH]
 event 因事件名、命令/context 来源或工具事件 matcher 无效而无法执行。非工具事件
 会忽略 matcher。
 
-机器 session ID 是带密钥的 opaque hash，不是 transcript 文件名。在同一个 Reasonix
-用户状态目录中，同一 session 的 ID 保持稳定；不同安装密钥会生成互不关联的 ID，无法再
-根据时间戳或模型 label 离线猜测。迁移 Reasonix 状态目录时，如果自动化依赖已有 machine
-ID，需要一并保留该私有身份密钥。任务仍在运行时
-`finished_at` 为空；只有任务已经结束并且持久化产物存在时，才会输出
-`artifact_complete=true`。没有 live session lease 的 `running` 记录会显示为
-`interrupted`；再次打开该 session 时也会自动修复持久化生命周期状态。
+机器 session ID 是带密钥的 opaque hash，不是 transcript 文件名。 在同一个 Reasonix 用户状
+态目录中，同一 session 的 ID 保持稳定； 不同安装密钥会生成互不关联的 ID，无法再 根据时间戳
+或模型 label 离线猜测。 迁移 Reasonix 状态目录时，如果自动化依赖已有 machine ID，需要一并
+保留该私有身份密钥。 任务仍在运行时 `finished_at` 为空； 只有任务已经结束并且持久化产物存
+在时，才会输出 `artifact_complete=true`。
+
+没有 live session lease 的 `running` 记录会显示为 `interrupted`； 再次打开该 session 时也
+会自动修复持久化生命周期状态。
 
 lease 探针无法判定是否有 runtime 持有该 session 时（lease lock 或 sidecar 不可读），
 `task list` 把 `running` 记录显示为 `unknown`，`session list` 把状态显示为 `unknown`。
@@ -460,14 +461,15 @@ Ctrl+Y 切换 YOLO，再按回到进入前的档位。
 `--allowed-tools` 是会话权限覆盖，不是 provider tool schema 过滤器。规则可以用逗号
 或空格分隔，也可重复传入参数。配置中的 deny 规则始终优先于命令行 allow 规则。
 
-在非交互运行（`reasonix run` / `-p`）下没有可应答的审批，各模式都以非阻塞方式解析。
-`ask` / `manual` 对显式 Ask 决策和普通 writer fallback 失败关闭，只读调用仍会执行；
-`acceptEdits` 放行其列出的文件编辑工具，其他 Ask 决策失败关闭；`auto` 放行普通 writer
-fallback，但仍拒绝显式 ask 规则；`dontAsk` 拒绝未批准的 writer；`bypassPermissions`
-可越过普通 ask 与 writer fallback，但配置的 deny、Sandbox，以及始终需要人工新鲜批准的
-工具（记忆、plan、沙箱逃逸、受管配置写入）仍然生效。在所有模式下，拥有当前项目 store
-的顶层 controller 仍可创建有界、非敏感、create-only 的 project/reference 记忆；其他
-记忆变更在无人确认时仍会被拒绝。
+在非交互运行（`reasonix run` / `-p`）下没有可应答的审批，各模式都以非阻塞方式解析。 `ask`
+/ `manual` 对显式 Ask 决策和普通 writer fallback 失败关闭，只读调用仍会执行；
+`acceptEdits` 放行其列出的文件编辑工具，其他 Ask 决策失败关闭； `auto` 放行普通 writer
+fallback，但仍拒绝显式 ask 规则； `dontAsk` 拒绝未批准的 writer； `bypassPermissions` 可越
+过普通 ask 与 writer fallback，但配置的 deny、Sandbox，以及始终需要人工新鲜批准的 工具（记
+忆、plan、沙箱逃逸、受管配置写入）仍然生效。
+
+在所有模式下，拥有当前项目 store 的顶层 controller 仍可创建有界、非敏感、create-only 的
+project/reference 记忆； 其他 记忆变更在无人确认时仍会被拒绝。
 
 ## 附加目录
 
@@ -513,13 +515,14 @@ reasonix -p "同时更新两个项目" \
 输入框上下边线、插入光标、选区、滚动条和底栏都会使用当前 CLI 主题。Transcript
 导航、多行输入、rewind 和剪贴板操作见[快捷键](./GUIDE.zh-CN.md#快捷键)。
 
-剪贴板操作按内容类型明确分开。本地 transcript 和输入框选区写入系统剪贴板，并且只有写入
-成功后才提示完成；SSH 会回退到明确标记的 OSC 52 请求。文本粘贴继续走终端的
-bracketed-paste 动作（macOS 通常为 `Cmd+V`，其它平台使用终端自身配置）。Reasonix 接管
-本地会话的鼠标时，没有选区的右键会读取剪贴板文本并走同一粘贴路径，有选区时右键优先复制。
-SSH 下远端进程无法读取本机剪贴板，请使用终端粘贴快捷键；`/mouse` 可恢复终端原生右键菜单。
+剪贴板操作按内容类型明确分开。 本地 transcript 和输入框选区写入系统剪贴板，并且只有写入 成
+功后才提示完成； SSH 会回退到明确标记的 OSC 52 请求。 文本粘贴继续走终端的 bracketed-paste
+动作（macOS 通常为 `Cmd+V`，其它平台使用终端自身配置）。 Reasonix 接管 本地会话的鼠标时，
+没有选区的右键会读取剪贴板文本并走同一粘贴路径，有选区时右键优先复制。 SSH 下远端进程无法
+读取本机剪贴板，请使用终端粘贴快捷键； `/mouse` 可恢复终端原生右键菜单。
+
 图片粘贴由 Reasonix 接管：macOS/Linux 使用 `Ctrl+V`，Windows 使用 `Alt+V`，也可运行
-`/paste-image`；附件标记准备完成前，底栏会显示“正在粘贴图片…”。
+`/paste-image`； 附件标记准备完成前，底栏会显示“正在粘贴图片…”。
 
 ## 会话内命令
 

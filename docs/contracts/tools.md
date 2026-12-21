@@ -110,7 +110,23 @@ Host-local metadata for one shell invocation; never part of provider-visible sch
 
 JSON camelCase fields:
 
-`kind` (always `"shell"`), `shell` (`bash|git-bash|powershell|pwsh`), `shellVersion` (`"5.1"|"7+"` PowerShell only), `platform`, `supportsAndAnd` (explicit even when false), `state` (`running|completed|failed|timed_out|cancelled|background_started|not_run`), `failurePhase` (`preflight|authorization|dependency|launch|execution|timeout|cancellation`), `exitCode` (only when a child produced a status; `*int` keeps 0 distinct from unset), `outputTail` (combined stdout+stderr tail, only for non-success, ≤ `OutputTailMaxBytes = 16 KiB`, never a shell executable path), `subject` (command minus leading env assignments), `mutationRisk` (`none|not_started|may_have_completed|may_be_partial|unknown`), `verification` (`not_verification|not_run|passed|failed|inconclusive`), `pipeStatus` (per-stage exit codes, only when the host asked bash to report), `durationMs`, `jobId`.
+- `kind` (always `"shell"`).
+- `shell` (`bash|git-bash|powershell|pwsh`).
+- `shellVersion` (`"5.1"|"7+"` PowerShell only).
+- `platform`.
+- `supportsAndAnd` (explicit even when false).
+- `state` (`running|completed|failed|timed_out|cancelled|background_started|not_run`).
+- `failurePhase`
+  (`preflight|authorization|dependency|launch|execution|timeout|cancellation`).
+- `exitCode` (only when a child produced a status; `*int` keeps 0 distinct from unset).
+- `outputTail` (combined stdout+stderr tail, only for non-success, ≤ `OutputTailMaxBytes =
+  16 KiB`, never a shell executable path).
+- `subject` (command minus leading env assignments).
+- `mutationRisk` (`none|not_started|may_have_completed|may_be_partial|unknown`).
+- `verification` (`not_verification|not_run|passed|failed|inconclusive`).
+- `pipeStatus` (per-stage exit codes, only when the host asked bash to report).
+- `durationMs`.
+- `jobId`.
 
 - `IsShellTool(name)` is `name == "bash"` on every platform (the tool is registered as bash; ShellName values name the shell it runs, not the tool).
 - `NoMatches = "(no matches)"` — the constant search built-ins print on empty results; the host reads it to tell empty from broken.
