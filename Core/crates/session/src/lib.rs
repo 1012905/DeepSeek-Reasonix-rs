@@ -18,6 +18,7 @@ pub mod context_view;
 pub mod controller;
 pub mod execution;
 pub mod fanout;
+pub mod git_reads;
 pub mod goal;
 pub mod hub;
 pub mod listing;

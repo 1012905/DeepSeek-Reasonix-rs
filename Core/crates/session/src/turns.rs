@@ -285,6 +285,10 @@ pub struct TurnController {
     legacy_migration: Arc<Mutex<Option<Arc<dyn LegacyMigrationRunner>>>>,
     /// Serve/boot legacy-listings mount seam.
     legacy_listings: Arc<Mutex<Option<Arc<dyn LegacyListingsMount>>>>,
+    /// Which repository a host git read answers for: the workspace's cached
+    /// repository search and its settled identity (Go `Controller.repos` and
+    /// `Controller.repo`).
+    git: Arc<crate::git_reads::WorkspaceGit>,
 }
 
 impl TurnController {
@@ -312,6 +316,7 @@ impl TurnController {
             config.system_prompt = memory.system_prompt(&config.system_prompt);
         }
         let session = Arc::new(Session::new(&config.system_prompt));
+        let git = Arc::new(crate::git_reads::WorkspaceGit::new(workspace_root.clone()));
         // The canonical task list rides the tool results: the agent records
         // the state where the tool executes in Go, and this build records it
         // at the one sink every tool event passes through.
@@ -417,6 +422,7 @@ impl TurnController {
             surface_provider: Arc::new(Mutex::new(None)),
             legacy_migration: Arc::new(Mutex::new(None)),
             legacy_listings: Arc::new(Mutex::new(None)),
+            git,
         });
         ctrl.agent
             .set_transcript_saver(Arc::new(AdmissionSave(ctrl.clone())));
@@ -443,6 +449,24 @@ impl TurnController {
     /// The memory runtime shared with the registry and both approval gates.
     pub fn memory(&self) -> Option<&Arc<crate::memory::FilesystemMemoryStore>> {
         self.memory.as_ref()
+    }
+
+    /// The repositories of this workspace (Go `Controller.GitRepos`): the
+    /// workspace itself when it is one, otherwise those found below it.
+    pub fn git_repos(
+        &self,
+    ) -> Result<reasonix_platform::git::repos::Listing, crate::model::GitReadRefusal> {
+        self.git.repos()
+    }
+
+    /// The repository a git read names by its directory below the workspace, as
+    /// [`TurnController::git_repos`] lists it; empty is the workspace's own
+    /// (Go `Controller.RepoFor`).
+    pub fn git_repo(
+        &self,
+        dir: &str,
+    ) -> Result<reasonix_platform::git::Repo, crate::model::GitReadRefusal> {
+        self.git.repo_for(dir)
     }
 
     /// The canonical task list (Go `Controller.Todos` = the agent's
