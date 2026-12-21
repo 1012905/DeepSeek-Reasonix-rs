@@ -1436,6 +1436,109 @@ pub(crate) const READY: &[ReadyPair] = &[
         reason: "the balance body the wallet pane renders",
         fields: None,
     },
+    ReadyPair {
+        go_file: "internal/frontend/serve/appearance.go",
+        go_type: "zoomRangeView",
+        ts_file: LOOK,
+        ts_type: "ZoomRange",
+        rust_file: "Core/crates/serve/src/appearance.rs",
+        rust_type: "Range",
+        reason: "the width slider's bounds in the appearance read",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/frontend/serve/appearance.go",
+        go_type: "wallpaperAudioView",
+        ts_file: LOOK,
+        ts_type: "WallpaperAudioTrack",
+        rust_file: "Core/crates/serve/src/appearance.rs",
+        rust_type: "AudioTrack",
+        reason: "one ambient track in the wallpaper block",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/frontend/serve/catalog.go",
+        go_type: "mcpHeld",
+        ts_file: MCP,
+        ts_type: "McpHeld",
+        rust_file: "Core/crates/serve/src/mcp_routes.rs",
+        rust_type: "HeldView",
+        reason: "one withheld tool on the MCP catalog's held list",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/frontend/serve/catalog.go",
+        go_type: "draftRisk",
+        ts_file: MCP,
+        ts_type: "McpRisk",
+        rust_file: "Core/crates/serve/src/mcp_routes.rs",
+        rust_type: "RiskView",
+        reason: "one risk the add-draft confirmation names",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/ext/plugin/install.go",
+        go_type: "MCPInstallResult",
+        ts_file: MCP,
+        ts_type: "McpInstallResult",
+        rust_file: "Core/crates/serve/src/mcp_routes.rs",
+        rust_type: "InstallView",
+        reason: "what the install did with a drafted server",
+        fields: None,
+    },
+    // The same price body is mirrored twice: `provider.ts:ModelRate` reads the
+    // provenance pair too, while `model.ts:ModelPrice` carries only the four
+    // names the model row quotes from.
+    ReadyPair {
+        go_file: "internal/frontend/serve/modelcaps.go",
+        go_type: "modelPrice",
+        ts_file: MODEL,
+        ts_type: "ModelPrice",
+        rust_file: "Core/crates/serve/src/providers/listing.rs",
+        rust_type: "ModelPriceView",
+        reason: "model price; subset the model row quotes from",
+        fields: Some(&["input", "output", "cacheHit", "currency"]),
+    },
+    ReadyPair {
+        go_file: "internal/frontend/serve/provider_presets.go",
+        go_type: "providerPresetView",
+        ts_file: PROVIDER,
+        ts_type: "ProviderPreset",
+        rust_file: "Core/crates/serve/src/providers/presets.rs",
+        rust_type: "PresetView",
+        reason: "one curated source on the presets list",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/frontend/serve/provider_check.go",
+        go_type: "providerCheck",
+        ts_file: PROVIDER,
+        ts_type: "ProviderCheck",
+        rust_file: "Core/crates/serve/src/providers/check.rs",
+        rust_type: "CheckView",
+        reason: "what re-probing a saved source found",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/frontend/serve/providers.go",
+        go_type: "providerRemovalView",
+        ts_file: PROVIDER,
+        ts_type: "ProviderRemoval",
+        rust_file: "Core/crates/serve/src/providers/edit.rs",
+        rust_type: "RemovalView",
+        reason: "what a removal moved or cleared",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/frontend/serve/provider_edit.go",
+        go_type: "providerEditBody",
+        ts_file: PROVIDER,
+        ts_type: "ProviderEdit",
+        rust_file: "Core/crates/serve/src/providers/edit.rs",
+        rust_type: "EditBody",
+        reason: "the whole edit the connection panel sends",
+        fields: None,
+    },
 ];
 
 pub(crate) fn ready_count() -> usize {
@@ -1801,12 +1904,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_type: "McpEntry",
     },
     PendingRow {
-        go_file: "internal/frontend/serve/catalog.go",
-        go_type: "mcpHeld",
-        ts_file: MCP,
-        ts_type: "McpHeld",
-    },
-    PendingRow {
         go_file: "internal/session/control/compaction_settings.go",
         go_type: "CompactionSettings",
         ts_file: MODEL,
@@ -2011,18 +2108,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_type: "ProviderEntry",
     },
     PendingRow {
-        go_file: "internal/frontend/serve/provider_presets.go",
-        go_type: "providerPresetView",
-        ts_file: PROVIDER,
-        ts_type: "ProviderPreset",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/provider_check.go",
-        go_type: "providerCheck",
-        ts_file: PROVIDER,
-        ts_type: "ProviderCheck",
-    },
-    PendingRow {
         go_file: "internal/model/providerhealth/check.go",
         go_type: "Reading",
         ts_file: PROVIDER,
@@ -2033,12 +2118,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "ProviderHealthSettings",
         ts_file: PROVIDER,
         ts_type: "ProviderHealthSettings",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/providers.go",
-        go_type: "providerRemovalView",
-        ts_file: PROVIDER,
-        ts_type: "ProviderRemoval",
     },
     PendingRow {
         go_file: "internal/frontend/serve/provider_check.go",
@@ -2245,12 +2324,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_type: "GitCommitFiles",
     },
     PendingRow {
-        go_file: "internal/frontend/serve/appearance.go",
-        go_type: "zoomRangeView",
-        ts_file: LOOK,
-        ts_type: "ZoomRange",
-    },
-    PendingRow {
         go_file: "internal/frontend/serve/themes.go",
         go_type: "themeView",
         ts_file: LOOK,
@@ -2376,12 +2449,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_type: "HistoryHit",
     },
     // tail: look
-    PendingRow {
-        go_file: "internal/frontend/serve/appearance.go",
-        go_type: "wallpaperAudioView",
-        ts_file: LOOK,
-        ts_type: "WallpaperAudioTrack",
-    },
     // tail: market
     PendingRow {
         go_file: "internal/frontend/serve/market.go",
@@ -2426,18 +2493,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_file: MCP,
         ts_type: "CapabilityScope",
     },
-    PendingRow {
-        go_file: "internal/frontend/serve/catalog.go",
-        go_type: "draftRisk",
-        ts_file: MCP,
-        ts_type: "McpRisk",
-    },
-    PendingRow {
-        go_file: "internal/ext/plugin/install.go",
-        go_type: "MCPInstallResult",
-        ts_file: MCP,
-        ts_type: "McpInstallResult",
-    },
     // tail: model
     PendingRow {
         go_file: "internal/session/control/slash.go",
@@ -2456,12 +2511,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "Completion",
         ts_file: MODEL,
         ts_type: "Completion",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/modelcaps.go",
-        go_type: "modelPrice",
-        ts_file: MODEL,
-        ts_type: "ModelPrice",
     },
     // tail: network — `NetworkSettings` moved to READY with the GET|POST /network
     // mount; the probe pair stays pending because POST /network/diagnose is not
@@ -2528,12 +2577,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "providerModelCheckRequest",
         ts_file: PROVIDER,
         ts_type: "ProviderModelCheckRequest",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/provider_edit.go",
-        go_type: "providerEditBody",
-        ts_file: PROVIDER,
-        ts_type: "ProviderEdit",
     },
     PendingRow {
         go_file: "internal/frontend/serve/provider_model_prices.go",
@@ -2633,3 +2676,73 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_type: "WorkspaceFiles",
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::{PENDING, READY, RETIRED};
+
+    type Keys = (&'static str, &'static str, &'static str, &'static str);
+
+    /// A promoted row left in `PENDING` keeps being reported as an unenforced
+    /// exclusion, and an unported row sharing a declared key reads as covered
+    /// without the gate ever opening it.
+    #[test]
+    fn no_pair_is_declared_in_more_than_one_array() {
+        let mut declared: Vec<(Keys, &'static str)> = Vec::new();
+        for pair in READY {
+            declared.push((
+                (pair.go_file, pair.go_type, pair.ts_file, pair.ts_type),
+                "READY",
+            ));
+        }
+        for row in PENDING {
+            declared.push((
+                (row.go_file, row.go_type, row.ts_file, row.ts_type),
+                "PENDING",
+            ));
+        }
+        let mut clashes: Vec<String> = Vec::new();
+        for index in 1..declared.len() {
+            for earlier in 0..index {
+                if declared[index].0 == declared[earlier].0 {
+                    let (go_file, go_type, ts_file, ts_type) = declared[index].0;
+                    clashes.push(format!(
+                        "{ts_file}:{ts_type} ↔ {go_file}:{go_type} in both {} and {}",
+                        declared[earlier].1, declared[index].1
+                    ));
+                }
+            }
+        }
+        assert!(
+            clashes.is_empty(),
+            "duplicated wire rows:\n{}",
+            clashes.join("\n")
+        );
+    }
+
+    /// A retired row is the claim that no mirror of either half exists to compare,
+    /// so the same identity cannot also sit in an enforced or excluded array.
+    #[test]
+    fn retired_rows_are_not_also_declared_as_pairs() {
+        let declared = READY
+            .iter()
+            .map(|p| ((p.go_file, p.go_type, p.ts_file, p.ts_type), "READY"))
+            .chain(
+                PENDING
+                    .iter()
+                    .map(|r| ((r.go_file, r.go_type, r.ts_file, r.ts_type), "PENDING")),
+            );
+        for row in RETIRED {
+            for (key, array) in declared.clone() {
+                let (go_file, go_type, ts_file, ts_type) = key;
+                assert!(
+                    (row.go_file, row.go_type) != (go_file, go_type)
+                        && (row.other_file, row.other_type) != (ts_file, ts_type),
+                    "{}:{} is retired yet declared in {array} as {ts_file}:{ts_type}",
+                    row.go_file,
+                    row.go_type
+                );
+            }
+        }
+    }
+}
