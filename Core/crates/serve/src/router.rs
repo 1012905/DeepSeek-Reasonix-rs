@@ -833,9 +833,14 @@ pub(crate) fn runtime_routes(
             },
         ))
         // The terminals family rides the pane mux (Go `routes.go:26
-        // registerWorkbenchRoutes`), not the hub mux.
+        // registerWorkbenchRoutes`), not the hub mux; its shells start in this
+        // runtime's workspace folder.
         .merge(crate::terminals::terminals_routes(
-            crate::terminals::TerminalPane::new(terminals, runtime.id.clone()),
+            crate::terminals::TerminalPane::new(
+                terminals,
+                runtime.id.clone(),
+                runtime.root.clone(),
+            ),
         ))
 }
 

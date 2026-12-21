@@ -8,7 +8,11 @@ use axum::http::{Method, StatusCode};
 use tower::ServiceExt as _;
 
 fn pane() -> TerminalPane {
-    TerminalPane::new(Arc::new(PaneTerminals::new(None)), "r1".to_owned())
+    TerminalPane::new(
+        Arc::new(PaneTerminals::new(None)),
+        "r1".to_owned(),
+        String::new(),
+    )
 }
 
 async fn ask(method: Method, path: &str) -> (StatusCode, String) {
@@ -79,4 +83,64 @@ async fn a_wrong_method_answers_the_typed_envelope() {
 fn a_pane_never_touched_closes_without_touching_a_manager() {
     let registry = Arc::new(PaneTerminals::new(None));
     registry.close_pane("r9");
+}
+
+/// Go `terminals_refusal_test.go`: the mapper gives the producer's code its
+/// status, never the sentence a match would need. The raw `Io` arm is Go's
+/// `default`: the transport failure reports as the start failure.
+#[tokio::test]
+async fn a_terminal_failure_answers_the_status_its_code_carries() {
+    use reasonix_platform::terminal::TerminalError;
+    let cases: Vec<(TerminalError, StatusCode, &'static str)> = vec![
+        (
+            TerminalError::NotFound {
+                id: "t9".to_owned(),
+            },
+            StatusCode::NOT_FOUND,
+            crate::refuse::TERMINAL_NOT_FOUND,
+        ),
+        (
+            TerminalError::ShellMissing,
+            StatusCode::BAD_REQUEST,
+            crate::refuse::TERMINAL_SHELL_MISSING,
+        ),
+        (
+            TerminalError::Exited,
+            StatusCode::CONFLICT,
+            crate::refuse::TERMINAL_EXITED,
+        ),
+        (
+            TerminalError::Limit { max: 16 },
+            StatusCode::CONFLICT,
+            crate::refuse::TERMINAL_LIMIT,
+        ),
+        (
+            TerminalError::Unsupported {
+                detail: "no pseudoconsole".to_owned(),
+            },
+            StatusCode::NOT_IMPLEMENTED,
+            crate::refuse::TERMINAL_UNSUPPORTED,
+        ),
+        (
+            TerminalError::StartFailed {
+                detail: "gone".to_owned(),
+            },
+            StatusCode::INTERNAL_SERVER_ERROR,
+            crate::refuse::TERMINAL_START_FAILED,
+        ),
+        (
+            TerminalError::Io(std::io::Error::other("pipe closed")),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            crate::refuse::TERMINAL_START_FAILED,
+        ),
+    ];
+    for (err, want_status, want_code) in cases {
+        let response = terminal_refusal(err);
+        assert_eq!(response.status(), want_status, "{want_code}");
+        let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .expect("body reads");
+        let envelope: serde_json::Value = serde_json::from_slice(&body).expect("envelope");
+        assert_eq!(envelope["code"], want_code, "{envelope}");
+    }
 }
