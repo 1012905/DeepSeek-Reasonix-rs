@@ -764,9 +764,10 @@ mod tests {
     #[test]
     fn the_saved_sections_render_back_for_the_scope_they_write() {
         let mut config = Config::default();
-        let mut next = NotificationsSection::default();
-        next.enabled = true;
-        config.set_notifications(next);
+        config.set_notifications(NotificationsSection {
+            enabled: true,
+            ..Default::default()
+        });
         config.set_mods(false, 1_500);
         let body =
             reasonix_config::render_scope::render_toml_for_scope(&config, RenderScope::User, "x");

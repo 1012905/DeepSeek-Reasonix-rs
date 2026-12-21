@@ -865,6 +865,7 @@ pub fn normalize_persona(persona: &PersonaSection) -> PersonaSection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::notifications::PhoneNotificationsSection;
 
     #[test]
     fn the_narration_and_display_setters_store_a_key_the_file_can_hold() {
@@ -1176,10 +1177,15 @@ mod tests {
     #[test]
     fn notifications_replace_whole_and_mods_write_both_fields() {
         let mut config = Config::default();
-        let mut next = NotificationsSection::default();
-        next.enabled = true;
-        next.sound = true;
-        next.phone.enabled = true;
+        let next = NotificationsSection {
+            enabled: true,
+            sound: true,
+            phone: PhoneNotificationsSection {
+                enabled: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
         config.set_notifications(next.clone());
         assert_eq!(config.notifications, next);
         config.set_mods(true, 5_000);
