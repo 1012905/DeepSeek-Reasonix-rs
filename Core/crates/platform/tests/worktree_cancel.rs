@@ -88,9 +88,10 @@ mod posix_only {
         let deadline = Instant::now() + Duration::from_secs(6);
         let (tx, rx) = mpsc::channel();
         let worker_repo = repo_repo.clone();
+        let worker_managed = managed_text.clone();
         std::thread::spawn(move || {
             let outcome =
-                create_from_progress(&worker_repo, &managed_text, "HEAD", None, Some(deadline));
+                create_from_progress(&worker_repo, &worker_managed, "HEAD", None, Some(deadline));
             tx.send(outcome).expect("send the creation outcome");
         });
         let poll_until = Instant::now() + Duration::from_secs(30);
