@@ -270,7 +270,7 @@ async fn a_period_the_section_refuses_answers_the_typed_refusal_and_writes_nothi
             before,
             "a refused value must leave the file as it was"
         );
-        assert_eq!(surface.hub.pins_synced(), false);
+        assert!(!surface.hub.pins_synced());
     }
 }
 

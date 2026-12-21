@@ -181,10 +181,10 @@ fn spawn_sweep(hub: &Arc<Hub>, idle: Duration, announce: TreeChange) {
                 return;
             }
         };
-        if archived > 0 {
-            if let Some(announce) = announce.as_ref() {
-                announce();
-            }
+        if archived > 0
+            && let Some(announce) = announce.as_ref()
+        {
+            announce();
         }
     });
 }

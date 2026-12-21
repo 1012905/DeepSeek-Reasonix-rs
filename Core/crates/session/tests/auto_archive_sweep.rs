@@ -103,7 +103,7 @@ fn the_pin_replay_arms_the_sweep_and_an_unpinned_idle_conversation_moves() {
     let kept = idle_transcript(tmp.path(), &root, "kept.jsonl");
     let spelled = kept.to_string_lossy().into_owned();
 
-    assert_eq!(hub.sync_pins(&[spelled.clone()]), 1);
+    assert_eq!(hub.sync_pins(std::slice::from_ref(&spelled)), 1);
     assert!(hub.pins_synced(), "the replay armed the sweep");
 
     assert_eq!(hub.archive_inactive_sessions(IDLE), 1);
