@@ -250,10 +250,10 @@ fn go_clean(path: &str) -> String {
 /// and what follows it.
 fn split_volume(cleaned: &str) -> (String, String) {
     if let Some(rest) = cleaned.strip_prefix("//") {
-        if let Some((host, after)) = rest.split_once('/') {
-            if let Some((share, tail)) = after.split_once('/') {
-                return (format!("//{host}/{share}"), tail.to_owned());
-            }
+        if let Some((host, after)) = rest.split_once('/')
+            && let Some((share, tail)) = after.split_once('/')
+        {
+            return (format!("//{host}/{share}"), tail.to_owned());
         }
         return (String::new(), cleaned.to_owned());
     }
