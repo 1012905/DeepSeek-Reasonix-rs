@@ -134,3 +134,48 @@ fn list_locations(locations: &[KnownHostLocation]) -> String {
         .map(|location| format!(" ({location})"))
         .collect()
 }
+
+/// Why one authentication step could not produce its credential or was
+/// refused. A caller tells these apart by variant, never by message.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum AuthError {
+    #[error("remote: {kind} required but no prompt available for {host}")]
+    NoPrompt {
+        host: String,
+        kind: crate::auth::SecretKind,
+    },
+    #[error("load key {path}: {message}")]
+    KeyLoad { path: String, message: String },
+    #[error("decrypt key {path}: {message}")]
+    KeyDecrypt { path: String, message: String },
+    #[error("remote: unsupported keyboard-interactive challenge from {host}")]
+    UnsupportedChallenge { host: String },
+    #[error(
+        "remote: every authentication method was rejected by {host} (server offers {remaining})"
+    )]
+    AllRejected { host: String, remaining: String },
+    #[error("remote: secret prompt failed: {0}")]
+    Prompt(String),
+}
+
+/// Why a dial did not end in an authenticated session. Jump failures carry
+/// their hop index and label; host-key refusals keep their own identity.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DialError {
+    #[error("dial {host}: {message}")]
+    Connect { host: String, message: String },
+    #[error("handshake {host}: {message}")]
+    Handshake { host: String, message: String },
+    #[error("handshake {host}: the dial timeout elapsed")]
+    Timeout { host: String },
+    #[error("authenticate {host}: {source}")]
+    Auth { host: String, source: AuthError },
+    #[error(transparent)]
+    HostKey(#[from] HostKeyError),
+    #[error("proxy jump {index} ({label}): {source}")]
+    Jump {
+        index: usize,
+        label: String,
+        source: Box<DialError>,
+    },
+}
