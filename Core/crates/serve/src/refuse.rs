@@ -161,6 +161,38 @@ pub const CONFIG_NOT_REPAIRABLE: &str = "config.not_repairable";
 /// `config.ErrActivationUnavailable` arm, catalog.go:181).
 pub const ACTIVATION_UNAVAILABLE: &str = "activation.unavailable";
 
+/// The tray pane's refusal (`tray.go:171-174`): a save the desktop config
+/// refused.
+pub const TRAY_REJECTED: &str = "tray.rejected";
+/// The notifications pane's refusal (`notifications.go:107-109`): a write the
+/// file refused. Go has no bounded read here; the bounded read's own refusal is
+/// the shared `request.bad_body`.
+pub const NOTIFICATIONS_REJECTED: &str = "notifications.rejected";
+/// The trace-export pane's arms (`observability.go:44-55`): the grant site, the
+/// four endpoint/header judgements the config layer names, and a write the file
+/// refused.
+pub const OBSERVABILITY_EDITING_DISABLED: &str = "observability.editing_disabled";
+pub const OBSERVABILITY_ENDPOINT_INVALID: &str = "observability.endpoint_invalid";
+pub const OBSERVABILITY_ENDPOINT_CREDENTIALS: &str = "observability.endpoint_credentials";
+pub const OBSERVABILITY_HEADER_INVALID: &str = "observability.header_invalid";
+pub const OBSERVABILITY_HEADER_ENV_INVALID: &str = "observability.header_env_invalid";
+pub const OBSERVABILITY_SAVE_FAILED: &str = "observability.save_failed";
+/// The mods pane's arms (`mods.go:14-16`, `:44-50`): the grant site, a budget
+/// outside 0..55000, and a switch no runner can turn on yet.
+pub const MODS_EDITING_DISABLED: &str = "mods.editing_disabled";
+pub const MODS_INVALID_BUDGET: &str = "mods.invalid_budget";
+pub const MODS_WITHHELD: &str = "mods.withheld";
+/// The write behind `[mods]` is the one the peer settings share
+/// (`mods.go:55` names `codePeerSettings`), so a failed mods write speaks it.
+pub const PEER_SETTINGS_UNWRITABLE: &str = "peer.settings_unwritable";
+/// The web-access pane's arms (`web_access_settings.go:26-38`): the grant site,
+/// a backend no chain can name, an address no search can be sent to, and a
+/// write the file refused.
+pub const WEB_ACCESS_EDITING_DISABLED: &str = "web_access.editing_disabled";
+pub const WEB_ACCESS_UNKNOWN_BACKEND: &str = "web_access.unknown_backend";
+pub const WEB_ACCESS_BAD_SEARXNG_URL: &str = "web_access.bad_searxng_url";
+pub const WEB_ACCESS_SAVE_FAILED: &str = "web_access.save_failed";
+
 /// The config-import family's own identities (`reasonix_config::import`). The
 /// kernel's prose for a failed entry is never carried: it is an I/O sentence
 /// from a file that may hold keys.

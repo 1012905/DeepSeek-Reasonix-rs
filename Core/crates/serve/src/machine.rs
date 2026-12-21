@@ -127,7 +127,11 @@ fn machine_mux(state: &RouterState, runtime: Option<&RuntimeSummary>) -> Router 
                 state.config_binding.clone(),
                 state.config_path.clone(),
                 state.terminals.clone(),
-            )),
+            ))
+            // The trace-export and mods panes ride the runtime mux
+            // (routes.go:61, :96), so the machine face answers them through
+            // the runtime-routes merge while a local session is open.
+            .merge(crate::window_panes::runtime_window_routes().with_state(state.clone())),
         None => mux
             .fallback(local_runtime_required)
             .with_state(state.clone()),

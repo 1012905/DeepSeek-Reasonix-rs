@@ -183,7 +183,7 @@ async fn each_family_code_refuses_the_window_it_was_not_opened_for() {
 /// method/path this build actually mounts, or the guard protects nothing.
 #[test]
 fn every_grant_row_names_a_mounted_route() {
-    assert_eq!(GRANT_ROUTES.len(), 19);
+    assert_eq!(GRANT_ROUTES.len(), 22);
     for row in GRANT_ROUTES {
         assert!(
             reasonix_serve::census_mounts(row.method, row.path),

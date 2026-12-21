@@ -363,6 +363,9 @@ pub(crate) fn build_router_with_auth(
     routes = routes.merge(crate::auto_archive::auto_archive_routes());
     routes = routes.merge(crate::settings_panes::settings_pane_routes());
     routes = routes.merge(crate::config_import::config_import_routes());
+    // Go mounts tray + notifications on the hub's host mux (hub.go:573-574):
+    // the window's own switches, which a paired device never reaches.
+    routes = routes.merge(crate::window_panes::host_window_routes());
     routes = routes.merge(crate::machine::machine_routes());
     routes = routes.merge(crate::studio_logs::studio_logs_routes());
     routes = routes.merge(crate::usage::usage_routes());
@@ -735,7 +738,11 @@ async fn route_runtime(State(state): State<RouterState>, request: Request) -> Re
     // whichever port it holds, and a 404 here is a settings page that cannot
     // add a source while a session is open.
     .merge(crate::providers::providers_routes().with_state(state.clone()))
-    .merge(crate::settings_panes::settings_pane_routes().with_state(state.clone()));
+    .merge(crate::settings_panes::settings_pane_routes().with_state(state.clone()))
+    // Go registers observability + mods on the per-Server mux (routes.go:61,
+    // :96): the trace export and the mods switch configure this runtime's
+    // sessions, so they ride the pane beside them.
+    .merge(crate::window_panes::runtime_window_routes().with_state(state.clone()));
     // Strip the runtime prefix (Go StripPrefix): "/rt/r1/events" reaches the
     // runtime mux as "/events". The bare "/rt/r1" never gets here — the
     // hub-level routes only match the trailing-slash shapes.
@@ -892,6 +899,10 @@ pub(crate) async fn serve_mounted(router: Router, request: Request) -> Response 
 /// since "/" is public in token mode so a bare shell can bootstrap.
 async fn route_default(State(state): State<RouterState>, request: Request) -> Response {
     if let Some(runtime) = state.hub.runtimes().into_iter().next() {
+        // Go's routeDefault serves `Server.routes()` (hub.go:635-667), whose
+        // registrations include the trace-export and mods panes
+        // (routes.go:61, :96) — a browser opened straight at the port
+        // addresses them unprefixed like every pane of that mux.
         let router = runtime_routes(
             state.hub.clone(),
             &runtime,
@@ -901,7 +912,8 @@ async fn route_default(State(state): State<RouterState>, request: Request) -> Re
             state.config_binding.clone(),
             state.config_path.clone(),
             state.terminals.clone(),
-        );
+        )
+        .merge(crate::window_panes::runtime_window_routes().with_state(state.clone()));
         return serve_mounted(router, request).await;
     }
     let page = (request.method() == Method::GET

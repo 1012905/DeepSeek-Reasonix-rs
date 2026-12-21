@@ -24,9 +24,9 @@ use axum::response::Response;
 use crate::reach::host_reach;
 use crate::refuse::{
     CONFIG_EDITING_DISABLED, DEFAULT_MODE_EDITING_DISABLED, MCP_EDITING_DISABLED,
-    PLAN_APPROVAL_EDITING_DISABLED, PROVIDER_EDITING_DISABLED, Reason,
-    SUBAGENT_CLAIMS_EDITING_DISABLED, TOOLS_EDITING_DISABLED, WRITE_LEASE_EDITING_DISABLED,
-    refuse_response,
+    MODS_EDITING_DISABLED, OBSERVABILITY_EDITING_DISABLED, PLAN_APPROVAL_EDITING_DISABLED,
+    PROVIDER_EDITING_DISABLED, Reason, SUBAGENT_CLAIMS_EDITING_DISABLED, TOOLS_EDITING_DISABLED,
+    WEB_ACCESS_EDITING_DISABLED, WRITE_LEASE_EDITING_DISABLED, refuse_response,
 };
 
 /// One surface the host may open. Named for the Go field it mirrors.
@@ -140,6 +140,10 @@ const SUBAGENT_CLAIMS_DISABLED: &str = "sub-agent claim editing is not enabled o
 const WRITE_LEASE_DISABLED: &str = "write-lease editing is not enabled on this server";
 const TOOLS_DISABLED_MSG: &str = "tool editing is not enabled on this server";
 const CONFIG_EDITING_MSG: &str = "config editing is not enabled on this server";
+const OBSERVABILITY_DISABLED: &str = "trace export settings are not editable by this client";
+const MODS_DISABLED_MSG: &str = "mod settings are not enabled for this client";
+const WEB_ACCESS_DISABLED: &str =
+    "web search and fetch settings editing is not enabled on this server";
 
 const fn gated(
     path: &'static str,
@@ -313,6 +317,32 @@ pub static GRANT_ROUTES: &[GrantRoute] = &[
         GrantField::ProviderEdit,
         CONFIG_EDITING_DISABLED,
         CONFIG_EDITING_MSG,
+    ),
+    // observability.go:26 gates on providerEdit: turning the export on or
+    // moving it decides where a run's structure is sent, which a networked
+    // client must not do.
+    gated(
+        "/observability",
+        GrantField::ProviderEdit,
+        OBSERVABILITY_EDITING_DISABLED,
+        OBSERVABILITY_DISABLED,
+    ),
+    // mods.go:38 gates on providerEdit: turning mods on lets code an
+    // installed package ships run on this machine, which a networked client
+    // must not decide for the machine's owner.
+    gated(
+        "/mods/settings",
+        GrantField::ProviderEdit,
+        MODS_EDITING_DISABLED,
+        MODS_DISABLED_MSG,
+    ),
+    // web_access_settings.go:26 gates on providerEdit: a standing consent to
+    // be charged and the address queries go to are the window's to set.
+    gated(
+        "/web-access-settings",
+        GrantField::ProviderEdit,
+        WEB_ACCESS_EDITING_DISABLED,
+        WEB_ACCESS_DISABLED,
     ),
 ];
 

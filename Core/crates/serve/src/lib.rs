@@ -62,6 +62,7 @@ pub mod trust_routes;
 pub mod updater;
 pub mod usage;
 pub mod wirelog;
+pub mod window_panes;
 pub mod workspace_list;
 
 // Host wiring surface (docs/contract.md S3): the calls a host needs to open
