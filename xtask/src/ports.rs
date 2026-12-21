@@ -6,9 +6,12 @@
 //! calls are extracted from path literals in `GUI/desktop-tauri/src/port`. The
 //! gate compares both directions: host routes no frontend module drives (host
 //! minus frontend), and shell call sites the kernel never mounts (frontend
-//! calls minus host). Each direction has its own array in the recorded baseline
-//! and each only shrinks: a newly undriven host route or a newly unmounted
-//! shell port fails the gate; a baseline entry the tree no longer reproduces is
+//! calls minus host). The reverse side splits in two: a port under a prefix the
+//! serve crate declares as non-kernel is answered by the host process and owes
+//! no kernel mount, so it is recorded apart from kernel debt, not as it. Each
+//! direction has its own array in the recorded baseline, and each only shrinks:
+//! a newly undriven host route, a newly unmounted shell port, or a newly
+//! unclassified one fails the gate; a baseline entry the tree no longer reproduces is
 //! a finished gap and fails it too, so the file cannot hide new debt inside rows
 //! that were already paid.
 //!
@@ -20,10 +23,18 @@
 //! The reverse direction needs a narrower frontend rule than the forward one.
 //! A subtractend tolerates noise, a minuend turns noise into failures, so the
 //! reverse side counts only HTTP call sites — a path in the first argument of
-//! `SsePort`/`SseHub`'s own verbs, or of a raw `fetch` — not every literal in a
-//! port module. Raw `fetch` belongs there: the hub's bootstrap paths skip the
-//! verb helpers, and `/studio/update-mode` was driven that way when #400 mounted
-//! the route the shell had been calling since porting.
+//! `SsePort`/`SseHub`'s own verbs, or of a request-target global (`fetch`,
+//! `EventSource`) — not every literal in a port module. Raw `fetch` belongs
+//! there: the hub's bootstrap paths skip the verb helpers, and
+//! `/studio/update-mode` was driven that way when #400 mounted the route the
+//! shell had been calling since porting.
+//!
+//! Being an argument is not the same as holding the path, so the first argument
+//! is read through one structural step: an identifier resolves to the `const`
+//! or `let` declared in the call's own function body. A body is found from
+//! braces, never from indentation, and the step stops at that boundary — a
+//! parameter may shadow an outer constant of the same name, and a path handed in
+//! by the caller belongs to that caller, not to this module.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -36,6 +47,11 @@ use crate::manifest::repo_root;
 const HOST_DIR: &str = "Core/crates/serve/src";
 const FRONTEND_DIR: &str = "GUI/desktop-tauri/src/port";
 const BASELINE: &str = "xtask/port-parity-baseline.json";
+/// The one declaration of which path prefixes the kernel's router never answers.
+/// Reading it here rather than repeating it keeps the gate's third baseline array
+/// and the serve crate's own stale-prefix guard from drifting apart.
+const PREFIX_AUTHORITY: &str = "Core/crates/serve/src/route_proxy.rs";
+const PREFIX_MARKER: &str = "NON_KERNEL_PREFIXES";
 /// The composition root: the module whose merge calls decide which family the
 /// assembled router answers.
 const ROOT_FILE: &str = "router.rs";
@@ -133,6 +149,9 @@ pub enum ScanError {
     /// `HOST_DIR` or its `router.rs` could not be read, so no merge can be
     /// judged and no route may be claimed.
     MissingRoot,
+    /// `PREFIX_AUTHORITY` carries no readable `NON_KERNEL_PREFIXES` list, so no
+    /// shell port may be excused a mount.
+    MissingPrefixAuthority,
 }
 
 impl ScanError {
@@ -140,8 +159,119 @@ impl ScanError {
     pub fn code(&self) -> &'static str {
         match self {
             ScanError::MissingRoot => "ports.scan.composition-root-missing",
+            ScanError::MissingPrefixAuthority => "ports.scan.non-kernel-authority-missing",
         }
     }
+}
+
+/// The prefixes the kernel's router declares it never answers.
+///
+/// The list is read from the declaration's own bracket group in the masked
+/// source, so a commented-out or quoted copy of the constant cannot answer for
+/// the real one. An unreadable or empty declaration is a scan failure: with no
+/// authority, every shell port is owed a mount, and a silent empty reading would
+/// let a port leave the debt arrays by deleting the constant.
+pub fn non_kernel_prefixes(root: &Path) -> Result<Vec<String>, ScanError> {
+    let Ok(body) = fs::read_to_string(root.join(PREFIX_AUTHORITY)) else {
+        return Err(ScanError::MissingPrefixAuthority);
+    };
+    let masked = mask(&body);
+    let Some(at) = find_word(&masked, PREFIX_MARKER) else {
+        return Err(ScanError::MissingPrefixAuthority);
+    };
+    let Some((open, close)) = declared_group(&masked, at) else {
+        return Err(ScanError::MissingPrefixAuthority);
+    };
+    let prefixes: Vec<String> = string_literals(&body[open..close])
+        .into_iter()
+        .filter(|lit| lit.starts_with('/'))
+        .collect();
+    if prefixes.is_empty() {
+        return Err(ScanError::MissingPrefixAuthority);
+    }
+    Ok(prefixes)
+}
+
+/// A standalone marker in masked bytes, by byte offset.
+fn find_word(masked: &[u8], want: &str) -> Option<usize> {
+    let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let needle = want.as_bytes();
+    let mut p = 0;
+    while p + needle.len() <= masked.len() {
+        if masked[p..p + needle.len()] == *needle
+            && !p.checked_sub(1).is_some_and(|q| word(masked[q]))
+            && !masked.get(p + needle.len()).is_some_and(|&c| word(c))
+        {
+            return Some(p);
+        }
+        p += 1;
+    }
+    None
+}
+
+/// The `&[ … ]` group declaring the constant named at `at`, as byte offsets.
+fn declared_group(masked: &[u8], at: usize) -> Option<(usize, usize)> {
+    let equals = masked[at..].iter().position(|&c| c == b'=')? + at;
+    let open = masked[equals..].iter().position(|&c| c == b'[')? + equals;
+    let mut depth = 0usize;
+    let mut p = open;
+    while p < masked.len() {
+        match masked[p] {
+            b'[' => depth += 1,
+            b']' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((open + 1, p));
+                }
+            }
+            _ => {}
+        }
+        p += 1;
+    }
+    None
+}
+
+/// Whether `route` sits under `prefix` at a segment boundary.
+///
+/// A plain prefix test would file `/remotes/wsl` under `/remote`: the two share
+/// their first seven characters, and one is a kernel family while the other is
+/// the host's relay surface. `route_proxy.rs` compares the same way for the same
+/// reason.
+fn under_prefix(route: &str, prefix: &str) -> bool {
+    route
+        .strip_prefix(prefix)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// Whether a shell port falls under any declared non-kernel prefix.
+fn outside_kernel(route: &str, prefixes: &[String]) -> bool {
+    prefixes.iter().any(|p| under_prefix(route, p))
+}
+
+/// The reverse direction's debt split by where the answer is supposed to live.
+struct AbsentSplit<'a> {
+    /// Shell ports the kernel's own router is expected to mount.
+    unmounted: Vec<&'a str>,
+    /// Shell ports a non-kernel component answers, so no mount is ever owed.
+    outside: Vec<&'a str>,
+}
+
+impl<'a> AbsentSplit<'a> {
+    fn new(absent: &BTreeSet<&'a str>, prefixes: &[String]) -> Self {
+        let (outside, unmounted): (Vec<&'a str>, Vec<&'a str>) = absent
+            .iter()
+            .copied()
+            .partition(|port| outside_kernel(port, prefixes));
+        AbsentSplit { unmounted, outside }
+    }
+}
+
+/// Live entries of one category that no baseline array carries: new debt.
+fn fresh_of<'a>(live: &[&'a str], recorded: &BTreeSet<String>) -> Vec<&'a str> {
+    live.iter()
+        .copied()
+        .filter(|port| !recorded.contains(*port))
+        .collect()
 }
 
 /// Inventory and reachability in one walk, so the two readings can never
@@ -890,14 +1020,12 @@ fn is_base_spelling(route: &str) -> bool {
 
 fn scan_frontend_calls(dir: &Path, out: &mut BTreeSet<String>) {
     for_each_port_module(dir, &mut |_, body| {
-        for arg in verb_call_args(body)
+        let scopes = Scopes::new(body);
+        for site in verb_call_args(body)
             .into_iter()
-            .chain(fetch_call_args(body))
+            .chain(request_call_args(body))
         {
-            let expr: Vec<char> = arg.chars().collect();
-            let mut raws = Vec::new();
-            path_candidates(&expr, &mut raws);
-            for raw in raws {
+            for raw in scopes.candidates(&site) {
                 let route = canonical(&raw);
                 if route != "/" && route.starts_with('/') && !is_base_spelling(&route) {
                     out.insert(route);
@@ -907,8 +1035,346 @@ fn scan_frontend_calls(dir: &Path, out: &mut BTreeSet<String>) {
     });
 }
 
-/// The first-argument text of every `this.<verb>(...)` call site in a body.
-fn verb_call_args(body: &str) -> Vec<String> {
+/// One request-target argument, kept with its position so an identifier
+/// argument can be traced to the binding that gave it its value.
+struct ArgSite {
+    /// Char offset of the argument's first byte in the module body.
+    at: usize,
+    text: String,
+}
+
+/// The lexical shape of one port module: which braces nest inside which, and
+/// what each `const`/`let` was assigned.
+struct Scopes {
+    chars: Vec<char>,
+    /// Brace regions with whether each opens a function body, plus the whole
+    /// file as the outermost region.
+    blocks: Vec<Block>,
+    bindings: Vec<Binding>,
+}
+
+/// One `{ … }` region and whether a parameter list precedes it, which is what
+/// makes it a scope a binding can hide behind.
+type Block = (usize, usize, bool);
+
+/// A `const`/`let` binding and the expression it was given.
+struct Binding {
+    name: String,
+    /// Char offset of the declarator keyword.
+    at: usize,
+    /// Char range of the right-hand side.
+    rhs: (usize, usize),
+}
+
+impl Scopes {
+    fn new(body: &str) -> Self {
+        let chars: Vec<char> = body.chars().collect();
+        let bindings = bindings(&chars);
+        let mut blocks = vec![(0usize, chars.len(), false)];
+        blocks.extend(brace_blocks(&chars));
+        Scopes {
+            chars,
+            blocks,
+            bindings,
+        }
+    }
+
+    /// The path spellings one argument can carry: its own text, and — when the
+    /// whole argument is one identifier — the text of the binding that binds it
+    /// in the function the call sits in.
+    fn candidates(&self, site: &ArgSite) -> Vec<String> {
+        let expr: Vec<char> = site.text.chars().collect();
+        let mut raws = Vec::new();
+        path_candidates(&expr, &mut raws);
+        let Some(binding) = self.binding_for(&expr, site.at) else {
+            return raws;
+        };
+        let rhs = &self.chars[binding.rhs.0..binding.rhs.1];
+        path_candidates(rhs, &mut raws);
+        raws
+    }
+
+    /// The nearest preceding binding of the argument's name inside the call's own
+    /// function body, or `None` unless the argument is exactly one identifier.
+    ///
+    /// The scope stops at a function boundary on purpose: a parameter may shadow
+    /// an outer constant of the same name, and an argument whose value arrives
+    /// from the caller names no path this module owns.
+    fn binding_for(&self, expr: &[char], at: usize) -> Option<&Binding> {
+        let name = identifier_text(expr)?;
+        let body = self
+            .blocks
+            .iter()
+            .filter(|b| b.2 && b.0 <= at && at < b.1)
+            .min_by_key(|b| b.1 - b.0);
+        let bound = match body {
+            Some((start, end, _)) => (*start, *end),
+            None => (0, self.chars.len()),
+        };
+        self.bindings
+            .iter()
+            .filter(|b| b.name == name && b.at < at && bound.0 <= b.at && b.at < bound.1)
+            .max_by_key(|b| b.at)
+    }
+}
+
+/// The whole argument as one identifier, rejecting a member or call expression:
+/// `path` resolves, `this.path` and `url()` name no binding.
+fn identifier_text(expr: &[char]) -> Option<String> {
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let text: String = expr.iter().filter(|c| !c.is_whitespace()).collect();
+    let mut chars = text.chars();
+    let first = chars.next()?;
+    if !text.chars().all(word) || first.is_ascii_digit() {
+        return None;
+    }
+    Some(text)
+}
+
+/// Every balanced `{ … }` region outside a literal or comment, marked with
+/// whether a parameter list or an arrow precedes it and makes it a function body.
+fn brace_blocks(chars: &[char]) -> Vec<Block> {
+    let mut stack: Vec<(usize, bool)> = Vec::new();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        match chars[i] {
+            '/' if chars.get(i + 1) == Some(&'/') => i = end_of_line(chars, i),
+            '/' if chars.get(i + 1) == Some(&'*') => i = end_of_block(chars, i),
+            '"' | '\'' | '`' => i = end_of_literal(chars, i) + 1,
+            '{' => {
+                stack.push((i, opens_body(chars, i)));
+                i += 1;
+            }
+            '}' => {
+                if let Some((open, is_fn)) = stack.pop() {
+                    out.push((open, i + 1, is_fn));
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    out
+}
+
+/// Whether the `{` at `open` starts a function body rather than a control-flow
+/// or data block. The header immediately before it must end in a parameter list
+/// or an arrow, with nothing but that header in between.
+fn opens_body(chars: &[char], open: usize) -> bool {
+    let mut p = open;
+    let mut paren = None;
+    while p > 0 {
+        p -= 1;
+        let c = chars[p];
+        if c.is_whitespace() {
+            continue;
+        }
+        if c == '>' && chars.get(p.wrapping_sub(1)) == Some(&'=') {
+            return true;
+        }
+        if c == ')' {
+            paren = Some(p);
+            break;
+        }
+        if matches!(c, '{' | '}' | ';') {
+            return false;
+        }
+    }
+    // A return-type annotation sits between the list and the brace, so the walk
+    // above crossing identifiers is expected; only a closer it reached counts.
+    let Some(head) = paren.and_then(|at| open_paren(chars, at)) else {
+        return false;
+    };
+    !is_control_head(chars, head)
+}
+
+/// The `(` matching the `)` at `close`.
+fn open_paren(chars: &[char], close: usize) -> Option<usize> {
+    let mut depth = 1isize;
+    let mut p = close;
+    while p > 0 {
+        p -= 1;
+        match chars[p] {
+            ')' => depth += 1,
+            '(' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(p);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// A `( … ) {` headed by one of these is a statement, not a callable, so its
+/// block is not a scope a caller's binding can hide behind.
+const CONTROL_HEADS: [&str; 5] = ["if", "for", "while", "switch", "catch"];
+
+/// Whether the `(` at `open` is preceded by a control-statement keyword.
+fn is_control_head(chars: &[char], open: usize) -> bool {
+    let mut p = open;
+    while p > 0 {
+        if !chars[p - 1].is_whitespace() {
+            break;
+        }
+        p -= 1;
+    }
+    let mut start = p;
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    while start > 0 && word(chars[start - 1]) {
+        start -= 1;
+    }
+    let head: String = chars[start..p].iter().collect();
+    CONTROL_HEADS.contains(&head.as_str())
+}
+
+/// Index of the newline ending the `//` comment at `open`.
+fn end_of_line(chars: &[char], open: usize) -> usize {
+    let mut p = open;
+    while p < chars.len() && chars[p] != '\n' {
+        p += 1;
+    }
+    p
+}
+
+/// Index after the `*/` closing the block comment at `open`, tracking nesting.
+fn end_of_block(chars: &[char], open: usize) -> usize {
+    let mut p = open + 2;
+    while p + 1 < chars.len() {
+        if chars[p] == '*' && chars[p + 1] == '/' {
+            return p + 2;
+        }
+        p += 1;
+    }
+    chars.len()
+}
+
+/// Steps one nesting level for a bracket character.
+fn depth_step(depth: &mut isize, c: char) {
+    match c {
+        '(' | '[' | '{' => *depth += 1,
+        ')' | ']' | '}' => *depth -= 1,
+        _ => {}
+    }
+}
+
+/// Every `const`/`let`/`var` binding in a body. Scanning resumes just after the
+/// declarator, so a binding nested inside an arrow body is still read.
+fn bindings(chars: &[char]) -> Vec<Binding> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let Some((_, after)) = keyword_at(chars, i) else {
+            i += 1;
+            continue;
+        };
+        if let Some((Some(name), rhs)) = initializer(chars, after) {
+            out.push(Binding { name, at: i, rhs });
+        }
+        i = after;
+    }
+    out
+}
+
+/// A standalone `const`/`let`/`var` at or after `from`, with the offset after it.
+fn keyword_at(chars: &[char], from: usize) -> Option<(&'static str, usize)> {
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    for want in ["const", "let", "var"] {
+        let w: Vec<char> = want.chars().collect();
+        if from + w.len() > chars.len() || chars[from..from + w.len()] != w[..] {
+            continue;
+        }
+        let head = from == 0 || !word(chars[from - 1]);
+        let tail = !chars.get(from + w.len()).is_some_and(|&c| word(c));
+        if head && tail {
+            return Some((want, from + w.len()));
+        }
+    }
+    None
+}
+
+/// The name and right-hand-side range of the declaration whose declarator ends
+/// at `from`, or `None` when no top-level `=` initialises it.
+fn initializer(chars: &[char], from: usize) -> Option<(Option<String>, (usize, usize))> {
+    let p = skip_ws(chars, from);
+    let (name, after_name) = ident_text(chars, p)?;
+    let mut depth = 0isize;
+    let mut q = after_name;
+    while q < chars.len() {
+        let c = chars[q];
+        if matches!(c, '"' | '\'' | '`') {
+            q = end_of_literal(chars, q) + 1;
+            continue;
+        }
+        depth_step(&mut depth, c);
+        if depth < 0 || matches!(c, ';' | '\n') {
+            return Some((None, (0, 0)));
+        }
+        if c == '=' && depth == 0 {
+            if chars.get(q + 1) == Some(&'=') || chars.get(q + 1) == Some(&'>') {
+                q += 2;
+                continue;
+            }
+            if chars
+                .get(q.wrapping_sub(1))
+                .is_some_and(|&c| "=<>!".contains(c))
+            {
+                q += 1;
+                continue;
+            }
+            return Some((Some(name), rhs_range(chars, q + 1)));
+        }
+        q += 1;
+    }
+    Some((None, (0, 0)))
+}
+
+/// The right-hand side opened at `from`: up to the first top-level terminator.
+fn rhs_range(chars: &[char], from: usize) -> (usize, usize) {
+    let mut start = from;
+    while matches!(chars.get(start), Some(&c) if c.is_whitespace()) {
+        start += 1;
+    }
+    let mut depth = 0isize;
+    let mut p = start;
+    while p < chars.len() {
+        let c = chars[p];
+        if matches!(c, '"' | '\'' | '`') {
+            p = end_of_literal(chars, p) + 1;
+            continue;
+        }
+        // A terminator at depth zero ends the statement; one inside a bracket
+        // — an object literal's `}` — is part of the value.
+        if depth == 0 && matches!(c, ';' | '\n' | '}') {
+            return (start, p);
+        }
+        depth_step(&mut depth, c);
+        if depth < 0 {
+            return (start, p);
+        }
+        p += 1;
+    }
+    (start, chars.len())
+}
+
+/// The identifier starting at `at`, with the offset after it.
+fn ident_text(chars: &[char], at: usize) -> Option<(String, usize)> {
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    if !chars.get(at).is_some_and(|&c| word(c)) {
+        return None;
+    }
+    let mut p = at;
+    while p < chars.len() && word(chars[p]) {
+        p += 1;
+    }
+    Some((chars[at..p].iter().collect(), p))
+}
+
+/// The first-argument text and offset of every `this.<verb>(...)` call site.
+fn verb_call_args(body: &str) -> Vec<ArgSite> {
     let chars: Vec<char> = body.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
@@ -945,38 +1411,56 @@ fn verb_call_args(body: &str) -> Vec<String> {
             i = j;
             continue;
         };
-        out.push(first_arg(&chars[k + 1..close]));
+        out.push(ArgSite {
+            at: k + 1,
+            text: first_arg(&chars[k + 1..close]),
+        });
         i = j;
     }
     out
 }
 
-/// The first-argument text of every global `fetch(...)` call site. The hub's own
-/// bootstrap paths (`hub.ts`, `sse_network.ts`, `sse.ts`) reach the loopback
-/// without an `SseHttp` verb, so a route driven only that way is invisible to
-/// `verb_call_args` — which is how `/studio/update-mode` stayed unmounted.
-/// A receiver-qualified `.fetch(` is another object's transport, not the global.
-fn fetch_call_args(body: &str) -> Vec<String> {
+/// Globals whose first argument is a request target. `fetch` is the plain call;
+/// `EventSource` opens a stream the same way and is spelled `new EventSource(…)`.
+const REQUEST_GLOBALS: [&str; 2] = ["fetch", "EventSource"];
+
+/// The first-argument text and offset of every global request-target call.
+/// The hub's bootstrap paths (`hub.ts`, `sse_network.ts`, `sse.ts`) and the
+/// terminal stream (`sse_terminal.ts`) reach the loopback without an `SseHttp`
+/// verb, so a route driven only that way is invisible to `verb_call_args` —
+/// which is how `/studio/update-mode` stayed unmounted. A receiver-qualified
+/// `.fetch(` is another object's transport, not the global.
+fn request_call_args(body: &str) -> Vec<ArgSite> {
     let chars: Vec<char> = body.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
-    while i + 5 < chars.len() {
-        let prev = if i == 0 { ' ' } else { chars[i - 1] };
-        let attached = prev.is_alphanumeric() || prev == '_' || prev == '.';
-        if attached || chars[i..i + 5] != ['f', 'e', 't', 'c', 'h'] {
+    while i < chars.len() {
+        let Some((name, after)) = ident_text(&chars, i) else {
             i += 1;
             continue;
+        };
+        if !REQUEST_GLOBALS.contains(&name.as_str()) {
+            i = after;
+            continue;
         }
-        let open = skip_ws(&chars, i + 5);
+        let prev = if i == 0 { ' ' } else { chars[i - 1] };
+        if prev.is_alphanumeric() || prev == '_' || prev == '$' || prev == '.' {
+            i = after;
+            continue;
+        }
+        let open = skip_ws(&chars, after);
         if chars.get(open) != Some(&'(') {
-            i += 5;
+            i = after;
             continue;
         }
         let Some(close) = match_paren(&chars, open) else {
             i = open;
             continue;
         };
-        out.push(first_arg(&chars[open + 1..close]));
+        out.push(ArgSite {
+            at: open + 1,
+            text: first_arg(&chars[open + 1..close]),
+        });
         i = close;
     }
     out
@@ -1193,6 +1677,54 @@ pub fn unmounted<'a>(host: &BTreeSet<String>, frontend: &'a BTreeSet<String>) ->
         .collect()
 }
 
+/// The baseline array holding shell ports no kernel router is expected to answer.
+const NON_KERNEL_KEY: &str = "non_kernel";
+
+/// The reverse direction read against both arrays the baseline keeps for it.
+///
+/// Splitting on the declared authority rather than on a path spelling is what
+/// gives the category its teeth: an entry may sit in one array or the other, so
+/// moving a port between categories without moving its row reports as new debt
+/// and as a finished gap at once.
+struct ReverseGaps<'a> {
+    fresh_unmounted: Vec<&'a str>,
+    fresh_outside: Vec<&'a str>,
+    slack: Vec<String>,
+}
+
+impl<'a> ReverseGaps<'a> {
+    fn new(
+        split: &AbsentSplit<'a>,
+        unmounted: &BTreeSet<String>,
+        outside: &BTreeSet<String>,
+    ) -> Self {
+        ReverseGaps {
+            fresh_unmounted: fresh_of(&split.unmounted, unmounted),
+            fresh_outside: fresh_of(&split.outside, outside),
+            slack: paid_debt(unmounted, split.unmounted.iter().copied())
+                .into_iter()
+                .chain(paid_debt(outside, split.outside.iter().copied()))
+                .collect(),
+        }
+    }
+
+    fn fresh(&self) -> usize {
+        self.fresh_unmounted.len() + self.fresh_outside.len()
+    }
+}
+
+/// Fail the command when the non-kernel authority cannot be read. With no
+/// declared list nothing may be excused a mount, so the gate reports the code
+/// rather than filing every host relay port as fresh kernel debt.
+fn report_prefix_authority(err: ScanError) -> ExitCode {
+    eprintln!(
+        "xtask ports: {} under {PREFIX_AUTHORITY}: without the declared `{PREFIX_MARKER}` list, \
+         no shell port can be judged outside the kernel, so the gate cannot answer",
+        err.code()
+    );
+    ExitCode::from(2)
+}
+
 fn load_baseline(root: &Path, key: &str) -> BTreeSet<String> {
     let Ok(text) = fs::read_to_string(root.join(BASELINE)) else {
         return BTreeSet::new();
@@ -1356,25 +1888,28 @@ pub fn run(args: &[String]) -> ExitCode {
         return ExitCode::from(2);
     }
     let host = scan.routes;
+    let prefixes = match non_kernel_prefixes(&root) {
+        Ok(prefixes) => prefixes,
+        Err(err) => return report_prefix_authority(err),
+    };
     let ports = frontend_ports(&root);
     let driven = driven_routes(&root);
     let current = undriven(&host, &driven);
     let baseline = load_baseline(&root, "undriven");
     let absent = unmounted(&host, &ports);
+    let split = AbsentSplit::new(&absent, &prefixes);
     let absent_baseline = load_baseline(&root, "unmounted");
+    let outside_baseline = load_baseline(&root, NON_KERNEL_KEY);
 
     if args.iter().any(|a| a == "--update") {
         let widen = args.iter().any(|a| a == "--allow-widen");
+        let gaps = ReverseGaps::new(&split, &absent_baseline, &outside_baseline);
         let added: Vec<&str> = current
             .iter()
             .copied()
             .filter(|r| !baseline.contains(*r))
-            .chain(
-                absent
-                    .iter()
-                    .copied()
-                    .filter(|p| !absent_baseline.contains(*p)),
-            )
+            .chain(gaps.fresh_unmounted.iter().copied())
+            .chain(gaps.fresh_outside.iter().copied())
             .collect();
         if !added.is_empty() && !widen {
             eprintln!(
@@ -1391,10 +1926,20 @@ pub fn run(args: &[String]) -> ExitCode {
         };
         let mut fresh: Vec<&str> = current.iter().copied().collect();
         fresh.sort_unstable();
-        let mut absent_list: Vec<&str> = absent.iter().copied().collect();
+        let mut absent_list: Vec<&str> = split.unmounted.clone();
         absent_list.sort_unstable();
+        let mut outside_list: Vec<&str> = split.outside.clone();
+        outside_list.sort_unstable();
+        if !text.contains(&format!("\"{NON_KERNEL_KEY}\"")) {
+            eprintln!(
+                "xtask ports: refusing to write {BASELINE}: it has no \"{NON_KERNEL_KEY}\" array, \
+                 so the ports answered outside the kernel would be recorded as kernel debt"
+            );
+            return ExitCode::from(2);
+        }
         let text = replace_array(&text, "undriven", &fresh);
         let text = replace_array(&text, "unmounted", &absent_list);
+        let text = replace_array(&text, NON_KERNEL_KEY, &outside_list);
         if !baseline_shape_ok(&text) {
             eprintln!("xtask ports: refusing to write {BASELINE}: the document is not JSON");
             return ExitCode::from(2);
@@ -1404,9 +1949,10 @@ pub fn run(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
         println!(
-            "xtask ports: recorded {} undriven, {} unmounted",
+            "xtask ports: recorded {} undriven, {} unmounted, {} outside the kernel",
             fresh.len(),
-            absent_list.len()
+            absent_list.len(),
+            outside_list.len()
         );
         return ExitCode::SUCCESS;
     }
@@ -1427,49 +1973,53 @@ pub fn run(args: &[String]) -> ExitCode {
         .filter(|route| !baseline.contains(*route))
         .collect();
     let slack = paid_debt(&baseline, current.iter().copied());
-    let fresh_absent: Vec<&str> = absent
-        .iter()
-        .copied()
-        .filter(|port| !absent_baseline.contains(*port))
-        .collect();
-    let slack_absent = paid_debt(&absent_baseline, absent.iter().copied());
+    let gaps = ReverseGaps::new(&split, &absent_baseline, &outside_baseline);
 
     if !fresh.is_empty() {
         for route in &fresh {
             eprintln!("xtask ports: host route {route} is not driven by the frontend");
         }
     }
-    if !fresh_absent.is_empty() {
-        for port in &fresh_absent {
-            eprintln!("xtask ports: shell port {port} is not mounted by the kernel");
-        }
+    for port in &gaps.fresh_unmounted {
+        eprintln!("xtask ports: shell port {port} is not mounted by the kernel");
     }
-    if !fresh.is_empty() || !fresh_absent.is_empty() {
+    for port in &gaps.fresh_outside {
+        eprintln!(
+            "xtask ports: shell port {port} sits under a prefix {PREFIX_AUTHORITY} declares \
+             non-kernel, so record it in the \"{NON_KERNEL_KEY}\" array, not as kernel debt"
+        );
+    }
+    if !fresh.is_empty() || gaps.fresh() > 0 {
         eprintln!(
             "xtask ports: FAILED ({} of {} host routes newly undriven, {} of {} shell ports \
-             newly unmounted); wire a caller or mount the route, or record the gap in {BASELINE}",
+             newly unmounted, {} of them outside the kernel); wire a caller or mount the route, \
+             or record the gap in {BASELINE}",
             fresh.len(),
             host.len(),
-            fresh_absent.len(),
-            ports.len()
+            gaps.fresh(),
+            ports.len(),
+            gaps.fresh_outside.len(),
         );
         return ExitCode::FAILURE;
     }
 
     // A finished gap stays in the baseline: silently trimming it is how the
     // next unmounted port hides inside a file that reads as reviewed debt.
-    if !slack.is_empty() || !slack_absent.is_empty() {
+    if !slack.is_empty() || !gaps.slack.is_empty() {
         eprintln!(
-            "xtask ports: FAILED ({} undriven and {} unmounted baseline entries no longer \
-             describe the tree)",
+            "xtask ports: FAILED ({} undriven and {} unmounted or non-kernel baseline entries no \
+             longer describe the tree)",
             slack.len(),
-            slack_absent.len()
+            gaps.slack.len()
         );
         for route in &slack {
             eprintln!("xtask ports: {BASELINE} lists finished gap {route}");
         }
-        for port in &slack_absent {
-            eprintln!("xtask ports: {BASELINE} lists finished gap {port}");
+        for port in &gaps.slack {
+            eprintln!(
+                "xtask ports: {BASELINE} lists finished gap {port}; a port the kernel now mounts \
+                 leaves the \"{NON_KERNEL_KEY}\" array the same way it leaves \"unmounted\""
+            );
         }
         eprintln!(
             "xtask ports: a gap whose consumer is gone is closed debt, not headroom; trim it or \
@@ -1482,13 +2032,14 @@ pub fn run(args: &[String]) -> ExitCode {
     let mounted = ports.len() - absent.len();
     println!(
         "xtask ports: OK ({} host routes, {} driven, {} baselined undriven; {} shell ports, \
-         {} mounted, {} baselined unmounted)",
+         {} mounted, {} unmounted, {} outside the kernel)",
         host.len(),
         driven,
         baseline.len(),
         ports.len(),
         mounted,
-        absent_baseline.len()
+        split.unmounted.len(),
+        split.outside.len()
     );
     ExitCode::SUCCESS
 }
@@ -1709,6 +2260,201 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// The shape `hub.ts:504` spells: the request target is built into a
+    /// variable, so no literal sits in `fetch`'s argument at all.
+    #[test]
+    fn a_path_held_in_a_variable_still_names_the_port() {
+        let dir = temp_fixture("bound-variable");
+        let host_dir = dir.join(HOST_DIR);
+        let fe_dir = dir.join(FRONTEND_DIR);
+        fs::create_dir_all(&host_dir).unwrap();
+        fs::create_dir_all(&fe_dir).unwrap();
+        fs::write(
+            host_dir.join("router.rs"),
+            "fn build() -> Router { Router::new() }\n",
+        )
+        .unwrap();
+        fs::write(
+            fe_dir.join("hub.ts"),
+            "  async remoteTree(host: string, window?: TreeWindow) {\n    \
+             const path = `/remotes/${encodeURIComponent(host)}/tree` + treeQuery(window);\n    \
+             const res = await fetch(path, { credentials: \"same-origin\" });\n    \
+             if (!res.ok) await SseHub.fail(path, res);\n  }\n",
+        )
+        .unwrap();
+
+        let ports = frontend_ports(&dir);
+        assert!(
+            ports.contains("/remotes/:param/tree"),
+            "a variable-bound fetch target was missed: {ports:?}"
+        );
+        assert!(
+            unmounted(&host_routes(&dir), &ports).contains("/remotes/:param/tree"),
+            "the shell's call is not owed a mount"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The shape `sse_terminal.ts:29` spells: an `EventSource` opens the stream
+    /// directly, so no verb or `fetch` ever names the path.
+    #[test]
+    fn an_event_source_target_names_the_port() {
+        let dir = temp_fixture("event-source");
+        let host_dir = dir.join(HOST_DIR);
+        let fe_dir = dir.join(FRONTEND_DIR);
+        fs::create_dir_all(&host_dir).unwrap();
+        fs::create_dir_all(&fe_dir).unwrap();
+        fs::write(
+            host_dir.join("router.rs"),
+            "fn build() -> Router { Router::new() }\n",
+        )
+        .unwrap();
+        fs::write(
+            fe_dir.join("sse_terminal.ts"),
+            "  streamTerminal(id: string): TerminalStream {\n    \
+             const source = new EventSource(`${this.base}/terminals/${encodeURIComponent(id)}/stream`, \
+             { withCredentials: true });\n    return { close: () => source.close() };\n  }\n",
+        )
+        .unwrap();
+
+        let ports = frontend_ports(&dir);
+        assert!(
+            ports.contains("/terminals/:param/stream"),
+            "an EventSource target was missed: {ports:?}"
+        );
+        // A stream factory hands the URL in; nothing in its body names a path.
+        assert!(
+            !ports.contains("/x"),
+            "a supplied url read as a port: {ports:?}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_supplied_url_is_not_read_as_a_port() {
+        // `livestream.ts` opens `new EventSource(url(), …)` with a caller's
+        // closure: the path belongs to every caller, not to this module.
+        let dir = temp_fixture("supplied-url");
+        fs::create_dir_all(dir.join(HOST_DIR)).unwrap();
+        fs::create_dir_all(dir.join(FRONTEND_DIR)).unwrap();
+        fs::write(
+            dir.join(FRONTEND_DIR).join("livestream.ts"),
+            "export function openLiveStream(url: () => string) {\n  \
+             const next = new EventSource(url(), { withCredentials: true });\n}\n",
+        )
+        .unwrap();
+
+        assert!(
+            frontend_ports(&dir).is_empty(),
+            "a call expression was read as a path: {:?}",
+            frontend_ports(&dir)
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_parameter_is_not_a_binding() {
+        // `SseHttp.get<T>(path: string)` forwards its argument to `fetch`; the
+        // verb's own callers name the paths. Resolving the parameter to an
+        // unrelated same-named constant would invent a port.
+        let dir = temp_fixture("parameter-not-binding");
+        fs::create_dir_all(dir.join(HOST_DIR)).unwrap();
+        let fe_dir = dir.join(FRONTEND_DIR);
+        fs::create_dir_all(&fe_dir).unwrap();
+        fs::write(
+            fe_dir.join("hub.ts"),
+            "const path = `/nowhere`;\nclass H {\n  \
+             private async get<T>(path: string): Promise<T> {\n    \
+             const res = await fetch(path, { credentials: \"same-origin\" });\n    \
+             return (await res.json()) as T;\n  }\n}\n",
+        )
+        .unwrap();
+
+        let ports = frontend_ports(&dir);
+        assert!(
+            !ports.contains("/nowhere"),
+            "a parameter bound to an out-of-scope constant: {ports:?}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_binding_does_not_cross_a_function_boundary() {
+        // The same name in two methods: each call answers its own body, and a
+        // call with no binding of that name inside it resolves to nothing.
+        let dir = temp_fixture("preceding-binding");
+        fs::create_dir_all(dir.join(HOST_DIR)).unwrap();
+        let fe_dir = dir.join(FRONTEND_DIR);
+        fs::create_dir_all(&fe_dir).unwrap();
+        fs::write(
+            fe_dir.join("hub.ts"),
+            "class H {\n  \
+             late() {\n    const target = `/late/call`;\n    return fetch(target, {});\n  }\n  \
+             other() { return fetch(target, {}); }\n}\n",
+        )
+        .unwrap();
+
+        let ports = frontend_ports(&dir);
+        assert!(
+            ports.contains("/late/call"),
+            "the owning body missed: {ports:?}"
+        );
+        assert_eq!(
+            ports.len(),
+            1,
+            "a sibling body borrowed the binding: {ports:?}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_nested_block_sees_its_own_functions_binding() {
+        // Resolution follows the braces: a call inside a conditional still
+        // belongs to the function that declared the path.
+        let dir = temp_fixture("nested-block");
+        fs::create_dir_all(dir.join(HOST_DIR)).unwrap();
+        let fe_dir = dir.join(FRONTEND_DIR);
+        fs::create_dir_all(&fe_dir).unwrap();
+        fs::write(
+            fe_dir.join("hub.ts"),
+            "async function f(ok: boolean) {\n  \
+             const p = `/branch/a`;\n  \
+             if (ok) { await fetch(p, {}); }\n}\n",
+        )
+        .unwrap();
+
+        let ports = frontend_ports(&dir);
+        assert!(
+            ports.contains("/branch/a"),
+            "a call nested in a block lost its function's binding: {ports:?}"
+        );
+        assert_eq!(ports.len(), 1, "an invented port: {ports:?}");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_variable_built_shell_calls_read_as_ports_on_the_real_tree() {
+        // Neither real path is a literal at its call site: `fetch` takes a
+        // `const`, `EventSource` takes a template. The set must be complete
+        // through both, or an owed mount reads as no port at all.
+        let root = repo_root();
+        let host = host_routes(&root);
+        let ports = frontend_ports(&root);
+        for path in ["/remotes/:param/tree", "/terminals/:param/stream"] {
+            assert!(ports.contains(path), "the shell's call is not read: {path}");
+            assert!(
+                unmounted(&host, &ports).contains(path),
+                "{path} is reported as mounted"
+            );
+        }
+    }
+
     #[test]
     fn the_object_literal_generic_surface_reads_as_unmounted() {
         // The blind spot these tests close was on the side the gate reports, so
@@ -1745,6 +2491,111 @@ mod tests {
                 && !undriven(&host, &ports).contains("/studio/update-mode"),
             "the mode route is reported as a gap"
         );
+    }
+
+    #[test]
+    fn the_non_kernel_prefixes_are_read_from_the_declaration() {
+        // The gate's third array is excused only by what the serve crate itself
+        // declares, so the reading is pinned to that constant's own contents.
+        let prefixes = non_kernel_prefixes(&repo_root()).expect("the serve crate declares them");
+        assert_eq!(prefixes, vec!["/rt", "/pair", "/remote"]);
+    }
+
+    #[test]
+    fn a_commented_or_empty_declaration_is_a_typed_scan_failure() {
+        // Masked bytes decide, so a commented-out copy cannot answer for the
+        // constant, and an empty list excuses nothing.
+        let dir = temp_fixture("prefix-authority");
+        let write = |body: &str| {
+            let path = dir.join(PREFIX_AUTHORITY);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, body).unwrap();
+        };
+        write("// const NON_KERNEL_PREFIXES: &[&str] = &[\"/fake\"];\n");
+        assert_eq!(
+            non_kernel_prefixes(&dir).err(),
+            Some(ScanError::MissingPrefixAuthority)
+        );
+        write("const NON_KERNEL_PREFIXES: &[&str] = &[];\n");
+        assert_eq!(
+            non_kernel_prefixes(&dir).err(),
+            Some(ScanError::MissingPrefixAuthority)
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_prefix_boundary_separates_remote_from_remotes() {
+        // `/remotes` shares seven characters with `/remote`: one is a kernel
+        // family whose missing mount is real debt, the other is the host relay
+        // surface the serve crate declares outside its own router.
+        assert!(under_prefix("/remote/relay", "/remote"));
+        assert!(under_prefix("/remote", "/remote"));
+        assert!(!under_prefix("/remotes/wsl", "/remote"));
+        assert!(!under_prefix("/remotes/:param/tree", "/remote"));
+        assert!(!under_prefix("/re", "/remote"));
+    }
+
+    #[test]
+    fn a_port_answered_outside_the_kernel_is_not_kernel_debt() {
+        let absent: BTreeSet<&str> = ["/remote/relay", "/remotes/wsl", "/terminals/:param/stream"]
+            .into_iter()
+            .collect();
+        let prefixes: Vec<String> = ["/rt", "/pair", "/remote"]
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect();
+        let split = AbsentSplit::new(&absent, &prefixes);
+        assert_eq!(split.outside, vec!["/remote/relay"]);
+        assert_eq!(
+            split.unmounted,
+            vec!["/remotes/wsl", "/terminals/:param/stream"]
+        );
+    }
+
+    #[test]
+    fn a_port_recorded_in_the_wrong_array_is_debt_and_a_finished_gap() {
+        // The category may not become where debt disappears: a relay port left in
+        // `unmounted` reports as new non-kernel debt and as a paid kernel row.
+        let absent: BTreeSet<&str> = ["/remote/relay"].into_iter().collect();
+        let prefixes: Vec<String> = ["/remote"].iter().map(|s| (*s).to_string()).collect();
+        let split = AbsentSplit::new(&absent, &prefixes);
+        let unmounted: BTreeSet<String> = ["/remote/relay"].into_iter().map(String::from).collect();
+        let outside: BTreeSet<String> = BTreeSet::new();
+        let gaps = ReverseGaps::new(&split, &unmounted, &outside);
+        assert_eq!(gaps.fresh_outside, vec!["/remote/relay"]);
+        assert!(gaps.fresh_unmounted.is_empty());
+        assert_eq!(gaps.slack, vec!["/remote/relay".to_string()]);
+        assert_eq!(gaps.fresh(), 1);
+    }
+
+    #[test]
+    fn the_relay_ports_are_declared_outside_the_kernel_on_the_real_tree() {
+        // Driven live and named outside the router by the serve crate itself, so
+        // they owe a declared category rather than a row of kernel debt.
+        // `/remotes/wsl` is the opposite case: Go answers it, this kernel does not.
+        let root = repo_root();
+        let prefixes = non_kernel_prefixes(&root).expect("the serve crate declares them");
+        let outside = load_baseline(&root, NON_KERNEL_KEY);
+        let unmounted = load_baseline(&root, "unmounted");
+        for port in [
+            "/remote/relay",
+            "/remote/relay/enable",
+            "/remote/relay/disable",
+            "/remote/relay/pair",
+        ] {
+            assert!(outside.contains(port), "{port} is not a declared row");
+            assert!(!unmounted.contains(port), "{port} is still kernel debt");
+            assert!(
+                outside_kernel(port, &prefixes),
+                "{port} is not under a declared prefix"
+            );
+        }
+        assert!(
+            unmounted.contains("/remotes/wsl"),
+            "genuine unimplemented work left the debt array"
+        );
+        assert!(!outside.contains("/remotes/wsl"));
     }
 
     #[test]
