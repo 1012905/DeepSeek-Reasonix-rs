@@ -185,9 +185,14 @@ every entry: a dependency is justified by the crate that pulls it in.
 - `reasonix-remote` exists as an empty crate with a declared surface. Until the
   dialer lands, nothing imports it, so the crate costs compile time only and the
   host book is still reachable without it.
-- The host book becomes writable: the schema gains `Serialize`, and the three
-  verbs that answer it stop refusing. The remaining remote verbs stay refused
-  until the transport that would back them exists.
+- The host book becomes writable. The schema stays `Deserialize`-only by
+  design: `render_remote_section` is the section's single byte-author and
+  `preserve::patch_user_config` diffs it, so a derived `Serialize` would be a
+  second writer beside the one that exists.
+- The verbs that answer the book stop refusing when a manager reads and writes
+  it through that writer. Until then HOST-072's unconfigured arm stays the
+  answer, and the remaining remote verbs stay refused until the transport that
+  would back them exists.
 - Any later decision to unify the RustCrypto lines — to drop the duplicate
   `digest`/`sha2`/`hmac` majors — must move `reasonix-serve`'s HMAC session
   signature and its tests with it, not just the version numbers.

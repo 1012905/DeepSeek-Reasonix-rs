@@ -42,6 +42,7 @@ The two shippable binaries are `reasonix` (`Core/apps/reasonix`) and
 | `Core/crates/provider` (`reasonix-provider`) | OpenAI-compatible client: request encoding, SSE decode, usage normalization, typed error classification. |
 | `Core/crates/tools` (`reasonix-tools`) | Tool ABI: `Tool` trait, capability traits, registry, typed refusal identities, built-in tools. |
 | `Core/crates/ext` (`reasonix-ext`) | MCP clients, plugins, skills, hooks, themes, Extension Protocol v2 surface. |
+| `Core/crates/remote` (`reasonix-remote`) | SSH transport for remote hosts: dial, authentication, jump chain, host-key trust (ADR 0006). Registered empty; the `[remote]` host book stays in `reasonix-config`. |
 | `Core/crates/agent` (`reasonix-agent`) | Turn spine, approval, seams, request composition, window projection and fold, cancellation, sink, stream. |
 | `Core/crates/session` (`reasonix-session`) | Hub read side and controller write side: workspaces, listings, turn control and steering, adjudication, memory. |
 | `Core/crates/tui` (`reasonix-tui`) | Terminal frontend. |

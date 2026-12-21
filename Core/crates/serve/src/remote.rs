@@ -28,9 +28,9 @@ use crate::refuse::{BODY_LIMIT, bad_body, no_remote};
 use crate::router::{RouterState, method_not_allowed_response};
 
 /// Go's `hostMux` remote family. `/remotes` carries both verbs because Go
-/// registers `GET` (`listRemoteHosts`) and `POST` (`saveRemoteHost`) there; the
-/// write arm is the refusal too, because this tree has no `[remote]` writer —
-/// `reasonix-config`'s schema is `Deserialize`-only.
+/// registers `GET` (`listRemoteHosts`) and `POST` (`saveRemoteHost`) there. The
+/// book is writable now (HOST-081) but no manager reads it here, so every arm
+/// still answers Go's unconfigured refusal.
 pub(crate) fn remote_routes() -> Router<RouterState> {
     Router::new()
         .route(
