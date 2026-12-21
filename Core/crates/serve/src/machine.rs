@@ -45,6 +45,12 @@ fn split(path: &str) -> (Option<String>, String) {
     }
 }
 
+/// The route the machine mux is asked for, so a guard mounted over the whole
+/// router judges the pane's own path, not the prefix spelling it rode in on.
+pub(crate) fn without_settings_prefix(path: &str) -> String {
+    split(path).1
+}
+
 /// A remote pane never owns this machine's settings (hub_settings.go).
 fn is_local(runtime: &RuntimeSummary) -> bool {
     runtime.host.trim().is_empty()
