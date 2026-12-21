@@ -373,6 +373,11 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         path: "/terminals/{terminal}/input",
     },
     CensusEntry {
+        family: "terminals",
+        methods: &["GET"],
+        path: "/terminals/{terminal}/stream",
+    },
+    CensusEntry {
         family: "providers",
         methods: &["GET"],
         path: "/providers/presets",
@@ -965,7 +970,7 @@ mod tests {
                 });
         counts.sort_by_key(|(family, _)| *family);
         // The matrix this wave freezes: twenty-five families, one hundred
-        // fifty-four mounted registrations, each number the sum of the vec
+        // fifty-five mounted registrations, each number the sum of the vec
         // below. New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -989,7 +994,7 @@ mod tests {
                 ("sessions", 1),
                 ("skills", 5),
                 ("status", 1),
-                ("terminals", 6),
+                ("terminals", 7),
                 ("tree", 12),
                 ("trust", 1),
                 ("update", 8),
@@ -1168,7 +1173,13 @@ mod tests {
                 Method::PATCH,
                 "/terminals/t1/resize",
             ),
-            ("terminals", terminals, Method::PUT, "/terminals/t1/restart"),
+            (
+                "terminals",
+                terminals.clone(),
+                Method::PUT,
+                "/terminals/t1/restart",
+            ),
+            ("terminals", terminals, Method::POST, "/terminals/t1/stream"),
         ];
 
         for (family, router, method, path) in cases {

@@ -132,6 +132,7 @@ mod tests {
         "/terminals/{terminal}/restart",
         "/terminals/{terminal}/resize",
         "/terminals/{terminal}/input",
+        "/terminals/{terminal}/stream",
         "/sessions",
         "/workspace-trust",
         "/submit",

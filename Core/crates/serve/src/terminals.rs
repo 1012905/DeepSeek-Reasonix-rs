@@ -8,14 +8,21 @@
 //! `port/sse_terminal.ts` are the shell-side oracle for these shapes.
 
 use std::collections::HashMap;
+use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
+use axum::body::Body;
 use axum::extract::{Path, Request, State};
-use axum::http::StatusCode;
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
+use axum::http::{HeaderValue, StatusCode};
 use axum::response::Response;
 use axum::routing::{delete, get, post};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use bytes::Bytes;
 use serde::Deserialize;
+use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::refuse::{self, Reason};
@@ -130,6 +137,10 @@ pub(crate) fn terminals_routes(pane: TerminalPane) -> Router {
         .route(
             "/terminals/{terminal}/input",
             post(terminal_input).fallback(wrong_method),
+        )
+        .route(
+            "/terminals/{terminal}/stream",
+            get(terminal_stream).fallback(wrong_method),
         )
         .with_state(pane)
 }
@@ -324,6 +335,94 @@ async fn terminal_input(
         Ok(()) => write_json(&serde_json::json!({ "ok": true })),
         Err(err) => terminal_refusal(err),
     }
+}
+
+/// The wire frame the shell reads (`port/terminal.ts`): `kind` replay | out |
+/// exit, `data` base64 so bytes that are not text cross intact, and the exit
+/// code on the final frame.
+#[derive(Serialize)]
+struct TerminalFrame<'a> {
+    kind: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    data: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<i32>,
+}
+
+/// Go's `data: %s\n\n` framing (terminals.go:216).
+fn sse_frame(body: &[u8]) -> Bytes {
+    let mut out = Vec::with_capacity(body.len() + 8);
+    out.extend_from_slice(b"data: ");
+    out.extend_from_slice(body);
+    out.extend_from_slice(b"\n\n");
+    Bytes::from(out)
+}
+
+/// Go `terminalStream` (terminals.go:184-228): what the shell held, then what
+/// it writes, ending with the exit code. The seam's receiver blocks, so the
+/// pump runs on a blocking thread and pushes into the async body; a failed
+/// send is the client leaving, which cancels the subscription on the way out.
+/// Go's `http.Flusher` arm has no counterpart: an axum body always streams.
+async fn terminal_stream(
+    State(pane): State<TerminalPane>,
+    Path(path): Path<TerminalPath>,
+) -> Response {
+    let session = match pane.registry.pane(&pane.pane).get(&path.terminal) {
+        Ok(session) => session,
+        Err(err) => return terminal_refusal(err),
+    };
+    let subscription = session.subscribe();
+    let done = session.done_watch();
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, Infallible>>(16);
+    tokio::task::spawn_blocking(move || {
+        let push = |frame: TerminalFrame| -> bool {
+            match serde_json::to_vec(&frame) {
+                Ok(body) => tx.blocking_send(Ok(sse_frame(&body))).is_ok(),
+                Err(_) => false,
+            }
+        };
+        let replay = TerminalFrame {
+            kind: "replay",
+            data: Some(BASE64.encode(&subscription.replay)),
+            code: None,
+        };
+        if !push(replay) {
+            return;
+        }
+        loop {
+            match subscription.output.recv() {
+                Ok(chunk) => {
+                    let frame = TerminalFrame {
+                        kind: "out",
+                        data: Some(BASE64.encode(&chunk)),
+                        code: None,
+                    };
+                    if !push(frame) {
+                        return;
+                    }
+                }
+                Err(_) => {
+                    // The terminal ended: the exit code rides the latch, the
+                    // way Go waits on `sess.Done()` before sending it.
+                    done.wait();
+                    let frame = TerminalFrame {
+                        kind: "exit",
+                        data: None,
+                        code: session.info().exit_code,
+                    };
+                    let _ = push(frame);
+                    return;
+                }
+            }
+        }
+    });
+    let mut response = Response::new(Body::from_stream(
+        tokio_stream::wrappers::ReceiverStream::new(rx),
+    ));
+    let headers = response.headers_mut();
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    response
 }
 
 #[cfg(test)]

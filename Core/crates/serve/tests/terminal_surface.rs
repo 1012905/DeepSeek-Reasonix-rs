@@ -48,6 +48,7 @@ struct FakePty {
     sizes: Mutex<Vec<(u16, u16)>>,
     pending: Mutex<std::collections::VecDeque<u8>>,
     closing: std::sync::atomic::AtomicBool,
+    killed: std::sync::atomic::AtomicBool,
 }
 
 impl FakePty {
@@ -63,7 +64,26 @@ impl FakePty {
             sizes: Mutex::new(Vec::new()),
             pending: Mutex::new(std::collections::VecDeque::new()),
             closing: std::sync::atomic::AtomicBool::new(false),
+            killed: std::sync::atomic::AtomicBool::new(false),
         })
+    }
+
+    /// The shell prints this.
+    fn feed(&self, chunk: &[u8]) {
+        if let Some(tx) = self.out_tx.lock().expect("fake mutex").as_ref() {
+            let _ = tx.send(chunk.to_vec());
+        }
+    }
+
+    /// The shell ends with this code.
+    fn exit(&self, code: i32) {
+        if let Some(tx) = self.exit_tx.lock().expect("fake mutex").take() {
+            let _ = tx.send(code);
+        }
+    }
+
+    fn is_killed(&self) -> bool {
+        self.killed.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     fn written(&self) -> Vec<u8> {
@@ -145,6 +165,7 @@ impl Pty for FakePty {
     }
 
     fn kill(&self) -> std::io::Result<()> {
+        self.killed.store(true, std::sync::atomic::Ordering::SeqCst);
         if let Some(tx) = self.exit_tx.lock().expect("fake mutex").take() {
             let _ = tx.send(130);
         }
@@ -183,6 +204,11 @@ impl FakeLauncher {
 
     fn count(&self) -> usize {
         self.spawned.lock().expect("fake mutex").len()
+    }
+
+    /// Every shell this launcher handed out, in spawn order.
+    fn ptys(&self) -> Vec<Arc<FakePty>> {
+        self.spawned.lock().expect("fake mutex").clone()
     }
 
     fn last(&self) -> Arc<FakePty> {
@@ -704,4 +730,111 @@ async fn a_known_terminal_resizes_restarts_and_closes() {
     let (status, _, json) = send(&surface.app, Method::GET, "/rt/r1/terminals", "", false).await;
     assert_eq!(status, StatusCode::OK, "{json}");
     assert_eq!(json.as_array().expect("a terminal list").len(), 0, "{json}");
+}
+
+/// Go's round-trip stream leg: the SSE frames carry what the shell wrote —
+/// before and after the subscription — as base64, and the last frame is the
+/// exit code.
+#[tokio::test]
+async fn the_stream_replays_then_carries_output_and_ends_with_the_exit_code() {
+    use base64::Engine as _;
+    let launcher = FakeLauncher::new();
+    let surface = surface_with("terminals-stream", Some(launcher.clone()));
+    let (status, _, json) = send(&surface.app, Method::POST, "/rt/r1/terminals", "{}", false).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    let id = json["id"].as_str().expect("an id").to_owned();
+
+    launcher.last().feed(b"served-probe\r\n");
+    let response = surface
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/rt/r1/terminals/{id}/stream"))
+                .header(COOKIE, format!("{TOKEN_COOKIE}=tkn"))
+                .body(Body::empty())
+                .expect("static request"),
+        )
+        .await
+        .expect("stream call");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()["content-type"],
+        "text/event-stream",
+        "the shell reads SSE"
+    );
+    // The subscription registered before the response resolved, so the
+    // chunk below reaches it live; the exit ends the stream.
+    launcher.last().feed(b"second-marker\r\n");
+    launcher.last().exit(0);
+
+    let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .expect("the stream ends at the exit");
+    let text = String::from_utf8_lossy(&body);
+    let mut out = Vec::new();
+    let mut last: Option<(String, Option<i32>)> = None;
+    for line in text.lines() {
+        let Some(data) = line.strip_prefix("data: ") else {
+            continue;
+        };
+        let frame: serde_json::Value = serde_json::from_str(data).expect("frame json");
+        if let Some(encoded) = frame["data"].as_str() {
+            out.extend(
+                base64::engine::general_purpose::STANDARD
+                    .decode(encoded)
+                    .expect("frame payload is base64"),
+            );
+        }
+        last = Some((
+            frame["kind"].as_str().expect("a kind").to_owned(),
+            frame["code"].as_i64().map(|code| code as i32),
+        ));
+    }
+    let out = String::from_utf8_lossy(&out).into_owned();
+    assert!(out.contains("served-probe"), "{text}");
+    assert!(out.contains("second-marker"), "{text}");
+    let (kind, code) = last.expect("frames were read");
+    assert_eq!(kind, "exit", "the stream ends with the exit frame: {text}");
+    assert_eq!(code, Some(0), "{text}");
+}
+
+/// An unknown id refuses before any stream header.
+#[tokio::test]
+async fn an_unknown_terminal_stream_is_refused_by_code() {
+    let surface = surface_with("terminals-stream-404", Some(FakeLauncher::new()));
+    let (status, _, json) = send(
+        &surface.app,
+        Method::GET,
+        "/rt/r1/terminals/nope/stream",
+        "",
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{json}");
+    assert_eq!(json["code"], "terminal.not_found", "{json}");
+}
+
+/// Go `hub_close.go:29`: a local pane's shells die when its runtime closes.
+#[tokio::test]
+async fn closing_the_runtime_kills_its_shells() {
+    let launcher = FakeLauncher::new();
+    let surface = surface_with("terminals-teardown", Some(launcher.clone()));
+    for _ in 0..2 {
+        let (status, _, json) =
+            send(&surface.app, Method::POST, "/rt/r1/terminals", "{}", false).await;
+        assert_eq!(status, StatusCode::OK, "{json}");
+    }
+    assert_eq!(launcher.count(), 2);
+    assert!(
+        launcher.ptys().iter().all(|pty| !pty.is_killed()),
+        "open shells run"
+    );
+    let (status, _, json) = send(&surface.app, Method::POST, "/runtimes/r1/close", "", false).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{json}");
+    assert!(
+        launcher.ptys().iter().all(|pty| pty.is_killed()),
+        "the pane's shells died with its runtime"
+    );
 }
