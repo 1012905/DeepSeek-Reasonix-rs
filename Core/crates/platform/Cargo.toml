@@ -8,11 +8,15 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# The terminal seam's production backend (platform::terminal).
+portable-pty = { workspace = true }
 # The repair journal reuses the cross-process lock and the atomic publisher
 # rather than carrying a second implementation of either; sha2 hashes the node
 # state identity the plan verifies.
 reasonix-core = { workspace = true }
 chrono = { workspace = true }
+# Terminal session ids are random bytes, hex (terminal/manager.rs).
+getrandom = { workspace = true }
 # The crash-report scrubber projects emails and absolute source paths.
 regex = { workspace = true }
 serde = { workspace = true }
