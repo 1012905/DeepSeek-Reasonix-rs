@@ -46,3 +46,91 @@ pub enum ResolveError {
         source: Box<ResolveError>,
     },
 }
+
+/// One OpenSSH known_hosts record that conflicts with a presented key. Kept
+/// structured so a desktop client can hide machine-local paths from the primary
+/// message and still show the exact record in a security-details view.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KnownHostLocation {
+    pub filename: String,
+    pub line: usize,
+}
+
+impl std::fmt::Display for KnownHostLocation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}:{}", self.filename, self.line)
+    }
+}
+
+/// A presented key contradicts a record already on file: hard fail, never
+/// promptable. Classification is by variant, never by matching the message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostKeyMismatch {
+    pub host: String,
+    pub presented_fingerprint: String,
+    pub locations: Vec<KnownHostLocation>,
+}
+
+impl std::fmt::Display for HostKeyMismatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "remote: host key mismatch for {}: presented {}; known_hosts records a different key",
+            self.host, self.presented_fingerprint
+        )?;
+        for location in &self.locations {
+            write!(f, " ({location})")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for HostKeyMismatch {}
+
+/// An unknown key nobody could accept, or one the user declined.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostKeyRejected {
+    pub host: String,
+    pub detail: Option<String>,
+}
+
+impl std::fmt::Display for HostKeyRejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "remote: host key rejected for {}", self.host)?;
+        if let Some(detail) = &self.detail {
+            write!(f, ": {detail}")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for HostKeyRejected {}
+
+/// Why a host key was not accepted. The mismatch, rejected and revoked variants
+/// are the identities a caller tells apart; load, append and prompt are the
+/// operational families behind them.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum HostKeyError {
+    #[error(transparent)]
+    Mismatch(#[from] HostKeyMismatch),
+    #[error(transparent)]
+    Rejected(#[from] HostKeyRejected),
+    #[error("remote: host key for {host} is revoked{}", list_locations(.locations))]
+    Revoked {
+        host: String,
+        locations: Vec<KnownHostLocation>,
+    },
+    #[error("remote: host key prompt failed for {host}: {message}")]
+    Prompt { host: String, message: String },
+    #[error("load known_hosts: {message}")]
+    Load { message: String },
+    #[error("known_hosts append failed: {message}")]
+    Append { message: String },
+}
+
+fn list_locations(locations: &[KnownHostLocation]) -> String {
+    locations
+        .iter()
+        .map(|location| format!(" ({location})"))
+        .collect()
+}

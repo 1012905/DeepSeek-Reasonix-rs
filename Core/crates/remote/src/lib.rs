@@ -10,5 +10,7 @@
 
 pub mod error;
 pub mod host;
+pub mod knownhosts;
+pub mod knownhosts_managed;
 pub mod sshconfig;
 pub mod target;

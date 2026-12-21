@@ -480,7 +480,7 @@ pub(crate) fn expand_home(path: &str, home: &Path) -> String {
     }
 }
 
-fn home_dir() -> Option<PathBuf> {
+pub(crate) fn home_dir() -> Option<PathBuf> {
     std::env::home_dir()
 }
 

@@ -406,6 +406,18 @@ pub fn locks_dir() -> PathBuf {
     RootEnv::process().dir(RootId::Locks)
 }
 
+/// Go `config.RemoteStateDir()`: the remote book's directory under the home
+/// root (not the state root, matching the Go paths).
+pub fn remote_state_dir() -> PathBuf {
+    reasonix_home_dir().join("remote")
+}
+
+/// Go `config.RemoteKnownHostsPath()`: the Reasonix-managed known_hosts file
+/// the SSH host-key policy appends first-seen keys to.
+pub fn remote_known_hosts_path() -> PathBuf {
+    remote_state_dir().join("known_hosts")
+}
+
 /// The delivery worktree root.
 pub fn delivery_worktree_dir() -> PathBuf {
     RootEnv::process().delivery_worktree_dir()

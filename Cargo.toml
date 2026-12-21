@@ -91,6 +91,8 @@ cap-std = "=4.0.3"
 # is the last line on getrandom 0.3, the workspace pin.
 bcrypt = "0.17"
 hmac = "0.12"
+# HMAC-SHA1 over |1|salt|hash hashed known_hosts entries (OpenSSH format).
+sha1 = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_ignored = "0.1"
 serde_json = { version = "1", features = ["raw_value"] }
