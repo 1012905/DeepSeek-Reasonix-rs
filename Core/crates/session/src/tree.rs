@@ -64,14 +64,9 @@ impl TreeInputs {
 }
 
 /// Go serve `projectRoot`: a managed worktree checkout maps back to its
-/// source project. The worktree machine is not migrated, so the deep
-/// gitdir mapping cannot resolve here — a checkout stays its own root,
-/// which is the identity this build can ever list.
+/// source project through the worktree machine's gitdir identity.
 pub fn project_root(root: &str, managed_root: &str) -> String {
-    if !is_managed_path(root, managed_root) {
-        return root.to_string();
-    }
-    root.to_string()
+    reasonix_platform::worktree::project_root(root, managed_root)
 }
 
 /// Go serve `projectIdentity`: the canonical session-path key of a
@@ -80,26 +75,9 @@ pub fn project_identity(root: &str, managed_root: &str) -> String {
     canonical_session_path(&project_root(root, managed_root))
 }
 
-/// Go `worktree.IsManagedPath`: whether `path` belongs to Reasonix's
-/// durable worktree storage. Lexical UI identity, not an authorization
-/// boundary; case-sensitive exactly as the Go check is.
+/// Go `worktree.IsManagedPath`, owned by the platform machine.
 pub fn is_managed_path(path: &str, managed_root: &str) -> bool {
-    let path = path.trim();
-    let managed_root = managed_root.trim();
-    if path.is_empty() || managed_root.is_empty() {
-        return false;
-    }
-    let Ok(abs_path) = std::path::absolute(path) else {
-        return false;
-    };
-    let Ok(abs_managed) = std::path::absolute(managed_root) else {
-        return false;
-    };
-    let Ok(rel) = abs_path.strip_prefix(&abs_managed) else {
-        return false;
-    };
-    // The storage root itself is not one of its managed checkouts.
-    !rel.as_os_str().is_empty()
+    reasonix_platform::worktree::is_managed_path(path, managed_root)
 }
 
 /// Go serve `groupWorkspaces`: fold every candidate folder into sidebar

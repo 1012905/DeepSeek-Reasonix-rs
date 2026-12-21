@@ -375,7 +375,7 @@ fn within(root: &str, dir: &str) -> bool {
     text.is_empty() || (text != ".." && !text.starts_with("../") && !text.starts_with("..\\"))
 }
 
-pub(crate) fn real_path(path: &str) -> Option<PathBuf> {
+pub fn real_path(path: &str) -> Option<PathBuf> {
     let cleaned = clean(Path::new(path));
     std::fs::canonicalize(&cleaned)
         .map(|real| clean(&strip_verbatim(&real)))

@@ -38,7 +38,7 @@ pub use drivers::{
     overrides_for, repository_programs,
 };
 pub use env::{env_keeps, first_line, git_env, storage_override};
-pub use repo::{Absence, GIT_READ_TIMEOUT, GitError, Repo, absence_of, absolute};
+pub use repo::{Absence, GIT_READ_TIMEOUT, GitError, Repo, absence_of, absolute, real_path};
 pub use run::{
     GIT_PROGRAM, SpawnError, Spawned, git_available, run_git, spawn, unavailable_probe_timeout,
 };
