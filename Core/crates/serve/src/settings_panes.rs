@@ -633,18 +633,16 @@ async fn save_tool_disabled(State(state): State<RouterState>, request: Request) 
     }
     // A tool a host feature needs stays: 409 with the feature's own id
     // (tool_settings.go:37-40), read from the tool's declaration, not a list.
-    if disabled {
-        if let Some(by) = reasonix_tools::builtin_host_required_by(name) {
-            return refuse_response(
-                StatusCode::CONFLICT,
-                &Reason::new(
-                    refuse::TOOLS_HOST_REQUIRED,
-                    "this tool is needed by another feature",
-                )
-                .with_param("tool", name)
-                .with_param("by", by.as_str()),
-            );
-        }
+    if disabled && let Some(by) = reasonix_tools::builtin_host_required_by(name) {
+        return refuse_response(
+            StatusCode::CONFLICT,
+            &Reason::new(
+                refuse::TOOLS_HOST_REQUIRED,
+                "this tool is needed by another feature",
+            )
+            .with_param("tool", name)
+            .with_param("by", by.as_str()),
+        );
     }
     let (path, binding) = state.appearance.config_target();
     let _guard = state.appearance.write_lock();
