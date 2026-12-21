@@ -1359,6 +1359,10 @@ dependencies = [
 [[package]]
 name = "reasonix-remote"
 version = "1.0.0-alpha.8"
+dependencies = [
+ "reasonix-config",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "reasonix-rs"
