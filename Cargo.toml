@@ -91,6 +91,8 @@ cap-std = "=4.0.3"
 # is the last line on getrandom 0.3, the workspace pin.
 bcrypt = "0.17"
 hmac = "0.12"
+# HMAC-SHA1 over |1|salt|hash hashed known_hosts entries (OpenSSH format).
+sha1 = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_ignored = "0.1"
 serde_json = { version = "1", features = ["raw_value"] }
@@ -101,6 +103,14 @@ sha2 = "0.10"
 ring = "0.17.14"
 # Test-only: temporary directories for state/contract integration tests
 tempfile = "3"
+# The SSH transport (ADR 0006). Defaults are off because russh's defaults
+# select aws-lc-rs, which pulls cmake and pkg-config into every triple; this
+# set's crypto is the ring already in the graph.
+russh = { version = "0.66", default-features = false, features = [
+    "ring", "flate2", "cipher-aes-cbc", "cipher-aes-ctr",
+    "cipher-aes-gcm", "kex-dh", "kex-ecdh", "key-ecdsa", "key-rsa",
+    "key-encryption",
+] }
 thiserror = "2"
 tracing = "0.1"
 unicode-general-category = "0.6"
