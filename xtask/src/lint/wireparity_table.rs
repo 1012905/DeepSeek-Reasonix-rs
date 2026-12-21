@@ -1669,6 +1669,106 @@ pub(crate) const READY: &[ReadyPair] = &[
         reason: "the backup the repair kept and the problem that is left",
         fields: None,
     },
+    // The window/desktop config panes (HOST-088). The kernel views are the
+    // `*View` structs in window_panes.rs; the shell mirrors in port.ts and
+    // boundary.ts already declared every field the views answer.
+    ReadyPair {
+        go_file: "internal/frontend/serve/tray.go",
+        go_type: "TrayPrefs",
+        ts_file: PORT,
+        ts_type: "TrayPrefs",
+        rust_file: "Core/crates/serve/src/window_panes.rs",
+        rust_type: "TrayPrefsView",
+        reason: "the tray pane's three keys, `live` the launch's own answer",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/frontend/serve/notifications.go",
+        go_type: "NotifyPrefs",
+        ts_file: PORT,
+        ts_type: "NotifyPrefs",
+        rust_file: "Core/crates/serve/src/window_panes.rs",
+        rust_type: "NotifyPrefsView",
+        reason: "the notification pane's seven switches and the phone half",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/frontend/serve/notifications.go",
+        go_type: "PhoneNotifyPrefs",
+        ts_file: PORT,
+        ts_type: "PhoneNotifyPrefs",
+        rust_file: "Core/crates/serve/src/window_panes.rs",
+        rust_type: "PhoneNotifyPrefsView",
+        reason: "the phone half's four keys",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/session/control/observability_settings.go",
+        go_type: "ObservabilitySettings",
+        ts_file: BOUNDARY,
+        ts_type: "ObservabilitySettings",
+        rust_file: "Core/crates/serve/src/window_panes.rs",
+        rust_type: "ObservabilitySettingsView",
+        reason: "the trace-export pane's eight keys, `headerEnvSet` computed",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/session/control/mods.go",
+        go_type: "ModsSettings",
+        ts_file: BOUNDARY,
+        ts_type: "ModsSettings",
+        rust_file: "Core/crates/serve/src/window_panes.rs",
+        rust_type: "ModsSettingsView",
+        reason: "the mods pane's five keys, `available` false until a runner exists",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/session/control/web_access_settings.go",
+        go_type: "WebAccessSettings",
+        ts_file: BOUNDARY,
+        ts_type: "WebAccessSettings",
+        rust_file: "Core/crates/serve/src/window_panes.rs",
+        rust_type: "WebAccessView",
+        reason: "the web-access pane's eleven keys, the catalogues computed",
+        fields: None,
+    },
+    // The two POST bodies are `Partial<Pick<...>>` aliases on the shell side,
+    // which the parser cannot read through, so each pair names the parent
+    // interface with the patchable subset declared; the view answers every
+    // parent name and the route's body struct decodes the subset.
+    ReadyPair {
+        go_file: "internal/session/control/observability_settings.go",
+        go_type: "ObservabilityPatch",
+        ts_file: BOUNDARY,
+        ts_type: "ObservabilitySettings",
+        rust_file: "Core/crates/serve/src/window_panes.rs",
+        rust_type: "ObservabilitySettingsView",
+        reason: "the POST body: the parent's five patchable names",
+        fields: Some(&[
+            "enabled",
+            "endpoint",
+            "headerName",
+            "headerEnv",
+            "serviceName",
+        ]),
+    },
+    ReadyPair {
+        go_file: "internal/session/control/web_access_settings.go",
+        go_type: "WebAccessPatch",
+        ts_file: BOUNDARY,
+        ts_type: "WebAccessSettings",
+        rust_file: "Core/crates/serve/src/window_panes.rs",
+        rust_type: "WebAccessView",
+        reason: "the POST body: the parent's six patchable names",
+        fields: Some(&[
+            "search_backends",
+            "searxng_url",
+            "search_paid_allowed",
+            "fetch_backends",
+            "fetch_paid_allowed",
+            "video_url_passthrough",
+        ]),
+    },
 ];
 
 pub(crate) fn ready_count() -> usize {
@@ -1990,12 +2090,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_type: "ModRuntime",
     },
     PendingRow {
-        go_file: "internal/session/control/mods.go",
-        go_type: "ModsSettings",
-        ts_file: BOUNDARY,
-        ts_type: "ModsSettings",
-    },
-    PendingRow {
         go_file: "internal/ext/modpreview/types.go",
         go_type: "Preview",
         ts_file: PLUGIN,
@@ -2042,12 +2136,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "ModelModeView",
         ts_file: MODEL,
         ts_type: "ModelMode",
-    },
-    PendingRow {
-        go_file: "internal/session/control/observability_settings.go",
-        go_type: "ObservabilitySettings",
-        ts_file: BOUNDARY,
-        ts_type: "ObservabilitySettings",
     },
     PendingRow {
         go_file: "internal/session/control/schedules.go",
@@ -2108,18 +2196,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "ScheduleResultView",
         ts_file: SCHEDULE,
         ts_type: "ScheduleResultView",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/notifications.go",
-        go_type: "NotifyPrefs",
-        ts_file: PORT,
-        ts_type: "NotifyPrefs",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/notifications.go",
-        go_type: "PhoneNotifyPrefs",
-        ts_file: PORT,
-        ts_type: "PhoneNotifyPrefs",
     },
     PendingRow {
         go_file: "internal/frontend/serve/hub_remote.go",
@@ -2490,12 +2566,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_type: "PeerThread",
     },
     PendingRow {
-        go_file: "internal/session/control/web_access_settings.go",
-        go_type: "WebAccessSettings",
-        ts_file: BOUNDARY,
-        ts_type: "WebAccessSettings",
-    },
-    PendingRow {
         go_file: "internal/tools/websearch/searxng_probe.go",
         go_type: "SearxngProbe",
         ts_file: BOUNDARY,
@@ -2638,12 +2708,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "InvocationRequest",
         ts_file: PORT,
         ts_type: "InvocationRequest",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/tray.go",
-        go_type: "TrayPrefs",
-        ts_file: PORT,
-        ts_type: "TrayPrefs",
     },
     // tail: provider
     PendingRow {
