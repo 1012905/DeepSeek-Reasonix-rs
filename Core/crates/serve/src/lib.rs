@@ -54,6 +54,7 @@ pub mod sink;
 pub(crate) mod skill_routes;
 pub mod status;
 pub mod studio_logs;
+pub(crate) mod terminals;
 pub mod themes;
 pub mod trust_routes;
 pub mod updater;

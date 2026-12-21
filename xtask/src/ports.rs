@@ -2442,17 +2442,22 @@ mod tests {
     fn the_variable_built_shell_calls_read_as_ports_on_the_real_tree() {
         // Neither real path is a literal at its call site: `fetch` takes a
         // `const`, `EventSource` takes a template. The set must be complete
-        // through both, or an owed mount reads as no port at all.
+        // through both; the remotes tree mount stays owed, the terminals stream one is covered.
         let root = repo_root();
         let host = host_routes(&root);
         let ports = frontend_ports(&root);
         for path in ["/remotes/:param/tree", "/terminals/:param/stream"] {
             assert!(ports.contains(path), "the shell's call is not read: {path}");
-            assert!(
-                unmounted(&host, &ports).contains(path),
-                "{path} is reported as mounted"
-            );
         }
+        let gaps = unmounted(&host, &ports);
+        assert!(
+            gaps.contains("/remotes/:param/tree"),
+            "/remotes/:param/tree is reported as mounted"
+        );
+        assert!(
+            !gaps.contains("/terminals/:param/stream"),
+            "/terminals/:param/stream is reported as unmounted"
+        );
     }
 
     #[test]

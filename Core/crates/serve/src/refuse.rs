@@ -338,6 +338,15 @@ pub const PRESET_WORKSPACE_BOUND: &str = "agent_composition.workspace_bound";
 pub const PRESET_NOT_FOUND: &str = "agent_composition.not_found";
 pub const PRESET_READ_ONLY: &str = "agent_composition.read_only";
 
+/// The terminals family (terminals.go:15-22): the producer codes the platform
+/// seam hands over, with the statuses `refuseTerminal` gives each.
+pub const TERMINAL_NOT_FOUND: &str = "terminal.not_found";
+pub const TERMINAL_SHELL_MISSING: &str = "terminal.shell_missing";
+pub const TERMINAL_START_FAILED: &str = "terminal.start_failed";
+pub const TERMINAL_UNSUPPORTED: &str = "terminal.unsupported";
+pub const TERMINAL_EXITED: &str = "terminal.exited";
+pub const TERMINAL_LIMIT: &str = "terminal.limit";
+
 /// `decodeBody` caps bodies at 64KiB (refuse_common.go:94) with real
 /// truncation semantics: the stream is read up to the cap and anything past
 /// it refuses, whatever Content-Length claimed.

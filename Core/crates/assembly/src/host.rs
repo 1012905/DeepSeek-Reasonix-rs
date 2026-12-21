@@ -569,6 +569,9 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
             studio_crash_dir: opts.studio_crash_dir.clone(),
             usage: None,
             grants: opts.grants,
+            // None leaves the pane's terminals on the platform's own OS backend;
+            // a launcher is injected only by serve's tests.
+            terminals_launcher: None,
         },
         opts.token_mode,
     );

@@ -339,6 +339,44 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["POST"],
         path: "/skills/{name}/update/apply",
     },
+    // terminals.go: the person's own shells over the platform PTY seam, the
+    // pane-mux family Go registers through `registerWorkbenchRoutes`
+    // (routes.go:26). The stream joins with its slice.
+    CensusEntry {
+        family: "terminals",
+        methods: &["GET", "POST"],
+        path: "/terminals",
+    },
+    CensusEntry {
+        family: "terminals",
+        methods: &["GET"],
+        path: "/terminals/shells",
+    },
+    CensusEntry {
+        family: "terminals",
+        methods: &["DELETE"],
+        path: "/terminals/{terminal}",
+    },
+    CensusEntry {
+        family: "terminals",
+        methods: &["POST"],
+        path: "/terminals/{terminal}/restart",
+    },
+    CensusEntry {
+        family: "terminals",
+        methods: &["POST"],
+        path: "/terminals/{terminal}/resize",
+    },
+    CensusEntry {
+        family: "terminals",
+        methods: &["POST"],
+        path: "/terminals/{terminal}/input",
+    },
+    CensusEntry {
+        family: "terminals",
+        methods: &["GET"],
+        path: "/terminals/{terminal}/stream",
+    },
     CensusEntry {
         family: "providers",
         methods: &["GET"],
@@ -931,9 +969,9 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: twenty-four families, one hundred forty-eight
-        // mounted registrations, each number the sum of the vec below. New families land
-        // here as their runtime slices do.
+        // The matrix this wave freezes: twenty-five families, one hundred
+        // fifty-five mounted registrations, each number the sum of the vec
+        // below. New families land here as their runtime slices do.
         assert_eq!(
             counts,
             vec![
@@ -956,6 +994,7 @@ mod tests {
                 ("sessions", 1),
                 ("skills", 5),
                 ("status", 1),
+                ("terminals", 7),
                 ("tree", 12),
                 ("trust", 1),
                 ("update", 8),
@@ -993,6 +1032,11 @@ mod tests {
         let wire = Arc::new(crate::wirelog::WireLog::new());
         let config_path = reasonix_config::user_config_path();
         let memory: Option<Arc<FilesystemMemoryStore>> = None;
+        let terminals = crate::terminals::terminals_routes(crate::terminals::TerminalPane::new(
+            Arc::new(crate::terminals::PaneTerminals::new(None)),
+            "r1".to_owned(),
+            String::new(),
+        ));
 
         let cases: Vec<(&str, Router, Method, &str)> = vec![
             (
@@ -1109,6 +1153,33 @@ mod tests {
                 Method::POST,
                 "/extensions/surfaces",
             ),
+            ("terminals", terminals.clone(), Method::DELETE, "/terminals"),
+            (
+                "terminals",
+                terminals.clone(),
+                Method::POST,
+                "/terminals/shells",
+            ),
+            ("terminals", terminals.clone(), Method::GET, "/terminals/t1"),
+            (
+                "terminals",
+                terminals.clone(),
+                Method::GET,
+                "/terminals/t1/input",
+            ),
+            (
+                "terminals",
+                terminals.clone(),
+                Method::PATCH,
+                "/terminals/t1/resize",
+            ),
+            (
+                "terminals",
+                terminals.clone(),
+                Method::PUT,
+                "/terminals/t1/restart",
+            ),
+            ("terminals", terminals, Method::POST, "/terminals/t1/stream"),
         ];
 
         for (family, router, method, path) in cases {
