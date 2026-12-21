@@ -600,9 +600,8 @@ pub fn normalize_shell_prefer(prefer: &str) -> Result<&'static str, MutatorError
 }
 
 /// Validates auto-archive days: 0 (= the default) ..= `AUTO_ARCHIVE_MAX_DAYS`,
-/// which is what `auto_archive.go:47` accepts. The reference message says
-/// "between 1 and" while its own predicate admits zero, so the wording is kept
-/// verbatim rather than improved: a shell phrasing a rejected value quotes it.
+/// as `auto_archive.go:47` accepts it. The message there says "between 1 and"
+/// about a range admitting zero, so that wording stays: a rejection quotes it.
 pub fn validate_auto_archive_days(days: i64) -> Result<(), MutatorError> {
     if !(0..=bounds::AUTO_ARCHIVE_MAX_DAYS).contains(&days) {
         return Err(MutatorError::AutoArchiveOutOfRange {

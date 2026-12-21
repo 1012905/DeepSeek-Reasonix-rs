@@ -1016,9 +1016,6 @@ fn render_passthrough_table(out: &mut String, name: &str, table: &BTreeMap<Strin
     }
 }
 
-/// `[network]` (model.rs NetworkSection): the nameservers, the DoH endpoint,
-/// and the proxy the config carries. Written only when the config differs from
-/// the defaults, like every other delta section.
 /// `[auto_archive]` (`auto_archive.go:54-62`): written only once the user has
 /// said something, and the period is the resolved one, so a hand-edited value
 /// past the limit is written back held at it.
@@ -1038,6 +1035,9 @@ fn render_auto_archive_section(out: &mut String, c: &Config) {
     out.push('\n');
 }
 
+/// `[network]` (model.rs NetworkSection): the nameservers, the DoH endpoint,
+/// and the proxy the config carries. Written only when the config differs from
+/// the defaults, like every other delta section.
 fn render_network_config(
     out: &mut String,
     c: &crate::network::NetworkSection,
