@@ -17,13 +17,13 @@ use axum::response::Response;
 use axum::routing::get;
 use serde::{Deserialize, Serialize};
 
-use reasonix_config::notifications::{NotificationsSection, PhoneNotificationsSection};
-use reasonix_config::{Config, mutator};
 use reasonix_config::mutator::bounds;
+use reasonix_config::notifications::{NotificationsSection, PhoneNotificationsSection};
 use reasonix_config::web_access::{
     KNOWN_FETCH_BACKENDS, KNOWN_SEARCH_BACKENDS, PAID_WEB_BACKENDS, normalize_web_backends,
     validate_searxng_url,
 };
+use reasonix_config::{Config, mutator};
 
 use crate::providers::listing::slot_has_key;
 use crate::refuse::{
@@ -146,10 +146,7 @@ async fn write_tray_prefs(State(state): State<RouterState>, request: Request) ->
     // launch — the one state this must never produce stays guarded there.
     let close_to_tray = body.close_to_tray && body.icon;
     let (tray_mode, behavior) = if body.icon {
-        (
-            "auto",
-            if close_to_tray { "background" } else { "quit" },
-        )
+        ("auto", if close_to_tray { "background" } else { "quit" })
     } else {
         ("off", "quit")
     };
@@ -261,14 +258,16 @@ async fn write_notify_prefs(State(state): State<RouterState>, request: Request) 
     let (path, binding) = state.appearance.config_target();
     let _guard = state.appearance.write_lock();
     let mut config = Config::load_for_edit(path);
-    let phone = body.phone.map_or(config.notifications.phone.clone(), |phone| {
-        PhoneNotificationsSection {
-            enabled: phone.enabled,
-            approval: phone.approval,
-            input: phone.input,
-            error: phone.error,
-        }
-    });
+    let phone = body
+        .phone
+        .map_or(config.notifications.phone.clone(), |phone| {
+            PhoneNotificationsSection {
+                enabled: phone.enabled,
+                approval: phone.approval,
+                input: phone.input,
+                error: phone.error,
+            }
+        });
     config.set_notifications(NotificationsSection {
         enabled: body.enabled,
         turn_done: body.turn_done,
@@ -322,8 +321,7 @@ fn observability_view(config: &Config, path: &Path) -> ObservabilitySettingsView
         // Go reads `ResolveCredentialForRoot`, the process environment the
         // variable names: presence only, never the value.
         header_env_set: !otlp.header_env.trim().is_empty()
-            && std::env::var(otlp.header_env.trim())
-                .is_ok_and(|value| !value.trim().is_empty()),
+            && std::env::var(otlp.header_env.trim()).is_ok_and(|value| !value.trim().is_empty()),
         path: path.to_string_lossy().into_owned(),
         applies: "next_session",
     }
@@ -403,9 +401,10 @@ fn observability_refusal(error: mutator::MutatorError) -> Response {
             OBSERVABILITY_ENDPOINT_CREDENTIALS,
             "the endpoint must not carry credentials, a query or a fragment",
         ),
-        mutator::MutatorError::OtlpHeaderInvalid => {
-            (OBSERVABILITY_HEADER_INVALID, "that is not a usable header name")
-        }
+        mutator::MutatorError::OtlpHeaderInvalid => (
+            OBSERVABILITY_HEADER_INVALID,
+            "that is not a usable header name",
+        ),
         mutator::MutatorError::OtlpHeaderEnvInvalid => (
             OBSERVABILITY_HEADER_ENV_INVALID,
             "the credential variable must start with OTEL_ or REASONIX_OTEL_",
@@ -593,9 +592,7 @@ struct NormalizedLists {
     fetch_paid: Option<Vec<String>>,
 }
 
-fn normalized_lists(
-    body: &WebAccessPatchBody,
-) -> Result<NormalizedLists, mutator::MutatorError> {
+fn normalized_lists(body: &WebAccessPatchBody) -> Result<NormalizedLists, mutator::MutatorError> {
     Ok(NormalizedLists {
         search: body
             .search_backends

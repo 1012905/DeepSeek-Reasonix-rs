@@ -34,7 +34,10 @@ pub fn validate_searxng_url(raw: &str) -> Result<(), MutatorError> {
 
 /// `NormalizeWebBackends` (web_access_settings.go:77): drops repeats, keeps
 /// order, and refuses any name outside `allowed`. An empty list is valid.
-pub fn normalize_web_backends(list: &[String], allowed: &[&str]) -> Result<Vec<String>, MutatorError> {
+pub fn normalize_web_backends(
+    list: &[String],
+    allowed: &[&str],
+) -> Result<Vec<String>, MutatorError> {
     let mut out = Vec::with_capacity(list.len());
     for name in list {
         let name = name.trim();
@@ -79,16 +82,15 @@ mod tests {
             "searxng".to_owned(),
         ];
         let out = normalize_web_backends(&list, &KNOWN_SEARCH_BACKENDS).unwrap();
-        assert_eq!(
-            out,
-            vec!["searxng".to_owned(), "deepseek_api".to_owned()]
-        );
-        let err = normalize_web_backends(&["google".to_owned()], &KNOWN_SEARCH_BACKENDS)
-            .unwrap_err();
+        assert_eq!(out, vec!["searxng".to_owned(), "deepseek_api".to_owned()]);
+        let err =
+            normalize_web_backends(&["google".to_owned()], &KNOWN_SEARCH_BACKENDS).unwrap_err();
         assert_eq!(err.ident(), "UnknownWebBackendError");
         assert_eq!(err.to_string(), r#"unknown web backend "google""#);
-        assert!(normalize_web_backends(&[], &PAID_WEB_BACKENDS)
-            .unwrap()
-            .is_empty());
+        assert!(
+            normalize_web_backends(&[], &PAID_WEB_BACKENDS)
+                .unwrap()
+                .is_empty()
+        );
     }
 }

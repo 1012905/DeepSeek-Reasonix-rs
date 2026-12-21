@@ -1253,10 +1253,7 @@ fn render_notifications_section(out: &mut String, c: &Config) {
         "input = {}   # the model asked a question\n",
         n.phone.input
     ));
-    out.push_str(&format!(
-        "error = {}   # a turn failed\n",
-        n.phone.error
-    ));
+    out.push_str(&format!("error = {}   # a turn failed\n", n.phone.error));
     out.push('\n');
 }
 
@@ -2155,7 +2152,9 @@ mod tests {
             Some("https://searx.example/search")
         );
         assert_eq!(
-            tools.get("video_url_passthrough").and_then(toml::Value::as_bool),
+            tools
+                .get("video_url_passthrough")
+                .and_then(toml::Value::as_bool),
             Some(true)
         );
 

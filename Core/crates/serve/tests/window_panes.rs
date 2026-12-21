@@ -25,11 +25,10 @@ use reasonix_serve::broadcaster::Broadcaster;
 use reasonix_serve::gate::TOKEN_COOKIE;
 use reasonix_serve::host_grants::HostGrants;
 use reasonix_serve::refuse::{
-    BAD_BODY, LOCAL_RUNTIME_REQUIRED, METHOD_NOT_ALLOWED, MISSING_FIELD,
-    MODS_EDITING_DISABLED, MODS_INVALID_BUDGET, MODS_WITHHELD,
-    OBSERVABILITY_EDITING_DISABLED, OBSERVABILITY_ENDPOINT_CREDENTIALS,
-    OBSERVABILITY_ENDPOINT_INVALID, OBSERVABILITY_HEADER_ENV_INVALID,
-    OBSERVABILITY_HEADER_INVALID, WEB_ACCESS_BAD_SEARXNG_URL,
+    BAD_BODY, LOCAL_RUNTIME_REQUIRED, METHOD_NOT_ALLOWED, MISSING_FIELD, MODS_EDITING_DISABLED,
+    MODS_INVALID_BUDGET, MODS_WITHHELD, OBSERVABILITY_EDITING_DISABLED,
+    OBSERVABILITY_ENDPOINT_CREDENTIALS, OBSERVABILITY_ENDPOINT_INVALID,
+    OBSERVABILITY_HEADER_ENV_INVALID, OBSERVABILITY_HEADER_INVALID, WEB_ACCESS_BAD_SEARXNG_URL,
     WEB_ACCESS_EDITING_DISABLED, WEB_ACCESS_UNKNOWN_BACKEND,
 };
 use reasonix_serve::router::{RouterConfig, build_router};
@@ -356,7 +355,10 @@ async fn the_notifications_pane_replaces_the_section_and_keeps_the_phone() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{json}");
-    assert_eq!(json["phone"]["approval"], true, "the phone table stands: {json}");
+    assert_eq!(
+        json["phone"]["approval"], true,
+        "the phone table stands: {json}"
+    );
     let file = written(&host.config);
     assert!(file.contains("[notifications.phone]"), "{file}");
     let reloaded = Config::load_for_edit(&host.config);
@@ -384,11 +386,7 @@ async fn a_notifications_body_that_does_not_decode_answers_the_missing_field() {
 /// lands in `[observability.otlp]`.
 #[tokio::test]
 async fn the_observability_pane_round_trips_the_otlp_table() {
-    let host = runtime_surface(
-        "otlp-roundtrip",
-        "",
-        HostGrants::NONE.allow_provider_edit(),
-    );
+    let host = runtime_surface("otlp-roundtrip", "", HostGrants::NONE.allow_provider_edit());
     let (status, json) = call(&host.app, Method::GET, "/rt/r1/observability", "").await;
     assert_eq!(status, StatusCode::OK, "{json}");
     assert_eq!(json["enabled"], false);
@@ -416,7 +414,10 @@ async fn the_observability_pane_round_trips_the_otlp_table() {
     assert_eq!(otlp.service_name, "reasonix");
     let file = written(&host.config);
     assert!(file.contains("[observability.otlp]"), "{file}");
-    assert!(file.contains("endpoint = \"https://collector.example\""), "{file}");
+    assert!(
+        file.contains("endpoint = \"https://collector.example\""),
+        "{file}"
+    );
 
     // The patch: an absent field stays as the file has it.
     let (status, json) = call(
@@ -460,11 +461,7 @@ async fn the_header_env_set_answers_the_process_variable_presence() {
 /// (`observability.go:44-55`).
 #[tokio::test]
 async fn an_observability_save_that_cannot_be_judged_writes_nothing() {
-    let host = runtime_surface(
-        "otlp-refusals",
-        "",
-        HostGrants::NONE.allow_provider_edit(),
-    );
+    let host = runtime_surface("otlp-refusals", "", HostGrants::NONE.allow_provider_edit());
     let before = written(&host.config);
     let cases = [
         (
@@ -516,11 +513,17 @@ async fn a_client_without_the_grant_cannot_save_the_three_post_panes() {
     let cases = [
         ("/observability", OBSERVABILITY_EDITING_DISABLED),
         ("/rt/r1/observability", OBSERVABILITY_EDITING_DISABLED),
-        ("/host/settings/observability", OBSERVABILITY_EDITING_DISABLED),
+        (
+            "/host/settings/observability",
+            OBSERVABILITY_EDITING_DISABLED,
+        ),
         ("/mods/settings", MODS_EDITING_DISABLED),
         ("/host/settings/mods/settings", MODS_EDITING_DISABLED),
         ("/web-access-settings", WEB_ACCESS_EDITING_DISABLED),
-        ("/host/settings/web-access-settings", WEB_ACCESS_EDITING_DISABLED),
+        (
+            "/host/settings/web-access-settings",
+            WEB_ACCESS_EDITING_DISABLED,
+        ),
     ];
     for (path, code) in cases {
         let (status, json) = call(&host.app, Method::POST, path, r#"{"enabled":true}"#).await;
@@ -583,7 +586,11 @@ async fn the_mods_pane_reports_a_switch_that_cannot_be_turned_on_yet() {
 /// patch names no field, which is Go's 400 (`mods.go:57-59`).
 #[tokio::test]
 async fn a_negative_budget_reads_as_the_default_and_an_empty_patch_is_a_bad_body() {
-    let host = runtime_surface("mods-negative", "[mods]\nhook_budget_ms = -4\n", HostGrants::NONE);
+    let host = runtime_surface(
+        "mods-negative",
+        "[mods]\nhook_budget_ms = -4\n",
+        HostGrants::NONE,
+    );
     let (status, json) = call(&host.app, Method::GET, "/rt/r1/mods/settings", "").await;
     assert_eq!(status, StatusCode::OK, "{json}");
     assert_eq!(json["hook_budget_ms"], 0);
@@ -612,11 +619,23 @@ async fn the_web_access_pane_round_trips_the_lists_and_the_address() {
         "",
         HostGrants::NONE.allow_provider_edit(),
     );
-    let (status, json) = call(&host.app, Method::GET, "/host/settings/web-access-settings", "").await;
+    let (status, json) = call(
+        &host.app,
+        Method::GET,
+        "/host/settings/web-access-settings",
+        "",
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{json}");
     assert_eq!(json["search_backends"], serde_json::json!([]));
-    assert_eq!(json["known_search_backends"], serde_json::json!(["searxng", "deepseek_api"]));
-    assert_eq!(json["known_fetch_backends"], serde_json::json!(["local", "deepseek_api"]));
+    assert_eq!(
+        json["known_search_backends"],
+        serde_json::json!(["searxng", "deepseek_api"])
+    );
+    assert_eq!(
+        json["known_fetch_backends"],
+        serde_json::json!(["local", "deepseek_api"])
+    );
     assert_eq!(json["paid_backends"], serde_json::json!(["deepseek_api"]));
     assert_eq!(json["deepseek_api_ready"], false);
     assert_eq!(json["path"], host.config.to_string_lossy().as_ref());
@@ -629,11 +648,17 @@ async fn the_web_access_pane_round_trips_the_lists_and_the_address() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{json}");
-    assert_eq!(json["search_backends"], serde_json::json!(["searxng", "deepseek_api"]));
+    assert_eq!(
+        json["search_backends"],
+        serde_json::json!(["searxng", "deepseek_api"])
+    );
     assert_eq!(json["fetch_paid_allowed"], serde_json::json!([]));
     assert_eq!(json["video_url_passthrough"], true);
     let reloaded = Config::load_for_edit(&host.config);
-    assert_eq!(reloaded.tools.web_search_backends, vec!["searxng", "deepseek_api"]);
+    assert_eq!(
+        reloaded.tools.web_search_backends,
+        vec!["searxng", "deepseek_api"]
+    );
     assert!(reloaded.tools.video_url_passthrough);
 
     // The address rides the same patch; an empty list is a value, not a nil.
@@ -648,7 +673,10 @@ async fn the_web_access_pane_round_trips_the_lists_and_the_address() {
     assert_eq!(json["searxng_url"], "https://searx.example/search");
     let reloaded = Config::load_for_edit(&host.config);
     assert_eq!(reloaded.tools.searxng_url, "https://searx.example/search");
-    assert!(reloaded.tools.video_url_passthrough, "an absent field stands");
+    assert!(
+        reloaded.tools.video_url_passthrough,
+        "an absent field stands"
+    );
     assert!(
         written(&host.config).contains("searxng_url = \"https://searx.example/search\""),
         "{}",
@@ -667,10 +695,26 @@ async fn a_web_access_save_that_names_a_backend_nobody_knows_writes_nothing() {
     );
     let before = written(&host.config);
     let cases = [
-        (r#"{"search_backends":["nope"]}"#, WEB_ACCESS_UNKNOWN_BACKEND, "nope"),
-        (r#"{"search_paid_allowed":["searxng"]}"#, WEB_ACCESS_UNKNOWN_BACKEND, "searxng"),
-        (r#"{"fetch_backends":["searxng"]}"#, WEB_ACCESS_UNKNOWN_BACKEND, "searxng"),
-        (r#"{"searxng_url":"http://user@host"}"#, WEB_ACCESS_BAD_SEARXNG_URL, ""),
+        (
+            r#"{"search_backends":["nope"]}"#,
+            WEB_ACCESS_UNKNOWN_BACKEND,
+            "nope",
+        ),
+        (
+            r#"{"search_paid_allowed":["searxng"]}"#,
+            WEB_ACCESS_UNKNOWN_BACKEND,
+            "searxng",
+        ),
+        (
+            r#"{"fetch_backends":["searxng"]}"#,
+            WEB_ACCESS_UNKNOWN_BACKEND,
+            "searxng",
+        ),
+        (
+            r#"{"searxng_url":"http://user@host"}"#,
+            WEB_ACCESS_BAD_SEARXNG_URL,
+            "",
+        ),
     ];
     for (body, code, backend) in cases {
         let (status, json) = call(
@@ -703,10 +747,22 @@ async fn the_web_access_pane_answers_the_machine_face_on_a_cold_start() {
         "",
         HostGrants::NONE.allow_provider_edit(),
     );
-    let (status, json) = call(&host.app, Method::GET, "/host/settings/web-access-settings", "").await;
+    let (status, json) = call(
+        &host.app,
+        Method::GET,
+        "/host/settings/web-access-settings",
+        "",
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{json}");
     assert_eq!(json["path"], host.config.to_string_lossy().as_ref());
-    let (status, _) = call(&host.app, Method::POST, "/host/settings/web-access-settings", "{}").await;
+    let (status, _) = call(
+        &host.app,
+        Method::POST,
+        "/host/settings/web-access-settings",
+        "{}",
+    )
+    .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 

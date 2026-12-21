@@ -793,7 +793,12 @@ pub fn validate_otlp_endpoint(raw: &str) -> Result<(), MutatorError> {
 /// `OTLPHeaderNameOK` (`observability_config.go:88`): 1-64 bytes of
 /// `[A-Za-z0-9-]`, never a name the transport itself owns.
 pub fn otlp_header_name_ok(name: &str) -> bool {
-    const RESERVED: [&str; 4] = ["host", "content-length", "content-type", "transfer-encoding"];
+    const RESERVED: [&str; 4] = [
+        "host",
+        "content-length",
+        "content-type",
+        "transfer-encoding",
+    ];
     let bytes = name.as_bytes();
     bytes.len() <= 64
         && !bytes.is_empty()
@@ -1128,9 +1133,13 @@ mod tests {
         assert_eq!(err.ident(), "ErrOTLPEndpointInvalid");
         let err = config.set_otlp_endpoint("https://").unwrap_err();
         assert_eq!(err.ident(), "ErrOTLPEndpointInvalid");
-        let err = config.set_otlp_endpoint("https://user:pw@collector").unwrap_err();
+        let err = config
+            .set_otlp_endpoint("https://user:pw@collector")
+            .unwrap_err();
         assert_eq!(err.ident(), "ErrOTLPEndpointCredentials");
-        let err = config.set_otlp_endpoint("https://collector?x=1").unwrap_err();
+        let err = config
+            .set_otlp_endpoint("https://collector?x=1")
+            .unwrap_err();
         assert_eq!(err.ident(), "ErrOTLPEndpointCredentials");
         let err = config.set_otlp_endpoint("https://collector#f").unwrap_err();
         assert_eq!(err.ident(), "ErrOTLPEndpointCredentials");
@@ -1176,6 +1185,9 @@ mod tests {
         config.set_mods(true, 5_000);
         assert!(config.mods.enabled);
         assert_eq!(config.mods.hook_budget_ms, 5_000);
-        assert_eq!(config.mods.context_bytes, crate::mods::DEFAULT_MODS_CONTEXT_BYTES);
+        assert_eq!(
+            config.mods.context_bytes,
+            crate::mods::DEFAULT_MODS_CONTEXT_BYTES
+        );
     }
 }
