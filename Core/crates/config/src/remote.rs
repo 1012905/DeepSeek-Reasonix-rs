@@ -746,6 +746,17 @@ distro = "Ubuntu"
                 refusal,
                 RemoteHostError::SecretNotAnEnvName("box".to_owned(), "password_env")
             );
+            // The bytes any log line would carry: the host and the field name,
+            // never the rejected value.
+            let shown = refusal.to_string();
+            assert!(
+                shown.contains("\"box\"") && shown.contains("password_env"),
+                "the refusal must name the host and the field"
+            );
+            assert!(
+                !shown.contains(literal),
+                "the refusal carries the value itself"
+            );
         }
     }
 
@@ -1005,8 +1016,11 @@ private_key = "-----BEGIN OPENSSH PRIVATE KEY-----"
                 serve_install: mode.to_owned(),
                 ..ssh_host("box")
             };
+            // The panic names the mode, never the refusal: CodeQL's
+            // cleartext-logging rule reads the Secret-named refusal variant
+            // as secret bytes reaching a log.
             row.validate()
-                .unwrap_or_else(|error| panic!("{mode:?} is legal: {error}"));
+                .unwrap_or_else(|_| panic!("{mode:?} is legal but the book refused it"));
             assert_eq!(
                 row.serve_install_mode(),
                 if mode.is_empty() { "auto" } else { mode }
