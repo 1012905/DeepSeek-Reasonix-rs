@@ -185,7 +185,9 @@ impl LayerDelta {
             if let Some(progress_watch) = &self.progress_watch {
                 progress_watch.apply(&mut config.progress_watch);
             }
-            if let Some(auto_archive) = &self.auto_archive {
+            // `[auto_archive]` is the user's alone (load_project.go
+            // `userGlobals`): a repository cannot hide the user's conversations.
+            if !project_scope && let Some(auto_archive) = &self.auto_archive {
                 auto_archive.apply(&mut config.auto_archive);
             }
         }
@@ -1130,6 +1132,25 @@ network = false
         // Keys the reference does not hold are still the project's.
         assert_eq!(config.desktop.theme, "dark");
         assert_eq!(config.agent.compact_ratio, 0.5);
+    }
+
+    /// Go `TestProjectFileCannotSetAutoArchive`: the project layer is held out
+    /// of the section entirely, while a user layer still writes it.
+    #[test]
+    fn a_project_layer_cannot_turn_auto_archive_on() {
+        let mut config = Config::builtin_defaults();
+        config.auto_archive.enabled = false;
+        config.auto_archive.days = 9;
+        let project = delta("[auto_archive]\nenabled = true\ndays = 1\n");
+        project.apply(&mut config, true);
+        assert!(!config.auto_archive.enabled);
+        assert_eq!(config.auto_archive.days, 9);
+
+        config.auto_archive.enabled = false;
+        config.auto_archive.days = 9;
+        project.apply(&mut config, false);
+        assert!(config.auto_archive.enabled);
+        assert_eq!(config.auto_archive.days, 1);
     }
 
     #[test]

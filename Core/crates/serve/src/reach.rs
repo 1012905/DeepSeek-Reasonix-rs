@@ -875,6 +875,22 @@ mod tests {
     }
 
     #[test]
+    fn the_idle_archiving_pane_stays_on_the_kernel_mux() {
+        // Go registers both verbs beside the session marks on the server's own
+        // mux (auto_archive_settings.go:30-33, called from session_viewed.go:8)
+        // and names the path in neither table.
+        for (method, path) in [
+            (Method::GET, "/auto-archive"),
+            (Method::POST, "/auto-archive"),
+        ] {
+            assert!(
+                !host_only_route(&method, path) && !window_route(&method, path),
+                "{method} {path} belongs to the kernel mux, not a declared table"
+            );
+        }
+    }
+
+    #[test]
     fn reach_marks_read_off_the_request() {
         let window = request(Method::GET, "/runtimes", None);
         assert!(host_reach(&window));

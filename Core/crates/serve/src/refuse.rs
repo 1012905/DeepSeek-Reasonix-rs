@@ -113,6 +113,10 @@ pub const NETWORK_REJECTED: &str = "network.rejected";
 pub const DISPLAY_CURRENCY_INVALID: &str = "display_currency.invalid";
 pub const DISPLAY_CURRENCY_RUNTIME_CHANGED: &str = "display_currency.runtime_changed";
 pub const DISPLAY_CURRENCY_SAVE_FAILED: &str = "display_currency.save_failed";
+/// The idle-archiving pane's two arms (`auto_archive_settings.go:47-53`): the
+/// period the section refuses is the user's value, so it is not a save failure.
+pub const AUTO_ARCHIVE_OUT_OF_RANGE: &str = "auto_archive.out_of_range";
+pub const AUTO_ARCHIVE_SAVE_FAILED: &str = "auto_archive.save_failed";
 /// The activation store could not be reached at all (Go `writeCatalogError`'s
 /// `config.ErrActivationUnavailable` arm, catalog.go:181).
 pub const ACTIVATION_UNAVAILABLE: &str = "activation.unavailable";

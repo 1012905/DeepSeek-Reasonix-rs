@@ -599,16 +599,16 @@ pub fn normalize_shell_prefer(prefer: &str) -> Result<&'static str, MutatorError
     }
 }
 
-/// Validates auto-archive days: 1..=`AUTO_ARCHIVE_MAX_DAYS`
-/// (`auto_archive.go:46-52`).
+/// Validates auto-archive days: 0 (= the default) ..= `AUTO_ARCHIVE_MAX_DAYS`,
+/// as `auto_archive.go:47` accepts it. The message there says "between 1 and"
+/// about a range admitting zero, so that wording stays: a rejection quotes it.
 pub fn validate_auto_archive_days(days: i64) -> Result<(), MutatorError> {
-    if (1..=bounds::AUTO_ARCHIVE_MAX_DAYS).contains(&days) {
-        Ok(())
-    } else {
-        Err(MutatorError::AutoArchiveOutOfRange {
+    if !(0..=bounds::AUTO_ARCHIVE_MAX_DAYS).contains(&days) {
+        return Err(MutatorError::AutoArchiveOutOfRange {
             max: bounds::AUTO_ARCHIVE_MAX_DAYS,
-        })
+        });
     }
+    Ok(())
 }
 
 /// Validates progress-watch rounds and token multiple (`progress_watch.go:49-55`).

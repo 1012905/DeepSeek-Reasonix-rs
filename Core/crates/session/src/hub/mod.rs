@@ -6,7 +6,7 @@
 //! with a typed error until then (close is still such a machine).
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
 use reasonix_contract::agentcomposition::Version;
@@ -92,6 +92,10 @@ pub struct Hub {
     // insertion order, which is Go's `h.order`.
     runtimes: RwLock<Vec<RuntimeSlot>>,
     seq: AtomicU64,
+    /// Whether some window has reported its pins (Go `pinsSynced`). Until one
+    /// has, the kernel cannot tell what the user wanted kept, so an automatic
+    /// sweep archives nothing.
+    pins_synced: AtomicBool,
 }
 
 impl Hub {
@@ -106,6 +110,7 @@ impl Hub {
             provider_spec: RwLock::new(None),
             runtimes: RwLock::new(Vec::new()),
             seq: AtomicU64::new(0),
+            pins_synced: AtomicBool::new(false),
         }
     }
 
@@ -118,6 +123,7 @@ impl Hub {
             provider_spec: RwLock::new(None),
             runtimes: RwLock::new(Vec::new()),
             seq: AtomicU64::new(0),
+            pins_synced: AtomicBool::new(false),
         }
     }
 
