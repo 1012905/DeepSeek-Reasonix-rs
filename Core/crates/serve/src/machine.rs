@@ -95,7 +95,8 @@ fn machine_mux(state: &RouterState, runtime: Option<&RuntimeSummary>) -> Router 
         .merge(crate::themes::themes_routes())
         .merge(crate::machine_settings::machine_settings_routes())
         .merge(crate::network::network_routes())
-        .merge(crate::config_import::config_import_routes());
+        .merge(crate::config_import::config_import_routes())
+        .merge(crate::settings_panes::settings_pane_routes());
     match runtime {
         Some(runtime) => mux
             .with_state(state.clone())

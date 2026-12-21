@@ -117,6 +117,22 @@ pub const DISPLAY_CURRENCY_SAVE_FAILED: &str = "display_currency.save_failed";
 /// period the section refuses is the user's value, so it is not a save failure.
 pub const AUTO_ARCHIVE_OUT_OF_RANGE: &str = "auto_archive.out_of_range";
 pub const AUTO_ARCHIVE_SAVE_FAILED: &str = "auto_archive.save_failed";
+/// The persona pane's two arms (`persona_settings.go:43-48`): an oversized
+/// persona is the user's value (400); a write failure speaks the shared
+/// `internal.failed`, as Go's save arm does.
+pub const PERSONA_TOO_LARGE: &str = "persona.too_large";
+/// The ask-timeout pane's two arms (`ask_timeout_settings.go:32-35`).
+pub const ASK_TIMEOUT_OUT_OF_RANGE: &str = "ask_timeout.out_of_range";
+pub const ASK_TIMEOUT_SAVE_FAILED: &str = "ask_timeout.save_failed";
+/// The session-reference pane's two arms (`session_ref_settings.go:32-35`).
+pub const SESSION_REF_OUT_OF_RANGE: &str = "session_ref.out_of_range";
+pub const SESSION_REF_SAVE_FAILED: &str = "session_ref.save_failed";
+/// The progress-watch pane's two arms (`progress_watch_settings.go:33-36`).
+pub const PROGRESS_WATCH_OUT_OF_RANGE: &str = "progress_watch.out_of_range";
+pub const PROGRESS_WATCH_SAVE_FAILED: &str = "progress_watch.save_failed";
+/// The feedback-notices toggle has no range to be out of; only the disk can
+/// fail (`feedback_level_notice.go:26`).
+pub const FEEDBACK_LEVEL_NOTICES_SAVE_FAILED: &str = "feedback_level_notices.save_failed";
 /// The activation store could not be reached at all (Go `writeCatalogError`'s
 /// `config.ErrActivationUnavailable` arm, catalog.go:181).
 pub const ACTIVATION_UNAVAILABLE: &str = "activation.unavailable";

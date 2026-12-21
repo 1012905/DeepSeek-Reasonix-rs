@@ -12,6 +12,7 @@ pub mod provider;
 
 use thiserror::Error;
 
+use crate::agent::PersonaSection;
 use crate::model::Config;
 use crate::network::NetworkConfigError;
 
@@ -194,11 +195,20 @@ pub mod bounds {
     pub const SHARE_PORT_MAX: i64 = 65535;
     pub const SESSION_REF_TOKENS_MIN: i64 = 500;
     pub const SESSION_REF_TOKENS_MAX: i64 = 200_000;
+    /// `DefaultSessionRefTokens` (`session_ref_tokens.go:20`): what an unset or
+    /// zero `desktop.session_ref_tokens` reads as.
+    pub const SESSION_REF_TOKENS_DEFAULT: i64 = 8_000;
     pub const ASK_TIMEOUT_MIN: i64 = 10;
     pub const ASK_TIMEOUT_MAX: i64 = 86_400;
+    /// `DefaultAskTimeoutSeconds` (`ask_timeout.go:13`): the on-state the pane's
+    /// reset arms a fresh timeout with.
+    pub const ASK_TIMEOUT_DEFAULT: i64 = 300;
     pub const AUTO_ARCHIVE_MAX_DAYS: i64 = 3_650;
     pub const PROGRESS_WATCH_MAX: i64 = 1_000;
     pub const PERSONA_HALF_LIMIT_BYTES: usize = 32 * 1024;
+    /// `maxPersonaTotalBytes` (`persona.go:25`): two permitted halves must not
+    /// become an unbounded whole.
+    pub const PERSONA_TOTAL_LIMIT_BYTES: usize = 64 * 1024;
 }
 
 // ---------------------------------------------------------------------------
@@ -522,6 +532,70 @@ impl Config {
     pub fn set_fold_turn_work(&mut self, fold: bool) {
         self.ui.fold_turn_work = fold;
     }
+
+    /// Writes `agent.persona` (`persona.go:52-59`): normalize first so an
+    /// empty persona collapses to the zero value, then bound-check the
+    /// trimmed halves.
+    pub fn set_persona(
+        &mut self,
+        prefix: &str,
+        suffix: &str,
+        include_runtime_context: Option<bool>,
+    ) -> Result<(), MutatorError> {
+        let normalized = normalize_persona(&PersonaSection {
+            prefix: prefix.to_owned(),
+            suffix: suffix.to_owned(),
+            include_runtime_context,
+        });
+        validate_persona(&normalized.prefix, &normalized.suffix)?;
+        self.agent.persona = normalized;
+        Ok(())
+    }
+
+    /// Writes `agent.ask_timeout_seconds`; 0 waits as long as it takes
+    /// (`ask_timeout.go:78-84`).
+    pub fn set_ask_timeout_seconds(&mut self, seconds: i64) -> Result<(), MutatorError> {
+        let seconds = validate_ask_timeout(&seconds.to_string())?;
+        self.agent.ask_timeout_seconds = seconds;
+        Ok(())
+    }
+
+    /// Writes `desktop.session_ref_tokens`; 0 stores 0 and reads as the
+    /// default (`session_ref_tokens.go:39-45`).
+    pub fn set_session_ref_tokens(&mut self, tokens: i64) -> Result<(), MutatorError> {
+        validate_session_ref_tokens(tokens)?;
+        self.desktop.session_ref_tokens = tokens;
+        Ok(())
+    }
+
+    /// What an unset or zero `desktop.session_ref_tokens` reads as
+    /// (`session_ref_tokens.go:20`), clamped into the pane's range.
+    pub fn session_ref_tokens(&self) -> i64 {
+        if self.desktop.session_ref_tokens <= 0 {
+            bounds::SESSION_REF_TOKENS_DEFAULT
+        } else {
+            self.desktop.session_ref_tokens.clamp(
+                bounds::SESSION_REF_TOKENS_MIN,
+                bounds::SESSION_REF_TOKENS_MAX,
+            )
+        }
+    }
+
+    /// Writes `[progress_watch]` (`progress_watch.go:57-63`). The stored
+    /// `perseveration_retries` is the loop-guard's own budget and stays:
+    /// the pane body does not carry it.
+    pub fn set_progress_watch(
+        &mut self,
+        pause: bool,
+        rounds: i64,
+        token_multiple: i64,
+    ) -> Result<(), MutatorError> {
+        validate_progress_watch(rounds, token_multiple)?;
+        self.progress_watch.pause = pause;
+        self.progress_watch.rounds = rounds;
+        self.progress_watch.token_multiple = token_multiple;
+        Ok(())
+    }
 }
 
 /// Validates a skill name key (`skill_name.go`): Unicode letters/numbers plus
@@ -612,13 +686,15 @@ pub fn validate_auto_archive_days(days: i64) -> Result<(), MutatorError> {
 }
 
 /// Validates progress-watch rounds and token multiple (`progress_watch.go:49-55`).
+/// Zero is in range on both: it selects the built-in default, matching the Go
+/// `< 0 || > max` admission.
 pub fn validate_progress_watch(rounds: i64, token_multiple: i64) -> Result<(), MutatorError> {
-    if !(1..=bounds::PROGRESS_WATCH_MAX).contains(&rounds) {
+    if !(0..=bounds::PROGRESS_WATCH_MAX).contains(&rounds) {
         return Err(MutatorError::ProgressWatchRoundsOutOfRange {
             max: bounds::PROGRESS_WATCH_MAX,
         });
     }
-    if !(1..=bounds::PROGRESS_WATCH_MAX).contains(&token_multiple) {
+    if !(0..=bounds::PROGRESS_WATCH_MAX).contains(&token_multiple) {
         return Err(MutatorError::ProgressWatchMultipleOutOfRange {
             max: bounds::PROGRESS_WATCH_MAX,
         });
@@ -626,15 +702,35 @@ pub fn validate_progress_watch(rounds: i64, token_multiple: i64) -> Result<(), M
     Ok(())
 }
 
-/// Validates the persona halves: prefix and suffix each ≤ 32 KiB
-/// (`persona.go:66-73`).
+/// Validates the persona halves against both bounds (`persona.go:44-48`): each
+/// half at most 32 KiB and the two together at most 64 KiB, so a future field
+/// cannot turn two permitted halves into an unbounded prefix. The message is
+/// Go's one sentence for all three arms.
 pub fn validate_persona(prefix: &str, suffix: &str) -> Result<(), MutatorError> {
     if prefix.len() <= bounds::PERSONA_HALF_LIMIT_BYTES
         && suffix.len() <= bounds::PERSONA_HALF_LIMIT_BYTES
+        && prefix.len() + suffix.len() <= bounds::PERSONA_TOTAL_LIMIT_BYTES
     {
         Ok(())
     } else {
         Err(MutatorError::PersonaTooLarge)
+    }
+}
+
+/// `PersonaConfig.Normalize` (`persona.go:30-38`): trims both halves and
+/// collapses a persona that contributes nothing, so an empty table and an
+/// absent one are the same config. An explicit `include_runtime_context` is a
+/// contribution even with no text — it is a standalone switch.
+pub fn normalize_persona(persona: &PersonaSection) -> PersonaSection {
+    let prefix = persona.prefix.trim();
+    let suffix = persona.suffix.trim();
+    if prefix.is_empty() && suffix.is_empty() && persona.include_runtime_context.is_none() {
+        return PersonaSection::default();
+    }
+    PersonaSection {
+        prefix: prefix.to_owned(),
+        suffix: suffix.to_owned(),
+        include_runtime_context: persona.include_runtime_context,
     }
 }
 
@@ -781,13 +877,21 @@ mod tests {
 
     #[test]
     fn progress_watch_and_persona_bounds() {
+        // Zero selects the built-in default on both switches, matching the Go
+        // `< 0 || > max` admission.
+        assert!(validate_progress_watch(0, 0).is_ok());
         assert!(validate_progress_watch(3, 2).is_ok());
-        let err = validate_progress_watch(0, 2).unwrap_err();
+        let err = validate_progress_watch(-1, 2).unwrap_err();
         assert!(
             err.to_string()
                 .contains("rounds must be between 1 and 1000")
         );
-        let err = validate_progress_watch(3, 0).unwrap_err();
+        let err = validate_progress_watch(1001, 2).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("rounds must be between 1 and 1000")
+        );
+        let err = validate_progress_watch(3, -1).unwrap_err();
         assert!(
             err.to_string()
                 .contains("token_multiple must be between 1 and 1000")
@@ -799,6 +903,69 @@ mod tests {
             err.to_string(),
             "persona is too large: prefix and suffix must each be at most 32 KiB"
         );
+        let both = "x".repeat(bounds::PERSONA_TOTAL_LIMIT_BYTES - 10);
+        let err = validate_persona(&both, &both).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "persona is too large: prefix and suffix must each be at most 32 KiB"
+        );
+    }
+
+    #[test]
+    fn persona_setter_normalizes_then_stores() {
+        let mut config = Config::default();
+        config
+            .set_persona("  Be terse.  ", "  Reply in English.  ", Some(false))
+            .unwrap();
+        assert_eq!(config.agent.persona.prefix, "Be terse.");
+        assert_eq!(config.agent.persona.suffix, "Reply in English.");
+        assert_eq!(config.agent.persona.include_runtime_context, Some(false));
+        // Whitespace-only halves with no explicit include collapse to none.
+        config.set_persona("   ", "\t\n", None).unwrap();
+        assert_eq!(config.agent.persona, PersonaSection::default());
+        // An explicit include with no text is a contribution and survives.
+        config.set_persona("", "", Some(true)).unwrap();
+        assert_eq!(config.agent.persona.include_runtime_context, Some(true));
+        let err = config
+            .set_persona(&"x".repeat(bounds::PERSONA_TOTAL_LIMIT_BYTES), "", None)
+            .unwrap_err();
+        assert_eq!(err.ident(), "ErrPersonaTooLarge");
+    }
+
+    #[test]
+    fn pane_setters_write_their_sections_and_refuse_out_of_range() {
+        let mut config = Config::default();
+        config.set_ask_timeout_seconds(45).unwrap();
+        assert_eq!(config.agent.ask_timeout_seconds, 45);
+        config.set_ask_timeout_seconds(0).unwrap();
+        assert_eq!(config.agent.ask_timeout_seconds, 0);
+        let err = config.set_ask_timeout_seconds(9).unwrap_err();
+        assert_eq!(err.ident(), "ErrAskTimeoutOutOfRange");
+        assert_eq!(config.agent.ask_timeout_seconds, 0);
+
+        config.set_session_ref_tokens(12_000).unwrap();
+        assert_eq!(config.desktop.session_ref_tokens, 12_000);
+        config.set_session_ref_tokens(0).unwrap();
+        assert_eq!(config.desktop.session_ref_tokens, 0);
+        assert_eq!(
+            config.session_ref_tokens(),
+            bounds::SESSION_REF_TOKENS_DEFAULT
+        );
+        config.set_session_ref_tokens(499).unwrap_err();
+        assert_eq!(config.desktop.session_ref_tokens, 0);
+
+        config.set_progress_watch(true, 30, 12).unwrap();
+        assert!(config.progress_watch.pause);
+        assert_eq!(config.progress_watch.rounds, 30);
+        assert_eq!(config.progress_watch.token_multiple, 12);
+        config.progress_watch.perseveration_retries = Some(2);
+        config.set_progress_watch(false, 0, 0).unwrap();
+        assert!(!config.progress_watch.pause);
+        assert_eq!(config.progress_watch.rounds, 0);
+        assert_eq!(config.progress_watch.token_multiple, 0);
+        assert_eq!(config.progress_watch.perseveration_retries, Some(2));
+        let err = config.set_progress_watch(false, -1, 0).unwrap_err();
+        assert_eq!(err.ident(), "ErrProgressWatchOutOfRange");
     }
 
     #[test]
