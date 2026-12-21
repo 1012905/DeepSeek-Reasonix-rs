@@ -8,8 +8,8 @@ use super::error::WorktreeError;
 use super::gate;
 use super::run::{self, exit_detail};
 use super::{CreateResult, base_go, go_rel, is_local, join, parent_go};
-use crate::git::real_path;
 use crate::git::Repo;
+use crate::git::real_path;
 
 /// Rolls back a fresh worktree before any session can use it (Go
 /// `DiscardUnpublished`).

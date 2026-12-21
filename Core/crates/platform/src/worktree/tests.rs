@@ -8,8 +8,8 @@
 use std::path::Path;
 
 use super::run::{GIT_PROBE_TIMEOUT, GIT_WORKTREE_ADD_TIMEOUT};
-use crate::git::branches::same_tree;
 use crate::git::Repo;
+use crate::git::branches::same_tree;
 use crate::worktree::{
     Candidate, Change, Snapshot, WorktreeError, create, create_from, discard_unpublished, inspect,
     project_root, sources, write_changes,

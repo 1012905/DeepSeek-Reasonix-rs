@@ -3,7 +3,6 @@
 //! layer answers 409 with — and the Display text is the producer's sentence,
 //! kept word for word where a test or a person reads it.
 
-
 /// Why a worktree operation did not deliver its answer. Every variant is an
 /// identity Go carries as a sentinel or a typed struct; nothing here is
 /// classified by matching a sentence.

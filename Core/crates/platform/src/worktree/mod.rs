@@ -102,10 +102,7 @@ pub fn is_managed_path(path: &str, managed_root: &str) -> bool {
     ) else {
         return false;
     };
-    let Some(rel) = go_rel(
-        &abs_managed.to_string_lossy(),
-        &abs_path.to_string_lossy(),
-    ) else {
+    let Some(rel) = go_rel(&abs_managed.to_string_lossy(), &abs_path.to_string_lossy()) else {
         return false;
     };
     rel != "." && rel != from_slash("..") && !rel.starts_with(&from_slash("../"))
@@ -129,7 +126,9 @@ pub(crate) fn join(root: &str, parts: &[&str]) -> PathBuf {
     for part in parts {
         out.push(from_slash(part));
     }
-    let cleaned = crate::path_clean::clean_lexical(&out).to_string_lossy().into_owned();
+    let cleaned = crate::path_clean::clean_lexical(&out)
+        .to_string_lossy()
+        .into_owned();
     PathBuf::from(from_slash(&cleaned))
 }
 
@@ -193,9 +192,7 @@ pub(crate) fn go_rel(base: &str, target: &str) -> Option<String> {
     };
     let (base_vol, base_rest) = split_volume(&go_clean(base));
     let (targ_vol, targ_rest) = split_volume(&go_clean(target));
-    if !same(&base_vol, &targ_vol)
-        || base_rest.starts_with('/') != targ_rest.starts_with('/')
-    {
+    if !same(&base_vol, &targ_vol) || base_rest.starts_with('/') != targ_rest.starts_with('/') {
         return None;
     }
     let base_parts: Vec<&str> = base_rest.split('/').filter(|p| !p.is_empty()).collect();
@@ -323,7 +320,10 @@ mod type_tests {
             Some(from_slash("b/c").as_str())
         );
         assert_eq!(go_rel("a", "a").as_deref(), Some("."));
-        assert_eq!(go_rel("a", "b").as_deref(), Some(from_slash("../b").as_str()));
+        assert_eq!(
+            go_rel("a", "b").as_deref(),
+            Some(from_slash("../b").as_str())
+        );
         assert_eq!(
             go_rel("a/b", "a/c").as_deref(),
             Some(from_slash("../c").as_str())
