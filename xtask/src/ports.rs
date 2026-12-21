@@ -1839,7 +1839,10 @@ fn callables(chars: &[char], blocks: &[Block]) -> Vec<Callable> {
             q += 1;
         }
         let after = skip_ws(chars, q);
-        if name.is_empty() || CALLABLE_STOPWORDS.contains(&name.as_str()) || chars.get(after) != Some(&'(') {
+        if name.is_empty()
+            || CALLABLE_STOPWORDS.contains(&name.as_str())
+            || chars.get(after) != Some(&'(')
+        {
             p = q.max(p + 1);
             continue;
         }
@@ -3090,7 +3093,11 @@ mod tests {
         let fe_dir = dir.join(FRONTEND_DIR);
         fs::create_dir_all(&host_dir).unwrap();
         fs::create_dir_all(&fe_dir).unwrap();
-        fs::write(host_dir.join("router.rs"), "fn build() -> Router { Router::new() }\n").unwrap();
+        fs::write(
+            host_dir.join("router.rs"),
+            "fn build() -> Router { Router::new() }\n",
+        )
+        .unwrap();
         fs::write(
             fe_dir.join("sse_ext.ts"),
             "function marketPath(slug: string) {\n  \
@@ -3156,7 +3163,11 @@ mod tests {
         let fe_dir = dir.join(FRONTEND_DIR);
         fs::create_dir_all(&host_dir).unwrap();
         fs::create_dir_all(&fe_dir).unwrap();
-        fs::write(host_dir.join("router.rs"), "fn build() -> Router { Router::new() }\n").unwrap();
+        fs::write(
+            host_dir.join("router.rs"),
+            "fn build() -> Router { Router::new() }\n",
+        )
+        .unwrap();
         fs::write(
             fe_dir.join("sse_ext.ts"),
             "class E {\n  async askSide(id: string) {\n    \
@@ -3210,7 +3221,11 @@ mod tests {
         let fe_dir = dir.join(FRONTEND_DIR);
         fs::create_dir_all(&host_dir).unwrap();
         fs::create_dir_all(&fe_dir).unwrap();
-        fs::write(host_dir.join("router.rs"), "fn build() -> Router { Router::new() }\n").unwrap();
+        fs::write(
+            host_dir.join("router.rs"),
+            "fn build() -> Router { Router::new() }\n",
+        )
+        .unwrap();
         fs::write(
             fe_dir.join("muxclient.ts"),
             "class MuxClient {\n  private path(conn: string, id: string) {\n    \
@@ -3283,8 +3298,14 @@ mod tests {
         .unwrap();
 
         let ports = frontend_ports(&dir);
-        assert!(ports.contains("/workspace/files"), "head route lost: {ports:?}");
-        assert!(ports.contains("/workspace/file"), "query head lost: {ports:?}");
+        assert!(
+            ports.contains("/workspace/files"),
+            "head route lost: {ports:?}"
+        );
+        assert!(
+            ports.contains("/workspace/file"),
+            "query head lost: {ports:?}"
+        );
         assert!(
             !ports.contains("/workspace/:param"),
             "an interpolated tail named a param segment: {ports:?}"
