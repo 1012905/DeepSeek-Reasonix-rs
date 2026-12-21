@@ -361,6 +361,7 @@ pub(crate) fn build_router_with_auth(
     routes = routes.merge(crate::network::network_routes());
     routes = routes.merge(crate::boundary::boundary_routes());
     routes = routes.merge(crate::auto_archive::auto_archive_routes());
+    routes = routes.merge(crate::settings_panes::settings_pane_routes());
     routes = routes.merge(crate::config_import::config_import_routes());
     routes = routes.merge(crate::machine::machine_routes());
     routes = routes.merge(crate::studio_logs::studio_logs_routes());
@@ -733,7 +734,8 @@ async fn route_runtime(State(state): State<RouterState>, request: Request) -> Re
     // port reaches the model sources too; the window drives them through
     // whichever port it holds, and a 404 here is a settings page that cannot
     // add a source while a session is open.
-    .merge(crate::providers::providers_routes().with_state(state.clone()));
+    .merge(crate::providers::providers_routes().with_state(state.clone()))
+    .merge(crate::settings_panes::settings_pane_routes().with_state(state.clone()));
     // Strip the runtime prefix (Go StripPrefix): "/rt/r1/events" reaches the
     // runtime mux as "/events". The bare "/rt/r1" never gets here — the
     // hub-level routes only match the trailing-slash shapes.

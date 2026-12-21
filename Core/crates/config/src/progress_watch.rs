@@ -24,6 +24,28 @@ pub struct ProgressWatchSection {
     pub perseveration_retries: Option<i64>,
 }
 
+impl ProgressWatchSection {
+    /// The idle-rounds limit the loop honours; zero or less selects the
+    /// built-in default (`progress_watch.go:32-37`).
+    pub fn rounds(&self) -> i64 {
+        if self.rounds <= 0 {
+            DEFAULT_PROGRESS_WATCH_ROUNDS
+        } else {
+            self.rounds
+        }
+    }
+
+    /// The input-backstop multiple the loop honours; zero or less selects the
+    /// built-in default (`progress_watch.go:40-45`).
+    pub fn token_multiple(&self) -> i64 {
+        if self.token_multiple <= 0 {
+            DEFAULT_PROGRESS_WATCH_TOKEN_MULTIPLE
+        } else {
+            self.token_multiple
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{

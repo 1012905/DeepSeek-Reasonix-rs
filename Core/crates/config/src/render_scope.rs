@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 
 use reasonix_contract::pricing::amount::currency_symbol;
 
-use crate::agent::AgentSection;
+use crate::agent::{AgentSection, PersonaSection};
 use crate::desktop::{AppearanceSection, DesktopSection, WallpaperSection, WallpaperSectionLayer};
 use crate::memory::MemorySection;
 use crate::model::Config;
@@ -243,7 +243,7 @@ pub fn render_toml_project_delta(c: &Config) -> String {
     }
 
     render_ui_delta(&mut out, &c.ui, &defaults.ui);
-    render_agent_delta(&mut out, &c.agent, &defaults.agent);
+    render_agent_delta(&mut out, &c.agent, &defaults.agent, false);
     render_providers_delta(&mut out, &c.providers, &defaults.providers);
     render_tools_delta(&mut out, &c.tools, &defaults.tools);
     render_permissions_delta(&mut out, &c.permissions, &defaults.permissions);
@@ -335,17 +335,23 @@ fn push_ui_flags(section: &mut String, c: &UiSection, d: &UiSection) {
     }
 }
 
-fn render_agent_delta(buf: &mut String, c: &AgentSection, d: &AgentSection) {
+fn render_agent_delta(buf: &mut String, c: &AgentSection, d: &AgentSection, user_body: bool) {
     let mut section = String::new();
     render_agent_prompt_delta(&mut section, c, d);
     render_agent_model_delta(&mut section, c, d);
     render_agent_subagent_delta(&mut section, c, d);
     render_agent_boundary_delta(&mut section, c, d);
+    if user_body {
+        render_agent_unattended_delta(&mut section, c);
+    }
     if c.output_style != d.output_style && !c.output_style.is_empty() {
         section.push_str(&format!(
             "output_style = {}\n",
             quote_toml_string(&c.output_style)
         ));
+    }
+    if user_body {
+        render_agent_persona_delta(&mut section, c);
     }
     if !section.is_empty() {
         buf.push_str("[agent]\n");
@@ -457,6 +463,47 @@ fn render_agent_boundary_delta(section: &mut String, c: &AgentSection, d: &Agent
     }
     if c.goal_auto_retry != d.goal_auto_retry {
         section.push_str(&format!("goal_auto_retry = {}\n", c.goal_auto_retry));
+    }
+}
+
+/// `renderUnattended` (`goal_auto_retry.go:19-22`) through the delta lens. A
+/// zero timeout renders Go's commented placeholder, which patch reads as no
+/// key — so restoring the default drops the line instead of pinning a 0 the
+/// pane would read back as the on-state 300.
+fn render_agent_unattended_delta(section: &mut String, c: &AgentSection) {
+    if c.ask_timeout_seconds > 0 {
+        section.push_str(&format!(
+            "ask_timeout_seconds = {}\n",
+            c.ask_timeout_seconds
+        ));
+    }
+}
+
+/// `renderPersonaTable` (`persona.go:75-87`) behind the user-body guard at
+/// `render.go:199`: the user's own identity never enters a project file, and a
+/// persona that contributes nothing renders no table at all.
+fn render_agent_persona_delta(section: &mut String, c: &AgentSection) {
+    let persona = crate::mutator::normalize_persona(&c.persona);
+    if persona == PersonaSection::default() {
+        return;
+    }
+    section.push_str("\n[agent.persona]\n");
+    if !persona.prefix.is_empty() {
+        section.push_str(&format!(
+            "prefix = {}\n",
+            toml_multiline_basic_string(&persona.prefix)
+        ));
+    }
+    if !persona.suffix.is_empty() {
+        section.push_str(&format!(
+            "suffix = {}\n",
+            toml_multiline_basic_string(&persona.suffix)
+        ));
+    }
+    if let Some(include) = persona.include_runtime_context {
+        section.push_str(&format!(
+            "include_runtime_context = {include}   # false omits the probed environment section and offline note\n"
+        ));
     }
 }
 
@@ -1349,6 +1396,13 @@ pub fn render_toml_for_scope(
 
     render_memory_config(&mut out, &c.memory);
 
+    // `[progress_watch]` is user-global (render.go:83-84) and writes only once
+    // the user has said something in it; an untouched install keeps a config
+    // without the section, so restoring the defaults removes it again.
+    if !matches!(scope, RenderScope::Project) {
+        render_progress_watch_section(&mut out, c);
+    }
+
     // `[auto_archive]` is user-global (render.go:83-85): a project file never
     // renders it, so a repository cannot hide the user's conversations by
     // saving one back.
@@ -1375,11 +1429,37 @@ pub fn render_toml_for_scope(
     // sets one of them saved a file the next read contradicted. Go's user
     // render carries all three (render.go:188-192).
     if scope != RenderScope::Project {
-        render_agent_delta(&mut out, &c.agent, &defaults.agent);
+        render_agent_delta(&mut out, &c.agent, &defaults.agent, true);
         render_tools_delta(&mut out, &c.tools, &defaults.tools);
         render_permissions_delta(&mut out, &c.permissions, &defaults.permissions);
     }
     out
+}
+
+/// `[progress_watch]` (`progress_watch.go:60-73`): pause is written whenever the
+/// section exists, while rounds and token_multiple carry the resolved values —
+/// zero is a request for the built-in default, not a stored figure.
+fn render_progress_watch_section(out: &mut String, c: &Config) {
+    if c.progress_watch == crate::progress_watch::ProgressWatchSection::default() {
+        return;
+    }
+    out.push_str("[progress_watch]\n");
+    out.push_str(&format!(
+        "pause = {}   # end a run that stops producing observable effects; resumable, default off\n",
+        c.progress_watch.pause
+    ));
+    out.push_str(&format!(
+        "rounds = {}   # tool rounds without a file change, check moving, task step, new read or delegated result\n",
+        c.progress_watch.rounds()
+    ));
+    out.push_str(&format!(
+        "token_multiple = {}   # also when input spent since the last observable effect reaches this many context windows\n",
+        c.progress_watch.token_multiple()
+    ));
+    if let Some(retries) = c.progress_watch.perseveration_retries {
+        out.push_str(&format!("perseveration_retries = {retries}\n"));
+    }
+    out.push('\n');
 }
 
 /// A TOML float that keeps its decimal point. `format_float` mirrors Go's `g`
@@ -1832,6 +1912,108 @@ mod tests {
                 "a default was written for {key}"
             );
         }
+    }
+
+    /// The persona and ask-timeout panes write into the `[agent]` family, so
+    /// their keys have to survive the user body and stay out of a project file:
+    /// a workspace must not be able to speak as the user, and restoring the
+    /// defaults must leave no line behind.
+    #[test]
+    fn persona_and_ask_timeout_render_into_the_user_body_only() {
+        let mut config = Config::default();
+        config
+            .set_persona("Be terse.", "Reply in English.", Some(false))
+            .expect("the two halves are inside the bounds");
+        config.set_ask_timeout_seconds(45).expect("45 is in range");
+
+        let body = render_toml_for_scope(&config, RenderScope::User, "C:/u/reasonix.toml");
+        for line in [
+            "\n[agent.persona]",
+            "include_runtime_context = false",
+            "ask_timeout_seconds = 45",
+        ] {
+            assert!(body.contains(line), "missing {line} in\n{body}");
+        }
+        let document: toml::Value = toml::from_str(&body).expect("rendered body parses");
+        let persona = document
+            .get("agent")
+            .and_then(|agent| agent.get("persona"))
+            .and_then(toml::Value::as_table)
+            .expect("the persona subtable is written");
+        assert_eq!(
+            persona.get("prefix").and_then(toml::Value::as_str),
+            Some("Be terse.")
+        );
+        assert_eq!(
+            persona.get("suffix").and_then(toml::Value::as_str),
+            Some("Reply in English.")
+        );
+        assert_eq!(
+            persona
+                .get("include_runtime_context")
+                .and_then(toml::Value::as_bool),
+            Some(false)
+        );
+
+        let project = render_toml_for_scope(&config, RenderScope::Project, "C:/w/reasonix.toml");
+        assert!(!project.contains("[agent.persona]"));
+        assert!(!project.contains("ask_timeout_seconds"));
+
+        let untouched = render_toml_for_scope(&Config::default(), RenderScope::User, "x");
+        assert!(!untouched.contains("[agent.persona]"));
+        assert!(!untouched.contains("ask_timeout_seconds"));
+
+        // Restoring the defaults removes both lines again (trap 2): 0 and the
+        // zero persona render nothing, so patch drops the keys.
+        config.set_persona("", "", None).expect("empty collapses");
+        config.set_ask_timeout_seconds(0).expect("0 waits forever");
+        let restored = render_toml_for_scope(&config, RenderScope::User, "x");
+        assert!(!restored.contains("[agent.persona]"));
+        assert!(!restored.contains("ask_timeout_seconds"));
+    }
+
+    /// The progress-watch section exists the moment the user says anything in
+    /// it, resolves its zero switches to the built-in defaults on the way out,
+    /// and disappears again once every switch is back at its default.
+    #[test]
+    fn the_progress_watch_section_round_trips_and_resolves_defaults() {
+        let mut config = Config::default();
+        config
+            .set_progress_watch(true, 0, 0)
+            .expect("zero selects the built-in default");
+        let body = render_toml_for_scope(&config, RenderScope::User, "C:/u/reasonix.toml");
+        for line in [
+            "[progress_watch]",
+            "pause = true",
+            "rounds = 20",
+            "token_multiple = 8",
+        ] {
+            assert!(body.contains(line), "missing {line} in\n{body}");
+        }
+
+        config.progress_watch.perseveration_retries = Some(-1);
+        let guarded = render_toml_for_scope(&config, RenderScope::User, "x");
+        assert!(guarded.contains("perseveration_retries = -1"));
+
+        let untouched = render_toml_for_scope(&Config::default(), RenderScope::User, "x");
+        assert!(
+            !untouched.contains("[progress_watch]"),
+            "an unsaid section stays out of the file"
+        );
+        assert!(
+            !render_toml_for_scope(&config, RenderScope::Project, "x").contains("[progress_watch]"),
+            "a project body never pauses the user's runs"
+        );
+
+        config
+            .set_progress_watch(false, 0, 0)
+            .expect("still in range");
+        config.progress_watch.perseveration_retries = None;
+        let restored = render_toml_for_scope(&config, RenderScope::User, "x");
+        assert!(
+            !restored.contains("[progress_watch]"),
+            "restoring the defaults removes the section again"
+        );
     }
 
     #[test]

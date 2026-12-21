@@ -92,6 +92,15 @@ mod tests {
         "/default-mode",
         "/subagent-claims",
         "/write-lease",
+        // The machine-config settings panes (persona_settings.go and the four
+        // sibling handlers, changed_settings.go): persona rides the runtime mux
+        // beside the boundary panes.
+        "/persona",
+        "/ask-timeout",
+        "/session-ref-settings",
+        "/progress-watch",
+        "/feedback-level-notices",
+        "/settings-changed",
         // The display panes (changed_files_settings.go, fold_work_settings.go,
         // turn_narration_settings.go): drawing flags, ungated on both sides.
         "/changed-files-settings",

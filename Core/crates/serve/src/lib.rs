@@ -51,6 +51,7 @@ pub mod router;
 pub mod session_flags;
 pub mod session_import;
 pub mod session_sweep;
+pub mod settings_panes;
 pub mod sink;
 pub(crate) mod skill_routes;
 pub mod status;

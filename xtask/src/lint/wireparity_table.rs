@@ -1550,6 +1550,79 @@ pub(crate) const READY: &[ReadyPair] = &[
         reason: "the pane's four keys, all of which the shell reads and sends",
         fields: None,
     },
+    // The six machine-config settings panes (HOST-085). The kernel views are
+    // the pane modules' `*View` structs in settings_panes.rs; the shell mirror
+    // is boundary.ts, which already declared every field.
+    ReadyPair {
+        go_file: "internal/session/control/persona_settings.go",
+        go_type: "PersonaSettings",
+        ts_file: BOUNDARY,
+        ts_type: "PersonaSettings",
+        rust_file: "Core/crates/serve/src/settings_panes.rs",
+        rust_type: "PersonaView",
+        reason: "the persona pane's five keys, presets included",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/runtime/persona/presets.go",
+        go_type: "Preset",
+        ts_file: BOUNDARY,
+        ts_type: "PersonaPreset",
+        rust_file: "Core/crates/serve/src/settings_panes.rs",
+        rust_type: "PersonaPresetView",
+        reason: "the preset cards the persona page fills the editor from",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/session/control/ask_timeout.go",
+        go_type: "AskTimeoutSettings",
+        ts_file: BOUNDARY,
+        ts_type: "AskTimeoutSettings",
+        rust_file: "Core/crates/serve/src/settings_panes.rs",
+        rust_type: "AskTimeoutView",
+        reason: "the ask-timeout pane's six keys, `invalid` sent only when set",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/session/control/session_ref_settings.go",
+        go_type: "SessionRefSettings",
+        ts_file: BOUNDARY,
+        ts_type: "SessionRefSettings",
+        rust_file: "Core/crates/serve/src/settings_panes.rs",
+        rust_type: "SessionRefView",
+        reason: "the session-reference pane's five keys",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/session/control/progress_watch_settings.go",
+        go_type: "ProgressWatchSettings",
+        ts_file: BOUNDARY,
+        ts_type: "ProgressWatchSettings",
+        rust_file: "Core/crates/serve/src/settings_panes.rs",
+        rust_type: "ProgressWatchView",
+        reason: "the progress-watch pane's six keys, defaults resolved",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/session/control/feedback_level_notice.go",
+        go_type: "FeedbackLevelNoticeSettings",
+        ts_file: BOUNDARY,
+        ts_type: "FeedbackLevelNotices",
+        rust_file: "Core/crates/serve/src/settings_panes.rs",
+        rust_type: "FeedbackNoticesView",
+        reason: "the feedback-notices toggle's two keys",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/session/control/changed_settings.go",
+        go_type: "ChangedSettings",
+        ts_file: BOUNDARY,
+        ts_type: "ChangedSettings",
+        rust_file: "Core/crates/serve/src/settings_panes.rs",
+        rust_type: "ChangedSettingsView",
+        reason: "the changed-from-defaults list's two keys",
+        fields: None,
+    },
 ];
 
 pub(crate) fn ready_count() -> usize {
@@ -1927,12 +2000,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_type: "ModelMode",
     },
     PendingRow {
-        go_file: "internal/session/control/progress_watch_settings.go",
-        go_type: "ProgressWatchSettings",
-        ts_file: BOUNDARY,
-        ts_type: "ProgressWatchSettings",
-    },
-    PendingRow {
         go_file: "internal/session/control/observability_settings.go",
         go_type: "ObservabilitySettings",
         ts_file: BOUNDARY,
@@ -1997,24 +2064,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "ScheduleResultView",
         ts_file: SCHEDULE,
         ts_type: "ScheduleResultView",
-    },
-    PendingRow {
-        go_file: "internal/session/control/changed_settings.go",
-        go_type: "ChangedSettings",
-        ts_file: BOUNDARY,
-        ts_type: "ChangedSettings",
-    },
-    PendingRow {
-        go_file: "internal/session/control/ask_timeout.go",
-        go_type: "AskTimeoutSettings",
-        ts_file: BOUNDARY,
-        ts_type: "AskTimeoutSettings",
-    },
-    PendingRow {
-        go_file: "internal/session/control/session_ref_settings.go",
-        go_type: "SessionRefSettings",
-        ts_file: BOUNDARY,
-        ts_type: "SessionRefSettings",
     },
     PendingRow {
         go_file: "internal/frontend/serve/notifications.go",
@@ -2403,18 +2452,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_type: "PeerThread",
     },
     PendingRow {
-        go_file: "internal/runtime/persona/presets.go",
-        go_type: "Preset",
-        ts_file: BOUNDARY,
-        ts_type: "PersonaPreset",
-    },
-    PendingRow {
-        go_file: "internal/session/control/persona_settings.go",
-        go_type: "PersonaSettings",
-        ts_file: BOUNDARY,
-        ts_type: "PersonaSettings",
-    },
-    PendingRow {
         go_file: "internal/session/control/web_access_settings.go",
         go_type: "WebAccessSettings",
         ts_file: BOUNDARY,
@@ -2425,12 +2462,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "SearxngProbe",
         ts_file: BOUNDARY,
         ts_type: "SearxngProbe",
-    },
-    PendingRow {
-        go_file: "internal/session/control/feedback_level_notice.go",
-        go_type: "FeedbackLevelNoticeSettings",
-        ts_file: BOUNDARY,
-        ts_type: "FeedbackLevelNotices",
     },
     // tail: composition
     // tail: hook

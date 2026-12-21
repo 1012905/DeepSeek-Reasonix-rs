@@ -55,6 +55,9 @@ tokio-rustls = { workspace = true }
 serde = { workspace = true }
 serde_ignored = { workspace = true }
 serde_json = { workspace = true }
+# /settings-changed walks the rendered user body as a value tree (Go
+# settings.Changed reads the declared surface; the render is this build's).
+toml = { workspace = true }
 # OPT-003: the catch-panic layer is a tower Layer, which axum's Router takes.
 # Traits only; the util features join through the dev-dependency below.
 tower = "0.5"
