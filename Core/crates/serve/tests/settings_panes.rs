@@ -14,20 +14,28 @@ use axum::extract::Request;
 use axum::http::Method;
 use axum::http::StatusCode;
 use axum::http::header::{CONTENT_TYPE, COOKIE};
+use reasonix_agent::sink::Sink;
 use reasonix_config::Config;
 use reasonix_config::RootEnv;
 use reasonix_config::paths::DirEnv;
+use reasonix_contract::eventwire::event::Event;
+use reasonix_contract::memory_recall::MemoryRecallAudit;
 use reasonix_serve::gate::TOKEN_COOKIE;
 use reasonix_serve::host_grants::HostGrants;
 use reasonix_serve::refuse::{
     ASK_TIMEOUT_OUT_OF_RANGE, BAD_BODY, CONFIG_EDITING_DISABLED, CONFIG_NOT_REPAIRABLE,
-    METHOD_NOT_ALLOWED, PERSONA_TOO_LARGE, PROGRESS_WATCH_OUT_OF_RANGE, SESSION_REF_OUT_OF_RANGE,
-    TOOLS_EDITING_DISABLED, TOOLS_HOST_REQUIRED, TOOLS_NO_CHOICE,
+    EFFORT_NO_PROVIDER, EFFORT_NOT_CONFIGURABLE, EFFORT_UNSUPPORTED_LEVEL, LOCAL_RUNTIME_REQUIRED,
+    METHOD_NOT_ALLOWED, MISSING_FIELD, PERSONA_TOO_LARGE, PROGRESS_WATCH_OUT_OF_RANGE,
+    SESSION_REF_OUT_OF_RANGE, SETTINGS_UNKNOWN_PRESET, TOOLS_EDITING_DISABLED, TOOLS_HOST_REQUIRED,
+    TOOLS_NO_CHOICE,
 };
 use reasonix_serve::router::{RouterConfig, build_router, build_router_with_token_mode};
 use reasonix_session::controller::Controller;
-use reasonix_session::hub::{Hub, HubPaths};
-use reasonix_session::model::RuntimeId;
+use reasonix_session::fanout::{BroadcasterHandle, Subscription, SubscriptionMode};
+use reasonix_session::hub::{
+    Hub, HubOptions, HubPaths, ProviderPosture, RuntimeKit, RuntimeKitFactory, RuntimeSpec,
+};
+use reasonix_session::model::{OpenRuntimeRequest, RuntimeId};
 use reasonix_tools::{FEATURE_GOAL_MODE, FEATURE_PLAN_STEPS, FEATURE_TURN_EXIT};
 use tempfile::TempDir;
 use tower::ServiceExt as _;
@@ -573,6 +581,8 @@ async fn the_panes_reject_wrong_methods_with_the_envelope() {
         (Method::DELETE, "/tools/disabled"),
         (Method::DELETE, "/config/repair"),
         (Method::PUT, "/tool-approval-mode"),
+        (Method::PUT, "/preset"),
+        (Method::DELETE, "/effort"),
     ] {
         let (status, json) = call(&host.app, method, path, "").await;
         assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{path}: {json}");
@@ -1120,5 +1130,279 @@ async fn the_granted_window_still_disables_a_tool() {
     assert!(
         written(&host.config).contains("read_file"),
         "the granted save wrote nothing"
+    );
+}
+// ---------------------------------------------------------------------------
+// /preset and /effort (Go settings.go:20-35, :178-195 + effort_switch.go)
+// ---------------------------------------------------------------------------
+
+struct NullBroadcaster;
+
+impl BroadcasterHandle for NullBroadcaster {
+    fn subscribe(&self, _mode: SubscriptionMode) -> Subscription {
+        let (_tx, rx) = tokio::sync::mpsc::channel(1);
+        Subscription::new(Box::new(rx), Box::new(|| {}))
+    }
+    fn watermark(&self) -> i64 {
+        0
+    }
+    fn replay(&self, _after: i64) -> (Vec<bytes::Bytes>, bool) {
+        (Vec::new(), true)
+    }
+}
+
+struct NullSink;
+
+impl Sink for NullSink {
+    fn emit(&self, _event: Event) {}
+    fn record_memory_recall(&self, _audit: MemoryRecallAudit) {}
+}
+
+struct SessionKit;
+
+impl RuntimeKitFactory for SessionKit {
+    fn kit(&self) -> RuntimeKit {
+        RuntimeKit {
+            broadcaster: Arc::new(NullBroadcaster),
+            sink: Arc::new(NullSink),
+            approval: None,
+        }
+    }
+}
+
+struct SessionSurface {
+    app: Router,
+    hub: Arc<Hub>,
+    config: PathBuf,
+    _scratch: TempDir,
+}
+
+/// A hub whose machine is installed, so `open_runtime` builds a real turn
+/// group: the session-state verbs write controller state, and a fixture
+/// without the machine could only answer the adopted 500.
+fn session_surface(name: &str, seed: &str, spec: RuntimeSpec) -> SessionSurface {
+    let scratch = scratch(name);
+    let home = scratch.path().join("home");
+    std::fs::create_dir_all(&home).expect("create home");
+    let binding = binding(&home);
+    let config = binding.user_config_load_path();
+    std::fs::create_dir_all(config.parent().unwrap()).expect("create config dir");
+    std::fs::write(&config, seed).expect("seed the config");
+    let workspace = scratch.path().join("proj");
+    std::fs::create_dir_all(&workspace).expect("create workspace");
+    let root = workspace.to_string_lossy().into_owned();
+    let hub = Arc::new(Hub::with_options(
+        HubPaths {
+            state_root: scratch.path().join("state"),
+        },
+        HubOptions {
+            spec: RuntimeSpec {
+                workspace_root: root.clone(),
+                provider_posture: ProviderPosture::Unconfigured,
+                ..spec
+            },
+            kit: Arc::new(SessionKit),
+            extension_surfaces: None,
+            legacy_migration: None,
+            legacy_listings: None,
+        },
+    ));
+    hub.open_runtime(OpenRuntimeRequest {
+        root,
+        ..OpenRuntimeRequest::default()
+    })
+    .expect("session open");
+    let app = build_router_with_token_mode(
+        hub.clone(),
+        RouterConfig {
+            token: TOKEN.to_owned(),
+            config_binding: Some(binding),
+            config_path: Some(config.clone()),
+            grants: HostGrants::NONE,
+            ..RouterConfig::default()
+        },
+        true,
+    );
+    SessionSurface {
+        app,
+        hub,
+        config,
+        _scratch: scratch,
+    }
+}
+
+/// A provider the `/effort` resolution can run against: the ladder is the
+/// entry's own (`supported_efforts`), so every arm below is deterministic.
+const EFFORT_SEED: &str = "[[providers]]\nname = \"deepseek\"\nkind = \"openai\"\nbase_url = \"https://api.example.test\"\nmodels = [\"chat\"]\nreasoning_protocol = \"openai\"\nsupported_efforts = [\"low\", \"high\"]\n";
+
+/// The same block with no ladder at all: nothing to normalize against.
+const BARE_PROVIDER_SEED: &str = "[[providers]]\nname = \"bare\"\nkind = \"openai\"\nbase_url = \"https://bare.example.test\"\nmodels = [\"chat\"]\n";
+
+/// The session-state verbs have no runtime to read this machine's settings
+/// from until one opens: the machine face's own typed refusal, not a save.
+#[tokio::test]
+async fn the_session_verbs_refuse_while_no_runtime_is_open() {
+    let host = surface("session-verbs-cold", "");
+    for path in ["/preset", "/effort"] {
+        let (status, json) = call(&host.app, Method::POST, path, "{}").await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path}: {json}");
+        assert_eq!(json["code"], LOCAL_RUNTIME_REQUIRED, "{path}: {json}");
+    }
+}
+
+/// The posture write lands on the turn group, never the file, and an unknown
+/// name learns the choice it must make (Go `IsValid` over `settings.go:20`).
+#[tokio::test]
+async fn the_preset_posture_moves_without_a_rebuild() {
+    let host = session_surface("preset-posture", "", RuntimeSpec::default());
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/preset",
+        r#"{"preset":"delivery"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{json}");
+    let ctrl = host
+        .hub
+        .turn_controller(RuntimeId("r1".to_owned()))
+        .expect("turn controller");
+    assert_eq!(ctrl.agent_preset(), "delivery");
+    assert_eq!(written(&host.config), "", "a posture write touched no file");
+
+    for body in [r#"{"preset":"light"}"#, "{}"] {
+        let (status, json) = call(&host.app, Method::POST, "/preset", body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {json}");
+        assert_eq!(json["code"], SETTINGS_UNKNOWN_PRESET, "{body}: {json}");
+        assert_eq!(
+            ctrl.agent_preset(),
+            "delivery",
+            "a refused preset wrote nothing"
+        );
+    }
+    let (status, json) = call(&host.app, Method::POST, "/preset", "not json").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
+    assert_eq!(json["code"], BAD_BODY, "{json}");
+}
+
+/// The same pane answers at the machine prefix (the real machine dispatch)
+/// and under a runtime's own prefix, and an adopted runtime — whose write
+/// side the host carries — says so instead of faking a save.
+#[tokio::test]
+async fn the_preset_answers_through_both_prefixes_and_says_who_cannot() {
+    let host = session_surface("preset-prefixes", "", RuntimeSpec::default());
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/host/settings/preset",
+        r#"{"preset":"delivery"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{json}");
+    let ctrl = host
+        .hub
+        .turn_controller(RuntimeId("r1".to_owned()))
+        .expect("turn controller");
+    assert_eq!(ctrl.agent_preset(), "delivery");
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/rt/r1/preset",
+        r#"{"preset":"balanced"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{json}");
+    assert_eq!(ctrl.agent_preset(), "balanced");
+
+    host.hub
+        .adopt(RuntimeId("r2".to_owned()), Arc::new(HostRuntime), None);
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/rt/r2/preset",
+        r#"{"preset":"delivery"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
+}
+
+/// The effort write persists onto the resolved provider's block, the level
+/// the ladder does not carry is refused with the menu it was offered, and
+/// the empty and unreadable bodies fold into the missing-field arm.
+#[tokio::test]
+async fn the_effort_write_lands_in_the_provider_block() {
+    let host = session_surface(
+        "effort-write",
+        EFFORT_SEED,
+        RuntimeSpec {
+            provider_ref: "deepseek/chat".to_owned(),
+            ..RuntimeSpec::default()
+        },
+    );
+    let (status, json) = call(&host.app, Method::POST, "/effort", r#"{"effort":"high"}"#).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{json}");
+    let after = written(&host.config);
+    assert!(after.contains("effort = \"high\""), "{after}");
+    assert!(after.contains("name = \"deepseek\""), "{after}");
+
+    let (status, json) = call(&host.app, Method::POST, "/effort", r#"{"effort":"bogus"}"#).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
+    assert_eq!(json["code"], EFFORT_UNSUPPORTED_LEVEL, "{json}");
+    assert_eq!(json["params"]["provider"], "deepseek", "{json}");
+    assert_eq!(json["params"]["level"], "bogus", "{json}");
+    assert_eq!(json["params"]["levels"], "auto | low | high", "{json}");
+
+    for body in ["", "not json"] {
+        let (status, json) = call(&host.app, Method::POST, "/effort", body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {json}");
+        assert_eq!(json["code"], MISSING_FIELD, "{body}: {json}");
+        assert_eq!(json["params"]["field"], "effort", "{body}: {json}");
+    }
+}
+
+/// A provider that declares no ladder is the capability arm, never a level
+/// the entry could not have meant (`effort_switch.go` not_configurable).
+#[tokio::test]
+async fn the_effort_refuses_a_provider_with_no_ladder() {
+    let host = session_surface(
+        "effort-no-ladder",
+        BARE_PROVIDER_SEED,
+        RuntimeSpec {
+            provider_ref: "bare/chat".to_owned(),
+            ..RuntimeSpec::default()
+        },
+    );
+    let (status, json) = call(&host.app, Method::POST, "/effort", r#"{"effort":"high"}"#).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
+    assert_eq!(json["code"], EFFORT_NOT_CONFIGURABLE, "{json}");
+    assert_eq!(json["params"]["provider"], "bare", "{json}");
+    assert!(
+        !written(&host.config).contains("effort"),
+        "a refused effort wrote nothing"
+    );
+}
+
+/// The session's model ref names no configured provider: the resolution arm
+/// is a 409, never a 400 blaming the body (Go `effort.no_provider`).
+#[tokio::test]
+async fn the_effort_refuses_when_no_provider_resolves() {
+    let host = session_surface(
+        "effort-no-provider",
+        "",
+        RuntimeSpec {
+            provider_ref: "ghost/chat".to_owned(),
+            ..RuntimeSpec::default()
+        },
+    );
+    let (status, json) = call(&host.app, Method::POST, "/effort", r#"{"effort":"high"}"#).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{json}");
+    assert_eq!(json["code"], EFFORT_NO_PROVIDER, "{json}");
+    assert!(
+        json["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("ghost/chat"),
+        "{json}"
     );
 }

@@ -756,6 +756,17 @@ async fn route_runtime(State(state): State<RouterState>, request: Request) -> Re
         .path_and_query(path_and_query)
         .build()
         .expect("a stripped path re-parses");
+    // The session-state panes write this runtime's turn group, resolved the
+    // same way runtime_routes resolved the mux's own (commands.rs carries it
+    // as router state; the merged panes read it from the request).
+    let write_side = match state
+        .hub
+        .turn_controller(reasonix_session::model::RuntimeId(runtime.id.clone()))
+    {
+        Some(ctrl) => crate::settings_panes::SessionWriteSide::Kernel(ctrl),
+        None => crate::settings_panes::SessionWriteSide::Adopted,
+    };
+    parts.extensions.insert(write_side);
     serve_mounted(router, Request::from_parts(parts, body)).await
 }
 

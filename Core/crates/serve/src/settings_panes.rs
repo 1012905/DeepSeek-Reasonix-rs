@@ -1,13 +1,18 @@
-//! The eleven machine-config settings panes (Go `serve/persona_settings.go`,
+//! The thirteen machine-config settings panes (Go `serve/persona_settings.go`,
 //! `ask_timeout_settings.go`, `session_ref_settings.go`,
 //! `progress_watch_settings.go`, `feedback_level_notice.go`,
 //! `changed_settings.go`, `tool_settings.go`, `config_file.go`,
-//! `config_problem.go`, `settings.go:121-176`): each reads one family of the
-//! user config, validates a small body, and writes it back through the same
-//! load-edit-save seam the boundary panes use. None rebuilds a runtime: every
-//! one of these is read again at its next use, so the write stands on its own —
-//! including the repair, which Go follows with a live `rebuildInPlace`
-//! (config_file.go:39) this build does not port.
+//! `config_problem.go`, `settings.go:20-35, :121-176` and
+//! `effort_switch.go`): each reads one family of the user config, validates a
+//! small body, and writes it back through the same load-edit-save seam the
+//! boundary panes use. None rebuilds a runtime: every one of these is read
+//! again at its next use, so the write stands on its own — including the
+//! repair, which Go follows with a live `rebuildInPlace` (config_file.go:39)
+//! this build does not port.
+//!
+//! `/preset` and `/effort` carry the two session-state verbs of the family:
+//! their write lands on the runtime's turn group, not the file, and the
+//! dispatch resolved which runtime the request rode in on.
 //!
 //! The renders these writes persist live in `reasonix-config`'s
 //! `render_toml_for_scope`; a family whose render is missing answers a save
@@ -19,12 +24,16 @@
 //! cited on the row.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use reasonix_config::effort::{effort_capability_for_entry, normalize_effort};
+use reasonix_contract::agentpreset;
+use reasonix_session::turns::TurnController;
 use serde::{Deserialize, Serialize};
 
 use reasonix_agent::approval;
@@ -98,10 +107,81 @@ pub(crate) fn settings_pane_routes() -> Router<RouterState> {
             "/tool-approval-mode",
             post(save_tool_approval_mode).fallback(wrong_method),
         )
+        .route("/preset", post(save_preset).fallback(wrong_method))
+        .route("/effort", post(save_effort).fallback(wrong_method))
 }
 
 async fn wrong_method() -> Response {
     refuse::method_not_allowed()
+}
+
+/// Which write side the request's runtime carries for the session-state
+/// verbs. A dispatch that already resolved the runtime carries it here;
+/// the bare face (no runtime in the path) resolves its own at handler time.
+#[derive(Clone)]
+pub(crate) enum SessionWriteSide {
+    /// A kernel turn group the verbs write (the runtime's own).
+    Kernel(Arc<TurnController>),
+    /// The runtime exists but carries no kernel turn group: the host admits
+    /// its turns itself, so no kernel-side state can move.
+    Adopted,
+    /// No runtime answers this dispatch.
+    NoRuntime,
+}
+
+fn adopted_refusal() -> Response {
+    refuse::http_error(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "session state is not part of this build",
+    )
+}
+
+fn local_runtime_refusal() -> Response {
+    refuse_response(
+        StatusCode::SERVICE_UNAVAILABLE,
+        &Reason::new(
+            refuse::LOCAL_RUNTIME_REQUIRED,
+            "open a local session to read this machine's settings",
+        ),
+    )
+}
+
+/// Projects the resolved write side onto the answer the sibling refusals
+/// already spell: an adopted runtime cannot save kernel-side state, and a
+/// dispatch with no runtime has none to read this machine's settings from.
+#[allow(clippy::result_large_err)] // the typed boundary error is shared, not boxed per call
+fn session_write_side(
+    request: &Request,
+    state: &RouterState,
+) -> Result<Arc<TurnController>, Response> {
+    let carried = request.extensions().get::<SessionWriteSide>().cloned();
+    let resolved = match carried {
+        Some(resolved) => resolved,
+        None => {
+            // The bare face: the local runtime's turn group, the same rule
+            // the machine mux pins — a remote runtime is never this
+            // machine's settings (machine.rs is_local).
+            let local = state
+                .hub
+                .runtimes()
+                .into_iter()
+                .find(|rt| rt.host.trim().is_empty());
+            match local.map(|rt| {
+                state
+                    .hub
+                    .turn_controller(reasonix_session::model::RuntimeId(rt.id.clone()))
+            }) {
+                Some(Some(ctrl)) => SessionWriteSide::Kernel(ctrl),
+                Some(None) => SessionWriteSide::Adopted,
+                None => SessionWriteSide::NoRuntime,
+            }
+        }
+    };
+    match resolved {
+        SessionWriteSide::Kernel(ctrl) => Ok(ctrl),
+        SessionWriteSide::Adopted => Err(adopted_refusal()),
+        SessionWriteSide::NoRuntime => Err(local_runtime_refusal()),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -751,6 +831,153 @@ async fn save_tool_approval_mode(State(state): State<RouterState>, request: Requ
         }
     }
     StatusCode::NO_CONTENT.into_response()
+}
+
+// ---------------------------------------------------------------------------
+// /preset (Go settings.go:20-35)
+// ---------------------------------------------------------------------------
+
+/// The body Go decodes plainly: an absent preset decodes to the zero value
+/// and fails `IsValid`, never reads as balanced.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct PresetBody {
+    preset: String,
+}
+
+async fn save_preset(State(state): State<RouterState>, request: Request) -> Response {
+    let ctrl = match session_write_side(&request, &state) {
+        Ok(ctrl) => ctrl,
+        Err(response) => return response,
+    };
+    let body: PresetBody = match read_lenient_bounded(request, PANE_BODY_LIMIT).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    if !agentpreset::is_valid(&body.preset) {
+        return refuse_response(
+            StatusCode::BAD_REQUEST,
+            &Reason::new(refuse::SETTINGS_UNKNOWN_PRESET, "no such preset"),
+        );
+    }
+    // Session posture on the turn group, never config (Go SetAgentPreset):
+    // the write is the set, no rebuild follows. The projection a changed
+    // posture owes the next turn has no consuming machine in this build.
+    ctrl.set_agent_preset(&body.preset);
+    StatusCode::NO_CONTENT.into_response()
+}
+
+// ---------------------------------------------------------------------------
+// /effort (Go settings.go:178-195 + effort_switch.go)
+// ---------------------------------------------------------------------------
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct EffortBody {
+    effort: String,
+}
+
+/// Go folds an unreadable body and an empty field into the same
+/// missingField arm (settings.go:184-188), so this body reads itself instead
+/// of going through the shared badBody seam.
+async fn read_effort_body(request: Request) -> Option<EffortBody> {
+    let raw = axum::body::to_bytes(request.into_body(), PANE_BODY_LIMIT)
+        .await
+        .ok()?;
+    let mut de = serde_json::Deserializer::from_slice(&raw);
+    serde_ignored::deserialize(&mut de, |_| {}).ok()
+}
+
+async fn save_effort(State(state): State<RouterState>, request: Request) -> Response {
+    let ctrl = match session_write_side(&request, &state) {
+        Ok(ctrl) => ctrl,
+        Err(response) => return response,
+    };
+    let body: EffortBody = match read_effort_body(request).await {
+        Some(body) => body,
+        None => return refuse::missing_field("effort"),
+    };
+    let level = body.effort.trim();
+    if level.is_empty() {
+        return refuse::missing_field("effort");
+    }
+    let reference = ctrl.model_ref();
+    let (path, binding) = state.appearance.config_target();
+    // Resolution reads the file the write below persists to: the entry the
+    // session runs on is the one this pane can edit (effort_switch.go
+    // resolves the runtime config; this build's pane seam owns the file).
+    let entry = Config::load_for_edit(path).resolve_model(&reference);
+    let Some(entry) = entry else {
+        return refuse_response(
+            StatusCode::CONFLICT,
+            &Reason::new(
+                refuse::EFFORT_NO_PROVIDER,
+                format!("cannot resolve current provider {reference:?}"),
+            ),
+        );
+    };
+    let capability = effort_capability_for_entry(&entry);
+    if !capability.supported {
+        return refuse_response(
+            StatusCode::BAD_REQUEST,
+            &Reason::new(
+                refuse::EFFORT_NOT_CONFIGURABLE,
+                format!(
+                    "{} declares no reasoning-effort levels; give it one with reasoning_protocol or supported_efforts in the provider's config block",
+                    entry.name
+                ),
+            )
+            .with_param("provider", entry.name.as_str()),
+        );
+    }
+    let effort = match normalize_effort(&entry, level) {
+        Ok(effort) => effort,
+        Err(error) => {
+            return refuse_response(
+                StatusCode::BAD_REQUEST,
+                &Reason::new(refuse::EFFORT_UNSUPPORTED_LEVEL, error.to_string())
+                    .with_param("provider", entry.name.as_str())
+                    .with_param("level", level)
+                    .with_param("levels", capability.levels.join(" | ")),
+            );
+        }
+    };
+    // The rebuild half of Go's switchEffort (NoteEffortChoice, SetEffortInPlace,
+    // switchModel) has no machine in this build, so active work is refused
+    // outright instead of queued behind a switch nobody can perform. Go's
+    // BackgroundJobs count has no kernel reader here either.
+    if ctrl.running() || ctrl.pending_prompt() {
+        return refuse_response(
+            StatusCode::CONFLICT,
+            &Reason::new(
+                refuse::CHANGE_EFFORT,
+                "cannot change effort while active work or background jobs are running",
+            ),
+        );
+    }
+    let _guard = state.appearance.write_lock();
+    let mut config = Config::load_for_edit(path);
+    // applyEffortEdit: a provider the user config has no block for is
+    // upserted from the resolved entry, then the effort lands on it.
+    let name = entry.name.clone();
+    if config.provider(&name).is_none()
+        && let Err(error) = config.upsert_provider(entry)
+    {
+        return refuse_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &Reason::new(refuse::INTERNAL_FAILED, error.to_string()),
+        );
+    }
+    if let Err(error) = config.set_provider_effort(&name, &effort) {
+        return refuse_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &Reason::new(refuse::INTERNAL_FAILED, error.to_string()),
+        );
+    }
+    match config.save_to_in(binding, path) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => save_refusal(refuse::SETTINGS_SAVE_FAILED, &error),
+    }
 }
 
 // ---------------------------------------------------------------------------

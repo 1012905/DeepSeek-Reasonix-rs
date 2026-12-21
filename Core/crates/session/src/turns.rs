@@ -230,6 +230,10 @@ pub struct TurnController {
     /// The canonical `provider/model` ref the open resolved (Go
     /// `currentModelRef`); `/context/window` writes against its model.
     provider_ref: Mutex<String>,
+    /// The session role setting subsequent turns compose under (Go
+    /// `Controller.agentPreset`): session state on the controller, never
+    /// config, so no rebuild touches it.
+    agent_preset: Mutex<String>,
     /// Set when the open built this controller on the unconfigured
     /// placeholder; every turn is refused at the boundary while it holds.
     unconfigured_provider: AtomicBool,
@@ -398,6 +402,7 @@ impl TurnController {
             todos,
             wallet: Mutex::new(None),
             provider_ref: Mutex::new(String::new()),
+            agent_preset: Mutex::new(reasonix_contract::agentpreset::BALANCED.to_owned()),
             unconfigured_provider: AtomicBool::new(false),
             workspace_root,
             session_dir: Arc::new(Mutex::new(session_dir)),
@@ -505,6 +510,28 @@ impl TurnController {
     /// Records the canonical ref the open resolved.
     pub fn set_provider_ref(&self, reference: &str) {
         *self.provider_ref.lock().expect("model ref lock") = reference.to_owned();
+    }
+
+    /// Updates the session role setting for subsequent turns without
+    /// rebuilding the controller, provider, or tool schemas (Go
+    /// `SetAgentPreset`): trimmed, empty answers balanced, and the retired
+    /// economy/full names map through. Callers hold the active-work guards.
+    pub fn set_agent_preset(&self, preset: &str) {
+        let mut preset = preset.trim().to_owned();
+        if preset.is_empty() {
+            preset = reasonix_contract::agentpreset::BALANCED.to_owned();
+        }
+        match preset.to_ascii_lowercase().as_str() {
+            "economy" => preset = "light".to_owned(),
+            "full" => preset = reasonix_contract::agentpreset::BALANCED.to_owned(),
+            _ => {}
+        }
+        *self.agent_preset.lock().expect("preset lock") = preset;
+    }
+
+    /// The current session role setting (Go `AgentPreset`).
+    pub fn agent_preset(&self) -> String {
+        self.agent_preset.lock().expect("preset lock").clone()
     }
 
     /// Marks this controller's provider as the unconfigured placeholder the

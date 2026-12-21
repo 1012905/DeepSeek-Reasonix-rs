@@ -921,6 +921,16 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["POST"],
         path: "/tool-approval-mode",
     },
+    CensusEntry {
+        family: "settings",
+        methods: &["POST"],
+        path: "/preset",
+    },
+    CensusEntry {
+        family: "settings",
+        methods: &["POST"],
+        path: "/effort",
+    },
 ];
 
 /// Whether the census declares this method on this path. A caller that holds a
@@ -1030,7 +1040,7 @@ mod tests {
                 });
         counts.sort_by_key(|(family, _)| *family);
         // The matrix this wave freezes: twenty-seven families, one hundred
-        // sixty-seven mounted registrations, each number the sum of the vec
+        // sixty-nine mounted registrations, each number the sum of the vec
         // below. New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -1053,7 +1063,7 @@ mod tests {
                 ("readmodels", 7),
                 ("remote", 13),
                 ("sessions", 1),
-                ("settings", 11),
+                ("settings", 13),
                 ("skills", 5),
                 ("status", 1),
                 ("terminals", 7),

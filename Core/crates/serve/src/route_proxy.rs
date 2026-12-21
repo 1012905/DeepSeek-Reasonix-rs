@@ -95,7 +95,8 @@ mod tests {
         // The machine-config settings panes (persona_settings.go and the four
         // sibling handlers, changed_settings.go, tool_settings.go,
         // config_file.go, settings.go:121): persona rides the runtime mux
-        // beside the boundary panes.
+        // beside the boundary panes; the preset and effort writes carry the
+        // family's session-state half (settings.go:20-35, effort_switch.go).
         "/persona",
         "/ask-timeout",
         "/session-ref-settings",
@@ -107,6 +108,8 @@ mod tests {
         "/config/problem",
         "/config/repair",
         "/tool-approval-mode",
+        "/preset",
+        "/effort",
         // The display panes (changed_files_settings.go, fold_work_settings.go,
         // turn_narration_settings.go): drawing flags, ungated on both sides.
         "/changed-files-settings",
