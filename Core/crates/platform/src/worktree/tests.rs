@@ -45,8 +45,12 @@ impl Tmp {
     }
 }
 
+// The fixture's own commands pin commit.gpgsign=false: the hardened substrate
+// blanks gpg.program, so a global commit.gpgsign=true would make git spawn an
+// empty program and every commit here would fail on a signing machine.
 fn run_git_in(root: &str, args: &[&str]) {
-    let argv = crate::git::args(root, &[], &v(args));
+    let extra = ["commit.gpgsign=false".to_owned()];
+    let argv = crate::git::args(root, &extra, &v(args));
     let out = crate::git::run_git(root, &argv, &[], None)
         .unwrap_or_else(|err| panic!("git {args:?}: {err}"));
     assert!(
@@ -86,7 +90,8 @@ fn opened(dir: &str) -> Repo {
 }
 
 fn git_out(dir: &str, args: &[&str]) -> String {
-    let argv = crate::git::args(dir, &[], &v(args));
+    let extra = ["commit.gpgsign=false".to_owned()];
+    let argv = crate::git::args(dir, &extra, &v(args));
     let out = crate::git::run_git(dir, &argv, &[], None)
         .unwrap_or_else(|err| panic!("git {args:?}: {err}"));
     assert!(
@@ -116,14 +121,15 @@ fn join_native(root: &str, name: &str) -> std::path::PathBuf {
     path
 }
 
-/// One directory junction on Windows, a symlink elsewhere.
+/// One directory junction on Windows, a symlink elsewhere. The paths ride
+/// quoted, so cmd never reads a slash inside them as a switch.
 fn link_directory(target: &str, path: &str) -> bool {
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
         std::process::Command::new("cmd")
-            .args(["/C", "mklink", "/J"])
-            .arg(path)
-            .arg(target)
+            .raw_arg("/C")
+            .raw_arg(format!("mklink /J \"{path}\" \"{target}\""))
             .output()
             .map(|out| out.status.success())
             .unwrap_or(false)
@@ -895,12 +901,13 @@ fn discard_unpublished_matches_git_paths_on_windows() {
     let repo_repo = opened(&repo);
     let managed = tmp.dir();
     let result = create(&repo_repo, &managed, None).expect("create");
-    // git spells registrations in the native separator; the rollback's path
-    // identity has to cross that boundary (Go's `contains \\` fixture check).
-    let registered_before = git_out(&repo, &["worktree", "list", "--porcelain", "-z"]);
+    // The rollback's path identity has to cross the native spelling the machine
+    // itself derives and git's own registration spelling (Go checks
+    // `result.WorktreeRoot`, whose porcelain twin git may spell with slashes).
     assert!(
-        registered_before.contains('\\'),
-        "fixture needs git's native Windows spelling: {registered_before:?}"
+        result.worktree_root.contains('\\'),
+        "fixture needs a native Windows path: {:?}",
+        result.worktree_root
     );
     discard_unpublished(&repo_repo, &managed, &result, None).expect("discard");
     assert!(

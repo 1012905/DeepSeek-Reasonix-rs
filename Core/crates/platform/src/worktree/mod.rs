@@ -89,7 +89,7 @@ pub struct Source {
 
 /// Whether `path` belongs to Reasonix's durable worktree storage (Go
 /// `IsManagedPath`). A lexical UI identity check, not an authorization
-/// boundary.
+/// boundary; read over `filepath.Rel`, so Windows folds name case.
 pub fn is_managed_path(path: &str, managed_root: &str) -> bool {
     let path = path.trim();
     let managed_root = managed_root.trim();
@@ -102,12 +102,13 @@ pub fn is_managed_path(path: &str, managed_root: &str) -> bool {
     ) else {
         return false;
     };
-    let Ok(rel) = abs_path.strip_prefix(&abs_managed) else {
+    let Some(rel) = go_rel(
+        &abs_managed.to_string_lossy(),
+        &abs_path.to_string_lossy(),
+    ) else {
         return false;
     };
-    // The storage root itself is not one of its managed checkouts (Go's
-    // `rel == "."` arm; `strip_prefix` of a path by itself is empty).
-    !rel.as_os_str().is_empty()
+    rel != "." && rel != from_slash("..") && !rel.starts_with(&from_slash("../"))
 }
 
 /// Go `filepath.FromSlash`, so a git-spelled path meets the filesystem in its
@@ -120,14 +121,16 @@ pub(crate) fn from_slash(path: &str) -> String {
     }
 }
 
-/// Joins one root and slash-spelled components into a native path, cleaned
-/// the way Go's `filepath.Join` cleans its result.
+/// Joins one root and slash-spelled components into a native path, cleaned the
+/// way Go's `filepath.Join` cleans its result — including the native separator
+/// spelling, which the lexical clean does not carry.
 pub(crate) fn join(root: &str, parts: &[&str]) -> PathBuf {
     let mut out = PathBuf::from(root);
     for part in parts {
         out.push(from_slash(part));
     }
-    crate::path_clean::clean_lexical(&out)
+    let cleaned = crate::path_clean::clean_lexical(&out).to_string_lossy().into_owned();
+    PathBuf::from(from_slash(&cleaned))
 }
 
 /// Go `filepath.Dir`: the parent's spelling, `.` when a relative path has no
@@ -176,16 +179,92 @@ pub(crate) fn is_local(path: &str) -> bool {
     true
 }
 
-/// Go `filepath.Rel` for the pairs this machine meets: the lexical relative
-/// spelling of `target` under `base`, `.` for the same path, `None` where Go
-/// errors (a sibling, a different volume).
+/// Go `filepath.Rel` for the paths this machine derives — absolute same-volume
+/// pairs and simple relatives: the lexical spelling of `target` from `base`,
+/// `.` for the same path, and `None` where Go errors (a different volume, or
+/// one path rooted and the other not). Windows compares case-insensitively.
 pub(crate) fn go_rel(base: &str, target: &str) -> Option<String> {
-    let rel = Path::new(target)
-        .strip_prefix(Path::new(base))
-        .ok()?
-        .to_string_lossy()
-        .into_owned();
-    Some(if rel.is_empty() { ".".to_owned() } else { rel })
+    let same = |a: &str, b: &str| {
+        if cfg!(windows) {
+            a.eq_ignore_ascii_case(b)
+        } else {
+            a == b
+        }
+    };
+    let (base_vol, base_rest) = split_volume(&go_clean(base));
+    let (targ_vol, targ_rest) = split_volume(&go_clean(target));
+    if !same(&base_vol, &targ_vol)
+        || base_rest.starts_with('/') != targ_rest.starts_with('/')
+    {
+        return None;
+    }
+    let base_parts: Vec<&str> = base_rest.split('/').filter(|p| !p.is_empty()).collect();
+    let targ_parts: Vec<&str> = targ_rest.split('/').filter(|p| !p.is_empty()).collect();
+    let mut common = 0;
+    while common < base_parts.len()
+        && common < targ_parts.len()
+        && same(base_parts[common], targ_parts[common])
+    {
+        common += 1;
+    }
+    let mut rel: Vec<&str> = vec![".."; base_parts.len() - common];
+    // Go errors when the climb would start from a surviving `..` element.
+    if base_parts.get(common) == Some(&"..") {
+        return None;
+    }
+    rel.extend(targ_parts[common..].iter().copied());
+    if rel.is_empty() {
+        return Some(".".to_owned());
+    }
+    Some(from_slash(&rel.join("/")))
+}
+
+/// Go `Clean` on slash form: `.` and empty elements drop, and `..` climbs a
+/// component but never past the root of a rooted path.
+fn go_clean(path: &str) -> String {
+    let slash = path.replace('\\', "/");
+    let rooted = slash.starts_with('/');
+    let mut parts: Vec<&str> = Vec::new();
+    for part in slash.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => match parts.last() {
+                Some(&"..") => parts.push(".."),
+                Some(_) => {
+                    parts.pop();
+                }
+                None if !rooted => parts.push(".."),
+                None => {}
+            },
+            other => parts.push(other),
+        }
+    }
+    let joined = parts.join("/");
+    if rooted {
+        format!("/{joined}")
+    } else if joined.is_empty() {
+        String::new()
+    } else {
+        joined
+    }
+}
+
+/// The volume prefix Go `VolumeName` cuts — a drive letter or a UNC share —
+/// and what follows it.
+fn split_volume(cleaned: &str) -> (String, String) {
+    if let Some(rest) = cleaned.strip_prefix("//") {
+        if let Some((host, after)) = rest.split_once('/') {
+            if let Some((share, tail)) = after.split_once('/') {
+                return (format!("//{host}/{share}"), tail.to_owned());
+            }
+        }
+        return (String::new(), cleaned.to_owned());
+    }
+    let bytes = cleaned.as_bytes();
+    if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
+        return (cleaned[..2].to_owned(), cleaned[2..].to_owned());
+    }
+    (String::new(), cleaned.to_owned())
 }
 
 #[cfg(test)]
@@ -215,9 +294,9 @@ mod type_tests {
             assert!(!is_local("\\\\host\\share"));
             assert!(!is_local("CON"));
             assert!(!is_local("lpt1.txt"));
-            assert!(!is_local("com0"));
+            assert!(!is_local("com9"));
+            assert!(is_local("com0"));
             assert!(is_local("com10"));
-            assert!(is_local("com9"));
         }
     }
 
@@ -239,10 +318,24 @@ mod type_tests {
 
     #[test]
     fn go_rel_answers_the_containment_pairs() {
-        assert_eq!(go_rel("a", "a/b/c").as_deref(), Some("b/c"));
+        assert_eq!(
+            go_rel("a", "a/b/c").as_deref(),
+            Some(from_slash("b/c").as_str())
+        );
         assert_eq!(go_rel("a", "a").as_deref(), Some("."));
-        assert_eq!(go_rel("a", "b"), None);
-        assert_eq!(go_rel("a/b", "a/c"), None);
+        assert_eq!(go_rel("a", "b").as_deref(), Some(from_slash("../b").as_str()));
+        assert_eq!(
+            go_rel("a/b", "a/c").as_deref(),
+            Some(from_slash("../c").as_str())
+        );
+        assert_eq!(go_rel("a", ".").as_deref(), Some(".."));
+        assert_eq!(go_rel(".", "a").as_deref(), Some("a"));
+        assert_eq!(go_rel("/a", "/a/b").as_deref(), Some("b"));
+        if cfg!(windows) {
+            assert_eq!(go_rel("C:/a", "D:/a"), None);
+        } else {
+            assert_eq!(go_rel("/a", "a"), None);
+        }
     }
 
     #[test]

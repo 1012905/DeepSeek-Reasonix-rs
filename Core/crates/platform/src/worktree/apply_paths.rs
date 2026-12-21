@@ -75,9 +75,13 @@ pub(crate) fn write_changes_in_root(
     Ok(())
 }
 
-/// Removes one leaf without following it: a file, a symlink, or a junction is
-/// the leaf itself, and a directory git left behind is removed only if empty
-/// (Go `os.Root.Remove`). A missing leaf is already what was asked for.
+/// Removes one leaf without following it (Go `os.Root.Remove`): a file or file
+/// link unlinks; a directory-shaped leaf — empty directory, junction, or
+/// directory link — goes through RemoveDirectory, which deletes the link
+/// itself. std reads a junction as a symlink, never a directory, and DeleteFile
+/// refuses every directory reparse point with os error 5, so the file shape is
+/// tried first and the directory shape takes its failures. A missing leaf is
+/// already what was asked for.
 fn remove_leaf(target: &std::path::Path) -> std::io::Result<()> {
     let meta = match std::fs::symlink_metadata(target) {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -85,8 +89,10 @@ fn remove_leaf(target: &std::path::Path) -> std::io::Result<()> {
         Ok(meta) => meta,
     };
     if meta.is_dir() && !meta.file_type().is_symlink() {
-        std::fs::remove_dir(target)
-    } else {
-        std::fs::remove_file(target)
+        return std::fs::remove_dir(target);
+    }
+    match std::fs::remove_file(target) {
+        Err(_) if meta.is_dir() || meta.file_type().is_symlink() => std::fs::remove_dir(target),
+        other => other,
     }
 }
