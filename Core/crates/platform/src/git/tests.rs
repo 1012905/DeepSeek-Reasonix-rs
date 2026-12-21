@@ -1886,6 +1886,44 @@ fn a_live_git_opens_a_linked_worktree_over_the_shared_store() {
         !side.worktree.is_empty(),
         "a held branch names its tree: {side:?}"
     );
+    // A driver set only in this work tree's per-worktree config is still
+    // repository-authored and must not survive into the linked tree's reads.
+    let link_dir = link.to_string_lossy().into_owned();
+    run_git_in(&link_dir, &["config", "extensions.worktreeConfig", "true"]);
+    run_git_in(
+        &link_dir,
+        &[
+            "config",
+            "--worktree",
+            "filter.local.clean",
+            "local-clean %f",
+        ],
+    );
+    let overrides = super::drivers::driver_overrides(&link_dir, &[], &v(&["diff", "HEAD"]), None)
+        .expect("the linked tree lists its config");
+    assert!(
+        overrides.iter().any(|o| o == "filter.local.clean="),
+        "a worktree-scope driver is emptied like a local one: {overrides:?}"
+    );
+}
+
+/// A bare repository has no work tree for the read side to inspect: opening it
+/// is refused, never resolved against its object store.
+#[test]
+fn a_live_bare_repository_is_not_openable_as_a_work_tree() {
+    let Some(fx) = Fixture::new(&[]) else {
+        eprintln!("skipping: git is not installed");
+        return;
+    };
+    let bare = std::path::Path::new(&fx.root).join("bare.git");
+    std::fs::create_dir_all(&bare).expect("create the bare dir");
+    run_git_in(&bare.to_string_lossy(), &["init", "--quiet", "--bare"]);
+    let err = Repo::open(&bare, None).expect_err("a bare repo has no work tree");
+    assert!(
+        matches!(err, GitError::NotRepository | GitError::Refused { .. }),
+        "{err}"
+    );
+    assert_eq!(absence_of(&err).0, Some(Absence::Refused), "{err}");
 }
 
 /// A detached HEAD names itself by the short SHA, marks no branch current, and
