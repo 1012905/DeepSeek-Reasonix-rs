@@ -69,6 +69,7 @@ pub(crate) fn ensure_managed_file(path: &Path) -> std::io::Result<()> {
 
 #[cfg(unix)]
 fn create_dir_all_with_mode(path: &Path, mode: u32) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
     std::fs::DirBuilder::new()
         .mode(mode)
         .recursive(true)

@@ -7,8 +7,6 @@
 //! always the ssh_config lookup key — `name` is a user-facing label and must
 //! never redirect an older saved Host alias.
 
-use std::path::PathBuf;
-
 use reasonix_config::remote::{RemoteBook, RemoteForwardEntry, RemoteHostEntry};
 
 use crate::error::{ResolveError, TargetError};
@@ -228,6 +226,7 @@ fn apply_host_defaults(resolved: &mut ResolvedHost) {
 fn os_user() -> String {
     #[cfg(windows)]
     {
+        use std::path::PathBuf;
         std::env::var_os("USERPROFILE")
             .and_then(|home| {
                 PathBuf::from(home)
