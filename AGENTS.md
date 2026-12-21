@@ -83,6 +83,7 @@ names against the graph §Gates names.
 | `reasonix-provider` | The transport to an OpenAI-compatible endpoint; rustls only. |
 | `reasonix-tools` | The tool ABI and the built-in tools. |
 | `reasonix-ext` | Everything a user installs rather than codes. |
+| `reasonix-remote` | The SSH transport: dial, authentication, jump chain, host-key trust; the host book stays in `reasonix-config`. |
 | `reasonix-agent` | The turn loop. |
 | `reasonix-session` | The controller write side and hub read side. |
 | `reasonix-tui` | Terminal frontend. |

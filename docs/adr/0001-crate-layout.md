@@ -25,7 +25,7 @@ standing instructions are the root AGENTS.md.
 
 ## Decision
 
-The workspace contains 20 packages plus the xtask automation crate:
+The workspace contains 21 packages plus the xtask automation crate:
 
 | Package                    | Maps to reference (Go)                    | Layer |
 |----------------------------|-------------------------------------------|-------|
@@ -38,6 +38,7 @@ The workspace contains 20 packages plus the xtask automation crate:
 | reasonix-provider          | internal/model                            | 4     |
 | reasonix-tools             | internal/tools                            | 4     |
 | reasonix-ext               | internal/ext                              | 4     |
+| reasonix-remote            | internal/platform/remote                  | 4     |
 | reasonix-agent             | internal/runtime                          | 5     |
 | reasonix-session           | internal/session                          | 6     |
 | reasonix-cli               | internal/frontend/cli                     | 7     |
@@ -66,6 +67,7 @@ Layer graph, top to bottom (identical to AGENTS.md §4.2):
     session -> agent -> {tools, provider, state, safety, contract}
     cli -> {config, tui, serve, acp, session, agent, ext, ...}
     tools / provider -> {safety, contract, platform}
+    remote -> {config, safety, contract, platform}
     ext -> {contract, platform, state, provider}
     state / safety / config -> {contract, platform}
     platform -> contract -> core
@@ -93,10 +95,19 @@ Key choices:
    including xtask. The supply-chain surface stays empty until the M1
    contract inventory is frozen; every later dependency needs justification
    per AGENTS.md §10.6.
+   The inventory froze and the policy narrowed: a product dependency now
+   enters only under deny.toml, justified by the crate that pulls it in.
+   ADR 0006 is that admission for the SSH client.
 7. forbid(unsafe_code) is the default in every crate. The planned exceptions
    (reasonix-platform, reasonix-safety) will switch to
    deny(unsafe_op_in_unsafe_fn) with per-block SAFETY comments when platform
    code lands (AGENTS.md §3.4).
+8. reasonix-remote is the SSH transport (ADR 0006): layer 4, so it may reach
+   config, safety, contract and platform, and a frontend reaches it the way it
+   reaches provider. It carries no OS branch, and it holds the transport only —
+   the `[remote]` host book stays in reasonix-config, which owns the single
+   config writer. It takes no unsafe-code exception: russh and ring being
+   unsafe is a dependency fact, not a licence for this workspace's crates.
 
 Enforcement:
 
@@ -111,7 +122,7 @@ Enforcement:
 
 ## Consequences
 
-- The package count (20) is larger than a flat design would need; the payoff
+- The package count (21) is larger than a flat design would need; the payoff
   is that the AGENTS.md §4.2 layering is mechanically enforced rather than
   aspirational.
 - The TOML subset parser rejects multi-line inline tables on purpose:

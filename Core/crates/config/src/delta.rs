@@ -31,7 +31,7 @@ use crate::peers::PeersSection;
 use crate::plugin::PluginEntry;
 use crate::progress_watch::ProgressWatchSection;
 use crate::provider::ProviderEntry;
-use crate::remote::{RemoteHostEntry, RemoteSection};
+use crate::remote::{RemoteBook, RemoteHostEntry};
 use crate::sandbox::{PermissionsSection, SandboxSection};
 use crate::secrets::SecretsSection;
 use crate::serve::{AuthMode, ServeSection};
@@ -626,7 +626,7 @@ pub struct PartialRemote {
 }
 
 impl PartialRemote {
-    fn apply(&self, remote: &mut RemoteSection) {
+    fn apply(&self, remote: &mut RemoteBook) {
         assign(&mut remote.import_ssh_config, &self.import_ssh_config);
         assign(&mut remote.hosts, &self.hosts);
     }

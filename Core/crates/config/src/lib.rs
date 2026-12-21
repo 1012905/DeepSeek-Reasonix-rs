@@ -243,7 +243,7 @@ pub use provider_write::{
     ExtraBodyError, extra_body_from_json, remove_provider_table, render_provider_entry,
     upsert_provider_table,
 };
-pub use remote::{RemoteForwardEntry, RemoteHostEntry, RemoteSection};
+pub use remote::{RemoteBook, RemoteForwardEntry, RemoteHostEntry};
 pub use render_scope::RenderScope;
 pub use resolve::{ModelError, ResolvedModel, unconfigured_entry, unconfigured_ref};
 pub use retired::{

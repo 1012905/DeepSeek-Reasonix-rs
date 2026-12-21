@@ -75,6 +75,7 @@
 /Core/crates/core/                        @esengine @SivanCola
 /Core/crates/ext/                         @esengine @SivanCola
 /Core/crates/provider/                    @esengine @SivanCola
+/Core/crates/remote/                      @esengine @SivanCola
 /Core/crates/session/                     @esengine @SivanCola
 /Core/crates/state/                       @esengine @SivanCola
 /Core/crates/testkit/                     @esengine @SivanCola

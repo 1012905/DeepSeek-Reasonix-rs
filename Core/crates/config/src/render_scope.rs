@@ -7,9 +7,9 @@
 //!   defaults, and only sections a project may set.
 //!
 //! The Rust `Config` models a subset of the reference sections. Sections the
-//! schema has not carried yet (`[network]`, `[environment]`, `[cli]`,
+//! schema has not carried yet (`[environment]`, `[cli]`,
 //! `[tools.shell]`, `[lsp]`, `[browser]`, `[skills]`,
-//! `[tools.background_jobs]`, `[remote]`, OTLP remote etc.) are gated here by
+//! `[tools.background_jobs]`, OTLP remote etc.) are gated here by
 //! scope decision only; their template bodies are a documented wip until the
 //! section lands in `model.rs`.
 
@@ -1087,6 +1087,114 @@ fn render_network_config(
     }
 }
 
+/// `[remote]` and its hosts (render_remote.go). Split out because the section is
+/// one subject and the renderer it came from is already the longest function in
+/// the package.
+fn render_remote_section(out: &mut String, r: &crate::remote::RemoteBook) {
+    if !r.import_ssh_config && r.hosts.is_empty() {
+        return;
+    }
+    out.push_str(
+        "[remote]   # SSH remote hosts; user/global only, ./reasonix.toml cannot override\n",
+    );
+    if r.import_ssh_config {
+        out.push_str(
+            "import_ssh_config = true   # surface ~/.ssh/config aliases in `reasonix remote import`\n",
+        );
+    }
+    for host in &r.hosts {
+        out.push_str("\n[[remote.hosts]]\n");
+        out.push_str(&format!("name = {}\n", quote_toml_string(&host.name)));
+        if !host.kind.is_empty() {
+            out.push_str(&format!(
+                "kind = {}   # ssh (default) | wsl, a WSL distribution on this machine\n",
+                quote_toml_string(&host.kind)
+            ));
+        }
+        if !host.distro.is_empty() {
+            out.push_str(&format!("distro = {}\n", quote_toml_string(&host.distro)));
+        }
+        if !host.host.is_empty() || host.host_kind() == crate::remote::REMOTE_KIND_SSH {
+            out.push_str(&format!("host = {}\n", quote_toml_string(&host.host)));
+        }
+        if host.port > 0 {
+            out.push_str(&format!("port = {}\n", host.port));
+        }
+        if !host.user.is_empty() {
+            out.push_str(&format!("user = {}\n", quote_toml_string(&host.user)));
+        }
+        if !host.identity_file.is_empty() {
+            out.push_str(&format!(
+                "identity_file = {}   # key file path; Reasonix never stores key material\n",
+                quote_toml_string(&host.identity_file)
+            ));
+        }
+        if !host.passphrase_env.is_empty() {
+            out.push_str(&format!(
+                "passphrase_env = {}   # env var name; value lives in Reasonix's global .env\n",
+                quote_toml_string(&host.passphrase_env)
+            ));
+        }
+        if !host.password_env.is_empty() {
+            out.push_str(&format!(
+                "password_env = {}   # env var name; value lives in Reasonix's global .env\n",
+                quote_toml_string(&host.password_env)
+            ));
+        }
+        if !host.proxy_jump.is_empty() {
+            out.push_str(&format!(
+                "proxy_jump = {}   # OpenSSH ProxyJump chain\n",
+                quote_toml_string(&host.proxy_jump)
+            ));
+        }
+        if !host.workspace.is_empty() {
+            out.push_str(&format!(
+                "workspace = {}   # default remote workspace dir\n",
+                quote_toml_string(&host.workspace)
+            ));
+        }
+        if !host.workspaces.is_empty() {
+            out.push_str(&format!(
+                "workspaces = {}   # the other projects on this machine\n",
+                render_string_array(&host.workspaces)
+            ));
+        }
+        if !host.serve_install.is_empty() {
+            out.push_str(&format!(
+                "serve_install = {}   # auto|npm|upload|never\n",
+                quote_toml_string(&host.serve_install)
+            ));
+        }
+        if !host.provider.is_empty() {
+            out.push_str(&format!(
+                "provider = {}   # local (this machine, over the tunnel) | remote (that host's own)\n",
+                quote_toml_string(&host.provider)
+            ));
+        }
+        if host.use_ssh_config {
+            out.push_str(
+                "use_ssh_config = true   # layer ~/.ssh/config values under unset fields\n",
+            );
+        }
+        if host.disabled {
+            out.push_str("disabled = true   # kept in the book but not dialed\n");
+        }
+        for forward in &host.forwards {
+            out.push_str("\n[[remote.hosts.forwards]]\n");
+            out.push_str(&format!(
+                "type = {}   # local (-L) | remote (-R)\n",
+                quote_toml_string(&forward.r#type)
+            ));
+            out.push_str(&format!("bind = {}\n", quote_toml_string(&forward.bind)));
+            out.push_str(&format!(
+                "target = {}\n",
+                quote_toml_string(&forward.target)
+            ));
+        }
+    }
+    out.push('\n');
+}
+
 fn render_plugins_delta(buf: &mut String, c: &[PluginEntry]) {
     for plugin in plugins_for_scope(c, RenderScope::Project) {
         buf.push_str("[[plugins]]\n");
@@ -1226,6 +1334,10 @@ pub fn render_toml_for_scope(
     // project, and the import must be able to write back what it read.
     if !matches!(scope, RenderScope::Project) {
         render_network_config(&mut out, &c.network, &defaults.network);
+        // `[remote]` is user-global like `[secrets]`, so a project file never
+        // renders it; it is rendered here because a saved host has to survive a
+        // full-file rewrite to be worth saving.
+        render_remote_section(&mut out, &c.remote);
     }
 
     let delta = render_toml_project_delta(c);
