@@ -1623,6 +1623,52 @@ pub(crate) const READY: &[ReadyPair] = &[
         reason: "the changed-from-defaults list's two keys",
         fields: None,
     },
+    // The tool-boundary panes (HOST-086). Go's read is the registry catalogue
+    // beside the user file's removals; this build answers the removals alone
+    // and leaves requiredBy/byProject unset, so the optionals ride the sends
+    // rather than a narrower declaration.
+    ReadyPair {
+        go_file: "internal/session/control/tool_settings.go",
+        go_type: "ToolSettings",
+        ts_file: BOUNDARY,
+        ts_type: "ToolSettings",
+        rust_file: "Core/crates/serve/src/settings_panes.rs",
+        rust_type: "ToolSettingsView",
+        reason: "the tools pane's list and the file it reads",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/session/control/tool_settings.go",
+        go_type: "ToolSetting",
+        ts_file: BOUNDARY,
+        ts_type: "ToolSetting",
+        rust_file: "Core/crates/serve/src/settings_panes.rs",
+        rust_type: "ToolSettingView",
+        reason: "one removal row, the requirement fields sent only when set",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/session/control/config_problem.go",
+        go_type: "ConfigProblem",
+        ts_file: BOUNDARY,
+        ts_type: "ConfigProblem",
+        rust_file: "Core/crates/serve/src/settings_panes.rs",
+        rust_type: "ConfigProblemView",
+        reason: "the file the loader refused, mirrored field for field",
+        fields: None,
+    },
+    // Go's repair handler sends a map literal (config_file.go:36-38), so the
+    // go side is named after the handler, not a struct the tree declares.
+    ReadyPair {
+        go_file: "internal/frontend/serve/config_file.go",
+        go_type: "repairConfigFile",
+        ts_file: BOUNDARY,
+        ts_type: "ConfigRepair",
+        rust_file: "Core/crates/serve/src/settings_panes.rs",
+        rust_type: "ConfigRepairView",
+        reason: "the backup the repair kept and the problem that is left",
+        fields: None,
+    },
 ];
 
 pub(crate) fn ready_count() -> usize {
@@ -1909,17 +1955,15 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_file: BOUNDARY,
         ts_type: "PresentFilesSettings",
     },
+    // The approval-mode save answers 204 with no body (Go settings.go:147),
+    // so the pair has no interface to mirror: the request shape is `{mode}`
+    // and the shell's `ApprovalMode` is a string union, which resolves as no
+    // fields. Declared pending until the desktop declares a request body.
     PendingRow {
-        go_file: "internal/session/control/tool_settings.go",
-        go_type: "ToolSettings",
-        ts_file: BOUNDARY,
-        ts_type: "ToolSettings",
-    },
-    PendingRow {
-        go_file: "internal/session/control/tool_settings.go",
-        go_type: "ToolSetting",
-        ts_file: BOUNDARY,
-        ts_type: "ToolSetting",
+        go_file: "internal/frontend/serve/settings.go",
+        go_type: "toolApprovalMode",
+        ts_file: SESSION,
+        ts_type: "ApprovalMode",
     },
     PendingRow {
         go_file: "internal/session/control/peer_settings.go",
@@ -2433,12 +2477,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_type: "BackupPluginRef",
     },
     // tail: boundary
-    PendingRow {
-        go_file: "internal/session/control/config_problem.go",
-        go_type: "ConfigProblem",
-        ts_file: BOUNDARY,
-        ts_type: "ConfigProblem",
-    },
     PendingRow {
         go_file: "internal/session/control/peer_mail.go",
         go_type: "PeerHeld",
