@@ -91,6 +91,7 @@ pub mod secrets;
 pub mod serve;
 pub mod skills;
 pub mod statusline;
+pub mod storage;
 pub mod support;
 pub mod surgery;
 pub mod system_one;
