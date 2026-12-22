@@ -173,7 +173,7 @@ impl ServeState {
             fields.push(("started_at".to_string(), self.started_at.to_string()));
         }
         for (index, (key, value)) in fields.iter().enumerate() {
-            out.push_str(&format!("  {key}: {value}"));
+            out.push_str(&format!("  \"{}\": {value}", key.replace('"', "\\\"")));
             if index + 1 < fields.len() {
                 out.push(',');
             }

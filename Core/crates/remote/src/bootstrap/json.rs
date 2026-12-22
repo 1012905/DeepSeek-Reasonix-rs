@@ -3,10 +3,11 @@
 //! the serve-state record — an object of strings, integers and one boolean —
 //! gets a parser scoped to exactly that shape.
 //!
-//! It is a reader, not a library: an array, a bare scalar, or a number that is
-//! not an integer is a parse failure, because no such record exists on this
-//! seam. Unknown members are skipped rather than refused, which is what lets a
-//! record written by a newer kernel decode here.
+//! It is a reader, not a library: a top-level array or scalar is a parse failure,
+//! because no such record exists on this seam. A member of a shape this record
+//! never carries — an array, an object, null, a fraction — decodes as absent, and
+//! so does an unknown name, which is what lets a record written by a newer kernel
+//! decode here.
 
 /// One parsed JSON object, held as ordered (key, raw value) pairs.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -165,8 +166,9 @@ impl<'a> Reader<'a> {
         }
         let raw = std::str::from_utf8(&self.bytes[start..self.at]).map_err(|e| e.to_string())?;
         // A fraction or exponent is not a shape this record uses; reading it as
-        // absent keeps `pid` from silently becoming 0 through a wrong cast.
-        if raw.contains(['.', 'e', 'E']) {
+        // absent keeps `pid` from silently becoming 0 through a wrong cast. The
+        // tail has to be consumed here, or the caller reads it as a broken object.
+        if matches!(self.peek(), Some(b'.') | Some(b'e') | Some(b'E')) {
             self.skip_number_tail();
             return Ok(Value::Other);
         }
