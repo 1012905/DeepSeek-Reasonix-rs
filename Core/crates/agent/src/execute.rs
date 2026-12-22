@@ -58,6 +58,8 @@ impl ToolOutcome {
 /// per-index writes).
 struct PreparedCall {
     index: usize,
+    /// The call id the segment registers as in flight while it executes.
+    id: String,
     tool: Arc<dyn Tool>,
     args: Value,
     ctx: CallContext,
@@ -179,7 +181,7 @@ pub fn execute_batch(calls: &mut [ToolCall], inputs: &BatchInputs<'_>) -> BatchE
                 let prepared: Vec<PreparedCall> = (start..end)
                     .filter_map(|i| prepare(calls, inputs, &outcomes, i))
                     .collect();
-                run_parallel(prepared, &outcomes);
+                run_parallel(prepared, &outcomes, inputs.stops);
             }
             Segment::Serial { index } => {
                 if prepare(calls, inputs, &outcomes, index).is_none() {
@@ -364,6 +366,7 @@ fn prepare(
     }
     Some(PreparedCall {
         index,
+        id: call.id.clone(),
         tool,
         args,
         ctx,
@@ -412,13 +415,22 @@ fn failed_outcome(message: &str) -> ToolOutcome {
 
 /// Runs one parallel read-only segment (Go: `runParallel`), collecting by
 /// index so result order stays provider-ordered.
-fn run_parallel(prepared: Vec<PreparedCall>, outcomes: &Mutex<Vec<Option<ToolOutcome>>>) {
+fn run_parallel(
+    prepared: Vec<PreparedCall>,
+    outcomes: &Mutex<Vec<Option<ToolOutcome>>>,
+    stops: &CallStops,
+) {
     let handles: Vec<thread::JoinHandle<(usize, ToolOutcome)>> = prepared
         .into_iter()
         .take(MAX_PARALLEL)
         .map(|p| {
             let ctx = p.ctx;
+            let stops = stops.clone();
             thread::spawn(move || {
+                // Held for the execution alone, exactly as Go's `begin` wraps
+                // `executeStoppable`: a call that was gated but never ran is
+                // not in flight.
+                let _in_flight = stops.begin(&p.id);
                 let outcome = match p.tool.execute(&ctx, &p.args) {
                     Ok(output) => {
                         let (body, raw, diff, added, removed) =
@@ -541,7 +553,14 @@ fn execute_one(call: &ToolCall, inputs: &BatchInputs<'_>, already_gated: bool) -
     {
         observer.before_mutation(tool.name(), &mutation_path);
     }
-    let outcome = match tool.execute(&ctx, &args) {
+    // The registry's window is the execution itself, so a call parked on a
+    // gate or bounded after it never reads as in flight (Go: `begin` inside
+    // `executeStoppable`, `defer endCall` at that function's end).
+    let output = {
+        let _in_flight = inputs.stops.begin(&call.id);
+        tool.execute(&ctx, &args)
+    };
+    let outcome = match output {
         Ok(output) => {
             let (body, raw, diff, added, removed) = bound_tool_output(&tool, &ctx, &args, &output);
             ToolOutcome {

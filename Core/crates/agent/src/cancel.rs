@@ -1,11 +1,11 @@
 //! Turn and per-call cancellation (Go: `call_stop.go` + the Run context).
 //!
-//! The turn token ends the whole run; the per-call stops end one running
-//! call without ending the turn. Tools in this build execute synchronously,
-//! so a mid-execution stop lands between calls: a cancelled turn keeps its
-//! completed tool pairs, and a stopped call's slot is closed with the
-//! cancelled outcome before the batch moves on. When async tools arrive,
-//! the same token reaches into execution.
+//! The turn token ends the whole run; the per-call stops end one running call
+//! without ending the turn and report whether they reached one. Tools in this
+//! build execute synchronously, so a mid-execution stop lands between calls: a
+//! cancelled turn keeps its completed tool pairs, and a stopped call's slot is
+//! closed with the cancelled outcome before the batch moves on. When async
+//! tools arrive, the same token reaches into execution.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -52,41 +52,127 @@ impl CancelToken {
     }
 }
 
-/// The ids a user has marked stopped, consulted between calls. Go's
-/// `callStops` doubles as the live-call registry; this records no liveness,
-/// so an id is present only because something stopped it.
-#[derive(Default)]
+/// What one stop reached. Identity is the variant: a caller telling
+/// stopped-something-running from already-stopped from never-dispatched must
+/// not read a sentence to do it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopOutcome {
+    /// A call was executing under this id when the stop landed (Go:
+    /// `CancelToolCall`'s `true`).
+    StoppedRunning,
+    /// A stop is on record for this id and nothing is executing under it.
+    AlreadyStopped,
+    /// Nothing dispatched under this id; the stop is marked so the batch
+    /// skips the call when it reaches it.
+    NotRunning,
+}
+
+impl StopOutcome {
+    /// Whether this stop ended a running call — the answer Go's bool carries.
+    pub fn was_running(self) -> bool {
+        matches!(self, StopOutcome::StoppedRunning)
+    }
+}
+
+/// Where one call id stands between dispatch and a stop.
+enum CallState {
+    /// The dispatch path is executing it.
+    Running,
+    /// A stop is on record; nothing is executing.
+    Stopped,
+    /// A stop landed while the dispatch path was executing it.
+    StoppedWhileRunning,
+}
+
+/// The calls a user has stopped, and the calls the dispatch path is running,
+/// so a stop can answer whether it reached a running call. Go's `callStops`
+/// holds only the live half; this keeps both because a tool here is synchronous
+/// and has to be stopped before it starts, not during.
+#[derive(Clone, Default)]
 pub struct CallStops {
-    stopped: Mutex<HashMap<String, ()>>,
+    calls: Arc<Mutex<HashMap<String, CallState>>>,
 }
 
 impl CallStops {
-    /// Marks one call stopped; reports whether it had not been marked yet.
-    /// No liveness is recorded here, so this is not Go's `CancelToolCall`
-    /// bool: a call that already ended reads `true`.
-    pub fn cancel(&self, id: &str) -> bool {
-        self.stopped
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(id.to_owned(), ())
-            .is_none()
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, CallState>> {
+        self.calls.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Whether the user stopped this call before it ran.
+    /// Registers one call as executing for exactly as long as the returned
+    /// guard lives (Go: `callStops.begin` plus the closure it returns). Bind it
+    /// to a name: an unbound guard deregisters at the statement's end.
+    #[must_use = "the guard is what deregisters the call"]
+    pub fn begin(&self, id: &str) -> CallGuard {
+        let mut calls = self.lock();
+        let state = if matches!(calls.get(id), Some(CallState::Stopped)) {
+            // A stop raced the batch's own stop check: keep the mark and record
+            // this call as both running and stopped.
+            CallState::StoppedWhileRunning
+        } else {
+            CallState::Running
+        };
+        calls.insert(id.to_owned(), state);
+        CallGuard {
+            stops: self.clone(),
+            id: id.to_owned(),
+        }
+    }
+
+    /// Stops one call. The batch honours the mark between calls, and the
+    /// outcome says whether a call was executing when the stop landed.
+    pub fn cancel(&self, id: &str) -> StopOutcome {
+        let mut calls = self.lock();
+        match calls.get(id) {
+            // A repeat stop of a call that has not finished reads the same:
+            // only the guard removes the entry, as in Go's live map.
+            Some(CallState::StoppedWhileRunning) => StopOutcome::StoppedRunning,
+            Some(CallState::Running) => {
+                calls.insert(id.to_owned(), CallState::StoppedWhileRunning);
+                StopOutcome::StoppedRunning
+            }
+            Some(CallState::Stopped) => StopOutcome::AlreadyStopped,
+            None => {
+                calls.insert(id.to_owned(), CallState::Stopped);
+                StopOutcome::NotRunning
+            }
+        }
+    }
+
+    /// Whether the user stopped this call before the batch ran it, or while it
+    /// was running.
     pub fn is_stopped(&self, id: &str) -> bool {
-        self.stopped
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .contains_key(id)
+        matches!(
+            self.lock().get(id),
+            Some(CallState::Stopped | CallState::StoppedWhileRunning)
+        )
     }
 
-    /// Clears the registration at the end of the batch (Go: the begin
-    /// closure's unregister).
-    pub fn finish(&self, id: &str) {
-        self.stopped
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(id);
+    /// Takes one call out of the in-flight set; its stop mark, if any, stays so
+    /// the batch keeps honouring it.
+    fn ended(&self, id: &str) {
+        let mut calls = self.lock();
+        match calls.get(id) {
+            Some(CallState::StoppedWhileRunning) => {
+                calls.insert(id.to_owned(), CallState::Stopped);
+            }
+            Some(CallState::Running) => {
+                calls.remove(id);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// One call's registration in [`CallStops`]; dropping it deregisters, so no
+/// dispatch path can leave an id behind as in flight.
+pub struct CallGuard {
+    stops: CallStops,
+    id: String,
+}
+
+impl Drop for CallGuard {
+    fn drop(&mut self) {
+        self.stops.ended(&self.id);
     }
 }
 
