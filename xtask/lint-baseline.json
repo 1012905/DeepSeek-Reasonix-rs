@@ -8,7 +8,7 @@
     "dead-line-ref": 0,
     "doc-language": 0,
     "doc-owner": 0,
-    "doc-prose": 251,
+    "doc-prose": 21,
     "file-size": 486,
     "function-size": 863,
     "instruction-budget": 0,
@@ -94,32 +94,8 @@
       "css-important": 91,
       "css-size": 3566
     },
-    "OPEN_QUESTIONS.md": {
-      "doc-prose": 2
-    },
-    "docs/GUIDE.zh-CN.md": {
-      "doc-prose": 44
-    },
-    "docs/blockers.md": {
-      "doc-prose": 20
-    },
-    "docs/contracts/tools.md": {
-      "doc-prose": 63
-    },
-    "docs/decisions.md": {
-      "doc-prose": 3
-    },
     "docs/kernel-rs/AGENTS.md": {
       "doc-prose": 7
-    },
-    "docs/migration-report.md": {
-      "doc-prose": 1
-    },
-    "docs/migration-state.md": {
-      "doc-prose": 95
-    },
-    "docs/optimization-review.md": {
-      "doc-prose": 2
     },
     "docs/parity/LEDGER.md": {
       "doc-prose": 7
