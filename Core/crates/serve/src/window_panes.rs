@@ -1,19 +1,21 @@
 //! The window/desktop config panes this lane mounts (W2c): the tray and
-//! notification switches the hub host mux carries, the trace-export and mods
-//! panes the runtime mux carries, and the web-access pane the machine-settings
-//! mux carries. Each handler reads and writes the user file the appearance
-//! route binds, and answers with the view rendered from what it saved.
+//! notification switches the hub host mux carries, the trace-export, mods and
+//! surface-slot panes the runtime mux carries, and the web-access pane the
+//! machine-settings mux carries. Each handler reads and writes the user file
+//! the appearance route binds, and answers with the view rendered from what
+//! it saved.
 //!
 //! Rust has no live push channel to running sinks (Go's `Notifications.Store`
 //! and `Tray.ApplyTrayPrefs`): a save rides the next read, which is what the
 //! disk watch takes per pass.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use axum::Router;
 use axum::extract::{Request, State};
-use axum::http::StatusCode;
-use axum::response::Response;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use serde::{Deserialize, Serialize};
 
@@ -30,10 +32,11 @@ use crate::refuse::{
     self, MODS_INVALID_BUDGET, MODS_WITHHELD, NOTIFICATIONS_REJECTED,
     OBSERVABILITY_ENDPOINT_CREDENTIALS, OBSERVABILITY_ENDPOINT_INVALID,
     OBSERVABILITY_HEADER_ENV_INVALID, OBSERVABILITY_HEADER_INVALID, OBSERVABILITY_SAVE_FAILED,
-    PEER_SETTINGS_UNWRITABLE, Reason, TRAY_REJECTED, WEB_ACCESS_BAD_SEARXNG_URL,
-    WEB_ACCESS_SAVE_FAILED, WEB_ACCESS_UNKNOWN_BACKEND, read_lenient_bounded, refuse_response,
+    PEER_SETTINGS_UNWRITABLE, Reason, SURFACE_TOO_MANY_SLOTS, TRAY_REJECTED,
+    WEB_ACCESS_BAD_SEARXNG_URL, WEB_ACCESS_SAVE_FAILED, WEB_ACCESS_UNKNOWN_BACKEND,
+    read_lenient_bounded, refuse_response,
 };
-use crate::router::{RouterState, write_json};
+use crate::router::{RouterState, write_json, write_json_cached};
 
 /// Go's cap on every body these panes take (`tray.go:166`,
 /// `observability.go:31`, `mods.go:35`, `web_access_settings.go:24`).
@@ -59,9 +62,10 @@ pub(crate) fn host_window_routes() -> Router<RouterState> {
         )
 }
 
-/// The trace-export and mods panes (Go `registerObservabilityRoutes`
-/// `observability.go:10` and `registerModRoutes` `mods.go:24`): the runtime
-/// mux, so a pane reaches them beside the session it configures.
+/// The trace-export, mods and surface-slot panes (Go
+/// `registerObservabilityRoutes` `observability.go:10`, `registerModRoutes`
+/// `mods.go:24`, `registerSurfaceRoutes`' slot pair `surfaces.go:21-22`): the
+/// runtime mux, so a pane reaches them beside the session it configures.
 pub(crate) fn runtime_window_routes() -> Router<RouterState> {
     Router::new()
         .route(
@@ -74,6 +78,12 @@ pub(crate) fn runtime_window_routes() -> Router<RouterState> {
             "/mods/settings",
             get(read_mods_settings)
                 .post(save_mods_settings)
+                .fallback(wrong_method),
+        )
+        .route(
+            "/surfaces",
+            get(read_surface_slots)
+                .post(assign_surface_slot)
                 .fallback(wrong_method),
         )
 }
@@ -503,6 +513,86 @@ async fn save_mods_settings(State(state): State<RouterState>, request: Request) 
         // The write behind `[mods]` is the one the peer settings share
         // (`mods.go:55` names the same code), so a failed write speaks it.
         Err(error) => save_failed_refusal(PEER_SETTINGS_UNWRITABLE, error),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// /surfaces (Go surfaces.go:21-78)
+// ---------------------------------------------------------------------------
+
+/// Go `maxSurfaceSlots` (`surfaces.go:24`): placements live in a hand-edited
+/// file, so the writer — not only the reader — bounds the map.
+const MAX_SURFACE_SLOTS: usize = 64;
+
+/// The `{slots}` map the shell reads (Go `writeJSONCached` at
+/// `surfaces.go:26-33`); a config that will not load answers empty rather
+/// than failing, which is where each extension's own suggestion applies.
+#[derive(Serialize)]
+struct SurfaceSlotsView {
+    slots: BTreeMap<String, String>,
+}
+
+async fn read_surface_slots(State(state): State<RouterState>, headers: HeaderMap) -> Response {
+    let (path, _) = state.appearance.config_target();
+    let config = Config::load_for_edit(path);
+    write_json_cached(
+        &headers,
+        &SurfaceSlotsView {
+            slots: config.desktop.surface_slots,
+        },
+    )
+}
+
+#[derive(Deserialize)]
+struct SurfaceSlotBody {
+    surface: Option<String>,
+    slot: Option<String>,
+}
+
+/// Go `assignSurfaceSlot`: an empty slot is the user taking the placement back
+/// out of the chrome — a real choice, so it removes the entry. The ceiling
+/// counts new surfaces only: re-assigning a recorded one never fails on size.
+async fn assign_surface_slot(State(state): State<RouterState>, request: Request) -> Response {
+    let body: SurfaceSlotBody = match read_lenient_bounded(request, PANE_BODY_LIMIT).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let surface = body.surface.unwrap_or_default();
+    let surface = surface.trim();
+    let slot = body.slot.unwrap_or_default();
+    let slot = slot.trim();
+    // The names are a frontend's own vocabulary, so this end checks only that
+    // they are names (`surfaces.go:50-55`).
+    if surface.is_empty() || surface.len() > 128 || slot.len() > 64 {
+        return refuse::missing_field("surface");
+    }
+    let (path, binding) = state.appearance.config_target();
+    let _guard = state.appearance.write_lock();
+    let mut config = Config::load_for_edit(path);
+    if slot.is_empty() {
+        config.desktop.surface_slots.remove(surface);
+    } else {
+        if !config.desktop.surface_slots.contains_key(surface)
+            && config.desktop.surface_slots.len() >= MAX_SURFACE_SLOTS
+        {
+            return refuse_response(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                &Reason::new(
+                    SURFACE_TOO_MANY_SLOTS,
+                    "too many surface placements are recorded; clear one first",
+                )
+                .with_param("limit", MAX_SURFACE_SLOTS),
+            );
+        }
+        config
+            .desktop
+            .surface_slots
+            .insert(surface.to_owned(), slot.to_owned());
+    }
+    match config.save_to_in(binding, path) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        // Go `surfaces.go:70-72`: the write failure is the catch-all 500.
+        Err(error) => refuse::http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
 }
 

@@ -1,9 +1,10 @@
-//! The five window/desktop config panes against the production router: the
-//! tray and notification switches the hub host mux carries, the trace-export
-//! and mods panes the runtime mux carries, and the web-access pane the
-//! machine-settings mux carries. Each pane's write is pinned by what lands on
-//! disk — the config bytes — and each family's reachability is pinned by the
-//! faces the mux topology hands it. Each test names the Go line it ports.
+//! The six window/desktop config panes against the production router: the
+//! tray and notification switches the hub host mux carries, the trace-export,
+//! mods and surface-slot panes the runtime mux carries, and the web-access
+//! pane the machine-settings mux carries. Each pane's write is pinned by what
+//! lands on disk — the config bytes — and each family's reachability is
+//! pinned by the faces the mux topology hands it. Each test names the Go line
+//! it ports.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -28,8 +29,8 @@ use reasonix_serve::refuse::{
     BAD_BODY, LOCAL_RUNTIME_REQUIRED, METHOD_NOT_ALLOWED, MISSING_FIELD, MODS_EDITING_DISABLED,
     MODS_INVALID_BUDGET, MODS_WITHHELD, OBSERVABILITY_EDITING_DISABLED,
     OBSERVABILITY_ENDPOINT_CREDENTIALS, OBSERVABILITY_ENDPOINT_INVALID,
-    OBSERVABILITY_HEADER_ENV_INVALID, OBSERVABILITY_HEADER_INVALID, WEB_ACCESS_BAD_SEARXNG_URL,
-    WEB_ACCESS_EDITING_DISABLED, WEB_ACCESS_UNKNOWN_BACKEND,
+    OBSERVABILITY_HEADER_ENV_INVALID, OBSERVABILITY_HEADER_INVALID, SURFACE_TOO_MANY_SLOTS,
+    WEB_ACCESS_BAD_SEARXNG_URL, WEB_ACCESS_EDITING_DISABLED, WEB_ACCESS_UNKNOWN_BACKEND,
 };
 use reasonix_serve::router::{RouterConfig, build_router};
 use reasonix_session::fanout::BroadcasterHandle;
@@ -785,4 +786,127 @@ fn the_tray_and_notification_reads_are_in_no_reach_table() {
             "{method} {path} is not a host-only family"
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// /surfaces (Go surfaces.go:21-78, the runtime mux)
+// ---------------------------------------------------------------------------
+
+/// Go `surfaceSlots`/`assignSurfaceSlot`: placements are keyed by surface, an
+/// empty slot is a take-back rather than a missing one, and the same file
+/// answers through the runtime prefix and unprefixed alike.
+#[tokio::test]
+async fn the_surface_slots_pane_round_trips_placements_and_removals() {
+    let host = runtime_surface("surfaces-roundtrip", "", HostGrants::NONE);
+    let (status, json) = call(&host.app, Method::GET, "/rt/r1/surfaces", "").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["slots"], serde_json::json!({}));
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/surfaces",
+        r#"{"surface":"opengo:quota","slot":"composer-trailing"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{json}");
+    assert!(
+        written(&host.config).contains("composer-trailing"),
+        "{}",
+        written(&host.config)
+    );
+
+    let (status, json) = call(&host.app, Method::GET, "/rt/r1/surfaces", "").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["slots"]["opengo:quota"], "composer-trailing");
+
+    // An empty slot removes the entry so the extension's own suggestion
+    // applies again (`surfaces.go:56-59`).
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/rt/r1/surfaces",
+        r#"{"surface":"opengo:quota","slot":"  "}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{json}");
+    assert!(
+        Config::load_for_edit(&host.config)
+            .desktop
+            .surface_slots
+            .is_empty()
+    );
+}
+
+/// Go `assignSurfaceSlot` refuses before touching the file: a body that is not
+/// JSON is the bad-body shape, a name that is blank, absent, or over the cap
+/// names `surface`, and the pair is POST-only.
+#[tokio::test]
+async fn the_surface_slot_pane_refuses_a_nameless_write_and_leaves_the_file() {
+    let host = runtime_surface("surfaces-refusals", "", HostGrants::NONE);
+    let before = written(&host.config);
+    let long_surface = "s".repeat(129);
+    let long_slot = "x".repeat(65);
+    let bodies = [
+        r#"{"slot":"x"}"#.to_owned(),
+        r#"{"surface":"   ","slot":"x"}"#.to_owned(),
+        format!(r#"{{"surface":"{long_surface}","slot":"x"}}"#),
+        format!(r#"{{"surface":"a:b","slot":"{long_slot}"}}"#),
+    ];
+    for body in &bodies {
+        let (status, json) = call(&host.app, Method::POST, "/rt/r1/surfaces", body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {json}");
+        assert_eq!(json["code"], MISSING_FIELD, "{body}: {json}");
+        assert_eq!(json["params"]["field"], "surface", "{body}: {json}");
+    }
+    let (status, json) = call(&host.app, Method::POST, "/rt/r1/surfaces", "not json").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
+    assert_eq!(json["code"], BAD_BODY);
+    let (status, json) = call(&host.app, Method::DELETE, "/rt/r1/surfaces", "").await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{json}");
+    assert_eq!(json["code"], METHOD_NOT_ALLOWED);
+    assert_eq!(
+        written(&host.config),
+        before,
+        "a refused write touched the file"
+    );
+}
+
+/// Go `maxSurfaceSlots` (`surfaces.go:24,60-64`): the ceiling binds new
+/// surfaces only — re-assigning a recorded one never fails on size.
+#[tokio::test]
+async fn new_placements_stop_at_the_ceiling_while_recorded_ones_carry_on() {
+    let mut seed = String::from("[desktop.surface_slots]\n");
+    for i in 0..64 {
+        seed.push_str(&format!("k{i} = \"slot{i}\"\n"));
+    }
+    let host = runtime_surface("surfaces-ceiling", &seed, HostGrants::NONE);
+    let (status, json) = call(&host.app, Method::GET, "/rt/r1/surfaces", "").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["slots"].as_object().expect("slots map").len(), 64);
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/rt/r1/surfaces",
+        r#"{"surface":"new:one","slot":"x"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{json}");
+    assert_eq!(json["code"], SURFACE_TOO_MANY_SLOTS);
+    assert_eq!(json["params"]["limit"], 64);
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/rt/r1/surfaces",
+        r#"{"surface":"k0","slot":"other-place"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{json}");
+    let reloaded = Config::load_for_edit(&host.config);
+    assert_eq!(
+        reloaded.desktop.surface_slots.get("k0").map(String::as_str),
+        Some("other-place")
+    );
 }

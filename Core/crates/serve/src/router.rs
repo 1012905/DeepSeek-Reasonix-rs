@@ -11,8 +11,10 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+use reasonix_session::controller::Controller as _;
 use reasonix_session::hub::Hub;
 use reasonix_session::model::{HubRefusal, OpenRuntimeRequest};
+use reasonix_session::turns::TurnController;
 use serde::Serialize;
 use tower::{Layer, Service};
 
@@ -924,7 +926,12 @@ pub(crate) fn runtime_routes(
         workspaces,
     };
     crate::eventstream::events_routes(bc.clone(), ctrl.clone())
-        .merge(sessions_routes(hub.clone(), runtime.root.clone(), title))
+        .merge(sessions_routes(
+            hub.clone(),
+            runtime.root.clone(),
+            title,
+            ctrl.clone(),
+        ))
         .merge(crate::hook_routes::hook_routes(
             home.clone(),
             runtime.root.clone(),
@@ -966,6 +973,7 @@ pub(crate) fn runtime_routes(
             ctrl.clone(),
         ))
         .merge(crate::commands::command_routes(ctrl.clone()))
+        .merge(crate::tool_calls::tool_call_routes(ctrl.clone()))
         .merge(crate::history::history_routes(ctrl.clone()))
         .merge(crate::readmodels::readmodel_routes(
             ctrl.clone(),
@@ -1019,6 +1027,7 @@ fn sessions_routes(
     hub: Arc<Hub>,
     root: String,
     title: Arc<crate::title_machine::TitleMachine>,
+    ctrl: Option<Arc<TurnController>>,
 ) -> Router {
     Router::new()
         .route(
@@ -1026,6 +1035,48 @@ fn sessions_routes(
             get(runtime_sessions).fallback(method_not_allowed_response),
         )
         .with_state((hub, root, title))
+        .merge(session_viewed_routes(ctrl))
+}
+
+/// Go `registerSessionViewedRoutes` (`session_viewed.go:7`): the mark needs the
+/// open controller alone, so it rides its own state rather than the listing's.
+fn session_viewed_routes(ctrl: Option<Arc<TurnController>>) -> Router {
+    Router::new()
+        .route(
+            "/sessions/viewed",
+            post(runtime_session_viewed).fallback(method_not_allowed_response),
+        )
+        .with_state(ctrl)
+}
+
+/// Go `sessionViewed` (`session_viewed.go:12-19`): the mark is cleared on the
+/// transcript this runtime has open — the controller names it, so no body is
+/// read. A write failure keeps Go's plain-text 500; an empty path is the
+/// seam's own no-op, answered 204 like every success.
+async fn runtime_session_viewed(State(ctrl): State<Option<Arc<TurnController>>>) -> Response {
+    let Some(ctrl) = ctrl else {
+        return crate::refuse::http_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "runtime state is not part of this build",
+        );
+    };
+    let path = ctrl.session_path();
+    // The sidecar read and rename are blocking file I/O (docs/kernel-rs
+    // AGENTS.md 10.3).
+    let outcome = tokio::task::spawn_blocking(move || {
+        reasonix_state::sessionstore::session_unread::mark_session_viewed(
+            std::path::Path::new(&path),
+            reasonix_state::sessionstore::eventlog::record::CreatedAt::now(),
+        )
+    })
+    .await
+    .unwrap_or_else(|err| std::panic::resume_unwind(err.into_panic()));
+    match outcome {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => {
+            crate::refuse::http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
+        }
+    }
 }
 
 /// Serves `request` through a runtime's mounted router (Go: rt.handler or

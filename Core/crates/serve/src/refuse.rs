@@ -355,6 +355,14 @@ pub const TRAJECTORY_UNREADABLE: &str = "trajectory.unreadable";
 /// Surface history read granularity (surface_history.go `codeSurfaceReplayUnreadable`).
 pub const SURFACE_REPLAY_UNREADABLE: &str = "surface.replay_unreadable";
 
+/// Go `assignSurfaceSlot`'s cap on recorded placements (`surfaces.go:24`): the
+/// map lives in a hand-edited file, so the writer bounds it.
+pub const SURFACE_TOO_MANY_SLOTS: &str = "surface.too_many_slots";
+
+/// Go `cancelToolCall` (`tool_calls.go:16-18`): the id names no running call,
+/// so the card showing a stop button is told it is out of date.
+pub const TOOL_CALL_NOT_RUNNING: &str = "tool_call.not_running";
+
 /// The one code a fault this crate has no identity for is written with, by
 /// `write_json` and by a queue refusal the store only reports as a failure.
 pub const INTERNAL_FAILED: &str = "internal.failed";

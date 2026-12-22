@@ -62,6 +62,7 @@ pub mod themes;
 pub(crate) mod title_generate;
 pub mod title_machine;
 pub(crate) mod title_provider;
+pub(crate) mod tool_calls;
 pub mod trust_routes;
 pub mod updater;
 pub mod usage;
