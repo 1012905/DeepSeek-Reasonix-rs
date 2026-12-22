@@ -215,7 +215,6 @@ const PORT_PENDING = [
   "provider.saved_model_unlisted",
   "provider.saved_while_running",
   "runtime.rebuild_failed",
-  "schedule.editing_disabled",
   "update.delta.disk",
   "update.delta.fetch_failed",
   "update.delta.mismatch",
