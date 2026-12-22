@@ -693,9 +693,12 @@ mod tests {
     }
 
     impl Fixture {
+        /// The caller line names the case; the folder is a path under the
+        /// fixture home that holds credentials, so it never enters a message.
+        #[track_caller]
         fn refusal_of(&self, dir: &str) -> WorkspaceRootRefusal {
             match vet_extra_root(&self.config, &self.binding, &self.primary, dir, &[]) {
-                Ok(_) => panic!("VetExtraRoot({dir}) was admitted"),
+                Ok(_) => panic!("VetExtraRoot admitted a folder"),
                 Err(err) => err.code,
             }
         }
@@ -1003,9 +1006,18 @@ mod tests {
 
     #[test]
     fn append_unique_resolved_dedups_on_the_root_key() {
-        let base = vec!["C:\\a".to_owned()];
-        let merged = append_unique_resolved(base, &["C:\\a\\".to_owned(), "C:\\b".to_owned()]);
-        assert_eq!(merged, vec!["C:\\a".to_owned(), "C:\\b".to_owned()]);
+        #[cfg(not(windows))]
+        {
+            let base = vec!["/a".to_owned()];
+            let merged = append_unique_resolved(base, &["/a/".to_owned(), "/b".to_owned()]);
+            assert_eq!(merged, vec!["/a".to_owned(), "/b".to_owned()]);
+        }
+        #[cfg(windows)]
+        {
+            let base = vec!["C:\\a".to_owned()];
+            let merged = append_unique_resolved(base, &["C:\\a\\".to_owned(), "C:\\b".to_owned()]);
+            assert_eq!(merged, vec!["C:\\a".to_owned(), "C:\\b".to_owned()]);
+        }
     }
 
     #[test]
