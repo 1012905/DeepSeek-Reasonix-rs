@@ -53,6 +53,7 @@ mod tests {
         "/tree/sessions/pin",
         "/tree/sessions/pins",
         "/tree/sessions/move",
+        "/tree/sessions/move-to",
         "/tree/sessions/rename",
         "/tree/sessions/viewed",
         "/tree/sessions/archive",
