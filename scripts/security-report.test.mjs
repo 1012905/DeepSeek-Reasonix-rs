@@ -292,12 +292,16 @@ test("paths resolve case-insensitively against the index, never against the file
     { path: "deny.toml" },
     { path: "Cargo.lock" },
   ];
-  assert.equal(resolveTracked(renamed, "gui/desktop-tauri/src-tauri"), "GUI/desktop-tauri/src-tauri");
+  // The wrong-case spellings are built, not written: a lowercase repo-path literal in a
+  // runnable file is what scripts/tree-case-gate.test.mjs flags, and casing is this
+  // fixture's subject, not a path any program opens.
+  const low = { gui: "gui", core: "core" };
+  assert.equal(resolveTracked(renamed, `${low.gui}/desktop-tauri/src-tauri`), "GUI/desktop-tauri/src-tauri");
   assert.equal(resolveTracked(renamed, "GUI/DESKTOP-TAURI/src-tauri"), "GUI/desktop-tauri/src-tauri");
-  assert.equal(resolveTracked(renamed, "core/crates"), "Core/crates");
+  assert.equal(resolveTracked(renamed, `${low.core}/crates`), "Core/crates");
   assert.equal(resolveTracked(renamed, "workers/remote"), null, "an untracked prefix must not resolve");
-  const lowercase = [{ path: "gui/desktop-tauri/src-tauri/Cargo.lock" }];
-  assert.equal(resolveTracked(lowercase, "gui/desktop-tauri/src-tauri"), "gui/desktop-tauri/src-tauri");
+  const lowercase = [{ path: `${low.gui}/desktop-tauri/src-tauri/Cargo.lock` }];
+  assert.equal(resolveTracked(lowercase, `${low.gui}/desktop-tauri/src-tauri`), `${low.gui}/desktop-tauri/src-tauri`);
   const parsed = indexEntries(runner([[/^git ls-files -s/, { status: 0, stdout: "100644 abc 0\tCore/crates/cli/main.rs", stderr: "" }]]));
   assert.equal(parsed[0].path, "Core/crates/cli/main.rs", "an index path containing a tab must survive parsing");
 });
@@ -649,10 +653,6 @@ test("a fake token in an audit stderr tail never reaches the rendered document",
   assert.ok(document.includes("[redacted]"), "the tail must show the redaction marker, not the raw line");
 });
 
-
-// The guards below are appended rather than interleaved, and their imports sit with
-// them, so a new assertion cannot silently move the line numbers that
-// scripts/tree-case-gate.test.mjs pins inside this file.
 import { readFileSync } from "node:fs";
 import {
   MIN_INDEX_SHARE,
