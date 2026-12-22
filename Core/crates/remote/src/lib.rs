@@ -14,6 +14,7 @@ pub mod dial;
 pub mod error;
 pub mod exec;
 pub mod execfs;
+pub mod forward;
 pub mod host;
 pub mod knownhosts;
 pub mod knownhosts_managed;
