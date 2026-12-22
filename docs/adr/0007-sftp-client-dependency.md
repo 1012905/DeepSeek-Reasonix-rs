@@ -78,16 +78,17 @@ and `raw-string`, are opt-in and neither is wanted, and it declares no
 `default` set, so the request above is the whole feature story.
 
 Only the protocol is missing here, not the transport. russh's `Channel`
-speaks the subsystem request (`src/channels/mod.rs:251` registry source)
-and yields the bidirectional stream russh-sftp's constructor asks for:
-`AsyncRead + AsyncWrite + Unpin + Send + 'static`
-(`src/client/session.rs:39-44`). russh 0.66.2 carries no SFTP codec of its
-own, so the port adds a protocol arm over seams this tree already ships.
+speaks the subsystem request and yields the bidirectional stream that
+russh-sftp's constructor asks for: `AsyncRead + AsyncWrite + Unpin + Send +
+'static` (`src/channels/mod.rs:251,663`, `src/client/session.rs:39-44`,
+registry source). russh 0.66.2 carries no SFTP codec of its own, so the port
+adds a protocol arm over seams this tree already ships.
 
-Its cost is graph volume, stated now rather than discovered later.
-`bitflags`, `bytes`, `log`, `serde`, `thiserror` and `tokio-util` already
-sit on those requirement lines in `Cargo.lock`; `dashmap`, `jiff` and
-`serde_bytes` are names this lock does not carry.
+Its cost is graph volume, stated now rather than discovered later. Seven of
+its requirements — `bitflags`, `bytes`, `log`, `serde`, `thiserror`,
+`tokio-util` and `tokio` — resolve in this `Cargo.lock` today at a version
+each one accepts; `dashmap`, `jiff` and `serde_bytes` are names it does not
+carry.
 
 `dashmap` arrives with `lock_api`, `parking_lot_core` and a `hashbrown`
 0.14 line beside the 0.17.1 line the lock has today. `multiple-versions` is
