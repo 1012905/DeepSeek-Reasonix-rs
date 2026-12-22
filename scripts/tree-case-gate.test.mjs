@@ -59,16 +59,6 @@ const PROSE = [
     why: "input fixture quoting a frozen docs/parity/LEDGER.md row; markdownRefs parses #n refs and never opens the path",
   },
   {
-    file: "scripts/security-report.test.mjs",
-    lines: [293, 295],
-    why: "wrong-case inputs whose whole job is to prove resolveTracked folds case, which is what keeps the desktop legs applicable on a renamed tree",
-  },
-  {
-    file: "scripts/security-report.test.mjs",
-    lines: [297, 298],
-    why: "a synthetic index-entry list standing for a tree that never renamed, not a repo path; it proves the fold answers with the index's own casing",
-  },
-  {
     file: "xtask/src/lint/rules.rs",
     lines: [1230],
     why: "/// prose quoting a `test -e` probe to explain the NTFS case-fold that makes the filesystem an unusable oracle; a doc comment is never opened",
