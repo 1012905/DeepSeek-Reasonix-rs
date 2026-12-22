@@ -158,6 +158,46 @@ pub enum AuthError {
     Prompt(String),
 }
 
+/// Why a script did not produce a usable outcome. Go carries these as sentinel
+/// vars (`execfs.go:39`) plus the `io/fs` errors its `failure` wraps; each is
+/// one variant here, so a caller matches and never reads a sentence.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ExecError {
+    /// The transport could not run the command at all. A non-zero exit is not
+    /// this: it is an outcome, and arrives as `Failed`.
+    #[error("remote: the transport could not run {op}: {message}")]
+    Transport { op: String, message: String },
+    /// The caller cancelled while the script was running.
+    #[error("remote: {op} was cancelled")]
+    Cancelled { op: String },
+    /// The machine lacks a program the script execs; the name is the point.
+    #[error("{op}: {tool} is not available on the machine")]
+    ToolMissing { op: String, tool: String },
+    /// The bytes are over the transfer limit, so nothing was read or written.
+    #[error("{op}: over the {limit}-byte transfer limit")]
+    TooLarge { op: String, limit: u64 },
+    /// No such file, nor a link to one.
+    #[error("{op}: no such file or directory")]
+    NotFound { op: String },
+    /// The path is a directory where a file was wanted.
+    #[error("{op}: is a directory")]
+    IsADirectory { op: String },
+    /// The account may not read or enter the path.
+    #[error("{op}: permission denied")]
+    PermissionDenied { op: String },
+    /// A non-zero exit that is not one of the scripts' own statuses. The
+    /// tool's stderr travels for the log and is never matched.
+    #[error("{op}: exit {exit}: {detail}")]
+    Failed {
+        op: String,
+        exit: i32,
+        detail: String,
+    },
+    /// The script answered, but not in the shape its caller reads.
+    #[error("{op}: unreadable answer: {message}")]
+    Unparsable { op: String, message: String },
+}
+
 /// Why a dial did not end in an authenticated session. Jump failures carry
 /// their hop index and label; host-key refusals keep their own identity.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
