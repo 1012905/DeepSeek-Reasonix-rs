@@ -799,68 +799,79 @@ async fn the_exec_arm_says_so_through_the_contract() {
     assert_eq!(mode_of(as_files), Some(Mode::Exec));
 }
 
-#[test]
-fn the_script_bodies_are_the_wire() {
-    // Transcribed from the reference's execfs.go, byte for byte: a far-side
-    // /bin/sh reads these, so a reformatted string is a changed contract.
-    assert_eq!(
-        stat_script(),
+/// One row of the script-wire table: the script's name, its builder, and the
+/// exact bytes the reference hands to a far-side `/bin/sh`.
+type ScriptWire = (&'static str, fn() -> String, &'static str);
+
+/// Each script body, transcribed from the reference's execfs.go byte for byte:
+/// a far-side /bin/sh reads these, so a reformatted string is a changed wire.
+const SCRIPT_WIRE: &[ScriptWire] = &[
+    (
+        "stat",
+        stat_script,
         r##"for t in stat; do command -v "$t" >/dev/null 2>&1 || { printf %s "$t"; exit 46; }; done
 [ -e "$1" ] || exit 44
-exec stat -L -c '%s %f %Y' -- "$1""##
-    );
-    assert_eq!(
-        read_script(),
+exec stat -L -c '%s %f %Y' -- "$1""##,
+    ),
+    (
+        "read",
+        read_script,
         r##"for t in head; do command -v "$t" >/dev/null 2>&1 || { printf %s "$t"; exit 46; }; done
 [ -e "$1" ] || exit 44
 [ -d "$1" ] && exit 45
-exec head -c "$2" -- "$1""##
-    );
-    assert_eq!(
-        download_script(),
+exec head -c "$2" -- "$1""##,
+    ),
+    (
+        "download",
+        download_script,
         r##"for t in stat head; do command -v "$t" >/dev/null 2>&1 || { printf %s "$t"; exit 46; }; done
 [ -e "$1" ] || exit 44
 [ -d "$1" ] && exit 45
 [ "$(stat -L -c %s -- "$1")" -le "$2" ] || exit 47
-exec head -c "$2" -- "$1""##
-    );
-    assert_eq!(
-        write_script(),
+exec head -c "$2" -- "$1""##,
+    ),
+    (
+        "write",
+        write_script,
         r##"for t in cat chmod mv rm wc dirname basename; do command -v "$t" >/dev/null 2>&1 || { printf %s "$t"; exit 46; }; done
 t="$(dirname -- "$1")/.$(basename -- "$1").reasonix-tmp-$4"
 umask 077
 set -C
 exec 3> "$t" || exit 1
 set +C
-{ cat >&3 && exec 3>&- && chmod "$2" "$t" && [ "$(wc -c < "$t")" -eq "$3" ] && mv -f -- "$t" "$1"; } || { rm -f -- "$t"; exit 1; }"##
-    );
-    assert_eq!(
-        remove_script(),
+{ cat >&3 && exec 3>&- && chmod "$2" "$t" && [ "$(wc -c < "$t")" -eq "$3" ] && mv -f -- "$t" "$1"; } || { rm -f -- "$t"; exit 1; }"##,
+    ),
+    (
+        "remove",
+        remove_script,
         r##"for t in rm rmdir; do command -v "$t" >/dev/null 2>&1 || { printf %s "$t"; exit 46; }; done
 [ -e "$1" ] || [ -L "$1" ] || exit 44
 if [ -d "$1" ] && [ ! -L "$1" ]; then
   if [ "$2" = 1 ]; then exec rm -rf -- "$1"; else exec rmdir -- "$1"; fi
 fi
-exec rm -f -- "$1""##
-    );
-    assert_eq!(
-        real_path_script(),
+exec rm -f -- "$1""##,
+    ),
+    (
+        "real_path",
+        real_path_script,
         r##"for t in readlink; do command -v "$t" >/dev/null 2>&1 || { printf %s "$t"; exit 46; }; done
 case "$1" in
 "~") p=$HOME ;;
 "~/"*) p=$HOME/${1#"~/"} ;;
 *) p=$1 ;;
 esac
-exec readlink -f -- "$p""##
-    );
-    assert_eq!(
-        chmod_script(),
+exec readlink -f -- "$p""##,
+    ),
+    (
+        "chmod",
+        chmod_script,
         r##"for t in chmod; do command -v "$t" >/dev/null 2>&1 || { printf %s "$t"; exit 46; }; done
 [ -e "$1" ] || exit 44
-exec chmod "$2" -- "$1""##
-    );
-    assert_eq!(
-        list_script(),
+exec chmod "$2" -- "$1""##,
+    ),
+    (
+        "list",
+        list_script,
         r##"[ -d "$1" ] || { [ -e "$1" ] && exit 45; exit 44; }
 [ -r "$1" ] && [ -x "$1" ] || exit 48
 cd -- "$1" || exit 1
@@ -868,8 +879,15 @@ for f in ./* ./.[!.]* ./..?*; do
   [ -e "$f" ] || [ -L "$f" ] || continue
   if [ -d "$f" ]; then printf 'd%s\0' "${f#./}"; else printf 'f%s\0' "${f#./}"; fi
 done
-exit 0"##
-    );
+exit 0"##,
+    ),
+];
+
+#[test]
+fn the_script_bodies_are_the_wire() {
+    for (name, build, want) in SCRIPT_WIRE {
+        assert_eq!(&build(), *want, "body of the {name} script");
+    }
 }
 
 #[tokio::test]
