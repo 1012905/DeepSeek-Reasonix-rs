@@ -9,7 +9,7 @@ use std::any::Any;
 use std::sync::{Arc, Mutex};
 
 use reasonix_agent::cancel::{CallStops, STOPPED_CALL_OUTPUT, StopOutcome};
-use reasonix_agent::execute::{BatchInputs, BatchExecution, execute_batch};
+use reasonix_agent::execute::{BatchExecution, BatchInputs, execute_batch};
 use reasonix_agent::sink::Discard;
 use reasonix_contract::provider::ToolCall;
 use reasonix_tools::Registry;
@@ -39,7 +39,10 @@ impl Tool for StopProbe {
     }
 
     fn execute(&self, _ctx: &CallContext, args: &Value) -> ToolResult {
-        let id = args.get("self_id").and_then(Value::as_str).unwrap_or_default();
+        let id = args
+            .get("self_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         self.ran.lock().expect("ran lock").push(id.to_owned());
         let stop = args.get("stop").and_then(Value::as_str).unwrap_or_default();
         if !stop.is_empty() {
