@@ -180,9 +180,9 @@ fn the_survey_carries_relocation_facts() {
     assert_eq!(find(&roots, RootId::Home).pinned_by, "REASONIX_RS_HOME");
 }
 
-// Free space is what decides whether a move fits, so a surveyed root carries the
-// volume under it. Only a unix volume can be asked today.
-#[cfg(unix)]
+// Free space is what decides whether a move fits, so a surveyed root carries
+// the volume under it. Both supported OSes have a leg now.
+#[cfg(any(unix, windows))]
 #[test]
 fn the_survey_reads_the_volume_under_each_root() {
     let dir = tempfile::tempdir().expect("fixture");
@@ -201,13 +201,11 @@ fn the_survey_reads_the_volume_under_each_root() {
     );
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 #[test]
-fn the_survey_reports_no_volume_until_windows_can_be_asked() {
-    // Pins the open gap rather than hiding it: `GetDiskFreeSpaceExW` is only
-    // published as an unsafe binding and this build denies unsafe, so a Windows
-    // root answers that nobody measured its volume. Landing that FFI reddens
-    // this test, which is the point of writing it this way.
+fn the_survey_reports_no_volume_when_the_os_has_no_leg() {
+    // An OS with no capacity leg answers that nobody measured its volume, so
+    // "unasked" stays distinguishable from a zeroed pair.
     let dir = tempfile::tempdir().expect("fixture");
     let state = find(
         &survey(&fixture(dir.path(), &[]), &Cancel::new()),
@@ -227,7 +225,23 @@ fn volume_of_answers_the_same_shape_as_a_survey() {
         assert!(volume.free <= volume.total);
         assert!(volume.total > 0);
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        let volume = volume.expect("the fixture's volume answers");
+        assert_ne!(
+            volume.path,
+            dir.path(),
+            "Windows answers with the volume name"
+        );
+        assert!(
+            dir.path().starts_with(&volume.path),
+            "volume name {} is not a prefix of the asked path",
+            volume.path.display()
+        );
+        assert!(volume.free <= volume.total);
+        assert!(volume.total > 0);
+    }
+    #[cfg(not(any(unix, windows)))]
     assert_eq!(volume, None, "no volume is an answer, a zero is not");
 }
 
