@@ -565,6 +565,7 @@ fn reconcile(target: &PrepareTarget, id: &str, request: &Request, cancel: bool) 
 /// Go's `workspacePreparationAllowed`: the same grant the switch needs, read at
 /// the same place — inside the handler, so a pane that may not switch is still
 /// allowed to read the sources it is offered.
+#[allow(clippy::result_large_err)] // the refusal is a response, not a boxed error
 fn authorized(target: &PrepareTarget, request: &Request) -> Result<(), Response> {
     if target.grants.at(request).workspace_switch {
         return Ok(());
