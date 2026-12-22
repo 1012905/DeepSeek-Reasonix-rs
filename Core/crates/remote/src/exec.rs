@@ -278,6 +278,7 @@ mod tests {
     #[test]
     fn a_cancel_lands_before_or_after_the_first_wait() {
         let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
             .build()
             .expect("runtime");
         runtime.block_on(async {
@@ -292,7 +293,10 @@ mod tests {
                 .expect("already cancelled");
 
             let pending = Cancel::new();
-            let waiter = tokio::spawn(async move { pending.wait().await });
+            let waiter = {
+                let held = pending.clone();
+                tokio::spawn(async move { held.wait().await })
+            };
             tokio::task::yield_now().await;
             pending.cancel();
             tokio::time::timeout(std::time::Duration::from_secs(1), waiter)
@@ -394,7 +398,7 @@ mod tests {
         // stdout; only ext 1 is stderr.
         assert_eq!(
             (result.stdout.as_slice(), result.stderr.as_slice()),
-            ("outout", "out")
+            (&b"outout"[..], &b"out"[..])
         );
         assert_eq!(result.exit_code, 44);
     }

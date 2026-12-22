@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use super::*;
 use crate::exec::{ExecResult, ScriptFuture, ScriptRequest};
+use crate::volume::mode_of;
 
 #[derive(Debug, Clone)]
 pub struct Call {
@@ -155,7 +156,7 @@ pub fn posix_words(line: &str) -> Vec<String> {
             }
             '\'' => {
                 started = true;
-                while let Some(inner) = chars.next() {
+                for inner in chars.by_ref() {
                     if inner == '\'' {
                         break;
                     }
@@ -213,18 +214,22 @@ fn oracle_cases_are_posix_facts() {
         ("a b", &["a", "b"]),
         ("a  b", &["a", "b"]),
         (" a ", &["a"]),
+        ("a\tb", &["a", "b"]),
+        ("a\nb", &["a", "b"]),
         ("'a b'", &["a b"]),
         ("''", &[""]),
         ("' '", &[" "]),
-        (r"'\''", &["'"]),
-        ("x'y'y'z", &["xy'z"]),
-        ("\"a b\"", &["a b"]),
+        ("'a''b'", &["ab"]),
+        ("x'y'z", &["xyz"]),
+        // The whole word an embedded single quote becomes, exactly as the quoter
+        // spells it: empty run, escaped quote, empty run.
+        (r"''\'''", &["'"]),
+        (r#""a b" c"#, &["a b", "c"]),
         (r#""a\"b""#, &["a\"b"]),
-        (r#""a$b""#, &["a$b"]),
         (r"a\ b", &["a b"]),
-        ("a\nb", &["a", "b"]),
-        ("$'a'", &["$'a'"]),
-        (r"printf 'd%s\0' x", &["printf", "d%s\0", "x"]),
+        (r"'$id'", &["$id"]),
+        ("'`id`'", &["`id`"]),
+        (r"printf 'd%s\0' x", &[r"printf", r"d%s\0", r"x"]),
     ];
     for (line, want) in cases {
         let got = posix_words(line);
@@ -302,7 +307,7 @@ async fn no_operation_ever_puts_a_path_in_the_script_text() {
         );
         // It travels exactly once, as a positional argument.
         assert_eq!(
-            call.args.iter().filter(|arg| arg == &&hostile).count(),
+            call.args.iter().filter(|arg| arg == &hostile).count(),
             1,
             "op {}",
             call.op
@@ -314,7 +319,7 @@ async fn no_operation_ever_puts_a_path_in_the_script_text() {
         assert_eq!(&words[2], body, "op {}: the body split", call.op);
         assert_eq!(words[3], "sh");
         assert_eq!(
-            words.iter().filter(|word| word == &&hostile).count(),
+            words.iter().filter(|word| word == &hostile).count(),
             1,
             "op {}: the path did not survive as one word: {words:?}",
             call.op
@@ -342,12 +347,19 @@ fn file_mode_decodes_the_raw_bits() {
             0o041777,
             FileMode::DIR | FileMode::STICKY | FileMode::from_bits(0o777),
         ),
-        (0o020600, FileMode::DEVICE | FileMode::from_bits(0o600)),
+        (
+            0o020600,
+            FileMode::DEVICE | FileMode::CHAR_DEVICE | FileMode::from_bits(0o600),
+        ),
         (0o010660, FileMode::NAMED_PIPE | FileMode::from_bits(0o660)),
         (0o140660, FileMode::SOCKET | FileMode::from_bits(0o660)),
+        (0o060600, FileMode::DEVICE | FileMode::from_bits(0o600)),
         (
             0o021660,
-            FileMode::DEVICE | FileMode::CHAR_DEVICE | FileMode::from_bits(0o660),
+            FileMode::DEVICE
+                | FileMode::CHAR_DEVICE
+                | FileMode::STICKY
+                | FileMode::from_bits(0o660),
         ),
         (0o102644, FileMode::SETGID | FileMode::from_bits(0o644)),
         (0o000644, FileMode::from_bits(0o644)),
@@ -389,10 +401,14 @@ async fn a_stat_that_does_not_answer_in_shape_is_not_a_zero_entry() {
     );
 }
 
+/// One row of the outcome table: the exit status the script answered with, what
+/// it is called in the failure, and which identity the caller must see.
+type Outcome = (i32, &'static str, fn(&ExecError) -> bool);
+
 #[tokio::test]
 async fn outcomes_the_caller_acts_on_each_carry_their_own_identity() {
     // Ported from Go execfs.go `failure`: five statuses, five answers.
-    let cases: &[(i32, &str, fn(&ExecError) -> bool)] = &[
+    let cases: &[Outcome] = &[
         (EXIT_MISSING, "not found", |e| {
             matches!(e, ExecError::NotFound { .. })
         }),
@@ -411,7 +427,7 @@ async fn outcomes_the_caller_acts_on_each_carry_their_own_identity() {
     ];
     for (code, name, is_want) in cases {
         let (fs, _) = layer(FakeRunner::new().reply(status(*code, b"tool", b"noise")));
-        let error = fs.stat("/p", &cancel()).await.expect(*name);
+        let error = fs.stat("/p", &cancel()).await.expect_err(name);
         assert!(is_want(&error), "{name}: got {error:?}");
         // The op travels, so a refusal names the file the user asked about.
         assert!(error.to_string().contains("stat /p"), "{name}");

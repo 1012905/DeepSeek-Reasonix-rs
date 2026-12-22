@@ -126,7 +126,7 @@ impl Execfs {
     pub async fn download(
         &self,
         path: &str,
-        sink: &mut dyn std::io::Write,
+        sink: &mut (dyn std::io::Write + Send),
         cancel: &Cancel,
     ) -> Result<i64, ExecError> {
         let op = format!("read {path}");
@@ -363,7 +363,7 @@ impl Volume for Execfs {
     fn download<'a>(
         &'a self,
         path: &'a str,
-        sink: &'a mut dyn std::io::Write,
+        sink: &'a mut (dyn std::io::Write + Send),
         cancel: &'a Cancel,
     ) -> CountFuture<'a> {
         Box::pin(Execfs::download(self, path, sink, cancel))
@@ -381,7 +381,10 @@ impl Volume for Execfs {
 
     /// The connection belongs to the runner's owner.
     fn close<'a>(&'a self, cancel: &'a Cancel) -> CallFuture<'a> {
-        Box::pin(Ok(cancel_unused(cancel)))
+        Box::pin(async move {
+            cancel_unused(cancel);
+            Ok(())
+        })
     }
 }
 

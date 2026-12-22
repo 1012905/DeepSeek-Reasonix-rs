@@ -67,10 +67,11 @@ pub trait Files: Send + Sync {
 /// the other, for a server that refuses the subsystem.
 pub trait Volume: Files {
     fn list<'a>(&'a self, dir: &'a str, cancel: &'a Cancel) -> ListFuture<'a>;
+    /// The sink is `Send` because the boxed future it is borrowed into is `Send`.
     fn download<'a>(
         &'a self,
         path: &'a str,
-        sink: &'a mut dyn std::io::Write,
+        sink: &'a mut (dyn std::io::Write + Send),
         cancel: &'a Cancel,
     ) -> CountFuture<'a>;
     fn upload_atomic<'a>(
@@ -131,8 +132,29 @@ const UTF_MAX_MINUS_ONE: usize = 3;
 /// immediately; otherwise the sample must be valid UTF-8, allowing a trailing
 /// rune cut by the sample boundary.
 pub fn detect_kind(sample: &[u8]) -> Kind {
-    let _ = sample;
-    todo!("detect_kind")
+    // Go: sftpfs/detect.go:28-46.
+    let sample = if sample.len() > SNIFF_LEN {
+        &sample[..SNIFF_LEN]
+    } else {
+        sample
+    };
+    if sample.contains(&0) {
+        return Kind::Binary;
+    }
+    if std::str::from_utf8(sample).is_ok() {
+        return Kind::Text;
+    }
+    // The sample may have split a multi-byte rune at the tail, which is the cut
+    // the reader makes, not the file's own content.
+    for drop in 1..=UTF_MAX_MINUS_ONE {
+        if drop > sample.len() {
+            break;
+        }
+        if std::str::from_utf8(&sample[..sample.len() - drop]).is_ok() {
+            return Kind::Text;
+        }
+    }
+    Kind::Binary
 }
 
 /// The bit layout of a file mode, mirroring Go's `io/fs.FileMode` exactly so a
@@ -142,19 +164,24 @@ pub fn detect_kind(sample: &[u8]) -> Kind {
 pub struct FileMode(u32);
 
 impl FileMode {
-    pub const PERM: FileMode = FileMode(0o777);
-    pub const STICKY: FileMode = FileMode(1 << 21);
-    pub const CHAR_DEVICE: FileMode = FileMode(1 << 22);
-    pub const SETGID: FileMode = FileMode(1 << 23);
-    pub const SETUID: FileMode = FileMode(1 << 24);
-    pub const SOCKET: FileMode = FileMode(1 << 25);
-    pub const SYMLINK: FileMode = FileMode(1 << 26);
-    pub const NAMED_PIPE: FileMode = FileMode(1 << 27);
-    pub const DEVICE: FileMode = FileMode(1 << 28);
-    pub const EXCLUSIVE: FileMode = FileMode(1 << 29);
-    pub const APPEND: FileMode = FileMode(1 << 30);
+    // The layout of Go's `io/fs.FileMode`, measured off the reference: one bit
+    // per flag running down from `Dir` at 1<<31 to `Irregular` at 1<<19, with
+    // the nine permission bits below them. A wire port has to agree bit for
+    // bit, so these are values, not a ranking.
     pub const DIR: FileMode = FileMode(1 << 31);
+    pub const APPEND: FileMode = FileMode(1 << 30);
+    pub const EXCLUSIVE: FileMode = FileMode(1 << 29);
+    pub const TEMPORARY: FileMode = FileMode(1 << 28);
+    pub const SYMLINK: FileMode = FileMode(1 << 27);
+    pub const DEVICE: FileMode = FileMode(1 << 26);
+    pub const NAMED_PIPE: FileMode = FileMode(1 << 25);
+    pub const SOCKET: FileMode = FileMode(1 << 24);
+    pub const SETUID: FileMode = FileMode(1 << 23);
+    pub const SETGID: FileMode = FileMode(1 << 22);
+    pub const CHAR_DEVICE: FileMode = FileMode(1 << 21);
+    pub const STICKY: FileMode = FileMode(1 << 20);
     pub const IRREGULAR: FileMode = FileMode(1 << 19);
+    pub const PERM: FileMode = FileMode(0o777);
 
     /// A mode from already-decoded flag bits.
     pub const fn from_bits(bits: u32) -> FileMode {
@@ -176,14 +203,6 @@ impl FileMode {
 
     pub const fn is_symlink(self) -> bool {
         self.0 & FileMode::SYMLINK.0 != 0
-    }
-
-    pub const fn is_named_pipe(self) -> bool {
-        self.0 & (FileMode::NAMED_PIPE.0 | FileMode::DEVICE.0) == FileMode::NAMED_PIPE.0
-    }
-
-    pub const fn is_socket(self) -> bool {
-        self.0 & FileMode::SOCKET.0 != 0
     }
 }
 
@@ -255,13 +274,21 @@ mod tests {
 
     #[test]
     fn mode_of_says_nothing_for_a_files_that_does_not_tell() {
+        // Go's interface assertion has no "unsupported" tier; a `Files` that
+        // says nothing is what the silent stub is, and nothing more.
+        fn unrunnable() -> ExecError {
+            ExecError::Transport {
+                op: "silent".into(),
+                message: "the stub runs no script".into(),
+            }
+        }
         struct Silent;
         impl Files for Silent {
             fn stat<'a>(&'a self, _: &'a str, _: &'a Cancel) -> StatFuture<'a> {
-                Box::pin(std::future::ready(Err(ExecError::Unsupported)))
+                Box::pin(std::future::ready(Err(unrunnable())))
             }
             fn read_file<'a>(&'a self, _: &'a str, _: i64, _: &'a Cancel) -> ReadFuture<'a> {
-                Box::pin(std::future::ready(Err(ExecError::Unsupported)))
+                Box::pin(std::future::ready(Err(unrunnable())))
             }
             fn write_file_atomic<'a>(
                 &'a self,
@@ -270,22 +297,22 @@ mod tests {
                 _: FileMode,
                 _: &'a Cancel,
             ) -> CallFuture<'a> {
-                Box::pin(std::future::ready(Err(ExecError::Unsupported)))
+                Box::pin(std::future::ready(Err(unrunnable())))
             }
             fn mkdir_all<'a>(&'a self, _: &'a str, _: &'a Cancel) -> CallFuture<'a> {
-                Box::pin(std::future::ready(Err(ExecError::Unsupported)))
+                Box::pin(std::future::ready(Err(unrunnable())))
             }
             fn mkdir_exclusive<'a>(&'a self, _: &'a str, _: &'a Cancel) -> CallFuture<'a> {
-                Box::pin(std::future::ready(Err(ExecError::Unsupported)))
+                Box::pin(std::future::ready(Err(unrunnable())))
             }
             fn chmod<'a>(&'a self, _: &'a str, _: FileMode, _: &'a Cancel) -> CallFuture<'a> {
-                Box::pin(std::future::ready(Err(ExecError::Unsupported)))
+                Box::pin(std::future::ready(Err(unrunnable())))
             }
             fn remove<'a>(&'a self, _: &'a str, _: bool, _: &'a Cancel) -> CallFuture<'a> {
-                Box::pin(std::future::ready(Err(ExecError::Unsupported)))
+                Box::pin(std::future::ready(Err(unrunnable())))
             }
             fn real_path<'a>(&'a self, _: &'a str, _: &'a Cancel) -> RealPathFuture<'a> {
-                Box::pin(std::future::ready(Err(ExecError::Unsupported)))
+                Box::pin(std::future::ready(Err(unrunnable())))
             }
         }
         let silent = Silent;
@@ -302,9 +329,28 @@ mod tests {
 
     #[test]
     fn file_mode_bits_mirror_go_io_fs() {
-        assert_eq!(FileMode::DIR.bits(), 1 << 31);
-        assert_eq!(FileMode::SYMLINK.bits(), 1 << 26);
-        assert_eq!(FileMode::STICKY.bits(), 1 << 21);
+        // Measured off the reference's `io/fs` constants rather than read back
+        // out of this file: a wire port has to agree with them number for number.
+        let flags: &[(&str, FileMode, u32)] = &[
+            ("Dir", FileMode::DIR, 1 << 31),
+            ("Append", FileMode::APPEND, 1 << 30),
+            ("Exclusive", FileMode::EXCLUSIVE, 1 << 29),
+            ("Temporary", FileMode::TEMPORARY, 1 << 28),
+            ("Symlink", FileMode::SYMLINK, 1 << 27),
+            ("Device", FileMode::DEVICE, 1 << 26),
+            ("NamedPipe", FileMode::NAMED_PIPE, 1 << 25),
+            ("Socket", FileMode::SOCKET, 1 << 24),
+            ("Setuid", FileMode::SETUID, 1 << 23),
+            ("Setgid", FileMode::SETGID, 1 << 22),
+            ("CharDevice", FileMode::CHAR_DEVICE, 1 << 21),
+            ("Sticky", FileMode::STICKY, 1 << 20),
+            ("Irregular", FileMode::IRREGULAR, 1 << 19),
+        ];
+        for (name, mode, want) in flags {
+            assert_eq!(mode.bits(), *want, "{name}");
+            assert_eq!(mode.bits().count_ones(), 1, "{name} is one flag");
+        }
+        assert_eq!(FileMode::PERM.bits(), 0o777);
         assert_eq!((FileMode::DIR | FileMode::from_bits(0o755)).perm(), 0o755);
         assert!((FileMode::DIR | FileMode::from_bits(0o755)).is_dir());
         assert!(!FileMode::from_bits(0o644).is_dir());
