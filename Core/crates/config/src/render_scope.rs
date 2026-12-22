@@ -1096,6 +1096,33 @@ fn render_passthrough_table(out: &mut String, name: &str, table: &BTreeMap<Strin
     }
 }
 
+/// `[storage]` (render.go:792-804): user-global only, and only once a root is
+/// relocated — the move's commit is what makes this table the record of where
+/// the data lives, so a project file must never render or override it.
+fn render_storage(out: &mut String, c: &Config, scope: RenderScope) {
+    if matches!(scope, RenderScope::Project) || c.storage.is_empty() {
+        return;
+    }
+    out.push_str(
+        "[storage]   # where data lives; user/global only, ./reasonix.toml cannot override\n",
+    );
+    for id in crate::roots::root_ids() {
+        let Some(dir) = c.storage.get(id.as_str()) else {
+            continue;
+        };
+        let dir = dir.trim();
+        if dir.is_empty() || !crate::roots::root_relocatable(id) {
+            continue;
+        }
+        out.push_str(&format!(
+            "{} = {}\n",
+            render_toml_key_part(id.as_str()),
+            quote_toml_string(dir)
+        ));
+    }
+    out.push('\n');
+}
+
 /// `[auto_archive]` (`auto_archive.go:54-62`): written only once the user has
 /// said something, and the period is the resolved one, so a hand-edited value
 /// past the limit is written back held at it.
@@ -1568,6 +1595,8 @@ pub fn render_toml_for_scope(
     }
 
     render_passthrough_table(&mut out, "bot", &c.bot);
+
+    render_storage(&mut out, c, scope);
 
     render_memory_config(&mut out, &c.memory);
 

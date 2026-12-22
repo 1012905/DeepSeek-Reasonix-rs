@@ -292,18 +292,18 @@ fn measured(
 }
 
 /// What one root's walk settled on.
-struct Measurement {
-    bytes: i64,
-    files: i64,
-    missing: bool,
-    truncated: bool,
-    fault: Option<SurveyFault>,
+pub(super) struct Measurement {
+    pub(super) bytes: i64,
+    pub(super) files: i64,
+    pub(super) missing: bool,
+    pub(super) truncated: bool,
+    pub(super) fault: Option<SurveyFault>,
 }
 
 /// Sizes what a root owns within `budget` (zero: unlimited, which a move plan
 /// needs). The walk runs off to the side so a filesystem call that never returns
 /// still lets the caller answer with what was counted.
-fn measure_root(
+pub(super) fn measure_root(
     binding: &RootEnv,
     id: RootId,
     dir: &Path,
@@ -536,7 +536,7 @@ pub fn left_behind(binding: &RootEnv) -> Option<LeftBehind> {
 
 /// `strings.EqualFold` over the cleaned paths: a case-only difference is one
 /// folder on the platforms that spell directories that way.
-fn same_dir_ignoring_case(a: &Path, b: &Path) -> bool {
+pub(super) fn same_dir_ignoring_case(a: &Path, b: &Path) -> bool {
     let folded = |path: &Path| clean_path(path).to_string_lossy().to_lowercase();
     folded(a) == folded(b)
 }
