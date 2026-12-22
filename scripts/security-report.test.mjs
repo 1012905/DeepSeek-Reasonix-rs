@@ -1065,7 +1065,7 @@ test("the document states what is machine-checked, and the workflow does what it
   assert.ok(!/holds no token|copied forward/.test(document), "the document may not claim a job cannot ask when the workflow gives it a caller");
   const workflow = readFileSync(new URL("../.github/workflows/security-posture.yml", import.meta.url), "utf8");
   assert.match(workflow, /^  security-events: read$/m, "the inventory is a platform question, so the job needs the permission that asks it");
-  assert.match(workflow, /^env:\n {2}GH_TOKEN: \$\{\{ github\.token \}\}$/m, "gh finds no credential on a runner unless the workflow hands it one");
+  assert.match(workflow, /^ {4}env:\n {6}GH_TOKEN: \$\{\{ github\.token \}\}$/m, "gh finds no credential on a runner unless the job hands it one");
   assert.match(workflow, /^  contents: read$/m);
   assert.match(workflow, /^  schedule:$/m, "the posture lane must run on a schedule, not only on demand");
   assert.ok(!/^\s*continue-on-error:/m.test(workflow), "this lane exists because another one was muted that way");
