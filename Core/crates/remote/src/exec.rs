@@ -1,7 +1,6 @@
 //! The exec primitive: one session channel, one fully-quoted command line, the
-//! two output streams collected apart, and the exit status taken from the
-//! channel's end. A non-zero exit is an outcome the caller reads, never an
-//! error; only a transport that could not run the command is one.
+//! two streams collected apart, and the exit status from the channel's end. A
+//! non-zero exit is an outcome the caller reads; only a dead transport errors.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -11,6 +10,7 @@ use tokio::sync::watch;
 
 use crate::error::ExecError;
 
+// Go: execfs.go:35 TransferCap.
 /// Bounds one whole-file transfer. The bytes pass through memory on this side,
 /// so the bound is what keeps a stray multi-gigabyte path from becoming an
 /// allocation.
@@ -20,6 +20,7 @@ pub const TRANSFER_CAP: u64 = 256 << 20;
 /// code is not a stream this client claims to understand, so it joins stdout.
 const EXTENDED_DATA_STDERR: u32 = 1;
 
+// Go: execfs.go:20 Result.
 /// What one script call produced. A non-zero `exit_code` is data: the scripts
 /// define their own statuses, and `execfs::failure` turns them into identities.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -81,6 +82,7 @@ pub struct ScriptRequest<'a> {
 pub type ScriptFuture<'a> =
     Pin<Box<dyn Future<Output = Result<ExecResult, ExecError>> + Send + 'a>>;
 
+// Go: execfs.go:26-28 Runner.
 /// Runs a script body under `/bin/sh` with args as `$1...` and optional stdin.
 /// Go's `execfs.Runner`: a non-zero exit is an `ExecResult`, the error is for a
 /// transport that could not run it at all.
@@ -201,6 +203,7 @@ where
         }
     }
 
+    // Go: execfs.go:37 transferCap.
     /// Lowers the bound a collected response may reach.
     pub fn with_cap(mut self, cap: u64) -> Self {
         self.cap = cap;

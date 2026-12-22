@@ -2,6 +2,7 @@
 
 /// Wraps `s` in single quotes safe for POSIX sh, escaping an embedded single
 /// quote as `'\''`.
+// Go: execfs/quote.go:8 ShellQuote.
 pub fn shell_quote(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('\'');
@@ -19,6 +20,7 @@ pub fn shell_quote(s: &str) -> String {
 /// The one-line form of running `body` under `/bin/sh` with `args` as `$1...`,
 /// for a transport that only takes a command string. The script and every
 /// argument are quoted whole, so the account's shell sees data, not syntax.
+// Go: execfs/quote.go:15 CommandLine.
 pub fn command_line(body: &str, args: &[&str]) -> String {
     let mut out = String::from("/bin/sh -c ");
     out.push_str(&shell_quote(body));

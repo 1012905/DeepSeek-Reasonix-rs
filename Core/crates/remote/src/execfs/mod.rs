@@ -1,14 +1,6 @@
-//! The remote file layer for machines that cannot serve SFTP: a WSL
-//! distribution, or an SSH host whose sshd refuses the subsystem. Every
-//! operation is a small fixed POSIX script run under `/bin/sh` with each path
-//! passed as a positional argument, so no path is ever spliced into script
-//! text. Outcomes the caller must tell apart (missing, a directory, a tool the
-//! machine lacks, too large) are exit statuses this module defines, never a
-//! tool's words.
-//!
-//! The arm speaks POSIX `/bin/sh` only. A Windows far-side has no POSIX
-//! userland here; the reference prefers SFTP there and covers the shell path
-//! with its own bootstrap layer, which is not part of this slice.
+//! The file layer for a machine that cannot serve SFTP: each operation is a
+//! fixed POSIX script under `/bin/sh`, every path a positional argument, so none
+//! reaches the script text. A Windows far-side has no POSIX userland in this arm.
 
 mod quote;
 mod scripts;
@@ -31,6 +23,7 @@ use scripts::{
 };
 
 /// Binds the file layer to a transport that runs scripts.
+// Go: execfs.go:116 FS.
 pub struct Execfs {
     runner: Box<dyn Runner>,
     /// Go's overridable `transferCap` var, per instance rather than process-wide.
@@ -41,6 +34,7 @@ pub struct Execfs {
 }
 
 impl Execfs {
+    // Go: execfs.go:121 New.
     pub fn new(runner: Box<dyn Runner>) -> Self {
         Self {
             runner,
@@ -50,12 +44,14 @@ impl Execfs {
     }
 
     /// Lowers the bound one whole-file transfer may reach.
+    // Go: execfs.go:37 transferCap.
     pub fn with_transfer_cap(mut self, cap: u64) -> Self {
         self.transfer_cap = cap;
         self
     }
 
     /// Replaces the temp-name source. Only a test does this.
+    // Go: execfs.go:227 tempNonce.
     pub fn with_temp_nonce(mut self, nonce: impl Fn() -> String + Send + Sync + 'static) -> Self {
         self.temp_nonce = Arc::new(nonce);
         self
@@ -65,6 +61,7 @@ impl Execfs {
         &*self.runner
     }
 
+    // Go: execfs.go:155 Stat.
     pub async fn stat(&self, path: &str, cancel: &Cancel) -> Result<Entry, ExecError> {
         let op = format!("stat {path}");
         let res = self.run(&op, None, &stat_script(), &[path], cancel).await?;
@@ -96,6 +93,7 @@ impl Execfs {
         })
     }
 
+    // Go: execfs.go:199 ReadFile.
     pub async fn read_file(
         &self,
         path: &str,
@@ -123,6 +121,7 @@ impl Execfs {
 
     /// Copies the whole file to `sink`, up to the transfer cap; a larger file is
     /// refused before any byte is written.
+    // Go: execfs.go:216 Download.
     pub async fn download(
         &self,
         path: &str,
@@ -142,6 +141,7 @@ impl Execfs {
         Ok(res.stdout.len() as i64)
     }
 
+    // Go: execfs.go:233 WriteFileAtomic.
     pub async fn write_file_atomic(
         &self,
         path: &str,
@@ -172,6 +172,7 @@ impl Execfs {
 
     /// Reads the whole body before it runs, so the script can check that every
     /// byte arrived; that is also where the cap is enforced.
+    // Go: execfs.go:244 UploadAtomic.
     pub async fn upload_atomic(
         &self,
         path: &str,
@@ -183,6 +184,7 @@ impl Execfs {
         Ok(data.len() as i64)
     }
 
+    // Go: execfs.go:255 MkdirAll.
     pub async fn mkdir_all(&self, path: &str, cancel: &Cancel) -> Result<(), ExecError> {
         let op = format!("mkdir {path}");
         self.run(&op, None, &mkdir_all_script(), &[path], cancel)
@@ -190,6 +192,7 @@ impl Execfs {
             .map(|_| ())
     }
 
+    // Go: execfs.go:260 MkdirExclusive.
     pub async fn mkdir_exclusive(&self, path: &str, cancel: &Cancel) -> Result<(), ExecError> {
         let op = format!("mkdir {path}");
         self.run(&op, None, &mkdir_script(), &[path], cancel)
@@ -197,6 +200,7 @@ impl Execfs {
             .map(|_| ())
     }
 
+    // Go: execfs.go:265 Chmod.
     pub async fn chmod(
         &self,
         path: &str,
@@ -210,6 +214,7 @@ impl Execfs {
             .map(|_| ())
     }
 
+    // Go: execfs.go:270 Remove.
     pub async fn remove(
         &self,
         path: &str,
@@ -223,6 +228,7 @@ impl Execfs {
             .map(|_| ())
     }
 
+    // Go: execfs.go:279 RealPath.
     pub async fn real_path(&self, path: &str, cancel: &Cancel) -> Result<String, ExecError> {
         let op = format!("realpath {path}");
         let res = self
@@ -235,6 +241,7 @@ impl Execfs {
 
     /// The entries of `dir`. Only the name and whether it is a directory are
     /// known; a symlink to a directory counts as one.
+    // Go: execfs.go:289 List.
     pub async fn list(&self, dir: &str, cancel: &Cancel) -> Result<Vec<Entry>, ExecError> {
         let op = format!("list {dir}");
         let res = self.run(&op, None, &list_script(), &[dir], cancel).await?;
@@ -262,6 +269,7 @@ impl Execfs {
         Ok(out)
     }
 
+    // Go: execfs.go:129 run.
     async fn run(
         &self,
         op: &str,
@@ -287,6 +295,7 @@ impl Execfs {
     }
 
     /// Turns a script's own exit status into the identity the caller acts on.
+    // Go: execfs.go:137 failure.
     fn failure(&self, op: &str, res: &ExecResult) -> Option<ExecError> {
         let op = op.to_string();
         match res.exit_code {
@@ -350,6 +359,7 @@ impl Files for Execfs {
         Box::pin(Execfs::real_path(self, path, cancel))
     }
 
+    // Go: sftpfs.go:53 ModeOf, execfs.go:124 Mode.
     fn mode(&self) -> Option<Mode> {
         Some(Mode::Exec)
     }
@@ -422,6 +432,7 @@ fn path_join(dir: &str, name: &str) -> String {
 
 /// Decodes a raw `st_mode` by its bit fields: the format bits say what the file
 /// is, the low twelve carry the permissions and the set-id stamps.
+// Go: execfs.go:171 FileMode.
 pub fn file_mode(raw: u32) -> FileMode {
     let mut bits = raw & 0o777;
     if raw & 0o4000 != 0 {
@@ -447,6 +458,7 @@ pub fn file_mode(raw: u32) -> FileMode {
 
 /// Names the temporary file. It is unguessable so nobody can plant a link at it
 /// ahead of time, and the script opens it exclusively regardless.
+// Go: execfs.go:227 tempNonce body.
 fn random_nonce() -> String {
     let mut bytes = [0u8; 12];
     // A nonce this arm's atomicity argument rests on: a failure to draw one is

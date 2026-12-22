@@ -1,8 +1,6 @@
-//! The protocol-free half of a remote machine's file layer: the volume's
-//! contract, its entry shape and the content sniff. Maps to Go's
-//! `sftpfs` surface minus every SFTP protocol call. The exec arm is live; the
-//! sftp arm is blocked on a dependency admission, so it answers typed
-//! `remote.not_available` until a client crate is admitted.
+//! The protocol-free half of a remote file layer: the volume's contract, the
+//! entry shape and the content sniff — Go's `sftpfs` surface minus every SFTP
+//! call. The exec arm is live; the sftp arm awaits a client-crate admission.
 
 use std::future::Future;
 use std::ops::BitOr;
@@ -14,6 +12,7 @@ use crate::exec::Cancel;
 /// How a volume's bytes travel. Go spells these as strings on the wire, so the
 /// spelling is kept: it is what a peer reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+// Go: sftpfs.go:33 Mode, :37 ModeExec.
 pub enum Mode {
     Sftp,
     Exec,
@@ -42,6 +41,7 @@ impl std::fmt::Display for Mode {
 /// `mode` is Go's `ModeOf` type assertion folded into the trait: a `Files` that
 /// does not say how its bytes travel answers `None`, exactly as Go answers the
 /// empty `Mode`.
+// Go: sftpfs.go:73 Files.
 pub trait Files: Send + Sync {
     fn stat<'a>(&'a self, path: &'a str, cancel: &'a Cancel) -> StatFuture<'a>;
     fn read_file<'a>(&'a self, path: &'a str, max_size: i64, cancel: &'a Cancel) -> ReadFuture<'a>;
@@ -65,6 +65,7 @@ pub trait Files: Send + Sync {
 /// A machine's whole file layer: what bootstrap needs, plus listing and
 /// whole-file transfer. SFTP is one implementation and scripts under `/bin/sh`
 /// the other, for a server that refuses the subsystem.
+// Go: sftpfs.go:43 Volume.
 pub trait Volume: Files {
     fn list<'a>(&'a self, dir: &'a str, cancel: &'a Cancel) -> ListFuture<'a>;
     /// The sink is `Send` because the boxed future it is borrowed into is `Send`.
@@ -93,6 +94,7 @@ pub type RealPathFuture<'a> = Pin<Box<dyn Future<Output = Result<String, ExecErr
 pub type ListFuture<'a> = Pin<Box<dyn Future<Output = Result<Vec<Entry>, ExecError>> + Send + 'a>>;
 
 /// How `f`'s bytes travel, or `None` when `f` does not say.
+// Go: sftpfs.go:53 ModeOf.
 pub fn mode_of(f: &dyn Files) -> Option<Mode> {
     f.mode()
 }
@@ -100,6 +102,7 @@ pub fn mode_of(f: &dyn Files) -> Option<Mode> {
 /// One directory entry. `is_dir` and `symlink` mirror Go's `Entry`: they are
 /// redundant with `mode`, and callers read them without decoding the bits.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+// Go: sftpfs.go:87 Entry.
 pub struct Entry {
     pub name: String,
     pub path: String,
@@ -113,6 +116,7 @@ pub struct Entry {
 
 /// Classifies file content for preview purposes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+// Go: sftpfs/detect.go:9 Kind, :13 KindText, :15 KindBinary.
 pub enum Kind {
     /// UTF-8 (or ASCII) text safe to render and edit.
     Text,
@@ -161,6 +165,7 @@ pub fn detect_kind(sample: &[u8]) -> Kind {
 /// later wire port stays comparable: the permissions in the low nine bits, the
 /// type bits above them.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+// Go: execfs.go:171 FileMode's fs.FileMode.
 pub struct FileMode(u32);
 
 impl FileMode {

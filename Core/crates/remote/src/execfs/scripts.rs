@@ -3,6 +3,7 @@
 
 /// The scripts' own statuses. Anything else non-zero is a failure whose text
 /// belongs to the tool and is kept for the log, never matched.
+// Go: execfs.go:49-55.
 pub(super) const EXIT_MISSING: i32 = 44;
 pub(super) const EXIT_IS_DIR: i32 = 45;
 pub(super) const EXIT_TOOL_MISSING: i32 = 46;
@@ -12,6 +13,7 @@ pub(super) const EXIT_DENIED: i32 = 48;
 /// Prefixes a script with a check that every program it execs exists, so a
 /// stripped-down userland answers with the tool's name instead of a shell's
 /// "not found" buried in stderr.
+// Go: execfs.go:60.
 pub(super) fn needs(tools: &str, body: &str) -> String {
     format!(
         r##"for t in {tools}; do command -v "$t" >/dev/null 2>&1 || {{ printf %s "$t"; exit 46; }}; done
@@ -19,6 +21,7 @@ pub(super) fn needs(tools: &str, body: &str) -> String {
     )
 }
 
+// Go: execfs.go:66 statScript.
 pub(super) fn stat_script() -> String {
     needs(
         "stat",
@@ -27,6 +30,7 @@ exec stat -L -c '%s %f %Y' -- "$1""##,
     )
 }
 
+// Go: execfs.go:69 readScript.
 pub(super) fn read_script() -> String {
     needs(
         "head",
@@ -36,6 +40,7 @@ exec head -c "$2" -- "$1""##,
     )
 }
 
+// Go: execfs.go:73 downloadScript.
 pub(super) fn download_script() -> String {
     needs(
         "stat head",
@@ -46,6 +51,7 @@ exec head -c "$2" -- "$1""##,
     )
 }
 
+// Go: execfs.go:78 writeScript.
 pub(super) fn write_script() -> String {
     needs(
         "cat chmod mv rm wc dirname basename",
@@ -58,14 +64,17 @@ set +C
     )
 }
 
+// Go: execfs.go:85 mkdirAllScript.
 pub(super) fn mkdir_all_script() -> String {
     needs("mkdir", r##"exec mkdir -p -- "$1""##)
 }
 
+// Go: execfs.go:86 mkdirScript.
 pub(super) fn mkdir_script() -> String {
     needs("mkdir", r##"exec mkdir -- "$1""##)
 }
 
+// Go: execfs.go:87 chmodScript.
 pub(super) fn chmod_script() -> String {
     needs(
         "chmod",
@@ -74,6 +83,7 @@ exec chmod "$2" -- "$1""##,
     )
 }
 
+// Go: execfs.go:90 removeScript.
 pub(super) fn remove_script() -> String {
     needs(
         "rm rmdir",
@@ -85,6 +95,7 @@ exec rm -f -- "$1""##,
     )
 }
 
+// Go: execfs.go:96 realPathScript.
 pub(super) fn real_path_script() -> String {
     needs(
         "readlink",
@@ -100,6 +111,7 @@ exec readlink -f -- "$p""##,
 /// Each entry is a kind byte (d: directory, symlinks to one included; f:
 /// anything else) and the name, closed by a NUL so no name can end it early.
 /// Not `needs`-wrapped: it execs nothing but the shell's own builtins.
+// Go: execfs.go:105 listScript.
 pub(super) fn list_script() -> String {
     r##"[ -d "$1" ] || { [ -e "$1" ] && exit 45; exit 44; }
 [ -r "$1" ] && [ -x "$1" ] || exit 48
