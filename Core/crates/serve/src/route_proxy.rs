@@ -181,6 +181,12 @@ mod tests {
         "/workspace/preview/info",
         "/workspace/preview/content",
         "/workspace/image",
+        // The switch and the worktree machine (routes.go:112-115, commit.go:25).
+        "/workspace",
+        "/workspace/worktree-sources",
+        "/workspace/prepare",
+        "/workspace/prepare/{operation}",
+        "/workspace/prepare/{operation}/cancel",
         "/submit",
         "/cancel",
         "/new",

@@ -574,6 +574,34 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET"],
         path: "/workspace/image",
     },
+    CensusEntry {
+        family: "workspace",
+        methods: &["POST"],
+        path: "/workspace",
+    },
+    // the worktree machine (routes.go:113-115 the preparation trio, commit.go:25
+    // the branch list): the out-of-band attempt owns its id, so the read and the
+    // cancel are separate registrations sharing one reconcile path.
+    CensusEntry {
+        family: "worktree",
+        methods: &["GET"],
+        path: "/workspace/worktree-sources",
+    },
+    CensusEntry {
+        family: "worktree",
+        methods: &["POST"],
+        path: "/workspace/prepare",
+    },
+    CensusEntry {
+        family: "worktree",
+        methods: &["GET"],
+        path: "/workspace/prepare/{operation}",
+    },
+    CensusEntry {
+        family: "worktree",
+        methods: &["POST"],
+        path: "/workspace/prepare/{operation}/cancel",
+    },
     // the pending queue (inbox.go:13-24): the manifest, the two intents that
     // admit a line, and the verbs that edit, move, re-read or take one back.
     CensusEntry {
@@ -1205,8 +1233,8 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: thirty-two families, one hundred
-        // ninety-nine mounted templates, each number the sum of the vec
+        // The matrix this wave freezes: thirty-three families, two hundred
+        // four mounted templates, each number the sum of the vec
         // below. New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -1242,7 +1270,8 @@ mod tests {
                 ("usage", 2),
                 ("window", 5),
                 ("wirelog", 2),
-                ("workspace", 6),
+                ("workspace", 7),
+                ("worktree", 4),
             ]
         );
     }
