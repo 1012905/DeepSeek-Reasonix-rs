@@ -677,8 +677,12 @@ fn a_source_that_never_settles_refuses_the_move() {
     let binding = fixture(home, &[]);
     seed_state(home);
     write_at(&home.join("sessions").join("b.jsonl"), 2048);
+    // Every file the proof walks is written on: a file nobody touches reads as
+    // settled in an odd round, and which file is walked first is this OS's
+    // readdir order, so a shorter set would pin a directory listing.
     let files = [
         home.join("sessions").join("a.jsonl"),
+        home.join("sessions").join("a.events.jsonl"),
         home.join("sessions").join("b.jsonl"),
         home.join("archive").join("old.jsonl"),
     ];

@@ -302,12 +302,38 @@ fn existing_ancestor(dir: &Path) -> Result<PathBuf, String> {
         match fs::metadata(&at) {
             Ok(found) if found.is_dir() => return Ok(at),
             Ok(_) => return Err(format!("{} is a file, not a folder", at.display())),
+            // unix answers a path under a regular file with ENOTDIR, where
+            // Windows folds the same fact into NotFound and the walk below
+            // reaches the file; both must name the blocking component.
+            Err(error) if error.kind() == io::ErrorKind::NotADirectory => {
+                let reason = match blocker(&at) {
+                    Some(file) => format!("{} is a file, not a folder", file.display()),
+                    None => format!("{}: {error}", at.display()),
+                };
+                return Err(reason);
+            }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(format!("{}: {error}", at.display())),
         }
         match at.parent() {
             Some(parent) if parent != at => at = parent.to_path_buf(),
             _ => return Err(format!("{}: {}", at.display(), io::ErrorKind::NotFound)),
+        }
+    }
+}
+
+/// The component of `path` that is a regular file rather than a folder, which
+/// is what stops the path being probed; `None` when the tree moved under the
+/// stat that reported it.
+fn blocker(path: &Path) -> Option<PathBuf> {
+    let mut at = path;
+    loop {
+        if fs::metadata(at).is_ok_and(|meta| !meta.is_dir()) {
+            return Some(at.to_path_buf());
+        }
+        match at.parent() {
+            Some(parent) if parent != at => at = parent,
+            _ => return None,
         }
     }
 }
