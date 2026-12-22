@@ -59,6 +59,8 @@ struct Ask {
     user: String,
     max_tokens: i64,
     temperature: Option<f64>,
+    // The posture byte the title call must never inherit.
+    effort: String,
 }
 
 struct Scripted {
@@ -124,6 +126,7 @@ impl Provider for Scripted {
                 .unwrap_or_default(),
             max_tokens: req.max_tokens,
             temperature: req.temperature,
+            effort: req.effort_override.clone(),
         });
         let hangs = matches!(answer, Answer::Silent);
         let items: Vec<Result<Chunk, ProviderError>> = match answer {
@@ -427,6 +430,10 @@ async fn the_route_names_the_session_and_sends_the_reference_prompt() {
     assert_eq!(sent[0].user, "Debug the login loop");
     assert_eq!(sent[0].max_tokens, 60);
     assert_eq!(sent[0].temperature, Some(0.0));
+    assert!(
+        sent[0].effort.is_empty(),
+        "the title call carried the chat role's effort byte"
+    );
     // The prompt's bytes are the oracle: 656 of them, 570 characters, because
     // the named examples are written in the language they ask for.
     assert_eq!(
