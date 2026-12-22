@@ -13,6 +13,8 @@ chrono = { workspace = true }
 getrandom = { workspace = true }
 reasonix-contract = { workspace = true }
 reasonix-core = { workspace = true }
+# The unix owner-equality vet reads the OS only through the platform uid seam.
+reasonix-platform = { workspace = true }
 rusqlite = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

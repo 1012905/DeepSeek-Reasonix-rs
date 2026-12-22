@@ -502,10 +502,7 @@ fn owned_by_current_user(_info: &std::fs::Metadata) -> bool {
 fn owned_by_current_user(info: &std::fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
 
-    unsafe extern "C" {
-        fn getuid() -> u32;
-    }
-    info.uid() == unsafe { getuid() }
+    Some(info.uid()) == reasonix_platform::identity::current_uid()
 }
 
 #[cfg(not(any(windows, unix)))]
@@ -698,7 +695,7 @@ mod tests {
     impl Fixture {
         fn refusal_of(&self, dir: &str) -> WorkspaceRootRefusal {
             match vet_extra_root(&self.config, &self.binding, &self.primary, dir, &[]) {
-                Ok(real) => panic!("VetExtraRoot({dir}) was admitted as {real}"),
+                Ok(_) => panic!("VetExtraRoot({dir}) was admitted"),
                 Err(err) => err.code,
             }
         }
