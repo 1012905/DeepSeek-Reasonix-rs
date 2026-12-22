@@ -303,16 +303,16 @@ impl ExtraRootVetter for FsRootVetter {
         _existing: &[String],
     ) -> Result<String, RootRefusal> {
         let metadata = std::fs::metadata(dir).map_err(|_| RootRefusal {
-            code: ROOT_NOT_DIRECTORY.to_owned(),
+            code: ROOT_NOT_DIRECTORY,
         })?;
         if !metadata.is_dir() {
             return Err(RootRefusal {
-                code: ROOT_NOT_DIRECTORY.to_owned(),
+                code: ROOT_NOT_DIRECTORY,
             });
         }
         std::fs::canonicalize(dir)
             .map_err(|_| RootRefusal {
-                code: ROOT_NOT_DIRECTORY.to_owned(),
+                code: ROOT_NOT_DIRECTORY,
             })
             .map(|path| path.to_string_lossy().into_owned())
     }
