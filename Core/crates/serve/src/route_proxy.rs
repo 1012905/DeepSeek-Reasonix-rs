@@ -55,6 +55,7 @@ mod tests {
         "/tree/sessions/move",
         "/tree/sessions/move-to",
         "/tree/sessions/rename",
+        "/tree/sessions/auto-name",
         "/tree/sessions/viewed",
         "/tree/sessions/archive",
         "/tree/sessions/remove",

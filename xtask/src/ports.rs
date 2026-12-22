@@ -2708,7 +2708,7 @@ mod tests {
     #[test]
     fn the_object_literal_generic_surface_reads_as_ports_on_the_real_tree() {
         // The scanner reads an object-literal call site whether the route is
-        // mounted or owed: move-to is a covered surface, auto-name is still owed.
+        // mounted or owed: move-to and auto-name are both covered surfaces.
         let root = repo_root();
         let host = host_routes(&root);
         let ports = frontend_ports(&root);
@@ -2716,14 +2716,9 @@ mod tests {
             assert!(ports.contains(path), "the shell's call is not read: {path}");
         }
         let gaps = unmounted(&host, &ports);
-        assert!(
-            !gaps.contains("/tree/sessions/move-to"),
-            "/tree/sessions/move-to is reported as unmounted"
-        );
-        assert!(
-            gaps.contains("/tree/sessions/auto-name"),
-            "/tree/sessions/auto-name is reported as mounted"
-        );
+        for path in ["/tree/sessions/move-to", "/tree/sessions/auto-name"] {
+            assert!(!gaps.contains(path), "{path} is reported as unmounted");
+        }
     }
 
     #[test]

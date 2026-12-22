@@ -91,6 +91,10 @@ pub struct RouterConfig {
     /// test stands a fake in so no console opens — the terminal suite proves
     /// the HTTP face, never a live ConPTY.
     pub terminals_launcher: Option<Arc<dyn reasonix_platform::terminal::PtyLauncher>>,
+    /// The title machine behind `/tree/sessions/auto-name` and the rename
+    /// resume. `None` builds one over `config_path` and `config_binding` —
+    /// production needs no wiring for it, a test stands a fake model in.
+    pub title: Option<Arc<crate::title_machine::TitleMachine>>,
 }
 
 impl std::fmt::Debug for RouterConfig {
@@ -146,6 +150,10 @@ pub(crate) struct RouterState {
     /// The hub's own changes fan-out (Go `Hub.changes`): the stream `/tree/
     /// events` subscribes to, and the sink every tree write's notice lands in.
     pub(crate) tree_changes: Arc<crate::broadcaster::Broadcaster>,
+    /// The session title machine (Go `Server.fill` plus the hub's title
+    /// provider): the auto-name route generates through it and a cleared
+    /// rename resumes through it.
+    pub(crate) title: Arc<crate::title_machine::TitleMachine>,
 }
 
 /// One wire log per open runtime (Go `Server.wire`): the writer remembers what
@@ -267,6 +275,15 @@ pub(crate) fn build_router_with_auth(
             observer();
         }
     });
+    // Go builds the machine with the server (`newServer`), over the config the
+    // rest of the frontend reads and the fan-out a stored title publishes on.
+    let title = cfg.title.clone().unwrap_or_else(|| {
+        Arc::new(crate::title_machine::TitleMachine::new(
+            config_path.clone(),
+            binding.clone(),
+            Some(on_tree_changed.clone()),
+        ))
+    });
     let state = RouterState {
         hub,
         auth: auth.clone(),
@@ -289,6 +306,7 @@ pub(crate) fn build_router_with_auth(
             cfg.terminals_launcher.clone(),
         )),
         tree_changes,
+        title,
     };
 
     let mut routes = Router::new()
@@ -347,6 +365,10 @@ pub(crate) fn build_router_with_auth(
         .route(
             "/tree/sessions/rename",
             post(crate::session_flags::rename_session).fallback(method_not_allowed_response),
+        )
+        .route(
+            "/tree/sessions/auto-name",
+            post(crate::session_flags::auto_name_session).fallback(method_not_allowed_response),
         )
         .route(
             "/tree/sessions/export",

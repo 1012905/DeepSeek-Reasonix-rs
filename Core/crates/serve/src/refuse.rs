@@ -69,6 +69,26 @@ pub const SWITCH_MODEL: &str = "busy.switch_model";
 pub const CHANGE_EFFORT: &str = "busy.change_effort";
 pub const SESSION_OPEN_FAILED: &str = "session.open_failed";
 pub const SESSION_TITLE_SAVE_FAILED: &str = "session.title_save_failed";
+/// `POST /tree/sessions/auto-name` with nothing to title from (Go
+/// `autoNameSession`, sent with 400): write something first.
+pub const SESSION_TITLE_NO_MESSAGE: &str = "session.title_no_message";
+/// No usable title model (Go `session.title_unavailable`, 503): name one in
+/// `agent.title_model`, or configure the model the session opens on.
+pub const SESSION_TITLE_UNAVAILABLE: &str = "session.title_unavailable";
+/// The title model did not answer in time (Go `refuseTitle`, 504): wait, or
+/// pick a faster model.
+pub const SESSION_TITLE_TIMEOUT: &str = "session.title_timeout";
+/// It answered with no text (Go `refuseTitle`, 502).
+pub const SESSION_TITLE_NO_TEXT: &str = "session.title_no_text";
+/// It spent the whole output budget thinking and returned no title (Go
+/// `refuseTitle`, 502) — the one kind the retry exists for, so reaching it
+/// means the retry ran out of budget too.
+pub const SESSION_TITLE_THOUGHT_ONLY: &str = "session.title_thought_only";
+/// The endpoint refused the request (Go `refuseTitle`, 502 with the upstream
+/// `{status, detail}`, because what to do next depends on both).
+pub const SESSION_TITLE_REFUSED: &str = "session.title_refused";
+/// The call failed some other way (Go `refuseTitle`'s default, 502).
+pub const SESSION_TITLE_FAILED: &str = "session.title_failed";
 /// The remembered project list reached `desktop.max_workspaces`.
 pub const WORKSPACE_LIMIT_REACHED: &str = "workspace.limit_reached";
 /// A workspace folder the client named is missing or not a directory.
