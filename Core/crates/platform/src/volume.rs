@@ -126,10 +126,6 @@ mod tests {
             "a volume that answers must report a size: {volume:?}"
         );
         assert!(
-            volume.free > 0,
-            "a volume that answers must report room: {volume:?}"
-        );
-        assert!(
             volume.free <= volume.total,
             "free {} exceeds total {}",
             volume.free,
@@ -152,7 +148,45 @@ mod tests {
         let dir = crate::test_support::tempdir();
         let inner = dir.path().join("nested");
         std::fs::create_dir(&inner).expect("create nested dir");
-        assert_eq!(read(dir.path()), read(&inner));
+        let (Some(outer), Some(nested)) = (read(dir.path()), read(&inner)) else {
+            return; // A refusing statvfs leg has no capacity claim to compare.
+        };
+        // One volume answers both paths: the capacity figure agrees. `free`
+        // is a live disk number and is never compared, per the shape rule.
+        assert_eq!(
+            outer.total,
+            nested.total,
+            "nested dir {} is not on the parent's volume: {outer:?} vs {nested:?}",
+            inner.display()
+        );
+        // Go's volume_unix.go echoes the asked path, not the mount point, and
+        // that field is what the `/storage` surface renders.
+        assert_eq!(outer.path, dir.path(), "the asked path is not echoed");
+        assert_eq!(nested.path, inner, "the asked path is not echoed");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn one_volume_is_the_answer_for_two_paths_on_it() {
+        let dir = crate::test_support::tempdir();
+        let inner = dir.path().join("nested");
+        std::fs::create_dir(&inner).expect("create nested dir");
+        let outer = read(dir.path()).expect("Windows answers GetDiskFreeSpaceExW");
+        let nested = read(&inner).expect("Windows answers GetDiskFreeSpaceExW");
+        // Go's volume_windows.go puts the volume name in Path, so parent and
+        // child name one volume; `free` stays out as a live disk number.
+        assert_eq!(
+            outer.total,
+            nested.total,
+            "nested dir {} is not on the parent's volume",
+            inner.display()
+        );
+        assert_eq!(outer.path, nested.path, "one folder answered two volumes");
+        assert!(
+            matches!(outer.path.components().next(), Some(Component::Prefix(_))),
+            "path {} is not a volume name",
+            outer.path.display()
+        );
     }
 
     // Go's `volume_windows.go` puts `filepath.VolumeName(dir)` in `Path`, not
