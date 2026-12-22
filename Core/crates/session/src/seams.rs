@@ -91,3 +91,105 @@ pub trait ProviderSpecResolver: Send + Sync + 'static {
         self.runtime_spec(model_ref)
     }
 }
+
+/// Runs one MCP tool call on the server that published its catalog.
+///
+/// Owned by the composition root, which holds the connections and the wire
+/// types; this crate names neither. A call crosses as plain data and returns the
+/// text the model reads. `None` leaves every MCP card in the state it ships with
+/// — an unbound dispatch — so a host without live servers still registers the
+/// catalog and refuses the call by typed code.
+pub trait McpDispatch: Send + Sync + 'static {
+    fn call(
+        &self,
+        server: &str,
+        raw_name: &str,
+        arguments: &serde_json::Value,
+    ) -> Result<String, McpCallFailure>;
+}
+
+/// Why one MCP call did not run. Each variant is a different thing to do next;
+/// the sentence carries the diagnosis and the dotted code carries the identity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum McpCallFailure {
+    /// No connection serves that server any more.
+    NotConnected { server: String },
+    /// The connection refused or lost the call (composition pin, transport,
+    /// deadline, protocol).
+    Unavailable {
+        server: String,
+        tool: String,
+        detail: String,
+    },
+    /// The server answered with `isError`; its own text is the payload.
+    Reported {
+        server: String,
+        tool: String,
+        detail: String,
+    },
+}
+
+impl McpCallFailure {
+    /// The dotted code a caller tells this failure apart by, across the wire.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NotConnected { .. } => "mcp.server_not_connected",
+            Self::Unavailable { .. } => "mcp.call_unavailable",
+            Self::Reported { .. } => "mcp.tool_reported_error",
+        }
+    }
+}
+
+impl std::fmt::Display for McpCallFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotConnected { server } => {
+                write!(f, "{}: MCP server {server} is not serving", self.code())
+            }
+            Self::Unavailable {
+                server,
+                tool,
+                detail,
+            } => write!(
+                f,
+                "{}: MCP server {server} could not run {tool}: {detail}",
+                self.code()
+            ),
+            Self::Reported {
+                server,
+                tool,
+                detail,
+            } => write!(
+                f,
+                "{}: MCP server {server} reported {tool} failed: {detail}",
+                self.code()
+            ),
+        }
+    }
+}
+
+impl std::error::Error for McpCallFailure {}
+
+/// The dispatch port as a construction input: `Clone` and `Debug` so
+/// [`RuntimeSpec`](crate::hub::RuntimeSpec) keeps its derives, and empty until a
+/// composition root with live servers hands one over.
+#[derive(Clone, Default)]
+pub struct McpDispatchPort(Option<std::sync::Arc<dyn McpDispatch>>);
+
+impl McpDispatchPort {
+    pub fn new(dispatch: std::sync::Arc<dyn McpDispatch>) -> Self {
+        Self(Some(dispatch))
+    }
+
+    pub fn get(&self) -> Option<std::sync::Arc<dyn McpDispatch>> {
+        self.0.clone()
+    }
+}
+
+impl std::fmt::Debug for McpDispatchPort {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("McpDispatchPort")
+            .field(&self.0.as_ref().map(|_| "bound"))
+            .finish()
+    }
+}

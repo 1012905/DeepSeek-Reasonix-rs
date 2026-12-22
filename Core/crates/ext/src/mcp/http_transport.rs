@@ -271,7 +271,12 @@ impl Transport for StreamableHttpTransport {
         let headers = self.outgoing_headers(method, params);
         let held_session = self.session_id().is_some();
         self.client
-            .post(&body, &Self::header_refs(&headers), self.default_timeout)
+            .post_notify(
+                None,
+                &body,
+                &Self::header_refs(&headers),
+                self.default_timeout,
+            )
             .map_err(|err| self.map_http(err, held_session))?;
         self.sync_session();
         Ok(())

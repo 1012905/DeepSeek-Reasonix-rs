@@ -161,6 +161,17 @@ impl PeerConn {
         let _ = self.stream.flush();
     }
 
+    /// Answers with a status and no body, and so with no content type: the
+    /// notification reply the spec defines, which no reply parser classifies.
+    pub fn respond_status_only(&mut self, status: u16) {
+        let head = format!(
+            "HTTP/1.1 {status} {}\r\nContent-Length: 0\r\n\r\n",
+            reason_phrase(status)
+        );
+        let _ = self.stream.write_all(head.as_bytes());
+        let _ = self.stream.flush();
+    }
+
     /// Starts a `text/event-stream` answer and hands the stream to the handler.
     pub fn start_sse(&mut self) -> SseWriter {
         let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n";

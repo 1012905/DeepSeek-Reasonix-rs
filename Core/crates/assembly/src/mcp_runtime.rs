@@ -51,6 +51,9 @@ pub struct McpRuntimeStore {
     state_dir: PathBuf,
     generation: AtomicU64,
     entries: Mutex<BTreeMap<String, RuntimeEntry>>,
+    /// The live dial, when the host has one. Absent, every redial stays the
+    /// typed refusal it was; present, a reachable declaration redials for real.
+    dial: Option<Arc<crate::mcp_dial::McpDial>>,
 }
 
 impl McpRuntimeStore {
@@ -60,7 +63,33 @@ impl McpRuntimeStore {
             state_dir,
             generation: AtomicU64::new(1),
             entries: Mutex::new(BTreeMap::new()),
+            dial: None,
         }
+    }
+
+    /// The boot entry: the store answers the settings family for the same
+    /// servers the runtime registers, so a reconnect cannot report a row the
+    /// model was not given.
+    pub fn with_dial(
+        host: Arc<McpHostAssembly>,
+        state_dir: PathBuf,
+        dial: Arc<crate::mcp_dial::McpDial>,
+    ) -> Self {
+        Self {
+            host,
+            state_dir,
+            generation: AtomicU64::new(1),
+            entries: Mutex::new(BTreeMap::new()),
+            dial: Some(dial),
+        }
+    }
+
+    /// The typed reason one dialled server is down, phrased for the status row.
+    fn dial_failure(&self, name: &str) -> Option<String> {
+        self.dial
+            .as_ref()
+            .and_then(|dial| dial.failure(name))
+            .map(|error| error.to_string())
     }
 
     fn next_generation(&self) -> u64 {
@@ -202,7 +231,11 @@ impl McpRuntime for McpRuntimeStore {
             if self.host.host().lookup_client(name).is_none() {
                 return Some(McpLive {
                     state: "failed".to_owned(),
-                    error: "the host no longer holds this server".to_owned(),
+                    // The dial knows why this server is not serving; the cached
+                    // row alone only knows that the host holds nothing.
+                    error: self
+                        .dial_failure(name)
+                        .unwrap_or_else(|| "the host no longer holds this server".to_owned()),
                     ..McpLive::default()
                 });
             }
@@ -214,10 +247,19 @@ impl McpRuntime for McpRuntimeStore {
                 ..McpLive::default()
             });
         }
-        // A client published by another path (a live launch) has no cached
+        // A connection published by another path (a live launch) has no cached
         // count here; the row says only what the host proves. The proxy row
-        // outlives a disconnect, so only a live client counts as ready.
-        self.host.host().lookup_client(name).map(|_| McpLive {
+        // outlives a disconnect, so only a live client counts as ready, and a
+        // server that is down reports the dial's own reason rather than a
+        // generic absence.
+        if self.host.host().lookup_client(name).is_none() {
+            return self.dial_failure(name).map(|error| McpLive {
+                state: "failed".to_owned(),
+                error,
+                ..McpLive::default()
+            });
+        }
+        Some(McpLive {
             state: "ready".to_owned(),
             ..McpLive::default()
         })
@@ -281,6 +323,11 @@ impl McpRuntime for McpRuntimeStore {
             .unwrap_or_else(|e| e.into_inner())
             .remove(name)
             .is_some();
+        // The dial keeps no row for a server the host no longer serves, so a
+        // later open cannot be handed a catalog nothing dispatches.
+        if let Some(dial) = self.dial.as_ref() {
+            dial.forget(name);
+        }
         let connected = self.host.host().lookup_client(name).is_some();
         if connected {
             let _ = self
@@ -290,10 +337,30 @@ impl McpRuntime for McpRuntimeStore {
         held || connected
     }
 
-    fn reconnect(&self, _entry: &PluginEntry, _root: &Path) -> Result<McpLive, McpRuntimeError> {
-        // A cached catalog is not a connection. Redialling needs the launcher
-        // (process spawn / HTTP dial), which this build does not have.
-        Err(McpRuntimeError::NoLauncher)
+    fn reconnect(&self, entry: &PluginEntry, root: &Path) -> Result<McpLive, McpRuntimeError> {
+        let Some(dial) = self.dial.as_ref() else {
+            // No dial means no way to reach the endpoint at all: the refusal is
+            // the machine's own, not this declaration's.
+            return Err(McpRuntimeError::NoLauncher);
+        };
+        let dialing = dial.dial_one(entry, root).map_err(|error| match error {
+            // stdio still rides the process launcher, which this build does
+            // not have; every other class is a dial that ran and answered.
+            crate::mcp_dial::DialError::Unsupported { .. } => McpRuntimeError::NoLauncher,
+            other => McpRuntimeError::Failed(other.to_string()),
+        })?;
+        // The cached row published the watch the proxy no longer serves: the
+        // live connection replaced it, so the stale count must not answer.
+        self.entries
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&dialing.server);
+        Ok(McpLive {
+            state: "ready".to_owned(),
+            tools: Some(dialing.listed),
+            held: dialing.held,
+            ..McpLive::default()
+        })
     }
 
     fn signin(&self, _entry: &PluginEntry, _root: &Path) -> Result<McpLive, McpRuntimeError> {

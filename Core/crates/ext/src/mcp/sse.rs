@@ -344,8 +344,8 @@ impl Transport for LegacySseTransport {
         };
         let headers = self.static_header_pairs();
         self.client
-            .post_to(
-                &endpoint,
+            .post_notify(
+                Some(&endpoint),
                 &body,
                 &Self::header_refs(&headers),
                 self.call_timeout,

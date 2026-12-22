@@ -275,6 +275,22 @@ pub fn runtime_spec_for(
     spec
 }
 
+/// Publishes the dialled MCP servers onto a construction spec: the catalogs a
+/// runtime registers and the authority its cards dispatch through. This reads the
+/// dial's snapshot instead of dialling — a handshake blocks its thread, and an
+/// open runs on the async path, so the dial belongs to boot and to the reconnect
+/// route. A server that failed to dial publishes nothing, which is the same
+/// answer the model gets before the first dial: no tool, and the reason on the
+/// status surface.
+fn publish_dialled_servers(
+    spec: &mut reasonix_session::hub::RuntimeSpec,
+    dial: Option<&crate::mcp_dial::McpDial>,
+) {
+    let Some(dial) = dial else { return };
+    spec.mcp_bindings = dial.bindings();
+    spec.mcp_dispatch = dial.port();
+}
+
 /// Re-resolves the spec a runtime is built from: the one an open reads as the
 /// configuration stands, and the one a placeholder runtime migrates onto once
 /// a provider source has been saved (Go `leaveNoProvider`). The load reads the
@@ -282,13 +298,19 @@ pub fn runtime_spec_for(
 pub struct HostProviderSpec {
     cwd: PathBuf,
     workspace_root: String,
+    dial: Option<Arc<crate::mcp_dial::McpDial>>,
 }
 
 impl HostProviderSpec {
-    pub fn new(cwd: PathBuf, workspace_root: String) -> Self {
+    pub fn new(
+        cwd: PathBuf,
+        workspace_root: String,
+        dial: Option<Arc<crate::mcp_dial::McpDial>>,
+    ) -> Self {
         Self {
             cwd,
             workspace_root,
+            dial,
         }
     }
 
@@ -306,7 +328,9 @@ impl HostProviderSpec {
         let config =
             serve::boot::load_config_with_flags(&cwd, &serve::boot::FlagOverrides::default())
                 .ok()?;
-        Some(runtime_spec_for(&config, root, model_ref))
+        let mut spec = runtime_spec_for(&config, root, model_ref);
+        publish_dialled_servers(&mut spec, self.dial.as_deref());
+        Some(spec)
     }
 }
 
@@ -431,7 +455,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     // holds it at publish time (Go: `EnableInteractiveApproval` runs from
     // publish, not from the frontend that asked). The provider fields come
     // from the same resolution the CLI boot runs.
-    let spec = runtime_spec(&config, &root.to_string_lossy());
+    let mut spec = runtime_spec(&config, &root.to_string_lossy());
     // The ext host UI hub owns the live surface history; the controller reads
     // it through the surface seam (Go `SetExtensionUI`). The adapter keeps the
     // session crate below the ext lane.
@@ -444,14 +468,40 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     // process, built before a runtime can open, so a catalog change that lands
     // later already has panes to be republished to.
     let mcp = crate::mcp_host::launch(&kit);
-    // The same host answers the MCP settings family. The store publishes a
-    // declaration's cached catalog; the launcher that would dial is not in
-    // this build, so `reconnect`/`signin` stay typed refusals.
-    let mcp_runtime: Arc<dyn serve::mcp_routes::McpRuntime> =
-        Arc::new(crate::mcp_runtime::McpRuntimeStore::new(
-            mcp.clone(),
-            serve::boot::reasonix_config::reasonix_state_dir(),
+    // The dial stage (Go `registerConfiguredServer`): a server the user declared
+    // over HTTP/SSE is connected here, off the async path, before any runtime can
+    // open. A server that will not come up keeps its own typed row for the status
+    // surface and one warning line on the boot log; it never stops the boot.
+    let state_dir = serve::boot::reasonix_config::reasonix_state_dir();
+    let dial = std::sync::Arc::new(crate::mcp_dial::McpDial::new(
+        mcp.clone(),
+        state_dir.clone(),
+    ));
+    let dial_outcome = match tokio::task::spawn_blocking({
+        let dial = dial.clone();
+        let entries = config.plugins.clone();
+        let root = root.clone();
+        move || dial.dial(&entries, &root)
+    })
+    .await
+    {
+        Ok(outcome) => outcome,
+        Err(join) => {
+            on_log(&format!("warning: the MCP dial did not finish: {join}"));
+            crate::mcp_dial::DialOutcome::default()
+        }
+    };
+    for failure in &dial_outcome.failures {
+        on_log(&format!(
+            "warning: an MCP server failed to start: {failure}"
         ));
+    }
+    // The same host answers the MCP settings family. The store publishes a
+    // declaration's cached catalog and redials a reachable one through the dial.
+    let mcp_runtime: Arc<dyn serve::mcp_routes::McpRuntime> = Arc::new(
+        crate::mcp_runtime::McpRuntimeStore::with_dial(mcp.clone(), state_dir, dial.clone()),
+    );
+    publish_dialled_servers(&mut spec, Some(&dial));
     let hub = Arc::new(Hub::with_options(
         hub_paths,
         reasonix_session::hub::HubOptions {
@@ -465,6 +515,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     hub.set_provider_spec_resolver(Arc::new(HostProviderSpec::new(
         opts.cwd.clone(),
         root.to_string_lossy().into_owned(),
+        Some(dial),
     )));
     on_phase("hub");
 

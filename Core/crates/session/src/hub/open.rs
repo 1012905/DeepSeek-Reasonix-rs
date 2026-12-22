@@ -125,6 +125,11 @@ pub struct RuntimeSpec {
     /// answer off the live registry. Empty means no server has published a
     /// catalog yet.
     pub mcp_bindings: Vec<reasonix_tools::wiring::McpServerBinding>,
+    /// The live servers those catalogs came from. Bound, each card in
+    /// [`mcp_bindings`](Self::mcp_bindings) dispatches its call; unbound, the
+    /// catalog still reaches the model and only the call refuses
+    /// (Go's lazy tool before its host bound the runtime).
+    pub mcp_dispatch: crate::seams::McpDispatchPort,
 }
 
 impl Default for RuntimeSpec {
@@ -148,6 +153,7 @@ impl Default for RuntimeSpec {
             allow_write_roots: Vec::new(),
             external_tools: Vec::new(),
             mcp_bindings: Vec::new(),
+            mcp_dispatch: crate::seams::McpDispatchPort::default(),
         }
     }
 }
@@ -362,6 +368,7 @@ impl Hub {
             spec.changed_files_protected,
             spec.bash_timeout,
             &spec.mcp_bindings,
+            &spec.mcp_dispatch,
             &spec.external_tools,
         );
         let ctrl = TurnController::new(TurnControllerParts {
@@ -582,6 +589,7 @@ fn open_registry(
     protect_views: bool,
     bash_timeout: Duration,
     mcp_bindings: &[reasonix_tools::wiring::McpServerBinding],
+    mcp_dispatch: &crate::seams::McpDispatchPort,
     external_tools: &[ExternalToolDescriptor],
 ) -> Arc<reasonix_tools::wiring::AssembledTools> {
     // Go `resolveToolEnvironment`: the guard is built once for the state root
@@ -600,6 +608,13 @@ fn open_registry(
         session_guard: Some(guard),
         bash_timeout,
         ..WireEnv::default()
+    };
+    // The authority binds before the walk, so every MCP adapter this registry
+    // holds or later registers dispatches instead of refusing unbound (Go
+    // `bindMCPRuntime`). Unbound, the cards keep their own refusal identity.
+    let env = match super::mcp_execution_authority(mcp_dispatch.clone()) {
+        Some(bind) => env.with_mcp_execution_authority(bind),
+        None => env,
     };
     // The assembly keeps its policy beside the registry: the same object that
     // dispatches also admits, so a runtime cannot execute a call its own
