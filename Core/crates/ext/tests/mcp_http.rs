@@ -280,6 +280,19 @@ fn notification_posts_accepted_without_id() {
 }
 
 #[test]
+fn notification_answered_with_no_body_and_no_content_type_is_accepted() {
+    let peer = HttpPeer::new(|_req: &PeerRequest, conn: &mut PeerConn| {
+        conn.respond_status_only(202);
+    });
+    let transport = connect_transport(peer.base_url(), BTreeMap::new());
+
+    transport
+        .notify("notifications/initialized", Some(&json!({})))
+        .expect("a bare 202 accepts the notification");
+    assert_eq!(peer.requests().len(), 1);
+}
+
+#[test]
 fn close_sends_delete_echoing_session() {
     let peer = HttpPeer::new(|req: &PeerRequest, conn: &mut PeerConn| {
         let body = body_json(&req.body);

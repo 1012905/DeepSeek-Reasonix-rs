@@ -275,9 +275,9 @@ pub fn plan(input: BootInput, probe: &BootProbe) -> Result<BootOutcome, BootErro
         &input.workspace_root,
     );
 
-    // 9. LaunchMcp: bind the host MCP surface 鈥?the stable proxies and the
-    //    catalog gate 鈥?on the wall clock. The configured servers themselves
-    //    still come up through the launcher once the transports exist.
+    // 9. LaunchMcp: bind the host MCP surface — the stable proxies and the
+    //    catalog gate — on the wall clock. Dialling the declared servers is the
+    //    host boot's step: it owns the loaded config and the blocking task.
     probe.record(BootStage::LaunchMcp);
     let mcp = std::sync::Arc::new(crate::mcp_host::McpHostAssembly::new());
 

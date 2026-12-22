@@ -26,13 +26,25 @@ use crate::turns::TurnController;
 use crate::workspacelist;
 
 pub mod flags;
+pub(crate) mod mcp_bind;
 pub mod open;
 
+pub(crate) use self::mcp_bind::mcp_execution_authority;
 pub use self::open::{
     HubOptions, LeaveUnconfigured, MemoryRuntimeOptions, ProviderPosture, RuntimeKit,
     RuntimeKitFactory, RuntimeSpec, RuntimeWallet,
 };
-pub use reasonix_tools::wiring::{MemoryMode, MemoryProactiveMode, MemoryToolPolicy};
+pub use crate::seams::{McpCallFailure, McpDispatch, McpDispatchPort};
+// The composition root may not reach `reasonix-tools` over any path, so what it
+// must name about an opened runtime's registry returns through the hub.
+pub use reasonix_tools::abi::CallContext;
+pub use reasonix_tools::registry::{
+    HeldMcp, HeldMcpClass, McpBinding, ResolveCall, mcp_destructive_hint_of,
+    mcp_server_authorized_of,
+};
+pub use reasonix_tools::wiring::{
+    McpServerBinding, McpServerTool, MemoryMode, MemoryProactiveMode, MemoryToolPolicy,
+};
 
 /// Paths the hub reads. Go resolves them through `config.Roots()`; explicit
 /// inputs keep the read side constructible without the config crate.

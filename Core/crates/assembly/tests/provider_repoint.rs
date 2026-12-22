@@ -144,7 +144,11 @@ async fn a_source_saved_through_the_route_moves_an_open_placeholder_onto_the_pro
             legacy_listings: None,
         },
     ));
-    hub.set_provider_spec_resolver(Arc::new(HostProviderSpec::new(cwd.clone(), root.clone())));
+    hub.set_provider_spec_resolver(Arc::new(HostProviderSpec::new(
+        cwd.clone(),
+        root.clone(),
+        None,
+    )));
     let summary = hub
         .open_runtime(OpenRuntimeRequest {
             root: root.clone(),
@@ -250,7 +254,11 @@ async fn a_session_opened_after_the_save_lands_on_the_saved_source() {
             legacy_listings: None,
         },
     ));
-    hub.set_provider_spec_resolver(Arc::new(HostProviderSpec::new(cwd.clone(), root.clone())));
+    hub.set_provider_spec_resolver(Arc::new(HostProviderSpec::new(
+        cwd.clone(),
+        root.clone(),
+        None,
+    )));
 
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().unwrap();

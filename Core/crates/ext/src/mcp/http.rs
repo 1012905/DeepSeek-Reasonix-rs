@@ -166,10 +166,17 @@ enum JobReply {
     Posted(Posted),
     Streamed(EventStream),
     Deleted(u16),
+    Notified,
 }
 
 enum Job {
     Post {
+        url: Option<String>,
+        body: Vec<u8>,
+        headers: Vec<(String, String)>,
+        tx: Sender<Result<JobReply, HttpError>>,
+    },
+    Notify {
         url: Option<String>,
         body: Vec<u8>,
         headers: Vec<(String, String)>,
@@ -318,6 +325,35 @@ impl HttpClient {
         self.post_to_inner(Some(url.to_string()), body, headers, timeout)
     }
 
+    /// POSTs one JSON-RPC notification, optionally to an explicit endpoint. The
+    /// reply has no body to read: a 2xx is the acceptance, any other answer is
+    /// the typed status failure.
+    pub fn post_notify(
+        &self,
+        url: Option<&str>,
+        body: &[u8],
+        headers: &[(&str, &str)],
+        timeout: Duration,
+    ) -> Result<(), HttpError> {
+        let (tx, rx) = mpsc::channel();
+        self.jobs
+            .lock()
+            .expect("jobs mutex")
+            .try_send(Job::Notify {
+                url: url.map(str::to_string),
+                body: body.to_vec(),
+                headers: normalize_headers(headers),
+                tx,
+            })
+            .map_err(|_| HttpError::Io("mcp http client shut down".into()))?;
+        match rx.recv_timeout(timeout) {
+            Ok(Ok(JobReply::Notified)) => Ok(()),
+            Ok(Ok(_)) => Err(HttpError::Io("unexpected http reply kind".into())),
+            Ok(Err(err)) => Err(err),
+            Err(_) => Err(HttpError::Timeout),
+        }
+    }
+
     fn post_to_inner(
         &self,
         url: Option<String>,
@@ -441,6 +477,7 @@ async fn worker_loop(
     while let Some(job) = jobs.recv().await {
         let tx = match &job {
             Job::Post { tx, .. } => tx.clone(),
+            Job::Notify { tx, .. } => tx.clone(),
             Job::GetStream { tx, .. } => tx.clone(),
             Job::Delete { tx, .. } => tx.clone(),
         };
@@ -452,6 +489,12 @@ async fn worker_loop(
                 run_post(&client, &session, &target, &static_headers, body, headers)
                     .await
                     .map(JobReply::Posted)
+            }
+            Job::Notify {
+                url, body, headers, ..
+            } => {
+                let target = url.unwrap_or_else(|| base_url.clone());
+                run_notify(&client, &session, &target, &static_headers, body, headers).await
             }
             Job::GetStream { url, headers, .. } => {
                 let target = url.unwrap_or_else(|| base_url.clone());
@@ -522,6 +565,45 @@ async fn run_post(
         return Ok(Posted::Events(spawn_forwarder(resp.into_body())));
     }
     Err(HttpError::UnexpectedContentType { content_type })
+}
+
+/// POSTs one notification. A notification names no reply to decode, so the
+/// status class is the whole answer: the spec's server closes it with
+/// `202 Accepted` and no body, which carries no content type at all. The
+/// request-reply parser would read that absence as a failure.
+async fn run_notify(
+    client: &Client<Connector, OnceBody>,
+    session: &Arc<Mutex<Option<String>>>,
+    target_url: &str,
+    static_headers: &BTreeMap<String, String>,
+    body: Vec<u8>,
+    headers: Vec<(String, String)>,
+) -> Result<JobReply, HttpError> {
+    let resp = send(
+        client,
+        Method::POST,
+        base_uri(target_url)?,
+        static_headers,
+        &headers,
+        Some(Bytes::from(body)),
+        Duration::from_secs(30),
+    )
+    .await?;
+    capture_session(resp.headers(), session);
+    let status = resp.status().as_u16();
+    if status / 100 != 2 {
+        let bytes = drain_body(resp.into_body(), MAX_ERROR_BODY)
+            .await
+            .unwrap_or_default();
+        return Err(HttpError::Status {
+            status,
+            body_bytes: bytes.len(),
+            rpc: extract_rpc_error(&bytes),
+        });
+    }
+    // Bounded, discarded: a stream that keeps answering would end at the limit.
+    let _ = drain_body(resp.into_body(), MAX_ERROR_BODY).await;
+    Ok(JobReply::Notified)
 }
 
 async fn run_get_stream(
