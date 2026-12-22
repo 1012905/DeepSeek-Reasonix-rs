@@ -44,6 +44,10 @@ pub struct HostBoot {
     /// The launch's MCP surface (MCP-028/035): the stable per-server proxies,
     /// the catalog gate, and the panes each catalog change is republished to.
     pub mcp: Arc<crate::mcp_host::McpHostAssembly>,
+    /// The launch's SSH dial authority (HOST-097): the host book this boot read,
+    /// the machine's own ssh_config, and the transport that dials them. Built
+    /// here so a frontend inherits it (ADR-0001 key choice 8).
+    pub remote: Arc<crate::remote_dial::RemoteDial>,
 }
 
 pub struct HostBootOptions {
@@ -636,6 +640,11 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     let provider_setup = provider_setup_for_listener(&listener_addr(&listener));
     on_phase("provider-setup");
 
+    // The SSH authority is built from the config this boot loaded, so a saved
+    // host needs the next launch to become dialable (Go's `remotehost.New`
+    // takes the same snapshot lifetime).
+    let remote = Arc::new(crate::remote_dial::RemoteDial::from_launch(&config));
+
     Ok(HostBoot {
         listener,
         origin,
@@ -649,6 +658,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         updater,
         acp,
         mcp,
+        remote,
     })
 }
 

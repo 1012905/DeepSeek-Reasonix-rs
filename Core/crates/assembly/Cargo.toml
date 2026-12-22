@@ -18,6 +18,9 @@ reasonix-platform.workspace = true
 # kernel language through the same primitives the reference host calls.
 reasonix-core.workspace = true
 reasonix-ext.workspace = true
+# The launch's SSH dial authority is built here, so no frontend names russh
+# (ADR-0001 key choice 8).
+reasonix-remote.workspace = true
 reasonix-serve.workspace = true
 reasonix-session.workspace = true
 serde.workspace = true

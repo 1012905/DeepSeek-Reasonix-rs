@@ -24,6 +24,7 @@ pub mod mcp_dial;
 pub mod mcp_host;
 pub mod mcp_live;
 pub mod mcp_runtime;
+pub mod remote_dial;
 pub mod roots_vet;
 pub mod schedule;
 pub mod workspace_mcp;
