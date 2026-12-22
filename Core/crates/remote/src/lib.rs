@@ -8,6 +8,7 @@
 //! host-key policy that cannot verify is refused rather than silently widened.
 #![forbid(unsafe_code)]
 
+pub mod agent;
 pub mod auth;
 pub mod connector;
 pub mod dial;
