@@ -173,10 +173,26 @@ mod refusal_table_tests {
         let arms: [(FileFailure, u16, &str); 8] = [
             (FileFailure::Missing, 404, refuse::WORKSPACE_FILE_MISSING),
             (FileFailure::Denied, 403, refuse::WORKSPACE_PREVIEW_DENIED),
-            (FileFailure::NotFile, 400, refuse::WORKSPACE_PREVIEW_NOT_FILE),
-            (FileFailure::TooLarge, 413, refuse::WORKSPACE_PREVIEW_TOO_LARGE),
-            (FileFailure::NotText, 415, refuse::WORKSPACE_PREVIEW_NOT_TEXT),
-            (FileFailure::Unsupported, 415, refuse::WORKSPACE_PREVIEW_UNSUPPORTED),
+            (
+                FileFailure::NotFile,
+                400,
+                refuse::WORKSPACE_PREVIEW_NOT_FILE,
+            ),
+            (
+                FileFailure::TooLarge,
+                413,
+                refuse::WORKSPACE_PREVIEW_TOO_LARGE,
+            ),
+            (
+                FileFailure::NotText,
+                415,
+                refuse::WORKSPACE_PREVIEW_NOT_TEXT,
+            ),
+            (
+                FileFailure::Unsupported,
+                415,
+                refuse::WORKSPACE_PREVIEW_UNSUPPORTED,
+            ),
             (FileFailure::Changed, 409, refuse::WORKSPACE_PREVIEW_CHANGED),
             (
                 FileFailure::Failed("the disk said no".to_owned()),
@@ -186,7 +202,11 @@ mod refusal_table_tests {
         ];
         for (failure, status, code) in arms {
             let (got_status, got_code) = identity(refuse_preview(&failure)).await;
-            assert_eq!((got_status, got_code.as_str()), (status, code), "arm {code}");
+            assert_eq!(
+                (got_status, got_code.as_str()),
+                (status, code),
+                "arm {code}"
+            );
         }
     }
 }

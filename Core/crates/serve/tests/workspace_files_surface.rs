@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Body;
-use axum::http::{HeaderMap, Method};
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, COOKIE, ETAG, IF_NONE_MATCH};
+use axum::http::{HeaderMap, Method};
 use reasonix_agent::sink::Sink;
 use reasonix_config::RootEnv;
 use reasonix_config::paths::DirEnv;
@@ -291,8 +291,17 @@ async fn the_project_list_answers_the_runtime_state_from_both_faces() {
         assert_eq!(answer.json["current"], f.workspace, "{face}");
         assert_eq!(answer.json["canSwitch"], true, "{face}: the host asked");
         let recents = answer.json["recents"].as_array().expect("{face}");
-        assert_eq!(recents.len(), 1, "{face}: only the other is recent: {}", answer.json);
-        assert_eq!(recents[0]["path"], other.to_string_lossy().as_ref(), "{face}");
+        assert_eq!(
+            recents.len(),
+            1,
+            "{face}: only the other is recent: {}",
+            answer.json
+        );
+        assert_eq!(
+            recents[0]["path"],
+            other.to_string_lossy().as_ref(),
+            "{face}"
+        );
         assert!(
             !recents[0]["name"].as_str().unwrap_or("").is_empty(),
             "{face} names the remembered folder"
@@ -327,7 +336,10 @@ async fn the_project_list_revalidates_on_its_own_etag() {
         "private, max-age=0, must-revalidate"
     );
     let etag = header(&first, "etag");
-    assert!(etag.starts_with('"') && etag.ends_with('"'), "a strong ETag: {etag}");
+    assert!(
+        etag.starts_with('"') && etag.ends_with('"'),
+        "a strong ETag: {etag}"
+    );
 
     let request = axum::extract::Request::builder()
         .method(Method::GET)
@@ -384,7 +396,8 @@ async fn a_search_walks_the_tree_and_skips_the_dependency_folders() {
     std::fs::create_dir_all(Path::new(&f.workspace).join("src")).expect("create src");
     std::fs::create_dir_all(Path::new(&f.workspace).join("node_modules")).expect("create nm");
     std::fs::write(Path::new(&f.workspace).join("src/main.rs"), "m").expect("write main");
-    std::fs::write(Path::new(&f.workspace).join("node_modules/main.js"), "junk").expect("write junk");
+    std::fs::write(Path::new(&f.workspace).join("node_modules/main.js"), "junk")
+        .expect("write junk");
 
     let answer = get(&f.app, "/workspace/files?q=main").await;
     assert_eq!(answer.status, 200, "{}", answer.json);
@@ -421,7 +434,10 @@ async fn the_read_answers_content_a_revision_and_a_version_from_both_faces() {
     let f = surface("file-read");
     std::fs::write(Path::new(&f.workspace).join("hello.txt"), "hi").expect("write hello");
 
-    for face in ["/workspace/file?path=hello.txt", "/rt/r1/workspace/file?path=hello.txt"] {
+    for face in [
+        "/workspace/file?path=hello.txt",
+        "/rt/r1/workspace/file?path=hello.txt",
+    ] {
         let answer = get(&f.app, face).await;
         assert_eq!(answer.status, 200, "{face}: {}", answer.json);
         assert_eq!(answer.json["path"], "hello.txt", "{face}");
@@ -432,7 +448,10 @@ async fn the_read_answers_content_a_revision_and_a_version_from_both_faces() {
             "{face}: the token is the sha256 of the bytes, Go fileRevision"
         );
         assert!(
-            !answer.json["observedVersion"].as_str().unwrap_or("").is_empty(),
+            !answer.json["observedVersion"]
+                .as_str()
+                .unwrap_or("")
+                .is_empty(),
             "{face}: the (mtime, size) version rides the read"
         );
         assert!(
@@ -452,7 +471,11 @@ async fn the_text_ceiling_reads_at_the_limit_and_refuses_over_it() {
     std::fs::write(Path::new(&f.workspace).join("over.txt"), &over).expect("write over");
 
     let answer = get(&f.app, "/workspace/file?path=at-limit.txt").await;
-    assert_eq!(answer.status, 200, "at 2 MiB the read answers: {}", answer.json["code"]);
+    assert_eq!(
+        answer.status, 200,
+        "at 2 MiB the read answers: {}",
+        answer.json["code"]
+    );
     assert_eq!(
         answer.json["content"].as_str().expect("text body").len(),
         2 << 20,
@@ -460,7 +483,11 @@ async fn the_text_ceiling_reads_at_the_limit_and_refuses_over_it() {
     );
 
     let answer = get(&f.app, "/workspace/file?path=over.txt").await;
-    assert_eq!(answer.status, 400, "one past the cap is refused: {}", answer.json);
+    assert_eq!(
+        answer.status, 400,
+        "one past the cap is refused: {}",
+        answer.json
+    );
     assert_eq!(answer.json["code"], WORKSPACE_FILE_UNREADABLE);
 
     // The refusal is about this file, not the route: a normal read follows.
@@ -493,7 +520,10 @@ async fn a_saved_revision_writes_and_answers_the_next_token() {
     );
     // The prefixed face round-trips through the same handler.
     let answer = get(&f.app, "/rt/r1/workspace/file?path=note.txt").await;
-    assert_eq!(answer.json["content"], "new", "both faces read the same file");
+    assert_eq!(
+        answer.json["content"], "new",
+        "both faces read the same file"
+    );
 }
 
 #[tokio::test]
@@ -511,7 +541,11 @@ async fn a_stale_revision_refuses_the_save_as_a_conflict() {
         }),
     )
     .await;
-    assert_eq!(answer.status, 409, "the lost edit is named: {}", answer.json);
+    assert_eq!(
+        answer.status, 409,
+        "the lost edit is named: {}",
+        answer.json
+    );
     assert_eq!(answer.json["code"], WORKSPACE_FILE_CHANGED);
     assert_eq!(
         std::fs::read_to_string(Path::new(&f.workspace).join("note.txt")).expect("read back"),
@@ -567,7 +601,10 @@ async fn a_granted_folder_reads_read_only_and_a_save_never_writes_it() {
     assert_eq!(answer.json["content"], "from grant");
     assert_eq!(answer.json["readOnly"], true, "the granted read is marked");
     assert!(
-        reasonix_config::same_path(Path::new(answer.json["root"].as_str().unwrap()), Path::new(&extra)),
+        reasonix_config::same_path(
+            Path::new(answer.json["root"].as_str().unwrap()),
+            Path::new(&extra)
+        ),
         "the read names the granted folder: {}",
         answer.json["root"]
     );
@@ -623,7 +660,10 @@ async fn an_ungranted_folder_refuses_the_read_by_name() {
     .await;
     assert_eq!(answer.status, 403, "{}", answer.json);
     assert_eq!(answer.json["code"], WORKSPACE_ROOT_NOT_GRANTED);
-    assert_eq!(answer.json["params"]["root"], extra, "the refusal names the folder");
+    assert_eq!(
+        answer.json["params"]["root"], extra,
+        "the refusal names the folder"
+    );
 }
 
 #[tokio::test]
@@ -654,7 +694,7 @@ async fn a_path_that_leaves_the_workspace_refuses_through_the_seam() {
 async fn the_preview_info_describes_the_file_without_caching_it() {
     let f = surface("preview-info");
     std::fs::write(Path::new(&f.workspace).join("page.md"), "# h1").expect("write page");
-    std::fs::write(Path::new(&f.workspace).join("book.zip"), [b'P', b'K']).expect("write zip");
+    std::fs::write(Path::new(&f.workspace).join("book.zip"), *b"PK").expect("write zip");
 
     for face in [
         "/workspace/preview/info?path=page.md",
@@ -710,11 +750,17 @@ async fn the_preview_content_arrives_as_a_sandboxed_download() {
 #[tokio::test]
 async fn each_preview_cause_arrives_with_its_own_identity() {
     let f = surface("preview-causes");
-    std::fs::write(Path::new(&f.workspace).join("big.txt"), vec![b'a'; (2 << 20) + 1])
-        .expect("write over-cap text");
-    std::fs::write(Path::new(&f.workspace).join("bytes.txt"), [b'a', 0xFF, 0x00])
-        .expect("write non-text");
-    std::fs::write(Path::new(&f.workspace).join("book.zip"), [b'P', b'K']).expect("write zip");
+    std::fs::write(
+        Path::new(&f.workspace).join("big.txt"),
+        vec![b'a'; (2 << 20) + 1],
+    )
+    .expect("write over-cap text");
+    std::fs::write(
+        Path::new(&f.workspace).join("bytes.txt"),
+        [b'a', 0xFF, 0x00],
+    )
+    .expect("write non-text");
+    std::fs::write(Path::new(&f.workspace).join("book.zip"), *b"PK").expect("write zip");
 
     // 413: the ceiling is shown as size, never as absence.
     let answer = get(&f.app, "/workspace/preview/content?path=big.txt").await;
@@ -757,7 +803,11 @@ async fn each_preview_cause_arrives_with_its_own_identity() {
 #[tokio::test]
 async fn the_image_route_serves_the_extension_table_sandboxed() {
     let f = surface("image-read");
-    std::fs::write(Path::new(&f.workspace).join("dot.png"), [0x89, b'P', b'N', b'G']).expect("write png");
+    std::fs::write(
+        Path::new(&f.workspace).join("dot.png"),
+        [0x89, b'P', b'N', b'G'],
+    )
+    .expect("write png");
     std::fs::write(Path::new(&f.workspace).join("page.txt"), "text").expect("write txt");
 
     for face in [
@@ -767,13 +817,21 @@ async fn the_image_route_serves_the_extension_table_sandboxed() {
         let answer = get(&f.app, face).await;
         assert_eq!(answer.status, 200, "{face}: {}", answer.json);
         assert_eq!(answer.bytes, [0x89, b'P', b'N', b'G'], "{face}");
-        assert_eq!(header(&answer, "content-type"), "image/png", "{face}: the name decides");
+        assert_eq!(
+            header(&answer, "content-type"),
+            "image/png",
+            "{face}: the name decides"
+        );
         assert_eq!(
             header(&answer, "content-security-policy"),
             "default-src 'none'; style-src 'unsafe-inline'; sandbox",
             "{face}: the exact sandboxed CSP Go emits at workspace_image.go:54"
         );
-        assert_eq!(header(&answer, "x-content-type-options"), "nosniff", "{face}");
+        assert_eq!(
+            header(&answer, "x-content-type-options"),
+            "nosniff",
+            "{face}"
+        );
         assert_eq!(header(&answer, "cache-control"), "no-cache", "{face}");
     }
 

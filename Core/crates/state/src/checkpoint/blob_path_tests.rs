@@ -463,8 +463,6 @@ fn safe_path_rejects_windows_non_local_components() {
 #[cfg(windows)]
 #[test]
 fn local_name_refuses_the_names_the_seam_refuses() {
-    use super::super::local_name;
-
     for path in [
         "a:b",
         "dir/a:b.txt",
@@ -482,8 +480,6 @@ fn local_name_refuses_the_names_the_seam_refuses() {
 #[cfg(not(windows))]
 #[test]
 fn local_name_takes_every_name_a_unix_root_can_hold() {
-    use super::super::local_name;
-
     // Go's `IsLocal` has no name arms off Windows: `:` and `CON` are ordinary.
     for path in ["a:b", "dir/CON", "normal.txt", "."] {
         assert!(local_name(Path::new(path)), "{path}");

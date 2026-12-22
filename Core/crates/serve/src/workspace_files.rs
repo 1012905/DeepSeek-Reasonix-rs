@@ -530,6 +530,7 @@ impl FilesTarget {
     /// The service the preview routes build: the workspace plus every folder
     /// still cleared for reading (Go `control.previewFiles`,
     /// `session/control/workspace_preview.go:10-13`).
+    #[allow(clippy::result_large_err)] // the refusal is a response, not a boxed error
     pub(crate) async fn preview_files(&self) -> Result<Files, Response> {
         let extra = spawn_extras(self).await.map_err(|detail| {
             refused(
@@ -850,7 +851,11 @@ mod cause_tests {
         ];
         for (failure, status, code) in arms {
             let (got_status, got_code) = identity(failure.refuse_open()).await;
-            assert_eq!((got_status, got_code.as_str()), (status, code), "arm {code}");
+            assert_eq!(
+                (got_status, got_code.as_str()),
+                (status, code),
+                "arm {code}"
+            );
         }
     }
 
