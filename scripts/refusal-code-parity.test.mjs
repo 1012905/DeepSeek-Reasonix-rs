@@ -212,8 +212,6 @@ const PORT_PENDING = [
   "feedback.invalid",
   "history.pagination_unsupported",
   "market.filter_unsupported",
-  "mods.editing_disabled",
-  "observability.editing_disabled",
   "provider.saved_model_unlisted",
   "provider.saved_while_running",
   "runtime.rebuild_failed",
@@ -226,7 +224,6 @@ const PORT_PENDING = [
   "update.delta.too_large",
   "update.download_stalled",
   "update.not_applied",
-  "web_access.editing_disabled",
   "workspace.file_changed",
 ];
 
