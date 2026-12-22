@@ -36,7 +36,7 @@ use crate::refuse::{self, Reason};
 use crate::router::write_json;
 use crate::workspace_list::WorkspaceListContext;
 use crate::workspace_source::{WorktreeSelection, active_runtime_work, empty_conversation};
-use crate::workspace_switch::{self, SwitchContext, SwitchFailure, Stop, managed_root, repo_for};
+use crate::workspace_switch::{self, Stop, SwitchContext, SwitchFailure, managed_root, repo_for};
 
 /// Go's FIFO bound: the newest 32 attempts stay reconcilable.
 const PREPARATION_LIMIT: usize = 32;
@@ -337,7 +337,8 @@ impl Preparation {
             return;
         }
         let stop = stopped(&state);
-        let cancelled = stop == Some(Stop::Cancelled) || cause.as_ref().is_some_and(|c| c.cancelled);
+        let cancelled =
+            stop == Some(Stop::Cancelled) || cause.as_ref().is_some_and(|c| c.cancelled);
         let expired = stop == Some(Stop::Expired) || cause.as_ref().is_some_and(|c| c.expired);
         let source_missing = cause.as_ref().is_some_and(|c| c.source_missing);
         let (phase, code) = if cleanup_failed {
@@ -494,7 +495,9 @@ async fn start(State(target): State<PrepareTarget>, request: Request) -> Respons
         // Go reads the controller it is preparing *from* under the registry lock
         // and the run holds that handle as its source: any change to it by the
         // time the checkout finishes is the staleness the guard reports.
-        let previous = target.hub.turn_controller(RuntimeId(target.runtime.clone()));
+        let previous = target
+            .hub
+            .turn_controller(RuntimeId(target.runtime.clone()));
         (op, previous)
     };
     let (op, previous) = replay;
@@ -630,7 +633,9 @@ fn run(task: RunTask) {
         || active_runtime_work(task.previous.as_ref());
     if stale {
         task.op.finish(
-            Some(Cause::sentence("the source workspace or session has changed")),
+            Some(Cause::sentence(
+                "the source workspace or session has changed",
+            )),
             false,
         );
         return;
@@ -744,3 +749,7 @@ fn closed() -> Response {
         &Reason::new(refuse::WORKTREE_STALE, "the runtime has closed"),
     )
 }
+
+#[cfg(test)]
+#[path = "workspace_prepare_tests.rs"]
+mod tests;

@@ -103,10 +103,12 @@ async fn read(State(target): State<SourcesTarget>, request: Request) -> Response
             // Go `workspaceRepo(ctl())`: the repository the session opened on,
             // with the folder itself as the fallback a probe answers
             // unavailable for.
-            let repo = ctrl.git_repo("").unwrap_or_else(|_| reasonix_platform::git::Repo {
-                dir: probe_root,
-                ..Default::default()
-            });
+            let repo = ctrl
+                .git_repo("")
+                .unwrap_or_else(|_| reasonix_platform::git::Repo {
+                    dir: probe_root,
+                    ..Default::default()
+                });
             if !reasonix_platform::worktree::inspect(&repo, None).available {
                 return Ok::<
                     (bool, Vec<reasonix_platform::worktree::Source>),

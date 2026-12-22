@@ -537,7 +537,10 @@ impl Hub {
     /// memory index and the skill set belong to the project that produced them
     /// — so it is persisted to its own directory first.
     pub fn switch_runtime_root(&self, id: &str, dir: &str) -> Result<RuntimeSummary, HubRefusal> {
-        let machine = self.machine.as_ref().ok_or(HubRefusal::UnsupportedInThisBuild)?;
+        let machine = self
+            .machine
+            .as_ref()
+            .ok_or(HubRefusal::UnsupportedInThisBuild)?;
         let root = dir.trim().to_owned();
         let (turn, kit) = {
             let runtimes = self.runtimes.read().unwrap_or_else(|e| e.into_inner());
@@ -548,7 +551,10 @@ impl Hub {
             // A host-adopted runtime carries its own write side; this build can
             // only rebuild the group it assembled, and it never claims to have
             // moved one it did not build.
-            let turn = slot.turn.clone().ok_or(HubRefusal::UnsupportedInThisBuild)?;
+            let turn = slot
+                .turn
+                .clone()
+                .ok_or(HubRefusal::UnsupportedInThisBuild)?;
             if turn.workspace_root() == root {
                 return Ok(runtime_summary(&slot.id, turn.as_ref()));
             }

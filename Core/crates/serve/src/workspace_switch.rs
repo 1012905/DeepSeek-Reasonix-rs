@@ -114,10 +114,7 @@ async fn switch_workspace(State(target): State<SwitchTarget>, request: Request) 
 /// stale isolation request, the create with its rollback, then the commit.
 fn apply(target: SwitchTarget, body: SwitchBody) -> Response {
     let pane = target.worktrees.pane(&target.runtime);
-    let _bind = pane
-        .bind
-        .lock()
-        .unwrap_or_else(|err| err.into_inner());
+    let _bind = pane.bind.lock().unwrap_or_else(|err| err.into_inner());
     let ctrl = target
         .hub
         .turn_controller(RuntimeId(target.runtime.clone()));
@@ -182,7 +179,9 @@ fn apply(target: SwitchTarget, body: SwitchBody) -> Response {
         Err(response) => return release(&target, created, response),
     };
     match commit(&context, &dir, &PublishGate::Direct) {
-        Ok(()) => write_json(&Switched { workspace_root: dir }),
+        Ok(()) => write_json(&Switched {
+            workspace_root: dir,
+        }),
         Err(failure) => release(&target, created, failure.response()),
     }
 }
@@ -192,7 +191,9 @@ fn apply(target: SwitchTarget, body: SwitchBody) -> Response {
 /// removed, and a rollback that itself fails only logs, because the directory
 /// is retained rather than risk deleting what a person put in it.
 fn release(target: &SwitchTarget, created: Option<CreateResult>, response: Response) -> Response {
-    let Some(result) = created else { return response };
+    let Some(result) = created else {
+        return response;
+    };
     let repo = repo_for(
         target
             .hub
@@ -329,7 +330,10 @@ pub(crate) fn repo_for(
 
 /// `config.DeliveryWorktreeDir()` through this build's binding.
 pub(crate) fn managed_root(binding: &RootEnv) -> String {
-    binding.delivery_worktree_dir().to_string_lossy().into_owned()
+    binding
+        .delivery_worktree_dir()
+        .to_string_lossy()
+        .into_owned()
 }
 
 #[derive(Serialize)]
