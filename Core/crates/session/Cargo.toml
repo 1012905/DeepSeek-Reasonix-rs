@@ -12,6 +12,7 @@ bytes = { workspace = true }
 chrono = { workspace = true }
 reasonix-agent = { workspace = true }
 reasonix-contract = { workspace = true }
+reasonix-core = { workspace = true }
 reasonix-platform = { workspace = true }
 reasonix-provider = { workspace = true }
 reasonix-safety = { workspace = true }

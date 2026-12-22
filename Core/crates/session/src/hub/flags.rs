@@ -15,10 +15,12 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use reasonix_state::sessionstore::auto_archive::{archive_inactive_sessions, pin_sessions};
+use reasonix_state::sessionstore::branch::set_session_rank;
 use reasonix_state::sessionstore::branch::{BranchMetaError, branch_id, set_session_pinned};
 use reasonix_state::sessionstore::cleanup_pending::clear_cleanup_pending;
 use reasonix_state::sessionstore::composition_archive::export_native_archive;
 use reasonix_state::sessionstore::eventlog::record::CreatedAt;
+use reasonix_state::sessionstore::listing::list_sessions;
 use reasonix_state::sessionstore::recovery_archive::{
     LineageArchiveError, recovery_lineage_paths, set_session_lineage_archived,
 };
@@ -34,8 +36,10 @@ use reasonix_state::sessionstore::versions::session_version_paths;
 use reasonix_state::store::naming;
 use reasonix_state::store::{is_session_transcript_name, remove_session_artifacts, session_stem};
 
+use crate::listing::{compare_sessions, rank_updates_for_step};
 use crate::model::SessionTreeRefusal;
 use crate::paths::session_dir_for;
+use crate::title::TitleCache;
 use crate::tree::remembered_roots;
 
 use super::Hub;
@@ -275,6 +279,53 @@ impl Hub {
         erase_lineage(&dir, paths)
     }
 
+    /// Go `renameSession` (hub_title.go:60-85): the title a person typed
+    /// replaces every generated projection until cleared — the sidecar
+    /// entry and the branch meta's custom title move together. An empty
+    /// title clears; this build generates nothing, so the preview answers
+    /// again on the next read and nothing is scheduled behind the clear.
+    pub fn rename_session(&self, raw: &str, title: &str) -> Result<(), SessionTreeRefusal> {
+        let path = self.title_path(raw)?;
+        let dir = path.parent().unwrap_or(Path::new("")).to_path_buf();
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let cache = TitleCache::new(dir);
+        let trimmed = title.trim();
+        let outcome = if trimmed.is_empty() {
+            cache.clear_explicit(&name)
+        } else {
+            cache.put_explicit(&name, trimmed)
+        };
+        outcome.map_err(|err| SessionTreeRefusal::TitleSave(err.to_string()))
+    }
+
+    /// Go `moveSession` (session_order.go:110-153): place one conversation a
+    /// step up or down in its project's list. Every rank is a sidecar write
+    /// onto a path this hub lists; the direction is judged by the caller
+    /// before it gets here.
+    pub fn move_session(&self, raw: &str, direction: i64) -> Result<(), SessionTreeRefusal> {
+        let path = self.listed_session(raw)?;
+        let dir = path.parent().unwrap_or(Path::new("")).to_path_buf();
+        let mut order = list_sessions(&dir).map_err(store_io_refusal)?;
+        order.sort_by(compare_sessions);
+        let Some(updates) = rank_updates_for_step(&order, &path.to_string_lossy(), direction)
+        else {
+            return Ok(());
+        };
+        let mut failed: Option<String> = None;
+        for (target, rank) in updates {
+            if let Err(err) = set_session_rank(Path::new(&target), rank) {
+                failed = Some(match failed {
+                    Some(prev) => format!("{prev}; {err}"),
+                    None => err.to_string(),
+                });
+            }
+        }
+        failed.map_or(Ok(()), |detail| Err(SessionTreeRefusal::Store(detail)))
+    }
+
     /// The listed path a client path resolves to: trimmed, absolutised, a
     /// transcript name, and one the hub lists. Go applies the last two
     /// checks here and only the name check to the archive verb.
@@ -294,6 +345,47 @@ impl Hub {
             .map(|rt| canonical_session_path(&rt.session_path))
             .filter(|key| !key.is_empty())
             .collect()
+    }
+
+    /// Go `titleRequest` (hub_title.go:18-58): the request names a
+    /// transcript by its listing path — a session transcript name whose
+    /// parent is exactly a session root this hub remembers, then confined by
+    /// the symlink evaluation the read side walks. Unlike the write verbs
+    /// above this does not require the hub to list the conversation.
+    fn title_path(&self, raw: &str) -> Result<PathBuf, SessionTreeRefusal> {
+        let trimmed = raw.trim();
+        let Ok(requested) = std::path::absolute(trimmed) else {
+            return Err(SessionTreeRefusal::BadPath);
+        };
+        let Some(name) = requested.file_name() else {
+            return Err(SessionTreeRefusal::BadPath);
+        };
+        if !is_session_transcript_name(name) {
+            return Err(SessionTreeRefusal::BadPath);
+        }
+        let inputs = self.paths.tree_inputs();
+        for root in remembered_roots(&inputs) {
+            // Go Abs-cleans the remembered dir before the exact-parent test
+            // (hub_title.go:35); the listing path arrives Abs-cleaned too,
+            // and a remembered root can still carry `..` segments.
+            let dir = std::path::absolute(session_dir_for(&inputs.state_root, &root.dir))
+                .map_err(|err| SessionTreeRefusal::Store(err.to_string()))?;
+            if requested.parent() != Some(dir.as_path()) {
+                continue;
+            }
+            let path = dir.join(name);
+            let resolved = std::fs::canonicalize(&path)
+                .map_err(|err| SessionTreeRefusal::Missing(err.to_string()))?;
+            let physical_dir = std::fs::canonicalize(&dir)
+                .map_err(|err| SessionTreeRefusal::Store(err.to_string()))?;
+            if !resolved.starts_with(&physical_dir)
+                || resolved.parent() != Some(physical_dir.as_path())
+            {
+                return Err(SessionTreeRefusal::OutsideWorkspace);
+            }
+            return Ok(path);
+        }
+        Err(SessionTreeRefusal::OutsideWorkspace)
     }
 }
 

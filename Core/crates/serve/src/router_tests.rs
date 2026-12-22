@@ -860,6 +860,8 @@ async fn watch_tree_writes_trigger_after_a_2xx_only() {
 #[test]
 fn tree_write_matches_the_go_predicate() {
     assert!(tree_write("/tree/sessions/remove"));
+    assert!(tree_write("/tree/sessions/move"));
+    assert!(tree_write("/tree/sessions/rename"));
     assert!(!tree_write("/tree/sessions/export"));
     assert!(tree_write("/runtimes"));
     assert!(tree_write("/runtimes/r1/close"));

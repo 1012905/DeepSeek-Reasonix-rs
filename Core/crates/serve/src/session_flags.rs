@@ -1,6 +1,7 @@
-//! The six session-tree write routes the desktop window drives (Go
+//! The session-tree write routes the desktop window drives (Go
 //! `hub_tree.go::pinSession`/`archiveSession`/`syncPins`/`removeSession`/
-//! `exportSession`, `hub_viewed.go::markSessionViewed`).
+//! `exportSession`/`moveSession`/`renameSession`, `hub_viewed.go::
+//! markSessionViewed`).
 //!
 //! Confinement is the hub seam's job: it trims, absolutises, checks the
 //! transcript name and keeps only a conversation this kernel lists. This
@@ -20,8 +21,8 @@ use reasonix_session::model::SessionTreeRefusal;
 
 use crate::refuse::{
     Reason, RefuseError, SESSION_BAD_PATH, SESSION_HELD_BY, SESSION_OUTSIDE_WORKSPACE,
-    SESSION_RUNNING, SESSION_STILL_WRITING, read_lenient, read_lenient_bounded, refuse_response,
-    write_err,
+    SESSION_RUNNING, SESSION_STILL_WRITING, SESSION_TITLE_SAVE_FAILED, read_lenient,
+    read_lenient_bounded, refuse_response, write_err,
 };
 use crate::router::RouterState;
 
@@ -51,6 +52,24 @@ struct ViewedBody {
 #[serde(default)]
 struct PinsBody {
     paths: Vec<String>,
+}
+
+/// `POST /tree/sessions/move`: one transcript and the step to place it by.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct MoveBody {
+    path: String,
+    direction: i64,
+}
+
+/// `POST /tree/sessions/rename`: one transcript and the title to set. A body
+/// without `title` is a bad body (Go's `Title *string` reads `input == nil`);
+/// an empty one clears the explicit title.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct RenameBody {
+    path: String,
+    title: Option<String>,
 }
 
 /// Go `pinSession`.
@@ -150,6 +169,41 @@ pub(crate) async fn remove_session(State(state): State<RouterState>, request: Re
     tree_refusal(outcome)
 }
 
+/// Go `moveSession`: the direction is judged before the path, exactly as Go
+/// judges `badValue` before `filepath.Abs`.
+pub(crate) async fn move_session(State(state): State<RouterState>, request: Request) -> Response {
+    let body: MoveBody = match read_lenient(request).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    if body.direction != -1 && body.direction != 1 {
+        return crate::refuse::bad_value("direction", &["-1", "1"]);
+    }
+    let hub = state.hub;
+    let outcome = tokio::task::spawn_blocking(move || hub.move_session(&body.path, body.direction))
+        .await
+        .unwrap_or_else(|err| std::panic::resume_unwind(err.into_panic()));
+    tree_refusal(outcome)
+}
+
+/// Go `renameSession` (hub_title.go:60): the explicit title wins until
+/// cleared, and the answer is always 204 — the next `GET /tree` reads what
+/// this wrote.
+pub(crate) async fn rename_session(State(state): State<RouterState>, request: Request) -> Response {
+    let body: RenameBody = match read_lenient(request).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let Some(title) = body.title else {
+        return crate::refuse::bad_body();
+    };
+    let hub = state.hub;
+    let outcome = tokio::task::spawn_blocking(move || hub.rename_session(&body.path, &title))
+        .await
+        .unwrap_or_else(|err| std::panic::resume_unwind(err.into_panic()));
+    tree_refusal(outcome)
+}
+
 /// The shell's declaration (`port/hub.ts`): one name and one content string.
 #[derive(serde::Serialize)]
 struct ExportedPayload {
@@ -215,5 +269,19 @@ fn refusal_response(refusal: SessionTreeRefusal) -> Response {
             StatusCode::INTERNAL_SERVER_ERROR,
             &RefuseError::Plain(detail),
         ),
+        // Go's titleRequest answers its EvalSymlinks miss with a plain 404,
+        // no code — the honesty rule keeps it plain here.
+        SessionTreeRefusal::Missing(detail) => {
+            write_err(StatusCode::NOT_FOUND, &RefuseError::Plain(detail))
+        }
+        // Go's rename answers this code, not the store's plain 500: the
+        // shell reads the code to say the save failed.
+        SessionTreeRefusal::TitleSave(detail) => {
+            tracing::warn!("serve: title save refused: {detail}");
+            refuse_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &Reason::new(SESSION_TITLE_SAVE_FAILED, "could not save session title"),
+            )
+        }
     }
 }

@@ -630,10 +630,9 @@ fn session_meta_lock_path(canonical: &str) -> PathBuf {
     file_dir(Path::new(canonical)).join(format!(".{}.meta.lock", &hex[..16]))
 }
 
-/// Go save.go `LockSessionMetaPath`.
-pub(crate) fn lock_session_meta_path(
-    session_path: &Path,
-) -> Result<FileLockGuard, BranchMetaError> {
+/// Go save.go `LockSessionMetaPath` (exported there: the title write holds
+/// the metadata lock across its sidecar and cache writes).
+pub fn lock_session_meta_path(session_path: &Path) -> Result<FileLockGuard, BranchMetaError> {
     if path_is_blank(session_path) {
         return Err(BranchMetaError::EmptyPath);
     }
