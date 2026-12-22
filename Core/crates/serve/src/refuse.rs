@@ -123,6 +123,26 @@ pub const SCHEDULE_SCHEMA_READONLY: &str = "schedule.schema_readonly";
 pub const SCHEDULE_NOT_ACTIVE: &str = "schedule.not_active";
 pub const SCHEDULE_SAVE_FAILED: &str = "schedule.save_failed";
 pub const SCHEDULE_CONFIRMATION_REQUIRED: &str = "schedule.confirmation_required";
+/// The worktree machine's own identities (`workspace.go:72`,
+/// `workspace_prepare.go:49-73`, `workspace.go:91`): each is a different thing
+/// to do next — ask for the grant, start a fresh session, reconcile the running
+/// preparation, or wait for the one in flight. The shell holds a sentence for
+/// every one (`i18n/kernel.ts:234-243`).
+pub const WORKSPACE_CHANGING_DISABLED: &str = "workspace.changing_disabled";
+pub const WORKTREE_STALE: &str = "workspace.worktree_stale";
+pub const WORKTREE_SOURCE_MISSING: &str = "workspace.worktree_source_missing";
+pub const WORKTREE_REQUEST_INVALID: &str = "workspace.worktree_request_invalid";
+pub const WORKTREE_BUSY: &str = "workspace.worktree_busy";
+pub const WORKTREE_OPERATION_UNKNOWN: &str = "workspace.worktree_operation_unknown";
+pub const BUSY_CHANGE_WORKSPACE: &str = "busy.change_workspace";
+/// The preparation status's own outcome codes
+/// (`workspace_preparation.go:96-104`), carried on the status body rather than
+/// in a refusal envelope: the operation answered, and what it says is which
+/// retry makes sense.
+pub const WORKTREE_FAILED: &str = "workspace.worktree_failed";
+pub const WORKTREE_CLEANUP_FAILED: &str = "workspace.worktree_cleanup_failed";
+pub const WORKTREE_CANCELLED: &str = "workspace.worktree_cancelled";
+pub const WORKTREE_TIMEOUT: &str = "workspace.worktree_timeout";
 /// The workspace file surface (serve/workspace_files.go over
 /// base/workspacefile/file.go): the read and save pair, and the explorer listing.
 /// `preview_denied` is Go `refuseOpen`'s 403, shared by the file and preview
