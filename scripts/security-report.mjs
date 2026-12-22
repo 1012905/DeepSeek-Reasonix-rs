@@ -27,10 +27,9 @@ const NPM_OFFICIAL_HOSTS = new Set(["registry.npmjs.org", "registry.yarnpkg.com"
 const NPM_LEVELS = ["critical", "high", "moderate", "low", "info"];
 const OWNER = "@SivanCola";
 const BACKUP = "@esengine";
-// Reading `code-scanning/alerts` needs an authenticated caller even on a public
-// repository (an unauthenticated GET answers 401 "Requires authentication"), and the
-// scheduled job holds no token: `permissions: contents: read` only. These are the
-// sections the weekly run therefore cannot reconcile, and the document says so.
+// Reading `code-scanning/alerts` needs an authenticated caller even on a public repository
+// (an unauthenticated GET answers 401), so these sections depend on what the checking job's
+// own caller was allowed to ask, and the document says so.
 export const RUNNER_BOUND = ["codeql-open-alerts"];
 // The alert inventory is read a page at a time; the cap exists so a runaway loop
 // cannot hang a scheduled job, and a full last page is the signal that it fired.
@@ -663,7 +662,7 @@ export function codeqlSection(id, title, run, entries, read, repository, root) {
   const lines = [
     `Workflow: \`${atom(workflow)}\` (${(text.match(/^\s*(?:-\s*)?(?:name|uses):/gm) || []).length} steps).`,
     pin ? `Analyze pinned at ${atom(pin[2])} (${atom(pin[1].slice(0, 12))}).` : "The analyze step is not pinned to a versioned ref.",
-    `Inventory target: \`${atom(target.slug || "unknown")}\` — taken from ${atom(target.source || "nothing")} — ${RUNNER_BOUND.includes(id) ? "which the scheduled run cannot re-read, since the endpoint needs a token this repository does not grant it" : "which the scheduled run can re-read"}.`,
+    `Inventory target: \`${atom(target.slug || "unknown")}\` — ${RUNNER_BOUND.includes(id) ? "a platform question, so a run whose caller cannot read the endpoint publishes this section as skipped" : "which the scheduled run can re-read"}.`,
   ];
   const verdict = codeqlInventory(run, target.slug, root);
   // An inventory that stopped at the page cap has no API body to show; printing an
@@ -676,7 +675,7 @@ export function codeqlSection(id, title, run, entries, read, repository, root) {
     // Zero alerts on a fork is not zero alerts upstream. The slug is only an
     // authority on the audited repository when CI itself named it.
     if (target.source !== "GITHUB_REPOSITORY") {
-      return unavailable(id, title, `the inventory came back empty for \`${atom(target.slug || "unknown")}\`, which ${atom(target.source || "no source")} named: a fork with nothing imported answers the same way`, [
+      return unavailable(id, title, `the inventory came back empty for \`${atom(target.slug || "unknown")}\`, a repository this checkout named rather than CI: a fork with nothing imported answers the same way`, [
         ...lines,
         `The endpoint answered with an empty array across ${verdict.pages} page(s).`,
       ]);
@@ -760,12 +759,19 @@ export function dependabotSection(id, title, run, entries, read, repository, roo
   if (mirror.folded) {
     lines.push(`The mirrored prefix matched case-folded: the index tracks \`${atom(mirror.prefix)}\`, not \`${MIRRORED_PREFIX}\`.`);
   }
-  const alerts = target.slug ? run("gh", ["api", `repos/${target.slug}/vulnerability-alerts`], { cwd: root }) : { status: null, stderr: "no repository slug", stdout: "" };
-  const whence = target.source === "GITHUB_REPOSITORY" ? "" : `, on \`${atom(target.slug || "unknown")}\` named by ${atom(target.source || "nothing")}`;
-  if (alerts.status === 0) lines.push(`Dependabot security updates: enabled on the repository${whence}.`);
-  else if (/404|not found/i.test(`${alerts.stderr}${alerts.stdout}`)) {
-    lines.push(`Dependabot security updates: unconfirmed${whence}. The endpoint answers 404 to a caller without admin, which reads the same as disabled.`);
-  } else lines.push(`Dependabot security updates: could not be asked (${tail(alerts.stderr)}).`);
+  const gh = toolVersion(run, "gh", ["--version"], root);
+  const alerts = !gh
+    ? { status: null, stderr: "gh is not installed", stdout: "" }
+    : target.slug
+      ? run("gh", ["api", `repos/${target.slug}/vulnerability-alerts`], { cwd: root })
+      : { status: null, stderr: "no repository slug", stdout: "" };
+  // Each sentence below is a state, never the caller's own text: hosts that reached no answer
+  // must publish one sentence, or the drift step compares two machines' prose. The 404 test
+  // reads the status token, because "command not found" is an absent tool, not a refusal.
+  if (alerts.status === 0) lines.push("Dependabot security updates: enabled on the repository.");
+  else if (/HTTP 404\b|"status": ?"404"/.test(`${alerts.stderr}${alerts.stdout}`)) {
+    lines.push("Dependabot security updates: unconfirmed. The endpoint answers 404 to a caller without admin, which reads the same as disabled.");
+  } else lines.push("Dependabot security updates: not asked, because this host reached no answer at all — this document says nothing about the setting.");
   lines.push(
     `Tracked Rust and npm lockfiles: ${coverage.owned.length} floated, ${coverage.unowned.length} unowned, ${coverage.mirrored.length} mirrored.`,
   );
@@ -913,11 +919,11 @@ export function renderReport(sections, meta) {
     "  every truncation or unreadable-shape note.",
     `- A section the checking host could not ask about is reported as skipped rather`,
     "  than as current, and a run that could skip every section fails instead.",
-    `- ${RUNNER_BOUND.map((id) => `\`${SECTIONS.find((s) => s.id === id).title}\``).join(", ")} is`,
-    "  reconciled on a maintainer's run only: the code-scanning endpoint answers 401",
-    "  to an unauthenticated caller even on a public repository, and the scheduled job",
-    "  holds no token, so the number below is machine-checked on a reviewer's machine",
-    "  and merely copied forward on the runner.",
+    `- ${RUNNER_BOUND.map((id) => `\`${SECTIONS.find((s) => s.id === id).title}\``).join(", ")} reads the`,
+    "  platform, not the tree: the endpoint answers 401 to an unauthenticated caller even on a",
+    "  public repository, so the job asks with its own read-only caller. A run whose caller is",
+    "  refused skips that section out loud, and its number then stands as the generating host's",
+    "  measurement rather than a re-confirmed one.",
     "- A section whose verdict rests on a working-tree file is certified only when that",
     "  file — the lockfile and the configuration that gates it — is tracked and",
     "  byte-identical to HEAD; otherwise the run describes bytes no commit carries.",
@@ -1077,11 +1083,11 @@ export function driftParts(text) {
   return { preamble: text.slice(0, index).trimEnd(), sections };
 }
 
-// Which parts of a rendered document describe the host that ran the generator rather
-// than the tree it describes. All of it is a count, a version, or a date: the weekly
-// runner installs another pnpm, fetches a newer advisory database, and holds no token,
-// and a check that went red for those reasons was muted inside a month — the fate this
-// repository already documented for govulncheck. What is deliberately not normalised:
+// Which parts of a rendered document describe the host that ran the generator rather than the
+// tree it describes: all of it is a count, a version, or a date. The weekly runner installs
+// another pnpm, fetches a newer advisory database, and asks the platform as a caller of another
+// authority, and a check that went red for those reasons was muted inside a month — the fate
+// this repository already documented for govulncheck. What is deliberately not normalised:
 // section states, the names of the fields inside a printed summary, paths, advisory
 // identities, branch refs, and every truncation or unreadable-shape note. A line below
 // is named by the words around its numbers, so a shape that only this script prints is
