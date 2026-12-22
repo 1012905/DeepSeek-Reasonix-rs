@@ -240,28 +240,39 @@ pub fn default_identity_files() -> Vec<String> {
 }
 
 /// The transport-agnostic authentication plan: what a connector lowers to its
-/// protocol's methods, in OpenSSH-like order (identities, then password, then
+/// protocol's methods, in OpenSSH-like order (agent, identities, password, then
 /// keyboard-interactive). Password plans are only offered when a stored
 /// resolver or a prompt exists, so a rejected public key stays a public-key
 /// failure instead of being masked by a missing-prompt error.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuthMethodPlan {
-    PrivateKey { path: String, encrypted: bool },
+    /// An agent that is named, with what it may be asked for.
+    Agent {
+        target: crate::agent::Target,
+    },
+    PrivateKey {
+        path: String,
+        encrypted: bool,
+    },
     Password,
     KeyboardInteractivePassword,
 }
 
 /// Builds the plan for one dial. A key file that does not exist yields no
-/// method, and a file that is a public key yields no method (its private half
-/// belongs to an agent, which this slice does not drive). With several
-/// identities a key that cannot be used is skipped so the remaining
-/// candidates are still attempted; a single explicit key aborts the dial.
+/// method, and a file that is a public key yields no method of its own: its
+/// private half is what the agent holds. With several identities a key that
+/// cannot be used is skipped so the remaining candidates are still attempted; a
+/// single explicit key aborts the dial.
 pub fn build_auth_plan(
     host: &crate::host::ResolvedHost,
     opts: &AuthOptions,
+    agent: Option<crate::agent::Target>,
 ) -> Result<Vec<AuthMethodPlan>, AuthError> {
     let identity_files = identity_files_for(host);
     let mut plan = Vec::new();
+    if let Some(target) = agent {
+        plan.push(AuthMethodPlan::Agent { target });
+    }
     let single = identity_files.len() == 1;
     for path in &identity_files {
         match load_key_plan(path) {
@@ -506,7 +517,7 @@ mod tests {
             }
             .resolver(),
         );
-        let plan = build_auth_plan(&host, &opts).unwrap();
+        let plan = build_auth_plan(&host, &opts, None).unwrap();
         assert_eq!(
             plan,
             vec![
@@ -515,7 +526,39 @@ mod tests {
             ]
         );
         let strict = AuthOptions::default();
-        assert!(build_auth_plan(&host, &strict).unwrap().is_empty());
+        assert!(build_auth_plan(&host, &strict, None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_named_agent_is_asked_before_every_other_public_key_source() {
+        let target = crate::agent::Target {
+            endpoint: crate::agent::Endpoint("/run/user/1000/ssh-agent.sock".into()),
+            identity_files: Vec::new(),
+            identities_only: false,
+        };
+        let host = bare_host();
+        let opts = AuthOptions::default().with_password(
+            CountingResolver {
+                calls: AtomicUsize::new(0),
+                value: "p".into(),
+            }
+            .resolver(),
+        );
+        assert_eq!(
+            build_auth_plan(&host, &opts, Some(target.clone())).unwrap(),
+            vec![
+                AuthMethodPlan::Agent {
+                    target: target.clone()
+                },
+                AuthMethodPlan::Password,
+                AuthMethodPlan::KeyboardInteractivePassword
+            ],
+            "the agent is tried while the server still takes publickey"
+        );
+        assert_eq!(
+            build_auth_plan(&host, &AuthOptions::default(), Some(target.clone())).unwrap(),
+            vec![AuthMethodPlan::Agent { target }]
+        );
     }
 
     #[test]
@@ -536,21 +579,21 @@ mod tests {
         let missing = dir.path().join("missing").display().to_string();
         let mut host = bare_host();
         host.identity_files = vec![missing.clone(), public_file.display().to_string()];
-        let plan = build_auth_plan(&host, &AuthOptions::default()).unwrap();
+        let plan = build_auth_plan(&host, &AuthOptions::default(), None).unwrap();
         assert!(
             plan.is_empty(),
             "no key method from a missing file or a public key"
         );
         host.identity_files = vec![missing.clone()];
         assert!(
-            build_auth_plan(&host, &AuthOptions::default())
+            build_auth_plan(&host, &AuthOptions::default(), None)
                 .unwrap()
                 .is_empty()
         );
         host.identity_files = Vec::new();
         host.identity_file = missing;
         assert!(
-            build_auth_plan(&host, &AuthOptions::default())
+            build_auth_plan(&host, &AuthOptions::default(), None)
                 .unwrap()
                 .is_empty()
         );

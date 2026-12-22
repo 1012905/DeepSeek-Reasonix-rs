@@ -7,9 +7,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use russh::client::Handle;
+use russh::keys::agent::AgentIdentity;
 use russh::keys::{Algorithm, HashAlg, PublicKeyOrCertificate};
 use russh::{MethodSet, client};
 
+use crate::agent::{self, AgentFailure};
 use crate::auth::{self, AuthMethodPlan, AuthOptions};
 use crate::dial::{
     ByteStream, CloseFuture, ConnectFuture, Connector, EstablishedSession, HopTransport,
@@ -156,13 +158,33 @@ async fn authenticate(
     auth: &AuthOptions,
 ) -> Result<(), DialError> {
     let label = host.label();
-    let plan = auth::build_auth_plan(host, auth).map_err(|source| DialError::Auth {
+    // A disabled agent is not looked for at all, so the fixed Windows pipe is
+    // never knocked on for a dial that would not use it.
+    let named = if auth.disable_agent() {
+        None
+    } else {
+        agent::target_for(host)
+    };
+    let plan = auth::build_auth_plan(host, auth, named).map_err(|source| DialError::Auth {
         host: label.clone(),
         source,
     })?;
     let mut remaining = String::new();
+    let mut dead_agent: Option<(String, AgentFailure)> = None;
     for method in plan {
         let outcome = match method {
+            AuthMethodPlan::Agent { target } => match agent_auth(handle, host, &target).await {
+                Ok(outcome) => Ok(outcome),
+                // A broken agent costs the public-key source rather than the
+                // dial; the other methods are still tried and the reason is
+                // kept for whatever answer the dial ends on.
+                Err(source) => {
+                    dead_agent = Some((target.endpoint.0.clone(), source));
+                    Ok(AuthOutcome::Rejected {
+                        remaining: String::new(),
+                    })
+                }
+            },
             AuthMethodPlan::PrivateKey { path, encrypted } => {
                 public_key_auth(handle, host, auth, &path, encrypted).await
             }
@@ -194,17 +216,89 @@ async fn authenticate(
             Err(error) => return Err(error),
         }
     }
-    Err(DialError::Auth {
-        host: label.clone(),
-        source: AuthError::AllRejected {
-            host: label,
+    let source = match dead_agent {
+        // An exhausted dial says what happened to the source that should not
+        // have needed a prompt at all, rather than only that every method was
+        // rejected.
+        Some((endpoint, reason)) => AuthError::Agent { endpoint, reason },
+        None => AuthError::AllRejected {
+            host: label.clone(),
             remaining: if remaining.is_empty() {
                 "none reported".to_string()
             } else {
                 remaining
             },
         },
+    };
+    Err(DialError::Auth {
+        host: label.clone(),
+        source,
     })
+}
+
+/// Offers the agent's own keys, in its order, and never a key it does not
+/// hold. An agent holding nothing is a rejection, not a failure: the identity
+/// files are still tried.
+async fn agent_auth(
+    handle: &mut Handle<HostKeyHandler>,
+    host: &ResolvedHost,
+    target: &agent::Target,
+) -> Result<AuthOutcome, AgentFailure> {
+    let mut client = agent::connect(&target.endpoint).await?;
+    let held = agent::identities(&mut client).await?;
+    let asked = agent::offered(&held, target);
+    let mut outcome = AuthOutcome::Rejected {
+        remaining: String::new(),
+    };
+    for identity in asked {
+        let key = identity.public_key();
+        let hash_alg = hash_alg_for(key.algorithm());
+        let result = match identity {
+            AgentIdentity::Certificate { certificate, .. } => {
+                handle
+                    .authenticate_certificate_with(
+                        host.user.clone(),
+                        certificate.clone(),
+                        hash_alg,
+                        &mut client,
+                    )
+                    .await
+            }
+            AgentIdentity::PublicKey { .. } => {
+                handle
+                    .authenticate_publickey_with(
+                        host.user.clone(),
+                        (*key).clone(),
+                        hash_alg,
+                        &mut client,
+                    )
+                    .await
+            }
+        };
+        outcome = match result {
+            Ok(result) => auth_outcome(result),
+            // russh would let the next method run after a signer error; the
+            // reference stops with it, naming the key the agent refused.
+            Err(error) => {
+                return Err(AgentFailure::Sign {
+                    key: agent::label(&key),
+                    message: format!("{error}"),
+                });
+            }
+        };
+        if matches!(outcome, AuthOutcome::Accepted) {
+            return Ok(outcome);
+        }
+    }
+    Ok(outcome)
+}
+
+/// RSA signs with SHA-2; every other algorithm takes the protocol default.
+fn hash_alg_for(algorithm: Algorithm) -> Option<HashAlg> {
+    match algorithm {
+        Algorithm::Rsa { .. } => Some(HashAlg::Sha256),
+        _ => None,
+    }
 }
 
 async fn public_key_auth(
@@ -241,11 +335,7 @@ async fn public_key_auth(
             }
         },
     })?;
-    // An RSA key signs with SHA-2; every other algorithm ignores the hash.
-    let hash_alg = match key.algorithm() {
-        Algorithm::Rsa { .. } => Some(HashAlg::Sha256),
-        _ => None,
-    };
+    let hash_alg = hash_alg_for(key.algorithm());
     let with_hash = russh::keys::PrivateKeyWithHashAlg::new(Arc::new(key), hash_alg);
     handle
         .authenticate_publickey(&host.user, with_hash)

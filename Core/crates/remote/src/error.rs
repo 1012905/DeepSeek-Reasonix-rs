@@ -148,6 +148,11 @@ pub enum AuthError {
     KeyLoad { path: String, message: String },
     #[error("decrypt key {path}: {message}")]
     KeyDecrypt { path: String, message: String },
+    #[error("remote: ssh agent at {endpoint} {reason}")]
+    Agent {
+        endpoint: String,
+        reason: crate::agent::AgentFailure,
+    },
     #[error("remote: unsupported keyboard-interactive challenge from {host}")]
     UnsupportedChallenge { host: String },
     #[error(
