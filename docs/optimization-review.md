@@ -22,13 +22,17 @@ reviewed: 2026-11-20
 - 基准：`Core/crates/serve/benches/{gate,emit,frames}.rs`、`Core/crates/session/benches/tree.rs`、`Core/crates/config/benches/{load,direct,merge}.rs`
 - golden：`Core/crates/serve/fixtures/golden/manifest.json` + `Core/crates/serve/tests/golden_replay.rs`
 
-**对照材料（只读）**：`docs/contract.md`（切片 S1-S4、§3 裁剪、§4 冻结签名）、
-`docs/optimization-plan.md`（OPT-001..020）、四份冻结契约（http/sse/host/config.md）、
-Go 源（`internal/frontend/serve/{loopback,host_guard,launch_token,fail,listen,page,
-broadcaster,eventstream,sessions_list,refuse_common,auth,session_order,hub,hub_tree}.go`、
-`cmd/reasonix-studio-host/main.go`、`cmd/reasonix-studio-host/{startup,launchroot}.go`、
-`internal/state/workspacelist/list.go`）、`OPEN_QUESTIONS.md`、`docs/parity/{LEDGER,BREAKS}.md`、
-`docs/migration-state.md`、四份 profile 任务书、`docs/optimization-backlog.md`（L3 禁区清单）。
+**对照材料（只读）**：
+
+- `docs/contract.md`（切片 S1-S4、§3 裁剪、§4 冻结签名）
+- `docs/optimization-plan.md`（OPT-001..020）
+- 四份冻结契约（http/sse/host/config.md）
+- Go 源（`internal/frontend/serve/{loopback,host_guard,launch_token,fail,listen,page,
+  broadcaster,eventstream,sessions_list,refuse_common,auth,session_order,hub,hub_tree}.go`、
+  `cmd/reasonix-studio-host/main.go`、`cmd/reasonix-studio-host/{startup,launchroot}.go`、
+  `internal/state/workspacelist/list.go`）
+- `OPEN_QUESTIONS.md`、`docs/parity/{LEDGER,BREAKS}.md`、`docs/migration-state.md`
+- 四份 profile 任务书、`docs/optimization-backlog.md`（L3 禁区清单）
 
 **方法**：逐文件通读 + 与 Go 源逐行为对照（oracle 优先级：行为>测试>源>文档）+
 并发纪律专项（锁内 await / 有界性 / 任务收口 / emit 阻塞）+ 错误处理专项

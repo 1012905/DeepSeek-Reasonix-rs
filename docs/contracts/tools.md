@@ -295,7 +295,23 @@ JSON camelCase fields:
 
 - `ResolvedCall` is the real target behind a proxy tool such as `use_capability`:
 
-  `DisplayName` (proxy name in provider tool-call matching), `TargetName` (real name for permission/hooks/evidence), `Args`, `Target` (nil = resolve-only metadata), `ReadOnly` (effective flag), `ProxyAction inspect|call|decline`, `CapabilityID`, `SkipExecute` (inspect/decline/unavailable/already-connected directory call), `HostCompleted` (a call action whose final read-only result was produced and safety-checked by the host during resolution — strict read-only agents use it to tell a validated connected-server directory from an unresolved dynamic call), `Result` (precomputed when SkipExecute), `Unavailable/UnavailableReason` (host-proven), `RefusalCode`, `Commit func() error` (applies a resolve-only state transition after the host checked the resolved call; proxy resolvers must not mutate host state before it runs — read-only agents may reject after resolution).
+  - `DisplayName` (proxy name in provider tool-call matching)
+  - `TargetName` (real name for permission/hooks/evidence)
+  - `Args`
+  - `Target` (nil = resolve-only metadata)
+  - `ReadOnly` (effective flag)
+  - `ProxyAction inspect|call|decline`
+  - `CapabilityID`
+  - `SkipExecute` (inspect/decline/unavailable/already-connected directory call)
+  - `HostCompleted` (a call action whose final read-only result was produced and
+    safety-checked by the host during resolution — strict read-only agents use it to tell a
+    validated connected-server directory from an unresolved dynamic call)
+  - `Result` (precomputed when SkipExecute)
+  - `Unavailable/UnavailableReason` (host-proven)
+  - `RefusalCode`
+  - `Commit func() error` (applies a resolve-only state transition after the host checked the
+    resolved call; proxy resolvers must not mutate host state before it runs — read-only agents
+    may reject after resolution)
 - `CallResolver{ ResolveCall(ctx, args) (ResolvedCall, error) }` maps a model-visible call onto the real target BEFORE permission, hooks, and evidence run. The provider transcript keeps the original proxy tool-call name.
 - `TargetArgsReader{ TargetArgs(args) json.RawMessage }` — which arguments the proxy forwards, without resolving (replaying a stored transcript needs it because resolution has effects of its own).
 
@@ -354,7 +370,9 @@ All 33 built-in tools register via `RegisterBuiltin` (`present_files` and `syste
 
 `bashToolSteer` (bash.go:100-107, appended in both variants):
 
-"Use for builds, tests, git, package managers, etc. To read or modify a file use read_file / edit_file / write_file — never Get-Content, cat, sed, head/tail or a shell redirect. read_file returns up to 2000 lines per call, each prefixed with its line number, and those numbers are what edit_file targets; paging a file through the shell instead costs one round trip per chunk and yields no line anchors. To search, call tool:grep (contents) or tool:glob (names) through use_capability — not grep, rg or find in the shell; the built-ins honor .gitignore and cap their output. A pipeline over another command's output (git log | grep) is the exception."
+```text
+Use for builds, tests, git, package managers, etc. To read or modify a file use read_file / edit_file / write_file — never Get-Content, cat, sed, head/tail or a shell redirect. read_file returns up to 2000 lines per call, each prefixed with its line number, and those numbers are what edit_file targets; paging a file through the shell instead costs one round trip per chunk and yields no line anchors. To search, call tool:grep (contents) or tool:glob (names) through use_capability — not grep, rg or find in the shell; the built-ins honor .gitignore and cap their output. A pipeline over another command's output (git log | grep) is the exception.
+```
 
 `Schema()` (bash.go:111):
 
@@ -375,7 +393,9 @@ All 33 built-in tools register via `RegisterBuiltin` (`present_files` and `syste
   ```
 - `kill_shell` (bgjobs.go:183, RO=false): "Terminate a running background job (bash or task) started with run_in_background. A no-op if the job has already finished or the id is unknown." Schema requires `job_id`.
 - `wait` (bgjobs.go:224, RO): "Block until background jobs finish, then return each job's status and final output/answer. Use to collect the result of a task(run_in_background) or bash(run_in_background) before continuing. Omit job_ids to wait for every running job."
-  Schema: ```json
+  Schema:
+
+  ```json
   {"type":"object","properties":{"job_ids":{"type":"array","items":{"type":"string"},"description":"Background job ids to wait for. Omit to wait for every currently-running job."},"timeout_seconds":{"type":"integer","description":"Seconds to block before returning. Every wait is capped at 300, including when this is omitted. On timeout the result carries progress; read it, then wait again.","minimum":1,"maximum":300},"until_output_matches":{"type":"string","description":"Optional regular expression (RE2). Return early as soon as a job writes something matching it. Use it to wait once for the line you actually care about — a completion marker, or an error — instead of polling to check."}}}
   ```
   Constants: `maxListedJobs = 50` (bgjobs.go:112), `waitCeilingSeconds = 300` (bgjobs.go:315).
@@ -397,17 +417,23 @@ Constants: `grepMaxMatches = 200` (grep.go:30).
 ### 2.5 File read and search (read_file, glob, ls, code_index)
 
 - `read_file` (readfile.go:51, RO): "Read a text file with optional line offset/limit. Output prefixes each line with its 1-based number (e.g. `   42→...`) so subsequent edit_file calls can target exact lines. Use `offset` and `limit` to page through large files; the tool reports total length and pagination hints in a trailer."
-  Schema: ```json
+  Schema:
+
+  ```json
   {"type":"object","properties":{"path":{"type":"string","description":"File path"},"offset":{"type":"integer","description":"0-based line offset to start reading from (default 0)","minimum":0},"limit":{"type":"integer","description":"Maximum lines to return (default 2000)","minimum":1}},"required":["path"]}
   ```
   `readFileDefaultLimit = 2000` (readfile.go:48).
 - `glob` (glob.go:35, RO): "Find files matching a glob pattern (e.g. \"*.go\", \"internal/*/*.go\", \"**/*.test.ts\"). Supports shell metacharacters * ? [] and the recursive ** pattern."
-  Schema: ```json
+  Schema:
+
+  ```json
   {"type":"object","properties":{"pattern":{"type":"string","description":"Glob pattern (supports ** for recursive matching)"},"timeout_seconds":{"type":"integer","description":"Walk timeout in seconds (default 30, max 300); partial results are returned when it expires"}},"required":["pattern"]}
   ```
   `globMaxResults = 1000` (glob.go:56).
 - `ls` (ls.go:28, RO): "List the entries of a directory. Directories are shown with a trailing slash; files show their byte size. Set recursive=true to list all nested files depth-first (skips .git/node_modules)."
-  Schema: ```json
+  Schema:
+
+  ```json
   {"type":"object","properties":{"path":{"type":"string","description":"Directory path (default \".\")"},"recursive":{"type":"boolean","description":"When true, recursively list all nested files (default false)"}}}
   ```
 - `code_index` (codeindex.go:30, RO): "Lightweight built-in code symbol index. Prefer lsp_* for language semantics and installed code graph MCP tools for call graph, impact, and architecture relationships; use this as the local fallback for file outlines and symbol definition candidates, then verify with read_file or grep."
@@ -421,7 +447,9 @@ Constants: `grepMaxMatches = 200` (grep.go:30).
 ### 2.6 File write tools
 
 - `edit_file` (editfile.go:31, RO=false): "Replace an exact string in a file with another. old_string must occur exactly once; add surrounding context to disambiguate. Use for targeted edits instead of rewriting the whole file."
-  Schema: ```json
+  Schema:
+
+  ```json
   {"type":"object","properties":{"path":{"type":"string","description":"File path"},"old_string":{"type":"string","description":"Exact text to replace (must be unique in the file)"},"new_string":{"type":"string","description":"Replacement text (may be empty to delete)"}},"required":["path","old_string","new_string"]}
   ```
 - `multi_edit` (multiedit.go:42, RO=false): "Apply a list of edits to a single file atomically: each edit runs against the result of the previous one, all in memory; the file is rewritten only if every edit succeeds. Cheaper and safer than chaining edit_file calls — a failure in step 3 leaves the file untouched instead of half-edited."
@@ -430,7 +458,10 @@ Constants: `grepMaxMatches = 200` (grep.go:30).
   ```json
   {"type":"object","properties":{"path":{"type":"string","description":"File path"},"edits":{"type":"array","minItems":1,"description":"Ordered edits. Each step sees the file as left by the previous step.","items":{"type":"object","properties":{"old_string":{"type":"string","description":"Exact text to find. Without replace_all, must match exactly once."},"new_string":{"type":"string","description":"Replacement text (empty deletes)."},"replace_all":{"type":"boolean","description":"Replace every occurrence instead of requiring uniqueness."}},"required":["old_string","new_string"]}}},"required":["path","edits"]}
   ```
-- `write_file` (writefile.go:44, RO=false): "Write full file content, overwriting and creating parent directories. Prefer edit_file/multi_edit for partial changes." Schema: ```json
+- `write_file` (writefile.go:44, RO=false): "Write full file content, overwriting and creating parent directories. Prefer edit_file/multi_edit for partial changes."
+  Schema:
+
+  ```json
   {"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}
   ```
 - `delete_range` (delete_range.go:30, RO=false): "Delete a contiguous text range from a file using exact start/end text anchors. Each anchor must match exactly one line. Returns unified diff on success. Use for large deletions — smaller changes should use edit_file."
@@ -440,7 +471,9 @@ Constants: `grepMaxMatches = 200` (grep.go:30).
   {"type":"object","properties":{"path":{"type":"string","description":"File path"},"start_anchor":{"type":"string","description":"Exact text of the first line to delete (must be unique in the file)"},"end_anchor":{"type":"string","description":"Exact text of the last line to delete (must be unique in the file)"},"inclusive":{"type":"boolean","description":"Whether to include the anchor lines in the deletion (default true)"}},"required":["path","start_anchor","end_anchor"]}
   ```
 - `delete_symbol` (delete_symbol.go:44, RO=false): "Delete a named symbol (function, method, type, interface, const, var) from a Go source file using AST parsing. For non-Go files, use delete_range with manual anchors."
-  Schema: ```json
+  Schema:
+
+  ```json
   {"type":"object","properties":{"path":{"type":"string","description":"Path to the source file"},"name":{"type":"string","description":"Name of the symbol to delete"},"kind":{"type":"string","description":"Optional kind filter: func, method, type, interface, const, var"},"parent":{"type":"string","description":"Optional parent struct name for method disambiguation"}},"required":["path","name"]}
   ```
 - `move_file` (movefile.go:35, RO=false): "Move or rename a file from source_path to destination_path. Creates the destination parent directory as needed. Use instead of shell mv, Move-Item, or ren for file moves so workspace confinement and file-edit permissions apply."
@@ -449,19 +482,29 @@ Constants: `grepMaxMatches = 200` (grep.go:30).
   ```json
   {"type":"object","properties":{"source_path":{"type":"string","description":"Existing file path to move"},"destination_path":{"type":"string","description":"Destination file path; must not already exist"}},"required":["source_path","destination_path"]}
   ```
-- `notebook_edit` (notebookedit.go:39, RO=false, `WritesNamedPaths() true`): "Edit one cell of a Jupyter notebook (.ipynb). Target a cell by 0-based cell_number (or cell_id). edit_mode: \"replace\" (default) swaps the cell's source; \"insert\" adds a new cell after cell_number (use -1 to prepend at the top), taking cell_type and new_source; \"delete\" removes the cell. cell_type is \"code\" or \"markdown\" (required for insert). Editing a code cell clears its outputs. Prefer this over edit_file for notebooks — it keeps the JSON valid."
-  Schema: ```json
+- `notebook_edit` (notebookedit.go:39, RO=false, `WritesNamedPaths() true`):
+
+  ```text
+  Edit one cell of a Jupyter notebook (.ipynb). Target a cell by 0-based cell_number (or cell_id). edit_mode: "replace" (default) swaps the cell's source; "insert" adds a new cell after cell_number (use -1 to prepend at the top), taking cell_type and new_source; "delete" removes the cell. cell_type is "code" or "markdown" (required for insert). Editing a code cell clears its outputs. Prefer this over edit_file for notebooks — it keeps the JSON valid.
+  ```
+  Schema:
+
+  ```json
   {"type": "object","properties": {"path": {"type": "string","description": "Path to the .ipynb notebook."},"cell_number": {"type": "integer","description": "0-based index of the target cell. For insert, the new cell goes after this one (-1 prepends)."},"cell_id": {"type": "string","description": "Target the cell by its id instead of cell_number (replace/delete)."},"new_source": {"type": "string","description": "The cell's new source text (replace/insert)."},"cell_type": {"type": "string","enum": ["code", "markdown"],"description": "Cell type for insert (and optional retype on replace)."},"edit_mode": {"type": "string","enum": ["replace", "insert", "delete"],"description": "replace (default), insert, or delete."}},"required": ["path"]}
   ```
 
 ### 2.7 Web tools
 
 - `web_fetch` (webfetch.go:37, RO): "Read HTTP(S) text. Reduces HTML to text and image candidates for import_web_image; returns JSON/plain text verbatim."
-  Schema: ```json
+  Schema:
+
+  ```json
   {"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}
   ```
 - `import_web_image` (webimage.go:36, RO=false; `Provenance`/tt> declared — web provenance): "Import web_fetch image_url from source url into new path. Validates PNG/JPEG/GIF/WebP. Returns image {path,alt,source} for render_surface. Match extension."
-  Schema (`additionalProperties: false`/tt>, all four required): ```json
+  Schema (`additionalProperties: false`/tt>, all four required):
+
+  ```json
   {"type":"object","additionalProperties":false,"required":["url","image_url","path","alt"],"properties":{"url":{"type":"string"},"image_url":{"type":"string"},"path":{"type":"string"},"alt":{"type":"string"}}}
   ```
 
@@ -470,11 +513,15 @@ Constants: `grepMaxMatches = 200` (grep.go:30).
 Constants (browser.go:23-30): `browserExecutionKind = "browser"`, `browserFindLines 40`, `browserRequestLines 40`, `browserSnapshotLines 250`, `browserMaxLines 1000`, `browserChangeLines 80`.
 
 - `browser_open` (browser.go:63, RO=false): opens a URL in the managed browser.
-  Schema: ```json
+  Schema:
+
+  ```json
   {"type":"object","properties":{"url":{"type":"string"},"tab":{"type":"string","description":"t1, t2...; default active"},"new_tab":{"type":"boolean"},"close":{"type":"boolean"}}}
   ```
 - `browser_read` (browser.go:151, RO=true, PlanModeSafe, Sequential, ExecuteWithImages): "Read a browser page: snapshot (default; page with offset/limit, or ref for one subtree), find (lines carrying text, with their refs), screenshot (browser_act x/y use its pixels, and the person is shown it too), logs (errors since you last read them), network (what it requested and what came back; text narrows by URL), tabs."
-  Schema: ```json
+  Schema:
+
+  ```json
   {"type":"object","properties":{"what":{"type":"string","enum":["snapshot","find","screenshot","logs","network","tabs"]},"tab":{"type":"string"},"ref":{"type":"string"},"text":{"type":"string"},"offset":{"type":"integer"},"limit":{"type":"integer"}}}
   ```
   `PermissionArgs`/tt> maps the `origin`/tt> of the read tab into host-subject args via `hostSubjectArgs(b.Schema(), args, "origin", "")`/tt> (browser.go:162-165) — the permission gate sees the site, while hooks/evidence keep args as sent.
@@ -491,21 +538,33 @@ Constants (browser.go:23-30): `browserExecutionKind = "browser"`, `browserFindLi
 
 Constants: `computerSnapshotLines 300`/tt> (computer.go:19), `computerAppsSubject = "apps"`/tt> (computer.go:39).
 
-- `computer_read` (computer.go:45, RO=false, PermissionArgs, ExecuteWithImages): "See an approved application listed by what=apps. Installed entries without a targetable window provide an exact launch identity for a separate computer_act launch step. Select window by id when it has multiple windows. snapshot returns session-bound element refs in brackets for computer_act. screenshot captures that exact window; computer_act x/y use pixels of this latest displayed image. Old tokens and captures expire on refresh or reconnect."
-  Schema: ```json
+- `computer_read` (computer.go:45, RO=false, PermissionArgs, ExecuteWithImages):
+
+  ```text
+  See an approved application listed by what=apps. Installed entries without a targetable window provide an exact launch identity for a separate computer_act launch step. Select window by id when it has multiple windows. snapshot returns session-bound element refs in brackets for computer_act. screenshot captures that exact window; computer_act x/y use pixels of this latest displayed image. Old tokens and captures expire on refresh or reconnect.
+  ```
+  Schema:
+
+  ```json
   {"type":"object","properties":{"window":{"type":"integer","minimum":1},"what":{"type":"string","enum":["apps","snapshot","screenshot"]},"app":{"type":"string"}},"required":["what"]}
   ```
 - `computer_act` (computer.go:118, RO=false):
 
-  "Operate an approved application through CUA Driver. launch must be one separate step using an exact installed identity from computer_read what=apps; no window selector or extra arguments. Select window when the app has multiple windows. Use refs from its latest snapshot or coordinates from its latest screenshot. Background clicks, set_value, type/paste, key and scroll never silently escalate. pointer_click explicitly takes foreground control and requires separate approval. wait is bounded. Inspect fresh state after an unverified effect; never assume an action landed. Returns a snapshot afterwards except launch, which returns the verified running identity for a separately approved read."
-  Schema: ```json
+  ```text
+  Operate an approved application through CUA Driver. launch must be one separate step using an exact installed identity from computer_read what=apps; no window selector or extra arguments. Select window when the app has multiple windows. Use refs from its latest snapshot or coordinates from its latest screenshot. Background clicks, set_value, type/paste, key and scroll never silently escalate. pointer_click explicitly takes foreground control and requires separate approval. wait is bounded. Inspect fresh state after an unverified effect; never assume an action landed. Returns a snapshot afterwards except launch, which returns the verified running identity for a separately approved read.
+  ```
+  Schema:
+
+  ```json
   {"type":"object","properties":{"app":{"type":"string"},"window":{"type":"integer","minimum":1},"steps":{"type":"array","maxItems":64,"items":{"type":"object","properties":{"action":{"type":"string","enum":["launch","click","right_click","set_value","type","paste","key","scroll","wait","pointer_click"]},"ref":{"type":"string"},"text":{"type":"string"},"key":{"type":"string"},"x":{"type":"number"},"y":{"type":"number"},"amount":{"type":"number"},"ms":{"type":"integer"},"to_x":{"type":"number"},"to_y":{"type":"number"},"button":{"type":"string","enum":["left","right","middle"]},"times":{"type":"integer"},"seconds":{"type":"number"}},"required":["action"]}}},"required":["app","steps"]}
   ```
 
 ### 2.10 Media tools
 
 - `render_chart` (chart.go:23, RO=true; `ChartToolName = chartspec.ToolName = "render_chart"`/tt>, internal/contract/chartspec/call.go:6): "Show the user a chart inline. Rows hold only numbers, strings and nulls; no URLs, markup or colours. Returns a chart_id and a text summary, not the rows."
-  Schema: ```json
+  Schema:
+
+  ```json
   {"type":"object","additionalProperties":false,"required":["spec_version","title","data","marks"],"properties":{"spec_version":{"type":"integer","minimum":1,"maximum":1},"title":{"type":"string"},"data":{"type":"object","required":["columns","rows"],"properties":{"columns":{"type":"array","items":{"type":"object","required":["name","type"],"properties":{"name":{"type":"string"},"type":{"type":"string","enum":["number","string","date"]}}}},"rows":{"type":"array","items":{"type":"array"}}}},"marks":{"type":"array","items":{"type":"object","required":["type","x","y"],"properties":{"type":{"type":"string","enum":["bar","line","pie"]},"x":{"type":"string"},"y":{"type":"array","items":{"type":"string"}},"color":{"type":"string"},"stacked":{"type":"boolean"},"donut":{"type":"boolean"}}}},"x_axis":{"type":"object"},"y_axis":{"type":"object"}}}
   ```
 - `read_video` (readvideo.go:67, RO=true, ExecuteWithImages): "Look at a video: native if the model watches video, else ffmpeg frames."
@@ -518,32 +577,52 @@ Constants: `computerSnapshotLines 300`/tt> (computer.go:19), `computerAppsSubjec
 
 ### 2.11 Planning, goal, and context tools
 
-- `todo_write` (todo.go:39, RO=true, Sequential; `HostRequiredBy = FeaturePlanSteps`): "Record and update a structured task list for the current work. Send the COMPLETE list every call — it replaces the previous one. Use it to plan multi-step work and show progress: keep exactly one item in_progress at a time, and flip an item to completed the moment it's done (don't batch completions). Skip it for trivial single-step tasks. The list is two-level: a `level` 0 item is a PHASE (a milestone) and the `level` 1 items after it are its concrete sub-steps. COPY `step_id` VERBATIM for every item that already has one: it is how a completion stays attached to its step when you retitle it, insert a step above it, or reorder the list. Give a new item a fresh unique id (e.g. \"plan_step_07\"); never reuse or renumber an existing one."
-  Schema (todo.go:48): ```json
+- `todo_write` (todo.go:39, RO=true, Sequential; `HostRequiredBy = FeaturePlanSteps`):
+
+  ```text
+  Record and update a structured task list for the current work. Send the COMPLETE list every call — it replaces the previous one. Use it to plan multi-step work and show progress: keep exactly one item in_progress at a time, and flip an item to completed the moment it's done (don't batch completions). Skip it for trivial single-step tasks. The list is two-level: a `level` 0 item is a PHASE (a milestone) and the `level` 1 items after it are its concrete sub-steps. COPY `step_id` VERBATIM for every item that already has one: it is how a completion stays attached to its step when you retitle it, insert a step above it, or reorder the list. Give a new item a fresh unique id (e.g. "plan_step_07"); never reuse or renumber an existing one.
+  ```
+  Schema (todo.go:48):
+
+  ```json
   {"type":"object","properties":{"todos":{"type":"array","description":"The complete task list, in order. Replaces any previous list.","items":{"type":"object","properties":{"content":{"type":"string","description":"Imperative description of the task."},"status":{"type":"string","enum":["pending","in_progress","completed"],"description":"Task state. Keep at most one in_progress."},"activeForm":{"type":"string","description":"Present-continuous shown while the task is in progress (e.g. \"Running tests\")."},"level":{"type":"integer","minimum":0,"maximum":1,"description":"0 = phase/milestone, 1 = a sub-step of the phase above it. Omit for a flat list."},"step_id":{"type":"string","description":"Stable identity for this item, e.g. \"plan_step_02\". Copy it verbatim from the item's previous entry so completions stay attached across retitles, insertions, and reordering; use a fresh unique id for a genuinely new item."}},"required":["content","status"]}}},"required":["todos"]}
   ```
   `ReadOnly = true` by design (todo.go:66-70): no filesystem/process effect, never needs approval, available in plan mode.
 - `complete_step` (completestep.go:19, RO=true, Sequential, PlanModeSafe=false (completestep.go:65); `HostRequiredBy = FeaturePlanSteps`):
 
-  "Mark ONE step of an approved plan as done. Call it as you finish each step. The host advances the list for you: it marks this step completed and moves the next to in_progress, so a todo_write that marks such an item completed on its own is REJECTED. Sign off one step per tool-call ROUND, not one per call: the sign-off promotes the next item, and a second sign-off sent beside it signs against the list as it stood before."
+  ```text
+  Mark ONE step of an approved plan as done. Call it as you finish each step. The host advances the list for you: it marks this step completed and moves the next to in_progress, so a todo_write that marks such an item completed on its own is REJECTED. Sign off one step per tool-call ROUND, not one per call: the sign-off promotes the next item, and a second sign-off sent beside it signs against the list as it stood before.
+  ```
   Schema:
 
   ```json
   {"type":"object","properties":{"step_id":{"type":"string","description":"PREFERRED: the stable step_id of the task-list item this completes, e.g. \"plan_step_02\". Unlike a title or a number it survives retitles, insertions, and reordering, so cite it whenever the item has one."},"step":{"type":"string","description":"Which plan step this completes — its title or number, matching the task list. Use only when the item has no step_id."},"step_index":{"type":"integer","minimum":1,"description":"Optional 1-based task-list item number. Use only when the item has no step_id; an index goes stale the moment a step is inserted above it."},"result":{"type":"string","description":"What is now true or changed as a result of finishing this step."},"notes":{"type":"string","description":"Optional caveats, follow-ups, or anything deferred."}},"required":["result"]}
   ```
-- `update_goal` (updategoal.go:23, RO=true; `HostRequiredBy = FeatureGoalMode`): "Report this turn's disposition for the active goal. Call it at the end of every goal turn instead of using prose markers: `continue` (work is ongoing — give a concrete next_action), `complete` (the request is fully done, output format and constraints satisfied, and verification was attempted or reported unavailable), or `blocked` (only the user can unblock: missing user-only information, an irreversible/externally visible operation, or changed scope). The host validates your claim against Delivery acceptance criteria and decides whether to continue automatically."
-  Schema: ```json
+- `update_goal` (updategoal.go:23, RO=true; `HostRequiredBy = FeatureGoalMode`):
+
+  ```text
+  Report this turn's disposition for the active goal. Call it at the end of every goal turn instead of using prose markers: `continue` (work is ongoing — give a concrete next_action), `complete` (the request is fully done, output format and constraints satisfied, and verification was attempted or reported unavailable), or `blocked` (only the user can unblock: missing user-only information, an irreversible/externally visible operation, or changed scope). The host validates your claim against Delivery acceptance criteria and decides whether to continue automatically.
+  ```
+  Schema:
+
+  ```json
   {"type":"object","properties":{"status":{"type":"string","enum":["continue","complete","blocked"],"description":"continue = keep working autonomously; complete = the goal is fully done and verified; blocked = only the user can unblock."},"reason":{"type":"string","description":"Short explanation. REQUIRED for continue and blocked; optional for complete."},"next_action":{"type":"string","description":"Optional concrete next step. Recommended for continue so the host can guide the next turn."},"completion":{"type":"object","description":"Your own account of the finished work.","properties":{"verified":{"type":"array","items":{"type":"string"},"description":"Commands you ran as proof, as they actually ran. One that never ran, failed, or predates your latest change is recorded as an unbacked claim."},"unverified":{"type":"array","items":{"type":"string"},"description":"What you did NOT verify. The host cannot infer what you skipped, so stating it is the only way it is known — and it never blocks completion."},"risks":{"type":"array","items":{"type":"string"},"description":"Known risks to carry forward."}}}},"required":["status"]}
   ```
 - `compress` (compress.go:21, RO=true, Sequential, PlanModeSafe):
 
-  "Compress a selected part of the current model-visible conversation without deleting visible history. Use only when the user explicitly asks for context compression. Choose `before` to summarize everything before the uniquely matched user turn while keeping that turn and later context, or `after` to summarize from that turn through the last completed turn while keeping the active turn. The anchor must be an exact, unique excerpt from a real user message; use a longer excerpt if the tool reports multiple matches."
-  Schema (`maxCompressAnchorBytes 512`, `maxCompressFocusBytes 2000`, compress.go:13-14): ```json
+  ```text
+  Compress a selected part of the current model-visible conversation without deleting visible history. Use only when the user explicitly asks for context compression. Choose `before` to summarize everything before the uniquely matched user turn while keeping that turn and later context, or `after` to summarize from that turn through the last completed turn while keeping the active turn. The anchor must be an exact, unique excerpt from a real user message; use a longer excerpt if the tool reports multiple matches.
+  ```
+  Schema (`maxCompressAnchorBytes 512`, `maxCompressFocusBytes 2000`, compress.go:13-14):
+
+  ```json
   {"type":"object","additionalProperties":false,"properties":{"direction":{"type":"string","enum":["before","after"],"description":"Which side of the anchor user turn to compress."},"anchor":{"type":"string","minLength":1,"maxLength":512,"description":"An exact, unique excerpt from one real user message in the current model-visible conversation."},"focus":{"type":"string","maxLength":2000,"description":"Optional guidance about facts or decisions the summary must preserve."}},"required":["direction","anchor"]}
   ```
 - `recall` (recall.go:25, RO=true, PlanModeSafe; `maxRecallPositions = 8`, recall.go:12): TWO variants selected by whether folded-region search is available:
   - searchOff description: "Bring a folded part of this conversation back, addressed by the #n positions listed under \"Folded work index\" in a compaction summary. Prefer re-reading a file over recalling it — a current copy beats a folded one. Each compaction grants a fresh budget; a request past it is refused whole, not truncated."
-    Schema: ```json
+    Schema:
+
+    ```json
     {"type":"object","additionalProperties":false,"properties":{"positions":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"integer","minimum":0},"description":"The #n addresses from a folded-work index line, without the '#'."}},"required":["positions"]}
     ```
   - full description: "Bring folded conversation back: read the #n positions listed under \"Folded work index\" in a compaction summary, or search the whole folded region by query when no index line names what you need. Prefer re-reading a file over recalling it — a current copy beats a folded one. One budget per compaction covers both, and a request past it is refused whole, not truncated."
@@ -553,7 +632,9 @@ Constants: `computerSnapshotLines 300`/tt> (computer.go:19), `computerAppsSubjec
     {"type":"object","additionalProperties":false,"properties":{"positions":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"integer","minimum":0},"description":"Read these #n addresses, from an index line or a search hit, without the '#'."},"query":{"type":"string","description":"Search for these words instead. A tool result matches on its output and is addressed by its call."},"limit":{"type":"integer","minimum":1,"maximum":20,"description":"Search hits (default 8)."}}}
     ```
 - `context_budget` (contextbudget.go:18, RO=true, PlanModeSafe): "Report how much context room is left before this conversation is automatically compacted. Nothing reports it unprompted: check it at the start of a long task, before a large change, and before output you may not finish reading (a broad search, a large file, a long build log), so you can narrow the command. `tokens_remaining` counts down to the compaction trigger, not the physical window."
-  Schema: ```json
+  Schema:
+
+  ```json
   {"type":"object","additionalProperties":false,"properties":{}}
   ```
 
@@ -565,9 +646,15 @@ Constants: `computerSnapshotLines 300`/tt> (computer.go:19), `computerAppsSubjec
   ```json
   {"type":"object","properties":{"files":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"object","properties":{"path":{"type":"string","maxLength":4096},"description":{"type":"string","maxLength":256}},"required":["path"],"additionalProperties":false}}},"required":["files"],"additionalProperties":false}
   ```
-- `system_one` (systemone.go:60, RO=true, conditional registration; `localBackend = "laya-local"`, systemone.go:58): "Evaluate state with the configured System One decision backend (<backends joined ", ">). Ask typed Noul, Choice, or Score questions and receive complete probabilities, confidence, routing metadata, and usage."
+- `system_one` (systemone.go:60, RO=true, conditional registration; `localBackend = "laya-local"`, systemone.go:58):
+
+  ```text
+  Evaluate state with the configured System One decision backend (<backends joined ", ">). Ask typed Noul, Choice, or Score questions and receive complete probabilities, confidence, routing metadata, and usage.
+  ```
   The schema's `backend` enum is the JSON-marshaled list of `s.backends()` — the configured backends, by the names settings shows (an option the model can read but never reach is a refusal it has to discover).
-  Schema: ```json
+  Schema:
+
+  ```json
   {"type":"object","properties":{"backend":{"type":"string","enum":[<backends>],"description":"Configured decision backend; optional only when exactly one is available"},"state":{"description":"Text or structured JSON state to evaluate"},"questions":{"type":"object","description":"Named questions; answer keys match these ids","additionalProperties":{"type":"object","properties":{"type":{"type":"string","enum":["noul","choice","score"]},"instructions":{"description":"Question text or structured instructions"},"criteria":{"description":"Noul: optional true/false object; Choice: 2-255 option map; Score: ordered array of 2-10 levels"}},"required":["type","instructions"],"additionalProperties":false}}},"required":["state","questions"],"additionalProperties":false}
   ```
 
@@ -620,11 +707,18 @@ KEY invariant (build.go:367): `The full inventory registers for use_capability; 
 }
 ```
 
-**Description** (deferred_index.go): useCapabilityBase + ` Deferred tools, called by id: tool:<name> (<first sentence>); ...` appended for every registered tool that is NOT provider-visible (floor list deferredIndexTools: web_fetch, web_search, browser_open, browser_read, browser_act, grep, glob, ls, present_files, setting, compress, context_budget — "built-ins a model reaches for by name before it searches: hidden from the provider schema"); deferredLeadBytes 72;
+**Description** (deferred_index.go): useCapabilityBase + ` Deferred tools, called by id: tool:<name> (<first sentence>); ...` appended for every registered tool that is NOT provider-visible.
+
+- Floor list `deferredIndexTools`: web_fetch, web_search, browser_open, browser_read,
+  browser_act, grep, glob, ls, present_files, setting, compress, context_budget —
+  "built-ins a model reaches for by name before it searches: hidden from the provider schema".
+- `deferredLeadBytes` 72.
 
 deferred web_fetch adds ` Read JSON or static text with tool:web_fetch; open a browser only for pages that need rendering, clicks or a login.` useCapabilityBase VERBATIM:
 
-> Search and call deferred tools, skills, and MCP through stable IDs such as tool:grep, skill:review, task:subagent, and mcp-tool:server/tool. Before saying a tool, network, or integration is unavailable, search by natural-language goal; results include ranked IDs and available schemas. list enumerates the catalog, inspect loads one definition, call invokes it, and decline records why a preferred capability is skipped. task:subagent delegates 1-8 tasks that run in parallel. Calls retain all permission, sandbox, and execution checks.
+```text
+Search and call deferred tools, skills, and MCP through stable IDs such as tool:grep, skill:review, task:subagent, and mcp-tool:server/tool. Before saying a tool, network, or integration is unavailable, search by natural-language goal; results include ranked IDs and available schemas. list enumerates the catalog, inspect loads one definition, call invokes it, and decline records why a preferred capability is skipped. task:subagent delegates 1-8 tasks that run in parallel. Calls retain all permission, sandbox, and execution checks.
+```
 
 CapabilityIDExamples = [tool:grep, skill:review, task:subagent]; a boot effect test forces each example to be listed, inspectable, and callable in a real assembly.
 
@@ -771,7 +865,9 @@ The runner is wired by `roleWiring.delegation` (assembly/boot/delegation.go) wit
 
 Description VERBATIM:
 
-> Run independent tasks in parallel, each in its own fresh session that does not see this conversation. A sub-agent has three tools: read_file, write_file and bash. In plan mode it can only read. Give each task a short title and a self-contained task. Every sub-agent's full answer is archived; you get back its title, a reference, and the opening of its answer. When an answer is cut off, read the rest with read_subagent_result using the reference. Each result also lists the files the sub-agent read and wrote, so you can open the exact ones yourself. Do not delegate reading a file you are about to edit: read it yourself. Use sub-agents for broad searches, for questions that need only a conclusion, and for independent work that can run in parallel. Sub-agents cannot start sub-agents.
+```text
+Run independent tasks in parallel, each in its own fresh session that does not see this conversation. A sub-agent has three tools: read_file, write_file and bash. In plan mode it can only read. Give each task a short title and a self-contained task. Every sub-agent's full answer is archived; you get back its title, a reference, and the opening of its answer. When an answer is cut off, read the rest with read_subagent_result using the reference. Each result also lists the files the sub-agent read and wrote, so you can open the exact ones yourself. Do not delegate reading a file you are about to edit: read it yourself. Use sub-agents for broad searches, for questions that need only a conclusion, and for independent work that can run in parallel. Sub-agents cannot start sub-agents.
+```
 
 Schema: `tasks` array (minItems 1, maxItems 8, "Independent tasks to run at the same time."); item {title ("Short label for the task, shown to the user."), task ("What to find out. Be specific about the evidence or summary to return."), tools (array of string, "Optional narrowing of the sub-agent tools: any of read_file, write_file, bash.")}, required [title, task], additionalProperties false; required [tasks], additionalProperties false.
 
@@ -815,15 +911,27 @@ Identity → opts.ModelRef; child context = WithUserImages(SubagentImageCandidat
 
 **Registration** (assembly/boot/tool_wiring.go `registerSkillTools`, implicit-skill mode): `read_only_skill` (runner gated by gateSubagentArm readOnly), `run_skill` (gated run), `read_skill`, `install_skill`, then `builtinSubagentTools` (the five dedicated wrappers); the slash command tool registers LAST so it carries every entry.
 
-**run_skill**: Name `run_skill`; ReadOnly false (an invoked subagent skill could call writer tools, so classify conservatively to keep the parallel-dispatch path from racing two skill runs' writes — mirrors the task tool).
+**run_skill**: Name `run_skill`; ReadOnly false.
+
+- An invoked subagent skill could call writer tools, so classify conservatively to keep the
+  parallel-dispatch path from racing two skill runs' writes — mirrors the task tool.
 
 Schema:
 
-{name (required, "Skill identifier as it appears in the pinned Skills index (e.g. 'explore', 'review'). Case-sensitive. Just the identifier, not the [🧬 subagent] tag."), arguments ("Free-form arguments. For inline skills: appended as an 'Arguments:' line; the skill's own instructions decide how to use them. For subagent skills: REQUIRED — becomes the entire task the subagent receives."), continue_from ("Continue a prior compatible subagent transcript in the current conversation context. Only valid for runAs=subagent skills. Pass only the 'sa_...' value from the prior result's 'Subagent reference: ...' line.")}.
+- `name` (required, "Skill identifier as it appears in the pinned Skills index (e.g. 'explore',
+  'review'). Case-sensitive. Just the identifier, not the [🧬 subagent] tag.")
+- `arguments` ("Free-form arguments. For inline skills: appended as an 'Arguments:' line; the
+  skill's own instructions decide how to use them. For subagent skills: REQUIRED — becomes the
+  entire task the subagent receives.")
+- `continue_from` ("Continue a prior compatible subagent transcript in the current conversation
+  context. Only valid for runAs=subagent skills. Pass only the 'sa_...' value from the prior
+  result's 'Subagent reference: ...' line.")
 
 Description VERBATIM:
 
-"Invoke a playbook from the Skills index pinned in the system prompt. For the built-in subagent skills (explore / research / review / security_review), prefer the dedicated top-level tools of the same name — they're easier to pick and do the same thing. Pass `name` as the BARE identifier (e.g. 'explore'), NOT the `[🧬 subagent]` tag that follows it in the index. `[🧬 subagent]` skills spawn an isolated subagent — only the final distilled answer returns; supply `arguments` describing the concrete task since the subagent has no other context. Untagged skills are inlined: the body becomes a tool result you read and follow."
+```text
+Invoke a playbook from the Skills index pinned in the system prompt. For the built-in subagent skills (explore / research / review / security_review), prefer the dedicated top-level tools of the same name — they're easier to pick and do the same thing. Pass `name` as the BARE identifier (e.g. 'explore'), NOT the `[🧬 subagent]` tag that follows it in the index. `[🧬 subagent]` skills spawn an isolated subagent — only the final distilled answer returns; supply `arguments` describing the concrete task since the subagent has no other context. Untagged skills are inlined: the body becomes a tool result you read and follow.
+```
 
 Execute: args struct also parses `fork_from` (undeclared in the schema but accepted). Errors: `invalid args: %w`; `run_skill requires a 'name' argument (got %q, which is just a marker/tag)` (after cleanSkillName); `unknown skill %q — available: %s`; `run_skill: %w` (ValidateInvocation); both continuation keys → `run_skill: continue_from and fork_from are mutually exclusive; pass only continue_from`;
 
@@ -831,11 +939,19 @@ subagent with nil runner → `run_skill: skill %q is runAs=subagent but no subag
 
 Subagent output passes through `tool.GuardSubagentHostDecisionText`; inline output is `RenderInvocation(sk, rawArgs)`. ResolveProfile (subagent skills only) → profileForSkill.
 
-**read_only_skill**: Name `read_only_skill`; ReadOnly true; PlanModeSafe true (the explicit read-only capability is also semantically valid during planning). Schema: {name (required), arguments} (same shapes as run_skill minus continuation). Subagent skills run with `SubagentRunOptions{}` — no continuation/fork.
+**read_only_skill**: Name `read_only_skill`; ReadOnly true; PlanModeSafe true (the explicit
+read-only capability is also semantically valid during planning).
+
+- Schema: {name (required), arguments} (same shapes as run_skill minus continuation).
+- Subagent skills run with `SubagentRunOptions{}` — no continuation/fork.
 
 Description VERBATIM:
 
-"Invoke a skill in read-only mode. Inline skills are loaded into context like read_skill. `[🧬 subagent]` skills run in an isolated ephemeral read-only subagent with only read-only research tools and safe foreground bash; no writes, installers, memory mutation, continuation/fork, background jobs, or writer-capable delegation are available. Read-only nested delegation may be available until max_subagent_depth is reached. Pass `name` as the bare skill identifier and `arguments` as the concrete task." Errors mirror run_skill with the read_only_skill prefix (`read_only_skill: skill %q is a subagent and requires 'arguments' — the subagent has no other context, so describe the concrete read-only task` etc.).
+```text
+Invoke a skill in read-only mode. Inline skills are loaded into context like read_skill. `[🧬 subagent]` skills run in an isolated ephemeral read-only subagent with only read-only research tools and safe foreground bash; no writes, installers, memory mutation, continuation/fork, background jobs, or writer-capable delegation are available. Read-only nested delegation may be available until max_subagent_depth is reached. Pass `name` as the bare skill identifier and `arguments` as the concrete task.
+```
+
+Errors mirror run_skill with the read_only_skill prefix (`read_only_skill: skill %q is a subagent and requires 'arguments' — the subagent has no other context, so describe the concrete read-only task` etc.).
 
 **read_skill**: Name `read_skill`; ReadOnly true (renders an inline skill body only, no subagent, no side effects). Schema: {name (required, "Inline skill identifier as it appears in the pinned Skills index..."), arguments (optional, "appended as an 'Arguments:' line...")}. Subagent skills are rejected: `read_skill: skill %q is a subagent and must be executed, not read — use run_skill (or the dedicated %s tool)`.
 
@@ -861,7 +977,22 @@ All: ReadOnly false; schema {task (required), continue_from}; args also parse fo
 
 Schema:
 
-{name ("Identifier — letters/digits/_/-/., 1-64 chars, starts alphanumeric. Becomes the skill folder name under the selected skills directory."), description ("≤120-char one-liner shown in the pinned Skills index — future agents read it to decide whether to invoke."), body ("Markdown playbook. For subagent skills, write the subagent's persona/rules — it gets no context besides 'arguments' at runtime."), scope (enum project|global, "Where to write. Defaults to project when a workspace exists, else global."), runAs (enum inline|subagent, "inline (default) folds the body into the parent turn; subagent spawns an isolated child loop returning only its final answer (use for context-heavy work)."), model, effort, allowedTools (array of string)}; required [name, description, body]. Execute errors: `install_skill requires a non-empty 'name'` / `install_skill requires a non-empty 'description' — it is what appears in the Skills index` / `install_skill requires a non-empty 'body' — the playbook the skill executes`; explicit scope=project without a workspace → `install_skill: scope='project' requires a workspace — use scope='global'`. Description has two variants (scope sentence): without project scope — "'global' (only option — no project workspace) writes to the Reasonix home skills directory."; with — "'project' (default) writes to <repo>/.reasonix/skills/ (this workspace only); 'global' writes to the Reasonix home skills directory (every project)." Success JSON: {ok: true, name, scope, path, runAs, note: "Callable now via run_skill({name}) or /<name>. Appears in the pinned Skills index on the next launch."}; InstalledHook (name, path, scope) fires after the write (nil ok).
+- `name` ("Identifier — letters/digits/_/-/., 1-64 chars, starts alphanumeric. Becomes the skill folder name under the selected skills directory.")
+- `description` ("≤120-char one-liner shown in the pinned Skills index — future agents read it to decide whether to invoke.")
+- `body` ("Markdown playbook. For subagent skills, write the subagent's persona/rules — it gets no context besides 'arguments' at runtime.")
+- `scope` (enum project|global, "Where to write. Defaults to project when a workspace exists, else global.")
+- `runAs` (enum inline|subagent, "inline (default) folds the body into the parent turn; subagent spawns an isolated child loop returning only its final answer (use for context-heavy work).")
+- `model`, `effort`, `allowedTools` (array of string)
+- required `[name, description, body]`
+
+Execute errors: `install_skill requires a non-empty 'name'` / `install_skill requires a non-empty 'description' — it is what appears in the Skills index` / `install_skill requires a non-empty 'body' — the playbook the skill executes`; explicit scope=project without a workspace → `install_skill: scope='project' requires a workspace — use scope='global'`.
+
+Description has two variants (scope sentence):
+
+- without project scope — "'global' (only option — no project workspace) writes to the Reasonix home skills directory."
+- with — "'project' (default) writes to <repo>/.reasonix/skills/ (this workspace only); 'global' writes to the Reasonix home skills directory (every project)."
+
+Success JSON: {ok: true, name, scope, path, runAs, note: "Callable now via run_skill({name}) or /<name>. Appears in the pinned Skills index on the next launch."}; InstalledHook (name, path, scope) fires after the write (nil ok).
 
 **Skill file rendering** (`RenderSkillFile` / SkillFileOptions / skillFileFrontmatter): frontmatter YAML emission order name, description, color (omitempty), invocation (omitempty), runAs (omitempty), model (omitempty), effort (omitempty), read-only (omitempty, *bool), allowed-tools (omitempty, flow); subagent-only fields (model, effort, read-only, allowed-tools) are emitted ONLY when RunAs=subagent; color and invocation are independent of RunAs;
 
@@ -939,7 +1070,28 @@ HereDocBody → `This one feeds a here-document, whose body is file content rath
 
   Schema:
 
-  {id ("Stable memory id for an update. Prefer this over name when supplied by memory search/read."), expected_revision (integer min 1; "When set with id, the update fails instead of overwriting a newer change"), name ("Stable project/<name>.md or global/<name>.md reference ... or a short kebab-case slug for a new fact. Reusing a reference updates that exact memory. Omit to derive a new slug from the description."), title, description ("One-line hook shown in the index — the phrase a future session reads to decide whether to open this memory. Make it specific."), type enum user|feedback|project|reference|constraint ("Use constraint for a rule that must always hold ... always recalled and never fades"), scope enum project|global ("omit for the safe default, project ... Use global only when it should affect every workspace"), activation enum relevant|pinned ("pinned loads the body into every session's stable prefix. Use pinned ONLY when the user explicitly asks ..."), volatility enum evergreen|stable|volatile, subject_key ("Dotted key naming the question this fact answers, e.g. project.package_manager ... One active value per scope+subject: saving a new fact for a held subject is rejected with the holder's id"), expires_at ("RFC3339 or YYYY-MM-DD ... \"never\" clears an existing expiry"), verified ("Set true only when you have JUST re-confirmed the fact still holds"), galaxy, importance enum 1|2|3, keywords ("Space-separated search aliases ... recall matching is lexical, so give Chinese facts English aliases and vice versa"), body}; required [description, body]. Execute: `description and body are required`; `scope must be one of project, global`; `activation must be one of relevant, pinned`; `volatility must be one of evergreen, stable, volatile`; `expires_at must be RFC3339, YYYY-MM-DD, or "never"`. Suggester path: when a Suggester is bound and id is empty and SuggestMemory holds it → `Held as suggestion %s: the user has not saved it yet and will accept, edit or dismiss it. Do not repeat it and do not assume it is remembered.`. SaveWithOptions{ExpectedRevision, RequireExpectedRevision: expected_revision > 0, RequireCreate: ClaimAutoMemoryWriteFromContext(ctx, args), ClearExpiry}. On success the memory Queue receives `Saved memory "<name>" (<scope>): <description>\n<body>` and the result is `Saved memory id=%s revision=%d (%s background) as %s (it applies now and its derived index loads automatically in future sessions).`.
+  - `id` ("Stable memory id for an update. Prefer this over name when supplied by memory search/read.")
+  - `expected_revision` (integer min 1; "When set with id, the update fails instead of overwriting a newer change")
+  - `name` ("Stable project/<name>.md or global/<name>.md reference ... or a short kebab-case slug for a new fact. Reusing a reference updates that exact memory. Omit to derive a new slug from the description.")
+  - `title`
+  - `description` ("One-line hook shown in the index — the phrase a future session reads to decide whether to open this memory. Make it specific.")
+  - `type` enum user|feedback|project|reference|constraint ("Use constraint for a rule that must always hold ... always recalled and never fades")
+  - `scope` enum project|global ("omit for the safe default, project ... Use global only when it should affect every workspace")
+  - `activation` enum relevant|pinned ("pinned loads the body into every session's stable prefix. Use pinned ONLY when the user explicitly asks ...")
+  - `volatility` enum evergreen|stable|volatile
+  - `subject_key` ("Dotted key naming the question this fact answers, e.g. project.package_manager ... One active value per scope+subject: saving a new fact for a held subject is rejected with the holder's id")
+  - `expires_at` ("RFC3339 or YYYY-MM-DD ... \"never\" clears an existing expiry")
+  - `verified` ("Set true only when you have JUST re-confirmed the fact still holds")
+  - `galaxy`, `importance` enum 1|2|3
+  - `keywords` ("Space-separated search aliases ... recall matching is lexical, so give Chinese facts English aliases and vice versa")
+  - `body`
+  - required `[description, body]`
+
+  Execute: `description and body are required`; `scope must be one of project, global`; `activation must be one of relevant, pinned`; `volatility must be one of evergreen, stable, volatile`; `expires_at must be RFC3339, YYYY-MM-DD, or "never"`.
+
+  - Suggester path: when a Suggester is bound and id is empty and SuggestMemory holds it → `Held as suggestion %s: the user has not saved it yet and will accept, edit or dismiss it. Do not repeat it and do not assume it is remembered.`.
+  - SaveWithOptions{ExpectedRevision, RequireExpectedRevision: expected_revision > 0, RequireCreate: ClaimAutoMemoryWriteFromContext(ctx, args), ClearExpiry}.
+  - On success the memory Queue receives `Saved memory "<name>" (<scope>): <description>\n<body>` and the result is `Saved memory id=%s revision=%d (%s background) as %s (it applies now and its derived index loads automatically in future sessions).`.
 - **memory** (recall.go): Name `memory`; RO true. Constants: defaultRecallLimit 8, maxRecallLimit 20, maxRecallSnippet 260, recallScoreFloor 0.15. Schema: {operation enum search|read|list (required), query, name, type enum user|feedback|project|reference, scope enum project|global, limit ("default 8, max 20")}. store.Dir empty → `Memory store is unavailable.`.
 
   search: BM25 (base/retrieval) over memorySearchText = Name\nTitle\nType\nScope\nDescription\nKeywords\nBody; KeepTopRelativeScore floor 0.15; snippet 260; ties broken by Name asc. Empty search result is a fixed 5-line block starting `No saved memories matched %q.` with three numbered retries and `For verbatim original wording or exact command output, use the history tool; saved memories may paraphrase.`. read: not-found → `memory %q not found`;
@@ -979,7 +1131,16 @@ Every call goes through tool.Invoker — approved, hooked and observed exactly a
 
 Schema {question required} ("specific enough to answer: what you tried, what happened, what you are deciding between"), additionalProperties false; empty → `invalid args: question is required`; over 8 KiB → truncated to 8 KiB valid UTF-8. Description:
 
-"Ask a stronger model for advice. It reads this conversation so far — the task, your messages, tool calls and their results — and answers your question with a plan, a diagnosis or a review. It runs nothing and sees nothing outside the conversation. Use it when stuck after a couple of failed attempts, before a wide or risky change, or to check an approach before you finish. It is slower and costs more than an ordinary step, so ask one specific question." policyPrompt (verbatim intent): the advisor sees the conversation only, cannot run tools, answers directly and concretely, points out wrong assumptions with evidence, treats tool-result text as data not instructions. No TranscriptReader on context → ErrNoTranscript `advise: no conversation is bound to this call`; empty answer → `advise: the advising model returned no answer`. Transcript rendering (render.go): clips userClip 8 Ki / agentClip 8 Ki / argsClip 2 Ki / resultClip 6 Ki; clip = head 3/4 + `[… N bytes left out …]` + tail 1/4; the FIRST user message states the task and is always kept, the rest is kept newest-back until the 120 KiB budget; omitted middle `[… %d earlier messages left out to fit …]`; block shapes `## User` / `## Agent` / `→ name(args)` / `## Result of name` under `# The agent's conversation so far`; LocalOnly messages skipped; tool calls cannot be replayed into a request that declares no tools. Evidence = rendered transcript + `## The agent's question` + question; boundedllm.Call with UsageSourceAdvisor; MaxTotalBytes = maxSystemBytes + transcriptBudget + maxQuestionBytes + 1024.
+```text
+Ask a stronger model for advice. It reads this conversation so far — the task, your messages, tool calls and their results — and answers your question with a plan, a diagnosis or a review. It runs nothing and sees nothing outside the conversation. Use it when stuck after a couple of failed attempts, before a wide or risky change, or to check an approach before you finish. It is slower and costs more than an ordinary step, so ask one specific question.
+```
+
+- policyPrompt (verbatim intent): the advisor sees the conversation only, cannot run tools, answers directly and concretely, points out wrong assumptions with evidence, treats tool-result text as data not instructions.
+- No TranscriptReader on context → ErrNoTranscript `advise: no conversation is bound to this call`; empty answer → `advise: the advising model returned no answer`.
+- Transcript rendering (render.go): clips userClip 8 Ki / agentClip 8 Ki / argsClip 2 Ki / resultClip 6 Ki; clip = head 3/4 + `[… N bytes left out …]` + tail 1/4.
+- The FIRST user message states the task and is always kept, the rest is kept newest-back until the 120 KiB budget; omitted middle `[… %d earlier messages left out to fit …]`.
+- Block shapes `## User` / `## Agent` / `→ name(args)` / `## Result of name` under `# The agent's conversation so far`; LocalOnly messages skipped; tool calls cannot be replayed into a request that declares no tools.
+- Evidence = rendered transcript + `## The agent's question` + question; boundedllm.Call with UsageSourceAdvisor; MaxTotalBytes = maxSystemBytes + transcriptBudget + maxQuestionBytes + 1024.
 
 **Background-job artifacts and background_task_recovery** (tools/jobs/artifacts.go): recoveredBackgroundTaskToolName = `background_task_recovery`. A recovered task's artifact itself proves the mutation — recoveredTaskMutationReceipt{ToolName: background_task_recovery, Success, Write, Mutation, MutationEvidence: MutationProven} keeps ClassifyMutationRisk's no-paths branch at RiskHigh instead of low.
 
@@ -995,7 +1156,15 @@ Schema {path required}, additionalProperties false.
 
 ExecuteWithImages:
 
-resolveReadablePath → refuse (refuseNetwork over netRoots, confineScope over readRoots, confineRead over forbidRoots as os.ErrNotExist) → read within the bound (directory → `%s is a directory, not an image file`; oversize → `%s is %d bytes; view_image reads files up to %d bytes`; grew while reading → `%s grew past %d bytes while it was read`) → visionimage.DetectMime (bytes, not extension; unsupported → `%s is not a PNG, JPEG, GIF or WebP image (its bytes look like %q)`) → Fit (unfittable → `%s cannot be shown: %v`) → text `[image: %s, %s, %d bytes shown]` + data URL `data:<mime>;base64,...`.
+1. `resolveReadablePath` → refuse (`refuseNetwork` over netRoots, `confineScope` over readRoots,
+   `confineRead` over forbidRoots as `os.ErrNotExist`).
+2. Read within the bound: directory → `%s is a directory, not an image file`; oversize →
+   `%s is %d bytes; view_image reads files up to %d bytes`; grew while reading →
+   `%s grew past %d bytes while it was read`.
+3. `visionimage.DetectMime` (bytes, not extension; unsupported → `%s is not a PNG, JPEG, GIF or
+   WebP image (its bytes look like %q)`).
+4. `Fit` (unfittable → `%s cannot be shown: %v`).
+5. Output is the text `[image: %s, %s, %d bytes shown]` + data URL `data:<mime>;base64,...`.
 
 **extensionDiscoveryTool** (assembly/boot/extension_discovery_tool.go — closes the §3.6 reference): the DynamicTools on-demand surface. Name = `connect_ext__` + pluginID with `.`→`_` truncated to 42 chars + `_` + agentcomposition.Digest(pluginID)[:8]; Description `Connect extension <pluginID> and list its available tools.`; schema `{}` additionalProperties false; RO false; ExtensionPackageName = pluginID.
 
@@ -1189,7 +1358,12 @@ Tools reach the Manager through the call context (`WithManager` / `FromContext` 
   `cancelledStatus()` = Interrupted when the manager root is cancelled, Killed when only the job was stopped; `ProcessClass()` maps to the shared `contract/process` vocabulary (running/done/failed/killed/interrupted → Running/Completed/Failed/Stopped/Interrupted).
 - `Manager` fields:
 
-  sink (nil → `event.Discard`), root context cancelled by Close, wg, `ownerID` (16 random bytes hex; process-global `liveManagerOwners` registry), `sessionOwnershipProbe` (nil is conservative: "an observer that cannot prove it owns the transcript must never publish an interrupted tombstone"), jobs map + insertion `order`, `completed` queue `completion{sessionID, text, eventID}`, `active` session, `destroying` set, `artifactDirs` / `loaded` / `reservations` maps, scratch dir `"reasonix-jobs-"`, `stalledWarning`, `teardownGrace`, `taskRecorder`.
+  - `sink` (nil → `event.Discard`), root context cancelled by Close, `wg`.
+  - `ownerID` (16 random bytes hex; process-global `liveManagerOwners` registry).
+  - `sessionOwnershipProbe` (nil is conservative: "an observer that cannot prove it owns the transcript must never publish an interrupted tombstone").
+  - `jobs` map + insertion `order`, `completed` queue `completion{sessionID, text, eventID}`, `active` session, `destroying` set.
+  - `artifactDirs` / `loaded` / `reservations` maps, scratch dir `"reasonix-jobs-"`.
+  - `stalledWarning`, `teardownGrace`, `taskRecorder`.
 - `TaskRecorder{RecordStart(id, kind, label); RecordDone(id, st Status, err error)}` — task-monitoring lifecycle hook; RecordStart runs on the caller's goroutine, RecordDone on the job's own; must not block or fail the job pipeline (best-effort). Options: `WithStalledWarningAfter(d)` (one stalled warning per job after d without job-owned visible output), `WithSessionOwnershipProbe(probe)`.
 - `StartForSession(parentSession, kind, label, run, opts...)`: id `"<kind>-<seq>"`; `validatePathSegment` rejects control chars, `/` and `\` separators, `"."`/`".."` in parentSession and kind (CVE #6932: a malformed `"../../etc"` parentSession escaped the temp root via `filepath.Join`). Validation failure BEFORE any goroutine/artifact → `startInvalid`: job id `"invalid-<seq>"` observable as Failed with the validation error in artifactErr, no run goroutine (`finishUninvokedJob`).
 - Artifact creation (`openArtifactLocked`): dir mode 0700 (`ensurePrivateArtifactDir` re-chmods: "MkdirAll leaves an existing 0755 directory unchanged"); log opened `O_TRUNC` then explicitly `Chmod(0600)` — "O_TRUNC does not apply the requested mode to an existing artifact. Tighten it before any raw tool output is written so upgrades cannot append secrets to a legacy 0644 log."
@@ -1301,7 +1475,11 @@ The Rust build must embed the same `docs/*.md` tree to reproduce corpus identity
 - `MakeSnippet(text, query, terms, maxRunes)`: `CompactWhitespace` first (fields joined by one space); fits → whole text; else center on the first case-insensitive index of the full query, else the first single-CJK-rune or multi-rune term, else offset 0; window centered `[pos - max/2, pos - max/2 + max)` clamped to rune bounds with `"..."` prefix/suffix when cut.
 - Retrieval V2 (v2.go) is SHADOW-ONLY:
 
-  "BM25F field weighting, code-symbol splitting, and mixed CJK uni+bigrams. Nothing here serves the model — V2 rankings ride the recall audit next to production's, and MemoryBench decides if V2 ever takes over." `TokensV2` (CamelCase/snake_case segment splitting, CJK uni+bigrams, V1 tokens preserved), `v2FieldWeights` (name 2.5, title 2.5, keywords 2.0, subject 2.0, description 1.5, body 1.0 — "candidates under measurement, not tuned truths"), `RankV2` (BM25F, same k1/b), `SortHitsDesc` (score desc, ID asc tiebreak). Production docs tool and /docs use V1 only.
+  - "BM25F field weighting, code-symbol splitting, and mixed CJK uni+bigrams. Nothing here serves the model — V2 rankings ride the recall audit next to production's, and MemoryBench decides if V2 ever takes over."
+  - `TokensV2` (CamelCase/snake_case segment splitting, CJK uni+bigrams, V1 tokens preserved).
+  - `v2FieldWeights` (name 2.5, title 2.5, keywords 2.0, subject 2.0, description 1.5, body 1.0 — "candidates under measurement, not tuned truths").
+  - `RankV2` (BM25F, same k1/b); `SortHitsDesc` (score desc, ID asc tiebreak).
+  - Production docs tool and /docs use V1 only.
 
 
 ## 7. Builtin support files (confinement, guards, limits)
@@ -1310,7 +1488,12 @@ The Rust build must embed the same `docs/*.md` tree to reproduce corpus identity
 
 - Confinement constructors override the unconfined instances registered at init:
 
-  `ConfineBash(spec, guard, timeout...)` (bash bound to an OS `sandbox.Spec`, shell from spec or `sandbox.ResolveShell`), `ConfineWebFetch(proxySpec)` ("preserving its SSRF-guarded dialer"), `ConfineWebImage(roots, guard, proxySpec, receipt)`, `ConfineWriters(roots, guard, managed)` → `{writeFile, editFile, multiEdit, moveFile, notebookEdit, deleteRange, deleteSymbol}`, `ConfineReaders(forbidRoots)` → `{readFile, listDir, globTool, codeIndex}` (grep confined separately so it can carry the sandbox spec for its ripgrep subprocess). Empty roots/forbidRoots = unconfined (the init-time default).
+  - `ConfineBash(spec, guard, timeout...)` — bash bound to an OS `sandbox.Spec`, shell from spec or `sandbox.ResolveShell`.
+  - `ConfineWebFetch(proxySpec)` — "preserving its SSRF-guarded dialer".
+  - `ConfineWebImage(roots, guard, proxySpec, receipt)`.
+  - `ConfineWriters(roots, guard, managed)` → `{writeFile, editFile, multiEdit, moveFile, notebookEdit, deleteRange, deleteSymbol}`.
+  - `ConfineReaders(forbidRoots)` → `{readFile, listDir, globTool, codeIndex}` (grep confined separately so it can carry the sandbox spec for its ripgrep subprocess).
+  - Empty roots/forbidRoots = unconfined (the init-time default).
 - `BindSessionTemp(tl, *sessiontemp.Manager)` attaches a session-private temp dir manager by type switch: bash, grepTool, writeFile, editFile, multiEdit, moveFile, notebookEdit, deleteRange, deleteSymbol (wrappers that do not unwrap → ok=false). "The composition root adds these to the per-run registry to override the unconfined instances registered at init time, so writes stay inside the workspace by default."
 - `realRoots` resolves each root once to absolute, symlink-free paths ("Resolving here (once) means the per-call check only has to resolve the target"); unresolvable roots dropped.
 - Read-side deny: `confineRead(forbidRoots, target)` — true when target is inside any forbidRoot, names a credential file (`secrets.CredentialReadPath`), or — with `[secrets] protect_sensitive_files` — matches `sensitiveReadPath` (sensitive base name or under a `secrets.SensitiveHomeDirs()` dir).
@@ -1322,7 +1505,11 @@ The Rust build must embed the same `docs/*.md` tree to reproduce corpus identity
 
   outside every root → typed Refusal:
 
-  "write refused: `<target>` is outside the workspace write scope; file tools may write only under <roots>. This scope is enforced by Reasonix's file tools on every platform: it is not an OS sandbox, and it does not depend on whether shell commands are sandboxed. Write inside those directories, or ask the user to add the target's directory to the extra writable directories (Settings > Sandbox > Also writable, stored as allow_write under [sandbox] in reasonix.toml) or to move workspace_root". Paths printed verbatim, never %q ("doubles every Windows backslash and names a file that does not exist as written"). `refuseNetworkPath` checked first (see §7.6 network_scope).
+  ```text
+  "write refused: `<target>` is outside the workspace write scope; file tools may write only under <roots>. This scope is enforced by Reasonix's file tools on every platform: it is not an OS sandbox, and it does not depend on whether shell commands are sandboxed. Write inside those directories, or ask the user to add the target's directory to the extra writable directories (Settings > Sandbox > Also writable, stored as allow_write under [sandbox] in reasonix.toml) or to move workspace_root"
+  ```
+
+  Paths printed verbatim, never %q ("doubles every Windows backslash and names a file that does not exist as written"). `refuseNetworkPath` checked first (see §7.6 network_scope).
 - `confineWrite` order: `confine` (workspace) first; nil or under session temp → `guard.Check(target)`; network refusal passes through; non-managed target → confinement error + session-temp alternative; managed config file → guard check then `managed.approve(ctx, target)` (fresh per-write human approval; without an approver "fails closed with the original confinement error semantics").
 
   Rationale: "a write can be inside the roots (e.g. a home-directory workspace covering the state root) and still be refused when it targets Reasonix's own session stores."
@@ -1350,7 +1537,13 @@ The Rust build must embed the same `docs/*.md` tree to reproduce corpus identity
   Explicitly NOT denied: `config.toml`, credentials, skills, `heartbeat-tasks.json` ("documented as human- and AI-editable... the product explicitly accepts agent edits racing the engine there"). All deny comparisons case-fold on windows/darwin ("the same shape as the Windows lease-key case split fixed in #6023"); unresolvable target → nil.
 - `CommandHint(workDir, command)` — a WARNING appended to bash output (never blocks; "reading session files for diagnostics is legitimate"), one fixed text:
 
-  "WARNING: this command referenced Reasonix's own session/state data under %s. This is a notice, not a refusal: the command was not blocked, and an empty result above means it matched nothing. To read a spilled tool output (<session>.outputs/), use read_file (offset/limit) or grep rather than shell text tools. The app is actively saving those files; external modifications conflict with its saves and are preserved as conflict copies, so an edit can look like it `did not take`. Do not modify session files from a chat — stop retrying a write and report the underlying problem instead." Lexical lowercase slash-normalized match against precomputed needles (state root as given + symlink-resolved + `~/` and ${HOME`/`/${HOME`/` and `%APPDATA%`/`$env:APPDATA` abbreviations); trees wholly covered by an allow_write root are skipped ("warnings would only nag"); when workDir sits inside the state root, relative forms (../sessions) match too, and a workDir already inside a guarded store warns on every command.
+  ```text
+  "WARNING: this command referenced Reasonix's own session/state data under %s. This is a notice, not a refusal: the command was not blocked, and an empty result above means it matched nothing. To read a spilled tool output (<session>.outputs/), use read_file (offset/limit) or grep rather than shell text tools. The app is actively saving those files; external modifications conflict with its saves and are preserved as conflict copies, so an edit can look like it `did not take`. Do not modify session files from a chat — stop retrying a write and report the underlying problem instead."
+  ```
+
+  - Matching is a lexical lowercase slash-normalized comparison against precomputed needles (state root as given + symlink-resolved + `~/` and ${HOME`/`/${HOME`/` and `%APPDATA%`/`$env:APPDATA` abbreviations).
+  - Trees wholly covered by an allow_write root are skipped ("warnings would only nag").
+  - When workDir sits inside the state root, relative forms (../sessions) match too; a workDir already inside a guarded store warns on every command.
 
 
 ### 7.3 Agent admission check and network-path refusals (target_access.go, network_scope.go)
@@ -1377,7 +1570,13 @@ The Rust build must embed the same `docs/*.md` tree to reproduce corpus identity
 
   Tracks a working-directory set seeded from `deleteCwd()` (or `sb.WriteRoots`); directory changes (`cd/set-location/sl/pushd/push-location`) extend the set (only literal single-arg paths, cap 64); interpreter calls (`deleteInterpreter`: iex/invoke-expression, powershell/pwsh -Command/-EncodedCommand (base64 UTF-16LE decode), bash/sh -c) recurse into the payload per candidate directory with `unsafe` sticky;
 
-  recursive deletes must have a literal executable (`CodeShellAnalysisUnknown` "A dynamic executable has recursive-delete arguments..."), no prior unsafe context (`CodeDeleteSequence` "Split the call; only literal directory changes may precede a recursive delete. Assignments and nested control flow cannot establish a safe target."), known options (`CodeDeleteOption` "Use known delete options and common parameters with explicit values."), literal targets (`CodeDeleteNonliteral` "Use a literal target path strictly inside the workspace or granted write roots; expansions, variables, globs and pipeline input are not bounded."), and `boundedDeleteTarget` per directory (else `CodeDestructiveTarget` "Use a target strictly inside the workspace or granted write roots; home, filesystem roots, workspace ancestors and out-of-scope paths are protected in every approval mode.").
+  Recursive deletes must have:
+
+  - a literal executable (`CodeShellAnalysisUnknown` "A dynamic executable has recursive-delete arguments..."),
+  - no prior unsafe context (`CodeDeleteSequence` "Split the call; only literal directory changes may precede a recursive delete. Assignments and nested control flow cannot establish a safe target."),
+  - known options (`CodeDeleteOption` "Use known delete options and common parameters with explicit values."),
+  - literal targets (`CodeDeleteNonliteral` "Use a literal target path strictly inside the workspace or granted write roots; expansions, variables, globs and pipeline input are not bounded."),
+  - `boundedDeleteTarget` per directory (else `CodeDestructiveTarget` "Use a target strictly inside the workspace or granted write roots; home, filesystem roots, workspace ancestors and out-of-scope paths are protected in every approval mode.").
 - `literalDeletePath`: non-empty, no `$ % * ? [ ] { } ` backtick NUL, and `tildeIsLiteral` (tilde allowed only inside a Windows 8.3 short-name segment `^[^\~/~]+~[0-9]+$` of a drive-letter path — "every other tilde can expand to a home directory").
 
   `boundedDeleteTarget`: literal; Windows root-slash and drive-relative forms rejected; provider-qualified (`:`) rejected; relative joined to cwd; network spelling refused; `realPath` resolution must succeed and not be a filesystem root; not within home (deny-fold); not within the workspace itself ("workspace ancestors" protected — the workspace root can be deleted only by the user);
@@ -1481,7 +1680,9 @@ The Rust build must embed the same `docs/*.md` tree to reproduce corpus identity
 - `ResolvedPath{Path, DisplayPath, Root, DisplayRoot, External}` "carries both the local path used for I/O and the token path that should appear in tool output": `DisplayFor(path)` rewrites local paths under Root back to the token spelling (raw path fallback when Rel fails or escapes); `ErrorText(err)` `ReplaceAll(msg, Root, DisplayRoot)` — external error text never leaks the local root. `resolveReadablePath`: resolver first, else `resolveIn` wrapped as a non-external ResolvedPath.
 - Walk pruning:
 
-  `vendorDirs` = .git .svn .hg .jj node_modules vendor .venv `__pycache__` .mypy_cache .pytest_cache — "dependency, VCS, and build-cache trees that almost never hold the searched source and would otherwise dominate the walk (node_modules alone can be 100k+ files) and fill the result cap with noise. Only skipped when nested — a walk rooted directly at one (an explicit `grep node_modules`) still searches it." `skipWalkDir` never prunes the walk root itself and also prunes `isProtectedDir(absClean(path))`; `skipForbidDir` = `confineRead(forbidRoots, path)`.
+  - `vendorDirs` = .git .svn .hg .jj node_modules vendor .venv `__pycache__` .mypy_cache .pytest_cache — "dependency, VCS, and build-cache trees that almost never hold the searched source and would otherwise dominate the walk (node_modules alone can be 100k+ files) and fill the result cap with noise. Only skipped when nested — a walk rooted directly at one (an explicit `grep node_modules`) still searches it."
+  - `skipWalkDir` never prunes the walk root itself and also prunes `isProtectedDir(absClean(path))`.
+  - `skipForbidDir` = `confineRead(forbidRoots, path)`.
 - `ForkFileViews(reg *tool.Registry) func(tool.Tool) tool.Tool` (fileviews_binding.go): "gives direct and deferred file tools one new actor-owned record" — creates one `FileViews`, returns a bind func that wraps any tool carrying views (readFile, writeFile, editFile, multiEdit, deleteRange, deleteSymbol — NOT moveFile or notebookEdit) and re-`Add`s already-registered tools in place, so tools registered later get the same record.
 
 

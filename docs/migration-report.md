@@ -179,10 +179,14 @@ reviewed: 2026-12-20
 全部 L3 见 `docs/optimization-backlog.md`。拒绝理由一栏：本波次不改 API 形状/错误码/
 schema/配置键——SSE 词汇的 snake/camel 混用、`truncated` 双字段、`err` vs `error`
 键差、404 信封形状、门 cookie-only、配置未知键行为等全部维持 Go 现状（wire 稳定面）。
-本波次裁剪面（后续波次范围，非 L3）：password 鉴权、device 门+hostOnly、events mux、
-wire log/trajectory、sink 包装层（Coalesce/CostQuote/NoticeLedger/MarkEmbeddedDiffs）、
-/tree live 流、provider/tools/agent/safety/ext/platform/tui/acp/cli 全量、host 平台机器、
-config 全键面、cutover（B-017）。
+
+本波次裁剪面（后续波次范围，非 L3）：
+
+- password 鉴权、device 门+hostOnly、events mux
+- wire log/trajectory、sink 包装层（Coalesce/CostQuote/NoticeLedger/MarkEmbeddedDiffs）
+- /tree live 流
+- provider/tools/agent/safety/ext/platform/tui/acp/cli 全量
+- host 平台机器、config 全键面、cutover（B-017）
 
 ## 7. 审查摘要（docs/optimization-review.md）
 

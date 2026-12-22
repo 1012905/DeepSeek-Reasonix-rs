@@ -99,13 +99,15 @@ reviewed: 2026-12-15
   `../../../core/crates/contract/src/eventwire_manifest.json`，断言 TS wire 类型 ↔ Go
   反射 manifest（67 类型，与 Rust `eventwire_parity.rs` 同一权威），与 kernel.ts/HubPort 无关。
 - **试了什么**：从 HEAD 逐字恢复该测试并运行。
-- **被什么挡住**：worktree 的 `wire.ts` 已被重构（vs HEAD 500+/598−）：重命名
-  `ShellExecution→Execution`、`Attachment→StoredAttachment`、`SurfaceTone→ExtensionViewTone`；
-  把 context/lease/surface-rich 类型拆到兄弟文件再 re-export；并删除
-  `CompletionReceipt`/`ReceiptChange`/`ReceiptGap`/`ReceiptVerification`/`RecoveryApproval`/
-  `VideoShown`/`WorkspaceChanged`/`WorkspacePathChange`/`WorkspaceRevision`/`RateSnapshot`/
-  `Valuation`/`Spec`/`SurfaceNode`。manifest 仍声明这些 Go 名。HEAD 测试的 witness 用旧名
-  `satisfies wire.X`，故 `vue-tsc` 报 ~20 处 TS2694/TS2353（runtime 136 全绿，因 esbuild 剥类型）。
+- **被什么挡住**：worktree 的 `wire.ts` 已被重构（vs HEAD 500+/598−）：
+  - 重命名 `ShellExecution→Execution`、`Attachment→StoredAttachment`、
+    `SurfaceTone→ExtensionViewTone`；
+  - 把 context/lease/surface-rich 类型拆到兄弟文件再 re-export；
+  - 删除 `CompletionReceipt`/`ReceiptChange`/`ReceiptGap`/`ReceiptVerification`/`RecoveryApproval`/
+    `VideoShown`/`WorkspaceChanged`/`WorkspacePathChange`/`WorkspaceRevision`/`RateSnapshot`/
+    `Valuation`/`Spec`/`SurfaceNode`。
+  - manifest 仍声明这些 Go 名，而 HEAD 测试的 witness 用旧名 `satisfies wire.X`，故 `vue-tsc`
+    报 ~20 处 TS2694/TS2353（runtime 136 全绿，因 esbuild 剥类型）。
 - **已落地（有界）**：`wire.ts` 增 `KINDS` const 元组，`Kind` 由它派生（单一真相，杜绝漂移）；
   `wire.parity.test.ts` 缩为 **kind-set 对等门**（双向 36↔36，kind 字符串是稳定路由面）。
   实测：该测试绿；`vue-tsc -b --force` exit 0；全量 `vitest` 296 文件 / 2321 测试全绿。
@@ -161,15 +163,18 @@ reviewed: 2026-12-15
 
 - **原记录**：Vue 只落地表格/HTML/图片查看器，pdf/office 诚实回退「preview not available」；
   officeSheet/officeWord/deliveries/blocks 为孤儿。
-- **已做**：移植 `PdfPreview.vue`（pdfjs getDocument＋canvas/TextLayer＋页码/缩放/适应宽度，
-  133 行）与 `OfficePreview.vue`（docx→readWordDocument／xlsx→readWorkbook，sandbox iframe＋
-  工作表 tablist＋缩放，83 行），对齐 React 基准。`DocumentPreview.vue` 加 pdf/office 分派支路
-  ＋基准的 office-off 设置门（`useExternal(onOfficePreviewChange, previewsOffice)`，关闭时显示
-  open-external/go-settings 卡，与 oracle DocumentPreview.tsx:46/56-60 一致）。样式并入
-  `src/design/document.css`（簇既有 design.css @import 模式）；i18n 键补齐；`orphan.test.ts`
-  移除 officeSheet/officeWord 两条（查看器经 DocumentPreview reached）。deps（pdfjs-dist/
-  docx-preview/exceljs/ssf）与解析助手早已在；`vite.config.ts` 的 pdfAssets() 插件构建期 emit
-  dist/pdfjs/{cmaps,standard_fonts,wasm}＋worker，资产真实解析（优于 oracle 无资产）。
+- **已做**：移植两个查看器并对齐 React 基准。
+  - `PdfPreview.vue`（pdfjs getDocument＋canvas/TextLayer＋页码/缩放/适应宽度，133 行）。
+  - `OfficePreview.vue`（docx→readWordDocument／xlsx→readWorkbook，sandbox iframe＋
+    工作表 tablist＋缩放，83 行）。
+  - `DocumentPreview.vue` 加 pdf/office 分派支路＋基准的 office-off 设置门
+    （`useExternal(onOfficePreviewChange, previewsOffice)`，关闭时显示
+    open-external/go-settings 卡，与 oracle DocumentPreview.tsx:46/56-60 一致）。
+  - 样式并入 `src/design/document.css`（簇既有 design.css @import 模式）；i18n 键补齐；
+    `orphan.test.ts` 移除 officeSheet/officeWord 两条（查看器经 DocumentPreview reached）。
+  - deps（pdfjs-dist/docx-preview/exceljs/ssf）与解析助手早已在。
+  - `vite.config.ts` 的 pdfAssets() 插件构建期 emit
+    dist/pdfjs/{cmaps,standard_fonts,wasm}＋worker，资产真实解析（优于 oracle 无资产）。
 - **实测（主 Agent 重跑，非子 Agent 自报）**：document 簇＋orphan＋i18n msg.test 7 文件/67 测试绿；
   全量 `vitest` **298 文件/2196 测试**绿；`vue-tsc -b --force` EXIT 0；`vite build` EXIT 0（emit pdfjs）。
   子 Agent 误报「zero i18n edits」（实为新增键）， outcome 正确，已核实键存在且 msg.test 绿。
@@ -180,15 +185,17 @@ reviewed: 2026-12-15
 ### B10 —— agent-runs 工作台子系统：核心已移植，余项有界裁决
 
 - **已落地（波次 11，done）**：agent-runs 工作台核心整条移植并接线——
-  `ui/useAgentRequest.ts`（open/openJob/consumed，shallowRef 按身份清除）、
-  `ui/AgentRunView.vue`（轮询 `port.subagentTranscript(ref,after)`、任务抬头、运行态/停止/只读注记）、
-  `useAgentTabs`（agent/job Surface 进工作台标签条）被 `WorkbenchPanel.vue` 消费，
-  `Pane.vue` `provide(AgentRunOpener, agentRuns.open)` 并 `reveal=openColumn("files")`。
-  `SubagentGroup.vue` 的 AgentRow 打开按钮经 `inject(AgentRunOpener)` 到达，
-  live `Transcript.vue` 已用 `workLanes` 分组（B10a 早已落地）。`useAgentTabs`/
-  `useAgentRequest`/`AgentRunView`/`SubagentGroup` 转 reached，从 `KNOWN_ORPHANS` 移除
-  `useAgentTabs`（debt 84→83）。组件测 17（agent-run-tab 9 + useAgentRequest 8）＋
-  工作台接线测 1，主 Agent 重跑全绿（vue-tsc 0；定向 5 文件/30 测试）。
+  - `ui/useAgentRequest.ts`（open/openJob/consumed，shallowRef 按身份清除）。
+  - `ui/AgentRunView.vue`（轮询 `port.subagentTranscript(ref,after)`、任务抬头、
+    运行态/停止/只读注记）。
+  - `useAgentTabs`（agent/job Surface 进工作台标签条）被 `WorkbenchPanel.vue` 消费。
+  - `Pane.vue` `provide(AgentRunOpener, agentRuns.open)` 并 `reveal=openColumn("files")`。
+  - `SubagentGroup.vue` 的 AgentRow 打开按钮经 `inject(AgentRunOpener)` 到达。
+  - live `Transcript.vue` 已用 `workLanes` 分组（B10a 早已落地）。
+  - `useAgentTabs`/`useAgentRequest`/`AgentRunView`/`SubagentGroup` 转 reached，从
+    `KNOWN_ORPHANS` 移除 `useAgentTabs`（debt 84→83）。
+  - 组件测 17（agent-run-tab 9 + useAgentRequest 8）＋工作台接线测 1，主 Agent 重跑全绿
+    （vue-tsc 0；定向 5 文件/30 测试）。
 - **B10c job 查看器（done，波次 12）**：`Pane.vue` 提供 JobsLive（`status.jobs + endedJobs`、
   cancel→`cancelJob`、open→`agentRuns.openJob`），`WorkbenchPanel` 对 job Surface 渲染既有
   `JobRunView`；工具卡的 BackgroundNote 打开按钮因此可达（`jobcancel.ts` 转 reached）。
@@ -207,32 +214,36 @@ reviewed: 2026-12-15
   subagentPhase)`（`panels/derive`）并把 `rail.changes`/`tree`/`yolo` 喂给 analysis 视图的
   Metrics。`panels/Files.vue`/`panels/derive.ts` 转 reached，从 `KNOWN_ORPHANS` 移除。
   「工作树改动」rail 面板遂在分析页显示，git 权威 tree 过滤已撤销改动。
-- **B11 Plan 与 conversation-files（done，波次 12）**：新增 `ui/Plan.vue`（now/done 派生、
-  进度条、缩进步行、paused 标记，复用 `PlanSteps` 助手与既有 CSS），`Metrics` ORDER 增
-  `plan` 段并由 `Pane` 传 `s.plan`/`blocked`。新增 `ui/useConversationFiles.ts`（一次性
-  request 按身份清除、授权文件夹、GRANTED 图片、LocalRefs 八成员、右键菜单、platform），
-  `Pane` 把它并入 reply（files/activeFile/openDeliveredFile/revealDeliveredFile）并承载
-  WorkbenchFileMenu；`WorkbenchPanel` 接收 `fileRequest`（挂载即消费一次）、回报
-  `onActiveFile`，读视图的 Markdown 拿到 `documentRefs`。测：Plan 6、useConversationFiles 11、
-  工作台文件链接 1。
+- **B11 Plan 与 conversation-files（done，波次 12）**：
+  - 新增 `ui/Plan.vue`（now/done 派生、进度条、缩进步行、paused 标记，复用 `PlanSteps`
+    助手与既有 CSS），`Metrics` ORDER 增 `plan` 段并由 `Pane` 传 `s.plan`/`blocked`。
+  - 新增 `ui/useConversationFiles.ts`（一次性 request 按身份清除、授权文件夹、GRANTED 图片、
+    LocalRefs 八成员、右键菜单、platform）。
+  - `Pane` 把它并入 reply（files/activeFile/openDeliveredFile/revealDeliveredFile）并承载
+    WorkbenchFileMenu。
+  - `WorkbenchPanel` 接收 `fileRequest`（挂载即消费一次）、回报 `onActiveFile`，读视图的
+    Markdown 拿到 `documentRefs`。
+  - 测：Plan 6、useConversationFiles 11、工作台文件链接 1。
 - **状态**：resolved（2026-11-19 波次 12）。
 
 ### B12 —— pane-opening 核心已落地；sidebar-open 内联，并发 ticket 排序未移植
 
-- **已落地（波次 11，done）**：`App.vue` 现有**每 pane 一份** `viewRequests =
-  ref<Record<string,{to,n}>>`（:135）＋ `requestView/showView`（:395-399）＋ `openPane`
-  （:332，busy 守卫的 `hub.open`→refresh→active），传给当前 pane（:651）并被
-  `useBranchSession`（:345）消费。这条核心解了 B14 的 branch 前置（branch 经 openPane
-  落在源 root 旁）。**sidebar-open-to-flow 行为已内联**在 `openSession`（:318-328）：
-  重点击已开会话 `active=held.id` + `requestView(held.id,"flow")`，正是 useSidebarOpen
-  的语义——按 D13 冗余内联，`sidebaropen.ts` 保留孤儿（功能已在，非缺口）。
-- **并发开排序（done，波次 12）**：`useSessionSwitch` 接入 `App.vue`——`openPane` 以
-  `opening` 早退、`begin` 取票、同 path 的 flights 合并、`current` 决定是否 `active`/`landed`、
-  `end` 收尾；聚焦其它 pane 或 tab 选择调用 `cancel()`，被取代的打开不再抢焦点。
-  `Sidebar` 增 `opening`/`openingPending`（行标记 + 根 aria-busy），`newSession(root)` 把
-  workspace root 传下去（`startConversation(root)`），workspace「+」不再开在默认 root。
-  `sessionswitch.ts` 转 reached（debt 82→81），`sessionswitch.test.ts` 4 例 + App 契约守卫。
-  `sidebaropen.ts` 按 D13 保留孤儿（path 分支语义已内联在 `openSession`）。
+- **已落地（波次 11，done）**：
+  - `App.vue` 现有**每 pane 一份** `viewRequests = ref<Record<string,{to,n}>>`（:135）＋
+    `requestView/showView`（:395-399）＋ `openPane`（:332，busy 守卫的
+    `hub.open`→refresh→active），传给当前 pane（:651）并被 `useBranchSession`（:345）消费。
+  - 这条核心解了 B14 的 branch 前置（branch 经 openPane 落在源 root 旁）。
+  - **sidebar-open-to-flow 行为已内联**在 `openSession`（:318-328）：重点击已开会话
+    `active=held.id` + `requestView(held.id,"flow")`，正是 useSidebarOpen 的语义——按 D13
+    冗余内联，`sidebaropen.ts` 保留孤儿（功能已在，非缺口）。
+- **并发开排序（done，波次 12）**：`useSessionSwitch` 接入 `App.vue`——
+  - `openPane` 以 `opening` 早退、`begin` 取票、同 path 的 flights 合并、`current` 决定是否
+    `active`/`landed`、`end` 收尾。
+  - 聚焦其它 pane 或 tab 选择调用 `cancel()`，被取代的打开不再抢焦点。
+  - `Sidebar` 增 `opening`/`openingPending`（行标记 + 根 aria-busy），`newSession(root)` 把
+    workspace root 传下去（`startConversation(root)`），workspace「+」不再开在默认 root。
+  - `sessionswitch.ts` 转 reached（debt 82→81），`sessionswitch.test.ts` 4 例 + App 契约守卫。
+  - `sidebaropen.ts` 按 D13 保留孤儿（path 分支语义已内联在 `openSession`）。
 - **状态**：resolved（2026-11-19 波次 12）。
 
 ### B13 —— 工作台浏览器标签改名：架构分歧，已裁决移出 Vue 范围
@@ -241,13 +252,15 @@ reviewed: 2026-12-15
   React `WorkbenchPanel.tsx:183` `useTabNames((surface) => labelOf(surface, hosts))`，
   标签条在 `renaming === keyOf(surface)` 时画 `input.workbench-tab-in`（:518-534），
   双击/F2 起改名（:550/554），**均以 `surface.kind === "browser"` 为前提**。
-- **被什么挡住**：Vue `WorkbenchPanel.vue:219-223` 的 `surfaces` 只产 `changes`/`file`/
-  `terminal` 三种，**没有 browser 面**（React :314-319 有 `...tabs.map(tab => ({kind:"browser",tab}))`，
-  Vue 无此 `tabs` 来源，grep `kind:"browser"`/`pages` 于该文件为空）。浏览器视图在 Vue 走
-  App/Pane 的停靠浏览器列（D6/D12），不进工作台标签条。因此即便接上 useTabNames，
-  改名 UI 也永远没有 browser 标签可作用 —— 是死代码，不是缺口修复。
-  `.workbench-tab-in` 样式虽早已在 `studio.css:3531`，但无消费面。
-  同簇的 `BrowserTabMenu`/`tabMenu`（React :787）在 Vue 亦无。
+- **被什么挡住**：
+  - Vue `WorkbenchPanel.vue:219-223` 的 `surfaces` 只产 `changes`/`file`/`terminal` 三种，
+    **没有 browser 面**。
+  - React :314-319 有 `...tabs.map(tab => ({kind:"browser",tab}))`，Vue 无此 `tabs` 来源，
+    grep `kind:"browser"`/`pages` 于该文件为空。
+  - 浏览器视图在 Vue 走 App/Pane 的停靠浏览器列（D6/D12），不进工作台标签条。因此即便接上
+    useTabNames，改名 UI 也永远没有 browser 标签可作用 —— 是死代码，不是缺口修复。
+  - `.workbench-tab-in` 样式虽早已在 `studio.css:3531`，但无消费面。
+  - 同簇的 `BrowserTabMenu`/`tabMenu`（React :787）在 Vue 亦无。
 - **后果**：useTabNames.ts 保留孤儿（类型检查通过）。工作台标签不支持双击/F2 改名。
 - **裁决（D15，终态）**：浏览器在 Vue 走停靠浏览器列（D6/D12），**不进工作台标签条**，
   这是刻意的架构分歧而非待补缺口。改名 browser-only，故 useTabNames 在 Vue 工作台
@@ -269,21 +282,25 @@ reviewed: 2026-12-15
   此前无侧栏级菜单测试故未暴露）。改为先跑动作再 announce close，对齐 React（父级先捕获
   session 再关闭）。owning layer 一处修复，惠及所有项。
 - **运行时动作已落地（波次 11，done）**：`onPause / onCloseConversation / onBranch /
-  archive-live-disable` 现经**每会话 live 状态**门控并接线——B12-core 引入的
-  `App.vue runs = ref<Record<string,{live}>>` 供 `Sidebar.vue menuLive`（`props.runs[id].live`），
-  `SessionMenu.vue` 以 `held && live` 画 pause/branch、close 在 live 时 `:disabled` 并附
-  「先暂停」说明（`session.running_pause_it_before_closing`）。Sidebar 接
-  `:on-pause/:on-close-conversation/:on-branch`（:489-491）经 `take(pauseTarget/closeTarget/
-  branchTarget)` 路由到 `onPauseSession/onCloseSession/onBranchSession`；branch 经
-  `useBranchSession`→`openPane` 落在源 root 旁（B12 核心解了此前置）。
-- **kept-versions 与 move-to（done，波次 12）**：`SessionMenu` 增 kept 项（`session.kept`，
-  `aria-expanded`，仅有 versions/copies 时出现）与 move-to 项；`Sidebar` 维护 spread 集合、
-  在行下渲染 `ui/sidebar/KeptRows.vue`（versions/copies 行、整段打开、内联确认后
-  `hub.removeSession`+reload，复用 SessionBatch 的 `.wsconfirm` 模式）；`ui/useSessionMoveTo.ts`
-  ＋`ui/MoveSessionDialog.vue`（remembered 且非源 root 的项目、busy/error/note、
-  `session.the_conversation_was_moved_but`、失败经 `reason`），持有中的会话禁移动。
-  动作名按 census 校准：菜单项 `session.move-to-start`，对话框提交 `session.move-to`。
-  测：keptversions 交互 10 + move-session 6。
+  archive-live-disable` 现经**每会话 live 状态**门控并接线——
+  - B12-core 引入的 `App.vue runs = ref<Record<string,{live}>>` 供 `Sidebar.vue menuLive`
+    （`props.runs[id].live`）。
+  - `SessionMenu.vue` 以 `held && live` 画 pause/branch，close 在 live 时 `:disabled` 并附
+    「先暂停」说明（`session.running_pause_it_before_closing`）。
+  - Sidebar 接 `:on-pause/:on-close-conversation/:on-branch`（:489-491）经
+    `take(pauseTarget/closeTarget/branchTarget)` 路由到
+    `onPauseSession/onCloseSession/onBranchSession`。
+  - branch 经 `useBranchSession`→`openPane` 落在源 root 旁（B12 核心解了此前置）。
+- **kept-versions 与 move-to（done，波次 12）**：
+  - `SessionMenu` 增 kept 项（`session.kept`，`aria-expanded`，仅有 versions/copies 时出现）
+    与 move-to 项。
+  - `Sidebar` 维护 spread 集合、在行下渲染 `ui/sidebar/KeptRows.vue`（versions/copies 行、
+    整段打开、内联确认后 `hub.removeSession`+reload，复用 SessionBatch 的 `.wsconfirm` 模式）。
+  - `ui/useSessionMoveTo.ts`＋`ui/MoveSessionDialog.vue`（remembered 且非源 root 的项目、
+    busy/error/note、`session.the_conversation_was_moved_but`、失败经 `reason`），
+    持有中的会话禁移动。
+  - 动作名按 census 校准：菜单项 `session.move-to-start`，对话框提交 `session.move-to`。
+  - 测：keptversions 交互 10 + move-session 6。
 - **验证（主 Agent 重跑，波次 12）**：vue-tsc 0；定向 16 文件 / 145 测试绿；orphan debt 81；
   全量套件见 migration-state 波次 12。
 - **状态**：resolved（波次 10 可达切片 + 波次 11 运行时动作 + 波次 12 kept/move-to，2026-11-19）。
