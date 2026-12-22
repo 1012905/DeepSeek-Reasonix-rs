@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 base64 = { workspace = true }
+getrandom = { workspace = true }
 hmac = { workspace = true }
 reasonix-config = { workspace = true }
 russh = { workspace = true }
