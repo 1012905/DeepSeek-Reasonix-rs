@@ -687,6 +687,60 @@ const (
     }
 
     #[test]
+    fn token_spans_are_contiguous_and_byte_exact() {
+        let src = "// lead\n/* block */ x_1 := \"a\\\"b\" + `raw\nnl` + '\\'' + 1_0.5 + 0xFF\n";
+        let toks = tokenize(src);
+        let mut cursor = 0usize;
+        for t in &toks {
+            assert_eq!(t.start, cursor, "gap before `{}`", t.text);
+            assert_eq!(&src[t.start..t.end], t.text);
+            cursor = t.end;
+        }
+        assert_eq!(cursor, src.len());
+
+        let texts = |kind: TokKind| -> Vec<String> {
+            toks.iter()
+                .filter(|t| t.kind == kind)
+                .map(|t| t.text.clone())
+                .collect()
+        };
+        assert_eq!(texts(TokKind::Comment), ["// lead", "/* block */"]);
+        assert_eq!(texts(TokKind::Str), ["\"a\\\"b\"", "`raw\nnl`", "'\\''"]);
+        assert_eq!(texts(TokKind::Number), ["1_0.5", "0xFF"]);
+        // The newline inside a raw string is literal text, not a token.
+        assert_eq!(texts(TokKind::Newline).len(), 2);
+    }
+
+    #[test]
+    fn an_unterminated_literal_takes_the_rest_of_the_source() {
+        let open = tokenize("var s = \"a\\\"b\n");
+        let last = open.last().expect("token");
+        assert_eq!(last.kind, TokKind::Str);
+        assert_eq!(last.end, "var s = \"a\\\"b\n".len());
+        let raw = tokenize("var s = `a");
+        assert_eq!(raw.last().expect("token").end, "var s = `a".len());
+    }
+
+    #[test]
+    fn a_trailing_slash_and_a_lone_star_are_punctuation() {
+        let slash = tokenize("x /\n");
+        assert!(slash.iter().any(|t| t.text == "/" && t.kind == TokKind::Punct));
+        let block = tokenize("/*");
+        let last = block.last().expect("token");
+        assert_eq!(last.kind, TokKind::Comment);
+        assert_eq!(last.end, 2);
+    }
+
+    fn tok(kind: TokKind, text: &str) -> Token {
+        Token {
+            kind,
+            text: text.to_owned(),
+            start: 0,
+            end: text.len(),
+        }
+    }
+
+    #[test]
     fn the_run_predicates_own_their_byte_classes() {
         assert_eq!(scan_run(b"  \tx", 0, is_space_byte), 3);
         assert_eq!(scan_run(b"\n", 0, is_space_byte), 0);
@@ -701,5 +755,106 @@ const (
         let syms = collect_symbols(src).expect("parse");
         assert_eq!(syms.len(), 1, "one function, trivia aside");
         assert_eq!(syms[0].name, "f");
+    }
+
+    #[test]
+    fn the_bracket_helpers_answer_for_every_pair() {
+        assert!(is_open("(") && is_open("{") && is_open("[") && !is_open("}"));
+        assert_eq!(close_for("("), ")");
+        assert_eq!(close_for("{"), "}");
+        assert_eq!(close_for("["), "]");
+        assert_eq!(close_for("x"), "");
+        let sp = tok(TokKind::Space, " ");
+        assert!(
+            next_is_brace(&[sp.clone(), tok(TokKind::Punct, "{")], 0)
+                && !next_is_brace(&[sp.clone(), tok(TokKind::Punct, "}")], 0)
+        );
+        assert!(
+            !next_is_brace(&[tok(TokKind::Ident, "x")], 0) && !next_is_brace(&[], 0)
+        );
+        assert_eq!(line_of("a\nb\nc\n", 4), 3);
+    }
+
+    #[test]
+    fn a_brace_on_the_next_line_still_opens_the_body() {
+        let src = "package p\n\nfunc F()\n{\n\treturn 1\n}\n";
+        let syms = collect_symbols(src).expect("parse");
+        assert_eq!(syms.len(), 1);
+        let f = &syms[0];
+        assert_eq!(f.end, src.len() - 1);
+        assert_eq!(f.line, 3);
+    }
+
+    #[test]
+    fn a_bodyless_signature_ends_at_the_result_type() {
+        let src = "package p\n\nfunc F() int\n\nfunc G() {}\n";
+        let syms = collect_symbols(src).expect("parse");
+        assert_eq!(syms.len(), 2);
+        assert_eq!(syms[0].end, "package p\n\nfunc F() int".len());
+        assert_eq!(syms[1].name, "G");
+    }
+
+    #[test]
+    fn imports_and_paren_groups_are_skipped_as_clauses() {
+        let src = "package p\n\nimport \"fmt\"\n\nimport (\n\t\"os\"\n)\n\nfunc F() {}\n";
+        let syms = collect_symbols(src).expect("parse");
+        assert_eq!(syms.len(), 1);
+        assert_eq!(syms[0].name, "F");
+        // A top-level opener is skipped by its matching closer, not by a newline.
+        let stray = collect_symbols("(\nvar A = 1\n)\n\nfunc F() {}\n").expect("parse");
+        assert_eq!(stray.len(), 1);
+        assert_eq!(stray[0].name, "F");
+    }
+
+    #[test]
+    fn grouped_specs_record_their_sibling_names() {
+        let src = "package p\n\nvar (\n\tA, B = 1, 2\n)\n\nconst C = 3\n";
+        let syms = collect_symbols(src).expect("parse");
+        assert_eq!(syms.len(), 2);
+        assert_eq!(syms[0].name, "A");
+        assert_eq!(syms[0].kind, "var");
+        assert_eq!(syms[0].siblings, ["A", "B"]);
+        assert_eq!(syms[1].name, "C");
+        assert_eq!(syms[1].kind, "const");
+    }
+
+    #[test]
+    fn a_nameless_group_spec_errors_or_is_dropped_by_extent() {
+        // A spec spanning more than one token reaches the name check; a lone
+        // token never does, so it drops out of the group silently.
+        assert_eq!(
+            collect_symbols("package p\n\nconst (\n 1 = 2\n)\n"),
+            Err("parse: const spec has no name".to_owned())
+        );
+        assert_eq!(
+            collect_symbols("package p\n\nconst (\n 1\n)\n"),
+            Ok(Vec::new())
+        );
+    }
+
+    #[test]
+    fn parse_failures_keep_their_identity() {
+        let cases = [
+            ("package p\nfunc", "parse: truncated func declaration"),
+            ("func (", "parse: unbalanced receiver parameter list"),
+            ("func f(", "parse: unbalanced parameter list"),
+            ("func 1()", "parse: func name is not an identifier"),
+            ("const", "parse: truncated const declaration"),
+            ("const (", "parse: unbalanced const group"),
+            ("const 1 = 2", "parse: const spec has no name"),
+            ("package p\nfoo\n", "parse: unexpected top-level token `foo`"),
+        ];
+        for (src, want) in cases {
+            assert_eq!(collect_symbols(src), Err(want.to_owned()), "src {src:?}");
+        }
+    }
+
+    #[test]
+    fn delete_lines_expands_to_whole_lines() {
+        let src = "line1\nline2\nline3\n";
+        assert_eq!(delete_lines(src, 7, 11), "line1\nline3\n");
+        assert_eq!(delete_lines(src, 12, 17), "line1\nline2\n");
+        assert_eq!(delete_lines("a\nb", 2, 3), "a\n");
+        assert_eq!(delete_lines("abc", 0, 1), "");
     }
 }
