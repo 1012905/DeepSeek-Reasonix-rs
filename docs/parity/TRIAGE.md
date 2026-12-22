@@ -2,7 +2,7 @@
 owner: @SivanCola
 backup: @esengine
 status: active
-reviewed: 2026-12-11
+reviewed: 2026-12-23
 ---
 
 # Parity Triage
@@ -38,36 +38,35 @@ in `LEDGER.md`, each with its own evidence:
 
 ## B — every row that is still not done
 
-Recomputed from `LEDGER.md` on 2026-12-11: 37 rows. Three are `wip` and name
-their residual in the Evidence cell; the other 34 are `deferred` and name a
-target release there. Grouped by the crate that owns the work.
+Recomputed from `LEDGER.md` on 2026-12-23, after the evidence pass: 28 rows.
+One is `wip` and names its residual in the Evidence cell; the other 27 are
+`deferred` and name a target release there. Grouped by the crate that owns
+the work.
 
 | Crate lane (ledger Area) | Rows still not done |
 |---|---|
 | `reasonix-cli` (CLI) | CLI-040 `deferred` → 1.1.0; CLI-044 `deferred` → 0.12.0 |
 | `reasonix-config` (Config) | CONFIG-001 → 1.1.0; CONFIG-020 → 0.11.0; CONFIG-027 `wip` |
 | `reasonix-ext` (EXT) | EXT-016 → 0.12.0; EXT-045 → 0.12.0 |
-| `reasonix-ext` (MCP) | MCP-028 → 1.1.0; MCP-035 → 1.1.0; MCP-036 `wip` |
+| `reasonix-ext` (MCP) | MCP-028 → 1.1.0; MCP-035 → 1.1.0 |
 | `reasonix-serve` (HTTP) | ROUTE-001, ROUTE-029, ROUTE-031 — all → 0.11.0 |
 | `reasonix-serve` (SSE) | SSE-001 → 0.11.0 |
-| `gui/apps/reasonix-studio-host` (Host) | HOST-001, HOST-024, HOST-027 → 0.12.0; HOST-002, HOST-031 → 1.1.0; HOST-034 → 0.11.0 |
+| `gui/apps/reasonix-studio-host` (Host) | HOST-001, HOST-024 → 0.12.0; HOST-002, HOST-031 → 1.1.0; HOST-034 → 0.11.0 |
 | `reasonix-config` (Paths) | PATHS-012 → 1.1.0; PATHS-017 → 0.11.0, waiting on the control kernel |
-| `reasonix-session` / `reasonix-state` (Session) | SESS-035, SESS-038, SESS-049, SESS-051, SESS-057, SESS-061 — all → 0.11.0 |
-| `reasonix-tools` (Tools) | TOOL-038 … TOOL-043 → 0.11.0; TOOL-006, TOOL-044 → 1.1.0 |
+| `reasonix-session` / `reasonix-state` (Session) | SESS-061 → 0.11.0 |
+| `reasonix-tools` (Tools) | TOOL-038 … TOOL-043 → 0.11.0; TOOL-044 → 1.1.0 |
 
-The 2 `wip` rows are the only rows in flight:
+The `wip` row is the only row in flight:
 
-- CONFIG-027 — CLI half wired: `mcp list/add/remove/import` run config-backed bodies, and the
-  TOML writer spells the transport key `type`. Still wip: no `POST /mcp/install` handler, no
-  activation store for `install_user_plugin_for_root`, and no caller of `assembly::boot::plan`.
-- MCP-036 — the assembly consumer landed (`assembly::mcp_live::connect_live`, five tests):
-  it pins the catalog it listed and hands one guard to the session and the adapter; still
-  wip because no binary reaches `connect_live` yet and the adapter is not bound through
-  the tools registry's `BindMcpFn` seam.
+- CONFIG-027 — CLI, HTTP and install halves are wired and the boot dials
+  configured servers (`assembly/tests/mcp_dial_live.rs`); still wip: MCP
+  `enabled` rides `PluginEntry.auto_start` instead of the landed activation
+  store, signin/upgrade have no OAuth driver, nothing ticks a redial for a
+  fresh install, and the CLI one-shot boot composes without the MCP host.
 
 Each Evidence cell states the residual.
 
-EXT-016, EXT-045, HOST-034, SESS-049/051/057/061 and ROUTE-001 also appear
+EXT-016, EXT-045, HOST-034, SESS-061 and ROUTE-001 also appear
 under Hard bones: B records the wiring wait, Hard bones the missing machine.
 
 ## Hard bones — architecture rewrite or undecided layering call
@@ -76,12 +75,14 @@ under Hard bones: B records the wiring wait, Hard bones the missing machine.
 |---|---|---|
 | EXT-016, EXT-045 | `reasonix-ext → reasonix-provider` decision; another agent is changing these — do not touch | Leave to that line; revisit after the decision lands |
 | HOST-034 | Five hub capability slots (tray, asks, remote, decorate sink, grant) + background cleanup reconciler + `OpenOnFallbackModel`; blocked on missing machines | Wait for those machines; do not stub the hub |
-| SESS-049, SESS-051, SESS-057, SESS-061 | Missing control-kernel or delegation runtime slice | Port the controller runtime slice |
-| ROUTE-001 | Only the hub subset is mounted (47 registrations in `route_census.rs`); the per-runtime families wait for their runtime | Land with the controller slice |
+| SESS-061 | The inbox package and the controller admission machine are ported and pinned; no production caller binds a store (`TurnController::set_inbox`), so the mounted routes answer the typed refusal | Wire the boot to open and bind the inbox store |
+| ROUTE-001 | Thirty-one families / 196 templates are frozen in `route_census.rs` against Go's 420 registrations; the remaining paths wait for their runtime slices | Land with the controller slice |
 
 Rows that left this tier at the 2026-12-11 review, now `done`: CONFIG-016,
 CONFIG-017, CONFIG-030, MCP-032, MCP-037, ROUTE-002, SESS-050, SESS-052,
-SESS-069. Their Evidence cells carry the proofs.
+SESS-069. Their Evidence cells carry the proofs. Eight more closed at the
+2026-12-23 evidence pass, now `done`: SESS-035, SESS-038, SESS-049, SESS-051,
+SESS-057, TOOL-006, HOST-027, MCP-036.
 
 ## Criteria unclear — settle semantics before writing code
 
