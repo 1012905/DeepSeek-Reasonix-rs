@@ -22,7 +22,7 @@ pub const REMOTE_BIN_DIR_NAME: &str = "bin";
 // Go: store/remote.go:34 RemoteWorkspaceSlug.
 pub fn workspace_slug(remote_path: &str) -> String {
     let clean = remote_path.strip_suffix('/').unwrap_or(remote_path);
-    let mut stem = clean.replace('/', "-").replace(':', "-");
+    let mut stem = clean.replace(['/', ':'], "-");
     stem = stem.trim_matches('-').to_string();
     if stem.is_empty() {
         stem = "root".to_string();

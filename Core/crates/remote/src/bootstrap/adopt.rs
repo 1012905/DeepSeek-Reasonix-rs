@@ -34,11 +34,11 @@ pub async fn adopt_published(
         let Ok(guard) = lock::acquire(fs, paths, opts, &cancel).await else {
             return Ok(None);
         };
-        if let Ok(found) = read_state(fs, &paths.state_json, &cancel).await {
-            if super::record_is_live(conn, target, paths, &found, &cancel).await {
-                guard.release().await;
-                return Ok(Some(found));
-            }
+        if let Ok(found) = read_state(fs, &paths.state_json, &cancel).await
+            && super::record_is_live(conn, target, paths, &found, &cancel).await
+        {
+            guard.release().await;
+            return Ok(Some(found));
         }
         guard.release().await;
     }
@@ -101,12 +101,12 @@ pub async fn clear_dead_endpoint(
     paths: &StatePaths,
 ) -> BootstrapResult<()> {
     let cancel = Cancel::new();
-    if let Some(pid) = read_pid_file(fs, &paths.pid_file, &cancel).await {
-        if super::pid_is_serve(conn, target, pid, paths, &cancel).await {
-            return Err(BootstrapError::ServeNotAttachable {
-                reason: format!("pid {pid} is still running"),
-            });
-        }
+    if let Some(pid) = read_pid_file(fs, &paths.pid_file, &cancel).await
+        && super::pid_is_serve(conn, target, pid, paths, &cancel).await
+    {
+        return Err(BootstrapError::ServeNotAttachable {
+            reason: format!("pid {pid} is still running"),
+        });
     }
     let _ = fs.remove(&paths.port_file, false, &cancel).await;
     let _ = fs.remove(&paths.pid_file, false, &cancel).await;

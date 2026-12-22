@@ -137,7 +137,9 @@ pub enum BootstrapError {
     ServeProviderMismatch { pid: i64 },
     /// A serve holds this workspace's port and pid files but cannot be driven
     /// from here, and it was not started by this connect.
-    #[error("bootstrap: a serve already running for this workspace cannot be attached to; stop that process first: {reason}")]
+    #[error(
+        "bootstrap: a serve already running for this workspace cannot be attached to; stop that process first: {reason}"
+    )]
     ServeNotAttachable { reason: String },
     #[error(transparent)]
     KernelTooOld(#[from] KernelTooOld),

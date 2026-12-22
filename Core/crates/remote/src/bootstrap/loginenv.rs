@@ -131,7 +131,9 @@ fn parse(out: &str, nonce: &str) -> LoginEnv {
 // Go: bootstrap/loginenv.go:107 cleanPath.
 fn clean_path(raw: &str) -> Vec<String> {
     if raw.len() > ENV_PATH_LIMIT
-        || raw.chars().any(|ch| (ch as u32) < 0x20 || ch as u32 == 0x7f)
+        || raw
+            .chars()
+            .any(|ch| (ch as u32) < 0x20 || ch as u32 == 0x7f)
     {
         return Vec::new();
     }

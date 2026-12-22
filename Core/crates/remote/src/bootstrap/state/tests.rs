@@ -9,7 +9,10 @@ use super::*;
 #[test]
 fn slug_hashes_the_exact_path_behind_a_readable_stem() {
     let cases = [
-        ("/home/dev/projects/app", "home-dev-projects-app-f2fe183ec245509c"),
+        (
+            "/home/dev/projects/app",
+            "home-dev-projects-app-f2fe183ec245509c",
+        ),
         ("/app", "app-37743c9cb4970535"),
         ("/home/u/project", "home-u-project-478c5b223eec0ba7"),
         ("C:/Users/dev/app", "C--Users-dev-app-52511812f5dec1ef"),
@@ -82,7 +85,7 @@ fn paths_for_names_every_file_under_the_remote_dir() {
         (&paths.broker_token_file, format!("serve-{slug}.broker")),
         (
             &paths.broker_endpoint,
-            format!("serve-{slug}.broker-endpoint")
+            format!("serve-{slug}.broker-endpoint"),
         ),
         (&paths.log_file, format!("serve-{slug}.log")),
         (&paths.port_file, format!("serve-{slug}.port")),
@@ -100,7 +103,10 @@ fn paths_for_names_every_file_under_the_remote_dir() {
 
 #[test]
 fn a_home_with_a_trailing_separator_is_the_same_home() {
-    assert_eq!(paths_for("/home/dev/", "/a").dir, paths_for("/home/dev", "/a").dir);
+    assert_eq!(
+        paths_for("/home/dev/", "/a").dir,
+        paths_for("/home/dev", "/a").dir
+    );
 }
 
 #[test]

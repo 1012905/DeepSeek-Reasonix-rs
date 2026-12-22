@@ -34,10 +34,7 @@ pub fn parse_uname(out: &str) -> Result<(String, String), UnsupportedRemote> {
     if fields.len() < 2 {
         // A machine with no uname answers with its shell's complaint, which is
         // exactly as unsupported as one that answered with the wrong OS.
-        return refused(format!(
-            "`uname -sm` answered {:?}",
-            out.trim()
-        ));
+        return refused(format!("`uname -sm` answered {:?}", out.trim()));
     }
     let goos = match fields[0].to_ascii_lowercase().as_str() {
         "linux" => "linux",
@@ -60,10 +57,7 @@ pub fn parse_windows_env(out: &str) -> Result<(String, String), UnsupportedRemot
     let fields: Vec<&str> = out.split_whitespace().collect();
     if fields.len() < 2 || !fields[0].eq_ignore_ascii_case("Windows_NT") {
         return Err(UnsupportedRemote {
-            reason: format!(
-                "Windows identity probe answered {:?}",
-                out.trim()
-            ),
+            reason: format!("Windows identity probe answered {:?}", out.trim()),
         });
     }
     match fields[1].to_ascii_uppercase().as_str() {
@@ -99,7 +93,10 @@ pub fn parse_version(out: &str) -> Option<String> {
 fn looks_like_semver(v: &str) -> bool {
     let base = v.split('-').next().unwrap_or(v);
     let segments: Vec<&str> = base.split('.').collect();
-    segments.len() >= 2 && segments.iter().all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+    segments.len() >= 2
+        && segments
+            .iter()
+            .all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Compares dotted numeric versions. Pre-release suffixes are ignored for

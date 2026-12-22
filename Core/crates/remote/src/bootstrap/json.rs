@@ -69,10 +69,17 @@ struct Reader<'a> {
     at: usize,
 }
 
+/// The two structural bytes the reader branches on. Named so one spelling serves
+/// both the entry test and the arm that consumes it.
+const OPEN_BRACE: u8 = b'{';
+const CLOSE_BRACE: u8 = b'}';
+
 impl<'a> Reader<'a> {
     fn skip_space(&mut self) {
-        while matches!(self.bytes.get(self.at), Some(b' ') | Some(b'\t') | Some(b'\n') | Some(b'\r'))
-        {
+        while matches!(
+            self.bytes.get(self.at),
+            Some(b' ') | Some(b'\t') | Some(b'\n') | Some(b'\r')
+        ) {
             self.at += 1;
         }
     }
@@ -82,13 +89,13 @@ impl<'a> Reader<'a> {
     }
 
     fn object(&mut self) -> Result<Object, String> {
-        if self.peek() != Some(b'{') {
+        if self.peek() != Some(OPEN_BRACE) {
             return Err("expected an object".to_string());
         }
         self.at += 1;
         let mut members = Vec::new();
         self.skip_space();
-        if self.peek() == Some(b'}') {
+        if self.peek() == Some(CLOSE_BRACE) {
             self.at += 1;
             return Ok(Object { members });
         }
@@ -135,7 +142,7 @@ impl<'a> Reader<'a> {
                 }
                 Ok(Value::Other)
             }
-            Some(b'{') => {
+            Some(OPEN_BRACE) => {
                 self.object()?;
                 Ok(Value::Other)
             }
@@ -172,14 +179,14 @@ impl<'a> Reader<'a> {
             self.skip_number_tail();
             return Ok(Value::Other);
         }
-        raw.parse::<i64>().map(Value::Int).map_err(|error| error.to_string())
+        raw.parse::<i64>()
+            .map(Value::Int)
+            .map_err(|error| error.to_string())
     }
 
     fn skip_number_tail(&mut self) {
         while let Some(byte) = self.peek() {
-            if !(byte.is_ascii_digit()
-                || matches!(byte, b'.' | b'e' | b'E' | b'+' | b'-'))
-            {
+            if !(byte.is_ascii_digit() || matches!(byte, b'.' | b'e' | b'E' | b'+' | b'-')) {
                 break;
             }
             self.at += 1;
@@ -260,9 +267,7 @@ impl<'a> Reader<'a> {
             None
         };
         let code = match high {
-            Some(low) => {
-                0x10000 + (((first - 0xd800) << 10) | (low.wrapping_sub(0xdc00) & 0x3ff))
-            }
+            Some(low) => 0x10000 + (((first - 0xd800) << 10) | (low.wrapping_sub(0xdc00) & 0x3ff)),
             None => first,
         };
         char::from_u32(code).ok_or_else(|| "escape names no code point".to_string())
@@ -272,7 +277,8 @@ impl<'a> Reader<'a> {
         if self.at + 4 > self.bytes.len() {
             return Err("truncated escape".to_string());
         }
-        let raw = std::str::from_utf8(&self.bytes[self.at..self.at + 4]).map_err(|e| e.to_string())?;
+        let raw =
+            std::str::from_utf8(&self.bytes[self.at..self.at + 4]).map_err(|e| e.to_string())?;
         let value = u32::from_str_radix(raw, 16).map_err(|e| e.to_string())?;
         self.at += 4;
         Ok(value)

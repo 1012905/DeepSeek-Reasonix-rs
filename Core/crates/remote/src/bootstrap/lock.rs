@@ -36,7 +36,11 @@ pub async fn acquire<'a>(
     fs.mkdir_all(&paths.dir, cancel)
         .await
         .map_err(BootstrapError::Transport)?;
-    let owner = format!("{}:{}", opts.clock().unix_millis() / 1000, generate_token()?);
+    let owner = format!(
+        "{}:{}",
+        opts.clock().unix_millis() / 1000,
+        generate_token()?
+    );
     loop {
         let mkdir_error = fs.mkdir_exclusive(&paths.lock_dir, cancel).await.err();
         if mkdir_error.is_none() {
@@ -59,11 +63,7 @@ pub async fn acquire<'a>(
                     },
                 ));
             }
-            return Ok(Guard {
-                fs,
-                paths,
-                owner,
-            });
+            return Ok(Guard { fs, paths, owner });
         }
 
         // The lock can vanish between the failed mkdir and this stat: its owner
@@ -102,15 +102,9 @@ pub async fn acquire<'a>(
     }
 }
 
-fn read_owner<'a>(
-    fs: &'a dyn Files,
-    path: &'a str,
-    cancel: &'a Cancel,
-) -> impl std::future::Future<Output = Option<String>> + Send + 'a {
-    async move {
-        let (data, _, _) = fs.read_file(path, OWNER_LIMIT, cancel).await.ok()?;
-        Some(String::from_utf8_lossy(&data).trim().to_string())
-    }
+async fn read_owner<'a>(fs: &'a dyn Files, path: &'a str, cancel: &'a Cancel) -> Option<String> {
+    let (data, _, _) = fs.read_file(path, OWNER_LIMIT, cancel).await.ok()?;
+    Some(String::from_utf8_lossy(&data).trim().to_string())
 }
 
 /// Whether an `<unix seconds>:<token>` owner stamp is older than the budget.

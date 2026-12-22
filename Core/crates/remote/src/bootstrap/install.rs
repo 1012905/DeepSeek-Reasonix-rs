@@ -122,7 +122,11 @@ pub async fn ensure_binary(
     // One route asked for by name failed for its own reason, which the caller
     // should see. Every route failing is a different fact about the machine.
     if attempts.len() == 1 {
-        return Err(too_old(&stale, opts, attempts.pop().expect("length checked")));
+        return Err(too_old(
+            &stale,
+            opts,
+            attempts.pop().expect("length checked"),
+        ));
     }
     Err(too_old(
         &stale,
@@ -171,11 +175,16 @@ async fn run_route(
         }
         Route::Npm => install_via_npm(conn, env, target, opts, flags, cancel).await,
         Route::Upload => {
-            install_via_upload(conn, target, fs, opts, goos, goarch, uploaded, flags, cancel).await
+            install_via_upload(
+                conn, target, fs, opts, goos, goarch, uploaded, flags, cancel,
+            )
+            .await
         }
         Route::Download => {
-            install_via_download(conn, target, fs, opts, goos, goarch, uploaded, flags, cancel)
-                .await
+            install_via_download(
+                conn, target, fs, opts, goos, goarch, uploaded, flags, cancel,
+            )
+            .await
         }
     }
 }
@@ -184,6 +193,7 @@ async fn run_route(
 /// command and its result: the archive travels over that host's own link, which is
 /// usually the fatter one.
 // Go: bootstrap/install.go:91 installViaRemoteFetch.
+#[allow(clippy::too_many_arguments)]
 async fn install_via_remote_fetch(
     conn: &dyn Conn,
     target: &dyn RemoteOs,
@@ -209,7 +219,10 @@ async fn install_via_remote_fetch(
             reason: source.to_string(),
         })?;
     let res = conn
-        .exec(&target.fetch(&download, &dir_of(uploaded), uploaded), cancel)
+        .exec(
+            &target.fetch(&download, &dir_of(uploaded), uploaded),
+            cancel,
+        )
         .await
         .map_err(|source| BootstrapError::RemoteFetchUnavailable {
             reason: source.to_string(),
@@ -231,6 +244,7 @@ async fn install_via_remote_fetch(
 /// Fetches the release here and pushes it over the file layer — the route for a
 /// machine that cannot reach the release itself.
 // Go: bootstrap/install.go:118 installViaDownload.
+#[allow(clippy::too_many_arguments)]
 async fn install_via_download(
     conn: &dyn Conn,
     target: &dyn RemoteOs,
@@ -326,6 +340,7 @@ fn no_release(unsupported: ReleaseUnsupported) -> BootstrapError {
 
 /// Writes one binary blob where the probe looks, then asks whether it runs.
 // Go: bootstrap/install.go:273 installBinaryBytes.
+#[allow(clippy::too_many_arguments)]
 async fn install_binary_bytes(
     conn: &dyn Conn,
     target: &dyn RemoteOs,

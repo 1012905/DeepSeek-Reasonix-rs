@@ -184,7 +184,10 @@ fn posix_broker_args(spec: &LaunchSpec, p: &StatePaths) -> String {
     if spec.broker_addr.is_empty() || p.broker_endpoint.is_empty() {
         return String::new();
     }
-    format!(" --provider-broker-file {}", shell_quote(&p.broker_endpoint))
+    format!(
+        " --provider-broker-file {}",
+        shell_quote(&p.broker_endpoint)
+    )
 }
 
 /// TERMs the pid, waits up to ~5s, then KILLs if still alive. The caller has
@@ -359,8 +362,8 @@ impl RemoteOs for WindowsShell {
 
     /// Also takes the backslash spelling of `~`.
     fn home_relative(&self, p: &str) -> Option<String> {
-        if p.starts_with("~\\") {
-            return Some(p[2..].to_string());
+        if let Some(rest) = p.strip_prefix("~\\") {
+            return Some(rest.to_string());
         }
         PosixShell.home_relative(p)
     }
@@ -549,7 +552,9 @@ fn windows_broker_args(spec: &LaunchSpec, p: &StatePaths) -> String {
 
 /// Binds `$c` to a pid's command line, or nothing when it is gone.
 fn command_line_of(pid: i64) -> String {
-    format!("$c = (Get-CimInstance Win32_Process -Filter 'ProcessId={pid}' -ErrorAction SilentlyContinue).CommandLine")
+    format!(
+        "$c = (Get-CimInstance Win32_Process -Filter 'ProcessId={pid}' -ErrorAction SilentlyContinue).CommandLine"
+    )
 }
 
 /// The test for "this is the process we started". `Contains`, not `-like`: a path

@@ -26,17 +26,17 @@ pub use error::{
 pub use install::{
     AUTO_ROUTES, Candidate, Route, ensure_binary, outdated, parse_candidates, probe_binaries,
 };
-pub use probe::{
-    Report, RouteState, ROUTE_DOWNLOAD, ROUTE_REMOTE_FETCH, probe, route_closed, routes_for,
-};
 pub use platform::{
     MIN_BROKERED_PANE_VERSION, MIN_PANE_VERSION, compare_versions, meets_min_version, pane_floor,
     parse_uname, parse_version, parse_windows_env,
 };
+pub use probe::{
+    ROUTE_DOWNLOAD, ROUTE_REMOTE_FETCH, Report, RouteState, probe, route_closed, routes_for,
+};
 pub use shell::{
     HomeFuture, PosixShell, RemoteOs, WindowsShell, fetch_command, launch_flags, locate_command,
     logs_command, ps_command, ps_quote, serve_alive_command, serve_version_command, shell_for,
-    stop_command, to_shell_path, to_sftp_path, windows_fetch_command,
+    stop_command, to_sftp_path, to_shell_path, windows_fetch_command,
 };
 pub use state::{
     REMOTE_BIN_DIR_NAME, REMOTE_DIR_NAME, ServeState, StatePaths, paths_for, uploaded_bin_path,
@@ -50,7 +50,7 @@ use std::time::Duration;
 
 use crate::error::ExecError;
 use crate::exec::{Cancel, ExecResult};
-use crate::volume::{Files, FileMode, Mode};
+use crate::volume::{FileMode, Files, Mode};
 
 /// How long a newly launched serve gets to publish its port.
 // Go: bootstrap/bootstrap.go:510.
@@ -209,6 +209,9 @@ pub trait ReleaseSource: Send + Sync {
     ) -> BinaryFuture<'a>;
 }
 
+/// A step report the caller shows while bring-up runs: `(step, detail)`.
+pub type Progress = dyn Fn(&str, &str) + Send + Sync;
+
 /// What a connect may be asked to do beyond what the machine already has.
 // Go: bootstrap/bootstrap.go:85 Options.
 #[derive(Clone, Default)]
@@ -227,7 +230,7 @@ pub struct Options {
     /// Version floor; empty leaves the flag probe as the only gate.
     pub min_version: String,
     pub broker: Broker,
-    pub progress: Option<Arc<dyn Fn(&str, &str) + Send + Sync>>,
+    pub progress: Option<Arc<Progress>>,
     pub clock: Option<Arc<dyn Clock>>,
 }
 
@@ -265,10 +268,7 @@ pub struct Outcome {
 // Go: bootstrap/bootstrap.go:126 EnsureServe.
 pub async fn ensure_serve(conn: &dyn Conn, opts: &Options) -> BootstrapResult<Outcome> {
     let idle = Cancel::new();
-    let fs = conn
-        .files(&idle)
-        .await
-        .map_err(BootstrapError::Transport)?;
+    let fs = conn.files(&idle).await.map_err(BootstrapError::Transport)?;
     opts.progress("detect", "");
     let (target, goos, goarch, home) = remote_for(conn, &*fs, &idle).await?;
     let workspace = resolve_workspace(&*target, &opts.workspace, &home);
@@ -350,17 +350,20 @@ pub async fn detect_platform(
     conn: &dyn Conn,
     cancel: &Cancel,
 ) -> BootstrapResult<(String, String)> {
-    if let Ok(res) = conn.exec("uname -sm", cancel).await {
-        if let Ok(pair) = parse_uname(&String::from_utf8_lossy(&res.stdout)) {
-            return Ok(pair);
-        }
+    if let Ok(res) = conn.exec("uname -sm", cancel).await
+        && let Ok(pair) = parse_uname(&String::from_utf8_lossy(&res.stdout))
+    {
+        return Ok(pair);
     }
-    let res = conn.exec(&windows_identity(), cancel).await.map_err(|source| {
-        BootstrapError::Transport(ExecError::Transport {
-            op: "identify remote".to_string(),
-            message: source.to_string(),
-        })
-    })?;
+    let res = conn
+        .exec(&windows_identity(), cancel)
+        .await
+        .map_err(|source| {
+            BootstrapError::Transport(ExecError::Transport {
+                op: "identify remote".to_string(),
+                message: source.to_string(),
+            })
+        })?;
     Ok(parse_windows_env(&String::from_utf8_lossy(&res.stdout))?)
 }
 
@@ -390,7 +393,10 @@ pub async fn status(conn: &dyn Conn, workspace: &str) -> BootstrapResult<(ServeS
 /// Terminates the recorded process and removes its state files.
 // Go: bootstrap/bootstrap.go:291 Stop.
 pub async fn stop(conn: &dyn Conn, workspace: &str, cancel: &Cancel) -> BootstrapResult<()> {
-    let fs = conn.files(cancel).await.map_err(BootstrapError::Transport)?;
+    let fs = conn
+        .files(cancel)
+        .await
+        .map_err(BootstrapError::Transport)?;
     let (target, _, _, home) = remote_for(conn, &*fs, cancel).await?;
     let ws = resolve_workspace(&*target, workspace, &home);
     let paths = target.paths(&home, &ws);
@@ -421,7 +427,10 @@ pub async fn logs(
     n: i64,
     cancel: &Cancel,
 ) -> BootstrapResult<Vec<u8>> {
-    let fs = conn.files(cancel).await.map_err(BootstrapError::Transport)?;
+    let fs = conn
+        .files(cancel)
+        .await
+        .map_err(BootstrapError::Transport)?;
     let (target, _, _, home) = remote_for(conn, &*fs, cancel).await?;
     let ws = resolve_workspace(&*target, workspace, &home);
     let paths = target.paths(&home, &ws);
@@ -443,7 +452,10 @@ pub async fn repoint_broker(
     if !broker.configured() {
         return Ok(());
     }
-    let fs = conn.files(cancel).await.map_err(BootstrapError::Transport)?;
+    let fs = conn
+        .files(cancel)
+        .await
+        .map_err(BootstrapError::Transport)?;
     let (target, _, _, home) = remote_for(conn, &*fs, cancel).await?;
     let ws = resolve_workspace(&*target, workspace, &home);
     let paths = target.paths(&home, &ws);
@@ -479,20 +491,21 @@ async fn try_reuse(
 ) -> BootstrapResult<Option<Outcome>> {
     let cancel = Cancel::new();
     let mut recorded = read_state(fs, &paths.state_json, &cancel).await;
-    if let Ok(found) = &recorded {
-        if !record_is_live(conn, target, paths, found, &cancel).await {
-            recorded = Err(BootstrapError::ServeDidNotStart {
-                reason: "the recorded serve is not running".to_string(),
-            });
-        }
+    if let Ok(found) = &recorded
+        && !record_is_live(conn, target, paths, found, &cancel).await
+    {
+        recorded = Err(BootstrapError::ServeDidNotStart {
+            reason: "the recorded serve is not running".to_string(),
+        });
     }
     let st = match recorded {
         Ok(st) => st,
-        Err(_) => match adopt::adopt_published(conn, target, fs, paths, opts, workspace, held).await?
-        {
-            Some(adopted) => adopted,
-            None => return Ok(None),
-        },
+        Err(_) => {
+            match adopt::adopt_published(conn, target, fs, paths, opts, workspace, held).await? {
+                Some(adopted) => adopted,
+                None => return Ok(None),
+            }
+        }
     };
     if st.workspace != workspace {
         return Ok(None);
@@ -517,22 +530,24 @@ async fn try_reuse(
     }
     // The record is informational; the workspace-derived path is the authority, so
     // a tampered record cannot make us read an arbitrary file.
-    let token = read_token(fs, &paths.token_file, &cancel).await.map_err(|_| {
-        BootstrapError::ServeNotAttachable {
+    let token = read_token(fs, &paths.token_file, &cancel)
+        .await
+        .map_err(|_| BootstrapError::ServeNotAttachable {
             reason: format!("pid {} has no readable token file", st.pid),
-        }
-    })?;
+        })?;
     if follows {
         // Written on every reuse, not only when the address moved: a broker
         // restarted on the same port holds a new token.
-        return Ok(adopt::rebind(fs, paths, st, &opts.broker, opts, held, &cancel).await.map(
-            |rebound| Outcome {
-                workspace: target.native_path(&rebound.workspace),
-                state: rebound,
-                token,
-                reused: true,
-            },
-        ));
+        return Ok(
+            adopt::rebind(fs, paths, st, &opts.broker, opts, held, &cancel)
+                .await
+                .map(|rebound| Outcome {
+                    workspace: target.native_path(&rebound.workspace),
+                    state: rebound,
+                    token,
+                    reused: true,
+                }),
+        );
     }
     Ok(Some(Outcome {
         workspace: target.native_path(&st.workspace),
@@ -544,6 +559,7 @@ async fn try_reuse(
 
 /// Starts a detached serve under the held lock and records it.
 // Go: bootstrap/bootstrap.go:188 launchServe.
+#[allow(clippy::too_many_arguments)]
 async fn launch_serve(
     conn: &dyn Conn,
     target: &dyn RemoteOs,
@@ -562,14 +578,20 @@ async fn launch_serve(
     let _ = fs
         .chmod(&paths.dir, FileMode::from_bits(0o700), &cancel)
         .await;
-    write_atomic(fs, &paths.token_file, format!("{token}\n").as_bytes(), 0o600, &cancel)
-        .await
-        .map_err(|source| {
-            BootstrapError::Transport(ExecError::Transport {
-                op: "write token".to_string(),
-                message: source.to_string(),
-            })
-        })?;
+    write_atomic(
+        fs,
+        &paths.token_file,
+        format!("{token}\n").as_bytes(),
+        0o600,
+        &cancel,
+    )
+    .await
+    .map_err(|source| {
+        BootstrapError::Transport(ExecError::Transport {
+            op: "write token".to_string(),
+            message: source.to_string(),
+        })
+    })?;
     if opts.broker.configured() {
         write_broker(fs, paths, &opts.broker, &cancel).await?;
     }
@@ -580,16 +602,19 @@ async fn launch_serve(
         broker_addr: opts.broker.addr.clone(),
     };
     let script = target.launch_script(&spec, paths);
-    if let Some((path, body)) = &script {
-        if write_atomic(fs, path, body, 0o600, &cancel).await.is_err() {
-            cleanup_failed_launch(conn, target, fs, paths, 0).await;
-            return Err(BootstrapError::Transport(ExecError::Transport {
-                op: "write launch script".to_string(),
-                message: "the remote could not store the launch script".to_string(),
-            }));
-        }
+    if let Some((path, body)) = &script
+        && write_atomic(fs, path, body, 0o600, &cancel).await.is_err()
+    {
+        cleanup_failed_launch(conn, target, fs, paths, 0).await;
+        return Err(BootstrapError::Transport(ExecError::Transport {
+            op: "write launch script".to_string(),
+            message: "the remote could not store the launch script".to_string(),
+        }));
     }
-    let launch_res = match conn.exec_detached(&target.launch(&spec, paths), &cancel).await {
+    let launch_res = match conn
+        .exec_detached(&target.launch(&spec, paths), &cancel)
+        .await
+    {
         Ok(res) => res,
         Err(source) => {
             remove_script(fs, &script).await;
@@ -616,7 +641,9 @@ async fn launch_serve(
     };
     // --pid-file is authoritative when available. The stale port and pid files
     // were cleared before this launch, once their serve was known dead.
-    pid = read_pid_file(fs, &paths.pid_file, &cancel).await.unwrap_or(pid);
+    pid = read_pid_file(fs, &paths.pid_file, &cancel)
+        .await
+        .unwrap_or(pid);
     if pid <= 0 || !pid_is_serve(conn, target, pid, paths, &cancel).await {
         remove_script(fs, &script).await;
         cleanup_failed_launch(conn, target, fs, paths, pid).await;
@@ -637,8 +664,14 @@ async fn launch_serve(
         log_file: paths.log_file.clone(),
         started_at: opts.clock().unix_millis() / 1000,
     };
-    if let Err(error) = write_atomic(fs, &paths.state_json, st.marshal().as_bytes(), 0o600, &cancel)
-        .await
+    if let Err(error) = write_atomic(
+        fs,
+        &paths.state_json,
+        st.marshal().as_bytes(),
+        0o600,
+        &cancel,
+    )
+    .await
     {
         cleanup_failed_launch(conn, target, fs, paths, pid).await;
         return Err(BootstrapError::Transport(ExecError::Transport {
@@ -664,7 +697,9 @@ pub(crate) async fn write_broker(
     broker: &Broker,
     cancel: &Cancel,
 ) -> BootstrapResult<()> {
-    let _ = fs.chmod(&paths.dir, FileMode::from_bits(0o700), cancel).await;
+    let _ = fs
+        .chmod(&paths.dir, FileMode::from_bits(0o700), cancel)
+        .await;
     let body = format!("{}\n{}\n", broker.addr, broker.token);
     write_atomic(fs, &paths.broker_endpoint, body.as_bytes(), 0o600, cancel)
         .await
@@ -679,7 +714,12 @@ pub(crate) async fn write_broker(
 /// Stops the recorded serve only after reuse permits replacement. An attachment
 /// refusal returns before this path can signal a live serve.
 // Go: bootstrap/bootstrap.go:465 retireReplaced.
-async fn retire_replaced(conn: &dyn Conn, target: &dyn RemoteOs, fs: &dyn Files, paths: &StatePaths) {
+async fn retire_replaced(
+    conn: &dyn Conn,
+    target: &dyn RemoteOs,
+    fs: &dyn Files,
+    paths: &StatePaths,
+) {
     let cancel = Cancel::new();
     let Ok(st) = read_state(fs, &paths.state_json, &cancel).await else {
         return;
@@ -789,14 +829,11 @@ pub fn valid_serve_addr(addr: &str) -> bool {
     let Some((host, port)) = addr.trim().rsplit_once(':') else {
         return false;
     };
-    host == "127.0.0.1" && matches!(port.parse::<u32>(), Ok(number) if (1..=65535).contains(&number))
+    host == "127.0.0.1"
+        && matches!(port.parse::<u32>(), Ok(number) if (1..=65535).contains(&number))
 }
 
-pub(crate) async fn read_pid_file(
-    fs: &dyn Files,
-    pid_file: &str,
-    cancel: &Cancel,
-) -> Option<i64> {
+pub(crate) async fn read_pid_file(fs: &dyn Files, pid_file: &str, cancel: &Cancel) -> Option<i64> {
     let (data, _, _) = fs.read_file(pid_file, 64, cancel).await.ok()?;
     let pid = String::from_utf8_lossy(&data).trim().parse::<i64>().ok()?;
     (pid > 0).then_some(pid)
@@ -814,7 +851,9 @@ pub(crate) async fn cleanup_failed_launch(
     let cancel = Cancel::new();
     let bounded = async {
         if pid <= 0 {
-            pid = read_pid_file(fs, &paths.pid_file, &cancel).await.unwrap_or(0);
+            pid = read_pid_file(fs, &paths.pid_file, &cancel)
+                .await
+                .unwrap_or(0);
         }
         if pid > 0 {
             let _ = conn.exec(&target.stop(pid, paths), &cancel).await;

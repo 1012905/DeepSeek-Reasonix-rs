@@ -5,7 +5,7 @@
 //! been tried.
 
 use super::error::{BootstrapError, BootstrapResult, NpmUnavailable};
-use super::install::{Route, AUTO_ROUTES, outdated, probe_binaries, upload_closed};
+use super::install::{AUTO_ROUTES, Route, outdated, probe_binaries, upload_closed};
 use super::loginenv::{self, LoginEnv};
 use super::shell::launch_flags;
 use super::state::uploaded_bin_path;
@@ -97,9 +97,14 @@ pub async fn probe(conn: &dyn Conn, opts: &Options) -> BootstrapResult<Report> {
     // connect, and every connect that opens a pane publishes a broker. Calling a
     // kernel usable that the connect then refuses is what this prevents.
     let flags = launch_flags(true);
-    let found =
-        probe_binaries(runner, &*target, &uploaded_bin_path(&home, target.executable()), &flags, &cancel)
-            .await;
+    let found = probe_binaries(
+        runner,
+        &*target,
+        &uploaded_bin_path(&home, target.executable()),
+        &flags,
+        &cancel,
+    )
+    .await;
     for candidate in &found {
         if candidate.usable(&opts.min_version, &flags) {
             rep.kernel = candidate.path.clone();
@@ -108,15 +113,15 @@ pub async fn probe(conn: &dyn Conn, opts: &Options) -> BootstrapResult<Report> {
         }
     }
     rep.outdated = outdated(&found, &opts.min_version);
-    if let Ok(res) = runner.exec(&target.npm_version(), &cancel).await {
-        if res.exit_code == 0 {
-            rep.npm = String::from_utf8_lossy(&res.stdout).trim().to_string();
-        }
+    if let Ok(res) = runner.exec(&target.npm_version(), &cancel).await
+        && res.exit_code == 0
+    {
+        rep.npm = String::from_utf8_lossy(&res.stdout).trim().to_string();
     }
-    if let Ok(res) = runner.exec(&target.downloader(), &cancel).await {
-        if res.exit_code == 0 {
-            rep.downloader = String::from_utf8_lossy(&res.stdout).trim().to_string();
-        }
+    if let Ok(res) = runner.exec(&target.downloader(), &cancel).await
+        && res.exit_code == 0
+    {
+        rep.downloader = String::from_utf8_lossy(&res.stdout).trim().to_string();
     }
     rep.routes = routes_for(&rep, opts, &goos, &goarch);
     Ok(rep)
@@ -223,7 +228,10 @@ mod tests {
     #[test]
     fn a_route_a_probe_reports_is_a_route_the_installer_walks() {
         // Go: probe.go:112 — the two lists cannot drift, so both are read from one place.
-        let opts = Options { install: Install::Auto, ..Default::default() };
+        let opts = Options {
+            install: Install::Auto,
+            ..Default::default()
+        };
         let rep = Report::default();
         let routes = routes_for(&rep, &opts, "linux", "amd64");
         assert_eq!(
@@ -232,20 +240,36 @@ mod tests {
         );
         assert!(!rep.ready(), "nothing here is open");
 
-        let never = Options { install: Install::Never, ..Default::default() };
+        let never = Options {
+            install: Install::Never,
+            ..Default::default()
+        };
         let routes = routes_for(&rep, &never, "linux", "amd64");
         assert_eq!(routes.len(), 1);
         assert_eq!(routes[0].name, Install::Never.as_str());
-        assert_eq!(routes[0].error.as_ref().map(|e| e.kind()), Some(BootstrapKind::InstallDisabled));
+        assert_eq!(
+            routes[0].error.as_ref().map(|e| e.kind()),
+            Some(BootstrapKind::InstallDisabled)
+        );
 
-        let one = Options { install: Install::Npm, ..Default::default() };
+        let one = Options {
+            install: Install::Npm,
+            ..Default::default()
+        };
         assert_eq!(routes_for(&rep, &one, "linux", "amd64").len(), 1);
     }
 
     #[test]
     fn each_route_names_the_one_obstacle_that_closes_it() {
-        let opts = Options { min_version: MIN_PANE_VERSION.to_string(), ..Default::default() };
-        let rep = Report { downloader: String::new(), npm: "10.9.0".to_string(), ..Default::default() };
+        let opts = Options {
+            min_version: MIN_PANE_VERSION.to_string(),
+            ..Default::default()
+        };
+        let rep = Report {
+            downloader: String::new(),
+            npm: "10.9.0".to_string(),
+            ..Default::default()
+        };
         assert_eq!(
             route_closed(Route::RemoteFetch, &rep, &opts, "linux", "amd64").map(|e| e.kind()),
             Some(BootstrapKind::RemoteFetchUnavailable)
@@ -258,7 +282,10 @@ mod tests {
             route_closed(Route::Upload, &rep, &opts, "linux", "amd64").map(|e| e.kind()),
             Some(BootstrapKind::PlatformMismatch)
         );
-        assert_eq!(route_closed(Route::Npm, &rep, &opts, "linux", "amd64"), None);
+        assert_eq!(
+            route_closed(Route::Npm, &rep, &opts, "linux", "amd64"),
+            None
+        );
 
         // A closed npm route carries the PATH that was searched, which is the whole
         // reason the report holds the capture: the next move is to fix a PATH.
@@ -286,20 +313,31 @@ mod tests {
             min_version: MIN_PANE_VERSION.to_string(),
             ..Default::default()
         };
-        assert_eq!(route_closed(Route::Upload, &rep, &local, "linux", "amd64"), None);
+        assert_eq!(
+            route_closed(Route::Upload, &rep, &local, "linux", "amd64"),
+            None
+        );
         let open = Report {
-            routes: vec![RouteState { name: "upload", error: None }],
+            routes: vec![RouteState {
+                name: "upload",
+                error: None,
+            }],
             ..Default::default()
         };
         assert!(open.ready());
         let stuck = Report {
-            routes: vec![RouteState { name: "upload", error: Some(BootstrapError::NoFetcher) }],
+            routes: vec![RouteState {
+                name: "upload",
+                error: Some(BootstrapError::NoFetcher),
+            }],
             ..Default::default()
         };
         assert!(!stuck.ready());
         assert!(!stuck.routes[0].ok());
-        let kernel = Report { kernel: "/usr/bin/reasonix".to_string(), ..Default::default() };
+        let kernel = Report {
+            kernel: "/usr/bin/reasonix".to_string(),
+            ..Default::default()
+        };
         assert!(kernel.ready(), "a kernel already there needs no route");
     }
 }
-
