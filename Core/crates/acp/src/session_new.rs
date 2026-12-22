@@ -1,10 +1,10 @@
 //! `session/new` orchestration: step order, lease acquisition, registration,
 //! and the afterResponse hook (session.go:91-211; matrix B §6).
 //!
-//! The real session store, transcript lease, controller factory, and event sink
-//! are runtime wiring. This module defines the injectable seams, the pure
-//! additional-directory vet rules, and a flow that records its step order so
-//! tests can assert sequencing and failure cleanup without opening a session.
+//! The real session store, transcript lease, controller factory, event sink,
+//! and workspace-root vetter are runtime wiring. This module defines the
+//! injectable seams and a flow that records its step order so tests can assert
+//! sequencing and failure cleanup without opening a session.
 //!
 //! Rust port divergence from the Go oracle: the authority-binding failure
 //! branch closes the controller and releases the acquired lease. The reference
@@ -13,6 +13,7 @@
 
 use serde_json::Value;
 
+use crate::dirs_vet::ExtraRootVetter;
 use crate::errors::{RpcError, RpcErrorCode};
 use crate::lifecycle::LeaseRefusal;
 
@@ -28,43 +29,12 @@ pub struct NewSessionRequest {
 
 /// Additional-directory rejection data.code (additional_dirs.go:16-19, 38-67).
 pub const DIRS_TOO_MANY: &str = "acp.additional_directories.too_many";
-/// An over-long folder reuses the not-directory root code
-/// (`additional_dirs.go:51-53`; `workspace_roots.go:24`).
-pub const DIRS_PATH_TOO_LONG: &str = "workspace_roots.not_directory";
 pub const DIRS_DISABLED: &str = "acp.additional_directories.disabled";
 
 /// At most thirty-two additional directories per session.
 pub const MAX_ADDITIONAL_DIRS: usize = 32;
 /// Each additional directory path is at most 4096 characters.
 pub const MAX_ADDITIONAL_DIR_LEN: usize = 4096;
-
-/// Additional-directory vet failure.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DirVetError {
-    pub data_code: &'static str,
-    pub message: String,
-}
-
-/// Vets the additional directory list: count cap, per-path length cap. Path
-/// existence and root validity are checked by the store/runtime; the whole
-/// list is rejected together (additional_dirs.go:38-67).
-pub fn vet_additional_dirs(dirs: &[String]) -> Result<(), DirVetError> {
-    if dirs.len() > MAX_ADDITIONAL_DIRS {
-        return Err(DirVetError {
-            data_code: DIRS_TOO_MANY,
-            message: "too many additional directories".to_owned(),
-        });
-    }
-    for dir in dirs {
-        if dir.chars().count() > MAX_ADDITIONAL_DIR_LEN {
-            return Err(DirVetError {
-                data_code: DIRS_PATH_TOO_LONG,
-                message: "additional directory path is too long".to_owned(),
-            });
-        }
-    }
-    Ok(())
-}
 
 // ---- Injectable seams -------------------------------------------------------------
 
@@ -184,6 +154,9 @@ pub struct FlowDeps<'a> {
     pub factory: &'a mut dyn SessionFactory,
     pub authority: &'a mut dyn AuthorityBinder,
     pub sink: &'a mut dyn EventSink,
+    /// The workspace-root vet backing: the config vet machine behind
+    /// [`crate::dirs_vet::ExtraRootVetter`].
+    pub vetter: &'a mut dyn ExtraRootVetter,
 }
 
 /// Runs the `session/new` flow, recording each step. After a successful open the
@@ -202,11 +175,13 @@ pub fn run(
     record(log, FLOW_STEPS[1]);
     record(log, FLOW_STEPS[2]);
     record(log, FLOW_STEPS[3]);
-    vet_additional_dirs(&req.additional_dirs).map_err(|err| NewFailure {
-        code: RpcErrorCode::InvalidParams,
-        message: err.message,
-        data_code: Some(err.data_code),
-    })?;
+    crate::dirs_vet::vet_additional_dirs(&req.cwd, &req.additional_dirs, deps.vetter).map_err(
+        |err| NewFailure {
+            code: RpcErrorCode::InvalidParams,
+            message: err.message,
+            data_code: Some(err.code),
+        },
+    )?;
     record(log, FLOW_STEPS[4]);
     record(log, FLOW_STEPS[5]);
     record(log, FLOW_STEPS[6]);

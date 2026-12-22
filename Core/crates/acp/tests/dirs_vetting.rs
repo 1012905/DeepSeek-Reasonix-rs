@@ -22,9 +22,7 @@ impl ExtraRootVetter for FakeVetter {
     ) -> Result<String, RootRefusal> {
         for (needle, code) in &self.refusals {
             if dir.contains(needle) {
-                return Err(RootRefusal {
-                    code: (*code).to_owned(),
-                });
+                return Err(RootRefusal { code });
             }
         }
         Ok(format!("real:{dir}"))

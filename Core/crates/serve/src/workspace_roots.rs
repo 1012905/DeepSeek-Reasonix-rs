@@ -52,7 +52,11 @@ pub(crate) struct RootsTarget {
     pub(crate) ctrl: Option<Arc<TurnController>>,
 }
 
-pub(crate) fn roots_routes(home: PathBuf, root: String, ctrl: Option<Arc<TurnController>>) -> Router {
+pub(crate) fn roots_routes(
+    home: PathBuf,
+    root: String,
+    ctrl: Option<Arc<TurnController>>,
+) -> Router {
     Router::new()
         .route(
             "/workspace/roots",
@@ -140,8 +144,7 @@ async fn edit_roots(target: RootsTarget, request: Request, widen: bool) -> Respo
     if model.trim().is_empty() {
         return rebuild_unavailable();
     }
-    let outcome =
-        tokio::task::spawn_blocking(move || apply_edit(&target, &body.path, widen)).await;
+    let outcome = tokio::task::spawn_blocking(move || apply_edit(&target, &body.path, widen)).await;
     match outcome {
         Ok(Ok(view)) => write_json(&view),
         Ok(Err(EditFailure::Refusal(err))) => refused(err),
@@ -160,7 +163,11 @@ async fn edit_roots(target: RootsTarget, request: Request, widen: bool) -> Respo
 /// The control layer's half (control/workspace_roots.go AddWorkspaceRoot /
 /// RemoveWorkspaceRoot) against this build's grant store. The answer is
 /// rendered from the grant as saved.
-fn apply_edit(target: &RootsTarget, path: &str, widen: bool) -> Result<WorkspaceRootsView, EditFailure> {
+fn apply_edit(
+    target: &RootsTarget,
+    path: &str,
+    widen: bool,
+) -> Result<WorkspaceRootsView, EditFailure> {
     let primary = target.root.trim().to_owned();
     let store = ProjectGrantStore::new(&target.home);
     if widen {
@@ -178,14 +185,9 @@ fn apply_edit(target: &RootsTarget, path: &str, widen: bool) -> Result<Workspace
             },
         );
         let loaded = vetted_extra_roots(&config, &binding, &primary, &grant.allow_write);
-        let resolved = workspace_roots::vet_extra_root(
-            &config,
-            &binding,
-            &primary,
-            path,
-            &loaded.vetted,
-        )
-        .map_err(EditFailure::Refusal)?;
+        let resolved =
+            workspace_roots::vet_extra_root(&config, &binding, &primary, path, &loaded.vetted)
+                .map_err(EditFailure::Refusal)?;
         store
             .update(&primary, |mut grant| {
                 if !grant.allow_write.contains(&resolved) {
@@ -231,7 +233,9 @@ fn classify(err: ProjectGrantsError) -> EditFailure {
 fn resolved_or_self(path: &str) -> String {
     match std::fs::canonicalize(path) {
         Ok(real) => real.to_string_lossy().into_owned(),
-        Err(_) => reasonix_config::paths::clean_path(Path::new(path)).to_string_lossy().into_owned(),
+        Err(_) => reasonix_config::paths::clean_path(Path::new(path))
+            .to_string_lossy()
+            .into_owned(),
     }
 }
 
@@ -270,7 +274,10 @@ fn busy_response() -> Response {
 fn rebuild_unavailable() -> Response {
     refuse::refuse_response(
         StatusCode::CONFLICT,
-        &Reason::new(refuse::WORKSPACE_ROOTS_REBUILD_UNAVAILABLE, REBUILD_UNAVAILABLE_MSG),
+        &Reason::new(
+            refuse::WORKSPACE_ROOTS_REBUILD_UNAVAILABLE,
+            REBUILD_UNAVAILABLE_MSG,
+        ),
     )
 }
 

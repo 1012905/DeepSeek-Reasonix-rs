@@ -4,6 +4,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use reasonix_acp::dirs_vet::{ExtraRootVetter, RootRefusal};
 use reasonix_acp::lifecycle::LeaseRefusal;
 use reasonix_acp::session_new::{
     AuthorityBinder, ControllerHandle, EventSink, FLOW_STEPS, FlowDeps, LeaseManager, NewFailure,
@@ -111,12 +112,29 @@ impl EventSink for DoubleSink {
     }
 }
 
+/// Admits every folder under the resolution the real vetting would return.
+struct AdmittingVetter {
+    called: Rc<Cell<bool>>,
+}
+impl ExtraRootVetter for AdmittingVetter {
+    fn vet_extra_root(
+        &self,
+        _cwd: &str,
+        dir: &str,
+        _existing: &[String],
+    ) -> Result<String, RootRefusal> {
+        self.called.set(true);
+        Ok(format!("real:{dir}"))
+    }
+}
+
 fn happy_deps<'a>(
     store: &'a mut DoubleStore,
     lease: &'a mut DoubleLease,
     factory: &'a mut DoubleFactory,
     authority: &'a mut DoubleAuthority,
     sink: &'a mut DoubleSink,
+    vetter: &'a mut AdmittingVetter,
 ) -> FlowDeps<'a> {
     FlowDeps {
         store,
@@ -124,6 +142,7 @@ fn happy_deps<'a>(
         factory,
         authority,
         sink,
+        vetter,
     }
 }
 
@@ -146,6 +165,9 @@ fn happy_path_records_sixteen_steps_then_after_response_without_usage() {
         bound: false,
     };
     let mut sink = DoubleSink { calls: Vec::new() };
+    let mut vetter = AdmittingVetter {
+        called: Rc::new(Cell::new(false)),
+    };
     let mut log = Vec::new();
 
     let req = NewSessionRequest::default();
@@ -156,6 +178,7 @@ fn happy_path_records_sixteen_steps_then_after_response_without_usage() {
             &mut factory,
             &mut authority,
             &mut sink,
+            &mut vetter,
         ),
         &req,
         "s1",
@@ -170,6 +193,7 @@ fn happy_path_records_sixteen_steps_then_after_response_without_usage() {
     assert_eq!(sink.calls, vec!["available_commands", "mcp_status"]);
     assert!(!sink.calls.contains(&"usage_update".to_owned()));
     assert!(authority.bound);
+    assert!(!vetter.called.get(), "no folders, no vetting");
 }
 
 #[test]
@@ -193,6 +217,9 @@ fn lease_failure_closes_controller_and_does_not_register() {
         bound: false,
     };
     let mut sink = DoubleSink { calls: Vec::new() };
+    let mut vetter = AdmittingVetter {
+        called: Rc::new(Cell::new(false)),
+    };
     let mut log = Vec::new();
 
     let err = run(
@@ -202,6 +229,7 @@ fn lease_failure_closes_controller_and_does_not_register() {
             &mut factory,
             &mut authority,
             &mut sink,
+            &mut vetter,
         ),
         &NewSessionRequest::default(),
         "s1",
@@ -238,6 +266,9 @@ fn authority_failure_closes_controller_and_releases_lease() {
         bound: false,
     };
     let mut sink = DoubleSink { calls: Vec::new() };
+    let mut vetter = AdmittingVetter {
+        called: Rc::new(Cell::new(false)),
+    };
     let mut log = Vec::new();
 
     let err = run(
@@ -247,6 +278,7 @@ fn authority_failure_closes_controller_and_releases_lease() {
             &mut factory,
             &mut authority,
             &mut sink,
+            &mut vetter,
         ),
         &NewSessionRequest::default(),
         "s1",
@@ -280,6 +312,9 @@ fn factory_failure_registers_nothing_and_acquires_no_lease() {
         bound: false,
     };
     let mut sink = DoubleSink { calls: Vec::new() };
+    let mut vetter = AdmittingVetter {
+        called: Rc::new(Cell::new(false)),
+    };
     let mut log = Vec::new();
 
     let err = run(
@@ -289,6 +324,7 @@ fn factory_failure_registers_nothing_and_acquires_no_lease() {
             &mut factory,
             &mut authority,
             &mut sink,
+            &mut vetter,
         ),
         &NewSessionRequest::default(),
         "s1",
@@ -305,15 +341,87 @@ fn factory_failure_registers_nothing_and_acquires_no_lease() {
 
 #[test]
 fn additional_dirs_vet_rejects_too_many_before_factory() {
-    let dirs: Vec<String> = (0..33).map(|i| format!("/dir/{i}")).collect();
-    let err = reasonix_acp::session_new::vet_additional_dirs(&dirs).unwrap_err();
-    assert_eq!(err.data_code, "acp.additional_directories.too_many");
-    assert_eq!(err.message, "too many additional directories");
+    let mut store = DoubleStore {
+        registered: Vec::new(),
+    };
+    let mut lease = DoubleLease {
+        next_token: 0,
+        released: Vec::new(),
+        fail: None,
+    };
+    let mut factory = DoubleFactory {
+        fail: None,
+        closed: Rc::new(Cell::new(false)),
+    };
+    let mut authority = DoubleAuthority {
+        fail: None,
+        bound: false,
+    };
+    let mut sink = DoubleSink { calls: Vec::new() };
+    let mut vetter = AdmittingVetter {
+        called: Rc::new(Cell::new(false)),
+    };
+    let mut log = Vec::new();
 
+    let dirs: Vec<String> = (0..33).map(|i| format!("/dir/{i}")).collect();
+    let req = NewSessionRequest {
+        cwd: "/proj".to_owned(),
+        additional_dirs: dirs,
+        mcp_servers: Vec::new(),
+    };
+    let err = run(
+        &mut happy_deps(
+            &mut store,
+            &mut lease,
+            &mut factory,
+            &mut authority,
+            &mut sink,
+            &mut vetter,
+        ),
+        &req,
+        "s1",
+        Some("/sessions/s1.jsonl"),
+        &mut log,
+    )
+    .unwrap_err();
+
+    assert_eq!(err.code, reasonix_acp::errors::RpcErrorCode::InvalidParams);
+    assert_eq!(err.data_code, Some("acp.additional_directories.too_many"));
+    assert_eq!(err.message, "too many additional directories");
+    assert!(
+        !vetter.called.get(),
+        "the count cap refuses before any folder is vetted"
+    );
+    assert!(!factory.closed.get(), "the factory is never reached");
+    assert!(!store.contains("s1"));
+    assert!(lease.released.is_empty());
+
+    // An over-long folder reuses the not-directory root code
+    // (additional_dirs.go:51-53) and never reaches the vetter either.
     let long = vec!["x".repeat(4097)];
-    let err = reasonix_acp::session_new::vet_additional_dirs(&long).unwrap_err();
-    assert_eq!(err.data_code, "workspace_roots.not_directory");
+    let req = NewSessionRequest {
+        cwd: "/proj".to_owned(),
+        additional_dirs: long,
+        mcp_servers: Vec::new(),
+    };
+    let err = run(
+        &mut happy_deps(
+            &mut store,
+            &mut lease,
+            &mut factory,
+            &mut authority,
+            &mut sink,
+            &mut vetter,
+        ),
+        &req,
+        "s1",
+        Some("/sessions/s1.jsonl"),
+        &mut log,
+    )
+    .unwrap_err();
+    assert_eq!(err.data_code, Some("workspace_roots.not_directory"));
     assert_eq!(err.message, "additional directory path is too long");
+    assert!(!vetter.called.get());
 }
 
 #[test]

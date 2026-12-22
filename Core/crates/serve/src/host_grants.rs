@@ -145,8 +145,7 @@ const OBSERVABILITY_DISABLED: &str = "trace export settings are not editable by 
 const MODS_DISABLED_MSG: &str = "mod settings are not enabled for this client";
 const WEB_ACCESS_DISABLED: &str =
     "web search and fetch settings editing is not enabled on this server";
-const WORKSPACE_ROOTS_DISABLED_MSG: &str =
-    "workspace folder editing is not enabled on this server";
+const WORKSPACE_ROOTS_DISABLED_MSG: &str = "workspace folder editing is not enabled on this server";
 
 const fn gated(
     path: &'static str,

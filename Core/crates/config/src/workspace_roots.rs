@@ -12,8 +12,7 @@ use std::path::{Path, PathBuf};
 
 use reasonix_core::hostwrite;
 use reasonix_core::secrets::{
-    CredentialRoots, credential_dirs, forbidden_read_paths, host_secret_paths,
-    sensitive_home_dirs,
+    CredentialRoots, credential_dirs, forbidden_read_paths, host_secret_paths, sensitive_home_dirs,
 };
 
 use crate::model::Config;
@@ -110,7 +109,12 @@ pub fn vet_extra_root(
 ) -> Result<String, WorkspaceRootError> {
     let dir = dir.trim();
     let (real, key) = vet_root(config, roots, primary, dir, true)?;
-    let refuse = |code| Err(WorkspaceRootError { code, path: dir.to_owned() });
+    let refuse = |code| {
+        Err(WorkspaceRootError {
+            code,
+            path: dir.to_owned(),
+        })
+    };
     let mut held = write_roots_before_extras(config, primary);
     held.push(std::env::temp_dir().to_string_lossy().into_owned());
     held.extend(hostwrite::dirs());
@@ -197,7 +201,9 @@ pub fn folder_grant_refusal(roots: &RootEnv, dir: &str) -> Option<WorkspaceRootR
         return Some(WorkspaceRootRefusal::TooBroad);
     }
     let skills = roots.dir(RootId::Home).join(USER_SKILLS_DIR_NAME);
-    let skills_key = root_key(Path::new(&resolve_through_existing(&skills.to_string_lossy())));
+    let skills_key = root_key(Path::new(&resolve_through_existing(
+        &skills.to_string_lossy(),
+    )));
     if key_within(Path::new(&key), Path::new(&skills_key)) {
         return Some(WorkspaceRootRefusal::SkillStore);
     }
@@ -310,7 +316,9 @@ pub fn forbid_read_roots_for_root(config: &Config, fallback_root: &str) -> Vec<S
             Some(if is_absolute_path(Path::new(&d)) {
                 d
             } else {
-                clean_path(&Path::new(&root).join(&d)).to_string_lossy().into_owned()
+                clean_path(&Path::new(&root).join(&d))
+                    .to_string_lossy()
+                    .into_owned()
             })
         })
         .collect()
@@ -326,7 +334,12 @@ fn vet_root(
     dir: &str,
     for_write: bool,
 ) -> Result<(String, String), WorkspaceRootError> {
-    let refuse = |code| Err(WorkspaceRootError { code, path: dir.to_owned() });
+    let refuse = |code| {
+        Err(WorkspaceRootError {
+            code,
+            path: dir.to_owned(),
+        })
+    };
     if !is_absolute_path(Path::new(dir)) || !ordinary_path(dir) {
         return refuse(WorkspaceRootRefusal::NotDirectory);
     }
@@ -397,10 +410,10 @@ fn key_within(path: &Path, dir: &Path) -> bool {
     };
     let mut p = clean_path(path);
     loop {
-        if let Ok(real) = std::fs::canonicalize(&p) {
-            if real == real_dir {
-                return true;
-            }
+        if let Ok(real) = std::fs::canonicalize(&p)
+            && real == real_dir
+        {
+            return true;
         }
         match p.parent() {
             Some(parent) if !parent.as_os_str().is_empty() && parent != p => {
@@ -422,8 +435,8 @@ fn ordinary_path(dir: &str) -> bool {
     if bytes.len() < 2 || bytes[1] != b':' {
         return false;
     }
-    let letter = bytes[0] | 0x20;
-    (b'a'..=b'z').contains(&letter)
+    let letter = bytes[0].to_ascii_lowercase();
+    letter.is_ascii_lowercase()
 }
 
 /// The nearest existing ancestor resolved, with the not-yet-existing tail
@@ -443,7 +456,9 @@ fn resolve_through_existing(p: &str) -> String {
             } else {
                 real.join(&rest)
             };
-            return strip_extended_prefix(resolved).to_string_lossy().into_owned();
+            return strip_extended_prefix(resolved)
+                .to_string_lossy()
+                .into_owned();
         }
         match dir.parent() {
             Some(parent) if !parent.as_os_str().is_empty() && parent != dir => {
@@ -593,8 +608,8 @@ mod tests {
     use super::*;
     use std::collections::BTreeMap;
 
-    use crate::root_load::{LoadForRootOptions, load_for_root};
     use crate::project_grants::ProjectGrantStore;
+    use crate::root_load::{LoadForRootOptions, load_for_root};
     use tempfile::{Builder, TempDir};
 
     /// workspace_roots_test.go rootsFixture: a Reasonix home, a distinct user
@@ -627,10 +642,7 @@ mod tests {
             vars.insert((*key).to_owned(), (*value).to_owned());
         }
         RootEnv {
-            env: crate::paths::DirEnv::with_vars(
-                vars,
-                std::env::current_dir().unwrap_or_default(),
-            ),
+            env: crate::paths::DirEnv::with_vars(vars, std::env::current_dir().unwrap_or_default()),
             stated_home: home.to_path_buf(),
             configured: Vec::new(),
         }
@@ -675,10 +687,7 @@ mod tests {
 
     /// tempAside (workspace_roots_test.go): a folder beside the temp tree.
     fn extra_folder() -> (TempDir, String) {
-        let dir = Builder::new()
-            .prefix("extra-")
-            .tempdir_in(".")
-            .unwrap();
+        let dir = Builder::new().prefix("extra-").tempdir_in(".").unwrap();
         let real = match std::fs::canonicalize(dir.path()) {
             Ok(real) => strip_extended_prefix(real).to_string_lossy().into_owned(),
             Err(_) => dir.path().to_string_lossy().into_owned(),
@@ -690,15 +699,7 @@ mod tests {
         fn refusal_of(&self, dir: &str) -> WorkspaceRootRefusal {
             match vet_extra_root(&self.config, &self.binding, &self.primary, dir, &[]) {
                 Ok(real) => panic!("VetExtraRoot({dir}) was admitted as {real}"),
-                Err(err) => {
-                    let cleaned = crate::paths::clean_path(Path::new(dir));
-                    eprintln!(
-                        "DEBUG refusal dir={dir:?} cleaned={cleaned:?} canon_clean={:?} code={:?}",
-                        std::fs::canonicalize(&cleaned).map(|p| p.to_string_lossy().into_owned()),
-                        err.code
-                    );
-                    err.code
-                }
+                Err(err) => err.code,
             }
         }
     }
@@ -725,16 +726,34 @@ mod tests {
         let via_link = join(Path::new(&elsewhere), "innocent");
         let linked = symlink_dir(&f.user_home.join(".ssh"), Path::new(&via_link));
 
-        assert_eq!(f.refusal_of(&join(&f.user_home, ".ssh")), WorkspaceRootRefusal::Protected);
-        assert_eq!(f.refusal_of(&join(&f.user_home, ".gnupg")), WorkspaceRootRefusal::Protected);
-        assert_eq!(f.refusal_of(&join(&f.user_home, ".aws")), WorkspaceRootRefusal::Protected);
-        assert_eq!(f.refusal_of(&f.user_home.to_string_lossy()), WorkspaceRootRefusal::TooBroad);
-        assert_eq!(f.refusal_of(&f.home.to_string_lossy()), WorkspaceRootRefusal::Protected);
+        assert_eq!(
+            f.refusal_of(&join(&f.user_home, ".ssh")),
+            WorkspaceRootRefusal::Protected
+        );
+        assert_eq!(
+            f.refusal_of(&join(&f.user_home, ".gnupg")),
+            WorkspaceRootRefusal::Protected
+        );
+        assert_eq!(
+            f.refusal_of(&join(&f.user_home, ".aws")),
+            WorkspaceRootRefusal::Protected
+        );
+        assert_eq!(
+            f.refusal_of(&f.user_home.to_string_lossy()),
+            WorkspaceRootRefusal::TooBroad
+        );
+        assert_eq!(
+            f.refusal_of(&f.home.to_string_lossy()),
+            WorkspaceRootRefusal::Protected
+        );
         assert_eq!(
             f.refusal_of(&f.user_home.parent().unwrap().to_string_lossy()),
             WorkspaceRootRefusal::TooBroad
         );
-        assert_eq!(f.refusal_of(&f.primary), WorkspaceRootRefusal::CoveredAlready);
+        assert_eq!(
+            f.refusal_of(&f.primary),
+            WorkspaceRootRefusal::CoveredAlready
+        );
         assert_eq!(f.refusal_of("sub"), WorkspaceRootRefusal::NotDirectory);
         if linked {
             assert_eq!(f.refusal_of(&via_link), WorkspaceRootRefusal::Protected);
@@ -788,7 +807,12 @@ mod tests {
             .grant(&f.primary)
             .expect("grant read")
             .allow_write;
-        let loaded = vetted_extra_roots(&load(&f.binding, &f.primary), &f.binding, &f.primary, &allow_write);
+        let loaded = vetted_extra_roots(
+            &load(&f.binding, &f.primary),
+            &f.binding,
+            &f.primary,
+            &allow_write,
+        );
         assert_eq!(loaded.vetted, vec![real.clone()]);
 
         std::fs::remove_dir_all(&real).unwrap();
@@ -800,7 +824,10 @@ mod tests {
                 &f.primary,
                 &allow_write,
             );
-            assert!(reloaded.vetted.is_empty(), "a link to ~/.ssh stayed granted");
+            assert!(
+                reloaded.vetted.is_empty(),
+                "a link to ~/.ssh stayed granted"
+            );
         }
     }
 
@@ -812,10 +839,22 @@ mod tests {
         std::fs::create_dir(&child).unwrap();
         vet_extra_root(&f.config, &f.binding, &f.primary, &parent, &[])
             .expect("the parent is granted");
-        vet_extra_root(&f.config, &f.binding, &f.primary, &parent, &[parent.clone()])
-            .expect("granting the same root again stays idempotent");
-        let err = vet_extra_root(&f.config, &f.binding, &f.primary, &child, &[parent.clone()])
-            .expect_err("a root inside another extra root");
+        vet_extra_root(
+            &f.config,
+            &f.binding,
+            &f.primary,
+            &parent,
+            std::slice::from_ref(&parent),
+        )
+        .expect("granting the same root again stays idempotent");
+        let err = vet_extra_root(
+            &f.config,
+            &f.binding,
+            &f.primary,
+            &child,
+            std::slice::from_ref(&parent),
+        )
+        .expect_err("a root inside another extra root");
         assert_eq!(err.code, WorkspaceRootRefusal::OverlapsWrite);
         let err = vet_extra_root(&f.config, &f.binding, &f.primary, &parent, &[child])
             .expect_err("a root holding another extra root");
@@ -844,7 +883,12 @@ mod tests {
             .grant(&f.primary)
             .expect("grant read")
             .allow_write;
-        let loaded = vetted_extra_roots(&load(&f.binding, &f.primary), &f.binding, &f.primary, &allow_write);
+        let loaded = vetted_extra_roots(
+            &load(&f.binding, &f.primary),
+            &f.binding,
+            &f.primary,
+            &allow_write,
+        );
         assert!(loaded.vetted.contains(&real), "a granted root is an extra");
         assert!(
             !loaded.non_absolute.contains(&real),
@@ -870,14 +914,17 @@ mod tests {
     #[test]
     fn compares_file_identity_not_spelling() {
         let f = fixture();
-        let hop = Builder::new()
-            .prefix("hop-")
-            .tempdir_in(".")
-            .unwrap();
+        let hop = Builder::new().prefix("hop-").tempdir_in(".").unwrap();
         let link = hop.path().join("link");
         if symlink_dir(&f.user_home.join(".ssh"), &link) {
-            let err = vet_extra_root(&f.config, &f.binding, &f.primary, &link.to_string_lossy(), &[])
-                .expect_err("a link to ~/.ssh");
+            let err = vet_extra_root(
+                &f.config,
+                &f.binding,
+                &f.primary,
+                &link.to_string_lossy(),
+                &[],
+            )
+            .expect_err("a link to ~/.ssh");
             assert_eq!(err.code, WorkspaceRootRefusal::Protected);
         }
     }
@@ -887,7 +934,10 @@ mod tests {
         let f = fixture();
         let skills = f.home.join(USER_SKILLS_DIR_NAME);
         std::fs::create_dir_all(skills.join("my-skill")).unwrap();
-        assert_eq!(f.refusal_of(&skills.to_string_lossy()), WorkspaceRootRefusal::SkillStore);
+        assert_eq!(
+            f.refusal_of(&skills.to_string_lossy()),
+            WorkspaceRootRefusal::SkillStore
+        );
         assert_eq!(
             f.refusal_of(&join(&skills, "my-skill")),
             WorkspaceRootRefusal::SkillStore
@@ -903,8 +953,7 @@ mod tests {
     fn readable_vet_leaves_out_what_only_a_writer_needs() {
         let f = fixture();
         let (_aside, extra) = extra_folder();
-        let real = vet_extra_root(&f.config, &f.binding, &f.primary, &extra, &[])
-            .expect("granted");
+        let real = vet_extra_root(&f.config, &f.binding, &f.primary, &extra, &[]).expect("granted");
         // The same folder read through the grant it already holds: no
         // covered-by-primary or overlap rule applies to a read.
         assert!(
@@ -928,8 +977,14 @@ mod tests {
             }
         };
         let state = f.home.clone();
-        assert!(keys.contains(&fold(&join(&f.home, "remote"))), "remote state");
-        assert!(keys.contains(&fold(&join(&state, "schedules"))), "schedules");
+        assert!(
+            keys.contains(&fold(&join(&f.home, "remote"))),
+            "remote state"
+        );
+        assert!(
+            keys.contains(&fold(&join(&state, "schedules"))),
+            "schedules"
+        );
         assert!(keys.contains(&fold(&join(&state, "peers"))), "peers");
         assert!(keys.contains(&fold(&join(&state, "sandbox"))), "sandbox");
     }
@@ -962,6 +1017,9 @@ mod tests {
         f.config.sandbox.workspace_root = String::new();
         f.config.sandbox.allow_write = vec![join(&f.home, "allowed")];
         let roots = write_roots_before_extras(&f.config, "C:\\fallback");
-        assert_eq!(roots, vec!["C:\\fallback".to_owned(), join(&f.home, "allowed")]);
+        assert_eq!(
+            roots,
+            vec!["C:\\fallback".to_owned(), join(&f.home, "allowed")]
+        );
     }
 }
