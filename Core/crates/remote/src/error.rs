@@ -198,6 +198,15 @@ pub enum ExecError {
         exit: i32,
         detail: String,
     },
+    /// The path is a directory the machine will not list, a permission or a
+    /// transport quirk. The listing's own error travels with it, and the folder
+    /// stays choosable: this says nothing of a dead link or a failed login.
+    // Go: sftpfs.go:139 ErrNotListable.
+    #[error("{path} exists but cannot be listed: {source}")]
+    NotListable {
+        path: String,
+        source: Box<ExecError>,
+    },
     /// The script answered, but not in the shape its caller reads.
     #[error("{op}: unreadable answer: {message}")]
     Unparsable { op: String, message: String },

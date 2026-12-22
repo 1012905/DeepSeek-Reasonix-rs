@@ -99,6 +99,38 @@ pub fn mode_of(f: &dyn Files) -> Option<Mode> {
     f.mode()
 }
 
+/// Resolves `dir` on `v` and lists what is inside it, in that machine's own
+/// spelling. Blank means the login home, and the machine resolves the path:
+/// `~` belongs to the account that logged in, and a symlinked project is listed
+/// under the path it really has, or stepping up from it would leave the tree it
+/// was reached through.
+// Go: sftpfs.go:145 Dirs.
+pub async fn dirs(
+    v: &dyn Volume,
+    dir: &str,
+    cancel: &Cancel,
+) -> Result<(String, Vec<Entry>), ExecError> {
+    let wanted = if dir.trim().is_empty() { "~" } else { dir };
+    let at = v.real_path(wanted, cancel).await?;
+    match v.list(&at, cancel).await {
+        Ok(entries) => Ok((at, entries)),
+        Err(source) => {
+            let exists = v
+                .stat(&at, cancel)
+                .await
+                .map(|entry| entry.is_dir)
+                .unwrap_or(false);
+            if exists {
+                return Err(ExecError::NotListable {
+                    path: at,
+                    source: Box::new(source),
+                });
+            }
+            Err(source)
+        }
+    }
+}
+
 /// One directory entry. `is_dir` and `symlink` mirror Go's `Entry`: they are
 /// redundant with `mode`, and callers read them without decoding the bits.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
