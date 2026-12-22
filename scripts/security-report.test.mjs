@@ -6,6 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import {
   CLEAN,
+  DEPENDABOT_OUTCOME_LINES,
   FINDINGS,
   NOT_APPLICABLE,
   SECTIONS,
@@ -17,6 +18,7 @@ import {
   codeqlInventory,
   codeqlSection,
   collectMeta,
+  dependabotAlertOutcome,
   dependabotCoverage,
   dependabotSection,
   denyVerdict,
@@ -881,7 +883,8 @@ test("the alert inventory says it read the whole set when it did", () => {
   const rendered = codeqlSection("codeql-open-alerts", "t", runner([[/^gh --version/, ghVersion], [/^gh api/, { status: 0, stdout: alerts, stderr: "" }]]), [{ path: ".github/workflows/codeql.yml" }], () => "uses: a/analyze@abc # v4\n", { slug: "o/r", source: "GITHUB_REPOSITORY" });
   assert.equal(rendered.state, FINDINGS);
   assert.match(rendered.lines.join(" "), /ending on a short page, so the count is the whole set/);
-  assert.match(rendered.lines.join(" "), /Inventory target: `o\/r` — taken from GITHUB_REPOSITORY/, "the reader must see which repository was asked");
+  assert.match(rendered.lines.join(" "), /Inventory target: `o\/r` —/, "the reader must see which repository was asked");
+  assert.match(rendered.lines.join(" "), /a platform question/, "the reader must see that this answer came from the platform, not the tree");
 });
 
 test("the inventory target names who said so, and a fork cannot certify a clean read", () => {
@@ -901,6 +904,88 @@ test("the inventory target names who said so, and a fork cannot certify a clean 
   const fromCi = codeqlSection("codeql-open-alerts", "t", empty, entries, () => "uses: a/analyze@abc # v4\n", { slug: "o/r", source: "GITHUB_REPOSITORY" });
   assert.equal(fromCi.state, CLEAN);
   assert.match(fromCi.lines.join(" "), /empty array across 1 page\(s\)/);
+});
+
+test("a body a run publishes never names the host that produced it", () => {
+  // Mutation pin: reintroduce `${target.source}` into either section. The drift step compares
+  // these bytes on a runner whose repository slug comes from GITHUB_REPOSITORY against a
+  // document whose slug came from origin, and no regeneration can close that gap: the gate is
+  // red for every host class, which is how a check gets muted.
+  const alerts = JSON.stringify([{ rule: { security_severity_level: "high" }, most_recent_instance: { ref: "refs/heads/main" } }]);
+  const asked = runner([[/^gh --version/, ghVersion], [/^gh api repos\/o\/r\/code-scanning/, { status: 0, stdout: alerts, stderr: "" }], [/^gh api repos\/o\/r\/vulnerability-alerts/, { status: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" }]]);
+  const entries = [{ path: ".github/workflows/codeql.yml" }, { path: ".github/dependabot.yml" }];
+  const read = (rel) => (rel === ".github/dependabot.yml" ? "version: 2\nupdates:\n  - package-ecosystem: cargo\n    directory: \"/\"\n" : "uses: a/analyze@abc # v4\n");
+  const bodies = (target) => ({
+    codeql: codeqlSection("codeql-open-alerts", "t", asked, entries, read, target, "/repo").lines.join("\n"),
+    dependabot: dependabotSection("dependabot-coverage", "t", asked, entries, read, target, "/repo").lines.join("\n"),
+  });
+  const onCi = bodies({ slug: "o/r", source: "GITHUB_REPOSITORY" });
+  const onOrigin = bodies({ slug: "o/r", source: "the origin remote of this checkout" });
+  assert.equal(onCi.codeql, onOrigin.codeql, "the CodeQL body reads differently by host");
+  assert.equal(onCi.dependabot, onOrigin.dependabot, "the Dependabot body reads differently by host");
+  for (const body of Object.values(bodies({ slug: "o/r", source: "GITHUB_REPOSITORY" }))) {
+    assert.ok(!/GITHUB_REPOSITORY/.test(body), "how CI named the repository is Run record prose, not a section's");
+    assert.ok(!/origin remote/.test(body), "how a checkout named the repository is Run record prose, not a section's");
+  }
+});
+
+test("a host with no credential publishes its own state, not its CLI's error text", () => {
+  // Mutation pin: hand `tail(alerts.stderr)` to the document again. The runner's gh says
+  // "To use GitHub CLI in a GitHub Actions workflow", a maintainer's absent gh says something
+  // else, and the two sentences can never byte-match: the drift step was red on every run
+  // for exactly this line.
+  const entries = [{ path: ".github/dependabot.yml" }];
+  const read = () => "version: 2\nupdates:\n  - package-ecosystem: cargo\n    directory: \"/\"\n";
+  const line = (run) => dependabotSection("dependabot-coverage", "t", run, entries, read, { slug: "o/r", source: "GITHUB_REPOSITORY" }, "/repo").lines.join("\n");
+  const unaskable = line(runner([[/^gh --version/, ghVersion], [/^gh api/, { status: 1, stdout: "", stderr: "gh: To use GitHub CLI in a GitHub Actions workflow, set the GH_TOKEN environment variable" }]]));
+  const absent = line(runner([[/^gh --version/, { status: null, stdout: "", stderr: "command not found" }], [/^gh api/, { status: null, stdout: "", stderr: "command not found" }]]));
+  assert.match(unaskable, /Dependabot security updates:/);
+  assert.ok(!/GH_TOKEN|GitHub Actions|command not found/.test(unaskable), "the caller's own diagnostic is host prose");
+  assert.equal(unaskable.split("\n").find((l) => l.includes("Dependabot security updates:")), absent.split("\n").find((l) => l.includes("Dependabot security updates:")), "two hosts that reached no answer must publish one sentence");
+});
+
+test("the Dependabot answer is classified on its status token, one sentence per class", () => {
+  // Mutation pin: read the caller's message instead of its status, or key the decline on 404
+  // alone. Run 51089895396 measured the two callers of this endpoint reaching different statuses,
+  // and the drift step compares this line byte for byte, so a class boundary drawn around one
+  // status is a gate no host can satisfy.
+  const body = (n, message) => ({ status: 1, stdout: JSON.stringify({ message, documentation_url: "https://docs.github.com/rest/repos/repos#check-if-vulnerability-alerts-are-enabled-for-a-repository", status: String(n) }), stderr: `gh: ${message} (HTTP ${n})` });
+  assert.equal(dependabotAlertOutcome({ status: 0, stdout: "", stderr: "" }), "enabled", "the endpoint answers 204 only when the setting is on");
+  assert.equal(dependabotAlertOutcome(body(404, "Vulnerability alerts are disabled.")), "declined");
+  assert.equal(dependabotAlertOutcome(body(403, "Resource not accessible by integration")), "declined");
+  assert.equal(dependabotAlertOutcome(body(401, "Bad credentials")), "unauthenticated");
+  assert.equal(dependabotAlertOutcome({ status: null, stdout: "", stderr: "command not found" }), "unanswered");
+  assert.equal(dependabotAlertOutcome({ status: 1, stdout: "", stderr: "dial tcp: no such host" }), "unanswered");
+  assert.equal(dependabotAlertOutcome(body(500, "Server Error")), "unanswered", "a server error is not a decline either");
+  const classes = Object.keys(DEPENDABOT_OUTCOME_LINES);
+  assert.deepEqual(classes, ["enabled", "declined", "unauthenticated", "unanswered"]);
+  assert.equal(new Set(classes.map((c) => DEPENDABOT_OUTCOME_LINES[c])).size, classes.length, "two classes sharing a sentence is a distinction the document loses");
+  for (const line of Object.values(DEPENDABOT_OUTCOME_LINES)) {
+    assert.match(line, /^Dependabot security updates: /);
+    assert.ok(!/https?:\/\/|\d{4}-\d{2}-\d{2}|\bo\/r\b|GITHUB_|docs\.github\.com/.test(line), "a line the drift step reconciles between two machines can name neither host");
+  }
+});
+
+test("the runner's caller and a maintainer's caller publish the same Dependabot line", () => {
+  // Mutation pin: give the 403 class its own sentence. The scheduled job asks with a
+  // `security-events: read` integration credential and answers 403; a maintainer asking with an
+  // OAuth token answers 404. The document's claim about the setting is identical for both, so the
+  // two must not diverge — that divergence is what left the drift step unfixable from any host.
+  const entries = [{ path: ".github/dependabot.yml" }];
+  const read = () => "version: 2\nupdates:\n  - package-ecosystem: cargo\n    directory: \"/\"\n";
+  const line = (result) => {
+    const run = runner([[/^gh --version/, ghVersion], [/^gh api repos\/o\/r\/vulnerability-alerts/, result]]);
+    return dependabotSection("dependabot-coverage", "t", run, entries, read, { slug: "o/r", source: "GITHUB_REPOSITORY" }, "/repo")
+      .lines.find((l) => l.includes("Dependabot security updates:"));
+  };
+  const declined = (n, message) => ({ status: 1, stdout: JSON.stringify({ message, documentation_url: "https://docs.github.com/rest", status: String(n) }), stderr: `gh: ${message} (HTTP ${n})` });
+  const onRunner = line(declined(403, "Resource not accessible by integration"));
+  const onMaintainer = line(declined(404, "Vulnerability alerts are disabled."));
+  assert.equal(onRunner, onMaintainer, "the Dependabot line reconciles only if a decline reads alike on both callers");
+  assert.match(onRunner, /^Dependabot security updates: unconfirmed\./);
+  assert.equal(onRunner, DEPENDABOT_OUTCOME_LINES.declined, "the published line is the class's own, not one the section builds");
+  assert.notEqual(line({ status: 0, stdout: "", stderr: "" }), onRunner, "an accepted answer is not a decline");
+  assert.notEqual(line({ status: null, stdout: "", stderr: "gh is not installed" }), onRunner, "a caller that never reached the endpoint is not a decline either");
 });
 
 test("a mirrored prefix at another case is resolved through the index and said out loud", () => {
@@ -1022,8 +1107,12 @@ test("the document states what is machine-checked, and the workflow does what it
     const title = SECTIONS.find((expected) => expected.id === id).title;
     assert.ok(document.includes(title), `${title} is runner-bound but the document never names it`);
   }
-  assert.match(document, /401/, "the reason the scheduled runner cannot read the inventory belongs in the document");
+  assert.match(document, /401/, "the reason a caller cannot read the inventory belongs in the document");
+  assert.ok(!/holds no token|copied forward/.test(document), "the document may not claim a job cannot ask when the workflow gives it a caller");
   const workflow = readFileSync(new URL("../.github/workflows/security-posture.yml", import.meta.url), "utf8");
+  assert.match(workflow, /^  security-events: read$/m, "the inventory is a platform question, so the job needs the permission that asks it");
+  assert.match(workflow, /^ {4}env:\n {6}GH_TOKEN: \$\{\{ github\.token \}\}$/m, "gh finds no credential on a runner unless the job hands it one");
+  assert.match(workflow, /^  contents: read$/m);
   assert.match(workflow, /^  schedule:$/m, "the posture lane must run on a schedule, not only on demand");
   assert.ok(!/^\s*continue-on-error:/m.test(workflow), "this lane exists because another one was muted that way");
   assert.ok(!/^\s*if: github\.event_name/m.test(workflow), "no step may run only on a manual trigger");

@@ -16,10 +16,11 @@ name: Security posture report
 # used to be gated behind workflow_dispatch because a runner's tool set differs
 # from the reviewer's, and every one of those differences read as drift: a
 # red-by-construction step that nobody ever ran. Now the comparison itself
-# ignores the host (versions, the advisory-database snapshot, finding counts) and
-# skips — out loud — a section this job cannot ask about. What it still fails
-# on is a stale document: a section state that moved, a path that no longer
-# exists, a check that disappeared, a truncated read.
+# ignores the host (versions, the advisory-database snapshot, finding counts),
+# publishes no sentence that names the host which wrote it, and skips — out
+# loud — a section this run could not ask about. What it still fails on is a
+# stale document: a section state that moved, a path that no longer exists, a
+# check that disappeared, a truncated read.
 on:
   schedule:
     - cron: "17 6 * * 2"
@@ -27,6 +28,12 @@ on:
 
 permissions:
   contents: read
+  # The report asks the platform two questions: the code-scanning alert inventory
+  # and whether Dependabot security updates are on. Neither is readable through an
+  # anonymous caller, and a job that cannot ask writes a skip instead of a verdict.
+  # `vulnerability-alerts` additionally wants rights this job does not take: its caller
+  # is declined, and a decline publishes the same sentence a maintainer's token gets.
+  security-events: read
 
 concurrency:
   group: security-posture-${{ github.ref }}
@@ -36,6 +43,11 @@ jobs:
   report:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # gh only finds a credential here when the workflow hands it one; every other
+    # workflow in this repository that runs gh does the same. Without it the generator
+    # reports a host that reached no answer, which is not the same fact as a refusal.
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -103,11 +115,10 @@ jobs:
       # exists to stop publishing. So the job stays read-only and says, on the
       # schedule, whether the document is still true.
       #
-      # This step runs on every trigger, including the schedule. A section this
-      # job cannot ask about (the CodeQL inventory needs a token, which
-      # `permissions: contents: read` does not carry) is printed as skipped in
-      # the step log, and a run that skipped everything fails: an unwitnessed
-      # comparison is not a green check.
+      # This step runs on every trigger, including the schedule. A section whose platform
+      # question left this run with nothing to say (CodeQL refuses to guess, so it is printed as
+      # skipped in the step log) is named there, and a run that skipped everything fails: an
+      # unwitnessed comparison is not a green check.
       - name: committed document is current
         id: drift
         env:

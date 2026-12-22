@@ -32,11 +32,15 @@ A tool that could not run is never folded into `checked-clean`.
   every truncation or unreadable-shape note.
 - A section the checking host could not ask about is reported as skipped rather
   than as current, and a run that could skip every section fails instead.
-- `CodeQL open alert inventory` is
-  reconciled on a maintainer's run only: the code-scanning endpoint answers 401
-  to an unauthenticated caller even on a public repository, and the scheduled job
-  holds no token, so the number below is machine-checked on a reviewer's machine
-  and merely copied forward on the runner.
+- `CodeQL open alert inventory` reads the
+  platform, not the tree: the endpoint answers 401 to an unauthenticated caller even on a
+  public repository, so the job asks with its own read-only caller. A run whose caller is
+  refused skips that section out loud, and its number then stands as the generating host's
+  measurement rather than a re-confirmed one.
+- `Dependabot coverage` asks the platform a second question, and that one no caller here can
+  answer: the endpoint reports an enabled setting and a caller it declines in two different
+  statuses, so the section publishes one sentence for that whole class instead of a number.
+  Nothing in this document states whether Dependabot security updates are on or off.
 - A section whose verdict rests on a working-tree file is certified only when that
   file — the lockfile and the configuration that gates it — is tracked and
   byte-identical to HEAD; otherwise the run describes bytes no commit carries.
@@ -45,8 +49,8 @@ A tool that could not run is never folded into `checked-clean`.
 
 | Field | Value |
 | --- | --- |
-| Commit | `cfbcd9b71e5cb329c67a5630409bbb17317292f3` (clean working tree) |
-| Generated (UTC) | 2026-12-22T14:12:04Z |
+| Commit | `018df3c3d04525660048ee1a15b9e693e904e939` (clean working tree) |
+| Generated (UTC) | 2026-12-22T15:26:14Z |
 | Repository | `1012905/DeepSeek-Reasonix-rs` — named by the origin remote of this checkout |
 | cargo-deny | cargo-deny 0.22.3 |
 | node | v24.15.0 |
@@ -131,7 +135,7 @@ State: `findings(141)`
 
 - Workflow: `.github/workflows/codeql.yml` (7 steps).
 - Analyze pinned at v4.39.7 (536ab0cf61cd).
-- Inventory target: `1012905/DeepSeek-Reasonix-rs` — taken from the origin remote of this checkout — which the scheduled run cannot re-read, since the endpoint needs a token this repository does not grant it.
+- Inventory target: `1012905/DeepSeek-Reasonix-rs` — a platform question, so a run whose caller cannot read the endpoint publishes this section as skipped.
 - Open alerts: 141 (77 high / 64 critical).
 - Recorded against: 141 on `refs/heads/main`.
 - Read across 2 page(s) of 100, ending on a short page, so the count is the whole set.
@@ -144,7 +148,7 @@ State: `findings(141)`
 State: `findings(7)`
 
 - Floated: `npm` at `/GUI/desktop-tauri`, `cargo` at `/GUI/desktop-tauri/src-tauri`, `github-actions` at `/`.
-- Dependabot security updates: unconfirmed, on `1012905/DeepSeek-Reasonix-rs` named by the origin remote of this checkout. The endpoint answers 404 to a caller without admin, which reads the same as disabled.
+- Dependabot security updates: unconfirmed. The endpoint declines this caller (403 or 404), which is the same answer a disabled setting gives it.
 - Tracked Rust and npm lockfiles: 2 floated, 7 unowned, 9 mirrored.
 - unowned `Cargo.lock`
 - unowned `docs/examples/plugins/mcp-line-counter-kit/Cargo.lock`
