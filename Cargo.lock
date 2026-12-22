@@ -2025,6 +2025,7 @@ dependencies = [
 name = "reasonix-agent"
 version = "1.0.0-alpha.8"
 dependencies = [
+ "chrono",
  "getrandom 0.3.4",
  "reasonix-contract",
  "reasonix-provider",
