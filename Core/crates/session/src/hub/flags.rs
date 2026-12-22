@@ -20,7 +20,9 @@ use reasonix_state::sessionstore::branch::{BranchMetaError, branch_id, set_sessi
 use reasonix_state::sessionstore::cleanup_pending::clear_cleanup_pending;
 use reasonix_state::sessionstore::composition_archive::export_native_archive;
 use reasonix_state::sessionstore::eventlog::record::CreatedAt;
-use reasonix_state::sessionstore::listing::list_sessions;
+use reasonix_state::sessionstore::listing::{
+    list_sessions, session_preview, user_messages_title_source,
+};
 use reasonix_state::sessionstore::recovery_archive::{
     LineageArchiveError, recovery_lineage_paths, set_session_lineage_archived,
 };
@@ -37,13 +39,43 @@ use reasonix_state::sessionstore::versions::session_version_paths;
 use reasonix_state::store::naming;
 use reasonix_state::store::{is_session_transcript_name, remove_session_artifacts, session_stem};
 
-use crate::listing::{compare_sessions, rank_updates_for_step};
+use crate::listing::{compare_sessions, rank_updates_for_step, session_content_mod_time};
 use crate::model::{SessionMoveTo, SessionMoveToRefusal, SessionTreeRefusal};
 use crate::paths::session_dir_for;
-use crate::title::TitleCache;
+use crate::title::{TitleCache, title_source};
 use crate::tree::remembered_roots;
 
 use super::Hub;
+
+/// One auto-name request's inputs, confined (Go `titleRequest`'s return plus
+/// the message its title is generated from). The directory and name are what
+/// the frontend's cache handle and the write-back key need; the frontend owns
+/// the provider, so it does the generating.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionTitleRequest {
+    /// The session directory the transcript was confined to.
+    pub dir: PathBuf,
+    /// The transcript's file name, which is the sidecar key.
+    pub name: String,
+    /// The user message a title is generated from (Go `titleSource` applied).
+    pub source: String,
+    /// The transcript's content time, the cache's staleness anchor.
+    pub modified_nanos: i64,
+}
+
+impl SessionTitleRequest {
+    fn of(path: &Path, source: String) -> Self {
+        Self {
+            dir: path.parent().unwrap_or(Path::new("")).to_path_buf(),
+            name: path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            modified_nanos: session_content_mod_time(path).unix_nanos(),
+            source,
+        }
+    }
+}
 
 /// What one export hands back (Go `exportSession`'s response struct): the
 /// transcript basename with its extension trimmed, and the bytes rendered the
@@ -432,6 +464,47 @@ impl Hub {
             .map(|rt| canonical_session_path(&rt.session_path))
             .filter(|key| !key.is_empty())
             .collect()
+    }
+
+    /// The confined transcript and the message a title is generated from
+    /// (Go `autoNameSession` past `titleRequest`, over
+    /// `UserMessagesTitleSource`). An empty `source` is not a refusal here:
+    /// it is the session having no user message, which the caller answers
+    /// `session.title_no_message`.
+    pub fn auto_name_source(&self, raw: &str) -> Result<SessionTitleRequest, SessionTreeRefusal> {
+        let path = self.title_path(raw)?;
+        let source = user_messages_title_source(&path).map_err(store_io_refusal)?;
+        Ok(SessionTitleRequest::of(&path, source))
+    }
+
+    /// Go `resumeAutomaticTitle`, decided where the cache and the transcript
+    /// live. After a rename cleared an explicit title a generated one is owed
+    /// only when the session has a message to title and the cache holds
+    /// nothing that still answers for that message: a matching sidecar entry
+    /// costs no call, and an empty session never earns one.
+    pub fn automatic_title_resume(&self, raw: &str) -> Option<SessionTitleRequest> {
+        let path = self.title_path(raw).ok()?;
+        let (first, _) = session_preview(&path);
+        let source = title_source(&first);
+        if source.is_empty() {
+            return None;
+        }
+        let dir = path.parent()?.to_path_buf();
+        let name = path.file_name()?.to_string_lossy().into_owned();
+        let modified_nanos = session_content_mod_time(&path).unix_nanos();
+        if TitleCache::new(&dir)
+            .snapshot()
+            .display(&name, &source, modified_nanos, "")
+            .is_empty()
+        {
+            return Some(SessionTitleRequest {
+                dir,
+                name,
+                source,
+                modified_nanos,
+            });
+        }
+        None
     }
 
     /// Go `titleRequest` (hub_title.go:18-58): the request names a
