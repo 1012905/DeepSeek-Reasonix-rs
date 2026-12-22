@@ -5,7 +5,7 @@
 //! the mount projects it — bodies, statuses, codes, and the grant split.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use axum::Router;
@@ -64,9 +64,13 @@ impl RuntimeKitFactory for TestKit {
     }
 }
 
+/// The board answers a folder in the spelling the draft machine canonicalises,
+/// and `std::path::absolute` leaves `..` standing on Unix, so the base is
+/// cleaned here: one spelling on every platform, before any `..` is carried in.
 fn scratch(name: &str) -> TempDir {
     let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../target/test-tmp");
     std::fs::create_dir_all(&base).expect("create test-tmp base");
+    let base = reasonix_config::paths::clean_path(&base);
     Builder::new()
         .prefix(name)
         .tempdir_in(&base)
@@ -250,6 +254,21 @@ async fn create(f: &Surface, extra: serde_json::Value) -> (u16, serde_json::Valu
         .to_owned();
     let body = body.merge(json!({ "confirm": confirm }));
     post_json(&f.app, "/schedules", &body).await
+}
+
+/// The preview answers the folder after the draft machine canonicalises it, and
+/// `std::path::absolute` folds `..` on Windows only: the fixture's root is
+/// pinned to one spelling so every platform sees a shape break, not just CI.
+#[test]
+fn the_temp_root_carries_no_parent_step() {
+    let dir = scratch("sched-shape");
+    assert!(
+        !dir.path()
+            .components()
+            .any(|part| matches!(part, Component::ParentDir)),
+        "the preview canonicalises the folder, so the fixture root must be one spelling: {:?}",
+        dir.path()
+    );
 }
 
 #[tokio::test]
