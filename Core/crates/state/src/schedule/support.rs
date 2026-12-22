@@ -9,7 +9,7 @@ use super::{CreateRequest, Grant, Model, Policy, Schedule, Store, Target, Trigge
 
 /// Go `helpers_test.go` `epoch`.
 pub(super) fn epoch() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 10, 1, 0, 0, 0, 0)
+    Utc.with_ymd_and_hms(2026, 10, 1, 0, 0, 0)
         .single()
         .expect("the fixture epoch is representable")
 }
@@ -35,10 +35,15 @@ impl Clock {
         *self.at.lock().unwrap() += by;
     }
 
-    fn handle(&self) -> Arc<dyn Fn() -> DateTime<Utc> + Send + Sync> {
+    pub(super) fn handle(&self) -> Arc<dyn Fn() -> DateTime<Utc> + Send + Sync> {
         let at = self.at.clone();
         Arc::new(move || *at.lock().unwrap())
     }
+}
+
+/// Go `helpers_test.go` `newTestStore`.
+pub(super) fn fixture() -> Fixture {
+    Fixture::new()
 }
 
 /// One store, its clock, and the temporary state root holding it. The store

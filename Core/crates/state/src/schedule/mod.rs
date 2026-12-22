@@ -45,20 +45,16 @@ pub use result::{
     MAX_REPORT_BYTES, MAX_RESULT_PENDING, MAX_RESULTS, Pending, Posture, RunResult, clip_report,
 };
 pub use store::Store;
-pub use trigger::{
-    MIN_AT_LEAD_SECONDS, digest, is_slot, latest_slot, trigger_id,
-};
+pub use trigger::{MIN_AT_LEAD_SECONDS, digest, is_slot, latest_slot, trigger_id};
 pub use types::{
-    Confirmation, Grant, Manifest, Model, Schedule, Target, Trigger, MAX_LABEL_RUNES,
-    MAX_MANIFEST_BYTES, MAX_PROMPT_BYTES, MAX_RUNS, SCHEMA_VERSION,
+    Budget, Confirmation, Grant, MAX_LABEL_RUNES, MAX_MANIFEST_BYTES, MAX_PROMPT_BYTES, MAX_RUNS,
+    Manifest, Model, Run, SCHEMA_VERSION, Schedule, Target, Trigger,
 };
 pub use wire::{
     CONFIRMED_BY_HUMAN, CONFIRMED_VIA_TERMINAL, PauseReason, RunState, SkipReason, Status,
     TriggerKind,
 };
 
-#[cfg(test)]
-mod support;
 #[cfg(test)]
 mod budget_tests;
 #[cfg(test)]
@@ -73,3 +69,5 @@ mod policy_tests;
 mod process_tests;
 #[cfg(test)]
 mod result_tests;
+#[cfg(test)]
+mod support;

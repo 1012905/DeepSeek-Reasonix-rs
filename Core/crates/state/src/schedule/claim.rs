@@ -4,10 +4,10 @@ use std::time::Duration;
 
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 
-use super::budget::{charge_for, Outcome, admit};
+use super::budget::{Outcome, admit, charge_for};
 use super::error::Error;
 use super::store::Store;
-use super::trigger::{digest, is_slot, latest_slot, truncate_second, trigger_id};
+use super::trigger::{digest, is_slot, latest_slot, trigger_id, truncate_second};
 use super::types::{MAX_RUNS, Manifest, Run, run_index, schedule_index};
 use super::wire::{PauseReason, RunState, SkipReason, Status, TriggerKind};
 use crate::schedule::policy::Policy;
@@ -17,8 +17,6 @@ use crate::schedule::policy::Policy;
 pub const REAP_GRACE: Duration = Duration::from_secs(2 * 60);
 /// Go `schedule.RunRetention`.
 pub const RUN_RETENTION_SECONDS: i64 = 90 * 24 * 60 * 60;
-/// Go `schedule.ReapGrace` in whole seconds, the unit the store reads in.
-const REAP_GRACE_SECONDS: i64 = 2 * 60;
 /// Go `schedule.MaxSkips`: bounds skipped-slot records, which count in no budget
 /// window and so must never crowd out a charged record.
 pub const MAX_SKIPS: usize = 200;
@@ -28,17 +26,10 @@ impl Store {
     /// The trigger id is unique, so of any number of concurrent or restarted
     /// claimers exactly one wins; the full per-run cap is reserved as the run's
     /// charge until `finish` or `reap` replaces it.
-    pub fn claim(
-        &self,
-        p: &Policy,
-        schedule_id: &str,
-        slot: DateTime<Utc>,
-    ) -> Result<Run, Error> {
+    pub fn claim(&self, p: &Policy, schedule_id: &str, slot: DateTime<Utc>) -> Result<Run, Error> {
         let mut refused: Option<Error> = None;
         let now = self.clock();
-        let run = self.update_with(|m| {
-            claim_step(m, p, schedule_id, slot, now, &mut refused)
-        })?;
+        let run = self.update_with(|m| claim_step(m, p, schedule_id, slot, now, &mut refused))?;
         match refused {
             Some(error) => Err(error),
             None => Ok(run),
@@ -115,9 +106,7 @@ impl Store {
             if run.started {
                 return Err(Error::RunStarted);
             }
-            if run.start_hash.is_empty()
-                || !constant_time_eq(&run.start_hash, &token_hash(token))
-            {
+            if run.start_hash.is_empty() || !constant_time_eq(&run.start_hash, &token_hash(token)) {
                 return Err(Error::RunToken);
             }
             run.started = true;
@@ -215,9 +204,7 @@ fn claim_step(
     }
     {
         let sc = &m.schedules[idx];
-        if sc.confirmed.by != super::wire::CONFIRMED_BY_HUMAN
-            || sc.confirmed.digest != digest(sc)
-        {
+        if sc.confirmed.by != super::wire::CONFIRMED_BY_HUMAN || sc.confirmed.digest != digest(sc) {
             return Err(Error::DigestMismatch);
         }
     }
@@ -315,7 +302,11 @@ pub fn should_reap(r: &Run, lease_held: bool, now: DateTime<Utc>) -> bool {
 pub(super) fn prune(m: &mut Manifest, now: DateTime<Utc>) {
     let floor = now - ChronoDuration::seconds(RUN_RETENTION_SECONDS);
     m.runs.retain(|r| r.in_flight() || r.claimed_at >= floor);
-    let mut skips = m.runs.iter().filter(|r| r.state == RunState::SKIPPED).count();
+    let mut skips = m
+        .runs
+        .iter()
+        .filter(|r| r.state == RunState::SKIPPED)
+        .count();
     if skips > MAX_SKIPS {
         m.runs.retain(|r| {
             if r.state != RunState::SKIPPED || skips <= MAX_SKIPS {

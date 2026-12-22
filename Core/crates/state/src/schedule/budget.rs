@@ -15,7 +15,7 @@ pub const WEEK_SECONDS: i64 = 7 * DAY_SECONDS;
 /// Go `schedule.Outcome`: what a supervisor reports when a run ends. `clean`
 /// means the usage stream ran to the end, so `observed` is the whole extent;
 /// anything else leaves the extent unknown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outcome {
     pub state: RunState,
     pub observed: i64,

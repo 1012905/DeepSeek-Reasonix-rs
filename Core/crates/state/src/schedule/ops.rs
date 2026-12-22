@@ -214,9 +214,7 @@ fn check_grant(req: &CreateRequest) -> Result<Grant, Error> {
     tools.dedup();
     for t in &tools {
         if !req.tool_ceiling.iter().any(|c| c == t) {
-            return Err(Error::GrantExceedsCeil {
-                detail: t.clone(),
-            });
+            return Err(Error::GrantExceedsCeil { detail: t.clone() });
         }
     }
     if req.grant.read_only_bash && !req.allow_read_only_bash {

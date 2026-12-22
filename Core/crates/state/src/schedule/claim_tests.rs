@@ -1,14 +1,14 @@
 //! Ported from Go `internal/state/schedule/claim_test.go`.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use chrono::Duration;
 
 use super::support::{at_req, every_req, fixture, must_create, roomy_policy, slot_n};
 use super::{
-    Error, Grant, Policy, Run, RunState, SkipReason, Status, Store, TriggerKind, MAX_PROMPT_BYTES,
-    REAP_GRACE,
+    Error, Grant, MAX_PROMPT_BYTES, Policy, REAP_GRACE, Run, RunState, SkipReason, Status, Store,
+    TriggerKind,
 };
 
 fn free(_: &Run) -> bool {
@@ -30,21 +30,27 @@ fn concurrent_claim_has_one_winner() {
         let id = sc.id.clone();
         let wins = wins.clone();
         let dupes = dupes.clone();
-        threads.push(std::thread::spawn(move || match store.claim(&p, &id, slot) {
-            Ok(_) => {
-                wins.fetch_add(1, Ordering::SeqCst);
+        threads.push(std::thread::spawn(move || {
+            match store.claim(&p, &id, slot) {
+                Ok(_) => {
+                    wins.fetch_add(1, Ordering::SeqCst);
+                }
+                Err(Error::AlreadyClaimed) => {
+                    dupes.fetch_add(1, Ordering::SeqCst);
+                }
+                Err(other) => panic!("unexpected claim outcome: {other}"),
             }
-            Err(Error::AlreadyClaimed) => {
-                dupes.fetch_add(1, Ordering::SeqCst);
-            }
-            Err(other) => panic!("unexpected claim outcome: {other}"),
         }));
     }
     for t in threads {
         t.join().unwrap();
     }
     assert_eq!(wins.load(Ordering::SeqCst), 1, "exactly one claimer wins");
-    assert_eq!(dupes.load(Ordering::SeqCst), 15, "the rest see the dedup key");
+    assert_eq!(
+        dupes.load(Ordering::SeqCst),
+        15,
+        "the rest see the dedup key"
+    );
 }
 
 #[test]
@@ -121,10 +127,7 @@ fn claim_refusals() {
     assert_ne!(tampered, data, "the fixture prompt must be stored");
     std::fs::write(&path, tampered).unwrap();
     assert!(
-        matches!(
-            f.store.claim(&p, &sc.id, third),
-            Err(Error::DigestMismatch)
-        ),
+        matches!(f.store.claim(&p, &sc.id, third), Err(Error::DigestMismatch)),
         "an edited prompt must fail the digest"
     );
 }
@@ -145,10 +148,7 @@ fn policy_tightened_after_creation_refuses_claim() {
         min_interval_minutes: 120,
         ..p
     };
-    let interval = f
-        .store
-        .claim(&tight, &sc.id, slot_n(&sc, 1))
-        .unwrap_err();
+    let interval = f.store.claim(&tight, &sc.id, slot_n(&sc, 1)).unwrap_err();
     assert!(interval.is_budget() && interval.is_interval_below_floor());
 }
 
@@ -300,7 +300,11 @@ fn reap_callback_may_take_the_store_lock() {
     };
     let got = f.store.reap(&p, &held).unwrap();
     assert_eq!(got.len(), 1);
-    assert_eq!(probed.load(Ordering::SeqCst), 1, "Reap called back under the transaction lock");
+    assert_eq!(
+        probed.load(Ordering::SeqCst),
+        1,
+        "Reap called back under the transaction lock"
+    );
 }
 
 #[test]
@@ -323,7 +327,11 @@ fn reap_skips_run_that_started_during_callback() {
         "a run that took its lease during the callback was reaped"
     );
     let (m, _) = f.store.snapshot().unwrap();
-    let r = m.runs.iter().find(|r| r.trigger_id == run.trigger_id).unwrap();
+    let r = m
+        .runs
+        .iter()
+        .find(|r| r.trigger_id == run.trigger_id)
+        .unwrap();
     assert_eq!(r.state, RunState::RUNNING);
     assert_eq!(r.charged, run.per_run_cap);
 }
@@ -367,7 +375,11 @@ fn prompt_bound_and_grant_shape_are_stored() {
     ));
     req.prompt = "read the log".to_string();
     req.grant = Grant {
-        tools: vec!["grep".to_string(), "read_file".to_string(), "grep".to_string()],
+        tools: vec![
+            "grep".to_string(),
+            "read_file".to_string(),
+            "grep".to_string(),
+        ],
         read_roots: vec![super::support::workspace()],
         ..Grant::default()
     };

@@ -86,7 +86,7 @@ pub(crate) fn is_zero_time(value: &DateTime<Utc>) -> bool {
 /// Go `time.Time` JSON form: RFC 3339 with a trailing-zero-trimmed fraction.
 fn format_time(value: DateTime<Utc>) -> String {
     let seconds = value.to_rfc3339_opts(SecondsFormat::Secs, true);
-    let nanos = value.nanosecond();
+    let nanos = value.timestamp_subsec_nanos();
     if nanos == 0 {
         return seconds;
     }
@@ -115,7 +115,9 @@ where
         None | Some("") => Ok(zero_time()),
         Some(text) => DateTime::parse_from_rfc3339(text)
             .map(|value| value.with_timezone(&Utc))
-            .map_err(|source| D::Error::custom(format!("{text:?} is not an RFC 3339 time: {source}"))),
+            .map_err(|source| {
+                D::Error::custom(format!("{text:?} is not an RFC 3339 time: {source}"))
+            }),
     }
 }
 

@@ -4,9 +4,9 @@ use chrono::Duration;
 
 use super::support::{at_req, every_req, fixture, must_create, workspace};
 use super::{
-    digest, is_slot, latest_slot, resolve, trigger_id, Budget, CreateRequest, Error, Grant,
-    Overrides, Policy, Schedule, Status, Trigger, TriggerKind, CONFIRMED_BY_HUMAN,
-    MIN_AT_LEAD_SECONDS,
+    Budget, CONFIRMED_BY_HUMAN, CreateRequest, Error, Grant, MIN_AT_LEAD_SECONDS, Overrides,
+    Policy, Schedule, Status, Trigger, TriggerKind, digest, is_slot, latest_slot, resolve,
+    trigger_id,
 };
 
 #[test]
@@ -116,14 +116,20 @@ fn trigger_slots() {
     let got = latest_slot(&tr, epoch + Duration::minutes(320)).expect("five hours");
     assert_eq!(got, epoch + Duration::hours(5));
     assert!(is_slot(&tr, epoch + Duration::hours(2)));
-    assert!(!is_slot(&tr, epoch + Duration::hours(2) + Duration::seconds(1)));
+    assert!(!is_slot(
+        &tr,
+        epoch + Duration::hours(2) + Duration::seconds(1)
+    ));
     assert!(!is_slot(&tr, epoch), "the first slot is k = 1");
     let at = Trigger {
         kind: TriggerKind::AT,
         at: epoch + Duration::hours(1),
         ..Trigger::default()
     };
-    assert!(latest_slot(&at, epoch).is_none(), "an at trigger is not due yet");
+    assert!(
+        latest_slot(&at, epoch).is_none(),
+        "an at trigger is not due yet"
+    );
     assert_eq!(
         trigger_id("sch_x", got),
         format!("sch_x/{}", got.timestamp()),
@@ -160,7 +166,7 @@ fn create_accepts_user_lowered_interval() {
     assert!(ignored.is_empty());
     let mut req = every_req();
     req.trigger.every_sec = 15 * 60;
-    must_create(&f, &p, req);
+    must_create(&f, &p, req.clone());
     req.trigger.every_sec = 14 * 60;
     assert!(matches!(
         f.store.create(&p, req),

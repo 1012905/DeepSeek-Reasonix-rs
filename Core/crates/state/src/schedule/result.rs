@@ -7,8 +7,8 @@ use chrono::{DateTime, Utc};
 use reasonix_contract::go_struct;
 use reasonix_contract::gojson::is_zero_bool;
 use reasonix_core::fileutil::{atomic_write_file_strict, mkdir_all_mode};
-use serde::{Deserialize, Serialize};
-use unicode_general_category::{get_general_category, GeneralCategory};
+use serde::Deserialize;
+use unicode_general_category::{GeneralCategory, get_general_category};
 
 use super::error::Error;
 use super::store::{ReadCapped, Store, read_capped};
@@ -136,11 +136,10 @@ impl Store {
             }
             r.recorded_at = store.clock();
             r.session_path = store.session_path_or_empty(&r.session_path);
-            let data =
-                reasonix_contract::gojson::marshal(&r).map_err(|source| Error::Encode {
-                    path: path.clone(),
-                    source,
-                })?;
+            let data = reasonix_contract::gojson::marshal(&r).map_err(|source| Error::Encode {
+                path: path.clone(),
+                source,
+            })?;
             mkdir_all_mode(&dir, DIR_MODE).map_err(|source| Error::Io {
                 op: "results dir",
                 path: dir.clone(),

@@ -4,8 +4,8 @@ use chrono::Duration;
 
 use super::support::{claimed_run, fixture};
 use super::{
-    clip_report, Error, MAX_REPORT_BYTES, MAX_RESULT_PENDING, MAX_RESULTS, Outcome, Pending,
-    Policy, Posture, RunResult, RunState,
+    Error, MAX_REPORT_BYTES, MAX_RESULT_PENDING, MAX_RESULTS, Outcome, Pending, Policy, Posture,
+    RunResult, RunState, clip_report,
 };
 
 const MAX_PENDING_DETAIL: usize = 4 << 10;
@@ -142,7 +142,8 @@ fn reap_dead_settles_only_runs_whose_lease_is_free() {
     let f = fixture();
     let (_, run) = claimed_run(&f);
     let held = f.store.hold_run(&run.trigger_id).unwrap();
-    f.clock.advance(Duration::from_std(super::REAP_GRACE).unwrap() + Duration::minutes(1));
+    f.clock
+        .advance(Duration::from_std(super::REAP_GRACE).unwrap() + Duration::minutes(1));
     assert!(
         f.store.reap_dead(&Policy::default()).unwrap().is_empty(),
         "a run with a live lease was reaped"
@@ -161,10 +162,7 @@ fn start_admits_only_the_token_holder_once() {
     let f = fixture();
     let (_, run) = claimed_run(&f);
     assert!(
-        matches!(
-            f.store.start(&run.trigger_id, "x"),
-            Err(Error::RunSettled)
-        ),
+        matches!(f.store.start(&run.trigger_id, "x"), Err(Error::RunSettled)),
         "a claimed run cannot start"
     );
     let token = f.store.mark_running(&run.trigger_id).unwrap();
@@ -194,7 +192,8 @@ fn supervision_keeps_a_run_alive_across_the_executor_leaving() {
         f.store.hold_supervision(&run.trigger_id),
         Err(Error::RunHeld)
     ));
-    f.clock.advance(Duration::from_std(super::REAP_GRACE).unwrap() + Duration::minutes(1));
+    f.clock
+        .advance(Duration::from_std(super::REAP_GRACE).unwrap() + Duration::minutes(1));
     assert!(
         f.store.reap_dead(&Policy::default()).unwrap().is_empty(),
         "a supervised run was reaped"
@@ -225,7 +224,8 @@ fn session_path_must_lie_under_the_state_root() {
     );
     let not_transcript = dir.join("creds.json");
     assert_eq!(
-        f.store.session_path_or_empty(&not_transcript.to_string_lossy()),
+        f.store
+            .session_path_or_empty(&not_transcript.to_string_lossy()),
         ""
     );
     assert_eq!(f.store.session_path_or_empty("relative.jsonl"), "");

@@ -23,10 +23,7 @@ fn run_state_maps_onto_process_states() {
     for (state, want, cause) in cases {
         assert_eq!(
             state.process_class(),
-            Some(ProcessClass {
-                state: want,
-                cause,
-            }),
+            Some(ProcessClass { state: want, cause }),
             "{}",
             state.as_str()
         );

@@ -7,7 +7,7 @@ use chrono::Duration;
 use reasonix_core::fileutil;
 
 use super::support::{every_req, fixture, must_create, slot_n};
-use super::{digest, Error, Policy, MAX_MANIFEST_BYTES, SCHEMA_VERSION};
+use super::{Error, MAX_MANIFEST_BYTES, Policy, SCHEMA_VERSION, digest};
 
 fn manifest(f: &super::support::Fixture) -> std::path::PathBuf {
     f.dir.join("schedules.json")
@@ -57,12 +57,12 @@ fn corrupt_manifest_is_quarantined_and_pauses_all() {
     for (name, content) in cases {
         let f = fixture();
         std::fs::write(manifest(&f), content).unwrap();
-        let (m, readonly) = f
-            .store
-            .snapshot()
-            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let (m, readonly) = f.store.snapshot().unwrap_or_else(|e| panic!("{name}: {e}"));
         assert!(!readonly, "{name}");
-        assert!(m.paused_all, "{name}: a corrupt manifest must pause the machine");
+        assert!(
+            m.paused_all,
+            "{name}: a corrupt manifest must pause the machine"
+        );
         assert_eq!(m.paused_reason.as_str(), "corrupt", "{name}");
         assert_eq!(m.revision, 1, "{name}");
         let kept = std::fs::read_dir(f.dir.join("quarantine")).unwrap().count();
@@ -74,7 +74,10 @@ fn corrupt_manifest_is_quarantined_and_pauses_all() {
         );
         f.store.set_paused_all(false).unwrap();
         let (m, _) = f.store.snapshot().unwrap();
-        assert!(!m.paused_all, "{name}: a person can lift the corruption pause");
+        assert!(
+            !m.paused_all,
+            "{name}: a person can lift the corruption pause"
+        );
     }
 }
 
@@ -110,7 +113,10 @@ fn crash_during_write_leaves_previous_manifest() {
     st.claim(&p, &sc.id, slot_n(&sc, 1))
         .expect("a slot that never committed is still claimable");
     assert!(
-        matches!(st.claim(&p, &sc.id, slot_n(&sc, 1)), Err(Error::AlreadyClaimed)),
+        matches!(
+            st.claim(&p, &sc.id, slot_n(&sc, 1)),
+            Err(Error::AlreadyClaimed)
+        ),
         "a committed claim must not repeat"
     );
 }
@@ -160,7 +166,11 @@ fn a_state_this_build_does_not_know_survives_the_load() {
     assert_eq!(m.revision, 7);
     let sc = &m.schedules[0];
     assert_eq!(sc.status.as_str(), "unknown-future-state");
-    assert_eq!(sc.updated_at, super::wire::zero_time(), "an empty time is Go's zero");
+    assert_eq!(
+        sc.updated_at,
+        super::wire::zero_time(),
+        "an empty time is Go's zero"
+    );
     assert_eq!(m.runs[0].state.as_str(), "skipped");
     assert_eq!(m.runs[0].skip_reason, "missed");
     f.clock.advance(Duration::hours(1));

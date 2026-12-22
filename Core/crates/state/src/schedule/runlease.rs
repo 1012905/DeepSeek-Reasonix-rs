@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use reasonix_core::filelock::{self, FileLockGuard};
 use reasonix_core::fileutil::mkdir_all_mode;

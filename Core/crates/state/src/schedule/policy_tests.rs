@@ -2,9 +2,7 @@
 
 use std::time::Duration;
 
-use super::{
-    resolve, Error, Overrides, Policy, ABSOLUTE_MIN_INTERVAL_MINUTES,
-};
+use super::{ABSOLUTE_MIN_INTERVAL_MINUTES, Error, Overrides, Policy, resolve};
 
 fn some(v: i64) -> Option<i64> {
     Some(v)
@@ -155,7 +153,10 @@ fn min_interval_is_user_lowerable_above_the_hard_floor() {
         },
     )
     .unwrap();
-    assert_eq!(p.min_interval_minutes, 15, "a project cannot shorten the interval");
+    assert_eq!(
+        p.min_interval_minutes, 15,
+        "a project cannot shorten the interval"
+    );
     assert_eq!(ignored.len(), 1);
 
     let hand = Policy {

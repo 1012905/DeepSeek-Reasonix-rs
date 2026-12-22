@@ -53,7 +53,7 @@ pub enum Error {
     PolicyInvalid { detail: String },
     #[error("schedule: schedule limit reached: {limit}")]
     TooMany { limit: i64 },
-    #[error("schedule: schedule is not active ({})")]
+    #[error("schedule: schedule is not active ({status})")]
     NotActive { status: super::wire::Status },
     #[error("schedule: schedule has expired")]
     Expired,
@@ -129,7 +129,7 @@ impl BudgetReason {
 impl Error {
     /// Go's `errors.Is(err, ErrBudget)`.
     pub fn is_budget(&self) -> bool {
-        matches!(self, Error::Budget(_))
+        matches!(self, Error::Budget { .. })
     }
 
     /// Go's `errors.Is(err, ErrPolicyTightened)`, which a budget refusal also

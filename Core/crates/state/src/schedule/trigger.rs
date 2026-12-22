@@ -63,9 +63,9 @@ pub(super) fn validate(t: &Trigger, p: &Policy, now: DateTime<Utc>) -> Result<()
     }
     if t.kind == TriggerKind::EVERY {
         let min = p.min_interval();
-        if t.every_sec < min.num_seconds() {
+        if t.every_sec < min.as_secs() as i64 {
             return Err(Error::IntervalBelowFloor {
-                detail: format!("every {}s, minimum {}s", t.every_sec, min.num_seconds()),
+                detail: format!("every {}s, minimum {}s", t.every_sec, min.as_secs()),
             });
         }
         return Ok(());

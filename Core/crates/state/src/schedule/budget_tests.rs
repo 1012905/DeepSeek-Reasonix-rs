@@ -2,15 +2,21 @@
 
 use chrono::{DateTime, Duration, Utc};
 
-use super::support::{epoch, every_req, fixture, must_create, roomy_policy, slot_n, Fixture};
+use super::support::{Fixture, epoch, every_req, fixture, must_create, roomy_policy, slot_n};
 use super::{
-    admit, charge_for, Budget, CreateRequest, DAY_SECONDS, Error, Manifest, Outcome, Policy, Run,
-    RunState, Schedule, Status, Trigger, TriggerKind, WEEK_SECONDS, MAX_RUNS, MAX_SKIPS,
+    Budget, CreateRequest, DAY_SECONDS, Error, MAX_RUNS, MAX_SKIPS, Manifest, Outcome, Policy, Run,
+    RunState, Schedule, Status, Trigger, TriggerKind, WEEK_SECONDS, admit, charge_for,
 };
 
 /// Go `claimAndFinish`: the claim and its settlement are one story, so a test of
 /// a window reads as the two calls a supervisor makes.
-fn claim_and_finish(p: &Policy, f: &Fixture, sc: &Schedule, n: i64, o: Outcome) -> Result<(), Error> {
+fn claim_and_finish(
+    p: &Policy,
+    f: &Fixture,
+    sc: &Schedule,
+    n: i64,
+    o: Outcome,
+) -> Result<(), Error> {
     let slot = slot_n(sc, n);
     f.store.claim(p, &sc.id, slot)?;
     f.store.finish(p, &super::trigger_id(&sc.id, slot), o)
@@ -123,7 +129,7 @@ fn global_day_window_reserves_full_cap() {
     };
     for n in 1..=2 {
         f.clock.advance(Duration::hours(1));
-        claim_and_finish(&p, &f, &sc, n, clean).unwrap();
+        claim_and_finish(&p, &f, &sc, n, clean.clone()).unwrap();
     }
     f.clock.advance(Duration::hours(1));
     f.store
@@ -144,7 +150,7 @@ fn killed_runs_exhaust_the_daily_window() {
     let mut refused: Option<Error> = None;
     for n in 1..=6 {
         f.clock.advance(Duration::hours(1));
-        if let Err(error) = claim_and_finish(&p, &f, &sc, n, killed) {
+        if let Err(error) = claim_and_finish(&p, &f, &sc, n, killed.clone()) {
             refused = Some(error);
             break;
         }
@@ -186,12 +192,15 @@ fn global_windows_roll_and_cap_tokens() {
         clean: true,
     };
     f.clock.advance(Duration::hours(1));
-    claim_and_finish(&p, &f, &sc, 1, full).unwrap();
+    claim_and_finish(&p, &f, &sc, 1, full.clone()).unwrap();
     f.clock.advance(Duration::hours(1));
     claim_and_finish(&p, &f, &sc, 2, full).unwrap();
     f.clock.advance(Duration::hours(1));
     assert!(
-        matches!(f.store.claim(&p, &sc.id, slot_n(&sc, 3)), Err(Error::Budget { .. })),
+        matches!(
+            f.store.claim(&p, &sc.id, slot_n(&sc, 3)),
+            Err(Error::Budget { .. })
+        ),
         "the 24h token window must refuse"
     );
     f.clock.advance(Duration::hours(23));
@@ -248,7 +257,7 @@ fn lifetime_circuit_breaker() {
     };
     for n in 1..=2 {
         f.clock.advance(Duration::hours(1));
-        claim_and_finish(&p, &f, &sc, n, full).unwrap();
+        claim_and_finish(&p, &f, &sc, n, full.clone()).unwrap();
     }
     let (m, _) = f.store.snapshot().unwrap();
     let got = &m.schedules[0];
@@ -256,13 +265,13 @@ fn lifetime_circuit_breaker() {
     assert_eq!(got.paused_reason.as_str(), "lifetime_budget");
     f.clock.advance(Duration::hours(1));
     assert!(
-        matches!(f.store.claim(&p, &sc.id, slot_n(&sc, 3)), Err(Error::NotActive { .. })),
+        matches!(
+            f.store.claim(&p, &sc.id, slot_n(&sc, 3)),
+            Err(Error::NotActive { .. })
+        ),
         "an open circuit must refuse"
     );
-    assert!(matches!(
-        f.store.resume(&sc.id),
-        Err(Error::LifetimeSpent)
-    ));
+    assert!(matches!(f.store.resume(&sc.id), Err(Error::LifetimeSpent)));
     let (m, _) = f.store.snapshot().unwrap();
     assert_eq!(
         m.schedules[0].status,
@@ -294,11 +303,14 @@ fn consecutive_failure_breaker() {
     };
     for n in 1..=3 {
         f.clock.advance(Duration::hours(1));
-        claim_and_finish(&p, &f, &sc, n, fail).unwrap();
+        claim_and_finish(&p, &f, &sc, n, fail.clone()).unwrap();
     }
     let (m, _) = f.store.snapshot().unwrap();
     assert_eq!(m.schedules[0].status, Status::CIRCUIT_OPEN);
-    assert_eq!(m.schedules[0].paused_reason.as_str(), "consecutive_failures");
+    assert_eq!(
+        m.schedules[0].paused_reason.as_str(),
+        "consecutive_failures"
+    );
 }
 
 #[test]
@@ -310,7 +322,10 @@ fn concurrency_and_settle_errors() {
     f.store.claim(&p, &sc.id, slot_n(&sc, 1)).unwrap();
     f.clock.advance(Duration::hours(1));
     assert!(
-        matches!(f.store.claim(&p, &sc.id, slot_n(&sc, 2)), Err(Error::Concurrency)),
+        matches!(
+            f.store.claim(&p, &sc.id, slot_n(&sc, 2)),
+            Err(Error::Concurrency)
+        ),
         "one in-flight run machine-wide"
     );
     let id = super::trigger_id(&sc.id, slot_n(&sc, 1));
@@ -320,9 +335,9 @@ fn concurrency_and_settle_errors() {
         observed: 1,
         clean: true,
     };
-    f.store.finish(&p, &id, ok).unwrap();
+    f.store.finish(&p, &id, ok.clone()).unwrap();
     assert!(
-        matches!(f.store.finish(&p, &id, ok), Err(Error::RunSettled)),
+        matches!(f.store.finish(&p, &id, ok.clone()), Err(Error::RunSettled)),
         "a run settles once"
     );
     assert!(matches!(
@@ -371,7 +386,10 @@ fn prune_never_drops_charged_record_in_window() {
         .iter()
         .filter(|r| r.state == RunState::SKIPPED)
         .count();
-    assert!(skips <= MAX_SKIPS, "skips are bounded on their own: {skips}");
+    assert!(
+        skips <= MAX_SKIPS,
+        "skips are bounded on their own: {skips}"
+    );
     assert!(
         m.runs.iter().any(|r| r.trigger_id == "s/charged"),
         "skips crowded a charged record out of the weekly window"
@@ -442,7 +460,8 @@ fn week_window_boundary() {
     let sc = window_schedule(&p);
     let at = |claimed: DateTime<Utc>| {
         let mut m = Manifest::default();
-        m.runs.push(run("other", claimed, RunState::SUCCEEDED, 100_000));
+        m.runs
+            .push(run("other", claimed, RunState::SUCCEEDED, 100_000));
         admit(&p, &m, &sc, epoch())
     };
     assert!(

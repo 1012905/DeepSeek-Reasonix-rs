@@ -90,6 +90,7 @@ go_struct! {
 
 go_struct! {
     /// Go `schedule.Budget`.
+    #[derive(PartialEq, Eq)]
     pub struct Budget: BudgetWire {
         #[serde(rename = "perRunTokens", default)]
         pub per_run_tokens: i64,

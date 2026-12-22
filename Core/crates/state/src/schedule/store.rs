@@ -93,7 +93,10 @@ impl Store {
     }
 
     /// Go `Store.locked`.
-    pub(super) fn locked<T>(&self, fn_: impl FnOnce(&Self) -> Result<T, Error>) -> Result<T, Error> {
+    pub(super) fn locked<T>(
+        &self,
+        fn_: impl FnOnce(&Self) -> Result<T, Error>,
+    ) -> Result<T, Error> {
         self.prepare_dir()?;
         let path = self.dir.join(LOCK_NAME);
         let guard = filelock::acquire(&path, TRANSACTION_LOCK_WAIT)
@@ -168,8 +171,9 @@ impl Store {
             ReadCapped::Bytes(data) => data,
         };
         if let Ok(manifest) = serde_json::from_slice::<Manifest>(&data) {
-            if manifest.schema_version >= 1 {
-                return Ok((manifest, manifest.schema_version > SCHEMA_VERSION));
+            let version = manifest.schema_version;
+            if version >= 1 {
+                return Ok((manifest, version > SCHEMA_VERSION));
             }
         }
         self.quarantine_locked()
@@ -179,9 +183,7 @@ impl Store {
     /// machine-wide pause is written in its place.
     fn quarantine_locked(&self) -> Result<(Manifest, bool), Error> {
         let qdir = self.dir_path(QUARANTINE_NAME)?;
-        let stamp = (self.now)()
-            .timestamp_nanos_opt()
-            .unwrap_or_default();
+        let stamp = (self.now)().timestamp_nanos_opt().unwrap_or_default();
         let dst = qdir.join(format!("{MANIFEST_NAME}.{stamp}"));
         let src = self.manifest_path();
         fs::rename(&src, &dst).map_err(|source| Error::Io {

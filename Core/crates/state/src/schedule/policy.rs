@@ -80,9 +80,17 @@ impl Policy {
     pub(super) fn fits(&self, b: &Budget) -> Result<(), Error> {
         let ceilings = [
             ("perRunTokens", b.per_run_tokens, self.per_run_tokens),
-            ("perRunWallSec", b.per_run_wall_sec, self.per_run_wall_seconds),
+            (
+                "perRunWallSec",
+                b.per_run_wall_sec,
+                self.per_run_wall_seconds,
+            ),
             ("perRunSteps", b.per_run_steps, self.per_run_steps),
-            ("maxRunsPerDay", b.max_runs_per_day, self.max_runs_per_schedule_day),
+            (
+                "maxRunsPerDay",
+                b.max_runs_per_day,
+                self.max_runs_per_schedule_day,
+            ),
             ("lifetimeTokens", b.lifetime_tokens, self.lifetime_tokens),
         ];
         for (name, have, cap) in ceilings {
@@ -229,7 +237,7 @@ const FIELDS: &[Field] = &[
         get: |p| p.max_consecutive_fails,
         set: |p, v| p.max_consecutive_fails = v,
         user: |o| o.max_consecutive_fails,
-        project: |o| o.max_consecutive_failures,
+        project: |o| o.max_consecutive_fails,
     },
     Field {
         key: "max_repeat_parks",
