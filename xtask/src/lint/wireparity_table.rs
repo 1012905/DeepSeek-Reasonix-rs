@@ -1954,6 +1954,72 @@ pub(crate) const READY: &[ReadyPair] = &[
         reason: "the GET /schedules/result answer",
         fields: None,
     },
+    // The branch, commit-file and change views carry the mirror's whole name set
+    // on the platform side; the serve git slice that serializes them is still
+    // owed, so these rows pin the contract rather than a live response.
+    ReadyPair {
+        go_file: "internal/platform/gitstatus/branches.go",
+        go_type: "Branch",
+        ts_file: WORKSPACE,
+        ts_type: "WorkspaceBranch",
+        rust_file: "Core/crates/platform/src/git/branches.rs",
+        rust_type: "Branch",
+        reason: "one local branch of the branch menu, from git's own refs",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/platform/gitstatus/commitdetail.go",
+        go_type: "CommitFile",
+        ts_file: WORKSPACE,
+        ts_type: "GitCommitFile",
+        rust_file: "Core/crates/platform/src/git/commits.rs",
+        rust_type: "CommitFile",
+        reason: "one path a commit changed, inside the commit-files listing",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/platform/gitstatus/gitstatus.go",
+        go_type: "Change",
+        ts_file: WORKSPACE,
+        ts_type: "WorkspaceChange",
+        rust_file: "Core/crates/platform/src/git/status.rs",
+        rust_type: "Change",
+        reason: "one porcelain path with its numstat, inside the changes listing",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/platform/terminal/terminal.go",
+        go_type: "Info",
+        ts_file: TERMINAL,
+        ts_type: "TerminalInfo",
+        rust_file: "Core/crates/platform/src/terminal/session.rs",
+        rust_type: "TerminalInfo",
+        reason: "one row of GET /terminals, from the pane registry",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/platform/terminal/shells.go",
+        go_type: "Shell",
+        ts_file: TERMINAL,
+        ts_type: "ShellChoice",
+        rust_file: "Core/crates/platform/src/terminal/shells.rs",
+        rust_type: "ShellChoice",
+        reason: "one interpreter of GET /terminals/shells",
+        fields: None,
+    },
+    // The composer's chip interface is the three names it writes; the kernel's
+    // body struct also accepts the two stored names the Go shape carried, so the
+    // row declares the subset the shell sends rather than the superset it reads.
+    ReadyPair {
+        go_file: "internal/session/control/input.go",
+        go_type: "InvocationRequest",
+        ts_file: PORT,
+        ts_type: "InvocationRequest",
+        rust_file: "Core/crates/serve/src/inbox.rs",
+        rust_type: "ChipBody",
+        reason: "POST /inbox/items: the chip's three sent names",
+        fields: Some(&["name", "kind", "offset"]),
+    },
 ];
 
 pub(crate) fn ready_count() -> usize {
@@ -1989,8 +2055,8 @@ pub(crate) fn pending_lines() -> Vec<String> {
         .collect()
 }
 
-/// A Go-internal read mirror that retires with the Go tree: neither side has a
-/// desktop TS mirror, and no Rust counterpart is expected.
+/// A declared pair with no wire body on either side to compare: a Go-internal
+/// reader, or a mirror that names a vocabulary rather than an object.
 pub(crate) struct RetiredRow {
     pub go_file: &'static str,
     pub go_type: &'static str,
@@ -1999,14 +2065,24 @@ pub(crate) struct RetiredRow {
     pub reason: &'static str,
 }
 
-/// Go-internal readers the Rust gate has no kernel↔desktop pair for.
-pub(crate) const RETIRED: &[RetiredRow] = &[RetiredRow {
-    go_file: "cmd/e2ebench/main.go",
-    go_type: "runMetrics",
-    other_file: "internal/frontend/cli/run_metrics.go",
-    other_type: "RunMetrics",
-    reason: "Go-internal benchmark reader; retires with the Go tree, no Rust/TS mirror",
-}];
+/// Declared pairs the gate has no kernel↔desktop body to compare, so no row of
+/// [`READY`] or [`PENDING`] can ever be owed for them.
+pub(crate) const RETIRED: &[RetiredRow] = &[
+    RetiredRow {
+        go_file: "cmd/e2ebench/main.go",
+        go_type: "runMetrics",
+        other_file: "internal/frontend/cli/run_metrics.go",
+        other_type: "RunMetrics",
+        reason: "Go-internal benchmark reader; retires with the Go tree, no Rust/TS mirror",
+    },
+    RetiredRow {
+        go_file: "internal/frontend/serve/settings.go",
+        go_type: "toolApprovalMode",
+        other_file: "GUI/desktop-tauri/src/port/session.ts",
+        other_type: "ApprovalMode",
+        reason: "the route decodes one mode string and answers 204; the mirror is a union of four",
+    },
+];
 
 /// Go-origin pairs whose Rust wire type has not been ported yet. Each stays
 /// declared so the gate can say so explicitly; flip the row to [`READY`] when
@@ -2071,12 +2147,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "workspaceBranchesView",
         ts_file: WORKSPACE,
         ts_type: "WorkspaceBranches",
-    },
-    PendingRow {
-        go_file: "internal/platform/gitstatus/branches.go",
-        go_type: "Branch",
-        ts_file: WORKSPACE,
-        ts_type: "WorkspaceBranch",
     },
     PendingRow {
         go_file: "internal/frontend/serve/changes.go",
@@ -2215,16 +2285,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "PresentFilesSettings",
         ts_file: BOUNDARY,
         ts_type: "PresentFilesSettings",
-    },
-    // The approval-mode save answers 204 with no body (Go settings.go:147),
-    // so the pair has no interface to mirror: the request shape is `{mode}`
-    // and the shell's `ApprovalMode` is a string union, which resolves as no
-    // fields. Declared pending until the desktop declares a request body.
-    PendingRow {
-        go_file: "internal/frontend/serve/settings.go",
-        go_type: "toolApprovalMode",
-        ts_file: SESSION,
-        ts_type: "ApprovalMode",
     },
     PendingRow {
         go_file: "internal/session/control/peer_settings.go",
@@ -2563,18 +2623,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_type: "GitRepoRow",
     },
     PendingRow {
-        go_file: "internal/platform/terminal/terminal.go",
-        go_type: "Info",
-        ts_file: TERMINAL,
-        ts_type: "TerminalInfo",
-    },
-    PendingRow {
-        go_file: "internal/platform/terminal/shells.go",
-        go_type: "Shell",
-        ts_file: TERMINAL,
-        ts_type: "ShellChoice",
-    },
-    PendingRow {
         go_file: "internal/frontend/serve/terminals.go",
         go_type: "terminalFrame",
         ts_file: TERMINAL,
@@ -2585,12 +2633,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "gitReposView",
         ts_file: WORKSPACE,
         ts_type: "GitRepos",
-    },
-    PendingRow {
-        go_file: "internal/platform/gitstatus/commitdetail.go",
-        go_type: "CommitFile",
-        ts_file: WORKSPACE,
-        ts_type: "GitCommitFile",
     },
     PendingRow {
         go_file: "internal/frontend/serve/git_commit_detail.go",
@@ -2804,12 +2846,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_type: "PluginPackage",
     },
     // tail: port
-    PendingRow {
-        go_file: "internal/session/control/input.go",
-        go_type: "InvocationRequest",
-        ts_file: PORT,
-        ts_type: "InvocationRequest",
-    },
     // tail: provider
     PendingRow {
         go_file: "internal/frontend/serve/provider_check.go",
@@ -2902,12 +2938,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_type: "StoragePlan",
     },
     // tail: workspace
-    PendingRow {
-        go_file: "internal/platform/gitstatus/gitstatus.go",
-        go_type: "Change",
-        ts_file: WORKSPACE,
-        ts_type: "WorkspaceChange",
-    },
 ];
 
 #[cfg(test)]
