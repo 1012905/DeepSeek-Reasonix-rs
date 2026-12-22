@@ -43,10 +43,12 @@ reviewed: 2026-12-06
 
 ## 配置
 
-优先级：**flag > `./reasonix.toml` > 用户配置文件 > 内置默认值**。从
-**Reasonix v1.8.1** 开始，用户配置位于 macOS/Linux 的
+优先级：**flag > `./reasonix.toml` > 用户配置文件 > 内置默认值**。
+
+从 **Reasonix v1.8.1** 开始，用户配置位于 macOS/Linux 的
 `~/.reasonix/config.toml`，Windows 为 `%AppData%\reasonix\config.toml`；迁移和相关数据路径见
 [配置路径](./CONFIG_PATHS.md)。标注为“仅用户/全局”的字段（包括 agent 轮数上限）不会被 `./reasonix.toml` 覆盖。
+
 Provider 通过 `api_key_env` 命名密钥，真实密钥值保存在 CLI 与桌面端共用的
 Reasonix 全局 `<Reasonix home>/.env`。项目 `.env`、home `.env`、继承的 shell 环境变量、旧 credentials 和系统 keyring 都不再作为 provider key 的运行时 fallback；旧凭据只作为迁移来源读取。项目 `.env` 仍会作为当前 workspace 范围内的 MCP/plugin 非 provider `${VAR}` 展开来源，但不会导入 provider key 或 Reasonix 控制变量。全局 `config.toml` 和 `.env` 的完整结构见
 [配置路径](./CONFIG_PATHS.md)。
@@ -534,41 +536,52 @@ Code Remote SSH 的独立 Reasonix 原生窗口。 主窗口持有 SSH 隧道；
 
 常用服务优先使用 **添加模型服务 -> 推荐预设**。新建的官方 DeepSeek provider 默认使用
 Anthropic-compatible Messages 端点，并开启 provider 侧 `web_search`；两种协议都复用同一个
-`DEEPSEEK_API_KEY`。启动时，Reasonix 会自动升级仍使用官方端点、标准密钥和标准模型设置且
-未修改过的旧 `deepseek-flash` / `deepseek-pro` 条目。修改过的官方 Chat Completions 配置保持
-原样，设置页会提供 **升级到推荐协议** 操作。代理地址、自定义 Headers、模型列表和能力覆盖
-都不会自动迁移。已有单独命名的 `deepseek-anthropic` 条目继续兼容，但新增
-接入不再展示这个重复预设。Reasonix 还可以预填以下可编辑的自定义 provider：
-Kimi CN、Kimi Global、Kimi Coding Plan、MiMo API、MiMo Anthropic、MiMo Token Plan
-CN/SGP/AMS 及其 Anthropic-compatible 变体、MiniMax CN/Global API、MiniMax
-CN/Global Anthropic、GLM CN、Z.AI Global、GLM/Z.AI Coding Plan 的
-OpenAI-compatible 与 Anthropic-compatible 端点、OpenCode Go、OpenCode Go
-Anthropic、OpenCode Go DeepSeek Anthropic、OpenCode Go DeepSeek Responses、
-OpenCode Zen Anthropic、Qwen/DashScope CN/Global、
-Qwen Coding Plan
-CN/Global 的 OpenAI-compatible 与 Anthropic-compatible 端点、StepFun
-OpenAI-compatible 与 Anthropic-compatible 端点、NovitaAI、GMI Cloud、Vercel AI
-Gateway、HuggingFace Router、NVIDIA NIM、KiloCode 和 Ollama Cloud。Plan 表示
-访问/付费形态；只有服务商确实提供不同区域端点时，预设名才同时带 CN/Global。
+`DEEPSEEK_API_KEY`。
+
+启动时，Reasonix 会自动升级仍使用官方端点、标准密钥和标准模型设置且未修改过的旧
+`deepseek-flash` / `deepseek-pro` 条目。修改过的官方 Chat Completions 配置保持原样，设置页会
+提供 **升级到推荐协议** 操作。代理地址、自定义 Headers、模型列表和能力覆盖都不会自动迁移。
+
+已有单独命名的 `deepseek-anthropic` 条目继续兼容，但新增接入不再展示这个重复预设。
+
+Reasonix 还可以预填以下可编辑的自定义 provider：
+
+- Kimi CN、Kimi Global、Kimi Coding Plan
+- MiMo API、MiMo Anthropic、MiMo Token Plan CN/SGP/AMS 及其 Anthropic-compatible 变体
+- MiniMax CN/Global API、MiniMax CN/Global Anthropic
+- GLM CN、Z.AI Global、GLM/Z.AI Coding Plan 的 OpenAI-compatible 与 Anthropic-compatible 端点
+- OpenCode Go、OpenCode Go Anthropic、OpenCode Go DeepSeek Anthropic、
+  OpenCode Go DeepSeek Responses、OpenCode Zen Anthropic
+- Qwen/DashScope CN/Global、Qwen Coding Plan CN/Global 的 OpenAI-compatible 与
+  Anthropic-compatible 端点
+- StepFun OpenAI-compatible 与 Anthropic-compatible 端点
+- NovitaAI、GMI Cloud、Vercel AI Gateway、HuggingFace Router、NVIDIA NIM、KiloCode 和
+  Ollama Cloud
+
+Plan 表示访问/付费形态；只有服务商确实提供不同区域端点时，预设名才同时带 CN/Global。
 因此 Kimi Coding Plan 是独立 plan 端点，Kimi 直连 API 才拆成 CN 和 Global。
-预设路径通常只需要填写服务商 API Key：真实 key 会写入 Reasonix home `.env`，
-`config.toml` 只保存端点、模型列表、key 环境变量名、上下文窗口、视觉模型元数据、
-中国区端点直连、MiniMax `reasoning_split`、GLM/MiniMax thinking heuristic、
-Anthropic-compatible 网关需要的 Bearer 认证、Ollama Cloud max-effort 支持，
-以及 OpenCode Go 的每模型 reasoning 覆盖。专用的 OpenCode Go DeepSeek Anthropic 与
-DeepSeek Responses 预设接入已验证的 Flash 线路，并默认启用 provider 侧 `web_search`；
-Responses 变体使用无状态上下文回放。原有混合 OpenCode Go Anthropic 预设仍只包含 Qwen
-与 MiniMax，避免把服务端搜索工具发送给未验证模型。DeepSeek Pro 暂时仍只放在 Chat
-Completions 预设中，因为真实 Anthropic
-和 Responses 请求目前会在 OpenCode Go 的上游转换阶段失败。OpenCode Go 预设原生包含
-订阅线路的 `kimi-k3`，并配置图像输入、`high`/`max` 推理强度和 1,048,576 token 上下文窗口。未修改过
-模型目录的既有 OpenCode Go 预设会自动升级；用户编辑过的模型目录保持不变。
-Kimi CN 和 Kimi Global 直连 API 预设也包含 `kimi-k3`，支持图像输入、1,048,576 token
-上下文窗口以及官方 `low`/`high`/`max` 推理强度（默认 `max`）。对官方 K3 端点，Reasonix
-会在多轮请求中保留完整 assistant message，使用 `max_completion_tokens` 传递输出上限，
-并省略 K3 的固定采样参数。未修改过的旧版 Kimi 直连模型目录会自动升级且不会改变默认模型；
-自定义模型目录和端点保持不变。添加后仍然可以打开 provider 卡片，继续修改模型、请求头、
-端点或兼容设置。
+
+预设路径通常只需要填写服务商 API Key：真实 key 会写入 Reasonix home `.env`，`config.toml`
+只保存端点、模型列表、key 环境变量名、上下文窗口、视觉模型元数据、中国区端点直连、
+MiniMax `reasoning_split`、GLM/MiniMax thinking heuristic、Anthropic-compatible 网关需要的
+Bearer 认证、Ollama Cloud max-effort 支持，以及 OpenCode Go 的每模型 reasoning 覆盖。
+
+- 专用的 OpenCode Go DeepSeek Anthropic 与 DeepSeek Responses 预设接入已验证的 Flash 线路，
+  并默认启用 provider 侧 `web_search`；Responses 变体使用无状态上下文回放。
+- 原有混合 OpenCode Go Anthropic 预设仍只包含 Qwen 与 MiniMax，避免把服务端搜索工具发送给
+  未验证模型。
+- DeepSeek Pro 暂时仍只放在 Chat Completions 预设中，因为真实 Anthropic 和 Responses 请求
+  目前会在 OpenCode Go 的上游转换阶段失败。
+- OpenCode Go 预设原生包含订阅线路的 `kimi-k3`，并配置图像输入、`high`/`max` 推理强度和
+  1,048,576 token 上下文窗口。
+- 未修改过模型目录的既有 OpenCode Go 预设会自动升级；用户编辑过的模型目录保持不变。
+- Kimi CN 和 Kimi Global 直连 API 预设也包含 `kimi-k3`，支持图像输入、1,048,576 token
+  上下文窗口以及官方 `low`/`high`/`max` 推理强度（默认 `max`）。
+- 对官方 K3 端点，Reasonix 会在多轮请求中保留完整 assistant message，使用
+  `max_completion_tokens` 传递输出上限，并省略 K3 的固定采样参数。
+- 未修改过的旧版 Kimi 直连模型目录会自动升级且不会改变默认模型；自定义模型目录和端点保持不变。
+
+添加后仍然可以打开 provider 卡片，继续修改模型、请求头、端点或兼容设置。
 
 **API 地址** 填写服务端点。默认模式下，Reasonix 会预览并把聊天请求发送到：
 
@@ -1361,17 +1374,24 @@ RPC 调用。两者都可按服务器覆盖。
 
 ## 斜杠命令
 
-交互式 `reasonix` 会话里，内置命令（`/compact`、`/context`、`/new`、`/clear`、`/rewind`、`/tree`、`/branch`、`/switch`、`/todo`、`/model`、`/work-mode`、`/mcp`、`/skills`、`/hooks`、`/memory`、`/goal`、`/output-style`、`/sandbox`、`/language`、`/reasoning-language`、`/help`）在本地执行——`/help` 可列出全部。
+交互式 `reasonix` 会话里，内置命令在本地执行——`/help` 可列出全部：
+`/compact`、`/context`、`/new`、`/clear`、`/rewind`、`/tree`、`/branch`、`/switch`、
+`/todo`、`/model`、`/work-mode`、`/mcp`、`/skills`、`/hooks`、`/memory`、`/goal`、
+`/output-style`、`/sandbox`、`/language`、`/reasoning-language`、`/help`。
+
+- `/new` 会开启新会话，同时保存之前的 transcript 供历史记录和恢复使用；`/clear` 会二次确认，
+  确认后丢弃当前上下文且不保存。
+- `/tree` 查看已保存的对话分支，`/branch [name]` 从当前对话末端分支，`/switch <id|name>`
+  切换到另一个分支。
+
 内置 **Skill**（如 `/init`、`/explore`、`/test`、`/reasonix-guide`）也会出现在斜杠菜单，
 并可通过 `run_skill` 调用（正文按需加载；只有索引行进入缓存稳定前缀）。配置或能力排障时
 用 `/reasonix-guide`，它会引导运行 `reasonix doctor capabilities`（见
 [能力诊断](./CAPABILITY_DIAGNOSTICS.md)）。
-`/new` 会开启新会话，同时保存之前的 transcript 供历史记录和恢复使用；`/clear` 会二次确认，确认后丢弃当前上下文且不保存。
-`/tree` 查看已保存的对话分支，`/branch [name]` 从当前对话末端分支，`/switch <id|name>`
-切换到另一个分支。**自定义命令**
-是放在 `.reasonix/commands/`（项目）或 `~/.reasonix/commands/`（用户）下的 Markdown 文件——
-`review.md` 即 `/review`，子目录构成命名空间（`git/commit.md` → `/git:commit`）。文件正文
-是 prompt 模板，调用即作为一轮对话发出。
+
+**自定义命令**是放在 `.reasonix/commands/`（项目）或 `~/.reasonix/commands/`（用户）下的
+Markdown 文件——`review.md` 即 `/review`，子目录构成命名空间（`git/commit.md` → `/git:commit`）。
+文件正文是 prompt 模板，调用即作为一轮对话发出。
 
 在 Studio 里，每条已完成的回复下有「分支为新会话」按钮：把对话复制到这条回复为止，生成标题为「原标题 · 分支」的新会话，原会话保持不变。它依赖运行中产生的回合边界，所以重启后恢复的会话不提供。
 
@@ -1768,12 +1788,14 @@ writer，但可通过固定的 `use_capability` 代理调用已授权、非 dest
 带 `destructiveHint` 的工具零执行，应写入方案交给 Executor。
 
 普通 `task` / `fleet` 子 Agent 同样获得该固定代理（会话共享 Host/连接，每 Agent 独立
-frontend/ledger），可调用已安装或项目配置 MCP，不要求 `readOnlyHint`。这些调用走可信 MCP
-权限路径（实时授权复核 + 仅显式 deny）；writer/destructive 仍会串行、按 mutation 记账，并受
-Delivery 证据/租约门禁约束，而不是 Planner 的 Executor handoff。严格 `read_only_task` /
-`read_only_skill` / review 子 Agent 共享稳定代理 schema 与连接复用，但执行仍要求
-`authorized && readOnlyHint && !destructiveHint`。Profile `allowed-tools` 中的 MCP 名称
-会转换为代理上的 capability ID 白名单；子 Agent 从不继承动态 `mcp__*` schema。
+frontend/ledger），可调用已安装或项目配置 MCP，不要求 `readOnlyHint`：
+
+- 这些调用走可信 MCP 权限路径（实时授权复核 + 仅显式 deny）；writer/destructive 仍会串行、
+  按 mutation 记账，并受 Delivery 证据/租约门禁约束，而不是 Planner 的 Executor handoff。
+- 严格 `read_only_task` / `read_only_skill` / review 子 Agent 共享稳定代理 schema 与连接复用，
+  但执行仍要求 `authorized && readOnlyHint && !destructiveHint`。
+- Profile `allowed-tools` 中的 MCP 名称会转换为代理上的 capability ID 白名单；子 Agent 从不
+  继承动态 `mcp__*` schema。
 
 在严格只读子会话内：`use_capability` 在 Commit/permission/hook/执行前会对解析出的 真实目标
 再次校验； 未连接且符合条件的 MCP reader 可从当前 schema cache 按需启动，
@@ -1788,11 +1810,12 @@ Planner 接受已授权的 opaque 非 destructive MCP，而严格只读子会话
 
 启动会话时可以用 `--preset balanced|delivery` 选择执行设定，例如
 `reasonix run --preset delivery "修复并验证这个 bug"`。兼容的 `--profile
-economy|balanced|delivery` 仍可用（`economy` → `balanced`）。两种执行设定共享同一套
-provider 可见核心工具面（直接读/bash/编辑/写入、后台 shell 生命周期工具，以及稳定的
-`use_capability` 代理）。可选工具（搜索、MCP、skills、subagents、docs、web_fetch 等）
-通过 `use_capability` 调度，不会扩展 top-level provider schema，因此执行设定切换不会
-制造新的工具 schema 缓存前缀。
+economy|balanced|delivery` 仍可用（`economy` → `balanced`）。
+
+两种执行设定共享同一套 provider 可见核心工具面（直接读/bash/编辑/写入、后台 shell 生命周期
+工具，以及稳定的 `use_capability` 代理）。可选工具（搜索、MCP、skills、subagents、docs、
+web_fetch 等）通过 `use_capability` 调度，不会扩展 top-level provider schema，因此执行设定
+切换不会制造新的工具 schema 缓存前缀。
 
 执行设定差异在宿主策略，不在工具列表：
 

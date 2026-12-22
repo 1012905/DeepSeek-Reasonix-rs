@@ -361,11 +361,15 @@ macOS/Linux 子 WebView 与拖放未在本机运行 —— 这些标 partial，�
 
 ## D13 —— 功能已内联的冗余组件：保留孤儿记录，不为消债强换
 
-**问题**：波次 7 孤儿接线区分两类孤儿。一类是「机件齐全、live 汇合点忘了 import」
-（RuntimeReload / RemoteNotice+stale_page / links），接线即消债，已做。另一类是
-「React 用独立组件，Vue 把同一功能内联进了 live 面板」——组件本身因此成为孤儿，
-但功能并未缺失。`MemoryProactiveRow.vue` 是实例：React `Memory.tsx:188` 在 `.mem`
-顶部挂 `<MemoryProactiveRow port>`（`.memproactive` 样式，suggest.css）；Vue
+**问题**：波次 7 孤儿接线区分两类孤儿。
+
+- 一类是「机件齐全、live 汇合点忘了 import」（RuntimeReload / RemoteNotice+stale_page /
+  links），接线即消债，已做。
+- 另一类是「React 用独立组件，Vue 把同一功能内联进了 live 面板」——组件本身因此成为孤儿，
+  但功能并未缺失。
+
+`MemoryProactiveRow.vue` 是实例：React `Memory.tsx:188` 在 `.mem` 顶部挂
+`<MemoryProactiveRow port>`（`.memproactive` 样式，suggest.css）；Vue
 `settings/parts/data-memory.vue` 已把同一控制内联为 `.lrow` + `.seg` radiogroup
 （:79-80/104/170-173/193-204，自带 PROACTIVE 常量、memoryProactive/setMemoryProactive
 调用、错误回落），live 且有测试覆盖，样式与面板其余行一致。
@@ -386,11 +390,14 @@ macOS/Linux 子 WebView 与拖放未在本机运行 —— 这些标 partial，�
 
 ## D14 —— 采纳 B 上游最新版的内核重写（取代 D3）
 
-**问题**：D3 拒绝合入 B 的 crates，理由是「避免一个仓库放两个内核」。但主干自身的
-`docs/RUST_MIGRATION.md`（reviewed 2026-11-13）早已把 Go→Rust 内核重写列为既定方向，
-A 谱系的 `core/crates/` 就是它的起步（10 个 crate 里 9 个是 1 行 stub，仅 `contract` 有
-2016 行实代码）。所以「两个内核」的张力其实是 A 谱系与 B 谱系之争，而非「要不要 Rust
-内核」。用户裁决（2026-11-18）：**采纳 B 的内核重写方向，但用上游最新版**
+**问题**：D3 拒绝合入 B 的 crates，理由是「避免一个仓库放两个内核」。
+
+- 主干自身的 `docs/RUST_MIGRATION.md`（reviewed 2026-11-13）早已把 Go→Rust 内核重写列为
+  既定方向，A 谱系的 `core/crates/` 就是它的起步（10 个 crate 里 9 个是 1 行 stub，
+  仅 `contract` 有 2016 行实代码）。
+- 所以「两个内核」的张力其实是 A 谱系与 B 谱系之争，而非「要不要 Rust 内核」。
+
+用户裁决（2026-11-18）：**采纳 B 的内核重写方向，但用上游最新版**
 （Gitee `rikkarikka/reasonix-studio-rs` main，HEAD `9b3d7ba`，M2），不是本地陈旧 B
 （`87bfa14`，M0，crates 仅 348 行）。
 
