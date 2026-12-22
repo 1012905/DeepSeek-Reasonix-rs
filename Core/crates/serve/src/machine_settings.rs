@@ -37,6 +37,10 @@ pub(crate) fn machine_settings_routes() -> Router<RouterState> {
         .route("/models", get(models).fallback(wrong_method))
         .route("/model", post(set_model).fallback(wrong_method))
         .route("/default-model", post(set_model).fallback(wrong_method))
+        // Go registers web access inside the machine-settings mux
+        // (hub_settings.go:17 -> registerWebAccessRoutes), so the hub face and
+        // the /host/settings face answer the same verbs.
+        .merge(crate::window_panes::web_access_routes())
 }
 
 async fn wrong_method() -> Response {

@@ -937,6 +937,39 @@ fn render_tools_delta(buf: &mut String, c: &ToolsSection, d: &ToolsSection) {
     if c.present_files != d.present_files {
         section.push_str(&format!("present_files = {}\n", c.present_files));
     }
+    if !c.web_search_backends.is_empty() {
+        section.push_str(&format!(
+            "web_search_backends = {}\n",
+            render_string_array(&c.web_search_backends)
+        ));
+    }
+    if !c.searxng_url.is_empty() {
+        section.push_str(&format!(
+            "searxng_url = {}\n",
+            quote_toml_string(&c.searxng_url)
+        ));
+    }
+    if !c.web_search_paid_allowed.is_empty() {
+        section.push_str(&format!(
+            "web_search_paid_allowed = {}\n",
+            render_string_array(&c.web_search_paid_allowed)
+        ));
+    }
+    if !c.web_fetch_backends.is_empty() {
+        section.push_str(&format!(
+            "web_fetch_backends = {}\n",
+            render_string_array(&c.web_fetch_backends)
+        ));
+    }
+    if !c.web_fetch_paid_allowed.is_empty() {
+        section.push_str(&format!(
+            "web_fetch_paid_allowed = {}\n",
+            render_string_array(&c.web_fetch_paid_allowed)
+        ));
+    }
+    if c.video_url_passthrough {
+        section.push_str("video_url_passthrough = true\n");
+    }
     if !section.is_empty() {
         buf.push_str("[tools]\n");
         buf.push_str(&section);
@@ -1079,6 +1112,148 @@ fn render_auto_archive_section(out: &mut String, c: &Config) {
         "days = {}   # idle days before a conversation is archived\n",
         c.auto_archive_days()
     ));
+    out.push('\n');
+}
+
+/// `[mods]` (`mods_config.go:97-113`): written once the switch is on, a hook
+/// budget is set, or a ceiling left its built-in value; the switch is always
+/// written so a saved file can turn it off again.
+fn render_mods_section(out: &mut String, c: &Config) {
+    let m = &c.mods;
+    let custom = m.context_bytes != crate::mods::DEFAULT_MODS_CONTEXT_BYTES
+        || m.context_blocks != crate::mods::DEFAULT_MODS_CONTEXT_BLOCKS
+        || m.messages_max != crate::mods::DEFAULT_MODS_MESSAGES_MAX
+        || m.submit_per_turn != crate::mods::DEFAULT_MODS_SUBMIT_PER_TURN
+        || m.submit_bytes != crate::mods::DEFAULT_MODS_SUBMIT_BYTES;
+    if !m.enabled && m.hook_budget_ms == 0 && !custom {
+        return;
+    }
+    out.push_str("[mods]\n");
+    out.push_str(&format!(
+        "enabled = {}   # run the hooks module of installed Claude Code mods; full trust, user file only\n",
+        m.enabled
+    ));
+    if m.hook_budget_ms > 0 {
+        out.push_str(&format!(
+            "hook_budget_ms = {}   # one hook's own running time; 0 keeps 10000\n",
+            m.hook_budget_ms
+        ));
+    }
+    if custom {
+        out.push_str(&format!(
+            "context_bytes = {}   # bytes of one block a mod adds to a turn; 0 for no ceiling\n",
+            m.context_bytes
+        ));
+        out.push_str(&format!(
+            "context_blocks = {}   # blocks a mod may add to one turn; 0 for no ceiling\n",
+            m.context_blocks
+        ));
+        out.push_str(&format!(
+            "messages_max = {}   # transcript items one read by a mod may return; 0 for no ceiling\n",
+            m.messages_max
+        ));
+        out.push_str(&format!(
+            "submit_per_turn = {}   # prompts mods may queue between two prompts you write; 0 for no ceiling\n",
+            m.submit_per_turn
+        ));
+        out.push_str(&format!(
+            "submit_bytes = {}   # bytes of one prompt a mod queues; 0 for no ceiling\n",
+            m.submit_bytes
+        ));
+    }
+    out.push('\n');
+}
+
+/// `[observability.otlp]` (`observability_config.go:47-64`): written once any
+/// field of the table is set; nothing is sent unless enabled and endpoint name
+/// a collector.
+fn render_observability_section(out: &mut String, c: &Config) {
+    let o = &c.observability.otlp;
+    if o.enabled
+        || !o.endpoint.is_empty()
+        || !o.header_name.is_empty()
+        || !o.header_env.is_empty()
+        || !o.service_name.is_empty()
+    {
+        out.push_str("[observability.otlp]\n");
+        out.push_str(&format!(
+            "enabled = {}   # export each turn as OpenTelemetry GenAI traces; structure, timing, counts and names only, never prompts, arguments, results or paths\n",
+            o.enabled
+        ));
+        out.push_str(&format!(
+            "endpoint = {}   # OTLP/HTTP collector, for example http://localhost:4318\n",
+            quote_toml_string(&o.endpoint)
+        ));
+        if !o.header_name.is_empty() {
+            out.push_str(&format!(
+                "header_name = {}   # the header that carries your credential\n",
+                quote_toml_string(&o.header_name)
+            ));
+        }
+        if !o.header_env.is_empty() {
+            out.push_str(&format!(
+                "header_env = {}   # the OTEL_* or REASONIX_OTEL_* environment variable holding the header's value\n",
+                quote_toml_string(&o.header_env)
+            ));
+        }
+        if !o.service_name.is_empty() {
+            out.push_str(&format!(
+                "service_name = {}   # service.name on every span; default reasonix\n",
+                quote_toml_string(&o.service_name)
+            ));
+        }
+        out.push('\n');
+    }
+}
+
+/// `[notifications]` and its phone table (`render_notifications.go`), written
+/// whole in the user body: the sinks read every flag from the file, so a flag
+/// left out would read as its default the next launch.
+fn render_notifications_section(out: &mut String, c: &Config) {
+    let n = &c.notifications;
+    out.push_str("[notifications]\n");
+    out.push_str(&format!(
+        "enabled = {}   # system notifications for CLI and desktop turns; default off\n",
+        n.enabled
+    ));
+    out.push_str(&format!(
+        "turn_done = {}   # notify when a turn finishes\n",
+        n.turn_done
+    ));
+    out.push_str(&format!(
+        "approval_request = {}   # notify when a tool approval is waiting\n",
+        n.approval_request
+    ));
+    out.push_str(&format!(
+        "ask_request = {}   # notify when a question is waiting\n",
+        n.ask_request
+    ));
+    out.push_str(&format!(
+        "feedback_reply = {}   # notify when a feedback report gets a reply\n",
+        n.feedback_reply
+    ));
+    out.push_str(&format!(
+        "disk_low = {}   # notify when the workspace or state volume is nearly full\n",
+        n.disk_low
+    ));
+    out.push_str(&format!(
+        "sound = {}   # play a short chime for the events above, with or without system notifications; default off\n",
+        n.sound
+    ));
+    out.push_str("\n[notifications.phone]\n");
+    out.push_str(&format!(
+        "enabled = {}   # tell enrolled phones that something is waiting (a type and a count, never text); default off\n",
+        n.phone.enabled
+    ));
+    out.push_str(&format!(
+        "approval = {}   # a tool approval is waiting\n",
+        n.phone.approval
+    ));
+    out.push_str(&format!(
+        "input = {}   # the model asked a question\n",
+        n.phone.input
+    ));
+    out.push_str(&format!("error = {}   # a turn failed\n", n.phone.error));
     out.push('\n');
 }
 
@@ -1408,6 +1583,15 @@ pub fn render_toml_for_scope(
     // saving one back.
     if !matches!(scope, RenderScope::Project) {
         render_auto_archive_section(&mut out, c);
+    }
+
+    // `[mods]`, `[observability.otlp]` and `[notifications]` are user-global
+    // too (render.go:83-89); a repository cannot turn either on, and the
+    // notification switches follow the file the sinks read them from.
+    if !matches!(scope, RenderScope::Project) {
+        render_mods_section(&mut out, c);
+        render_observability_section(&mut out, c);
+        render_notifications_section(&mut out, c);
     }
 
     // `[network]` is user-global: a resolver the user chose applies to every
@@ -1867,6 +2051,127 @@ mod tests {
                 .contains("[auto_archive]"),
             "a project body never carries the user's archiving choice"
         );
+    }
+
+    /// The three window panes write user-global sections; each must decode
+    /// back to what the pane saved, and a project body must carry none of
+    /// them (a repository cannot turn a mod on or choose where traces go).
+    #[test]
+    fn the_window_pane_sections_round_trip_through_the_user_body() {
+        let mut config = Config::default();
+        config.notifications.enabled = true;
+        config.notifications.phone.approval = true;
+        config
+            .set_otlp_endpoint("http://localhost:4318")
+            .expect("a collector address parses");
+        config.observability.otlp.enabled = true;
+        config.observability.otlp.header_env = "OTEL_EXPORTER_OTLP_HEADERS".to_owned();
+        config.set_mods(false, 5_000);
+
+        let body = render_toml_for_scope(&config, RenderScope::User, "C:/u/reasonix.toml");
+        let document: toml::Value = toml::from_str(&body).expect("rendered body parses");
+        let phone = document
+            .get("notifications")
+            .and_then(|n| n.get("phone"))
+            .and_then(toml::Value::as_table)
+            .expect("[notifications.phone] is written");
+        assert_eq!(
+            document
+                .get("notifications")
+                .and_then(|n| n.get("enabled"))
+                .and_then(toml::Value::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            phone.get("approval").and_then(toml::Value::as_bool),
+            Some(true)
+        );
+        let otlp = document
+            .get("observability")
+            .and_then(|o| o.get("otlp"))
+            .and_then(toml::Value::as_table)
+            .expect("[observability.otlp] is written");
+        assert_eq!(
+            otlp.get("endpoint").and_then(toml::Value::as_str),
+            Some("http://localhost:4318")
+        );
+        assert_eq!(
+            otlp.get("header_env").and_then(toml::Value::as_str),
+            Some("OTEL_EXPORTER_OTLP_HEADERS")
+        );
+        assert_eq!(
+            document
+                .get("mods")
+                .and_then(|m| m.get("hook_budget_ms"))
+                .and_then(toml::Value::as_integer),
+            Some(5_000)
+        );
+
+        // An untouched file carries no [notifications] comment noise either:
+        // Go writes the section whole only once the pane's file exists.
+        let untouched = render_toml_for_scope(&Config::default(), RenderScope::User, "C:/u/r.toml");
+        assert!(untouched.contains("[notifications]"));
+        assert!(!untouched.contains("[observability.otlp]"));
+        assert!(!untouched.contains("[mods]"));
+        let project = render_toml_for_scope(&config, RenderScope::Project, "C:/w/r.toml");
+        assert!(!project.contains("[notifications]"));
+        assert!(!project.contains("[observability.otlp]"));
+        assert!(!project.contains("[mods]"));
+    }
+
+    /// The web-access keys the pane saves are written back by the delta
+    /// renderer: a chain saved in the user file survives the next full save.
+    #[test]
+    fn the_web_access_keys_render_back_into_the_tools_delta() {
+        let mut config = Config::default();
+        config.tools.web_search_backends = vec!["searxng".to_owned(), "deepseek_api".to_owned()];
+        config.tools.searxng_url = "https://searx.example/search".to_owned();
+        config.tools.web_search_paid_allowed = vec!["deepseek_api".to_owned()];
+        config.tools.web_fetch_backends = vec!["local".to_owned()];
+        config.tools.web_fetch_paid_allowed = vec!["deepseek_api".to_owned()];
+        config.tools.video_url_passthrough = true;
+
+        let body = render_toml_for_scope(&config, RenderScope::User, "C:/u/reasonix.toml");
+        let document: toml::Value = toml::from_str(&body).expect("rendered body parses");
+        let tools = document
+            .get("tools")
+            .and_then(toml::Value::as_table)
+            .expect("[tools] is written");
+        assert_eq!(
+            tools
+                .get("web_search_backends")
+                .and_then(toml::Value::as_array)
+                .map(|list| list
+                    .iter()
+                    .map(|value| value.as_str().unwrap_or_default())
+                    .collect::<Vec<_>>()),
+            Some(vec!["searxng", "deepseek_api"])
+        );
+        assert_eq!(
+            tools.get("searxng_url").and_then(toml::Value::as_str),
+            Some("https://searx.example/search")
+        );
+        assert_eq!(
+            tools
+                .get("video_url_passthrough")
+                .and_then(toml::Value::as_bool),
+            Some(true)
+        );
+
+        let untouched = render_toml_for_scope(&Config::default(), RenderScope::User, "C:/u/r.toml");
+        for key in [
+            "web_search_backends",
+            "searxng_url",
+            "web_search_paid_allowed",
+            "web_fetch_backends",
+            "web_fetch_paid_allowed",
+            "video_url_passthrough",
+        ] {
+            assert!(
+                !untouched.contains(&format!("{key} =")),
+                "a default was written for {key}"
+            );
+        }
     }
 
     #[test]

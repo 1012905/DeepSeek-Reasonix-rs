@@ -931,6 +931,35 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["POST"],
         path: "/effort",
     },
+    // The window/desktop config panes (tray.go:160, notifications.go:42,
+    // observability.go:10, mods.go:24): tray + notifications ride the hub's
+    // host mux, observability + mods the per-Server runtime mux.
+    CensusEntry {
+        family: "window",
+        methods: &["GET", "PUT"],
+        path: "/tray/prefs",
+    },
+    CensusEntry {
+        family: "window",
+        methods: &["GET", "PUT"],
+        path: "/notifications",
+    },
+    CensusEntry {
+        family: "window",
+        methods: &["GET", "POST"],
+        path: "/observability",
+    },
+    CensusEntry {
+        family: "window",
+        methods: &["GET", "POST"],
+        path: "/mods/settings",
+    },
+    // web_access_settings.go:14-16, which rides the machine-settings mux.
+    CensusEntry {
+        family: "machine",
+        methods: &["GET", "POST"],
+        path: "/web-access-settings",
+    },
 ];
 
 /// Whether the census declares this method on this path. A caller that holds a
@@ -1039,8 +1068,8 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: twenty-seven families, one hundred
-        // sixty-nine mounted registrations, each number the sum of the vec
+        // The matrix this wave freezes: twenty-eight families, one hundred
+        // seventy-four mounted registrations, each number the sum of the vec
         // below. New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -1053,7 +1082,7 @@ mod tests {
                 ("hooks", 2),
                 ("hub", 18),
                 ("inbox", 8),
-                ("machine", 8),
+                ("machine", 9),
                 ("mcp", 11),
                 ("memory", 10),
                 ("network", 1),
@@ -1071,6 +1100,7 @@ mod tests {
                 ("trust", 1),
                 ("update", 8),
                 ("usage", 2),
+                ("window", 4),
                 ("wirelog", 2),
             ]
         );

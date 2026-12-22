@@ -61,6 +61,7 @@ pub mod themes;
 pub mod trust_routes;
 pub mod updater;
 pub mod usage;
+pub mod window_panes;
 pub mod wirelog;
 pub mod workspace_list;
 

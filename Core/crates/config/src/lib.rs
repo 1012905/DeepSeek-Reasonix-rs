@@ -99,7 +99,9 @@ pub mod toml_lex;
 pub mod tools;
 pub mod ui;
 pub mod unparsed;
+pub mod urlparts;
 pub mod wallet_format;
+pub mod web_access;
 pub mod workspace_grants;
 pub mod write;
 

@@ -15,6 +15,8 @@ use thiserror::Error;
 use crate::agent::PersonaSection;
 use crate::model::Config;
 use crate::network::NetworkConfigError;
+use crate::notifications::NotificationsSection;
+use crate::urlparts;
 
 /// Typed mutator error. `ident` is the stable sentinel/kind for callers that
 /// match on the Go `Err*` names; the Display message is the frozen wording.
@@ -119,6 +121,26 @@ pub enum MutatorError {
     #[error("persona is too large: prefix and suffix must each be at most 32 KiB")]
     PersonaTooLarge,
 
+    #[error("otlp endpoint must be an http or https URL with a host")]
+    OtlpEndpointInvalid,
+
+    #[error("otlp endpoint must not carry credentials, a query or a fragment")]
+    OtlpEndpointCredentials,
+
+    #[error("otlp header name is not a plain HTTP header name")]
+    OtlpHeaderInvalid,
+
+    #[error("otlp header_env must be an OTEL_* or REASONIX_OTEL_* variable")]
+    OtlpHeaderEnvInvalid,
+
+    #[error("unknown web backend {name:?}")]
+    WebBackendUnknown { name: String },
+
+    #[error(
+        "searxng_url must be an http(s) address with a host, without credentials, query or fragment"
+    )]
+    BadSearxngUrl,
+
     #[error("{0}")]
     Provider(provider::ProviderError),
 
@@ -179,6 +201,12 @@ impl MutatorError {
             Self::ProgressWatchRoundsOutOfRange { .. } => "ErrProgressWatchOutOfRange",
             Self::ProgressWatchMultipleOutOfRange { .. } => "ErrProgressWatchOutOfRange",
             Self::PersonaTooLarge => "ErrPersonaTooLarge",
+            Self::OtlpEndpointInvalid => "ErrOTLPEndpointInvalid",
+            Self::OtlpEndpointCredentials => "ErrOTLPEndpointCredentials",
+            Self::OtlpHeaderInvalid => "ErrOTLPHeaderInvalid",
+            Self::OtlpHeaderEnvInvalid => "ErrOTLPHeaderEnvInvalid",
+            Self::WebBackendUnknown { .. } => "UnknownWebBackendError",
+            Self::BadSearxngUrl => "ErrBadSearxngURL",
             Self::Provider(e) => e.ident(),
             Self::Plugin(e) => e.ident(),
             Self::Desktop(e) => e.ident(),
@@ -209,6 +237,9 @@ pub mod bounds {
     /// `maxPersonaTotalBytes` (`persona.go:25`): two permitted halves must not
     /// become an unbounded whole.
     pub const PERSONA_TOTAL_LIMIT_BYTES: usize = 64 * 1024;
+    /// The cap `control.SaveModsSettings` admits (`mods.go:106`); 0 keeps
+    /// Claude Code's own 10 s.
+    pub const MODS_HOOK_BUDGET_MAX_MS: i64 = 55_000;
 }
 
 // ---------------------------------------------------------------------------
@@ -596,6 +627,50 @@ impl Config {
         self.progress_watch.token_multiple = token_multiple;
         Ok(())
     }
+
+    /// Writes `notifications` whole (`notifications.go:85`): the pane replaces
+    /// the section, so no flag of it survives half-applied.
+    pub fn set_notifications(&mut self, next: NotificationsSection) {
+        self.notifications = next;
+    }
+
+    /// Writes the `[mods]` switch and hook budget (`mods.go` `UpdateUserMods`):
+    /// the range check and the availability check are the pane's.
+    pub fn set_mods(&mut self, enabled: bool, hook_budget_ms: i64) {
+        self.mods.enabled = enabled;
+        self.mods.hook_budget_ms = hook_budget_ms;
+    }
+
+    /// Writes `observability.otlp.endpoint`; empty clears it
+    /// (`observability_config.go:98-107`).
+    pub fn set_otlp_endpoint(&mut self, endpoint: &str) -> Result<(), MutatorError> {
+        let endpoint = endpoint.trim();
+        if !endpoint.is_empty() {
+            validate_otlp_endpoint(endpoint)?;
+        }
+        self.observability.otlp.endpoint = endpoint.to_owned();
+        Ok(())
+    }
+
+    /// Writes `observability.otlp.header_name`; empty clears it. The caller
+    /// trims, as `control.SaveObservabilitySettings` does before the setter.
+    pub fn set_otlp_header_name(&mut self, name: &str) -> Result<(), MutatorError> {
+        if !name.is_empty() && !otlp_header_name_ok(name) {
+            return Err(MutatorError::OtlpHeaderInvalid);
+        }
+        self.observability.otlp.header_name = name.to_owned();
+        Ok(())
+    }
+
+    /// Writes `observability.otlp.header_env`, the variable holding the
+    /// credential's value — never the value itself.
+    pub fn set_otlp_header_env(&mut self, env: &str) -> Result<(), MutatorError> {
+        if !otlp_header_env_ok(env) {
+            return Err(MutatorError::OtlpHeaderEnvInvalid);
+        }
+        self.observability.otlp.header_env = env.to_owned();
+        Ok(())
+    }
 }
 
 /// Validates a skill name key (`skill_name.go`): Unicode letters/numbers plus
@@ -702,6 +777,59 @@ pub fn validate_progress_watch(rounds: i64, token_multiple: i64) -> Result<(), M
     Ok(())
 }
 
+/// `ParseOTLPEndpoint` (`observability_config.go:77`): an http(s) URL with a
+/// host and nothing in it that could carry a secret.
+pub fn validate_otlp_endpoint(raw: &str) -> Result<(), MutatorError> {
+    let url = urlparts::parse(raw);
+    if (url.scheme != "http" && url.scheme != "https") || url.host.is_empty() {
+        return Err(MutatorError::OtlpEndpointInvalid);
+    }
+    if url.has_user || url.has_query || url.has_fragment {
+        return Err(MutatorError::OtlpEndpointCredentials);
+    }
+    Ok(())
+}
+
+/// `OTLPHeaderNameOK` (`observability_config.go:88`): 1-64 bytes of
+/// `[A-Za-z0-9-]`, never a name the transport itself owns.
+pub fn otlp_header_name_ok(name: &str) -> bool {
+    const RESERVED: [&str; 4] = [
+        "host",
+        "content-length",
+        "content-type",
+        "transfer-encoding",
+    ];
+    let bytes = name.as_bytes();
+    bytes.len() <= 64
+        && !bytes.is_empty()
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'-')
+        && !RESERVED.contains(&name.to_ascii_lowercase().as_str())
+}
+
+/// `OTLPHeaderEnvOK` (`observability_config.go:33`): empty, or a variable made
+/// for this — `OTEL_`/`REASONIX_OTEL_` and then 1-64 upper-case, digit or
+/// underscore characters, so a name like `AWS_SECRET_ACCESS_KEY` never reads.
+pub fn otlp_header_env_ok(name: &str) -> bool {
+    if name.is_empty() {
+        return true;
+    }
+    let tail = name
+        .strip_prefix("REASONIX_OTEL_")
+        .or_else(|| name.strip_prefix("OTEL_"));
+    match tail {
+        Some(tail) => {
+            let bytes = tail.as_bytes();
+            (1..=64).contains(&bytes.len())
+                && bytes
+                    .iter()
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || *b == b'_')
+        }
+        None => false,
+    }
+}
+
 /// Validates the persona halves against both bounds (`persona.go:44-48`): each
 /// half at most 32 KiB and the two together at most 64 KiB, so a future field
 /// cannot turn two permitted halves into an unbounded prefix. The message is
@@ -737,6 +865,7 @@ pub fn normalize_persona(persona: &PersonaSection) -> PersonaSection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::notifications::PhoneNotificationsSection;
 
     #[test]
     fn the_narration_and_display_setters_store_a_key_the_file_can_hold() {
@@ -992,5 +1121,79 @@ mod tests {
         assert_eq!(config.agent.write_lease_max_wait_minutes, 45);
         config.set_write_lease_max_wait_minutes(-1);
         assert_eq!(config.agent.write_lease_max_wait_minutes, 0);
+    }
+
+    #[test]
+    fn otlp_endpoint_judges_scheme_host_and_secret_carriers() {
+        let mut config = Config::default();
+        config.set_otlp_endpoint(" http://localhost:4318 ").unwrap();
+        assert_eq!(config.observability.otlp.endpoint, "http://localhost:4318");
+        config.set_otlp_endpoint("").unwrap();
+        assert_eq!(config.observability.otlp.endpoint, "");
+        let err = config.set_otlp_endpoint("ftp://collector").unwrap_err();
+        assert_eq!(err.ident(), "ErrOTLPEndpointInvalid");
+        let err = config.set_otlp_endpoint("https://").unwrap_err();
+        assert_eq!(err.ident(), "ErrOTLPEndpointInvalid");
+        let err = config
+            .set_otlp_endpoint("https://user:pw@collector")
+            .unwrap_err();
+        assert_eq!(err.ident(), "ErrOTLPEndpointCredentials");
+        let err = config
+            .set_otlp_endpoint("https://collector?x=1")
+            .unwrap_err();
+        assert_eq!(err.ident(), "ErrOTLPEndpointCredentials");
+        let err = config.set_otlp_endpoint("https://collector#f").unwrap_err();
+        assert_eq!(err.ident(), "ErrOTLPEndpointCredentials");
+        assert_eq!(config.observability.otlp.endpoint, "");
+    }
+
+    #[test]
+    fn otlp_header_name_and_env_follow_the_go_admission() {
+        assert!(otlp_header_name_ok("Authorization"));
+        assert!(otlp_header_name_ok("x-api-key"));
+        assert!(!otlp_header_name_ok(""));
+        assert!(!otlp_header_name_ok(&"a".repeat(65)));
+        assert!(!otlp_header_name_ok("Authorization!"));
+        assert!(!otlp_header_name_ok("Host"));
+        assert!(!otlp_header_name_ok("Transfer-Encoding"));
+
+        assert!(otlp_header_env_ok(""));
+        assert!(otlp_header_env_ok("OTEL_EXPORTER_OTLP_HEADERS"));
+        assert!(otlp_header_env_ok("REASONIX_OTEL_KEY"));
+        assert!(!otlp_header_env_ok("AWS_SECRET_ACCESS_KEY"));
+        assert!(!otlp_header_env_ok("OTEL_"));
+        assert!(!otlp_header_env_ok("otel_lower"));
+
+        let mut config = Config::default();
+        config.set_otlp_header_name("Authorization").unwrap();
+        assert_eq!(config.observability.otlp.header_name, "Authorization");
+        let err = config.set_otlp_header_name("bad name").unwrap_err();
+        assert_eq!(err.ident(), "ErrOTLPHeaderInvalid");
+        config.set_otlp_header_env("OTEL_KEY").unwrap();
+        let err = config.set_otlp_header_env("SECRET").unwrap_err();
+        assert_eq!(err.ident(), "ErrOTLPHeaderEnvInvalid");
+    }
+
+    #[test]
+    fn notifications_replace_whole_and_mods_write_both_fields() {
+        let mut config = Config::default();
+        let next = NotificationsSection {
+            enabled: true,
+            sound: true,
+            phone: PhoneNotificationsSection {
+                enabled: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        config.set_notifications(next.clone());
+        assert_eq!(config.notifications, next);
+        config.set_mods(true, 5_000);
+        assert!(config.mods.enabled);
+        assert_eq!(config.mods.hook_budget_ms, 5_000);
+        assert_eq!(
+            config.mods.context_bytes,
+            crate::mods::DEFAULT_MODS_CONTEXT_BYTES
+        );
     }
 }

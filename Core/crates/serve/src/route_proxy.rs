@@ -92,6 +92,15 @@ mod tests {
         "/default-mode",
         "/subagent-claims",
         "/write-lease",
+        // The window/desktop config panes: tray and notifications on the hub
+        // host mux (tray.go, notifications.go), trace-export and mods on the
+        // runtime mux (observability.go, mods.go), web access on the
+        // machine-settings mux (web_access_settings.go).
+        "/tray/prefs",
+        "/notifications",
+        "/observability",
+        "/mods/settings",
+        "/web-access-settings",
         // The machine-config settings panes (persona_settings.go and the four
         // sibling handlers, changed_settings.go, tool_settings.go,
         // config_file.go, settings.go:121): persona rides the runtime mux
