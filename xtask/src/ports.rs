@@ -3726,6 +3726,18 @@ mod tests {
             !gaps.contains("/workspace/files"),
             "/workspace/files is reported as unmounted"
         );
+        // The switch and the worktree machine: each is a port the shell drives and
+        // a mount the kernel now answers, so neither reading may be one-sided.
+        for path in [
+            "/workspace",
+            "/workspace/worktree-sources",
+            "/workspace/prepare",
+            "/workspace/prepare/:param",
+            "/workspace/prepare/:param/cancel",
+        ] {
+            assert!(ports.contains(path), "the shell's call is not read: {path}");
+            assert!(!gaps.contains(path), "{path} is reported as unmounted");
+        }
         assert!(
             !ports.contains("/workspace/:param"),
             "a nested template read as a param segment: {:?}",
