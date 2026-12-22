@@ -8,11 +8,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use axum::Router;
 use axum::extract::{Path as PathArg, Query, Request, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post};
-use axum::Router;
 use serde::Deserialize;
 
 use reasonix_agent::schedule::{DraftError, UserModels};
@@ -24,11 +24,11 @@ use reasonix_state::schedule::{Error as StoreError, Model, Overrides, Store, res
 
 use crate::host_grants::{GrantField, HostGrants};
 use crate::refuse::{
-    self, Reason, refuse_response, SCHEDULE_BAD_TRIGGER, SCHEDULE_CONFIRMATION_REQUIRED,
-    SCHEDULE_DIGEST_MISMATCH, SCHEDULE_EDITING_DISABLED, SCHEDULE_INTERVAL_TOO_SHORT,
-    SCHEDULE_INVALID, SCHEDULE_LIMIT_REACHED, SCHEDULE_MODEL_UNCONFIGURED, SCHEDULE_NOT_ACTIVE,
-    SCHEDULE_NOT_FOUND, SCHEDULE_NO_FOLDER, SCHEDULE_SAVE_FAILED, SCHEDULE_SCHEMA_READONLY,
-    SCHEDULE_WORKSPACE_UNKNOWN,
+    self, Reason, SCHEDULE_BAD_TRIGGER, SCHEDULE_CONFIRMATION_REQUIRED, SCHEDULE_DIGEST_MISMATCH,
+    SCHEDULE_EDITING_DISABLED, SCHEDULE_INTERVAL_TOO_SHORT, SCHEDULE_INVALID,
+    SCHEDULE_LIMIT_REACHED, SCHEDULE_MODEL_UNCONFIGURED, SCHEDULE_NO_FOLDER, SCHEDULE_NOT_ACTIVE,
+    SCHEDULE_NOT_FOUND, SCHEDULE_SAVE_FAILED, SCHEDULE_SCHEMA_READONLY, SCHEDULE_WORKSPACE_UNKNOWN,
+    refuse_response,
 };
 use crate::router::write_json;
 
@@ -73,9 +73,18 @@ pub(crate) fn schedule_routes(
             get(get_board).post(create_schedule).fallback(wrong_method),
         )
         .route("/schedules/result", get(get_result).fallback(wrong_method))
-        .route("/schedules/preview", post(preview_schedule).fallback(wrong_method))
-        .route("/schedules/pause-all", post(pause_all).fallback(wrong_method))
-        .route("/schedules/resume-all", post(resume_all).fallback(wrong_method))
+        .route(
+            "/schedules/preview",
+            post(preview_schedule).fallback(wrong_method),
+        )
+        .route(
+            "/schedules/pause-all",
+            post(pause_all).fallback(wrong_method),
+        )
+        .route(
+            "/schedules/resume-all",
+            post(resume_all).fallback(wrong_method),
+        )
         .route(
             "/schedules/{schedule}/pause",
             post(one_pause).fallback(wrong_method),
@@ -281,7 +290,10 @@ fn read_capped(path: &Path) -> Result<Option<String>, String> {
             let mut probe = [0u8; 1];
             file.read(&mut probe)
         }) {
-        Ok(n) if n > 0 => Err(format!("read {}: configuration file is too large", path.display())),
+        Ok(n) if n > 0 => Err(format!(
+            "read {}: configuration file is too large",
+            path.display()
+        )),
         Ok(_) => String::from_utf8(buf)
             .map(Some)
             .map_err(|err| format!("read {}: {err}", path.display())),
@@ -317,9 +329,11 @@ fn refuse_schedule(err: &ScheduleError) -> Response {
         refuse_response(status, &Reason::new(code, message))
     };
     match err {
-        ScheduleError::Store(StoreError::NotFound | StoreError::ResultNotFound) => {
-            typed(StatusCode::NOT_FOUND, SCHEDULE_NOT_FOUND, "no such schedule or result")
-        }
+        ScheduleError::Store(StoreError::NotFound | StoreError::ResultNotFound) => typed(
+            StatusCode::NOT_FOUND,
+            SCHEDULE_NOT_FOUND,
+            "no such schedule or result",
+        ),
         ScheduleError::ConfirmMismatch => typed(
             StatusCode::CONFLICT,
             SCHEDULE_DIGEST_MISMATCH,
@@ -345,25 +359,31 @@ fn refuse_schedule(err: &ScheduleError) -> Response {
             SCHEDULE_WORKSPACE_UNKNOWN,
             "the folder is not a trusted project",
         ),
-        ScheduleError::Draft(DraftError::Workspace { .. }) => {
-            typed(StatusCode::BAD_REQUEST, SCHEDULE_NO_FOLDER, "the folder does not exist")
-        }
+        ScheduleError::Draft(DraftError::Workspace { .. }) => typed(
+            StatusCode::BAD_REQUEST,
+            SCHEDULE_NO_FOLDER,
+            "the folder does not exist",
+        ),
         ScheduleError::Draft(DraftError::Model { .. }) => typed(
             StatusCode::BAD_REQUEST,
             SCHEDULE_MODEL_UNCONFIGURED,
             "the model is not configured",
         ),
-        ScheduleError::Store(StoreError::Invalid { .. }) => {
-            typed(StatusCode::BAD_REQUEST, SCHEDULE_INVALID, "the schedule is not valid")
-        }
+        ScheduleError::Store(StoreError::Invalid { .. }) => typed(
+            StatusCode::BAD_REQUEST,
+            SCHEDULE_INVALID,
+            "the schedule is not valid",
+        ),
         ScheduleError::Store(StoreError::SchemaReadonly) => typed(
             StatusCode::CONFLICT,
             SCHEDULE_SCHEMA_READONLY,
             "the schedules were written by a newer version and are read-only here",
         ),
-        ScheduleError::Store(StoreError::NotActive { .. } | StoreError::Expired) => {
-            typed(StatusCode::CONFLICT, SCHEDULE_NOT_ACTIVE, "the schedule is not active")
-        }
+        ScheduleError::Store(StoreError::NotActive { .. } | StoreError::Expired) => typed(
+            StatusCode::CONFLICT,
+            SCHEDULE_NOT_ACTIVE,
+            "the schedule is not active",
+        ),
         ScheduleError::Store(other) => refuse_response(
             StatusCode::INTERNAL_SERVER_ERROR,
             &Reason::with_detail(SCHEDULE_SAVE_FAILED, other.to_string()),
@@ -586,7 +606,9 @@ mod tests {
                 "the folder is not a trusted project",
             ),
             (
-                ScheduleError::Draft(DraftError::Workspace { folder: "gone".into() }),
+                ScheduleError::Draft(DraftError::Workspace {
+                    folder: "gone".into(),
+                }),
                 "schedule.no_folder",
                 400,
                 "the folder does not exist",
@@ -655,6 +677,9 @@ mod tests {
             .code,
             "schedule.editing_disabled"
         );
-        assert_eq!(SCHEDULE_CONFIRMATION_REQUIRED, "schedule.confirmation_required");
+        assert_eq!(
+            SCHEDULE_CONFIRMATION_REQUIRED,
+            "schedule.confirmation_required"
+        );
     }
 }

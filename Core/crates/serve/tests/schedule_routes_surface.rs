@@ -138,11 +138,8 @@ fn surface_with(name: &str, grants: HostGrants, extra_config: &str, trust: bool)
     let config_path = bind.user_config_load_path();
     std::fs::create_dir_all(config_path.parent().expect("config parent"))
         .expect("create config dir");
-    std::fs::write(
-        &config_path,
-        format!("{USER_CONFIG}{extra_config}"),
-    )
-    .expect("write user config");
+    std::fs::write(&config_path, format!("{USER_CONFIG}{extra_config}"))
+        .expect("write user config");
     if trust {
         let grant_home = bind.dir(reasonix_config::RootId::Home);
         ProjectGrantStore::new(&grant_home)
@@ -247,7 +244,10 @@ async fn create(f: &Surface, extra: serde_json::Value) -> (u16, serde_json::Valu
     let body = draft(f, extra);
     let (status, preview) = post_json(&f.app, "/schedules/preview", &body).await;
     assert_eq!(status, 200, "the fixture preview must succeed: {preview}");
-    let confirm = preview["confirm"].as_str().expect("a confirm token").to_owned();
+    let confirm = preview["confirm"]
+        .as_str()
+        .expect("a confirm token")
+        .to_owned();
     let body = body.merge(json!({ "confirm": confirm }));
     post_json(&f.app, "/schedules", &body).await
 }
@@ -262,7 +262,11 @@ async fn the_board_answers_the_default_policy_from_both_faces() {
         assert_eq!(json["policy"]["maxSchedules"], 8, "{face}");
         assert_eq!(json["policy"]["globalTokensDay"], 1_200_000, "{face}");
         assert_eq!(json["policy"]["expiryDays"], 30, "{face}");
-        assert_eq!(json["schedules"].as_array().expect("list").len(), 0, "{face}");
+        assert_eq!(
+            json["schedules"].as_array().expect("list").len(),
+            0,
+            "{face}"
+        );
         assert_eq!(json["runs"].as_array().expect("list").len(), 0, "{face}");
         assert!(!json["pausedAll"].as_bool().expect("flag"), "{face}");
         let folders = json["folders"].as_array().expect("folders");
@@ -293,7 +297,10 @@ async fn the_preview_answers_the_confirmation_facts() {
     let now = chrono::Utc::now().timestamp();
     let (status, json) = post_json(&f.app, "/schedules/preview", &draft(&f, json!({}))).await;
     assert_eq!(status, 200, "{json}");
-    assert_eq!(json["model"], "vendor/m", "an empty model pins the default: {json}");
+    assert_eq!(
+        json["model"], "vendor/m",
+        "an empty model pins the default: {json}"
+    );
     assert_eq!(json["workspace"], f.workspace);
     assert_eq!(json["prompt"], "run the checks");
     assert_eq!(json["perRunTokens"], 250_000);
@@ -307,7 +314,10 @@ async fn the_preview_answers_the_confirmation_facts() {
         "the token is a sha256 in hex: {token}"
     );
     let first = json["firstRunUnix"].as_i64().expect("first run");
-    assert!(first >= now + 3600 - 10 && first <= now + 3600 + 10, "{json}");
+    assert!(
+        first >= now + 3600 - 10 && first <= now + 3600 + 10,
+        "{json}"
+    );
     let expiry = json["expiresAtUnix"].as_i64().expect("expiry");
     assert!(
         expiry >= now + 30 * 86_400 - 10 && expiry <= now + 30 * 86_400 + 10,
@@ -455,11 +465,16 @@ async fn the_mutations_render_the_board_and_carry_their_own_identities() {
 
     let (status, board) = send(&f.app, Method::POST, &format!("/schedules/{id}/renew"), "").await;
     assert_eq!(status, 200, "{board}");
-    let renewed = board["schedules"][0]["expiresAtUnix"].as_i64().expect("expiry");
+    let renewed = board["schedules"][0]["expiresAtUnix"]
+        .as_i64()
+        .expect("expiry");
     // Go `Renew` re-anchors the expiry at now+policy.Expiry; the store clock
     // cuts to whole seconds, so a renewal in the creating second reads equal.
     assert!(renewed >= expires, "a renewal never shortens the expiry");
-    assert!(renewed >= chrono::Utc::now().timestamp() + 30 * 86_400 - 10, "{board}");
+    assert!(
+        renewed >= chrono::Utc::now().timestamp() + 30 * 86_400 - 10,
+        "{board}"
+    );
 
     let (status, json) = send(&f.app, Method::POST, "/schedules/nope/pause", "").await;
     assert_eq!(status, 404, "{json}");
@@ -520,7 +535,10 @@ async fn a_window_without_the_grant_refuses_the_widening_on_both_faces() {
         assert_eq!(status, 403, "{face}: {json}");
         assert_eq!(json["code"], "schedule.editing_disabled", "{face}");
         let (status, json) = send(&f.app, Method::POST, &format!("{face}/nope/resume"), "").await;
-        assert_eq!(status, 403, "{face}: {json} — the gate runs before the store");
+        assert_eq!(
+            status, 403,
+            "{face}: {json} — the gate runs before the store"
+        );
         assert_eq!(json["code"], "schedule.editing_disabled", "{face}");
         let (status, json) = send(&f.app, Method::POST, &format!("{face}/nope/renew"), "").await;
         assert_eq!(status, 403, "{face}: {json}");
@@ -531,7 +549,10 @@ async fn a_window_without_the_grant_refuses_the_widening_on_both_faces() {
     let (status, _) = post_json(&f.app, "/schedules/preview", &draft(&f, json!({}))).await;
     assert_eq!(status, 200, "a preview widens nothing");
     let (status, _) = send(&f.app, Method::POST, "/schedules/pause-all", "").await;
-    assert_eq!(status, 200, "pausing narrows, so it stays open to any reader");
+    assert_eq!(
+        status, 200,
+        "pausing narrows, so it stays open to any reader"
+    );
     let (status, json) = send(&f.app, Method::POST, "/schedules/nope/pause", "").await;
     assert_eq!(status, 404, "the pause reaches the store: {json}");
     let (status, json) = send(&f.app, Method::POST, "/schedules/nope/delete", "").await;
@@ -551,10 +572,7 @@ async fn a_wrong_method_and_an_oversize_body_are_refused_by_name() {
         assert_eq!(status, 405, "{method} {path}: {json}");
         assert_eq!(json["code"], "request.method_not_allowed", "{path}");
     }
-    let big = format!(
-        "{{\"prompt\":\"{}\"}}",
-        "x".repeat(32 * 1024 + 16)
-    );
+    let big = format!("{{\"prompt\":\"{}\"}}", "x".repeat(32 * 1024 + 16));
     let (status, json) = send(&f.app, Method::POST, "/schedules/preview", &big).await;
     assert_eq!(status, 400, "{json}");
     assert_eq!(json["code"], "request.bad_body", "{json}");
