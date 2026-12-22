@@ -722,7 +722,7 @@ pub fn join_root(base: PathBuf, sub: &str) -> PathBuf {
 }
 
 /// `filepath.Abs` + `filepath.Clean` comparison (paths.go samePath).
-pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
+pub fn same_path(a: &Path, b: &Path) -> bool {
     if a.as_os_str().is_empty() || b.as_os_str().is_empty() {
         return false;
     }

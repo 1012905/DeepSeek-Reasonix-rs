@@ -512,6 +512,19 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET", "POST"],
         path: "/workspace-trust",
     },
+    // per-runtime workspace folders (workspace_roots.go:16 GET, :96 POST, the
+    // remove at :74): the GET and the widening POST share one registration,
+    // so the family counts two for three handlers.
+    CensusEntry {
+        family: "roots",
+        methods: &["GET", "POST"],
+        path: "/workspace/roots",
+    },
+    CensusEntry {
+        family: "roots",
+        methods: &["POST"],
+        path: "/workspace/roots/remove",
+    },
     // the pending queue (inbox.go:13-24): the manifest, the two intents that
     // admit a line, and the verbs that edit, move, re-read or take one back.
     CensusEntry {
@@ -1083,8 +1096,8 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: twenty-eight families, one hundred
-        // seventy-seven mounted registrations, each number the sum of the vec
+        // The matrix this wave freezes: twenty-nine families, one hundred
+        // seventy-nine mounted registrations, each number the sum of the vec
         // below. New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -1106,6 +1119,7 @@ mod tests {
                 ("providers", 10),
                 ("readmodels", 7),
                 ("remote", 13),
+                ("roots", 2),
                 ("sessions", 1),
                 ("settings", 13),
                 ("skills", 5),

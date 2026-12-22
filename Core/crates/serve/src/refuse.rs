@@ -68,6 +68,13 @@ pub const WORKSPACE_UNKNOWN: &str = "workspace.unknown";
 /// SetTrust's I/O failure). The store's own account names a path under the
 /// user's home and is logged, never carried on the wire.
 pub const WORKSPACE_TRUST_UNAVAILABLE: &str = "workspace.trust_unavailable";
+/// The workspace-roots family (serve/workspace_roots.go over control/
+/// workspace_roots.go): the widening POST carries the grant gate's fourth code,
+/// `workspace_roots.editing_disabled` (host_grants.rs).
+pub const WORKSPACE_ROOTS_PATH_REQUIRED: &str = "workspace_roots.path_required";
+pub const WORKSPACE_ROOTS_BUSY: &str = "workspace_roots.busy";
+pub const WORKSPACE_ROOTS_REBUILD_UNAVAILABLE: &str = "workspace_roots.rebuild_unavailable";
+pub const PROJECT_GRANTS_UNAVAILABLE: &str = "project_grants.unavailable";
 /// The legacy data folder a request named is absent, is not a directory, or
 /// cannot be listed; nothing was read from it.
 pub const IMPORT_SOURCE_UNREADABLE: &str = "session.import_source_unreadable";
@@ -230,6 +237,9 @@ pub const SUBAGENT_CLAIMS_EDITING_DISABLED: &str = "subagent_claims.editing_disa
 pub const WRITE_LEASE_EDITING_DISABLED: &str = "write_lease.editing_disabled";
 pub const PLAN_APPROVAL_EDITING_DISABLED: &str = "plan_approval.editing_disabled";
 pub const DEFAULT_MODE_EDITING_DISABLED: &str = "default_mode.editing_disabled";
+/// The widening POST's grant refusal (workspace_roots.go:70); the remove
+/// narrows and stays open when editing is off.
+pub const WORKSPACE_ROOTS_EDITING_DISABLED: &str = "workspace_roots.editing_disabled";
 
 /// A boundary write whose body said nothing (boundary.go:223, :260,
 /// plan_approval.go:28, default_mode_settings.go:28). The field is in the

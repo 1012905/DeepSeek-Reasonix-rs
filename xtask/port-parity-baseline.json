@@ -132,8 +132,6 @@
     "/workspace/prepare/:param/cancel",
     "/workspace/preview/content",
     "/workspace/preview/info",
-    "/workspace/roots",
-    "/workspace/roots/remove",
     "/workspace/worktree-sources",
     "/workspaces"
   ],

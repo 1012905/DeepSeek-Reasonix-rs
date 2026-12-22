@@ -261,7 +261,7 @@ pub fn path_fingerprint(path: &str) -> String {
     hex
 }
 
-fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
+pub(crate) fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
     #[cfg(windows)]
     if let Ok(stripped) = path.strip_prefix(r"\\?\") {
         return stripped.to_path_buf();

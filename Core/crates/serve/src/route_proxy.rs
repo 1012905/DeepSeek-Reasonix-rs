@@ -168,6 +168,8 @@ mod tests {
         "/terminals/{terminal}/stream",
         "/sessions",
         "/workspace-trust",
+        "/workspace/roots",
+        "/workspace/roots/remove",
         "/submit",
         "/cancel",
         "/new",
