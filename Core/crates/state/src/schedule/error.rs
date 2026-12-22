@@ -135,24 +135,24 @@ impl Error {
     /// Go's `errors.Is(err, ErrPolicyTightened)`, which a budget refusal also
     /// satisfies exactly as the Go wrapping does.
     pub fn is_policy_tightened(&self) -> bool {
-        match self {
-            Error::PolicyTightened { .. } => true,
-            Error::Budget {
-                reason: BudgetReason::Tightened(_),
-            } => true,
-            _ => false,
-        }
+        matches!(
+            self,
+            Error::PolicyTightened { .. }
+                | Error::Budget {
+                    reason: BudgetReason::Tightened(_),
+                }
+        )
     }
 
     /// Go's `errors.Is(err, ErrIntervalBelowFloor)`: raised standalone by a
     /// create, nested in a budget refusal by an admission check.
     pub fn is_interval_below_floor(&self) -> bool {
-        match self {
-            Error::IntervalBelowFloor { .. } => true,
-            Error::Budget {
-                reason: BudgetReason::Tightened(Tightened::Interval { .. }),
-            } => true,
-            _ => false,
-        }
+        matches!(
+            self,
+            Error::IntervalBelowFloor { .. }
+                | Error::Budget {
+                    reason: BudgetReason::Tightened(Tightened::Interval { .. }),
+                }
+        )
     }
 }

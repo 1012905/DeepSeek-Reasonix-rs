@@ -9,9 +9,12 @@ use super::{
     trigger_id,
 };
 
+/// One edit that must be refused, and the identity it must refuse with.
+type Case = (fn(&mut CreateRequest), fn(&Error) -> bool);
+
 #[test]
 fn create_validation() {
-    let cases: [(fn(&mut CreateRequest), fn(&Error) -> bool); 9] = [
+    let cases: [Case; 9] = [
         (
             |r| r.confirmed_by = "model".to_string(),
             |e| matches!(e, Error::NotHuman),

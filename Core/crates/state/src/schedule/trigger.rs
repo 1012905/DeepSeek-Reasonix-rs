@@ -93,7 +93,7 @@ pub fn digest(s: &Schedule) -> String {
     let canon = Canonical {
         trigger: &s.trigger,
         target: &s.target,
-        prompt: &s.prompt.as_str(),
+        prompt: s.prompt.as_str(),
         model: &s.model,
         grant: &s.grant,
         budget: &s.budget,

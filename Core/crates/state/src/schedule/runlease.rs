@@ -119,7 +119,7 @@ impl Store {
         let cutoff = self.clock() - chrono::Duration::seconds(REAP_GRACE.as_secs() as i64);
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if live.iter().any(|l| *l == name) {
+            if live.contains(&name) {
                 continue;
             }
             let stale = entry
