@@ -330,6 +330,31 @@ fn local_components(parts: &[OsString]) -> bool {
     }
 }
 
+/// The name arms of Go `filepath.IsLocal`: no colon anywhere, and no Windows
+/// device name. [`safe_path`] applies this same table to what it resolves, so a
+/// route's check and the seam never disagree about which names exist.
+pub fn local_name(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        if path.as_os_str().to_string_lossy().contains(':') {
+            return false;
+        }
+        let parts: Vec<OsString> = path
+            .components()
+            .filter_map(|part| match part {
+                Component::Normal(name) => Some(name.to_os_string()),
+                _ => None,
+            })
+            .collect();
+        local_components(&parts)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        true
+    }
+}
+
 // RtlIsDosDeviceName_U has no safe binding here; reserved bases fail closed even with extensions.
 #[cfg(windows)]
 fn windows_reserved_base(base: &[u16]) -> bool {

@@ -535,6 +535,39 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["POST"],
         path: "/workspace/roots/remove",
     },
+    // the workspace file surface (routes.go:111 `s.workspaces`, :117-121 the
+    // file reads, the preview pair, the image; `workspaceFileWrite` is the PUT
+    // on the same path as the read, so one registration carries two verbs).
+    CensusEntry {
+        family: "workspace",
+        methods: &["GET"],
+        path: "/workspaces",
+    },
+    CensusEntry {
+        family: "workspace",
+        methods: &["GET"],
+        path: "/workspace/files",
+    },
+    CensusEntry {
+        family: "workspace",
+        methods: &["GET", "PUT"],
+        path: "/workspace/file",
+    },
+    CensusEntry {
+        family: "workspace",
+        methods: &["GET"],
+        path: "/workspace/preview/info",
+    },
+    CensusEntry {
+        family: "workspace",
+        methods: &["GET"],
+        path: "/workspace/preview/content",
+    },
+    CensusEntry {
+        family: "workspace",
+        methods: &["GET"],
+        path: "/workspace/image",
+    },
     // the pending queue (inbox.go:13-24): the manifest, the two intents that
     // admit a line, and the verbs that edit, move, re-read or take one back.
     CensusEntry {
@@ -1106,8 +1139,8 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: twenty-nine families, one hundred
-        // eighty mounted registrations, each number the sum of the vec
+        // The matrix this wave freezes: thirty families, one hundred
+        // eighty-six mounted registrations, each number the sum of the vec
         // below. New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -1141,6 +1174,7 @@ mod tests {
                 ("usage", 2),
                 ("window", 4),
                 ("wirelog", 2),
+                ("workspace", 6),
             ]
         );
     }

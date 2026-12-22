@@ -108,6 +108,31 @@ pub const WORKSPACE_TRUST_UNAVAILABLE: &str = "workspace.trust_unavailable";
 pub const WORKSPACE_ROOTS_PATH_REQUIRED: &str = "workspace_roots.path_required";
 pub const WORKSPACE_ROOTS_BUSY: &str = "workspace_roots.busy";
 pub const WORKSPACE_ROOTS_REBUILD_UNAVAILABLE: &str = "workspace_roots.rebuild_unavailable";
+/// The workspace file surface (serve/workspace_files.go over
+/// base/workspacefile/file.go): the read and save pair, and the explorer listing.
+/// `preview_denied` is Go `refuseOpen`'s 403, shared by the file and preview
+/// families because the cause is one refusal — the root said no.
+pub const WORKSPACE_PATH_OUTSIDE_TREE: &str = "workspace.path_outside_tree";
+pub const WORKSPACE_FILE_MISSING: &str = "workspace.file_missing";
+pub const WORKSPACE_FILE_FAILED: &str = "workspace.file_failed";
+pub const WORKSPACE_FILES_FAILED: &str = "workspace.files_failed";
+pub const WORKSPACE_FILE_UNREADABLE: &str = "workspace.file_unreadable";
+pub const WORKSPACE_FILE_INVALID: &str = "workspace.file_invalid";
+/// The stale write: Go `workspace_files.go:146` compares the save's revision with
+/// what is on disk, so a lost edit is a conflict the caller can re-read around.
+pub const WORKSPACE_FILE_CHANGED: &str = "workspace.file_changed";
+/// A folder outside this workspace's granted reads (`workspace_image.go:80`); the
+/// refusal carries `{root}` because the caller has to say which folder.
+pub const WORKSPACE_ROOT_NOT_GRANTED: &str = "workspace.root_not_granted";
+/// The preview family's own seven causes (serve/workspace_preview.go:19-40), which
+/// is what lets the pane distinguish "too big" from "not there".
+pub const WORKSPACE_PREVIEW_DENIED: &str = "workspace.preview_denied";
+pub const WORKSPACE_PREVIEW_NOT_FILE: &str = "workspace.preview_not_file";
+pub const WORKSPACE_PREVIEW_TOO_LARGE: &str = "workspace.preview_too_large";
+pub const WORKSPACE_PREVIEW_NOT_TEXT: &str = "workspace.preview_not_text";
+pub const WORKSPACE_PREVIEW_UNSUPPORTED: &str = "workspace.preview_unsupported";
+pub const WORKSPACE_PREVIEW_CHANGED: &str = "workspace.preview_changed";
+pub const WORKSPACE_PREVIEW_FAILED: &str = "workspace.preview_failed";
 pub const PROJECT_GRANTS_UNAVAILABLE: &str = "project_grants.unavailable";
 /// The legacy data folder a request named is absent, is not a directory, or
 /// cannot be listed; nothing was read from it.

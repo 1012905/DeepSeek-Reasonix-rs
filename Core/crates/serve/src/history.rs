@@ -8,13 +8,11 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::{Path as UrlPath, State};
-use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH};
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::get;
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
-use sha2::Digest as _;
 
 use reasonix_contract::provider::{ArgumentNormalization, Message, Role, ToolCall, Via};
 use reasonix_contract::surfacespec::ACTION_MESSAGE_NAME;
@@ -25,7 +23,7 @@ use reasonix_state::sessionstore::session::{
 };
 
 use crate::refuse::{Reason, bad_value, refuse_response};
-use crate::router::write_json;
+use crate::router::{write_json, write_json_cached};
 
 // ---------------------------------------------------------------------------
 // Wire DTOs (Go `historyMessage`, `historyToolCall`, `historyPageResponse`).
@@ -596,34 +594,6 @@ fn mark_diffs(mut msgs: Vec<HistoryMessage>) -> Vec<HistoryMessage> {
         }
     }
     msgs
-}
-
-/// Go `writeJSONCached`: strong ETag over the JSON body, `304` on match.
-fn write_json_cached<T: serde::Serialize>(headers: &HeaderMap, value: &T) -> Response {
-    let Ok(body) = serde_json::to_vec(value) else {
-        return refuse_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &Reason::new("internal.failed", "something went wrong on this side"),
-        );
-    };
-    let etag = format!("\"{:x}\"", sha2::Sha256::digest(&body));
-    if headers.get(IF_NONE_MATCH).and_then(|v| v.to_str().ok()) == Some(etag.as_str()) {
-        let mut response = Response::new(axum::body::Body::empty());
-        *response.status_mut() = StatusCode::NOT_MODIFIED;
-        return response;
-    }
-    let mut response = Response::new(axum::body::Body::from(body));
-    let head = response.headers_mut();
-    head.insert(
-        CONTENT_TYPE,
-        HeaderValue::from_static("application/json; charset=utf-8"),
-    );
-    head.insert(ETAG, HeaderValue::from_str(&etag).expect("hex etag"));
-    head.insert(
-        CACHE_CONTROL,
-        HeaderValue::from_static("private, max-age=0, must-revalidate"),
-    );
-    response
 }
 
 #[cfg(test)]

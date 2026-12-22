@@ -1,6 +1,6 @@
 use super::*;
 use axum::body::Body;
-use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, ETAG};
 use axum::http::{Method, StatusCode};
 use reasonix_agent::config::AgentConfig;
 use reasonix_agent::sink::Sink;
