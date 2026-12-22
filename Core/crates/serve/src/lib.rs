@@ -48,6 +48,7 @@ pub(crate) mod remote;
 pub mod route_census;
 pub mod route_proxy;
 pub mod router;
+pub(crate) mod schedule_routes;
 pub mod session_flags;
 pub mod session_import;
 pub mod session_sweep;

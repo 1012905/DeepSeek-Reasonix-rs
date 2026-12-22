@@ -25,9 +25,9 @@ use crate::reach::host_reach;
 use crate::refuse::{
     CONFIG_EDITING_DISABLED, DEFAULT_MODE_EDITING_DISABLED, MCP_EDITING_DISABLED,
     MODS_EDITING_DISABLED, OBSERVABILITY_EDITING_DISABLED, PLAN_APPROVAL_EDITING_DISABLED,
-    PROVIDER_EDITING_DISABLED, Reason, SUBAGENT_CLAIMS_EDITING_DISABLED, TOOLS_EDITING_DISABLED,
-    WEB_ACCESS_EDITING_DISABLED, WORKSPACE_ROOTS_EDITING_DISABLED, WRITE_LEASE_EDITING_DISABLED,
-    refuse_response,
+    PROVIDER_EDITING_DISABLED, Reason, SCHEDULE_EDITING_DISABLED,
+    SUBAGENT_CLAIMS_EDITING_DISABLED, TOOLS_EDITING_DISABLED, WEB_ACCESS_EDITING_DISABLED,
+    WORKSPACE_ROOTS_EDITING_DISABLED, WRITE_LEASE_EDITING_DISABLED, refuse_response,
 };
 
 /// One surface the host may open. Named for the Go field it mirrors.
@@ -146,6 +146,7 @@ const MODS_DISABLED_MSG: &str = "mod settings are not enabled for this client";
 const WEB_ACCESS_DISABLED: &str =
     "web search and fetch settings editing is not enabled on this server";
 const WORKSPACE_ROOTS_DISABLED_MSG: &str = "workspace folder editing is not enabled on this server";
+const SCHEDULES_DISABLED_MSG: &str = "scheduled runs are not editable by this client";
 
 const fn gated(
     path: &'static str,
@@ -354,6 +355,21 @@ pub static GRANT_ROUTES: &[GrantRoute] = &[
         GrantField::ProviderEdit,
         WORKSPACE_ROOTS_EDITING_DISABLED,
         WORKSPACE_ROOTS_DISABLED_MSG,
+    ),
+    // schedules.go:75 (create) and :100 (resume-all) start unattended spending;
+    // the per-schedule resume/renew ride the same check in the handler, a
+    // parameterized path not being nameable here.
+    gated(
+        "/schedules",
+        GrantField::ProviderEdit,
+        SCHEDULE_EDITING_DISABLED,
+        SCHEDULES_DISABLED_MSG,
+    ),
+    gated(
+        "/schedules/resume-all",
+        GrantField::ProviderEdit,
+        SCHEDULE_EDITING_DISABLED,
+        SCHEDULES_DISABLED_MSG,
     ),
 ];
 
