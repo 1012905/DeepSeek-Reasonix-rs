@@ -819,3 +819,69 @@ fn file_invalid() -> Response {
         "the request body is not a workspace file",
     )
 }
+
+#[cfg(test)]
+mod cause_tests {
+    use super::*;
+
+    async fn identity(response: Response) -> (u16, String) {
+        let status = response.status().as_u16();
+        let raw = axum::body::to_bytes(response.into_body(), 1 << 16)
+            .await
+            .expect("refusal body");
+        let json: serde_json::Value = serde_json::from_slice(&raw).expect("refusal json");
+        (status, json["code"].as_str().unwrap_or_default().to_owned())
+    }
+
+    /// Go `refuseOpen` (`workspace_files.go:48-58`): absence keeps its own 404,
+    /// a root that said no keeps its 403, and every other cause is the 500 with
+    /// the read's name — never a third reading of the first two.
+    #[tokio::test]
+    async fn refuse_open_names_the_missing_the_denied_and_the_rest() {
+        let arms: [(FileFailure, u16, &str); 4] = [
+            (FileFailure::Missing, 404, refuse::WORKSPACE_FILE_MISSING),
+            (FileFailure::Denied, 403, refuse::WORKSPACE_PREVIEW_DENIED),
+            (FileFailure::Changed, 500, refuse::WORKSPACE_FILE_FAILED),
+            (
+                FileFailure::Failed("locked by another reader".to_owned()),
+                500,
+                refuse::WORKSPACE_FILE_FAILED,
+            ),
+        ];
+        for (failure, status, code) in arms {
+            let (got_status, got_code) = identity(failure.refuse_open()).await;
+            assert_eq!((got_status, got_code.as_str()), (status, code), "arm {code}");
+        }
+    }
+
+    /// Go `workspacePath` over `filepath.IsLocal`: the local relative names
+    /// survive, and everything absolute, climbing, empty, or self does not.
+    #[test]
+    fn workspace_path_admits_only_local_names() {
+        for admitted in ["a.txt", "src/main.rs", "a/../b.txt", "dot.md"] {
+            assert!(workspace_path(admitted).is_some(), "{admitted}");
+        }
+        for denied in ["", "   ", ".", "..", "a/../../b", "./.."] {
+            assert!(workspace_path(denied).is_none(), "{denied}");
+        }
+        #[cfg(windows)]
+        for denied in ["C:\\Windows\\win.ini", "\\\\server\\share", "a:b"] {
+            assert!(workspace_path(denied).is_none(), "{denied}");
+        }
+        #[cfg(not(windows))]
+        for denied in ["/etc/passwd"] {
+            assert!(workspace_path(denied).is_none(), "{denied}");
+        }
+    }
+
+    /// Go `filepath.Ext` reads a leading dot as the whole extension, which
+    /// [`std::path::Path::extension`] does not: the preview format rides this.
+    #[test]
+    fn extension_keeps_the_go_leading_dot_reading() {
+        assert_eq!(extension(".md"), ".md");
+        assert_eq!(extension("dir/README.MD"), ".md");
+        assert_eq!(extension("notes.txt"), ".txt");
+        assert_eq!(extension("plain"), "");
+        assert_eq!(extension("a.tar.gz"), ".gz");
+    }
+}

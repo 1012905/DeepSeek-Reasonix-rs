@@ -1809,6 +1809,48 @@ pub(crate) const READY: &[ReadyPair] = &[
         reason: "the title the model gave the conversation",
         fields: None,
     },
+    // The workspace file surface (HOST-094): the read/save round trip, the ref the
+    // preview pane sends, the descriptor it reads back, and the explorer listing.
+    ReadyPair {
+        go_file: "internal/frontend/serve/workspace_files.go",
+        go_type: "workspaceFile",
+        ts_file: WORKSPACE,
+        ts_type: "WorkspaceFile",
+        rust_file: "Core/crates/serve/src/workspace_files.rs",
+        rust_type: "WorkspaceFile",
+        reason: "the file read/save round trip (GET/PUT /workspace/file)",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/base/workspacefile/file.go",
+        go_type: "Ref",
+        ts_file: WORKSPACE,
+        ts_type: "FileRef",
+        rust_file: "Core/crates/serve/src/workspace_files.rs",
+        rust_type: "FileRef",
+        reason: "one workspace file: a slash path and an optional granted root",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/base/workspacefile/file.go",
+        go_type: "Info",
+        ts_file: WORKSPACE,
+        ts_type: "PreviewInfo",
+        rust_file: "Core/crates/serve/src/workspace_files.rs",
+        rust_type: "PreviewInfo",
+        reason: "the preview descriptor behind GET /workspace/preview/info",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/frontend/serve/workspace_listing.go",
+        go_type: "workspaceListing",
+        ts_file: WORKSPACE,
+        ts_type: "WorkspaceFiles",
+        rust_file: "Core/crates/serve/src/workspace_listing.rs",
+        rust_type: "WorkspaceListing",
+        reason: "the explorer's two sorted lists (GET /workspace/files)",
+        fields: None,
+    },
 ];
 
 pub(crate) fn ready_count() -> usize {
@@ -1867,24 +1909,6 @@ pub(crate) const RETIRED: &[RetiredRow] = &[RetiredRow {
 /// declared so the gate can say so explicitly; flip the row to [`READY`] when
 /// the Rust struct lands.
 pub(crate) const PENDING: &[PendingRow] = &[
-    PendingRow {
-        go_file: "internal/frontend/serve/workspace_files.go",
-        go_type: "workspaceFile",
-        ts_file: WORKSPACE,
-        ts_type: "WorkspaceFile",
-    },
-    PendingRow {
-        go_file: "internal/base/workspacefile/file.go",
-        go_type: "Ref",
-        ts_file: WORKSPACE,
-        ts_type: "FileRef",
-    },
-    PendingRow {
-        go_file: "internal/base/workspacefile/file.go",
-        go_type: "Info",
-        ts_file: WORKSPACE,
-        ts_type: "PreviewInfo",
-    },
     PendingRow {
         go_file: "internal/frontend/serve/side.go",
         go_type: "SideProgress",
@@ -2840,12 +2864,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "Change",
         ts_file: WORKSPACE,
         ts_type: "WorkspaceChange",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/workspace_listing.go",
-        go_type: "workspaceListing",
-        ts_file: WORKSPACE,
-        ts_type: "WorkspaceFiles",
     },
 ];
 

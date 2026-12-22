@@ -150,3 +150,43 @@ async fn preview_content(
     );
     response
 }
+
+#[cfg(test)]
+mod refusal_table_tests {
+    use super::*;
+
+    async fn identity(response: Response) -> (u16, String) {
+        let status = response.status().as_u16();
+        let raw = axum::body::to_bytes(response.into_body(), 1 << 16)
+            .await
+            .expect("refusal body");
+        let json: serde_json::Value = serde_json::from_slice(&raw).expect("refusal json");
+        (status, json["code"].as_str().unwrap_or_default().to_owned())
+    }
+
+    /// The whole `refusePreview` table, including the causes a dispatch cannot
+    /// park deterministically (a directory under `File::open` on Windows, a
+    /// reread race, a plain I/O failure): the mapping is what the pane renders,
+    /// so every arm is pinned here as well as the reachable ones at the surface.
+    #[tokio::test]
+    async fn every_preview_cause_carries_its_own_identity() {
+        let arms: [(FileFailure, u16, &str); 8] = [
+            (FileFailure::Missing, 404, refuse::WORKSPACE_FILE_MISSING),
+            (FileFailure::Denied, 403, refuse::WORKSPACE_PREVIEW_DENIED),
+            (FileFailure::NotFile, 400, refuse::WORKSPACE_PREVIEW_NOT_FILE),
+            (FileFailure::TooLarge, 413, refuse::WORKSPACE_PREVIEW_TOO_LARGE),
+            (FileFailure::NotText, 415, refuse::WORKSPACE_PREVIEW_NOT_TEXT),
+            (FileFailure::Unsupported, 415, refuse::WORKSPACE_PREVIEW_UNSUPPORTED),
+            (FileFailure::Changed, 409, refuse::WORKSPACE_PREVIEW_CHANGED),
+            (
+                FileFailure::Failed("the disk said no".to_owned()),
+                500,
+                refuse::WORKSPACE_PREVIEW_FAILED,
+            ),
+        ];
+        for (failure, status, code) in arms {
+            let (got_status, got_code) = identity(refuse_preview(&failure)).await;
+            assert_eq!((got_status, got_code.as_str()), (status, code), "arm {code}");
+        }
+    }
+}
