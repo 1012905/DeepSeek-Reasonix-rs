@@ -842,6 +842,11 @@ pub(crate) fn runtime_routes(
             home.clone(),
             runtime.root.clone(),
         ))
+        .merge(crate::workspace_roots::roots_routes(
+            home.clone(),
+            runtime.root.clone(),
+            ctrl.clone(),
+        ))
         .merge(crate::memory::memory_routes(
             memory,
             config_path.clone(),

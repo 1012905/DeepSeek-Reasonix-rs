@@ -19,6 +19,8 @@ chrono = { workspace = true }
 getrandom = { workspace = true }
 # The crash-report scrubber projects emails and absolute source paths.
 regex = { workspace = true }
+# identity::current_uid reads the real uid through rustix's safe API.
+rustix = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }

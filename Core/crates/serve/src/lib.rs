@@ -64,6 +64,7 @@ pub mod usage;
 pub mod window_panes;
 pub mod wirelog;
 pub mod workspace_list;
+pub mod workspace_roots;
 
 // Host wiring surface (docs/contract.md S3): the calls a host needs to open
 // the loopback control plane.

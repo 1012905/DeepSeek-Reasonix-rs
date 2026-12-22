@@ -11,6 +11,7 @@ pub mod crashreport;
 pub mod fatallog;
 pub mod git;
 pub mod handle;
+pub mod identity;
 pub mod keyring;
 pub mod locale;
 pub mod locks;

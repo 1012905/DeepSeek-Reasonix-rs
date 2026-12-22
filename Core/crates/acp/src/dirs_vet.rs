@@ -36,15 +36,16 @@ pub const ERR_DISABLED_MESSAGE: &str = "this agent writes only inside the sessio
 /// and the kernel English message (`additional_dirs.go:28-31`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DirsRefusal {
-    pub code: String,
+    pub code: &'static str,
     pub path: Option<String>,
     pub message: String,
 }
 
-/// A workspace-root vetting failure the runtime config layer reports.
+/// A workspace-root vetting failure the runtime config layer reports. The code
+/// is the static identity the refusal vocabulary declares, never runtime text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RootRefusal {
-    pub code: String,
+    pub code: &'static str,
 }
 
 /// Resolves and vets one declared extra root against the roots already kept
@@ -72,7 +73,7 @@ pub fn vet_additional_dirs(
     }
     if dirs.len() > MAX_ADDITIONAL_DIRS {
         return Err(DirsRefusal {
-            code: CODE_TOO_MANY.to_owned(),
+            code: CODE_TOO_MANY,
             path: None,
             message: "too many additional directories".to_owned(),
         });
@@ -84,7 +85,7 @@ pub fn vet_additional_dirs(
             // The reference maps an over-long path onto the not-directory root
             // code (`additional_dirs.go:51-53`).
             return Err(DirsRefusal {
-                code: ROOT_NOT_DIRECTORY.to_owned(),
+                code: ROOT_NOT_DIRECTORY,
                 path: Some(dir.clone()),
                 message: "additional directory path is too long".to_owned(),
             });
@@ -127,7 +128,7 @@ pub fn open_dirs_refusal(
         return None;
     }
     Some(DirsRefusal {
-        code: CODE_SESSION_OPEN.to_owned(),
+        code: CODE_SESSION_OPEN,
         path: None,
         message: format!(
             "{method}: the session is open with other additional directories; close it first"
@@ -140,7 +141,7 @@ pub fn open_dirs_refusal(
 /// every other factory failure stays a session-open fault the runtime classifies.
 pub fn disabled_refusal(method: &str) -> DirsRefusal {
     DirsRefusal {
-        code: CODE_DISABLED.to_owned(),
+        code: CODE_DISABLED,
         path: None,
         message: format!("{method}: {ERR_DISABLED_MESSAGE}"),
     }
@@ -163,9 +164,7 @@ mod tests {
         ) -> Result<String, RootRefusal> {
             for (needle, code) in &self.refusals {
                 if dir.contains(needle) {
-                    return Err(RootRefusal {
-                        code: (*code).to_owned(),
-                    });
+                    return Err(RootRefusal { code });
                 }
             }
             Ok(format!("real:{dir}"))

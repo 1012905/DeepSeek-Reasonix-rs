@@ -14,7 +14,7 @@ use reasonix_serve::gate::TOKEN_COOKIE;
 use reasonix_serve::host_grants::{GRANT_ROUTES, HostGrants};
 use reasonix_serve::refuse::{
     CONFIG_EDITING_DISABLED, MCP_EDITING_DISABLED, PROVIDER_EDITING_DISABLED,
-    TOOLS_EDITING_DISABLED,
+    TOOLS_EDITING_DISABLED, WORKSPACE_ROOTS_EDITING_DISABLED,
 };
 use reasonix_serve::router::{RouterConfig, build_router};
 use reasonix_session::hub::{Hub, HubPaths};
@@ -183,7 +183,7 @@ async fn each_family_code_refuses_the_window_it_was_not_opened_for() {
 /// method/path this build actually mounts, or the guard protects nothing.
 #[test]
 fn every_grant_row_names_a_mounted_route() {
-    assert_eq!(GRANT_ROUTES.len(), 22);
+    assert_eq!(GRANT_ROUTES.len(), 23);
     for row in GRANT_ROUTES {
         assert!(
             reasonix_serve::census_mounts(row.method, row.path),
@@ -288,4 +288,48 @@ async fn the_tool_and_config_rows_refuse_the_window_and_the_settings_prefix() {
         before,
         "a refused pane wrote the file it was naming"
     );
+}
+
+/// The workspace-roots row (workspace_roots.go:70): the widening POST rides
+/// providerEdit — a folder beside the workspace is a standing write grant on
+/// this machine — while the remove narrows and the read never touches the
+/// grant gate at all.
+#[tokio::test]
+async fn the_roots_widen_refuses_the_window_and_the_remove_stays_open() {
+    let host = surface("grants-roots", HostGrants::default());
+
+    let (status, json) = post(&host.app, "/workspace/roots", r#"{"path":"x"}"#, false).await;
+    assert_eq!(status, 403, "{json}");
+    assert_eq!(json["code"], WORKSPACE_ROOTS_EDITING_DISABLED);
+
+    // The remove is a different path and carries no row: on this surface with
+    // no runtime mounted the gate lets it pass and the router answers its own
+    // miss — the point is that the 403 never fires.
+    let (status, json) = post(
+        &host.app,
+        "/workspace/roots/remove",
+        r#"{"path":"x"}"#,
+        false,
+    )
+    .await;
+    assert_ne!(status, 403, "{json}");
+    assert_ne!(json["code"], WORKSPACE_ROOTS_EDITING_DISABLED);
+
+    let (status, json) = send(&host.app, Method::GET, "/workspace/roots", "", false).await;
+    assert_ne!(status, 403, "{json}");
+    assert_ne!(json["code"], WORKSPACE_ROOTS_EDITING_DISABLED);
+}
+
+/// The granted window gets past the gate and reaches the handler's own
+/// answers: with no runtime mounted this surface answers the router's miss,
+/// not the family 403.
+#[tokio::test]
+async fn the_roots_widen_on_a_granted_window_reaches_the_handler() {
+    let host = surface(
+        "grants-roots-open",
+        HostGrants::default().allow_provider_edit(),
+    );
+    let (status, json) = post(&host.app, "/workspace/roots", r#"{"path":"x"}"#, false).await;
+    assert_ne!(status, 403, "{json}");
+    assert_ne!(json["code"], WORKSPACE_ROOTS_EDITING_DISABLED);
 }

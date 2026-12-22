@@ -103,6 +103,7 @@ pub mod urlparts;
 pub mod wallet_format;
 pub mod web_access;
 pub mod workspace_grants;
+pub mod workspace_roots;
 pub mod write;
 
 pub use agent::{
@@ -254,7 +255,7 @@ pub use retired::{
 pub use root_load::merge_root_mcp_sources;
 pub use roots::{
     LOCK_DIRS, ROOT_TABLE, RootEnv, RootId, STATE_ROOT_ENTRIES, StorageError, StorageRoot,
-    state_root_entries_early_moves_left,
+    same_path, state_root_entries_early_moves_left,
 };
 pub use sandbox::{PermissionsSection, SandboxSection};
 pub use save::SaveError;
@@ -275,6 +276,11 @@ pub use unparsed::{
 pub use workspace_grants::{
     GrantError, GrantStore, ProjectGrant, Rule, WorkspaceTrust, append_missing, parse_rule,
     validate_allow_rules,
+};
+pub use workspace_roots::{
+    USER_SKILLS_DIR_NAME, VettedExtraRoots, WorkspaceRootError, WorkspaceRootRefusal,
+    folder_grant_refusal, forbid_read_roots_for_root, forbidden_roots_for_root, vet_extra_root,
+    vet_readable_root, vetted_extra_roots, write_roots_before_extras,
 };
 pub use write::{
     WriteError, config_file_perm, resolve_config_read_path, resolve_config_write_path,

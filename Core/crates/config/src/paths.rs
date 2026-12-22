@@ -229,7 +229,7 @@ fn home_prefixed(expanded: &str, env: &DirEnv) -> Option<PathBuf> {
 
 /// `filepath.IsAbs` on Windows also accepts rooted paths ("\\foo"); plain Rust
 /// `is_absolute` demands a volume prefix too.
-fn is_absolute_path(path: &Path) -> bool {
+pub(crate) fn is_absolute_path(path: &Path) -> bool {
     path.is_absolute() || path.has_root()
 }
 

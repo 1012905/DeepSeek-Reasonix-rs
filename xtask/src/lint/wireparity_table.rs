@@ -1550,6 +1550,20 @@ pub(crate) const READY: &[ReadyPair] = &[
         reason: "the pane's four keys, all of which the shell reads and sends",
         fields: None,
     },
+    // The workspace-roots view (W4): the GET /workspace/roots read and the
+    // edit answers over serve/src/workspace_roots.rs, whose view carries
+    // every name boundary.ts declares (primary, extra, pending omitted while
+    // nothing is rebuilt).
+    ReadyPair {
+        go_file: "internal/frontend/serve/workspace_roots.go",
+        go_type: "workspaceRootsView",
+        ts_file: BOUNDARY,
+        ts_type: "WorkspaceRoots",
+        rust_file: "Core/crates/serve/src/workspace_roots.rs",
+        rust_type: "WorkspaceRootsView",
+        reason: "the workspace-roots read and edit answers",
+        fields: None,
+    },
     // The six machine-config settings panes (HOST-085). The kernel views are
     // the pane modules' `*View` structs in settings_panes.rs; the shell mirror
     // is boundary.ts, which already declared every field.
@@ -2036,12 +2050,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "SandboxSettings",
         ts_file: BOUNDARY,
         ts_type: "SandboxSettings",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/workspace_roots.go",
-        go_type: "workspaceRootsView",
-        ts_file: BOUNDARY,
-        ts_type: "WorkspaceRoots",
     },
     PendingRow {
         go_file: "internal/session/control/browser_settings.go",

@@ -26,7 +26,8 @@ use crate::refuse::{
     CONFIG_EDITING_DISABLED, DEFAULT_MODE_EDITING_DISABLED, MCP_EDITING_DISABLED,
     MODS_EDITING_DISABLED, OBSERVABILITY_EDITING_DISABLED, PLAN_APPROVAL_EDITING_DISABLED,
     PROVIDER_EDITING_DISABLED, Reason, SUBAGENT_CLAIMS_EDITING_DISABLED, TOOLS_EDITING_DISABLED,
-    WEB_ACCESS_EDITING_DISABLED, WRITE_LEASE_EDITING_DISABLED, refuse_response,
+    WEB_ACCESS_EDITING_DISABLED, WORKSPACE_ROOTS_EDITING_DISABLED, WRITE_LEASE_EDITING_DISABLED,
+    refuse_response,
 };
 
 /// One surface the host may open. Named for the Go field it mirrors.
@@ -144,6 +145,7 @@ const OBSERVABILITY_DISABLED: &str = "trace export settings are not editable by 
 const MODS_DISABLED_MSG: &str = "mod settings are not enabled for this client";
 const WEB_ACCESS_DISABLED: &str =
     "web search and fetch settings editing is not enabled on this server";
+const WORKSPACE_ROOTS_DISABLED_MSG: &str = "workspace folder editing is not enabled on this server";
 
 const fn gated(
     path: &'static str,
@@ -343,6 +345,15 @@ pub static GRANT_ROUTES: &[GrantRoute] = &[
         GrantField::ProviderEdit,
         WEB_ACCESS_EDITING_DISABLED,
         WEB_ACCESS_DISABLED,
+    ),
+    // workspace_roots.go:70 gates the widening POST on providerEdit: a folder
+    // added beside the workspace is a standing write grant on this machine.
+    // The remove (POST /workspace/roots/remove) narrows and stays ungated.
+    gated(
+        "/workspace/roots",
+        GrantField::ProviderEdit,
+        WORKSPACE_ROOTS_EDITING_DISABLED,
+        WORKSPACE_ROOTS_DISABLED_MSG,
     ),
 ];
 
