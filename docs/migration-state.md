@@ -98,10 +98,11 @@ HEAD `9b3d7ba`，M2），取代 D3 的「不合入」。这与主干自身 `RUST
   contract（4 807）/core（4 641）；agent/tools/provider/serve/safety 仍 8 行 skeleton。
 - **合并（按模块择优，非整目录覆盖）**：B 的 `core/crates/`（17）＋`apps/`（reasonix,
   reasonix-studio-host）＋`xtask/`＋根 Cargo.toml/lock＋clippy/deny/rustfmt/rust-toolchain
-  ＋`.cargo/config.toml` 进 trunk。**保留 A `contract` 的 eventwire（＋golden manifest＋
-  parity 测试）/pricing/agentgraph/delivery/surfacespec** 并入 B 的 `reasonix-contract`
-  （B 账本 SSE-004 eventwire 仍 todo，A golden 门领先；模块名零冲突，A 仅 serde/std、无 unsafe）。
-  根 Cargo.toml 加 `exclude = ["gui/desktop-tauri/src-tauri"]`，壳保持独立工作区。
+  ＋`.cargo/config.toml` 进 trunk。
+  - **保留 A `contract` 的 eventwire（＋golden manifest＋parity 测试）/pricing/agentgraph/
+    delivery/surfacespec** 并入 B 的 `reasonix-contract`（B 账本 SSE-004 eventwire 仍 todo，
+    A golden 门领先；模块名零冲突，A 仅 serde/std、无 unsafe）。
+  - 根 Cargo.toml 加 `exclude = ["gui/desktop-tauri/src-tauri"]`，壳保持独立工作区。
 - **文档**：B 的 `docs/contracts`（14 份冻结契约）、`docs/parity/LEDGER.md`（＋BREAKS）、
   `docs/adr/0001` 采纳为 trunk live 文档；B 的 AGENTS/README 存为 `docs/kernel-rs/` provenance。
   trunk 根 AGENTS.md/README.md/REASONIX.md（Go standing instructions）未覆盖。
@@ -140,25 +141,29 @@ Go/Rust 内核本波次零改动（用户指令：无需更改的 Go 不动，�
 - **B4（kind 门 done，type-witness 对等记录待办）**：纠正旧记录——HEAD 的
   `wire.parity.test.ts` 测的是 `./wire` ↔ `Core/crates/contract/src/eventwire_manifest.json`
   （Go 反射权威，67 类型，与 Rust `eventwire_parity.rs` 同源），**非** kernel.ts/HubPort。
-  worktree `wire.ts` 已重构（vs HEAD 500+/598−：重命名 ShellExecution→Execution 等、拆兄弟
-  文件、删 receipt/recovery/video/workspace/rate/valuation 类型），manifest 仍声明旧名，故
-  HEAD 898 行 witness 无法过 vue-tsc。**有界落地**：`wire.ts` 增 `KINDS` const 元组、`Kind`
-  由它派生（单一真相）；测试缩为 **kind-set 双向对等门**（36↔36，kind 是稳定路由面）。
-  完整 type-witness 对等需 deliberate 契约 reconciliation（Vue 名↔Go 名映射＋被删类型取舍），
-  属大规模重构之外，记录于 B4 跳过。
+  - worktree `wire.ts` 已重构（vs HEAD 500+/598−：重命名 ShellExecution→Execution 等、拆兄弟
+    文件、删 receipt/recovery/video/workspace/rate/valuation 类型），manifest 仍声明旧名，故
+    HEAD 898 行 witness 无法过 vue-tsc。
+  - **有界落地**：`wire.ts` 增 `KINDS` const 元组、`Kind` 由它派生（单一真相）；测试缩为
+    **kind-set 双向对等门**（36↔36，kind 是稳定路由面）。
+  - 完整 type-witness 对等需 deliberate 契约 reconciliation（Vue 名↔Go 名映射＋被删类型取舍），
+    属大规模重构之外，记录于 B4 跳过。
 - **B2（裁决跳过，不改 mock）**：复核「恢复未实测」不成立——`state/restore.test.ts` 已用
   连贯非空 HistoryMessage fixture（合成 port）实测 restoreSession+fromHistory+reducer；
   分页由 history_pages/useHistoryPages 测试覆盖；Pane→history 接线由 App.port.test.ts:77 断言。
   `MockPort.history()=[]` 是有意 fixture 语义且 21 个 UI 测试依赖它，播种会破坏邻域、增益已被
   上述覆盖提供。真实浏览器重开是 B1 阻塞，与 mock 无关。纠正记录于 B2。
 - **D5（blocked B16）**：pinia 死依赖删除触发 pnpm-lock↔package.json 长期脱钩的全量重解析
-  （4663+/676−），已 net-zero 回退（lock 还原 HEAD、package.json 复原），记录 B16 待专门 resync。
-- **B9（done，子 Agent 执行＋主 Agent 收口重跑）**：PDF/Office 查看器移植——`PdfPreview.vue`
-  （133 行，pdfjs canvas/TextLayer＋页码/缩放/适应宽度）、`OfficePreview.vue`（83 行，docx/xlsx
-  sandbox iframe＋工作表 tablist）对齐 React 基准；`DocumentPreview.vue` 加 pdf/office 支路＋
-  基准 office-off 设置门；样式并入 `src/design/document.css`；i18n 键补齐；`orphan.test.ts`
-  移除 officeSheet/officeWord（查看器 reached）。deps 与解析助手早已在，pdfAssets() 插件构建期
-  emit dist/pdfjs 资产。组件级有界，不动 App/Pane。详见 blockers.md B9（已解决）。
+  （4663+/676−），已 net-zero 回退（lock 还原 HEAD、package.json 复原）。
+  - 记录 B16 待专门 resync。
+- **B9（done，子 Agent 执行＋主 Agent 收口重跑）**：PDF/Office 查看器移植对齐 React 基准。
+  - `PdfPreview.vue`（133 行，pdfjs canvas/TextLayer＋页码/缩放/适应宽度）、
+    `OfficePreview.vue`（83 行，docx/xlsx sandbox iframe＋工作表 tablist）。
+  - `DocumentPreview.vue` 加 pdf/office 支路＋基准 office-off 设置门；样式并入
+    `src/design/document.css`；i18n 键补齐。
+  - `orphan.test.ts` 移除 officeSheet/officeWord（查看器 reached）。deps 与解析助手早已在，
+    pdfAssets() 插件构建期 emit dist/pdfjs 资产。
+  - 组件级有界，不动 App/Pane。详见 blockers.md B9（已解决）。
 
 **波次 9 验证（本机实跑，主 Agent 重跑非子 Agent 自报）**：
 
@@ -181,10 +186,11 @@ Go/Rust 内核本波次零改动（用户指令：无需更改的 Go 不动，�
 
 - **B14 可达切片（done）**：`sidebar/SessionMenu.vue` 由 rename/archive/delete 三项扩为
   四组菜单，新增 **pin / move(up·down) / auto-name / mark-read / copy-info / export(md·json)**。
-  所有权镜像 React `Workspaces.tsx`：这些变更由 `Sidebar.vue` 自跑（`hub` + `reload` +
-  `onError`），`App.vue` 仅供 `reload: refresh`（汇合文件最小改动）。四个原孤儿
-  `sessionExport.ts`、`sessionExportMarkdown.ts`、`sessionInfo.ts`、`useSessionMove.ts`
-  被接线到达，从 `KNOWN_ORPHANS` 移除（debt **92→88**）。CSS/icon/i18n 早已齐，无新增。
+  - 所有权镜像 React `Workspaces.tsx`：这些变更由 `Sidebar.vue` 自跑（`hub` + `reload` +
+    `onError`），`App.vue` 仅供 `reload: refresh`（汇合文件最小改动）。
+  - 四个原孤儿 `sessionExport.ts`、`sessionExportMarkdown.ts`、`sessionInfo.ts`、
+    `useSessionMove.ts` 被接线到达，从 `KNOWN_ORPHANS` 移除（debt **92→88**）。
+    CSS/icon/i18n 早已齐，无新增。
 - **take 顺序根因修复（主 Agent 裁决）**：`SessionMenu.vue` 的 `take` 原先先
   `emit("close")` 再跑动作；Sidebar 的 `@close` 处理器清空 `menuAt`，致动作读到空目标
   ——rename/archive/delete 同样受影响的**潜在 bug**（此前无侧栏级菜单测试，故未暴露）。
@@ -223,9 +229,10 @@ Go/Rust 内核本波次零改动（用户指令：无需更改的 Go 不动，�
 - **B12-core pane-opening（done）**：`App.vue` 引入每-pane `viewRequests =
   ref<Record<string,{to,n}>>`（:135）＋ `openPane`（:332，busy 守卫 hub.open→refresh→active）
   ＋ `requestView/showView`（:395-399），传给当前 pane（:651）并被 `useBranchSession`（:345）
-  消费。**sidebar-open-to-flow 内联**在 `openSession`（:318-328，重点击已开会话即
-  `requestView(id,"flow")`），按 D13 `sidebaropen.ts` 保留孤儿（功能已在）。并发开 ticket
-  排序（`sessionswitch.ts`）未移植——Vue 串行开 pane，无消费点，保留孤儿（D15 暂缓）。
+  消费。
+  - **sidebar-open-to-flow 内联**在 `openSession`（:318-328，重点击已开会话即
+    `requestView(id,"flow")`），按 D13 `sidebaropen.ts` 保留孤儿（功能已在）。并发开 ticket
+    排序（`sessionswitch.ts`）未移植——Vue 串行开 pane，无消费点，保留孤儿（D15 暂缓）。
 - **B11-Files rail（done）**：`Metrics.vue` ORDER 增 `files` 段、`import Files`、渲染
   `<Files :changes :tree :yolo>`（:89）；`Pane.vue` 派生 `rail = railOf(items,executions,
   subagentPhase)`（:136，`panels/derive`）并把 rail.changes/tree/yolo 喂 analysis 视图的
@@ -238,12 +245,13 @@ Go/Rust 内核本波次零改动（用户指令：无需更改的 Go 不动，�
   openPane 落源 root 旁。kept-versions/onMoveTo 仍缺（依赖未移植子系统，D15 暂缓）。
 - **B10b agent-runs 工作台（done）**：新增 `ui/useAgentRequest.ts`（open/openJob/consumed，
   shallowRef 按身份清除）＋ `ui/AgentRunView.vue`（轮询 subagentTranscript、任务抬头、
-  运行态/停止/只读注记）；`useAgentTabs`（agent/job Surface）被 `WorkbenchPanel.vue` 消费
-  （surfaces 增 agents、closeSurface 处理 agent/job、渲染 AgentRunView）；`Pane.vue`
-  `provide(AgentRunOpener, agentRuns.open)`、reveal=openColumn("files")、传 agentRequest。
-  SubagentGroup AgentRow 打开按钮经 inject 到达，live Transcript 已用 workLanes（B10a）。
-  `useAgentTabs` 转 reached（debt 84→83）。组件测 17＋工作台接线测 1。B10c job 查看器/
-  B10d onShowCall（Transcript focus inert，返回按钮诚实缺席）/openCards 有界裁决（D15）。
+  运行态/停止/只读注记）。
+  - `useAgentTabs`（agent/job Surface）被 `WorkbenchPanel.vue` 消费（surfaces 增 agents、
+    closeSurface 处理 agent/job、渲染 AgentRunView）；`Pane.vue`
+    `provide(AgentRunOpener, agentRuns.open)`、reveal=openColumn("files")、传 agentRequest。
+    SubagentGroup AgentRow 打开按钮经 inject 到达，live Transcript 已用 workLanes（B10a）。
+  - `useAgentTabs` 转 reached（debt 84→83）。组件测 17＋工作台接线测 1。B10c job 查看器/
+    B10d onShowCall（Transcript focus inert，返回按钮诚实缺席）/openCards 有界裁决（D15）。
 - **B13 工作台浏览器标签改名（adjudicated out-of-scope，D15）**：浏览器走停靠列（D6/D12）
   不进工作台标签条，改名 browser-only 结构性不可达，`useTabNames.ts` 按 D13 保留孤儿。
 
@@ -264,15 +272,19 @@ useAgentRequest 8 两文件、WorkbenchPanel.interaction +1 接线测，＋B12/B
 邻域测）。孤儿债务 **83**（波次 10 记录 88，本波次实测 83；useBranchSession、panels/Files、
 panels/derive、useAgentTabs 等转 reached 移出 KNOWN_ORPHANS）。Go/Rust 门本波次未触发（零改动）。
 
-**波次 11 补记（依赖重同步，B16 resolved）**：用户实际运行 `pnpm -C gui/desktop-tauri tauri dev`
-触发 B16 —— pnpm 12.10.1 不再读 package.json 的 `pnpm` 字段。`pnpm.overrides` 移入
-`pnpm-workspace.yaml` 顶层 `overrides:`，`pnpm install` 重同步（lock **+4286/−206**；
-3 个直接依赖在 `^` 范围内前移：dompurify 3.4.18、user-event 14.6.12、test-utils 2.6.0；
-无大版本变更）。`vendor-windows-names` 守卫改读 workspace 的结构化条目。回归：
-vue-tsc 0；全量 **304 文件 / 2250 测试绿**；`tauri --version` → 2.12.4 EXIT 0。
-`tauri dev` 在本代理进程内仍卡 WebView2（B1：0x800700AA；换空数据目录后 0x8000FFFF
-且新目录未创建）——用户 04:58 的自跑日志没有 `startup failed` 行，疑为代理宿主限制，
-待其终端复跑确认。另把 `Pane.turn.interaction` 的 20s 等待放宽到 60s 以吸收满负载偶发。
+**波次 11 补记（依赖重同步，B16 resolved）**：
+
+- 用户实际运行 `pnpm -C gui/desktop-tauri tauri dev` 触发 B16 —— pnpm 12.10.1 不再读
+  package.json 的 `pnpm` 字段。`pnpm.overrides` 移入 `pnpm-workspace.yaml` 顶层
+  `overrides:`。
+- `pnpm install` 重同步（lock **+4286/−206**；3 个直接依赖在 `^` 范围内前移：dompurify
+  3.4.18、user-event 14.6.12、test-utils 2.6.0；无大版本变更）。`vendor-windows-names`
+  守卫改读 workspace 的结构化条目。
+- 回归：vue-tsc 0；全量 **304 文件 / 2250 测试绿**；`tauri --version` → 2.12.4 EXIT 0。
+- `tauri dev` 在本代理进程内仍卡 WebView2（B1：0x800700AA；换空数据目录后 0x8000FFFF
+  且新目录未创建）——用户 04:58 的自跑日志没有 `startup failed` 行，疑为代理宿主限制，
+  待其终端复跑确认。
+- 另把 `Pane.turn.interaction` 的 20s 等待放宽到 60s 以吸收满负载偶发。
 
 ## 波次 14 改了什么（P2 + P3 执行）
 
@@ -429,69 +441,76 @@ $ grep -c '^  \["src/' src/orphan.test.ts                      # 81
 
 - **Welcome.vue 已接线（债务 114 → 113）**。React 基准里 `Welcome` 是 App 级「已配置
   但初次见面」的开场场景（`App.tsx` 在 `!welcomed && !setup.required` 分支渲染），
-  与 Onboarding 的内联 welcome 步骤是两件事。Vue 端此前把两者塌缩成
-  `guide = !welcomeSeen`，且该值在 `onMounted` 一次性快照——而 `welcomeSeen()` 是
-  Tauri invoke，挂载后才返回，故生产里向导**永远不会反应式弹出**（新机器直接进 app）。
-  修复落在 owning 层：抽出纯函数 `ui/firstRunScreen.ts`（可单测的屏幕判定），App.vue
-  的 `welcomeSeen`/`setup` 改为 `boolean | undefined`，门控改成反应式 computed：
-  未 settles 或 deferred → app；欠 key（`setup.required`）或 forceGuide → guide；
-  已配置但未见 welcome → welcome 场景；否则 app。Welcome 的 `onStart` 置 forceGuide
-  打开向导，`onSkip` 走 `finishGuide({})` 标记 seen。新增 `firstRunScreen.test.ts`（6 例）。
-  验证：vue-tsc 0；firstrun + onboardingReachable + firstRunScreen 18/18；orphan 3/3；
-  全套 **287 文件 / 2154 测试**；vite build 0。
+  与 Onboarding 的内联 welcome 步骤是两件事。
+  - Vue 端此前把两者塌缩成 `guide = !welcomeSeen`，且该值在 `onMounted` 一次性快照——而
+    `welcomeSeen()` 是 Tauri invoke，挂载后才返回，故生产里向导**永远不会反应式弹出**
+    （新机器直接进 app）。
+  - 修复落在 owning 层：抽出纯函数 `ui/firstRunScreen.ts`（可单测的屏幕判定），App.vue 的
+    `welcomeSeen`/`setup` 改为 `boolean | undefined`，门控改成反应式 computed。
+  - 判定式：未 settles 或 deferred → app；欠 key（`setup.required`）或 forceGuide → guide；
+    已配置但未见 welcome → welcome 场景；否则 app。Welcome 的 `onStart` 置 forceGuide
+    打开向导，`onSkip` 走 `finishGuide({})` 标记 seen。新增 `firstRunScreen.test.ts`（6 例）。
+  - 验证：vue-tsc 0；firstrun + onboardingReachable + firstRunScreen 18/18；orphan 3/3；
+    全套 **287 文件 / 2154 测试**；vite build 0。
 
 - **文档预览簇已接线（债务 113 → 106）**。React 基准的 `DocumentPreview` 按文件类型
   分派查看器；Vue 端只落地了表格（CSV/TSV）与 HTML 两个查看器，PDF/Office 查看器
-  **未移植**。新增 `ui/document/DocumentPreview.vue` 作分派器：用 `useDocument` 的
-  getter（非 ref，解构会丢反应性）取 info/data/error，按 `registry.previewKind` 分派
-  DelimitedPreview / StaticHtmlPreview / 图片，未支持的类型（pdf/office）诚实回退
-  「preview not available」，过大文件给 open-external。`WorkbenchPanel.vue` 启用此前
-  硬关闭的 document 模式：`hasDocument`/`source` computed 驱动 FileBar 的模式按钮，
-  filePath 变化时按 React 的 mode effect 自动选模式，`documentState` 按文件保存视图状态。
-  新增 `design/document.css`（React document.css 的已移植子集，无注释；字面量改用
-  `--r-sm`/`--fs-ui` token 以过样式守卫）并在 design.css 引入。新增
-  `DocumentPreview.test.ts`（4 例）+ WorkbenchPanel.interaction 文档模式邻接测试（1 例）。
-  从 `KNOWN_ORPHANS` 删 7 条已到达文件（useDocument/DelimitedPreview/delimited.worker/
-  parseDelimited/StaticHtmlPreview/staticDocument/viewState）。
-  **遗留（partial）**：officeSheet/officeWord/deliveries/blocks 仍孤儿——PDF/Office
-  查看器未移植，记入 blockers，待后续波次补齐或明确移出范围。
-  验证：vue-tsc 0；DocumentPreview 4 + useDocument 3 + workbench_panel 16 +
-  interaction 5 = 28/28；样式守卫 44 文件 / 154 例；orphan 3/3；
-  全套 **288 文件 / 2159 测试**；vite build 0。
+  **未移植**。
+  - 新增 `ui/document/DocumentPreview.vue` 作分派器：用 `useDocument` 的 getter（非 ref，
+    解构会丢反应性）取 info/data/error，按 `registry.previewKind` 分派 DelimitedPreview /
+    StaticHtmlPreview / 图片，未支持的类型（pdf/office）诚实回退「preview not available」，
+    过大文件给 open-external。
+  - `WorkbenchPanel.vue` 启用此前硬关闭的 document 模式：`hasDocument`/`source` computed
+    驱动 FileBar 的模式按钮，filePath 变化时按 React 的 mode effect 自动选模式，
+    `documentState` 按文件保存视图状态。
+  - 新增 `design/document.css`（React document.css 的已移植子集，无注释；字面量改用
+    `--r-sm`/`--fs-ui` token 以过样式守卫）并在 design.css 引入。
+  - 新增 `DocumentPreview.test.ts`（4 例）+ WorkbenchPanel.interaction 文档模式邻接测试
+    （1 例）。从 `KNOWN_ORPHANS` 删 7 条已到达文件（useDocument/DelimitedPreview/
+    delimited.worker/parseDelimited/StaticHtmlPreview/staticDocument/viewState）。
+  - **遗留（partial）**：officeSheet/officeWord/deliveries/blocks 仍孤儿——PDF/Office
+    查看器未移植，记入 blockers，待后续波次补齐或明确移出范围。
+  - 验证：vue-tsc 0；DocumentPreview 4 + useDocument 3 + workbench_panel 16 +
+    interaction 5 = 28/28；样式守卫 44 文件 / 154 例；orphan 3/3；
+    全套 **288 文件 / 2159 测试**；vite build 0。
 
 - **图表渲染簇已接线（债务 106 → 101）**。Vue 端早已落地全套图表机件
   （spec/plots/model/format/ChartTable、`styles/chart.css`、i18n 键、chart 图标），
-  缺的是分派卡 `ChartCard` 与 Transcript 接线。新增 `ui/chart/ChartCard.vue`
-  （React `ChartCard.tsx` 的对等移植：describe/axes、按 mark.type 分派 BarPlot/LinePlot/
-  PiePlot、Legend、带 ResizeObserver 的横向 Scroller、hatch 图案、figure + ChartTable）。
-  **owning 层修复**： live `Transcript.vue`（Pane 挂载）用本地 `grouped` 把所有 tool
-  归入 activity（`inActivity=true`），而 React 基准 `turnrows.transcriptRows` 的规则是
-  「带图表的 tool 不算 work」（`!chartOfTool(tool)`），故图表卡以 plain 行渲染。Vue 的
-  `isWork` 缺这条排除，导致图表永不显示。按基准把 `isWork` 改为
-  `(tool && !chartOfTool(tool)) || reads || worked || guardian`，图表 tool 遂以
-  plain 行进入 `card(item,false)`，tool 分支用 `chartOfTool` 判定后以 `Boundary`
-  （fallback=ToolCardSafe，retryKey=args）包 ChartCard。注：规范 `transcriptRows`
-  已在 `turnrows.ts` 忠实移植，但只被孤儿 blocks/deliveries 路径与测试消费，live 路径
-  用的是简化 `grouped`；本次只在 `grouped` 补图表排除，不动整套分组架构（避免无关重构）。
-  新增 `ChartCard.test.ts`（3 例）+ `Transcript.chart.test.ts`（3 例：settled 图表卡 /
-  普通 tool 仍折叠 / 未 settled 图表 tool 走 tool 卡）。从 `KNOWN_ORPHANS` 删 5 条
-  （ChartTable/format/model/plots/spec）；`fixtures.ts` 仅测试导入，保留孤儿。
-  验证：vue-tsc 0；chart 邻接（model 11 + spec 31 + turnrows 23 + ChartCard 3 +
-  Transcript.chart 3）71/71；orphan 3/3；全套 **290 文件 / 2165 测试**；vite build 0
-  （3246 模块）。
+  缺的是分派卡 `ChartCard` 与 Transcript 接线。
+  - 新增 `ui/chart/ChartCard.vue`（React `ChartCard.tsx` 的对等移植：describe/axes、按
+    mark.type 分派 BarPlot/LinePlot/PiePlot、Legend、带 ResizeObserver 的横向 Scroller、
+    hatch 图案、figure + ChartTable）。
+  - **owning 层修复**： live `Transcript.vue`（Pane 挂载）用本地 `grouped` 把所有 tool
+    归入 activity（`inActivity=true`），而 React 基准 `turnrows.transcriptRows` 的规则是
+    「带图表的 tool 不算 work」（`!chartOfTool(tool)`），故图表卡以 plain 行渲染。Vue 的
+    `isWork` 缺这条排除，导致图表永不显示。
+  - 按基准把 `isWork` 改为 `(tool && !chartOfTool(tool)) || reads || worked || guardian`，
+    图表 tool 遂以 plain 行进入 `card(item,false)`，tool 分支用 `chartOfTool` 判定后以
+    `Boundary`（fallback=ToolCardSafe，retryKey=args）包 ChartCard。
+  - 注：规范 `transcriptRows` 已在 `turnrows.ts` 忠实移植，但只被孤儿 blocks/deliveries
+    路径与测试消费，live 路径用的是简化 `grouped`；本次只在 `grouped` 补图表排除，
+    不动整套分组架构（避免无关重构）。
+  - 新增 `ChartCard.test.ts`（3 例）+ `Transcript.chart.test.ts`（3 例：settled 图表卡 /
+    普通 tool 仍折叠 / 未 settled 图表 tool 走 tool 卡）。从 `KNOWN_ORPHANS` 删 5 条
+    （ChartTable/format/model/plots/spec）；`fixtures.ts` 仅测试导入，保留孤儿。
+  - 验证：vue-tsc 0；chart 邻接（model 11 + spec 31 + turnrows 23 + ChartCard 3 +
+    Transcript.chart 3）71/71；orphan 3/3；全套 **290 文件 / 2165 测试**；vite build 0
+    （3246 模块）。
 
 - **扩展页运行时重载已接线（债务 101 → 100）**。`useRuntimeReload`（`ui/RuntimeReload.ts`）
   早已落地（offer/run/ok/bad 四态、kernel 拒绝原因经 `reason(e)` 透传、4s 后回落），
-  但 live 扩展页 `settings/sections/ext.vue` 未消费它。按 React `Settings.tsx` 的
-  ext-foot 范式接线：在 external-services 卡 skills 组之后加 `.ext-foot`（refresh 图标 +
-  `settings.changes_apply_from_the_next_turn` + 重载按钮）与 `reload.note`。**owning 层修复**：
-  hook 返回的 `action`/`note` 是 `ComputedRef<VNode>`，模板里 `reload.action` 是嵌套 ref，
-  Vue 只自动解包顶层 ref，故 `Content` 收到的是 ref 对象而非 VNode、按钮永不渲染。改为在
-  setup 顶层解构 `const { action: reloadAction, note: reloadNote } = useRuntimeReload(...)`，
-  模板遂正确解包。新增 `ext.reload.test.ts`（3 例：footer 提供重载动作 / 成功透传
-  `app.live_the_next_turn_runs` 并触发 onChanged / 拒绝透传 kernel 原因）。从 `KNOWN_ORPHANS`
-  删 1 条（RuntimeReload.ts）。验证：vue-tsc 0；ext.reload 3/3；orphan 3/3；
-  全套 **291 文件 / 2168 测试**；vite build 0。
+  但 live 扩展页 `settings/sections/ext.vue` 未消费它。
+  - 按 React `Settings.tsx` 的 ext-foot 范式接线：在 external-services 卡 skills 组之后加
+    `.ext-foot`（refresh 图标 + `settings.changes_apply_from_the_next_turn` + 重载按钮）
+    与 `reload.note`。
+  - **owning 层修复**：hook 返回的 `action`/`note` 是 `ComputedRef<VNode>`，模板里
+    `reload.action` 是嵌套 ref，Vue 只自动解包顶层 ref，故 `Content` 收到的是 ref 对象
+    而非 VNode、按钮永不渲染。改为在 setup 顶层解构
+    `const { action: reloadAction, note: reloadNote } = useRuntimeReload(...)`，模板遂正确解包。
+  - 新增 `ext.reload.test.ts`（3 例：footer 提供重载动作 / 成功透传
+    `app.live_the_next_turn_runs` 并触发 onChanged / 拒绝透传 kernel 原因）。
+    从 `KNOWN_ORPHANS` 删 1 条（RuntimeReload.ts）。
+  - 验证：vue-tsc 0；ext.reload 3/3；orphan 3/3；全套 **291 文件 / 2168 测试**；vite build 0。
 
 - **设置可发现性 parity 守卫已移植（不减债务，增验证）**。
 - React `settings-findability.test.ts` 用 `INTENTS`（自然语言查询 → 期望 anchor）断言 live 搜索
@@ -503,70 +522,86 @@ $ grep -c '^  \["src/' src/orphan.test.ts                      # 81
 - 全套增至 **292 文件 / 2172 测试**。
 
 - **远程感知 boot 根已接线（债务 100 → 98）**。React `main.tsx` 用 `RemoteAwareApp`
-  包 `App`，叠加两类通知：托管页是旧 build 时的 stale-page 提示（info，刷新），以及
-  远程连接结束时的通知（reauth → 重新登录；带 failure → `failureView` 的具体标题/正文/
-  动作/waitS/retryWhenOnline；否则通用重连）；boot 失败若是 `RemoteLinkError.failure`
-  则渲染 `RemoteNotice` 而非通用 errbar。Vue 机件早已齐全（`cloud_remote`/`cloud_failure`/
-  `cloud_link`/`stale_page`/`RemoteNotice.vue`，i18n app.* 与 remote.* 键全在），但 live
-  `main.ts` 简化掉了：成功直接 `createApp(App)`、失败一律 errbar。按基准新增
-  `ui/RemoteAwareApp.vue`（useStalePage + onRemoteConnectionEnded + failureView +
-  signInAgain/openRemoteHome，本地 failureLabel/failureAction 与 React 一致），`main.ts`
-  成功改挂 `RemoteAwareApp { hub, remote: remoteDeviceId() }`、失败分支判 `RemoteLinkError`
-  后 `createApp(RemoteNotice)`（否则保留原 escape(errbar)，无新增 XSS 面）。新增
-  `RemoteAwareApp.test.ts`（5 例：本地无通知 / stale info 提示 / reauth 重新登录并触发
-  signInAgain / 具体 failure 透传 kernel 标题 / ended 取代 stale 不叠加；App 以 stub 隔离）。
-  从 `KNOWN_ORPHANS` 删 2 条（RemoteNotice.vue、stale_page.ts）。验证：vue-tsc 0；
-  RemoteAwareApp 5/5；orphan 3/3；全套 **293 文件 / 2177 测试**；vite build 0。
+  包 `App`，叠加两类通知：
+  - 托管页是旧 build 时的 stale-page 提示（info，刷新）。
+  - 远程连接结束时的通知（reauth → 重新登录；带 failure → `failureView` 的具体标题/正文/
+    动作/waitS/retryWhenOnline；否则通用重连）。boot 失败若是 `RemoteLinkError.failure`
+    则渲染 `RemoteNotice` 而非通用 errbar。
+  - Vue 机件早已齐全（`cloud_remote`/`cloud_failure`/`cloud_link`/`stale_page`/
+    `RemoteNotice.vue`，i18n app.* 与 remote.* 键全在），但 live `main.ts` 简化掉了：
+    成功直接 `createApp(App)`、失败一律 errbar。
+  - 按基准新增 `ui/RemoteAwareApp.vue`（useStalePage + onRemoteConnectionEnded +
+    failureView + signInAgain/openRemoteHome，本地 failureLabel/failureAction 与 React
+    一致），`main.ts` 成功改挂 `RemoteAwareApp { hub, remote: remoteDeviceId() }`、失败分支
+    判 `RemoteLinkError` 后 `createApp(RemoteNotice)`（否则保留原 escape(errbar)，
+    无新增 XSS 面）。
+  - 新增 `RemoteAwareApp.test.ts`（5 例：本地无通知 / stale info 提示 / reauth 重新登录并触发
+    signInAgain / 具体 failure 透传 kernel 标题 / ended 取代 stale 不叠加；App 以 stub 隔离）。
+    从 `KNOWN_ORPHANS` 删 2 条（RemoteNotice.vue、stale_page.ts）。
+  - 验证：vue-tsc 0；RemoteAwareApp 5/5；orphan 3/3；全套 **293 文件 / 2177 测试**；
+    vite build 0。
 
 - **窗口内链接路由已接线（债务 98 → 97）**。`useLinkRouting`（`ui/links.ts`）早已落地：
   拦截窗口内 `a[href]` 的 http(s) 点击，默认开进本窗口所绘浏览器（`openPage` + reveal，
   模型可见可驱动），修饰键或壳不绘视图时走机器浏览器（`openExternal`），页失败且无自身
-  tab 时回落 external。React `App.tsx:409` 调 `useLinkRouting(activePort, () => setBrowser(true), fail)`，
-  Vue `App.vue` 简化掉了。按基准在 `App.vue` setup 接 `useLinkRouting(activePort, () => showView("browser"), fail)`
-  （activePort/fail/showView 均早已存在）。新增 `links.test.ts`（5 例：http 开进窗口浏览器并
-  reveal / 修饰键走 external / 壳无视图走 external / 非 http 不拦截 / 页失败无 tab 回落 external；
-  mock host.drawsBrowserViews 与 openPage 隔离）。从 `KNOWN_ORPHANS` 删 1 条（links.ts；
-  browser_open 早已可达）。验证：vue-tsc 0；links 5/5；orphan 3/3；全套 **293 文件 / 2176 测试**
-  （两次连跑稳定，全绿）；vite build 0。
+  tab 时回落 external。
+  - React `App.tsx:409` 调 `useLinkRouting(activePort, () => setBrowser(true), fail)`，
+    Vue `App.vue` 简化掉了。按基准在 `App.vue` setup 接
+    `useLinkRouting(activePort, () => showView("browser"), fail)`
+    （activePort/fail/showView 均早已存在）。
+  - 新增 `links.test.ts`（5 例：http 开进窗口浏览器并 reveal / 修饰键走 external /
+    壳无视图走 external / 非 http 不拦截 / 页失败无 tab 回落 external；
+    mock host.drawsBrowserViews 与 openPage 隔离）。从 `KNOWN_ORPHANS` 删 1 条（links.ts；
+    browser_open 早已可达）。
+  - 验证：vue-tsc 0；links 5/5；orphan 3/3；全套 **293 文件 / 2176 测试**
+    （两次连跑稳定，全绿）；vite build 0。
 
 - **活动 pane 跨重载存活已接线（债务 97 → 96）**。`ui/activepane.ts`（`savedActivePane` /
-  `rememberActivePane`，sessionStorage `rx-active-pane`）早已落地。React `App.tsx:110`
-  `useState(savedActivePane)`、`:160` `useEffect(rememberActivePane(active),[active])`；
-  Vue `App.vue` 曾 `active = ref("")` 丢掉存活。按基准接：`App.vue:70`
-  `const active = ref(savedActivePane())`、`:485` `watch(active, (id) => { report.value = NO_REPORT; rememberActivePane(id); })`。
-  从 `KNOWN_ORPHANS` 删 1 条（activepane.ts）。
+  `rememberActivePane`，sessionStorage `rx-active-pane`）早已落地。
+  - React `App.tsx:110` `useState(savedActivePane)`、`:160`
+    `useEffect(rememberActivePane(active),[active])`；Vue `App.vue` 曾 `active = ref("")`
+    丢掉存活。
+  - 按基准接：`App.vue:70` `const active = ref(savedActivePane())`、`:485`
+    `watch(active, (id) => { report.value = NO_REPORT; rememberActivePane(id); })`。
+    从 `KNOWN_ORPHANS` 删 1 条（activepane.ts）。
 
 - **等待提示按基准移植 Await，重试线已接线（债务 96 → 95）**。`state/retry_line.ts`
   （`retryPhase`：delayMs 内是 backoff，之后是 attempt 自身等待）早已落地但无消费点。
-  Vue `Transcript.vue:302` 曾画静态 `div.await` 只读 `waiting.ttftSince`、忽略 `waiting.retry`，
-  连既有的三点动画 CSS（`app.css:930-936`，与 React 同）都没用上。React `Transcript.tsx:513`
-  `<Await since retry>`、`Await.tsx` 按 cause/scope 报名 + 走秒时钟。新增 `ui/Await.vue`
-  忠实移植：`lead(retry)` 五 cause 回落 scope、`phase(retry,elapsed)` backoff/replay/timeout/
-  default 四变体（max=0 读作 ∞）、`start=retry?.since??since` 走秒（`useShown` 门控 100ms
-  interval，无 PaneShown provider 故默认 true）、三点 `<i/>` + `.t`、`.await[data-retry]`。
-  `Transcript.vue` import Await 并以 `h(Await, { since, retry })` 替换静态 div（保留 role=status
-  这一既有 Vue 无障碍属性）。新增 `Await.test.ts`（6 例：plain 走秒 + 三点 / 挂载期间走秒 /
-  stream replay backoff 报 cause / headers timeout 带 limit / max=0 读 ∞ / 无 cause 回落 scope；
-  fake timers 驱动时钟）。从 `KNOWN_ORPHANS` 删 1 条（retry_line.ts）。
-  验证（activepane + Await 两簇合并跑）：vue-tsc 0；Await 6/6；orphan 3/3（债务 **95**）；
-  全套 **294 文件 / 2182 测试**全绿；vite build 0。
+  - Vue `Transcript.vue:302` 曾画静态 `div.await` 只读 `waiting.ttftSince`、忽略
+    `waiting.retry`，连既有的三点动画 CSS（`app.css:930-936`，与 React 同）都没用上。
+    React `Transcript.tsx:513` `<Await since retry>`、`Await.tsx` 按 cause/scope 报名 +
+    走秒时钟。
+  - 新增 `ui/Await.vue` 忠实移植：`lead(retry)` 五 cause 回落 scope、
+    `phase(retry,elapsed)` backoff/replay/timeout/default 四变体（max=0 读作 ∞）、
+    `start=retry?.since??since` 走秒（`useShown` 门控 100ms interval，无 PaneShown
+    provider 故默认 true）、三点 `<i/>` + `.t`、`.await[data-retry]`。
+  - `Transcript.vue` import Await 并以 `h(Await, { since, retry })` 替换静态 div
+    （保留 role=status 这一既有 Vue 无障碍属性）。
+  - 新增 `Await.test.ts`（6 例：plain 走秒 + 三点 / 挂载期间走秒 / stream replay backoff
+    报 cause / headers timeout 带 limit / max=0 读 ∞ / 无 cause 回落 scope；
+    fake timers 驱动时钟）。从 `KNOWN_ORPHANS` 删 1 条（retry_line.ts）。
+  - 验证（activepane + Await 两簇合并跑）：vue-tsc 0；Await 6/6；orphan 3/3（债务 **95**）；
+    全套 **294 文件 / 2182 测试**全绿；vite build 0。
 
 - **侧栏反馈未读计数已接线（债务 95 → 94）**。`ui/useFeedbackUnread.ts`（轮询保未读诚实：
-  仅有未结报告者被轮询、背景读失败静默、隐藏窗口只为要求通知者轮询、machine 变更重启）早已
-  落地但无消费点；`App.vue` 曾把 `feedbackUnread: 0` 写死、`onFeedback` 恒开 "send"。React
-  `App.tsx:285` `machineRt = runtimes.find(rt => !rt.host)`、`:294`
-  `useFeedbackUnread(!FEEDBACK_RETIRED && machineRt ? machinePort : null, machineRt?.id ?? "", feedbackUnread, setFeedbackUnread, feedback !== null)`、
-  `:595` `feedbackEntryTab(feedbackUnread)`、`:755` Feedback `onUnread/unread`。按基准接：
-  `App.vue` 新增 `machineRt = computed(() => runtimes.value.find(rt => !rt.host) ?? null)` 与
-  `feedbackUnread = ref(0)`，调 `useFeedbackUnread`（五个 MaybeRefOrGetter 实参，port/machine/
-  panelOpen 用 computed 包），`onFeedback` 改 `feedbackEntryTab(feedbackUnread.value)`，Nav
-  `feedbackUnread: feedbackUnread.value`，Feedback 补 `onUnread/unread`（Feedback.vue 早已声明
-  这两个 prop 并画 `.fbk-tab-count`，只是没人传）。`feedbackentry.vue` 经 Nav 早已可达，非孤儿。
-  从 `KNOWN_ORPHANS` 删 1 条（useFeedbackUnread.ts）。`App.port.test.ts` 加 1 例静态契约
-  （App 编译脚本含 useFeedbackUnread 调用、feedbackEntryTab、machineRt 选择、Nav/Feedback 未读
-  传递），沿用该文件既有 toContain 口径；hook 轮询行为由既有 `useFeedbackUnread.interaction.test.ts`
-  21 例覆盖。验证：vue-tsc 0；App.port 17/17 + interaction 21/21 + orphan 3/3（债务 **94**）；
-  全套 **294 文件 / 2183 测试**全绿；vite build 0。
+  仅有未结报告者被轮询、背景读失败静默、隐藏窗口只为要求通知者轮询、machine 变更重启）
+  早已落地但无消费点；`App.vue` 曾把 `feedbackUnread: 0` 写死、`onFeedback` 恒开 "send"。
+  - React `App.tsx:285` `machineRt = runtimes.find(rt => !rt.host)`、`:294`
+    `useFeedbackUnread(!FEEDBACK_RETIRED && machineRt ? machinePort : null, machineRt?.id ?? "", feedbackUnread, setFeedbackUnread, feedback !== null)`、
+    `:595` `feedbackEntryTab(feedbackUnread)`、`:755` Feedback `onUnread/unread`。
+  - 按基准接：`App.vue` 新增 `machineRt = computed(() => runtimes.value.find(rt => !rt.host) ?? null)`
+    与 `feedbackUnread = ref(0)`，调 `useFeedbackUnread`（五个 MaybeRefOrGetter 实参，
+    port/machine/panelOpen 用 computed 包）。
+  - `onFeedback` 改 `feedbackEntryTab(feedbackUnread.value)`，Nav
+    `feedbackUnread: feedbackUnread.value`，Feedback 补 `onUnread/unread`
+    （Feedback.vue 早已声明这两个 prop 并画 `.fbk-tab-count`，只是没人传）。
+    `feedbackentry.vue` 经 Nav 早已可达，非孤儿。从 `KNOWN_ORPHANS` 删 1 条
+    （useFeedbackUnread.ts）。
+  - `App.port.test.ts` 加 1 例静态契约（App 编译脚本含 useFeedbackUnread 调用、
+    feedbackEntryTab、machineRt 选择、Nav/Feedback 未读传递），沿用该文件既有 toContain
+    口径；hook 轮询行为由既有 `useFeedbackUnread.interaction.test.ts` 21 例覆盖。
+  - 验证：vue-tsc 0；App.port 17/17 + interaction 21/21 + orphan 3/3（债务 **94**）；
+    全套 **294 文件 / 2183 测试**全绿；vite build 0。
 
 - **剩余 94 孤儿全量分类（第二轮 Explore 审计 + 主 Agent 逐条复核）**。派 Explore 只读
   审计 94 条，报 6 条 CLEAN-WIRE；主 Agent 按「不以子 Agent 自我报告为依据」逐条实测复核，
@@ -581,10 +616,14 @@ $ grep -c '^  \["src/' src/orphan.test.ts                      # 81
     （auto-name/pause/close/branch/copy-info/export/kept-versions/move/move-to），Vue
     `SessionMenu.vue` 只 rename/archive/delete；`useSessionMoveTo` Vue 无；接线跨
     SessionMenu+Sidebar+WorkspaceGroup+App.vue（主 Agent 所有），属 B10-B12 同类半措施风险。
+
   复核后 94 条的真实分布：**CLEAN-WIRE 0 / REDUNDANT-INLINE 34 / TEST-FIXTURE 19 /
-  SUBSYSTEM-BLOCKED 41**。即剩余孤儿无一可简单接线消债：34 是功能已内联的冗余（D13，非缺口），
-  19 是测试夹具（testkit/fixtures/intent 表等，test-only 消费按守卫规则恒孤儿），
-  41 依赖未移植子系统（B9/B10/B11/B12/B13/B14 及 transcriptRows/MeterRail/RunAnalysis 等）。
+  SUBSYSTEM-BLOCKED 41**。即剩余孤儿无一可简单接线消债：
+
+  - 34 是功能已内联的冗余（D13，非缺口）。
+  - 19 是测试夹具（testkit/fixtures/intent 表等，test-only 消费按守卫规则恒孤儿）。
+  - 41 依赖未移植子系统（B9/B10/B11/B12/B13/B14 及 transcriptRows/MeterRail/RunAnalysis 等）。
+
   本轮三簇（activepane/Await/useFeedbackUnread）是最后的干净接线，债务 97 → 94 后进入
   「冗余 + 夹具 + 子系统」平台期。orphan 守卫复跑 3/3，债务 **94** 不变（仅改注释，可达性未变）。
 
