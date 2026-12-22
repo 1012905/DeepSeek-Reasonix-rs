@@ -924,7 +924,7 @@ pub(crate) fn runtime_routes(
         workspaces,
     };
     crate::eventstream::events_routes(bc.clone(), ctrl.clone())
-        .merge(sessions_routes(hub, runtime.root.clone(), title))
+        .merge(sessions_routes(hub.clone(), runtime.root.clone(), title))
         .merge(crate::hook_routes::hook_routes(
             home.clone(),
             runtime.root.clone(),
@@ -937,6 +937,17 @@ pub(crate) fn runtime_routes(
             home.clone(),
             runtime.root.clone(),
             ctrl.clone(),
+        ))
+        // The schedules board (Go schedules.go:13-24 on the runtime mux): the
+        // store, the grants, and the user config are read fresh per request,
+        // as Go's OpenUserStore does.
+        .merge(crate::schedule_routes::schedule_routes(
+            &hub,
+            &runtime.root,
+            home.clone(),
+            config_path.clone(),
+            binding.clone(),
+            grants,
         ))
         // The workspace file surface (routes.go:111, :117-121): the project list
         // and the explorer's read, save, preview pair and image route. Each reads

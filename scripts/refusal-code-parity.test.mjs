@@ -215,7 +215,6 @@ const PORT_PENDING = [
   "provider.saved_model_unlisted",
   "provider.saved_while_running",
   "runtime.rebuild_failed",
-  "schedule.editing_disabled",
   "update.delta.disk",
   "update.delta.fetch_failed",
   "update.delta.mismatch",
@@ -224,7 +223,6 @@ const PORT_PENDING = [
   "update.delta.too_large",
   "update.download_stalled",
   "update.not_applied",
-  "workspace.file_changed",
 ];
 
 test("every refusal code the desktop client branches on is emitted by the kernel", () => {

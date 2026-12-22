@@ -108,6 +108,21 @@ pub const WORKSPACE_TRUST_UNAVAILABLE: &str = "workspace.trust_unavailable";
 pub const WORKSPACE_ROOTS_PATH_REQUIRED: &str = "workspace_roots.path_required";
 pub const WORKSPACE_ROOTS_BUSY: &str = "workspace_roots.busy";
 pub const WORKSPACE_ROOTS_REBUILD_UNAVAILABLE: &str = "workspace_roots.rebuild_unavailable";
+/// The schedules family (serve/schedules.go `refuseSchedule` :138-165 plus the
+/// creation gate :87): the board machine's causes, each with its own identity.
+pub const SCHEDULE_NOT_FOUND: &str = "schedule.not_found";
+pub const SCHEDULE_DIGEST_MISMATCH: &str = "schedule.digest_mismatch";
+pub const SCHEDULE_INTERVAL_TOO_SHORT: &str = "schedule.interval_too_short";
+pub const SCHEDULE_LIMIT_REACHED: &str = "schedule.limit_reached";
+pub const SCHEDULE_BAD_TRIGGER: &str = "schedule.bad_trigger";
+pub const SCHEDULE_WORKSPACE_UNKNOWN: &str = "schedule.workspace_unknown";
+pub const SCHEDULE_NO_FOLDER: &str = "schedule.no_folder";
+pub const SCHEDULE_MODEL_UNCONFIGURED: &str = "schedule.model_unconfigured";
+pub const SCHEDULE_INVALID: &str = "schedule.invalid";
+pub const SCHEDULE_SCHEMA_READONLY: &str = "schedule.schema_readonly";
+pub const SCHEDULE_NOT_ACTIVE: &str = "schedule.not_active";
+pub const SCHEDULE_SAVE_FAILED: &str = "schedule.save_failed";
+pub const SCHEDULE_CONFIRMATION_REQUIRED: &str = "schedule.confirmation_required";
 /// The workspace file surface (serve/workspace_files.go over
 /// base/workspacefile/file.go): the read and save pair, and the explorer listing.
 /// `preview_denied` is Go `refuseOpen`'s 403, shared by the file and preview
@@ -299,6 +314,9 @@ pub const DEFAULT_MODE_EDITING_DISABLED: &str = "default_mode.editing_disabled";
 /// The widening POST's grant refusal (workspace_roots.go:70); the remove
 /// narrows and stays open when editing is off.
 pub const WORKSPACE_ROOTS_EDITING_DISABLED: &str = "workspace_roots.editing_disabled";
+/// The schedules grant refusal (schedules.go:33): pause and delete narrow and
+/// stay open; creating, resuming, renewing widen unattended spending.
+pub const SCHEDULE_EDITING_DISABLED: &str = "schedule.editing_disabled";
 
 /// A boundary write whose body said nothing (boundary.go:223, :260,
 /// plan_approval.go:28, default_mode_settings.go:28). The field is in the

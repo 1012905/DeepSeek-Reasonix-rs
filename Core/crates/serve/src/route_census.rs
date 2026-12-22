@@ -1031,6 +1031,54 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET", "POST"],
         path: "/web-access-settings",
     },
+    // per-runtime schedules board (schedules.go:14-23, mounted per-runtime at
+    // routes.go:62): ten registrations over nine templates, the board and the
+    // creation sharing "/schedules".
+    CensusEntry {
+        family: "schedules",
+        methods: &["GET", "POST"],
+        path: "/schedules",
+    },
+    CensusEntry {
+        family: "schedules",
+        methods: &["GET"],
+        path: "/schedules/result",
+    },
+    CensusEntry {
+        family: "schedules",
+        methods: &["POST"],
+        path: "/schedules/preview",
+    },
+    CensusEntry {
+        family: "schedules",
+        methods: &["POST"],
+        path: "/schedules/pause-all",
+    },
+    CensusEntry {
+        family: "schedules",
+        methods: &["POST"],
+        path: "/schedules/resume-all",
+    },
+    CensusEntry {
+        family: "schedules",
+        methods: &["POST"],
+        path: "/schedules/{schedule}/pause",
+    },
+    CensusEntry {
+        family: "schedules",
+        methods: &["POST"],
+        path: "/schedules/{schedule}/resume",
+    },
+    CensusEntry {
+        family: "schedules",
+        methods: &["POST"],
+        path: "/schedules/{schedule}/renew",
+    },
+    CensusEntry {
+        family: "schedules",
+        methods: &["POST"],
+        path: "/schedules/{schedule}/delete",
+    },
 ];
 
 /// Whether the census declares this method on this path. A caller that holds a
@@ -1139,8 +1187,8 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: thirty families, one hundred
-        // eighty-six mounted registrations, each number the sum of the vec
+        // The matrix this wave freezes: thirty-one families, one hundred
+        // ninety-six mounted templates, each number the sum of the vec
         // below. New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -1163,6 +1211,7 @@ mod tests {
                 ("readmodels", 7),
                 ("remote", 13),
                 ("roots", 2),
+                ("schedules", 9),
                 ("sessions", 1),
                 ("settings", 13),
                 ("skills", 5),
