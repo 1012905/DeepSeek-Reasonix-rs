@@ -37,6 +37,10 @@ A tool that could not run is never folded into `checked-clean`.
   public repository, so the job asks with its own read-only caller. A run whose caller is
   refused skips that section out loud, and its number then stands as the generating host's
   measurement rather than a re-confirmed one.
+- `Dependabot coverage` asks the platform a second question, and that one no caller here can
+  answer: the endpoint reports an enabled setting and a caller it declines in two different
+  statuses, so the section publishes one sentence for that whole class instead of a number.
+  Nothing in this document states whether Dependabot security updates are on or off.
 - A section whose verdict rests on a working-tree file is certified only when that
   file — the lockfile and the configuration that gates it — is tracked and
   byte-identical to HEAD; otherwise the run describes bytes no commit carries.
@@ -45,8 +49,8 @@ A tool that could not run is never folded into `checked-clean`.
 
 | Field | Value |
 | --- | --- |
-| Commit | `3b3ee1e92d9e542b20e181d7a7e97282d714452e` (clean working tree) |
-| Generated (UTC) | 2026-12-22T14:47:40Z |
+| Commit | `018df3c3d04525660048ee1a15b9e693e904e939` (clean working tree) |
+| Generated (UTC) | 2026-12-22T15:26:14Z |
 | Repository | `1012905/DeepSeek-Reasonix-rs` — named by the origin remote of this checkout |
 | cargo-deny | cargo-deny 0.22.3 |
 | node | v24.15.0 |
@@ -144,7 +148,7 @@ State: `findings(141)`
 State: `findings(7)`
 
 - Floated: `npm` at `/GUI/desktop-tauri`, `cargo` at `/GUI/desktop-tauri/src-tauri`, `github-actions` at `/`.
-- Dependabot security updates: unconfirmed. The endpoint answers 404 to a caller without admin, which reads the same as disabled.
+- Dependabot security updates: unconfirmed. The endpoint declines this caller (403 or 404), which is the same answer a disabled setting gives it.
 - Tracked Rust and npm lockfiles: 2 floated, 7 unowned, 9 mirrored.
 - unowned `Cargo.lock`
 - unowned `docs/examples/plugins/mcp-line-counter-kit/Cargo.lock`
