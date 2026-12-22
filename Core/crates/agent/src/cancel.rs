@@ -95,38 +95,79 @@ pub const STOPPED_CALL_OUTPUT: &str = "cancelled: context cancelled before execu
 
 #[cfg(test)]
 mod tests {
-    use super::CallStops;
+    use super::{CallStops, StopOutcome};
 
     #[test]
     fn a_call_the_batch_has_not_reached_yet_is_marked_by_a_stop() {
         let stops = CallStops::default();
-        assert!(stops.cancel("call_1"));
+        assert_eq!(stops.cancel("call_1"), StopOutcome::NotRunning);
         assert!(stops.is_stopped("call_1"));
     }
 
     #[test]
-    fn a_second_stop_of_the_same_id_reads_as_not_newly_marked() {
+    fn a_stop_of_an_in_flight_call_reports_that_it_was_running() {
         let stops = CallStops::default();
-        assert!(stops.cancel("call_1"));
-        assert!(!stops.cancel("call_1"));
+        let running = stops.begin("call_1");
+        assert_eq!(stops.cancel("call_1"), StopOutcome::StoppedRunning);
         assert!(stops.is_stopped("call_1"));
+        drop(running);
     }
 
     #[test]
-    fn an_id_that_was_never_pending_marks_like_one_the_batch_is_running() {
+    fn a_second_stop_of_a_still_running_call_reports_it_was_running_again() {
+        // Only the guard deregisters, so a repeat stop of a call that has not
+        // finished answers the same way (Go: `callStops.cancel` reads the map).
         let stops = CallStops::default();
-        assert!(stops.cancel("call_running"));
-        assert!(stops.cancel("call_never_seen"));
+        let running = stops.begin("call_1");
+        assert_eq!(stops.cancel("call_1"), StopOutcome::StoppedRunning);
+        assert_eq!(stops.cancel("call_1"), StopOutcome::StoppedRunning);
+        drop(running);
     }
 
     #[test]
-    fn a_completed_call_marks_like_one_that_is_running() {
+    fn a_finished_call_reports_as_not_running() {
+        let stops = CallStops::default();
+        drop(stops.begin("call_1"));
+        assert!(!stops.is_stopped("call_1"));
+        assert_eq!(stops.cancel("call_1"), StopOutcome::NotRunning);
+    }
+
+    #[test]
+    fn a_stop_that_landed_while_running_keeps_its_mark_after_the_call_ends() {
+        let stops = CallStops::default();
+        let running = stops.begin("call_1");
+        stops.cancel("call_1");
+        drop(running);
+        assert!(stops.is_stopped("call_1"));
+        assert_eq!(stops.cancel("call_1"), StopOutcome::AlreadyStopped);
+    }
+
+    #[test]
+    fn a_call_dispatched_after_a_pre_dispatch_stop_still_reports_as_running() {
+        // The batch's stop check and the registration are not one step, so a
+        // stop can land between them: the mark survives and the call is running.
         let stops = CallStops::default();
         stops.cancel("call_1");
-        stops.finish("call_1");
-        assert!(!stops.is_stopped("call_1"));
-        // Inverting this assertion is what a liveness registry owes the
-        // cancel route; today nothing records which calls are in flight.
-        assert!(stops.cancel("call_1"));
+        let running = stops.begin("call_1");
+        assert_eq!(stops.cancel("call_1"), StopOutcome::StoppedRunning);
+        assert!(stops.is_stopped("call_1"));
+        drop(running);
+    }
+
+    #[test]
+    fn a_running_call_is_not_yet_a_stopped_one() {
+        let stops = CallStops::default();
+        let running = stops.begin("call_1");
+        assert!(!stops.is_stopped("call_1"), "in flight is not stopped");
+        drop(running);
+    }
+
+    #[test]
+    fn the_bool_projection_reports_running_for_a_stopped_in_flight_call_only() {
+        let stops = CallStops::default();
+        let running = stops.begin("call_1");
+        assert!(stops.cancel("call_1").was_running());
+        drop(running);
+        assert!(!stops.cancel("call_1").was_running());
     }
 }
