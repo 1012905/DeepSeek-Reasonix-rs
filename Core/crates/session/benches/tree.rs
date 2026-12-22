@@ -165,7 +165,7 @@ fn literal_snapshot(inputs: &TreeInputs) -> WorkspaceTreeSnapshot {
             let modified = reasonix_session::listing::session_content_mod_time(path);
             // The literal shape loads the sidecar fresh for every row.
             let titles = reasonix_session::title::TitleCache::new(&dir).snapshot();
-            let title = reasonix_session::title::session_title(
+            let (title, _) = reasonix_session::title::session_title(
                 &titles,
                 &base,
                 &listed.preview,

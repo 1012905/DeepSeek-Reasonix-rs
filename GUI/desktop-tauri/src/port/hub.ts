@@ -205,6 +205,11 @@ export interface MoveToResult {
   originalRemoved: boolean;
 }
 
+/** The title the model gave this conversation; the kernel stores nothing, so showing it is the caller's choice. */
+export interface AutoNameResult {
+  title: string;
+}
+
 export interface HubPort extends SharePort {
   runtimes(): Promise<RuntimeView[]>;
   open(req: { root?: string; sessionPath?: string; agentComposition?: string }): Promise<RuntimeView>;
@@ -238,7 +243,7 @@ export interface HubPort extends SharePort {
   // gate: until then the kernel archives nothing on its own.
   syncPins(paths: string[]): Promise<void>;
   renameSession(path: string, title: string): Promise<void>;
-  autoNameSession(path: string): Promise<{ title: string }>;
+  autoNameSession(path: string): Promise<AutoNameResult>;
   exportSession(path: string): Promise<{ name: string; content: string }>;
   importLegacySessions(path: string, workspace: string): Promise<LegacyImport>;
   importNativeSession(file: Blob, workspace: string): Promise<{ path: string }>;
@@ -461,7 +466,7 @@ export class SseHub implements HubPort {
   }
 
   autoNameSession(path: string) {
-    return this.post<{ title: string }>("/tree/sessions/auto-name", { path });
+    return this.post<AutoNameResult>("/tree/sessions/auto-name", { path });
   }
 
   exportSession(path: string) {

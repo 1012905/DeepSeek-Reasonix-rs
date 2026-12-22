@@ -572,6 +572,9 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
             // None leaves the pane's terminals on the platform's own OS backend;
             // a launcher is injected only by serve's tests.
             terminals_launcher: None,
+            // None leaves the title machine to build_router, which builds it over
+            // the host config; a fake model is injected only by serve's tests.
+            title: None,
         },
         opts.token_mode,
     );

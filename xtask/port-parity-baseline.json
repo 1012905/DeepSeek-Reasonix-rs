@@ -115,7 +115,6 @@
     "/surfaces/:param/action",
     "/surfaces/action",
     "/tool-calls/:param/cancel",
-    "/tree/sessions/auto-name",
     "/web-access-settings/probe",
     "/workspace",
     "/workspace/branch/switch",

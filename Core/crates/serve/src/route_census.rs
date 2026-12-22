@@ -470,6 +470,11 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
     },
     CensusEntry {
         family: "tree",
+        methods: &["POST"],
+        path: "/tree/sessions/auto-name",
+    },
+    CensusEntry {
+        family: "tree",
         methods: &["GET"],
         path: "/tree/events",
     },
@@ -1130,7 +1135,7 @@ mod tests {
                 ("skills", 5),
                 ("status", 1),
                 ("terminals", 7),
-                ("tree", 16),
+                ("tree", 17),
                 ("trust", 1),
                 ("update", 8),
                 ("usage", 2),

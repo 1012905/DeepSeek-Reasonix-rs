@@ -251,16 +251,19 @@ fn page_rows(listed: &[SessionInfo]) -> (Vec<SessionRow>, i64, i64, bool) {
             .entry(dir.clone())
             .or_insert_with(|| TitleCache::new(&dir).snapshot());
         let modified = session_content_mod_time(Path::new(&info.path));
+        // The tree page shows the cached title or the preview; Go's
+        // projectPage rows never schedule, so the miss is dropped here.
+        let (title, _) = session_title(
+            titles,
+            &base,
+            &info.preview,
+            modified.unix_nanos(),
+            &info.custom_title,
+        );
         rows.push(SessionRow {
             name: base.strip_suffix(".jsonl").unwrap_or(&base).to_string(),
             path: info.path.clone(),
-            title: session_title(
-                titles,
-                &base,
-                &info.preview,
-                modified.unix_nanos(),
-                &info.custom_title,
-            ),
+            title,
             turns: info.turns,
             current: false,
             unread: info.unread,

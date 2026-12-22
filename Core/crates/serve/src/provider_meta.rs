@@ -63,7 +63,7 @@ pub fn rate_card_for(descriptor: &Descriptor) -> Option<RateCard> {
 /// The contract's `RateCard` stores a `'static` currency (its official tables
 /// are consts). The five codes `normalize_currency` folds are the ones this
 /// build can print; every other spelling keeps the quote unpriced.
-fn static_currency(raw: &str) -> &'static str {
+pub(crate) fn static_currency(raw: &str) -> &'static str {
     match reasonix_contract::pricing::amount::normalize_currency(raw).as_str() {
         "CNY" => "CNY",
         "USD" => "USD",

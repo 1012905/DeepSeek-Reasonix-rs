@@ -22,9 +22,11 @@ use reasonix_session::model::{SessionMoveToRefusal, SessionTreeRefusal};
 use crate::refuse::{
     PRESET_WORKSPACE_BOUND, Reason, RefuseError, SESSION_BAD_PATH, SESSION_HELD_BY,
     SESSION_MOVE_HELD, SESSION_MOVE_HELD_BY, SESSION_MOVE_OPEN, SESSION_OUTSIDE_WORKSPACE,
-    SESSION_RUNNING, SESSION_SAME_PROJECT, SESSION_STILL_WRITING, SESSION_TITLE_SAVE_FAILED,
-    SESSION_UNREADABLE, WORKSPACE_UNKNOWN, read_lenient, read_lenient_bounded, refuse_response,
-    write_err,
+    SESSION_RUNNING, SESSION_SAME_PROJECT, SESSION_STILL_WRITING, SESSION_TITLE_FAILED,
+    SESSION_TITLE_NO_MESSAGE, SESSION_TITLE_NO_TEXT, SESSION_TITLE_REFUSED,
+    SESSION_TITLE_SAVE_FAILED, SESSION_TITLE_THOUGHT_ONLY, SESSION_TITLE_TIMEOUT,
+    SESSION_TITLE_UNAVAILABLE, SESSION_UNREADABLE, WORKSPACE_UNKNOWN, read_lenient,
+    read_lenient_bounded, refuse_response, write_err,
 };
 use crate::router::RouterState;
 
@@ -199,7 +201,9 @@ pub(crate) async fn move_session(State(state): State<RouterState>, request: Requ
 
 /// Go `renameSession` (hub_title.go:60): the explicit title wins until
 /// cleared, and the answer is always 204 — the next `GET /tree` reads what
-/// this wrote.
+/// this wrote. A clear hands the session back to the machine, so the
+/// automatic title is regenerated behind the answer (Go
+/// `resumeAutomaticTitle`), never in front of it.
 pub(crate) async fn rename_session(State(state): State<RouterState>, request: Request) -> Response {
     let body: RenameBody = match read_lenient(request).await {
         Ok(body) => body,
@@ -208,11 +212,130 @@ pub(crate) async fn rename_session(State(state): State<RouterState>, request: Re
     let Some(title) = body.title else {
         return crate::refuse::bad_body();
     };
-    let hub = state.hub;
-    let outcome = tokio::task::spawn_blocking(move || hub.rename_session(&body.path, &title))
+    let cleared = title.trim().is_empty();
+    let hub = state.hub.clone();
+    let path = body.path.clone();
+    let outcome = tokio::task::spawn_blocking(move || hub.rename_session(&path, &title))
         .await
         .unwrap_or_else(|err| std::panic::resume_unwind(err.into_panic()));
-    tree_refusal(outcome)
+    if let Err(refusal) = outcome {
+        return refusal_response(refusal);
+    }
+    if cleared {
+        let hub = state.hub.clone();
+        let resumed = tokio::task::spawn_blocking(move || hub.automatic_title_resume(&body.path))
+            .await
+            .unwrap_or_else(|err| std::panic::resume_unwind(err.into_panic()));
+        if let Some(owed) = resumed {
+            state
+                .title
+                .schedule(owed.dir, owed.name, owed.source, owed.modified_nanos);
+        }
+    }
+    StatusCode::NO_CONTENT.into_response()
+}
+
+/// The shell's declaration (`port/hub.ts`): the title the model produced.
+#[derive(serde::Serialize)]
+struct AutoNameResult {
+    title: String,
+}
+
+/// Go `autoNameSession` (hub_title.go:87-119): name this conversation from its
+/// user messages, now, and answer the title. The path is confined by the hub
+/// seam before anything is read; the machine owns the model. Nothing is
+/// written back here — Go hands the caller the title and the shell decides, so
+/// a client that only previews the answer cannot poison the cache.
+pub(crate) async fn auto_name_session(
+    State(state): State<RouterState>,
+    request: Request,
+) -> Response {
+    let body: ViewedBody = match read_lenient(request).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let hub = state.hub.clone();
+    let path = body.path.clone();
+    let source = tokio::task::spawn_blocking(move || hub.auto_name_source(&path))
+        .await
+        .unwrap_or_else(|err| std::panic::resume_unwind(err.into_panic()));
+    let source = match source {
+        Ok(source) => source,
+        Err(refusal) => return refusal_response(refusal),
+    };
+    if source.source.is_empty() {
+        return refuse_response(
+            StatusCode::BAD_REQUEST,
+            &Reason::new(SESSION_TITLE_NO_MESSAGE, "the session has no user message"),
+        );
+    }
+    let Some(provider) = state.title.provider() else {
+        return refuse_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            &Reason::new(SESSION_TITLE_UNAVAILABLE, "no title model is configured"),
+        );
+    };
+    match state
+        .title
+        .generate(&provider, &source.source, state.title.budget())
+        .await
+    {
+        Ok(title) if !title.is_empty() => crate::router::write_json(&AutoNameResult { title }),
+        // Go folds "no title, no error" into the default arm: the model gave an
+        // answer the host cannot use, and the caller's action is to pick a
+        // title model or name the session itself.
+        Ok(_) => refuse_title(&crate::title_generate::TitleFailure::Failed(String::new())),
+        Err(failure) => refuse_title(&failure),
+    }
+}
+
+/// Go `refuseTitle` (hub_title.go:163-185): each kind asks for something
+/// different — wait, pick another title model, or look at what the endpoint
+/// said — so each carries its own code, and only the endpoint's refusal
+/// carries the upstream status and line.
+fn refuse_title(failure: &crate::title_generate::TitleFailure) -> Response {
+    use crate::title_generate::TitleFailure;
+    match failure {
+        TitleFailure::Timeout => refuse_response(
+            StatusCode::GATEWAY_TIMEOUT,
+            &Reason::new(
+                SESSION_TITLE_TIMEOUT,
+                "the title model did not answer in time",
+            ),
+        ),
+        TitleFailure::NoText => refuse_response(
+            StatusCode::BAD_GATEWAY,
+            &Reason::new(
+                SESSION_TITLE_NO_TEXT,
+                "the title model answered with no text",
+            ),
+        ),
+        TitleFailure::Thought => refuse_response(
+            StatusCode::BAD_GATEWAY,
+            &Reason::new(
+                SESSION_TITLE_THOUGHT_ONLY,
+                "the title model spent its output budget thinking and gave no title",
+            ),
+        ),
+        TitleFailure::Refused { status, detail } => refuse_response(
+            StatusCode::BAD_GATEWAY,
+            &Reason::new(
+                SESSION_TITLE_REFUSED,
+                "the title model's endpoint refused the request",
+            )
+            .with_param("status", i64::from(*status))
+            .with_param("detail", detail.clone()),
+        ),
+        TitleFailure::Failed(detail) => {
+            if !detail.is_empty() {
+                tracing::warn!("serve: title generation failed: {detail}");
+            }
+            refuse_response(
+                StatusCode::BAD_GATEWAY,
+                &Reason::new(SESSION_TITLE_FAILED, "the model did not generate a title"),
+            )
+        }
+    }
 }
 
 /// The shell's declaration (`port/hub.ts`): where the conversation landed,

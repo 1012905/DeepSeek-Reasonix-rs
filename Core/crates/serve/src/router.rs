@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use reasonix_session::hub::Hub;
-use reasonix_session::model::{HubRefusal, OpenRuntimeRequest, SessionRow};
+use reasonix_session::model::{HubRefusal, OpenRuntimeRequest};
 use serde::Serialize;
 use tower::{Layer, Service};
 
@@ -91,6 +91,10 @@ pub struct RouterConfig {
     /// test stands a fake in so no console opens — the terminal suite proves
     /// the HTTP face, never a live ConPTY.
     pub terminals_launcher: Option<Arc<dyn reasonix_platform::terminal::PtyLauncher>>,
+    /// The title machine behind `/tree/sessions/auto-name` and the rename
+    /// resume. `None` builds one over `config_path` and `config_binding` —
+    /// production needs no wiring for it, a test stands a fake model in.
+    pub title: Option<Arc<crate::title_machine::TitleMachine>>,
 }
 
 impl std::fmt::Debug for RouterConfig {
@@ -146,6 +150,10 @@ pub(crate) struct RouterState {
     /// The hub's own changes fan-out (Go `Hub.changes`): the stream `/tree/
     /// events` subscribes to, and the sink every tree write's notice lands in.
     pub(crate) tree_changes: Arc<crate::broadcaster::Broadcaster>,
+    /// The session title machine (Go `Server.fill` plus the hub's title
+    /// provider): the auto-name route generates through it and a cleared
+    /// rename resumes through it.
+    pub(crate) title: Arc<crate::title_machine::TitleMachine>,
 }
 
 /// One wire log per open runtime (Go `Server.wire`): the writer remembers what
@@ -267,6 +275,15 @@ pub(crate) fn build_router_with_auth(
             observer();
         }
     });
+    // Go builds the machine with the server (`newServer`), over the config the
+    // rest of the frontend reads and the fan-out a stored title publishes on.
+    let title = cfg.title.clone().unwrap_or_else(|| {
+        Arc::new(crate::title_machine::TitleMachine::new(
+            config_path.clone(),
+            binding.clone(),
+            Some(on_tree_changed.clone()),
+        ))
+    });
     let state = RouterState {
         hub,
         auth: auth.clone(),
@@ -289,6 +306,7 @@ pub(crate) fn build_router_with_auth(
             cfg.terminals_launcher.clone(),
         )),
         tree_changes,
+        title,
     };
 
     let mut routes = Router::new()
@@ -347,6 +365,10 @@ pub(crate) fn build_router_with_auth(
         .route(
             "/tree/sessions/rename",
             post(crate::session_flags::rename_session).fallback(method_not_allowed_response),
+        )
+        .route(
+            "/tree/sessions/auto-name",
+            post(crate::session_flags::auto_name_session).fallback(method_not_allowed_response),
         )
         .route(
             "/tree/sessions/export",
@@ -730,15 +752,28 @@ async fn get_tree(State(state): State<RouterState>) -> Response {
 
 /// Go `s.sessions` (sessions_list.go, routes.go:91) as a per-runtime route
 /// (mounted by `sessions_routes`, never by the hub mux): the runtime's own
-/// workspace names the transcript directory. An empty or unreadable
+/// workspace names the transcript directory, and a cold row feeds the title
+/// machine — Go's `sessionTitleFrom` fill arm. An empty or unreadable
 /// directory answers `[]`, never an error.
-pub(crate) async fn runtime_sessions(State((hub, root)): State<(Arc<Hub>, String)>) -> Response {
+pub(crate) async fn runtime_sessions(
+    State((hub, root, title)): State<(Arc<Hub>, String, Arc<crate::title_machine::TitleMachine>)>,
+) -> Response {
     // The transcript walk is blocking file I/O (docs/kernel-rs/AGENTS.md
     // 10.3) — it does not belong on the async workers.
-    let rows: Vec<SessionRow> =
-        tokio::task::spawn_blocking(move || hub.sessions(std::path::Path::new(&root)))
-            .await
-            .unwrap_or_default();
+    let (rows, owed) = tokio::task::spawn_blocking(move || {
+        let mut owed = Vec::new();
+        let rows = hub.sessions(std::path::Path::new(&root), &mut |miss| {
+            owed.push(miss.clone())
+        });
+        (rows, owed)
+    })
+    .await
+    .unwrap_or_default();
+    // schedule answers the lazy provider build and the queue lock; the rows
+    // were rendered whether or not a title model exists.
+    for miss in owed {
+        title.schedule(miss.dir, miss.name, miss.source, miss.modified_nanos);
+    }
     write_json(&rows)
 }
 
@@ -766,6 +801,7 @@ async fn route_runtime(State(state): State<RouterState>, request: Request) -> Re
         state.config_binding.clone(),
         state.config_path.clone(),
         state.terminals.clone(),
+        state.title.clone(),
     )
     // Go mounts the whole `Server.routes()` under `/rt/{id}`, so a pane's own
     // port reaches the model sources too; the window drives them through
@@ -829,6 +865,7 @@ pub(crate) fn runtime_routes(
     binding: reasonix_config::RootEnv,
     config_path: PathBuf,
     terminals: Arc<crate::terminals::PaneTerminals>,
+    title: Arc<crate::title_machine::TitleMachine>,
 ) -> Router {
     let runtime_id = reasonix_session::model::RuntimeId(runtime.id.clone());
     let ctrl = hub.turn_controller(runtime_id.clone());
@@ -837,7 +874,7 @@ pub(crate) fn runtime_routes(
         .as_ref()
         .and_then(|controller| controller.memory().cloned());
     crate::eventstream::events_routes(bc.clone(), ctrl.clone())
-        .merge(sessions_routes(hub, runtime.root.clone()))
+        .merge(sessions_routes(hub, runtime.root.clone(), title))
         .merge(crate::hook_routes::hook_routes(
             home.clone(),
             runtime.root.clone(),
@@ -906,13 +943,17 @@ pub(crate) fn runtime_routes(
 
 /// Go `s.sessions` (sessions_list.go): the runtime's own workspace names
 /// the transcript directory, unlike the hub-level tree route.
-fn sessions_routes(hub: Arc<Hub>, root: String) -> Router {
+fn sessions_routes(
+    hub: Arc<Hub>,
+    root: String,
+    title: Arc<crate::title_machine::TitleMachine>,
+) -> Router {
     Router::new()
         .route(
             "/sessions",
             get(runtime_sessions).fallback(method_not_allowed_response),
         )
-        .with_state((hub, root))
+        .with_state((hub, root, title))
 }
 
 /// Serves `request` through a runtime's mounted router (Go: rt.handler or
@@ -951,6 +992,7 @@ async fn route_default(State(state): State<RouterState>, request: Request) -> Re
             state.config_binding.clone(),
             state.config_path.clone(),
             state.terminals.clone(),
+            state.title.clone(),
         )
         .merge(crate::window_panes::runtime_window_routes().with_state(state.clone()));
         return serve_mounted(router, request).await;

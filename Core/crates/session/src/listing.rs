@@ -15,6 +15,7 @@ use reasonix_state::sessionstore::recovery_gc;
 use reasonix_state::sessionstore::session::{canonical_session_path, is_visible_session};
 use reasonix_state::store::naming::{is_subagent_transcript_name, session_event_log};
 
+use crate::hub::flags::SessionTitleRequest;
 use crate::model::{SessionRow, Timestamp};
 use crate::title::{TitleCache, session_title};
 
@@ -169,8 +170,15 @@ fn midpoint_rank(group: &[SessionInfo], at: usize) -> Option<(String, f64)> {
 /// (serve `sessions_list.go`): subagent transcripts and hidden recovery
 /// copies excluded, titles from sidecars, unreadable directory answering
 /// `[]`. `current` is the canonical path of the session a pane is driving;
-/// the hub read side has none and passes "".
-pub fn session_rows(dir: &Path, current: &str, titles: &TitleCache) -> Vec<SessionRow> {
+/// the hub read side has none and passes "". `on_miss` sees every row whose
+/// title fell through to the preview — Go's `sessionTitleFrom` queueing
+/// `scheduleTitle` — and the frontend owning the title machine takes it.
+pub fn session_rows(
+    dir: &Path,
+    current: &str,
+    titles: &TitleCache,
+    on_miss: &mut dyn FnMut(&SessionTitleRequest),
+) -> Vec<SessionRow> {
     let listed = match reasonix_state::sessionstore::listing::list_sessions(dir) {
         Ok(rows) => rows,
         Err(err) => {
@@ -193,13 +201,21 @@ pub fn session_rows(dir: &Path, current: &str, titles: &TitleCache) -> Vec<Sessi
             continue;
         }
         let modified = session_content_mod_time(Path::new(&info.path));
-        let title = session_title(
+        let (title, owed) = session_title(
             &titles,
             &base,
             &info.preview,
             modified.unix_nanos(),
             &info.custom_title,
         );
+        if let Some(source) = owed {
+            on_miss(&SessionTitleRequest {
+                dir: dir.to_path_buf(),
+                name: base.clone(),
+                source,
+                modified_nanos: modified.unix_nanos(),
+            });
+        }
         out.push(SessionRow {
             name: base.strip_suffix(".jsonl").unwrap_or(&base).to_string(),
             path: info.path.clone(),
@@ -353,7 +369,7 @@ mod tests {
         // The raw listing keeps them (GC and redaction still see them);
         // the /sessions row pass is what excludes them.
         assert_eq!(list_native_sessions(tmp.path()).unwrap().len(), 1);
-        let rows = session_rows(tmp.path(), "", &TitleCache::new(tmp.path()));
+        let rows = session_rows(tmp.path(), "", &TitleCache::new(tmp.path()), &mut |_| {});
         assert!(rows.is_empty());
     }
 
@@ -375,7 +391,12 @@ mod tests {
         assert!(hidden_recovery_copy(&rows[0], ""), "covered copy hides");
         // The copy in use is never hidden.
         let current = canonical_session_path(&copy.to_string_lossy());
-        let rows = session_rows(tmp.path(), &current, &TitleCache::new(tmp.path()));
+        let rows = session_rows(
+            tmp.path(),
+            &current,
+            &TitleCache::new(tmp.path()),
+            &mut |_| {},
+        );
         assert_eq!(rows.len(), 2);
     }
 
@@ -411,7 +432,10 @@ mod tests {
             // last look (Go: finished_at > viewed_at).
             meta.finished_at = at("2026-01-02T00:00:00Z");
         });
-        let rows = session_rows(tmp.path(), "", &TitleCache::new(tmp.path()));
+        let mut owed = Vec::new();
+        let rows = session_rows(tmp.path(), "", &TitleCache::new(tmp.path()), &mut |miss| {
+            owed.push(miss.clone())
+        });
         assert_eq!(rows.len(), 1);
         let row = &rows[0];
         assert_eq!(row.name, "20260101-000000-000-model");
@@ -421,6 +445,12 @@ mod tests {
         // The title is the preview until a title machine fills the cache.
         assert_eq!(row.title, "find me");
         assert!(!row.modified.is_zero());
+        // Go's fill arm: a cold row reports what it still owes (titlefill
+        // sessionTitleFrom -> scheduleTitle); the key is the sidecar's.
+        assert_eq!(owed.len(), 1);
+        assert_eq!(owed[0].name, "20260101-000000-000-model.jsonl");
+        assert_eq!(owed[0].source, "find me");
+        assert_eq!(owed[0].dir, tmp.path());
     }
 
     #[test]
@@ -453,7 +483,7 @@ mod tests {
         );
         crate::test_support::write_v4_fixture(&sessions, empty_id, Vec::new());
 
-        let rows = session_rows(&sessions, "", &TitleCache::new(&sessions));
+        let rows = session_rows(&sessions, "", &TitleCache::new(&sessions), &mut |_| {});
         assert_eq!(rows.len(), 2);
         let row = rows
             .iter()

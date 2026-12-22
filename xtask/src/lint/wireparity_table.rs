@@ -1796,6 +1796,19 @@ pub(crate) const READY: &[ReadyPair] = &[
         reason: "the move's arrived path and whether the original went with it",
         fields: None,
     },
+    // The naming route's answer (HOST-093): Go writes it as an anonymous struct
+    // in `autoNameSession`; the shell's interface and the serve struct carry the
+    // one name. The route stores nothing, so this is the whole contract.
+    ReadyPair {
+        go_file: "internal/frontend/serve/hub_title.go",
+        go_type: "autoNameSession",
+        ts_file: HUB,
+        ts_type: "AutoNameResult",
+        rust_file: "Core/crates/serve/src/session_flags.rs",
+        rust_type: "AutoNameResult",
+        reason: "the title the model gave the conversation",
+        fields: None,
+    },
 ];
 
 pub(crate) fn ready_count() -> usize {

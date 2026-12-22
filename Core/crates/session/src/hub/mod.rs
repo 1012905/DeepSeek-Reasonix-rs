@@ -14,6 +14,7 @@ use reasonix_state::agentpreset::{Catalog, Store};
 use reasonix_state::sessionstore::session::canonical_session_path;
 
 use crate::controller::{BroadcasterHandle, Controller};
+use crate::hub::flags::SessionTitleRequest;
 use crate::listing::session_rows;
 use crate::model::{
     AgentPresetRefusal, RuntimeId, RuntimeSummary, SessionRow, WorkspaceTreeSnapshot,
@@ -167,14 +168,19 @@ impl Hub {
 
     /// Frozen: `GET /sessions` rows for one workspace's transcript
     /// directory. Exclusion and tolerance rules are http.md §7's; the hub
-    /// has no pane of its own, so no row is `current`.
-    pub fn sessions(&self, workspace: &Path) -> Vec<SessionRow> {
+    /// has no pane of its own, so no row is `current`. `on_miss` carries
+    /// Go's fill arm (titlefill `sessionTitleFrom` → `scheduleTitle`).
+    pub fn sessions(
+        &self,
+        workspace: &Path,
+        on_miss: &mut dyn FnMut(&SessionTitleRequest),
+    ) -> Vec<SessionRow> {
         let dir = session_dir_for(&self.paths.state_root, &workspace.to_string_lossy());
         if dir.as_os_str().is_empty() {
             return Vec::new();
         }
         let titles = TitleCache::new(&dir);
-        session_rows(&dir, "", &titles)
+        session_rows(&dir, "", &titles, on_miss)
     }
 
     /// Go `Controller.AgentPresets`: the state root names the user scope and
@@ -339,7 +345,10 @@ mod tests {
         let hub = hub_with_root(tmp.path());
         assert!(hub.runtimes().is_empty());
         assert!(hub.tree().0.is_empty());
-        assert!(hub.sessions(Path::new("C:\\nowhere")).is_empty());
+        assert!(
+            hub.sessions(Path::new("C:\\nowhere"), &mut |_| {})
+                .is_empty()
+        );
         assert_eq!(
             hub.open_runtime(OpenRuntimeRequest::default()),
             Err(HubRefusal::UnsupportedInThisBuild)
@@ -496,8 +505,8 @@ mod tests {
     fn sessions_of_an_unresolvable_workspace_answer_empty() {
         let tmp = crate::test_support::tempdir();
         let hub = hub_with_root(tmp.path());
-        assert!(hub.sessions(Path::new("")).is_empty());
+        assert!(hub.sessions(Path::new(""), &mut |_| {}).is_empty());
         let absent = tmp.path().join("absent").to_string_lossy().into_owned();
-        assert!(hub.sessions(Path::new(&absent)).is_empty());
+        assert!(hub.sessions(Path::new(&absent), &mut |_| {}).is_empty());
     }
 }
