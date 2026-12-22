@@ -130,7 +130,7 @@ impl Draft {
         }
         let ws = crate::folders::match_folder(folders, &self.workspace)
             .ok_or(DraftError::FolderUnknown)?;
-        let abs = resolve_existing(&ws).ok_or_else(|| DraftError::Workspace { folder: ws })?;
+        let abs = resolve_existing(&ws).ok_or(DraftError::Workspace { folder: ws })?;
         req.target = Target {
             workspace: abs.clone(),
         };

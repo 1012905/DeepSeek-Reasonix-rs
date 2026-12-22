@@ -101,7 +101,9 @@ fn at(ts: i64) -> DateTime<Utc> {
 fn an_interval_draft_becomes_a_human_confirmed_request() {
     let tmp = tempdir();
     let ws = dir(tmp.path(), "ws");
-    let req = draft_at(&ws).request(&[ws.clone()], &models()).unwrap();
+    let req = draft_at(&ws)
+        .request(std::slice::from_ref(&ws), &models())
+        .unwrap();
     assert_eq!(req.label, "morning");
     assert_eq!(req.prompt, "summarize the TODOs");
     assert_eq!(req.confirmed_by, CONFIRMED_BY_HUMAN);
@@ -133,7 +135,9 @@ fn exactly_one_of_an_interval_and_a_time_may_be_set() {
         ..Draft::default()
     };
     assert_eq!(
-        empty.request(&[ws.clone()], &models()).unwrap_err(),
+        empty
+            .request(std::slice::from_ref(&ws), &models())
+            .unwrap_err(),
         DraftError::Trigger
     );
     let both = Draft {
@@ -177,7 +181,7 @@ fn a_folder_outside_the_trusted_list_is_refused_without_being_opened() {
     ] {
         assert_eq!(
             draft_at(&folder)
-                .request(&[ws.clone()], &models())
+                .request(std::slice::from_ref(&ws), &models())
                 .unwrap_err(),
             DraftError::FolderUnknown,
             "{name} was not refused as unknown"
@@ -190,7 +194,7 @@ fn a_listed_folder_that_stopped_being_a_directory_is_refused_typed() {
     let tmp = tempdir();
     let gone = dir(tmp.path(), "gone");
     fs::remove_dir(&gone).unwrap();
-    let res = draft_at(&gone).request(&[gone.clone()], &models());
+    let res = draft_at(&gone).request(std::slice::from_ref(&gone), &models());
     assert!(matches!(res, Err(DraftError::Workspace { folder }) if folder == gone));
 }
 
@@ -200,7 +204,7 @@ fn the_folder_is_resolved_from_the_list_entry_not_the_draft_spelling() {
     let ws = dir(tmp.path(), "ws");
     let spelled = format!("{}/", ws.trim_end_matches(std::path::MAIN_SEPARATOR));
     let req = draft_at(&spelled)
-        .request(&[ws.clone()], &models())
+        .request(std::slice::from_ref(&ws), &models())
         .unwrap();
     assert_eq!(req.target.workspace, ws);
 }
@@ -225,7 +229,9 @@ fn many_folders_match_their_own_entry() {
 fn a_blank_model_pins_the_default_and_an_unknown_one_is_typed() {
     let tmp = tempdir();
     let ws = dir(tmp.path(), "ws");
-    let req = draft_at(&ws).request(&[ws.clone()], &models()).unwrap();
+    let req = draft_at(&ws)
+        .request(std::slice::from_ref(&ws), &models())
+        .unwrap();
     assert_eq!(
         (req.model.provider.as_str(), req.model.model.as_str()),
         ("local", "fake-model")
@@ -234,12 +240,14 @@ fn a_blank_model_pins_the_default_and_an_unknown_one_is_typed() {
         model: "local/fake-model".to_string(),
         ..draft_at(&ws)
     };
-    assert!(named.request(&[ws.clone()], &models()).is_ok());
+    assert!(named.request(std::slice::from_ref(&ws), &models()).is_ok());
     let unknown = Draft {
         model: "nobody/none".to_string(),
         ..draft_at(&ws)
     };
-    let res = unknown.request(&[ws.clone()], &models()).unwrap_err();
+    let res = unknown
+        .request(std::slice::from_ref(&ws), &models())
+        .unwrap_err();
     assert!(matches!(res, DraftError::Model { .. }));
     assert_eq!(res.wire_code(), "schedule.model_unconfigured");
     let broken = FakeModels {
