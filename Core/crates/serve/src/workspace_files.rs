@@ -874,7 +874,7 @@ mod cause_tests {
             assert!(workspace_path(denied).is_none(), "{denied}");
         }
         #[cfg(not(windows))]
-        for denied in ["/etc/passwd"] {
+        for denied in ["/etc/passwd", "/var/log/app.log"] {
             assert!(workspace_path(denied).is_none(), "{denied}");
         }
     }
