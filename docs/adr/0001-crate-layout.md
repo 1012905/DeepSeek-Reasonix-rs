@@ -61,6 +61,7 @@ Layer graph, top to bottom (identical to AGENTS.md §4.2):
           -> agent
           -> ext
           -> platform
+          -> remote (the launch's SSH dial authority, built once in assembly)
           -> core (the host binary's schedule ticker: file lock, kernel language)
       -> cli            (the reasonix binary only)
 
@@ -103,11 +104,17 @@ Key choices:
    deny(unsafe_op_in_unsafe_fn) with per-block SAFETY comments when platform
    code lands (AGENTS.md §3.4).
 8. reasonix-remote is the SSH transport (ADR 0006): layer 4, so it may reach
-   config, safety, contract and platform, and a frontend reaches it the way it
-   reaches provider. It carries no OS branch, and it holds the transport only —
-   the `[remote]` host book stays in reasonix-config, which owns the single
-   config writer. It takes no unsafe-code exception: russh and ring being
-   unsafe is a dependency fact, not a licence for this workspace's crates.
+   config, safety, contract and platform.
+   - Its consumer is reasonix-assembly, not a frontend. The composition root
+     builds the launch's one dial authority from the loaded config — the
+     position the reference's `frontend/remotehost` holds.
+   - The frontends inherit that authority from `HostBoot` instead of naming the
+     transport each in turn, which is what the Studio host's single-assembly
+     edge requires.
+   - It carries no OS branch, and it holds the transport only: the `[remote]`
+     host book stays in reasonix-config, which owns the single config writer.
+   - It takes no unsafe-code exception; russh and ring being unsafe is a
+     dependency fact, not a licence for this workspace's crates.
 
 Enforcement:
 
