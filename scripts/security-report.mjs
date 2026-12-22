@@ -749,6 +749,42 @@ export function dependabotCoverage(entries, read, mirror = { prefix: MIRRORED_PR
   return { floated, owned, unowned, mirrored };
 }
 
+// The status is read from the API's own `status` field, or from the protocol status gh echoes, and
+// never from the message: the message is prose the service writes about itself.
+export function httpStatusCode(result) {
+  const stdout = String(result?.stdout || "").trim();
+  if (stdout.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(stdout);
+      if (/^[0-9]{3}$/.test(String(parsed.status ?? ""))) return Number(parsed.status);
+    } catch {
+      // A body that is not the API's error object answers no status.
+    }
+  }
+  const echoed = `${result?.stderr || ""}${stdout}`.match(/\bHTTP\/[0-9.]+ ([0-9]{3})\b|\(HTTP ([0-9]{3})\)/);
+  return echoed ? Number(echoed[1] ?? echoed[2]) : null;
+}
+
+// One published sentence per outcome class: the scheduled caller and a maintainer's caller are
+// declined by different statuses, and the claim either can make about the setting is the same, so
+// the boundary sits on what a caller can establish rather than on the number it received. A class
+// never absorbs one that proved more — an absent caller, a refused credential, a decline differ.
+export const DEPENDABOT_OUTCOME_LINES = {
+  enabled: "Dependabot security updates: enabled on the repository.",
+  declined: "Dependabot security updates: unconfirmed. The endpoint declines this caller (403 or 404), which is the same answer a disabled setting gives it.",
+  unauthenticated: "Dependabot security updates: not asked, because the caller's credential was rejected — this document says nothing about the setting.",
+  unanswered: "Dependabot security updates: not asked, because this host reached no answer at all — this document says nothing about the setting.",
+};
+
+export function dependabotAlertOutcome(result) {
+  if (!result || result.status === null) return "unanswered";
+  if (result.status === 0) return "enabled";
+  const code = httpStatusCode(result);
+  if (code === 401) return "unauthenticated";
+  if (code === 403 || code === 404) return "declined";
+  return "unanswered";
+}
+
 export function dependabotSection(id, title, run, entries, read, repository, root, mirror = { prefix: MIRRORED_PREFIX, folded: false }) {
   const coverage = dependabotCoverage(entries, read, mirror);
   const target = repository || { slug: null, source: null };
@@ -766,12 +802,8 @@ export function dependabotSection(id, title, run, entries, read, repository, roo
       ? run("gh", ["api", `repos/${target.slug}/vulnerability-alerts`], { cwd: root })
       : { status: null, stderr: "no repository slug", stdout: "" };
   // Each sentence below is a state, never the caller's own text: hosts that reached no answer
-  // must publish one sentence, or the drift step compares two machines' prose. The 404 test
-  // reads the status token, because "command not found" is an absent tool, not a refusal.
-  if (alerts.status === 0) lines.push("Dependabot security updates: enabled on the repository.");
-  else if (/HTTP 404\b|"status": ?"404"/.test(`${alerts.stderr}${alerts.stdout}`)) {
-    lines.push("Dependabot security updates: unconfirmed. The endpoint answers 404 to a caller without admin, which reads the same as disabled.");
-  } else lines.push("Dependabot security updates: not asked, because this host reached no answer at all — this document says nothing about the setting.");
+  // must publish one sentence, or the drift step compares two machines' prose.
+  lines.push(DEPENDABOT_OUTCOME_LINES[dependabotAlertOutcome(alerts)]);
   lines.push(
     `Tracked Rust and npm lockfiles: ${coverage.owned.length} floated, ${coverage.unowned.length} unowned, ${coverage.mirrored.length} mirrored.`,
   );
@@ -924,6 +956,10 @@ export function renderReport(sections, meta) {
     "  public repository, so the job asks with its own read-only caller. A run whose caller is",
     "  refused skips that section out loud, and its number then stands as the generating host's",
     "  measurement rather than a re-confirmed one.",
+    "- `Dependabot coverage` asks the platform a second question, and that one no caller here can",
+    "  answer: the endpoint reports an enabled setting and a caller it declines in two different",
+    "  statuses, so the section publishes one sentence for that whole class instead of a number.",
+    "  Nothing in this document states whether Dependabot security updates are on or off.",
     "- A section whose verdict rests on a working-tree file is certified only when that",
     "  file — the lockfile and the configuration that gates it — is tracked and",
     "  byte-identical to HEAD; otherwise the run describes bytes no commit carries.",

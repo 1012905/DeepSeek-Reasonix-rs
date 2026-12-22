@@ -31,8 +31,8 @@ permissions:
   # The report asks the platform two questions: the code-scanning alert inventory
   # and whether Dependabot security updates are on. Neither is readable through an
   # anonymous caller, and a job that cannot ask writes a skip instead of a verdict.
-  # `vulnerability-alerts` additionally wants admin, which this job does not take:
-  # its answer stays "unconfirmed" on every host.
+  # `vulnerability-alerts` additionally wants rights this job does not take: its caller
+  # is declined, and a decline publishes the same sentence a maintainer's token gets.
   security-events: read
 
 concurrency:
@@ -115,10 +115,10 @@ jobs:
       # exists to stop publishing. So the job stays read-only and says, on the
       # schedule, whether the document is still true.
       #
-      # This step runs on every trigger, including the schedule. A section whose
-      # platform question this caller cannot answer (401 or 403 from the endpoint, or
-      # no caller at all) is printed as skipped in the step log, and a run that skipped
-      # everything fails: an unwitnessed comparison is not a green check.
+      # This step runs on every trigger, including the schedule. A section whose platform
+      # question left this run with nothing to say (CodeQL refuses to guess, so it is printed as
+      # skipped in the step log) is named there, and a run that skipped everything fails: an
+      # unwitnessed comparison is not a green check.
       - name: committed document is current
         id: drift
         env:

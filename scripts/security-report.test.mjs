@@ -6,6 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import {
   CLEAN,
+  DEPENDABOT_OUTCOME_LINES,
   FINDINGS,
   NOT_APPLICABLE,
   SECTIONS,
@@ -17,6 +18,7 @@ import {
   codeqlInventory,
   codeqlSection,
   collectMeta,
+  dependabotAlertOutcome,
   dependabotCoverage,
   dependabotSection,
   denyVerdict,
@@ -940,6 +942,50 @@ test("a host with no credential publishes its own state, not its CLI's error tex
   assert.match(unaskable, /Dependabot security updates:/);
   assert.ok(!/GH_TOKEN|GitHub Actions|command not found/.test(unaskable), "the caller's own diagnostic is host prose");
   assert.equal(unaskable.split("\n").find((l) => l.includes("Dependabot security updates:")), absent.split("\n").find((l) => l.includes("Dependabot security updates:")), "two hosts that reached no answer must publish one sentence");
+});
+
+test("the Dependabot answer is classified on its status token, one sentence per class", () => {
+  // Mutation pin: read the caller's message instead of its status, or key the decline on 404
+  // alone. Run 51089895396 measured the two callers of this endpoint reaching different statuses,
+  // and the drift step compares this line byte for byte, so a class boundary drawn around one
+  // status is a gate no host can satisfy.
+  const body = (n, message) => ({ status: 1, stdout: JSON.stringify({ message, documentation_url: "https://docs.github.com/rest/repos/repos#check-if-vulnerability-alerts-are-enabled-for-a-repository", status: String(n) }), stderr: `gh: ${message} (HTTP ${n})` });
+  assert.equal(dependabotAlertOutcome({ status: 0, stdout: "", stderr: "" }), "enabled", "the endpoint answers 204 only when the setting is on");
+  assert.equal(dependabotAlertOutcome(body(404, "Vulnerability alerts are disabled.")), "declined");
+  assert.equal(dependabotAlertOutcome(body(403, "Resource not accessible by integration")), "declined");
+  assert.equal(dependabotAlertOutcome(body(401, "Bad credentials")), "unauthenticated");
+  assert.equal(dependabotAlertOutcome({ status: null, stdout: "", stderr: "command not found" }), "unanswered");
+  assert.equal(dependabotAlertOutcome({ status: 1, stdout: "", stderr: "dial tcp: no such host" }), "unanswered");
+  assert.equal(dependabotAlertOutcome(body(500, "Server Error")), "unanswered", "a server error is not a decline either");
+  const classes = Object.keys(DEPENDABOT_OUTCOME_LINES);
+  assert.deepEqual(classes, ["enabled", "declined", "unauthenticated", "unanswered"]);
+  assert.equal(new Set(classes.map((c) => DEPENDABOT_OUTCOME_LINES[c])).size, classes.length, "two classes sharing a sentence is a distinction the document loses");
+  for (const line of Object.values(DEPENDABOT_OUTCOME_LINES)) {
+    assert.match(line, /^Dependabot security updates: /);
+    assert.ok(!/https?:\/\/|\d{4}-\d{2}-\d{2}|\bo\/r\b|GITHUB_|docs\.github\.com/.test(line), "a line the drift step reconciles between two machines can name neither host");
+  }
+});
+
+test("the runner's caller and a maintainer's caller publish the same Dependabot line", () => {
+  // Mutation pin: give the 403 class its own sentence. The scheduled job asks with a
+  // `security-events: read` integration credential and answers 403; a maintainer asking with an
+  // OAuth token answers 404. The document's claim about the setting is identical for both, so the
+  // two must not diverge — that divergence is what left the drift step unfixable from any host.
+  const entries = [{ path: ".github/dependabot.yml" }];
+  const read = () => "version: 2\nupdates:\n  - package-ecosystem: cargo\n    directory: \"/\"\n";
+  const line = (result) => {
+    const run = runner([[/^gh --version/, ghVersion], [/^gh api repos\/o\/r\/vulnerability-alerts/, result]]);
+    return dependabotSection("dependabot-coverage", "t", run, entries, read, { slug: "o/r", source: "GITHUB_REPOSITORY" }, "/repo")
+      .lines.find((l) => l.includes("Dependabot security updates:"));
+  };
+  const declined = (n, message) => ({ status: 1, stdout: JSON.stringify({ message, documentation_url: "https://docs.github.com/rest", status: String(n) }), stderr: `gh: ${message} (HTTP ${n})` });
+  const onRunner = line(declined(403, "Resource not accessible by integration"));
+  const onMaintainer = line(declined(404, "Vulnerability alerts are disabled."));
+  assert.equal(onRunner, onMaintainer, "the Dependabot line reconciles only if a decline reads alike on both callers");
+  assert.match(onRunner, /^Dependabot security updates: unconfirmed\./);
+  assert.equal(onRunner, DEPENDABOT_OUTCOME_LINES.declined, "the published line is the class's own, not one the section builds");
+  assert.notEqual(line({ status: 0, stdout: "", stderr: "" }), onRunner, "an accepted answer is not a decline");
+  assert.notEqual(line({ status: null, stdout: "", stderr: "gh is not installed" }), onRunner, "a caller that never reached the endpoint is not a decline either");
 });
 
 test("a mirrored prefix at another case is resolved through the index and said out loud", () => {
