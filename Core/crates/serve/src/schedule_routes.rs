@@ -303,6 +303,7 @@ fn read_capped(path: &Path) -> Result<Option<String>, String> {
 
 /// Run `f` on a freshly opened board. The store and the trust reads are file
 /// I/O, so the whole build stays off the async workers.
+#[allow(clippy::result_large_err)] // the refusal is a response, not a boxed error
 async fn on_board<T, F>(ctx: Arc<ScheduleContext>, f: F) -> Result<T, Response>
 where
     T: Send + 'static,
