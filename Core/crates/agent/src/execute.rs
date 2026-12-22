@@ -427,11 +427,14 @@ fn run_parallel(
             let ctx = p.ctx;
             let stops = stops.clone();
             thread::spawn(move || {
-                // Held for the execution alone, exactly as Go's `begin` wraps
-                // `executeStoppable`: a call that was gated but never ran is
-                // not in flight.
-                let _in_flight = stops.begin(&p.id);
-                let outcome = match p.tool.execute(&ctx, &p.args) {
+                // One registration window for both dispatch arms: the tool's
+                // own execution, never the output bounding after it (Go: `begin`
+                // inside `executeStoppable`).
+                let output = {
+                    let _in_flight = stops.begin(&p.id);
+                    p.tool.execute(&ctx, &p.args)
+                };
+                let outcome = match output {
                     Ok(output) => {
                         let (body, raw, diff, added, removed) =
                             bound_tool_output(&p.tool, &ctx, &p.args, &output);
