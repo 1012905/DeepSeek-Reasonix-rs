@@ -197,4 +197,3 @@ pub fn git_available() -> bool {
         Err(_) => false,
     }
 }
-

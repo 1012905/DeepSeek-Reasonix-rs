@@ -11,9 +11,9 @@
 //! carried by [`KillOutcome`], never by the wording of a message.
 
 use std::io;
-use std::process::{Child, Command};
 #[cfg(windows)]
 use std::process::Stdio;
+use std::process::{Child, Command};
 
 /// What ending a tree established, as the only layer that can say it says it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -164,7 +164,9 @@ pub fn spawn(command: &mut Command) -> io::Result<Tracked> {
     #[cfg(not(any(windows, unix)))]
     {
         let _ = command;
-        Err(io::Error::other("no process-tree boundary on this platform"))
+        Err(io::Error::other(
+            "no process-tree boundary on this platform",
+        ))
     }
 }
 
@@ -360,7 +362,10 @@ fn sole_thread(pid: u32) -> io::Result<Option<isize>> {
     match more {
         STATUS_NO_MORE_ENTRIES => Ok(Some(first)),
         0 => {
-            unsafe { CloseHandle(second); CloseHandle(first) };
+            unsafe {
+                CloseHandle(second);
+                CloseHandle(first)
+            };
             Err(io::Error::other(SEVERAL_THREADS))
         }
         _ => {
@@ -400,7 +405,9 @@ fn resume_by_snapshot(pid: u32) -> io::Result<()> {
     unsafe { CloseHandle(snapshot) };
     let result = match found {
         1 => resume(threads[0]),
-        0 => Err(io::Error::other("suspended process has no thread to resume")),
+        0 => Err(io::Error::other(
+            "suspended process has no thread to resume",
+        )),
         _ => Err(io::Error::other(SEVERAL_THREADS)),
     };
     for thread in threads.iter().take(found) {
