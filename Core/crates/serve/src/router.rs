@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use reasonix_session::hub::Hub;
-use reasonix_session::model::{HubRefusal, OpenRuntimeRequest, SessionRow};
+use reasonix_session::model::{HubRefusal, OpenRuntimeRequest};
 use serde::Serialize;
 use tower::{Layer, Service};
 
@@ -752,15 +752,28 @@ async fn get_tree(State(state): State<RouterState>) -> Response {
 
 /// Go `s.sessions` (sessions_list.go, routes.go:91) as a per-runtime route
 /// (mounted by `sessions_routes`, never by the hub mux): the runtime's own
-/// workspace names the transcript directory. An empty or unreadable
+/// workspace names the transcript directory, and a cold row feeds the title
+/// machine — Go's `sessionTitleFrom` fill arm. An empty or unreadable
 /// directory answers `[]`, never an error.
-pub(crate) async fn runtime_sessions(State((hub, root)): State<(Arc<Hub>, String)>) -> Response {
+pub(crate) async fn runtime_sessions(
+    State((hub, root, title)): State<(Arc<Hub>, String, Arc<crate::title_machine::TitleMachine>)>,
+) -> Response {
     // The transcript walk is blocking file I/O (docs/kernel-rs/AGENTS.md
     // 10.3) — it does not belong on the async workers.
-    let rows: Vec<SessionRow> =
-        tokio::task::spawn_blocking(move || hub.sessions(std::path::Path::new(&root)))
-            .await
-            .unwrap_or_default();
+    let (rows, owed) = tokio::task::spawn_blocking(move || {
+        let mut owed = Vec::new();
+        let rows = hub.sessions(std::path::Path::new(&root), &mut |miss| {
+            owed.push(miss.clone())
+        });
+        (rows, owed)
+    })
+    .await
+    .unwrap_or_default();
+    // schedule answers the lazy provider build and the queue lock; the rows
+    // were rendered whether or not a title model exists.
+    for miss in owed {
+        title.schedule(miss.dir, miss.name, miss.source, miss.modified_nanos);
+    }
     write_json(&rows)
 }
 
@@ -788,6 +801,7 @@ async fn route_runtime(State(state): State<RouterState>, request: Request) -> Re
         state.config_binding.clone(),
         state.config_path.clone(),
         state.terminals.clone(),
+        state.title.clone(),
     )
     // Go mounts the whole `Server.routes()` under `/rt/{id}`, so a pane's own
     // port reaches the model sources too; the window drives them through
@@ -851,6 +865,7 @@ pub(crate) fn runtime_routes(
     binding: reasonix_config::RootEnv,
     config_path: PathBuf,
     terminals: Arc<crate::terminals::PaneTerminals>,
+    title: Arc<crate::title_machine::TitleMachine>,
 ) -> Router {
     let runtime_id = reasonix_session::model::RuntimeId(runtime.id.clone());
     let ctrl = hub.turn_controller(runtime_id.clone());
@@ -859,7 +874,7 @@ pub(crate) fn runtime_routes(
         .as_ref()
         .and_then(|controller| controller.memory().cloned());
     crate::eventstream::events_routes(bc.clone(), ctrl.clone())
-        .merge(sessions_routes(hub, runtime.root.clone()))
+        .merge(sessions_routes(hub, runtime.root.clone(), title))
         .merge(crate::hook_routes::hook_routes(
             home.clone(),
             runtime.root.clone(),
@@ -928,13 +943,17 @@ pub(crate) fn runtime_routes(
 
 /// Go `s.sessions` (sessions_list.go): the runtime's own workspace names
 /// the transcript directory, unlike the hub-level tree route.
-fn sessions_routes(hub: Arc<Hub>, root: String) -> Router {
+fn sessions_routes(
+    hub: Arc<Hub>,
+    root: String,
+    title: Arc<crate::title_machine::TitleMachine>,
+) -> Router {
     Router::new()
         .route(
             "/sessions",
             get(runtime_sessions).fallback(method_not_allowed_response),
         )
-        .with_state((hub, root))
+        .with_state((hub, root, title))
 }
 
 /// Serves `request` through a runtime's mounted router (Go: rt.handler or
@@ -973,6 +992,7 @@ async fn route_default(State(state): State<RouterState>, request: Request) -> Re
             state.config_binding.clone(),
             state.config_path.clone(),
             state.terminals.clone(),
+            state.title.clone(),
         )
         .merge(crate::window_panes::runtime_window_routes().with_state(state.clone()));
         return serve_mounted(router, request).await;

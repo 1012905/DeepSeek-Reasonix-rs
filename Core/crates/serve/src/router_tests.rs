@@ -368,9 +368,16 @@ async fn runtime_sessions_handler_publishes_foreign_rows() {
     let hub = Arc::new(Hub::new(HubPaths {
         state_root: tmp.path().to_path_buf(),
     }));
+    // A machine with no config behind it: the foreign rows are still
+    // reported as owed, and schedule stops at the missing provider.
+    let machine = Arc::new(crate::title_machine::TitleMachine::new(
+        tmp.path().join("config.json"),
+        reasonix_config::RootEnv::for_home(&tmp.path().to_string_lossy()),
+        None,
+    ));
     let app = Router::new()
         .route("/sessions", get(runtime_sessions))
-        .with_state((hub, workspace.to_string_lossy().into_owned()));
+        .with_state((hub, workspace.to_string_lossy().into_owned(), machine));
 
     let (status, json) = envelope_of(oneshot(app, request_get("/sessions", None)).await).await;
     assert_eq!(status, StatusCode::OK);

@@ -282,22 +282,25 @@ impl TitleCache {
     }
 }
 
-/// The title a row shows: cached/custom title when one answers, else the
-/// preview stands in (Go `sessionTitleFrom` minus the background
-/// generation, which is the title-model machine).
+/// The title a row shows plus what the row still owes: the cached title when
+/// one answers, else the preview stands in and `Some(source)` marks the miss —
+/// Go `sessionTitleFrom`'s `scheduleTitle` arm, which the caller owning the
+/// title machine queues. The read side dials no model, so the decision and
+/// the reporting stay in this one path.
 pub fn session_title(
     titles: &TitleSnapshot,
     name: &str,
     preview: &str,
     modified_nanos: i64,
     custom: &str,
-) -> String {
+) -> (String, Option<String>) {
     let source = title_source(preview);
     let cached = titles.display(name, &source, modified_nanos, custom);
     if !cached.is_empty() {
-        return cached;
+        return (cached, None);
     }
-    preview_title(&source)
+    let owed = (!source.is_empty()).then(|| source.clone());
+    (preview_title(&source), owed)
 }
 
 /// Go `titleSource`: the first message, minus paste display chrome.

@@ -190,6 +190,8 @@ impl ProviderStream for Items {
 /// the transcript and the sidecar live in.
 struct Surface {
     router: axum::Router,
+    hub: Arc<Hub>,
+    workspace: String,
     state_root: PathBuf,
     dir: PathBuf,
     transcript: PathBuf,
@@ -309,7 +311,7 @@ fn surface(name: &str, answers: Vec<Answer>, budget: Duration) -> Surface {
         "the fixture must be one the hub actually lists"
     );
     let router = build_router(
-        hub,
+        hub.clone(),
         RouterConfig {
             token: "tkn".to_owned(),
             origin: String::new(),
@@ -321,6 +323,8 @@ fn surface(name: &str, answers: Vec<Answer>, budget: Duration) -> Surface {
     );
     Surface {
         router,
+        hub,
+        workspace,
         state_root,
         dir,
         transcript,
@@ -837,4 +841,95 @@ async fn an_unresolvable_title_model_leaves_the_rest_of_the_tree_serving() {
         .unwrap();
     let response = fix.router.clone().oneshot(request).await.expect("call");
     assert_eq!(response.status(), StatusCode::OK);
+}
+
+async fn get(fix: &Surface, path: &str) -> (StatusCode, serde_json::Value) {
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri(path)
+        .header(
+            axum::http::header::COOKIE,
+            format!("{}=tkn", reasonix_serve::gate::TOKEN_COOKIE),
+        )
+        .body(Body::empty())
+        .unwrap();
+    let response = fix.router.clone().oneshot(request).await.expect("call");
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
+    )
+}
+
+/// The list fill arm (Go `sessions_list.go:58` → `sessionTitleFrom` →
+/// `scheduleTitle`): a cold row renders on the preview, the machine asks the
+/// model exactly once, and the sidecar ends up with the generated title. The
+/// warm reload costs no call, and `/tree` (Go's `projectPage`) never feeds.
+#[tokio::test]
+async fn the_sessions_list_feeds_the_filler() {
+    let fix = surface(
+        ".auto-name-listfill",
+        vec![Answer::Title(vec!["Fix the login loop".into()])],
+        Duration::from_secs(5),
+    );
+    struct Pane(PathBuf, String);
+    impl reasonix_session::controller::Controller for Pane {
+        fn session_path(&self) -> String {
+            self.0.to_string_lossy().into_owned()
+        }
+        fn session_dir(&self) -> String {
+            self.0
+                .parent()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        }
+        fn workspace_root(&self) -> String {
+            self.1.clone()
+        }
+    }
+    fix.hub.adopt(
+        reasonix_session::model::RuntimeId("r1".to_owned()),
+        Arc::new(Pane(fix.transcript.clone(), fix.workspace.clone())),
+        None,
+    );
+
+    let (status, _) = get(&fix, "/tree").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        asks(&fix).is_empty(),
+        "a tree render queued a generation Go's project page never queues"
+    );
+
+    let (status, json) = get(&fix, "/rt/r1/sessions").await;
+    assert_eq!(status, StatusCode::OK);
+    let rows = json.as_array().expect("session rows");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0]["title"], "Debug the login loop",
+        "the row answered the model's answer instead of the preview stand-in"
+    );
+
+    let key = "20261117-120000.000000000-title.jsonl";
+    let named = titles_within(&fix).await;
+    let sent = asks(&fix);
+    assert_eq!(sent.len(), 1, "the cold row did not cost exactly one call");
+    assert_eq!(sent[0].user, "Debug the login loop");
+    assert_eq!(sent[0].max_tokens, 60);
+    assert_eq!(named[key]["title"], "Fix the login loop");
+    assert!(
+        named[key].get("explicit").is_none(),
+        "a filler title was stored as if the user had named it"
+    );
+
+    // Warm: the sidecar answers the next list, and nothing re-asks.
+    let (status, json) = get(&fix, "/rt/r1/sessions").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        json.as_array().expect("rows")[0]["title"],
+        "Fix the login loop"
+    );
+    assert_eq!(asks(&fix).len(), 1, "a warm row re-fed the filler");
 }
