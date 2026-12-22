@@ -159,15 +159,18 @@ crate in this workspace — ADR 0001 key choice 8 states it for the crate.
 
 - `ssh2` 0.9.7, through `libssh2-sys` 0.3.4: that crate build-depends on
   `cc`, `pkg-config`, `semver` and `vcpkg` (the msvc target), and links
-  `libz-sys` and `openssl-sys` (unix, and a feature on windows). That is
-  the C-toolchain ground ADR 0006 turned `aws-lc-sys` down for
+  `libz-sys` on every target plus `openssl-sys` (unix, and an optional
+  feature on windows). That is the C-toolchain ground ADR 0006 turned
+  `aws-lc-sys` down for
   (`docs/adr/0006-ssh-client-dependency.md:88-90,155-158`), on the six
   triples `deny.toml:5-12` scans.
-- `openssh-sftp-client` 0.15.12 (MIT, pure Rust, no russh coupling):
-  viable, and the fallback if `dashmap` or `jiff` are refused on graph
-  grounds. It takes `openssh` 0.11 as a required dependency, so it is
-  built around spawning `openssh-sftp-server` rather than requesting the
-  subsystem — the one thing this arm must do.
+- `openssh-sftp-client` 0.15.12 (MIT, no build script, no russh coupling):
+  the fallback if `dashmap` or `jiff` are refused on graph grounds. Its
+  `openssh` 0.11 coupling is an optional feature, not a required dependency,
+  but that feature is the crate's session spine, and `openssh` wraps the
+  local `ssh` binary — unix-only, control-master bound, key-auth only. A
+  second transport beside russh and a binary this kernel does not exec is an
+  architectural cost, not a graph-size one.
 - Hand-rolling the v3 codec in `reasonix-remote`: zero new crates, and
   russh already gives the channel. Rejected on cost — russh-sftp's own
   client plus protocol codec is 4 223 of its 5 681 source lines — and on
