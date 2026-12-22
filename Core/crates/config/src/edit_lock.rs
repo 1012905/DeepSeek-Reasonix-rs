@@ -10,6 +10,8 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
+use crate::roots::{RootEnv, RootId};
+
 /// How long a config edit waits for the lock.
 pub const CONFIG_EDIT_LOCK_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -344,6 +346,29 @@ pub fn current_uid() -> Option<u32> {
 #[cfg(not(unix))]
 pub fn current_uid() -> Option<u32> {
     None
+}
+
+/// Takes a user config file's edit lock through the binding that resolved it.
+///
+/// The identity, registry, and timeout one config edit always uses, so a caller
+/// needs only the path (Go: `lockUserConfigEdits`).
+pub fn lock_file_edit(binding: &RootEnv, path: &Path) -> Result<ConfigEditLocks, EditLockError> {
+    let uid = current_uid().map(|value| value.to_string());
+    let home = binding.dir(RootId::Home);
+    let isolated = binding.pinned_home_dir();
+    let identity = config_edit_lock_identity(uid.as_deref(), None, Some(&home.to_string_lossy()))?;
+    let registry = config_edit_lock_registry_dir(
+        &identity,
+        (!home.as_os_str().is_empty()).then_some(home.as_path()),
+        (!isolated.as_os_str().is_empty()).then_some(isolated.as_path()),
+        path,
+    )?;
+    lock_config_files_edits(
+        &[path.to_path_buf()],
+        &registry,
+        CONFIG_EDIT_LOCK_TIMEOUT,
+        current_uid(),
+    )
 }
 
 #[cfg(test)]

@@ -148,6 +148,6 @@ pub fn foreign_entries(root: RootId, names: &[String]) -> Vec<String> {
 }
 
 /// The instant a claim is written, in the shape the reference emits.
-fn now() -> String {
+pub(crate) fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
 }
