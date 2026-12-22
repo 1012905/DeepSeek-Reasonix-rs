@@ -66,7 +66,11 @@ pub mod updater;
 pub mod usage;
 pub mod window_panes;
 pub mod wirelog;
+pub(crate) mod workspace_files;
+pub(crate) mod workspace_image;
 pub mod workspace_list;
+pub(crate) mod workspace_listing;
+pub(crate) mod workspace_preview;
 pub mod workspace_roots;
 
 // Host wiring surface (docs/contract.md S3): the calls a host needs to open

@@ -19,11 +19,12 @@ use tower::{Layer, Service};
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{Path, Request, State};
-use axum::http::header::CONTENT_TYPE;
-use axum::http::{HeaderValue, Method, StatusCode};
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post};
+use sha2::Digest as _;
 
 use crate::auth::{
     AuthGate, HostGated, csrf_guard_middleware, host_guard_middleware, mutation_gate_middleware,
@@ -604,6 +605,39 @@ pub(crate) fn write_json<T: Serialize + ?Sized>(value: &T) -> Response {
     response
 }
 
+/// Go `writeJSONCached` (`serve.go:567-585`): a strong ETag over the encoded body,
+/// a bare `304` when the client's `If-None-Match` matches, and
+/// `private, max-age=0, must-revalidate` so the value is revalidated and never
+/// served stale. One path for every cached read model.
+pub(crate) fn write_json_cached<T: Serialize + ?Sized>(headers: &HeaderMap, value: &T) -> Response {
+    let Ok(body) = serde_json::to_vec(value) else {
+        tracing::warn!("serve: writeJSONCached encode failed");
+        return refuse_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &Reason::new("internal.failed", "something went wrong on this side"),
+        );
+    };
+    let etag = format!("\"{:x}\"", sha2::Sha256::digest(&body));
+    if headers.get(IF_NONE_MATCH).and_then(|v| v.to_str().ok()) == Some(etag.as_str()) {
+        // The match answers bare: no ETag, no Cache-Control, no body.
+        let mut response = Response::new(Body::empty());
+        *response.status_mut() = StatusCode::NOT_MODIFIED;
+        return response;
+    }
+    let mut response = Response::new(Body::from(bytes::Bytes::from(body)));
+    let head = response.headers_mut();
+    head.insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static("application/json; charset=utf-8"),
+    );
+    head.insert(ETAG, HeaderValue::from_str(&etag).expect("hex etag"));
+    head.insert(
+        CACHE_CONTROL,
+        HeaderValue::from_static("private, max-age=0, must-revalidate"),
+    );
+    response
+}
+
 /// The one query key a GET reads, taken off the raw string so a malformed query
 /// answers the handler's typed refusal rather than an extractor rejection.
 pub(crate) fn query_value(raw: Option<&str>, key: &str) -> String {
@@ -802,6 +836,8 @@ async fn route_runtime(State(state): State<RouterState>, request: Request) -> Re
         state.config_path.clone(),
         state.terminals.clone(),
         state.title.clone(),
+        state.grants,
+        state.workspaces.clone(),
     )
     // Go mounts the whole `Server.routes()` under `/rt/{id}`, so a pane's own
     // port reaches the model sources too; the window drives them through
@@ -866,6 +902,8 @@ pub(crate) fn runtime_routes(
     config_path: PathBuf,
     terminals: Arc<crate::terminals::PaneTerminals>,
     title: Arc<crate::title_machine::TitleMachine>,
+    grants: crate::host_grants::HostGrants,
+    workspaces: WorkspaceListContext,
 ) -> Router {
     let runtime_id = reasonix_session::model::RuntimeId(runtime.id.clone());
     let ctrl = hub.turn_controller(runtime_id.clone());
@@ -873,6 +911,18 @@ pub(crate) fn runtime_routes(
     let memory = ctrl
         .as_ref()
         .and_then(|controller| controller.memory().cloned());
+    // One target for the whole file surface: the same folder, the same grant
+    // record, and the same list of remembered projects the pane's other routes
+    // read, so the read, the save, the preview and the image cannot disagree
+    // about which workspace is theirs.
+    let files_target = crate::workspace_files::FilesTarget {
+        home: home.clone(),
+        binding: binding.clone(),
+        root: runtime.root.clone(),
+        ctrl: ctrl.clone(),
+        grants,
+        workspaces,
+    };
     crate::eventstream::events_routes(bc.clone(), ctrl.clone())
         .merge(sessions_routes(hub, runtime.root.clone(), title))
         .merge(crate::hook_routes::hook_routes(
@@ -888,6 +938,17 @@ pub(crate) fn runtime_routes(
             runtime.root.clone(),
             ctrl.clone(),
         ))
+        // The workspace file surface (routes.go:111, :117-121): the project list
+        // and the explorer's read, save, preview pair and image route. Each reads
+        // this runtime's own folder, so a pane's prefix never decides another
+        // runtime's files.
+        .merge(crate::workspace_files::workspace_file_routes(
+            files_target.clone(),
+        ))
+        .merge(crate::workspace_preview::preview_routes(
+            files_target.clone(),
+        ))
+        .merge(crate::workspace_image::image_routes(files_target))
         .merge(crate::memory::memory_routes(
             memory,
             config_path.clone(),
@@ -993,6 +1054,8 @@ async fn route_default(State(state): State<RouterState>, request: Request) -> Re
             state.config_path.clone(),
             state.terminals.clone(),
             state.title.clone(),
+            state.grants,
+            state.workspaces.clone(),
         )
         .merge(crate::window_panes::runtime_window_routes().with_state(state.clone()));
         return serve_mounted(router, request).await;

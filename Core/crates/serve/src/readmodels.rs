@@ -18,8 +18,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::State;
-use axum::http::header::{CONTENT_TYPE, ETAG, IF_NONE_MATCH};
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
 use serde::Deserialize;
@@ -30,9 +29,9 @@ use reasonix_config::RootEnv;
 use reasonix_session::controller::{BroadcasterHandle, Controller};
 use reasonix_session::execution::ExecutionGraphSnapshot;
 use reasonix_session::turns::TurnController;
-use sha2::Digest as _;
 
 use crate::refuse::{self, Reason};
+use crate::router::write_json_cached;
 
 /// The controller, its fan-out handle, and the config file `/context/window`
 /// writes with the profile owning it — the shared save path reads the write's
@@ -366,42 +365,6 @@ async fn runtime_adjudications(
             .collect(),
     };
     write_json_cached(&headers, &view)
-}
-
-/// Go `writeJSONCached`: a strong ETag over the encoded body, `304` when the
-/// client's `If-None-Match` matches, and `private, max-age=0, must-revalidate`
-/// so the value is revalidated, never served stale.
-fn write_json_cached<T: serde::Serialize>(headers: &HeaderMap, value: &T) -> Response {
-    let Ok(body) = serde_json::to_vec(value) else {
-        return refuse::refuse_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &Reason::new("internal.failed", "something went wrong on this side"),
-        );
-    };
-    let etag = format!("\"{:x}\"", sha2::Sha256::digest(&body));
-    if headers
-        .get(IF_NONE_MATCH)
-        .and_then(|value| value.to_str().ok())
-        == Some(etag.as_str())
-    {
-        // Go `writeJSONCached` answers the match with a bare 304: no ETag,
-        // no Cache-Control, no body.
-        let mut response = Response::new(axum::body::Body::empty());
-        *response.status_mut() = StatusCode::NOT_MODIFIED;
-        return response;
-    }
-    let mut response = Response::new(axum::body::Body::from(body));
-    let head = response.headers_mut();
-    head.insert(
-        CONTENT_TYPE,
-        HeaderValue::from_static("application/json; charset=utf-8"),
-    );
-    head.insert(ETAG, HeaderValue::from_str(&etag).expect("hex etag"));
-    head.insert(
-        axum::http::header::CACHE_CONTROL,
-        HeaderValue::from_static("private, max-age=0, must-revalidate"),
-    );
-    response
 }
 
 #[cfg(test)]

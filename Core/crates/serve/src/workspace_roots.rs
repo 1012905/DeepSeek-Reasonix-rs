@@ -241,7 +241,7 @@ fn resolved_or_self(path: &str) -> String {
 
 /// Go `WorkspaceRoots` keeps only the absolute entries (control
 /// workspace_roots.go:40-44).
-fn absolute_entries(allow_write: &[String]) -> Vec<String> {
+pub(crate) fn absolute_entries(allow_write: &[String]) -> Vec<String> {
     allow_write
         .iter()
         .filter(|entry| Path::new(entry).is_absolute())

@@ -462,6 +462,32 @@ fn safe_path_rejects_windows_non_local_components() {
 
 #[cfg(windows)]
 #[test]
+fn local_name_refuses_the_names_the_seam_refuses() {
+    for path in [
+        "a:b",
+        "dir/a:b.txt",
+        "dir/CON",
+        "dir/COM1.log",
+        "dir/CONIN$",
+    ] {
+        assert!(!local_name(Path::new(path)), "{path}");
+    }
+    for path in ["normal.txt", "COM10", "CONSOLE", "."] {
+        assert!(local_name(Path::new(path)), "{path}");
+    }
+}
+
+#[cfg(not(windows))]
+#[test]
+fn local_name_takes_every_name_a_unix_root_can_hold() {
+    // Go's `IsLocal` has no name arms off Windows: `:` and `CON` are ordinary.
+    for path in ["a:b", "dir/CON", "normal.txt", "."] {
+        assert!(local_name(Path::new(path)), "{path}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
 fn safe_path_conservatively_rejects_extension_bearing_device_names() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("workspace");

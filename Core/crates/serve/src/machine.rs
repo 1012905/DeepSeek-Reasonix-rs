@@ -128,6 +128,8 @@ fn machine_mux(state: &RouterState, runtime: Option<&RuntimeSummary>) -> Router 
                 state.config_path.clone(),
                 state.terminals.clone(),
                 state.title.clone(),
+                state.grants,
+                state.workspaces.clone(),
             ))
             // The trace-export and mods panes ride the runtime mux
             // (routes.go:61, :96), so the machine face answers them through

@@ -120,18 +120,13 @@
     "/workspace/branch/switch",
     "/workspace/branches",
     "/workspace/editor",
-    "/workspace/file",
-    "/workspace/files",
     "/workspace/git",
     "/workspace/git/log",
     "/workspace/open-document",
     "/workspace/prepare",
     "/workspace/prepare/:param",
     "/workspace/prepare/:param/cancel",
-    "/workspace/preview/content",
-    "/workspace/preview/info",
-    "/workspace/worktree-sources",
-    "/workspaces"
+    "/workspace/worktree-sources"
   ],
   "non_kernel": [
     "/remote/relay",
