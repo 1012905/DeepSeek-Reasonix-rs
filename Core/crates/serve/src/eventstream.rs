@@ -65,15 +65,23 @@ pub fn frame_bytes(seq: i64, data: &[u8]) -> Bytes {
     Bytes::from(buf)
 }
 
+/// The unnumbered watermark frame (Go `watermarkTo`): states where the
+/// stream stands so a client can resume or attach against a real position.
+pub fn watermark_bytes(watermark: i64) -> Bytes {
+    let mut buf = Vec::with_capacity(64);
+    buf.extend_from_slice(b"data: {\"kind\":\"stream_watermark\",\"seq\":");
+    buf.extend_from_slice(watermark.to_string().as_bytes());
+    buf.extend_from_slice(b"}\n\n");
+    Bytes::from(buf)
+}
+
 /// The keepalive: a comment plus a real frame (a comment never reaches
 /// onmessage; the watermark is how a client learns of a lost last frame
 /// within one interval). Go writes the two and flushes once — one write here.
 pub fn keepalive_bytes(watermark: i64) -> Bytes {
     let mut buf = Vec::with_capacity(96);
     buf.extend_from_slice(b": ping\n\n");
-    buf.extend_from_slice(b"data: {\"kind\":\"stream_watermark\",\"seq\":");
-    buf.extend_from_slice(watermark.to_string().as_bytes());
-    buf.extend_from_slice(b"}\n\n");
+    buf.extend_from_slice(&watermark_bytes(watermark));
     Bytes::from(buf)
 }
 
@@ -189,15 +197,69 @@ async fn events_handler(
     stream_response(subscription, bc, pending)
 }
 
+/// The hub-level tree stream (Go `treeEvents`, hub_sync.go:37): the fan-out
+/// every tree write publishes into (Go `Hub.changes`), opened with the
+/// watermark frame that states where this client starts.
+pub(crate) fn tree_events_routes() -> Router<crate::router::RouterState> {
+    Router::new().route(
+        "/tree/events",
+        get(tree_events_handler).fallback(wrong_method),
+    )
+}
+
+async fn tree_events_handler(
+    State(state): State<crate::router::RouterState>,
+    request: axum::extract::Request<Body>,
+) -> Response {
+    let after = last_event_id(request.headers(), request.uri());
+    let subscription = state.tree_changes.subscribe(SubscriptionMode::From(after));
+    // Go reads the position right after SubscribeFrom (hub_sync.go:39-40).
+    let mark = state.tree_changes.watermark();
+    tree_stream_response(subscription, state.tree_changes, mark)
+}
+
+fn tree_stream_response(
+    subscription: Subscription,
+    bc: Arc<crate::broadcaster::Broadcaster>,
+    mark: i64,
+) -> Response {
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, Infallible>>(16);
+    tokio::spawn(async move {
+        let mut subscription = subscription;
+        if tx.send(Ok(Bytes::from_static(CONNECTED))).await.is_err() {
+            return;
+        }
+        // Go queues the watermark behind the resume backlog (watermarkTo
+        // runs after SubscribeFrom returned), so a replaying client reads
+        // what it missed first and then the position frame. The drain ends
+        // at the first gap in the queue; only a write published while this
+        // stream was still opening can land ahead of the watermark, which
+        // Go's own subscribe-to-watermark window allows too.
+        while let Ok(Some(frame)) = tokio::time::timeout(Duration::ZERO, subscription.recv()).await
+        {
+            if tx
+                .send(Ok(frame_bytes(frame.seq, &frame.data)))
+                .await
+                .is_err()
+            {
+                return;
+            }
+        }
+        if tx.send(Ok(watermark_bytes(mark))).await.is_err() {
+            return;
+        }
+        sse_pump(subscription, bc, tx).await;
+    });
+    sse_response(rx)
+}
+
 fn stream_response(
     subscription: Subscription,
     bc: Arc<dyn BroadcasterHandle>,
     pending: reasonix_agent::approval::PendingPrompts,
 ) -> Response {
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, Infallible>>(16);
-    let watermark_source = bc.clone();
     tokio::spawn(async move {
-        let mut subscription = subscription;
         if tx.send(Ok(Bytes::from_static(CONNECTED))).await.is_err() {
             return;
         }
@@ -211,28 +273,42 @@ fn stream_response(
                 return;
             }
         }
-        let mut deadline = tokio::time::Instant::now() + SSE_KEEPALIVE_INTERVAL;
-        loop {
-            tokio::select! {
-                frame = subscription.recv() => match frame {
-                    None => break,
-                    Some(f) => {
-                        if tx.send(Ok(frame_bytes(f.seq, &f.data))).await.is_err() {
-                            break;
-                        }
-                    }
-                },
-                _ = tokio::time::sleep_until(deadline) => {
-                    deadline = tokio::time::Instant::now() + SSE_KEEPALIVE_INTERVAL;
-                    let mark = watermark_source.watermark();
-                    if tx.send(Ok(keepalive_bytes(mark))).await.is_err() {
+        sse_pump(subscription, bc, tx).await;
+    });
+    sse_response(rx)
+}
+
+/// The shared pump: numbered frames as they arrive, keepalive plus watermark
+/// every 15 seconds, ended by client disconnect or a closed fan-out.
+async fn sse_pump(
+    mut subscription: Subscription,
+    watermark_source: Arc<dyn BroadcasterHandle>,
+    tx: tokio::sync::mpsc::Sender<Result<Bytes, Infallible>>,
+) {
+    let mut deadline = tokio::time::Instant::now() + SSE_KEEPALIVE_INTERVAL;
+    loop {
+        tokio::select! {
+            frame = subscription.recv() => match frame {
+                None => break,
+                Some(f) => {
+                    if tx.send(Ok(frame_bytes(f.seq, &f.data))).await.is_err() {
                         break;
                     }
                 }
-                _ = tx.closed() => break,
+            },
+            _ = tokio::time::sleep_until(deadline) => {
+                deadline = tokio::time::Instant::now() + SSE_KEEPALIVE_INTERVAL;
+                let mark = watermark_source.watermark();
+                if tx.send(Ok(keepalive_bytes(mark))).await.is_err() {
+                    break;
+                }
             }
+            _ = tx.closed() => break,
         }
-    });
+    }
+}
+
+fn sse_response(rx: tokio::sync::mpsc::Receiver<Result<Bytes, Infallible>>) -> Response {
     let mut response = Response::new(Body::from_stream(
         tokio_stream::wrappers::ReceiverStream::new(rx),
     ));
@@ -720,6 +796,49 @@ mod tests {
             .await
             .unwrap();
         assert!(String::from_utf8_lossy(&body).contains("\"frames\":[]"));
+    }
+
+    // Ported: hub_sync.go treeEvents — connected, then the position frame the
+    // subscribe read answered, then numbered frames from the changes fan-out.
+    #[tokio::test]
+    async fn the_tree_stream_opens_with_connected_then_the_position() {
+        let b = Arc::new(Broadcaster::new());
+        b.emit(tool_result("t1"));
+        let after = 0;
+        let response = tree_stream_response(
+            b.subscribe(SubscriptionMode::From(after)),
+            b.clone(),
+            b.watermark(),
+        );
+        assert_eq!(response.status(), axum::http::StatusCode::OK);
+        let mut stream = response.into_body().into_data_stream();
+        let first = tokio::time::timeout(Duration::from_secs(2), stream.next())
+            .await
+            .expect("connect frame timed out")
+            .expect("stream ended early")
+            .expect("frame bytes");
+        assert_eq!(first, Bytes::from_static(b": connected\n\n"));
+        let mark = tokio::time::timeout(Duration::from_secs(2), stream.next())
+            .await
+            .expect("watermark timed out")
+            .expect("stream ended early")
+            .expect("frame bytes");
+        assert_eq!(
+            mark.as_ref(),
+            &b"data: {\"kind\":\"stream_watermark\",\"seq\":1}\n\n"[..]
+        );
+        b.emit(Event {
+            kind: "notice".to_owned(),
+            code: reasonix_contract::eventwire::notice::code::SESSION_TREE_CHANGED.to_owned(),
+            ..Event::default()
+        });
+        let frame = tokio::time::timeout(Duration::from_secs(2), stream.next())
+            .await
+            .expect("notice timed out")
+            .expect("stream ended early")
+            .expect("frame bytes");
+        assert!(frame.starts_with(b"id: 2\ndata: "), "{frame:?}");
+        assert!(String::from_utf8_lossy(&frame).contains("session_tree_changed"));
     }
 
     /// Drives a router to one response (tower's ServiceExt::oneshot, a

@@ -18,17 +18,27 @@ use sha2::{Digest, Sha256};
 /// The per-project title cache file (Go `titlecache.go`).
 const TITLES_FILE: &str = ".session-titles.json";
 
-/// One entry of the generated-title sidecar (Go `titleEntry`).
-#[derive(Debug, Clone, Default, serde::Deserialize)]
+/// One entry of the generated-title sidecar (Go `titleEntry`). The field
+/// order and the two omissions are Go's `json.Marshal` shape, so a sidecar a
+/// Go tree wrote still reads back and a Rust write still reads there.
+#[derive(Debug, Clone, Default, serde::Deserialize, serde::Serialize)]
 pub(crate) struct TitleEntry {
     #[serde(default)]
     title: String,
     #[serde(default)]
     r#mod: i64,
-    #[serde(default, rename = "source_hash")]
+    #[serde(
+        default,
+        rename = "source_hash",
+        skip_serializing_if = "String::is_empty"
+    )]
     source_hash: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_false")]
     explicit: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// One directory's title sidecar, loaded once per listing (Go
@@ -62,6 +72,32 @@ impl TitleSnapshot {
             return entry.title.clone();
         }
         String::new()
+    }
+}
+
+/// The title write refused (Go `codeSessionTitleSaveFailed`): the sidecar
+/// or the branch meta would not take the title. One caller action, one
+/// code — the detail is for the operator.
+#[derive(Debug)]
+pub struct TitleSaveError(String);
+
+impl std::fmt::Display for TitleSaveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for TitleSaveError {}
+
+impl From<reasonix_state::sessionstore::branch::BranchMetaError> for TitleSaveError {
+    fn from(err: reasonix_state::sessionstore::branch::BranchMetaError) -> Self {
+        Self(err.to_string())
+    }
+}
+
+impl From<std::io::Error> for TitleSaveError {
+    fn from(err: std::io::Error) -> Self {
+        Self(err.to_string())
     }
 }
 
@@ -99,6 +135,89 @@ impl TitleCache {
     pub fn display(&self, name: &str, source: &str, modified_nanos: i64, custom: &str) -> String {
         self.snapshot()
             .display(name, source, modified_nanos, custom)
+    }
+
+    /// Go `titlecache.putExplicit`: the title a person typed outranks every
+    /// generated one until cleared. The sidecar entry and the branch meta's
+    /// custom title move together, under the metadata lock.
+    pub fn put_explicit(&self, name: &str, title: &str) -> Result<(), TitleSaveError> {
+        let mut entries = self.load();
+        entries.insert(
+            name.to_owned(),
+            TitleEntry {
+                title: title.to_owned(),
+                explicit: true,
+                ..TitleEntry::default()
+            },
+        );
+        self.write_entries(entries, name, title)
+    }
+
+    /// Go `titlecache.clearExplicit`: the sidecar entry goes only when it
+    /// was explicit, and the branch meta's custom title clears either way —
+    /// the preview answers again on the next read.
+    pub fn clear_explicit(&self, name: &str) -> Result<(), TitleSaveError> {
+        let mut entries = self.load();
+        if entries.get(name).is_some_and(|entry| entry.explicit) {
+            entries.remove(name);
+        }
+        self.write_entries(entries, name, "")
+    }
+
+    /// Go `titlecache.store` beside `writeSessionTitle`: the map is
+    /// rewritten whole — keys sorted the way Go's `json.Marshal` sorts a
+    /// map — then the meta and the sidecar move under one metadata lock.
+    fn write_entries(
+        &self,
+        entries: HashMap<String, TitleEntry>,
+        name: &str,
+        title: &str,
+    ) -> Result<(), TitleSaveError> {
+        let sorted: std::collections::BTreeMap<&String, &TitleEntry> = entries.iter().collect();
+        let data = serde_json::to_vec(&sorted).map_err(|err| TitleSaveError(err.to_string()))?;
+        self.write_session_title(name, title, data)
+    }
+
+    /// Go `writeSessionTitle` (titlecache.go:167): hold the metadata lock
+    /// through both writes and rollback, so a failed cache write cannot undo
+    /// metadata another writer saved.
+    fn write_session_title(
+        &self,
+        name: &str,
+        title: &str,
+        data: Vec<u8>,
+    ) -> Result<(), TitleSaveError> {
+        use reasonix_state::sessionstore::branch::{
+            load_branch_meta, lock_session_meta_path, save_branch_meta_preserve_updated_locked,
+        };
+        let session_path = self.dir.join(name);
+        let _lock = lock_session_meta_path(&session_path)?;
+        let meta_path = reasonix_state::store::naming::session_meta(&session_path);
+        let original = std::fs::read(&meta_path).ok();
+        let mut meta = load_branch_meta(&session_path)?.unwrap_or_default();
+        meta.custom_title = title.to_owned();
+        save_branch_meta_preserve_updated_locked(&session_path, &mut meta)?;
+        if let Err(err) =
+            reasonix_core::fileutil::atomic_write_file(&self.dir.join(TITLES_FILE), &data, 0o644)
+        {
+            let rollback = match original {
+                Some(bytes) => {
+                    reasonix_core::fileutil::atomic_write_file(&meta_path, &bytes, 0o600)
+                }
+                None => std::fs::remove_file(&meta_path).or_else(|e| {
+                    if e.kind() == std::io::ErrorKind::NotFound {
+                        Ok(())
+                    } else {
+                        Err(e)
+                    }
+                }),
+            };
+            return Err(TitleSaveError(match rollback {
+                Ok(()) => err.to_string(),
+                Err(rollback_err) => format!("{err}; meta rollback also failed: {rollback_err}"),
+            }));
+        }
+        Ok(())
     }
 }
 

@@ -69,9 +69,10 @@ fn go_dir(path: &Path) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// Go serve `compareSessions`: hand-placed rows first by the rank the
-/// person gave them, then never-placed rows newest activity first, paths
-/// tie-breaking byte-wise.
+/// Go serve `compareSessions`: the rows never placed by hand first, newest
+/// activity first, so a new conversation lands on top as it always has; then
+/// the placed ones by the rank the person gave them, paths tie-breaking
+/// byte-wise.
 pub fn compare_sessions(a: &SessionInfo, b: &SessionInfo) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     match (a.manual_rank == 0.0, b.manual_rank == 0.0) {
@@ -92,6 +93,76 @@ pub fn compare_sessions(a: &SessionInfo, b: &SessionInfo) -> std::cmp::Ordering 
         }
     }
     a.path.as_bytes().cmp(b.path.as_bytes())
+}
+
+/// Go serve `session_order.go`: the room one step of hand-ordering works
+/// with, and the gap a midpoint needs before the whole group renumbers.
+const RANK_STEP: f64 = 1024.0;
+const RANK_GAP: f64 = 1e-3;
+
+/// Go serve `session_order.go::rankUpdatesForStep`: move `path` one place up
+/// (`-1`) or down (`1`) among the conversations in the same archived state,
+/// answering the (path, rank) writes that change. While every neighbour is
+/// placed and there is room, only the moved one changes; otherwise the whole
+/// group is numbered in its new order. `None` is nothing to move.
+pub fn rank_updates_for_step(
+    order: &[SessionInfo],
+    path: &str,
+    direction: i64,
+) -> Option<Vec<(String, f64)>> {
+    let at = order.iter().position(|s| s.path == path)?;
+    if direction != -1 && direction != 1 {
+        return None;
+    }
+    let group: Vec<&SessionInfo> = order
+        .iter()
+        .filter(|s| s.archived == order[at].archived)
+        .collect();
+    let from = group.iter().position(|s| s.path == path)?;
+    let to = from as i64 + direction;
+    if to < 0 || to as usize >= group.len() {
+        return None;
+    }
+    let to = to as usize;
+    let mut group: Vec<SessionInfo> = group.into_iter().cloned().collect();
+    let moved = group.remove(from);
+    group.insert(to, moved);
+    if let Some(rank) = midpoint_rank(&group, to) {
+        return Some(vec![rank]);
+    }
+    Some(
+        group
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| {
+                let rank = (i + 1) as f64 * RANK_STEP;
+                (rank != s.manual_rank).then(|| (s.path.clone(), rank))
+            })
+            .collect(),
+    )
+}
+
+/// Go serve `session_order.go::midpointRank`: rank `group[at]` between its
+/// neighbours when all of the group is placed and the gap is wide enough.
+fn midpoint_rank(group: &[SessionInfo], at: usize) -> Option<(String, f64)> {
+    if group.iter().any(|s| s.manual_rank == 0.0) {
+        return None;
+    }
+    let rank = if at == 0 {
+        group[1].manual_rank / 2.0
+    } else if at == group.len() - 1 {
+        group[at - 1].manual_rank + RANK_STEP
+    } else {
+        let (lo, hi) = (group[at - 1].manual_rank, group[at + 1].manual_rank);
+        if hi - lo < RANK_GAP * 2.0 {
+            return None;
+        }
+        (lo + hi) / 2.0
+    };
+    if rank < RANK_GAP {
+        return None;
+    }
+    Some((group[at].path.clone(), rank))
 }
 
 /// The `GET /sessions` body for one transcript directory

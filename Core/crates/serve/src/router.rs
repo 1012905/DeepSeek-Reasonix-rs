@@ -143,6 +143,9 @@ pub(crate) struct RouterState {
     /// The pane terminals: one manager per local runtime, torn down with the
     /// pane (Go `Server.terminals`).
     pub(crate) terminals: Arc<crate::terminals::PaneTerminals>,
+    /// The hub's own changes fan-out (Go `Hub.changes`): the stream `/tree/
+    /// events` subscribes to, and the sink every tree write's notice lands in.
+    pub(crate) tree_changes: Arc<crate::broadcaster::Broadcaster>,
 }
 
 /// One wire log per open runtime (Go `Server.wire`): the writer remembers what
@@ -247,11 +250,28 @@ pub(crate) fn build_router_with_auth(
         .usage
         .clone()
         .unwrap_or_else(|| Arc::new(crate::usage::UsageSource::from_binding(&binding)));
+    // Go `Hub.changes` (hub.go:84, :222): the hub-level fan-out every tree
+    // write publishes into and /tree/events streams from. The configured
+    // observer rides along (Go's treeChanged is the only trigger; a test's
+    // observer is an extra listener, never a replacement).
+    let tree_changes = Arc::new(crate::broadcaster::Broadcaster::new());
+    let tree_emit = tree_changes.clone();
+    let user_observer = cfg.on_tree_changed.clone();
+    let on_tree_changed: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+        tree_emit.emit(reasonix_contract::eventwire::event::Event {
+            kind: "notice".to_owned(),
+            code: reasonix_contract::eventwire::notice::code::SESSION_TREE_CHANGED.to_owned(),
+            ..Default::default()
+        });
+        if let Some(observer) = &user_observer {
+            observer();
+        }
+    });
     let state = RouterState {
         hub,
         auth: auth.clone(),
         page: cfg.page_dir.clone(),
-        on_tree_changed: cfg.on_tree_changed.clone(),
+        on_tree_changed: Some(on_tree_changed),
         wire_logs: Arc::new(WireLogs::default()),
         workspaces,
         updater: cfg.updater.clone(),
@@ -268,6 +288,7 @@ pub(crate) fn build_router_with_auth(
         terminals: Arc::new(crate::terminals::PaneTerminals::new(
             cfg.terminals_launcher.clone(),
         )),
+        tree_changes,
     };
 
     let mut routes = Router::new()
@@ -316,6 +337,14 @@ pub(crate) fn build_router_with_auth(
             post(crate::session_flags::sync_pins).fallback(method_not_allowed_response),
         )
         .route(
+            "/tree/sessions/move",
+            post(crate::session_flags::move_session).fallback(method_not_allowed_response),
+        )
+        .route(
+            "/tree/sessions/rename",
+            post(crate::session_flags::rename_session).fallback(method_not_allowed_response),
+        )
+        .route(
             "/tree/sessions/export",
             post(crate::session_flags::export_session).fallback(method_not_allowed_response),
         )
@@ -353,6 +382,7 @@ pub(crate) fn build_router_with_auth(
         .fallback(route_default);
 
     routes = routes.merge(crate::appearance::appearance_routes());
+    routes = routes.merge(crate::eventstream::tree_events_routes());
     routes = routes.merge(crate::themes::themes_routes());
     routes = routes.merge(crate::plugin_routes::plugin_routes());
     routes = routes.merge(crate::provider_setup::provider_setup_routes());

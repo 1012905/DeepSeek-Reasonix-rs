@@ -294,6 +294,13 @@ pub enum SessionTreeRefusal {
     /// message, carried for the operator; the caller's action is the same
     /// for every one of them.
     Store(String),
+    /// The title cache or the branch meta would not take the rename (Go
+    /// `codeSessionTitleSaveFailed`, a coded 500 — not the store's plain
+    /// one, because the shell reads the code to say the save failed).
+    TitleSave(String),
+    /// The transcript the request names does not exist (Go's `EvalSymlinks`
+    /// miss in `titleRequest`, a plain 404 without a code).
+    Missing(String),
 }
 
 /// Typed refusal of a preset read. The store arm keeps the store's own
@@ -380,6 +387,10 @@ impl fmt::Display for SessionTreeRefusal {
             }
             SessionTreeRefusal::InUse => f.write_str("this conversation is still being written to"),
             SessionTreeRefusal::Store(detail) => f.write_str(detail),
+            SessionTreeRefusal::TitleSave(detail) => {
+                write!(f, "could not save session title: {detail}")
+            }
+            SessionTreeRefusal::Missing(detail) => f.write_str(detail),
         }
     }
 }

@@ -627,3 +627,499 @@ async fn a_wrong_method_on_a_flag_route_answers_the_typed_405() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// HOST-090: the rename, the step move, and the /tree/events stream the
+// Studio window drives (Go hub_title.go:60, session_order.go:110, hub_sync.go:37).
+// ---------------------------------------------------------------------------
+
+fn titles_path(fix: &Surface) -> PathBuf {
+    fix.transcript
+        .parent()
+        .expect("the transcript has a parent")
+        .join(".session-titles.json")
+}
+
+fn transcript_name(fix: &Surface) -> String {
+    fix.transcript
+        .file_name()
+        .expect("a transcript name")
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn title_cache(fix: &Surface) -> reasonix_session::title::TitleCache {
+    reasonix_session::title::TitleCache::new(fix.transcript.parent().unwrap())
+}
+
+async fn rename(
+    fix: &Surface,
+    path: &str,
+    title: serde_json::Value,
+) -> (StatusCode, serde_json::Value) {
+    post(
+        fix,
+        "/tree/sessions/rename",
+        serde_json::json!({ "path": path, "title": title }),
+    )
+    .await
+}
+
+/// The fixture transcript plus two more listed conversations, all four
+/// placed: fixture=512, a=1024, b=2048, c=4096. compare_sessions orders
+/// placed rows by rank alone, so the listing reads fixture, a, b, c whatever
+/// the file timestamps are.
+fn placed_trio(fix: &Surface) -> (PathBuf, PathBuf, PathBuf) {
+    reasonix_state::sessionstore::branch::set_session_rank(&fix.transcript, 512.0)
+        .expect("place the fixture row");
+    let dir = session_dir_for(&fix.state_root, &fix.workspace);
+    let a = dir.join("20261117-120001.000000000-alpha.jsonl");
+    let b = dir.join("20261117-120002.000000000-beta.jsonl");
+    let c = dir.join("20261117-120003.000000000-gamma.jsonl");
+    for p in [&a, &b, &c] {
+        std::fs::write(p, "{\"role\":\"user\",\"content\":\"a saved turn\"}\n")
+            .expect("seed a listed transcript");
+    }
+    for (p, rank) in [(&a, 1024.0), (&b, 2048.0), (&c, 4096.0)] {
+        reasonix_state::sessionstore::branch::set_session_rank(p, rank)
+            .expect("seed a placed rank");
+    }
+    (a, b, c)
+}
+
+fn rank_of(path: &Path) -> f64 {
+    reasonix_state::sessionstore::branch::load_branch_meta(path)
+        .expect("the sidecar reads")
+        .expect("the placed row has a sidecar")
+        .manual_rank
+}
+
+#[tokio::test]
+async fn renaming_a_listed_conversation_writes_the_explicit_title_everywhere() {
+    let fix = surface(".tree-rename");
+    accepted(
+        &fix,
+        "/tree/sessions/rename",
+        serde_json::json!({ "path": path_value(&fix), "title": "  Renamed  " }),
+    )
+    .await;
+    // Go trims the title before either write takes it (hub_title.go:67).
+    assert_eq!(
+        meta(&fix).expect("rename wrote a sidecar").custom_title,
+        "Renamed"
+    );
+    let titles: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(titles_path(&fix)).expect("sidecar bytes"))
+            .expect("the title sidecar parses");
+    let entry = &titles[transcript_name(&fix)];
+    assert_eq!(entry["title"], "Renamed");
+    assert_eq!(entry["explicit"], true);
+    assert!(
+        entry.get("source_hash").is_none(),
+        "an explicit entry carries no generated-source hash"
+    );
+    // The read side answers the explicit title with no custom title in play.
+    assert_eq!(
+        title_cache(&fix).display(&transcript_name(&fix), "src", 0, ""),
+        "Renamed"
+    );
+}
+
+#[tokio::test]
+async fn a_rename_rewrites_the_sidecar_whole_and_keeps_the_old_shapes() {
+    let fix = surface(".tree-rename-compat");
+    // One entry in each pre-rename shape Go's writer left behind: a generated
+    // title tied by mod time, and one tied by source hash.
+    let hash = reasonix_session::title::source_hash("find me");
+    std::fs::write(
+        titles_path(&fix),
+        serde_json::json!({
+            "mod-shaped.jsonl": { "title": "From mod", "mod": 42 },
+            "hash-shaped.jsonl": { "title": "From hash", "source_hash": hash },
+        })
+        .to_string(),
+    )
+    .expect("seed the old-shape sidecar");
+
+    accepted(
+        &fix,
+        "/tree/sessions/rename",
+        serde_json::json!({ "path": path_value(&fix), "title": "Renamed" }),
+    )
+    .await;
+
+    let titles: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(titles_path(&fix)).expect("the rewritten sidecar"),
+    )
+    .expect("the rewritten sidecar parses");
+    let kept = &titles["mod-shaped.jsonl"];
+    assert_eq!(kept["title"], "From mod");
+    assert_eq!(kept["mod"], 42);
+    assert!(
+        kept.get("explicit").is_none(),
+        "an entry that never carried explicit must not grow one on rewrite"
+    );
+    let hash_entry = &titles["hash-shaped.jsonl"];
+    assert_eq!(hash_entry["source_hash"], hash);
+    assert!(
+        hash_entry.get("explicit").is_none(),
+        "the rewrite must not read a generated entry as explicit"
+    );
+    // Both old shapes still answer through the read side after the rewrite.
+    assert_eq!(
+        title_cache(&fix).display("mod-shaped.jsonl", "src", 42, ""),
+        "From mod"
+    );
+    assert_eq!(
+        title_cache(&fix).display("hash-shaped.jsonl", "find me", 0, ""),
+        "From hash"
+    );
+}
+
+#[tokio::test]
+async fn an_empty_title_clears_the_explicit_entry_and_the_custom_title() {
+    let fix = surface(".tree-rename-clear");
+    accepted(
+        &fix,
+        "/tree/sessions/rename",
+        serde_json::json!({ "path": path_value(&fix), "title": "Renamed" }),
+    )
+    .await;
+    accepted(
+        &fix,
+        "/tree/sessions/rename",
+        serde_json::json!({ "path": path_value(&fix), "title": "" }),
+    )
+    .await;
+    let titles: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(titles_path(&fix)).expect("the sidecar survives a clear"),
+    )
+    .expect("the sidecar parses");
+    assert!(
+        titles.get(transcript_name(&fix)).is_none(),
+        "Go clearExplicit removes the explicit entry"
+    );
+    assert_eq!(
+        meta(&fix).expect("the meta survives").custom_title,
+        "",
+        "the branch meta's custom title clears either way"
+    );
+    // A clear on a conversation that never carried a title answers the same.
+    accepted(
+        &fix,
+        "/tree/sessions/rename",
+        serde_json::json!({ "path": path_value(&fix), "title": "   " }),
+    )
+    .await;
+    assert_eq!(meta(&fix).expect("the meta survives").custom_title, "");
+}
+
+#[tokio::test]
+async fn renaming_a_transcript_that_is_not_there_answers_the_plain_404() {
+    let fix = surface(".tree-rename-missing");
+    let ghost = fix
+        .transcript
+        .parent()
+        .unwrap()
+        .join("20261117-130000.000000000-ghost.jsonl");
+    let (status, headers, bytes) = call(
+        &fix,
+        Method::POST,
+        "/tree/sessions/rename",
+        Some(serde_json::json!({ "path": ghost.to_string_lossy(), "title": "x" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        headers
+            .get(axum::http::header::CONTENT_TYPE)
+            .map(|v| v.to_str().unwrap()),
+        Some("text/plain; charset=utf-8"),
+        "Go's titleRequest 404 is a plain http.Error, no code"
+    );
+    assert!(
+        !bytes.is_empty(),
+        "the EvalSymlinks detail rides as the plain text"
+    );
+    assert!(
+        !titles_path(&fix).exists(),
+        "a refused rename wrote no sidecar"
+    );
+}
+
+#[tokio::test]
+async fn a_rename_without_a_title_is_the_shared_bad_body() {
+    let fix = surface(".tree-rename-notitle");
+    let (status, json) = post(
+        &fix,
+        "/tree/sessions/rename",
+        serde_json::json!({ "path": path_value(&fix) }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(json["code"], reasonix_serve::refuse::BAD_BODY);
+}
+
+#[tokio::test]
+async fn a_name_that_is_not_a_transcript_refuses_the_rename_as_a_bad_path() {
+    let fix = surface(".tree-rename-badpath");
+    let (status, json) = rename(&fix, "", serde_json::json!("x")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(json["code"], reasonix_serve::refuse::SESSION_BAD_PATH);
+}
+
+#[tokio::test]
+async fn moving_a_placed_conversation_up_takes_the_midpoint() {
+    let fix = surface(".tree-move-mid");
+    let (a, b, c) = placed_trio(&fix);
+    accepted(
+        &fix,
+        "/tree/sessions/move",
+        serde_json::json!({ "path": b.to_string_lossy(), "direction": -1 }),
+    )
+    .await;
+    // Only the moved row changes: every neighbour is placed and there is
+    // room, so b lands midway between 512 and 1024 (session_order.go:83).
+    assert_eq!(rank_of(&b), 768.0);
+    assert_eq!(rank_of(&fix.transcript), 512.0);
+    assert_eq!(rank_of(&a), 1024.0);
+    assert_eq!(rank_of(&c), 4096.0);
+}
+
+#[tokio::test]
+async fn a_move_with_an_unplaced_neighbour_renumbers_the_group() {
+    let fix = surface(".tree-move-renumber");
+    reasonix_state::sessionstore::branch::set_session_rank(&fix.transcript, 4096.0)
+        .expect("place the fixture row");
+    let dir = session_dir_for(&fix.state_root, &fix.workspace);
+    let a = dir.join("20261117-120004.000000000-alpha.jsonl");
+    let b = dir.join("20261117-120005.000000000-beta.jsonl");
+    let c = dir.join("20261117-120006.000000000-gamma.jsonl");
+    for p in [&a, &b, &c] {
+        std::fs::write(p, "{\"role\":\"user\",\"content\":\"a saved turn\"}\n")
+            .expect("seed a listed transcript");
+    }
+    reasonix_state::sessionstore::branch::set_session_rank(&a, 1024.0)
+        .expect("seed the placed rank");
+    reasonix_state::sessionstore::branch::set_session_rank(&b, 2048.0)
+        .expect("seed the placed rank");
+    // c is never placed, so it lists first (compareSessions): c, a, b,
+    // fixture. One step down renumbers the whole group into its new order —
+    // a midpoint needs every neighbour placed, and c has no rank.
+    accepted(
+        &fix,
+        "/tree/sessions/move",
+        serde_json::json!({ "path": c.to_string_lossy(), "direction": 1 }),
+    )
+    .await;
+    assert_eq!(rank_of(&c), 2048.0, "the moved row takes its new slot");
+    assert_eq!(rank_of(&b), 3072.0, "the displaced row moves down a step");
+    assert_eq!(rank_of(&a), 1024.0, "the unchanged head is not rewritten");
+    assert_eq!(rank_of(&fix.transcript), 4096.0, "the tail keeps its rank");
+}
+
+#[tokio::test]
+async fn moving_the_top_conversation_up_answers_204_and_writes_nothing() {
+    let fix = surface(".tree-move-edge");
+    let (a, b, c) = placed_trio(&fix);
+    accepted(
+        &fix,
+        "/tree/sessions/move",
+        serde_json::json!({ "path": path_value(&fix), "direction": -1 }),
+    )
+    .await;
+    assert_eq!(rank_of(&fix.transcript), 512.0);
+    assert_eq!(rank_of(&a), 1024.0);
+    assert_eq!(rank_of(&b), 2048.0);
+    assert_eq!(rank_of(&c), 4096.0);
+}
+
+#[tokio::test]
+async fn a_direction_that_is_not_a_step_is_refused_as_a_bad_value() {
+    let fix = surface(".tree-move-direction");
+    for direction in [0i64, 2, -2] {
+        let (status, json) = post(
+            &fix,
+            "/tree/sessions/move",
+            serde_json::json!({ "path": path_value(&fix), "direction": direction }),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "direction {direction} answered {status}"
+        );
+        assert_eq!(json["code"], reasonix_serve::refuse::BAD_VALUE);
+        assert_eq!(json["params"]["field"], "direction");
+        assert_eq!(
+            json["params"]["allowed"],
+            serde_json::json!(["-1", "1"]),
+            "the shell's sentence interpolates the two steps"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_move_of_an_unlisted_transcript_is_refused_outside_the_workspace() {
+    let fix = surface(".tree-move-outside");
+    let foreign = session_dir_for(&fix.state_root, "C:/somewhere/else");
+    std::fs::create_dir_all(&foreign).unwrap();
+    let foreign = foreign.join("20261117-120000.000000000-other.jsonl");
+    std::fs::write(&foreign, "{\"role\":\"user\",\"content\":\"elsewhere\"}\n").unwrap();
+    let (status, json) = post(
+        &fix,
+        "/tree/sessions/move",
+        serde_json::json!({ "path": foreign.to_string_lossy(), "direction": 1 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        json["code"],
+        reasonix_serve::refuse::SESSION_OUTSIDE_WORKSPACE
+    );
+}
+
+#[tokio::test]
+async fn a_wrong_method_on_the_new_flag_routes_answers_the_typed_405() {
+    let fix = surface(".tree-move-method");
+    // An empty POST reads as an empty body at the handler, so the method
+    // probe for the POST-only flags is a GET; /tree/events is GET-only.
+    for (method, route) in [
+        (Method::GET, "/tree/sessions/move"),
+        (Method::GET, "/tree/sessions/rename"),
+        (Method::POST, "/tree/events"),
+    ] {
+        let (status, headers, _) = call(&fix, method.clone(), route, None).await;
+        assert_eq!(
+            status,
+            StatusCode::METHOD_NOT_ALLOWED,
+            "{route} answered a {method}"
+        );
+        assert_eq!(
+            headers
+                .get(axum::http::header::CONTENT_TYPE)
+                .map(|v| v.to_str().unwrap()),
+            Some("application/json; charset=utf-8")
+        );
+    }
+}
+
+/// Opens `/tree/events` through the real router and hands the body stream
+/// back, so a test reads frames while it fires writes on the sibling mounts.
+async fn open_tree_events(fix: &Surface) -> axum::response::Response {
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri("/tree/events")
+        .header(
+            axum::http::header::COOKIE,
+            format!("{}=tkn", reasonix_serve::gate::TOKEN_COOKIE),
+        )
+        .body(Body::empty())
+        .unwrap();
+    let response = fix
+        .router
+        .clone()
+        .oneshot(request)
+        .await
+        .expect("router call");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response
+            .headers()
+            .get(axum::http::header::CONTENT_TYPE)
+            .map(|v| v.to_str().unwrap()),
+        Some("text/event-stream")
+    );
+    response
+}
+
+async fn next_bytes(
+    stream: &mut (impl tokio_stream::Stream<Item = Result<bytes::Bytes, axum::Error>> + Unpin),
+) -> bytes::Bytes {
+    use tokio_stream::StreamExt as _;
+    tokio::time::timeout(std::time::Duration::from_secs(2), stream.next())
+        .await
+        .expect("timed out waiting for a frame")
+        .expect("the stream ended early")
+        .expect("frame bytes")
+}
+
+#[tokio::test]
+async fn tree_events_carries_the_notice_a_tree_write_publishes() {
+    let fix = surface(".tree-events-live");
+    let mut stream = open_tree_events(&fix).await.into_body().into_data_stream();
+    assert_eq!(
+        next_bytes(&mut stream).await,
+        bytes::Bytes::from_static(b": connected\n\n")
+    );
+    assert_eq!(
+        next_bytes(&mut stream).await,
+        bytes::Bytes::from_static(b"data: {\"kind\":\"stream_watermark\",\"seq\":0}\n\n")
+    );
+    // A tree write on the sibling mount publishes the hub notice (Go
+    // treeChanged through watchTreeWrites): the stream carries it numbered.
+    accepted(
+        &fix,
+        "/tree/sessions/pin",
+        serde_json::json!({ "path": path_value(&fix), "pinned": true }),
+    )
+    .await;
+    let frame = next_bytes(&mut stream).await;
+    let text = String::from_utf8_lossy(&frame).into_owned();
+    assert!(
+        text.starts_with("id: 1\ndata: "),
+        "the notice is numbered: {text}"
+    );
+    assert!(text.contains("\"kind\":\"notice\""), "{text}");
+    assert!(text.contains("\"code\":\"session_tree_changed\""), "{text}");
+}
+
+#[tokio::test]
+async fn tree_events_replays_the_gap_a_reconnecting_client_names() {
+    let fix = surface(".tree-events-resume");
+    // Two writes: the notices number 1 and 2, and the log holds both.
+    accepted(
+        &fix,
+        "/tree/sessions/pin",
+        serde_json::json!({ "path": path_value(&fix), "pinned": true }),
+    )
+    .await;
+    accepted(
+        &fix,
+        "/tree/sessions/pin",
+        serde_json::json!({ "path": path_value(&fix), "pinned": false }),
+    )
+    .await;
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri("/tree/events?lastEventId=1")
+        .header(
+            axum::http::header::COOKIE,
+            format!("{}=tkn", reasonix_serve::gate::TOKEN_COOKIE),
+        )
+        .body(Body::empty())
+        .unwrap();
+    let response = fix
+        .router
+        .clone()
+        .oneshot(request)
+        .await
+        .expect("router call");
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut stream = response.into_body().into_data_stream();
+    assert_eq!(
+        next_bytes(&mut stream).await,
+        bytes::Bytes::from_static(b": connected\n\n")
+    );
+    // The client had frame 1; the notice it missed (2) replays, then the
+    // position frame states where the live stream starts.
+    let missed = next_bytes(&mut stream).await;
+    let text = String::from_utf8_lossy(&missed).into_owned();
+    assert!(text.starts_with("id: 2\ndata: "), "{text}");
+    assert!(text.contains("\"code\":\"session_tree_changed\""), "{text}");
+    let mark = next_bytes(&mut stream).await;
+    assert_eq!(
+        mark.as_ref(),
+        &b"data: {\"kind\":\"stream_watermark\",\"seq\":2}\n\n"[..]
+    );
+}

@@ -43,6 +43,8 @@ mod tests {
         "/runtimes",
         "/runtimes/{id}/close",
         "/tree",
+        // The hub's own changes fan-out (Go registerTreeRoutes, hub.go:545).
+        "/tree/events",
         "/tree/workspaces",
         "/tree/workspaces/remove",
         "/tree/workspaces/move",
@@ -50,6 +52,8 @@ mod tests {
         "/tree/sessions/import-native",
         "/tree/sessions/pin",
         "/tree/sessions/pins",
+        "/tree/sessions/move",
+        "/tree/sessions/rename",
         "/tree/sessions/viewed",
         "/tree/sessions/archive",
         "/tree/sessions/remove",
