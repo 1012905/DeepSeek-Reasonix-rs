@@ -2,7 +2,7 @@
 owner: @SivanCola
 backup: @esengine
 status: active
-reviewed: 2026-12-18
+reviewed: 2026-12-22
 ---
 
 # Security posture
@@ -33,8 +33,8 @@ A tool that could not run is never folded into `checked-clean`.
 - A section the checking host could not ask about is reported as skipped rather
   than as current, and a run that could skip every section fails instead.
 - `CodeQL open alert inventory` is
-  reconciled on a maintainer's run only: the code-scanning endpoint answers 401 to
-  an unauthenticated caller even on a public repository, and the scheduled job
+  reconciled on a maintainer's run only: the code-scanning endpoint answers 401
+  to an unauthenticated caller even on a public repository, and the scheduled job
   holds no token, so the number below is machine-checked on a reviewer's machine
   and merely copied forward on the runner.
 - A section whose verdict rests on a working-tree file is certified only when that
@@ -45,14 +45,14 @@ A tool that could not run is never folded into `checked-clean`.
 
 | Field | Value |
 | --- | --- |
-| Commit | `13f3438dc1a2a7f80572044dc8c3fc0ab9e03a73` (clean working tree) |
-| Generated (UTC) | 2026-12-18T19:32:48Z |
+| Commit | `cfbcd9b71e5cb329c67a5630409bbb17317292f3` (clean working tree) |
+| Generated (UTC) | 2026-12-22T14:12:04Z |
 | Repository | `1012905/DeepSeek-Reasonix-rs` — named by the origin remote of this checkout |
 | cargo-deny | cargo-deny 0.22.3 |
 | node | v24.15.0 |
 | gh | gh version 2.104.0 (2026-11-12) |
-| Advisory database | `d1dd20e` — **fresh** |
-| Advisory database detail | 2026-12-18, 0 day(s) old |
+| Advisory database | `29d9e4e` — **fresh** |
+| Advisory database detail | 2026-12-22, 0 day(s) old |
 
 - The Commit row names the tree these bytes were generated from, not the commit carrying this file.
 - A report regenerates only from a clean tree, and committing it moves HEAD, so this row is the audited commit — its child carries the file.
@@ -66,8 +66,8 @@ A tool that could not run is never folded into `checked-clean`.
 | --- | --- |
 | cargo-deny, kernel workspace | `checked-clean` |
 | cargo-deny, shipped desktop crate | `checked-clean` |
-| npm advisory audit, desktop app | `findings(8)` |
-| Lockfile registry origin | `findings(4)` |
+| npm advisory audit, desktop app | `findings(7)` |
+| Lockfile registry origin | `findings(3)` |
 | CodeQL open alert inventory | `findings(141)` |
 | Dependabot coverage | `findings(7)` |
 | Retired tools still reported as checks | `findings(3)` |
@@ -80,9 +80,9 @@ State: `checked-clean`
 
 - Ran in `.` against `Cargo.lock`.
 - cargo-deny finds `deny.toml` by walking up from the crate; no `--manifest-path` exists.
-- Version: cargo-deny 0.22.3; database d1dd20e (fresh).
-- Summary: `{"advisories":{"errors":0,"helps":0,"notes":2,"warnings":0},"bans":{"errors":0,"helps":0,"notes":0,"warnings":4},"licenses":{"errors":0,"helps":190,"notes":0,"warnings":6},"sources":{"errors":0,"helps":0,"notes":0,"warnings":0}}`.
-- 10 warning(s); the tool could have failed this job and did not.
+- Version: cargo-deny 0.22.3; database 29d9e4e (fresh).
+- Summary: `{"advisories":{"errors":0,"helps":0,"notes":2,"warnings":0},"bans":{"errors":0,"helps":0,"notes":0,"warnings":19},"licenses":{"errors":0,"helps":305,"notes":0,"warnings":4},"sources":{"errors":0,"helps":0,"notes":0,"warnings":0}}`.
+- 23 warning(s); the tool could have failed this job and did not.
 - The audited lockfile and deny.toml were tracked and byte-identical to HEAD before the run.
 - The summary's error column and the error diagnostics both read 0, so the count published here is the count printed above.
 
@@ -92,19 +92,19 @@ State: `checked-clean`
 
 - Ran in `GUI/desktop-tauri/src-tauri` against `GUI/desktop-tauri/src-tauri/Cargo.lock`.
 - cargo-deny finds `deny.toml` by walking up from the crate; no `--manifest-path` exists.
-- Version: cargo-deny 0.22.3; database d1dd20e (fresh).
-- Summary: `{"advisories":{"errors":0,"helps":0,"notes":0,"warnings":1},"bans":{"errors":0,"helps":0,"notes":0,"warnings":28},"licenses":{"errors":0,"helps":450,"notes":0,"warnings":3},"sources":{"errors":0,"helps":0,"notes":0,"warnings":0}}`.
+- Version: cargo-deny 0.22.3; database 29d9e4e (fresh).
+- Summary: `{"advisories":{"errors":0,"helps":0,"notes":0,"warnings":1},"bans":{"errors":0,"helps":0,"notes":0,"warnings":28},"licenses":{"errors":0,"helps":449,"notes":0,"warnings":3},"sources":{"errors":0,"helps":0,"notes":0,"warnings":0}}`.
 - 32 warning(s); the tool could have failed this job and did not.
 - The audited lockfile and deny.toml were tracked and byte-identical to HEAD before the run.
 - The summary's error column and the error diagnostics both read 0, so the count published here is the count printed above.
 
 ### npm advisory audit, desktop app
 
-State: `findings(8)`
+State: `findings(7)`
 
 - Ran `pnpm 12.10.1 audit --json` in `GUI/desktop-tauri` against `GUI/desktop-tauri/pnpm-lock.yaml`.
 - high: 2
-- moderate: 5
+- moderate: 4
 - low: 1
 - `uuid` `<11.1.1` — GHSA-w5hq-g745-h8pq (moderate)
 - `katex` `>=0.11.0 <0.18.2` — GHSA-238p-pmpm-9mq7 (low)
@@ -112,19 +112,17 @@ State: `findings(8)`
 - `minimatch` `>=7.0.0 <11.0.1` — GHSA-g3hv-75wg-m249 (moderate)
 - `glob` `>=13.0.5 <=14.0.5` — GHSA-qxr8-q827-836c (moderate)
 - `minimatch` `>=7.4.0 <=11.0.7` — GHSA-c859-jr93-m5j4 (moderate)
-- `glob` `<=14.0.5` — GHSA-c6wh-w8c3-cv3g (moderate)
 - `unzipper` `<=0.12.4` — GHSA-2756-j7rr-9464 (high)
 - Exit 1; advisories are deduplicated by GHSA id.
 
 ### Lockfile registry origin
 
-State: `findings(4)`
+State: `findings(3)`
 
-- 4 tracked npm lockfile(s) resolve away from registry.npmjs.org, of 9 read from the index; 1 of them are first-party trees.
+- 3 tracked npm lockfile(s) resolve away from registry.npmjs.org, of 9 read from the index; 0 of them are first-party trees.
 - `TUI/rikka/adapters/opencode-adapter/package-lock.json` (mirrored tree) — registry.npmmirror.com ×1; sha512 integrity on 9/9 entries.
 - `TUI/rikka/tools/rikka-agentjs/package-lock.json` (mirrored tree) — registry.npmmirror.com ×226; sha512 integrity on 518/529 entries.
 - `TUI/rikka/tools/termgrid/package-lock.json` (mirrored tree) — registry.npmmirror.com ×148; sha512 integrity on 167/172 entries.
-- `workers/remote/package-lock.json` — registry.npmmirror.com ×207; sha512 integrity on 207/207 entries.
 - Integrity hashes are present on these entries, so this is provenance hygiene, not a byte-pinning hole.
 
 ### CodeQL open alert inventory
@@ -132,7 +130,7 @@ State: `findings(4)`
 State: `findings(141)`
 
 - Workflow: `.github/workflows/codeql.yml` (7 steps).
-- Analyze pinned at v4.39.5 (915412ff23e8).
+- Analyze pinned at v4.39.7 (536ab0cf61cd).
 - Inventory target: `1012905/DeepSeek-Reasonix-rs` — taken from the origin remote of this checkout — which the scheduled run cannot re-read, since the endpoint needs a token this repository does not grant it.
 - Open alerts: 141 (77 high / 64 critical).
 - Recorded against: 141 on `refs/heads/main`.
@@ -161,8 +159,8 @@ State: `findings(7)`
 
 State: `findings(3)`
 
-- 26 tracked workflow(s) were read from the index; 3 job(s) execute nothing but `echo`, so they are green whatever the state of the tree.
-- `.github/workflows/ci.yml:184` job `race` (`if: always()`).
-- `.github/workflows/ci.yml:198` job `sdk` (`if: always()`).
-- `.github/workflows/ci.yml:271` job `govulncheck` (`if: always()`).
+- 25 tracked workflow(s) were read from the index; 3 job(s) execute nothing but `echo`, so they are green whatever the state of the tree.
+- `.github/workflows/ci.yml:539` job `race` (`if: always()`).
+- `.github/workflows/ci.yml:553` job `sdk` (`if: always()`).
+- `.github/workflows/ci.yml:626` job `govulncheck` (`if: always()`).
 - A ruleset that lists one of these as required turns a retired tool into a standing false negative.
