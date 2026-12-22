@@ -719,7 +719,8 @@ fn the_confirm_digest_is_byte_pinned_to_go() {
 }
 
 /// Every view's JSON keys are the Go tags, both the camelCase spelling and the
-/// omitempty set (a frontend reads these names and no other).
+/// omitempty set (a frontend reads these names and no other). The key sets are
+/// read from `schedules.go` and `port/schedule.ts`, never from the Rust names.
 #[test]
 fn the_views_carry_the_go_json_keys() {
     let fx = Fixture::new("view-keys", Policy::default());
@@ -738,7 +739,7 @@ fn the_views_carry_the_go_json_keys() {
             "confirm",
             "expiresAtUnix",
             "firstRunUnix",
-            "lifetime",
+            "lifetimeTokens",
             "model",
             "perDayMax",
             "perRunSteps",

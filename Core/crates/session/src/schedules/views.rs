@@ -137,7 +137,6 @@ pub struct SchedulePreview {
     pub per_run_steps: i64,
     pub per_run_wall_sec: i64,
     pub per_day_max: i64,
-    #[serde(rename = "lifetime")]
     pub lifetime_tokens: i64,
     pub expires_at_unix: i64,
     pub confirm: String,
