@@ -17,12 +17,14 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
-use reasonix_session::model::SessionTreeRefusal;
+use reasonix_session::model::{SessionMoveToRefusal, SessionTreeRefusal};
 
 use crate::refuse::{
-    Reason, RefuseError, SESSION_BAD_PATH, SESSION_HELD_BY, SESSION_OUTSIDE_WORKSPACE,
-    SESSION_RUNNING, SESSION_STILL_WRITING, SESSION_TITLE_SAVE_FAILED, read_lenient,
-    read_lenient_bounded, refuse_response, write_err,
+    PRESET_WORKSPACE_BOUND, Reason, RefuseError, SESSION_BAD_PATH, SESSION_HELD_BY,
+    SESSION_MOVE_HELD, SESSION_MOVE_HELD_BY, SESSION_MOVE_OPEN, SESSION_OUTSIDE_WORKSPACE,
+    SESSION_RUNNING, SESSION_SAME_PROJECT, SESSION_STILL_WRITING, SESSION_TITLE_SAVE_FAILED,
+    SESSION_UNREADABLE, WORKSPACE_UNKNOWN, read_lenient, read_lenient_bounded, refuse_response,
+    write_err,
 };
 use crate::router::RouterState;
 
@@ -60,6 +62,15 @@ struct PinsBody {
 struct MoveBody {
     path: String,
     direction: i64,
+}
+
+/// `POST /tree/sessions/move-to`: one transcript and the project folder to
+/// re-home it in.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct MoveToBody {
+    path: String,
+    target: String,
 }
 
 /// `POST /tree/sessions/rename`: one transcript and the title to set. A body
@@ -202,6 +213,122 @@ pub(crate) async fn rename_session(State(state): State<RouterState>, request: Re
         .await
         .unwrap_or_else(|err| std::panic::resume_unwind(err.into_panic()));
     tree_refusal(outcome)
+}
+
+/// The shell's declaration (`port/hub.ts`): where the conversation landed,
+/// and whether nothing of it stands at the source.
+#[derive(serde::Serialize)]
+struct MoveToResult {
+    path: String,
+    #[serde(rename = "originalRemoved")]
+    original_removed: bool,
+}
+
+/// Go `moveSessionTo`: the only verb of this family that answers 200 with a
+/// payload, because the move's outcome is a fact the shell reads rather than
+/// a sidecar it re-lists. A refused body field is judged before the path,
+/// exactly as Go judges `missingField` before `filepath.Abs`.
+pub(crate) async fn move_session_to(
+    State(state): State<RouterState>,
+    request: Request,
+) -> Response {
+    let body: MoveToBody = match read_lenient(request).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    if body.target.trim().is_empty() {
+        return crate::refuse::missing_field("target");
+    }
+    let hub = state.hub;
+    let outcome =
+        tokio::task::spawn_blocking(move || hub.move_session_to(&body.path, &body.target))
+            .await
+            .unwrap_or_else(|err| std::panic::resume_unwind(err.into_panic()));
+    match outcome {
+        Ok(moved) => crate::router::write_json(&MoveToResult {
+            path: moved.path,
+            original_removed: moved.original_removed,
+        }),
+        Err(refusal) => move_refusal(refusal),
+    }
+}
+
+/// One refusal variant, one code; the busy arms carry 409 exactly as Go's
+/// `busy` does, and the store's own words ride the plain 500 detail.
+fn move_refusal(refusal: SessionMoveToRefusal) -> Response {
+    match refusal {
+        SessionMoveToRefusal::BadPath => refuse_response(
+            StatusCode::BAD_REQUEST,
+            &Reason::new(SESSION_BAD_PATH, "the session path could not be resolved"),
+        ),
+        SessionMoveToRefusal::OutsideWorkspace => refuse_response(
+            StatusCode::FORBIDDEN,
+            &Reason::new(SESSION_OUTSIDE_WORKSPACE, "path outside a known workspace"),
+        ),
+        SessionMoveToRefusal::WorkspaceUnknown => refuse_response(
+            StatusCode::FORBIDDEN,
+            &Reason::new(
+                WORKSPACE_UNKNOWN,
+                "select a known workspace to move the conversation to",
+            ),
+        ),
+        SessionMoveToRefusal::OpenInWindow => refuse_response(
+            StatusCode::CONFLICT,
+            &Reason::new(
+                SESSION_MOVE_OPEN,
+                "this conversation is open in a window; close it first",
+            ),
+        ),
+        // Go re-answers the composition seam's own code here; one spelling
+        // of it lives in `refuse`.
+        SessionMoveToRefusal::WorkspaceBound => refuse_response(
+            StatusCode::CONFLICT,
+            &Reason::new(
+                PRESET_WORKSPACE_BOUND,
+                "this conversation's composition is bound to its project; start a new conversation in the target project",
+            ),
+        ),
+        SessionMoveToRefusal::SameProject => refuse_response(
+            StatusCode::CONFLICT,
+            &Reason::new(
+                SESSION_SAME_PROJECT,
+                "the conversation is already in that project",
+            ),
+        ),
+        // The holder is the actionable fact, so it rides the params exactly
+        // as Go's `sessionHolder` hands `{pid, host}` to `busy`.
+        SessionMoveToRefusal::HeldBy { pid, host } => refuse_response(
+            StatusCode::CONFLICT,
+            &Reason::new(
+                SESSION_MOVE_HELD_BY,
+                "another process holds this conversation open",
+            )
+            .with_param("pid", pid)
+            .with_param("host", host),
+        ),
+        SessionMoveToRefusal::Held => refuse_response(
+            StatusCode::CONFLICT,
+            &Reason::new(
+                SESSION_MOVE_HELD,
+                "this conversation is still being written to",
+            ),
+        ),
+        SessionMoveToRefusal::Unreadable => refuse_response(
+            StatusCode::CONFLICT,
+            &Reason::new(
+                SESSION_UNREADABLE,
+                "this conversation's record is incomplete",
+            ),
+        ),
+        // The store's words stay the detail; the code is what a caller reads.
+        SessionMoveToRefusal::Store(detail) => {
+            tracing::warn!("serve: session move refused by the store: {detail}");
+            write_err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &RefuseError::Plain(detail),
+            )
+        }
+    }
 }
 
 /// The shell's declaration (`port/hub.ts`): one name and one content string.

@@ -986,6 +986,7 @@ async fn a_wrong_method_on_the_new_flag_routes_answers_the_typed_405() {
     // probe for the POST-only flags is a GET; /tree/events is GET-only.
     for (method, route) in [
         (Method::GET, "/tree/sessions/move"),
+        (Method::GET, "/tree/sessions/move-to"),
         (Method::GET, "/tree/sessions/rename"),
         (Method::POST, "/tree/events"),
     ] {
@@ -1122,4 +1123,410 @@ async fn tree_events_replays_the_gap_a_reconnecting_client_names() {
         mark.as_ref(),
         &b"data: {\"kind\":\"stream_watermark\",\"seq\":2}\n\n"[..]
     );
+}
+
+// ---------------------------------------------------------------------------
+// HOST-092: the cross-project move — `POST /tree/sessions/move-to`, its
+// refusal ladder, the two-field answer, and the notice the write publishes.
+
+/// Remembers a second, empty project so the move has a known target.
+fn add_known_workspace(fix: &Surface, tag: &str) -> String {
+    let dir = fix._scratch.path().join(tag);
+    std::fs::create_dir_all(&dir).expect("create the target project");
+    let dir = std::path::absolute(&dir)
+        .expect("absolute target")
+        .to_string_lossy()
+        .into_owned();
+    let list = reasonix_state::workspacelist::workspaces_file(&fix.state_root);
+    std::fs::write(
+        &list,
+        serde_json::json!({
+            "paths": [fix.workspace.clone(), dir.clone()],
+            "launch": fix.workspace.clone(),
+        })
+        .to_string(),
+    )
+    .expect("widen the remembered list");
+    dir
+}
+
+/// Rewrites the fixture's transcript through the store's own writer, so the
+/// move has a system message to strip and a conversation to carry.
+fn reseed_conversation(fix: &Surface) {
+    std::fs::remove_file(&fix.transcript).expect("the seeded transcript goes first");
+    let session = reasonix_state::sessionstore::session::Session::new("old project instructions");
+    session.add(reasonix_contract::provider::Message {
+        role: reasonix_contract::provider::Role::USER,
+        content: "keep me".to_owned(),
+        ..Default::default()
+    });
+    session.add(reasonix_contract::provider::Message {
+        role: reasonix_contract::provider::Role::ASSISTANT,
+        content: "done".to_owned(),
+        ..Default::default()
+    });
+    session
+        .save(&fix.transcript.to_string_lossy())
+        .expect("reseed through the writer");
+}
+
+#[tokio::test]
+async fn move_to_carries_the_conversation_and_answers_the_two_fields() {
+    let fix = surface(".tree-flags-moveto");
+    reseed_conversation(&fix);
+    let target = add_known_workspace(&fix, "second");
+
+    let (status, json) = post(
+        &fix,
+        "/tree/sessions/move-to",
+        serde_json::json!({ "path": path_value(&fix), "target": target }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "the move answered {status}");
+    assert_eq!(json["originalRemoved"], serde_json::json!(true));
+    let arrived = json["path"].as_str().expect("the arrived path").to_owned();
+    let arrived_path = PathBuf::from(&arrived);
+    assert!(
+        arrived_path.starts_with(session_dir_for(&fix.state_root, &target)),
+        "the copy landed outside the target's session dir: {arrived}"
+    );
+    assert!(!fix.transcript.exists(), "the original left with the move");
+
+    let (carried, _state, intact) =
+        reasonix_state::sessionstore::display_read_model::load_session_display_messages(
+            &arrived_path,
+        )
+        .expect("the copy reads back");
+    assert!(intact);
+    let roles: Vec<_> = carried.iter().map(|m| m.role.clone()).collect();
+    assert_eq!(
+        roles,
+        vec![
+            reasonix_contract::provider::Role::USER,
+            reasonix_contract::provider::Role::ASSISTANT
+        ]
+    );
+    assert_eq!(carried[0].content, "keep me");
+
+    let reader = Hub::new(HubPaths {
+        state_root: fix.state_root.clone(),
+    });
+    assert!(
+        reader
+            .listed_session_paths()
+            .values()
+            .any(|path| path == &arrived_path),
+        "the arrived conversation is not listed under the target"
+    );
+}
+
+#[tokio::test]
+async fn the_move_to_arrives_whose_original_would_not_leave() {
+    let fix = surface(".tree-flags-moveto-stubborn");
+    reseed_conversation(&fix);
+    let target = add_known_workspace(&fix, "second");
+    // A non-empty directory parked in a regular sidecar's slot resists every
+    // removal os.Remove semantics allow, on either platform.
+    let stubborn = reasonix_state::store::session_goal_state(&fix.transcript);
+    std::fs::create_dir_all(&stubborn).expect("stage the survivor");
+    std::fs::write(stubborn.join("blocker.json"), b"{}").expect("fill it");
+
+    let (status, json) = post(
+        &fix,
+        "/tree/sessions/move-to",
+        serde_json::json!({ "path": path_value(&fix), "target": target }),
+    )
+    .await;
+    // Go answers this arm 200: the conversation is readable at the target,
+    // and only the removal flag says the source is not fully gone.
+    assert_eq!(status, StatusCode::OK, "the move answered {status}");
+    assert_eq!(json["originalRemoved"], serde_json::json!(false));
+    let arrived = PathBuf::from(json["path"].as_str().expect("the arrived path"));
+    assert!(arrived.exists(), "the copy arrived");
+    assert!(stubborn.exists(), "the staged survivor stayed");
+}
+
+#[tokio::test]
+async fn move_to_refuses_a_body_without_the_target() {
+    let fix = surface(".tree-flags-moveto-body");
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/tree/sessions/move-to")
+        .header(axum::http::header::CONTENT_TYPE, "application/json")
+        .header(
+            axum::http::header::COOKIE,
+            format!("{}=tkn", reasonix_serve::gate::TOKEN_COOKIE),
+        )
+        .body(Body::from(b"{not json".to_vec()))
+        .unwrap();
+    let response = fix.router.clone().oneshot(request).await.expect("call");
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(json["code"], reasonix_serve::refuse::BAD_BODY);
+
+    for target in [serde_json::Value::Null, serde_json::json!("  ")] {
+        let mut body = serde_json::json!({ "path": path_value(&fix) });
+        if !target.is_null() {
+            body["target"] = target;
+        }
+        let (status, json) = post(&fix, "/tree/sessions/move-to", body).await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "the move answered {status}"
+        );
+        assert_eq!(json["code"], reasonix_serve::refuse::MISSING_FIELD);
+        assert_eq!(json["params"]["field"], "target");
+    }
+}
+
+#[tokio::test]
+async fn move_to_walks_the_path_and_workspace_refusals() {
+    let fix = surface(".tree-flags-moveto-ladder");
+    let target = add_known_workspace(&fix, "second");
+
+    let sidecar = session_dir_for(&fix.state_root, &fix.workspace).join("chat.events.jsonl");
+    std::fs::write(&sidecar, "{}\n").unwrap();
+    let (status, json) = post(
+        &fix,
+        "/tree/sessions/move-to",
+        serde_json::json!({ "path": sidecar.to_string_lossy(), "target": target }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "answered {status}");
+    assert_eq!(json["code"], reasonix_serve::refuse::SESSION_BAD_PATH);
+
+    let foreign = session_dir_for(&fix.state_root, "C:/somewhere/else");
+    std::fs::create_dir_all(&foreign).unwrap();
+    let foreign = foreign.join("20261117-120000.000000000-other.jsonl");
+    std::fs::write(&foreign, "{\"role\":\"user\",\"content\":\"elsewhere\"}\n").unwrap();
+    let (status, json) = post(
+        &fix,
+        "/tree/sessions/move-to",
+        serde_json::json!({ "path": foreign.to_string_lossy(), "target": target }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "answered {status}");
+    assert_eq!(
+        json["code"],
+        reasonix_serve::refuse::SESSION_OUTSIDE_WORKSPACE
+    );
+    assert!(foreign.exists(), "a refused move touched nothing");
+
+    // The text is compared against remembered roots only; a folder the hub
+    // does not know never reaches the file system.
+    let (status, json) = post(
+        &fix,
+        "/tree/sessions/move-to",
+        serde_json::json!({ "path": path_value(&fix), "target": "C:/nobody/remembers" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "answered {status}");
+    assert_eq!(json["code"], reasonix_serve::refuse::WORKSPACE_UNKNOWN);
+    assert!(
+        fix.transcript.exists(),
+        "an unknown target must leave the conversation alone"
+    );
+}
+
+#[tokio::test]
+async fn a_move_into_its_own_project_is_refused_as_the_same_project() {
+    let fix = surface(".tree-flags-moveto-same");
+    let (status, json) = post(
+        &fix,
+        "/tree/sessions/move-to",
+        serde_json::json!({ "path": path_value(&fix), "target": fix.workspace.clone() }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "answered {status}");
+    assert_eq!(json["code"], reasonix_serve::refuse::SESSION_SAME_PROJECT);
+    assert!(
+        fix.transcript.exists(),
+        "a same-project refusal moved nothing"
+    );
+}
+
+#[tokio::test]
+async fn a_foreign_holder_is_named_and_a_local_write_is_not() {
+    let fix = surface(".tree-flags-moveto-heldby");
+    let target = add_known_workspace(&fix, "second");
+    let text = path_value(&fix);
+    let lease = reasonix_state::sessionstore::session_lease::try_acquire_session_lease(&text)
+        .expect("take the lease the move must refuse");
+    reasonix_state::sessionstore::session_lease::save_session_lease_info(
+        &text,
+        &reasonix_state::sessionstore::session_lease::SessionLeaseInfo {
+            session_path: text.clone(),
+            writer_id: "writer-elsewhere".to_owned(),
+            pid: 4242,
+            hostname: "other-box".to_owned(),
+            acquired_at: reasonix_state::sessionstore::eventlog::record::CreatedAt::now(),
+        },
+    )
+    .expect("seed the foreign holder");
+
+    let (status, json) = post(
+        &fix,
+        "/tree/sessions/move-to",
+        serde_json::json!({ "path": text, "target": target }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "answered {status}");
+    assert_eq!(json["code"], reasonix_serve::refuse::SESSION_MOVE_HELD_BY);
+    assert_eq!(json["params"]["pid"], 4242);
+    assert_eq!(json["params"]["host"], "other-box");
+    assert!(
+        fix.transcript.exists(),
+        "a held conversation was moved out from under its holder"
+    );
+    lease.release();
+
+    let fix = surface(".tree-flags-moveto-held");
+    let target = add_known_workspace(&fix, "second");
+    let text = path_value(&fix);
+    let lease = reasonix_state::sessionstore::session_lease::try_acquire_session_lease(&text)
+        .expect("take this process's own lease");
+    let (status, json) = post(
+        &fix,
+        "/tree/sessions/move-to",
+        serde_json::json!({ "path": text, "target": target }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "answered {status}");
+    assert_eq!(json["code"], reasonix_serve::refuse::SESSION_MOVE_HELD);
+    assert_eq!(json["params"], serde_json::Value::Null);
+    assert!(fix.transcript.exists(), "a held conversation moved anyway");
+    lease.release();
+}
+
+#[tokio::test]
+async fn an_open_window_refuses_the_move_before_the_store_does() {
+    let fix = surface(".tree-flags-moveto-open");
+    struct Held(PathBuf);
+    impl reasonix_session::controller::Controller for Held {
+        fn session_path(&self) -> String {
+            self.0.to_string_lossy().into_owned()
+        }
+        fn session_dir(&self) -> String {
+            self.0
+                .parent()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        }
+        fn workspace_root(&self) -> String {
+            String::new()
+        }
+    }
+    let hub = Arc::new(Hub::new(HubPaths {
+        state_root: fix.state_root.clone(),
+    }));
+    hub.adopt(
+        reasonix_session::model::RuntimeId("r1".to_owned()),
+        Arc::new(Held(fix.transcript.clone())),
+        None,
+    );
+    let router = build_router(
+        hub,
+        RouterConfig {
+            token: "tkn".to_owned(),
+            origin: String::new(),
+            page_dir: None,
+            ..RouterConfig::default()
+        },
+    );
+    let held = Surface {
+        router,
+        state_root: fix.state_root.clone(),
+        workspace: fix.workspace.clone(),
+        transcript: fix.transcript.clone(),
+        _scratch: fix._scratch,
+    };
+    let target = add_known_workspace(&held, "second");
+    let (status, json) = post(
+        &held,
+        "/tree/sessions/move-to",
+        serde_json::json!({ "path": path_value(&held), "target": target }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "answered {status}");
+    assert_eq!(json["code"], reasonix_serve::refuse::SESSION_MOVE_OPEN);
+    assert!(
+        held.transcript.exists(),
+        "a conversation open in a window was pulled out"
+    );
+    let arrivals = std::fs::read_dir(session_dir_for(&held.state_root, &target));
+    assert!(
+        arrivals.is_err() || arrivals.unwrap().next().is_none(),
+        "the refusal left nothing at the target"
+    );
+}
+
+#[tokio::test]
+async fn an_incomplete_record_and_a_bound_composition_refuse_the_move() {
+    let fix = surface(".tree-flags-moveto-damaged");
+    reseed_conversation(&fix);
+    let target = add_known_workspace(&fix, "second");
+    let log = reasonix_state::store::session_event_log(&fix.transcript);
+    let mut torn = std::fs::read(&log).expect("the writer left an event log");
+    torn.extend_from_slice(b"{\"schema_version\":1,\"type\":\"app");
+    std::fs::write(&log, &torn).expect("tear the log");
+    let (status, json) = post(
+        &fix,
+        "/tree/sessions/move-to",
+        serde_json::json!({ "path": path_value(&fix), "target": target }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "answered {status}");
+    assert_eq!(json["code"], reasonix_serve::refuse::SESSION_UNREADABLE);
+    assert!(fix.transcript.exists(), "an unreadable record moved anyway");
+
+    let fix = surface(".tree-flags-moveto-bound");
+    let target = add_known_workspace(&fix, "second");
+    rewrite(&fix, "old project instructions", true);
+    let (status, json) = post(
+        &fix,
+        "/tree/sessions/move-to",
+        serde_json::json!({ "path": path_value(&fix), "target": target }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "answered {status}");
+    assert_eq!(json["code"], reasonix_serve::refuse::PRESET_WORKSPACE_BOUND);
+    assert!(
+        fix.transcript.exists(),
+        "a bound composition crossed its project's grant"
+    );
+}
+
+#[tokio::test]
+async fn tree_events_carries_the_notice_a_move_to_publishes() {
+    let fix = surface(".tree-events-moveto");
+    reseed_conversation(&fix);
+    let target = add_known_workspace(&fix, "second");
+    let mut stream = open_tree_events(&fix).await.into_body().into_data_stream();
+    assert_eq!(
+        next_bytes(&mut stream).await,
+        bytes::Bytes::from_static(b": connected\n\n")
+    );
+    assert_eq!(
+        next_bytes(&mut stream).await,
+        bytes::Bytes::from_static(b"data: {\"kind\":\"stream_watermark\",\"seq\":0}\n\n")
+    );
+    let (status, _) = post(
+        &fix,
+        "/tree/sessions/move-to",
+        serde_json::json!({ "path": path_value(&fix), "target": target }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "the move answered {status}");
+    let frame = next_bytes(&mut stream).await;
+    let text = String::from_utf8_lossy(&frame).into_owned();
+    assert!(
+        text.starts_with("id: 1\ndata: "),
+        "the notice is numbered: {text}"
+    );
+    assert!(text.contains("\"kind\":\"notice\""), "{text}");
+    assert!(text.contains("\"code\":\"session_tree_changed\""), "{text}");
 }

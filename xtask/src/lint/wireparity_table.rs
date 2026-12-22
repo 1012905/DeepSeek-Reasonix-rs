@@ -1783,6 +1783,19 @@ pub(crate) const READY: &[ReadyPair] = &[
             "video_url_passthrough",
         ]),
     },
+    // The cross-project move's answer (HOST-092): Go writes the two names as
+    // an anonymous map in `moveSessionTo`; the shell's interface and the
+    // serve struct carry exactly them.
+    ReadyPair {
+        go_file: "internal/frontend/serve/session_moveto.go",
+        go_type: "moveSessionTo",
+        ts_file: HUB,
+        ts_type: "MoveToResult",
+        rust_file: "Core/crates/serve/src/session_flags.rs",
+        rust_type: "MoveToResult",
+        reason: "the move's arrived path and whether the original went with it",
+        fields: None,
+    },
 ];
 
 pub(crate) fn ready_count() -> usize {

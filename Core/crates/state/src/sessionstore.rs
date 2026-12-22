@@ -29,6 +29,7 @@ pub mod session;
 pub mod session_grants;
 pub mod session_lease;
 pub mod session_lock;
+pub mod session_move;
 pub mod session_order;
 pub mod session_range;
 pub mod session_removal;

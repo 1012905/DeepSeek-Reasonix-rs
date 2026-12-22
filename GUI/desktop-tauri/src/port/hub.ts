@@ -199,6 +199,12 @@ export interface HistorySearch {
   index: HistoryIndex;
 }
 
+/** The conversation moved into the named project; originalRemoved is false when the copy arrived but the original could not be taken away. */
+export interface MoveToResult {
+  path: string;
+  originalRemoved: boolean;
+}
+
 export interface HubPort extends SharePort {
   runtimes(): Promise<RuntimeView[]>;
   open(req: { root?: string; sessionPath?: string; agentComposition?: string }): Promise<RuntimeView>;
@@ -221,8 +227,7 @@ export interface HubPort extends SharePort {
   /** Drop a project before another remembered one, or at the end when `before` is empty. */
   placeWorkspace(path: string, before: string): Promise<void>;
   removeSession(path: string): Promise<void>;
-  /** The conversation moves into the named project; originalRemoved is false when the copy arrived but the original could not be taken away. */
-  moveSessionTo(path: string, target: string): Promise<{ path: string; originalRemoved: boolean }>;
+  moveSessionTo(path: string, target: string): Promise<MoveToResult>;
   archiveSession(path: string, archived: boolean, host?: string): Promise<void>;
   // Tells the kernel which conversations automatic archiving must leave alone.
   pinSession(path: string, pinned: boolean, host?: string): Promise<void>;
@@ -428,7 +433,7 @@ export class SseHub implements HubPort {
   }
 
   async moveSessionTo(path: string, target: string) {
-    return this.post<{ path: string; originalRemoved: boolean }>("/tree/sessions/move-to", { path, target });
+    return this.post<MoveToResult>("/tree/sessions/move-to", { path, target });
   }
 
   async removeSession(path: string) {

@@ -341,6 +341,10 @@ pub(crate) fn build_router_with_auth(
             post(crate::session_flags::move_session).fallback(method_not_allowed_response),
         )
         .route(
+            "/tree/sessions/move-to",
+            post(crate::session_flags::move_session_to).fallback(method_not_allowed_response),
+        )
+        .route(
             "/tree/sessions/rename",
             post(crate::session_flags::rename_session).fallback(method_not_allowed_response),
         )

@@ -45,6 +45,20 @@ pub const SESSION_HELD_BY: &str = "session.in_use_by";
 /// The same guard refused with no holder to name, because the write in flight
 /// is this process's or the sidecar was unreadable (hub_tree.go:512).
 pub const SESSION_STILL_WRITING: &str = "session.in_use";
+/// A window has the conversation open, so the cross-project move refuses to
+/// pull it out from under that work (session_moveto.go:47).
+pub const SESSION_MOVE_OPEN: &str = "session.move_open";
+/// The move target is the folder the conversation already lives in
+/// (session_moveto.go:56).
+pub const SESSION_SAME_PROJECT: &str = "session.same_project";
+/// A writer in another process holds the transcript and the lease names it
+/// (session_moveto.go:59); it rides params `{pid, host}`.
+pub const SESSION_MOVE_HELD_BY: &str = "session.move_held_by";
+/// The move guard refused with no holder to name (session_moveto.go:62).
+pub const SESSION_MOVE_HELD: &str = "session.move_held";
+/// The record does not read back whole, so there is no trustworthy
+/// conversation to carry (session_moveto.go:64).
+pub const SESSION_UNREADABLE: &str = "session.unreadable";
 pub const SESSION_PATH_UNREADABLE: &str = "session.path_unreadable";
 pub const SESSION_UNKNOWN: &str = "session.unknown";
 pub const SESSION_REPLAY_LIMIT: &str = "session.replay_limit";

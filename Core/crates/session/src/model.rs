@@ -303,6 +303,59 @@ pub enum SessionTreeRefusal {
     Missing(String),
 }
 
+/// What a cross-project move answers on success (Go `moveSessionTo`'s JSON):
+/// the arrived transcript's path, and whether the original went with it —
+/// `original_removed` is false exactly when the copy stands and the source
+/// refused to be taken away.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionMoveTo {
+    /// The destination transcript the store wrote.
+    pub path: String,
+    /// Whether nothing of the original is left at the source.
+    pub original_removed: bool,
+}
+
+/// Typed refusal of the cross-project move (`Hub::move_session_to`). The
+/// variant is the identity; serve maps each to exactly one code and status
+/// and never reads the message to decide.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionMoveToRefusal {
+    /// The path resolves to nothing, or its name is not a session transcript
+    /// (Go `codeSessionBadPath`, carried by the tree-write family).
+    BadPath,
+    /// The transcript is not one this hub lists under a remembered
+    /// workspace (Go `session.outside_workspace`).
+    OutsideWorkspace,
+    /// The target is not a project root this hub already knows; the request
+    /// text is never handed to the file system (Go `workspace.unknown`).
+    WorkspaceUnknown,
+    /// A runtime of this hub is driving the conversation, so a window has it
+    /// open and it must not be pulled out from under that work (Go
+    /// `session.move_open`).
+    OpenInWindow,
+    /// A bound composition was written under the old project's grant and
+    /// cannot be replayed under the new one (Go
+    /// `agentcomposition.ErrWorkspaceBound`).
+    WorkspaceBound,
+    /// The target is the folder the conversation already lives in (Go
+    /// `ErrSameFolder`, answered as `session.same_project`).
+    SameProject,
+    /// A writer in another process holds the transcript and the lease names
+    /// it (Go `session.move_held_by`, sent with params `{pid, host}`).
+    HeldBy { pid: i64, host: String },
+    /// The transcript is held with no holder this process can name, because
+    /// the write in flight is this one's or the sidecar was unreadable
+    /// (Go `session.move_held`).
+    Held,
+    /// The record does not read back whole, so there is no trustworthy
+    /// conversation to carry (Go `session.unreadable`).
+    Unreadable,
+    /// The store or the filesystem refused with no identity a caller acts
+    /// on differently (Go's `writeErr` fallthrough, and the joined
+    /// move-not-verified rollback). `detail` is the producer's own words.
+    Store(String),
+}
+
 /// Typed refusal of a preset read. The store arm keeps the store's own
 /// identity, because a jail refusal, a read-only scope, and a missing scope
 /// are three answers with three different things to do next; serve maps each
@@ -391,6 +444,41 @@ impl fmt::Display for SessionTreeRefusal {
                 write!(f, "could not save session title: {detail}")
             }
             SessionTreeRefusal::Missing(detail) => f.write_str(detail),
+        }
+    }
+}
+
+impl fmt::Display for SessionMoveToRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SessionMoveToRefusal::BadPath => f.write_str("the session path could not be resolved"),
+            SessionMoveToRefusal::OutsideWorkspace => f.write_str("path outside a known workspace"),
+            SessionMoveToRefusal::WorkspaceUnknown => {
+                f.write_str("select a known workspace to move the conversation to")
+            }
+            SessionMoveToRefusal::OpenInWindow => {
+                f.write_str("this conversation is open in a window; close it first")
+            }
+            SessionMoveToRefusal::WorkspaceBound => f.write_str(
+                "this conversation's composition is bound to its project; \
+                 start a new conversation in the target project",
+            ),
+            SessionMoveToRefusal::SameProject => {
+                f.write_str("the conversation is already in that project")
+            }
+            SessionMoveToRefusal::HeldBy { pid, host } => {
+                write!(
+                    f,
+                    "another process holds this conversation open ({pid}@{host})"
+                )
+            }
+            SessionMoveToRefusal::Held => {
+                f.write_str("this conversation is still being written to")
+            }
+            SessionMoveToRefusal::Unreadable => {
+                f.write_str("this conversation's record is incomplete")
+            }
+            SessionMoveToRefusal::Store(detail) => f.write_str(detail),
         }
     }
 }

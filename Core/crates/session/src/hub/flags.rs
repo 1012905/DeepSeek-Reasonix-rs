@@ -28,6 +28,7 @@ use reasonix_state::sessionstore::recovery_gc::recovery_branch_covered_by_parent
 use reasonix_state::sessionstore::session::canonical_session_path;
 use reasonix_state::sessionstore::session::load_session;
 use reasonix_state::sessionstore::session_lease::{SessionLeaseError, SessionLeaseInfo};
+use reasonix_state::sessionstore::session_move;
 use reasonix_state::sessionstore::session_order::{list_session_order, mark_cleanup_pending};
 use reasonix_state::sessionstore::session_removal::try_acquire_session_removal_guard;
 use reasonix_state::sessionstore::session_unread::mark_session_viewed;
@@ -37,7 +38,7 @@ use reasonix_state::store::naming;
 use reasonix_state::store::{is_session_transcript_name, remove_session_artifacts, session_stem};
 
 use crate::listing::{compare_sessions, rank_updates_for_step};
-use crate::model::SessionTreeRefusal;
+use crate::model::{SessionMoveTo, SessionMoveToRefusal, SessionTreeRefusal};
 use crate::paths::session_dir_for;
 use crate::title::TitleCache;
 use crate::tree::remembered_roots;
@@ -324,6 +325,92 @@ impl Hub {
             }
         }
         failed.map_or(Ok(()), |detail| Err(SessionTreeRefusal::Store(detail)))
+    }
+
+    /// Re-homes one listed conversation into another known project (Go
+    /// `moveSessionTo`): the conversation and the person's own labels
+    /// travel, and the target decides everything else from then on. A
+    /// conversation a window has open, or any writer holds, is refused
+    /// rather than pulled out from under its work. An arrived copy whose
+    /// original refused removal is a success with `original_removed`
+    /// false, because the conversation is readable at the target.
+    pub fn move_session_to(
+        &self,
+        raw: &str,
+        target: &str,
+    ) -> Result<SessionMoveTo, SessionMoveToRefusal> {
+        let path = self.listed_session(raw).map_err(|err| match err {
+            SessionTreeRefusal::BadPath => SessionMoveToRefusal::BadPath,
+            SessionTreeRefusal::OutsideWorkspace => SessionMoveToRefusal::OutsideWorkspace,
+            other => SessionMoveToRefusal::Store(other.to_string()),
+        })?;
+        let known = self
+            .known_workspace_dir(target)
+            .ok_or(SessionMoveToRefusal::WorkspaceUnknown)?;
+        let key = canonical_session_path(&path.to_string_lossy());
+        if self.open_session_paths().contains(&key) {
+            return Err(SessionMoveToRefusal::OpenInWindow);
+        }
+        let inputs = self.paths.tree_inputs();
+        let dir = session_dir_for(&inputs.state_root, &known);
+        match reasonix_state::sessionstore::session_move::move_session(
+            &path.to_string_lossy(),
+            &dir,
+            &known,
+        ) {
+            Ok(dst) => Ok(SessionMoveTo {
+                path: dst,
+                original_removed: true,
+            }),
+            // Go answers the copy's survival as success; the refusal rode
+            // inside the error only because removal runs last.
+            Err(session_move::MoveSessionError::SourceNotRemoved { path, .. }) => {
+                Ok(SessionMoveTo {
+                    path,
+                    original_removed: false,
+                })
+            }
+            Err(session_move::MoveSessionError::WorkspaceBound) => {
+                Err(SessionMoveToRefusal::WorkspaceBound)
+            }
+            Err(session_move::MoveSessionError::SameFolder) => {
+                Err(SessionMoveToRefusal::SameProject)
+            }
+            Err(session_move::MoveSessionError::Held(SessionLeaseError::Held { info, .. })) => {
+                Err(match holder_of(info.as_ref()) {
+                    Some((pid, host)) => SessionMoveToRefusal::HeldBy { pid, host },
+                    None => SessionMoveToRefusal::Held,
+                })
+            }
+            Err(session_move::MoveSessionError::Held(SessionLeaseError::HeldBare)) => {
+                Err(SessionMoveToRefusal::Held)
+            }
+            Err(session_move::MoveSessionError::DisplayDamaged) => {
+                Err(SessionMoveToRefusal::Unreadable)
+            }
+            // Go carries the joined sentinel and its causes to writeErr;
+            // the rollback already happened in the store seam.
+            Err(err) => {
+                let mut detail = err.to_string();
+                if let session_move::MoveSessionError::NotVerified(cause) = &err
+                    && !cause.is_empty()
+                {
+                    detail = format!("{detail}: {cause}");
+                }
+                Err(SessionMoveToRefusal::Store(detail))
+            }
+        }
+    }
+
+    /// The declared project root the request names, if any (Go
+    /// `knownWorkspaceDir`): the text is compared only against roots this
+    /// hub already knows and never handed to the file system.
+    fn known_workspace_dir(&self, target: &str) -> Option<String> {
+        let abs = std::path::absolute(target.trim()).ok()?;
+        remembered_roots(&self.paths.tree_inputs())
+            .into_iter()
+            .map(|root| root.dir)
+            .find(|dir| *dir == abs.to_string_lossy())
     }
 
     /// The listed path a client path resolves to: trimmed, absolutised, a
