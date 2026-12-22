@@ -10,6 +10,7 @@
 
 pub mod agent;
 pub mod auth;
+pub mod bootstrap;
 pub mod connector;
 pub mod dial;
 pub mod error;
