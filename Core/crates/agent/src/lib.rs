@@ -25,6 +25,7 @@ pub mod execute;
 pub mod folders;
 pub mod hostbindings;
 pub mod run;
+pub mod schedule;
 pub mod seams;
 pub mod sink;
 pub mod stream;
