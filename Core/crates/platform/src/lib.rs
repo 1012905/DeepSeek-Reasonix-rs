@@ -24,6 +24,7 @@ pub mod state_entries;
 pub mod studio_logs;
 pub mod terminal;
 pub mod user_config;
+pub mod volume;
 pub mod worktree;
 
 mod path_clean;
