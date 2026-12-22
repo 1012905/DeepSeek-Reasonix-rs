@@ -174,11 +174,11 @@ pub fn spawn(command: &mut Command) -> io::Result<Tracked> {
 pub fn kill(pid: u32) -> KillOutcome {
     #[cfg(windows)]
     {
-        if !crate::process::pid_alive(pid) {
+        if !still_running(pid) {
             return KillOutcome::Absent;
         }
         taskkill(pid);
-        if !crate::process::pid_alive(pid) {
+        if !still_running(pid) {
             return KillOutcome::Unprovable;
         }
         terminate(pid)
@@ -224,6 +224,22 @@ fn signal_one(target: rustix::process::Pid) -> KillOutcome {
         Err(Errno::PERM) => KillOutcome::Denied,
         Err(_) => KillOutcome::Unprovable,
     }
+}
+
+/// True while `pid` is still executing. A child that exited without being reaped
+/// keeps its process object open, so handle existence cannot answer this, and a
+/// walk that believed the child alive ends in an access refusal that never happened.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn still_running(pid: u32) -> bool {
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if handle == 0 {
+        return false;
+    }
+    let mut code = 0_u32;
+    let read = unsafe { GetExitCodeProcess(handle, &mut code) };
+    unsafe { CloseHandle(handle) };
+    read != 0 && code == STILL_ACTIVE
 }
 
 /// `taskkill /F /T`: the walk a Job Object makes unnecessary. Its exit number is
@@ -313,6 +329,7 @@ fn assign_boundary(process: isize) -> isize {
 /// cannot start another thread before its primary one runs, so anything but
 /// exactly one thread means the boundary claim is not ours to make.
 #[cfg(windows)]
+#[allow(unsafe_code)]
 fn resume_primary_thread(pid: u32) -> io::Result<()> {
     let thread = match sole_thread(pid)? {
         Some(thread) => thread,
@@ -433,6 +450,11 @@ const ERROR_INVALID_PARAMETER: u32 = 87;
 #[cfg(windows)]
 const PROCESS_TERMINATE: u32 = 0x0001;
 #[cfg(windows)]
+const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+/// `STILL_ACTIVE`, the value `GetExitCodeProcess` reports for a running process.
+#[cfg(windows)]
+const STILL_ACTIVE: u32 = 259;
+#[cfg(windows)]
 const PROCESS_QUERY_INFORMATION: u32 = 0x0400;
 #[cfg(windows)]
 const THREAD_SUSPEND_RESUME: u32 = 0x0002;
@@ -518,6 +540,7 @@ unsafe extern "system" {
     fn CloseHandle(handle: isize) -> i32;
     fn GetLastError() -> u32;
     fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
+    fn GetExitCodeProcess(process: isize, code: *mut u32) -> i32;
     fn TerminateProcess(process: isize, exit_code: u32) -> i32;
     fn OpenThread(access: u32, inherit: i32, thread_id: u32) -> isize;
     fn ResumeThread(thread: isize) -> u32;
@@ -535,8 +558,8 @@ unsafe extern "system" {
     fn Thread32Next(snapshot: isize, entry: *mut ThreadEntry32) -> i32;
 }
 
-/// `NtGetNextThread` walks one process's threads; the equivalent system-wide
-/// snapshot costs tens of milliseconds per launch, which a spawn path pays.
+// `NtGetNextThread` walks one process's threads; the equivalent system-wide
+// snapshot costs tens of milliseconds per launch, which a spawn path pays.
 #[cfg(windows)]
 #[allow(unsafe_code)]
 #[link(name = "ntdll")]
