@@ -223,7 +223,6 @@ const PORT_PENDING = [
   "update.delta.too_large",
   "update.download_stalled",
   "update.not_applied",
-  "workspace.file_changed",
 ];
 
 test("every refusal code the desktop client branches on is emitted by the kernel", () => {
