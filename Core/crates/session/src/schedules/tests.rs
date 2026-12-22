@@ -11,8 +11,8 @@ use chrono::{DateTime, TimeZone, Utc};
 
 use reasonix_agent::schedule::{Facts, UserModels};
 use reasonix_state::schedule::{
-    Budget, CONFIRMED_BY_HUMAN, CreateRequest, Model, Pending, Policy, Posture, RunResult, Store,
-    Target, Trigger, TriggerKind,
+    Budget, CONFIRMED_BY_HUMAN, CreateRequest, Model, Outcome, Pending, Policy, Posture, RunResult,
+    Store, Target, Trigger, TriggerKind,
 };
 use reasonix_state::workspacelist;
 
@@ -180,7 +180,8 @@ impl Fixture {
     }
 
     fn advance(&self, secs: i64) {
-        *self.now.lock().unwrap() = *self.now.lock().unwrap() + chrono::Duration::seconds(secs);
+        let mut now = self.now.lock().unwrap();
+        *now += chrono::Duration::seconds(secs);
     }
 
     fn trust(&self, path: &str, answer: &str) {
@@ -479,10 +480,25 @@ fn the_board_shows_the_twenty_newest_runs_first() {
     let anchor = t0().timestamp();
     for i in 1..=25i64 {
         fx.advance(3600);
-        let slot = chrono::DateTime::from_timestamp(anchor + i * 3600, 0).unwrap();
-        store
+        let slot = DateTime::from_timestamp(anchor + i * 3600, 0).unwrap();
+        let run = store
             .claim(&roomy_policy(), &sc.id, slot)
-            .expect("claim {i}");
+            .unwrap_or_else(|e| panic!("claim {i}: {e}"));
+        // A claimed run blocks the next slot until it settles (Go `ErrConcurrency`),
+        // so 24 settle and the newest stays in flight.
+        if i < 25 {
+            store
+                .finish(
+                    &roomy_policy(),
+                    &run.trigger_id,
+                    Outcome {
+                        state: reasonix_state::schedule::RunState::SUCCEEDED.clone(),
+                        observed: 500,
+                        clean: true,
+                    },
+                )
+                .expect("finish");
+        }
     }
     let board = fx.board.board().unwrap();
     assert_eq!(board.runs.len(), 20);
@@ -497,6 +513,8 @@ fn the_board_shows_the_twenty_newest_runs_first() {
     assert_eq!(run.charged_tokens, 1_000);
     assert_eq!(run.ended_unix, 0);
     assert_eq!(run.skip_reason, "");
+    assert_eq!(board.runs[1].state, "succeeded");
+    assert!(board.runs[1].ended_unix > 0);
     let mut run_keys: Vec<String> = serde_json::to_value(run)
         .unwrap()
         .as_object()
@@ -768,7 +786,7 @@ fn the_views_carry_the_go_json_keys() {
     board_keys.sort();
     assert_eq!(
         board_keys,
-        ["current", "folders", "policy", "runs", "schedules"]
+        ["folders", "pausedAll", "policy", "runs", "schedules"]
     );
 
     let mut policy_keys: Vec<String> = serde_json::to_value(board.policy.clone())
