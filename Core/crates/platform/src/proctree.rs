@@ -14,6 +14,8 @@ use std::io;
 #[cfg(windows)]
 use std::process::Stdio;
 use std::process::{Child, Command};
+#[cfg(windows)]
+use std::time::{Duration, Instant};
 
 /// What ending a tree established, as the only layer that can say it says it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -245,17 +247,30 @@ fn still_running(pid: u32) -> bool {
 }
 
 /// `taskkill /F /T`: the walk a Job Object makes unnecessary. Its exit number is
-/// not an identity, so nothing here is concluded from it.
+/// not an identity, so nothing here is concluded from it. The walk is bounded
+/// because teardown paths wait on it, and a stalled `taskkill` would stall them.
 #[cfg(windows)]
 fn taskkill(pid: u32) {
     let mut command = Command::new("taskkill");
     command.args(["/F", "/T", "/PID", &pid.to_string()]);
     configure(&mut command);
-    command
+    let Ok(mut child) = command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    let _ = command.status();
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return;
+    };
+    let started = Instant::now();
+    while started.elapsed() < KILL_TREE_TIMEOUT {
+        if child.try_wait().is_ok_and(|done| done.is_some()) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// Ends the Job Object, reading a refusal from the kernel rather than from text.
@@ -473,6 +488,9 @@ const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION: i32 = 9;
 const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x2000;
 #[cfg(windows)]
 const EXIT_KILLED: u32 = 1;
+/// How long the descendant walk may run, as Go's `killTreeTimeout` bounds it.
+#[cfg(windows)]
+const KILL_TREE_TIMEOUT: Duration = Duration::from_secs(10);
 #[cfg(windows)]
 const SEVERAL_THREADS: &str = "suspended process has several threads";
 /// `STATUS_NO_MORE_ENTRIES`, how `NtGetNextThread` ends a walk rather than failing it.

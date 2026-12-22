@@ -136,10 +136,22 @@ fn wait_for_report(pipe: &mut ChildStdout) -> Option<u32> {
 fn assert_gone(pid: u32, why: &str) {
     let started = Instant::now();
     while started.elapsed() < REAP_BUDGET {
-        if !pid_alive(pid) {
+        if dead(pid) {
             return;
         }
         std::thread::sleep(Duration::from_millis(25));
     }
     panic!("grandchild {pid} outlived the kill: {why}");
+}
+
+/// Whether the process is finished. An orphan reaped by nobody lingers as a
+/// zombie, and `kill -0` counts a zombie as existing, so linux reads the state
+/// field rather than trusting existence alone.
+fn dead(pid: u32) -> bool {
+    #[cfg(target_os = "linux")]
+    if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        let state = stat.rsplit(')').next().unwrap_or_default().trim_start();
+        return state.starts_with('Z') || !pid_alive(pid);
+    }
+    !pid_alive(pid)
 }
