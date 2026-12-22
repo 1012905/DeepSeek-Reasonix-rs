@@ -249,8 +249,9 @@ impl Agent {
         &self.registry
     }
 
-    /// Ends one running call without ending the turn (Go:
-    /// `CancelToolCall`); reports whether the call was still pending.
+    /// Marks one call stopped, which the running batch honours between
+    /// calls; reports whether it had not been marked already, not whether
+    /// a call was pending.
     pub fn cancel_tool_call(&self, id: &str) -> bool {
         self.stops.cancel(id)
     }
