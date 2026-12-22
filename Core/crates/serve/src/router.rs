@@ -1055,7 +1055,7 @@ pub(crate) fn runtime_routes(
             ),
         ))
         // The worktree surface (routes.go:112-115 plus commit.go:25): the branch
-        // list isolation reads, the switch, and the preparation trio. All four
+        // list isolation reads, the switch, and the preparation trio. All five
         // ride this runtime's own mux, so a pane repoints the folder it opened on.
         .merge(crate::workspace_source::sources_routes(sources_target))
         .merge(crate::workspace_switch::switch_routes(switch_target))
