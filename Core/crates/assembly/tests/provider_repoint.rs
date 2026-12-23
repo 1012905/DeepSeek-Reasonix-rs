@@ -138,6 +138,7 @@ async fn a_source_saved_through_the_route_moves_an_open_placeholder_onto_the_pro
         cwd.clone(),
         root.clone(),
         None,
+        None,
     )));
     let summary = hub
         .open_runtime(OpenRuntimeRequest {
@@ -247,6 +248,7 @@ async fn a_session_opened_after_the_save_lands_on_the_saved_source() {
     hub.set_provider_spec_resolver(Arc::new(HostProviderSpec::new(
         cwd.clone(),
         root.clone(),
+        None,
         None,
     )));
 
