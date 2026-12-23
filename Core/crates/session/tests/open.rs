@@ -2373,7 +2373,7 @@ async fn an_unbound_extension_runtime_binds_no_dispatch() {
     assert!(
         error
             .to_string()
-            .contains("extension host seam is not wired"),
+            .contains("extension host seam is not bound for this session"),
         "{error}"
     );
     offered.retain(|name| !without_runtimes.contains(name));

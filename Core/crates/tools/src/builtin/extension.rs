@@ -5,9 +5,9 @@
 //! The `ext__` namespace qualifies a runtime's tool with its plugin so two
 //! plugins can each serve a "search" and neither can take a built-in's name.
 //! The card, the name minting, the contract digest recheck and the over-long
-//! offer filter are pure here; the sidecar process lifecycle, the ready
-//! handshake and the per-call transport stay behind the [`ExtensionHost`]
-//! seam the integration slice binds. A runtime that failed to start contributes
+//! offer filter are pure here; process lifecycle, handshake and transport stay
+//! behind the [`ExtensionHost`] seam, which the composition root binds over the
+//! installed runtimes. A package that is not installed and enabled contributes
 //! none, so the catalog never lists a tool nothing can run.
 
 #![forbid(unsafe_code)]
@@ -174,9 +174,9 @@ pub fn mint_declared(plugin_id: &str, decls: &[RuntimeTool]) -> Vec<MintedExtens
         .collect()
 }
 
-/// The host seam behind an extension runtime. Real sidecar process loading,
-/// the ready handshake and the JSON-RPC transport live in the integration
-/// slice; this slice ships the card and the pure decision behavior.
+/// The host seam behind an extension runtime. The composition root implements
+/// it over the installed sidecars; this crate may not name a process, so every
+/// answer a card needs about a live runtime arrives through these four.
 pub trait ExtensionHost: Send + Sync {
     /// Whether the runtime currently serves the named tool.
     fn serves_tool(&self, plugin_id: &str, tool_name: &str) -> bool;
@@ -224,8 +224,8 @@ pub enum ExtensionError {
         tool_name: String,
         content: String,
     },
-    /// The host seam is not wired in this slice.
-    #[error("extension host seam is not wired in this slice")]
+    /// This session's registry opened with no extension-runtime host bound.
+    #[error("extension host seam is not bound for this session")]
     SeamUnwired,
 }
 
