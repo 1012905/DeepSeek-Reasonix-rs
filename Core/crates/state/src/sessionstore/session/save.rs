@@ -32,10 +32,10 @@ use crate::sessionstore::display_read_model::{
 };
 use crate::sessionstore::eventlog::writer_id::digest_string;
 use crate::sessionstore::eventlog::{
-    DegradedCheckpointError, ExternalizeError, RepairError, ReplayError, SessionEventWriteError,
-    append_session_replace_event, compact_session_event_log, composition_removed,
-    probe_session_event_log, repair_session_event_log_tail, session_event_log_oversized,
-    session_event_log_size,
+    DegradedCheckpointError, ExternalizeError, RepairError, ReplayError, SessionEventLogProbe,
+    SessionEventWriteError, append_session_replace_event, compact_session_event_log,
+    composition_removed, probe_session_event_log, repair_session_event_log_tail,
+    session_event_log_oversized, session_event_log_size,
 };
 use crate::sessionstore::save_conflict::{
     SessionSnapshotConflictError, SessionSnapshotConflictKind, snapshot_conflict,
@@ -49,7 +49,7 @@ use crate::sessionstore::v4_import::ImportError;
 use crate::store::naming::session_display_index;
 
 use super::Session;
-use super::baseline::{PersistedDisk, stamp_baseline};
+use super::baseline::{PersistedDisk, SessionPersistState, stamp_baseline};
 use super::canonical::{canonical_session_save_path, with_session_save_path_lock};
 use super::checkpoint::{
     heal_empty_checkpoint_from_wal, keep_superseded_transcript, persist_session_listing_projection,
@@ -101,6 +101,32 @@ pub(crate) struct SnapshotWriteDecision {
     pub(crate) supersedes: bool,
     /// Content is durable but the branch-meta ledger digest is stale.
     pub(crate) ledger_stale: bool,
+}
+
+/// Only a rewrite or a fold has to reproduce every existing record; an append or
+/// an up-to-date no-op leaves them in place.
+fn buries_existing_records(
+    mode: SessionSaveMode,
+    decision: &SnapshotWriteDecision,
+    append_shape: bool,
+) -> bool {
+    mode == SessionSaveMode::RewriteCompact || (!decision.up_to_date && !append_shape)
+}
+
+/// The log is replaced wholesale when the caller folds it, when it is damaged,
+/// when a composition left the transcript, or when it outgrew the messages.
+fn must_compact_log(
+    mode: SessionSaveMode,
+    repair_log: bool,
+    schema_version: i64,
+    msgs: &[Message],
+    log_size: i64,
+    content_bytes: i64,
+) -> bool {
+    mode == SessionSaveMode::RewriteCompact
+        || repair_log
+        || composition_removed(schema_version, msgs)
+        || session_event_log_oversized(log_size, content_bytes, msgs)
 }
 
 /// Failures of the transcript checkpoint write (Go: the errors of
@@ -198,6 +224,238 @@ pub enum SaveError {
     UnknownEventType { path: String, event_type: String },
     #[error(transparent)]
     DisplayModelWrite(#[from] crate::sessionstore::display_read_model::EventWriteError),
+}
+
+/// The ledger the branch meta records for the session being saved.
+struct LedgerContext<'a> {
+    revision: i64,
+    digest: &'a str,
+    event_log_damaged: bool,
+}
+
+/// The transcripts one save compares: the on-disk shape and, when the load
+/// repaired it, the raw pre-repair shape.
+struct SaveTranscripts {
+    existing: Vec<Message>,
+    existing_digest: [u8; 32],
+    raw: Vec<Message>,
+    raw_digest: [u8; 32],
+    raw_differs: bool,
+}
+
+/// How the incoming transcript relates to one stored shape.
+#[derive(Debug, Clone, Copy)]
+struct WriteShape {
+    next_digest: [u8; 32],
+    content_unchanged: bool,
+    exact_append: bool,
+    append_shaped: bool,
+    repair_pending: bool,
+}
+
+impl WriteShape {
+    /// Classifies `next` against `base`, whose digest is `base_digest`.
+    fn against(
+        next: &[Message],
+        next_digest: [u8; 32],
+        base: &[Message],
+        base_digest: [u8; 32],
+        repair_pending: bool,
+    ) -> Self {
+        let content_unchanged = base_digest == next_digest;
+        let exact_append = messages_have_prefix(next, base);
+        Self {
+            next_digest,
+            content_unchanged,
+            exact_append,
+            append_shaped: content_unchanged
+                || exact_append
+                || messages_have_prefix_with_compatible_system(next, base),
+            repair_pending,
+        }
+    }
+}
+
+/// Everything one snapshot-write CAS compares, gathered once so each guard
+/// reads as the question it asks.
+struct SnapshotCas<'a> {
+    path: &'a str,
+    next: &'a [Message],
+    next_version: u64,
+    base: SessionPersistState,
+    ledger: LedgerContext<'a>,
+    transcripts: SaveTranscripts,
+    shape: WriteShape,
+}
+
+impl SnapshotCas<'_> {
+    /// Whether this session holds the writable baseline the ledger records.
+    fn owns_baseline(&self, sess: &Session) -> bool {
+        sess.owns_writable_baseline(
+            self.path,
+            self.transcripts.existing_digest,
+            self.transcripts.raw_digest,
+            self.transcripts.raw_differs,
+            self.ledger.revision,
+            self.ledger.digest,
+            self.next_version,
+        )
+    }
+
+    /// Step (6): the raw pre-repair shape covers the write, so the normalized
+    /// transcript is not the one to append onto; the repair is no longer owed.
+    fn accept_raw_shape(&mut self) {
+        if self.shape.append_shaped || !self.transcripts.raw_differs {
+            return;
+        }
+        let rescued = WriteShape::against(
+            self.next,
+            self.shape.next_digest,
+            &self.transcripts.raw,
+            self.transcripts.raw_digest,
+            false,
+        );
+        if rescued.append_shaped {
+            self.transcripts.existing = self.transcripts.raw.clone();
+            self.shape = rescued;
+        }
+    }
+
+    /// Step (7): this session's claimed baseline is the revision on disk, so
+    /// the write it hands over is append-shaped even when the transcript is not.
+    fn owned_rescue_applies(&self, sess: &Session) -> bool {
+        if self.shape.content_unchanged {
+            return false;
+        }
+        if !self.base.ok || !self.base.revision_known || self.base.revision != self.ledger.revision
+        {
+            return false;
+        }
+        self.owns_baseline(sess)
+    }
+
+    /// Step (8): the ledger moved on past this session's revision and the
+    /// transcript on disk is not already carried by the write.
+    fn foreign_newer_ledger(&self) -> bool {
+        if !self.base.ok
+            || !self.base.revision_known
+            || self.base.revision == self.ledger.revision
+            || self.shape.content_unchanged
+        {
+            return false;
+        }
+        !append_covers_persisted_baseline(self.next, &self.transcripts.existing, &self.base.digest)
+    }
+
+    /// The append-shaped verdict, including the tail-only and stale-ledger
+    /// shapes the caller must not rewrite.
+    fn append_decision(&self) -> SnapshotWriteDecision {
+        let damaged = self.ledger.event_log_damaged;
+        let existing_len = self.transcripts.existing.len();
+        let mut decision = SnapshotWriteDecision {
+            revision: self.ledger.revision,
+            up_to_date: self.shape.content_unchanged && !self.shape.repair_pending && !damaged,
+            repair_log: damaged,
+            ..SnapshotWriteDecision::default()
+        };
+        if decision.up_to_date
+            && !self.ledger.digest.is_empty()
+            && self.ledger.digest != digest_string(&self.shape.next_digest)
+        {
+            decision.ledger_stale = true;
+        }
+        if self.shape.exact_append
+            && !self.shape.content_unchanged
+            && existing_len < self.next.len()
+            && !damaged
+            && !self.shape.repair_pending
+        {
+            decision.append_only = true;
+            decision.append_from = existing_len as i64;
+        }
+        decision
+    }
+
+    /// The conflict for an append-shaped write over a foreign ledger revision.
+    fn foreign_conflict(&self) -> SaveError {
+        SaveError::Conflict(snapshot_conflict(
+            self.path,
+            &self.transcripts.existing,
+            self.next,
+            self.base.revision,
+            self.ledger.revision,
+        ))
+    }
+
+    /// Steps (11)-(13): a stored transcript that still leads `next` is a stale
+    /// snapshot; anything else has diverged.
+    fn stale_or_diverged_conflict(&self) -> SaveError {
+        let stale = self.transcript_is_stale();
+        let kind = if stale {
+            SessionSnapshotConflictKind::StalePrefix
+        } else {
+            SessionSnapshotConflictKind::Diverged
+        };
+        SaveError::Conflict(snapshot_conflict_of_kind(
+            self.path,
+            kind,
+            &self.transcripts.existing,
+            self.next,
+            self.base.revision,
+            self.ledger.revision,
+        ))
+    }
+
+    /// Whether either stored shape already leads the incoming transcript.
+    fn transcript_is_stale(&self) -> bool {
+        if leads_transcript(&self.transcripts.existing, self.next) {
+            return true;
+        }
+        self.transcripts.raw_differs && leads_transcript(&self.transcripts.raw, self.next)
+    }
+}
+
+/// Whether `stored` already leads `next`, exactly or across a compatible
+/// system turn.
+fn leads_transcript(stored: &[Message], next: &[Message]) -> bool {
+    messages_have_prefix(stored, next) || messages_have_prefix_with_compatible_system(stored, next)
+}
+
+/// The on-disk session a save compares against; a missing baseline file is a
+/// fresh save, so `None`.
+fn baseline_for_save(path: &str, next: &[Message]) -> Result<Option<Session>, SaveError> {
+    match load_snapshot_baseline(Path::new(path), next) {
+        Ok(current) => Ok(Some(current)),
+        Err(LoadError::Probe(err)) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err.into()),
+    }
+}
+
+/// Step 11: the transcript is already durable, so only the derived read models
+/// are healed onto the stale ledger; the revision they land at is the one the
+/// save arms its baseline with.
+fn heal_stale_ledger(
+    path: &str,
+    msgs: &[Message],
+    digest: &[u8; 32],
+    revision: i64,
+    probe: &SessionEventLogProbe,
+) -> Result<i64, SaveError> {
+    let revision = record_session_content_revision(Path::new(path), digest, revision)?;
+    if let Err(err) = write_session_messages(Path::new(path), msgs) {
+        tracing::warn!(
+            path = path,
+            error = %err,
+            "session: keeping save after display read-model repair failure"
+        );
+    }
+    if probe.native {
+        warn_event_index_write(path, msgs, digest, revision);
+    }
+    if let Err(err) = refresh_session_display_index(Path::new(path), msgs, digest, revision, -1) {
+        warn_display_index_write(path, &err);
+    }
+    Ok(revision)
 }
 
 impl Session {
@@ -307,7 +565,7 @@ impl Session {
         // The decision is computed first: an append or an up-to-date no-op
         // leaves every existing record in place.
         let append_shape = decision.append_only && probe.native;
-        if (mode == SessionSaveMode::RewriteCompact || (!decision.up_to_date && !append_shape))
+        if buries_existing_records(mode, &decision, append_shape)
             && let Some(event_type) =
                 crate::sessionstore::eventlog::unrewritable_record_type(Path::new(path), &probe)
         {
@@ -318,39 +576,16 @@ impl Session {
         }
         // (11) Up to date: heal a stale ledger, never touch the transcript.
         if decision.up_to_date && mode != SessionSaveMode::RewriteCompact {
-            if decision.ledger_stale {
-                let revision =
-                    record_session_content_revision(Path::new(path), &digest, decision.revision)?;
-                if let Err(err) = write_session_messages(Path::new(path), &msgs) {
-                    tracing::warn!(
-                        path = path,
-                        error = %err,
-                        "session: keeping save after display read-model repair failure"
-                    );
-                }
-                if probe.native {
-                    warn_event_index_write(path, &msgs, &digest, revision);
-                }
-                if let Err(err) =
-                    refresh_session_display_index(Path::new(path), &msgs, &digest, revision, -1)
-                {
-                    warn_display_index_write(path, &err);
-                }
-                self.mark_persisted_with_listing(
-                    path,
-                    &digest,
-                    version,
-                    revision,
-                    rewrite_version,
-                    &msgs,
-                );
-                return Ok(());
-            }
+            let revision = if decision.ledger_stale {
+                heal_stale_ledger(path, &msgs, &digest, decision.revision, &probe)?
+            } else {
+                decision.revision
+            };
             self.mark_persisted_with_listing(
                 path,
                 &digest,
                 version,
-                decision.revision,
+                revision,
                 rewrite_version,
                 &msgs,
             );
@@ -387,11 +622,14 @@ impl Session {
         let reason = if repair_log { "repair" } else { reason };
         let log_size = session_event_log_size(Path::new(path));
         if probe.native {
-            if mode == SessionSaveMode::RewriteCompact
-                || repair_log
-                || composition_removed(probe.schema_version, &msgs)
-                || session_event_log_oversized(log_size, content_bytes, &msgs)
-            {
+            if must_compact_log(
+                mode,
+                repair_log,
+                probe.schema_version,
+                &msgs,
+                log_size,
+                content_bytes,
+            ) {
                 compact_session_event_log(Path::new(path), &msgs, &digest, base_revision, reason)?;
             } else {
                 append_session_replace_event(
@@ -424,7 +662,6 @@ impl Session {
     /// The CAS check against the session as loaded from disk (Go:
     /// checkSnapshotWrite). Anything not append-shaped is a conflict
     /// unless this session owns the baseline or the rewrite is owned.
-    #[allow(clippy::too_many_lines)] // faithful port of Go checkSnapshotWrite (13 steps)
     fn check_snapshot_write(
         &self,
         path: &str,
@@ -434,17 +671,11 @@ impl Session {
         allow_owned_rewrite: bool,
     ) -> Result<SnapshotWriteDecision, SaveError> {
         // (1) The on-disk session; a missing baseline is a fresh save.
-        let current = match load_snapshot_baseline(Path::new(path), next) {
-            Ok(current) => current,
-            Err(LoadError::Probe(err)) if err.kind() == io::ErrorKind::NotFound => {
-                return Ok(SnapshotWriteDecision::default());
-            }
-            Err(err) => return Err(err.into()),
+        let Some(current) = baseline_for_save(path, next)? else {
+            return Ok(SnapshotWriteDecision::default());
         };
         // (2) The branch-meta ledger revision and content digest.
-        let (current_revision, current_ledger_digest) = session_content_revision(Path::new(path))?;
-        // (3) The baseline this session object claims.
-        let base_state = self.persist_state(path);
+        let (revision, ledger_digest) = session_content_revision(Path::new(path))?;
         // (4) What is actually on disk, plus its raw pre-repair shape.
         let (normalized_dirty, event_log_damaged, raw_messages) = {
             let st = current.read();
@@ -454,108 +685,60 @@ impl Session {
                 st.raw_messages.clone(),
             )
         };
-        let mut existing = current.snapshot();
+        let existing = current.snapshot();
         let existing_digest = digest_session_messages(&existing)?;
         let raw_differs = normalized_dirty && !raw_messages.is_empty();
-        let mut raw = Vec::new();
         let mut raw_digest = existing_digest;
-        if raw_differs {
-            raw = raw_messages;
-            raw_digest = digest_session_messages(&raw)?;
-        }
-        // (5) The shape of the write relative to the stored transcript.
-        let mut content_unchanged = existing_digest == next_digest;
-        let mut exact_append = messages_have_prefix(next, &existing);
-        let mut append_shaped = content_unchanged
-            || exact_append
-            || messages_have_prefix_with_compatible_system(next, &existing);
-        let mut repair_pending = normalized_dirty;
-        // (6) Raw rescue: the load normalized the transcript in memory.
-        if !append_shaped && raw_differs {
-            let raw_unchanged = raw_digest == next_digest;
-            let raw_append = messages_have_prefix(next, &raw);
-            if raw_unchanged
-                || raw_append
-                || messages_have_prefix_with_compatible_system(next, &raw)
-            {
-                existing = raw.clone();
-                content_unchanged = raw_unchanged;
-                exact_append = raw_append;
-                append_shaped = true;
-                repair_pending = false;
-            }
-        }
-        // (7) Owned rescue: this session holds the writable baseline.
-        if !append_shaped
-            && base_state.ok
-            && base_state.revision_known
-            && base_state.revision == current_revision
-            && !content_unchanged
-            && self.owns_writable_baseline(
-                path,
+        let raw = if raw_differs {
+            raw_digest = digest_session_messages(&raw_messages)?;
+            raw_messages
+        } else {
+            Vec::new()
+        };
+        // (3)+(5) This session's claim, the ledger, and the write's shape.
+        let shape = WriteShape::against(
+            next,
+            next_digest,
+            &existing,
+            existing_digest,
+            normalized_dirty,
+        );
+        let mut cas = SnapshotCas {
+            path,
+            next,
+            next_version,
+            base: self.persist_state(path),
+            ledger: LedgerContext {
+                revision,
+                digest: &ledger_digest,
+                event_log_damaged,
+            },
+            transcripts: SaveTranscripts {
+                existing,
                 existing_digest,
+                raw,
                 raw_digest,
                 raw_differs,
-                current_revision,
-                &current_ledger_digest,
-                next_version,
-            )
-        {
-            append_shaped = true;
+            },
+            shape,
+        };
+        // (6) Raw rescue: the load normalized the transcript in memory.
+        cas.accept_raw_shape();
+        // (7) Owned rescue: this session holds the writable baseline.
+        if !cas.shape.append_shaped && cas.owned_rescue_applies(self) {
+            cas.shape.append_shaped = true;
         }
         // (8) Append-shaped: guard against a foreign newer ledger.
-        if append_shaped {
-            if base_state.ok
-                && base_state.revision_known
-                && current_revision != base_state.revision
-                && !content_unchanged
-                && !append_covers_persisted_baseline(next, &existing, &base_state.digest)
-            {
-                return Err(SaveError::Conflict(snapshot_conflict(
-                    path,
-                    &existing,
-                    next,
-                    base_state.revision,
-                    current_revision,
-                )));
+        if cas.shape.append_shaped {
+            if cas.foreign_newer_ledger() {
+                return Err(cas.foreign_conflict());
             }
-            let mut decision = SnapshotWriteDecision {
-                revision: current_revision,
-                up_to_date: content_unchanged && !repair_pending && !event_log_damaged,
-                repair_log: event_log_damaged,
-                ..SnapshotWriteDecision::default()
-            };
-            if decision.up_to_date
-                && !current_ledger_digest.is_empty()
-                && current_ledger_digest != digest_string(&next_digest)
-            {
-                decision.ledger_stale = true;
-            }
-            if exact_append
-                && !content_unchanged
-                && existing.len() < next.len()
-                && !event_log_damaged
-                && !repair_pending
-            {
-                decision.append_only = true;
-                decision.append_from = existing.len() as i64;
-            }
-            return Ok(decision);
+            return Ok(cas.append_decision());
         }
         // (9) An owned rewrite bypasses the conflict machinery.
-        if allow_owned_rewrite
-            && self.owns_writable_baseline(
-                path,
-                existing_digest,
-                raw_digest,
-                raw_differs,
-                current_revision,
-                &current_ledger_digest,
-                next_version,
-            )
-        {
+        if allow_owned_rewrite && cas.owns_baseline(self) {
             return Ok(SnapshotWriteDecision {
-                revision: current_revision,
+                revision,
                 repair_log: event_log_damaged,
                 ..SnapshotWriteDecision::default()
             });
@@ -563,31 +746,11 @@ impl Session {
         // (10) The leaseholder decision (Go: leaseholderDecision): a
         // bound write authority refuses the save with a typed error
         // or hands out a superseding write.
-        if let Some(decision) =
-            self.leaseholder_decision(path, current_revision, event_log_damaged)?
-        {
+        if let Some(decision) = self.leaseholder_decision(path, revision, event_log_damaged)? {
             return Ok(decision);
         }
-        // (11) Still prefix-shaped is a stale snapshot; the rest diverged.
-        let prefix_shaped = messages_have_prefix(&existing, next)
-            || messages_have_prefix_with_compatible_system(&existing, next)
-            || (raw_differs
-                && (messages_have_prefix(&raw, next)
-                    || messages_have_prefix_with_compatible_system(&raw, next)));
-        let kind = if prefix_shaped {
-            SessionSnapshotConflictKind::StalePrefix
-        } else {
-            SessionSnapshotConflictKind::Diverged
-        };
-        // (12)+(13) Refuse the stale or diverged snapshot.
-        Err(SaveError::Conflict(snapshot_conflict_of_kind(
-            path,
-            kind,
-            &existing,
-            next,
-            base_state.revision,
-            current_revision,
-        )))
+        // (11)+(12)+(13) Refuse the stale or diverged snapshot.
+        Err(cas.stale_or_diverged_conflict())
     }
 
     /// Whether the persisted baseline is owned by this snapshot (Go:

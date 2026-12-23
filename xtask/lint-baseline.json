@@ -2,7 +2,7 @@
   "limits": {
     "codeowners": 0,
     "commented-code": 0,
-    "complexity": 178,
+    "complexity": 136,
     "css-important": 113,
     "css-size": 8696,
     "dead-line-ref": 0,
@@ -59,26 +59,8 @@
     "Core/crates/serve/src/router.rs": {
       "function-size": 90
     },
-    "Core/crates/state/src/checkpoint/path_clean.rs": {
-      "complexity": 1
-    },
     "Core/crates/state/src/memory/error.rs": {
       "complexity": 13
-    },
-    "Core/crates/state/src/memory/remember_policy.rs": {
-      "complexity": 6
-    },
-    "Core/crates/state/src/memory/save.rs": {
-      "complexity": 7
-    },
-    "Core/crates/state/src/sessionstore/eventlog/probe.rs": {
-      "complexity": 2
-    },
-    "Core/crates/state/src/sessionstore/eventlog/replay.rs": {
-      "complexity": 5
-    },
-    "Core/crates/state/src/sessionstore/session/save.rs": {
-      "complexity": 21
     },
     "GUI/apps/reasonix-studio-host/src/args.rs": {
       "complexity": 4

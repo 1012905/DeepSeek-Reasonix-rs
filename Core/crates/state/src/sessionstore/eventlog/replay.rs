@@ -287,102 +287,103 @@ pub fn replay_session_event_records(
             replay.last_good_end = reader.offset();
             continue;
         };
-        match kind {
-            NativeEventType::Replace => {
-                if limits.tail_budget == 0
-                    && let Some(err) = limits.payload_err(&path, raw_len)
-                {
-                    return Err(ReplayError::Limit(err));
-                }
-                replay.dropped = 0;
-                replay.sizes.clear();
-                let (mut msgs, items) = match decode_session_event_messages(
-                    &path,
-                    record.messages.as_deref(),
-                    0,
-                    0,
-                    limits,
-                ) {
-                    Ok(decoded) => decoded,
-                    Err(err) => return finish_decode_err(replay, err),
-                };
-                let items = match resolve_session_event_images(
-                    &path,
-                    &mut msgs,
-                    &record.image_blobs,
-                    items,
-                    limits,
-                ) {
-                    Ok(items) => items,
-                    Err(err) => return finish_decode_err(replay, err),
-                };
-                replay.times = vec![record.created_at; msgs.len()];
-                replay.msgs = msgs;
-                replay.payload_bytes = raw_len;
-                replay.collection_items = items;
-                replay.trim_to_tail(limits.tail_budget);
-            }
-            NativeEventType::Append => {
-                if record.message_index < 0
-                    || record.message_index as usize != replay.dropped + replay.msgs.len()
-                {
+        if let Err(stop) = apply_native_record(&mut replay, limits, &path, kind, &record, raw_len) {
+            return match stop {
+                ReplayStop::Limit(err) => Err(err),
+                ReplayStop::Damaged => {
                     replay.damaged = true;
-                    return Ok(replay);
+                    Ok(replay)
                 }
-                if limits.tail_budget == 0
-                    && let Some(err) = limits.payload_err(&path, replay.payload_bytes + raw_len)
-                {
-                    return Err(ReplayError::Limit(err));
-                }
-                let (mut msgs, items) = match decode_session_event_messages(
-                    &path,
-                    record.messages.as_deref(),
-                    replay.msgs.len(),
-                    replay.collection_items,
-                    limits,
-                ) {
-                    Ok(decoded) => decoded,
-                    Err(err) => return finish_decode_err(replay, err),
-                };
-                let items = match resolve_session_event_images(
-                    &path,
-                    &mut msgs,
-                    &record.image_blobs,
-                    items,
-                    limits,
-                ) {
-                    Ok(items) => items,
-                    Err(err) => return finish_decode_err(replay, err),
-                };
-                replay.payload_bytes += raw_len;
-                replay.collection_items = items;
-                for _ in 0..msgs.len() {
-                    replay.times.push(record.created_at);
-                }
-                replay.msgs.extend(msgs);
-                replay.trim_to_tail(limits.tail_budget);
-            }
+            };
         }
         replay.records += 1;
         replay.last_good_end = reader.offset();
     }
 }
 
-/// Shared tail of the decode/resolve error paths: budget refusals
-/// propagate, everything else marks the log damaged and keeps the
-/// records applied so far (Go: the errors.Is split in
+/// What stops a replay mid-record: a budget the caller reports, or damage that
+/// leaves the records applied so far standing.
+enum ReplayStop {
+    Limit(ReplayError),
+    Damaged,
+}
+
+/// A budget refusal propagates; anything else damages the log and keeps the
+/// records applied so far (Go: the `errors.Is` split in
 /// replaySessionEventRecords).
-fn finish_decode_err(
-    mut replay: SessionEventReplay,
-    err: DecodeError,
-) -> Result<SessionEventReplay, ReplayError> {
+fn decode_stop(err: DecodeError) -> ReplayStop {
     match err {
-        DecodeError::Limit(err) => Err(ReplayError::Limit(err)),
-        DecodeError::Other(_detail) => {
-            replay.damaged = true;
-            Ok(replay)
+        DecodeError::Limit(err) => ReplayStop::Limit(ReplayError::Limit(err)),
+        DecodeError::Other(_detail) => ReplayStop::Damaged,
+    }
+}
+
+/// Applies one decoded native record: `replace` restarts the transcript, `append`
+/// extends it, and either can outgrow the payload budget mid-record.
+fn apply_native_record(
+    replay: &mut SessionEventReplay,
+    limits: &SessionReplayLimits,
+    path: &str,
+    kind: NativeEventType,
+    record: &SessionEventWireRecord,
+    raw_len: i64,
+) -> Result<(), ReplayStop> {
+    match kind {
+        NativeEventType::Replace => {
+            if limits.tail_budget == 0
+                && let Some(err) = limits.payload_err(path, raw_len)
+            {
+                return Err(ReplayStop::Limit(ReplayError::Limit(err)));
+            }
+            replay.dropped = 0;
+            replay.sizes.clear();
+            let (mut msgs, items) =
+                decode_session_event_messages(path, record.messages.as_deref(), 0, 0, limits)
+                    .map_err(decode_stop)?;
+            let items =
+                resolve_session_event_images(path, &mut msgs, &record.image_blobs, items, limits)
+                    .map_err(decode_stop)?;
+            replay.times = vec![record.created_at; msgs.len()];
+            replay.msgs = msgs;
+            replay.payload_bytes = raw_len;
+            replay.collection_items = items;
+            replay.trim_to_tail(limits.tail_budget);
+        }
+        NativeEventType::Append => {
+            if record.message_index < 0
+                || record.message_index as usize != replay.dropped + replay.msgs.len()
+            {
+                return Err(ReplayStop::Damaged);
+            }
+            let next = replay.payload_bytes + raw_len;
+            if limits.tail_budget == 0
+                && let Some(err) = limits.payload_err(path, next)
+            {
+                return Err(ReplayStop::Limit(ReplayError::Limit(err)));
+            }
+            let existing = replay.msgs.len();
+            let items = replay.collection_items;
+            let (mut msgs, items) = decode_session_event_messages(
+                path,
+                record.messages.as_deref(),
+                existing,
+                items,
+                limits,
+            )
+            .map_err(decode_stop)?;
+            let items =
+                resolve_session_event_images(path, &mut msgs, &record.image_blobs, items, limits)
+                    .map_err(decode_stop)?;
+            replay.payload_bytes = next;
+            replay.collection_items = items;
+            for _ in 0..msgs.len() {
+                replay.times.push(record.created_at);
+            }
+            replay.msgs.extend(msgs);
+            replay.trim_to_tail(limits.tail_budget);
         }
     }
+    Ok(())
 }
 
 /// Decodes one record's messages payload (Go:

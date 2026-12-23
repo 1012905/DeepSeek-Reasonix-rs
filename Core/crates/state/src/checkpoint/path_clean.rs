@@ -17,6 +17,33 @@ const SEPARATOR: CleanUnit = b'\\' as CleanUnit;
 const SEPARATOR: CleanUnit = b'/' as CleanUnit;
 const DOT: CleanUnit = b'.' as CleanUnit;
 
+/// A separator, or a `.` that stands alone as one element: both drop out of the
+/// cleaned body without touching the preceding element.
+fn is_empty_element(rest: &[CleanUnit], r: usize) -> bool {
+    let Some(&ch) = rest.get(r) else {
+        return false;
+    };
+    is_path_separator(ch) || (ch == DOT && (r + 1 == rest.len() || is_path_separator(rest[r + 1])))
+}
+
+/// A `..` element: two dots that end the component they start.
+fn is_parent_element(rest: &[CleanUnit], r: usize) -> bool {
+    let n = rest.len();
+    let Some(&first) = rest.get(r) else {
+        return false;
+    };
+    first == DOT
+        && r + 1 < n
+        && rest[r + 1] == DOT
+        && (r + 2 == n || is_path_separator(rest[r + 2]))
+}
+
+/// The body already holds a root separator (or nothing) before `w`, so the next
+/// element needs one written.
+fn needs_separator(rooted: bool, w: usize) -> bool {
+    (rooted && w != 1) || (!rooted && w != 0)
+}
+
 pub(crate) fn lexical_clean(path: &Path) -> PathBuf {
     // Go indexes Windows paths as UTF-8 bytes; Windows native strings expose WTF-8 here.
     let original = path.as_os_str().as_encoded_bytes().to_vec();
@@ -47,15 +74,9 @@ pub(crate) fn lexical_clean(path: &Path) -> PathBuf {
     }
 
     while read < rest.len() {
-        if is_path_separator(rest[read])
-            || (rest[read] == DOT && (read + 1 == rest.len() || is_path_separator(rest[read + 1])))
-        {
+        if is_empty_element(&rest, read) {
             read += 1;
-        } else if rest[read] == DOT
-            && read + 1 < rest.len()
-            && rest[read + 1] == DOT
-            && (read + 2 == rest.len() || is_path_separator(rest[read + 2]))
-        {
+        } else if is_parent_element(&rest, read) {
             read += 2;
             if out.written > dotdot {
                 out.written -= 1;
@@ -71,7 +92,7 @@ pub(crate) fn lexical_clean(path: &Path) -> PathBuf {
                 dotdot = out.written;
             }
         } else {
-            if (rooted && out.written != 1) || (!rooted && out.written != 0) {
+            if needs_separator(rooted, out.written) {
                 out.append(SEPARATOR);
             }
             while read < rest.len() && !is_path_separator(rest[read]) {
@@ -309,4 +330,48 @@ fn windows_unc_len(path: &[CleanUnit], prefix_len: usize) -> usize {
         }
     }
     path.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn element_predicates_read_the_component_boundary() {
+        let empty: &[(&str, usize, bool)] = &[
+            ("a/b", 1, true),
+            ("a.", 1, true),
+            ("a.", 0, false),
+            ("a.b/c", 1, false),
+            ("/x", 0, true),
+            ("", 0, false),
+        ];
+        for (path, at, want) in empty {
+            assert_eq!(
+                is_empty_element(path.as_bytes(), *at),
+                *want,
+                "empty element at {at} of {path:?}"
+            );
+        }
+        let parent: &[(&str, usize, bool)] = &[
+            ("../a", 0, true),
+            ("..", 0, true),
+            ("a/../b", 2, true),
+            ("..a", 0, false),
+            ("...", 0, false),
+            ("x/..y", 2, false),
+        ];
+        for (path, at, want) in parent {
+            assert_eq!(
+                is_parent_element(path.as_bytes(), *at),
+                *want,
+                "parent element at {at} of {path:?}"
+            );
+        }
+        assert!(needs_separator(true, 0));
+        assert!(!needs_separator(true, 1));
+        assert!(needs_separator(true, 3));
+        assert!(!needs_separator(false, 0));
+        assert!(needs_separator(false, 1));
+    }
 }

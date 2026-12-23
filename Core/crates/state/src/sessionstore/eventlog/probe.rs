@@ -122,6 +122,29 @@ fn sidecars_fit(session_path: &Path) -> bool {
     name(&event_log) <= NAME_MAX_BYTES && name(&index) <= NAME_MAX_BYTES
 }
 
+/// The bytes of the value at `pos`, with `pos` left past them; `None` is a value
+/// the truncated probe buffer cannot bound.
+fn member_bytes<'a>(raw: &'a [u8], pos: &mut usize) -> Option<&'a [u8]> {
+    let end = value_extent(raw, *pos)?;
+    let bytes = &raw[*pos..end];
+    *pos = end;
+    Some(bytes)
+}
+
+/// Past the separator after a member: `false` is the closing brace, an error is a
+/// record shape the probe refuses.
+fn past_separator(raw: &[u8], pos: &mut usize) -> Result<bool, ()> {
+    skip_ws(raw, pos);
+    match raw.get(*pos) {
+        Some(b',') => {
+            *pos += 1;
+            Ok(true)
+        }
+        Some(b'}') => Ok(false),
+        _ => Err(()),
+    }
+}
+
 /// Header sniff over the first 4KiB: extracts schema_version and type
 /// early, tolerating truncation after both are seen (Go:
 /// probeSessionEventHeader). Returns (schema, type, ok).
@@ -165,41 +188,32 @@ fn probe_session_event_header_bytes(file: &mut File) -> (i64, String, bool) {
         skip_ws(raw, &mut pos);
         match key.as_str() {
             "schema_version" => {
-                let Some(value_end) = value_extent(raw, pos) else {
+                let Some(bytes) = member_bytes(raw, &mut pos) else {
                     return (0, String::new(), false);
                 };
-                if let Ok(v) = serde_json::from_slice::<Option<i64>>(&raw[pos..value_end]) {
-                    if let Some(v) = v {
-                        schema = v;
-                    }
-                    have_schema = true;
-                } else {
+                let Ok(value) = serde_json::from_slice::<Option<i64>>(bytes) else {
                     return (0, String::new(), false);
-                }
-                pos = value_end;
+                };
+                schema = value.unwrap_or(schema);
+                have_schema = true;
             }
             "type" => {
-                let Some(value_end) = value_extent(raw, pos) else {
+                let Some(bytes) = member_bytes(raw, &mut pos) else {
                     return (0, String::new(), false);
                 };
-                if let Ok(v) = serde_json::from_slice::<Option<String>>(&raw[pos..value_end]) {
-                    if let Some(v) = v {
-                        event_type = v;
-                    }
-                    have_type = true;
-                } else {
+                let Ok(value) = serde_json::from_slice::<Option<String>>(bytes) else {
                     return (0, String::new(), false);
-                }
-                pos = value_end;
+                };
+                event_type = value.unwrap_or(event_type);
+                have_type = true;
             }
             _ => {
-                let Some(value_end) = value_extent(raw, pos) else {
+                let Some(bytes) = member_bytes(raw, &mut pos) else {
                     return (0, String::new(), false);
                 };
-                if serde_json::from_slice::<serde::de::IgnoredAny>(&raw[pos..value_end]).is_err() {
+                if serde_json::from_slice::<serde::de::IgnoredAny>(bytes).is_err() {
                     return (0, String::new(), false);
                 }
-                pos = value_end;
             }
         }
         if have_schema && have_type {
@@ -207,11 +221,11 @@ fn probe_session_event_header_bytes(file: &mut File) -> (i64, String, bool) {
             // mid-record (Go returns early once both are decoded).
             return (schema, event_type, true);
         }
-        skip_ws(raw, &mut pos);
-        match raw.get(pos) {
-            Some(b',') => pos += 1,
-            Some(b'}') => break,
-            _ => return (0, String::new(), false),
+        let Ok(more) = past_separator(raw, &mut pos) else {
+            return (0, String::new(), false);
+        };
+        if !more {
+            break;
         }
     }
     if have_schema && have_type {
@@ -515,5 +529,38 @@ mod tests {
         assert!(!probe.dag);
         assert!(!probe.future_schema);
         assert_eq!(probe.schema_version, 0);
+    }
+
+    #[test]
+    fn the_header_sniff_reads_nulls_nested_values_and_early_completion() {
+        let cases: &[(&[u8], i64, &str, bool)] = &[
+            (br#"{"schema_version":null,"type":null}"#, 0, "", true),
+            (
+                br#"{"type":"append","extra":{"a":[1,2]},"schema_version":3}"#,
+                3,
+                "append",
+                true,
+            ),
+            (
+                br#"{"schema_version":9,"type":"replace","messages":[{"id""#,
+                9,
+                "replace",
+                true,
+            ),
+            (br#"{"schema_version":1 "other":2}"#, 0, "", false),
+            (br#"{"schema_version":"three","type":"x"}"#, 0, "", false),
+        ];
+        for (body, schema, kind, ok) in cases {
+            let tmp = test_support::tempdir();
+            let path = tmp.path().join("header.jsonl");
+            std::fs::write(&path, body).unwrap();
+            let mut file = File::open(&path).unwrap();
+            let (got_schema, got_type, got_ok) = probe_session_event_header_bytes(&mut file);
+            assert_eq!(
+                (got_schema, got_type.as_str(), got_ok),
+                (*schema, *kind, *ok),
+                "{body:?}"
+            );
+        }
     }
 }

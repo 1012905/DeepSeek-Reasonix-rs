@@ -419,63 +419,88 @@ fn redact_changes(text: &str) -> bool {
         || patterns.jwt.is_match(text)
 }
 
+/// The key a separator at `sep` closes, without the whitespace or the quote that
+/// may sit between the name and the separator.
+fn key_bounds(b: &[u8], sep: usize) -> (usize, usize) {
+    let mut end = sep;
+    while end > 0 && ascii_space(b[end - 1]) {
+        end -= 1;
+    }
+    if end > 0 && is_quote(b[end - 1]) {
+        end -= 1;
+    }
+    let mut start = end;
+    while start > 0 && credential_key_byte(b[start - 1]) {
+        start -= 1;
+    }
+    (start, end)
+}
+
+/// The value half of a sensitive pair: past an authorization scheme and an
+/// opening quote, ending at the token's own delimiter. `None` when the pair has
+/// no value bytes left to read.
+fn credential_bounds(s: &str, sep: usize) -> Option<(usize, usize)> {
+    let b = s.as_bytes();
+    let mut start = skip_spaces(b, sep + 1);
+    if start < b.len() && is_quote(b[start]) {
+        start += 1;
+    }
+    let scheme_start = start;
+    start = skip_key_bytes(b, start);
+    if start < b.len() && ascii_space(b[start]) && authorization_scheme(&s[scheme_start..start]) {
+        start = skip_spaces(b, start);
+        if start < b.len() && is_quote(b[start]) {
+            start += 1;
+        }
+    } else {
+        start = scheme_start;
+    }
+    let mut end = start;
+    while end < b.len() && !ends_value_token(b[end]) {
+        end += 1;
+    }
+    (end > start).then_some((start, end))
+}
+
+/// A credential value stops at whitespace or a pair delimiter, never inside one.
+fn ends_value_token(byte: u8) -> bool {
+    ascii_space(byte) || is_quote(byte) || matches!(byte, b',' | b';')
+}
+
+fn is_quote(byte: u8) -> bool {
+    matches!(byte, b'\'' | b'"')
+}
+
+fn skip_spaces(b: &[u8], from: usize) -> usize {
+    let mut i = from;
+    while i < b.len() && ascii_space(b[i]) {
+        i += 1;
+    }
+    i
+}
+
+fn skip_key_bytes(b: &[u8], from: usize) -> usize {
+    let mut i = from;
+    while i < b.len() && credential_key_byte(b[i]) {
+        i += 1;
+    }
+    i
+}
+
 fn key_values_change(text: &str) -> bool {
     let bytes = text.as_bytes();
     for separator in 0..bytes.len() {
         if bytes[separator] != b':' && bytes[separator] != b'=' {
             continue;
         }
-        let mut key_end = separator;
-        while key_end > 0 && ascii_space(bytes[key_end - 1]) {
-            key_end -= 1;
-        }
-        if key_end > 0 && matches!(bytes[key_end - 1], b'\'' | b'"') {
-            key_end -= 1;
-        }
-        let mut key_start = key_end;
-        while key_start > 0 && credential_key_byte(bytes[key_start - 1]) {
-            key_start -= 1;
-        }
+        let (key_start, key_end) = key_bounds(bytes, separator);
         let key = &text[key_start..key_end];
         if !credential_text_key_sensitive(key) {
             continue;
         }
-
-        let mut value_start = separator + 1;
-        while value_start < bytes.len() && ascii_space(bytes[value_start]) {
-            value_start += 1;
-        }
-        if value_start < bytes.len() && matches!(bytes[value_start], b'\'' | b'"') {
-            value_start += 1;
-        }
-        let scheme_start = value_start;
-        while value_start < bytes.len() && credential_key_byte(bytes[value_start]) {
-            value_start += 1;
-        }
-        if value_start < bytes.len()
-            && ascii_space(bytes[value_start])
-            && authorization_scheme(&text[scheme_start..value_start])
-        {
-            while value_start < bytes.len() && ascii_space(bytes[value_start]) {
-                value_start += 1;
-            }
-            if value_start < bytes.len() && matches!(bytes[value_start], b'\'' | b'"') {
-                value_start += 1;
-            }
-        } else {
-            value_start = scheme_start;
-        }
-
-        let mut value_end = value_start;
-        while value_end < bytes.len()
-            && !ascii_space(bytes[value_end])
-            && !matches!(bytes[value_end], b'\'' | b'"' | b',' | b';')
-        {
-            value_end += 1;
-        }
-        if value_end == value_start {
+        let Some((value_start, value_end)) = credential_bounds(text, separator) else {
             continue;
-        }
+        };
         let value = &text[value_start..value_end];
         if value == "[redacted]" {
             continue;
