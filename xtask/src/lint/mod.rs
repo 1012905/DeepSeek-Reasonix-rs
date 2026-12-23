@@ -159,7 +159,7 @@ fn execute(args: &[String]) -> Result<ExitCode, String> {
         let retired = wireparity_table::retired_lines();
         if !retired.is_empty() {
             println!(
-                "{} Go-internal readers retired with the Go tree:",
+                "{} declared pairs retired with no body to compare:",
                 retired.len()
             );
             for line in &retired {
