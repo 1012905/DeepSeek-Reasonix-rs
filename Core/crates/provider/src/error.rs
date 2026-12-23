@@ -165,26 +165,36 @@ impl ProviderError {
     }
 
     /// The machine-readable code of an OpenAI-shaped error envelope carried
-    /// in a status-error body (Go: `APIError.ErrorCode`).
+    /// in a status-error body (Go: `APIError.ErrorCode`). The kernel's only
+    /// envelope parse; it carries no status rule — callers ask
+    /// `retryable_status` themselves.
     pub fn error_code(&self) -> String {
-        let ProviderError::Api { body, status, .. } = self else {
+        let ProviderError::Api { body, .. } = self else {
             return String::new();
         };
-        // A retryable status is a busy server whatever code rides along.
-        if retryable_status(*status) {
-            return String::new();
-        }
         let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
             return String::new();
         };
-        let code = value
-            .pointer("/error/code")
-            .or_else(|| value.get("code"))
-            .unwrap_or(&serde_json::Value::Null);
-        match code {
-            serde_json::Value::String(text) => text.clone(),
-            _ => String::new(),
+        // Go decodes a typed struct, so an `error` that is not an object
+        // fails the whole read; a flat message must not smuggle a code past.
+        if let Some(error) = value.get("error")
+            && !error.is_object()
+            && !error.is_null()
+        {
+            return String::new();
         }
+        let nested = value
+            .pointer("/error/code")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        if !nested.is_empty() {
+            return nested.to_owned();
+        }
+        value
+            .get("code")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
     }
 }
 
@@ -251,4 +261,93 @@ pub(crate) fn payload_snippet(payload: &str) -> String {
         return format!("{:?}…", &payload[..end]);
     }
     format!("{payload:?}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn api(status: u16, body: &str) -> ProviderError {
+        ProviderError::Api {
+            provider: "mock".to_owned(),
+            status,
+            body: body.to_owned(),
+            trace_id: String::new(),
+            tool_context: String::new(),
+        }
+    }
+
+    // Go: TestAPIErrorCode (context_overflow_test.go).
+    #[test]
+    fn error_code_reads_the_envelope_like_the_oracle() {
+        assert_eq!(
+            api(400, r#"{"error":{"code":"invalid_api_key"}}"#).error_code(),
+            "invalid_api_key"
+        );
+        assert_eq!(
+            api(400, r#"{"code":"rate_limit_exceeded"}"#).error_code(),
+            "rate_limit_exceeded"
+        );
+        assert_eq!(
+            api(
+                400,
+                r#"{"error":{"code":"context_length_exceeded"},"code":"400"}"#
+            )
+            .error_code(),
+            "context_length_exceeded"
+        );
+        assert_eq!(api(400, "").error_code(), "");
+        assert_eq!(api(400, r#"{"error":{"message":"nope"}}"#).error_code(), "");
+        // A non-string code is no code; an unusable nested code still falls
+        // back to a usable top-level one, as Go's decodeStringCode does.
+        assert_eq!(api(400, r#"{"code":400}"#).error_code(), "");
+        assert_eq!(
+            api(
+                400,
+                r#"{"error":{"code":503},"code":"context_length_exceeded"}"#
+            )
+            .error_code(),
+            "context_length_exceeded"
+        );
+        assert_eq!(api(400, "not json").error_code(), "");
+        // Go's typed struct decode fails the read on a non-object `error`,
+        // so a flat message must not smuggle its top-level code out.
+        assert_eq!(
+            api(
+                400,
+                r#"{"error":"too long","code":"context_length_exceeded"}"#
+            )
+            .error_code(),
+            ""
+        );
+        assert_eq!(
+            api(400, r#"{"error":null,"code":"rate_limit_exceeded"}"#).error_code(),
+            "rate_limit_exceeded"
+        );
+    }
+
+    #[test]
+    fn the_accessor_carries_no_status_rule() {
+        // Go: APIError.ErrorCode gates on nothing; a retryable status keeps
+        // its envelope readable, and the classifier owns the status answer.
+        for status in [429u16, 500, 503] {
+            assert_eq!(
+                api(status, r#"{"error":{"code":"context_length_exceeded"}}"#).error_code(),
+                "context_length_exceeded",
+                "status {status} must not blank the code"
+            );
+        }
+        assert_eq!(ProviderError::Cancelled.error_code(), "");
+        assert_eq!(
+            ProviderError::StreamPayload {
+                provider: "mock".to_owned(),
+                message: String::new(),
+                code: "context_length_exceeded".to_owned(),
+                kind: String::new(),
+                param: String::new(),
+            }
+            .error_code(),
+            ""
+        );
+    }
 }

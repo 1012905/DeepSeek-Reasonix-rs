@@ -7,6 +7,7 @@
 //! rejection means the fold did not reach far enough, not that another one
 //! will.
 
+use reasonix_provider::error::retryable_status;
 use reasonix_provider::{ChatCompletionRequest, ProviderError};
 
 use super::estimate::{self, output_budget_reserve_for};
@@ -21,35 +22,6 @@ use super::{Window, trigger_label};
 /// documents it.
 const CONTEXT_OVERFLOW_CODES: [&str; 2] = ["context_length_exceeded", "context_window_exceeded"];
 
-/// Go: `RetryableStatus` — 408 (request timeout), 429 (rate limit) and 5xx.
-/// Other 4xx (400/401/402/422, …) are caller/config problems retrying
-/// can't fix. Kept beside the classifier because it gates it.
-fn retryable_status(status: u16) -> bool {
-    status == 408 || status == 429 || (500..=599).contains(&status)
-}
-
-/// The machine-readable code from an OpenAI-shaped error envelope, nested
-/// under `error` or at the top level (Go: `APIError.ErrorCode`). A
-/// non-string code — gateways put the HTTP status there — is no code at
-/// all.
-fn error_code_from_body(body: &str) -> Option<String> {
-    if body.is_empty() {
-        return None;
-    }
-    let parsed: serde_json::Value = serde_json::from_str(body).ok()?;
-    let nested = parsed
-        .get("error")
-        .and_then(|e| e.get("code"))
-        .and_then(|c| c.as_str())
-        .map(str::to_owned);
-    nested.or_else(|| {
-        parsed
-            .get("code")
-            .and_then(|c| c.as_str())
-            .map(str::to_owned)
-    })
-}
-
 /// The fingerprint of what a provider sees (Go:
 /// `sessionstore.ProviderVisibleFingerprint(provider.ModelMessages(...))`).
 fn fingerprint(msgs: &[reasonix_contract::provider::Message]) -> String {
@@ -59,20 +31,20 @@ fn fingerprint(msgs: &[reasonix_contract::provider::Message]) -> String {
 
 /// Reports whether err is a rejection for an input larger than the model's
 /// context, and therefore recoverable by sending less (Go:
-/// `provider.IsContextOverflow`). It reads the envelope's code and nothing
-/// else, so an endpoint that reports no code is not classified, and the
-/// turn fails as it did before. Divergence: this lives in the provider
-/// crate in Go (`contract/provider`); the provider wave owns the move.
+/// `provider.IsContextOverflow`). It reads the envelope's code through
+/// `ProviderError::error_code` and nothing else, so an endpoint that reports
+/// no code is not classified, and the turn fails as it did before.
 pub fn is_context_overflow(err: &ProviderError) -> bool {
-    let ProviderError::Api { status, body, .. } = err else {
+    let ProviderError::Api { status, .. } = err else {
         return false;
     };
     // A retryable status is a busy or broken server whatever code rides
-    // along; the backoff ladder already owns those.
-    if retryable_status(*status) {
+    // along; the backoff ladder owns those.
+    if *status < 400 || retryable_status(*status) {
         return false;
     }
-    error_code_from_body(body).is_some_and(|code| CONTEXT_OVERFLOW_CODES.contains(&code.as_str()))
+    let code = err.error_code();
+    !code.is_empty() && CONTEXT_OVERFLOW_CODES.contains(&code.as_str())
 }
 
 /// What a fold-recovery attempt concluded (Go: the `overflowFolded` /

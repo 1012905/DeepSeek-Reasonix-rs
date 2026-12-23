@@ -266,6 +266,34 @@ fn only_documented_codes_classify_as_overflow() {
         tool_context: String::new(),
     };
     assert!(!is_context_overflow(&retryable));
+    let wrapped_503 = ProviderError::Api {
+        provider: "mock".to_owned(),
+        status: 503,
+        body: r#"{"error":{"code":"context_length_exceeded"}}"#.to_owned(),
+        trace_id: String::new(),
+        tool_context: String::new(),
+    };
+    assert!(!is_context_overflow(&wrapped_503));
+    // Go: `apiErr.Status < 400` bails before the code is read.
+    let redirect = ProviderError::Api {
+        provider: "mock".to_owned(),
+        status: 302,
+        body: r#"{"error":{"code":"context_length_exceeded"}}"#.to_owned(),
+        trace_id: String::new(),
+        tool_context: String::new(),
+    };
+    assert!(!is_context_overflow(&redirect));
+    // Go's typed decode rejects a body whose `error` is not an object, so a
+    // flat message carrying a top-level overflow code is not classified.
+    let flat = ProviderError::Api {
+        provider: "mock".to_owned(),
+        status: 400,
+        body: r#"{"error":"maximum context length exceeded","code":"context_length_exceeded"}"#
+            .to_owned(),
+        trace_id: String::new(),
+        tool_context: String::new(),
+    };
+    assert!(!is_context_overflow(&flat));
     let prose = ProviderError::Api {
         provider: "mock".to_owned(),
         status: 400,
@@ -280,4 +308,79 @@ fn only_documented_codes_classify_as_overflow() {
         message: String::new(),
     };
     assert!(!is_context_overflow(&interrupted));
+}
+
+// The step-1 verdict at the turn boundary: a 5xx-wrapped overflow code is
+// the backoff ladder's problem (Go: IsContextOverflow bails on
+// RetryableStatus before folding), so the turn fails as before and the
+// one-shot latch stays unspent.
+#[test]
+fn a_retryable_wrapped_overflow_code_fails_instead_of_folding() {
+    let window = window_at(40_000, 0.5);
+    turn_session(&window, 20);
+    window.set_fold_executor(Arc::new(InstallingExecutor {
+        window: window.clone(),
+        digest_chars: 2_000,
+    }));
+    let mut frozen = frozen_request(&window);
+    let refused_chars = request_chars(&frozen);
+    let mut one_shot = false;
+    let wrapped = ProviderError::Api {
+        provider: "mock".to_owned(),
+        status: 503,
+        body: r#"{"error":{"code":"context_length_exceeded"}}"#.to_owned(),
+        trace_id: String::new(),
+        tool_context: String::new(),
+    };
+    let outcome = window.recover_context_overflow(&mut frozen, &mut one_shot, &wrapped);
+    assert!(
+        matches!(outcome, OverflowRecovery::NotApplicable),
+        "{outcome:?}"
+    );
+    assert!(
+        !one_shot,
+        "a refusal the fold never attempted spends the latch"
+    );
+    assert_eq!(
+        request_chars(&frozen),
+        refused_chars,
+        "the frozen request stands"
+    );
+}
+
+// A flat-message envelope classifies no code (Go's struct decode), so with
+// the estimate still inside the window the turn is not folded.
+#[test]
+fn a_flat_message_envelope_is_not_folded() {
+    let window = window_at(40_000, 0.5);
+    turn_session(&window, 20);
+    window.set_fold_executor(Arc::new(InstallingExecutor {
+        window: window.clone(),
+        digest_chars: 2_000,
+    }));
+    let mut frozen = frozen_request(&window);
+    let est = estimate::estimated_request_tokens(&window, &frozen);
+    let window_sz = window.effective_context_window();
+    let over = est
+        + window.configured_output_budget(window.config().max_output_tokens)
+        + output_budget_reserve_for(window_sz);
+    assert!(
+        over <= window_sz,
+        "fixture estimate {est} must leave measurement silent so only the code can fold"
+    );
+    let mut one_shot = false;
+    let flat = ProviderError::Api {
+        provider: "mock".to_owned(),
+        status: 400,
+        body: r#"{"error":"maximum context length exceeded","code":"context_length_exceeded"}"#
+            .to_owned(),
+        trace_id: String::new(),
+        tool_context: String::new(),
+    };
+    let outcome = window.recover_context_overflow(&mut frozen, &mut one_shot, &flat);
+    assert!(
+        matches!(outcome, OverflowRecovery::NotApplicable),
+        "{outcome:?}"
+    );
+    assert!(!one_shot);
 }
