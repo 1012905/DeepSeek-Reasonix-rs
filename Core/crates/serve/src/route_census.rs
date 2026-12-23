@@ -830,6 +830,23 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET"],
         path: "/usage/upload",
     },
+    // storage.go: what this machine keeps on disk, what a move would cost, and
+    // starting one (registered at hub_settings.go:11).
+    CensusEntry {
+        family: "storage",
+        methods: &["GET"],
+        path: "/storage",
+    },
+    CensusEntry {
+        family: "storage",
+        methods: &["POST"],
+        path: "/storage/plan",
+    },
+    CensusEntry {
+        family: "storage",
+        methods: &["POST"],
+        path: "/storage/move",
+    },
     // the preset reads (agent_presets.go:19-49, :170-179): the three reads Go
     // registers on the host mux. Go's four mutation verbs and the
     // `/agent-composition` pair stay unmounted with this build, so a write to
@@ -1233,9 +1250,9 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: thirty-three families, two hundred
-        // four mounted templates, each number the sum of the vec
-        // below. New families land here as their runtime slices do.
+        // The matrix this wave freezes: thirty-four families, two hundred
+        // seven mounted templates, each number the sum of the vec below. New
+        // families land here as their runtime slices do.
         assert_eq!(
             counts,
             vec![
@@ -1262,6 +1279,7 @@ mod tests {
                 ("settings", 13),
                 ("skills", 5),
                 ("status", 1),
+                ("storage", 3),
                 ("terminals", 7),
                 ("tool_calls", 1),
                 ("tree", 17),

@@ -25,9 +25,9 @@ use crate::reach::host_reach;
 use crate::refuse::{
     CONFIG_EDITING_DISABLED, DEFAULT_MODE_EDITING_DISABLED, MCP_EDITING_DISABLED,
     MODS_EDITING_DISABLED, OBSERVABILITY_EDITING_DISABLED, PLAN_APPROVAL_EDITING_DISABLED,
-    PROVIDER_EDITING_DISABLED, Reason, SCHEDULE_EDITING_DISABLED, SUBAGENT_CLAIMS_EDITING_DISABLED,
-    TOOLS_EDITING_DISABLED, WEB_ACCESS_EDITING_DISABLED, WORKSPACE_ROOTS_EDITING_DISABLED,
-    WRITE_LEASE_EDITING_DISABLED, refuse_response,
+    PROVIDER_EDITING_DISABLED, Reason, SCHEDULE_EDITING_DISABLED, STORAGE_MOVING_DISABLED,
+    SUBAGENT_CLAIMS_EDITING_DISABLED, TOOLS_EDITING_DISABLED, WEB_ACCESS_EDITING_DISABLED,
+    WORKSPACE_ROOTS_EDITING_DISABLED, WRITE_LEASE_EDITING_DISABLED, refuse_response,
 };
 
 /// One surface the host may open. Named for the Go field it mirrors.
@@ -147,6 +147,7 @@ const WEB_ACCESS_DISABLED: &str =
     "web search and fetch settings editing is not enabled on this server";
 const WORKSPACE_ROOTS_DISABLED_MSG: &str = "workspace folder editing is not enabled on this server";
 const SCHEDULES_DISABLED_MSG: &str = "scheduled runs are not editable by this client";
+const STORAGE_MOVE_DISABLED: &str = "moving data is not enabled on this server";
 
 const fn gated(
     path: &'static str,
@@ -370,6 +371,15 @@ pub static GRANT_ROUTES: &[GrantRoute] = &[
         GrantField::ProviderEdit,
         SCHEDULE_EDITING_DISABLED,
         SCHEDULES_DISABLED_MSG,
+    ),
+    // storage.go:190 gates the move on providerEdit before it reads the body:
+    // relocating a root rewrites where every later run finds this machine's
+    // data. The reads and the dry-run plan stay open, as they are there.
+    gated(
+        "/storage/move",
+        GrantField::ProviderEdit,
+        STORAGE_MOVING_DISABLED,
+        STORAGE_MOVE_DISABLED,
     ),
 ];
 

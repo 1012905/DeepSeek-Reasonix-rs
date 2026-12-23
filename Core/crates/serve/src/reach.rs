@@ -787,6 +787,24 @@ mod tests {
         }
     }
 
+    /// Go registers the storage pane through `registerStorageRoutes` inside
+    /// `registerMachineSettingsRoutes` (`hub_settings.go:11`), and
+    /// `host_routes.go` names no storage path, so none of it joins the
+    /// host-only table; the move's own gate is the grant row, not reach.
+    #[test]
+    fn the_storage_family_stays_on_the_kernel_mux() {
+        for (method, path) in [
+            (Method::GET, "/storage"),
+            (Method::POST, "/storage/plan"),
+            (Method::POST, "/storage/move"),
+        ] {
+            assert!(
+                !host_only_route(&method, path) && !window_route(&method, path),
+                "{method} {path} belongs to the kernel mux, not a declared table"
+            );
+        }
+    }
+
     /// Go registers the panel's verbs on the server's own mux
     /// (`hub_settings.go:20-31`) and names no memory verb host-only, so a paired
     /// device reads and edits facts with the authority the window has.

@@ -338,6 +338,11 @@ pub const WORKSPACE_ROOTS_EDITING_DISABLED: &str = "workspace_roots.editing_disa
 /// stay open; creating, resuming, renewing widen unattended spending.
 pub const SCHEDULE_EDITING_DISABLED: &str = "schedule.editing_disabled";
 
+/// The storage pane's own refusals (`storage.go:191`, `:204`): moving data is a
+/// surface a host opens, and one move at a time is the journal's rule.
+pub const STORAGE_MOVING_DISABLED: &str = "storage.moving_disabled";
+pub const STORAGE_MOVE_RUNNING: &str = "storage.move_running";
+
 /// A boundary write whose body said nothing (boundary.go:223, :260,
 /// plan_approval.go:28, default_mode_settings.go:28). The field is in the
 /// message, so the code carries the family and the shell's sentence stands alone.
