@@ -136,8 +136,9 @@ cargo xtask lint
 
 - `parity --check` validates `docs/parity/LEDGER.md`; the ledger is the source
   of truth for what the Rust kernel actually does. It rejects malformed rows,
-  duplicate IDs, unknown statuses, and any `done`, `blocked`, or
-  `intentional-break` row that carries no evidence, reason, or ADR link.
+  duplicate IDs, unknown statuses, any `done`, `blocked`, or
+  `intentional-break` row that carries no evidence, reason, or ADR link, and a
+  `deferred` row whose Evidence has no `target ` substring.
 - `deps --check` enforces the crate direction graph above.
 - `lint` is a ratchet over `xtask/lint-baseline.json`: recorded debt is
   tolerated, new debt fails. `--changed` or `--only <paths>` narrows the
@@ -239,7 +240,9 @@ existing one.
 ### Updating parity
 
 A behavior change needs a matching row in `docs/parity/LEDGER.md`, with
-evidence on a `done` row. `cargo xtask parity --check` validates the row set.
+evidence on a `done` row. `cargo xtask parity --check` validates the row set;
+the status vocabulary it accepts, `deferred` included, is `AGENTS.md`
+§Parity ledger.
 
 ## Commit messages
 
