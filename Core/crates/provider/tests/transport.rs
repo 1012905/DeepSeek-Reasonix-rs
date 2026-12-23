@@ -5,13 +5,14 @@
 
 use std::time::Duration;
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
 
 use reasonix_provider::ChatCompletionRequest;
 use reasonix_provider::config::{ClientConfig, build_client};
 use reasonix_provider::error::ProviderError;
 use reasonix_provider::stream::Chunk;
+use reasonix_testkit::relay;
 
 /// HTTP/1.1 response with chunked transfer framing around the given frames.
 fn chunked_sse(frames: &[&str]) -> Vec<u8> {
@@ -38,18 +39,19 @@ fn full(status: &str, content_type: &str, body: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-/// One-shot HTTP server on 127.0.0.1; answers every connection it accepts
-/// once, then closes.
+/// One-shot HTTP server on 127.0.0.1; answers the connection it accepts once,
+/// then closes. Local rather than the testkit relay because the captured
+/// request head crosses to the test over a oneshot.
 async fn canned_server(response: Vec<u8>) -> (String, tokio::sync::oneshot::Receiver<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().unwrap();
     let (tx, rx) = tokio::sync::oneshot::channel();
     tokio::spawn(async move {
         let (mut sock, _) = listener.accept().await.expect("accept");
-        let mut buf = vec![0u8; 65536];
-        let n = sock.read(&mut buf).await.expect("read request");
-        let _ = tx.send(String::from_utf8_lossy(&buf[..n]).into_owned());
-        sock.write_all(&response).await.ok();
+        let raw = relay::drain_request(&mut sock).await;
+        let _ = tx.send(String::from_utf8_lossy(&raw).into_owned());
+        let answer = relay::declare_close(response);
+        sock.write_all(&answer).await.ok();
         sock.shutdown().await.ok();
     });
     (format!("http://{addr}"), rx)
@@ -195,18 +197,8 @@ async fn auth_error_names_the_key_env_and_hides_the_body() {
 #[tokio::test]
 async fn custom_headers_ride_and_reserved_ones_are_preserved() {
     let response = chunked_sse(&[r#"{"choices":[{"delta":{"content":"ok"}}]}"#, "[DONE]"]);
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    tokio::spawn(async move {
-        let (mut sock, _) = listener.accept().await.unwrap();
-        let mut buf = vec![0u8; 65536];
-        let n = sock.read(&mut buf).await.unwrap();
-        let _ = tx.send(String::from_utf8_lossy(&buf[..n]).into_owned());
-        sock.write_all(&response).await.ok();
-        sock.shutdown().await.ok();
-    });
-    let mut cfg = ClientConfig::new("custom", &format!("http://{addr}"), "model-a");
+    let (base, rx) = canned_server(response).await;
+    let mut cfg = ClientConfig::new("custom", &base, "model-a");
     cfg.api_key = "real-key".to_owned();
     cfg.headers
         .insert("HTTP-Referer".into(), "https://app.example".into());
@@ -247,8 +239,7 @@ async fn stalled_stream_is_an_idle_timeout_interrupt() {
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
         let (mut sock, _) = listener.accept().await.unwrap();
-        let mut buf = vec![0u8; 65536];
-        let _ = sock.read(&mut buf).await;
+        relay::drain_request(&mut sock).await;
         sock.write_all(
             b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n",
         )
@@ -277,9 +268,9 @@ async fn mid_stream_cut_is_a_typed_interrupt() {
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
         let (mut sock, _) = listener.accept().await.unwrap();
-        let mut buf = vec![0u8; 65536];
-        let _ = sock.read(&mut buf).await;
-        // A partial chunk then a hard close — the body never completes.
+        relay::drain_request(&mut sock).await;
+        // A partial chunk then a hard close — the body never completes. The
+        // drain makes the deliberate FIN follow EOF, not race the client send.
         sock.write_all(
             b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\nff\r\ndata: {\"cho",
         )

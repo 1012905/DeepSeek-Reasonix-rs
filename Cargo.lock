@@ -2196,6 +2196,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "reasonix-contract",
+ "reasonix-testkit",
  "rustls",
  "rustls-native-certs",
  "serde",
