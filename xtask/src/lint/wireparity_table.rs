@@ -2020,6 +2020,36 @@ pub(crate) const READY: &[ReadyPair] = &[
         reason: "POST /inbox/items: the chip's three sent names",
         fields: Some(&["name", "kind", "offset"]),
     },
+    ReadyPair {
+        go_file: "internal/frontend/serve/todos.go",
+        go_type: "todoItem",
+        ts_file: SESSION,
+        ts_type: "HostTodo",
+        rust_file: "Core/crates/tools/src/builtin/plan_evidence.rs",
+        rust_type: "TodoItem",
+        reason: "GET /todos row; step_id stays a model-visible identity",
+        fields: Some(&["content", "status", "activeForm", "level"]),
+    },
+    ReadyPair {
+        go_file: "internal/session/control/provider_health.go",
+        go_type: "ProviderHealthSettings",
+        ts_file: PROVIDER,
+        ts_type: "ProviderHealthSettings",
+        rust_file: "Core/crates/serve/src/providers/check.rs",
+        rust_type: "HealthSettingsView",
+        reason: "GET/POST /providers/health/settings is this pane's read-back verbatim",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/frontend/serve/terminals.go",
+        go_type: "terminalFrame",
+        ts_file: TERMINAL,
+        ts_type: "TerminalFrame",
+        rust_file: "Core/crates/serve/src/terminals.rs",
+        rust_type: "TerminalFrame",
+        reason: "the /terminals/{id}/stream SSE frame: kind, base64 payload, exit code",
+        fields: None,
+    },
 ];
 
 pub(crate) fn ready_count() -> usize {
@@ -2171,12 +2201,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "GoalRuntimeView",
         ts_file: SESSION,
         ts_type: "GoalRuntime",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/todos.go",
-        go_type: "todoItem",
-        ts_file: SESSION,
-        ts_type: "HostTodo",
     },
     PendingRow {
         go_file: "internal/frontend/serve/session_usage.go",
@@ -2449,12 +2473,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_type: "ProviderHealth",
     },
     PendingRow {
-        go_file: "internal/session/control/provider_health.go",
-        go_type: "ProviderHealthSettings",
-        ts_file: PROVIDER,
-        ts_type: "ProviderHealthSettings",
-    },
-    PendingRow {
         go_file: "internal/frontend/serve/provider_check.go",
         go_type: "providerModelCheck",
         ts_file: PROVIDER,
@@ -2621,12 +2639,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "gitRepoRow",
         ts_file: WORKSPACE,
         ts_type: "GitRepoRow",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/terminals.go",
-        go_type: "terminalFrame",
-        ts_file: TERMINAL,
-        ts_type: "TerminalFrame",
     },
     PendingRow {
         go_file: "internal/frontend/serve/changes.go",
