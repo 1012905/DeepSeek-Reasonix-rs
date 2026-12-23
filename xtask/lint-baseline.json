@@ -2,7 +2,7 @@
   "limits": {
     "codeowners": 0,
     "commented-code": 0,
-    "complexity": 233,
+    "complexity": 194,
     "css-important": 113,
     "css-size": 8696,
     "dead-line-ref": 0,
@@ -50,15 +50,6 @@
     "Core/crates/contract/src/event.rs": {
       "complexity": 17
     },
-    "Core/crates/core/src/filepath.rs": {
-      "complexity": 1
-    },
-    "Core/crates/core/src/secrets/redact.rs": {
-      "complexity": 12
-    },
-    "Core/crates/core/src/shellparse.rs": {
-      "complexity": 14
-    },
     "Core/crates/safety/src/shellsafe.rs": {
       "complexity": 1
     },
@@ -96,9 +87,6 @@
       "complexity": 2
     },
     "Core/crates/tools/src/builtin/globengine.rs": {
-      "complexity": 12
-    },
-    "Core/crates/tools/src/builtin/goscan.rs": {
       "complexity": 12
     },
     "GUI/apps/reasonix-studio-host/src/args.rs": {
