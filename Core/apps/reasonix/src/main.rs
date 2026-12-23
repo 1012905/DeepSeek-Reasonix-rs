@@ -11,7 +11,7 @@ mod serve_host;
 
 fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let code = reasonix_cli::run_with_host(
+    let code = reasonix_cli::run_with_crash_capture(
         &args,
         reasonix_cli::BuildInfo::from_build(),
         &serve_host::AssemblyHost,
