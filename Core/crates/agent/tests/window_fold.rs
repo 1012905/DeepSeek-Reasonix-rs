@@ -5,7 +5,7 @@
 mod support;
 
 use std::sync::Arc;
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::io::AsyncWriteExt as _;
 
 use reasonix_agent::sink::kind;
 use reasonix_agent::window::{SharedWindowPolicy, WindowConfig};
@@ -82,20 +82,9 @@ async fn serve_loop_mock() -> String {
             let Ok((mut sock, _)) = listener.accept().await else {
                 break;
             };
-            let mut buf: Vec<u8> = Vec::new();
-            let mut chunk = vec![0u8; 65536];
-            loop {
-                let n = sock.read(&mut chunk).await.unwrap_or(0);
-                if n == 0 {
-                    break;
-                }
-                buf.extend_from_slice(&chunk[..n]);
-                if body_complete(&buf) {
-                    break;
-                }
-            }
-            let payload = decode_chunked(&buf);
-            let body = String::from_utf8_lossy(&payload).into_owned();
+            let raw = reasonix_testkit::relay::drain_request(&mut sock).await;
+            let body =
+                String::from_utf8_lossy(&reasonix_testkit::relay::framed_body(&raw)).into_owned();
             let last_role = last_message_role(&body);
             let prompt = (body.len() as i64) / 4;
             let frames: Vec<String> = if last_role == "tool" {
@@ -120,69 +109,6 @@ async fn serve_loop_mock() -> String {
         }
     });
     format!("http://{addr}")
-}
-
-/// Decodes the chunked transfer coding (RFC 9112 §7.1) the transport
-/// uploads with.
-fn decode_chunked(all: &[u8]) -> Vec<u8> {
-    let head_end = all
-        .windows(4)
-        .position(|w| {
-            w == b"
-
-"
-        })
-        .map(|at| at + 4)
-        .unwrap_or(all.len());
-    let mut rest = &all[head_end..];
-    let mut out = Vec::new();
-    while let Some(line_end) = rest.windows(2).position(|w| {
-        w == b"
-"
-    }) {
-        let size = usize::from_str_radix(String::from_utf8_lossy(&rest[..line_end]).trim(), 16)
-            .unwrap_or(0);
-        rest = &rest[line_end + 2..];
-        if size == 0 {
-            break;
-        }
-        let take = size.min(rest.len());
-        out.extend_from_slice(&rest[..take]);
-        rest = &rest[take..];
-        if rest.starts_with(
-            b"
-",
-        ) {
-            rest = &rest[2..];
-        }
-    }
-    out
-}
-
-/// Whether the bytes accumulated so far complete an HTTP upload: a chunked
-/// body ends at its zero terminator, a sized body at its declared length.
-fn body_complete(all: &[u8]) -> bool {
-    let head_end = all
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .map(|at| at + 4)
-        .unwrap_or(all.len());
-    let head = String::from_utf8_lossy(&all[..head_end]).into_owned();
-    if head
-        .lines()
-        .any(|l| l.eq_ignore_ascii_case("transfer-encoding: chunked"))
-    {
-        return all.ends_with(b"0\r\n\r\n");
-    }
-    let len = head
-        .lines()
-        .find_map(|l| {
-            let (name, value) = l.split_once(':')?;
-            name.eq_ignore_ascii_case("content-length")
-                .then(|| value.trim().parse::<usize>().ok())?
-        })
-        .unwrap_or(0);
-    len > 0 && all.len() >= head_end + len
 }
 
 fn last_message_role(body: &str) -> String {
