@@ -1,9 +1,17 @@
 //! Protocol artifact generation (contract §19), row EXT-045: the generated
 //! markdown index and hash artifact round-trip through `write` and `check`, and
-//! `check` rejects any byte drift while naming the drifted path.
+//! `check` rejects any byte drift while naming the drifted path. The same check
+//! also runs against the repository root, so committed `docs/` bytes cannot
+//! drift unguarded.
 
 use reasonix_ext::protocolgen::{HASH_ARTIFACT_PATH, check, generate, write};
 use reasonix_ext::stability::SCHEMA_HASH;
+use std::path::PathBuf;
+
+/// Repository root, three hops above this crate's manifest directory.
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..")
+}
 
 #[test]
 fn freshly_generated_artifacts_pass_check_after_a_roundtrip_through_write() {
@@ -47,4 +55,14 @@ fn the_hash_artifact_carries_the_pinned_schema_hash() {
         .expect("hash artifact present");
     let rendered = String::from_utf8_lossy(&hash_artifact.data);
     assert!(rendered.contains(SCHEMA_HASH));
+}
+
+/// The committed bytes under `docs/` are the gate's subject: a temp-root
+/// round-trip only proves `write` and `check` agree with each other.
+#[test]
+fn the_committed_artifacts_under_docs_match_the_generator() {
+    let artifacts = generate().expect("registry valid");
+    let root = repo_root();
+    check(root.to_str().expect("utf-8 repository root"), &artifacts)
+        .expect("committed §19 artifact drifts from the generator");
 }
