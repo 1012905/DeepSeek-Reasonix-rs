@@ -59,6 +59,12 @@ impl std::error::Error for SpawnError {}
 /// whole tree at `deadline`. `env` is explicit, never inherited: a git
 /// subprocess — and anything git itself starts — must not pick up provider keys.
 ///
+/// `stdin` is the payload for commands that read operands from it (pathspec
+/// files, a commit message); `None` connects the null device, which is what a
+/// read wants so git never blocks on a terminal. The payload is written from its
+/// own thread: a git that reads it all before exiting would deadlock a
+/// same-thread write past the OS pipe's capacity.
+///
 /// A test seam passes its own `program` so the kill path is reachable without a
 /// repository; every production caller passes [`GIT_PROGRAM`].
 pub fn spawn(
@@ -66,6 +72,7 @@ pub fn spawn(
     dir: &str,
     argv: &[String],
     env: &[String],
+    stdin: Option<&[u8]>,
     deadline: Option<Instant>,
 ) -> Result<Spawned, SpawnError> {
     let mut command = Command::new(program);
@@ -79,11 +86,28 @@ pub fn spawn(
     if !dir.is_empty() {
         command.current_dir(dir);
     }
-    command.stdin(Stdio::null());
+    match stdin {
+        Some(_) => {
+            command.stdin(Stdio::piped());
+        }
+        None => {
+            command.stdin(Stdio::null());
+        }
+    }
     command.stdout(Stdio::piped());
     command.stderr(Stdio::piped());
     crate::proctree::configure(&mut command);
     let mut child = command.spawn().map_err(|err| SpawnError(err.to_string()))?;
+
+    let writer = child.stdin.take().and_then(|mut pipe| {
+        stdin.map(|payload| {
+            let bytes = payload.to_vec();
+            std::thread::spawn(move || {
+                use std::io::Write;
+                let _ = pipe.write_all(&bytes);
+            })
+        })
+    });
 
     let (sender, receiver) = mpsc::channel();
     let mut readers = Vec::new();
@@ -105,6 +129,11 @@ pub fn spawn(
     // `wait` on an already-reaped child returns the cached status, so the exit
     // code survives the poll loop that ended the wait.
     let code = child.wait().ok().and_then(|status| status.code());
+    if let Some(handle) = writer {
+        // Joining after the exit: git is gone, so the pipe is closed and the
+        // write finishes (with or without an error the child decided).
+        let _ = handle.join();
+    }
     let (stdout, stderr) = drain(receiver, readers.len());
     for handle in readers {
         let _ = handle.join();
@@ -173,9 +202,21 @@ pub fn run_git(
     repo_env: &[String],
     deadline: Option<Instant>,
 ) -> Result<Spawned, SpawnError> {
+    run_git_stdin(dir, argv, repo_env, None, deadline)
+}
+
+/// [`run_git`] with a payload git reads from stdin, as the write side's
+/// pathspec files and commit messages do (Go `cmd.Stdin`).
+pub fn run_git_stdin(
+    dir: &str,
+    argv: &[String],
+    repo_env: &[String],
+    stdin: Option<&[u8]>,
+    deadline: Option<Instant>,
+) -> Result<Spawned, SpawnError> {
     let mut env = crate::git::git_env();
     env.extend_from_slice(repo_env);
-    spawn(GIT_PROGRAM, dir, argv, &env, deadline)
+    spawn(GIT_PROGRAM, dir, argv, &env, stdin, deadline)
 }
 
 /// Whether git can actually run, not whether something named `git` sits on
@@ -191,6 +232,7 @@ pub fn git_available() -> bool {
         "",
         &argv,
         &crate::git::git_env(),
+        None,
         Some(deadline),
     ) {
         Ok(out) => out.ok(),

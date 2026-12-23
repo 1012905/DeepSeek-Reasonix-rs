@@ -1912,6 +1912,7 @@ fn the_deadline_stops_a_live_child() {
         "",
         &args,
         &[],
+        None,
         Some(started + Duration::from_millis(300)),
     )
     .expect("the OS utility starts");
@@ -1929,7 +1930,7 @@ fn the_deadline_stops_a_live_child() {
 /// class travels, and it is the unavailable one.
 #[test]
 fn a_program_that_never_started_is_unavailable() {
-    let err = super::run::spawn("reasonix-no-such-program-xyz", "", &[], &[], None)
+    let err = super::run::spawn("reasonix-no-such-program-xyz", "", &[], &[], None, None)
         .expect_err("nothing bears that name");
     let git_err = GitError::from(err);
     assert!(matches!(git_err, GitError::Unavailable(_)), "{git_err:?}");

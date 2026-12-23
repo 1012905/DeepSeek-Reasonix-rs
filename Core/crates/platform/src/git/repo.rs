@@ -10,7 +10,7 @@ use crate::git::RepositoryDrivers;
 use crate::git::args::screen;
 use crate::git::drivers::driver_overrides;
 use crate::git::env::first_line;
-use crate::git::run::{SpawnError, Spawned, run_git};
+use crate::git::run::{SpawnError, Spawned, run_git, run_git_stdin};
 
 /// Bounds one git read. Go bounds these by the request context; nothing here
 /// carries a cancellation across the blocking worker, so a read that never ends
@@ -218,6 +218,32 @@ impl Repo {
         args: &[String],
         deadline: Option<Instant>,
     ) -> Result<Spawned, GitError> {
+        self.run_hardened(args, &[], None, deadline)
+    }
+
+    /// [`Repo::run_owned`] with caller `-c` config layered before the driver
+    /// overrides (git's last value wins, so the neutralizations still outrank a
+    /// request) and a payload for git to read on stdin (Go `CommandWithConfig`
+    /// plus `cmd.Stdin`). This is the one path a write command takes.
+    pub(crate) fn run_write(
+        &self,
+        args: &[&str],
+        extra_config: &[&str],
+        stdin: Option<&[u8]>,
+        deadline: Option<Instant>,
+    ) -> Result<Spawned, GitError> {
+        let owned: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+        let config: Vec<String> = extra_config.iter().map(|c| (*c).to_owned()).collect();
+        self.run_hardened(&owned, &config, stdin, deadline)
+    }
+
+    fn run_hardened(
+        &self,
+        args: &[String],
+        extra_config: &[String],
+        stdin: Option<&[u8]>,
+        deadline: Option<Instant>,
+    ) -> Result<Spawned, GitError> {
         if !self.valid() {
             // Unresolved: the read is not a failure, it is the absence of a
             // repository, and nothing is started.
@@ -225,9 +251,21 @@ impl Repo {
             return Err(GitError::NotRepository);
         }
         let screened = screen(args).map_err(|err| GitError::OptionRefused(err.0))?;
-        let overrides = driver_overrides(&self.dir, &self.env(), &screened, deadline)?;
-        let argv = crate::git::args::args(&self.dir, &overrides, &screened);
-        Ok(run_git(&self.dir, &argv, &self.env(), deadline)?)
+        let mut config: Vec<String> = extra_config.to_vec();
+        config.extend(driver_overrides(
+            &self.dir,
+            &self.env(),
+            &screened,
+            deadline,
+        )?);
+        let argv = crate::git::args::args(&self.dir, &config, &screened);
+        Ok(run_git_stdin(
+            &self.dir,
+            &argv,
+            &self.env(),
+            stdin,
+            deadline,
+        )?)
     }
 
     /// The environment that pins the repository: `GIT_COMMON_DIR` outranks a
