@@ -2254,6 +2254,9 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_file: WORKSPACE,
         ts_type: "GitCommit",
     },
+    // The only goal-runtime shape the kernel serialises is the ACP extension's
+    // (acp/status.rs:44), a different boundary; no serve route answers this
+    // view, so the shell's mirror has no Rust producer to pair with.
     PendingRow {
         go_file: "internal/session/control/goal_runtime_view.go",
         go_type: "GoalRuntimeView",
@@ -2314,6 +2317,9 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_file: SESSION,
         ts_type: "BrowserTab",
     },
+    // The serve view (history.rs:50) carries every name the mirror declares
+    // except `attachments`, which the Go row sends (history.go:42), so no
+    // declared subset can cover this pair: the kernel field comes first.
     PendingRow {
         go_file: "internal/frontend/serve/history.go",
         go_type: "historyMessage",
@@ -2500,6 +2506,9 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_file: HUB,
         ts_type: "TreeWorkspace",
     },
+    // The three decision rows have no kernel wire type: no crate declares a
+    // `Decision*` shape, and the status view answers `decisions: null`
+    // (status.rs:93). eventwire's ask frame matches by name and is another pair.
     PendingRow {
         go_file: "internal/session/control/decisions.go",
         go_type: "Decision",
@@ -2844,6 +2853,9 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_file: MCP,
         ts_type: "McpTool",
     },
+    // `reasonix-session`'s CapabilityScope (capability_scope.rs:40) is a domain
+    // type with no serde derive, and the catalog that would carry it answers
+    // `scope: null` (mcp_routes.rs:287); no route serialises these names yet.
     PendingRow {
         go_file: "internal/session/control/capability_scope.go",
         go_type: "CapabilityScope",
