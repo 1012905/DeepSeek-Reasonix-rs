@@ -101,6 +101,10 @@ pub struct Hub {
     /// has a provider source (Go `leaveNoProvider`); `None` leaves every
     /// placeholder as it is.
     provider_spec: RwLock<Option<Arc<dyn crate::seams::ProviderSpecResolver>>>,
+    /// The extension-hosted provider source one open consults before it builds
+    /// a client (EXT-016); `None` leaves every reference on the configured
+    /// endpoint.
+    ext_providers: RwLock<Option<Arc<dyn crate::seams::ExtensionProviderSource>>>,
     // Write-side anchor: open/publish appends here; reads iterate in
     // insertion order, which is Go's `h.order`.
     runtimes: RwLock<Vec<RuntimeSlot>>,
@@ -121,6 +125,7 @@ impl Hub {
             paths,
             machine: None,
             provider_spec: RwLock::new(None),
+            ext_providers: RwLock::new(None),
             runtimes: RwLock::new(Vec::new()),
             seq: AtomicU64::new(0),
             pins_synced: AtomicBool::new(false),
@@ -134,6 +139,7 @@ impl Hub {
             paths,
             machine: Some(options),
             provider_spec: RwLock::new(None),
+            ext_providers: RwLock::new(None),
             runtimes: RwLock::new(Vec::new()),
             seq: AtomicU64::new(0),
             pins_synced: AtomicBool::new(false),
@@ -160,6 +166,15 @@ impl Hub {
             .provider_spec
             .write()
             .unwrap_or_else(|e| e.into_inner()) = Some(resolver);
+    }
+
+    /// Installs the extension-hosted provider source every open consults. The
+    /// composition root builds it from the live sidecar catalogs (EXT-016).
+    pub fn set_extension_providers(&self, source: Arc<dyn crate::seams::ExtensionProviderSource>) {
+        *self
+            .ext_providers
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = Some(source);
     }
 
     /// Frozen (docs/contract.md §4.1): the whole sidebar in one snapshot.

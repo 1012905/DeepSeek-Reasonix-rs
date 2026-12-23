@@ -8,8 +8,15 @@
 //! without the cross-layer side effect.
 
 pub use reasonix_contract::eventwire::extension::ExtensionSurface;
+// ADR-0001 keeps `reasonix-provider` out of the composition root's reach, so the
+// types [`ExtensionProviderSource`] carries are named here instead.
 use reasonix_contract::provider::Message;
+pub use reasonix_provider::error::ProviderError;
+pub use reasonix_provider::port::{
+    Provider, Resolver as ProviderPort, Selection as ProviderSelection,
+};
 use reasonix_state::sessioninbox::{InboxItemMeta, PromptEnvelope};
+use std::sync::Arc;
 
 /// Re-validate the context projection after an intentional history rewrite
 /// (rewind, undo, a recovered conversation, compaction). Owned by the
@@ -90,6 +97,24 @@ pub trait ProviderSpecResolver: Send + Sync + 'static {
     fn runtime_spec_for(&self, _root: &str, model_ref: &str) -> Option<crate::hub::RuntimeSpec> {
         self.runtime_spec(model_ref)
     }
+}
+
+/// An extension-hosted provider source the runtime open consults. Owned by the
+/// composition root, which is the only layer that sees the sidecar catalogs;
+/// `None` leaves every open on the endpoint the configuration resolved.
+///
+/// Three answers, three things to do next: the reference is the host catalog's
+/// own (`Ok(None)`), a sidecar serves it (`Ok(Some)`), or the sidecar that owns
+/// it refused (`Err`). A plugin ref never falls back to the configured endpoint,
+/// because the person named that plugin's model.
+pub trait ExtensionProviderSource: Send + Sync + 'static {
+    /// Binds one catalog reference to its sidecar provider. `effort` empty
+    /// leaves the sidecar's declared default.
+    fn hosted_provider(
+        &self,
+        reference: &str,
+        effort: &str,
+    ) -> Result<Option<Arc<dyn Provider>>, ProviderError>;
 }
 
 /// Runs one MCP tool call on the server that published its catalog.
