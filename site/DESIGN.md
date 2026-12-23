@@ -1,7 +1,7 @@
 # Reasonix site — design decisions
 
-Status: applies to the `website` branch of `1012905/DeepSeek-Reasonix-rs`, published at
-<https://1012905.github.io/DeepSeek-Reasonix-rs/>. This note records what the site is trying to do,
+Status: applies to the site branch of `1012905/DeepSeek-Reasonix-rs`, published at
+<https://reasonix.qd.je/>. This note records what the site is trying to do,
 how it is built, what was borrowed from which real site, and what is still weak.
 
 This is a **continuation** of the upstream Reasonix site (Astro project from the upstream `website`
@@ -16,7 +16,8 @@ upstream endorsement.
 2. **Prove it is a product, not a landing page for a product** — real screenshots from the
    repository's Playwright baselines, real release history, real version numbers.
 3. **Be honest about the fork** — 0.9.0 was the last release containing the Go kernel and is now
-   withdrawn; 0.3.0 is legacy (rollback only); 1.0.0 is the current pure-Rust line. The upstream repository is linked, not hidden.
+   withdrawn; 0.3.0 is legacy (rollback only); the current pure-Rust line is `1.0.0-alpha.N` and no
+   stable `1.0.0` is published. The upstream repository is linked, not hidden.
 4. **Stay in the Reasonix lineage** — same wordmark, Inter + JetBrains Mono, blue→violet accent,
    light/dark via `data-theme`, terminal-flavoured microcopy (`$` kickers). A visitor arriving from
    the former upstream site should recognise the family immediately.
@@ -26,7 +27,7 @@ upstream endorsement.
    feedback, theme persistence, mobile navigation and hash correction. Scroll
    entrances are CSS view-timelines, not a JS observer.
 7. **Give the 0.9→1.0 cutover one unmistakable image** — a three-line manifesto, a terminal slab
-   labelled `1.0.0-dev`, and a vertical seam between a dim Go past and a rust-coloured Rust future.
+   labelled with the pinned current version, and a vertical seam between a dim Go past and a rust-coloured Rust future.
    The static screenshot must carry the idea before any motion.
 
 Non-goals: accounts, pricing, community forum, telemetry, any call to an upstream service. Those
@@ -40,8 +41,8 @@ routes existed upstream and were removed rather than restyled.
 | `/docs/` | Doc index generated from `docs/*.md` | `/en/docs/` |
 | `/docs/guide/` … `/docs/migrate/` | Rendered guides (GUIDE, CLI, ACP, EXTENSIONS, CONFIG_PATHS, MIGRATE) | `/en/docs/…` |
 | `/docs/update/` | Auto-update path: Releases source, minisign/SHA-256, failure behaviour, manual rollback, platform limits | `/en/docs/update/` |
-| `/changelog/` | Index of the 0.x line only; 2.x is an archive link to the upstream repository | `/en/changelog/` |
-| `/changelog/v0.9.0/` … | One page per release note in `release-notes/studio/` (0.x only) | `/en/changelog/…` |
+| `/changelog/` | Index of the versions `src/data/release-line.json` pins; 2.x is an archive link to the upstream repository | `/en/changelog/` |
+| `/changelog/v0.9.0/` … | One page per release note in `release-notes/studio/` (the pinned versions only) | `/en/changelog/…` |
 | `/zh/…` | 200 alias pages: `noindex, follow`, self-canonical to the new path, meta refresh | shares layout |
 | `/404.html` | Static 404 with links home / docs / changelog | shares layout |
 
@@ -61,7 +62,7 @@ Landing-page order is fixed and intentional:
 5. capability differences — cache-aware context, permission levels, checkpoints, MCP, extension
    protocol, bring-your-own model key
 6. real screenshots — five win32 baselines with captions
-7. versions — 1.0.0 current Rust, 0.3.0 legacy rollback, 0.9.0 withdrawn, 1.x upstream maintenance
+7. versions — current Rust pre-release, 0.3.0 legacy rollback, 0.9.0 withdrawn, 1.x upstream maintenance
 8. lineage — where this site sits, licence boundary
 9. Registry — signed community content repository, reviewed by PR
 10. Community — bilingual QQ group entry (ID, QR asset, copy control), explicitly not an upstream official group
@@ -140,7 +141,7 @@ light is derived from it. Accent ramp retained from upstream: `#4f9dff` → `#7a
 | `--kernel-bg` | `oklch(0.16 0.008 260)` | same |
 
 **Two signals, one meaning.** Blue remains the interaction/accent colour inherited from upstream.
-Rust orange is reserved for the 1.0 cutover: the third hero line, the `1.0.0` plate, the vertical
+Rust orange is reserved for the 1.0 cutover: the third hero line, the `1.0` plate, the vertical
 seam, the section index `em`, and the closing CTA. It is not a second brand colour sprinkled on
 buttons. `--rust-bright` is the on-ink variant; using `--rust` on the near-black band failed WCAG
 (3.67:1), so the ink bands use the brighter mix while light-surface text keeps the darker one.

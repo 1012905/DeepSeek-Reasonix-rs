@@ -7,6 +7,8 @@ export type DocSide = {
   html: string;
   headings: Heading[];
   source: string;
+  // The ref that carries this side's Markdown; a retired source is not on main.
+  ref: string;
   translated: boolean;
 };
 
@@ -16,7 +18,6 @@ export type DocEntry = {
   titleZh: string;
   descEn: string;
   descZh: string;
-  branch: string;
   noteEn: string | null;
   noteZh: string | null;
   en: DocSide;
@@ -27,6 +28,8 @@ export type ReleaseEntry = {
   version: string;
   date: string;
   tag: string;
+  current: boolean;
+  prerelease: boolean;
   source: string;
   withdrawn: boolean;
   legacy?: boolean;

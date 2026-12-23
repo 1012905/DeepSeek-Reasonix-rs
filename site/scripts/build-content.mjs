@@ -15,8 +15,12 @@ const repoRoot = path.resolve(siteRoot, '..');
 const outDir = path.join(siteRoot, '.generated');
 
 const repo = 'https://github.com/1012905/DeepSeek-Reasonix-rs';
-const docsBlob = `${repo}/blob/studio/docs`;
-const docsRaw = `${repo}/raw/studio/docs`;
+const docsBlob = `${repo}/blob/main/docs`;
+const docsRaw = `${repo}/raw/main/docs`;
+
+// The commit this site was recovered from. Its migration and Chinese update
+// guides were never landed on `main`, so their source links name the SHA.
+const seedRef = '64ac95efed9922d30342d47e9502e2e7f131fe46';
 
 // The documents this site publishes. Kept deliberately short: these are the
 // pages a reader needs before installing and extending the product. The rest
@@ -75,9 +79,9 @@ const DOCS = [
     titleZh: '迁移到 Reasonix Studio (Rust)',
     descEn: 'Import sessions from upstream, recover from the withdrawn 0.9.0 build, and run both products side by side.',
     descZh: '从上游导入会话与配置、从已撤包的 0.9.0 回退，以及让两个产品并存而不互相覆盖。',
-    // These pages live on the site branch until the migration line lands their
-    // repository copies; the source link must not point at a missing file.
-    branch: 'website',
+    // Neither file landed on main; the source link must name the commit that has it.
+    ref: seedRef,
+    zhRef: seedRef,
   },
   {
     slug: 'update',
@@ -87,21 +91,23 @@ const DOCS = [
     titleZh: '自动更新',
     descEn: 'Where updates come from, how signatures are checked, what happens when an update fails, and how to roll back by hand.',
     descZh: '更新来自哪里、如何验签、更新失败时会发生什么，以及怎样手动回退。',
-    // This page lives on the site branch until the migration line lands its
-    // repository copy; the source link must not point at a missing file.
-    branch: 'website',
+    // `main`'s UPDATE.md is the updater's kernel spec, not the reader's install
+    // guide, and it has no Chinese copy; this pair stays pinned to its source.
+    ref: seedRef,
+    zhRef: seedRef,
   },
 ];
 
-// Published releases of this repository, newest first. Dates come from the
-// GitHub releases API and are pinned here so the build stays offline.
-const RELEASES = [
-  { version: '1.0.0', date: '2026-12-07' },
-  { version: '0.9.0', date: '2026-12-04', withdrawn: true },
-  { version: '0.3.0', date: '2026-11-20', legacy: true },
-  { version: '0.2.0', date: '2026-11-20' },
-  { version: '0.1.0', date: '2026-11-19' },
-];
+// Published Studio releases that also have a notes file, newest first. Dates are
+// the GitHub `published_at` values, pinned in `src/data/release-line.json` so the
+// build stays offline and the pages read the same table. `1.0.0` is absent on
+// purpose: the Rust line ships `1.0.0-alpha.N` and there is no `studio-v1.0.0`
+// release, only a pre-renumbering notes file.
+const releaseLine = JSON.parse(
+  readFileSync(path.join(siteRoot, 'src', 'data', 'release-line.json'), 'utf8'),
+);
+const RELEASES = releaseLine.list;
+const currentTag = `studio-v${releaseLine.current}`;
 
 const docByFile = new Map(DOCS.map((d) => [d.file, d.slug]));
 let currentSlug = '';
@@ -194,7 +200,28 @@ const DOC_TERMS = [
 ];
 const VERSIONED_UPSTREAM = /Reasonix v[12]\.[0-9][0-9.]*/g;
 
-function normalizeDocHtml(html, slug) {
+// Rewrites prose only: a version inside `<code>` or `<pre>` is a literal tag,
+// file name or JSON field and must reach the reader exactly as the source wrote it.
+function mapProse(html, fn) {
+  return html.replace(/<pre[\s\S]*?<\/pre>|<code[\s\S]*?<\/code>/gi, (block) => `\u0000${block}\u0000`)
+    .split('\u0000')
+    .map((part, i) => (i % 2 ? part : fn(part)))
+    .join('');
+}
+
+function normalizeDocHtml(html, slug, ref) {
+  // The inherited install/migration prose names bare `1.0.0` as the build to
+  // install; no `studio-v1.0.0` release exists, so render the pinned current one.
+  html = mapProse(html, (prose) => prose.replace(/(?<![\w.-])1\.0\.0(?![\w.-])/g, releaseLine.current));
+  // A copy still pinned to the seed commit also writes that claim as code, so its
+  // exact-version span moves too. A live ref's spans are literals and stay put.
+  if (ref === seedRef) {
+    html = html.replace(/<code>1\.0\.0<\/code>/g, `<code>${releaseLine.current}</code>`);
+    // `releases/latest` still resolves to the withdrawn 0.9.0, which publishes no
+    // `latest.json`; the pinned tag is the address that serves that catalog today.
+    html = html.split(`${repo}/releases/latest/download/`).join(`${repo}/releases/download/${currentTag}/`);
+  }
+
   // Keep the legacy backup path available to the migration page only. Every
   // other page must use the current data directory.
   if (!['migrate', 'update'].includes(slug)) {
@@ -236,18 +263,18 @@ function normalizeDocHtml(html, slug) {
   return html;
 }
 
-function renderMarkdown(md, slug) {
+function renderMarkdown(md, slug, ref) {
   currentSlug = slug;
   let html = marked.parse(stripBreadcrumb(stripFrontMatter(md)), { async: false });
   // The upstream docs still point readers at the old marketing domain. It is
   // not reachable and must not be promoted; send those references to this site.
-  html = html.replace(/https?:\/\/(?:www\.)?reasonix\.io\b/gi, 'https://1012905.github.io/DeepSeek-Reasonix-rs/');
-  html = html.replace(/https?:\/\/(?:www\.)?reasonix\.cn\b/gi, 'https://1012905.github.io/DeepSeek-Reasonix-rs/');
+  html = html.replace(/https?:\/\/(?:www\.)?reasonix\.io\b/gi, 'https://reasonix.qd.je/');
+  html = html.replace(/https?:\/\/(?:www\.)?reasonix\.cn\b/gi, 'https://reasonix.qd.je/');
   // ACP identifiers keep the product's protocol namespace (`_reasonix.io/...`)
   // but the build output must not contain either dead marketing domain as a
   // literal. Escaping only the dot renders and copies the same text.
   html = html.replace(/reasonix\.(io|cn)/gi, 'reasonix&#46;$1');
-  html = normalizeDocHtml(html, slug);
+  html = normalizeDocHtml(html, slug, ref);
   // Wide tables and code blocks become keyboard-focusable scroll regions so
   // phones can pan them without the page itself scrolling sideways.
   html = html.replace(/<table([^>]*)>/g, '<div class="table-scroll" role="region" aria-label="Table — 表格" tabindex="0"><table$1>');
@@ -284,16 +311,19 @@ function summarize(md) {
 }
 
 function readDoc(doc, lang) {
-  const file = lang === 'zh' && doc.zh ? doc.zh : doc.file;
+  const zhSide = lang === 'zh';
+  const file = zhSide && doc.zh ? doc.zh : doc.file;
   const abs = path.join(repoRoot, 'docs', file);
   if (!existsSync(abs)) throw new Error(`missing doc source: docs/${file}`);
+  const ref = (zhSide ? doc.zhRef || doc.ref : doc.ref) || 'main';
   const raw = readFileSync(abs, 'utf8');
-  const { html, headings } = renderMarkdown(raw, doc.slug);
+  const { html, headings } = renderMarkdown(raw, doc.slug, ref);
   return {
     html,
     headings: headings.filter((h) => h.level <= 3),
     source: `docs/${file}`,
-    translated: lang === 'zh' ? Boolean(doc.zh) : true,
+    ref,
+    translated: zhSide ? Boolean(doc.zh) : true,
   };
 }
 
@@ -309,7 +339,6 @@ function buildDocs() {
       titleZh: doc.titleZh,
       descEn: doc.descEn,
       descZh: doc.descZh,
-      branch: doc.branch || 'studio',
       noteEn: doc.noteEn || null,
       noteZh: doc.noteZh || null,
       en,
@@ -341,6 +370,8 @@ function buildReleases() {
       version: entry.version,
       date: entry.date,
       tag: `studio-v${entry.version}`,
+      current: entry.version === releaseLine.current,
+      prerelease: entry.version.includes('-'),
       source: `release-notes/studio/${entry.version}.md`,
       withdrawn: Boolean(entry.withdrawn),
       legacy: Boolean(entry.legacy),

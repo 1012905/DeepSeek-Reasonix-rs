@@ -13,7 +13,7 @@ const title = lang === 'zh'
   ? `${productNameVersion(release.version)} 更新说明 — ${productName}`
   : `${productNameVersion(release.version)} release notes — ${productName}`;
 const description = (lang === 'zh' ? release.summaryZh : (release.summaryEn || release.summaryZh)).slice(0, 180);
-const sourceUrl = `${repo}/blob/studio/${release.source}`;
+const sourceUrl = `${repo}/blob/main/${release.source}`;
 ---
 
 <Base title={title} description={description} lang={lang} path={`changelog/v${release.version}/`}>
@@ -30,17 +30,25 @@ const sourceUrl = `${repo}/blob/studio/${release.source}`;
         </p>
       </div>
 
+      {release.prerelease && !release.withdrawn && (
+        <div class="doc-notice log-note" role="note">
+          <strong><span class="l-en">Pre-release build</span><span class="l-zh">预发布版本</span></strong>
+          <span class="l-en"> This is what the Rust line ships today; no <code>studio-v1.0.0</code> stable release exists yet. The tagged release page carries the signed installers.</span>
+          <span class="l-zh"> 这就是 Rust 线当前对外发布的版本；仓库还没有 <code>studio-v1.0.0</code> 稳定版。带签名的安装包在这个 tag 的发布页上。</span>
+        </div>
+      )}
+
       {release.withdrawn && (
         <div class="doc-notice log-note log-withdrawn" role="note">
-          <strong><span class="l-en">0.9.0 withdrawn (binaries delisted)</span><span class="l-zh">0.9.0 已撤包（二进制下架）</span></strong>
-          <span class="l-en"> New sessions opened without an input box, and version checks failed. The release is a draft; the tag <code>{release.tag}</code> remains, but its binaries are no longer distributed.</span>
-          <span class="l-zh"> 新建会话没有输入框，版本检查也失败。Release 已转为 draft；tag <code>{release.tag}</code> 保留，但二进制不再公开分发。</span>
+          <strong><span class="l-en">{release.version} withdrawn (binaries delisted)</span><span class="l-zh">{release.version} 已撤包（二进制下架）</span></strong>
+          <span class="l-en"> New sessions opened without an input box, and version checks failed. The release stays published and non-draft on GitHub — which is why the "Latest" badge still lands on it — but its binary assets are gone and only <code>versions.json</code> remains. The tag <code>{release.tag}</code> is kept for source history.</span>
+          <span class="l-zh"> 新建会话没有输入框，版本检查也失败。这条 Release 在 GitHub 上仍是已发布、非草稿状态——正因如此 “Latest” 徽章还落在它上面——但二进制资产已下架，只剩 <code>versions.json</code>；tag <code>{release.tag}</code> 保留用于源码追溯。</span>
         </div>
       )}
 
       {release.legacy && (
         <div class="doc-notice log-note" role="note">
-          <strong><span class="l-en">0.3.0 legacy, for rollback only</span><span class="l-zh">0.3.0 为 Legacy，仅作回退</span></strong>
+          <strong><span class="l-en">{release.version} legacy, for rollback only</span><span class="l-zh">{release.version} 为 Legacy，仅作回退</span></strong>
           <span class="l-en"> Keep this build for rolling back; do not pick it for a new install.</span>
           <span class="l-zh"> 该版本只用于回退；新安装不要选择。</span>
         </div>

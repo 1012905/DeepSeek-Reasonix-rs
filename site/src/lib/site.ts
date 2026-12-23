@@ -1,6 +1,6 @@
 // Shared site constants. Change the repository identity here, not in pages.
 export const repo = 'https://github.com/1012905/DeepSeek-Reasonix-rs';
-export const siteUrl = 'https://1012905.github.io/DeepSeek-Reasonix-rs/';
+export const siteUrl = 'https://reasonix.qd.je/';
 
 // Signed content registry: community skills, themes, MCP servers and plugins.
 // It stores content and publishes a signed index; it is not a download mirror
@@ -17,25 +17,33 @@ export const dataHome = '~/.reasonix-rs';
 export const legacyDataHome = '~/.reasonix';
 export const windowsInstallDir = '%LOCALAPPDATA%\\Reasonix Studio (Rust)';
 
-export const interimVersion = '0.3.0';
-export const interimDate = '2026-11-20';
+import releaseLine from '../data/release-line.json';
+
+// One pinned release table for both the rendered pages and the build-time
+// content pipeline; `scripts/build-content.mjs` reads the same file.
+export const interimVersion = releaseLine.legacy;
+export const interimDate = releaseLine.list.find((r) => r.version === interimVersion)!.date;
 export const interimReleaseUrl = `${repo}/releases/tag/studio-v${interimVersion}`;
 
-export const currentVersion = '1.0.0';
+// The Rust line publishes `1.0.0-alpha.N`; there is no `studio-v1.0.0` tag or
+// release, so no page may offer a plain 1.0.0 download.
+export const currentVersion = releaseLine.current;
+export const currentTag = `studio-v${currentVersion}`;
+export const currentDate = releaseLine.list.find((r) => r.version === currentVersion)!.date;
+export const currentIsPreRelease = currentVersion.includes('-');
 export const currentWithdrawn = false;
+export const currentReleaseUrl = `${repo}/releases/tag/${currentTag}`;
 
-// Single source for every primary download CTA. The 1.0.0 release tag may not
-// exist yet at build time (its tag page 404s), and /releases/latest redirects
-// to the legacy 0.3.0 tag, so neither can be the main button. Releases are
-// titled `Reasonix Studio 1.0.0 (Rust)`, so the list is filtered by that
-// title: it returns 200 before publication and lists 1.0.0 after.
+// Single source for the Releases-list link. `/releases/latest` is not usable
+// because GitHub's "Latest" badge sits on the newest non-prerelease entry, and
+// the newest one (0.9.0) is withdrawn with its binaries delisted.
 export const studioReleasesUrl = `${repo}/releases?q=Reasonix+Studio`;
 
-export const latestVersion = '0.9.0';
+export const latestVersion = releaseLine.withdrawn;
 export const latestTag = `studio-v${latestVersion}`;
-export const latestDate = '2026-12-04';
+export const latestDate = releaseLine.list.find((r) => r.version === latestVersion)!.date;
 export const latestWithdrawn = true;
-export const nextVersion = '1.0.0';
+export const nextVersion = releaseLine.stableTarget;
 
 export const releasesUrl = `${repo}/releases`;
 
