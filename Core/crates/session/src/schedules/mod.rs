@@ -15,11 +15,10 @@ mod tests;
 
 pub use board::{BoardFacts, ScheduleError, Schedules};
 pub use run::{
-    ChildReport, DEFAULT_LATE_GRACE, DriverReport, DueSlot, RunCause, RunDriver, RunPlan,
-    RunPolicy, RunStore, RunVerdict, SkipKind, SkippedSlot, TickReport,
+    ChildReport, DriverReport, DueSlot, RunCause, RunDriver, RunPlan, RunPolicy, RunStore,
+    RunVerdict, SkipKind, SkippedSlot, TickReport,
 };
 pub use views::{
     ScheduleBoard, ScheduleCurrent, ScheduleDraft, ScheduleFolder, SchedulePendingView,
     SchedulePolicyView, SchedulePreview, ScheduleResultView, ScheduleRunView, ScheduleView,
-    schedule_result_view, schedule_run_view,
 };
