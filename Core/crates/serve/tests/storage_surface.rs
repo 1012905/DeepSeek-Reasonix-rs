@@ -76,16 +76,19 @@ fn scratch(name: &str) -> TempDir {
 /// the state folder are two directories rather than one.
 fn binding(home: &Path, state: &Path) -> RootEnv {
     let mut vars = BTreeMap::new();
-    // The cache and locks roots follow the OS location; naming both here keeps
-    // the survey walking the fixture, and an unused name reads as unset.
-    vars.insert(
-        "LOCALAPPDATA".to_owned(),
-        home.join("cache").to_string_lossy().into_owned(),
-    );
-    vars.insert(
-        "XDG_CACHE_HOME".to_owned(),
-        home.join("cache").to_string_lossy().into_owned(),
-    );
+    // The locks root follows the OS cache base: `%LOCALAPPDATA%` on Windows,
+    // `$HOME/Library/Caches` on macOS, `$XDG_CACHE_HOME` elsewhere. An unnamed
+    // variable reads as unset, and an unresolved root is left unmarked.
+    let cache = home.join("cache").to_string_lossy().into_owned();
+    let base = home.to_string_lossy().into_owned();
+    for (name, value) in [
+        ("LOCALAPPDATA", cache.as_str()),
+        ("XDG_CACHE_HOME", cache.as_str()),
+        ("HOME", base.as_str()),
+        ("USERPROFILE", base.as_str()),
+    ] {
+        vars.insert((*name).to_owned(), (*value).to_owned());
+    }
     RootEnv {
         env: DirEnv::with_vars(vars, home.to_path_buf()),
         stated_home: home.to_path_buf(),
@@ -229,7 +232,17 @@ async fn the_layout_read_describes_the_roots_without_measuring_any() {
     let (status, json, text) = call(&surface.app, Method::GET, "/storage?layout=1", "").await;
     assert_eq!(status, 200, "{text}");
     assert_eq!(json["roots"].as_array().expect("roots").len(), 5);
-    for row in json["roots"].as_array().expect("roots") {
+    for id in ["home", "state", "cache", "worktrees", "locks"] {
+        let row = root(&json, id);
+        // The marker is only an answer about a root the read resolved, so the
+        // directory is asserted beside it rather than assumed.
+        assert!(
+            !row["dir"]
+                .as_str()
+                .expect("a root row names its dir")
+                .is_empty(),
+            "{id} resolved to nothing, so its marker would prove nothing: {text}"
+        );
         assert_eq!(row["pending"], true, "layout measures nothing: {text}");
         assert_eq!(row["bytes"], 0, "{text}");
         assert_eq!(row["files"], 0, "{text}");

@@ -370,6 +370,38 @@ fn layout_resolves_every_root_and_reads_nothing() {
     }
 }
 
+// The other half of `layout`'s guard, as in Go's `Layout` (`survey.go:79`): an
+// unresolved root is described without a marker, because it has no measurement to
+// wait for and the panel polls only the rows the marker names.
+#[test]
+fn layout_marks_nothing_for_a_root_that_resolves_no_directory() {
+    let dir = tempfile::tempdir().expect("fixture");
+    // No home and no cache variable, so every declared root resolves to nothing.
+    let binding = RootEnv {
+        env: DirEnv::with_vars(BTreeMap::new(), dir.path().to_path_buf()),
+        stated_home: PathBuf::new(),
+        configured: Vec::new(),
+    };
+
+    let roots = layout(&binding);
+    assert_eq!(roots.len(), roots::root_ids().len());
+    for root in &roots {
+        assert!(
+            root.dir.as_os_str().is_empty(),
+            "{:?} resolved on a binding that names nothing: {root:?}",
+            root.id
+        );
+        assert!(
+            !root.pending,
+            "{:?} was promised a measurement it cannot make",
+            root.id
+        );
+        assert_eq!((root.bytes, root.files), (0, 0), "{:?} was walked", root.id);
+        assert!(!root.missing, "layout never claims a root is unwritten");
+        assert_eq!(root.volume, None, "{:?} probed an unnamed path", root.id);
+    }
+}
+
 // State falls back to home, so on a default install they are one folder. Home
 // declares no entries of its own, and it must not be credited with the sessions
 // and archive state declares in that same folder.
