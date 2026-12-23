@@ -49,6 +49,19 @@ pub fn fold_not_reused_notice(drop: &str) -> Option<(&'static str, &'static str)
     }
 }
 
+/// Whether a loaded sidecar carries anything worth keeping across a restart even
+/// once its projection body is gone: a covered prefix, a legacy top-level blocked
+/// hash, or a terminal receipt. Generation-scoped suppressions live in those, so
+/// dropping a sidecar without one is what makes them survive.
+fn maintenance_signal(st: &CompactionState) -> bool {
+    !st.projection.covered_prefix_hash.is_empty()
+        || !st.blocked_input_hash.is_empty()
+        || st
+            .last_receipt
+            .as_ref()
+            .is_some_and(|r| matches!(r.status.as_str(), "blocked" | "failed" | "applied"))
+}
+
 impl Window {
     /// Loads the context sidecar into the window and binds persistence to
     /// `session_path` (Go: `LoadProjectionSidecar`). A sidecar whose
@@ -75,15 +88,7 @@ impl Window {
                     Some(k) => (k, true),
                     None => (String::new(), false),
                 };
-            // Keep receipt-only blocked/failed sidecars (no projection body)
-            // and legacy top-level blocked hashes, so generation-scoped
-            // suppressions survive restart.
-            let has_maintenance_signal = !st.projection.covered_prefix_hash.is_empty()
-                || !st.blocked_input_hash.is_empty()
-                || st
-                    .last_receipt
-                    .as_ref()
-                    .is_some_and(|r| matches!(r.status.as_str(), "blocked" | "failed" | "applied"));
+            let has_maintenance_signal = maintenance_signal(&st);
             let msgs = self.session().snapshot();
             if !key.is_empty() && !key_ok {
                 // Lineage key changed (upgrade, model/workspace switch).
@@ -94,10 +99,11 @@ impl Window {
                     key_ok = true;
                 }
             }
-            if (!key.is_empty() && !key_ok) || !has_maintenance_signal {
+            let lineage_stale = !key.is_empty() && !key_ok;
+            if lineage_stale || !has_maintenance_signal {
                 core.compaction_state = CompactionState::default();
                 core.checkpoint_state = "none".to_owned();
-                if !key.is_empty() && !key_ok && !st.projection.messages.is_empty() {
+                if lineage_stale && !st.projection.messages.is_empty() {
                     core.checkpoint_state = drop_reason::LINEAGE.to_owned();
                 }
                 return;
