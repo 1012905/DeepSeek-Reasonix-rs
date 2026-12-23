@@ -3,7 +3,7 @@
 use std::time::Instant;
 
 use super::error::WorktreeError;
-use super::run::{self, exit_detail};
+use super::run::{self, command_error};
 use crate::git::Repo;
 use crate::worktree::Source;
 
@@ -27,11 +27,7 @@ pub fn sources(repo: &Repo, outer: Option<Instant>) -> Result<Vec<Source>, Workt
         outer,
     )?;
     if !out.ok() {
-        return Err(WorktreeError::GitCommand {
-            context: "list the repository's branches",
-            detail: exit_detail(&out),
-            stderr: String::new(),
-        });
+        return Err(command_error("list the repository's branches", &out));
     }
     for line in out.stdout.split('\n') {
         let fields: Vec<&str> = line.split('\0').collect();
