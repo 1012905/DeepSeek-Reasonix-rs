@@ -7,7 +7,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
 
 use reasonix_agent::config::AgentConfig;
@@ -67,11 +67,13 @@ async fn serve_hanging_stream() -> String {
         let Ok((mut sock, _)) = listener.accept().await else {
             return;
         };
-        let mut buf = vec![0u8; 65536];
-        let _ = sock.read(&mut buf).await;
-        sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
-            .await
-            .ok();
+        // Framing, not a read count, says the request ended: answering on the
+        // first segment leaves the transport's body still in flight.
+        reasonix_testkit::relay::drain_request(&mut sock).await;
+        let head = reasonix_testkit::relay::declare_close(
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n".to_vec(),
+        );
+        sock.write_all(&head).await.ok();
         // The body never arrives; the socket stays open.
         tokio::time::sleep(Duration::from_secs(3600)).await;
     });

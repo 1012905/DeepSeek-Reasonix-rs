@@ -7,9 +7,6 @@
 
 use std::sync::{Arc, Mutex};
 
-use tokio::io::AsyncWriteExt;
-use tokio::net::TcpListener;
-
 use reasonix_agent::sink::{Sink, kind};
 use reasonix_contract::eventwire::event::Event;
 use reasonix_contract::memory_recall::MemoryRecallAudit;
@@ -1450,45 +1447,11 @@ fn the_opened_registry_binds_the_session_data_guard() {
 // the provider receives (Go `Controller.Resume`).
 // ---------------------------------------------------------------------------
 
-/// Records the raw request bodies the canned server receives, in arrival order.
-#[derive(Default)]
-struct BodyRecorder {
-    bodies: Mutex<Vec<Vec<u8>>>,
-}
-
-impl BodyRecorder {
-    fn shared() -> Arc<Self> {
-        Arc::new(Self::default())
-    }
-
-    fn bodies(&self) -> Vec<Vec<u8>> {
-        self.bodies.lock().expect("body lock").clone()
-    }
-}
-
-/// Canned relay stashing each request body for provider-boundary inspection.
-/// The recorder is the caller's, so this drives the seam's framing primitives
-/// over a listener it never releases.
-async fn serve_recording(responses: Vec<Vec<u8>>, bodies: Arc<BodyRecorder>) -> String {
-    use reasonix_testkit::relay;
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        let mut pending = responses.into_iter();
-        loop {
-            let Ok((mut sock, _)) = listener.accept().await else {
-                break;
-            };
-            let raw = relay::drain_request(&mut sock).await;
-            let body = relay::framed_body(&raw);
-            bodies.bodies.lock().expect("body lock").push(body);
-            let answer = pending.next().unwrap_or_else(relay::exhausted_answer);
-            let answer = relay::declare_close(answer);
-            let _ = sock.write_all(&answer).await;
-            let _ = sock.shutdown().await;
-        }
-    });
-    format!("http://{addr}")
+/// Canned relay that also records each request body, decoded from the framing
+/// the transport uploaded with.
+async fn serve_recording(responses: Vec<Vec<u8>>) -> (String, Arc<Mutex<Vec<Vec<u8>>>>) {
+    let relay = reasonix_testkit::relay::scripted(responses).await;
+    (relay.base.clone(), relay.bodies.clone())
 }
 
 /// The `(role, content)` pairs one recorded request body carried to the model.
@@ -1543,15 +1506,11 @@ async fn opening_a_saved_transcript_replays_it_into_the_first_request() {
     let transcript = tmp.path().join("resumed.jsonl");
     write_history_transcript(&transcript, &history);
 
-    let recorder = BodyRecorder::shared();
-    let base = serve_recording(
-        vec![chunked_sse(&[
-            &text_frame("follow-up done"),
-            &usage_frame(7, 3, "stop"),
-            "[DONE]",
-        ])],
-        recorder.clone(),
-    )
+    let (base, recorded) = serve_recording(vec![chunked_sse(&[
+        &text_frame("follow-up done"),
+        &usage_frame(7, 3, "stop"),
+        "[DONE]",
+    ])])
     .await;
 
     let hub = hub_opening(tmp.path(), spec(&base, &workspace), PaneKit::shared());
@@ -1577,7 +1536,7 @@ async fn opening_a_saved_transcript_replays_it_into_the_first_request() {
     // The provider-boundary request carries the four historical messages in
     // their on-disk order, ahead of the new user turn — nothing summarized or
     // dropped.
-    let bodies = recorder.bodies();
+    let bodies = recorded.lock().expect("body lock").clone();
     assert_eq!(bodies.len(), 1, "one request reached the provider");
     let messages = request_messages(&bodies[0]);
     let contents: Vec<&str> = messages.iter().map(|(_, c)| c.as_str()).collect();
@@ -1614,15 +1573,11 @@ async fn a_fresh_open_sends_no_history_to_the_provider() {
     let workspace = tmp.path().join("proj");
     std::fs::create_dir_all(&workspace).unwrap();
 
-    let recorder = BodyRecorder::shared();
-    let base = serve_recording(
-        vec![chunked_sse(&[
-            &text_frame("fresh answer"),
-            &usage_frame(7, 3, "stop"),
-            "[DONE]",
-        ])],
-        recorder.clone(),
-    )
+    let (base, recorded) = serve_recording(vec![chunked_sse(&[
+        &text_frame("fresh answer"),
+        &usage_frame(7, 3, "stop"),
+        "[DONE]",
+    ])])
     .await;
 
     let fresh_path = tmp.path().join("fresh.jsonl");
@@ -1637,7 +1592,7 @@ async fn a_fresh_open_sends_no_history_to_the_provider() {
 
     ctrl.submit("fresh question").await.expect("turn admitted");
 
-    let bodies = recorder.bodies();
+    let bodies = recorded.lock().expect("body lock").clone();
     assert_eq!(bodies.len(), 1, "one request reached the provider");
     let messages = request_messages(&bodies[0]);
     let serialized = serde_json::to_string(&messages).expect("serialize messages");
